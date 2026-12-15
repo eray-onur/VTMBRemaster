@@ -777,6 +777,21 @@ void NpcActions::set_pose(sim::EntityId id, std::string_view name, float value) 
     }
 }
 
+void NpcActions::set_flex(sim::EntityId id, std::string_view name, float value) {
+    const auto it = actors_.find(id);
+    if (it == actors_.end()) {
+        return;
+    }
+    auto& flexes = it->second.playing.flexes;
+    const auto flex =
+        std::find_if(flexes.begin(), flexes.end(), [&](const auto& p) { return p.first == name; });
+    if (flex != flexes.end()) {
+        flex->second = value;
+    } else {
+        flexes.emplace_back(std::string(name), value);
+    }
+}
+
 const NpcActions::Playing* NpcActions::playing(sim::EntityId id) const {
     const auto it = actors_.find(id);
     return it == actors_.end() ? nullptr : &it->second.playing;

@@ -664,6 +664,8 @@ void Npc::save_state(formats::KvNode& out) const {
         formats::add_value(b, "blocked_by_friend", m.blocked_by_friend ? "1" : "0");
         formats::add_number(b, "coordinate_id", m.coordinate_id);
         formats::add_value(b, "played_death_anim", m.played_death_anim ? "1" : "0");
+        formats::add_value(b, "dying", m.dying ? "1" : "0");
+        formats::add_number(b, "killer", m.killer);
         formats::add_number(b, "last_hit_group", m.last_hit_group);
     }
     if (ming_tentacle_) {
@@ -766,6 +768,8 @@ void Npc::load_state(World& world, const formats::KvNode& in) {
         m.blocked_by_friend = formats::value_of(*b, "blocked_by_friend") == "1";
         m.coordinate_id = static_cast<int>(formats::number_of(*b, "coordinate_id", m.coordinate_id));
         m.played_death_anim = formats::value_of(*b, "played_death_anim") == "1";
+        m.dying = formats::value_of(*b, "dying") == "1";
+        m.killer = static_cast<EntityId>(formats::number_of(*b, "killer", kNoEntity));
         m.last_hit_group = static_cast<std::int32_t>(formats::number_of(*b, "last_hit_group", 0));
     }
     if (const formats::KvNode* t = formats::block_of(in, "ming_tentacle"); t && ming_tentacle_) {

@@ -308,4 +308,103 @@ void ming_xiao_tentacle_lost(World& world, Npc& ming, int tentacle) {
     world.touch();
 }
 
+bool ming_xiao_request_proxy(World& world, Npc& ming, EntityId grub) {
+    MingXiaoState* state = ming.ming_xiao();
+    const auto* t = dynamic_cast<const Npc*>(world.entity(grub));
+    const MingXiaoTentacleState* own = t ? t->ming_xiao_tentacle() : nullptr;
+    if (!state || !own || world.time() < state->proxy_ready || own->tentacle_id < 0 ||
+        own->tentacle_id >= kMingTentacles) {
+        return false;
+    }
+    const auto i = static_cast<std::size_t>(own->tentacle_id);
+    if (state->severed[i] != grub) {
+        return false;
+    }
+    if (state->proxy_registered[i]) {
+        return true;
+    }
+    // One at a time: each tentacle's proxy alive, or registered for one.
+    int proxies = 0;
+    for (std::size_t j = 0; j < state->proxies.size(); ++j) {
+        const Entity* p = world.entity(state->proxies[j]);
+        if ((p && !p->removed()) || state->proxy_registered[j]) {
+            ++proxies;
+        }
+    }
+    if (proxies >= 1) {
+        return false;
+    }
+    state->proxy_registered[i] = true;
+    world.touch();
+    return true;
+}
+
+EntityId ming_xiao_spawn_proxy(World& world, Npc& ming, Npc& grub) {
+    MingXiaoState* state = ming.ming_xiao();
+    const MingXiaoTentacleState* own = grub.ming_xiao_tentacle();
+    if (!state || !own || own->tentacle_id < 0 || own->tentacle_id >= kMingTentacles) {
+        return kNoEntity;
+    }
+    const auto i = static_cast<std::size_t>(own->tentacle_id);
+    if (state->severed[i] != grub.id() || !state->proxy_registered[i]) {
+        return kNoEntity;
+    }
+    EntityId made = kNoEntity;
+    for (const EntityId maker : world.find_by_name(kMingProxyMaker)) {
+        made = spawn_from_maker(world, maker, true);
+        if (made != kNoEntity) {
+            break;
+        }
+    }
+    auto* proxy = made != kNoEntity ? dynamic_cast<Npc*>(world.entity(made)) : nullptr;
+    MingXiaoState* its = proxy ? proxy->ming_xiao() : nullptr;
+    if (!its) {
+        return kNoEntity;
+    }
+    // At the grub's place (0x10310cf0's, as for a severed tentacle; on the
+    // floor at once, as OpenBL's NPCs put somewhere are, Npc::land), facing
+    // as it does (vt+0x368 of the grub's vt+0x36c).
+    proxy->place(world, grub.position(), grub.yaw());
+    proxy->land(world);
+    state->proxies[i] = made;
+    its->tentacle_id = own->tentacle_id;
+    its->parent = ming.id();
+    proxy->set_ming_transformed();
+    world.touch();
+    return made;
+}
+
+void ming_xiao_proxy_killed(World& world, Npc& ming, EntityId proxy) {
+    MingXiaoState* state = ming.ming_xiao();
+    const auto* p = dynamic_cast<const Npc*>(world.entity(proxy));
+    const MingXiaoState* its = p ? p->ming_xiao() : nullptr;
+    if (!state || !its) {
+        return;
+    }
+    const MingXiaoRules rules = world.rules() ? world.rules()->ming_xiao : MingXiaoRules{};
+    state->proxy_ready = world.time() + std::max(rules.proxy_respawn.at(state->connected), 0.0f);
+    world.touch();
+    const int i = its->tentacle_id;
+    if (i >= 0 && i < kMingTentacles && state->proxies[static_cast<std::size_t>(i)] == proxy) {
+        ming_xiao_tentacle_lost(world, ming, i);
+    }
+}
+
+bool ming_xiao_take_killing_blow(World& world, Npc& npc, float points, EntityId attacker) {
+    MingXiaoState* state = npc.ming_xiao();
+    const Character* c = world.character(npc.id());
+    // (Her own death, SCHED_VMING_XIAO_DIE: not built yet; OpenBL's death
+    // of an NPC takes her.)
+    if (!state || !c || !state->proxy() || state->played_death_anim || !(points > 0) ||
+        static_cast<int>(points) < hit_points(*c)) {
+        return false;
+    }
+    state->played_death_anim = true;
+    state->dying = true;
+    state->killer = attacker;
+    npc.set_value("invincible", "1");
+    world.touch();
+    return true;
+}
+
 } // namespace openbl::sim

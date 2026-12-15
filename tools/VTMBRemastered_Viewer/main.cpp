@@ -3057,6 +3057,7 @@ public:
                     states[i].sequence_hold = p->hold;
                     states[i].move_yaw = p->move_yaw;
                     states[i].poses = p->poses;
+                    states[i].flexes = p->flexes;
                     states[i].sequence_rate = p->rate;
                     key = (std::uint64_t{1} << 32) | p->number;
                 } else if (const auto shown = bodies_.shown(static_cast<sim::EntityId>(i))) {

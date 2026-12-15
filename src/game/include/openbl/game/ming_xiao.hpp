@@ -8,7 +8,10 @@
 // her own choice of what to do (SelectIdealState 0x103945a0,
 // GatherConditions 0x10394e40, SelectSchedule 0x103941e0) and its
 // schedules: her tentacles' blows, the charge, holding her distance round
-// the player, chasing where she last saw them.
+// the player, chasing where she last saw them. Her proxies (npc_VMingXiao
+// too, risen from her severed tentacles' grubs) fight as she does, closing
+// in on the player where she would charge or keep her distance, and die
+// as their own schedule plays out.
 //
 // Nothing else fights for her: game::NpcCombat and game::NpcReactions leave
 // the class alone.
@@ -50,7 +53,8 @@ formats::Vec3 ming_xiao_severed_spot(const sim::World& world, sim::EntityId ming
 // Her playback rate for an activity (her SetActivity hook, 0x103947b0):
 // ACT_WALK and ACT_RUN at MingXiaoSpeedXMovement, ACT_MELEE_ATTACK at
 // MingXiaoSpeedXAttack, any other at MingXiaoSpeedXGeneral, each by the
-// tentacles she has and at least 0.1. (A proxy's: not built yet.)
+// tentacles she has and at least 0.1. A proxy's: ProxySpeedXMovement,
+// ProxySpeedXAttack and ProxySpeedXGeneral as they are.
 float ming_xiao_rate(const sim::MingXiaoRules& rules, const sim::MingXiaoState& state,
                      std::string_view activity);
 // The activity of tentacle `i`'s blows (CanTentacleAttack, 0x10398030):
@@ -91,6 +95,10 @@ public:
     // CoordinateTroops looks at them through it, her Sever hands them her
     // enemy.
     void set_tentacles(MingXiaoTentacle* tentacles) { tentacles_ = tentacles; }
+    // A grub's TASK_VMING_XIAO_TENTACLE_SPAWN_PROXY (0x1039ef10): her
+    // SpawnProxy (0x10397c70, sim::ming_xiao_spawn_proxy), which hands the
+    // proxy her enemy (0x10397380) as it ends. The proxy, else kNoEntity.
+    sim::EntityId spawn_proxy(sim::World& world, sim::Npc& ming, sim::Npc& grub);
     // A node she holds now (her FindLosNode's lock, a second), which other
     // NPCs' ways keep off.
     bool node_locked(std::size_t node, float time) const {
@@ -149,7 +157,7 @@ public:
     enum class State { Idle, Combat };
     // Her schedules (SCHED_VMING_XIAO_*; IdleStand the base's
     // SCHED_IDLE_STAND). Not built yet: the back tentacles' throws, the
-    // proxies' closing in, the pickup, her death.
+    // pickup, her death.
     enum class Sched {
         None,
         IdleStand,
@@ -161,7 +169,11 @@ public:
         HoldDistanceFailed,
         HitInHead,
         HitInTentacle,
-        Spit, // ATTACK_SPIT.
+        Spit,          // ATTACK_SPIT.
+        CloseDistance, // A proxy's.
+        CloseDistanceDirect,
+        CloseDistanceFailed,
+        DieProxy,
     };
     State state(sim::EntityId id) const;
     Sched schedule(sim::EntityId id) const;
@@ -201,6 +213,15 @@ public:
     static constexpr float kLosMin = 65.0f, kLosMax = 1024.0f;
     static constexpr float kLosBlock = 1.0f;     // A node found is not found again this long.
     static constexpr float kDirectedAhead = 2.0f; // TASK_GET_DIRECTED_PATH_TO_ENEMY_LKP 2.0.
+    // A proxy's CLOSE_DISTANCE: TASK_SET_TOLERANCE_DISTANCE 30, then
+    // TASK_GET_DIRECTED_PATH_TO_ENEMY_LKP 1.0.
+    static constexpr float kCloseTolerance = 30.0f, kCloseAhead = 1.0f;
+    // CoordinateTroops' look at a proxy (0x103999f0): one in the way within
+    // this cosine of the way to the player.
+    static constexpr float kBlockedCone = 0.965f;
+    // What a proxy's death gives off (ming_xiao_death_proxy_emitter: 190
+    // frames, 6.3 s at 30 a second); *OpenBL's:* taken away this long after.
+    static constexpr float kProxyDeathSeconds = 8.0f;
     static constexpr int kMovementLevel = 75;     // movement.wav: attenuation 0.8.
     // Where her weapon's lines and shots leave from, above the place asked
     // about (Weapon_ShootPosition, 0x103338c0: the active weapon's
@@ -315,9 +336,10 @@ private:
     // A blow or the charge under way: its root motion, its strikes.
     void strike(sim::World& world, const sim::Player& player, sim::EntityId id, Fight& f, float time,
                 float dt, std::vector<NpcBlow>& blows);
-    // A run toward `goal` this step: true there, false on the way, nullopt no way (or stuck).
+    // A run toward `goal` this step, done within `tolerance`: true there,
+    // false on the way, nullopt no way (or stuck).
     std::optional<bool> run_to(sim::World& world, NpcActions& actions, sim::EntityId id, Fight& f,
-                               const formats::Vec3& goal, float time, float dt);
+                               const formats::Vec3& goal, float tolerance, float time, float dt);
     // TASK_GET_PATH_TO_ENEMY_LKP_LOS's place: a node with her spit's line
     // to where the player was (FindLosNode), locked a second.
     std::optional<formats::Vec3> los_place(const sim::World& world, sim::EntityId id, const Fight& f,
@@ -351,13 +373,17 @@ private:
 
     // CoordinateTroops (0x10399610): each think one of her tentacles'
     // severed tentacle and proxy, by turns.
-    void coordinate(sim::World& world, sim::Npc& ming);
+    void coordinate(sim::World& world, sim::Npc& ming, const Fight& f, const sim::Player& player);
+    // A proxy's second Event_Killed (0x10395ba0), its death schedule over:
+    // her OnProxyKilled (0x10397a50), then the base's (World::kill_npc).
+    void die_proxy(sim::World& world, sim::EntityId id, Fight& f);
 
     const vfs::GameFileSystem& files_;
     MingXiaoTentacle* tentacles_ = nullptr;
     std::optional<NavGraph> graph_;
     std::map<sim::EntityId, double> changes_; // The change starts already seen, by Ming.
     std::map<sim::EntityId, Fight> fights_;
+    std::map<sim::EntityId, formats::Vec3> handed_; // Her enemy handed to a proxy, not yet taken.
     std::map<std::size_t, float> locked_nodes_; // FindLosNode's locks, until.
     std::optional<sim::MeleeWeapon> melee_, spit_;
     std::string melee_item_, spit_item_;

@@ -1,6 +1,7 @@
 #include "openbl/game/ming_xiao_tentacle.hpp"
 
 #include "openbl/formats/keyvalues.hpp"
+#include "openbl/formats/path.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/collision.hpp"
 #include "openbl/sim/damage.hpp"
@@ -9,6 +10,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <limits>
 
 namespace openbl::game {
@@ -60,6 +63,9 @@ void MingXiaoTentacle::reset(std::optional<NavGraph> graph) {
     graph_ = std::move(graph);
     lives_.clear();
     handed_.clear();
+    hints_.clear();
+    hints_read_ = false;
+    hint_cursor_ = -1;
     effects_.clear();
     log_.clear();
 }
@@ -295,15 +301,27 @@ MingXiaoTentacle::Sched MingXiaoTentacle::select(sim::World& world, sim::EntityI
         return expired ? Sched::TransformToGrub : Sched::Wriggle;
     case sim::MingXiaoTentacleState::TentacleToGrub:
         return expired ? Sched::StartGrub : Sched::TransformToGrubIdle;
-    case sim::MingXiaoTentacleState::Grub:
-        // (Its phase over, her RequestProxy, 0x10397b40, asked to let it
-        // rise into a proxy: not built yet, so it stays a grub.)
+    case sim::MingXiaoTentacleState::Grub: {
+        // Its phase over and her RequestProxy (0x10397b40) letting it, it
+        // rises into a proxy: where it is if there is room for her
+        // (TRANSFORM_TO_PROXY), else where a hint has room first (_PRE).
+        // Idle, that or GRUB_IDLE; alert, after a scatter it was told.
+        const auto rise = [&]() -> std::optional<Sched> {
+            if (!expired || !request_proxy(world, id)) {
+                return std::nullopt;
+            }
+            return room_to_rise(world, id, npc->position()) ? Sched::TransformToProxy
+                                                            : Sched::TransformToProxyPre;
+        };
         if (!l.combat) {
-            return Sched::GrubIdle;
+            return rise().value_or(Sched::GrubIdle);
         }
         if (t->scatter) {
             t->scatter = false;
             return Sched::Scatter;
+        }
+        if (const auto s = rise()) {
+            return *s;
         }
         if (now < t->failed_evade) {
             // (The original first offers its enemy to vt+0x970; nothing it
@@ -317,10 +335,144 @@ MingXiaoTentacle::Sched MingXiaoTentacle::select(sim::World& world, sim::EntityI
             return Sched::Hide;
         }
         return Sched::Taunt;
-    default:
-        // Rising into a proxy (TRANSFORM_TO_PROXY): not built yet.
-        return Sched::Wander;
     }
+    default:
+        // Rising into a proxy (its morph cut short: a game loaded): again,
+        // where there is room for her, else where a hint has it.
+        return room_to_rise(world, id, npc->position()) ? Sched::TransformToProxy
+                                                        : Sched::TransformToProxyPre;
+    }
+}
+
+bool MingXiaoTentacle::request_proxy(sim::World& world, sim::EntityId id) {
+    const auto* npc = dynamic_cast<const sim::Npc*>(world.entity(id));
+    const sim::MingXiaoTentacleState* t = npc ? npc->ming_xiao_tentacle() : nullptr;
+    auto* ming = t ? dynamic_cast<sim::Npc*>(world.entity(t->mother)) : nullptr;
+    return ming && !ming->removed() && ming->ming_xiao() && sim::ming_xiao_request_proxy(world, *ming, id);
+}
+
+bool MingXiaoTentacle::room_to_rise(const sim::World& world, sim::EntityId id,
+                                    const formats::Vec3& at) const {
+    // 0x1039ee20: IsAreaClear (0x102a0fb0) at `at`, MASK 0x202400b, past
+    // itself, for MING_XIAO_HULL's mins and maxs with their x and y doubled.
+    const formats::Vec3 mins{sim::kMingXiaoHullMins[0] * 2.0f, sim::kMingXiaoHullMins[1] * 2.0f,
+                             sim::kMingXiaoHullMins[2]};
+    const formats::Vec3 maxs{sim::kMingXiaoHullMaxs[0] * 2.0f, sim::kMingXiaoHullMaxs[1] * 2.0f,
+                             sim::kMingXiaoHullMaxs[2]};
+    const sim::Trace t = world.trace(at, at, mins, maxs, kAreaMask, id);
+    return !t.start_solid && !t.all_solid;
+}
+
+std::optional<formats::Vec3> MingXiaoTentacle::transform_hint(sim::World& world, sim::EntityId id) {
+    // The hints: each entity with a hint type (*inferred:* those the
+    // original makes CAI_Hints of), the map's last first (CAI_Hint's list
+    // takes each new one at its head, 0x102d2e84).
+    if (!hints_read_) {
+        hints_read_ = true;
+        for (auto i = static_cast<sim::EntityId>(world.entity_count()); i-- > 0;) {
+            const sim::Entity* e = world.entity(i);
+            const std::string_view type = e && !e->removed() ? e->value("hinttype") : std::string_view{};
+            if (!type.empty()) {
+                hints_.emplace_back(i, std::atoi(std::string(type).c_str()));
+            }
+        }
+    }
+    const sim::Entity* e = world.entity(id);
+    if (!e) {
+        return std::nullopt;
+    }
+    // From the cursor (or the head), the first TransformHint; none, the
+    // cursor back to the head, and nothing this time (the task neither
+    // done nor failed). The cursor then on past it, whatever comes of it.
+    std::size_t i = hint_cursor_ < 0 ? 0 : static_cast<std::size_t>(hint_cursor_);
+    while (i < hints_.size() && hints_[i].second != sim::kMingTransformHint) {
+        ++i;
+    }
+    if (i >= hints_.size()) {
+        hint_cursor_ = -1;
+        return std::nullopt;
+    }
+    hint_cursor_ = i + 1 < hints_.size() ? static_cast<int>(i + 1) : -1;
+    const sim::Entity* hint = world.entity(hints_[i].first);
+    if (!hint) {
+        return std::nullopt;
+    }
+    // Room for her there, and a way there (the navigator's SetGoal:
+    // GOALTYPE_LOCATION, ACT_RUN).
+    const formats::Vec3 at = hint->origin();
+    if (!room_to_rise(world, id, at) || (!NavGraph::clear(world, id, e->position(), at) &&
+                                         (!graph_ || graph_->path(world, id, e->position(), at).empty()))) {
+        return std::nullopt;
+    }
+    return at;
+}
+
+bool MingXiaoTentacle::morph(sim::World& world, NpcActions& actions, sim::EntityId id, const Life& l,
+                             float time) {
+    // Its RunTask (case 0x14c), each frame (its StartTask set
+    // m_bForceFrequentThink): with its model's n flex controllers (at most
+    // one: done at once), the time since the task began, 0 to 4 s, sweeps
+    // them in turn, controller i (F01 the first, SetFlexWeight by name) at
+    // 1 when the time is i times 4 / (n - 1) and down to 0 that far either
+    // side; at 4 s, done.
+    const sim::Entity* e = world.entity(id);
+    const auto model =
+        e ? actions.model(formats::normalize_game_path(std::string(e->value("model")))) : nullptr;
+    const std::size_t n = model ? model->flex_controllers.size() : 0;
+    if (n <= 1) {
+        return true;
+    }
+    const float elapsed = std::clamp(time - l.morph_start, 0.0f, kMorphTime);
+    const float step = kMorphTime / static_cast<float>(n - 1);
+    for (std::size_t i = 0; i < n; ++i) {
+        char name[16];
+        std::snprintf(name, sizeof name, "F%02d", static_cast<int>(i + 1));
+        actions.set_flex(id, name,
+                         std::max(0.0f, 1.0f - std::abs(elapsed - static_cast<float>(i) * step) / step));
+    }
+    return elapsed >= kMorphTime;
+}
+
+void MingXiaoTentacle::spawn_proxy(sim::World& world, sim::EntityId id, Life& l) {
+    // 0x1039ef10: its Ming's SpawnProxy (her enemy handed to the proxy:
+    // game::MingXiao's); with her or without, UTIL_Remove: it goes.
+    auto* npc = dynamic_cast<sim::Npc*>(world.entity(id));
+    const sim::MingXiaoTentacleState* t = npc ? npc->ming_xiao_tentacle() : nullptr;
+    auto* ming = t ? dynamic_cast<sim::Npc*>(world.entity(t->mother)) : nullptr;
+    if (npc && ming && !ming->removed() && ming->ming_xiao()) {
+        const sim::EntityId proxy =
+            ming_ ? ming_->spawn_proxy(world, *ming, *npc) : sim::ming_xiao_spawn_proxy(world, *ming, *npc);
+        say(world, id, proxy != sim::kNoEntity ? "rises as a proxy, and goes" : "makes no proxy, and goes");
+    } else {
+        say(world, id, "has no Ming Xiao to rise for, and goes");
+    }
+    l.sched = Sched::None;
+    l.dead_seen = true;
+    l.walk = {};
+    l.goal.reset();
+    world.remove(id);
+}
+
+void MingXiaoTentacle::scatter_grubs(sim::World& world, sim::EntityId id) {
+    // Her 0x10397e00 (its Ming's): each severed tentacle of hers alive but
+    // this one told to scatter (0x1039ef90: COND_VMING_XIAO_TENTACLE_SCATTER)
+    // from this one's place, whatever its phase.
+    const sim::Entity* e = world.entity(id);
+    const auto* npc = dynamic_cast<const sim::Npc*>(e);
+    const sim::MingXiaoTentacleState* t = npc ? npc->ming_xiao_tentacle() : nullptr;
+    const auto* ming = t ? dynamic_cast<const sim::Npc*>(world.entity(t->mother)) : nullptr;
+    if (!ming || !ming->ming_xiao()) {
+        return;
+    }
+    for (const sim::EntityId other : ming->ming_xiao()->severed) {
+        auto* o = other != id ? dynamic_cast<sim::Npc*>(world.entity(other)) : nullptr;
+        const sim::Character* c = o ? world.character(other) : nullptr;
+        if (o && !o->removed() && o->ming_xiao_tentacle() && c && !sim::dead(*c)) {
+            o->ming_xiao_tentacle()->scatter = true;
+            o->ming_xiao_tentacle()->scatter_center = e->position();
+        }
+    }
+    world.touch();
 }
 
 void MingXiaoTentacle::loop(sim::World& world, NpcActions& actions, sim::EntityId id, Life& l,
@@ -359,8 +511,9 @@ void MingXiaoTentacle::change_model(sim::World& world, sim::EntityId id, int pha
     // grub's model and MING_XIAO_TENTACLE_HULL, turning into one with
     // Ming_xiao_tentacle_transform_emitter at its place; rising into a proxy,
     // MingXiao_transformation.mdl and her hull with
-    // Ming_xiao_baby_transform_emitter (step 7: its size, 64 by 64 by 32,
-    // not set yet); then its hull size (SetHullSizeNormal).
+    // Ming_xiao_baby_transform_emitter (not in the shipped particles/); then
+    // its hull size (SetHullSizeNormal). Its attack extents (SetAttackExtents:
+    // 64 by 64 by 32 rising, 0 as the grub) OpenBL keeps none of.
     auto* npc = dynamic_cast<sim::Npc*>(world.entity(id));
     sim::MingXiaoTentacleState* t = npc ? npc->ming_xiao_tentacle() : nullptr;
     if (!t) {
@@ -447,7 +600,10 @@ void MingXiaoTentacle::begin(sim::World& world, NpcActions& actions, sim::Entity
                                              "wanders",
                                              "dies, a moment on",
                                              "dies, bursting",
-                                             "dies"};
+                                             "dies",
+                                             "morphs",
+                                             "looks for room to rise into a proxy",
+                                             "finds no room to rise, and scatters the grubs"};
     if (s != l.sched || s == Sched::TakeHit || s == Sched::Scatter) {
         say(world, id, kNames[static_cast<int>(s)]);
     }
@@ -577,6 +733,28 @@ void MingXiaoTentacle::begin(sim::World& world, NpcActions& actions, sim::Entity
         loop(world, actions, id, l, "ACT_IDLE", time);
         l.until = time + 1.0f + uniform(rng, 0.0f, 3.0f);
         return;
+    case Sched::TransformToProxy:
+        // CHANGE_MODEL and CHANGE_PHASE GRUB_TO_PROXY (invincible from now
+        // on), then TASK_VMING_XIAO_TENTACLE_MORPH: its start. *OpenBL's:*
+        // the transformation model's one sequence (idle) looped meanwhile.
+        change_model(world, id, sim::MingXiaoTentacleState::GrubToProxy);
+        change_phase(world, id, l, sim::MingXiaoTentacleState::GrubToProxy);
+        l.activity.clear();
+        loop(world, actions, id, l, "ACT_IDLE", time);
+        l.morph_start = time;
+        return;
+    case Sched::TransformToProxyPre:
+        // TASK_SET_TOLERANCE_DISTANCE 0, then FIND_TRANSFORM_PATH: a hint
+        // looked at each think until one is taken.
+        l.tolerance = 0.0f;
+        l.next_hint = time;
+        return;
+    case Sched::TransformToProxyFailed:
+        // TASK_PLAY_SEQUENCE ACT_IDLE.
+        if (!play(world, actions, id, l, "ACT_IDLE", time, rng)) {
+            l.until = time;
+        }
+        return;
     }
 }
 
@@ -595,6 +773,9 @@ void MingXiaoTentacle::fail(sim::World& world, NpcActions& actions, sim::EntityI
         return;
     case Sched::ScatterRandom:
         begin(world, actions, id, l, Sched::ScatterFailed, time, rng);
+        return;
+    case Sched::TransformToProxyPre:
+        begin(world, actions, id, l, Sched::TransformToProxyFailed, time, rng);
         return;
     default:
         // (The base's SCHED_FAIL: OpenBL's, a choice again.)
@@ -881,6 +1062,55 @@ void MingXiaoTentacle::run(sim::World& world, NpcActions& actions, const sim::Pl
         // TASK_DIE_IMMEDIATE).
         effects_.push_back({"Ming_xiao_baby_death_emitter", id, false, 5.0f, {}, e->position()});
         die(world, id, l);
+        return;
+    case Sched::TransformToProxy:
+        // The morph, then TASK_VMING_XIAO_TENTACLE_SPAWN_PROXY.
+        if (morph(world, actions, id, l, time)) {
+            spawn_proxy(world, id, l);
+        }
+        return;
+    case Sched::TransformToProxyPre: {
+        if (l.step == 0) {
+            if (time < l.next_hint) {
+                return;
+            }
+            l.next_hint = time + kThink;
+            l.goal = transform_hint(world, id);
+            if (l.goal) {
+                say(world, id, "runs to a hint with room to rise");
+                l.step = 1;
+                l.moved_at = time;
+                l.moved_from = e->position();
+            }
+            return;
+        }
+        // TASK_RUN_PATH, TASK_WAIT_FOR_MOVEMENT.
+        const auto r = running();
+        if (r && !*r) {
+            fail(world, actions, id, l, time, rng);
+        } else if (r) {
+            loop(world, actions, id, l, "ACT_IDLE", time);
+            finish();
+        }
+        return;
+    }
+    case Sched::TransformToProxyFailed:
+        // Played: TASK_WAIT 0.5; SCATTER_GRUBS; TASK_WAIT 2, TASK_WAIT_RANDOM 1.
+        if (time < l.until) {
+            return;
+        }
+        if (l.step == 0) {
+            l.until = time + 0.5f;
+            l.step = 1;
+            return;
+        }
+        if (l.step == 1) {
+            scatter_grubs(world, id);
+            l.until = time + 2.0f + uniform(rng, 0.0f, 1.0f);
+            l.step = 2;
+            return;
+        }
+        finish();
         return;
     }
 }

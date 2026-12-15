@@ -7,7 +7,7 @@ In the temple the player finds Ming Xiao. Once she has talked, she changes into 
 - `game::MingXiao` runs the rest (`src/game/ming_xiao.cpp`);
 - tests: `tests/test_ming_xiao.cpp`.
 
-This page is being written as the fight is built. Built so far: [her change](#her-change), [her body groups](#her-body-groups), [her state](#her-state), [her damage](#her-damage), [her fight's first part](#her-fight) (her choice, her tentacles' blows, the charge, holding her distance, the chase, the spit) and [the severed tentacle](#the-severed-tentacle) up to the grub. None of it has been playtested yet.
+This page is being written as the fight is built. Built so far: [her change](#her-change), [her body groups](#her-body-groups), [her state](#her-state), [her damage](#her-damage), [her fight's first part](#her-fight) (her choice, her tentacles' blows, the charge, holding her distance, the chase, the spit), [the severed tentacle](#the-severed-tentacle) and [the proxies](#the-proxies). None of it has been playtested yet.
 
 ## The map
 
@@ -263,8 +263,8 @@ Leads not acted on:
 |---|---|---|
 | 0, the tentacle | flops where it fell (`WRIGGLE`: `ACT_IDLE`, until its time is over) | `TRANSFORM_TO_GRUB` |
 | 1, turning into a grub | waits (`TRANSFORM_TO_GRUB_IDLE`) | `START_GRUB` |
-| 2, the grub | keeps away from the player (below) | it asks her to rise as a proxy (step 7, not built) |
-| 3, rising into a proxy | step 7, not built | |
+| 2, the grub | keeps away from the player (below) | it asks her to rise as a proxy ([the proxies](#the-proxies)) |
+| 3, rising into a proxy | morphs, and she makes the proxy in its place | |
 
 - **`CHANGE_MODEL`** (`StartTask`, `0x1039c4c0`): for phases 0 to 2, `MingXiao_baby.mdl` and `MING_XIAO_TENTACLE_HULL` (17). Turning into a grub, `Ming_xiao_tentacle_transform_emitter` plays at its place. For phase 3, `MingXiao_transformation.mdl`, her hull (15) and `Ming_xiao_baby_transform_emitter`.
 - **`CHANGE_PHASE`**: its flopping loop stops (`0x1039f310`, `SND_STOP` on its channel), and the new phase's time is set when it next chooses. It is invincible in every phase but the grub's.
@@ -272,13 +272,14 @@ Leads not acted on:
 - **Invincible from the start.** Its `Spawn` sets `m_bInvincible`, phase 0 and no times. So the tentacle can be struck only as a grub.
 
 **The grub's choice** (`SelectSchedule`, with `SelectIdealState`, `0x1039e310`: alert with an enemy, else idle):
-- **Idle:** `GRUB_IDLE` (`ACT_IDLE` for 5 to 10 s).
+- **Idle:** its phase over and her leave given, it rises ([the proxies](#the-proxies)); else `GRUB_IDLE` (`ACT_IDLE` for 5 to 10 s).
 - **Alert**, in order:
   1. Told to scatter (below): `SCATTER`.
-  2. Its failed-evade time not out: `WANDER`. Nothing sets that time (`MARK_EVADE_FAIL` completes and sets nothing), so this is never chosen.
-  3. The player within 256 units of where it thinks they are: `EVADE`.
-  4. Its hide time out and a roll of 0 to 99 under 50: `HIDE`.
-  5. Else `TAUNT`: it faces the player for 1 to 3 s.
+  2. Its phase over and her leave given: it rises.
+  3. Its failed-evade time not out: `WANDER`. Nothing sets that time (`MARK_EVADE_FAIL` completes and sets nothing), so this is never chosen.
+  4. The player within 256 units of where it thinks they are: `EVADE`.
+  5. Its hide time out and a roll of 0 to 99 under 50: `HIDE`.
+  6. Else `TAUNT`: it faces the player for 1 to 3 s.
 
 **Its conditions** (`GatherConditions`, `0x1039ec10`): `FLEE` with the player within 256 and its failed-evade time out; `PHASE_EXPIRED` with its phase's time over. They interrupt as `scheds.txt` has it: `WRIGGLE` and its wait on `PHASE_EXPIRED`; `GRUB_IDLE` on a new enemy, the sight of them, or `SCATTER`; `EVADE` on the enemy lost or `SCATTER`; `TAUNT` on those or `FLEE`.
 
@@ -338,8 +339,84 @@ Leads not acted on:
 - Spectral Wolves make their victim invincible for a while. That is not modelled.
 - `SelectSchedule` clears the field `+0x5b80` with an enemy. Its use was not found.
 - `SquadNewEnemy` at the handover. OpenBL's handover covers each severed tentacle on its own.
-- Step 7: `RequestProxy`, `TRANSFORM_TO_PROXY` and the proxies in `CoordinateTroops`. Step 8: the regrowth's reconnection and gesture. Step 12: Blood Boil's `FORCED_DEATH` (case `0x156`).
+- Step 8: the regrowth's reconnection and gesture. Step 12: Blood Boil's `FORCED_DEATH` (case `0x156`).
+
+## The proxies
+
+A proxy is another `npc_VMingXiao`, made by her `ProxyGenerator` from a grub of hers. It is a smaller copy of her: template `MingXiaoProxy` (325 health, the sound group `Ming Xiao Proxy`, her equipment), named `Proxy`, `models/character/monster/MIngXiao/MingXiao.mdl`, hating the player (`D_HT` 5), squad and team `MingXiao`. Its tentacle (`m_iTentacleID`) is the grub's, and its `m_hParentMingZhao` is her; she has −1 and none.
+
+**Her leave** (`RequestProxy`, `0x10397b40`, asked through the grub's `0x1039eee0`). She gives it only:
+- once her proxy time (`m_flProxyReadyTimer`) has come;
+- to her severed tentacle for its tentacle.
+
+A tentacle already registered for a proxy (`m_rbProxyRegistered`) is let at once. Otherwise she counts her tentacles with a proxy alive or registered: with any, no; with none, it is registered and let. So **one proxy at a time**: while one is registered or alive, every other grub is refused.
+
+**The rise.** The grub asks as it chooses, its phase over (idle first thing; alert after a scatter it was told). Given leave, it rises where it is if there is room for her (`0x1039ee20`: `IsAreaClear`, mask `0x202400b`, past itself, for her hull with its x and y doubled: 136 by 136 by 100). Without room it goes first where there is:
+- **`TRANSFORM_TO_PROXY_PRE`** (fail schedule `_FAILED`): `TASK_SET_TOLERANCE_DISTANCE` 0; then `FIND_TRANSFORM_PATH` (`RunTask` `0x1039d750`, case `0x150`), one hint a think. A cursor all grubs share (a static, `0x1093bd34`) walks the hint list (head `0x10925450`, next `+0x5d8`; each new hint is put first, `0x102d2e84`, so the map's last comes first) to the next of type 19000 (`+0x5dc`). There is none from the cursor on: the cursor goes back to the head, and the task neither completes nor fails. Otherwise, if that hint has room for her and the navigator finds a way there (`SetGoal`: `GOALTYPE_LOCATION`, `ACT_RUN`, tolerance −1), the task is done. Either way the cursor moves past it. `ch_temple_4` has twelve: `info_hint` `TransformHint`, type 19000, all at z −503. Then `TASK_RUN_PATH` and `TASK_WAIT_FOR_MOVEMENT`, and it chooses again.
+- **`TRANSFORM_TO_PROXY_FAILED`** (its run failing): `ACT_IDLE` played, a 0.5 s wait; then `SCATTER_GRUBS` (her `0x10397e00`) tells each other severed tentacle of hers still alive to scatter from this one's place (`0x1039ef90`, whatever its phase); then 2 to 3 s.
+- **`TRANSFORM_TO_PROXY`** (its own fail schedule, no interrupts):
+  1. `CHANGE_MODEL`: `MingXiao_transformation.mdl`, her hull (15), attack extents 64 by 64 by 32, and `Ming_xiao_baby_transform_emitter`.
+  2. `CHANGE_PHASE`: phase 3, invincible.
+  3. `MORPH` (case `0x14c`). Its `StartTask` makes it think every frame (`m_bForceFrequentThink`). Its `RunTask` sweeps the model's flex controllers in turn. The model has 20: `F01` to `F20`, each driving a flex `frame01` to `frame20` of one mesh. Controller *i* (from 0) is 1 at *i* × 4/(*n* − 1) seconds into the task and falls to 0 that far either side, set by name (`SetFlexWeight`). At 4 s the task is done. A model with at most one controller is done at once.
+  4. `SPAWN_PROXY` (case `0x14e`, `0x1039ef10`): her `SpawnProxy`, then `UTIL_Remove` on the grub, which goes with or without her.
+
+Chosen in phase 3 again, it rises again where it stands if there is room, else `_PRE`. That happens only when the morph is cut short.
+
+**`SpawnProxy`** (`0x10397c70`) needs the grub to be her severed tentacle for its tentacle, and registered. Her `ProxyGenerator` (found once, `0x1093bc54`) makes an NPC at the grub's place, forced (`0x10310cf0`: `MakeNPC(true)`, past its limits). She keeps it as that tentacle's proxy. It faces as the grub did, takes the tentacle and her as its parent, and is changed (`+0x6678`). All its think timers are set to now (`0x102c23f0`), so it thinks at once. Then she hands it her enemy (`0x10397380`), as to a severed tentacle. Its own `Spawn` ran before the tentacle was set, so its first spit is not before her `SpitAttackTime`, not the proxy's.
+
+**A proxy's fight** is hers (`IsProxy`, `0x10398870`, tells them apart), but:
+- **Closing in.** Its `SelectSchedule` (`0x103942b9`), after the chase where it cannot see the player and the pickup (step 9), closes in on them: `CLOSE_DISTANCE`. It neither charges nor keeps its distance.
+  - `CLOSE_DISTANCE`: tolerance 30, `FORCE_RELAXED_ANIMS`, `TASK_GET_DIRECTED_PATH_TO_ENEMY_LKP` 1.0, the run. It fails to `_DIRECT`.
+  - `_DIRECT`: the same to where it last knew the player (`TASK_GET_PATH_TO_ENEMY_LKP`). It fails to `_FAILED`.
+  - `_FAILED`: it faces the player, `ACT_IDLE` for 0.5 to 1 s.
+  - Each is interrupted by her six `CAN_ATTACK` conditions and the spit's.
+- **Its rates** (her `SetActivity` hook, `0x103947b8`): `ProxySpeedXMovement` for `ACT_WALK` and `ACT_RUN`, `ProxySpeedXAttack` for `ACT_MELEE_ATTACK`, `ProxySpeedXGeneral` for the rest, as they are: no 0.1 floor, no tentacle count. Its `movement.wav` starts and stops as hers.
+- **Its spit** waits `ProxySpitAttackTime` (`0x10397f76`).
+- **Its damage** goes to the base as it comes (`0x10395ae6`): it has no tentacles to sever.
+- **Only she** regrows tentacles and coordinates her troops (`NPCThink`, `0x10394bcf` and `0x10394c3e`).
+
+**Blocked by a friend.** `CoordinateTroops`, at her turn for a tentacle with a proxy, looks at that proxy (`0x103999f0`), she having an enemy. It clears her flag and the proxy's (`SetBlockedByFriend`, `0x1039aaf0`, `+0x6750`). Then it takes three ways by their origins, each made unit length with its length kept: d1 from her to the proxy, d2 from her to the player, d3 from the proxy to the player.
+- She is blocked if |d1| < |d2| and d1 · d2 > 0.965: the proxy stands between her and the player.
+- The proxy is blocked if |d1| < |d3| and d1 · d3 < −0.965: she stands between it and the player.
+
+A blocked one's tentacles cannot strike (`CanTentacleAttack`) and it cannot spit. Nothing else writes the flag but her `Spawn`, so a proxy dying while it blocks her leaves her blocked until the next proxy rises ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)).
+
+### A proxy's death
+
+Its killing blow (`Event_Killed`, `0x10395ba0`, its death not begun) calls `Die` (`0x10395c70`). That sets `DIE_PROXY` (hers would be `DIE`), its life state, its death begun (`m_bPlayedDeathAnim`) and `m_bInvincible`. `DIE_PROXY`:
+1. `DONT_INVESTIGATE`, `NO_DIALOG`, `TASK_SET_DYING`;
+2. `PARTICLE_DEATH_PROXY` (her `StartTask`, case `0x15f`): `Ming_xiao_death_proxy_emitter` over its body (`0x102c4310`, attach type 1), and `Ming_xiao_death_proxy_emitter2` at `Bip01 Spine6` (`0x102c42a0`), which does not ship;
+3. `ACT_DIESIMPLE` played (`mingXiao_death`, 71 frames), at its general rate;
+4. `TASK_DIE`, which kills it again.
+
+This second `Event_Killed` tells her (`OnProxyKilled`, `0x10397a50`, through `0x1000be6f`). Her next proxy is not before `ProxyRespawnTime` (by the tentacles she has, at least 0) from now. If the proxy she has for its tentacle is this one, **she has lost that tentacle for good** (`0x10397930`, as for [a severed tentacle's death](#its-death)). Then the base's `Event_Killed` kills it. (Hers, with the console variable at `0x1093b9b4` set, also kills her severed tentacles and proxies: step 10.)
+
+### In OpenBL
+
+OpenBL's code:
+- `sim::ming_xiao_request_proxy`, `ming_xiao_spawn_proxy`, `ming_xiao_proxy_killed` and `ming_xiao_take_killing_blow` (`src/sim/ming_xiao.cpp`). `World::hurt_npc` starts a proxy's death. The proxy's state (its `dying` and killer too) is saved with it.
+- `game::MingXiaoTentacle` runs the rise: its leave, the room, the hints, the morph and the grub's going. `game::MingXiao::spawn_proxy` makes the proxy and hands it her enemy.
+- `game::MingXiao` fights each proxy as her, with `CLOSE_DISTANCE` and `DIE_PROXY`. Its `coordinate` is `CoordinateTroops` with the proxy look.
+- The morph's weights go from the simulation to the renderer as poses do: `game::NpcActions::set_flex`, `NpcActions::Playing::flexes`, `render::EntityState::flexes`, under the face's controllers in `render::CharacterRenderer`.
+- Tests: "Ming Xiao's fight: her rates…", "Ming Xiao's proxies: one at a time…" and "Ming Xiao's grub rises into a proxy…" in `tests/test_ming_xiao.cpp`.
+
+Where OpenBL differs:
+- *OpenBL's,* as the severed tentacle's: the dying proxy keeps 1 hit point and holds its death's last frame until `TASK_DIE`, then `World::kill_npc` kills it. The model has no `.phy`, so no ragdoll.
+- *OpenBL's:* the proxy stands on the floor under the grub's place at once (`Npc::land`).
+- *OpenBL's:* the transformation model's one sequence (`idle`) loops while it morphs.
+- *OpenBL's:* the hint cursor goes back to the head with each new map (the original's static lasts the game) and is not saved.
+- *Inferred:* the hint list is every entity with a hint type, the map's last first.
+- *Inferred:* the run to a hint takes the schedule's tolerance of 0. What the navigator makes of `SetGoal`'s −1 was not read.
+- *Inferred:* the proxy look takes her enemy's place as the player's feet (their origin).
+
+Leads not acted on:
+- Attack extents (`SetAttackExtents`, `CBaseEntity`'s `vt+0x3c`): OpenBL keeps none, for any NPC.
+- `Ming_xiao_baby_transform_emitter` and `Ming_xiao_death_proxy_emitter2` are not in the shipped `particles/`. OpenBL asks for them, so a mod that adds them is shown.
+- The static at `0x1093bd30` next to the hint cursor, in the navigator goal `FIND_TRANSFORM_PATH` builds. Its use was not read.
+- `TASK_SET_DYING` and `TASK_DIE` beyond `Event_Killed`, as for the severed tentacle.
+- The other `IsProxy` call (`0x1039a2b1`) is the developer command `ming_xiao_particle`, which shows one of her effects and passes proxies by. OpenBL has no console.
+- Step 9's pickup comes before `CLOSE_DISTANCE` in the proxy's choice. Step 10's console variable kills the proxies with her.
 
 ## Not built yet
 
-The rest of her fight, in the order it will be built: the proxies (a grub rising into one), the regrowth, the throws (and pickups), her death, her health bar, and the rest (screen shakes, slime trails, Blood Boil's boss schedules).
+The rest of her fight, in the order it will be built: the regrowth, the throws (and pickups), her death, her health bar, and the rest (screen shakes, slime trails, Blood Boil's boss schedules).

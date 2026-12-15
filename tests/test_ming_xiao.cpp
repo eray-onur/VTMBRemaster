@@ -617,6 +617,18 @@ TEST_CASE("Ming Xiao's fight: her rates, her tentacles' blows and their reach") 
     // At least 0.1.
     rules.speed_general = {0.5f, -0.2f};
     CHECK(game::ming_xiao_rate(rules, state, "ACT_IDLE") == doctest::Approx(0.1f));
+    // A proxy's: ProxySpeedX*, as they are.
+    MingXiaoState proxy;
+    proxy.tentacle_id = 2;
+    proxy.connected = 2;
+    rules.proxy_speed_general = 0.05f;
+    rules.proxy_speed_attack = 2.5f;
+    rules.proxy_speed_movement = 3.0f;
+    CHECK(game::ming_xiao_rate(rules, proxy, "ACT_RUN") == doctest::Approx(3.0f));
+    CHECK(game::ming_xiao_rate(rules, proxy, "ACT_WALK") == doctest::Approx(3.0f));
+    CHECK(game::ming_xiao_rate(rules, proxy, "ACT_MELEE_ATTACK") == doctest::Approx(2.5f));
+    CHECK(game::ming_xiao_rate(rules, proxy, "ACT_MELEE_ATTACK_FRONT_LEFT") == doctest::Approx(0.05f));
+    CHECK(game::ming_xiao_rate(rules, proxy, "ACT_IDLE") == doctest::Approx(0.05f));
 
     CHECK(game::ming_xiao_attack_activity(0) == "ACT_MELEE_ATTACK_FRONT_RIGHT");
     CHECK(game::ming_xiao_attack_activity(1) == "ACT_MELEE_ATTACK_FRONT_LEFT");
@@ -1365,4 +1377,339 @@ TEST_CASE("Ming Xiao's fight hands her enemy to each severed tentacle and looks 
     CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) {
               return l.find("is handed the player as its enemy") != std::string::npos;
           }) == 1);
+}
+
+TEST_CASE("Ming Xiao's proxies: one at a time from her proxy time, made by her ProxyGenerator where the grub "
+          "was, and each one's death loses her its tentacle for good") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const MingXiaoRules& r = rules.ming_xiao;
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/ch_temple_4.bsp"));
+    World world(bsp);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.start();
+    Player& player = world.spawn_player();
+    player.unkillable = true;
+    const EntityId id = world.find("MingXiao2").front();
+    auto* ming = dynamic_cast<Npc*>(world.entity(id));
+    REQUIRE(ming);
+    MingXiaoState* state = ming->ming_xiao();
+    REQUIRE(state);
+    world.advance(0.1);
+    game::MingXiao fight(fs);
+    fight.reset("ch_temple_4");
+    // Tentacles 2 and 3 severed (her middle right and middle left).
+    world.hurt_npc(id, r.tentacle_hp_initial, 0, kNoEntity, {false, false, 9, std::nullopt});
+    world.hurt_npc(id, r.tentacle_hp_initial, 0, kNoEntity, {false, false, 8, std::nullopt});
+    fight.update(world);
+    const EntityId g2 = state->severed[2], g3 = state->severed[3];
+    REQUIRE(g2 != kNoEntity);
+    REQUIRE(g3 != kNoEntity);
+    auto* grub2 = dynamic_cast<Npc*>(world.entity(g2));
+    auto* grub3 = dynamic_cast<Npc*>(world.entity(g3));
+    REQUIRE(grub2);
+    REQUIRE(grub3);
+
+    // RequestProxy: not before her proxy time; only her severed tentacle
+    // for its tentacle; the first registered, the rest wait their turn, the
+    // first asks again freely.
+    state->proxy_ready = world.time() + 5.0;
+    CHECK_FALSE(ming_xiao_request_proxy(world, *ming, g2));
+    state->proxy_ready = 0;
+    CHECK_FALSE(ming_xiao_request_proxy(world, *ming, id));
+    CHECK(ming_xiao_request_proxy(world, *ming, g2));
+    CHECK(state->proxy_registered[2]);
+    CHECK_FALSE(ming_xiao_request_proxy(world, *ming, g3));
+    CHECK_FALSE(state->proxy_registered[3]);
+    CHECK(ming_xiao_request_proxy(world, *ming, g2));
+
+    // SpawnProxy: the registered only; ProxyGenerator's npc_VMingXiao,
+    // forced, where the grub is, facing its way, the monster at once.
+    CHECK(ming_xiao_spawn_proxy(world, *ming, *grub3) == kNoEntity);
+    grub2->face(world, 45.0f);
+    const formats::Vec3 at = grub2->position();
+    const EntityId p = ming_xiao_spawn_proxy(world, *ming, *grub2);
+    REQUIRE(p != kNoEntity);
+    auto* proxy = dynamic_cast<Npc*>(world.entity(p));
+    REQUIRE(proxy);
+    REQUIRE(proxy->ming_xiao());
+    CHECK(proxy->classname() == "npc_VMingXiao");
+    CHECK(proxy->targetname() == "Proxy");
+    CHECK(model_of(*proxy).ends_with("/mingxiao.mdl"));
+    CHECK(std::hypot(proxy->position()[0] - at[0], proxy->position()[1] - at[1]) < 1.0f);
+    CHECK(std::remainder(proxy->yaw() - 45.0f, 360.0f) == doctest::Approx(0.0f).epsilon(0.001));
+    CHECK(proxy->ming_transformed());
+    CHECK(proxy->ming_xiao()->proxy());
+    CHECK(proxy->ming_xiao()->tentacle_id == 2);
+    CHECK(proxy->ming_xiao()->parent == id);
+    CHECK(state->proxies[2] == p);
+    const Character* sheet = world.character(p);
+    REQUIRE(sheet);
+    CHECK(hit_points(*sheet) == 325); // MingXiaoProxy's Max_Health.
+    // One alive: the next still waits.
+    CHECK_FALSE(ming_xiao_request_proxy(world, *ming, g3));
+
+    // A proxy's damage is the base's; its killing blow leaves it dying and
+    // invincible, a point kept.
+    CHECK_FALSE(world.hurt_npc(p, 10.0f, 0, player.id()));
+    CHECK(hit_points(*sheet) < 325);
+    CHECK(hit_points(*sheet) > 1);
+    CHECK_FALSE(proxy->ming_xiao()->dying);
+    CHECK_FALSE(world.hurt_npc(p, 400.0f, 0, player.id()));
+    CHECK(hit_points(*sheet) == 1);
+    CHECK(proxy->ming_xiao()->dying);
+    CHECK(proxy->ming_xiao()->played_death_anim);
+    CHECK(proxy->ming_xiao()->killer == player.id());
+    CHECK(proxy->number("invincible") == 1);
+    CHECK_FALSE(world.hurt_npc(p, 400.0f, 0, player.id()));
+    CHECK(hit_points(*sheet) == 1);
+    // Saved mid-death: all of it comes back.
+    {
+        formats::KvNode saved;
+        saved.is_block = true;
+        world.save_state(saved);
+        World again(bsp);
+        again.set_files(&fs);
+        again.set_rules(&rules);
+        again.start();
+        again.load_state(saved);
+        const auto* kept = dynamic_cast<const Npc*>(again.entity(p));
+        REQUIRE(kept);
+        REQUIRE(kept->ming_xiao());
+        CHECK(kept->ming_transformed());
+        CHECK(kept->ming_xiao()->tentacle_id == 2);
+        CHECK(kept->ming_xiao()->parent == id);
+        CHECK(kept->ming_xiao()->dying);
+        CHECK(kept->ming_xiao()->killer == player.id());
+        CHECK(kept->number("invincible") == 1);
+        const auto* her = dynamic_cast<const Npc*>(again.entity(id));
+        REQUIRE(her);
+        REQUIRE(her->ming_xiao());
+        CHECK(her->ming_xiao()->proxies[2] == p);
+        CHECK(her->ming_xiao()->proxy_registered[2]);
+    }
+    // Its second Event_Killed (OnProxyKilled): her next proxy not before
+    // ProxyRespawnTime by the tentacles she has, the tentacle lost for good.
+    const double now = world.time();
+    ming_xiao_proxy_killed(world, *ming, p);
+    CHECK(state->proxy_ready == doctest::Approx(now + std::max(r.proxy_respawn.at(state->connected), 0.0f)));
+    CHECK(state->proxies[2] == kNoEntity);
+    CHECK(state->severed[2] == kNoEntity);
+    CHECK_FALSE(state->proxy_registered[2]);
+    CHECK(state->hit_points[2] == r.tentacle_hp_regrown);
+    // The other's turn, once her proxy time comes.
+    state->proxy_ready = now + 1.0;
+    CHECK_FALSE(ming_xiao_request_proxy(world, *ming, g3));
+    state->proxy_ready = now;
+    CHECK(ming_xiao_request_proxy(world, *ming, g3));
+}
+
+TEST_CASE("Ming Xiao's grub rises into a proxy where there is room for her, morphing for 4 s; the proxy "
+          "closes in, blocks her way or is blocked by her, and dies its own death") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const MingXiaoRules& r = rules.ming_xiao;
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/ch_temple_4.bsp"));
+    World world(bsp);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.start();
+    Player& player = world.spawn_player();
+    player.unkillable = true;
+    const EntityId id = world.find("MingXiao2").front();
+    auto* ming = dynamic_cast<Npc*>(world.entity(id));
+    REQUIRE(ming);
+    MingXiaoState* state = ming->ming_xiao();
+    REQUIRE(state);
+    world.advance(0.1);
+    REQUIRE(world.fire_input(id, "StartTransformation", {}, kNoEntity, kNoEntity));
+    world.advance(2.2);
+    REQUIRE(ming->ming_transformed());
+
+    game::NpcActions actions(fs);
+    game::MingXiao fight(fs);
+    fight.reset("ch_temple_4");
+    game::MingXiaoTentacle tentacles(fs);
+    tentacles.reset("ch_temple_4");
+    tentacles.link(fight);
+    std::mt19937 rng(7);
+    float t = 1.0f;
+    std::vector<std::string> log;
+    std::vector<game::MingXiao::Effect> effects;
+    std::vector<EntityId> frozen;
+    const auto taken = [&](EntityId e) { return std::find(frozen.begin(), frozen.end(), e) != frozen.end(); };
+    const auto run = [&](float seconds) {
+        for (const float end = t + seconds; t < end; t += 1.0f / 60.0f) {
+            world.advance(1.0 / 60.0);
+            fight.update(world, actions, player, t, 1.0f / 60.0f, rng, taken);
+            tentacles.update(world, actions, player, t, 1.0f / 60.0f, rng, taken);
+            actions.update(world, t);
+            for (std::string& line : fight.take_log()) {
+                log.push_back(std::move(line));
+            }
+            for (std::string& line : tentacles.take_log()) {
+                log.push_back(std::move(line));
+            }
+            for (game::MingXiao::Effect& fx : fight.take_effects()) {
+                effects.push_back(std::move(fx));
+            }
+            for (game::MingXiao::Effect& fx : tentacles.take_effects()) {
+                effects.push_back(std::move(fx));
+            }
+        }
+    };
+    const auto said = [&](std::string_view what) {
+        return std::count_if(log.begin(), log.end(),
+                             [&](const std::string& l) { return l.find(what) != std::string::npos; });
+    };
+    const auto all = [&] {
+        std::string s;
+        for (const std::string& l : log) {
+            s += l + "\n";
+        }
+        return s;
+    };
+
+    // The player struck her (her enemy), then her tentacle 2 severed: the
+    // grub takes her enemy too.
+    world.hurt_npc(id, 1.0f, 0, player.id(), {false, false, 2, std::nullopt});
+    world.hurt_npc(id, r.tentacle_hp_initial, 0, player.id(), {false, false, 9, std::nullopt});
+    run(0.2f);
+    const EntityId child = state->severed[2];
+    REQUIRE(child != kNoEntity);
+    auto* severed = dynamic_cast<Npc*>(world.entity(child));
+    REQUIRE(severed);
+    MingXiaoTentacleState* own = severed->ming_xiao_tentacle();
+    REQUIRE(own);
+    // Flopping 4 s, its turn played and waited out, then the grub.
+    for (int i = 0; i < 120 && own->phase != MingXiaoTentacleState::Grub; ++i) {
+        run(0.1f);
+    }
+    INFO(all());
+    REQUIRE(own->phase == MingXiaoTentacleState::Grub);
+
+    // Its grub time out: it asks her (RequestProxy) and rises where it is
+    // if there is room for her, else first runs to a TransformHint that has it.
+    own->phase_expire = world.time();
+    bool rising = false, pre = false;
+    for (int i = 0; i < 200 && !rising; ++i) {
+        run(0.1f);
+        const auto s = tentacles.schedule(child);
+        pre = pre || s == game::MingXiaoTentacle::Sched::TransformToProxyPre;
+        rising = s == game::MingXiaoTentacle::Sched::TransformToProxy;
+    }
+    REQUIRE(rising);
+    CHECK(state->proxy_registered[2]);
+    if (pre) {
+        CHECK(said("runs to a hint with room to rise") >= 1);
+    }
+    CHECK(own->phase == MingXiaoTentacleState::GrubToProxy);
+    CHECK(model_of(*severed).ends_with("mingxiao_transformation.mdl"));
+    CHECK(own->hull == kMingXiaoHull);
+    CHECK(severed->number("invincible") == 1);
+    // Its morph: the transformation model's 20 controllers, F01 to F20, in
+    // turn; at most two at once, their weights summing to 1.
+    run(2.0f);
+    const game::NpcActions::Playing* playing = actions.playing(child);
+    REQUIRE(playing);
+    REQUIRE(playing->flexes.size() == 20);
+    CHECK(playing->flexes.front().first == "F01");
+    CHECK(playing->flexes.back().first == "F20");
+    float sum = 0.0f;
+    int lit = 0;
+    for (const auto& [name, w] : playing->flexes) {
+        CHECK(w >= 0.0f);
+        CHECK(w <= 1.0f);
+        sum += w;
+        lit += w > 0.0f ? 1 : 0;
+    }
+    CHECK(sum == doctest::Approx(1.0f).epsilon(0.001));
+    CHECK(lit >= 1);
+    CHECK(lit <= 2);
+    // 4 s in: the grub gone, her proxy in its place with her enemy.
+    const formats::Vec3 rose = severed->position();
+    run(2.2f);
+    CHECK(severed->removed());
+    CHECK(said("rises as a proxy, and goes") == 1);
+    const EntityId p = state->proxies[2];
+    REQUIRE(p != kNoEntity);
+    auto* proxy = dynamic_cast<Npc*>(world.entity(p));
+    REQUIRE(proxy);
+    REQUIRE(proxy->ming_xiao());
+    CHECK(std::hypot(proxy->position()[0] - rose[0], proxy->position()[1] - rose[1]) < 200.0f);
+    CHECK(said("Proxy is handed the player as its enemy") == 1);
+    run(1.5f);
+    CHECK(fight.fighting(p));
+    CHECK(said("Proxy closes in on the player") + said("Proxy strikes") + said("Proxy spits") >= 1);
+    // A proxy never charges nor keeps its distance.
+    CHECK(said("Proxy charges") == 0);
+    CHECK(said("Proxy keeps her distance") == 0);
+
+    // CoordinateTroops' look at it, at her turn for its tentacle: it
+    // between her and the player blocks her; she between it and the player
+    // blocks it.
+    const formats::Vec3 m = ming->position();
+    float way = 0.0f, best = 0.0f;
+    for (int i = 0; i < 16; ++i) {
+        const float y = static_cast<float>(i) * 22.5f / 57.29577951308232f;
+        const formats::Vec3 from{m[0], m[1], m[2] + 4.0f};
+        const formats::Vec3 to{from[0] + std::cos(y) * 320.0f, from[1] + std::sin(y) * 320.0f, from[2]};
+        const Trace tr = world.trace(from, to, player.mins(), player.maxs(),
+                                     contents::Solid | contents::Window | contents::Grate, id);
+        if (!tr.start_solid && tr.fraction * 320.0f > best) {
+            best = tr.fraction * 320.0f;
+            way = y;
+        }
+    }
+    REQUIRE(best >= 300.0f);
+    const formats::Vec3 d{std::cos(way), std::sin(way), 0.0f};
+    frozen = {p};
+    REQUIRE(player.teleport(world, {m[0] + d[0] * 300.0f, m[1] + d[1] * 300.0f, m[2] + 4.0f}));
+    proxy->place(world, {m[0] + d[0] * 100.0f, m[1] + d[1] * 100.0f, m[2]}, 0.0f);
+    state->coordinate_id = 2;
+    run(0.12f);
+    CHECK(state->blocked_by_friend);
+    CHECK_FALSE(proxy->ming_xiao()->blocked_by_friend);
+    proxy->place(world, {m[0] - d[0] * 100.0f, m[1] - d[1] * 100.0f, m[2]}, 0.0f);
+    state->coordinate_id = 2;
+    run(0.12f);
+    CHECK_FALSE(state->blocked_by_friend);
+    CHECK(proxy->ming_xiao()->blocked_by_friend);
+    frozen.clear();
+
+    // Its killing blow: its death schedule (its effects, its death played),
+    // then dead; she loses tentacle 2 for good, her next proxy not before
+    // ProxyRespawnTime by the tentacles she has.
+    const Character* sheet = world.character(p);
+    REQUIRE(sheet);
+    CHECK_FALSE(world.hurt_npc(p, 1000.0f, 0, player.id()));
+    run(0.05f);
+    CHECK(fight.schedule(p) == game::MingXiao::Sched::DieProxy);
+    CHECK(said("Proxy is dying") == 1);
+    CHECK(std::any_of(effects.begin(), effects.end(), [&](const auto& fx) {
+        return fx.name == "Ming_xiao_death_proxy_emitter" && fx.on == p && fx.tree;
+    }));
+    CHECK(std::any_of(effects.begin(), effects.end(), [&](const auto& fx) {
+        return fx.name == "Ming_xiao_death_proxy_emitter2" && fx.on == p && fx.bone == "Bip01 Spine6";
+    }));
+    CHECK_FALSE(sim::dead(*sheet));
+    run(4.0f);
+    CHECK(sim::dead(*sheet));
+    CHECK(said("Proxy dies") == 1);
+    CHECK(said("has lost tentacle 2 for good") == 1);
+    CHECK(state->proxies[2] == kNoEntity);
+    CHECK(state->severed[2] == kNoEntity);
+    CHECK_FALSE(state->proxy_registered[2]);
+    CHECK(state->proxy_ready > world.time() - 4.0);
+    CHECK(state->proxy_ready <= world.time() + std::max(r.proxy_respawn.at(state->connected), 0.0f));
+    CHECK_FALSE(fight.driving(p));
 }

@@ -822,12 +822,16 @@ std::vector<std::string> CharacterRenderer::hitbox_bones(std::int32_t entity) co
 void CharacterRenderer::apply_flex(Instance& inst, const std::map<std::string, float>& face) const {
     inst.flex_deltas.clear();
     const Model* model = inst.model;
-    if ((flex_controllers_.empty() && face.empty()) || !model || !model->mdl || model->flexes.empty()) {
+    if ((flex_controllers_.empty() && face.empty() && inst.flexes.empty()) || !model || !model->mdl ||
+        model->flexes.empty()) {
         return;
     }
     const auto& mdl = *model->mdl;
     auto controllers = anim::default_flex_controllers(mdl);
     for (const auto& [name, value] : flex_controllers_) {
+        anim::set_flex_controller(mdl, controllers, name, value);
+    }
+    for (const auto& [name, value] : inst.flexes) {
         anim::set_flex_controller(mdl, controllers, name, value);
     }
     for (const auto& [name, value] : face) {
@@ -2720,6 +2724,12 @@ void CharacterRenderer::set_entity_states(const std::vector<EntityState>& states
             if (inst.player && !inst.path.empty()) {
                 inst.player->set_pose_parameter(name, value);
             }
+        }
+        // The simulation's flex controllers: applied with the next blink
+        // check (update_blink).
+        if (state.flexes != inst.flexes) {
+            inst.flexes = state.flexes;
+            inst.flex_dirty = true;
         }
         // Moved away (knocked back): the leaves and box it stands in again.
         const formats::Vec3 at{inst.transform[12], inst.transform[13], inst.transform[14]};

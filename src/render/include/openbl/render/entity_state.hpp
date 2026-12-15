@@ -44,6 +44,9 @@ struct EntityState {
     // NPCs: other pose parameters the simulation sets (Ming Xiao's
     // hit_yaw); one not given keeps the value last given.
     std::vector<std::pair<std::string, float>> poses;
+    // NPCs: flex controllers the simulation sets by name (a grub of Ming
+    // Xiao's morphing into a proxy), under the face's (set_face).
+    std::vector<std::pair<std::string, float>> flexes;
 };
 
 // Which of a body part's `count` models a body value shows, the part's

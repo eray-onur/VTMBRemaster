@@ -116,9 +116,15 @@ struct MingXiaoState {
     float ideal_range = 300;
     double charge_ready = 0;
     bool blocked_by_friend = false;
-    // m_iCoordinateTentacleID: CoordinateTroops' turn. m_bPlayedDeathAnim.
+    // m_iCoordinateTentacleID: CoordinateTroops' turn. m_bPlayedDeathAnim:
+    // the killing blow taken, the death schedule begun (Die, 0x10395c70).
     int coordinate_id = 0;
     bool played_death_anim = false;
+    // Dying (the life state Die sets: its death schedule plays out, and
+    // its second Event_Killed kills it), and who struck the killing blow.
+    // A proxy's only, so far (her own death: not built yet).
+    bool dying = false;
+    EntityId killer = kNoEntity;
     // m_LastHitGroup (CBaseCombatCharacter's, +0x1594): the hit group the
     // last traced blow on her met. Of all the NPCs only her damage code
     // reads it, so OpenBL keeps it here.
@@ -217,6 +223,38 @@ MingXiaoTentacleHurt ming_xiao_tentacle_take_damage(World& world, Npc& npc, floa
 // its hit points TentacleHPRegrown; its next blow not before 10 s from now;
 // regrown 1 s from now (the regrowth and its gesture: not built yet).
 void ming_xiao_tentacle_lost(World& world, Npc& ming, int tentacle);
+
+// The maker of her proxies (an npc_maker by that name; cached at 0x1093bc54).
+inline constexpr std::string_view kMingProxyMaker = "ProxyGenerator";
+// The hint type a grub goes to to rise into a proxy where there is room
+// (FIND_TRANSFORM_PATH: ch_temple_4's twelve info_hint "TransformHint").
+inline constexpr int kMingTransformHint = 19000;
+// RequestProxy (0x10397b40): may her severed tentacle `grub` rise into a
+// proxy? Her proxy time come (m_flProxyReadyTimer), `grub` the severed
+// tentacle she has for its tentacle, and then yes if it is registered for
+// a proxy already; else only while no tentacle of hers has a proxy alive
+// or registered, and then it is registered.
+bool ming_xiao_request_proxy(World& world, Npc& ming, EntityId grub);
+// SpawnProxy (0x10397c70): `grub` the severed tentacle she has for its
+// tentacle and registered, her ProxyGenerator makes a proxy, forced
+// (0x10310cf0: MakeNPC(true), then put at the grub's place), facing as the
+// grub does: an npc_VMingXiao of her template's line (MingXiaoProxy), the
+// proxy for that tentacle, its tentacle the grub's, its parent her, changed
+// (m_bHasTransformed). Then it thinks at once (vt+0x998) and is handed her
+// enemy (game::MingXiao). The proxy, else kNoEntity.
+EntityId ming_xiao_spawn_proxy(World& world, Npc& ming, Npc& grub);
+// OnProxyKilled (0x10397a50), from a proxy's second Event_Killed: her next
+// proxy not before ProxyRespawnTime by her tentacles (at least 0) from now;
+// and the proxy she has for its tentacle this one, that tentacle lost for
+// good (ming_xiao_tentacle_lost).
+void ming_xiao_proxy_killed(World& world, Npc& ming, EntityId proxy);
+// A proxy's killing blow (CNPC_VMingXiao::Event_Killed, 0x10395ba0, its
+// death not begun): Die (0x10395c70): dying, SCHED_VMING_XIAO_DIE_PROXY,
+// its death begun, invincible. True if this blow began it (*OpenBL's:* its
+// health keeps a point until game::MingXiao's death schedule ends with
+// World::kill_npc, as the tentacle's). World::hurt_npc asks it. (Her own:
+// not built yet.)
+bool ming_xiao_take_killing_blow(World& world, Npc& npc, float points, EntityId attacker);
 
 // Her ideal range (0x103986b0): 400 for each front tentacle connected and
 // 300 for each middle one, over twice their number; 300 with none.

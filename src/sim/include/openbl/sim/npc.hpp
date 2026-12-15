@@ -143,6 +143,8 @@ public:
     std::string morph_model() const;
     // Ming Xiao's change done (m_bHasTransformed, +0x6678: her SET_AS_MONSTER).
     bool ming_transformed() const { return ming_transformed_; }
+    // A proxy of hers is made changed (her SpawnProxy, 0x10397c70).
+    void set_ming_transformed() { ming_transformed_ = true; }
     // Ming Xiao's fight (npc_VMingXiao: her, the double of her change and
     // her proxies; docs/scripting/ming_xiao.md): her tentacles, timers and
     // brood, saved with her. game::MingXiao changes it, on the simulation

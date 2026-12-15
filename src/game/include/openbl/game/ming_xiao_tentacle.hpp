@@ -7,8 +7,10 @@
 // within 256 units (EVADE), else hides behind her or waits facing them
 // (HIDE, TAUNT), and scatters when she comes its way (SCATTER, her
 // CoordinateTroops). Its damage makes it flinch; killed, it dies a moment
-// later and she loses the tentacle for good. Not built yet: its rise into
-// a proxy (her RequestProxy, step 7 of her fight).
+// later and she loses the tentacle for good. Its time as a grub out and her
+// leave given (her RequestProxy: one proxy at a time), it rises into a proxy
+// of hers where there is room for her, going first to a TransformHint that
+// has it: it morphs for 4 s and she makes the proxy in its place.
 //
 // sim::Npc holds its state (sim::MingXiaoTentacleState) and saves it; this
 // runs its schedules on it, on the simulation thread. Nothing else drives
@@ -86,6 +88,9 @@ class MingXiaoTentacle {
         DelayedDie,
         ExplodeDie,
         SimpleDie,
+        TransformToProxy,
+        TransformToProxyPre,
+        TransformToProxyFailed,
     };
     Sched schedule(sim::EntityId id) const;
     // Where it runs to now (its run's goal), if it runs.
@@ -111,6 +116,7 @@ class MingXiaoTentacle {
     static constexpr float kRandomPath = 256.0f;  // SCATTER_RANDOM's TASK_GET_PATH_TO_RANDOM_NODE.
     static constexpr float kCoordinateReach = 128.0f, kCoordinateAhead = 0.25f;
     static constexpr int kSoundLevel = 75; // Its sounds' attenuation 0.8.
+    static constexpr float kMorphTime = 4.0f; // TASK_VMING_XIAO_TENTACLE_MORPH's sweep.
     // OpenBL's (as game::MingXiao's).
     static constexpr float kFreeKnowledge = 2.5f;
     static constexpr float kDiscard = 60.0f;
@@ -139,6 +145,8 @@ class MingXiaoTentacle {
         sim::SoundId flopping = 0;
         bool face = false; // TASKS_FACE_ENEMY set.
         bool dead_seen = false;
+        // MORPH's start; FIND_TRANSFORM_PATH's next look (a think on).
+        float morph_start = 0, next_hint = 0;
     };
 
     void say(const sim::World& world, sim::EntityId id, std::string_view what);
@@ -176,12 +184,35 @@ class MingXiaoTentacle {
     // TASK_DIE, TASK_DIE_IMMEDIATE: its second Event_Killed (OnSeveredTentacleDied
     // on her, then the base's: World::kill_npc).
     void die(sim::World& world, sim::EntityId id, Life& l);
+    // Her RequestProxy for it (0x1039eee0, through its Ming, 0x1039ede0).
+    bool request_proxy(sim::World& world, sim::EntityId id);
+    // Room for her to rise at `at` (0x1039ee20): IsAreaClear for her hull
+    // (MING_XIAO_HULL) twice as wide and as deep, as tall.
+    bool room_to_rise(const sim::World& world, sim::EntityId id, const formats::Vec3& at) const;
+    // TASK_VMING_XIAO_TENTACLE_FIND_TRANSFORM_PATH's look (RunTask 0x1039d750,
+    // case 0x150): the next TransformHint (hint type 19000) from the cursor
+    // all grubs share, taken if it has room and a way; none, nothing yet.
+    std::optional<formats::Vec3> transform_hint(sim::World& world, sim::EntityId id);
+    // TASK_VMING_XIAO_TENTACLE_MORPH (case 0x14c) this frame: true once done.
+    bool morph(sim::World& world, NpcActions& actions, sim::EntityId id, const Life& l, float time);
+    // TASK_VMING_XIAO_TENTACLE_SPAWN_PROXY (case 0x14e, 0x1039ef10): her
+    // SpawnProxy, and it goes.
+    void spawn_proxy(sim::World& world, sim::EntityId id, Life& l);
+    // TASK_VMING_XIAO_TENTACLE_SCATTER_GRUBS (her 0x10397e00): her other
+    // severed tentacles told to scatter from it.
+    void scatter_grubs(sim::World& world, sim::EntityId id);
 
     const vfs::GameFileSystem& files_;
     std::optional<NavGraph> graph_;
     MingXiao* ming_ = nullptr;
     std::map<sim::EntityId, Life> lives_;
     std::map<sim::EntityId, formats::Vec3> handed_; // Her enemy handed over, not yet taken.
+    // The map's hints (CAI_Hint's list: each new one put first, so the
+    // map's last first), read once a map, with their types; FIND_TRANSFORM_PATH's
+    // cursor in it (0x1093bd34, a static all grubs share; -1 the head).
+    std::vector<std::pair<sim::EntityId, int>> hints_;
+    bool hints_read_ = false;
+    int hint_cursor_ = -1;
     std::vector<MingXiao::Effect> effects_;
     std::vector<std::string> log_;
 };

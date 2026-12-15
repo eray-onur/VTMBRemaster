@@ -125,6 +125,12 @@ std::optional<sim::MeleeWeapon> weapon_of(const sim::Rules& rules, const std::st
 
 float ming_xiao_rate(const sim::MingXiaoRules& rules, const sim::MingXiaoState& state,
                      std::string_view activity) {
+    // A proxy's (0x103947b8): its own, as they are.
+    if (state.proxy()) {
+        return movement_activity(activity)      ? rules.proxy_speed_movement
+               : activity == "ACT_MELEE_ATTACK" ? rules.proxy_speed_attack
+                                                : rules.proxy_speed_general;
+    }
     const sim::MingXiaoRules::Scaled& s = movement_activity(activity)      ? rules.speed_movement
                                           : activity == "ACT_MELEE_ATTACK" ? rules.speed_attack
                                                                            : rules.speed_general;
@@ -198,6 +204,7 @@ void MingXiao::reset(std::optional<NavGraph> graph) {
     graph_ = std::move(graph);
     changes_.clear();
     fights_.clear();
+    handed_.clear();
     locked_nodes_.clear();
     melee_.reset();
     spit_.reset();
@@ -390,21 +397,74 @@ void MingXiao::severed(sim::World& world, sim::Npc& ming, int tentacle, bool mad
     log_.push_back(name_of(ming) + "'s tentacle " + std::to_string(tentacle) + " is severed");
 }
 
-void MingXiao::coordinate(sim::World& world, sim::Npc& ming) {
+void MingXiao::coordinate(sim::World& world, sim::Npc& ming, const Fight& f, const sim::Player& player) {
     // CoordinateTroops (0x10399610, her think's, not a proxy's): this
     // think's tentacle (m_iCoordinateTentacleID): its severed tentacle, if
     // there is one, looked at (0x103998d0: game::MingXiaoTentacle), then its
-    // proxy (0x103999f0: not built yet); then the next tentacle's turn.
+    // proxy (0x103999f0); then the next tentacle's turn.
     sim::MingXiaoState* state = ming.ming_xiao();
     if (!state || state->proxy()) {
         return;
     }
     const int i = std::clamp(state->coordinate_id, 0, sim::kMingTentacles - 1);
-    const sim::EntityId severed = state->severed[static_cast<std::size_t>(i)];
+    const auto slot = static_cast<std::size_t>(i);
+    const sim::EntityId severed = state->severed[slot];
     if (const sim::Entity* t = world.entity(severed); tentacles_ && t && !t->removed()) {
         tentacles_->coordinate(world, ming.id(), severed);
     }
+    // Its proxy, she having an enemy (GetEnemy): neither she nor it blocked
+    // by a friend (SetBlockedByFriend, 0x1039aaf0); then by their places
+    // (origins; the player's, their feet): she is when it is nearer her than
+    // the player is and within the cone of her way to them (the cosine over
+    // 0.965), it is when it is nearer her than the player is to it and its
+    // way from her turns back along its way to them (under -0.965). Nothing
+    // else clears the flag (docs/ORIGINAL_ISSUES.md).
+    auto* proxy = dynamic_cast<sim::Npc*>(world.entity(state->proxies[slot]));
+    if (proxy && !proxy->removed() && proxy->ming_xiao() && f.enemy && !player.dead()) {
+        sim::MingXiaoState* its = proxy->ming_xiao();
+        const bool was = state->blocked_by_friend;
+        const auto way = [](const formats::Vec3& from, const formats::Vec3& to, float& length) {
+            formats::Vec3 v{to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+            length = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+            if (length > 0.0f) {
+                v = {v[0] / length, v[1] / length, v[2] / length};
+            }
+            return v;
+        };
+        const auto dot = [](const formats::Vec3& a, const formats::Vec3& b) {
+            return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        };
+        float to_proxy = 0, to_enemy = 0, proxy_to_enemy = 0;
+        const formats::Vec3 d1 = way(ming.position(), proxy->position(), to_proxy);
+        const formats::Vec3 d2 = way(ming.position(), player.feet(), to_enemy);
+        const formats::Vec3 d3 = way(proxy->position(), player.feet(), proxy_to_enemy);
+        state->blocked_by_friend = to_proxy < to_enemy && dot(d1, d2) > kBlockedCone;
+        its->blocked_by_friend = to_proxy < proxy_to_enemy && dot(d1, d3) < -kBlockedCone;
+        if (state->blocked_by_friend != was) {
+            say(world, ming.id(),
+                state->blocked_by_friend ? "is blocked by her proxy" : "is no longer blocked");
+        }
+        world.touch();
+    }
     state->coordinate_id = i + 1 >= sim::kMingTentacles ? 0 : i + 1;
+}
+
+sim::EntityId MingXiao::spawn_proxy(sim::World& world, sim::Npc& ming, sim::Npc& grub) {
+    // SpawnProxy (0x10397c70): the proxy made (sim::ming_xiao_spawn_proxy),
+    // then her enemy handed over as she has one (0x10397380, as to a
+    // severed tentacle: UpdateEnemyMemory, SetEnemy, COND_NEW_ENEMY).
+    const sim::EntityId proxy = sim::ming_xiao_spawn_proxy(world, ming, grub);
+    if (proxy == sim::kNoEntity) {
+        return proxy;
+    }
+    if (const auto fight = fights_.find(ming.id());
+        fight != fights_.end() && fight->second.enemy && world.player()) {
+        handed_[proxy] = world.player()->feet();
+    }
+    const sim::MingXiaoTentacleState* own = grub.ming_xiao_tentacle();
+    log_.push_back(name_of(ming) + "'s tentacle " + std::to_string(own ? own->tentacle_id : -1) +
+                   " rises as a proxy");
+    return proxy;
 }
 
 void MingXiao::ensure_moves(const sim::Entity& e, Fight& f) {
@@ -545,6 +605,16 @@ void MingXiao::gather(sim::World& world, sim::Player& player, sim::EntityId id, 
         flat(at, feet) < sim::npc_hull(*e).maxs[0] + 32.0f && std::abs(at[2] - feet[2]) < 72.0f;
     const bool sees = !player.dead() && (hates_player(*e) || f.provoked) && ((a && a->sees) || touching);
     f.new_enemy = false;
+    // Her enemy handed to a proxy as it was made.
+    if (const auto h = handed_.find(id); h != handed_.end()) {
+        if (!f.enemy && !player.dead()) {
+            f.new_enemy = true;
+            f.enemy = true;
+            f.known = h->second;
+            say(world, id, "is handed the player as its enemy");
+        }
+        handed_.erase(h);
+    }
     if (sees) {
         if (!f.enemy) {
             f.new_enemy = true; // COND_NEW_ENEMY.
@@ -680,12 +750,16 @@ bool MingXiao::interrupted(const Fight& f) const {
     case Sched::ChaseLkpFailed:
     case Sched::HoldDistance:
     case Sched::HoldDistanceFailed:
+    case Sched::CloseDistance:
+    case Sched::CloseDistanceDirect:
+    case Sched::CloseDistanceFailed:
         return attack;
     case Sched::TentacleAttack:
     case Sched::Charge:
     case Sched::HitInHead:
     case Sched::HitInTentacle:
     case Sched::Spit:
+    case Sched::DieProxy:
         return false;
     }
     return false;
@@ -718,7 +792,11 @@ MingXiao::Sched MingXiao::select(sim::World& world, const sim::Player& player, s
     if (f.occluded) {
         return Sched::ChaseLkp;
     }
-    // (Then a prop to pick up, and a proxy's closing in: not built yet.)
+    // (Then a prop to pick up: her throws, not built yet.) A proxy closes in
+    // on the player (0x103942b9), neither charging nor keeping its distance.
+    if (state->proxy()) {
+        return Sched::CloseDistance;
+    }
     // Cornered (ming_xiao_charge, 1): the enemy within 120 units, the
     // charge when it is due again (m_flChargeReadyTime: ChargeResetTimeNormal
     // on, Desperate with fewer than three tentacles); not due and helpless,
@@ -801,7 +879,11 @@ void MingXiao::begin(sim::World& world, NpcActions& actions, sim::Player& player
                                              "waits, with no room",
                                              "reels from a blow to the head",
                                              "reels from a lost tentacle",
-                                             "spits"};
+                                             "spits",
+                                             "closes in on the player",
+                                             "closes in on the player directly",
+                                             "waits, no way to the player",
+                                             "is dying"};
     if (s != f.sched || s == Sched::TentacleAttack || s == Sched::HitInTentacle || s == Sched::HitInHead ||
         s == Sched::Spit) {
         say(world, id, kNames[static_cast<int>(s)]);
@@ -844,10 +926,45 @@ void MingXiao::begin(sim::World& world, NpcActions& actions, sim::Player& player
     }
     case Sched::ChaseLkpFailed:
     case Sched::HoldDistanceFailed:
+    case Sched::CloseDistanceFailed:
         // TASKS_FACE_ENEMY, ACT_IDLE, TASK_WAIT 0.5, TASK_WAIT_RANDOM 0.5.
         loop(world, actions, id, f, "ACT_IDLE", time);
         f.until = time + 0.5f + uniform(rng, 0.0f, 0.5f);
         return;
+    case Sched::CloseDistance:
+    case Sched::CloseDistanceDirect:
+        // TASK_SET_TOLERANCE_DISTANCE 30, FORCE_RELAXED_ANIMS (the run);
+        // CLOSE_DISTANCE's TASK_GET_DIRECTED_PATH_TO_ENEMY_LKP 1.0 (where the
+        // player was going), _DIRECT's TASK_GET_PATH_TO_ENEMY_LKP (where
+        // they were); TASK_RUN_PATH, TASK_WAIT_FOR_MOVEMENT.
+        f.goal = f.known;
+        if (s == Sched::CloseDistance && graph_) {
+            f.goal = graph_->directed_point(world, id, f.known, f.known_velocity, kCloseAhead);
+        }
+        if (!f.goal) {
+            say(world, id, "finds no way toward the player");
+            fail(world, actions, player, id, f, time, rng);
+        }
+        return;
+    case Sched::DieProxy: {
+        // DONT_INVESTIGATE, NO_DIALOG, TASK_SET_DYING; then
+        // TASK_VMING_XIAO_PARTICLE_DEATH_PROXY (her StartTask's case 0x15f):
+        // Ming_xiao_death_proxy_emitter over its body (0x102c4310, attach
+        // type 1) and Ming_xiao_death_proxy_emitter2 at Bip01 Spine6
+        // (0x102c42a0; its definition is not in the shipped particles/);
+        // TASK_PLAY_SEQUENCE ACT_DIESIMPLE at its rate, held at its end
+        // until TASK_DIE (OpenBL's, as the severed tentacle's).
+        effects_.push_back({"Ming_xiao_death_proxy_emitter", id, true, kProxyDeathSeconds});
+        effects_.push_back(
+            {"Ming_xiao_death_proxy_emitter2", id, false, kProxyDeathSeconds, "Bip01 Spine6", std::nullopt});
+        const float rate = set_activity(world, id, f, "ACT_DIESIMPLE");
+        const auto info = actions.sequence(world, id, "ACT_DIESIMPLE");
+        f.until = time;
+        if (info && actions.play(world, id, {"ACT_DIESIMPLE"}, time, 1.0f, false, rate)) {
+            f.until = time + info->duration / rate;
+        }
+        return;
+    }
     case Sched::HoldDistance: {
         // TASK_WAIT_FINISH_SET 1, _ADD_RANDOM 2; her ideal range and up to
         // 50 more (DIST:MINGXIAO_IDEAL_RANGE, TASK_ADD_SPECIAL_DISTANCE_ACCUM_RND);
@@ -939,6 +1056,12 @@ void MingXiao::fail(sim::World& world, NpcActions& actions, sim::Player& player,
     case Sched::HoldDistance:
         begin(world, actions, player, id, f, Sched::HoldDistanceFailed, time, rng);
         return;
+    case Sched::CloseDistance:
+        begin(world, actions, player, id, f, Sched::CloseDistanceDirect, time, rng);
+        return;
+    case Sched::CloseDistanceDirect:
+        begin(world, actions, player, id, f, Sched::CloseDistanceFailed, time, rng);
+        return;
     default:
         // (The base's SCHED_FAIL: OpenBL's, a choice again.)
         f.sched = Sched::None;
@@ -1009,7 +1132,7 @@ void MingXiao::strike(sim::World& world, const sim::Player& player, sim::EntityI
 }
 
 std::optional<bool> MingXiao::run_to(sim::World& world, NpcActions& actions, sim::EntityId id, Fight& f,
-                                     const formats::Vec3& goal, float time, float dt) {
+                                     const formats::Vec3& goal, float tolerance, float time, float dt) {
     sim::Entity* e = world.entity(id);
     if (!e) {
         return std::nullopt;
@@ -1022,8 +1145,7 @@ std::optional<bool> MingXiao::run_to(sim::World& world, NpcActions& actions, sim
     f.walk.rate = f.rate;
     const sim::MingXiaoRules rules = world.rules() ? world.rules()->ming_xiao : sim::MingXiaoRules{};
     f.walk.turn_rate = rules.turn_speed_normal * 10.0f;
-    const auto there =
-        npc_walk_to(world, actions, graph(), *e, f.walk, goal, "ACT_RUN", kChaseTolerance, time, dt);
+    const auto there = npc_walk_to(world, actions, graph(), *e, f.walk, goal, "ACT_RUN", tolerance, time, dt);
     if (there && !*there) {
         // A run that gets nowhere fails (OpenBL's: the original's navigator
         // gives up on a blocked way).
@@ -1161,7 +1283,7 @@ void MingXiao::run(sim::World& world, NpcActions& actions, sim::Player& player, 
                 return;
             }
         }
-        const auto there = run_to(world, actions, id, f, *f.goal, time, dt);
+        const auto there = run_to(world, actions, id, f, *f.goal, kChaseTolerance, time, dt);
         if (!there) {
             say(world, id,
                 f.step == 0 ? "finds no way to where she could see the player"
@@ -1185,9 +1307,34 @@ void MingXiao::run(sim::World& world, NpcActions& actions, sim::Player& player, 
     }
     case Sched::ChaseLkpFailed:
     case Sched::HoldDistanceFailed:
+    case Sched::CloseDistanceFailed:
         face();
         if (time >= f.until) {
             finish();
+        }
+        return;
+    case Sched::CloseDistance:
+    case Sched::CloseDistanceDirect: {
+        if (!f.goal) {
+            finish();
+            return;
+        }
+        const auto there = run_to(world, actions, id, f, *f.goal, kCloseTolerance, time, dt);
+        if (!there) {
+            say(world, id, "finds no way on toward the player");
+            fail(world, actions, player, id, f, time, rng);
+            return;
+        }
+        if (*there) {
+            loop(world, actions, id, f, "ACT_IDLE", time);
+            finish();
+        }
+        return;
+    }
+    case Sched::DieProxy:
+        // TASK_DIE: its second Event_Killed.
+        if (time >= f.until) {
+            die_proxy(world, id, f);
         }
         return;
     case Sched::HoldDistance: {
@@ -1226,6 +1373,38 @@ void MingXiao::run(sim::World& world, NpcActions& actions, sim::Player& player, 
         }
         return;
     }
+}
+
+void MingXiao::die_proxy(sim::World& world, sim::EntityId id, Fight& f) {
+    // Its second Event_Killed (0x10395ba0, its death begun): her
+    // OnProxyKilled (0x10397a50: her next proxy not before ProxyRespawnTime
+    // by her tentacles from now; the proxy she has for its tentacle this
+    // one, that tentacle lost for good), then the base's.
+    f.sched = Sched::None;
+    f.dead_seen = true;
+    f.fighter.stop();
+    f.walk = {};
+    if (f.movement != 0) {
+        world.stop_sound(f.movement);
+        f.movement = 0;
+    }
+    auto* npc = dynamic_cast<sim::Npc*>(world.entity(id));
+    const sim::MingXiaoState* state = npc ? npc->ming_xiao() : nullptr;
+    if (!state) {
+        return;
+    }
+    if (auto* ming = dynamic_cast<sim::Npc*>(world.entity(state->parent));
+        ming && !ming->removed() && ming->ming_xiao()) {
+        const int i = state->tentacle_id;
+        const bool its = i >= 0 && i < sim::kMingTentacles &&
+                         ming->ming_xiao()->proxies[static_cast<std::size_t>(i)] == id;
+        sim::ming_xiao_proxy_killed(world, *ming, id);
+        if (its) {
+            say(world, ming->id(), "has lost tentacle " + std::to_string(i) + " for good");
+        }
+    }
+    world.kill_npc(id, state->killer);
+    say(world, id, "dies");
 }
 
 void MingXiao::event(sim::World& world, const sim::Player& player, sim::EntityId id, Fight& f,
@@ -1461,7 +1640,7 @@ std::vector<NpcBlow> MingXiao::update(sim::World& world, NpcActions& actions, si
     for (const sim::EntityId id : world.find_by_class("npc_VMingXiao")) {
         const auto* npc = dynamic_cast<const sim::Npc*>(world.entity(id));
         if (!npc || npc->removed() || npc->transform_double() || !npc->ming_transformed() ||
-            fights_.contains(id) || !npc->ming_xiao() || npc->ming_xiao()->proxy()) {
+            fights_.contains(id) || !npc->ming_xiao()) {
             continue;
         }
         Fight f;
@@ -1508,6 +1687,17 @@ std::vector<NpcBlow> MingXiao::update(sim::World& world, NpcActions& actions, si
             say(world, id, "dies");
             continue;
         }
+        // A proxy's death begun (Die, 0x10395c70: SetSchedule(DIE_PROXY)),
+        // whatever it was doing; it plays out alone.
+        if (const auto* own = dynamic_cast<const sim::Npc*>(e);
+            own && own->ming_xiao() && own->ming_xiao()->dying) {
+            if (f.sched != Sched::DieProxy) {
+                f.forced = Sched::None;
+                begin(world, actions, player, id, f, Sched::DieProxy, time, rng);
+            }
+            run(world, actions, player, id, f, time, dt, rng, blows);
+            continue;
+        }
         if (e->hidden() || e->think_disabled()) {
             continue;
         }
@@ -1552,7 +1742,7 @@ std::vector<NpcBlow> MingXiao::update(sim::World& world, NpcActions& actions, si
         if (time >= f.next_think) {
             f.next_think = time + kThink;
             if (auto* npc = dynamic_cast<sim::Npc*>(e)) {
-                coordinate(world, *npc);
+                coordinate(world, *npc, f, player);
             }
             gather(world, player, id, f, time, rng);
             world.perception().set_fighting(id, f.state == State::Combat);

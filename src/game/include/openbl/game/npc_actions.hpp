@@ -176,6 +176,9 @@ public:
         // Xiao's hit_yaw), kept as an entity keeps them, from one sequence
         // to the next.
         std::vector<std::pair<std::string, float>> poses;
+        // Flex controllers set on it by name (Source's SetFlexWeight: a grub
+        // of Ming Xiao's morphing into a proxy), kept as the poses are.
+        std::vector<std::pair<std::string, float>> flexes;
     };
     // The way NPC `id` travels in what it plays now (a loop started anew
     // travels forward again).
@@ -183,6 +186,8 @@ public:
     // A pose parameter of what NPC `id` plays now and after it, until its
     // actions end (as set_move_yaw: nothing while it idles unplayed).
     void set_pose(sim::EntityId id, std::string_view name, float value);
+    // A flex controller of what NPC `id` plays now and after it, as set_pose.
+    void set_flex(sim::EntityId id, std::string_view name, float value);
     // Null: its idle.
     const Playing* playing(sim::EntityId id) const;
     bool busy(sim::EntityId id) const { return actors_.count(id) != 0; }

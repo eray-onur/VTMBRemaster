@@ -606,6 +606,8 @@ private:
         bool posed = false; // The skinning holds its pose (no animation, or updated once).
         std::vector<float> flex_deltas; // Per flex slot: position and normal offsets (2 float4); empty when no flex is active.
         std::map<std::string, float> face; // set_face()'s controllers.
+        // EntityState::flexes, as last given: under the face's.
+        std::vector<std::pair<std::string, float>> flexes;
         std::optional<std::array<float, 3>> view_target; // set_view_target()'s.
         // The up of each eye as it looks, in its bone's space (apply_eyelids);
         // empty while it has no view target. flex_dirty: changed since applied.
