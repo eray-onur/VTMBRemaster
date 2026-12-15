@@ -3,6 +3,7 @@
 
 #include "openbl/formats/mdl.hpp"
 #include "openbl/formats/path.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 
@@ -12,6 +13,7 @@
 #include <cstdlib>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace openbl::sim {
@@ -997,6 +999,16 @@ void Player::move(World& world, const UserCommand& given, float dt) {
         popped_ = false;
     }
     push_props(world, cmd);
+    // What it ran into starts to be touched (a ghoul croucher wakes:
+    // docs/scripting/ghoul_crouchers.md#waking); the rest stop.
+    for (const EntityId e : touching_) {
+        if (std::find(touched_.begin(), touched_.end(), e) == touched_.end()) {
+            if (auto* npc = dynamic_cast<Npc*>(world.entity(e)); npc && !npc->removed()) {
+                npc->start_touch(world, id());
+            }
+        }
+    }
+    touched_ = std::exchange(touching_, {});
     world.update_touches();
 }
 
@@ -1308,6 +1320,10 @@ void Player::slide(World& world, float dt) {
         }
         if (t.fraction == 1) {
             return;
+        }
+        if (t.entity >= 0 && std::find(touching_.begin(), touching_.end(), static_cast<EntityId>(t.entity)) ==
+                                 touching_.end()) {
+            touching_.push_back(static_cast<EntityId>(t.entity));
         }
         time -= time * t.fraction;
         if (count >= static_cast<int>(planes.size())) {

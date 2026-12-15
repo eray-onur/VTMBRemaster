@@ -612,6 +612,8 @@ void World::advance(double seconds) {
     // What the NPCs saw since the last step, into their squads' memories,
     // before anything reads them (openbl/sim/squads.hpp).
     squads_.advance(*this);
+    // The ghoul crouchers' thinks, and the news their squads give them.
+    advance_ghoul_crouchers(*this);
     const double end = time_ + std::max(seconds, 0.0);
     for (std::size_t step = 0; step < kMaxStepsPerAdvance; ++step) {
         double think_time = std::numeric_limits<double>::infinity();
@@ -1257,6 +1259,13 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker) {
         } else {
             points = 0;
         }
+    }
+    // A ghoul croucher (CNPC_VGhoulCroucher::OnTakeDamage_Alive, 0x1037bc90):
+    // disturbed by whoever struck it, and out of its pose at once, with no
+    // get-out (docs/scripting/ghoul_crouchers.md#waking).
+    if (auto* npc = dynamic_cast<Npc*>(e); npc && npc->ghoul_croucher()) {
+        npc->disturb(*this, attacker);
+        npc->croucher_exited(*this);
     }
     note_struck(id);
     if (points > 0) {

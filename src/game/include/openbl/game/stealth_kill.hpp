@@ -32,7 +32,10 @@ public:
     // The player (body model `player_model`, holding a weapon whose
     // animations are `weapon`'s: "FISTS") takes `victim`: both placed, both
     // sides started. False (nothing done) if either model lacks its side
-    // (`weapon` and `weapon` + "S" are both tried).
+    // (`weapon` and `weapon` + "S" are both tried), or (refused()) the
+    // victim's way into the grapple refuses it: a burning ghoul croucher,
+    // which burns the player instead (sim::Npc::enter_grapple; its
+    // OnGrappleBegin fires otherwise).
     bool start(sim::World& world, NpcActions& actions, sim::Player& player, const std::string& player_model,
                sim::EntityId victim, std::string_view weapon, float time);
     // Each frame: what the player's body plays (by activity name: the
@@ -44,6 +47,8 @@ public:
     std::optional<Body> update(sim::World& world, float time);
     bool active() const { return victim_ != sim::kNoEntity; }
     sim::EntityId victim() const { return victim_; }
+    // The last start() refused by its victim.
+    bool refused() const { return refused_; }
     // The victim, once, when the attacker's sequence has ended: the caller
     // kills it (it stays as its own sequence left it).
     sim::EntityId take_killed() { return std::exchange(killed_, sim::kNoEntity); }
@@ -67,6 +72,7 @@ private:
 
     NpcActions& models_;
     sim::EntityId victim_ = sim::kNoEntity, killed_ = sim::kNoEntity;
+    bool refused_ = false;
     float yaw_ = 0, started_ = 0, duration_ = 0, shot_from_ = 0, shot_to_ = 0;
     Body body_;
     std::string attacker_sequence_, victim_sequence_;

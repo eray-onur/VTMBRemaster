@@ -4,11 +4,14 @@
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/disciplines.hpp"
+#include "openbl/sim/env_particle.hpp"
 #include "openbl/sim/player.hpp"
+#include "openbl/sim/squads.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/sim/zombie.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <random>
@@ -65,13 +68,48 @@ Npc::Npc(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
     }
     if (zombie_class(classname())) {
         set_value("additionalequipment", "item_w_zombie_fists");
-        for (const char* key : {"pl_investigate", "pl_criminal_flee", "pl_criminal_attack", "pl_supernatural_flee",
-                                "pl_supernatural_attack"}) {
+        for (const char* key : {"pl_investigate", "pl_criminal_flee", "pl_criminal_attack",
+                                "pl_supernatural_flee", "pl_supernatural_attack"}) {
             set_value(key, "999999");
         }
         if (value("ZombieAIType").empty()) {
             set_value("ZombieAIType", "0");
         }
+    }
+    if (ghoul_croucher_class(classname())) {
+        // CNPC_VGhoulCroucher::Spawn (0x1037b040) and NPCInit (0x1037b290),
+        // whatever the map says: its template by its keys; disturbed, the
+        // stalker's model and the ghoul claws, else the crouching woman's
+        // and a knife, its inventory emptied first (Inventory_Destroy: the
+        // map's alternateequipment goes too); its hatred of the player
+        // (AddClassRelationship CLASS_PLAYER D_HT 10, after the base read
+        // the map's player_reaction into the same class relationship), and
+        // no notice taken of the player's crimes or supernatural displays.
+        Croucher c;
+        c.disturbed = c.exited = std::atoi(std::string(value("disturbed")).c_str()) != 0;
+        c.burning = std::atoi(std::string(value("on_fire")).c_str()) != 0;
+        set_value("stattemplate", c.burning     ? "MalkMansionStalkerBurning"
+                                  : c.disturbed ? "MalkMansionStalker"
+                                                : "MalkMansionCroucher");
+        set_value("model",
+                  c.disturbed
+                      ? "models/character/npc/unique/Malkavian_mansion/Stalker/stalker.mdl"
+                      : "models/character/npc/unique/Malkavian_mansion/Stalker_Female/stalker_female.mdl");
+        set_value("additionalequipment", c.disturbed ? "item_w_claws_ghoul" : "item_w_knife");
+        set_value("alternateequipment", "");
+        set_value("player_reaction", "D_HT 10");
+        for (const char* key : {"pl_investigate", "pl_criminal_flee", "pl_criminal_attack",
+                                "pl_supernatural_flee", "pl_supernatural_attack"}) {
+            set_value(key, "999999");
+        }
+        croucher_ = c;
+    }
+}
+
+void Npc::spawn(World& world) {
+    Entity::spawn(world);
+    if (croucher_) {
+        croucher_->unaware = std::uniform_int_distribution<int>(0, 3)(world.sound_rng()); // RandomInt(0, 3).
     }
 }
 
@@ -370,6 +408,14 @@ bool Npc::input(World& world, std::string_view name, std::string_view parameter,
             return true;
         }
     }
+    // A ghoul croucher's ScriptHide and ScriptUnhide (0x1037c1c0,
+    // 0x1037c2f0) hide and show its fire with it; its own are every
+    // entity's (Entity::common_input).
+    if (croucher_ && croucher_->fire != kNoEntity &&
+        (formats::iequals(name, "ScriptHide") || formats::iequals(name, "ScriptUnhide"))) {
+        world.fire_input(croucher_->fire, name, "", activator, id());
+        return false;
+    }
     const bool setup = formats::iequals(name, "SetupPatrolType"), follow = formats::iequals(name, "FollowPatrolPath");
     if (!setup && !follow && !formats::iequals(name, "ClearPatrolPath")) {
         return false;
@@ -499,6 +545,15 @@ void Npc::save_state(formats::KvNode& out) const {
         formats::add_value(out, "blood_dying", blood_boss_.dying ? "1" : "0");
         formats::add_number(out, "blood_hits", blood_boss_.hits);
     }
+    if (croucher_) {
+        formats::KvNode& c = formats::add_block(out, "croucher");
+        formats::add_value(c, "disturbed", croucher_->disturbed ? "1" : "0");
+        formats::add_value(c, "exited", croucher_->exited ? "1" : "0");
+        formats::add_number(c, "unaware", croucher_->unaware);
+        formats::add_number(c, "next_touch_burn", croucher_->next_touch_burn);
+        formats::add_value(c, "fire_made", croucher_->fire_made ? "1" : "0");
+        formats::add_number(c, "fire", croucher_->fire);
+    }
     if (patrol_) {
         formats::KvNode& p = formats::add_block(out, "patrol");
         formats::add_value(p, "type", std::to_string(patrol_->type));
@@ -536,6 +591,17 @@ void Npc::load_state(World& world, const formats::KvNode& in) {
     blood_boss_.activated = formats::value_of(in, "blood_activated") == "1";
     blood_boss_.dying = formats::value_of(in, "blood_dying") == "1";
     blood_boss_.hits = in.find("blood_hits") ? static_cast<int>(formats::number_of(in, "blood_hits")) : 0;
+    // A save from before the crouchers keeps what the map and its spawn gave.
+    if (const formats::KvNode* c = formats::block_of(in, "croucher"); c && croucher_) {
+        croucher_->disturbed = formats::value_of(*c, "disturbed") == "1";
+        croucher_->exited = formats::value_of(*c, "exited") == "1";
+        croucher_->unaware = static_cast<int>(formats::number_of(*c, "unaware"));
+        croucher_->next_touch_burn = formats::number_of(*c, "next_touch_burn");
+        croucher_->fire_made = formats::value_of(*c, "fire_made") == "1";
+        croucher_->fire =
+            croucher_->fire_made ? static_cast<EntityId>(formats::number_of(*c, "fire")) : kNoEntity;
+        croucher_->next_think = 0;
+    }
     // A save from before NPCs were stood on the floor has those that never
     // moved up where the map has them.
     if (formats::value_of(in, "settled").empty() && position() == origin()) {
@@ -627,6 +693,155 @@ void Npc::notify_normal(World& world) {
     const Trace t = world.trace({p[0], p[1], p[2] + 18.0f}, p, hull.mins, hull.maxs, mask, id());
     if (!t.start_solid && t.fraction < 1.0f) {
         place(world, t.end, yaw());
+    }
+}
+
+bool ghoul_croucher_class(std::string_view classname) {
+    return formats::iequals(classname, "npc_VGhoulCroucher");
+}
+
+namespace {
+
+// Alive, shown and thinking.
+bool thinking_npc(World& world, EntityId id) {
+    const Entity* e = world.entity(id);
+    if (!e || e->removed() || e->hidden() || e->think_disabled() || !npc_character_class(e->classname())) {
+        return false;
+    }
+    const Character* c = world.character(id);
+    return c && !dead(*c);
+}
+
+// BurnPlayer (0x1037c090): `damage` points of DMG_BURN from the croucher.
+// (It also sets each of the player's hitboxes alight for 5 seconds,
+// BurnHitbox, 0x1032f770: fire OpenBL does not draw.)
+void burn_player(World& world, EntityId croucher, float damage) {
+    if (Player* p = world.player()) {
+        p->hurt(world, damage, damage_bits::Burn, croucher);
+    }
+}
+
+} // namespace
+
+void Npc::disturb(World& world, EntityId activator) {
+    if (!croucher_ || croucher_->disturbed) {
+        return;
+    }
+    croucher_->disturbed = true;
+    croucher_->exited = false;
+    const bool by_player = world.player() && activator == world.player()->id();
+    fire_output(world, by_player ? "OnDisturbedByPlayer" : "OnDisturbed", activator);
+    world.touch();
+}
+
+void Npc::croucher_exited(World& world) {
+    if (croucher_ && !croucher_->exited) {
+        croucher_->exited = true;
+        world.touch();
+    }
+}
+
+void Npc::start_touch(World& world, EntityId other) {
+    if (!croucher_) {
+        return;
+    }
+    const Player* p = world.player();
+    const bool player = p && other == p->id();
+    if (!player && !thinking_npc(world, other)) {
+        return;
+    }
+    disturb(world, other);
+    if (croucher_->burning && player && world.time() > croucher_->next_touch_burn) {
+        croucher_->next_touch_burn = world.time() + 5.0;
+        burn_player(world, id(), 5.0f);
+    }
+}
+
+void Npc::victim_hit_by_me(World& world, EntityId victim) {
+    if (croucher_ && croucher_->burning && world.player() && victim == world.player()->id()) {
+        burn_player(world, id(), 10.0f);
+    }
+}
+
+bool Npc::enter_grapple(World& world, EntityId partner) {
+    if (croucher_ && croucher_->burning && world.player() && partner == world.player()->id()) {
+        burn_player(world, id(), 10.0f);
+        return false;
+    }
+    // EnterGrappleState (0x1026cdc0). (The base first applies the damage
+    // records it holds for the grapple, +0x65b4: not read.)
+    fire_output(world, "OnGrappleBegin", partner);
+    return true;
+}
+
+void Npc::croucher_think(World& world) {
+    if (!croucher_ || world.time() < croucher_->next_think) {
+        return;
+    }
+    croucher_->next_think = world.time() + 0.1;
+    Croucher& c = *croucher_;
+    if (c.burning && !c.fire_made) {
+        // Its NPCInit's fire (CreateParticle, 0x100fbc90, at the world's
+        // origin, then attached to its body's bones: attach type Tree),
+        // hidden while it is. Made at its first think, not as it spawns,
+        // so that the entities made while playing keep their places in
+        // the saves made before.
+        c.fire_made = true;
+        const EntityId fire = world.create({{"classname", "env_particle"},
+                                            {"particle_definition", "la_malkavian_4_ghoul_body_fire_emitter"},
+                                            {"origin", "0 0 0"},
+                                            {"angles", "0 0 0"},
+                                            {"active", "0"},
+                                            {"attach_type", "1"}});
+        world.spawn(fire);
+        world.fire_input(fire, "SetParent", "!activator", id(), id());
+        world.fire_input(fire, "TurnOn", "", id(), id());
+        if (hidden()) {
+            world.fire_input(fire, "ScriptHide", "", id(), id());
+        }
+        croucher_->fire = fire;
+    }
+    // Its NPCThink (0x1037b3f0): the fire's rate by the player's distance
+    // (m_flPlayerDist, 20000 without a player): whole within 200 units,
+    // down to a tenth at 600 and beyond (SetRateScale, 0x100fb980).
+    const auto* fire = croucher_->fire != kNoEntity
+                           ? dynamic_cast<const EnvParticle*>(world.entity(croucher_->fire))
+                           : nullptr;
+    if (!croucher_->burning || !fire || fire->removed()) {
+        return;
+    }
+    float distance = 20000.0f;
+    if (const Player* p = world.player()) {
+        const formats::Vec3 a = position(), b = p->feet();
+        distance = std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) +
+                             (a[2] - b[2]) * (a[2] - b[2]));
+    }
+    const float rate = std::max(1.0f - std::clamp((distance - 200.0f) / 400.0f, 0.0f, 1.0f), 0.1f);
+    if (rate != fire->rate_scale()) {
+        char text[32];
+        std::snprintf(text, sizeof text, "%.9g", rate);
+        world.fire_input(croucher_->fire, "SetRateScale", text, id(), id());
+    }
+}
+
+void advance_ghoul_crouchers(World& world) {
+    // SquadNewEnemy, for each enemy new to a squad: its listed members in
+    // their order.
+    for (const Squads::News& news : world.squads().news()) {
+        for (const EntityId member : world.squads().listed(news.squad)) {
+            auto* npc = dynamic_cast<Npc*>(world.entity(member));
+            if (npc && npc->unaware() && thinking_npc(world, member)) {
+                npc->disturb(world, member);
+            }
+        }
+    }
+    // (By index: its fire is an entity made in the loop.)
+    const std::vector<EntityId>& npcs = world.ids_of<Npc>();
+    for (std::size_t i = 0; i < npcs.size(); ++i) {
+        auto* npc = static_cast<Npc*>(world.entity(npcs[i]));
+        if (npc->ghoul_croucher() && !npc->removed() && !npc->think_disabled()) {
+            npc->croucher_think(world);
+        }
     }
 }
 

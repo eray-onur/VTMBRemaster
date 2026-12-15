@@ -214,6 +214,7 @@ void Squads::report_seen(EntityId npc, EntityId enemy, const formats::Vec3& at, 
 }
 
 void Squads::advance(World& world) {
+    news_.clear();
     if (members_.size() < world.entity_count()) {
         members_.resize(world.entity_count());
     }
@@ -264,6 +265,7 @@ void Squads::advance(World& world) {
                                        [&](const SquadEnemy& e) { return e.enemy == s.enemy; });
                 if (it == memory.end()) {
                     memory.push_back({s.enemy, s.at, s.velocity, s.time, s.time});
+                    news_.push_back({squads_[m.squad].name, s.enemy});
                     continue;
                 }
                 const float dx = s.at[0] - it->known[0], dy = s.at[1] - it->known[1],
@@ -308,6 +310,7 @@ void Squads::advance(World& world) {
 void Squads::clear() {
     squads_.clear();
     members_.clear();
+    news_.clear();
 }
 
 void Squads::save_state(formats::KvNode& out) const {

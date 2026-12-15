@@ -21,6 +21,7 @@ add_library(openbl_game
     npc_patrols.cpp
     npc_places.cpp
     followers.cpp
+    ghoul_crouchers.cpp
     npc_voices.cpp
     anim_events.cpp
     andrei.cpp

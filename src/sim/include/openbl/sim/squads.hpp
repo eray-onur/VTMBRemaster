@@ -94,6 +94,15 @@ public:
     // `squadname` (squad classes only: ReadyNPC), the dead and the removed
     // leave, the reports are merged and the memories refreshed.
     void advance(World& world);
+    // The enemies the last advance put in a squad's memory for the first
+    // time, in the order merged (a member's report of an enemy its squad
+    // did not remember): the news SquadNewEnemy (0x103161a0) gives every
+    // member (docs/scripting/ghoul_crouchers.md#waking).
+    struct News {
+        std::string squad;
+        EntityId enemy = kNoEntity;
+    };
+    const std::vector<News>& news() const { return news_; }
     void clear();
     void save_state(formats::KvNode& out) const;
     // Null (a save from before squads): every NPC joins as when made.
@@ -125,6 +134,7 @@ private:
 
     std::vector<Squad> squads_;   // Made in order, kept for the map's life.
     std::vector<Member> members_; // By entity id.
+    std::vector<News> news_;
 };
 
 } // namespace openbl::sim

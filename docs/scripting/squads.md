@@ -61,6 +61,7 @@ Squads follow [decision 7 of the architecture](../ARCHITECTURE.md): the result d
   - The dead and the removed leave.
   - The reports are merged into the memories.
   - The memories are refreshed: the 2.5 s of true positions, and the 60 s and death discards.
+  - The enemies new to a squad's memory are kept as that step's news (`Squads::news`), for `SquadNewEnemy`.
 
   No NPC's update writes what another's reads.
 - **One step behind.** A member learns of a squadmate's sighting at the next step, 1/60 s later. That is well inside the original's own think intervals.
@@ -78,6 +79,7 @@ What each controller does with it:
   - Its squad's news makes the player its new enemy ("learns of the player from its squad").
   - `COND_SQUAD_SEE_ENEMY` interrupts its idle, alert, last-known-place chase and waits.
   - Its occluded choice takes `ChaseSquad` (`SCHED_TROIKA_CHASE_ENEMY_SQUAD`: tolerance 24, a run at the player; failing, `ChaseFailed`).
+- **Ghoul crouchers** (`sim::advance_ghoul_crouchers`, [ghoul_crouchers.md](ghoul_crouchers.md#waking)): an enemy new to its squad's memory disturbs an undisturbed croucher of that squad (`SquadNewEnemy`). Undisturbed, it reports nothing: it senses nothing.
 - **Zombies:** a hating zombie takes the player for its enemy when its squad remembers them, reports what it sees, and reports a strike.
 - **Unseen cameras** (`sim::NpcCamera`, [cameras](cameras.md)): a hating camera takes the player for its enemy when it sees them or its squad remembers them, fires `OnFoundPlayer`, and reports what it sees. Cameras join their squads with the NPCs, in id order. An `npc_VCameraSecurity` sees through its security camera, once that has spotted the player ([cameras](cameras.md#its-unseen-camera)).
 - **Not in squads:** the first creation, `game::Tzimisce` (its class never joins).
@@ -130,7 +132,7 @@ Who makes one oblivious:
 Each of these needs gameplay OpenBL has not built yet.
 
 - **A neutral member given an enemy.** `SquadNewEnemy` (`0x103161a0`) hands the enemy to every listed member that does not see it, whatever its disposition. What a neutral NPC does with it is not read ([cameras](cameras.md#leads-not-built)): `sp_giovanni_2a`'s `MainHall_Guards` and `sp_giovanni_3`'s `Zombies2` share a squad with a camera that hates the player.
-- **Other `SquadNewEnemy` callers.** The ghoul croucher's `GatherConditions` (`0x1037b570`) once it is disturbed (`m_bWasDisturbed`, +0x6666; an undisturbed one given `COND_NEW_ENEMY` calls `OnDisturbed`, `0x1037b6e0`), in `la_malkavian_2` to `_4`'s squads. Ming Xiao (`0x10397380`, from `0x1039777e` and `0x10397d72`) gives her enemy to a tentacle and passes it to her squad. The dog (`0x10374e50`), in no shipped map. The croucher's waking, Ming Xiao's fight and the dog are not built; the shared memory already wakes a croucher's squadmates with it.
+- **Other `SquadNewEnemy` callers.** Ming Xiao (`0x10397380`, from `0x1039777e` and `0x10397d72`) gives her enemy to a tentacle and passes it to her squad. The dog (`0x10374e50`), in no shipped map. Neither is built. (The ghoul croucher's, from its `GatherConditions`, is: [ghoul_crouchers.md](ghoul_crouchers.md#waking).)
 - **Blocked doors.** A member that finds a door blocked (`m_hBlockedDoor`, +0x5d28; `m_hCondHitByDoor`, +0x5d2c) tells its squad, unless the squad has that door already (`0x1027de00`, `0x1027dfb0`: marks of 5 or 20 s). The squad keeps the door 15 s (+0x70 and +0x74; set at `0x10316660`, read at `0x103166b0`), and paths through it cost -2, impassable, to every member (`0x102984a0`); `0x102b7370` checks it for condition 0x59. OpenBL's NPCs open doors (`open_for`, `npc_walk`'s door ahead) but have no blocked door.
 - **Comfort.** An idle NPC, every 0.2 to 0.4 s (`0x102b1a20`), finds the nearest character within 1024 units on the comfort list (`CBaseCombatCharacter::AddToComfortList`, `0x10323630`, from a hit with `AddToComfort`, `0x101de95d`: Berserk's on humans). If that one is in no squad or in the NPC's, and fewer than 3 comfort it (+0xe94), the count goes up and `COND_COMFORT` (0x27) leads to `SCHED_TROIKA_COMFORT` (0x12f). Comforting is not built.
 - **The ManBat's minions** (`0x1038fc80`, from `0x1038cc61`): once, the Sheriff's ManBat (`npc_VManBat`, `la_ventruetower_3`) finds its living `ManBat_Minion`s, made by an `npc_maker` of `ManBat Squad`, gives each a relationship (`0x10332ca0`, disposition 2, priority 10) to the ManBat's +0x628c, and cuts it off from the squad. The ManBat's fight is not built.

@@ -904,8 +904,10 @@ void Perception::sense(World& world) {
         }
         // Oblivious, it neither looks nor listens (CAI_BaseNPC::PerformSensing
         // leaves its senses alone, 0x1026e55a): what it sensed last stands.
+        // Nor does an undisturbed ghoul croucher, whose GatherConditions
+        // (0x1037b570) gathers nothing of its own (docs/scripting/ghoul_crouchers.md).
         const auto* npc = dynamic_cast<const Npc*>(world.entity(id));
-        const bool senses = !npc || !npc->oblivious();
+        const bool senses = !npc || (!npc->oblivious() && !npc->unaware());
         if (senses) {
             a.sees = p && sees_player(world, id);
             if (a.sees) {

@@ -3,6 +3,7 @@
 #include "openbl/anim/animation.hpp"
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/path.hpp"
+#include "openbl/sim/npc.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -49,6 +50,7 @@ bool StealthKillAnimation::start(sim::World& world, NpcActions& actions, sim::Pl
     sim::Entity* e = world.entity(victim);
     const sim::Character* them = world.character(victim);
     const sim::Character* me = player.character();
+    refused_ = false;
     if (!e || !them || !me || active()) {
         return false;
     }
@@ -65,6 +67,11 @@ bool StealthKillAnimation::start(sim::World& world, NpcActions& actions, sim::Pl
         }
     }
     if (!mine || !theirs) {
+        return false;
+    }
+    // StartGrappleAttack (0x10328df0, type 3): the victim's way in first.
+    if (auto* npc = dynamic_cast<sim::Npc*>(e); npc && !npc->enter_grapple(world, player.id())) {
+        refused_ = true;
         return false;
     }
     // Both on one origin, the player turned to the victim and the victim

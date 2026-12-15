@@ -108,17 +108,26 @@ StealthKillTarget find_stealth_victim(World& world, const Player& player, float 
     out.victim = id;
     // IsValidStealthKillTarget (CAI_BaseNPCTroika's): alive, not in a
     // conversation, not invincible, idle, and neither seeing nor hearing
-    // the player (COND_SEE_PLAYER, COND_HEAR_PLAYER).
-    if (dead(*them) || e->hidden() || e->number("invincible") != 0) {
+    // the player (COND_SEE_PLAYER, COND_HEAR_PLAYER). An undisturbed ghoul
+    // croucher's (0x1037bbc0) asks none of it: always.
+    if (dead(*them) || e->hidden()) {
         out.refusal = StealthKillRefusal::NotKillable;
         return out;
     }
-    const Perception& perception = world.perception();
-    const Awareness* a = perception.awareness(id);
-    const bool noticed = a && (a->sees || (a->heard_player_at >= 0 && world.time() - a->heard_player_at < 1.0));
-    if (noticed || perception.alert(id) || (busy && busy(id))) {
-        out.refusal = StealthKillRefusal::Aware;
-        return out;
+    const auto* npc = dynamic_cast<const Npc*>(e);
+    if (!(npc && npc->unaware())) {
+        if (e->number("invincible") != 0) {
+            out.refusal = StealthKillRefusal::NotKillable;
+            return out;
+        }
+        const Perception& perception = world.perception();
+        const Awareness* a = perception.awareness(id);
+        const bool noticed =
+            a && (a->sees || (a->heard_player_at >= 0 && world.time() - a->heard_player_at < 1.0));
+        if (noticed || perception.alert(id) || (busy && busy(id))) {
+            out.refusal = StealthKillRefusal::Aware;
+            return out;
+        }
     }
     // Behind it, inside the deaf arc, unless it is oblivious (0x101be3fa:
     // held by a power, or by a script that cannot be interrupted); and
@@ -126,7 +135,6 @@ StealthKillTarget find_stealth_victim(World& world, const Player& player, float 
     // again).
     const int sneaking = me->trait("Sneaking").value_or(0);
     const formats::Vec3 at = e->position();
-    const auto* npc = dynamic_cast<const Npc*>(e);
     if (!(npc && npc->oblivious()) && !in_deaf_arc(sk, sneaking, player.feet(), at, e->yaw())) {
         out.refusal = StealthKillRefusal::NotBehind;
         return out;

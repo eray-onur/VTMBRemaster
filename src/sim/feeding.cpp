@@ -7,6 +7,7 @@
 
 #include "openbl/formats/path.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/sound.hpp"
 #include "openbl/sim/world.hpp"
@@ -166,6 +167,12 @@ FeedAttempt attempt_feed(World& world, Player& player, EntityId victim, bool fig
             return FeedAttempt::Resisted;
         }
     }
+    // StartGrappleAttack (0x10328df0): the victim's way into the grapple
+    // first (OnGrappleBegin), which a burning ghoul croucher refuses.
+    if (auto* npc = dynamic_cast<Npc*>(world.entity(victim));
+        npc && !npc->enter_grapple(world, player.id())) {
+        return FeedAttempt::Refused;
+    }
     // FeedBegin: the histories' bonus or penalty.
     player.begin_feeding(world, victim, feed_bonus(*me, *them, theirs));
     // StartGrappleAttack's criminal act (1), then Feed's (3, supernatural 2)
@@ -182,6 +189,10 @@ FeedAttempt seductive_feed(World& world, Player& player, EntityId victim) {
     }
     if (dead(*them) || player.feeding() != kNoEntity || player.vomiting()) {
         return FeedAttempt::NotFeedable;
+    }
+    if (auto* npc = dynamic_cast<Npc*>(world.entity(victim));
+        npc && !npc->enter_grapple(world, player.id())) {
+        return FeedAttempt::Refused; // (StartGrappleAttack's, as attempt_feed.)
     }
     player.begin_feeding(world, victim, feed_bonus(*me, *them, template_of(world, victim)), true);
     return FeedAttempt::Fed;

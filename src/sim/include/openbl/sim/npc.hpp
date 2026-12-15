@@ -28,7 +28,10 @@ public:
     // itself up as it spawns, whatever its keys say (CNPC_VZombie's Spawn
     // and NPCInit, 0x103df170 and 0x103defc0): its fists
     // (item_w_zombie_fists), and no notice taken of the player's crimes or
-    // supernatural displays (the five pl_ levels at 999999).
+    // supernatural displays (the five pl_ levels at 999999). So does a
+    // ghoul croucher (CNPC_VGhoulCroucher's, 0x1037b040 and 0x1037b2d0;
+    // docs/scripting/ghoul_crouchers.md): its template and its model by its
+    // fire and its sex, its claws or knife, its hatred of the player.
     Npc(EntityId id, formats::BspEntityPairs kv);
 
     // How many times it has been struck (every hit that reaches its
@@ -112,6 +115,8 @@ public:
     // Its follower_type's distances (rules.txt's Npc_Follower_Info).
     FollowerType follower_type(const World& world) const;
 
+    // A ghoul croucher rolls its unaware pose (its Spawn, 0x1037b040).
+    void spawn(World& world) override;
     // Stood on the floor under it as it starts (the maps place nearly all
     // of them some units up: docs/scripting/movement.md#npcs-start-on-the-floor).
     void activate(World& world) override;
@@ -167,6 +172,49 @@ public:
     void notify_small(World& world);
     void notify_normal(World& world);
 
+    // A ghoul croucher (npc_VGhoulCroucher, CNPC_VGhoulCroucher;
+    // docs/scripting/ghoul_crouchers.md). Undisturbed, it crouches in its
+    // madness and senses nothing; disturbed, it gets out of it and fights.
+    struct Croucher {
+        bool disturbed = false;     // m_bWasDisturbed (+0x6666): its "disturbed" key, then OnDisturbed.
+        bool exited = false;        // m_bUnawareExited (+0x6667): out of its unaware pose, or struck.
+        bool burning = false;       // m_bSpawnBurning (+0x6665): its "on_fire" key.
+        int unaware = 0;            // m_nUnawareType (+0x6668): its pose, 0 to 3, rolled as it spawns.
+        double next_touch_burn = 0; // m_flNextTouchBurnTime (+0x666c).
+        // Its fire (m_hBurningParticle, +0x6670): an env_particle on its
+        // body, made at its first think (kNoEntity: none yet, or none).
+        EntityId fire = kNoEntity;
+        bool fire_made = false;
+        double next_think = 0; // Its NPCThink's next (CAI_BaseNPCTroika, 0x10292de0).
+    };
+    bool ghoul_croucher() const { return croucher_.has_value(); }
+    const Croucher* croucher() const { return croucher_ ? &*croucher_ : nullptr; }
+    // Undisturbed: its madness (SCHED_VGHOUL_CROUCHER_UNAWARE).
+    bool unaware() const { return croucher_ && !croucher_->disturbed; }
+    // OnDisturbed (0x1037b6e0): once only, disturbed and still to get out of
+    // its pose; OnDisturbedByPlayer when `activator` is the player, else
+    // OnDisturbed, `activator` and itself the caller. (Its hatred of the
+    // player, which it then adds, it has had since it spawned.)
+    void disturb(World& world, EntityId activator);
+    // Its get-out played (TASK_VGHOUL_CROUCHER_PLAY_UNAWARE_EXIT_ACTIVITY),
+    // or its model has none: it fights from now on.
+    void croucher_exited(World& world);
+    // Something starts to touch it (StartTouch, 0x1037bf60): the player, or
+    // an NPC, disturbs it; one burning burns the player that touches it,
+    // at most every 5 seconds.
+    void start_touch(World& world, EntityId other);
+    // A blow of its lands on `victim`, blocked or not (OnVictimHitByMe,
+    // 0x1037be80): one burning burns the player for 10.
+    void victim_hit_by_me(World& world, EntityId victim);
+    // Taken into a grapple by `partner` (CAI_BaseNPCTroika's, 0x102b5c00:
+    // a feed, a seductive feed, a stealth kill): OnGrappleBegin, `partner`
+    // the activator. A burning croucher refuses the player (0x1037b500):
+    // it burns them for 10 instead, and false.
+    bool enter_grapple(World& world, EntityId partner);
+    // Its think, from World::advance: its fire made at the first; burning,
+    // the fire's rate by the player's distance, every 0.1 s.
+    void croucher_think(World& world);
+
     void save_state(formats::KvNode& out) const override;
     void load_state(World& world, const formats::KvNode& in) override;
 
@@ -195,6 +243,7 @@ private:
     bool transform_double_ = false;
     BloodBoss blood_boss_;
     double small_at_ = -1; // When it was last made small (this+0x6674).
+    std::optional<Croucher> croucher_; // A ghoul croucher's; none for every other class.
 };
 
 // TweakParam ("SQUAD stern"; InputTweakParam, 0x1029ea40), every NPC's, the
@@ -224,5 +273,15 @@ bool tzimisce_creation_class(std::string_view classname);
 // npc_VTzimisceHeadClaw: its second (creation2_full.mdl), the Hollywood
 // warrens and la_bradbury_2 (docs/scripting/tzimisce.md#the-second-creation).
 bool tzimisce_headclaw_class(std::string_view classname);
+// npc_VGhoulCroucher: the Malkavian mansion's ghouls (la_malkavian_2 to _4).
+bool ghoul_croucher_class(std::string_view classname);
+
+// The ghoul crouchers' share of World::advance, once its squads have merged
+// their reports: each croucher in the order of the ids (its think every
+// 0.1 s), and SquadNewEnemy (0x103161a0) for the enemies new to a squad's
+// memory: an undisturbed croucher listed in that squad takes it for its new
+// enemy, which its GatherConditions (0x1037b570) answers with OnDisturbed,
+// itself the activator.
+void advance_ghoul_crouchers(World& world);
 
 } // namespace openbl::sim

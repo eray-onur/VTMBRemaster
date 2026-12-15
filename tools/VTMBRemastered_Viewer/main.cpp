@@ -46,6 +46,7 @@
 #include "openbl/game/npc_owner.hpp"
 #include "openbl/game/npc_places.hpp"
 #include "openbl/game/followers.hpp"
+#include "openbl/game/ghoul_crouchers.hpp"
 #include "openbl/game/npc_voices.hpp"
 #include "openbl/game/andrei.hpp"
 #include "openbl/game/andrei_blood.hpp"
@@ -1153,6 +1154,7 @@ public:
         andrei_blood_.reset();
         andrei_blood_fx_.clear(); // (The map's particles are new.)
         zombies_.reset();
+        crouchers_.reset();
         grab_view_held_ = false;
         boss_bars_.reset();
         floaters_.reset();
@@ -1174,7 +1176,7 @@ public:
             const auto* npc = dynamic_cast<const sim::Npc*>(simulation_->entity(id));
             return chang_.busy(id) || andrei_.busy(id) || andrei_blood_.busy(id) || still_speaking_ == id ||
                    discipline_victims_.held(id) || stealth_kill_.victim() == id ||
-                   (npc && npc->transform_start() >= 0);
+                   (npc && npc->transform_start() >= 0) || crouchers_.driving(id);
         });
         // Andrei's beast and the Chang brothers pick their own schedules
         // first at the end of each of the melee's
@@ -1194,7 +1196,7 @@ public:
             return talking(id) || (p && p->feeding() == id) || feed_animation_.victim() == id ||
                    stealth_kill_.victim() == id || discipline_victims_.held(id) ||
                    discipline_victims_.possessed(id) || scripted_.possessed(id) || choreo_.held(id) ||
-                   andrei_blood_.busy(id);
+                   andrei_blood_.busy(id) || crouchers_.driving(id);
         });
         // NPCs fighting, talking, fed on, being killed or held by a power do
         // not react to the player's acts; nor those in a script that cannot
@@ -1204,7 +1206,7 @@ public:
             return npc_combat_.fighting(id) || talking(id) || (p && p->feeding() == id) ||
                    feed_animation_.victim() == id || stealth_kill_.victim() == id ||
                    discipline_victims_.held(id) || discipline_victims_.possessed(id) ||
-                   scripted_.shielded(id) || andrei_blood_.busy(id);
+                   scripted_.shielded(id) || andrei_blood_.busy(id) || crouchers_.driving(id);
         });
         // A scripted_sequence that does not override takes no NPC that
         // fights, flees, talks or is held (CanPlaySequence).
@@ -2007,7 +2009,11 @@ public:
             }
             if (!stealth_kill_.start(*simulation_, npc_actions_, player, body_model_, stealth_target_, prefix,
                                      fight_clock_)) {
-                std::cout << "stealth kill: no " << prefix << " animations\n";
+                if (stealth_kill_.refused()) {
+                    std::cout << "stealth kill: refused (a burning croucher)\n";
+                } else {
+                    std::cout << "stealth kill: no " << prefix << " animations\n";
+                }
                 return false;
             }
             std::cout << "stealth kill: " << simulation_->entity(stealth_target_)->targetname() << " ("
@@ -4363,6 +4369,9 @@ private:
         if (headclaw && !played.empty()) {
             tzimisce_headclaw_.interrupt(id);
         }
+        if (!played.empty()) {
+            crouchers_.interrupt(id); // (A ghoul croucher's madness is over.)
+        }
         if (killed && characters_ && simulation_->entity(id)->number("cantdropweapons") == 0) {
             characters_->set_weapon(static_cast<std::int32_t>(id), {}); // Dropped.
         }
@@ -4631,6 +4640,7 @@ private:
         std::uint32_t seen = 0;
         std::optional<CharacterEffect> fx;
         bool stopping = false; // Turned off: its particles finishing.
+        bool hidden = false;   // Its entity hidden: running, undrawn.
     };
     std::map<sim::EntityId, ScriptedParticle> scripted_particles_;
     // Torches lit in characters' hands (update_torch_flames), by holder:
@@ -5052,8 +5062,16 @@ private:
             if (!sp.fx && !removed && e->on() && e->starts() != sp.seen) {
                 sp.seen = e->starts();
                 sp.fx = start_scripted_particle(*e, time);
+                sp.hidden = false; // (A new effect is drawn.)
             }
             if (sp.fx) {
+                // SetRateScale as it changes (a ghoul croucher's fire, by
+                // the player's distance), and ScriptHide.
+                sp.fx->rate = e->rate_scale();
+                if (sp.hidden != e->hidden()) {
+                    sp.hidden = e->hidden();
+                    particles_->set_hidden(sp.fx->index, sp.hidden);
+                }
                 place_effect(*sp.fx);
             } else if (removed) {
                 scripted_particles_.erase(found);
@@ -7674,6 +7692,9 @@ private:
                 if (headclaw && !played.empty()) {
                     tzimisce_headclaw_.interrupt(id);
                 }
+                if (!played.empty()) {
+                    crouchers_.interrupt(id);
+                }
             }
             if (killed && !werewolf && (!zombie || game::Zombies::ragdolls(*e))) {
                 if (characters_) {
@@ -8230,6 +8251,13 @@ private:
                 std::cout << "zombie: " << line << "\n";
             }
             lap("npcs: zombies");
+            // The ghoul crouchers' madness (docs/scripting/ghoul_crouchers.md).
+            crouchers_.update(*simulation_, npc_actions_, time,
+                              [this](sim::EntityId id) { return zombie_taken(id); });
+            for (const std::string& line : crouchers_.take_log()) {
+                std::cout << "croucher: " << line << "\n";
+            }
+            lap("npcs: crouchers");
             // The rats (docs/scripting/animals.md): they run from the player
             // and from shots.
             rats_.update(
@@ -8709,7 +8737,8 @@ private:
                      (p && p->feeding() == id) || e->think_disabled();
             f.talking = talking(id);
             f.fighting = npc_combat_.fighting(id) || zombies_.driving(id) || werewolf_.driving(id) ||
-                         tzimisce_.driving(id) || tzimisce_headclaw_.driving(id) || andrei_blood_.busy(id);
+                         tzimisce_.driving(id) || tzimisce_headclaw_.driving(id) || andrei_blood_.busy(id) ||
+                         crouchers_.driving(id);
             // (What an NPC plays at its interesting place is no reaction.)
             f.visiting = places_.driving(id);
             f.reacting = npc_reactions_.handling(id) || rats_.driving(id) || (npc_actions_.reacting(id) && !f.visiting);
@@ -8849,6 +8878,7 @@ private:
     // The zombies (docs/scripting/zombies.md), and the view while one holds
     // the player: third person, as any grapple is seen.
     game::Zombies zombies_{gfs_};
+    game::GhoulCrouchers crouchers_;
     game::Rats rats_{gfs_};
     game::Werewolf werewolf_{gfs_};
     game::Tzimisce tzimisce_{gfs_};
@@ -9344,8 +9374,12 @@ private:
             return;
         }
         // Every blow that reaches the player, blocked or not, is one more
-        // towards Andrei's roar (MeleeHit's OnVictimHitByMe, 0x10258048).
+        // towards Andrei's roar (MeleeHit's OnVictimHitByMe, 0x10258048),
+        // and a burning ghoul croucher's burns them.
         andrei_.landed(blow.attacker);
+        if (auto* striker = dynamic_cast<sim::Npc*>(simulation_->entity(blow.attacker))) {
+            striker->victim_hit_by_me(*simulation_, player.id());
+        }
         const sim::DefenderReaction reaction = sim::defender_reaction(me->rules().health, roll.margin());
         const formats::Vec3 at = player.feet(), from = e->position();
         const game::StruckSide side = game::struck_side(at, player.facing(), from);

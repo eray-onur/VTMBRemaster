@@ -58,6 +58,7 @@ enum class FeedAttempt {
     NoVictim,    // Nothing to feed on.
     NotFeedable, // Not a victim (dead, drained, "NoBiting"), or the player feeding or vomiting already.
     Resisted,    // It fought the player off (Feed_Attempt_Failed).
+    Refused,     // Its way into the grapple refused it (a burning ghoul croucher, Npc::enter_grapple).
 };
 
 // SeductiveFeed (the characters' Python method, 0x10198150;
