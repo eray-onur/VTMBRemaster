@@ -42,7 +42,7 @@ So a main story comes A times in A + B + 1. Each list goes round in order from i
 Each map wires the same parts:
 
 - **At map load,** a `logic_auto` sends `newscaster` `SetFakeSilence 1` and `SetSoundOverrideEnt tv_prop`.
-- **The TV's `func_button`** (spawnflags 1057, `soundgroup` tv) is pressed in and out:
+- **The TV's `func_button`** (spawnflags 1057, `soundgroup` tv) is pressed in and out. It is a toggle (spawnflag 32) that stays in (`wait` -1), so each use turns it the other way (`CBaseButton::ButtonUse`, `vampire.dll` `0x100c9250`), with its group's switch `on` or `off`:
   - `OnIn` sends `SetFakeSilence 0` and `tv_screen` `ScriptUnhide`. In the pawnshop it also sends `SetSoundOverrideEnt tv_prop`.
   - `OnOut` sends `SetFakeSilence 1` and `ScriptHide`.
 - **`tv_screen`** is a `func_monitor` that starts hidden and shows the `point_camera` `news_camera` ([RENDERING.md](../RENDERING.md#monitors-func_monitor--point_camera)).

@@ -949,6 +949,33 @@ TEST_CASE("Use: buttons") {
     CHECK(calls == std::vector<std::string>{"pressed()", "out()", "locked()"});
 }
 
+TEST_CASE("Use: a toggle button comes back out when used again, one that stays in does not") {
+    // The havens' TVs: spawnflags 1057 (toggle, does not move, use activates),
+    // wait -1. CBaseButton::ButtonUse (vampire.dll 0x100c9250).
+    RecordingScriptHost scripts;
+    World world(map_from(R"(
+{ "classname" "func_button" "targetname" "tv" "wait" "-1" "spawnflags" "1057"
+  "OnPressed" ",,,0,-1,pressed()," "OnIn" ",,,0,-1,on()," "OnOut" ",,,0,-1,off()," }
+{ "classname" "func_button" "targetname" "once" "wait" "-1" "spawnflags" "1025"
+  "OnPressed" ",,,0,-1,once()," "OnOut" ",,,0,-1,never()," }
+)"),
+                &scripts);
+    world.start();
+    Entity& tv = *world.entity(named(world, "tv"));
+    Entity& once = *world.entity(named(world, "once"));
+    for (int i = 0; i < 3; ++i) {
+        CHECK(tv.use(world, kNoEntity));
+        CHECK(once.use(world, kNoEntity));
+        world.advance(0.1);
+    }
+    world.advance(5.0);
+    std::vector<std::string> calls;
+    for (const auto& c : scripts.calls) {
+        calls.push_back(c.statement);
+    }
+    CHECK(calls == std::vector<std::string>{"pressed()", "on()", "once()", "pressed()", "off()", "pressed()", "on()"});
+}
+
 TEST_CASE("Use: the player opens a door away from where they stand, and not a locked one") {
     const auto dir = test::game_dir();
     if (!dir) {

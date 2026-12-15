@@ -1137,6 +1137,51 @@ TEST_CASE("Newscaster integration: a haven's TV news tells one story after anoth
     CHECK(next->id() != was);
 }
 
+TEST_CASE("Newscaster integration: the apartment's TV button turns the news on, off and on again") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("sm_apartment_1");
+    sim::World& world = session.world();
+    world.spawn_player();
+    session.advance(0.5);
+    const sim::Entity& anchor = *world.entity(world.find_by_name("newscaster").front());
+    const sim::Entity& screen = *world.entity(world.find_by_name("tv_screen").front());
+    // The TV's button: unnamed, model *19, spawnflags 1057 (a toggle), wait -1,
+    // soundgroup small_metal_switch.
+    sim::Entity* button = nullptr;
+    for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+        if (sim::Entity* e = world.entity(id); e && e->classname() == "func_button" && e->value("model") == "*19") {
+            button = e;
+        }
+    }
+    REQUIRE(button);
+    // The switch sound the button plays on a use (its scheme's on or off).
+    const auto switch_sound = [&]() -> std::string {
+        for (const auto& [id, s] : world.sounds()) {
+            if (s.source == button->id()) {
+                return s.path;
+            }
+        }
+        return {};
+    };
+    CHECK(anchor.fake_silent());
+    CHECK(screen.hidden());
+    for (const bool on : {true, false, true}) {
+        CAPTURE(on);
+        session.advance(1.0); // The last switch sound is over.
+        REQUIRE(button->use(world, world.player()->id()));
+        CHECK(switch_sound() == (on ? "usable/switches/small_metal_switch/on.wav"
+                                    : "usable/switches/small_metal_switch/off.wav"));
+        session.advance(0.1);
+        CHECK(anchor.fake_silent() == !on);
+        CHECK(screen.hidden() == !on);
+    }
+}
+
 TEST_CASE("Newscaster integration: a Malkavian talks back to the pawnshop haven's TV") {
     const auto dir = test::game_dir();
     if (!dir) {

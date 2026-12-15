@@ -710,9 +710,18 @@ public:
     }
 };
 
-// func_button: OnPressed and OnIn when used, OnOut when it comes back after
-// "wait" seconds (-1: it stays in, and cannot be pressed again). Spawnflag
-// 2048 starts it locked: then it fires OnUseLocked. Lock and Unlock.
+// func_button (CBaseButton, vampire.dll: ButtonUse 0x100c9250, ButtonActivate
+// 0x100c9560, TriggerAndWait 0x100c96a0, ButtonReturn 0x100c97c0,
+// ButtonBackHome 0x100c98e0). Used while out, it fires OnPressed and goes in
+// (OnIn), then comes back out (OnOut) after "wait" seconds, or at -1 stays
+// in. Used while in, a toggle button (spawnflag 32: the havens' TVs, the
+// Ventrue tower's lights) fires OnPressed and comes back out at once; any
+// other does nothing. Going in it plays its soundgroup's switch "on", coming
+// out its "off", unless spawnflag 8192; the "sounds" key is not read (only
+// worldspawn's is, 0x1023b6b5). Spawnflag 2048 starts it locked: then it
+// fires OnUseLocked. Lock and Unlock. *OpenBL's:* it does not move, so it is
+// never between in and out; a toggle button turned out early does not come
+// out again when its wait runs out.
 class FuncButton final : public Entity {
 public:
     FuncButton(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
@@ -732,27 +741,39 @@ public:
             world.play_sound(id(), std::string(value("locked_sound")));
             return true;
         }
+        activator_ = activator;
         if (in_) {
+            if ((spawnflags() & 32) != 0) {
+                fire_output(world, "OnPressed", activator);
+                come_out(world);
+            }
             return true;
         }
-        in_ = true;
-        // Its sound: "sounds" (a file), else its "soundgroup"'s switch on.
-        if (const std::string_view file = value("sounds"); !file.empty() && file != "0") {
-            world.play_sound(id(), std::string(file));
-        } else if (const std::string_view group = value("soundgroup"); !group.empty()) {
-            world.play_sound(id(), world.scheme_sound("usable/switches/" + std::string(group), "on"));
-        }
-        activator_ = activator;
         fire_output(world, "OnPressed", activator);
+        in_ = true;
+        switch_sound(world, "on");
         fire_output(world, "OnIn", activator);
         if (const float wait = number("wait", 1.0f); wait >= 0) {
             set_next_think(world.time() + std::max(wait, 0.1f));
         }
         return true;
     }
-    void think(World& world) override {
+    void think(World& world) override { come_out(world); }
+    void come_out(World& world) {
         in_ = false;
+        set_next_think(std::nullopt);
         fire_output(world, "OnOut", activator_);
+        switch_sound(world, "off");
+    }
+    // The soundgroup's switch sound (the scheme's "on" or "off").
+    void switch_sound(World& world, std::string_view name) {
+        if ((spawnflags() & 8192) != 0) {
+            return;
+        }
+        const std::string_view group = value("soundgroup");
+        world.play_sound(id(), world.scheme_sound(group.empty() ? std::string("usable/switches")
+                                                                : "usable/switches/" + std::string(group),
+                                                  name));
     }
     void save_state(formats::KvNode& out) const override {
         Entity::save_state(out);
