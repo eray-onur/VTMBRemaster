@@ -550,6 +550,41 @@ TEST_CASE("Weapon stances: vampire.dll's tables, in order, then the player's tra
     CHECK(game::first_present(game::player_weapon_activities("item_w_fists", "ACT_IDLE"), have) == "ACT_IDLE");
 }
 
+TEST_CASE("Reloading's other models: the hands' sequence and the body's layer, through the gun's table") {
+    using V = std::vector<std::string>;
+    // The hands' (SendWeaponAnim through ActivityOverride): the view's rows,
+    // the SMGs' each their own.
+    CHECK(game::player_view_activities("item_w_glock_17c", "ACT_VM_RELOAD") ==
+          V{"ACT_VM_RELOAD_GLOCK", "ACT_VM_RELOAD_PISTOL", "ACT_VM_RELOAD"});
+    CHECK(game::player_view_activities("item_w_uzi", "ACT_VM_RELOAD") == V{"ACT_VM_RELOAD_UZI", "ACT_VM_RELOAD"});
+    CHECK(game::player_view_activities("item_w_mac_10", "ACT_VM_RELOAD") == V{"ACT_VM_RELOAD_MAC10", "ACT_VM_RELOAD"});
+    CHECK(game::player_view_activities("item_w_unarmed", "ACT_VM_IDLE") == V{"ACT_VM_IDLE"});
+    // The body's (SetAnimation's PLAYER_RELOAD).
+    CHECK(game::player_weapon_activities("item_w_glock_17c", "ACT_RELOAD_LAYER") ==
+          V{"ACT_RELOAD_LAYER_GLOCK", "ACT_RELOAD_LAYER_PISTOL", "ACT_RELOAD_LAYER"});
+
+    auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const std::string gun = rules.item_defs.at("item_w_glock_17c").view_model;
+    const std::string hands = "models/hands/male/shared/v_shared_male_hands.mdl";
+    const std::string body = "models/character/pc/male/brujah/armor0/brujah_male_armor_0.mdl";
+    // The hands bring in the magazine as long as the gun takes to reload.
+    const std::string hand = game::first_present(game::player_view_activities("item_w_glock_17c", "ACT_VM_RELOAD"),
+                                                 game::model_activities(fs, hands));
+    CHECK(hand == "ACT_VM_RELOAD_GLOCK");
+    CHECK(game::sequence_seconds(fs, hands, hand) ==
+          doctest::Approx(game::sequence_seconds(fs, gun, "ACT_VM_RELOAD")).epsilon(0.02));
+    const std::string layer = game::first_present(game::player_weapon_activities("item_w_glock_17c", "ACT_RELOAD_LAYER"),
+                                                  game::model_activities(fs, body));
+    CHECK(layer == "ACT_RELOAD_LAYER_GLOCK");
+    CHECK(game::sequence_seconds(fs, body, layer) > 1.0f);
+    CHECK(game::sequence_seconds(fs, body, "no_such_activity") == 0.0f);
+}
+
 TEST_CASE("The bob: the eyes rise and fall with the speed across the ground, and the gun drifts") {
     // At 200 units a second the bob is 2 at most: 2 * (0.3 + 0.7 sin).
     game::ViewBob bob;

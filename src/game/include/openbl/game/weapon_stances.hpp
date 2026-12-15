@@ -34,9 +34,23 @@ using ActivitySet = std::set<std::string, ActivityLess>;
 // itself so translated.
 std::vector<std::string> player_weapon_activities(std::string_view item, std::string_view activity);
 
+// The same for a view model's activity (ACT_VM_RELOAD, ACT_VM_IDLE2...),
+// whose translation picks the hands' sequence: the weapon's SendWeaponAnim
+// (vampire.dll 0x10253390) passes it through its ActivityOverride
+// (0x1024f210) and gives the hands (the player's second view model) that
+// activity's sequence, as ACT_VM_RELOAD_GLOCK. The rows' suffix is the
+// view's (the Mac-10's MAC10, the Uzi's UZI), then the tables it falls back
+// on; last the activity itself.
+std::vector<std::string> player_view_activities(std::string_view item, std::string_view activity);
+
 // The activities (and labels) a model's sequences carry, through its
 // includes, without case.
 ActivitySet model_activities(const vfs::GameFileSystem& files, const std::string& model);
+
+// Seconds the first sequence of `activity` (or of that label) lasts in a
+// model or its includes, looked for in the renderer's order
+// (ModelLibrary::find_sequence); 0 if none.
+float sequence_seconds(const vfs::GameFileSystem& files, const std::string& model, std::string_view activity);
 
 // The first of `candidates` that `have` holds; empty if none.
 std::string first_present(const std::vector<std::string>& candidates, const ActivitySet& have);

@@ -1,5 +1,6 @@
 #include "openbl/game/weapon_stances.hpp"
 
+#include "openbl/anim/animation.hpp"
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/mdl.hpp"
 #include "openbl/formats/path.hpp"
@@ -28,6 +29,11 @@ struct ItemTable {
     std::string_view item;
     std::string_view suffix;
     bool gun; // Its ACT_AIM is ACT_AIM_<suffix>; a melee weapon's is ACT_READY_<suffix>.
+    // The suffix its rows for the view model's activities (ACT_VM_RELOAD...)
+    // carry, where it is not `suffix`: the SMGs share one table for the
+    // body but name the hands' sequences apart (ACT_VM_RELOAD_MAC10,
+    // ACT_VM_RELOAD_UZI), and the grenade's are the pineapple's.
+    std::string_view view = {};
 };
 constexpr ItemTable kItems[] = {
     {"item_w_fists", "FISTS", false},
@@ -52,15 +58,15 @@ constexpr ItemTable kItems[] = {
     {"item_w_deserteagle", "DESERTEAGLE", true},
     {"item_w_glock_17c", "GLOCK", true},
     {"item_w_ithaca_m_37", "M37", true},
-    {"item_w_mac_10", "SUBMACHINEGUN", true},
+    {"item_w_mac_10", "SUBMACHINEGUN", true, "MAC10"},
     {"item_w_rem_m_700_bach", "REM700", true},
     {"item_w_remington_m_700", "REM700", true},
     {"item_w_steyr_aug", "STEYR", true},
     {"item_w_supershotgun", "SUPERSHOTGUN", true},
     {"item_w_thirtyeight", "SMITH", true},
-    {"item_w_uzi", "SUBMACHINEGUN", true},
+    {"item_w_uzi", "SUBMACHINEGUN", true, "UZI"},
     {"item_w_flamethrower", "FLAMETHROWER", true},
-    {"item_w_grenade_frag", "GRENADE", true},
+    {"item_w_grenade_frag", "GRENADE", true, "GRENADE_PINEAPPLE"},
 };
 
 // Entries a table has before its suffixed ones (their rows, in order): the
@@ -87,9 +93,12 @@ constexpr Special kSpecials[] = {
 };
 
 // The activities the tables cover for the body (each table has a row for
-// each; other activities pass untranslated here).
-constexpr std::string_view kStanceActivities[] = {"ACT_IDLE",         "ACT_AIM",          "ACT_WALK", "ACT_RUN",
-                                                  "ACT_WALK_RELAXED", "ACT_RUN_RELAXED", "ACT_SNEAK", "ACT_CROUCH"};
+// each; other activities pass untranslated here). ACT_RELOAD_LAYER is the
+// reload laid over the stance (SetAnimation's PLAYER_RELOAD, 0x10164e62):
+// only the guns' tables have rows for it.
+constexpr std::string_view kStanceActivities[] = {"ACT_IDLE",         "ACT_AIM",         "ACT_WALK",  "ACT_RUN",
+                                                  "ACT_WALK_RELAXED", "ACT_RUN_RELAXED", "ACT_SNEAK", "ACT_CROUCH",
+                                                  "ACT_RELOAD_LAYER"};
 
 // The player's own translation (NPC_TranslateActivity, 0x101647a0).
 std::string player_translate(std::string_view activity) {
@@ -143,6 +152,46 @@ std::vector<std::string> player_weapon_activities(std::string_view item, std::st
     }
     add(std::string(activity));
     return out;
+}
+
+std::vector<std::string> player_view_activities(std::string_view item, std::string_view activity) {
+    std::vector<std::string> out;
+    for (const ItemTable& t : kItems) {
+        if (!same(t.item, item)) {
+            continue;
+        }
+        for (const std::string& table : weapon_tables(t.view.empty() ? t.suffix : t.view)) {
+            out.push_back(std::string(activity) + "_" + table);
+        }
+        break;
+    }
+    out.emplace_back(activity);
+    return out;
+}
+
+float sequence_seconds(const vfs::GameFileSystem& files, const std::string& model, std::string_view activity) {
+    std::vector<std::string> stack{formats::normalize_game_path(model)}, seen;
+    while (!stack.empty() && seen.size() < 64) {
+        const std::string path = stack.back();
+        stack.pop_back();
+        if (std::find(seen.begin(), seen.end(), path) != seen.end()) {
+            continue;
+        }
+        seen.push_back(path);
+        const auto file = files.model(path);
+        if (!file) {
+            continue;
+        }
+        for (const formats::MdlSequence& s : file->sequences) {
+            if (s.animation >= 0 && (same(s.activity_name, activity) || same(s.label, activity))) {
+                return anim::sequence_duration(*file, s);
+            }
+        }
+        for (auto inc = file->include_models.rbegin(); inc != file->include_models.rend(); ++inc) {
+            stack.push_back(formats::normalize_game_path(*inc));
+        }
+    }
+    return 0.0f;
 }
 
 ActivitySet model_activities(const vfs::GameFileSystem& files, const std::string& model) {

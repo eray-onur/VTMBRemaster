@@ -1733,6 +1733,7 @@ void CharacterRenderer::set_view_model(const std::optional<ViewModel>& view, flo
             inst.envmapped = inst.envmapped || mesh.material->envmap;
             inst.has_translucent = inst.has_translucent || mesh.material->translucent;
         }
+        inst.hidden = true; // Unseen until now (resumed below as it is).
         ViewState state;
         state.model = view->model;
         if (view_) {
@@ -1750,6 +1751,7 @@ void CharacterRenderer::set_view_model(const std::optional<ViewModel>& view, flo
     }
     ViewState& state = *view_;
     Instance& inst = instances_[state.instance];
+    const bool unseen = inst.hidden; // Not drawn last frame (third person, another gun's).
     inst.hidden = view->hidden;
     inst.alpha = view->alpha;
     const formats::Vec3& eye = view->eye;
@@ -1770,32 +1772,57 @@ void CharacterRenderer::set_view_model(const std::optional<ViewModel>& view, flo
             inst.cubemap = materials_.nearest_cubemap(eye);
         }
     }
-    const auto play = [&](const std::string& activity) {
+    const auto play = [&](const std::string& activity, float from) {
         const auto found = library_.find_sequence(state.model, [&](const formats::MdlSequence& s) {
             return formats::iequals(s.activity_name, activity);
         });
         if (found) {
-            inst.player->play(found->file, found->sequence, time);
+            inst.player->play(found->file, found->sequence, from);
         }
         return found.has_value();
     };
     bool started = false;
+    float from = time; // When what starts now began.
     if (view->activity != state.activity || view->restart != state.restart) {
         state.activity = view->activity;
         state.restart = view->restart;
-        state.idling = !play(view->activity) && play(view->idle);
+        // From when it began: the reload begun in third person is as far
+        // along as its sound, not started over.
+        from = view->started >= 0.0f && view->started < time ? view->started : time;
+        if (play(view->activity, from)) {
+            state.idling = false;
+            inst.player->set_rate(from, view->rate);
+            if (const auto now = inst.player->current(); now && !now->looping && inst.player->cycle(time) >= 1.0f) {
+                state.idling = true; // Over while unseen: its idle.
+                play(view->idle, time);
+                from = time;
+            }
+        } else {
+            state.idling = play(view->idle, time);
+            from = time;
+        }
         started = true;
+        // Resumed unseen: what it passed (a shot's flash and shell) is not played.
+        if (const auto now = inst.player->current(); now && unseen && from < time) {
+            inst.event_file = now->file;
+            inst.event_sequence = now->sequence;
+            inst.event_start = now->start;
+            inst.event_cycle = inst.player->cycle(time);
+        }
     } else if (!state.idling && inst.player->cycle(time) >= 1.0f) {
         state.idling = true; // Done: its idle.
-        play(view->idle);
+        play(view->idle, time);
         started = true;
     }
-    // The hands (models/hands/...) hold a copy of each view model's
-    // sequences under the same names (v_lockpicks_atk, v_glock_fire...): the
-    // copy plays along, and moves the bones the view model has none of (the
-    // lockpick's has the right arm only; the left hand lies flat on the door
-    // in footage of the original). *Inferred* from the files: how the
-    // original's client animates the hands is not read.
+    // The hands (models/hands/..., the player's second view model) play the
+    // sequence of the activity the weapon's table makes of the view model's
+    // (SendWeaponAnim, vampire.dll 0x10253390: ACT_VM_RELOAD_GLOCK for the
+    // Brokk's ACT_VM_RELOAD), from the same time; they move the bones the
+    // view model has none of (the Brokk's has twelve: the left arm that
+    // brings the new clip is the hands' own; the lockpick's has the right
+    // arm only, the left hand lying flat on the door in footage of the
+    // original). Without that activity, the hands' sequence of the view
+    // model's sequence's name (the lockpick's v_lockpicks_atk).
     Instance* hands = nullptr;
     for (Instance& h : instances_) {
         if (h.owner && *h.owner == state.instance && h.slot == Instance::Slot::Weapon && h.model && h.model->mdl) {
@@ -1805,7 +1832,13 @@ void CharacterRenderer::set_view_model(const std::optional<ViewModel>& view, flo
     }
     if (hands && started) {
         std::optional<ModelLibrary::SequenceRef> copy;
-        if (const auto now = inst.player->current(); now && now->file && now->sequence < now->file->sequences.size()) {
+        if (const std::string& own = state.idling ? view->hands_idle : view->hands_activity; !own.empty()) {
+            copy = library_.find_sequence(hands->path, [&](const formats::MdlSequence& s) {
+                return formats::iequals(s.activity_name, own);
+            });
+        }
+        if (const auto now = inst.player->current();
+            !copy && now && now->file && now->sequence < now->file->sequences.size()) {
             const std::string& label = now->file->sequences[now->sequence].label;
             copy = library_.find_sequence(hands->path, [&](const formats::MdlSequence& s) {
                 return formats::iequals(s.label, label);
@@ -1815,16 +1848,17 @@ void CharacterRenderer::set_view_model(const std::optional<ViewModel>& view, flo
             if (!hands->player) {
                 hands->player.emplace(hands->model->mdl->bones);
             }
-            hands->player->play(copy->file, copy->sequence, time);
+            hands->player->play(copy->file, copy->sequence, from);
         } else {
             hands->player.reset();
         }
     }
     if (started || state.rate != view->rate) {
         state.rate = view->rate;
-        inst.player->set_rate(time, view->rate);
+        const float at = started ? from : time;
+        inst.player->set_rate(at, view->rate);
         if (hands && hands->player) {
-            hands->player->set_rate(time, view->rate);
+            hands->player->set_rate(at, view->rate);
         }
     }
 }
@@ -1955,6 +1989,26 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
     // (vampire.dll 0x10164637: the speed over the sequence's own, not
     // clamped.)
     inst.player->set_rate(time, state.moving && ground > 0.0f && body->speed > 0.0f ? body->speed / ground : body->rate);
+    // The layer over it (the gun's reload): the player's overlay layer
+    // (vampire.dll 0x1015fbb0, advanced at 0x10098830), placed by its start
+    // whenever it is first seen, so the third-person body is as far through
+    // the reload as the view model and the sound are. A layer gone (or not
+    // found) ends at once.
+    if (body->layer != state.layer || body->layer_start != state.layer_start) {
+        state.layer = body->layer;
+        state.layer_start = body->layer_start;
+        std::optional<ModelLibrary::SequenceRef> found;
+        if (!body->layer.empty()) {
+            found = library_.find_sequence(body->model, [&](const formats::MdlSequence& s) {
+                return formats::iequals(s.activity_name, body->layer) || formats::iequals(s.label, body->layer);
+            });
+        }
+        if (found) {
+            inst.player->gesture(found->file, found->sequence, body->layer_start, body->layer_seconds);
+        } else {
+            inst.player->end_gesture(time, 0.0f);
+        }
+    }
 
     // The double of a change of shape: where the body is, lit as it is,
     // playing the same sequence of its own model; the body fading out as it

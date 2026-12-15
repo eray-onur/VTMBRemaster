@@ -1942,9 +1942,12 @@ public:
             vm.pitch = -(camera.pitch + camera.punch_pitch);
             vm.activity = vm_activity_;
             vm.restart = vm_restart_;
+            vm.started = vm_started_;
             vm.idle = gun_act(magazine(readied_gun_) > 0 ? "ACT_VM_IDLE" : "ACT_VM_IDLE_EMPTY");
             const sim::Character* c = player.character();
             vm.hands = view_hands(c);
+            vm.hands_activity = hands_activity(vm.hands, vm.activity);
+            vm.hands_idle = hands_activity(vm.hands, vm.idle);
             // The game's fovs are horizontal at 4:3: default_fov 75, viewmodel_fov 54.
             // (The camera's fov is vertical: tan(h / 2) = tan(v / 2) * 4 / 3.)
             vm.lateral_scale = std::tan(glm::radians(camera.fov) * 0.5f) * (4.0f / 3.0f) / std::tan(glm::radians(27.0f));
@@ -2697,6 +2700,16 @@ public:
             animation.move_yaw = 0;
             animation.speed = npc_actions_.ground_speed(*simulation_, puppet, animation.sequence);
         }
+        // A move that takes the whole body (a stealth kill, the embrace, a
+        // knockdown, a scene's, the war form's change...) ends the reload's
+        // layer, and one that has run out is gone. *OpenBL's*: of the
+        // original's special states' animators, one is read clearing the
+        // player's layer (0x10165330); the others are not read.
+        if (body_layer_ && (fight_clock_ >= body_layer_->start + body_layer_->seconds || stealth_body || call_body_ ||
+                            fed || simulation_->planting() != sim::kNoEntity || player.vomiting() || knockdown_ ||
+                            puppet != sim::kNoEntity || player.wolf_morph_start() >= 0 || died_at_)) {
+            body_layer_.reset();
+        }
         body_.reset();
         // Unseen in first person, the body still moves while disciplines
         // show particles on it (their glow at its bones).
@@ -2737,6 +2750,13 @@ public:
                 body_->move_yaw = 0.0f;
                 body_->speed = 0.0f;
                 body_->rate = 1.0f;
+            }
+            // The reload over it, from its start (seen from the first
+            // person's view or not).
+            if (body_layer_) {
+                body_->layer = body_layer_->name;
+                body_->layer_start = body_layer_->start;
+                body_->layer_seconds = body_layer_->seconds;
             }
         }
         // A screen shake (a Potence killing blow's) moves the view.
@@ -7254,6 +7274,55 @@ private:
     void view_activity(const char* activity) {
         vm_activity_ = gun_act(activity);
         ++vm_restart_;
+        vm_started_ = fight_clock_; // Unseen in third person, it plays on all the same.
+    }
+    // The hands' activity for a view model's (render::ViewModel::hands_activity):
+    // the first the readied gun's table gives that the hands have.
+    // (ActivityOverride, vampire.dll 0x1024f210, takes the first the body's
+    // model or the hands' has; the body's has no ACT_VM_ ones.)
+    const std::string& hands_activity(const std::string& hands, const std::string& activity) {
+        if (hands_activities_model_ != hands || hands_translated_gun_ != readied_gun_) {
+            if (hands_activities_model_ != hands) {
+                hands_activities_ = game::model_activities(gfs_, hands);
+                hands_activities_model_ = hands;
+            }
+            hands_translated_.clear();
+            hands_translated_gun_ = readied_gun_;
+        }
+        auto it = hands_translated_.find(activity);
+        if (it == hands_translated_.end()) {
+            it = hands_translated_
+                     .emplace(activity, game::first_present(game::player_view_activities(readied_gun_, activity),
+                                                            hands_activities_))
+                     .first;
+        }
+        return it->second;
+    }
+    // The body's reload (SetAnimation's PLAYER_RELOAD, vampire.dll
+    // 0x10164e62, from the reload's start, 0x10254d08): ACT_RELOAD_LAYER
+    // through the gun's table (ACT_RELOAD_LAYER_GLOCK), laid over whatever
+    // the body stands or moves in, at the player's time scale (the layer's
+    // rate, 0x1015fc1c). The same layer still playing is not begun again
+    // (0x1015fbb0 is asked not to restart it), so the Ithaca's shells share
+    // one until it ends. It readies nothing: only attacks do (0x1016498a).
+    void reload_layer(const sim::Character* c) {
+        const std::string& model = moves_model();
+        if (model.empty()) {
+            return;
+        }
+        if (body_activities_model_ != model) {
+            body_activities_ = game::model_activities(gfs_, model);
+            body_activities_model_ = model;
+        }
+        const std::string name =
+            game::first_present(game::player_weapon_activities(readied_gun_, "ACT_RELOAD_LAYER"), body_activities_);
+        if (name.empty() || (body_layer_ && formats::iequals(body_layer_->name, name) &&
+                             fight_clock_ < body_layer_->start + body_layer_->seconds)) {
+            return;
+        }
+        if (const float seconds = game::sequence_seconds(gfs_, model, name); seconds > 0.0f) {
+            body_layer_ = BodyLayer{name, fight_clock_, seconds / (c ? sim::celerity_rate(*c) : 1.0f)};
+        }
     }
     // In fire mode 2 the gun's view model plays its second set: the idles,
     // the fidget and the dry fire chosen by the mode (vampire.dll
@@ -7318,6 +7387,7 @@ private:
         }
         const char* activity = reload_began_ ? "ACT_VM_RELOAD_BEGIN" : "ACT_VM_RELOAD";
         view_activity(activity);
+        reload_layer(c); // And the body's, in step: seen whichever way the camera is.
         sim::play_item_sound(*simulation_, readied_gun_, "reload", player.id());
         next_shot_ = std::max(next_shot_, fight_clock_ + view_seconds(activity, c));
         reload_until_ = next_shot_;
@@ -7739,7 +7809,20 @@ private:
     bool gun_ready_ = false;
     std::string gun_view_model_, vm_activity_;
     std::uint32_t vm_restart_ = 0;
+    float vm_started_ = -1.0f; // When vm_activity_ began (fight_clock_).
     std::optional<render::ViewModel> view_model_;
+    // The hands' activities (hands_activity): those the hands model has,
+    // and the readied gun's translations so far.
+    game::ActivitySet hands_activities_;
+    std::string hands_activities_model_, hands_translated_gun_;
+    std::map<std::string, std::string, std::less<>> hands_translated_;
+    // The body's reload layer (reload_layer): its sequence, when it began
+    // (fight_clock_) and how long it lasts on that clock.
+    struct BodyLayer {
+        std::string name;
+        float start = 0.0f, seconds = 0.0f;
+    };
+    std::optional<BodyLayer> body_layer_;
     sim::MeleeWeapon gun_weapon_;
     float gun_rate_ = 0.5f, next_shot_ = 0;
     // Its fire mode (0 Primary, 1 PrimaryMode2), that mode's activation,

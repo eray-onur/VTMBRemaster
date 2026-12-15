@@ -140,6 +140,15 @@ struct PlayerBody {
     // cinematic carries it, its box following its bones as an actor's does.
     std::vector<std::string> extra_models;
     std::string rename_from, rename_to;
+    // A layer over what it plays (Source's overlay layer: the gun's reload,
+    // ACT_RELOAD_LAYER_GLOCK), by label or activity: begun at `layer_start`
+    // (on the clock the body is drawn on) and lasting `layer_seconds`. It
+    // is placed by that start, so a body first seen part-way through shows
+    // it as far along as it is. Its weight eases in and out over a fifth of
+    // its cycle (AnimationPlayer::gesture). Empty: none; a new name or start
+    // plays the new one.
+    std::string layer;
+    float layer_start = 0.0f, layer_seconds = 0.0f;
 };
 
 // The weapon in first person (its item's viewmodel), drawn at the eyes
@@ -152,8 +161,18 @@ struct ViewModel {
     // starts it over. A sequence that does not loop goes on to `idle` when done.
     std::string activity, idle = "ACT_VM_IDLE";
     std::uint32_t restart = 0;
+    // When `activity` began, on the clock it is drawn on; below 0, as it is
+    // first set. A view model drawn again part-way through (back from third
+    // person) shows it as far along as it is, and plays none of the events
+    // it passed unseen.
+    float started = -1.0f;
     // The hands holding it (models/hands/...), bone-merged onto it.
     std::string hands;
+    // The hands' own activities for `activity` and `idle`, as the weapon's
+    // table translates them (ACT_VM_RELOAD_GLOCK; game::player_view_activities).
+    // Empty, or one the hands lack: their sequence of the view model's
+    // sequence's name (the lockpick's v_lockpicks_atk).
+    std::string hands_activity, hands_idle;
     // Drawn as with its own field of view (viewmodel_fov, 54) in the main
     // view's: across the view, scaled by tan(main / 2) / tan(54 / 2).
     float lateral_scale = 1.0f;
@@ -796,6 +815,9 @@ private:
         std::uint32_t twin_restart = 0;
         bool morphing = false;
         float morph = 0.0f;
+        // PlayerBody's layer as last given (name and start).
+        std::string layer;
+        float layer_start = 0.0f;
     };
     std::optional<PlayerState> player_;
     // set_player_weapon's model, attached again as the body is made or changes model.
