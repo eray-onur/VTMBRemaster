@@ -14,6 +14,9 @@ namespace openbl::render {
 struct EntityState {
     bool hidden = false;    // StartHidden, ScriptHide, Kill, sprites switched off...
     std::int32_t skin = -1; // Models: the skin to draw; -1 keeps the map's.
+    // Characters: the body value (Source's m_nBody) picking each body
+    // part's model (body_part_model); 0 the first of each.
+    std::int32_t body = 0;
     // How far it has moved from its pose in the map, in world space: three
     // rows of a 3x4 matrix (rotation | translation). Empty: not moved.
     std::optional<std::array<float, 12>> transform;
@@ -35,6 +38,13 @@ struct EntityState {
     // positive (the move_yaw pose parameter of a combat move).
     float move_yaw = 0;
 };
+
+// Which of a body part's `count` models a body value shows, the part's
+// `base` the product of the model counts of the parts before it (Source's
+// studiohdr bodypart decode: body / base % count).
+inline std::int32_t body_part_model(std::int32_t body, std::int32_t base, std::int32_t count) {
+    return base > 0 && count > 0 ? (body / base) % count : 0;
+}
 
 // A moved entity's transform as a column-major 4x4 matrix.
 inline std::array<float, 16> transform_matrix(const std::array<float, 12>& rows) {

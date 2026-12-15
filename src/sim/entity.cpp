@@ -37,6 +37,7 @@ Entity::Entity(EntityId id, formats::BspEntityPairs keyvalues) : id_(id), keyval
     const std::string_view model = value("model");
     if (model.size() > 4 && iequals(model.substr(model.size() - 4), ".mdl")) {
         skin_ = static_cast<std::int32_t>(number("skin"));
+        body_ = static_cast<std::int32_t>(number("body"));
     }
     for (const auto& [key, val] : keyvalues_) {
         // Outputs are named On...; math_counter's OutValue is the one that is not.
@@ -322,6 +323,9 @@ void Entity::save_state(formats::KvNode& out) const {
     if (skin_ != initial_skin_) {
         formats::add_number(out, "skin", skin_);
     }
+    if (body_ != initial_body_) {
+        formats::add_number(out, "body", body_);
+    }
     if (motion_) {
         std::string text;
         for (const float f : motion_->rotation) {
@@ -403,6 +407,7 @@ void Entity::load_state(World& world, const formats::KvNode& in) {
     fake_silence_ = formats::value_of(in, "fake_silence") == "1";
     sound_override_ = std::string(formats::value_of(in, "sound_override"));
     skin_ = static_cast<std::int32_t>(formats::number_of(in, "skin", skin_));
+    body_ = static_cast<std::int32_t>(formats::number_of(in, "body", body_));
     motion_.reset();
     if (const std::string text(formats::value_of(in, "motion")); !text.empty()) {
         Transform t;
@@ -436,6 +441,13 @@ void Entity::load_state(World& world, const formats::KvNode& in) {
 void Entity::set_skin(World& world, std::int32_t skin) {
     if (skin != skin_) {
         skin_ = skin;
+        world.touch();
+    }
+}
+
+void Entity::set_body(World& world, std::int32_t body) {
+    if (body != body_) {
+        body_ = body;
         world.touch();
     }
 }

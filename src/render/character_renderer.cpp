@@ -402,6 +402,25 @@ bool CharacterRenderer::add_decal(std::int32_t entity, const std::string& materi
     if (draw_mat.missing || !draw_mat.base) {
         return false;
     }
+    // The triangles of the models its body value shows: StudioRender's
+    // AddDecal (0x2c016920) projects onto the models of each body part the
+    // body picks (0x2c014980).
+    const Model& model = *inst->model;
+    std::vector<std::uint32_t> shown;
+    std::vector<std::array<std::int32_t, 2>> shown_parts;
+    shown.reserve(model.decal_indices.size());
+    for (std::size_t t = 0; t + 2 < model.decal_indices.size(); t += 3) {
+        const std::array<std::int32_t, 2> part =
+            t / 3 < model.decal_parts.size() ? model.decal_parts[t / 3] : std::array<std::int32_t, 2>{0, 0};
+        if (model.shows(part[0], part[1], inst->body)) {
+            shown.insert(shown.end(), model.decal_indices.begin() + static_cast<std::ptrdiff_t>(t),
+                         model.decal_indices.begin() + static_cast<std::ptrdiff_t>(t + 3));
+            shown_parts.push_back(part);
+        }
+    }
+    if (shown.empty()) {
+        return false;
+    }
     const auto* bind = reinterpret_cast<const Vertex*>(inst->model->cpu_vertices.data());
     const std::size_t count = inst->model->cpu_vertices.size() / sizeof(Vertex);
     // The mesh as posed now, in model space.
@@ -428,7 +447,7 @@ bool CharacterRenderer::add_decal(std::int32_t entity, const std::string& materi
     const glm::vec3 y = glm::normalize(glm::vec3(inv * glm::vec4(0, 1, 0, 0)));
     const auto& size = mat.base->desc();
     const auto projected = formats::project_mesh_decal(
-        posed, inst->model->decal_indices, {local.x, local.y, local.z}, static_cast<float>(size.width) * mat.decal_scale,
+        posed, shown, {local.x, local.y, local.z}, static_cast<float>(size.width) * mat.decal_scale,
         static_cast<float>(size.height) * mat.decal_scale, {z.x, z.y, z.z}, {y.x, y.y, y.z}, 8.0f);
     if (!projected || projected->indices.empty()) {
         return false;
@@ -441,8 +460,7 @@ bool CharacterRenderer::add_decal(std::int32_t entity, const std::string& materi
     for (std::size_t i = 0; i < projected->positions.size(); ++i) {
         const std::size_t t = projected->source_triangles[i];
         const auto& w = projected->barycentrics[i];
-        const Vertex* corner[3] = {&bind[inst->model->decal_indices[t]], &bind[inst->model->decal_indices[t + 1]],
-                                   &bind[inst->model->decal_indices[t + 2]]};
+        const Vertex* corner[3] = {&bind[shown[t]], &bind[shown[t + 1]], &bind[shown[t + 2]]};
         Vertex out{};
         out.flex_slot = -1.0f;
         float normal[3] = {};
@@ -473,12 +491,34 @@ bool CharacterRenderer::add_decal(std::int32_t entity, const std::string& materi
         inst->decals.clear();
         inst->decals_model = inst->model;
     }
+    // Its triangles grouped by the body part and model each came from, so
+    // that a run on a model the body no longer shows is not drawn.
     BodyDecal decal;
+    std::vector<std::uint32_t> triangles(projected->indices.size() / 3);
+    std::vector<std::array<std::int32_t, 2>> triangle_parts(triangles.size());
+    for (std::size_t i = 0; i < triangles.size(); ++i) {
+        triangles[i] = static_cast<std::uint32_t>(i);
+        triangle_parts[i] = shown_parts[projected->source_triangles[projected->indices[i * 3]] / 3];
+    }
+    std::stable_sort(triangles.begin(), triangles.end(),
+                     [&](std::uint32_t a, std::uint32_t b) { return triangle_parts[a] < triangle_parts[b]; });
+    std::vector<std::uint32_t> indices;
+    indices.reserve(projected->indices.size());
+    for (const std::uint32_t t : triangles) {
+        const auto& part = triangle_parts[t];
+        if (decal.pieces.empty() || decal.pieces.back().part != part[0] ||
+            decal.pieces.back().choice != part[1]) {
+            decal.pieces.push_back({part[0], part[1], static_cast<std::uint32_t>(indices.size()), 0});
+        }
+        indices.insert(indices.end(), projected->indices.begin() + static_cast<std::ptrdiff_t>(t) * 3,
+                       projected->indices.begin() + static_cast<std::ptrdiff_t>(t) * 3 + 3);
+        decal.pieces.back().count += 3;
+    }
     decal.vertices = device_.create_buffer({vertices.size() * sizeof(Vertex), rhi::BufferUsage::Vertex},
                                            std::as_bytes(std::span(vertices)));
-    decal.indices = device_.create_buffer({projected->indices.size() * sizeof(std::uint32_t), rhi::BufferUsage::Index},
-                                          std::as_bytes(std::span(projected->indices)));
-    decal.index_count = static_cast<std::uint32_t>(projected->indices.size());
+    decal.indices = device_.create_buffer({indices.size() * sizeof(std::uint32_t), rhi::BufferUsage::Index},
+                                          std::as_bytes(std::span(indices)));
+    decal.index_count = static_cast<std::uint32_t>(indices.size());
     decal.material = &draw_mat;
     const rhi::Texture* textures[] = {draw_mat.base,     draw_mat.base2 ? draw_mat.base2 : draw_mat.base,
                                       materials_.black_cube(), materials_.white(),
@@ -1253,11 +1293,13 @@ struct CharacterRenderer::Geometry {
     std::vector<Vertex> vertices;
     std::vector<std::uint32_t> indices; // LOD 0's triangles; empty: no model.
     std::vector<std::uint32_t> decal_indices;
+    std::vector<std::array<std::int32_t, 2>> decal_parts; // Each decal triangle's body part and model.
     struct MeshRange {
         std::uint32_t first, count;
         std::int32_t material;
         const formats::MdlEyeball* eyeball = nullptr;
         std::vector<std::array<std::uint32_t, 2>> lods; // Into lod_indices.
+        std::int32_t part = 0, choice = 0;              // Its body part, and which of the part's models.
     };
     std::vector<MeshRange> ranges;
     std::vector<std::uint32_t> lod_indices; // LOD 1 on, after LOD 0's.
@@ -2276,130 +2318,144 @@ void CharacterRenderer::build_geometry(Geometry& g, const AssetSource& assets, c
     std::vector<ClothCapsule>& capsules = g.capsules;
     std::vector<ClothSphere>& spheres = g.spheres;
     bool needs_normals = false;
+    // Every model of each body part (docs/RENDERING.md#body-groups): an
+    // instance draws the one its body value picks (Model::shows).
     for (std::size_t b = 0; b < mdl->body_parts.size(); ++b) {
         const auto& part = mdl->body_parts[b];
-        if (part.models.empty() || vtx.body_parts[b].models.empty() || vtx.body_parts[b].models[0].lods.empty()) {
-            continue;
-        }
-        const auto& mo = part.models[0];
-        const auto& lods = vtx.body_parts[b].models[0].lods;
-        const auto& lod = lods[0];
-        if (lod_switch.empty()) {
-            for (const auto& l : lods) {
-                lod_switch.push_back(l.switch_point);
+        for (std::size_t m = 0; m < part.models.size() && m < vtx.body_parts[b].models.size(); ++m) {
+            if (vtx.body_parts[b].models[m].lods.empty()) {
+                continue;
             }
-        }
-        const auto base = static_cast<std::uint32_t>(vertices.size());
-        needs_normals = needs_normals || std::any_of(mo.vertices.begin(), mo.vertices.end(),
-                                                      [](const formats::MdlVertex& v) { return !v.has_normal; });
-        for (const auto& v : mo.vertices) {
-            Vertex out{};
-            out.flex_slot = -1.0f;
-            std::memcpy(out.position, v.position.data(), sizeof(out.position));
-            std::memcpy(out.uv, v.uv.data(), sizeof(out.uv));
-            std::memcpy(out.normal, v.normal.data(), sizeof(out.normal));
-            if (mo.has_tangents) {
-                std::memcpy(out.tangent, v.tangent.data(), sizeof(out.tangent));
+            const auto& mo = part.models[m];
+            const auto& lods = vtx.body_parts[b].models[m].lods;
+            const auto& lod = lods[0];
+            if (lod_switch.empty()) {
+                for (const auto& l : lods) {
+                    lod_switch.push_back(l.switch_point);
+                }
             }
-            for (std::size_t k = 0; k < v.weights.size(); ++k) {
-                out.bones[k] = v.bones[k] < mdl->bones.size() ? v.bones[k] : 0;
-                out.weights[k] = v.weights[k];
+            const auto base = static_cast<std::uint32_t>(vertices.size());
+            needs_normals =
+                needs_normals || std::any_of(mo.vertices.begin(), mo.vertices.end(),
+                                             [](const formats::MdlVertex& v) { return !v.has_normal; });
+            for (const auto& v : mo.vertices) {
+                Vertex out{};
+                out.flex_slot = -1.0f;
+                std::memcpy(out.position, v.position.data(), sizeof(out.position));
+                std::memcpy(out.uv, v.uv.data(), sizeof(out.uv));
+                std::memcpy(out.normal, v.normal.data(), sizeof(out.normal));
+                if (mo.has_tangents) {
+                    std::memcpy(out.tangent, v.tangent.data(), sizeof(out.tangent));
+                }
+                for (std::size_t k = 0; k < v.weights.size(); ++k) {
+                    out.bones[k] = v.bones[k] < mdl->bones.size() ? v.bones[k] : 0;
+                    out.weights[k] = v.weights[k];
+                }
+                vertices.push_back(out);
             }
-            vertices.push_back(out);
-        }
-        // Flexes: give every vertex a flex moves a slot, and keep its offsets by slot.
-        for (const auto& mesh : mo.meshes) {
-            for (const auto& f : mesh.flexes) {
-                ModelFlex flex{f.flex, f.targets, {}};
-                for (const auto& fv : f.vertices) {
-                    const std::size_t global = base + mesh.vertex_offset + fv.index;
-                    if (global >= vertices.size()) {
+            // Flexes: give every vertex a flex moves a slot, and keep its offsets by slot.
+            for (const auto& mesh : mo.meshes) {
+                for (const auto& f : mesh.flexes) {
+                    ModelFlex flex{f.flex, f.targets, {}};
+                    for (const auto& fv : f.vertices) {
+                        const std::size_t global = base + mesh.vertex_offset + fv.index;
+                        if (global >= vertices.size()) {
+                            continue;
+                        }
+                        if (vertices[global].flex_slot < 0) {
+                            vertices[global].flex_slot = static_cast<float>(flex_slots++);
+                        }
+                        flex.deltas.push_back({static_cast<std::uint32_t>(vertices[global].flex_slot),
+                                               fv.delta, fv.normal_delta});
+                    }
+                    flexes.push_back(std::move(flex));
+                }
+            }
+            // Cloth: LOD 0 of piece p is table slot p. Each cloth vertex
+            // follows one particle; its normal sign is set against the
+            // particle's bind-pose triangle normal.
+            std::vector<std::size_t> piece_index(static_cast<std::size_t>(std::max(mo.cloth_pieces, 0)),
+                                                 SIZE_MAX);
+            std::vector<std::vector<anim::Vec3>> bind_normals;
+            for (const auto& c : mo.cloth) {
+                if (c.slot >= piece_index.size()) {
+                    continue;
+                }
+                ClothPiece piece;
+                piece.cloth = &c;
+                piece.first_slot = cloth_particles;
+                std::vector<anim::Vec3> bind;
+                for (const auto p : c.particles) {
+                    piece.particles.push_back(mo.vertices[p]);
+                    bind.push_back(mo.vertices[p].position);
+                }
+                bind_normals.push_back(anim::ClothSimulation(c, bind).normals());
+                cloth_particles += static_cast<std::uint32_t>(c.particles.size());
+                piece_index[c.slot] = cloth.size();
+                cloth.push_back(std::move(piece));
+            }
+            for (const auto& mesh : mo.meshes) {
+                for (std::size_t v = 0; v < mesh.cloth_piece.size(); ++v) {
+                    const std::uint8_t p = mesh.cloth_piece[v];
+                    const std::size_t global = base + mesh.vertex_offset + v;
+                    if (p >= piece_index.size() || piece_index[p] == SIZE_MAX || global >= vertices.size()) {
                         continue;
                     }
-                    if (vertices[global].flex_slot < 0) {
-                        vertices[global].flex_slot = static_cast<float>(flex_slots++);
+                    const std::size_t first = cloth.size() - bind_normals.size();
+                    const std::size_t local = piece_index[p] - first;
+                    const std::uint32_t particle = mesh.cloth_particle[v] & 0x7fffu;
+                    if (particle >= bind_normals[local].size()) {
+                        continue;
                     }
-                    flex.deltas.push_back({static_cast<std::uint32_t>(vertices[global].flex_slot), fv.delta,
-                                           fv.normal_delta});
+                    const auto& n = bind_normals[local][particle];
+                    const auto& vn = vertices[global].normal;
+                    const float facing = n[0] * vn[0] + n[1] * vn[1] + n[2] * vn[2];
+                    const float slot = static_cast<float>(cloth[piece_index[p]].first_slot + particle) + 1.0f;
+                    vertices[global].cloth = facing < 0.0f ? -slot : slot;
                 }
-                flexes.push_back(std::move(flex));
             }
-        }
-        // Cloth: LOD 0 of piece p is table slot p. Each cloth vertex
-        // follows one particle; its normal sign is set against the
-        // particle's bind-pose triangle normal.
-        std::vector<std::size_t> piece_index(static_cast<std::size_t>(std::max(mo.cloth_pieces, 0)), SIZE_MAX);
-        std::vector<std::vector<anim::Vec3>> bind_normals;
-        for (const auto& c : mo.cloth) {
-            if (c.slot >= piece_index.size()) {
-                continue;
+            for (const auto& c : mo.cloth_capsules) {
+                capsules.push_back({c.bone, {c.start, c.end, c.radius}});
             }
-            ClothPiece piece;
-            piece.cloth = &c;
-            piece.first_slot = cloth_particles;
-            std::vector<anim::Vec3> bind;
-            for (const auto p : c.particles) {
-                piece.particles.push_back(mo.vertices[p]);
-                bind.push_back(mo.vertices[p].position);
+            for (const auto& s : mo.cloth_spheres) {
+                spheres.push_back({s.bone, {s.centre, s.radius}});
             }
-            bind_normals.push_back(anim::ClothSimulation(c, bind).normals());
-            cloth_particles += static_cast<std::uint32_t>(c.particles.size());
-            piece_index[c.slot] = cloth.size();
-            cloth.push_back(std::move(piece));
-        }
-        for (const auto& mesh : mo.meshes) {
-            for (std::size_t v = 0; v < mesh.cloth_piece.size(); ++v) {
-                const std::uint8_t p = mesh.cloth_piece[v];
-                const std::size_t global = base + mesh.vertex_offset + v;
-                if (p >= piece_index.size() || piece_index[p] == SIZE_MAX || global >= vertices.size()) {
+            for (std::size_t me = 0; me < mo.meshes.size() && me < lod.meshes.size(); ++me) {
+                const auto tris = lod.meshes[me].triangles();
+                if (tris.empty()) {
                     continue;
                 }
-                const std::size_t first = cloth.size() - bind_normals.size();
-                const std::size_t local = piece_index[p] - first;
-                const std::uint32_t particle = mesh.cloth_particle[v] & 0x7fffu;
-                if (particle >= bind_normals[local].size()) {
-                    continue;
+                // An eye's mesh (material type 1) names its eyeball.
+                const formats::MdlMesh& mm = mo.meshes[me];
+                const bool eye = mm.material_type == 1 && mm.material_param >= 0 &&
+                                 static_cast<std::size_t>(mm.material_param) < mo.eyeballs.size();
+                MeshRange r{static_cast<std::uint32_t>(indices.size()),
+                            static_cast<std::uint32_t>(tris.size()),
+                            mm.material,
+                            eye ? &mo.eyeballs[static_cast<std::size_t>(mm.material_param)] : nullptr,
+                            {},
+                            static_cast<std::int32_t>(b),
+                            static_cast<std::int32_t>(m)};
+                // The same mesh's other levels of detail (the same vertices).
+                for (std::size_t l = 1; l < lods.size(); ++l) {
+                    const auto more = me < lods[l].meshes.size() ? lods[l].meshes[me].triangles()
+                                                                 : std::vector<std::uint32_t>{};
+                    r.lods.push_back({static_cast<std::uint32_t>(lod_indices.size()),
+                                      static_cast<std::uint32_t>(more.size())});
+                    for (std::uint32_t t : more) {
+                        lod_indices.push_back(base + mo.meshes[me].vertex_offset + t);
+                    }
                 }
-                const auto& n = bind_normals[local][particle];
-                const auto& vn = vertices[global].normal;
-                const float facing = n[0] * vn[0] + n[1] * vn[1] + n[2] * vn[2];
-                const float slot = static_cast<float>(cloth[piece_index[p]].first_slot + particle) + 1.0f;
-                vertices[global].cloth = facing < 0.0f ? -slot : slot;
-            }
-        }
-        for (const auto& c : mo.cloth_capsules) {
-            capsules.push_back({c.bone, {c.start, c.end, c.radius}});
-        }
-        for (const auto& s : mo.cloth_spheres) {
-            spheres.push_back({s.bone, {s.centre, s.radius}});
-        }
-        for (std::size_t me = 0; me < mo.meshes.size() && me < lod.meshes.size(); ++me) {
-            const auto tris = lod.meshes[me].triangles();
-            if (tris.empty()) {
-                continue;
-            }
-            // An eye's mesh (material type 1) names its eyeball.
-            const formats::MdlMesh& mm = mo.meshes[me];
-            const bool eye = mm.material_type == 1 && mm.material_param >= 0 &&
-                             static_cast<std::size_t>(mm.material_param) < mo.eyeballs.size();
-            MeshRange r{static_cast<std::uint32_t>(indices.size()), static_cast<std::uint32_t>(tris.size()),
-                        mm.material, eye ? &mo.eyeballs[static_cast<std::size_t>(mm.material_param)] : nullptr,
-                        {}};
-            // The same mesh's other levels of detail (the same vertices).
-            for (std::size_t l = 1; l < lods.size(); ++l) {
-                const auto more = me < lods[l].meshes.size() ? lods[l].meshes[me].triangles()
-                                                             : std::vector<std::uint32_t>{};
-                r.lods.push_back({static_cast<std::uint32_t>(lod_indices.size()),
-                                  static_cast<std::uint32_t>(more.size())});
-                for (std::uint32_t t : more) {
-                    lod_indices.push_back(base + mo.meshes[me].vertex_offset + t);
+                ranges.push_back(std::move(r));
+                for (std::uint32_t t : tris) {
+                    indices.push_back(base + mo.meshes[me].vertex_offset + t);
+                    if (!eye) {
+                        decal_indices.push_back(base + mo.meshes[me].vertex_offset + t);
+                    }
                 }
-            }
-            ranges.push_back(std::move(r));
-            for (std::uint32_t t : tris) {
-                indices.push_back(base + mo.meshes[me].vertex_offset + t);
                 if (!eye) {
-                    decal_indices.push_back(base + mo.meshes[me].vertex_offset + t);
+                    g.decal_parts.insert(g.decal_parts.end(), tris.size() / 3,
+                                         {static_cast<std::int32_t>(b), static_cast<std::int32_t>(m)});
                 }
             }
         }
@@ -2496,6 +2552,10 @@ const CharacterRenderer::Model* CharacterRenderer::load_model(const std::string&
             model->cpu_vertices.resize(vertices.size() * sizeof(Vertex));
             std::memcpy(model->cpu_vertices.data(), vertices.data(), model->cpu_vertices.size());
             model->decal_indices = std::move(decal_indices);
+            model->decal_parts = std::move(g->decal_parts);
+            for (const formats::MdlBodyPart& part : mdl->body_parts) {
+                model->parts.push_back({part.base, static_cast<std::int32_t>(part.models.size())});
+            }
             const std::size_t families = std::max<std::size_t>(1, mdl->skin_families.size());
             model->skins.resize(families);
             for (std::size_t f = 0; f < families; ++f) {
@@ -2507,6 +2567,8 @@ const CharacterRenderer::Model* CharacterRenderer::load_model(const std::string&
                         mesh.lods.push_back({lod_base + first, count});
                     }
                     mesh.eyeball = r.eyeball;
+                    mesh.part = r.part;
+                    mesh.choice = r.choice;
                     mesh.material =
                         &materials_.material(detail::model_material_name(assets_, *mdl, mdl->texture_for(r.material, f)));
                     if (mesh.material->skip) {
@@ -2556,6 +2618,7 @@ void CharacterRenderer::set_entity_states(const std::vector<EntityState>& states
         }
         const EntityState& state = states[static_cast<std::size_t>(inst.entity)];
         inst.hidden = state.hidden;
+        inst.body = state.body;
         // Turned (an NPC facing whoever talks to it): the motion after the
         // map pose. Its lighting stays as sampled in the map pose.
         inst.transform = state.transform ? multiply(transform_matrix(*state.transform), inst.map_transform)
@@ -3235,7 +3298,8 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             const RenderMaterial& m = forced ? *forced : *mesh.material;
             const bool projected = iris_projected[mesh_index];
             pc.params_row = params_rows[mesh_index++];
-            if (!forced && (burning ? translucent : m.translucent != translucent)) {
+            if (!inst.model->shows(mesh, inst.body) ||
+                (!forced && (burning ? translucent : m.translucent != translucent))) {
                 continue;
             }
             const std::size_t blend_mode = burning ? 0 : !m.translucent ? (fading ? 1 : 0) : (m.additive ? 2 : 1);
@@ -3353,7 +3417,11 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
                        (m.modulate ? kModulate : 0) | (fading ? kFade : 0);
             cmd.set_bind_group(*d.bind_group);
             cmd.push_constants(&pc, sizeof(pc));
-            cmd.draw_indexed(d.index_count, 0);
+            for (const BodyDecal::Piece& piece : d.pieces) {
+                if (inst.model->shows(piece.part, piece.choice, inst.body)) {
+                    cmd.draw_indexed(piece.count, piece.first);
+                }
+            }
         }
     }
 }

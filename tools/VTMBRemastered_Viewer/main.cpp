@@ -3010,6 +3010,7 @@ public:
                 const sim::Entity* e = simulation_->entity(static_cast<sim::EntityId>(i));
                 states[i].hidden = e->hidden() || e->removed() || zombies_.buried(e->id());
                 states[i].skin = e->skin();
+                states[i].body = e->body();
                 states[i].alpha = e->alpha(simulation_->time());
                 // A boss changing shape: it and its double, until the change is over.
                 if (const auto* boss = sim::npc_character_class(e->classname()) ? dynamic_cast<const sim::Npc*>(e) : nullptr;

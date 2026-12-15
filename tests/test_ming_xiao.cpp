@@ -1,6 +1,8 @@
 #include "openbl/formats/bsp.hpp"
+#include "openbl/formats/mdl.hpp"
 #include "openbl/formats/path.hpp"
 #include "openbl/game/ming_xiao.hpp"
+#include "openbl/render/entity_state.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/script_host.hpp"
@@ -122,4 +124,35 @@ TEST_CASE("Ming Xiao: StartTransformation changes her into the monster over two 
     const auto* loaded = dynamic_cast<const Npc*>(again.entity(id));
     REQUIRE(loaded);
     CHECK(loaded->ming_transformed());
+}
+
+TEST_CASE("Ming Xiao's monster: bit i of the body value hides tentacle i") {
+    // Source's body decode (StudioRender 0x2c0149b9): body / base % count.
+    CHECK(render::body_part_model(0, 1, 1) == 0);
+    CHECK(render::body_part_model(5, 1, 3) == 2);
+    CHECK(render::body_part_model(5, 3, 2) == 1);
+    CHECK(render::body_part_model(7, 0, 2) == 0); // A broken part: its first model.
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto data = fs.read("models/character/monster/MingXiao/MingXiao.mdl");
+    REQUIRE(data);
+    const formats::MdlFile mdl = formats::parse_mdl(*data);
+    // Her body, then a part per tentacle: the tentacle and an empty model.
+    REQUIRE(mdl.body_parts.size() == 7);
+    CHECK(mdl.body_parts[0].models.size() == 1);
+    for (std::size_t i = 1; i < 7; ++i) {
+        CHECK(mdl.body_parts[i].models.size() == 2);
+        CHECK(mdl.body_parts[i].base == 1 << (i - 1));
+    }
+    // Tentacles 0 and 2 severed: the mask 0b101 shows the empty model there.
+    const std::int32_t body = 0b101;
+    for (std::size_t i = 1; i < 7; ++i) {
+        const auto& part = mdl.body_parts[i];
+        const auto shown = render::body_part_model(body, part.base, static_cast<std::int32_t>(part.models.size()));
+        CHECK(shown == ((i == 1 || i == 3) ? 1 : 0));
+    }
+    CHECK(render::body_part_model(body, mdl.body_parts[0].base, 1) == 0);
 }

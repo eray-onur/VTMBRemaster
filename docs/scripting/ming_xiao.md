@@ -7,7 +7,7 @@ In the temple the player finds Ming Xiao. Once she has talked, she changes into 
 - `game::MingXiao` runs the rest (`src/game/ming_xiao.cpp`);
 - tests: `tests/test_ming_xiao.cpp`.
 
-This page is being written as the fight is built. Built so far: [her change](#her-change). None of it has been playtested yet.
+This page is being written as the fight is built. Built so far: [her change](#her-change) and [her body groups](#her-body-groups). None of it has been playtested yet.
 
 ## The map
 
@@ -37,6 +37,12 @@ OpenBL does the change: `sim::Npc` takes the input (the relationship, the double
 - *OpenBL's:* a second input while the change lasts is not taken, as for the other bosses. The double goes at once.
 - Not carried over: her lost shadow and the untargetable flag (OpenBL models neither), and the ten values copied to the double from her `+0x6348` and `+0x6420` (not identified).
 
+## Her body groups
+
+The monster (`models/character/monster/MingXiao/MingXiao.mdl`) has seven body parts: `Body`, then one per tentacle, `tentacle_right_front`, `_Left_front`, `_right_mid`, `_left_mid`, `_right_back` and `_left_back`. Each tentacle part has two models, the tentacle and an empty one, so the parts' bases are 1, 2, 4 … 32 and bit *i* of her body value (`m_nBody`) shows tentacle *i*'s empty model. The order is her tentacle indices'. She keeps her body value equal to her mask of severed tentacles (`0x10398800`); `debug_tentacle_mask`, when 0 or more, overrides it.
+
+OpenBL draws body groups as the original does ([RENDERING.md](../RENDERING.md#body-groups)): `sim::Entity::body` carries the value, the frame's snapshot hands it to the renderer, and it is saved. Nothing sets her mask yet: that comes with the severing, below. Test: "Ming Xiao's monster: bit i of the body value hides tentacle i" in `tests/test_ming_xiao.cpp`.
+
 ## Not built yet
 
-Her fight after the change, in the order it will be built: her body groups (the tentacles shown and hidden), her tentacles' hit points and the damage routing, her choice and attacks (the four front and middle tentacles, the spit, the charge, holding her distance), the severed tentacle and the grub, the proxies, the regrowth, the throws, her death, her health bar, and the rest (screen shakes, slime trails, her movement sound, Blood Boil's boss schedules). Until then, after her change OpenBL's generic NPC combat takes her.
+Her fight after the change, in the order it will be built: her tentacles' hit points and the damage routing, her choice and attacks (the four front and middle tentacles, the spit, the charge, holding her distance), the severed tentacle and the grub, the proxies, the regrowth, the throws, her death, her health bar, and the rest (screen shakes, slime trails, her movement sound, Blood Boil's boss schedules). Until then, after her change OpenBL's generic NPC combat takes her.

@@ -455,6 +455,7 @@ private:
         mutable std::unique_ptr<rhi::BindGroup> burn_group; // Its base texture, the burn noise in the detail slot.
         // LOD 1 on: its first index and count (0: nothing at that LOD).
         std::vector<std::array<std::uint32_t, 2>> lods;
+        std::int32_t part = 0, choice = 0; // Its body part, and which of the part's models it is.
         std::array<std::uint32_t, 2> range(std::size_t lod) const {
             return lod == 0 || lod > lods.size() ? std::array{first_index, index_count} : lods[lod - 1];
         }
@@ -494,11 +495,22 @@ private:
         std::unique_ptr<rhi::Buffer> vertices;
         std::unique_ptr<rhi::Buffer> indices;
         std::vector<std::vector<Mesh>> skins;
-        // For decals: the vertices (as the buffer has them) and the
-        // triangles of every mesh but the eyes'.
+        // For decals: the vertices (as the buffer has them), the triangles
+        // of every mesh but the eyes', and each triangle's body part and
+        // model (Mesh::part, Mesh::choice).
         std::vector<std::uint8_t> cpu_vertices; // Vertex structs (character_renderer.cpp's).
         std::vector<std::uint32_t> decal_indices;
+        std::vector<std::array<std::int32_t, 2>> decal_parts;
         std::vector<float> lod_switch; // The VTX's switch points, LOD 0's first.
+        // Each body part's base and number of models (MdlBodyPart).
+        std::vector<std::array<std::int32_t, 2>> parts;
+        // Whether a body value (m_nBody) shows a part's model: the model of
+        // the part that body picks (body_part_model) is that one.
+        bool shows(std::int32_t part, std::int32_t choice, std::int32_t body) const {
+            const auto p = static_cast<std::size_t>(part);
+            return p >= parts.size() || body_part_model(body, parts[p][0], parts[p][1]) == choice;
+        }
+        bool shows(const Mesh& mesh, std::int32_t body) const { return shows(mesh.part, mesh.choice, body); }
     };
     // A decal on one body, its vertices in the bind pose, skinned as the body.
     struct BodyDecal {
@@ -507,6 +519,14 @@ private:
         std::uint32_t index_count = 0;
         const RenderMaterial* material = nullptr;
         std::unique_ptr<rhi::BindGroup> bind_group;
+        // Its triangles by the body part and model they lie on, each run
+        // drawn while the body value shows that model (*OpenBL's*:
+        // docs/RENDERING.md#body-groups).
+        struct Piece {
+            std::int32_t part = 0, choice = 0;
+            std::uint32_t first = 0, count = 0;
+        };
+        std::vector<Piece> pieces;
     };
     // A character's shadows (docs/RENDERING.md#character-shadows): the
     // world and static-prop triangles around it they fall on, and the
@@ -548,6 +568,7 @@ private:
     struct Instance {
         const Model* model = nullptr;
         std::size_t skin = 0;
+        std::int32_t body = 0; // Its body value (EntityState::body).
         std::array<float, 16> transform{};
         std::array<float, 16> map_transform{}; // Its pose in the map; transform adds the entity's motion.
         ModelLighting lighting;

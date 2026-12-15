@@ -89,6 +89,10 @@ public:
     bool removed() const { return removed_; }
     // Model entities: the skin to draw ("skin", the Skin input); -1 for others.
     std::int32_t skin() const { return skin_; }
+    // Model entities: the body value picking each body part's model
+    // (CBaseAnimating's m_nBody: its "body" key, then its class's code,
+    // as Ming Xiao's severed tentacles); 0 the first of each.
+    std::int32_t body() const { return body_; }
     // Model entities that play their sequences (a switch thrown, a prop's
     // SetAnimation): `sequence` from `started` over `seconds`, again and
     // again if it `loops`, else then `then` (empty: held at its end). For
@@ -266,6 +270,7 @@ protected:
     void set_next_think(std::optional<double> time) { next_think_ = time; }
     void set_hidden(bool hidden) { hidden_ = hidden; }
     void set_skin(World& world, std::int32_t skin);
+    void set_body(World& world, std::int32_t body);
     void set_motion(World& world, std::optional<Transform> motion);
 
 private:
@@ -288,12 +293,14 @@ private:
     std::string sound_override_; // m_iszScriptedSoundOverrideEnt: a name.
     bool removed_ = false;
     std::int32_t skin_ = -1;
+    std::int32_t body_ = 0;
     std::optional<Animation> animation_;
     std::optional<Transform> motion_;
     EntityId parent_ = kNoEntity;
     bool spawned_ = false;
     bool initial_hidden_ = false; // As the world made it.
     std::int32_t initial_skin_ = -1;
+    std::int32_t initial_body_ = 0;
     bool keyvalues_changed_ = false; // Since the map (or create) made it.
     mutable std::optional<formats::Vec3> origin_; // "origin" read, until the keyvalues change.
     mutable std::optional<bool> think_disabled_; // Likewise "think_disabled".

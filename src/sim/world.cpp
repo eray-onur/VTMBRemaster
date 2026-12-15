@@ -101,6 +101,7 @@ std::unique_ptr<Entity> World::make_entity(EntityId id, formats::BspEntityPairs 
     // What saves compare against (its class may have changed them).
     e->initial_hidden_ = e->hidden_;
     e->initial_skin_ = e->skin_;
+    e->initial_body_ = e->body_;
     stats_.outputs += e->output_count();
     stats_.entities = id + 1;
     return e;
