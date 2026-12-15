@@ -1,6 +1,7 @@
 #include "openbl/sim/ming_xiao.hpp"
 
 #include "openbl/formats/vdata.hpp"
+#include "openbl/sim/damage.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/world.hpp"
 
@@ -244,9 +245,10 @@ MingXiaoHurt ming_xiao_take_damage(World& world, Npc& npc, float points, const H
         }
         state->events.push_back({MingXiaoState::Event::Kind::TentacleStruck, tentacle, at, false});
         // Her own floater of the tentacle's damage (0x1023e4b0), unless she
-        // is dying (+0x63d8, her death's start: not built yet), and the
-        // blow's own damage made nothing (0x101c2b10: no floater from the
-        // base either).
+        // is invincible (+0x63d8, m_bInvincible: never so here, as the
+        // troika's OnTakeDamage refused the blow before, World::hurt_npc),
+        // and the blow's own damage made nothing (0x101c2b10: no floater
+        // from the base either).
         hurt.floater = static_cast<int>(damage);
         hurt.health = 0;
     } else if (tentacle >= 0) {
@@ -264,6 +266,46 @@ MingXiaoHurt ming_xiao_take_damage(World& world, Npc& npc, float points, const H
         hurt.health = points;
     }
     return hurt;
+}
+
+MingXiaoTentacleHurt ming_xiao_tentacle_take_damage(World& world, Npc& npc, float points, EntityId attacker) {
+    MingXiaoTentacleState* t = npc.ming_xiao_tentacle();
+    const Character* c = world.character(npc.id());
+    if (!t || !c) {
+        return {};
+    }
+    // OnTakeDamage_Alive (0x1039e890): ready to hide again at once, and
+    // SetSchedule(SCHED_VMING_XIAO_TENTACLE_TAKE_HIT), before the base's.
+    t->hide_ready = 0;
+    t->take_hit = true;
+    // The base's: health gone, Event_Killed (0x1039e900). The first (its
+    // death not begun) is Die (0x1039e970): dying, its death schedule (by
+    // its phase: game::MingXiaoTentacle's), its death begun and invincible.
+    if (t->played_death_anim || !(points > 0) || static_cast<int>(points) < hit_points(*c)) {
+        return {};
+    }
+    t->played_death_anim = true;
+    t->dying = true;
+    t->killer = attacker;
+    npc.set_value("invincible", "1");
+    world.touch();
+    return {true};
+}
+
+void ming_xiao_tentacle_lost(World& world, Npc& ming, int tentacle) {
+    MingXiaoState* state = ming.ming_xiao();
+    if (!state || tentacle < 0 || tentacle >= kMingTentacles) {
+        return;
+    }
+    const auto i = static_cast<std::size_t>(tentacle);
+    const MingXiaoRules rules = world.rules() ? world.rules()->ming_xiao : MingXiaoRules{};
+    state->severed[i] = kNoEntity;
+    state->proxy_registered[i] = false;
+    state->proxies[i] = kNoEntity;
+    state->hit_points[i] = rules.tentacle_hp_regrown;
+    state->attack_timers[i] = world.time() + 10.0;
+    state->regrow_timers[i] = world.time() + 1.0;
+    world.touch();
 }
 
 } // namespace openbl::sim

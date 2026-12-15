@@ -136,7 +136,7 @@ Code: `HudTimer` in `src/sim/logic.cpp`, `sim::hud_timers`, `ui::Hud::draw_timer
 
 The points of damage an NPC takes, rising over its head. `vampire.dll` queues them (`CBaseCombatCharacter::OnTakeDamage_Alive` `0x103302e0`, the queue `0x1023e4b0` and `0x1023ea20`) and `client.dll` draws them as sprites, a digit each (`0x1009a870`). Code: `game::DamageFloaters`; the viewer draws them. Checked against footage of the Chang brothers' fight.
 
-- **Whose.** NPCs only, and not invincible ones: the player's own damage never floats. The number is the points taken after soak, 999 at most.
+- **Whose.** NPCs only, and not invincible ones, which take no damage at all ([damage.md](scripting/damage.md#invincible)): the player's own damage never floats. The number is the points taken after soak, 999 at most.
 - **The queue.** Numbers for one victim go 0.2 s apart (`damage_floaters_queue_time`), the latest hit first. 25 victims may wait at once.
 - **The colour** tells the victim's health after the hit, in hundredths *h*: (255, 200, 0) from 90 up, else (255, 2*h*, 0), down to red on a killing blow.
 - **Where.** From the victim's eyes, straight up, with no gravity. Digits are `sprites/floaters/number0`-`9`, 16 by 32, facing the view; two digits stand 0.4 of the spacing either side of the middle, three a whole spacing apart, along the view's left.

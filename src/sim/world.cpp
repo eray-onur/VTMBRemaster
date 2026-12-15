@@ -1239,6 +1239,15 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker, con
     if (!c || !e || dead(*c)) {
         return false;
     }
+    // An invincible NPC (m_bInvincible: the "invincible" key, its
+    // MakeInvincible input) refuses all damage: every NPC class's
+    // OnTakeDamage is the troika's (0x102bed30) or calls it (the werewolf's,
+    // the zombie's, the taxi driver's), which returns 0 before the base's
+    // (docs/scripting/damage.md#invincible). (It also fires an output of
+    // its own at most once a frame, its name not found: not built.)
+    if (e->number("invincible") != 0) {
+        return false;
+    }
     // hw_609_1's Andrei (CNPC_VAndreiBlood::OnTakeDamage_Alive, 0x1035e6d0):
     // out of reach while untouchable; before his fight every blow zeroed;
     // in it each counts, and the one that would bring his Health to
@@ -1277,6 +1286,13 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker, con
         points = hurt.health;
         own_floater = hurt.floater;
     }
+    // A severed tentacle of hers (CNPC_VMingXiaoTentacle::OnTakeDamage_Alive,
+    // 0x1039e890): its killing blow begins its death, which
+    // game::MingXiaoTentacle plays out (docs/scripting/ming_xiao.md#its-death).
+    bool dying = false;
+    if (auto* npc = dynamic_cast<Npc*>(e); npc && npc->ming_xiao_tentacle()) {
+        dying = ming_xiao_tentacle_take_damage(*this, *npc, points, attacker).dying;
+    }
     note_struck(id);
     // Its points float over it (the base's, 0x1033058b), unless a boss's
     // code floated its own in their place; a blow soaked to nothing floats
@@ -1304,9 +1320,15 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker, con
             e->set_value("zombie_gib", "1");
         }
     }
-    const bool hurt = take_damage(*c, points, bits) > 0;
+    // Dying, it keeps a hit point until its death schedule ends (OpenBL's:
+    // the original's is at 0 or less, its life state dying).
+    const float taken = dying ? std::min(points, static_cast<float>(hit_points(*c) - 1)) : points;
+    const bool hurt = take_damage(*c, taken, bits) > 0 || dying;
     if (hurt) {
         e->fire_output(*this, "OnDamaged", attacker);
+    }
+    if (dying) {
+        return false;
     }
     if (!dead(*c)) {
         if (hurt) {
@@ -3174,6 +3196,17 @@ NpcHull npc_hull(const Entity& e) {
     }
     if (const auto* npc = dynamic_cast<const Npc*>(&e); npc && npc->ming_transformed()) {
         return {kMingXiaoHullMins, kMingXiaoHullMaxs};
+    }
+    // A severed tentacle of Ming Xiao's: the hull its last CHANGE_MODEL gave
+    // it, else the human one its constructor set.
+    if (const auto* npc = dynamic_cast<const Npc*>(&e); npc && npc->ming_xiao_tentacle()) {
+        const std::size_t hull = npc->ming_xiao_tentacle()->hull;
+        if (hull == kMingTentacleHull) {
+            return {kMingTentacleHullMins, kMingTentacleHullMaxs};
+        }
+        if (hull == kMingXiaoHull) {
+            return {kMingXiaoHullMins, kMingXiaoHullMaxs};
+        }
     }
     return npc_hull(e.classname());
 }

@@ -81,10 +81,11 @@ inline constexpr int kMingTentacles = 6;
 std::string_view ming_xiao_tentacle_bone(int tentacle);
 // The maker of her severed tentacles (an npc_maker by that name; 0x10390d00).
 inline constexpr std::string_view kMingTentacleMaker = "TentacleGenerator";
-// MING_XIAO_TENTACLE_HULL (hull 17, 0x102d5a90): a severed tentacle's, and
-// the space her Sever looks for to put one in.
+// MING_XIAO_TENTACLE_HULL (hull 17, 0x102d5a90): a severed tentacle's once
+// it turns into a grub, and the space her Sever looks for to put one in.
 inline constexpr formats::Vec3 kMingTentacleHullMins{-13, -13, 0};
 inline constexpr formats::Vec3 kMingTentacleHullMaxs{13, 13, 30};
+inline constexpr std::size_t kMingTentacleHull = 17; // Its index in the node graphs' hulls.
 
 // CNPC_VMingXiao's own fields (its datadesc, 0x10642e88), as her Spawn
 // (0x103927a0) sets them. Times are the world's.
@@ -161,12 +162,61 @@ struct MingXiaoState {
 };
 
 // A severed tentacle's own fields (CNPC_VMingXiaoTentacle's datadesc,
-// 0x106474f0) as her Sever sets them: m_hMingXiao, whose it is, and
-// m_iTentacleID, which of hers it was.
+// 0x106474f0; docs/scripting/ming_xiao.md#the-severed-tentacle), as its
+// Spawn (0x1039c380) and her Sever set them. Times are the world's.
 struct MingXiaoTentacleState {
+    // m_ePhase: the flopping tentacle, turning into a grub, the grub,
+    // rising into a proxy.
+    enum Phase { Tentacle = 0, TentacleToGrub = 1, Grub = 2, GrubToProxy = 3 };
+    // m_hMingXiao, whose it is, and m_iTentacleID, which of hers it was.
     EntityId mother = kNoEntity;
     int tentacle_id = -1;
+    int phase = Tentacle;
+    // m_flPhaseExpireTimer: the phase is over then (0: not yet set; its
+    // SelectSchedule sets it).
+    double phase_expire = 0;
+    // m_flFailedEvadeTimer (nothing the original runs sets it: it stays 0),
+    // m_flUpdateEvadeTimer, m_flHideReadyTimer.
+    double failed_evade = 0, update_evade = 0, hide_ready = 0;
+    // m_vecScatterCenter, and COND_VMING_XIAO_TENTACLE_SCATTER (Ming's
+    // CoordinateTroops sets both: 0x1039ef90).
+    formats::Vec3 scatter_center{};
+    bool scatter = false;
+    // m_bHitGroundSound: its landing heard; m_bPlayedDeathAnim: its death
+    // begun (Die, 0x1039e970).
+    bool hit_ground = false;
+    bool played_death_anim = false;
+    // The hull CHANGE_MODEL gave it (m_HullType; its constructor's 0, the
+    // human one, until then): kMingTentacleHull, or kMingXiaoHull rising
+    // into a proxy.
+    std::size_t hull = 0;
+    // Dying (m_lifeState LIFE_DYING, its Event_Killed's) since its killing
+    // blow, by `killer`; game::MingXiaoTentacle plays the death out.
+    bool dying = false;
+    EntityId killer = kNoEntity;
+    // SCHED_VMING_XIAO_TENTACLE_TAKE_HIT forced by its damage
+    // (OnTakeDamage_Alive's SetSchedule), for game::MingXiaoTentacle
+    // (not saved).
+    bool take_hit = false;
 };
+
+// A severed tentacle's damage (CNPC_VMingXiaoTentacle::OnTakeDamage_Alive,
+// 0x1039e890, then the base's): its hide timer cleared and TAKE_HIT forced.
+// A blow that leaves it no hit points (its first: the death not begun) is
+// its Event_Killed (0x1039e900): its death begins, invincible from then on
+// (Die, 0x1039e970). `dying` says so: *OpenBL's*, its health keeps a point
+// until game::MingXiaoTentacle's death schedule ends with World::kill_npc,
+// as the original's TASK_DIE ends it. World::hurt_npc asks it.
+struct MingXiaoTentacleHurt {
+    bool dying = false;
+};
+MingXiaoTentacleHurt ming_xiao_tentacle_take_damage(World& world, Npc& npc, float points, EntityId attacker);
+// Her severed tentacle `tentacle` gone for good (0x10397930, as its
+// OnSeveredTentacleDied, 0x103979d0, calls it when it is the one she has
+// for it): no severed tentacle, nor a proxy registered or alive for it;
+// its hit points TentacleHPRegrown; its next blow not before 10 s from now;
+// regrown 1 s from now (the regrowth and its gesture: not built yet).
+void ming_xiao_tentacle_lost(World& world, Npc& ming, int tentacle);
 
 // Her ideal range (0x103986b0): 400 for each front tentacle connected and
 // 300 for each middle one, over twice their number; 300 with none.

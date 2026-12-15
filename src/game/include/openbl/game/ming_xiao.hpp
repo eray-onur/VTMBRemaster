@@ -35,6 +35,8 @@
 
 namespace openbl::game {
 
+class MingXiaoTentacle;
+
 // Where Sever (0x10397410) puts a severed tentacle, its bone at `bone`:
 // there if MING_XIAO_TENTACLE_HULL is clear there (IsAreaClear, 0x102a0fb0:
 // the hull swept nowhere through the brushes and props, MASK_NPCSOLID_BRUSHONLY,
@@ -84,6 +86,17 @@ public:
     std::vector<NpcBlow> update(sim::World& world, NpcActions& actions, sim::Player& player, float time,
                                 float dt, std::mt19937& rng, const std::function<bool(sim::EntityId)>& taken,
                                 const BonePosition& bone_position = {});
+
+    // Her severed tentacles' module (MingXiaoTentacle::link sets it): her
+    // CoordinateTroops looks at them through it, her Sever hands them her
+    // enemy.
+    void set_tentacles(MingXiaoTentacle* tentacles) { tentacles_ = tentacles; }
+    // A node she holds now (her FindLosNode's lock, a second), which other
+    // NPCs' ways keep off.
+    bool node_locked(std::size_t node, float time) const {
+        const auto it = locked_nodes_.find(node);
+        return it != locked_nodes_.end() && it->second > time;
+    }
 
     // The player struck her: the player is her enemy from now on.
     void provoke(sim::EntityId id);
@@ -336,7 +349,12 @@ private:
     // Its slow off whom it held (its Think, 0x103f1b60: EndSlowEntity).
     void unstick(sim::World& world, sim::Player& player, const Spit& s);
 
+    // CoordinateTroops (0x10399610): each think one of her tentacles'
+    // severed tentacle and proxy, by turns.
+    void coordinate(sim::World& world, sim::Npc& ming);
+
     const vfs::GameFileSystem& files_;
+    MingXiaoTentacle* tentacles_ = nullptr;
     std::optional<NavGraph> graph_;
     std::map<sim::EntityId, double> changes_; // The change starts already seen, by Ming.
     std::map<sim::EntityId, Fight> fights_;

@@ -3,6 +3,8 @@
 #include "openbl/formats/path.hpp"
 #include "openbl/game/melee.hpp"
 #include "openbl/game/ming_xiao.hpp"
+#include "openbl/game/ming_xiao_tentacle.hpp"
+#include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/render/entity_state.hpp"
 #include "openbl/sim/character.hpp"
@@ -985,4 +987,382 @@ TEST_CASE("Ming Xiao's fight: she spits at the player beyond her tentacles' reac
     run(7.0f);
     CHECK(fight.spits().empty());
     CHECK(me->current("Encumbrance") == encumbrance);
+}
+
+TEST_CASE("Invincible NPCs refuse all damage; MakeInvincible sets it from its parameter") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    // The tutorial's Jack is invincible ("invincible" 1): every NPC class's
+    // OnTakeDamage refuses damage while m_bInvincible is set (0x102bed30).
+    {
+        const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+        World world(bsp);
+        world.set_files(&fs);
+        world.set_rules(&rules);
+        world.start();
+        const auto jack = world.find("Jack");
+        REQUIRE_FALSE(jack.empty());
+        REQUIRE(world.entity(jack.front())->number("invincible") != 0);
+        const Character* sheet = world.character(jack.front());
+        REQUIRE(sheet);
+        world.take_floaters();
+        CHECK_FALSE(world.hurt_npc(jack.front(), 1000.0f, 0, kNoEntity));
+        CHECK(sheet->current("Health") == 0);
+        CHECK(world.take_floaters().empty());
+    }
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/ch_temple_4.bsp"));
+    World world(bsp);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.start();
+    const EntityId id = world.find("MingXiao2").front();
+    auto* npc = dynamic_cast<Npc*>(world.entity(id));
+    REQUIRE(npc);
+    const Character* sheet = world.character(id);
+    REQUIRE(sheet);
+    CHECK(npc->number("invincible") == 0);
+    // MakeInvincible (0x102c2a30): its FIELD_BOOLEAN parameter, a number
+    // not 0 true.
+    REQUIRE(world.fire_input(id, "MakeInvincible", "1", kNoEntity, kNoEntity));
+    CHECK(npc->number("invincible") == 1);
+    const std::uint32_t hits = npc->hits();
+    world.take_floaters();
+    CHECK_FALSE(world.hurt_npc(id, 1000.0f, 0, kNoEntity, {false, false, 2, std::nullopt}));
+    CHECK(sheet->current("Health") == 0);
+    CHECK(npc->hits() == hits); // Not struck at all.
+    CHECK(world.take_floaters().empty());
+    REQUIRE(world.fire_input(id, "MakeInvincible", "0", kNoEntity, kNoEntity));
+    CHECK(npc->number("invincible") == 0);
+    world.hurt_npc(id, 30.0f, 0, kNoEntity, {false, false, 2, std::nullopt});
+    CHECK(sheet->current("Health") > 0);
+    REQUIRE(world.fire_input(id, "MakeInvincible", "", kNoEntity, kNoEntity));
+    CHECK(npc->number("invincible") == 0);
+}
+
+TEST_CASE("The pathfinder's short random path keeps on straight from the node nearest the NPC") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/ch_temple_4.bsp"));
+    World world(bsp);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.start();
+    const EntityId id = world.find("MingXiao2").front();
+    const auto graph = game::NavGraph::load(fs, "ch_temple_4");
+    REQUIRE(graph);
+    std::mt19937 rng(3);
+    const formats::Vec3 facing{1, 0, 0};
+    const auto none = [](std::size_t) { return false; };
+    const std::vector<formats::Vec3> path = graph->short_random_path(world, id, 256.0f, facing, none, rng);
+    REQUIRE(path.size() >= 2);
+    // From the node nearest it.
+    const auto first = graph->nearest_node(world, id, world.entity(id)->position());
+    REQUIRE(first);
+    CHECK(path.front() == *first);
+    // Its links add up to the length asked, unless it ran out of steps or
+    // of neighbours first.
+    float length = 0;
+    for (std::size_t i = 1; i < path.size(); ++i) {
+        const formats::Vec3 a = path[i - 1], b = path[i];
+        length += std::sqrt((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]) +
+                            (b[2] - a[2]) * (b[2] - a[2]));
+    }
+    INFO("length " << length << " over " << path.size() << " nodes");
+    CHECK(length > 0.0f);
+    CHECK(path.size() <= 21);
+    // No zero length: none, and no node twice.
+    CHECK(graph->short_random_path(world, id, 0.0f, facing, none, rng).empty());
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        for (std::size_t j = i + 1; j < path.size(); ++j) {
+            CHECK_FALSE(path[i] == path[j]);
+        }
+    }
+    // A zero direction picks at random, as long a way.
+    const auto any = graph->short_random_path(world, id, 256.0f, {0, 0, 0}, none, rng);
+    CHECK_FALSE(any.empty());
+}
+
+TEST_CASE("Ming Xiao's severed tentacle flops for 4 s, turns into a grub that keeps from the player, and its "
+          "death loses her the tentacle for good") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const MingXiaoRules& r = rules.ming_xiao;
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/ch_temple_4.bsp"));
+    World world(bsp);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.start();
+    Player& player = world.spawn_player();
+    player.unkillable = true;
+    const EntityId id = world.find("MingXiao2").front();
+    auto* ming = dynamic_cast<Npc*>(world.entity(id));
+    REQUIRE(ming);
+    MingXiaoState* state = ming->ming_xiao();
+    REQUIRE(state);
+    world.advance(0.1);
+
+    game::NpcActions actions(fs);
+    game::MingXiao fight(fs);
+    fight.reset("ch_temple_4");
+    game::MingXiaoTentacle tentacles(fs);
+    tentacles.reset("ch_temple_4");
+    tentacles.link(fight);
+    // The grub's graph: the links its hull (17) walks.
+    REQUIRE(tentacles.graph());
+    std::mt19937 rng(11);
+    float t = 1.0f;
+    std::vector<std::string> log;
+    std::vector<game::MingXiao::Effect> effects;
+    const auto run = [&](float seconds) {
+        for (const float end = t + seconds; t < end; t += 1.0f / 60.0f) {
+            world.advance(1.0 / 60.0);
+            fight.update(world);
+            tentacles.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr);
+            actions.update(world, t);
+            for (std::string& line : fight.take_log()) {
+                log.push_back(std::move(line));
+            }
+            for (std::string& line : tentacles.take_log()) {
+                log.push_back(std::move(line));
+            }
+            for (game::MingXiao::Effect& fx : tentacles.take_effects()) {
+                effects.push_back(std::move(fx));
+            }
+        }
+    };
+    const auto said = [&](std::string_view what) {
+        return std::count_if(log.begin(), log.end(),
+                             [&](const std::string& l) { return l.find(what) != std::string::npos; });
+    };
+    const auto all = [&] {
+        std::string s;
+        for (const std::string& l : log) {
+            s += l + "\n";
+        }
+        return s;
+    };
+    const formats::Vec3 home = ming->position();
+
+    // Tentacle 2 severed: the flopping tentacle, invincible, the human hull.
+    world.hurt_npc(id, r.tentacle_hp_initial, 0, kNoEntity, {false, false, 9, std::nullopt});
+    REQUIRE(state->connected == 5);
+    run(0.2f);
+    INFO(all());
+    const EntityId child = state->severed[2];
+    REQUIRE(child != kNoEntity);
+    auto* severed = dynamic_cast<Npc*>(world.entity(child));
+    REQUIRE(severed);
+    MingXiaoTentacleState* own = severed->ming_xiao_tentacle();
+    REQUIRE(own);
+    CHECK(own->phase == MingXiaoTentacleState::Tentacle);
+    CHECK(severed->number("invincible") == 1);
+    CHECK(npc_hull(*severed).maxs == kNpcHullMaxs);
+    CHECK(own->hit_ground); // Its landing heard, its flopping started.
+    CHECK(tentacles.schedule(child) == game::MingXiaoTentacle::Sched::Wriggle);
+    CHECK(tentacles.driving(child));
+    const Character* sheet = world.character(child);
+    REQUIRE(sheet);
+    world.take_floaters();
+    CHECK_FALSE(world.hurt_npc(child, 100.0f, 0, player.id()));
+    CHECK(sheet->current("Health") == 0);
+    CHECK(world.take_floaters().empty());
+
+    // 4 s on: the grub's model and hull, still invincible, the change's effect.
+    run(4.0f);
+    CHECK(said("turns into a grub") >= 1);
+    CHECK(model_of(*severed).ends_with("mingxiao_baby.mdl"));
+    const NpcHull grub = npc_hull(*severed);
+    CHECK(grub.mins == kMingTentacleHullMins);
+    CHECK(grub.maxs == kMingTentacleHullMaxs);
+    CHECK(own->hull == kMingTentacleHull);
+    CHECK(std::any_of(effects.begin(), effects.end(), [](const auto& fx) {
+        return fx.name == "Ming_xiao_tentacle_transform_emitter" && fx.at;
+    }));
+    CHECK(severed->number("invincible") == 1);
+    // Its idle played, half a second, and up to a second more: the grub,
+    // open to damage.
+    run(4.0f);
+    CHECK(own->phase == MingXiaoTentacleState::Grub);
+    CHECK(severed->number("invincible") == 0);
+    CHECK(said("is a grub") == 1);
+
+    // The player within 256 units of it, its enemy: it runs from them.
+    const formats::Vec3 at = severed->position();
+    float yaw = 0.0f, best = 0.0f;
+    for (int i = 0; i < 16; ++i) {
+        const float y = static_cast<float>(i) * 22.5f / 57.29577951308232f;
+        const formats::Vec3 from{at[0], at[1], at[2] + 4.0f};
+        const formats::Vec3 to{from[0] + std::cos(y) * 200.0f, from[1] + std::sin(y) * 200.0f, from[2]};
+        const Trace tr =
+            world.trace(from, to, kNpcHullMins, kNpcHullMaxs,
+                        contents::Solid | contents::Window | contents::Grate | contents::Moveable, child);
+        if (!tr.start_solid && tr.fraction * 200.0f > best) {
+            best = tr.fraction * 200.0f;
+            yaw = y;
+        }
+    }
+    REQUIRE(best >= 150.0f);
+    const formats::Vec3 near{at[0] + std::cos(yaw) * 150.0f, at[1] + std::sin(yaw) * 150.0f, at[2] + 2.0f};
+    REQUIRE(player.teleport(world, near));
+    player.move(world, {}, 1.0f / 60.0f);
+    tentacles.hand_enemy(child, player.feet());
+    run(0.3f);
+    CHECK(said("is handed the player as its enemy") + said("sees the player") >= 1);
+    CHECK(said("runs from the player") + said("nowhere to run") + said("no way to run") >= 1);
+    if (const auto goal = tentacles.goal(child)) {
+        const formats::Vec3 p = player.feet();
+        CHECK(std::hypot((*goal)[0] - p[0], (*goal)[1] - p[1]) > std::hypot(at[0] - p[0], at[1] - p[1]));
+    }
+
+    // Struck: it flinches, ready to hide again at once.
+    own->hide_ready = 1e9;
+    CHECK_FALSE(world.hurt_npc(child, 1.0f, 0, player.id()));
+    run(0.05f);
+    CHECK(own->hide_ready == 0);
+    CHECK(tentacles.schedule(child) == game::MingXiaoTentacle::Sched::TakeHit);
+    CHECK(said("flinches") == 1);
+
+    // Her CoordinateTroops: a grub ahead of her and within 128 units is
+    // told to scatter from her place; one behind her is not.
+    run(1.5f);
+    const float her_yaw = ming->yaw() / 57.29577951308232f;
+    severed->place(
+        world, {home[0] - std::cos(her_yaw) * 100.0f, home[1] - std::sin(her_yaw) * 100.0f, home[2]}, 0.0f);
+    own->scatter = false;
+    tentacles.coordinate(world, id, child);
+    CHECK_FALSE(own->scatter);
+    severed->place(
+        world, {home[0] + std::cos(her_yaw) * 100.0f, home[1] + std::sin(her_yaw) * 100.0f, home[2]}, 0.0f);
+    if (tentacles.schedule(child) != game::MingXiaoTentacle::Sched::Hide &&
+        tentacles.schedule(child) != game::MingXiaoTentacle::Sched::Scatter) {
+        tentacles.coordinate(world, id, child);
+        CHECK(own->scatter);
+        CHECK(own->scatter_center == ming->position());
+    }
+    own->scatter = false;
+
+    // Its killing blow: its full points float, but it keeps a point, dying
+    // and invincible, until its delayed death ends.
+    world.take_floaters();
+    const int left = hit_points(*sheet);
+    REQUIRE(left > 1);
+    CHECK_FALSE(world.hurt_npc(child, 50.0f, 0, player.id()));
+    CHECK(hit_points(*sheet) == 1);
+    CHECK(own->dying);
+    CHECK(own->played_death_anim);
+    CHECK(own->killer == player.id());
+    CHECK(severed->number("invincible") == 1);
+    const auto floaters = world.take_floaters();
+    REQUIRE(floaters.size() == 1);
+    CHECK(floaters[0].points == 50);
+    run(0.05f);
+    CHECK(tentacles.schedule(child) == game::MingXiaoTentacle::Sched::DelayedDie);
+    // Saved mid-death: its state comes back.
+    {
+        formats::KvNode saved;
+        saved.is_block = true;
+        world.save_state(saved);
+        World again(bsp);
+        again.set_files(&fs);
+        again.set_rules(&rules);
+        again.start();
+        again.load_state(saved);
+        const auto* kept = dynamic_cast<const Npc*>(again.entity(child));
+        REQUIRE(kept);
+        REQUIRE(kept->ming_xiao_tentacle());
+        const MingXiaoTentacleState& k = *kept->ming_xiao_tentacle();
+        CHECK(k.phase == MingXiaoTentacleState::Grub);
+        CHECK(k.hull == kMingTentacleHull);
+        CHECK(k.dying);
+        CHECK(k.played_death_anim);
+        CHECK(k.killer == player.id());
+        CHECK(k.hit_ground);
+        CHECK(kept->number("invincible") == 1);
+        CHECK(npc_hull(*kept).maxs == kMingTentacleHullMaxs);
+    }
+    // 1 to 4 s idle, its death played, its burst, then dead: she has lost
+    // the tentacle for good (its regrowth due a second on).
+    run(6.5f);
+    CHECK(sim::dead(*sheet));
+    CHECK(said("is gone for good") == 1);
+    CHECK(said("dies, a moment on") == 1);
+    CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) { return l.ends_with(") dies"); }) ==
+          1);
+    CHECK_FALSE(tentacles.driving(child));
+    CHECK(std::any_of(effects.begin(), effects.end(),
+                      [](const auto& fx) { return fx.name == "Ming_xiao_baby_death_emitter" && fx.at; }));
+    CHECK(state->severed[2] == kNoEntity);
+    CHECK(state->proxies[2] == kNoEntity);
+    CHECK_FALSE(state->proxy_registered[2]);
+    CHECK(state->hit_points[2] == r.tentacle_hp_regrown);
+    CHECK(state->regrow_timers[2] > world.time() - 6.5);
+    CHECK(state->regrow_timers[2] < world.time());
+    CHECK(state->attack_timers[2] > world.time());
+}
+
+TEST_CASE("Ming Xiao's fight hands her enemy to each severed tentacle and looks at one a think, by turns") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/ch_temple_4.bsp"));
+    World world(bsp);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.start();
+    Player& player = world.spawn_player();
+    player.unkillable = true;
+    const EntityId id = world.find("MingXiao2").front();
+    auto* ming = dynamic_cast<Npc*>(world.entity(id));
+    REQUIRE(ming);
+    world.advance(0.1);
+    game::NpcActions actions(fs);
+    game::MingXiao fight(fs);
+    fight.reset("ch_temple_4");
+    game::MingXiaoTentacle tentacles(fs);
+    tentacles.reset("ch_temple_4");
+    tentacles.link(fight);
+    std::mt19937 rng(5);
+    float t = 1.0f;
+    std::vector<std::string> log;
+    const auto run = [&](float seconds) {
+        for (const float end = t + seconds; t < end; t += 1.0f / 60.0f) {
+            world.advance(1.0 / 60.0);
+            fight.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr);
+            tentacles.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr);
+            actions.update(world, t);
+            for (std::string& line : tentacles.take_log()) {
+                log.push_back(std::move(line));
+            }
+        }
+    };
+    REQUIRE(world.fire_input(id, "StartTransformation", {}, kNoEntity, kNoEntity));
+    world.advance(2.2);
+    REQUIRE(ming->ming_transformed());
+    // The player struck her: her enemy.
+    world.hurt_npc(id, 1.0f, 0, player.id(), {false, false, 2, std::nullopt});
+    run(0.5f);
+    const int before = ming->ming_xiao()->coordinate_id;
+    run(0.35f); // Three or four thinks of hers: as many turns on.
+    CHECK(ming->ming_xiao()->coordinate_id != before);
+    // Severed now: the tentacle made takes her enemy.
+    world.hurt_npc(id, rules.ming_xiao.tentacle_hp_initial, 0, player.id(), {false, false, 5, std::nullopt});
+    run(0.3f);
+    CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) {
+              return l.find("is handed the player as its enemy") != std::string::npos;
+          }) == 1);
 }

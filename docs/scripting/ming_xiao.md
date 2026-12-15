@@ -7,7 +7,7 @@ In the temple the player finds Ming Xiao. Once she has talked, she changes into 
 - `game::MingXiao` runs the rest (`src/game/ming_xiao.cpp`);
 - tests: `tests/test_ming_xiao.cpp`.
 
-This page is being written as the fight is built. Built so far: [her change](#her-change), [her body groups](#her-body-groups), [her state](#her-state), [her damage](#her-damage) and [her fight's first part](#her-fight) (her choice, her tentacles' blows, the charge, holding her distance, the chase). None of it has been playtested yet.
+This page is being written as the fight is built. Built so far: [her change](#her-change), [her body groups](#her-body-groups), [her state](#her-state), [her damage](#her-damage), [her fight's first part](#her-fight) (her choice, her tentacles' blows, the charge, holding her distance, the chase, the spit) and [the severed tentacle](#the-severed-tentacle) up to the grub. None of it has been playtested yet.
 
 ## The map
 
@@ -123,9 +123,8 @@ Where OpenBL differs, and what is not built yet:
 - *OpenBL's:* the place is looked for 1,024 times at most. The original looks for ever, with a warning after 32 tries.
 - *OpenBL's:* only a melee weapon's blow counts as melee. The original asks what the attacker holds, so an explosion or a thrown prop of the player's counts as melee while a melee weapon is in hand.
 - Not built yet:
-  - her dying (`+0x63d8`, set as her death starts), which keeps her floater off;
-  - the props dropped (her throws);
-  - the severed tentacle's own life, and her enemy handed to it.
+  - the props dropped (her throws).
+- Her floater is also kept off while she is invincible (`+0x63d8`, `m_bInvincible`). That never happens there: the troika's `OnTakeDamage` refuses an invincible NPC's damage before it reaches her code ([damage.md](damage.md#invincible)).
 
 ## Her fight
 
@@ -254,6 +253,93 @@ Leads not acted on:
 - The base's target is 30 units lower for a player whose stat 11 of their stat block 3 is 5 (`0x102787a8`). Which stat that is was not found: the blocks' numbering is not stats.txt's order (`BeginSlowEntity`'s `Encumbrance` is stat 26 of block 0, the 34th of `Attributes`). If block 3 is `Active_Disciplines` in order, it is `Active_Protean` 5, the war form on all fours. OpenBL never lowers it.
 - The spit weapon's magazine (1, reload 2.5 s) for an NPC. Her 9 s or more between spits leave it moot.
 
+## The severed tentacle
+
+`npc_VMingXiaoTentacle` is `CNPC_VMingXiaoTentacle`, a troika NPC. `TentacleGenerator` makes one as she loses a tentacle ([Sever](#her-damage)), from the template `MingXiaoTentacle`: 10 health (`Max_Health`), Dodge 4, the equipment `MingXiaoTentacle` (`item_w_mingxiao_tentacle`), squad and team `MingXiao`, and hating the player (`D_HT` 5). The maker names it `Tentacle` and gives it `MingXiao_tenticle.mdl`, which has one idle.
+
+**Its life** goes in phases. Each phase's time is set as the phase is first chosen in (`SelectSchedule`, `0x1039de20`): 4 s, 0.5 s, 10 s and 9999 s.
+
+| Phase | What it does | Its time over |
+|---|---|---|
+| 0, the tentacle | flops where it fell (`WRIGGLE`: `ACT_IDLE`, until its time is over) | `TRANSFORM_TO_GRUB` |
+| 1, turning into a grub | waits (`TRANSFORM_TO_GRUB_IDLE`) | `START_GRUB` |
+| 2, the grub | keeps away from the player (below) | it asks her to rise as a proxy (step 7, not built) |
+| 3, rising into a proxy | step 7, not built | |
+
+- **`CHANGE_MODEL`** (`StartTask`, `0x1039c4c0`): for phases 0 to 2, `MingXiao_baby.mdl` and `MING_XIAO_TENTACLE_HULL` (17). Turning into a grub, `Ming_xiao_tentacle_transform_emitter` plays at its place. For phase 3, `MingXiao_transformation.mdl`, her hull (15) and `Ming_xiao_baby_transform_emitter`.
+- **`CHANGE_PHASE`**: its flopping loop stops (`0x1039f310`, `SND_STOP` on its channel), and the new phase's time is set when it next chooses. It is invincible in every phase but the grub's.
+- **Its landing.** Its first think on the ground (`RunAI`, `0x1039e3d0`) plays `tentacle_hit_ground.wav` on `CHAN_BODY` and starts `tentacle_flopping_loop.wav` on `CHAN_WEAPON`, both at volume 1, attenuation 0.8.
+- **Invincible from the start.** Its `Spawn` sets `m_bInvincible`, phase 0 and no times. So the tentacle can be struck only as a grub.
+
+**The grub's choice** (`SelectSchedule`, with `SelectIdealState`, `0x1039e310`: alert with an enemy, else idle):
+- **Idle:** `GRUB_IDLE` (`ACT_IDLE` for 5 to 10 s).
+- **Alert**, in order:
+  1. Told to scatter (below): `SCATTER`.
+  2. Its failed-evade time not out: `WANDER`. Nothing sets that time (`MARK_EVADE_FAIL` completes and sets nothing), so this is never chosen.
+  3. The player within 256 units of where it thinks they are: `EVADE`.
+  4. Its hide time out and a roll of 0 to 99 under 50: `HIDE`.
+  5. Else `TAUNT`: it faces the player for 1 to 3 s.
+
+**Its conditions** (`GatherConditions`, `0x1039ec10`): `FLEE` with the player within 256 and its failed-evade time out; `PHASE_EXPIRED` with its phase's time over. They interrupt as `scheds.txt` has it: `WRIGGLE` and its wait on `PHASE_EXPIRED`; `GRUB_IDLE` on a new enemy, the sight of them, or `SCATTER`; `EVADE` on the enemy lost or `SCATTER`; `TAUNT` on those or `FLEE`.
+
+**Its schedules:**
+- **`EVADE`**: `FIND_EVADE_PATH` (`0x1039c4c0`, case `0x14f`). `FindBackAwayPos` (`0x102edae0`) finds a node to back away to, 512 units from the player, where its hull can stand. Then five points round the node are tried as for the rats: along the axis where the player lies farther off, 0 to 60 units toward them; along the other, −80 to 80; half its step height (9) up. The first where its hull is clear (`IsAreaClear`, `0x102a0fb0`) is kept, else the node itself. It runs there (`ACT_RUN`, tolerance 12).
+  - While it runs, `RunAI` re-aims the run every 1 to 2 s with the player within 256: `FindBackAwayPos` again, without the jitter.
+  - Its fail schedule is `EVADE_FAILED`: facing the player, `ACT_SMALL_FLINCH` for 0.25 to 0.75 s, then `ACT_IDLE` for 0.25 to 1 s.
+- **`HIDE`**: after a 0.2 to 0.6 s wait, `FIND_HIDE_PATH` (case `0x151`): 200 units past her from the player, −20 to 20 off each way. Not clear there, it fails to `TAUNT`. Found, its next hide is not before 5 to 15 s from now. At the end it faces the player for 0.25 to 0.75 s.
+- **`SCATTER`**: after the same wait, `FIND_SCATTER_PATH` (case `0x152`): with the player within 512, backing away from a point a quarter of the way from them to her; else (or none so) from her place. It fails to `SCATTER_RANDOM`: a random way of 256 units on along its facing (`TASK_GET_PATH_TO_RANDOM_NODE`, the navigator's `FindShortRandomPath`, `0x102ff3e0`). That fails to `SCATTER_FAILED`, which starts `SCATTER` again.
+- **`TAKE_HIT`**: any damage it takes clears its hide time and sets this (`OnTakeDamage_Alive`, `0x1039e890`). `ACT_SMALL_FLINCH` plays to its end, then it faces the player for 0.25 to 0.75 s.
+
+**Her `CoordinateTroops`** looks at one severed tentacle a think, by turns, in her severed list's order (`0x103998d0`). A grub not hiding nor scattering, within 128 units of her and ahead of her is told to scatter from her place (`0x1039ef90`: `COND_VMING_XIAO_TENTACLE_SCATTER`). Ahead means its way from her, made unit length, is at least 0.25 along her facing.
+
+**Her enemy is handed over** as each tentacle is severed (`0x10397380`): it knows where the player is (`UpdateEnemyMemory`), takes them as its enemy and gets `COND_NEW_ENEMY`.
+
+### Its death
+
+The troika's `OnTakeDamage` (`0x102bed30`) refuses its damage while it is invincible. As a grub, the killing blow (`Event_Killed`, `0x1039e900`) starts its death (`Die`, `0x1039e970`) and leaves it alive, dying and invincible:
+- the tentacle, or one turning into a grub: its flopping stops and `EXPLODE_DIE`;
+- the grub: `DELAYED_DIE`;
+- one rising into a proxy: `DELAYED_DIE` if its model has `ACT_DIESIMPLE`, else `SIMPLE_DIE`.
+
+Each death schedule waits 1 to 4 s in `ACT_IDLE`. `DELAYED_DIE` then plays `ACT_DIESIMPLE` (the grub's `Death`, 46 frames) and holds its end. Then `Ming_xiao_baby_death_emitter` plays at its place (`PARTICLE_EXPLODE`, case `0x155`), and `TASK_DIE` kills it again. This second `Event_Killed` tells her (`OnSeveredTentacleDied`, `0x103979d0`). If the severed tentacle she has for it is this one, **she has lost it for good** (`0x10397930`):
+- its place in her severed list, its proxy and its registration are cleared;
+- its hit points are `TentacleHPRegrown`;
+- its next blow is not before 10 s;
+- its regrowth is due in 1 s;
+- the regrowth gesture plays (`ACT_TENTACLE_REGROW_FR` plus its number). Step 8, not built.
+
+Then the base's `Event_Killed` kills it.
+
+### In OpenBL
+
+OpenBL's code:
+- `sim::Npc` keeps its state (`sim::MingXiaoTentacleState`) and saves it. Its `MakeInvincible` input sets `invincible` from its parameter, for every NPC.
+- `World::hurt_npc` refuses an invincible NPC's damage ([damage.md](damage.md#invincible)) and starts the tentacle's death (`sim::ming_xiao_tentacle_take_damage`).
+- `sim::ming_xiao_tentacle_lost` is her side of its death.
+- `game::MingXiaoTentacle` (`src/game/ming_xiao_tentacle.cpp`) runs its schedules on the simulation thread, called by the viewer after `game::MingXiao`. Her `CoordinateTroops` is `game::MingXiao::coordinate`.
+- `game::NavGraph::short_random_path` is `FindShortRandomPath`. `NavGraph::back_away_node` is shared with the rats.
+- `game::NpcCombat` and `game::NpcReactions` leave the class alone. The viewer's blows on it make it neither dodge nor react: its damage forces its flinch.
+- Tests: "Invincible NPCs refuse all damage…", "The pathfinder's short random path…", "Ming Xiao's severed tentacle flops for 4 s…" and "Ming Xiao's fight hands her enemy to each severed tentacle…" in `tests/test_ming_xiao.cpp`.
+
+Where OpenBL differs:
+- *OpenBL's:* the dying tentacle keeps 1 hit point until its death schedule ends. The original's is at 0 or less, its life state dying. The killing blow's points still float.
+- *OpenBL's,* as `game::MingXiao`: its memory of the player, a run that gets nowhere for 3 s failing, and a failure with no fail schedule picking again.
+- *OpenBL's:* a schedule ends and the next is chosen in the same step.
+- *OpenBL's:* `FindShortRandomPath` ends its way at a node with no neighbour that scores better than −1 (each exactly back along the way).
+- *OpenBL's:* the node locks its random way keeps off are hers alone. The original's locks are on the graph's nodes, shared by every NPC.
+- *Inferred:* her facing is `m_vecForward`, which `CoordinateTroops` reads. Where the field is written was not read.
+- *Inferred:* the ideal state is taken as a schedule is chosen (Source's `MaintainSchedule`).
+- The flopping tentacle keeps the human hull until it turns (the constructors set 0; `CHANGE_MODEL` is the only other writer found). Its 5 s of ignored collisions is moot: OpenBL's NPCs walk through each other.
+
+Leads not acted on:
+- The troika's `OnTakeDamage` fires an output of its own when it refuses damage, at most once a frame (`+0x5e0c`). Its name was not found.
+- The grub's model has no dodge or block sequence. `MELEE_DODGE` (`ACT_STEPBACK`) and `MELEE_BLOCK` (`ACT_BLOCK`) would play nothing.
+- `TASK_DIE` and `TASK_DIE_IMMEDIATE` beyond `Event_Killed` were not read. OpenBL kills it through `World::kill_npc`. It has no `.phy`, so no ragdoll.
+- Spectral Wolves make their victim invincible for a while. That is not modelled.
+- `SelectSchedule` clears the field `+0x5b80` with an enemy. Its use was not found.
+- `SquadNewEnemy` at the handover. OpenBL's handover covers each severed tentacle on its own.
+- Step 7: `RequestProxy`, `TRANSFORM_TO_PROXY` and the proxies in `CoordinateTroops`. Step 8: the regrowth's reconnection and gesture. Step 12: Blood Boil's `FORCED_DEATH` (case `0x156`).
+
 ## Not built yet
 
-The rest of her fight, in the order it will be built: the severed tentacle's life and the grub, the proxies, the regrowth, the throws (and pickups), her death, her health bar, and the rest (screen shakes, slime trails, Blood Boil's boss schedules).
+The rest of her fight, in the order it will be built: the proxies (a grub rising into one), the regrowth, the throws (and pickups), her death, her health bar, and the rest (screen shakes, slime trails, Blood Boil's boss schedules).

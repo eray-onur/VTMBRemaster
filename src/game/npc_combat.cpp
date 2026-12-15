@@ -319,10 +319,11 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
     }
     if (sim::zombie_class(e->classname()) || sim::werewolf_class(e->classname()) ||
         sim::tzimisce_creation_class(e->classname()) || sim::tzimisce_headclaw_class(e->classname()) ||
-        sim::ming_xiao_class(e->classname())) {
+        sim::ming_xiao_class(e->classname()) || sim::ming_xiao_tentacle_class(e->classname())) {
         // A zombie's, the werewolf's, the Tzimisce creations' or Ming
         // Xiao's fight is its own (game::Zombies, game::Werewolf,
-        // game::Tzimisce, game::TzimisceHeadClaw, game::MingXiao).
+        // game::Tzimisce, game::TzimisceHeadClaw, game::MingXiao), and her
+        // severed tentacles never fight (game::MingXiaoTentacle).
         return nullptr;
     }
     const auto item = rules->item_defs.find(e->value("additionalequipment"));

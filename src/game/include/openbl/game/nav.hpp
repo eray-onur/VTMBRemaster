@@ -10,6 +10,7 @@
 
 #include <functional>
 #include <optional>
+#include <random>
 #include <string_view>
 #include <vector>
 
@@ -107,7 +108,25 @@ public:
                                         const std::function<bool(std::size_t)>& locked,
                                         const std::function<bool(const formats::Vec3&)>& shoots) const;
 
-private:
+    // A random way of at least `min` units for NPC `id`
+    // (CAI_Pathfinder::FindShortRandomPath, 0x102ff3e0, as
+    // TASK_GET_PATH_TO_RANDOM_NODE's SetRandomGoal asks it: `direction` the
+    // NPC's facing). From the node nearest it, which must have links, each
+    // step takes the neighbour of the last node (not visited, not the one
+    // before, its link the NPC's to take) whose way back to where the step
+    // starts (the NPC's place for the first) lies most along `direction`,
+    // and `direction` becomes that way back: so from the first node on it
+    // keeps on straight (a zero `direction` takes any at random, and stays
+    // zero). A `locked` neighbour is taken, at random, only when there is
+    // no other. It ends once its links add up to `min`, or after 20 steps,
+    // or where there is nowhere on. The nodes to walk through; empty if
+    // none.
+    std::vector<formats::Vec3> short_random_path(const sim::World& world, sim::EntityId id, float min,
+                                                 const formats::Vec3& direction,
+                                                 const std::function<bool(std::size_t)>& locked,
+                                                 std::mt19937& rng) const;
+
+  private:
     std::optional<std::size_t> nearest(const sim::World& world, sim::EntityId id, const formats::Vec3& at,
                                        const std::vector<formats::Vec3>* not_these = nullptr) const;
 

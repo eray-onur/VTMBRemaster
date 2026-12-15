@@ -48,6 +48,7 @@
 #include "openbl/game/followers.hpp"
 #include "openbl/game/ghoul_crouchers.hpp"
 #include "openbl/game/ming_xiao.hpp"
+#include "openbl/game/ming_xiao_tentacle.hpp"
 #include "openbl/game/npc_voices.hpp"
 #include "openbl/game/andrei.hpp"
 #include "openbl/game/andrei_blood.hpp"
@@ -1158,6 +1159,8 @@ public:
         zombies_.reset();
         crouchers_.reset();
         ming_xiao_.reset(session.map());
+        ming_tentacles_.reset(session.map());
+        ming_tentacles_.link(ming_xiao_);
         grab_view_held_ = false;
         boss_bars_.reset();
         floaters_.reset();
@@ -4330,12 +4333,16 @@ private:
         // (CNPC_VTzimisceHeadClaw's vt+0x510 says no) nor flees, but is
         // knocked back, game::TzimisceHeadClaw. Nor Ming Xiao: her model
         // has no reaction to play, and her damage forces her own hits,
-        // game::MingXiao; she dodges or blocks only as her weapon lets her.)
+        // game::MingXiao; she dodges or blocks only as her weapon lets her.
+        // Nor her severed tentacles: the grub's model has no dodge, block
+        // or knockback to play, and its damage forces its flinch,
+        // game::MingXiaoTentacle; it dodges or blocks as its weapon lets it.)
         const bool creation = sim::tzimisce_creation_class(e->classname());
         const bool headclaw = sim::tzimisce_headclaw_class(e->classname());
         const bool ming = sim::ming_xiao_class(e->classname());
-        const bool zombie =
-            sim::zombie_class(e->classname()) || sim::werewolf_class(e->classname()) || creation || ming;
+        const bool tentacle = sim::ming_xiao_tentacle_class(e->classname());
+        const bool zombie = sim::zombie_class(e->classname()) || sim::werewolf_class(e->classname()) ||
+                            creation || ming || tentacle;
         sim::MeleeRoll roll;
         const auto aimed = aimed_.find(id);
         const bool warned = aimed != aimed_.end() && aimed->second.first == noticed_;
@@ -4352,8 +4359,9 @@ private:
         const auto& reactions = strike.hit ? &strike.hit->reactions : nullptr;
         // GetRawAttackValue: the weapon feat's value, which throws harder.
         const float raw_attack = static_cast<float>(me->trait(melee_weapon_.feat).value_or(0));
-        const bool blocks = ming ? ming_xiao_.blocks(*simulation_, id, player.feet())
-                                 : !zombie && !headclaw && simulation_->can_block(id, player.feet());
+        const bool blocks = ming       ? ming_xiao_.blocks(*simulation_, id, player.feet())
+                            : tentacle ? simulation_->can_block(id, player.feet())
+                                       : !zombie && !headclaw && simulation_->can_block(id, player.feet());
         if (blocks && sim::avoids(reaction) && !discipline_victims_.doomed(id)) {
             // The NPC dodges or blocks with the weapon it holds; blocked, the
             // attacker recoils.
@@ -4361,9 +4369,10 @@ private:
             const std::string weapon = item != me->rules().item_defs.end() ? item->second.anim_prefix : std::string();
             // (Warned as the swing began, it is dodging or blocking already.)
             const std::string played =
-                warned || ming ? std::string()
-                               : npc_actions_.react(*simulation_, id, player.feet(), reaction, reactions, weapon,
-                                                    false, raw_attack, fight_clock_, melee_rng_);
+                warned || ming || tentacle
+                    ? std::string()
+                    : npc_actions_.react(*simulation_, id, player.feet(), reaction, reactions, weapon, false,
+                                         raw_attack, fight_clock_, melee_rng_);
             std::cout << ", " << kReactions[static_cast<int>(reaction)] << (played.empty() ? "" : " (" + played + ")");
             const sim::AttackerReaction recoil = sim::attacker_reaction(me->rules().health, roll.margin());
             if (recoil != sim::AttackerReaction::Hit && !fighter_.current()->blocked.empty()) {
@@ -5687,11 +5696,12 @@ private:
         // player's screen burning at its foot and sides as long; freezing
         // (DMG_FREEZE) and shocks (DMG_SHOCK) their body effects, and for the
         // player theirs on the screen; each with its sound.
-        // Points float up over an NPC (never the player, nor the
-        // invincible): docs/UI.md#damage-floaters.
+        // Points float up over an NPC (never the player; the invincible
+        // take no damage to float, sim::World::hurt_npc): docs/UI.md#damage-floaters.
         for (const sim::World::Floater& f : simulation_->take_floaters()) {
-            if (const sim::Entity* hit = player && f.victim == player->id() ? nullptr : simulation_->entity(f.victim);
-                hit && sim::npc_character_class(hit->classname()) && hit->number("invincible") == 0) {
+            if (const sim::Entity* hit =
+                    player && f.victim == player->id() ? nullptr : simulation_->entity(f.victim);
+                hit && sim::npc_character_class(hit->classname())) {
                 floaters_.hit(f.victim, f.points, time);
             }
         }
@@ -7775,6 +7785,9 @@ private:
             const bool creation = sim::tzimisce_creation_class(e->classname());
             const bool headclaw = sim::tzimisce_headclaw_class(e->classname());
             const bool ming = sim::ming_xiao_class(e->classname());
+            // (Her severed tentacles: their damage forces their flinch,
+            // game::MingXiaoTentacle.)
+            const bool tentacle = sim::ming_xiao_tentacle_class(e->classname());
             // The share of the pellets that met it (the damage info's scale).
             // A zombie's head replaces it with zombie_headshot_mod (10)
             // (CNPC_VZombie::TraceAttack, 0x103e0430), and blood bursts from
@@ -7803,7 +7816,7 @@ private:
             const bool killed = simulation_->hurt_npc(id, points, shot_weapon.damage.bits, player.id(),
                                                       {true, false, last.group, last.at ? *last.at : last.t.end});
             criminal_attack(readied_gun_);
-            if (!killed && !zombie && !werewolf && !creation && !headclaw && !ming &&
+            if (!killed && !zombie && !werewolf && !creation && !headclaw && !ming && !tentacle &&
                 !npc_combat_.armed(*simulation_, id)) {
                 npc_reactions_.struck(*simulation_, npc_actions_, id, fight_clock_);
             }
@@ -7839,7 +7852,8 @@ private:
             if (knockback != sim::ShotKnockback::None || killed) {
                 npc_combat_.interrupt(id);
             }
-            if (!zombie && !werewolf && !creation && (knockback != sim::ShotKnockback::None || killed)) {
+            if (!zombie && !werewolf && !creation && !tentacle &&
+                (knockback != sim::ShotKnockback::None || killed)) {
                 std::array<std::vector<std::string>, 4> kinds;
                 if (knockback != sim::ShotKnockback::None) {
                     static constexpr const char* kSides[] = {"BACK", "LEFT", "FORWARD", "RIGHT"};
@@ -8485,6 +8499,20 @@ private:
             for (const std::string& line : ming_xiao_.take_log()) {
                 std::cout << "ming xiao: " << line << "\n";
             }
+            // Her severed tentacles and grubs (docs/scripting/ming_xiao.md#the-severed-tentacle).
+            ming_tentacles_.update(*simulation_, npc_actions_, *player, time, dt, melee_rng_,
+                                   [this](sim::EntityId id) { return zombie_taken(id); });
+            for (const game::MingXiao::Effect& fx : ming_tentacles_.take_effects()) {
+                if (const auto index =
+                        fx.at && particles_ ? particles_->add(fx.name, *fx.at) : std::nullopt) {
+                    timed_effects_.push_back(CharacterEffect{
+                        *index, 0, {}, false, CharacterEffect::Screen::No, {0, 0, 0}, time + fx.seconds});
+                    timed_effects_.back().fixed = *fx.at;
+                }
+            }
+            for (const std::string& line : ming_tentacles_.take_log()) {
+                std::cout << "ming xiao tentacle: " << line << "\n";
+            }
             lap("npcs: ming xiao");
             // The rats (docs/scripting/animals.md): they run from the player
             // and from shots.
@@ -8966,7 +8994,7 @@ private:
             f.talking = talking(id);
             f.fighting = npc_combat_.fighting(id) || zombies_.driving(id) || werewolf_.driving(id) ||
                          tzimisce_.driving(id) || tzimisce_headclaw_.driving(id) || andrei_blood_.busy(id) ||
-                         crouchers_.driving(id) || ming_xiao_.driving(id);
+                         crouchers_.driving(id) || ming_xiao_.driving(id) || ming_tentacles_.driving(id);
             // (What an NPC plays at its interesting place is no reaction.)
             f.visiting = places_.driving(id);
             f.reacting = npc_reactions_.handling(id) || rats_.driving(id) || (npc_actions_.reacting(id) && !f.visiting);
@@ -9108,6 +9136,7 @@ private:
     game::Zombies zombies_{gfs_};
     game::GhoulCrouchers crouchers_;
     game::MingXiao ming_xiao_{gfs_};
+    game::MingXiaoTentacle ming_tentacles_{gfs_}; // Her severed tentacles and grubs.
     game::Rats rats_{gfs_};
     game::Werewolf werewolf_{gfs_};
     game::Tzimisce tzimisce_{gfs_};

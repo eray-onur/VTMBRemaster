@@ -34,6 +34,13 @@ A shot is traced against the NPC's hitboxes (its model's first hitbox set, each 
 
 **The dice** are d10s. Each die is a number 0–99 mapped to a face through `dicerolls.txt`'s weighting tables; "Normal", which the feats name, is uniform. A face of 9 (a 10) succeeds and rolls another die; a face at or above difficulty − 1 succeeds; a face of 0 (a 1) counts against. At most 250 dice are rolled. A roll's successes are successes less ones, not below 0, and a botch is no success with a 1.
 
+## Invincible
+
+An NPC with `m_bInvincible` set takes no damage at all. Every NPC class's `OnTakeDamage` is the troika NPC's (`0x102bed30`) or calls it (the werewolf's, the zombie's, the taxi driver's), and it returns 0 before the base's while the flag is set. So nothing floats, no pain plays and no output fires. The flag is the keyvalue `invincible`, and the input `MakeInvincible` sets it from its parameter (1 or 0; none clears it, `0x102c2a30`). Jack in the tutorial, Bruno, Mandarin, Beckett, the cabbies and others are invincible in the shipped maps. Ming Xiao's severed tentacles are invincible but as grubs ([ming_xiao.md](ming_xiao.md#the-severed-tentacle)).
+
+OpenBL: `World::hurt_npc` refuses the damage, and `sim::Npc` takes the input. Test: "Invincible NPCs refuse all damage…" in `tests/test_ming_xiao.cpp`.
+- Not built: the output it fires on refusing, at most once a frame (`+0x5e0c`). Its name was not found.
+
 ## Falls
 
 `CheckFalling` (`0x10125db0`) passes the speed at landing, past the safe fall's speed (`sqrt(2 · sv_gravity · SafeFallDist)`, 620), to the game rules' `FlPlayerFallDamage`. The speed is `m_flFallVelocity`, the speed down as the landing move began (`0x10127633`), not after that move's gravity. That is `(v² / (2 · sv_gravity) − SafeFallDist) / FallDistPerDmg`: the fall's height past 240 units, a die per 20 (`rules.txt` `Jumping`). The whole number of dice becomes a `CVDmg_t`: bashing under 10 dice, lethal with `DMG_FALL` from 10, applied as above.

@@ -132,6 +132,17 @@ void Npc::spawn(World& world) {
         ming_->ideal_range = ming_xiao_ideal_range(*ming_);
         ming_xiao_body(world);
     }
+    // CNPC_VMingXiaoTentacle::Spawn (0x1039c380): the flopping tentacle,
+    // invincible, its timers 0. (It also lets nothing collide with it for
+    // 5 s, m_flIgnoreCollisionTimer: OpenBL's NPCs walk through each other
+    // already.)
+    if (ming_tentacle_) {
+        const MingXiaoTentacleState old = *ming_tentacle_;
+        ming_tentacle_.emplace();
+        ming_tentacle_->mother = old.mother;
+        ming_tentacle_->tentacle_id = old.tentacle_id;
+        set_value("invincible", "1");
+    }
 }
 
 void Npc::ming_xiao_body(World& world) {
@@ -294,6 +305,15 @@ bool Npc::input(World& world, std::string_view name, std::string_view parameter,
     // destination over the floor is left to its step physics, under which
     // it falls (teleport_3 is 247 units over the yard); here it is put on
     // the floor at once, as at spawn (OpenBL's: no fall, as settle).
+    // MakeInvincible (InputMakeInvincible, 0x102c2a30): m_bInvincible,
+    // the "invincible" key, from a boolean parameter (its datadesc entry's
+    // FIELD_BOOLEAN: the I/O system turns the text into one, a number not 0
+    // true); while it is set, damage is refused (World::hurt_npc).
+    if (formats::iequals(name, "MakeInvincible")) {
+        set_value("invincible", std::atoi(std::string(parameter).c_str()) != 0 ? "1" : "0");
+        world.touch();
+        return true;
+    }
     if (formats::iequals(name, "TeleportToEntity")) {
         if (const auto named = world.find_by_name(parameter); !named.empty()) {
             if (const Entity* to = world.entity(named.front()); to && !to->removed()) {
@@ -648,8 +668,23 @@ void Npc::save_state(formats::KvNode& out) const {
     }
     if (ming_tentacle_) {
         formats::KvNode& t = formats::add_block(out, "ming_tentacle");
-        formats::add_number(t, "mother", ming_tentacle_->mother);
-        formats::add_number(t, "tentacle_id", ming_tentacle_->tentacle_id);
+        const MingXiaoTentacleState& m = *ming_tentacle_;
+        formats::add_number(t, "mother", m.mother);
+        formats::add_number(t, "tentacle_id", m.tentacle_id);
+        formats::add_number(t, "phase", m.phase);
+        formats::add_number(t, "phase_expire", m.phase_expire);
+        formats::add_number(t, "failed_evade", m.failed_evade);
+        formats::add_number(t, "update_evade", m.update_evade);
+        formats::add_number(t, "hide_ready", m.hide_ready);
+        formats::add_value(t, "scatter_center",
+                           std::to_string(m.scatter_center[0]) + " " + std::to_string(m.scatter_center[1]) +
+                               " " + std::to_string(m.scatter_center[2]));
+        formats::add_value(t, "scatter", m.scatter ? "1" : "0");
+        formats::add_value(t, "hit_ground", m.hit_ground ? "1" : "0");
+        formats::add_value(t, "played_death_anim", m.played_death_anim ? "1" : "0");
+        formats::add_number(t, "hull", static_cast<double>(m.hull));
+        formats::add_value(t, "dying", m.dying ? "1" : "0");
+        formats::add_number(t, "killer", m.killer);
     }
     if (croucher_) {
         formats::KvNode& c = formats::add_block(out, "croucher");
@@ -734,8 +769,23 @@ void Npc::load_state(World& world, const formats::KvNode& in) {
         m.last_hit_group = static_cast<std::int32_t>(formats::number_of(*b, "last_hit_group", 0));
     }
     if (const formats::KvNode* t = formats::block_of(in, "ming_tentacle"); t && ming_tentacle_) {
-        ming_tentacle_->mother = static_cast<EntityId>(formats::number_of(*t, "mother", kNoEntity));
-        ming_tentacle_->tentacle_id = static_cast<int>(formats::number_of(*t, "tentacle_id", -1));
+        MingXiaoTentacleState& m = *ming_tentacle_;
+        m.mother = static_cast<EntityId>(formats::number_of(*t, "mother", kNoEntity));
+        m.tentacle_id = static_cast<int>(formats::number_of(*t, "tentacle_id", -1));
+        m.phase = static_cast<int>(formats::number_of(*t, "phase", m.phase));
+        m.phase_expire = formats::number_of(*t, "phase_expire", m.phase_expire);
+        m.failed_evade = formats::number_of(*t, "failed_evade", m.failed_evade);
+        m.update_evade = formats::number_of(*t, "update_evade", m.update_evade);
+        m.hide_ready = formats::number_of(*t, "hide_ready", m.hide_ready);
+        std::istringstream center{std::string(formats::value_of(*t, "scatter_center"))};
+        center >> m.scatter_center[0] >> m.scatter_center[1] >> m.scatter_center[2];
+        m.scatter = formats::value_of(*t, "scatter") == "1";
+        m.hit_ground = formats::value_of(*t, "hit_ground") == "1";
+        m.played_death_anim = formats::value_of(*t, "played_death_anim") == "1";
+        m.hull = static_cast<std::size_t>(formats::number_of(*t, "hull", 0));
+        m.dying = formats::value_of(*t, "dying") == "1";
+        m.killer = static_cast<EntityId>(formats::number_of(*t, "killer", kNoEntity));
+        m.take_hit = false;
     }
     // A save from before the crouchers keeps what the map and its spawn gave.
     if (const formats::KvNode* c = formats::block_of(in, "croucher"); c && croucher_) {

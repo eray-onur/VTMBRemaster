@@ -1,6 +1,7 @@
 #include "openbl/game/ming_xiao.hpp"
 
 #include "openbl/formats/keyvalues.hpp"
+#include "openbl/game/ming_xiao_tentacle.hpp"
 #include "openbl/formats/path.hpp"
 #include "openbl/formats/vdata.hpp"
 #include "openbl/sim/character.hpp"
@@ -371,8 +372,10 @@ void MingXiao::severed(sim::World& world, sim::Npc& ming, int tentacle, bool mad
     }
     severed->place(world, spot, ming.yaw());
     severed->land(world);
-    // Its tentacle and its Ming, and hers (its enemy handed over with its
-    // own life: the severed tentacle and the grub, next).
+    // Its tentacle and its Ming, and hers; then her enemy handed over
+    // (0x10397380, at 0x1039777e: UpdateEnemyMemory, SetEnemy,
+    // COND_NEW_ENEMY; SquadNewEnemy tells its squad, MingXiao, the
+    // severed tentacles, each of which was handed it as it was made).
     if (sim::MingXiaoTentacleState* own = severed->ming_xiao_tentacle()) {
         own->mother = ming.id();
         own->tentacle_id = tentacle;
@@ -380,7 +383,28 @@ void MingXiao::severed(sim::World& world, sim::Npc& ming, int tentacle, bool mad
     if (sim::MingXiaoState* state = ming.ming_xiao()) {
         state->severed[static_cast<std::size_t>(tentacle)] = child;
     }
+    if (const auto fight = fights_.find(ming.id());
+        tentacles_ && fight != fights_.end() && fight->second.enemy && world.player()) {
+        tentacles_->hand_enemy(child, world.player()->feet());
+    }
     log_.push_back(name_of(ming) + "'s tentacle " + std::to_string(tentacle) + " is severed");
+}
+
+void MingXiao::coordinate(sim::World& world, sim::Npc& ming) {
+    // CoordinateTroops (0x10399610, her think's, not a proxy's): this
+    // think's tentacle (m_iCoordinateTentacleID): its severed tentacle, if
+    // there is one, looked at (0x103998d0: game::MingXiaoTentacle), then its
+    // proxy (0x103999f0: not built yet); then the next tentacle's turn.
+    sim::MingXiaoState* state = ming.ming_xiao();
+    if (!state || state->proxy()) {
+        return;
+    }
+    const int i = std::clamp(state->coordinate_id, 0, sim::kMingTentacles - 1);
+    const sim::EntityId severed = state->severed[static_cast<std::size_t>(i)];
+    if (const sim::Entity* t = world.entity(severed); tentacles_ && t && !t->removed()) {
+        tentacles_->coordinate(world, ming.id(), severed);
+    }
+    state->coordinate_id = i + 1 >= sim::kMingTentacles ? 0 : i + 1;
 }
 
 void MingXiao::ensure_moves(const sim::Entity& e, Fight& f) {
@@ -1527,6 +1551,9 @@ std::vector<NpcBlow> MingXiao::update(sim::World& world, NpcActions& actions, si
         }
         if (time >= f.next_think) {
             f.next_think = time + kThink;
+            if (auto* npc = dynamic_cast<sim::Npc*>(e)) {
+                coordinate(world, *npc);
+            }
             gather(world, player, id, f, time, rng);
             world.perception().set_fighting(id, f.state == State::Combat);
             // SelectIdealState (0x103945a0): combat with an enemy, else idle.

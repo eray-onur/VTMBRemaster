@@ -277,8 +277,8 @@ void NpcReactions::hear(sim::World& world, NpcActions& actions, NpcCombat& comba
             !sim::npc_character_class(e->classname()) || sim::zombie_class(e->classname()) ||
             sim::scurrying_class(e->classname()) || sim::werewolf_class(e->classname()) ||
             sim::tzimisce_creation_class(e->classname()) || sim::tzimisce_headclaw_class(e->classname()) ||
-            sim::ming_xiao_class(e->classname()) || combat.fighting(id) || e->number("no_alert_state") != 0 ||
-            (skip_ && skip_(id))) {
+            sim::ming_xiao_class(e->classname()) || sim::ming_xiao_tentacle_class(e->classname()) ||
+            combat.fighting(id) || e->number("no_alert_state") != 0 || (skip_ && skip_(id))) {
             continue;
         }
         const sim::Character* c = world.character(id);

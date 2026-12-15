@@ -454,4 +454,106 @@ std::vector<formats::Vec3> NavGraph::path(const sim::World& world, sim::EntityId
     return out;
 }
 
+std::vector<formats::Vec3> NavGraph::short_random_path(const sim::World& world, sim::EntityId id, float min,
+                                                       const formats::Vec3& direction,
+                                                       const std::function<bool(std::size_t)>& locked,
+                                                       std::mt19937& rng) const {
+    const sim::Entity* e = world.entity(id);
+    if (!e || !(min > 0.0f)) {
+        return {};
+    }
+    // NearestNodeToNPC, then FindShortRandomPath (0x102ff3e0). (Climb nodes,
+    // type 4, keep the walk going past its length; no shipped graph has one.)
+    const auto start = nearest(world, id, e->position());
+    const Links& links = links_for(world, id);
+    if (!start || links[*start].empty()) {
+        return {};
+    }
+    const std::size_t none = nodes_.size();
+    const auto pick = [&](const std::vector<std::size_t>& from) {
+        return from[std::uniform_int_distribution<std::size_t>(0, from.size() - 1)(rng)];
+    };
+    std::vector<std::size_t> parent(nodes_.size(), none);
+    std::vector<bool> visited(nodes_.size(), false);
+    std::vector<std::size_t> open{*start}, stale;
+    formats::Vec3 dir = direction;
+    std::size_t current = none;
+    float length = 0.0f;
+    int searches = 0;
+    for (;;) {
+        ++searches;
+        if (current != none && open.empty() && stale.empty()) {
+            break; // Nowhere on: the way so far.
+        }
+        const std::size_t last = current;
+        if (dir[0] != 0.0f || dir[1] != 0.0f || dir[2] != 0.0f) {
+            const formats::Vec3 from = current == none ? e->position() : nodes_[current];
+            if (open.empty()) {
+                current = pick(stale);
+            } else {
+                // The neighbour whose way back to `from` lies most along the
+                // direction (better than -1).
+                float best = -1.0f;
+                for (const std::size_t n : open) {
+                    formats::Vec3 back{from[0] - nodes_[n][0], from[1] - nodes_[n][1],
+                                       from[2] - nodes_[n][2]};
+                    const float l = std::sqrt(back[0] * back[0] + back[1] * back[1] + back[2] * back[2]);
+                    if (l > 0.0f) {
+                        back = {back[0] / l, back[1] / l, back[2] / l};
+                    }
+                    const float d = back[0] * dir[0] + back[1] * dir[1] + back[2] * dir[2];
+                    if (d > best) {
+                        best = d;
+                        current = n;
+                    }
+                }
+                // *OpenBL's:* none better than -1 (each exactly back along
+                // it) ends the way; the original's goes on from the node it
+                // is at as if it were the next, a node its own parent.
+                if (current == last) {
+                    break;
+                }
+            }
+            if (current != none) {
+                dir = {from[0] - nodes_[current][0], from[1] - nodes_[current][1],
+                       from[2] - nodes_[current][2]};
+                const float l = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+                if (l > 0.0f) {
+                    dir = {dir[0] / l, dir[1] / l, dir[2] / l};
+                }
+            }
+        } else {
+            current = pick(open.empty() ? stale : open);
+        }
+        if (current == none) {
+            return {};
+        }
+        parent[current] = last;
+        visited[current] = true;
+        if (last != none) {
+            length += distance(nodes_[last], nodes_[current]);
+        }
+        if (length >= min || searches > 20) {
+            break;
+        }
+        // Its neighbours: those not yet on the way, but the one it came
+        // from, by the links the NPC takes; a node locked now is stale.
+        open.clear();
+        stale.clear();
+        for (const auto& [n, l] : links[current]) {
+            (void)l;
+            if (visited[n] || n == last) {
+                continue;
+            }
+            (locked && locked(n) ? stale : open).push_back(n);
+        }
+    }
+    std::vector<formats::Vec3> out;
+    for (std::size_t n = current; n != none; n = parent[n]) {
+        out.push_back(nodes_[n]);
+    }
+    std::reverse(out.begin(), out.end());
+    return out;
+}
+
 } // namespace openbl::game
