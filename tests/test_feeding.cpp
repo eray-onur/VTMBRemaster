@@ -947,24 +947,31 @@ TEST_CASE("Payphone integration: a call picks up, talks while the conversation l
     CHECK(call.yaw() == doctest::Approx(45.0f));
     // The pickup (51 frames at 30 fps), then the idle while talking; the
     // receiver plays its side.
+    // The receiver is an NPC: it plays its side as the NPCs do (drawn by the
+    // character renderer, which an entity's prop animation never reached).
     auto b = call.update(w, actions, true, 0.1f);
     REQUIRE(b);
     CHECK(b->sequence == "ACT_PAYPHONE_PICKUP_ATTACKER_TALLVICTIM_FRONT");
-    REQUIRE(w.entity(phone)->animation());
-    CHECK(w.entity(phone)->animation()->sequence == "payphone_pickup_male");
+    REQUIRE(actions.playing(phone));
+    CHECK(actions.playing(phone)->sequence == "payphone_pickup_male");
+    CHECK_FALSE(w.entity(phone)->animation());
     b = call.update(w, actions, true, 1.8f);
     REQUIRE(b);
     CHECK(b->sequence == "ACT_PAYPHONE_IDLE_ATTACKER_TALLVICTIM_FRONT");
-    CHECK(w.entity(phone)->animation()->sequence == "payphone_idle_male");
-    CHECK(w.entity(phone)->animation()->loops);
+    REQUIRE(actions.playing(phone));
+    CHECK(actions.playing(phone)->sequence == "payphone_idle_male");
+    actions.update(w, 5.0f);
+    REQUIRE(actions.playing(phone)); // Looped while the call lasts.
+    CHECK(actions.playing(phone)->sequence == "payphone_idle_male");
     CHECK(call.update(w, actions, true, 10.0f)); // Still talking.
-    // Over: the hangup (41 frames), the receiver back on its hook after.
+    // Over: the hangup (41 frames), the receiver back at rest on its hook after.
     b = call.update(w, actions, false, 10.1f);
     REQUIRE(b);
     CHECK(b->sequence == "ACT_PAYPHONE_HANGUP_ATTACKER_TALLVICTIM_FRONT");
-    CHECK(w.entity(phone)->animation()->sequence == "payphone_hangup_male");
-    CHECK(w.entity(phone)->animation()->then == "payphone_idle");
+    REQUIRE(actions.playing(phone));
+    CHECK(actions.playing(phone)->sequence == "payphone_hangup_male");
     CHECK(call.update(w, actions, false, 11.0f));
     CHECK_FALSE(call.update(w, actions, false, 11.6f));
     CHECK_FALSE(call.active());
+    CHECK_FALSE(actions.playing(phone)); // Its idle: payphone_idle.
 }

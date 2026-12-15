@@ -76,15 +76,19 @@ void PayphoneCall::begin(std::string_view phase, sim::World& world, NpcActions& 
     phase_start_ = time;
     phase_length_ = length(phase).value_or(0.0f);
     body_ = {mine(phase), ++number_};
-    sim::Entity* e = world.entity(phone_);
-    const auto seq = e ? actions.sequence(world, phone_, theirs(phase)) : std::nullopt;
-    if (!seq) {
+    if (!world.entity(phone_)) {
         return;
     }
-    // The receiver is drawn as a prop: its sequence is the entity's own,
-    // back to its rest on the hook after the hangup.
-    e->set_animation(world, sim::Entity::Animation{seq->label, world.time(), seq->duration,
-                                                   loop ? std::string() : std::string("payphone_idle"), loop});
+    // The receiver is an NPC (npc_payphone), drawn as the characters are:
+    // it plays its side as they play theirs, where it stands, and is back
+    // at rest on its hook (payphone_idle, its ACT_IDLE) once the hangup is
+    // over. Until 2026-12-15 it was given the sequence as a prop's, which
+    // nothing drew: it stayed on the hook and the player held nothing.
+    if (loop) {
+        actions.loop(world, phone_, theirs(phase), time);
+    } else {
+        actions.play(world, phone_, {theirs(phase)}, time, std::nullopt, false);
+    }
 }
 
 std::optional<PayphoneCall::Body> PayphoneCall::update(sim::World& world, NpcActions& actions, bool talking,
@@ -121,6 +125,7 @@ std::optional<PayphoneCall::Body> PayphoneCall::update(sim::World& world, NpcAct
         phase_start_ += std::max(phase_length_, 0.01f); // Another round.
         break;
     case Phase::Hangup:
+        actions.stop(world, phone_);
         phone_ = sim::kNoEntity;
         return std::nullopt;
     }

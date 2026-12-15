@@ -8892,7 +8892,7 @@ private:
         const game::Dialogue* talk = session_.dialogue();
         const sim::Entity* partner = talk ? simulation_->entity(talk->npc()) : nullptr;
         const bool on_phone = partner && game::payphone_class(partner->classname());
-        const float now = static_cast<float>(simulation_->time());
+        const float now = frame_time_; // The NPCs' clock: the receiver is played as they are.
         // The weapon put away first (0x10178280 wields item_w_unarmed
         // before the grapple).
         if (on_phone && !payphone_.active() && !moves_model().empty()) {
