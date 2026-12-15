@@ -109,7 +109,7 @@ Walking into a physics prop shoves it the way the player goes, at their speed (a
 
 ## Damage
 
-Damage reaches what is not a character through `CBaseEntity::OnTakeDamage` (`vampire.dll` `0x100a0e40`) and what `CBreakableProp` adds (`0x1018f400`), which `prop_physics` is (`CPhysicsProp` over `CBreakableProp`). Code: `Entity::take_damage` (`Entity::Damage`), `World::damage`, `sim::PhysicsProp` (`src/sim/props.cpp`). Tests: `tests/test_physics.cpp`, "blows push props", "bottles", "hw_ash_sewer_1's wall".
+Damage reaches what is not a character through `CBaseEntity::OnTakeDamage` (`vampire.dll` `0x100a0e40`) and what `CBreakableProp` adds (`0x1018f400`), which `prop_physics` is (`CPhysicsProp` over `CBreakableProp`). So is `prop_dynamic`, which breaks the same way without being pushed ([props.md](props.md#breaking)). Code: `Entity::take_damage` (`Entity::Damage`), `World::damage`, `sim::PhysicsProp` (`src/sim/props.cpp`). Tests: `tests/test_physics.cpp`, "blows push props", "bottles", "hw_ash_sewer_1's wall".
 
 **The push** (`CBaseEntity::VPhysicsTakeDamage`, `0x100a1580`). An impulse of the damage × 100 × `phys_pushscale` (1). A line (`CONTENTS_SOLID`) runs from the inflictor's middle to the prop's:
 

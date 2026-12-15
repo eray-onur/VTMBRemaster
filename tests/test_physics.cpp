@@ -1551,3 +1551,89 @@ TEST_CASE("Haunted props integration: the Blackout Room goes dark, then flickers
         CHECK_MESSAGE(input.find("Pattern") == std::string::npos, input);
     }
 }
+
+// la_hospital_1's barricades: stacked shelf boards (shelfsupport.mdl,
+// health 1), most of them prop_dynamics, which break as the physics props
+// do (CDynamicProp over CBreakableProp; docs/scripting/props.md#breaking).
+TEST_CASE("Physics integration: la_hospital_1's boarded doorways, prop_dynamics with health, break into their gibs") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/la_hospital_1.bsp"));
+    const auto load = [&] {
+        auto w = std::make_unique<World>(bsp);
+        w->load_prop_collision(fs);
+        w->set_files(&fs);
+        w->start();
+        return w;
+    };
+    std::unique_ptr<World> world = load();
+    world->advance(1.0);
+    // An unnamed board of the upstairs barricade, and a health-less bed.
+    EntityId board = kNoEntity, bed = kNoEntity;
+    for (const EntityId id : world->find_by_class("prop_dynamic")) {
+        const Entity& e = *world->entity(id);
+        if (e.value("model").ends_with("shelfsupport.mdl") && e.targetname().empty() && e.number("health") == 1 &&
+            distance(e.origin(), {344.0f, -1400.0f, 49.0f}) < 1.0f) {
+            board = id;
+        }
+        if (e.value("model").ends_with("bed2.mdl") && e.number("health") == 0) {
+            bed = id;
+        }
+    }
+    REQUIRE(board != kNoEntity);
+    REQUIRE(bed != kNoEntity);
+    CHECK(world->entity(board)->breakable());
+    CHECK_FALSE(world->entity(bed)->breakable());
+    // It stands in the way: a line across its middle meets it.
+    const auto box = world->prop_box(board);
+    REQUIRE(box);
+    const formats::Vec3 mid{(box->first[0] + box->second[0]) * 0.5f, (box->first[1] + box->second[1]) * 0.5f,
+                            (box->first[2] + box->second[2]) * 0.5f};
+    const auto across = [&](World& w) {
+        return w.trace({mid[0] - 40.0f, mid[1], mid[2]}, {mid[0] + 40.0f, mid[1], mid[2]}, {0, 0, 0}, {0, 0, 0},
+                       contents::Solid, kNoEntity);
+    };
+    REQUIRE(across(*world).entity == static_cast<std::int32_t>(board));
+    // The bed takes no damage (only its events).
+    CHECK_FALSE(world->damage(bed, {1.0f, damage_bits::Club, mid, kNoEntity}));
+    CHECK_FALSE(world->entity(bed)->removed());
+    // Given more health, a blow of 2 leaves it standing with 3, and so it
+    // is saved and loaded.
+    REQUIRE(world->fire_input(board, "SetHealth", "5", kNoEntity, kNoEntity));
+    REQUIRE(world->damage(board, {2.0f, damage_bits::Club, mid, kNoEntity}));
+    world->advance(0.1);
+    CHECK_FALSE(world->entity(board)->removed());
+    formats::KvNode saved;
+    world->save_state(saved);
+    world = load();
+    world->load_state(saved);
+    // A blow of 3 breaks it, a moment later: gone, its gibs in its place
+    // (prop_physics of shelfsupportp1, p2 and gibs a to d), the way open.
+    const std::size_t before = world->entity_count();
+    REQUIRE(world->damage(board, {3.0f, damage_bits::Club, mid, kNoEntity}));
+    CHECK_FALSE(world->entity(board)->breakable());
+    world->advance(0.1);
+    CHECK(world->entity(board)->removed());
+    std::size_t gibs = 0;
+    for (EntityId id = static_cast<EntityId>(before); id < world->entity_count(); ++id) {
+        const Entity& e = *world->entity(id);
+        if (e.classname() == "prop_physics" && e.value("model").find("fishmarket/shelfsupport") != std::string::npos) {
+            ++gibs;
+            CHECK(distance(e.origin(), mid) < 64.0f);
+        }
+    }
+    CHECK(gibs >= 2);
+    MESSAGE(gibs << " gibs");
+    CHECK(across(*world).entity != static_cast<std::int32_t>(board));
+    // The button's Break takes the two named "boards" away whatever their health.
+    const auto boards = world->find_by_name("boards");
+    REQUIRE(boards.size() == 2);
+    REQUIRE(world->fire_input(boards.front(), "Break", "", kNoEntity, kNoEntity));
+    REQUIRE(world->fire_input(boards.back(), "Break", "", kNoEntity, kNoEntity));
+    for (const EntityId id : boards) {
+        CHECK(world->entity(id)->removed());
+    }
+}

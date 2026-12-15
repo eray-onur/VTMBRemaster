@@ -274,9 +274,49 @@ private:
 // loop fires OnAnimationDone at the first tenth of a second past its end,
 // and the prop holds its last frame; one that loops never does. A name the
 // model lacks does nothing.
+// prop_dynamic (CDynamicProp, over CBreakableProp: its RTTI): an animated
+// prop, and a breakable one, as prop_physics is
+// (docs/scripting/props.md#breaking): CDynamicProp's Spawn (0x101905e0)
+// runs CBreakableProp's first (0x1018f340), and it keeps CBreakableProp's
+// OnTakeDamage (0x1018f400), Event_Killed (0x1018f580) and Break
+// (0x1018fb90). With "health" it loses blows' and shots' points and
+// breaks into its model's gibs; Break and the health inputs work on any.
 class PropDynamic : public Entity {
 public:
     using Entity::Entity;
+
+    void spawn(World& world) override {
+        Entity::spawn(world);
+        // CBreakableProp's Spawn: with health it takes damage, without only
+        // its events (OnHealthChanged).
+        health_ = static_cast<int>(number("health"));
+        takes_ = health_ > 0 ? Takes::Yes : Takes::EventsOnly;
+    }
+
+    // Swings gather it (its flag 0x20000000, which CBreakableProp's Spawn
+    // sets on every one) by the box about its shape. *OpenBL's:* only those
+    // with health left, the ones a blow does something to (no map listens
+    // to a health-less one's OnHealthChanged).
+    bool breakable() const override { return takes_ == Takes::Yes && !removed(); }
+
+    // CBreakableProp::OnTakeDamage (0x1018f400): the health lost (whole
+    // points, cut short), OnHealthChanged with what is left (0 without
+    // health); at 0 it breaks a moment later. (No body to push: its
+    // VPhysics object is static.)
+    bool take_damage(World& world, const Damage& d) override {
+        if (takes_ == Takes::No || removed()) {
+            return false;
+        }
+        const bool takes = takes_ == Takes::Yes;
+        if (takes) {
+            health_ = static_cast<int>(static_cast<float>(health_) - d.points);
+            if (health_ <= 0) {
+                killed(world, d.attacker);
+            }
+        }
+        fire_output(world, "OnHealthChanged", d.attacker, std::to_string(health_));
+        return takes;
+    }
 
     void activate(World& world) override {
         Entity::activate(world);
@@ -288,7 +328,29 @@ public:
             set_next_think(world.time() + 0.1 + 0.89 * (roll - std::floor(roll)));
         }
     }
-    bool input(World& world, std::string_view name, std::string_view parameter, EntityId, EntityId) override {
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator, EntityId) override {
+        // CBreakableProp's (0x1058d340-0x1058d41c): Break at once, whatever
+        // its health (la_hospital_1's button breaks its boards so);
+        // SetHealth, AddHealth and RemoveHealth fire OnHealthChanged and
+        // break it at 0 or less.
+        if (iequals(name, "Break")) {
+            if (!removed()) {
+                takes_ = Takes::No;
+                breaking_ = false;
+                break_apart(world, activator);
+            }
+            return true;
+        }
+        if (iequals(name, "SetHealth") || iequals(name, "AddHealth") || iequals(name, "RemoveHealth")) {
+            const int n = std::atoi(std::string(parameter).c_str());
+            health_ = iequals(name, "SetHealth") ? n : iequals(name, "AddHealth") ? health_ + n : health_ - n;
+            fire_output(world, "OnHealthChanged", activator, std::to_string(health_));
+            if (health_ <= 0 && takes_ != Takes::No && !removed()) {
+                takes_ = Takes::No;
+                break_apart(world, activator);
+            }
+            return true;
+        }
         if (!iequals(name, "SetAnimation")) {
             return false;
         }
@@ -298,7 +360,9 @@ public:
         return true;
     }
     void think(World& world) override {
-        if (std::exchange(starting_, false)) {
+        if (std::exchange(breaking_, false)) {
+            break_apart(world, breaker_);
+        } else if (std::exchange(starting_, false)) {
             start(world, value("LoopSequence"));
         } else if (std::exchange(playing_, false)) {
             fire_output(world, "OnAnimationDone", id());
@@ -312,14 +376,53 @@ public:
         if (starting_) {
             formats::add_value(out, "starting", "1");
         }
+        formats::add_number(out, "prop_health", health_);
+        formats::add_number(out, "takes_damage", static_cast<int>(takes_));
+        if (breaking_) {
+            formats::add_number(out, "breaker", breaker_);
+        }
     }
     void load_state(World& world, const formats::KvNode& in) override {
         Entity::load_state(world, in);
         playing_ = formats::value_of(in, "playing") == "1";
         starting_ = formats::value_of(in, "starting") == "1";
+        if (in.find("prop_health")) {
+            health_ = static_cast<int>(formats::number_of(in, "prop_health"));
+            takes_ = static_cast<Takes>(static_cast<int>(formats::number_of(in, "takes_damage", 1)));
+        }
+        breaking_ = in.find("breaker") != nullptr;
+        breaker_ = breaking_ ? static_cast<EntityId>(formats::number_of(in, "breaker")) : kNoEntity;
     }
 
 private:
+    enum class Takes { No = 0, EventsOnly = 1, Yes = 2 }; // m_takedamage.
+
+    // Event_Killed (0x1018f580): it takes no more damage, and breaks at its
+    // next think, 0.001 s on (CBreakablePropBreakThink).
+    void killed(World& world, EntityId breaker) {
+        takes_ = Takes::No;
+        breaker_ = breaker;
+        breaking_ = true;
+        set_next_think(world.time() + 0.001);
+    }
+
+    // Break (0x1018fb90): OnBreak, its gibs, its explosion (the
+    // params_explosion named, set off at its middle), and it is gone.
+    void break_apart(World& world, EntityId breaker) {
+        fire_output(world, "OnBreak", breaker);
+        spawn_prop_gibs(world, *this, breaker);
+        if (const std::string_view params = value("explosion_params"); !params.empty()) {
+            formats::Vec3 middle = position();
+            if (const auto box = world.prop_box(id())) {
+                for (int k = 0; k < 3; ++k) {
+                    middle[k] = (box->first[k] + box->second[k]) * 0.5f;
+                }
+            }
+            world.explode(params, middle, id());
+        }
+        world.remove(id());
+    }
+
     void start(World& world, std::string_view sequence) {
         const float seconds = world.sequence_seconds(value("model"), sequence).value_or(0.0f);
         const bool loops = world.sequence_loops(value("model"), sequence);
@@ -332,6 +435,10 @@ private:
 
     bool starting_ = false; // Its LoopSequence is about to start.
     bool playing_ = false;  // A sequence that ends plays: OnAnimationDone at its end.
+    int health_ = 0;
+    Takes takes_ = Takes::EventsOnly;
+    bool breaking_ = false; // Killed: it breaks at its next think.
+    EntityId breaker_ = kNoEntity;
 };
 
 // prop_slashable: a painting cut with a knife (CPropSlashable, datadesc
@@ -389,6 +496,10 @@ public:
     using PropDynamic::PropDynamic;
 
     EntityId worn_by() const override { return owner_; }
+    // *OpenBL's:* swings do not gather it (17 of the maps' 28 have health):
+    // its box would be the map's spot, not on whoever wears it. Shots meet
+    // the wearer, not it. Break and the health inputs still break it.
+    bool breakable() const override { return false; }
     void activate(World& world) override {
         PropDynamic::activate(world);
         if (const std::string_view owner = value("InitialOwner"); !owner.empty()) {

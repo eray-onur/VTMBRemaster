@@ -35,6 +35,25 @@ Switches, buttons, the props maps animate, the ornaments NPCs hold, radios, and 
   - A name the model lacks does nothing (`hw_luckystar_1`'s werewolf is sent `dance01`; its model has `dance`).
 - Bloodlines has no `DefaultAnim`, `SetDefaultAnimation` or `prop_dynamic_override`. `demo_sequence` is an editor key the game does not read.
 
+### Breaking
+
+A `prop_dynamic` is a breakable prop, as `prop_physics` is. Code: `PropDynamic` in `src/sim/props.cpp`. Test: "Physics integration: la_hospital_1's boarded doorways, prop_dynamics with health, break into their gibs" in `tests/test_physics.cpp`.
+
+- **From the original:** `CDynamicProp` is over `CBreakableProp` (its RTTI). Its `Spawn` (`0x101905e0`) runs `CBreakableProp`'s first (`0x1018f340`), and it keeps `CBreakableProp`'s `OnTakeDamage` (`0x1018f400`), `Event_Killed` (`0x1018f580`) and `Break` (`0x1018fb90`). So it takes damage and breaks as [physics.md](physics.md#damage) tells for the physics props, without the push (its physics object does not move).
+- **Health:** one with `health` above 0 loses each blow's, shot's or blast's points, whole. `OnHealthChanged` fires with what is left, and 0 for one without health. At 0 or less it breaks 0.001 s later.
+- **Breaking:** `OnBreak` fires, the gibs its model's `.phy` lists are made in its place ([physics.md](physics.md#breaking)), its `explosion_params` explosion goes off at its middle, and it is gone.
+- **Inputs:** `Break` breaks one whatever its health. `SetHealth`, `AddHealth` and `RemoveHealth` set its health, fire `OnHealthChanged`, and at 0 or less break it.
+- **The maps:** 611 of the 2,449 `prop_dynamic`s in 46 maps have health. They include:
+  - `sm_warehouse_1`'s 79 crates (`break_crate.mdl`, `break_crate_small.mdl`);
+  - the gallery's and the Ventrue tower's lights;
+  - the theatre chairs of `hw_chinese_1`;
+  - the Malkavian door handles;
+  - `la_hospital_1`'s boarded doorways (`shelfsupport.mdl`, health 1, its gibs the two halves and four splinters).
+
+  209 `OnBreak` connections hang on them. 17 connections send them `Break` or the health inputs: `la_hospital_1`'s button breaks its two named `boards`.
+- Until 2026-12-15 OpenBL's `prop_dynamic` took no damage and had none of these inputs, so none of them broke.
+- **Not followed:** the original's swing gathers every breakable prop (`CBreakableProp`'s `Spawn` gives each flag `0x20000000`). OpenBL's gathers only those with health left. A health-less one would only fire `OnHealthChanged` with 0, and no map listens to that. OpenBL's swings never gather an ornament (`prop_dynamic_ornament`, 17 of the 28 with health): its box would be at the map's spot, not on its wearer. `Break` and the health inputs still break an ornament.
+
 **Drawing.** Prop meshes are posed on the CPU, so a playing sequence is shown in steps: 60 a second (the poses between its frames sampled, as the original's renderer blends them) and 256 in all, each step's mesh made once and kept. So a fridge's or a gate's swing is smooth at up to 60 frames a second; sequences longer than about 4 seconds get fewer steps a second. (At 15 a second, as before, the fridge doors visibly stepped.)
 - **A model of one bone** moves as a whole, so it is not stepped. Its stored mesh is carried by the bone's pose, sampled each frame at the sequence's exact cycle (`PropRenderer::set_entity_pose`). `sp_ninesintro`'s cab (`ninesintro_part1_taxi.mdl`, 61 s) and part 2's grenade (`ninesintro_part1_grenade.mdl`, 51 s) would otherwise get about four steps a second. Until 2026-12-13 the cab jerked down the street.
 - **So does a model whose vertices all follow one bone**, whatever other bones it has. Carried by that bone's pose alone, the mesh is exactly where per-vertex skinning would put it. `sp_theatre`'s courtroom props each play a 157 s `scene` (4701 frames at 30 fps):
