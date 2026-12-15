@@ -62,6 +62,7 @@ add_executable(openbl_tests
     test_npc_voices.cpp
     test_zombies.cpp
     test_ghoul_crouchers.cpp
+    test_ming_xiao.cpp
     test_game_filesystem.cpp
     test_image_decode.cpp
     test_image_io.cpp

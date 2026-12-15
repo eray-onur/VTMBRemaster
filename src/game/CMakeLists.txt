@@ -11,6 +11,7 @@ add_library(openbl_game
     payphone_call.cpp
     stealth_kill.cpp
     map_fixes.cpp
+    ming_xiao.cpp
     melee.cpp
     nav.cpp
     ragdoll.cpp

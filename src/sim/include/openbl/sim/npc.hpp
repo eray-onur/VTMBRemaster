@@ -129,15 +129,18 @@ public:
     void land(World& world) { settle(world, true); }
 
     // A boss changing shape (npc_VVampireBoss's TransformModel input,
-    // npc_VSabbatLeader's StartTransformation;
+    // npc_VSabbatLeader's and npc_VMingXiao's StartTransformation;
     // docs/scripting/disciplines.md#the-bosses-change): for kTransformTime
     // from transform_start() (the world's time; below 0: none) it and its
     // double (transform_partner(); of the two, transform_double() says
     // which this is) fade one into the other.
     static constexpr double kTransformTime = 2.0;
     // What it changes into (CNPC_VVampireBoss +0x6680): its MorphModel, or
-    // for npc_VSabbatLeader his beast's (set by his NPCInit, 0x103a6db8).
+    // for npc_VSabbatLeader his beast's (set by his NPCInit, 0x103a6db8), for
+    // npc_VMingXiao her monster's (her change's start, 0x1039a750).
     std::string morph_model() const;
+    // Ming Xiao's change done (m_bHasTransformed, +0x6678: her SET_AS_MONSTER).
+    bool ming_transformed() const { return ming_transformed_; }
     double transform_start() const { return transform_start_; }
     EntityId transform_partner() const { return transform_partner_; }
     bool transform_double() const { return transform_double_; }
@@ -241,6 +244,7 @@ private:
     double transform_start_ = -1;
     EntityId transform_partner_ = kNoEntity;
     bool transform_double_ = false;
+    bool ming_transformed_ = false;
     BloodBoss blood_boss_;
     double small_at_ = -1; // When it was last made small (this+0x6674).
     std::optional<Croucher> croucher_; // A ghoul croucher's; none for every other class.

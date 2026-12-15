@@ -47,6 +47,7 @@
 #include "openbl/game/npc_places.hpp"
 #include "openbl/game/followers.hpp"
 #include "openbl/game/ghoul_crouchers.hpp"
+#include "openbl/game/ming_xiao.hpp"
 #include "openbl/game/npc_voices.hpp"
 #include "openbl/game/andrei.hpp"
 #include "openbl/game/andrei_blood.hpp"
@@ -1155,6 +1156,7 @@ public:
         andrei_blood_fx_.clear(); // (The map's particles are new.)
         zombies_.reset();
         crouchers_.reset();
+        ming_xiao_.reset();
         grab_view_held_ = false;
         boss_bars_.reset();
         floaters_.reset();
@@ -8258,6 +8260,20 @@ private:
                 std::cout << "croucher: " << line << "\n";
             }
             lap("npcs: crouchers");
+            // Ming Xiao's fight (docs/scripting/ming_xiao.md).
+            ming_xiao_.update(*simulation_);
+            for (const game::MingXiao::Effect& fx : ming_xiao_.take_effects()) {
+                const auto fit = fx.tree ? CharacterEffect::Fit::BoneOrigin : CharacterEffect::Fit::Origin;
+                if (auto started =
+                        start_effect(fx.name, static_cast<std::int32_t>(fx.on), fx.tree ? "Bip01" : "",
+                                     fx.tree, {}, time + fx.seconds, CharacterEffect::Screen::No, fit)) {
+                    timed_effects_.push_back(std::move(*started));
+                }
+            }
+            for (const std::string& line : ming_xiao_.take_log()) {
+                std::cout << "ming xiao: " << line << "\n";
+            }
+            lap("npcs: ming xiao");
             // The rats (docs/scripting/animals.md): they run from the player
             // and from shots.
             rats_.update(
@@ -8879,6 +8895,7 @@ private:
     // the player: third person, as any grapple is seen.
     game::Zombies zombies_{gfs_};
     game::GhoulCrouchers crouchers_;
+    game::MingXiao ming_xiao_;
     game::Rats rats_{gfs_};
     game::Werewolf werewolf_{gfs_};
     game::Tzimisce tzimisce_{gfs_};

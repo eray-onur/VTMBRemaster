@@ -379,6 +379,25 @@ bool Npc::input(World& world, std::string_view name, std::string_view parameter,
         world.touch();
         return true;
     }
+    // StartTransformation (CNPC_VMingXiao's, 0x1039a700): ch_temple_4's Ming
+    // Xiao, as her conversation ends (logic_switch_mx, 0.5 s on). She hates
+    // the player (AddClassRelationship: CLASS_PLAYER, D_HT, priority 10)
+    // and starts SCHED_VMING_XIAO_TRANSFORM, which nothing interrupts. Its
+    // start (0x1039a750) makes a double of the monster (an npc_VMingXiao,
+    // spawnflags 4) where she stands, render fx 31 to her 30, the fade over
+    // two seconds, and plays Ming_xiao_transform_emitter and _emitter2 on
+    // her (game::MingXiao); her wait over (0x1039aa20), SET_AS_MONSTER gives
+    // her the monster's model (docs/scripting/ming_xiao.md#her-change). No
+    // pose of her own: she stands as she was. A second input while the
+    // change lasts is not taken (OpenBL's, as the others').
+    if (formats::iequals(name, "StartTransformation") && formats::iequals(classname(), "npc_VMingXiao")) {
+        set_value("player_reaction", "D_HT 10");
+        if (transform_start_ < 0) {
+            begin_transform(world, "npc_VMingXiao");
+        }
+        world.touch();
+        return true;
+    }
     // TriggerCombat (CNPC_VAndreiBlood::InputTriggerCombat, 0x1035dd00):
     // hw_609_1's Andrei begins his fight as his conversation ends. He hates
     // the player (AddClassRelationship: CLASS_PLAYER, D_HT, priority 10),
@@ -474,6 +493,9 @@ std::string Npc::morph_model() const {
     if (formats::iequals(classname(), "npc_VSabbatLeader")) {
         return "models/character/monster/Andrei/andrei.mdl";
     }
+    if (formats::iequals(classname(), "npc_VMingXiao")) {
+        return "models/character/monster/MingXiao/MingXiao.mdl"; // (0x10647058.)
+    }
     return std::string(value("MorphModel"));
 }
 
@@ -510,12 +532,23 @@ void Npc::think(World& world) {
     // WaitForTransformation (0x103c63c0) done, two seconds on. The boss's
     // next task (0x103c5dac) sets its model; the double's wait fires its
     // partner's OnTransformComplete (itself the activator) and its next
-    // task (0x103c5d83) removes it 0.01 s later (here: at once).
+    // task (0x103c5d83) removes it 0.01 s later (here: at once). Ming
+    // Xiao's own wait (0x1039aa20) fires nothing, and her SET_AS_MONSTER
+    // marks her changed (m_bHasTransformed). Either wait, as it ends, heals
+    // the one waiting whole: CVStatList_t::Set (0x10200be0) of Health (stat
+    // 15, the damage taken) to 0 on its sheet.
     const EntityId twin = transform_partner_;
     transform_start_ = -1;
     transform_partner_ = kNoEntity;
     world.set_model(id(), morph_model());
-    fire_output(world, "OnTransformComplete", twin);
+    if (Character* c = world.character(id())) {
+        c->set("Health", 0);
+    }
+    if (formats::iequals(classname(), "npc_VMingXiao")) {
+        ming_transformed_ = true;
+    } else {
+        fire_output(world, "OnTransformComplete", twin);
+    }
     world.remove(twin);
     world.touch();
 }
@@ -539,6 +572,9 @@ void Npc::save_state(formats::KvNode& out) const {
         formats::add_number(out, "transform_start", transform_start_);
         formats::add_number(out, "transform_partner", transform_partner_);
         formats::add_value(out, "transform_double", transform_double_ ? "1" : "0");
+    }
+    if (ming_transformed_) {
+        formats::add_value(out, "ming_transformed", "1");
     }
     if (blood_boss_.activated || blood_boss_.dying) {
         formats::add_value(out, "blood_activated", blood_boss_.activated ? "1" : "0");
@@ -585,6 +621,7 @@ void Npc::load_state(World& world, const formats::KvNode& in) {
     transform_start_ = in.find("transform_start") ? formats::number_of(in, "transform_start") : -1;
     transform_partner_ = transform_start_ >= 0 ? static_cast<EntityId>(formats::number_of(in, "transform_partner")) : kNoEntity;
     transform_double_ = formats::value_of(in, "transform_double") == "1";
+    ming_transformed_ = formats::value_of(in, "ming_transformed") == "1";
     // Untouchable is not kept: a game loaded mid-teleport starts his
     // schedule over (game::AndreiBlood).
     blood_boss_ = {};
