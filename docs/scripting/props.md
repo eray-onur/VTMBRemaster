@@ -43,6 +43,13 @@ Switches, buttons, the props maps animate, the ornaments NPCs hold, radios, and 
   - `Cin_Cigar.mdl` has 2, its 50 vertices on bone 1.
 
   Stepped, each got 1.6 poses a second, so the sword, the stake and the cigar hopped between the hands meant to hold them. That was fixed 2026-12-14. Which bones a model's vertices follow: `openbl-cli mdl info`.
+- **A model whose vertices each follow one bone, of several** (`formats::mdl_rigid_bones`) is skinned in the shader, so it is not stepped either.
+  - It is drawn from its stored mesh. Each vertex's tangent `w` carries the bone it follows (the binormal's sign times 1 + the bone).
+  - Each frame, `set_entity_pose` poses the bones at the sequence's exact cycle. Their skinning matrices go in the shader data after the instance's block, padded to whole blocks, and `prop.hlsl` moves each vertex by its bone's matrix (`kSkinned`).
+  - Its box is fitted to the posed box around each bone's vertices, refitted when a side moves 4 units, and it is relit each time its centre moves 16.
+  - Example: `hw_jewelry_1`'s snuff film doors (`models/cinematic/Hollywood/snuff_door/Snuff_door.mdl`, 21 bones). They play `Snuff_Film` (44 s) or `Half_Snuff` (19 s), and stepped they got about 6 and 13 poses a second, so the doors jerked open and shut.
+  - Models whose vertices blend several bones are still stepped.
+  - Decals on such a prop stay where the stored mesh had them.
 - **Where it is drawn.** A pose can carry the mesh far from the prop's origin: the cab's `move` drives it some 2500 units down the street from the spot where its `idle` parks it. So the box it is culled by and the leaves it is seen from follow the pose, and it is lit where it is now, refitted each time it moves 16 units. Until 2026-12-13 the cab was culled at the scene's spot, where it never is, and the cabbie was seen driving nothing.
 
 ## Ornaments (`prop_dynamic_ornament`)

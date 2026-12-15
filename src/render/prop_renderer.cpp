@@ -65,7 +65,12 @@ constexpr std::uint32_t kEnvmapMaskShift = 9;
 constexpr std::uint32_t kBump = 2048;
 constexpr std::uint32_t kLights = 4096; // The instance's block holds its local lights.
 constexpr std::uint32_t kDetail = 8192; // $detail.
+constexpr std::uint32_t kSkinned = 16384; // Moved by the bones after the instance's block (Instance::palette).
 constexpr std::uint32_t kFadeShift = 24; // 8 bits: 255 - the fade's opacity.
+
+// The pose of a model skinned in the shader: the mesh as stored, each
+// vertex's tangent w (its binormal's sign) times 1 + the bone it follows.
+const std::string kSkinnedPose = "#skinned";
 
 // Source angles: pitch (down positive) about Y, yaw about Z, roll about X;
 // applied roll, then pitch, then yaw.
@@ -93,6 +98,8 @@ struct PropRenderer::ParsedModel {
     // formats::mdl_sole_bone: such a model moves whole by that bone
     // (set_entity_pose).
     std::optional<std::size_t> sole_bone;
+    // formats::mdl_rigid_bones: posed by its bones in the shader (set_entity_pose).
+    bool rigid = false;
 };
 
 // A model's vertices and indices as load_model makes them, before the device
@@ -109,6 +116,7 @@ struct PropRenderer::Geometry {
     std::vector<MeshRange> ranges;
     std::vector<std::uint32_t> lod_indices; // LOD 1 on, after LOD 0's.
     std::vector<float> lod_switch;
+    std::vector<std::array<float, 6>> bone_boxes; // kSkinnedPose: Model::bone_boxes.
     // What it adds to the stats.
     bool posed = false, generated_normals = false;
     std::size_t triangles = 0;
@@ -427,12 +435,12 @@ std::array<float, 3> PropRenderer::lighting_point(const Instance& inst,
     // The model's centre (or its explicit lighting origin).
     const glm::mat4 m = glm::make_mat4(inst.transform.data());
     const glm::vec3 c = lighting_origin ? glm::vec3(glm::make_vec3(lighting_origin->data()))
-                                        : glm::vec3(m * glm::vec4(glm::make_vec3(inst.model->center.data()), 1.0f));
+                                        : glm::vec3(m * glm::vec4(glm::make_vec3(model_box(inst).first.data()), 1.0f));
     return {c.x, c.y, c.z};
 }
 
 void PropRenderer::trace_light(Instance& inst, const PropLighting& lighting) const {
-    const Model* model = inst.model;
+    const auto [center, half] = model_box(inst);
     const glm::mat4 m = glm::make_mat4(inst.transform.data());
     std::array<std::array<float, 3>, 3> rotation{};
     for (int r = 0; r < 3; ++r) {
@@ -460,10 +468,10 @@ void PropRenderer::trace_light(Instance& inst, const PropLighting& lighting) con
         // All lights are folded into the cube, as the samples differ per side.
         inst.lighting.cube = lighting.sample({origin[0], origin[1], origin[2] + 16.0f}, rotation).folded;
         for (std::size_t face = 0; face < 6; ++face) {
-            glm::vec3 local = glm::make_vec3(model->center.data());
+            glm::vec3 local = glm::make_vec3(center.data());
             const std::size_t axis = face / 2;
             const float sign = (face % 2) ? -1.0f : 1.0f;
-            local[static_cast<int>(axis)] += sign * (model->half_extent[axis] + 8.0f);
+            local[static_cast<int>(axis)] += sign * (half[axis] + 8.0f);
             const glm::vec3 p(m * glm::vec4(local, 1.0f));
             if (!solid(p)) {
                 inst.lighting.cube.color[face] = lighting.sample({p.x, p.y, p.z}, rotation).folded.color[face];
@@ -511,6 +519,8 @@ bool PropRenderer::set_entity_model(std::int32_t entity, const std::string& path
             inst.rigid_pose.reset();
             inst.transform = inst.moved ? multiply(transform_matrix(*inst.moved), inst.map_transform) : inst.map_transform;
         }
+        inst.palette.clear();
+        inst.posed_box.reset();
         inst.skin = inst.skin < model->skins.size() ? inst.skin : 0;
         inst.envmapped = inst.has_translucent = false;
         for (const Mesh& mesh : model->skins[inst.skin]) {
@@ -528,13 +538,23 @@ bool PropRenderer::set_entity_model(std::int32_t entity, const std::string& path
     return changed;
 }
 
+std::pair<std::array<float, 3>, std::array<float, 3>> PropRenderer::model_box(const Instance& inst) {
+    if (inst.posed_box) {
+        const auto& b = *inst.posed_box;
+        return {{(b[0] + b[3]) * 0.5f, (b[1] + b[4]) * 0.5f, (b[2] + b[5]) * 0.5f},
+                {(b[3] - b[0]) * 0.5f, (b[4] - b[1]) * 0.5f, (b[5] - b[2]) * 0.5f}};
+    }
+    return {inst.model->center, inst.model->half_extent};
+}
+
 void PropRenderer::fit_box(Instance& inst) const {
     const glm::mat4 m = glm::make_mat4(inst.transform.data());
+    const auto [center, half] = model_box(inst);
     glm::vec3 lo(INFINITY), hi(-INFINITY);
     for (int corner = 0; corner < 8; ++corner) {
-        glm::vec3 local = glm::make_vec3(inst.model->center.data());
+        glm::vec3 local = glm::make_vec3(center.data());
         for (int k = 0; k < 3; ++k) {
-            local[k] += ((corner >> k) & 1 ? 1.0f : -1.0f) * inst.model->half_extent[static_cast<std::size_t>(k)];
+            local[k] += ((corner >> k) & 1 ? 1.0f : -1.0f) * half[static_cast<std::size_t>(k)];
         }
         const glm::vec3 w(m * glm::vec4(local, 1.0f));
         lo = glm::min(lo, w);
@@ -554,7 +574,8 @@ std::shared_ptr<const PropRenderer::ParsedModel> PropRenderer::read_files(const 
         const auto vtx_data = mdl ? assets.read(base + ".dx80.vtx") : std::nullopt;
         if (mdl && vtx_data) {
             const std::optional<std::size_t> bone = formats::mdl_sole_bone(*mdl);
-            return std::make_shared<ParsedModel>(ParsedModel{std::move(mdl), formats::parse_vtx(*vtx_data), bone});
+            const bool rigid = !bone && formats::mdl_rigid_bones(*mdl);
+            return std::make_shared<ParsedModel>(ParsedModel{std::move(mdl), formats::parse_vtx(*vtx_data), bone, rigid});
         }
     } catch (const std::exception&) {
     }
@@ -586,7 +607,11 @@ void PropRenderer::build_geometry(Geometry& g, const std::string& pose) {
     // The pose's skinning matrices, if a sequence poses the mesh and
     // some bone of it moves the mesh from where it was modelled.
     std::vector<formats::MdlMatrix> skinning;
-    if (!pose.empty() && !mdl.bones.empty()) {
+    const bool skinned = pose == kSkinnedPose && g.files->rigid;
+    if (skinned) {
+        g.bone_boxes.assign(mdl.bones.size(), {INFINITY, INFINITY, INFINITY, -INFINITY, -INFINITY, -INFINITY});
+    }
+    if (!pose.empty() && !mdl.bones.empty() && !skinned) {
         // "label@k/n": step k of n through the sequence.
         std::string label = pose;
         float cycle = 0.0f;
@@ -662,10 +687,26 @@ void PropRenderer::build_geometry(Geometry& g, const std::string& pose) {
         needs_normals = needs_normals || std::any_of(mo.vertices.begin(), mo.vertices.end(),
                                                       [](const formats::MdlVertex& v) { return !v.has_normal; });
         for (const auto& v : mo.vertices) {
-            const auto t = mo.has_tangents ? v.tangent : std::array<float, 4>{};
+            auto t = mo.has_tangents ? v.tangent : std::array<float, 4>{};
             const auto p = skin(v, v.position, 1.0f);
             const auto n = skin(v, v.normal, 0.0f);
             const auto u = skin(v, {t[0], t[1], t[2]}, 0.0f);
+            if (skinned) {
+                // The bone it follows (mdl_rigid_bones: its one weighted bone).
+                std::size_t bone = 0;
+                for (std::size_t k = 0; k < v.weights.size(); ++k) {
+                    if (v.weights[k] != 0) {
+                        bone = v.bones[k];
+                        break;
+                    }
+                }
+                t[3] = (t[3] < 0.0f ? -1.0f : 1.0f) * static_cast<float>(1 + bone);
+                auto& box = g.bone_boxes[bone];
+                for (std::size_t k = 0; k < 3; ++k) {
+                    box[k] = std::min(box[k], p[k]);
+                    box[k + 3] = std::max(box[k + 3], p[k]);
+                }
+            }
             vertices.push_back({{p[0], p[1], p[2]}, {v.uv[0], v.uv[1]}, {n[0], n[1], n[2]}, {u[0], u[1], u[2], t[3]}});
         }
         for (std::size_t me = 0; me < mo.meshes.size() && me < lod.meshes.size(); ++me) {
@@ -801,6 +842,7 @@ const PropRenderer::Model* PropRenderer::load_model(const std::string& path, con
             const auto lod_base = static_cast<std::uint32_t>(indices.size());
             indices.insert(indices.end(), g->lod_indices.begin(), g->lod_indices.end());
             model->lod_switch = std::move(g->lod_switch);
+            model->bone_boxes = std::move(g->bone_boxes);
             model->vertices = device_.create_buffer({vertices.size() * sizeof(Vertex), rhi::BufferUsage::Vertex},
                                                     std::as_bytes(std::span(vertices)));
             model->indices = device_.create_buffer({indices.size() * sizeof(std::uint32_t), rhi::BufferUsage::Index},
@@ -876,19 +918,31 @@ std::size_t PropRenderer::build_shader_data(const PropDrawSettings& settings) {
 
     instance_blocks_.assign(instances_.size(), UINT32_MAX);
     std::uint32_t blocks = 0;
-    for (std::size_t i = 0; i < instances_.size(); ++i) {
-        const Instance& inst = instances_[i];
-        if (inst.skybox != settings.skybox || blocks >= 0xFFFF ||
-            (shader_data_.size() + kBlockFloats) * sizeof(float) > rhi::kMaxShaderDataSize) {
-            continue;
-        }
-        instance_blocks_[i] = blocks++;
-        const auto local = pack_local_lights(inst.lighting, inst.transform, settings.light_scale);
-        shader_data_.insert(shader_data_.end(), local.begin(), local.end());
-        for (std::size_t r = 0; r < 3; ++r) {
-            for (std::size_t c = 0; c < 4; ++c) {
-                shader_data_.push_back(inst.transform[c * 4 + r]); // Column-major.
+    // A skinned instance's bones follow its block, as many blocks as they
+    // fill (kSkinned); those instances go first, as they are not drawn
+    // without them.
+    for (const bool skinned : {true, false}) {
+        for (std::size_t i = 0; i < instances_.size(); ++i) {
+            const Instance& inst = instances_[i];
+            if (inst.palette.empty() != !skinned) {
+                continue;
             }
+            const std::size_t bone_blocks = (inst.palette.size() + kBlockFloats - 1) / kBlockFloats;
+            if (inst.skybox != settings.skybox || blocks + bone_blocks >= 0xFFFF ||
+                (shader_data_.size() + kBlockFloats * (1 + bone_blocks)) * sizeof(float) > rhi::kMaxShaderDataSize) {
+                continue;
+            }
+            instance_blocks_[i] = blocks;
+            blocks += static_cast<std::uint32_t>(1 + bone_blocks);
+            const auto local = pack_local_lights(inst.lighting, inst.transform, settings.light_scale);
+            shader_data_.insert(shader_data_.end(), local.begin(), local.end());
+            for (std::size_t r = 0; r < 3; ++r) {
+                for (std::size_t c = 0; c < 4; ++c) {
+                    shader_data_.push_back(inst.transform[c * 4 + r]); // Column-major.
+                }
+            }
+            shader_data_.insert(shader_data_.end(), inst.palette.begin(), inst.palette.end());
+            shader_data_.resize(shader_data_.size() + bone_blocks * kBlockFloats - inst.palette.size(), 0.0f);
         }
     }
     return rows;
@@ -907,6 +961,10 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
         return; // Drawn whole with the translucent things.
     }
     const std::uint32_t block = instance_blocks_[index];
+    if (!inst.palette.empty() && block == UINT32_MAX) {
+        return; // Its bones did not fit (build_shader_data).
+    }
+    const std::uint32_t skin_bits = inst.palette.empty() ? 0u : kSkinned;
     auto bind = [&](const rhi::Pipeline& pipeline) {
         if (&pipeline != bound.pipeline) {
             cmd.set_pipeline(pipeline);
@@ -956,7 +1014,8 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
         pc.flags = (m.alpha_test ? kAlphaTest : 0) | ((m.unlit || glows || settings.fullbright) ? kUnlit : 0) |
                    (m.self_illum ? kSelfIllum : 0) | (m.translucent ? kTranslucent : 0) |
                    (m.multiply_layers ? kMultiplyLayers : 0) | (m.additive ? kAdditive : 0) |
-                   (m.bumpmap && settings.bumpmaps ? kBump : 0) | (m.detail ? kDetail : 0) | light_bits | fade_bits;
+                   (m.bumpmap && settings.bumpmaps ? kBump : 0) | (m.detail ? kDetail : 0) | light_bits | fade_bits |
+                   skin_bits;
         pc.params_index = (m.params_index < rows ? m.params_index : 0) | block_bits;
         const rhi::BindGroup* group = mesh.frame_bind_groups.empty()
                                           ? mesh.bind_group.get()
@@ -1002,7 +1061,7 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
             (255u - static_cast<std::uint32_t>(std::clamp(highlight_alpha_, 0.0f, 1.0f) * 255.0f)) << kFadeShift;
         for (const Mesh& mesh : inst.model->skins[inst.skin]) {
             pc.alpha_ref = 0;
-            pc.flags = kUnlit | kTranslucent | (highlight_additive_ ? kAdditive : 0) | glow;
+            pc.flags = kUnlit | kTranslucent | (highlight_additive_ ? kAdditive : 0) | glow | skin_bits;
             pc.params_index = 0 | block_bits;
             cmd.set_bind_group(*highlight_group_);
             cmd.push_constants(&pc, sizeof(pc));
@@ -1092,7 +1151,7 @@ void PropRenderer::apply_state(Instance& inst, const EntityState& state) {
         // lit, sampled again (the Ocean House's fallen elevator, lit
         // until then at the top of its shaft). *OpenBL's* step.
         const glm::mat4 m = glm::make_mat4(inst.transform.data());
-        const glm::vec3 c(m * glm::vec4(glm::make_vec3(inst.model->center.data()), 1.0f));
+        const glm::vec3 c(m * glm::vec4(glm::make_vec3(model_box(inst).first.data()), 1.0f));
         const glm::vec3 was = glm::make_vec3(inst.lit_at.data());
         if (!inst.explicit_lighting_origin && glm::distance(c, was) >= 16.0f) {
             if (!lighting_) {
@@ -1205,6 +1264,91 @@ void PropRenderer::set_entity_pose(std::int32_t entity, const std::string& seque
             if (glm::distance(c, glm::make_vec3(inst.rigid_fitted.data())) >= 16.0f) {
                 inst.rigid_fitted = {c.x, c.y, c.z};
                 fit_box(inst);
+                if (!inst.explicit_lighting_origin && glm::distance(c, glm::make_vec3(inst.lit_at.data())) >= 16.0f) {
+                    if (!lighting_) {
+                        lighting_ = std::make_unique<PropLighting>(bsp_);
+                    }
+                    light_instance(inst, *lighting_, std::nullopt);
+                }
+            }
+            continue;
+        }
+        // A model whose vertices each follow one bone: its mesh as stored,
+        // each vertex moved in the shader by its bone posed at this very
+        // cycle (hw_jewelry_1's snuff film doors, 21 bones through 44
+        // seconds, which the steps below took a sixth of a second apart:
+        // the doors jerked open), as the original's renderer skins each
+        // frame.
+        if (const auto files = parsed(inst.path); files && files->rigid) {
+            const formats::MdlFile& mdl = *files->mdl;
+            std::optional<std::size_t> played;
+            for (std::size_t s = 0; s < mdl.sequences.size(); ++s) {
+                if (mdl.sequences[s].animation >= 0 && formats::iequals(mdl.sequences[s].label, sequence)) {
+                    played = s;
+                    break;
+                }
+            }
+            const Model* skinned = played ? load_model(inst.path, kSkinnedPose) : nullptr;
+            if (!skinned || skinned->skins.size() != inst.model->skins.size() ||
+                skinned->bone_boxes.size() != mdl.bones.size()) {
+                continue;
+            }
+            std::vector<formats::MdlMatrix> bones;
+            try {
+                const std::vector<float> params(mdl.pose_parameters.size(), 0.0f);
+                bones = formats::mdl_skinning_matrices(
+                    mdl.bones, formats::mdl_world_transforms(
+                                   mdl.bones, anim::sample_sequence(mdl, *played, std::clamp(cycle, 0.0f, 1.0f), params)));
+            } catch (const formats::FormatError&) {
+                continue;
+            }
+            if (bones.size() != mdl.bones.size()) {
+                continue;
+            }
+            inst.model = skinned;
+            inst.pose = sequence + "@skinned";
+            inst.palette.resize(bones.size() * 12);
+            std::array<float, 6> box{INFINITY, INFINITY, INFINITY, -INFINITY, -INFINITY, -INFINITY};
+            for (std::size_t b = 0; b < bones.size(); ++b) {
+                const formats::MdlMatrix& m = bones[b];
+                for (std::size_t r = 0; r < 3; ++r) {
+                    for (std::size_t c = 0; c < 4; ++c) {
+                        inst.palette[b * 12 + r * 4 + c] = m[r][c];
+                    }
+                }
+                // The box around each bone's vertices, carried by the bone.
+                const auto& bb = skinned->bone_boxes[b];
+                if (bb[0] > bb[3]) {
+                    continue;
+                }
+                for (int corner = 0; corner < 8; ++corner) {
+                    const float p[3] = {bb[(corner & 1) ? 3 : 0], bb[(corner & 2) ? 4 : 1], bb[(corner & 4) ? 5 : 2]};
+                    for (std::size_t r = 0; r < 3; ++r) {
+                        const float w = m[r][0] * p[0] + m[r][1] * p[1] + m[r][2] * p[2] + m[r][3];
+                        box[r] = std::min(box[r], w);
+                        box[r + 3] = std::max(box[r + 3], w);
+                    }
+                }
+            }
+            if (box[0] > box[3]) {
+                box = {skinned->center[0] - skinned->half_extent[0], skinned->center[1] - skinned->half_extent[1],
+                       skinned->center[2] - skinned->half_extent[2], skinned->center[0] + skinned->half_extent[0],
+                       skinned->center[1] + skinned->half_extent[1], skinned->center[2] + skinned->half_extent[2]};
+            }
+            const bool first = !inst.posed_box;
+            inst.posed_box = box;
+            // Its box and leaves where the pose has it (a door swung open),
+            // each 4 units a side of it goes, and its light each 16 its
+            // centre does.
+            bool shifted = first;
+            for (std::size_t k = 0; k < 6; ++k) {
+                shifted = shifted || std::abs(box[k] - inst.posed_fitted[k]) > 4.0f;
+            }
+            if (shifted) {
+                inst.posed_fitted = box;
+                fit_box(inst);
+                const glm::mat4 m = glm::make_mat4(inst.transform.data());
+                const glm::vec3 c(m * glm::vec4(glm::make_vec3(model_box(inst).first.data()), 1.0f));
                 if (!inst.explicit_lighting_origin && glm::distance(c, glm::make_vec3(inst.lit_at.data())) >= 16.0f) {
                     if (!lighting_) {
                         lighting_ = std::make_unique<PropLighting>(bsp_);

@@ -26,6 +26,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace openbl::render {
@@ -182,6 +183,9 @@ private:
         std::vector<formats::Vec3> positions; // LOD 0 triangles, for projecting decals.
         std::vector<std::uint32_t> triangle_indices;
         std::vector<float> lod_switch; // The VTX's switch points, LOD 0's first.
+        // Skinned in the shader (kSkinnedPose): each bone's box around the
+        // vertices it carries, as stored (lo, hi; empty where it has none).
+        std::vector<std::array<float, 6>> bone_boxes;
     };
     // An infodecal projected onto one placed prop, in the prop's model space.
     struct Decal {
@@ -204,6 +208,15 @@ private:
         // and the motion. Unset: the pose is in the mesh.
         std::optional<std::array<float, 16>> rigid_pose;
         formats::Vec3 rigid_fitted{1e30f, 1e30f, 1e30f}; // Its centre as its box was last fitted to that pose.
+        // A model whose vertices each follow one bone, playing a sequence
+        // (set_entity_pose): its bones' skinning matrices this frame (3 rows
+        // of 4 per bone), which the shader moves its stored mesh by. Empty:
+        // the pose is in the mesh.
+        std::vector<float> palette;
+        // That pose's box in model space (lo, hi), and the one its box and
+        // leaves were last fitted to.
+        std::optional<std::array<float, 6>> posed_box;
+        std::array<float, 6> posed_fitted{};
         ModelLighting lighting;            // Model space.
         formats::Vec3 lit_at{};            // Where `lighting` was sampled.
         bool explicit_lighting_origin = false; // A static prop's lighting origin: never resampled.
@@ -253,6 +266,8 @@ private:
     void trace_light(Instance& inst, const PropLighting& lighting) const;
     // The box it is culled by and the leaves it is seen from, where it is now.
     void fit_box(Instance& inst) const;
+    // Its model-space box as posed now: centre and half sizes.
+    static std::pair<std::array<float, 3>, std::array<float, 3>> model_box(const Instance& inst);
     // Fills shader_data_ and instance_blocks_ for `settings`; returns the material params rows held.
     std::size_t build_shader_data(const PropDrawSettings& settings);
     struct Bound {

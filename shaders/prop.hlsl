@@ -30,13 +30,17 @@ static const uint kEnvmapMaskShift = 9; // 2 bits, as for the world.
 static const uint kBump = 2048;         // $bumpmap: light and reflect about the bumped normal.
 static const uint kDetail = 8192;       // $detail, at the untransformed coordinates times $detailscale.
 static const uint kLights = 4096;       // The instance's block holds its local lights.
+static const uint kSkinned = 16384;     // Moved by its bones, after the instance's block (see below).
 static const uint kFadeShift = 24;      // 8 bits: 255 - the static prop fade's opacity.
 
 // The fog (2 elements; see color.hlsli), the eye (xyz; w: element where the
 // instance blocks start), the dynamic lights (4 x 2 elements, world space,
 // colours scaled), then the material params table: 8 elements per row
 // (MaterialParams), then one block per instance: its local lights (8
-// elements), then its model-to-world rows (3 elements).
+// elements), then its model-to-world rows (3 elements). A skinned instance's
+// block is followed by its bones' skinning matrices (3 elements each),
+// padded to whole blocks; its vertices' tangent w is the binormal's sign
+// times 1 + the bone each follows.
 [[vk::binding(0, 1)]] StructuredBuffer<float4> material_params;
 static const uint kEye = 2;
 static const uint kDynamicLights = 3;
@@ -118,6 +122,13 @@ float3 model_light(float3 position, float3 n) {
 
 VSOutput vs_main(VSInput input) {
     VSOutput output;
+    if (pc.flags & kSkinned) {
+        const uint bone = instance_block() + kBlockSize + ((uint)abs(input.tangent.w) - 1) * 3;
+        const float3x4 s = float3x4(material_params[bone], material_params[bone + 1], material_params[bone + 2]);
+        input.position = mul(s, float4(input.position, 1.0));
+        input.normal = mul(s, float4(input.normal, 0.0));
+        input.tangent = float4(mul(s, float4(input.tangent.xyz, 0.0)), sign(input.tangent.w));
+    }
     output.position = mul(pc.mvp, float4(input.position, 1.0));
     output.depth_z = float2(output.position.w, dot(pc.model_z, float4(input.position, 1.0)));
     output.world = float3(0, 0, 0);

@@ -1110,6 +1110,32 @@ std::optional<std::size_t> mdl_sole_bone(const MdlFile& mdl) {
     return bone && *bone < mdl.bones.size() ? bone : std::nullopt;
 }
 
+bool mdl_rigid_bones(const MdlFile& mdl) {
+    if (mdl.bones.size() < 2) {
+        return false;
+    }
+    for (const MdlBodyPart& part : mdl.body_parts) {
+        for (const MdlModel& model : part.models) {
+            for (const MdlVertex& v : model.vertices) {
+                std::optional<std::size_t> bone;
+                for (std::size_t k = 0; k < v.weights.size(); ++k) {
+                    if (v.weights[k] == 0) {
+                        continue;
+                    }
+                    if ((bone && *bone != v.bones[k]) || v.bones[k] >= mdl.bones.size()) {
+                        return false;
+                    }
+                    bone = v.bones[k];
+                }
+                if (!bone) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
 const std::vector<std::array<float, 3>>& mdl_normal_table(int steps) {
     // Recovered from the shipped models by averaging each code's geometric
     // normal over every quantized vertex (docs/formats/models.md).

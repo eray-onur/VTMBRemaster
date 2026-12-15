@@ -688,6 +688,23 @@ TEST_CASE("MDL integration: the courtroom's props each follow one bone of severa
     CHECK_FALSE(sole("models/character/npc/unique/Downtown/Sheriff/Sheriff.mdl")); // Skinned across many.
 }
 
+TEST_CASE("MDL integration: the snuff film's doors each follow one bone, skinned in the shader") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    const MdlFile doors = parse_mdl(*gfs.read("models/cinematic/Hollywood/snuff_door/Snuff_door.mdl"));
+    // 21 bones, every vertex on one: posed each frame through the film's 44
+    // seconds (PropRenderer::set_entity_pose), not in steps of a sixth of one.
+    CHECK(doors.bones.size() == 21);
+    CHECK_FALSE(mdl_sole_bone(doors));
+    CHECK(mdl_rigid_bones(doors));
+    CHECK_FALSE(mdl_rigid_bones(parse_mdl(*gfs.read("models/character/npc/unique/Downtown/Sheriff/Sheriff.mdl"))));
+    CHECK_FALSE(mdl_rigid_bones(parse_mdl(*gfs.read("models/cinematic/Santa_Monica/Haven/Cin_Stake.mdl")))); // One bone.
+}
+
 TEST_CASE("MDL integration: a vertex's fourth bone weighs what its three stored weights leave") {
     auto game = test::game_dir();
     if (!game) {

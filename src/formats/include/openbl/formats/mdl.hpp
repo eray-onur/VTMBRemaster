@@ -457,4 +457,9 @@ std::vector<MdlBonePose> mdl_bind_pose(const std::vector<MdlBone>& bones);
 // vertex would put it.
 std::optional<std::size_t> mdl_sole_bone(const MdlFile& mdl);
 
+// True if each vertex follows a single bone and the model has several
+// (hw_jewelry_1's snuff film doors, 21 bones): such a mesh is skinned a bone
+// to a vertex, the bone's skinning matrix alone moving each.
+bool mdl_rigid_bones(const MdlFile& mdl);
+
 } // namespace openbl::formats

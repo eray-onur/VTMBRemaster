@@ -116,7 +116,7 @@ While blending in or out the view is between the eyes' and the tracks', by a wei
 - **An NPC's head is its eyes' height standing,** 64 units over its feet. The original takes the place of the head's bone, so it follows a head that an animation lowers (a body falling). One map uses the head on NPCs that fall (`hw_asphole_1`).
 - **The crossing between targets is eased as the view's blend is** (`w²(3 − 2w)`). The original's curve for it is in `client.dll` and was not read.
 - **A target track that is not held at its end** stays as it is. Only a position track's end gives the camera back.
-- **On a cut the original moves the other track 0.1 s ahead,** so both cut in the same frame. OpenBL does not.
+- **On a cut in `sp_endsequences_b` the original moves the other track 0.1 s ahead,** so both cut in the same frame. OpenBL does not. That code (`client.dll` 0x100cc6aa to 0x100cc7f9) runs only when the map's name compares equal to `sp_endsequences_b` (0x100cc6d3). Other maps' tracks, such as `hw_jewelry_1`'s snuff film cameras, are sampled as they are in OpenBL, and their cut times are equal by design.
 
 ## Not built
 
