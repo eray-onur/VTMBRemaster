@@ -3033,6 +3033,7 @@ public:
                     states[i].sequence = p->activity.empty() ? p->sequence : p->activity;
                     states[i].sequence_hold = p->hold;
                     states[i].move_yaw = p->move_yaw;
+                    states[i].sequence_rate = p->rate;
                     key = (std::uint64_t{1} << 32) | p->number;
                 } else if (const auto shown = bodies_.shown(static_cast<sim::EntityId>(i))) {
                     states[i].sequence = shown->label;

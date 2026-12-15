@@ -380,6 +380,7 @@ void NpcActions::start(Actor& actor, std::size_t step, float time) {
     actor.playing.activity = s.activity;
     actor.playing.number = ++number_;
     actor.playing.hold = step + 1 == actor.chain.size() ? actor.hold : std::nullopt;
+    actor.playing.rate = actor.rate;
 }
 
 void NpcActions::show(Actor& actor, const Sequence& s, float time) {
@@ -391,6 +392,7 @@ void NpcActions::show(Actor& actor, const Sequence& s, float time) {
     actor.playing.activity = s.activity;
     actor.playing.number = ++number_;
     actor.playing.hold.reset();
+    actor.playing.rate = actor.rate;
 }
 
 std::array<float, 2> NpcActions::launch_speed(float attack_value) {
@@ -495,7 +497,8 @@ bool NpcActions::fly(sim::World& world, sim::Entity& e, Actor& a, float time) {
     return true;
 }
 
-bool NpcActions::loop(sim::World& world, sim::EntityId id, std::string_view activity, float time) {
+bool NpcActions::loop(sim::World& world, sim::EntityId id, std::string_view activity, float time,
+                      float rate) {
     const sim::Entity* e = world.entity(id);
     if (!e) {
         return false;
@@ -512,6 +515,7 @@ bool NpcActions::loop(sim::World& world, sim::EntityId id, std::string_view acti
     }
     Actor actor;
     actor.looping = std::string(activity);
+    actor.rate = rate > 0.0f ? rate : 1.0f;
     actor.chain.push_back(std::move(*s));
     start(actor, 0, time);
     actors_[id] = std::move(actor);
@@ -556,8 +560,8 @@ bool NpcActions::reacting(sim::EntityId id) const {
     return it != actors_.end() && it->second.looping.empty();
 }
 
-bool NpcActions::play(sim::World& world, sim::EntityId id, const std::vector<std::string>& activities, float time,
-                      std::optional<float> hold, bool moving) {
+bool NpcActions::play(sim::World& world, sim::EntityId id, const std::vector<std::string>& activities,
+                      float time, std::optional<float> hold, bool moving, float rate) {
     const sim::Entity* e = world.entity(id);
     if (!e) {
         return false;
@@ -574,6 +578,7 @@ bool NpcActions::play(sim::World& world, sim::EntityId id, const std::vector<std
     }
     actor.hold = hold;
     actor.moving = moving;
+    actor.rate = rate > 0.0f ? rate : 1.0f;
     start(actor, 0, time);
     actors_[id] = std::move(actor);
     world.touch();
@@ -618,8 +623,9 @@ void NpcActions::update(sim::World& world, float time) {
         }
         if (!a.looping.empty() && !a.chain.empty() && a.chain[0].duration > 0) {
             const Sequence& s = a.chain[0];
-            footsteps(world, it->first, s, std::max(a.event_time - a.started, 0.0f) / s.duration,
-                      (time - a.started) / s.duration);
+            const float pass = s.duration / a.rate;
+            footsteps(world, it->first, s, std::max(a.event_time - a.started, 0.0f) / pass,
+                      (time - a.started) / pass);
             a.event_time = time;
         }
         if ((a.flight && fly(world, *e, a, time)) || !a.looping.empty()) {
@@ -630,7 +636,8 @@ void NpcActions::update(sim::World& world, float time) {
         while (true) {
             const Sequence& s = a.chain[a.step];
             const bool last = a.step + 1 == a.chain.size();
-            float cycle = s.duration > 0 ? (time - a.started) / s.duration : 1.0f;
+            const float pass = s.duration / a.rate; // Seconds it takes at its rate.
+            float cycle = s.duration > 0 ? (time - a.started) / pass : 1.0f;
             if (last && a.hold) {
                 cycle = std::min(cycle, *a.hold);
             }
@@ -664,7 +671,7 @@ void NpcActions::update(sim::World& world, float time) {
                 over = true;
                 break;
             }
-            const float next = a.started + s.duration;
+            const float next = a.started + pass;
             start(a, a.step + 1, next);
             world.touch();
         }

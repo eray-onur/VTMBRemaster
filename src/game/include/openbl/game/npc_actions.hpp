@@ -55,13 +55,17 @@ public:
     // skipped; false if it lacks them all. `hold`: the last stops at this
     // cycle and stays (a death). `moving` false: played where it stands,
     // its root motion left out (an NPC's attack). Replaces what the NPC was
-    // playing.
+    // playing. `rate` (above 0): how fast it plays, its root motion and
+    // events with it (the original's m_flPlaybackRate, which each new
+    // sequence resets to 1 and a class may set as its activity changes:
+    // Ming Xiao's hook, 0x103947b0).
     bool play(sim::World& world, sim::EntityId id, const std::vector<std::string>& activities, float time,
-              std::optional<float> hold = std::nullopt, bool moving = true);
+              std::optional<float> hold = std::nullopt, bool moving = true, float rate = 1.0f);
     // Keeps NPC `id` looping `activity` (running, a fighting stance) until
     // something else is played or stop(); moving it is left to the caller.
-    // Unchanged if it loops that already. False if its model has none.
-    bool loop(sim::World& world, sim::EntityId id, std::string_view activity, float time);
+    // Unchanged if it loops that already (its rate too, as the original
+    // sets it only as the activity changes). False if its model has none.
+    bool loop(sim::World& world, sim::EntityId id, std::string_view activity, float time, float rate = 1.0f);
     // Back to its idle.
     void stop(sim::World& world, sim::EntityId id);
     // Playing a chain (a reaction or an attack), not a loop.
@@ -166,6 +170,7 @@ public:
         // positive (the models' move_yaw pose parameter): a combat move's
         // strafe.
         float move_yaw = 0;
+        float rate = 1; // How fast it plays (1: as authored).
     };
     // The way NPC `id` travels in what it plays now (a loop started anew
     // travels forward again).
@@ -238,6 +243,7 @@ private:
         float started = 0;     // Of the step.
         float last_cycle = 0;  // Root motion taken up to here.
         float event_time = 0;  // A loop's animation events fired up to here.
+        float rate = 1;        // Playback rate: a pass of `s` takes s.duration / rate.
         std::optional<float> hold;
         Playing playing;
     };

@@ -29,15 +29,16 @@ bool door_ahead(sim::World& world, sim::Entity& e, const formats::Vec3& at, cons
 
 } // namespace
 
-bool npc_turn_to(sim::World& world, sim::Entity& e, float yaw, float dt) {
+bool npc_turn_to(sim::World& world, sim::Entity& e, float yaw, float dt, float turn_rate) {
+    const float rate = turn_rate > 0.0f ? turn_rate : kTurnRate;
     const float off = std::remainder(yaw - e.yaw(), 360.0f);
-    if (std::abs(off) <= kTurnRate * dt) {
+    if (std::abs(off) <= rate * dt) {
         if (off != 0.0f) {
             e.face(world, yaw);
         }
         return true;
     }
-    e.face(world, e.yaw() + std::copysign(kTurnRate * dt, off));
+    e.face(world, e.yaw() + std::copysign(rate * dt, off));
     return false;
 }
 
@@ -114,9 +115,9 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
     }
     w.next = next;
     std::string move(activity);
-    if (!actions.loop(world, e.id(), move, time)) {
+    if (!actions.loop(world, e.id(), move, time, w.rate)) {
         move = "ACT_RUN";
-        actions.loop(world, e.id(), move, time);
+        actions.loop(world, e.id(), move, time, w.rate);
     }
     float dx = next[0] - at[0], dy = next[1] - at[1];
     if (w.steer != 0.0f) {
@@ -129,10 +130,11 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
     const float ahead = std::max(std::hypot(dx, dy), 1e-3f);
     const float want = std::atan2(dy, dx) * kDegrees;
     const float off = std::remainder(want - e.yaw(), 360.0f);
-    if (const float turn = std::clamp(off, -kTurnRate * dt, kTurnRate * dt); turn != 0.0f) {
+    const float turn_rate = w.turn_rate > 0.0f ? w.turn_rate : kTurnRate;
+    if (const float turn = std::clamp(off, -turn_rate * dt, turn_rate * dt); turn != 0.0f) {
         e.face(world, e.yaw() + turn);
     }
-    const float speed = std::max(actions.ground_speed(world, e.id(), move), 20.0f);
+    const float speed = std::max(actions.ground_speed(world, e.id(), move), 20.0f) * w.rate;
     const float step = std::min(speed * dt, w.detour ? ahead : distance - reach);
     if (step > 0.0f && std::abs(std::remainder(want - e.yaw(), 360.0f)) < 90.0f) {
         npc_step(world, e, dx / ahead * step, dy / ahead * step);

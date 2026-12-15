@@ -250,6 +250,19 @@ The male Gangrel's dreads have gravity 3, damping 0.9, spring 0.3 (half a swing 
 
 The renderer runs the chains on every posed character (`CharacterRenderer::pose_chains`), including the player's body and the clan screen's figure. It makes them anew with a new model.
 
+## NPC playback rates
+
+An NPC's sequence plays at its entity's `m_flPlaybackRate` (CBaseAnimating `+0x6f4`). Each new sequence resets it to 1 (`ResetSequenceInfo`, `0x10090950`, which the NPC's `ResetSequence` calls every time, `0x10260a50`). A class can set it as its activity changes. The NPC's `SetActivity` (`0x102725d0`) does nothing for the activity it already has. Otherwise `SetActivityAndSequence` (`0x10272490`) resets the sequence, then calls the class's activity hook (vtable `+0x744`; the base's is empty, `0x10295a60`). Ming Xiao's hook (`0x103947b0`, [scripting/ming_xiao.md](scripting/ming_xiao.md)) calls `SetPlaybackAndSpeedScalar` (`0x1008d230`). That sets the playback rate and the ground speed scalar (`+0x564`, which scales the speed she travels at) to one value; a value below 0 sets both to 1. Her swings go at the rate too, as `MeleeSwingUpdate` steps the cycle by the sequence's cycle rate times it (`0x10346dd7`).
+
+In OpenBL:
+
+- **Playing.** `NpcActions::play` and `loop` take a rate. A sequence then takes its duration over the rate: root motion, animation events, footsteps and the step to the chain's next sequence all go with it. A loop asked for again keeps the rate it started with, since the original sets the rate only as the activity changes.
+- **Swings.** `MeleeFighter::start` takes the rate too, for the hit windows, the swing's end and its root motion.
+- **Walking.** `NpcWalk::rate` plays the gait at the rate and walks as much faster (the speed scalar). `NpcWalk::turn_rate` turns it at its own yaw speed: Source's `UpdateYaw` turns at `MaxYawSpeed` × 10 degrees a second.
+- **Drawing.** The rate reaches the renderer as `EntityState::sequence_rate`, which plays the sequence (or the idle it asks for) at it.
+
+Test: "NPC playback rates" in `tests/test_ming_xiao.cpp`.
+
 ## Changing shape
 
 `anim::morph_skeletons` changes two skeletons one into the other, as `client.dll` does for the war form's two seconds ([scripting/disciplines.md](scripting/disciplines.md#the-war-form)): bones matched by name move and turn toward one another against their parents and are scaled toward one another's lengths, those without a match shrink away or grow. It takes each skeleton's bones in model space as posed and gives both back. `render::PlayerBody::morph_model` puts a double of that model in the player's body's place, posed by the same sequence, and `morph` (0 to 1) says how far the change is: the renderer fades the body out and the double in by it and gives both the changed skeletons. Test: `tests/test_animation.cpp`.

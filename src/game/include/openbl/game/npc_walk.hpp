@@ -32,6 +32,12 @@ struct NpcWalk {
     float next_look = 0;
     bool direct = false;
     float steer = 0;   // Degrees its steps turn off the way (a rat's weave); 0: none.
+    // How fast its gait plays, and it goes as fast with it (the original's
+    // SetPlaybackAndSpeedScalar sets both, 0x1008d230: Ming Xiao's).
+    float rate = 1;
+    // Degrees a second it turns (its MaxYawSpeed times 10, as Source's
+    // UpdateYaw turns); 0: the walkers' 360.
+    float turn_rate = 0;
 };
 
 // A step of `dt` seconds towards `goal`, looping `activity` (ACT_RUN where
@@ -42,7 +48,8 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
                                 NpcWalk& walk, const formats::Vec3& goal, std::string_view activity, float reach,
                                 float time, float dt);
 
-// Turns it towards `yaw` at the walkers' rate; true once it faces it.
-bool npc_turn_to(sim::World& world, sim::Entity& e, float yaw, float dt);
+// Turns it towards `yaw` at the walkers' rate (or `turn_rate` degrees a
+// second); true once it faces it.
+bool npc_turn_to(sim::World& world, sim::Entity& e, float yaw, float dt, float turn_rate = 0.0f);
 
 } // namespace openbl::game

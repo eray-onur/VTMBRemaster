@@ -29,6 +29,9 @@ struct EntityState {
     std::uint32_t sequence_number = 0;
     std::optional<float> sequence_hold;
     float sequence_cycle = 0; // Where in its cycle (0 to 1) a newly started sequence begins.
+    // How fast it plays, the idle the sequence asks for too (1: as
+    // authored; the original's m_flPlaybackRate, as the simulation sets it).
+    float sequence_rate = 1.0f;
     // NPCs in a choreographed scene: the models the sequence may come from
     // after its own (the gendered, then BaseAnim; game paths), and the bone
     // prefix the actor's skeleton takes there (bonerename: from, to).

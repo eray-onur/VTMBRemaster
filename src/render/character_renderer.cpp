@@ -2643,6 +2643,7 @@ void CharacterRenderer::set_entity_states(const std::vector<EntityState>& states
         inst.rename_to = state.rename_to;
         inst.wanted_number = state.sequence_number;
         inst.wanted_cycle = state.sequence_cycle;
+        inst.wanted_rate = state.sequence_rate;
         inst.hold = state.sequence_hold;
         if (inst.player && !inst.path.empty() && state.move_yaw != inst.move_yaw) {
             inst.move_yaw = state.move_yaw;
@@ -2734,6 +2735,9 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
             }
             if (found) {
                 inst.player->play(found->file, found->sequence, time, inst.idling ? 0.0f : inst.wanted_cycle);
+                if (inst.wanted_rate != 1.0f) {
+                    inst.player->set_rate(time, inst.wanted_rate);
+                }
             }
             inst.idle_cycle = 0.0f;
         } else if (inst.player && inst.idling && !inst.hold) {
@@ -2750,6 +2754,9 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
                     const bool same = next->file.get() == current->file && next->sequence == current->sequence;
                     if (!same || !current->looping) {
                         inst.player->play(next->file, next->sequence, time);
+                        if (inst.wanted_rate != 1.0f) {
+                            inst.player->set_rate(time, inst.wanted_rate);
+                        }
                         inst.idle_cycle = 0.0f;
                     }
                 }

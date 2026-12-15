@@ -145,8 +145,11 @@ public:
     // Cuts the attack under way short for `recoil` (a blocked reaction),
     // which then plays as an attack would: the controls wait for it.
     void recoil(const MeleeAttack& recoil, float time);
-    // Starts `attack` now, whatever is under way (an NPC's choice).
-    void start(const MeleeAttack& attack, float time);
+    // Starts `attack` now, whatever is under way (an NPC's choice), played
+    // `rate` times as fast (above 0): its hit windows, end and root motion
+    // with it, as MeleeSwingUpdate steps the cycle by the playback rate
+    // (0x10346dd7).
+    void start(const MeleeAttack& attack, float time, float rate = 1.0f);
     // Ends what is under way (knocked back out of it).
     void stop() {
         current_ = nullptr;
@@ -167,6 +170,7 @@ public:
     // `yaw`: over the ground, and up. Zero when none is.
     std::array<float, 3> root_motion(float from, float to, float yaw) const;
     float started() const { return started_; }
+    float rate() const { return rate_; }
     // Counts the attacks started: a new number is a new attack (the same
     // sequence again restarts).
     std::uint32_t count() const { return count_; }
@@ -185,7 +189,10 @@ private:
     const MeleeAttack* current_ = nullptr;
     const MeleeAttack* queued_ = nullptr;
     float started_ = 0.0f;
+    float rate_ = 1.0f; // The attack under way's playback rate.
     float last_start_ = -1e9f;
+    // Seconds the attack under way takes at its rate.
+    float pass() const { return current_->duration / rate_; }
     std::uint32_t count_ = 0;
     // The swing under way: the attack it is (and its number), where it
     // stood at the last step (cycle, time, feet, yaw), where each record's

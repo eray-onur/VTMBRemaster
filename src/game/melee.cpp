@@ -208,10 +208,11 @@ const MeleeAttack* MeleeMoves::choose(std::uint32_t held, bool airborne) const {
     return pick ? find(pick->label) : nullptr;
 }
 
-void MeleeFighter::start(const MeleeAttack& attack, float time) {
+void MeleeFighter::start(const MeleeAttack& attack, float time, float rate) {
     current_ = &attack;
     queued_ = nullptr;
     started_ = time;
+    rate_ = rate > 0.0f ? rate : 1.0f;
     last_start_ = time;
     ++count_;
 }
@@ -220,12 +221,13 @@ void MeleeFighter::recoil(const MeleeAttack& recoil, float time) {
     current_ = &recoil;
     queued_ = nullptr;
     started_ = time;
+    rate_ = 1.0f;
     ++count_;
 }
 
 void MeleeFighter::attack(const MeleeMoves& moves, std::uint32_t held, bool airborne, float time) {
     if (current_) {
-        const float cycle = current_->duration > 0 ? (time - started_) / current_->duration : 1.0f;
+        const float cycle = current_->duration > 0 ? (time - started_) / pass() : 1.0f;
         if (!queued_ && !current_->next.empty() && cycle >= current_->window[0] && cycle <= current_->window[1]) {
             queued_ = moves.find(current_->next);
         }
@@ -237,6 +239,7 @@ void MeleeFighter::attack(const MeleeMoves& moves, std::uint32_t held, bool airb
     if (const MeleeAttack* a = moves.choose(held, airborne)) {
         current_ = a;
         started_ = time;
+        rate_ = 1.0f;
         last_start_ = time;
         ++count_;
     }
@@ -247,11 +250,11 @@ std::array<float, 2> MeleeFighter::root_velocity(float time, float yaw) const {
         return {};
     }
     const formats::MdlSequence& seq = current_->file->sequences[current_->sequence];
-    const float cycle = (time - started_) / current_->duration;
-    const float step = 1.0f / 60.0f / current_->duration;
+    const float cycle = (time - started_) / pass();
+    const float step = 1.0f / 60.0f / pass();
     const auto a = anim::sequence_root_motion(*current_->file, seq, std::max(cycle - step, 0.0f));
     const auto b = anim::sequence_root_motion(*current_->file, seq, std::min(cycle + step, 1.0f));
-    const float span = (std::min(cycle + step, 1.0f) - std::max(cycle - step, 0.0f)) * current_->duration;
+    const float span = (std::min(cycle + step, 1.0f) - std::max(cycle - step, 0.0f)) * pass();
     if (span <= 0) {
         return {};
     }
@@ -265,8 +268,8 @@ std::array<float, 3> MeleeFighter::root_motion(float from, float to, float yaw) 
         return {};
     }
     const formats::MdlSequence& seq = current_->file->sequences[current_->sequence];
-    const float a = std::clamp((from - started_) / current_->duration, 0.0f, 1.0f);
-    const float b = std::clamp((to - started_) / current_->duration, 0.0f, 1.0f);
+    const float a = std::clamp((from - started_) / pass(), 0.0f, 1.0f);
+    const float b = std::clamp((to - started_) / pass(), 0.0f, 1.0f);
     if (b <= a) {
         return {};
     }
@@ -334,7 +337,7 @@ std::vector<MeleeStrike> MeleeFighter::update(const MeleeMoves&, float time, con
         swing_ = nullptr;
         return out;
     }
-    float cycle = current_->duration > 0 ? (time - started_) / current_->duration : 1.0f;
+    float cycle = current_->duration > 0 ? (time - started_) / pass() : 1.0f;
     if (queued_ && cycle >= current_->window[2]) {
         // The combo goes on.
         current_ = queued_;

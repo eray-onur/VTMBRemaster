@@ -1,7 +1,9 @@
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/mdl.hpp"
 #include "openbl/formats/path.hpp"
+#include "openbl/game/melee.hpp"
 #include "openbl/game/ming_xiao.hpp"
+#include "openbl/game/npc_actions.hpp"
 #include "openbl/render/entity_state.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/ming_xiao.hpp"
@@ -503,4 +505,92 @@ TEST_CASE("Ming Xiao: blows on her tentacles take their hit points and sever the
     REQUIRE(kept->ming_xiao_tentacle());
     CHECK(kept->ming_xiao_tentacle()->mother == id);
     CHECK(kept->ming_xiao_tentacle()->tentacle_id == 0);
+}
+
+TEST_CASE("NPC playback rates: what plays faster ends, travels and strikes sooner") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/ch_temple_4.bsp"));
+    World world(bsp);
+    world.set_files(&fs);
+    world.start();
+    const auto found = world.find("MingXiao2");
+    REQUIRE(found.size() == 1);
+    const EntityId id = found.front();
+    Entity* ming = world.entity(id);
+    REQUIRE(ming);
+    const std::string monster = "models/character/monster/mingxiao/mingxiao.mdl";
+    ming->set_value("model", monster);
+    game::NpcActions actions(fs);
+
+    // Rear_Up (ACT_ROAR_SHORT): 35 frames at 30 fps, carrying her forward.
+    const auto roar = actions.sequence(world, id, "ACT_ROAR_SHORT");
+    REQUIRE(roar);
+    const float d = roar->duration;
+    CHECK(d == doctest::Approx(35.0f / 30.0f));
+    const formats::Vec3 start = ming->position();
+    const float yaw = ming->yaw();
+    const auto moved = [&] {
+        const formats::Vec3 p = ming->position();
+        return std::hypot(p[0] - start[0], p[1] - start[1]);
+    };
+    REQUIRE(actions.play(world, id, {"ACT_ROAR_SHORT"}, 0.0f));
+    CHECK(actions.playing(id)->rate == 1.0f);
+    actions.update(world, d + 0.01f);
+    CHECK_FALSE(actions.busy(id));
+    const float own_pace = moved();
+    CHECK(own_pace > 5.0f);
+    ming->place(world, start, yaw);
+    // At 1.5: over in two thirds of the time, as far.
+    REQUIRE(actions.play(world, id, {"ACT_ROAR_SHORT"}, 10.0f, std::nullopt, true, 1.5f));
+    CHECK(actions.playing(id)->rate == 1.5f);
+    actions.update(world, 10.0f + d / 1.5f * 0.5f);
+    CHECK(moved() < own_pace);
+    actions.update(world, 10.0f + d / 1.5f - 0.01f);
+    CHECK(actions.busy(id));
+    actions.update(world, 10.0f + d / 1.5f + 0.01f);
+    CHECK_FALSE(actions.busy(id));
+    CHECK(moved() == doctest::Approx(own_pace).epsilon(0.02));
+    ming->place(world, start, yaw);
+
+    // A loop keeps the rate it started with while it goes on (the
+    // original sets it as the activity changes).
+    REQUIRE(actions.loop(world, id, "ACT_RUN", 20.0f, 1.6f));
+    CHECK(actions.playing(id)->rate == 1.6f);
+    REQUIRE(actions.loop(world, id, "ACT_RUN", 20.5f, 1.2f));
+    CHECK(actions.playing(id)->rate == 1.6f);
+    actions.stop(world, id);
+
+    // Her swing at 1.5 (piercing_Tenticle_rAttack: 70 frames at 30 fps,
+    // its tentacle striking from cycle 0.363): the strikes come at 0.363 x
+    // 70 / 30 / 1.5 seconds, and it is over at 70 / 30 / 1.5.
+    const game::MeleeMoves moves = game::MeleeMoves::load(fs, monster, "");
+    const auto pierce = moves.of_activity("ACT_MELEE_ATTACK_MIDDLE_RIGHT");
+    REQUIRE(pierce.size() == 1);
+    const game::MeleeAttack& attack = *pierce.front();
+    CHECK(attack.duration == doctest::Approx(70.0f / 30.0f));
+    REQUIRE_FALSE(attack.hits.empty());
+    float earliest = 1.0f;
+    for (const game::MeleeHitWindow& h : attack.hits) {
+        earliest = std::min(earliest, h.start);
+    }
+    CHECK(earliest == doctest::Approx(0.363f).epsilon(0.01));
+    const float first = earliest * attack.duration / 1.5f;
+    const formats::Vec3 feet = ming->position();
+    game::MeleeFighter fast, slow;
+    fast.start(attack, 0.0f, 1.5f);
+    slow.start(attack, 0.0f);
+    CHECK(fast.rate() == 1.5f);
+    CHECK(fast.update(moves, first - 0.05f, feet, yaw).empty());
+    CHECK(slow.update(moves, first - 0.05f, feet, yaw).empty());
+    CHECK_FALSE(fast.update(moves, first + 0.05f, feet, yaw).empty());
+    CHECK(slow.update(moves, first + 0.05f, feet, yaw).empty());
+    fast.update(moves, attack.duration / 1.5f - 0.01f, feet, yaw);
+    CHECK(fast.current() != nullptr);
+    fast.update(moves, attack.duration / 1.5f + 0.01f, feet, yaw);
+    CHECK(fast.current() == nullptr);
+    CHECK(slow.current() != nullptr);
 }
