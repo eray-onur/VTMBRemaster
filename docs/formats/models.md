@@ -45,7 +45,7 @@ All integers are little-endian. "rel" means an offset relative to the start of t
 | 0x178 | `i32, i32` | mouth count, offset (20 bytes each) |
 | 0x180 | `i32, i32` | pose parameter count, offset (see Animation) |
 | 0x188 | `i32` | surface property: absolute offset of a string (`metal`, `wood`, `flesh`; empty on 2,412 models) |
-| 0x18c | `i32, i32` | count and offset of unknown data (85 models) |
+| 0x18c | `i32, i32` | bone chain count, offset (28 bytes each; 85 models) |
 | 0x194 | `i32, i32` | include model count, offset (see Animation) |
 | 0x1a4 | `i32` | always 1 |
 
@@ -187,6 +187,8 @@ The units were measured, not assumed:
 **Mouth** (20 bytes): `i32 bone`, `f32 forward[3]` (0, −1, 0), `i32 flex`.
 
 **IK chain** (16 bytes): `i32 name (rel)`, `i32 link type` (0), `i32 link count`, `i32 link offset (rel)`. **IK link** (28 bytes): `i32 bone`, two `f32[3]` (zero in every file). The 206 character models each have `rhand`, `lhand`, `rfoot` and `lfoot`, with three links (upper arm, forearm, hand).
+
+**Bone chain** (28 bytes): `i32 bone`, `i32 end bone`, `f32` (60, 30 or 9; `client.dll` never reads it), `f32 gravity`, `f32 damping`, `f32 spring`, `f32 max angle` (degrees). The game's code calls them physics chains. Each is a run of dangling bones that `client.dll` simulates after posing the skeleton ([ANIMATION.md](../ANIMATION.md#bone-chains)). The run starts at its bone and goes on through each bone whose parent is the last one taken. An end bone would instead take the path up from it, but it is −1 in all 474 chains of the 85 models that have them: hair (the male Gangrel's twelve dreads), ears, breasts, coat tails, wings, tentacles, Andrei's spikes, the werewolf's mane. The manbat has the most, 25.
 
 ## Vertex formats
 

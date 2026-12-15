@@ -7,6 +7,7 @@
 #include "openbl/render/dynamic_light.hpp"
 #include "openbl/render/entity_state.hpp"
 #include "openbl/anim/animation.hpp"
+#include "openbl/anim/bone_chains.hpp"
 #include "openbl/anim/cloth.hpp"
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/visibility.hpp"
@@ -583,6 +584,14 @@ private:
         std::vector<float> cloth_data; // Positions, then normals: float4 per particle; updated by update().
         std::optional<float> cloth_time; // Time of the last cloth update.
         std::uint64_t cloth_frame = 0;   // update() count at the last cloth update.
+        // Its model's bone chains (pose_chains), made for chains_model; the
+        // chains its animation events have turned off (bit per chain:
+        // m_nPhysicsChainDisableMask); and where it stood and faced (x, y,
+        // z, yaw) when they last moved.
+        std::optional<anim::BoneChains> chains;
+        const Model* chains_model = nullptr;
+        std::uint32_t chains_off = 0;
+        std::optional<std::array<float, 4>> chains_placed;
         bool envmapped = false;                // Some mesh of its skin has an environment map.
         bool has_translucent = false;          // Some mesh of its skin is translucent.
         const rhi::Texture* cubemap = nullptr; // Nearest cubemap, for "env_cubemap" materials.
@@ -703,6 +712,10 @@ private:
     static formats::Vec3 posed_center(const Instance& inst);
     // Simulated cloth for an instance in its current skinning.
     void start_cloth(Instance& inst) const;
+    // Its model's bone chains on its pose (`bones`, in the model's space),
+    // where it stands: made for a new model, settled anew when it jumps or
+    // turns sharply.
+    static void pose_chains(Instance& inst, std::vector<formats::MdlMatrix>& bones, float time);
 
     rhi::Device& device_;
     MaterialSystem& materials_;

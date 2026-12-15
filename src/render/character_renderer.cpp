@@ -554,7 +554,9 @@ void CharacterRenderer::set_panel_model(const std::optional<PanelModel>& panel, 
     inst.map_transform = inst.transform;
     try {
         const auto& bones = inst.model->mdl->bones;
-        inst.skinning = formats::mdl_skinning_matrices(bones, formats::mdl_world_transforms(bones, inst.player->pose(time)));
+        std::vector<formats::MdlMatrix> world = formats::mdl_world_transforms(bones, inst.player->pose(time));
+        pose_chains(inst, world, time);
+        inst.skinning = formats::mdl_skinning_matrices(bones, world);
     } catch (const formats::FormatError& e) {
         std::fprintf(stderr, "panel animation: %s\n", e.what());
     }
@@ -1636,6 +1638,35 @@ void CharacterRenderer::start_cloth(Instance& inst) const {
     }
 }
 
+void CharacterRenderer::pose_chains(Instance& inst, std::vector<formats::MdlMatrix>& bones, float time) {
+    const formats::MdlFile& mdl = *inst.model->mdl;
+    if (mdl.bone_chains.empty()) {
+        inst.chains.reset();
+        return;
+    }
+    if (!inst.chains || inst.chains_model != inst.model) {
+        inst.chains.emplace(mdl);
+        inst.chains_model = inst.model;
+        inst.chains_placed.reset();
+    }
+    // Settled anew as it jumps more than 50 units or turns more than 60
+    // degrees (client.dll 0x10094e40, between network updates; here between
+    // frames).
+    const auto& t = inst.transform;
+    const std::array<float, 4> placed{t[12], t[13], t[14], glm::degrees(std::atan2(t[1], t[0]))};
+    if (const auto& was = inst.chains_placed) {
+        const float dx = placed[0] - (*was)[0], dy = placed[1] - (*was)[1], dz = placed[2] - (*was)[2];
+        const float turned = std::abs(std::remainder(placed[3] - (*was)[3], 360.0f));
+        if (dx * dx + dy * dy + dz * dz > 2500.0f || turned > 60.0f) {
+            inst.chains->reset();
+        }
+    }
+    inst.chains_placed = placed;
+    // The ground: its origin, its feet (bc_ground: the bottom of its box in
+    // the world, which a standing character's origin is).
+    inst.chains->update(time, inst.chains_off, bones, rows_of(t), t[14]);
+}
+
 void CharacterRenderer::set_view_model(const std::optional<ViewModel>& view, float time) {
     if (!view || view->model.empty()) {
         if (view_) {
@@ -2687,6 +2718,7 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
         const auto& bones = inst.model->mdl->bones;
         try {
             std::vector<formats::MdlMatrix> world = formats::mdl_world_transforms(bones, inst.player->pose(time));
+            pose_chains(inst, world, time);
             if (inst.throb_start) {
                 // Blood Boil: each bone swelling on its own beat.
                 if (!inst.throb || inst.throb->bulge.size() != bones.size()) {
@@ -2949,6 +2981,22 @@ void CharacterRenderer::collect_events(Instance& inst, std::int32_t entity, floa
     const formats::MdlSequence& seq = current->file->sequences[current->sequence];
     if (!seq.events.empty() && cycle != inst.event_cycle) {
         anim::events_between(seq, inst.event_cycle, cycle, current->looping, [&](const formats::MdlEvent& ev) {
+            if (ev.id == anim::kEventPhysicsChainOff || ev.id == anim::kEventPhysicsChainOn) {
+                // The chain starting at the bone it names, off or on again
+                // (vampire.dll's TurnOffPhysicsChain and TurnOnPhysicsChain):
+                // it fades out to the animation, or back in.
+                const auto& bones = inst.model->mdl->bones;
+                for (std::size_t b = 0; inst.chains && b < bones.size(); ++b) {
+                    if (formats::iequals(bones[b].name, ev.options)) {
+                        if (const std::int32_t c = inst.chains->find(static_cast<std::int32_t>(b)); c >= 0 && c < 32) {
+                            const std::uint32_t bit = 1u << c;
+                            inst.chains_off = ev.id == anim::kEventPhysicsChainOff ? inst.chains_off | bit
+                                                                                    : inst.chains_off & ~bit;
+                        }
+                        break;
+                    }
+                }
+            }
             anim_events_.push_back({entity, ev.id, ev.options, seq.label});
         });
     }

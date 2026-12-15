@@ -1,5 +1,6 @@
 add_library(openbl_anim
     animation.cpp
+    bone_chains.cpp
     cloth.cpp
     rope.cpp
     flex.cpp

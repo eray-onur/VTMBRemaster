@@ -15,6 +15,7 @@ add_executable(openbl_tests
     test_jobs.cpp
     test_animation.cpp
     test_bik.cpp
+    test_bone_chains.cpp
     test_bsp.cpp
     test_camera_shot.cpp
     test_camera_track.cpp

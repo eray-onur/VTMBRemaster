@@ -269,6 +269,21 @@ struct MdlIkChain {
     std::vector<MdlIkLink> links;
 };
 
+// A bone chain ("physics chain" to the game's code): bones that dangle,
+// swing and droop as the model moves (hair, ears, breasts, coat tails,
+// tentacles), simulated by client.dll (anim::BoneChains). 28 bytes each.
+struct MdlBoneChain {
+    // Its first bone; the chain runs on through each bone whose parent is the
+    // last one taken. -1 in end_bone (every shipped chain): no last bone.
+    std::int32_t bone = 0;
+    std::int32_t end_bone = -1;
+    float unused = 0.0f;   // 60, 30 or 9; client.dll never reads it.
+    float gravity = 0.0f;  // Units a second the links drop (world -z).
+    float damping = 0.0f;  // Share of a substep's motion carried into the next.
+    float spring = 0.0f;   // The share of a link's swing kept each second is 10^-spring.
+    float max_angle = 0.0f; // Degrees a link may swing from its rest.
+};
+
 // A distance constraint between two cloth particles.
 struct MdlClothConstraint {
     std::uint16_t a = 0, b = 0;      // Particle indices.
@@ -391,6 +406,7 @@ struct MdlFile {
     std::vector<MdlFlexRule> flex_rules;
     std::vector<MdlMouth> mouths;
     std::vector<MdlIkChain> ik_chains;
+    std::vector<MdlBoneChain> bone_chains; // Header 0x18c.
     // Other model files whose sequences and animations this model uses
     // (e.g. models/character/shared/male/npc_allsequences.mdl). Normalized game paths.
     std::vector<std::string> include_models;

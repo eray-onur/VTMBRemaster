@@ -198,7 +198,7 @@ Hair, skirts, coats and fur on 53 models are particle cloth ([formats/models.md]
    - The colliders are the model's capsules and spheres (36 and 20 bytes; [formats/models.md](formats/models.md#cloth)), moved by their bones. For every model but the player's own, they include the player's capsule (`client.dll` `0x10092c00`, id 1): radius 18, from the feet to 72 units up, 10 units ahead along the player's yaw.
    - Each collider sweeps over the substeps, frac of the way from where it was last frame. The model's own are matched by order while the model's counts hold, the player's by its id. A collider new this frame stands still.
 
-Wind is built in: `C_BaseAnimating` reads `env_wind`, and the free particles' carried motion becomes 0.97 − 0.027 |n · ŵ|. No map places an `env_wind`, though, so it never blows. Physics chains (`TurnOnPhysicsChain`) are Ming Xiao's tentacles, not hair.
+Wind is built in: `C_BaseAnimating` reads `env_wind`, and the free particles' carried motion becomes 0.97 − 0.027 |n · ŵ|. No map places an `env_wind`, though, so it never blows. Hair without cloth may dangle by [bone chains](#bone-chains) instead.
 
 **OpenBL's:**
 - Substeps are always a whole 1/300 s; what is left of a frame waits for the next, and a frame too short for one substep steps nothing (its attached particles are still drawn with the skeleton). At the 30 to 60 frames a second the original ran at, its substeps were that long or nearly so (1/60 s takes 5 or 6). At OpenBL's hundreds, the original's rule makes them shorter and uneven. Gravity then falls g h² a substep while the constraints pull as hard every substep, so the cloth stiffens. Each change of length also scales the carried motion by h / h_prev, so it shakes. With the original's rule, a pendulum dragged at 60 units/s trails further behind at an uneven 250 to 1000 frames a second than at 60. With whole substeps it swings the same at both (`tests/test_cloth.cpp`). Frames of 30 substeps or more (0.1 s) take the original's rule; `ClothSettings::whole_substeps` off restores it everywhere.
@@ -210,6 +210,45 @@ Earlier OpenBL simulated pieces in the model's own space at fixed 1/60 s steps, 
 The GPU draws cloth vertices at their particle's position: the renderer brings the particles back into the model's space, and the skinning shader reads them from the per-draw data, like flex offsets. `VTMBRemastered_Viewer --no-cloth` skins cloth like the rest of the model. In a release build, `la_hub_1`'s 16 cloth characters add about 0.16 ms a frame (the character update takes 0.40 ms against 0.24 ms without cloth). A viewer `--sequence` slower than 4 fps steps more than 0.25 s a frame, so every frame starts the cloth again from its skinned shape, as the original would at that frame rate.
 
 Not used: the vertex data (StudioRender reads it only with a flag its draw path never passes), and the bodies' LOD data (OpenBL keeps LOD 0). Props with cloth are drawn rigid, because nothing moves them yet. Six prop models have cloth: two tables (`bilttablea`, `italian/table`), the Chinese lanterns (`lantern`, `lanternskins`, each with a sphere), `prep_room_curtain` and `temple/panel_cloth`. The maps place them as static props (`ch_temple_1`'s 29 lanterns, `ch_cloud_1`, `ch_tsengs_1`, `sp_giovanni_3`'s curtain), as `prop_physics` lanterns (`ch_lotus_1`, `hw_warrens_5`), and as 27 `prop_dynamic` panels in `ch_temple_2`, all `StartHidden` (`JumpOut_Panel_Broke_N`, revealed by scripts when someone bursts through a panel; their 101-frame sequence would drive the cloth). Not yet compared with the running game.
+
+## Bone chains
+
+The bones of a model's bone chain table ([formats/models.md](formats/models.md)) dangle and droop as the model moves. 474 chains on 85 models move this way: the male Gangrel's twelve dreads, ears, breasts, coat tails, wings, Ming Xiao's tentacles and Andrei's spikes. The game's code calls them physics chains. `client.dll` simulates them, and `anim::BoneChains` (`openbl/anim/bone_chains.hpp`) follows it rule for rule. `tests/test_bone_chains.cpp` checks the rules. Without them, the Gangrel's dreads stood splayed 50° from straight down as bound, like a mop, where the original's hang beside his face.
+
+**Made** (`0x100ac0f0`, one per record, by `0x10096650` into the entity):
+- **Links.** A chain's links are its first bone and each later bone whose parent is the last one taken. Its first bone's parent is the **root** it hangs from; a first bone without a parent gives no links ("first moving bone %s cannot be rootless").
+- **Rest.** Each link keeps its place on its parent in the bind pose, the parent's `pose_to_bone` times the inverse of its own.
+- **Tip.** A link reaches to the next link's bone: its axis and length are that bone's bind offset. The last link reaches as far as its hitbox's farthest face along an axis of its own (its biggest `max` or `−min`), or else as far as the link before it. A chain of one link without a hitbox reaches 4 units along +x.
+- **Radius.** How far below its tip a link reaches. Of its two other axes, take the one most upright in the bind pose; the radius is its hitbox's `max` along it (negated if that axis points down), or −32000 without a hitbox. When the link's longest axis is z, `client.dll` takes y in its place, a slip OpenBL keeps.
+- **Parameters.** Max angle is in radians. The spring becomes 10^−spring, the share of a link's swing kept each second. Damping and gravity are taken as they are.
+
+**Each pose** (`SetupBones`, `0x1009022c`), every chain in table order updates (`0x100ac880`) on the bones in the world, after the skeleton is posed:
+1. dt is the time since its last update; under 1 ms it is 0, and the update does not count as one.
+2. **Fade.** The fade rises by dt / 0.2 (`bc_fade`), or falls by that when the chain is off.
+3. **Restart.** A first update, a gap over 0.15 s, or a fade at or below 0 restarts the chain (`0x100ad130`) and leaves the animation's pose. The fade goes to 0, the root's place is kept, and each link's point is put at its bone's origin.
+4. **Fading in.** Below a fade of 1, each link's place on its parent is kept as animated.
+5. **Substeps.** The frame is cut into n = min(ceil(300 dt), 10) even substeps. Each substep steps the points, carries the root from its last place toward this one (slerp and lerp by i / n), then solves the links.
+6. **Settling.** A chain that is new, or reset, first solves once without spring, stills its points, and then takes 2n + 20 ever longer steps of (k + 1) / (2n + 20) of a substep, each stepped and solved. The root is not carried.
+7. **Blending.** Below a fade of 1, each link's place on its parent becomes the slerp and lerp from the animated place toward the simulated one by the fade.
+
+**Step** (`0x100ad1c0`): each link's point moves by Verlet integration. It goes on by its last motion times the damping × h / h_prev (the first step after a restart only records h), then down by h × gravity, and stays above the ground plus its radius. The ground is the bottom of the entity's box in the world (`bc_ground`).
+
+**Solve** (`0x100ad2c0`), link by link from the root. The link's rest is its parent's bone times its bind place. The bone turns from its rest toward its point, about the cross of the two directions, by the angle between them times spring^h, at most the max angle. The point then moves to the bone's new tip. A tip below the ground is set on it, and the bone turns there all the way.
+
+A point within 0.57° of its rest (|cross|² < 0.0001) leaves the bone at rest, and the point goes back to the resting tip with no motion kept. So gravity alone cannot start a link longer than about a unit: at gravity 3 a substep drops it 0.01 units. Motion starts it, and so does a restart. Each point then sits on its own bone's origin, so the first solve turns the link toward a direction made only of rounding, by up to its max angle, and gravity holds it from there. The original normalizes rounding to a unit vector too, so its chains start the same way.
+
+The male Gangrel's dreads have gravity 3, damping 0.9, spring 0.3 (half a swing kept a second) and 30°. Gravity against the spring would turn each dread's first bone about 50° from its bind, and the 30° cap stops it there. So the first bones hang 21° from vertical, against 50° as bound, at any frame rate from 20 to 1000 (`tests/test_bone_chains.cpp`). The dreads then hang beside his face, as the original's footage shows them at the Embrace. Gravity 0 chains (breasts, ears) only swing with motion and spring back.
+
+**On and off.** The animation events `EVENT_PHYSICSCHAIN_OFF` (2070) and `EVENT_PHYSICSCHAIN_ON` (2071) name a chain's first bone. `vampire.dll`'s `LookupPhysicsChain` finds the first chain starting at that bone (by name, case ignored), and `TurnOffPhysicsChain` / `TurnOnPhysicsChain` set or clear its bit of `m_nPhysicsChainDisableMask`. A chain that is off fades back to the animation within 0.2 s and then stays restarted. Only Ming Xiao's tentacle attacks use the events: they hand her tentacles to the animation for the strike. OpenBL takes the events as the renderer meets them (`CharacterRenderer::collect_events`).
+
+**Reset.** A network update that moves the entity more than 50 units or turns it more than 60° resets its chains (`0x10094e40` → `0x10096c30` → `0x100ac780`), so they settle at the next update. OpenBL compares from frame to frame.
+
+**OpenBL's:**
+- A reset settles from the bones' rest. The original settles from where the links' tips were, so a chain moved 50 units leans back toward its old place by up to its max angle, then recovers over a second.
+- The root bone is restored exactly after the substeps; the original keeps the last substep's rebuilt matrix, the same but for rounding.
+- Left out: the `bc_override` cvars (`bc_maxangle` 15, `bc_spring` 1, `bc_damp` 0.8, `bc_gravity` 3), which replace every chain's own parameters, and `money`, which scales a one-link chain's bone by 1.
+
+The renderer runs the chains on every posed character (`CharacterRenderer::pose_chains`), including the player's body and the clan screen's figure. It makes them anew with a new model.
 
 ## Changing shape
 

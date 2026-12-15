@@ -32,6 +32,7 @@ constexpr std::size_t kIkChainsOffset = 0x170;
 constexpr std::size_t kMouthsOffset = 0x178;
 constexpr std::size_t kPoseParametersOffset = 0x180;
 constexpr std::size_t kSurfacePropOffset = 0x188;
+constexpr std::size_t kBoneChainsOffset = 0x18c;
 constexpr std::size_t kIncludeModelsOffset = 0x194;
 constexpr std::size_t kTexturesOffset = 0x124;
 constexpr std::size_t kTextureDirsOffset = 0x12c;
@@ -56,6 +57,7 @@ constexpr std::size_t kFlexRuleSize = 12;
 constexpr std::size_t kFlexOpSize = 8;
 constexpr std::size_t kIkChainSize = 16;
 constexpr std::size_t kIkLinkSize = 28;
+constexpr std::size_t kBoneChainSize = 28;
 constexpr std::size_t kMouthSize = 20;
 constexpr std::size_t kMeshFlexSize = 32;
 constexpr std::size_t kClothHeaderSize = 92;
@@ -573,6 +575,17 @@ private:
                 chain.links.push_back({check_bone(i32(l)), vec3(l + 4), vec3(l + 16)});
             }
             mdl.ik_chains.push_back(std::move(chain));
+        }
+
+        // Bone chains: client.dll 0x10096650 makes one simulation of each.
+        const std::uint32_t bone_chains = count(kBoneChainsOffset, "bone chain");
+        const std::size_t bone_chain_base = u32(kBoneChainsOffset + 4);
+        need(bone_chain_base, std::uint64_t{bone_chains} * kBoneChainSize);
+        for (std::uint32_t i = 0; i < bone_chains; ++i) {
+            const std::size_t at = bone_chain_base + std::size_t{i} * kBoneChainSize;
+            const std::int32_t end = i32(at + 4);
+            mdl.bone_chains.push_back({check_bone(i32(at)), end < 0 ? -1 : check_bone(end), f32(at + 8),
+                                       f32(at + 12), f32(at + 16), f32(at + 20), f32(at + 24)});
         }
     }
 
