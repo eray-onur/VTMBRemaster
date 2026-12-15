@@ -132,8 +132,9 @@ public:
     // docs/formats/dialogue.md#talkers-inputs-and-outputs): with walk-ups
     // on (the viewer, which walks them there), an NPC that starts a
     // conversation (not by the Remote input) farther than its reach from
-    // the player is held as approaching until it is within it
-    // (approach_reach), then the conversation begins. Dropped if it can no
+    // the player is held as approaching until it is within it of where the
+    // player stood as it set off (approach_reach, Approach::goal), then the
+    // conversation begins. Dropped if it can no
     // longer talk or another conversation begins; begun where it stands
     // once it has got no nearer for kApproachStall seconds, or after
     // kApproachGiveUp (OpenBL's: a walker stuck behind someone; the
@@ -143,23 +144,33 @@ public:
     struct Approach {
         sim::EntityId npc = sim::kNoEntity;
         float distance = 0; // The input's: within it the NPC walks, else runs.
-        float reach = 0;    // Within this of the player it stops and talks (dialog_reach).
+        float reach = 0;    // Within this of the goal it stops and talks (dialog_reach).
+        // Where it heads: the player's feet as it set off, kept
+        // (TASK_GET_PATH_TO_PLAYER_FOR_DIALOG's goal is a place, GOALTYPE_LOCATION
+        // at the player's origin, 0x102a4c7a, not the player: the path's goal,
+        // 0x1030b990, does not follow them).
+        formats::Vec3 goal{};
         // It walks (ACT_WALK), set off within its distance, else runs, the
         // choice made as it sets off (TASK_WALK_RUN_PATH_FOR_DIALOG's start,
         // 0x102a4db7).
         bool walk = false;
         double since = 0;   // World time it set off.
-        float nearest = 1e30f; // The nearest it has got to the player,
+        float nearest = 1e30f; // The nearest it has got to the goal,
         double nearest_at = 0; // and when.
     };
     const std::optional<Approach>& approach() const { return approach_; }
-    // How near the player an approach ends (dialog_reach).
+    // How near its goal an approach ends (dialog_reach).
     float approach_reach() const { return approach_ ? approach_->reach : 0.0f; }
-    // How near the player an NPC walking up to talk stops and talks, its
+    // How near its goal an NPC walking up to talk stops and talks, its
     // path's tolerance: half its hull's width and DIST:DIALOG, 160 units
     // (TASK_SET_TOLERANCE_DISTANCE, vampire.dll 0x102a4289; 0x102702d0), so
-    // 173 for a human, whatever distance the input gave.
+    // 173 for a human, whatever distance the input gave. Measured across
+    // the ground, and only within kDialogHeight up or down (the Troika
+    // TASK_WAIT_FOR_MOVEMENT's test, 0x102f2ea0, run as it starts and each
+    // think: 0x102a1e42, 0x102aafac).
     static float dialog_reach(const sim::Entity& npc);
+    // The height within which the reach counts (the NPC's 0x828, 0x101a6b40).
+    static constexpr float kDialogHeight = 18.0f;
     // The NPC cannot get there (no way): the conversation begins where it stands.
     void end_approach();
     static constexpr float kDialogDistance = 160.0f;

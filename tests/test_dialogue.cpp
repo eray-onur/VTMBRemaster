@@ -479,16 +479,20 @@ TEST_CASE("Dialogue integration: an NPC starting a conversation walks up to the 
     const auto graph = game::NavGraph::load(fs, "sm_diner_1");
     REQUIRE(graph);
     float far = 0;
+    std::vector<formats::Vec3> spots; // Where the player can stand, with a way to her.
     for (const float yaw : {0.0f, 90.0f, 180.0f, 270.0f, 45.0f, 135.0f, 225.0f, 315.0f}) {
         for (float r = 450.0f; r >= 250.0f; r -= 50.0f) {
             const float a = yaw / 57.29578f;
             const formats::Vec3 to{at[0] + r * std::cos(a), at[1] + r * std::sin(a), at[2]};
-            if (far == 0 && graph->path(world, doris, at, to).size() > 0 && player.teleport(world, to)) {
-                far = r;
+            if (graph->path(world, doris, at, to).size() > 0 && player.teleport(world, to)) {
+                spots.push_back(player.feet());
+                far = far == 0 ? r : far;
             }
         }
     }
     REQUIRE(far > 0);
+    REQUIRE(player.teleport(world, spots.front()));
+    const formats::Vec3 stood = player.feet();
     // StartPlayerDialog with no distance: she walks up, and talks once there.
     world.queue_input("Doris", "StartPlayerDialog", "", 0.0, sim::kNoEntity, sim::kNoEntity);
     session.advance(0.1);
@@ -498,6 +502,20 @@ TEST_CASE("Dialogue integration: an NPC starting a conversation walks up to the 
     // Her path's tolerance: half a human hull (13) and DIST:DIALOG (160).
     const float reach = session.approach_reach();
     CHECK(reach == doctest::Approx(173.0f));
+    // Her goal is where the player stood as she set off, and it stays there
+    // (GOALTYPE_LOCATION): the player goes elsewhere, more than her reach
+    // from any place on her way, and she still talks once near that spot.
+    const formats::Vec3 goal = session.approach()->goal;
+    CHECK(std::hypot(goal[0] - stood[0], goal[1] - stood[1]) < 0.01f);
+    const auto apart = [](const formats::Vec3& p, const formats::Vec3& q) { return std::hypot(p[0] - q[0], p[1] - q[1]); };
+    const formats::Vec3* away = nullptr;
+    for (const formats::Vec3& s : spots) {
+        if (apart(s, goal) > 2.0f * reach + 50.0f && apart(s, at) > reach + 50.0f && (!away || apart(s, goal) > apart(*away, goal))) {
+            away = &s;
+        }
+    }
+    REQUIRE(away);
+    REQUIRE(player.teleport(world, *away));
     game::NpcActions actions(fs);
     game::NpcWalk walk;
     // As the viewer drives it: no way there, or there, and the conversation
@@ -507,7 +525,8 @@ TEST_CASE("Dialogue integration: an NPC starting a conversation walks up to the 
     for (int i = 0; i < 60 * 20 && !session.dialogue(); ++i) {
         t += 1.0f / 60.0f;
         if (session.approach()) {
-            const auto there = game::npc_walk_to(world, actions, &*graph, e, walk, player.feet(),
+            CHECK(apart(session.approach()->goal, goal) < 0.01f);
+            const auto there = game::npc_walk_to(world, actions, &*graph, e, walk, session.approach()->goal,
                                                  "ACT_RUN_RELAXED", session.approach_reach(), t, 1.0f / 60.0f);
             if (!there || *there) {
                 if (there && arrived < 0) {
@@ -522,10 +541,11 @@ TEST_CASE("Dialogue integration: an NPC starting a conversation walks up to the 
     REQUIRE(session.dialogue());
     CHECK((arrived < 0 || std::abs(arrived - t) < 1e-4f)); // No later than it got there.
     CHECK(session.dialogue()->npc() == doris);
-    const formats::Vec3 now = e.position(), feet = player.feet();
-    MESSAGE("set off " << far << " units away, talked from " << std::hypot(now[0] - feet[0], now[1] - feet[1]) << " after "
-                       << t << " s");
-    CHECK(std::hypot(now[0] - feet[0], now[1] - feet[1]) <= reach + 1.0f);
+    const formats::Vec3 now = e.position();
+    MESSAGE("set off " << far << " units away, talked from " << apart(now, goal) << " of the goal after " << t
+                       << " s, the player " << apart(now, player.feet()) << " away");
+    CHECK(apart(now, goal) <= reach + 1.0f);
+    CHECK(apart(now, player.feet()) > reach + 1.0f); // Not where the player is now.
     CHECK(t > 0.5f);
     CHECK_FALSE(session.approach());
     session.dialogue()->end();

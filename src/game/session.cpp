@@ -1082,16 +1082,18 @@ bool Session::advance(double seconds) {
     // A conversation an NPC starts (StartPlayerDialog), unless one is on:
     // at once, or once it has walked up to the player (approach).
     sim::World& w = *current_->world;
-    const auto near = [&](sim::EntityId npc, float reach) {
+    // Within `reach` of `goal` across the ground, and within kDialogHeight
+    // of it up or down (TASK_WAIT_FOR_MOVEMENT's test, 0x102f2ea0).
+    const auto near = [&](sim::EntityId npc, const formats::Vec3& goal, float reach) {
         const sim::Entity* e = w.entity(npc);
-        const sim::Player* p = w.player();
-        if (!e || !p) {
+        if (!e) {
             return true;
         }
         // (A unit's slack: a walker stops within half a unit past its reach,
         // game::npc_walk_to.)
-        const formats::Vec3 a = e->position(), b = p->feet();
-        return std::hypot(a[0] - b[0], a[1] - b[1]) <= reach + 1.0f && std::abs(a[2] - b[2]) < 72.0f;
+        const formats::Vec3 a = e->position();
+        return std::hypot(a[0] - goal[0], a[1] - goal[1]) <= reach + 1.0f &&
+               std::abs(a[2] - goal[2]) <= kDialogHeight;
     };
     // (One hidden since it asked, by a ScriptHide in the same step, has no
     // think left to walk up or talk with: sim::Entity's StartPlayerDialog.)
@@ -1099,10 +1101,11 @@ bool Session::advance(double seconds) {
         request && !dialogue() && !(w.entity(request->npc) && w.entity(request->npc)->hidden())) {
         const sim::Entity* talker = w.entity(request->npc);
         const float reach = talker ? dialog_reach(*talker) : 0.0f;
-        if (walk_ups_ && request->approach && !near(request->npc, reach)) {
-            const formats::Vec3 a = talker->position(), b = w.player()->feet();
+        const sim::Player* player = w.player();
+        if (walk_ups_ && request->approach && talker && player && !near(request->npc, player->feet(), reach)) {
+            const formats::Vec3 a = talker->position(), b = player->feet();
             const bool walk = std::hypot(a[0] - b[0], a[1] - b[1]) < request->distance;
-            approach_ = Approach{request->npc, request->distance, reach, walk, w.time(), 1e30f, w.time()};
+            approach_ = Approach{request->npc, request->distance, reach, b, walk, w.time(), 1e30f, w.time()};
         } else {
             approach_.reset();
             start_dialogue(request->npc);
@@ -1114,13 +1117,13 @@ bool Session::advance(double seconds) {
             (w.character(approach_->npc) && sim::dead(*w.character(approach_->npc)))) {
             approach_.reset();
         } else {
-            const formats::Vec3 a = e->position(), b = w.player() ? w.player()->feet() : a;
+            const formats::Vec3 a = e->position(), b = approach_->goal;
             const float d = std::hypot(a[0] - b[0], a[1] - b[1]);
             if (d < approach_->nearest - 8.0f) {
                 approach_->nearest = d;
                 approach_->nearest_at = w.time();
             }
-            if (near(approach_->npc, approach_reach()) || w.time() - approach_->since > kApproachGiveUp ||
+            if (near(approach_->npc, b, approach_reach()) || w.time() - approach_->since > kApproachGiveUp ||
                 w.time() - approach_->nearest_at > kApproachStall) {
                 end_approach();
             }
