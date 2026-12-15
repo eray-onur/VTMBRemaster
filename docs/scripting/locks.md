@@ -62,7 +62,7 @@ The lock becomes the player's skill entity (`CBasePlayer` `0x10167d70`, its `0x1
 
 A door to another map is reached through its knob: using the knob opens the door, whose `OnFullyOpen` sends its level change `ChangeNow`; so a locked one stays shut until picked or keyed.
 
-Infobar texts reach the HUD's lines (`World::infobar`, `take_infobars`); the original's infobar (a banner with an icon at the top) is not built.
+Every lock's message (`Need_Lockpicks`, `Key_Used`, `Key_Removed`, `Lockpicking_Skill_Success`, `Lockpicking_Skill_Too_Low`, `Door_Locked_By_Wanted_Level`) is a `HudMsg` type in `infobartypes.txt`: a line at the top left in `HudFont`, not the centred notice with an icon ([UI.md](../UI.md), `World::infobar`). It is small in the original too (9 tall at 1280×720), and `Need_Lockpicks` has no sound of its own (no `Interface/Infobar/Need_Lockpicks.wav`), only the lock's `locksnd`: a locked container used without lockpicks is easy to take for one that does nothing.
 
 ## Movers
 
