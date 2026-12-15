@@ -3007,7 +3007,8 @@ public:
                 }
                 // Items dropped, the gibs of broken props, and env_shooter's.
                 if (!e || !(e->classname().starts_with("item_") || e->classname() == "prop_physics" ||
-                            e->classname() == "gib" || e->classname() == "prop_base")) {
+                            e->classname() == "gib" || e->classname() == "prop_base") ||
+                    !e->drawn()) {
                     continue;
                 }
                 std::string model(e->value("model"));

@@ -112,6 +112,10 @@ public:
     // model merged onto theirs; kNoEntity for anything else, and for an
     // ornament nobody wears (which is then not drawn).
     virtual EntityId worn_by() const { return kNoEntity; }
+    // Whether its model is ever drawn: false for what the original spawns
+    // with EF_NODRAW and never shows, used and traced all the same (an
+    // item_container_lock: its container is what is seen).
+    virtual bool drawn() const { return true; }
     // How far the entity has moved from its pose in the map (doors, fans);
     // empty: not at all. Parents carry their children (World::render_transform).
     const std::optional<Transform>& motion() const { return motion_; }

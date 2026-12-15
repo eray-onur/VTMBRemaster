@@ -1976,6 +1976,12 @@ TEST_CASE("Containers integration: solid; the change machine breaks open; the li
     const EntityId machine = named(world, "change_machine"), hopper = named(world, "change_hopper");
     Entity& box = *world.entity(machine);
     world.fire_input(machine, "ScriptUnhide", {}, kNoEntity, kNoEntity); // (Shown on the Venus quest.)
+    // Its padlock is never drawn, whatever shows it (EF_NODRAW from its
+    // spawn, kept by ScriptUnhide); the machine is.
+    world.fire_input(hopper, "ScriptHide", {}, kNoEntity, kNoEntity);
+    world.fire_input(hopper, "ScriptUnhide", {}, kNoEntity, kNoEntity);
+    CHECK_FALSE(world.entity(hopper)->drawn());
+    CHECK(box.drawn());
 
     // Solid, by its .phy: a line down onto it stops on it.
     const auto bounds = world.prop_box(machine);

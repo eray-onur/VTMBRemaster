@@ -44,6 +44,13 @@ public:
     }
     float use_radius() const override { return kPropUseRadius; }
     bool can_use() const override { return !door_knob() || parent() != kNoEntity; }
+    // A container's lock is never seen, only its container: its spawn
+    // (CItemContainerLock, 0x102264f0) sets EF_NODRAW (m_fEffects |= 0x40),
+    // and its ScriptUnhide (CBaseEntity's, 0x100a8990) only undoes a
+    // ScriptHide, putting back the effects saved then, EF_NODRAW with them.
+    // All 21 in the maps name padlock1.mdl, whose attachments still place
+    // the picking camera and the player.
+    bool drawn() const override { return classname() != "item_container_lock"; }
     // Its own state (0x10224100: m_LastRoll under 3); the door it is on goes
     // by this one, not the other way round (CBaseDoor's, 0x100eec70).
     bool is_locked(const World&) const override { return state_ < kOpen; }
