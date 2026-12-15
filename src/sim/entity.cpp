@@ -510,7 +510,18 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
         // Remote one (game::Session::approach). Unforced waits out the
         // player's last 10 s of combat in the original; OpenBL has no such
         // timers yet.
-        if (talks()) {
+        //
+        // A hidden one starts none. The input only sets the NPC's schedule
+        // (SCHED_TROIKA_START_PLAYER_DIALOG, 0x6d), which its think runs,
+        // and ScriptHide takes the think away (CBaseEntity::ScriptHide,
+        // 0x100a8710: ThinkSet(NULL), next think FLT_MAX; StartHidden hides
+        // the same way). hw_luckystar_1's Skelter-force_dialog_trigger, on
+        // the motel's upper floor, sends it to Damsel on every visit, and
+        // she stays hidden until the endgame. The schedule stays set in the
+        // original, and might still run once ScriptUnhide gives the think
+        // back; OpenBL drops the request
+        // (docs/formats/dialogue.md#talkers-inputs-and-outputs).
+        if (talks() && !hidden()) {
             world.request_dialogue(id_, static_cast<float>(std::atof(std::string(parameter).c_str())),
                                    !iequals(name, "StartPlayerDialogRemote"));
         }

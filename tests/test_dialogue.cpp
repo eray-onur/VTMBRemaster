@@ -550,6 +550,48 @@ TEST_CASE("Dialogue integration: an NPC starting a conversation walks up to the 
     CHECK(waited == doctest::Approx(game::Session::kApproachStall).epsilon(0.1));
 }
 
+// The motel's upper floor before the endgame: Skelter-force_dialog_trigger
+// sends Damsel StartPlayerDialog, and she is hidden until the Anarchs are
+// there (docs/formats/dialogue.md#talkers-inputs-and-outputs).
+TEST_CASE("Dialogue integration: a hidden NPC starts no conversation (hw_luckystar_1's Damsel)") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("hw_luckystar_1");
+    session.advance(0.1);
+    sim::World& world = session.world();
+    const sim::EntityId damsel = world.find_by_name("Damsel").front();
+    REQUIRE(world.entity(damsel)->hidden()); // StartHidden; G.Story_State 0.
+    CHECK(world.entity(damsel)->talks());
+    REQUIRE(world.find_by_name("Skelter-force_dialog_trigger").size() == 1);
+    // Into the trigger, a slice of the corridor outside Nines' room.
+    REQUIRE(world.player()->teleport(world, {-596.0f, -2813.0f, 26.0f}));
+    world.update_touches(); // As the game does after the player moves.
+    for (int i = 0; i < 10; ++i) {
+        session.advance(0.1);
+    }
+    CHECK(world.find_by_name("Skelter-force_dialog_trigger").empty()); // Touched: it killed itself.
+    CHECK_FALSE(session.dialogue());
+    CHECK_FALSE(session.approach());
+    // Shown, she talks.
+    world.queue_input("Damsel", "ScriptUnhide", "", 0.0, sim::kNoEntity, sim::kNoEntity);
+    world.queue_input("Damsel", "StartPlayerDialog", "", 0.0, sim::kNoEntity, sim::kNoEntity);
+    session.advance(0.1);
+    REQUIRE(session.dialogue());
+    CHECK(session.dialogue()->npc() == damsel);
+    session.dialogue()->end();
+    session.advance(0.1);
+    // Hidden in the step she asked in: none.
+    world.queue_input("Damsel", "StartPlayerDialogRemote", "", 0.0, sim::kNoEntity, sim::kNoEntity);
+    world.queue_input("Damsel", "ScriptHide", "", 0.0, sim::kNoEntity, sim::kNoEntity);
+    session.advance(0.1);
+    session.advance(0.1);
+    CHECK_FALSE(session.dialogue());
+}
+
 TEST_CASE("Dialogue: the opening line: starting conditions, usescript, line 1, the first line") {
     std::map<std::string, std::string, std::less<>> files{{"python/vamputil.py", "import __main__\n"}};
     script::PythonHost host([&](std::string_view p) -> std::optional<std::string> {

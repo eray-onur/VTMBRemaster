@@ -1093,7 +1093,10 @@ bool Session::advance(double seconds) {
         const formats::Vec3 a = e->position(), b = p->feet();
         return std::hypot(a[0] - b[0], a[1] - b[1]) <= reach + 1.0f && std::abs(a[2] - b[2]) < 72.0f;
     };
-    if (const auto request = w.take_dialogue_request(); request && !dialogue()) {
+    // (One hidden since it asked, by a ScriptHide in the same step, has no
+    // think left to walk up or talk with: sim::Entity's StartPlayerDialog.)
+    if (const auto request = w.take_dialogue_request();
+        request && !dialogue() && !(w.entity(request->npc) && w.entity(request->npc)->hidden())) {
         const sim::Entity* talker = w.entity(request->npc);
         const float reach = talker ? dialog_reach(*talker) : 0.0f;
         if (walk_ups_ && request->approach && !near(request->npc, reach)) {
