@@ -453,8 +453,19 @@ TEST_CASE("Python host: the player's character") {
     // Inventory, money, quests, masquerade.
     CHECK(host.eval("pc.HasItem('item_w_fists')") == "1");
     CHECK(host.eval("pc.HasItem('item_k_key')") == "0");
+    world.take_infobars();
     CHECK(host.exec("pc.GiveItem('item_k_key')"));
     CHECK(host.eval("pc.HasItem('item_k_key')") == "1");
+    // As the original's GiveNamedItem, through the world pickup: Item_Gained
+    // for an item new to the player, nothing for a second.
+    {
+        const auto said = world.take_infobars();
+        REQUIRE(said.size() == 1);
+        CHECK(said[0].type == "Item_Gained");
+    }
+    CHECK(host.exec("pc.GiveItem('item_k_key')"));
+    CHECK(world.take_infobars().empty());
+    CHECK(host.exec("pc.RemoveItem('item_k_key')"));
     CHECK(host.exec("pc.RemoveItem('item_k_key')"));
     CHECK(host.eval("pc.HasItem('item_k_key')") == "0");
     out.clear();

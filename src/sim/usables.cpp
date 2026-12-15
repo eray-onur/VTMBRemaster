@@ -713,43 +713,24 @@ public:
             }
             ++c->items[classname()];
         }
-        // Its "pickup" sound, from the player (the item goes now).
+        // Its "pickup" sound, from the player (the item goes now). The
+        // original's pickup leaves before it for a second of a stack (a
+        // blood pack: 0x10174092 grows the stack and returns), so that one
+        // is silent there and fires no OnPlayerPickup (CBaseCombatWeapon's
+        // 0x10252c10, which its callers run only when the pickup succeeds);
+        // OpenBL's plays the sound and fires it.
         play_item_sound(world, classname(), "pickup", player->id());
-        // An item new to them is told at the top centre (0x10174245):
-        // "Item Gained: " and its printname (UIHudFeedbackStrs' Name3, cut
-        // at 63 characters), Item_Gained's notice. One they carried already
-        // (a second blood pack, its stack grown) and a gun they own (its
-        // rounds taken) leave the pickup before it; so does money.
+        // An item new to them is told at the top centre, Item_Gained's
+        // notice (0x10174245). A gun they own (its rounds taken) and money
+        // leave the pickup before it.
         if (!had && !money) {
-            world.infobar("Item_Gained", item_gained_text(world));
+            world.item_gained(classname());
         }
         fire_output(world, "OnPlayerPickup", activator);
         world.remove(id());
         return true;
     }
 
-private:
-    std::string item_gained_text(const World& world) const {
-        std::string name = classname();
-        std::string text = "Item Gained: %s";
-        if (const Rules* rules = world.rules()) {
-            if (const auto def = rules->item_defs.find(classname());
-                def != rules->item_defs.end() && !def->second.print_name.empty()) {
-                name = def->second.print_name;
-            }
-            if (const auto it = rules->name_tables.find("UIHudFeedbackStrs");
-                it != rules->name_tables.end() && it->second.size() > 3) {
-                text = it->second[3];
-            }
-        }
-        if (const auto at = text.find("%s"); at != std::string::npos) {
-            text.replace(at, 2, name);
-        }
-        if (text.size() > 63) { // Its buffer's 63 characters (_snprintf, 0x10174272).
-            text.resize(63);
-        }
-        return text;
-    }
 };
 
 // func_button (CBaseButton, vampire.dll: ButtonUse 0x100c9250, ButtonActivate

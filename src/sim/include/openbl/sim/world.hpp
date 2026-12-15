@@ -840,6 +840,11 @@ public:
     // ammunition; what did not fit stays in the gun, laid at their feet
     // (OpenBL's). Anything else joins their items.
     void take_loot(std::string_view item, int rounds);
+    // Item_Gained's notice for `item`, new to the player: "Item Gained: "
+    // and its PrintName (UIHudFeedbackStrs' Name3, cut at 63 characters), as
+    // the original's pickup sends it (vampire.dll 0x10174245). Picking up and
+    // scripts' GiveItem (GiveNamedItem, the same pickup) send it.
+    void item_gained(std::string_view item);
     // Whether an NPC can dodge or block a melee blow from `from`
     // (WasMeleeBlocked): alive, holding a melee weapon (its
     // "additionalequipment" a sim::melee_item), and facing it.

@@ -1460,6 +1460,27 @@ EntityId World::lay_item(std::string_view item, const formats::Vec3& at, float y
     return laid;
 }
 
+void World::item_gained(std::string_view item) {
+    std::string name(item), text = "Item Gained: %s";
+    if (rules_) {
+        if (const auto def = rules_->item_defs.find(item);
+            def != rules_->item_defs.end() && !def->second.print_name.empty()) {
+            name = def->second.print_name;
+        }
+        if (const auto it = rules_->name_tables.find("UIHudFeedbackStrs");
+            it != rules_->name_tables.end() && it->second.size() > 3) {
+            text = it->second[3];
+        }
+    }
+    if (const auto at = text.find("%s"); at != std::string::npos) {
+        text.replace(at, 2, name);
+    }
+    if (text.size() > 63) { // Its buffer's 63 characters (_snprintf, 0x10174272).
+        text.resize(63);
+    }
+    infobar("Item_Gained", text);
+}
+
 void World::take_loot(std::string_view item, int rounds) {
     Character* c = player_ ? player_->character() : nullptr;
     if (!c) {

@@ -9,6 +9,7 @@
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/npc_camera.hpp"
 #include "openbl/sim/player.hpp"
+#include "openbl/sim/sound.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -539,11 +540,27 @@ PyObject* character_GiveItem(PyObject* self, PyObject* args) {
     if (!PyArg_ParseTuple(args, cs("s:GiveItem"), &item)) {
         return nullptr;
     }
-    sim::Character* c = live_character(self);
+    sim::Entity* e = nullptr;
+    sim::Character* c = live_character(self, &e);
     if (!c || !known_item(*c, item)) {
         return nullptr;
     }
+    const auto had = c->items.find(item);
+    const bool gained = had == c->items.end() || had->second <= 0;
     ++c->items[item];
+    // The player's: CHL2_Player::GiveNamedItem (vt+0x72c, 0x10171f50) makes
+    // the item and puts it through the world pickup (0x10173f90) with the
+    // flags that keep its sound and its notice: the item's "pickup" sound,
+    // and Item_Gained for one new to them. A second of a stack is silent in
+    // the original, and GiveNamedItem then says Inventory_Full_Dropped as
+    // the pickup returned false; OpenBL's plays the sound, says nothing more.
+    sim::World* world = g_host->world;
+    if (world && world->player() && world->player()->id() == e->id() && !std::string_view(item).starts_with("item_m_")) {
+        sim::play_item_sound(*world, item, "pickup", e->id());
+        if (gained) {
+            world->item_gained(item);
+        }
+    }
     return none();
 }
 
