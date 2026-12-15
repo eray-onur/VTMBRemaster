@@ -1245,3 +1245,60 @@ TEST_CASE("Newscaster integration: a Malkavian talks back to the pawnshop haven'
     CHECK(world.entity(malk)->sound_override() == "tv_prop");
     CHECK_FALSE(world.entity(world.find_by_name("tv_screen").front())->hidden());
 }
+
+// Razor's end in the net cafe's basement: his OnDialogEnd shows
+// BobDeathFromAbove, and 0.15 s later bob_kill_razor and razor_hit play Bob's
+// jump on him. bob_kill_razor's end hurts him for 100 (TakeDamage, the
+// original's InputTakeDamage, 0x102c29a0: plain damage), and the world tells
+// the client of his death, for it to let him fall limp
+// (docs/scripting/melee.md#ragdolls). Until it did, OpenBL's viewer showed
+// only the deaths its own code dealt, and Razor stood dead.
+TEST_CASE("Scripted sequences integration: the net cafe's Razor dies as Bob's jump on him ends, and his death is told") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("hw_netcafe_1");
+    sim::World& world = session.world();
+    game::NpcActions actions(fs);
+    const auto graph = game::NavGraph::load(fs, "hw_netcafe_1");
+    game::ScriptedSequences scripted;
+    scripted.reset(graph ? &*graph : nullptr);
+    std::vector<std::string> log;
+    const auto run = [&](double seconds) {
+        for (const double end = world.time() + seconds; world.time() < end - 1e-6;) {
+            session.advance(1.0 / 60.0);
+            const float t = static_cast<float>(world.time());
+            scripted.update(world, actions, t, 1.0f / 60.0f, {});
+            actions.update(world, t);
+            for (std::string& line : scripted.take_log()) {
+                log.push_back(std::move(line));
+            }
+        }
+    };
+    // The map's combat state (netcafeState, G.Lucky_Blood 1): Razor shown,
+    // cowering.
+    world.fire_input(world.find_by_name("logic_enable_combat_state").front(), "Trigger", "", sim::kNoEntity,
+                     sim::kNoEntity);
+    run(1.0);
+    const sim::EntityId razor = world.find_by_name("Razor").front();
+    REQUIRE_FALSE(world.entity(razor)->hidden());
+    const sim::Character* sheet = world.character(razor);
+    REQUIRE(sheet);
+    (void)world.take_deaths();
+    REQUIRE(session.start_dialogue(razor));
+    session.dialogue()->end();
+    CHECK_FALSE(session.dialogue()); // OnDialogEnd: logic_kill_razor.
+    run(3.0);
+    CHECK(std::count(log.begin(), log.end(), "bob_kill_razor: BobDeathFromAbove plays scripted_jumping_down_attack") == 1);
+    CHECK(std::count(log.begin(), log.end(), "razor_hit: Razor plays scripted_getting_attacked") == 1);
+    CHECK_FALSE(sim::dead(*sheet)); // Mid-jump.
+    CHECK(world.take_deaths().empty());
+    run(2.0); // The jump's end, 3.5 s after the conversation's.
+    CHECK(sim::dead(*sheet));
+    const std::vector<sim::EntityId> deaths = world.take_deaths();
+    CHECK(std::count(deaths.begin(), deaths.end(), razor) == 1);
+    CHECK(world.take_deaths().empty()); // Told once.
+}

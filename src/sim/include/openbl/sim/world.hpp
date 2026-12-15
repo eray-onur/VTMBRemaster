@@ -576,6 +576,11 @@ public:
         std::string skeleton;
     };
     std::vector<Burning> take_burnings() { return std::exchange(burnings_, {}); }
+    // The NPCs that have died (die(): hurt_npc's and kill_npc's), whatever
+    // killed them, for the client to show the deaths no code of its own
+    // shows: a script's TakeDamage, a trigger_hurt's, a blast's
+    // (docs/scripting/melee.md#ragdolls). Kept until taken.
+    std::vector<EntityId> take_deaths() { return std::exchange(deaths_, {}); }
     // `id` has just died: if it burns to ash, "vampire burning death.wav"
     // plays on it (volume 1, attenuation 0.8, pitch 100) and the client is
     // told; an NPC's body is removed 10 seconds later (the corpse's
@@ -1302,6 +1307,7 @@ private:
     std::vector<DamageEvent> damage_events_;
     std::vector<Floater> floaters_;
     std::vector<Burning> burnings_;
+    std::vector<EntityId> deaths_;
     std::map<EntityId, std::pair<double, StruckFlash>> struck_; // When, and how (note_struck).
     mutable std::optional<formats::SurfaceProperties> surface_properties_;
     mutable std::optional<formats::ParticleImpactTable> particle_impact_table_;

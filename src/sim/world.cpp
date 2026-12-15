@@ -1360,6 +1360,7 @@ bool World::kill_npc(EntityId id, EntityId attacker) {
 
 void World::die(EntityId id, Entity& entity, const Character& character, EntityId attacker) {
     Entity* e = &entity;
+    deaths_.push_back(id);
     play_character_sound(*this, id, "death");
     e->fire_output(*this, "OnDeath", attacker);
     maker_child_died(*this, id);

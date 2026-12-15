@@ -1,3 +1,4 @@
+#include "openbl/anim/animation.hpp"
 #include "openbl/formats/bsp.hpp"
 #include "openbl/game/melee.hpp"
 #include "openbl/game/npc_actions.hpp"
@@ -6,6 +7,7 @@
 #include "openbl/game/ragdoll.hpp"
 #include "openbl/formats/path.hpp"
 #include "openbl/sim/cover_hint.hpp"
+#include "openbl/sim/transform.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
@@ -2080,5 +2082,67 @@ TEST_CASE("Melee integration: of three NPCs at the player two fight and one wait
         if (id != gone) {
             CHECK(combat.places().member(id));
         }
+    }
+}
+
+// A ragdoll made from a pose its joints do not allow lies where it was
+// posed: hw_netcafe_1's Razor, killed as razor_hit leaves him lying (the end
+// of scripted_getting_attacked), turned his joints past their limits, and
+// the steps took setting them right for speed: at 200 frames a second he
+// flew to the ceiling.
+TEST_CASE("Melee integration: a ragdoll made past its joints' limits lies where it was posed (the net cafe's Razor)") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/hw_netcafe_1.bsp"));
+    sim::World world(bsp);
+    world.load_prop_collision(fs);
+    world.set_files(&fs);
+    world.start();
+    const sim::EntityId razor = world.find_by_name("Razor").at(0);
+    const std::string model = "models/character/npc/unique/hollywood/razor/razor";
+    const auto mdl = formats::parse_mdl(*fs.read(model + ".mdl"));
+    const auto phy = formats::parse_phy(*fs.read(model + ".phy"));
+    std::size_t seq = mdl.sequences.size();
+    for (std::size_t i = 0; i < mdl.sequences.size(); ++i) {
+        if (formats::iequals(mdl.sequences[i].label, "scripted_getting_attacked")) {
+            seq = i;
+        }
+    }
+    REQUIRE(seq < mdl.sequences.size());
+    // Its last frame, on razor_hit's mark as he faces it.
+    std::vector<formats::MdlMatrix> pose = formats::mdl_world_transforms(mdl.bones, anim::sample_sequence(mdl, seq, 1.0f, {}));
+    const sim::Transform place = sim::angle_pose({-195.0f, 837.0f, -192.0f}, {0.0f, 32.0f, 0.0f});
+    for (formats::MdlMatrix& m : pose) {
+        formats::MdlMatrix out{};
+        for (std::size_t r = 0; r < 3; ++r) {
+            for (std::size_t c = 0; c < 4; ++c) {
+                float v = c == 3 ? place.translation[r] : 0.0f;
+                for (std::size_t k = 0; k < 3; ++k) {
+                    v += place.rotation[r * 3 + k] * m[k][c];
+                }
+                out[r][c] = v;
+            }
+        }
+        m = out;
+    }
+    for (const float dt : {1.0f / 60.0f, 1.0f / 200.0f}) {
+        auto ragdoll = game::Ragdoll::make(mdl, phy, pose, {0, 0, 0});
+        REQUIRE(ragdoll);
+        const formats::Vec3 start = ragdoll->centre();
+        CHECK(start[2] < -180.0f); // Lying.
+        float highest = start[2];
+        for (int i = 0; i < static_cast<int>(3.0f / dt) && !ragdoll->asleep(); ++i) {
+            ragdoll->step(world, dt, razor);
+            highest = std::max(highest, ragdoll->centre()[2]);
+        }
+        INFO("dt " << dt);
+        CHECK(ragdoll->asleep());
+        CHECK(highest < start[2] + 4.0f);
+        const formats::Vec3 end = ragdoll->centre();
+        CHECK(std::hypot(end[0] - start[0], end[1] - start[1]) < 8.0f);
     }
 }

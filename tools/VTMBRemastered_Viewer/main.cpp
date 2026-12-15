@@ -4539,6 +4539,25 @@ private:
         const auto drawn = [&](sim::EntityId id) {
             return player && id == player->id() ? render::CharacterRenderer::kPlayerBody : static_cast<std::int32_t>(id);
         };
+        // Deaths none of the viewer's code has shown (a script's TakeDamage,
+        // as hw_netcafe_1's bob_kill_razor ends on Razor; a trigger_hurt's, a
+        // blast's, a thrown prop's): limp where they stand, as the original's
+        // death schedule makes every NPC a client ragdoll, whatever killed it
+        // (docs/scripting/melee.md#ragdolls). Those whose own code plays
+        // their deaths are left to it: the zombies (game::Zombies), the
+        // werewolf, Ming Xiao and her tentacles.
+        for (const sim::EntityId id : simulation_->take_deaths()) {
+            const sim::Entity* e = simulation_->entity(id);
+            if (!e || e->removed() || dying_.contains(id) || ragdolls_.contains(id) ||
+                sim::zombie_class(e->classname()) || sim::werewolf_class(e->classname()) ||
+                sim::ming_xiao_class(e->classname()) || sim::ming_xiao_tentacle_class(e->classname())) {
+                continue;
+            }
+            if (e->number("cantdropweapons") == 0) {
+                characters_->set_weapon(static_cast<std::int32_t>(id), {}); // Dropped.
+            }
+            dying_[id] = {0.0f, 0.0f, 0.0f};
+        }
         for (auto it = dying_.begin(); it != dying_.end();) {
             const bool mine = player && it->first == player->id();
             const auto pose = characters_->bone_pose(drawn(it->first));
@@ -5896,7 +5915,8 @@ private:
                 }
             }
             // Dead of it (a suicide, the vision of death): limp where it stands.
-            if (const sim::Character* c = simulation_->character(h.target); c && sim::dead(*c) && !dying_.contains(h.target)) {
+            if (const sim::Character* c = simulation_->character(h.target);
+                c && sim::dead(*c) && !dying_.contains(h.target) && !ragdolls_.contains(h.target)) {
                 dying_[h.target] = {0.0f, 0.0f, 0.0f};
             }
             if (const formats::DisciplineBlock* table = hit_table(h)) {

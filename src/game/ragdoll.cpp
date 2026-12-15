@@ -19,6 +19,7 @@ using Quat = std::array<float, 4>;
 
 constexpr float kGravity = 800.0f;
 constexpr int kSubsteps = 8;
+constexpr int kSettlePasses = 16; // Of every joint, as the ragdoll is made.
 constexpr float kRadians = 0.017453292f;
 constexpr float kInchesPerMetre = 39.37f;
 // Every body within this of where it was when the ragdoll last went anywhere,
@@ -347,6 +348,22 @@ std::optional<Ragdoll> Ragdoll::make(const formats::MdlFile& mdl, const formats:
         r.local_[b] = r.above_[b] ? concat(invert(root), pose[b])
                       : parent >= 0 ? concat(invert(pose[static_cast<std::size_t>(parent)]), pose[b])
                                     : pose[b];
+    }
+    // Brought within its joints before it moves (OpenBL's): a pose they do
+    // not allow is set right where it lies, not taken for speed. A step
+    // turns a joint back within its limits at once, and its speed is what
+    // the step moved it over the step's time, so a body made past them was
+    // thrown, the harder the shorter the frames: Razor, dead where
+    // hw_netcafe_1's razor_hit leaves him lying, flew to the ceiling at 200
+    // frames a second.
+    for (int pass = 0; pass < kSettlePasses; ++pass) {
+        for (const Joint& j : r.joints_) {
+            r.solve_joint(j);
+        }
+    }
+    for (Body& b : r.bodies_) {
+        b.x_prev = b.x;
+        b.q_prev = b.q;
     }
     return r;
 }
