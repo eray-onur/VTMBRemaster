@@ -7,7 +7,7 @@ In the temple the player finds Ming Xiao. Once she has talked, she changes into 
 - `game::MingXiao` runs the rest (`src/game/ming_xiao.cpp`);
 - tests: `tests/test_ming_xiao.cpp`.
 
-This page is being written as the fight is built. Built so far: [her change](#her-change), [her body groups](#her-body-groups), [her state](#her-state) and [her damage](#her-damage). None of it has been playtested yet.
+This page is being written as the fight is built. Built so far: [her change](#her-change), [her body groups](#her-body-groups), [her state](#her-state), [her damage](#her-damage) and [her fight's first part](#her-fight) (her choice, her tentacles' blows, the charge, holding her distance, the chase). None of it has been playtested yet.
 
 ## The map
 
@@ -124,9 +124,96 @@ Where OpenBL differs, and what is not built yet:
 - *OpenBL's:* only a melee weapon's blow counts as melee. The original asks what the attacker holds, so an explosion or a thrown prop of the player's counts as melee while a melee weapon is in hand.
 - Not built yet:
   - her dying (`+0x63d8`, set as her death starts), which keeps her floater off;
-  - the two schedules and the props dropped (her choice and her throws);
-  - the severed tentacle's own life, and her enemy handed to it (next).
+  - the props dropped (her throws);
+  - the severed tentacle's own life, and her enemy handed to it.
+
+## Her fight
+
+Once she is the monster, `game::MingXiao` runs her fight: her own conditions, states and schedules on the troika's. Before her change, OpenBL's conversation and scripts keep her. The double of her change and her proxies are left out (proxies: not built yet). Nothing else fights for her: `game::NpcCombat` and `game::NpcReactions` leave the class alone.
+
+**Each think** (0.1 s), as `CAI_BaseNPC` runs it:
+1. **Her conditions.** The player is her enemy once she hates them (her change's `D_HT`) or they strike her. She sees them as `sim::Perception` does, or when they touch her. `COND_ENEMY_OCCLUDED` is set when the line from her eyes to the player's (the sight mask, past her) is not clear and does not meet them (`FVisible`, whatever her facing). Then her own (`GatherConditions`, `0x10394e40`), outside the idle state: for each tentacle, `CAN_ATTACK_*` when it can strike at all and one of its blows is made from where she stands. When none can strike at all, `MELEE_HELPLESS`, which nothing clears.
+2. **Her state** (`SelectIdealState`, `0x103945a0`): combat with an enemy, else idle. A new state picks a schedule.
+3. **Her schedule's interrupts** (below). One met picks a schedule. A schedule over picks the next at once.
+
+**Can a tentacle strike** (`CanTentacleAttack`, `0x10398030`):
+- The tentacle is on, its timer is out (`m_rflAttackTimers`), and no proxy is in her way (`m_bBlockedByFriend`, for all six).
+- The player's distance, origin to origin, is in its reach: the front two from 100 to under 300, the middle two from 100 to under 200.
+- The back two (150 or more) also need a prop held to throw, and her turn to throw. Her throws are not built yet, so they never strike.
+- "One of its blows is made from where she stands" is the troika melee's choice (`ChooseMeleeAttackSequence`, `0x10347180`) of the tentacle's activity, as `game::NpcCombat` makes it. A blow is made from the distance over the ground. Its own movement must not be stopped by anything but the victim. Its swing must pass through where the victim stands straight ahead.
+
+**Her choice in combat** (`SelectSchedule`, `0x103941e0`), the first that applies:
+1. A back tentacle's throw (not built yet).
+2. The first tentacle, 0 to 5, that can strike: `TENTACLE_ATTACK_*`.
+3. The spit (not built yet).
+4. The player occluded: `CHASE_ENEMY_LKP`.
+5. A prop to pick up, a proxy closing in (not built yet).
+6. Cornered (`ming_xiao_charge`, 1): the player within 120 units.
+   - If the charge is due (`m_flChargeReadyTime`): it is next due `ChargeResetTimeNormal` on (`Desperate` with fewer than three tentacles), and she `CHARGE_ATTACK`s.
+   - If it is not due and she is helpless: it is due at once, and the first of the middle right, middle left, front right and front left that can strike at all strikes.
+7. Else `HOLD_DISTANCE`. When idle: `SCHED_IDLE_STAND` (5 s).
+
+**Her schedules** (`0x10646218` and on):
+
+| Schedule | What she does | Cut short by |
+|---|---|---|
+| `TENTACLE_ATTACK_*` | Faces the player, then the tentacle's blow (below). | nothing |
+| `CHARGE_ATTACK` | Faces the player; `ACT_ROAR_SHORT` (`Rear_Up`, moving as it plays; its event 1005 is the sentence `MX_CHARGE_ROAR`); then three passes of `ACT_CHARGE_ATTACK` (`charge_attack`, carried by its own movement, its strikes landing). | nothing |
+| `HOLD_DISTANCE` | Her ideal range plus up to 50 (`TASK_ADD_SPECIAL_DISTANCE_ACCUM_RND`). She circles the player (`TASK_CIRCLE_ENEMY`, `0x102a6c6c`) for 1 to 3 s. | any tentacle's blow, the spit |
+| `HOLD_DISTANCE_FAILED`, `CHASE_ENEMY_LKP_FAILED` | Faces the player, `ACT_IDLE`, 0.5 to 1 s. | any tentacle's blow, the spit |
+| `CHASE_ENEMY_LKP` | Runs (tolerance 24) to a node she could shoot the player from. None: `_FAILED`. Then she runs on to where they were heading (`TASK_GET_DIRECTED_PATH_TO_ENEMY_LKP` 2.0; a failure just ends it). | seeing the player, any blow, the spit |
+| `HIT_IN_HEAD`, `HIT_IN_TENTACLE` | Forced by [her damage](#her-damage) whatever she was doing. One pass of `ACT_HIT_HEAD` (`hit_yaw` −90 to 90) or `ACT_HIT_TORSO`. Then she faces the player, idle for 0.5 to 1.5 s or 0.25 to 0.75 s. | nothing |
+
+**`hit_yaw` for the tentacle's hit** (`0x1039332c`) is the yaw from the lost tentacle's bone to her origin in the world (`UTIL_VecToYaw`, 0 to 360), negated, −15 to 15 off. It is not taken against her facing, so the reel's direction is wrong for most facings. Kept ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)).
+
+**A tentacle's blow** (`TASK_VMING_XIAO_ATTACK_*`, `0x103937d0`):
+- Her melee weapon (`item_w_mingxiao_melee`, from her template's starting kit) becomes active. The melee choice picks the blow; with none, one of the activity's sequences by weight.
+- The tentacle's next blow is due `GetAttackDelay` from now.
+- While it plays (`0x10393930`) she keeps turning to the player. Once it is over, her spit (`item_w_mingxiao_spit`) is active again.
+
+**Her weapons.** A tentacle's blow lands with her melee weapon's dice. The charge's blows land with the spit's, since she holds the spit then. Kept ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)).
+
+**Blocking** (`WasMeleeBlocked`, [melee.md](melee.md)). She may dodge or block only while she holds her melee weapon, during a tentacle's blow. Her vt+0x510 is the troika's (`0x1014f7f0`), which always says yes. The blow must come from in front of her, and her reaction must say so. Her model has nothing to play for it. She has no flinch, knockback or flight either: her damage forces her own hits.
+
+**Her pace** (her `SetActivity` hook, `0x103947b0`), set as the activity changes:
+- **Playback rate:** `ACT_WALK` and `ACT_RUN` at `MingXiaoSpeedXMovement`; `ACT_MELEE_ATTACK` at `MingXiaoSpeedXAttack`; any other at `MingXiaoSpeedXGeneral`. Her tentacles' own `ACT_MELEE_ATTACK_*` count as other. Each rate goes by the tentacles she has, and is at least 0.1. A gait's ground speed goes with its rate.
+- **Movement sound:** the gaits and the charge start `character/monster/ming xiao/movement.wav` (`0x1039ab30`: `CHAN_BODY`, volume 1, attenuation 0.8). Any other activity stops it (`0x1039aca0`).
+- **Turning** (`MaxYawSpeed`, `0x10394930`; degrees a second are ten times these): `TurnSpeedAttack` during her tentacles' blows, else `TurnSpeedNormal`.
+
+**Her hull** is `MING_XIAO_HULL` (hull 15, 68 × 68 × 100, `0x102d5800`) once she has changed (`sim::npc_hull`). She walks hull 15's links of the map's node graph.
+
+**Circling** (`TASK_CIRCLE_ENEMY`):
+- Her walk, at an angle to her facing (`0x102b59e0`): 30 to 45° when the player is over 32 units beyond the wanted distance; 170 to 179° when they are as much within it; 80 to 120° otherwise; either side.
+- It is tried twice, each where there is room (`0x102a1650`): 40 units a second ahead and 64 to the side for the wait, with a floor there. She has no `ACT_COMBATMOVE`, so she walks with `ACT_WALK` blended by `move_yaw`, and faces the player.
+
+**The chase's node** (`TASK_GET_PATH_TO_ENEMY_LKP_LOS`, `0x102844d1`, through `FindLos`):
+- `FindLosNode` (`0x10302e50`) searches outward from the node nearest her, nearest her first, over the links she takes, skipping her own node. Locked nodes are skipped too.
+- A node qualifies when it is more than 65 and less than 1024 from where she last knew the player. Those are the least and the most of her spit's ranges (65 to 300, 150 to 1024), within `m_flDistTooFar` (1024).
+- From the node, her weapon's line must be clear (`WeaponLOSCondition`, `0x1024f3d0`): `MASK_SHOT`, past her, from her eyes moved to the node, to the player's eyes over their last known place. Clear, or meeting the player.
+- She holds no hint, so any node is a valid shoot position (`IsValidShootPosition`, `0x1028b0b0`).
+- The node found is locked for a second.
+
+OpenBL's code:
+- `game::MingXiao::update`, called by the viewer each frame. It returns her blows, resolved as other NPCs' are.
+- `game::NavGraph::los_node`; `sim::kMingXiaoHull`; `game::NpcActions::set_pose`, which carries `hit_yaw` to the renderer (`render::EntityState::poses`).
+- Tests: "Ming Xiao's fight: her rates…", "…once the monster she strikes…" and "…the line-of-sight node…" in `tests/test_ming_xiao.cpp`.
+
+Where OpenBL differs:
+- *OpenBL's,* as `game::Tzimisce`:
+  - her memory of the player: their true place for 2.5 s after sight, then where she last heard them; lost after a minute unseen;
+  - a run that gets nowhere for 3 s fails;
+  - circling turns to its new way at 270° a second.
+- *OpenBL's:* a schedule's failure with no fail schedule of its own picks again (the base's `SCHED_FAIL`).
+- *OpenBL's:* she dies as OpenBL's NPCs do. Her own death is not built yet.
+- *Inferred:* the shot's line from a node starts at her eyes moved there (her shoot position).
+- *Inferred:* the 1005 sentence plays at volume 1, `SNDLVL_TALKING` (80). The base's handler was not read through.
+
+Leads not acted on:
+- Event 1005 (`SCRIPT_EVENT_SENTENCE`) for the other NPCs. OpenBL plays it only for her.
+- The nodes' hull offsets, which `FindLosNode` may add to a node's place for her hull. OpenBL uses the node's own place.
+- The links' runtime flag `0x1000` and the search's `nSearchRandomizer`. OpenBL takes neither.
+- `WeaponLOSCondition`'s look through a breakable in the way. OpenBL counts it as blocking.
 
 ## Not built yet
 
-Her fight after the change, in the order it will be built: her choice and attacks (the four front and middle tentacles, the spit, the charge, holding her distance), the severed tentacle's life and the grub, the proxies, the regrowth, the throws, her death, her health bar, and the rest (screen shakes, slime trails, her movement sound, Blood Boil's boss schedules). Until then, after her change OpenBL's generic NPC combat takes her.
+The rest of her fight, in the order it will be built: the spit, the severed tentacle's life and the grub, the proxies, the regrowth, the throws (and pickups), her death, her health bar, and the rest (screen shakes, slime trails, Blood Boil's boss schedules).

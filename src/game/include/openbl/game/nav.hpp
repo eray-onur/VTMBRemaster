@@ -96,6 +96,17 @@ public:
                                                 float distance,
                                                 const std::function<bool(const formats::Vec3&)>& stands) const;
 
+    // A node to see an enemy from (CAI_TacticalServices::FindLosNode,
+    // 0x10302e50, as FindLos calls it, with no flank): searched outward from
+    // the node nearest NPC `id`, nearest it first, over the links it takes.
+    // The first but that one, not `locked`, more than `min` and less than
+    // `max` from `threat`, where `shoots` (its weapon's line from there)
+    // holds. Its index; nothing if none.
+    std::optional<std::size_t> los_node(const sim::World& world, sim::EntityId id,
+                                        const formats::Vec3& threat, float min, float max,
+                                        const std::function<bool(std::size_t)>& locked,
+                                        const std::function<bool(const formats::Vec3&)>& shoots) const;
+
 private:
     std::optional<std::size_t> nearest(const sim::World& world, sim::EntityId id, const formats::Vec3& at,
                                        const std::vector<formats::Vec3>* not_these = nullptr) const;

@@ -317,10 +317,11 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
         return nullptr;
     }
     if (sim::zombie_class(e->classname()) || sim::werewolf_class(e->classname()) ||
-        sim::tzimisce_creation_class(e->classname()) || sim::tzimisce_headclaw_class(e->classname())) {
-        // A zombie's, the werewolf's or the Tzimisce creations' fight is
-        // its own (game::Zombies, game::Werewolf, game::Tzimisce,
-        // game::TzimisceHeadClaw).
+        sim::tzimisce_creation_class(e->classname()) || sim::tzimisce_headclaw_class(e->classname()) ||
+        sim::ming_xiao_class(e->classname())) {
+        // A zombie's, the werewolf's, the Tzimisce creations' or Ming
+        // Xiao's fight is its own (game::Zombies, game::Werewolf,
+        // game::Tzimisce, game::TzimisceHeadClaw, game::MingXiao).
         return nullptr;
     }
     const auto item = rules->item_defs.find(e->value("additionalequipment"));

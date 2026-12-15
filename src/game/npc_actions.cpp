@@ -762,6 +762,21 @@ void NpcActions::set_move_yaw(sim::EntityId id, float yaw) {
     }
 }
 
+void NpcActions::set_pose(sim::EntityId id, std::string_view name, float value) {
+    const auto it = actors_.find(id);
+    if (it == actors_.end()) {
+        return;
+    }
+    auto& poses = it->second.playing.poses;
+    const auto pose =
+        std::find_if(poses.begin(), poses.end(), [&](const auto& p) { return p.first == name; });
+    if (pose != poses.end()) {
+        pose->second = value;
+    } else {
+        poses.emplace_back(std::string(name), value);
+    }
+}
+
 const NpcActions::Playing* NpcActions::playing(sim::EntityId id) const {
     const auto it = actors_.find(id);
     return it == actors_.end() ? nullptr : &it->second.playing;

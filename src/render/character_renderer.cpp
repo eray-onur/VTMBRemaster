@@ -1571,6 +1571,9 @@ void CharacterRenderer::set_model(std::int32_t entity, const std::string& model_
                 inst.player->set_pose_parameter(name, value);
             }
             inst.player->set_pose_parameter("move_yaw", inst.move_yaw);
+            for (const auto& [name, value] : inst.poses) {
+                inst.player->set_pose_parameter(name, value);
+            }
             if (inst.idle) {
                 inst.player->play(inst.idle->file, inst.idle->sequence, 0.0f);
             }
@@ -2702,6 +2705,21 @@ void CharacterRenderer::set_entity_states(const std::vector<EntityState>& states
         if (inst.player && !inst.path.empty() && state.move_yaw != inst.move_yaw) {
             inst.move_yaw = state.move_yaw;
             inst.player->set_pose_parameter("move_yaw", inst.move_yaw);
+        }
+        for (const auto& [name, value] : state.poses) {
+            const auto pose = std::find_if(inst.poses.begin(), inst.poses.end(),
+                                           [&](const auto& p) { return p.first == name; });
+            if (pose != inst.poses.end() && pose->second == value) {
+                continue;
+            }
+            if (pose != inst.poses.end()) {
+                pose->second = value;
+            } else {
+                inst.poses.emplace_back(name, value);
+            }
+            if (inst.player && !inst.path.empty()) {
+                inst.player->set_pose_parameter(name, value);
+            }
         }
         // Moved away (knocked back): the leaves and box it stands in again.
         const formats::Vec3 at{inst.transform[12], inst.transform[13], inst.transform[14]};

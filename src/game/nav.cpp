@@ -351,6 +351,54 @@ std::optional<formats::Vec3> NavGraph::back_away_node(const sim::World& world, s
     return found;
 }
 
+std::optional<std::size_t> NavGraph::los_node(const sim::World& world, sim::EntityId id,
+                                              const formats::Vec3& threat, float min, float max,
+                                              const std::function<bool(std::size_t)>& locked,
+                                              const std::function<bool(const formats::Vec3&)>& shoots) const {
+    const sim::Entity* e = world.entity(id);
+    if (!e) {
+        return std::nullopt;
+    }
+    const formats::Vec3 me = e->position();
+    const auto start = nearest(world, id, me);
+    if (!start) {
+        return std::nullopt; // "FindCover() - %s has no nearest node!"
+    }
+    // Its node list: nearest to the NPC first (the squared distance from
+    // its origin to each node as it is put in). The node it starts at is
+    // passed over; no node is pruned. (The original turns each node's links
+    // a little further round each search, nSearchRandomizer; OpenBL takes
+    // them in order: only equal distances would tell.)
+    const auto squared = [](const formats::Vec3& a, const formats::Vec3& b) {
+        return (a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]);
+    };
+    const Links& links = links_for(world, id);
+    using Entry = std::pair<float, std::size_t>;
+    std::priority_queue<Entry, std::vector<Entry>, std::greater<>> open;
+    std::vector<bool> visited(nodes_.size(), false);
+    visited[*start] = true;
+    open.emplace(0.0f, *start);
+    while (!open.empty()) {
+        const std::size_t n = open.top().second;
+        open.pop();
+        if (n != *start && !(locked && locked(n))) {
+            // (No climb nodes in the shipped graphs: none is type 4.)
+            const float d = distance(nodes_[n], threat);
+            if (d < max && d > min && shoots(nodes_[n])) {
+                return n;
+            }
+        }
+        for (const auto& [m, length] : links[n]) {
+            (void)length;
+            if (!visited[m]) {
+                visited[m] = true;
+                open.emplace(squared(me, nodes_[m]), m);
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 std::vector<formats::Vec3> NavGraph::path(const sim::World& world, sim::EntityId id, const formats::Vec3& from,
                                           const formats::Vec3& to, const Avoid* avoid) const {
     const auto start = nearest(world, id, from, avoid ? &avoid->starts : nullptr);

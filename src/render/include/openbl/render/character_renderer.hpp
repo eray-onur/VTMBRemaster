@@ -650,6 +650,7 @@ private:
         float wanted_cycle = 0;
         float wanted_rate = 1; // EntityState::sequence_rate.
         float move_yaw = 0; // EntityState::move_yaw, as last given to its player.
+        std::vector<std::pair<std::string, float>> poses; // EntityState::poses, as last given.
         bool in_view = false; // Posed in the last update (not culled).
         std::optional<float> hold;
         bool held = false;

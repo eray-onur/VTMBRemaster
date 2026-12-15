@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace openbl::render {
@@ -40,6 +41,9 @@ struct EntityState {
     // NPCs: which way it travels against its facing, degrees, to its right
     // positive (the move_yaw pose parameter of a combat move).
     float move_yaw = 0;
+    // NPCs: other pose parameters the simulation sets (Ming Xiao's
+    // hit_yaw); one not given keeps the value last given.
+    std::vector<std::pair<std::string, float>> poses;
 };
 
 // Which of a body part's `count` models a body value shows, the part's

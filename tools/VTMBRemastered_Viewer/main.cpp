@@ -1157,7 +1157,7 @@ public:
         andrei_blood_fx_.clear(); // (The map's particles are new.)
         zombies_.reset();
         crouchers_.reset();
-        ming_xiao_.reset();
+        ming_xiao_.reset(session.map());
         grab_view_held_ = false;
         boss_bars_.reset();
         floaters_.reset();
@@ -3053,6 +3053,7 @@ public:
                     states[i].sequence = p->activity.empty() ? p->sequence : p->activity;
                     states[i].sequence_hold = p->hold;
                     states[i].move_yaw = p->move_yaw;
+                    states[i].poses = p->poses;
                     states[i].sequence_rate = p->rate;
                     key = (std::uint64_t{1} << 32) | p->number;
                 } else if (const auto shown = bodies_.shown(static_cast<sim::EntityId>(i))) {
@@ -4317,6 +4318,7 @@ private:
         zombies_.provoke(id);
         tzimisce_.provoke(id);
         tzimisce_headclaw_.provoke(id);
+        ming_xiao_.provoke(id);
         // A zombie neither dodges nor blocks, and is not knocked back (its
         // template's Disallow_Knockbacks): it flinches, and dies its own
         // way (game::Zombies).
@@ -4326,11 +4328,14 @@ private:
         // knockback to play, and unarmed as it is, it does not flee; it dies
         // limp, game::Tzimisce. The second neither dodges nor blocks
         // (CNPC_VTzimisceHeadClaw's vt+0x510 says no) nor flees, but is
-        // knocked back, game::TzimisceHeadClaw.)
+        // knocked back, game::TzimisceHeadClaw. Nor Ming Xiao: her model
+        // has no reaction to play, and her damage forces her own hits,
+        // game::MingXiao; she dodges or blocks only as her weapon lets her.)
         const bool creation = sim::tzimisce_creation_class(e->classname());
         const bool headclaw = sim::tzimisce_headclaw_class(e->classname());
+        const bool ming = sim::ming_xiao_class(e->classname());
         const bool zombie =
-            sim::zombie_class(e->classname()) || sim::werewolf_class(e->classname()) || creation;
+            sim::zombie_class(e->classname()) || sim::werewolf_class(e->classname()) || creation || ming;
         sim::MeleeRoll roll;
         const auto aimed = aimed_.find(id);
         const bool warned = aimed != aimed_.end() && aimed->second.first == noticed_;
@@ -4347,17 +4352,18 @@ private:
         const auto& reactions = strike.hit ? &strike.hit->reactions : nullptr;
         // GetRawAttackValue: the weapon feat's value, which throws harder.
         const float raw_attack = static_cast<float>(me->trait(melee_weapon_.feat).value_or(0));
-        if (!zombie && !headclaw && sim::avoids(reaction) && simulation_->can_block(id, player.feet()) &&
-            !discipline_victims_.doomed(id)) {
+        const bool blocks = ming ? ming_xiao_.blocks(*simulation_, id, player.feet())
+                                 : !zombie && !headclaw && simulation_->can_block(id, player.feet());
+        if (blocks && sim::avoids(reaction) && !discipline_victims_.doomed(id)) {
             // The NPC dodges or blocks with the weapon it holds; blocked, the
             // attacker recoils.
             const auto item = me->rules().item_defs.find(e->value("additionalequipment"));
             const std::string weapon = item != me->rules().item_defs.end() ? item->second.anim_prefix : std::string();
             // (Warned as the swing began, it is dodging or blocking already.)
             const std::string played =
-                warned ? std::string()
-                       : npc_actions_.react(*simulation_, id, player.feet(), reaction, reactions, weapon, false, raw_attack,
-                                            fight_clock_, melee_rng_);
+                warned || ming ? std::string()
+                               : npc_actions_.react(*simulation_, id, player.feet(), reaction, reactions, weapon,
+                                                    false, raw_attack, fight_clock_, melee_rng_);
             std::cout << ", " << kReactions[static_cast<int>(reaction)] << (played.empty() ? "" : " (" + played + ")");
             const sim::AttackerReaction recoil = sim::attacker_reaction(me->rules().health, roll.margin());
             if (recoil != sim::AttackerReaction::Hit && !fighter_.current()->blocked.empty()) {
@@ -4404,7 +4410,7 @@ private:
             characters_->set_weapon(static_cast<std::int32_t>(id), {}); // Dropped.
         }
         if (killed && !sim::werewolf_class(e->classname()) &&
-            (!zombie || creation || game::Zombies::ragdolls(*simulation_->entity(id)))) {
+            (!zombie || creation || ming || game::Zombies::ragdolls(*simulation_->entity(id)))) {
             // Limp from the next pose: thrown as a flying knockback throws
             // (docs/scripting/melee.md#reactions), else knocked back a little.
             const formats::Vec3 there = simulation_->entity(id)->position();
@@ -7697,12 +7703,15 @@ private:
             zombies_.provoke(id);
             tzimisce_.provoke(id);
             tzimisce_headclaw_.provoke(id);
+            ming_xiao_.provoke(id);
             const bool zombie = sim::zombie_class(e->classname());
             const bool werewolf = sim::werewolf_class(e->classname());
             // (The first Tzimisce creation: no reaction to play, no flight;
-            // game::Tzimisce. The second: knocked back, but no flight.)
+            // game::Tzimisce. The second: knocked back, but no flight. Ming
+            // Xiao: no flight, game::MingXiao.)
             const bool creation = sim::tzimisce_creation_class(e->classname());
             const bool headclaw = sim::tzimisce_headclaw_class(e->classname());
+            const bool ming = sim::ming_xiao_class(e->classname());
             // The share of the pellets that met it (the damage info's scale).
             // A zombie's head replaces it with zombie_headshot_mod (10)
             // (CNPC_VZombie::TraceAttack, 0x103e0430), and blood bursts from
@@ -7731,7 +7740,7 @@ private:
             const bool killed = simulation_->hurt_npc(id, points, shot_weapon.damage.bits, player.id(),
                                                       {true, false, last.group, last.at ? *last.at : last.t.end});
             criminal_attack(readied_gun_);
-            if (!killed && !zombie && !werewolf && !creation && !headclaw &&
+            if (!killed && !zombie && !werewolf && !creation && !headclaw && !ming &&
                 !npc_combat_.armed(*simulation_, id)) {
                 npc_reactions_.struck(*simulation_, npc_actions_, id, fight_clock_);
             }
@@ -8370,10 +8379,19 @@ private:
             lap("npcs: crouchers");
             // Ming Xiao's fight (docs/scripting/ming_xiao.md).
             // (Her bones as last drawn, read without waiting for the drawing.)
-            ming_xiao_.update(*simulation_, [this](sim::EntityId id, std::string_view bone) {
-                return characters_ ? characters_.peek()->bone_position(static_cast<std::int32_t>(id), bone)
-                                   : std::nullopt;
-            });
+            for (const game::NpcBlow& blow : ming_xiao_.update(
+                     *simulation_, npc_actions_, *player, time, dt, melee_rng_,
+                     [this](sim::EntityId id) { return zombie_taken(id); },
+                     [this](sim::EntityId id, std::string_view bone) {
+                         return characters_
+                                    ? characters_.peek()->bone_position(static_cast<std::int32_t>(id), bone)
+                                    : std::nullopt;
+                     })) {
+                resolve_npc_blow(*player, blow);
+            }
+            if (ming_xiao_.fighting_anyone()) {
+                simulation_->note_combat();
+            }
             for (const game::MingXiao::Effect& fx : ming_xiao_.take_effects()) {
                 if (fx.at) { // Where it was put, not following her.
                     if (const auto index = particles_ ? particles_->add(fx.name, *fx.at) : std::nullopt) {
@@ -8876,7 +8894,7 @@ private:
             f.talking = talking(id);
             f.fighting = npc_combat_.fighting(id) || zombies_.driving(id) || werewolf_.driving(id) ||
                          tzimisce_.driving(id) || tzimisce_headclaw_.driving(id) || andrei_blood_.busy(id) ||
-                         crouchers_.driving(id);
+                         crouchers_.driving(id) || ming_xiao_.driving(id);
             // (What an NPC plays at its interesting place is no reaction.)
             f.visiting = places_.driving(id);
             f.reacting = npc_reactions_.handling(id) || rats_.driving(id) || (npc_actions_.reacting(id) && !f.visiting);
@@ -9017,7 +9035,7 @@ private:
     // the player: third person, as any grapple is seen.
     game::Zombies zombies_{gfs_};
     game::GhoulCrouchers crouchers_;
-    game::MingXiao ming_xiao_;
+    game::MingXiao ming_xiao_{gfs_};
     game::Rats rats_{gfs_};
     game::Werewolf werewolf_{gfs_};
     game::Tzimisce tzimisce_{gfs_};
@@ -9183,8 +9201,8 @@ private:
                                                                               : e->value("additionalequipment"));
         const formats::Vec3 from = e->position(), at = v->position();
         const bool creation = sim::tzimisce_creation_class(v->classname()); // (As the player's blows.)
-        const bool zombie =
-            sim::zombie_class(v->classname()) || sim::werewolf_class(v->classname()) || creation;
+        const bool zombie = sim::zombie_class(v->classname()) || sim::werewolf_class(v->classname()) ||
+                            creation || sim::ming_xiao_class(v->classname());
         const float raw_attack = static_cast<float>(attacker->trait(weapon->feat).value_or(0));
         const sim::NpcHull hull = sim::npc_hull(*v);
         const formats::Vec3 lo{at[0] + hull.mins[0], at[1] + hull.mins[1], at[2] + hull.mins[2]};
@@ -9397,6 +9415,9 @@ private:
         if (!weapon && e && sim::tzimisce_headclaw_class(e->classname())) {
             weapon = tzimisce_headclaw_.weapon(blow.attacker); // Its head's for a bolt and the charge.
         }
+        if (!weapon && e && sim::ming_xiao_class(e->classname())) {
+            weapon = ming_xiao_.weapon(blow.attacker); // Her tentacles', or her spit's for the charge.
+        }
         if (!e || !attacker || !me || !weapon || player.dead()) {
             return;
         }
@@ -9533,6 +9554,8 @@ private:
                                       : sim::tzimisce_creation_class(e->classname()) ? tzimisce_.weapon_item()
                                       : sim::tzimisce_headclaw_class(e->classname())
                                           ? tzimisce_headclaw_.item(blow.attacker)
+                                      : sim::ming_xiao_class(e->classname())
+                                          ? ming_xiao_.item(blow.attacker)
                                           : std::string(e->value("additionalequipment"));
         std::cout << (e->targetname().empty() ? e->classname() : e->targetname()) << " hits you with "
                   << blow.attack->label << ": attack " << roll.attack << " - defence " << roll.defense << " - soak "

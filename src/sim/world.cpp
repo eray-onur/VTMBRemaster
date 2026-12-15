@@ -3091,6 +3091,9 @@ NpcHull npc_hull(const Entity& e) {
         return wolf ? NpcHull{kWerewolfSmallHullMins, kWerewolfSmallHullMaxs}
                     : NpcHull{kRunnerSmallHullMins, kRunnerSmallHullMaxs};
     }
+    if (const auto* npc = dynamic_cast<const Npc*>(&e); npc && npc->ming_transformed()) {
+        return {kMingXiaoHullMins, kMingXiaoHullMaxs};
+    }
     return npc_hull(e.classname());
 }
 

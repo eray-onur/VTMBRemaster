@@ -79,6 +79,10 @@ constexpr std::size_t kTzimisceHull = 10; // Its index in the node graphs' hulls
 // by 100 (the hull table, 0x102d52b0).
 constexpr formats::Vec3 kTzimisce2HullMins{-25, -25, 0}, kTzimisce2HullMaxs{25, 25, 100};
 constexpr std::size_t kTzimisce2Hull = 11; // Its index in the node graphs' hulls.
+// Ming Xiao's once she is the monster (npc_VMingXiao; TASK_VMING_XIAO_SET_AS_MONSTER
+// sets it): MING_XIAO_HULL, hull 15, 68 by 68 by 100 (0x102d5800).
+constexpr formats::Vec3 kMingXiaoHullMins{-34, -34, 0}, kMingXiaoHullMaxs{34, 34, 100};
+constexpr std::size_t kMingXiaoHull = 15; // Its index in the node graphs' hulls.
 struct NpcHull {
     formats::Vec3 mins, maxs;
 };
@@ -87,7 +91,8 @@ struct NpcHull {
 NpcHull npc_hull(std::string_view classname);
 class Entity;
 // The hull NPC `e` moves with now: its class's, or the werewolf's or a
-// runner's small one while it is set to ("small_hull" 1).
+// runner's small one while it is set to ("small_hull" 1), or Ming Xiao's
+// once she has changed.
 NpcHull npc_hull(const Entity& e);
 // CNPC_VScurrying and the rats derived from it (docs/scripting/animals.md).
 bool scurrying_class(std::string_view classname);

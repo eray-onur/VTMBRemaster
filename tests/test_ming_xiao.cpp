@@ -71,7 +71,7 @@ TEST_CASE("Ming Xiao: StartTransformation changes her into the monster over two 
     REQUIRE(sheet);
     sheet->set("Health", 200);
 
-    game::MingXiao fight;
+    game::MingXiao fight(fs);
     fight.update(world);
     CHECK(fight.take_effects().empty());
     CHECK(world.fire_input(id, "StartTransformation", {}, kNoEntity, kNoEntity));
@@ -446,7 +446,7 @@ TEST_CASE("Ming Xiao: blows on her tentacles take their hit points and sever the
     // game::MingXiao makes the severed tentacle by her (with no pose, from
     // her middle) and plays the burst and the blow's effect.
     const std::size_t tentacles = world.find_by_class("npc_VMingXiaoTentacle").size();
-    game::MingXiao fight;
+    game::MingXiao fight(fs);
     fight.update(world);
     CHECK(ming->events.empty());
     CHECK(world.find_by_class("npc_VMingXiaoTentacle").size() == tentacles + 1);
@@ -593,4 +593,238 @@ TEST_CASE("NPC playback rates: what plays faster ends, travels and strikes soone
     fast.update(moves, attack.duration / 1.5f + 0.01f, feet, yaw);
     CHECK(fast.current() == nullptr);
     CHECK(slow.current() != nullptr);
+}
+
+TEST_CASE("Ming Xiao's fight: her rates, her tentacles' blows and their reach") {
+    MingXiaoRules rules;
+    rules.speed_general = {1.5f, -0.1f};
+    rules.speed_attack = {1.4f, 0.05f};
+    rules.speed_movement = {1.6f, 0.1f};
+    MingXiaoState state;
+    // Her SetActivity hook: the gaits at the movement rate, ACT_MELEE_ATTACK
+    // at the attack rate, any other (her tentacles' own blows too) at the
+    // general one; by the tentacles she has lost.
+    CHECK(game::ming_xiao_rate(rules, state, "ACT_WALK") == doctest::Approx(1.6f));
+    CHECK(game::ming_xiao_rate(rules, state, "ACT_RUN") == doctest::Approx(1.6f));
+    CHECK(game::ming_xiao_rate(rules, state, "ACT_MELEE_ATTACK") == doctest::Approx(1.4f));
+    CHECK(game::ming_xiao_rate(rules, state, "ACT_MELEE_ATTACK_FRONT_RIGHT") == doctest::Approx(1.5f));
+    CHECK(game::ming_xiao_rate(rules, state, "ACT_CHARGE_ATTACK") == doctest::Approx(1.5f));
+    state.connected = 2;
+    CHECK(game::ming_xiao_rate(rules, state, "ACT_IDLE") == doctest::Approx(1.1f));
+    CHECK(game::ming_xiao_rate(rules, state, "ACT_RUN") == doctest::Approx(2.0f));
+    // At least 0.1.
+    rules.speed_general = {0.5f, -0.2f};
+    CHECK(game::ming_xiao_rate(rules, state, "ACT_IDLE") == doctest::Approx(0.1f));
+
+    CHECK(game::ming_xiao_attack_activity(0) == "ACT_MELEE_ATTACK_FRONT_RIGHT");
+    CHECK(game::ming_xiao_attack_activity(1) == "ACT_MELEE_ATTACK_FRONT_LEFT");
+    CHECK(game::ming_xiao_attack_activity(2) == "ACT_MELEE_ATTACK_MIDDLE_RIGHT");
+    CHECK(game::ming_xiao_attack_activity(3) == "ACT_MELEE_ATTACK_MIDDLE_LEFT");
+    CHECK(game::ming_xiao_attack_activity(4).empty());
+    // CanTentacleAttack's reach, origin to origin.
+    CHECK_FALSE(game::ming_xiao_tentacle_range(0, 99.0f));
+    CHECK(game::ming_xiao_tentacle_range(0, 100.0f));
+    CHECK(game::ming_xiao_tentacle_range(1, 299.0f));
+    CHECK_FALSE(game::ming_xiao_tentacle_range(1, 300.0f));
+    CHECK(game::ming_xiao_tentacle_range(2, 150.0f));
+    CHECK_FALSE(game::ming_xiao_tentacle_range(3, 200.0f));
+    CHECK_FALSE(game::ming_xiao_tentacle_range(4, 149.0f));
+    CHECK(game::ming_xiao_tentacle_range(5, 150.0f));
+    CHECK_FALSE(game::ming_xiao_tentacle_range(6, 150.0f));
+}
+
+TEST_CASE("Ming Xiao's fight: once the monster she strikes with her tentacles, charges the near, keeps her "
+          "distance and goes where she can see the player") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/ch_temple_4.bsp"));
+    World world(bsp);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.start();
+    Player& player = world.spawn_player();
+    player.unkillable = true;
+    const auto found = world.find("MingXiao2");
+    REQUIRE(found.size() == 1);
+    const EntityId id = found.front();
+    auto* ming = dynamic_cast<Npc*>(world.entity(id));
+    REQUIRE(ming);
+    world.advance(0.1);
+
+    game::NpcActions actions(fs);
+    game::MingXiao fight(fs);
+    fight.reset("ch_temple_4");
+    // Her graph: the links her hull (15) walks.
+    REQUIRE(fight.graph());
+    CHECK(fight.graph()->size() > 0);
+    std::mt19937 rng(7);
+    float t = 1.0f;
+    std::vector<std::string> log;
+    int tentacle_blows = 0, charge_blows = 0;
+    const auto run = [&](float seconds) {
+        for (const float end = t + seconds; t < end; t += 1.0f / 60.0f) {
+            world.advance(1.0 / 60.0);
+            for (const game::NpcBlow& b :
+                 fight.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr)) {
+                REQUIRE(b.attack);
+                const sim::MeleeWeapon* w = fight.weapon(id);
+                REQUIRE(w);
+                if (b.attack->label == "charge_attack") {
+                    ++charge_blows;
+                    CHECK(fight.item(id) == "item_w_mingxiao_spit");
+                } else {
+                    ++tentacle_blows;
+                    CHECK(fight.item(id) == "item_w_mingxiao_melee");
+                }
+            }
+            actions.update(world, t);
+            for (std::string& line : fight.take_log()) {
+                log.push_back(std::move(line));
+            }
+        }
+    };
+    const auto said = [&](std::string_view what) {
+        return std::count_if(log.begin(), log.end(),
+                             [&](const std::string& l) { return l.find(what) != std::string::npos; });
+    };
+    const auto all = [&] {
+        std::string s;
+        for (const std::string& l : log) {
+            s += l + "\n";
+        }
+        return s;
+    };
+
+    // Before her change, nothing of hers runs.
+    run(0.5f);
+    CHECK_FALSE(fight.driving(id));
+    CHECK(fight.schedule(id) == game::MingXiao::Sched::None);
+    // Her change: the monster's hull (MING_XIAO_HULL, 68 by 68 by 100).
+    REQUIRE(world.fire_input(id, "StartTransformation", {}, kNoEntity, kNoEntity));
+    world.advance(2.2);
+    REQUIRE(ming->ming_transformed());
+    const NpcHull hull = npc_hull(*ming);
+    CHECK(hull.mins == kMingXiaoHullMins);
+    CHECK(hull.maxs == kMingXiaoHullMaxs);
+
+    // The way from her with the most room for her hull.
+    constexpr std::int32_t kMask =
+        contents::Solid | contents::Window | contents::Grate | contents::Moveable | contents::MonsterClip;
+    const formats::Vec3 home = ming->position();
+    float best = 0.0f, yaw = 0.0f;
+    for (int i = 0; i < 16; ++i) {
+        const float y = static_cast<float>(i) * 22.5f / 57.29577951308232f;
+        const formats::Vec3 from{home[0], home[1], home[2] + 4.0f};
+        const formats::Vec3 to{from[0] + std::cos(y) * 400.0f, from[1] + std::sin(y) * 400.0f, from[2]};
+        const Trace tr = world.trace(from, to, kMingXiaoHullMins, kMingXiaoHullMaxs, kMask, id);
+        if (!tr.start_solid && tr.fraction * 400.0f > best) {
+            best = tr.fraction * 400.0f;
+            yaw = y;
+        }
+    }
+    CAPTURE(best);
+    REQUIRE(best >= 260.0f);
+    const auto ahead = [&](float d) {
+        const formats::Vec3 at = ming->position();
+        return formats::Vec3{at[0] + std::cos(yaw) * d, at[1] + std::sin(yaw) * d, at[2] + 2.0f};
+    };
+    ming->face(world, yaw * 57.29577951308232f);
+
+    // The player 220 units off (her front tentacles' reach): she takes them
+    // for her enemy and strikes, with her melee weapon's dice.
+    REQUIRE(player.teleport(world, ahead(220.0f)));
+    player.move(world, {}, 1.0f / 60.0f);
+    run(5.0f);
+    INFO(all());
+    CHECK(said("sees the player") >= 1);
+    CHECK(fight.state(id) == game::MingXiao::State::Combat);
+    CHECK(fight.fighting(id));
+    CHECK(fight.fighting_anyone());
+    CHECK(said("strikes with tentacle") >= 1);
+    CHECK(tentacle_blows >= 1);
+    // Her tentacles waiting their next blows: she keeps her distance.
+    run(3.0f);
+    CHECK(said("keeps her distance") + said("no room to circle") >= 1);
+
+    // Within 120: she charges (due at once), with her spit's dice.
+    REQUIRE(player.teleport(world, ahead(100.0f)));
+    player.move(world, {}, 1.0f / 60.0f);
+    for (int i = 0; i < 4 && said("charges") == 0; ++i) {
+        REQUIRE(player.teleport(world, ahead(100.0f)));
+        player.move(world, {}, 1.0f / 60.0f);
+        run(1.0f);
+    }
+    CHECK(said("charges") >= 1);
+    run(4.0f);
+    CHECK(charge_blows >= 1);
+    // ChargeResetTimeNormal on before the next.
+    CHECK(ming->ming_xiao()->charge_ready > world.time());
+
+    // Struck in the head with two tentacles or fewer on: she reels.
+    MingXiaoState* state = ming->ming_xiao();
+    state->events.push_back({MingXiaoState::Event::Kind::HeadStruck});
+    run(0.1f);
+    CHECK(fight.schedule(id) == game::MingXiao::Sched::HitInHead);
+    CHECK(said("reels from a blow to the head") == 1);
+    REQUIRE(actions.playing(id));
+    CHECK(std::any_of(actions.playing(id)->poses.begin(), actions.playing(id)->poses.end(),
+                      [](const auto& p) { return p.first == "hit_yaw" && std::abs(p.second) <= 90.0f; }));
+    run(4.0f);
+    CHECK(fight.schedule(id) != game::MingXiao::Sched::HitInHead);
+
+    // Her death: nothing more of her own.
+    world.hurt_npc(id, 100000.0f, 0, player.id());
+    run(0.5f);
+    CHECK(said("dies") == 1);
+    CHECK_FALSE(fight.driving(id));
+    CHECK_FALSE(fight.fighting_anyone());
+}
+
+TEST_CASE("Ming Xiao's fight: the line-of-sight node is the nearest to her with the shot clear, past the "
+          "least distance") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/ch_temple_4.bsp"));
+    World world(bsp);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.start();
+    const EntityId id = world.find("MingXiao2").front();
+    const auto graph = game::NavGraph::load(fs, "ch_temple_4", kMingXiaoHull);
+    REQUIRE(graph);
+    const formats::Vec3 at = world.entity(id)->position();
+    const auto d2 = [](const formats::Vec3& a, const formats::Vec3& b) {
+        const float x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
+        return x * x + y * y + z * z;
+    };
+    // Every node shoots: the nearest of hers but her own, farther than the
+    // least from the threat.
+    const formats::Vec3 threat = at;
+    const auto any = graph->los_node(
+        world, id, threat, 65.0f, 1024.0f, [](std::size_t) { return false; },
+        [](const formats::Vec3&) { return true; });
+    REQUIRE(any);
+    const auto start = graph->nearest_node(world, id, at);
+    REQUIRE(start);
+    CHECK(graph->nodes()[*any] != *start);
+    CHECK(d2(graph->nodes()[*any], threat) > 65.0f * 65.0f);
+    // Locked, it is passed over for the next.
+    const std::size_t first = *any;
+    const auto next = graph->los_node(
+        world, id, threat, 65.0f, 1024.0f, [&](std::size_t n) { return n == first; },
+        [](const formats::Vec3&) { return true; });
+    REQUIRE(next);
+    CHECK(*next != first);
+    // None shoots: none.
+    CHECK_FALSE(graph->los_node(
+        world, id, threat, 65.0f, 1024.0f, [](std::size_t) { return false; },
+        [](const formats::Vec3&) { return false; }));
 }
