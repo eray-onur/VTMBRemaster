@@ -846,3 +846,49 @@ TEST_CASE("Props integration: the pawnshop's radio plays Deb of Night's show, on
     CHECK(world.fire_input(radio, "Activate", "", sim::kNoEntity, sim::kNoEntity));
     CHECK_FALSE(world.entity(radio)->fake_silent());
 }
+
+TEST_CASE("Props integration: an item lying on a table, its origin inside the top, is picked up (the net cafe's horror tape)") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("hw_netcafe_1");
+    sim::World& world = session.world();
+    sim::Player& player = world.spawn_player();
+    session.advance(0.5);
+    // HorrorTape_2 (item_g_horrortape_2: no model of its own, its
+    // playermodel 7 units high on its origin) at z -33, on the folding table
+    // "table", a prop_dynamic whose top is at -30.5: its origin inside the
+    // top, the middle of its model above it.
+    const auto found = world.find_by_name("HorrorTape_2");
+    REQUIRE(found.size() == 1);
+    const sim::EntityId tape = found.front();
+    REQUIRE(world.entity(tape)->value("model").empty());
+    REQUIRE(world.entity(tape)->origin()[2] == doctest::Approx(-33.0f));
+    const sim::EntityId table = world.find_by_name("table").front();
+    player.teleport(world, {455.0f, 977.0f, -64.0f});
+    session.advance(0.5);
+    const formats::Vec3 eye = player.eye();
+    const auto toward = [&](const formats::Vec3& at) {
+        formats::Vec3 d{at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]};
+        const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        return formats::Vec3{d[0] / len, d[1] / len, d[2] / len};
+    };
+    // Looked at, the look stops on the table; the tape is what is used, and
+    // a little off it too.
+    const formats::Vec3 d = toward({510.0f, 977.0f, -29.0f});
+    const sim::Trace look = world.trace(eye, {eye[0] + d[0] * 96.0f, eye[1] + d[1] * 96.0f, eye[2] + d[2] * 96.0f},
+                                        {0, 0, 0}, {0, 0, 0}, sim::contents::Use, player.id());
+    CHECK(look.entity == static_cast<std::int32_t>(table));
+    CHECK(world.use_target(player.id(), eye, d) == tape);
+    CHECK(world.use_target(player.id(), eye, toward({514.0f, 981.0f, -30.5f})) == tape);
+    // Picked up: it joins the inventory, and its OnPlayerPickup runs
+    // (G.Netcafe_Key = 2, the haunting's triggers).
+    CHECK(world.use(player.id(), eye, d) == tape);
+    CHECK(world.entity(tape)->removed());
+    CHECK(player.character()->items["item_g_horrortape_2"] == 1);
+    session.advance(0.1);
+    CHECK(session.scripts().eval("G.Netcafe_Key") == "2");
+}

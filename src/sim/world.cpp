@@ -46,6 +46,18 @@ bool name_matches(std::string_view pattern, std::string_view name) {
     return iequals(pattern, name);
 }
 
+// The model an entity is drawn with: its own or, an item's lying about
+// (the map's have none of their own), its playermodel.
+std::string drawn_model(const Entity& e, const Rules* rules) {
+    std::string model(e.value("model"));
+    if (model.empty() && rules && e.classname().starts_with("item_")) {
+        if (const auto def = rules->item_defs.find(std::string(e.classname())); def != rules->item_defs.end()) {
+            model = def->second.world_model;
+        }
+    }
+    return model;
+}
+
 // A safety net: a think that keeps rescheduling itself at the current time
 // would otherwise never let the clock move.
 constexpr std::size_t kMaxStepsPerAdvance = 1'000'000;
@@ -1678,10 +1690,13 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
     // of its model's bounds as posed (WorldSpaceCenter, where that search
     // measures to; a door knob's stands off the door's face, its origin on
     // it), a character to its use point. So nothing is used through a wall
-    // or a door: a knob on a door's far side never.
+    // or a door: a knob on a door's far side never. An item lying about is
+    // measured by its playermodel: hw_netcafe_1's HorrorTape_2 has its
+    // origin 2.5 units inside the top of the table it lies on, the middle of
+    // its model 1 unit above it.
     const auto seen = [&](const Entity& e, const formats::Vec3& use_at, const std::optional<Transform>& moved) {
         formats::Vec3 at = use_at;
-        if (const std::string_view model = e.value("model");
+        if (const std::string model = drawn_model(e, rules_);
             !npc_characters_.contains(e.id()) && !model.empty() && !model.starts_with('*')) {
             if (const auto file = model_file(formats::normalize_game_path(model));
                 file && file->hull_max[0] > file->hull_min[0]) {
@@ -3167,13 +3182,7 @@ std::optional<World::AttachmentFrame> World::attachment_frame(EntityId id, std::
     if (!e) {
         return std::nullopt;
     }
-    std::string model(e->value("model"));
-    if (model.empty() && rules_ && e->classname().starts_with("item_")) {
-        // An item lying about is drawn with its playermodel.
-        if (const auto def = rules_->item_defs.find(std::string(e->classname())); def != rules_->item_defs.end()) {
-            model = def->second.world_model;
-        }
-    }
+    const std::string model = drawn_model(*e, rules_);
     const auto file = model.empty() ? nullptr : model_file(formats::normalize_game_path(model));
     if (!file) {
         return std::nullopt;
