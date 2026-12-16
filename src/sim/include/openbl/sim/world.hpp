@@ -581,6 +581,25 @@ public:
     // shows: a script's TakeDamage, a trigger_hurt's, a blast's
     // (docs/scripting/melee.md#ragdolls). Kept until taken.
     std::vector<EntityId> take_deaths() { return std::exchange(deaths_, {}); }
+    // A spray of shards for the client to throw (the server's
+    // te->ShatterSurface, which the client's C_TEShatterSurface turns into
+    // its particles: docs/scripting/props.md#func_breakable_surf): a
+    // rectangle `width` by `height` from `origin` along the right and up of
+    // `angles`, cut into squares of `shard_size`, flung from `force_origin`
+    // by `force`. The latest 512 are kept until taken.
+    struct Shatter {
+        formats::Vec3 origin{}, angles{}, force{}, force_origin{};
+        float width = 0, height = 0, shard_size = 4.0f;
+        int surface_type = 0; // 0 glass, 1 tile.
+        std::array<std::uint8_t, 3> front{255, 255, 255}, back{255, 255, 255};
+    };
+    void note_shatter(const Shatter& shatter) {
+        if (shatters_.size() >= 512) {
+            shatters_.erase(shatters_.begin());
+        }
+        shatters_.push_back(shatter);
+    }
+    std::vector<Shatter> take_shatters() { return std::exchange(shatters_, {}); }
     // `id` has just died: if it burns to ash, "vampire burning death.wav"
     // plays on it (volume 1, attenuation 0.8, pitch 100) and the client is
     // told; an NPC's body is removed 10 seconds later (the corpse's
@@ -905,8 +924,17 @@ public:
     // Failed: " before the type's string).
     void infobar_text(std::string_view name, std::string text);
     // A prop entity's box in the world (the bounds of its collision hulls,
-    // posed where it is now); nullopt for one without (load_prop_collision).
+    // posed where it is now); a brush entity's, the bounds of its brush
+    // model where it is now (what melee swings and blasts find a
+    // func_breakable by: CBreakable's flag 0x20000000); nullopt for one
+    // without (load_prop_collision).
     std::optional<std::pair<formats::Vec3, formats::Vec3>> prop_box(EntityId id) const;
+    // A brush entity made solid or not, as SOLID_BSP or FSOLID_NOT_SOLID
+    // makes it: traces go through one that is not (a func_breakable_surf
+    // once broken). Only those the map made solid (solid_brushes_).
+    void set_brush_solid(EntityId id, bool solid);
+    // A model's bounds, the header's hull; nullopt if it cannot be read.
+    std::optional<std::pair<formats::Vec3, formats::Vec3>> model_bounds(std::string_view model) const;
     // A container opened: the game shows its loot screen (docs/scripting/containers.md).
     void request_loot(EntityId container) { loot_request_ = container; }
     std::optional<EntityId> take_loot_request() { return std::exchange(loot_request_, std::nullopt); }
@@ -1183,6 +1211,7 @@ private:
     void touch_npcs();
     // Solid brush entities and their brush models, found when the map starts.
     std::vector<std::pair<EntityId, std::size_t>> solid_brushes_;
+    std::vector<std::pair<EntityId, std::size_t>> unsolid_brushes_; // Those set_brush_solid took out.
     std::vector<std::pair<EntityId, std::size_t>> solid_props_; // Prop entities and their hull groups.
     // trace's broad phase: the solid brush entities and props filed in a
     // grid over the map's x and y by the sphere trace tests each with, so a
@@ -1308,6 +1337,7 @@ private:
     std::vector<Floater> floaters_;
     std::vector<Burning> burnings_;
     std::vector<EntityId> deaths_;
+    std::vector<Shatter> shatters_;
     std::map<EntityId, std::pair<double, StruckFlash>> struck_; // When, and how (note_struck).
     mutable std::optional<formats::SurfaceProperties> surface_properties_;
     mutable std::optional<formats::ParticleImpactTable> particle_impact_table_;

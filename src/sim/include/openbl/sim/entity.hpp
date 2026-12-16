@@ -13,6 +13,7 @@
 #include "openbl/sim/script_host.hpp"
 #include "openbl/sim/transform.hpp"
 
+#include <array>
 #include <map>
 #include <optional>
 #include <string>
@@ -227,6 +228,12 @@ public:
         int bits = 0;             // Source damage bits (damage_bits).
         formats::Vec3 from{};     // The inflictor's middle: the push comes from there.
         EntityId attacker = kNoEntity;
+        // The line it came along, start to where it struck (the trace the
+        // original's TraceAttack is handed): a shot's, from the eyes; a
+        // blow's, from the attacker's middle to the struck thing's
+        // (MeleeSwingStep's, 0x10343eb0). None: plain damage (a blast's,
+        // a trigger's).
+        std::optional<std::array<formats::Vec3, 2>> line;
     };
     virtual bool take_damage(World&, const Damage&) { return false; }
     // Something that breaks besides the physics props (the original's flag

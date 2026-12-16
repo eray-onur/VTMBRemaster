@@ -90,8 +90,20 @@ Material parse_vmt(std::string_view text) {
     // is one junk key and its value, so the line counts for nothing
     // (docs/formats/materials.md).
     KvDocument doc = parse_keyvalues(text, KvOptions{.quotes_in_words = true});
-    if (doc.roots.empty() || !doc.roots.front().is_block) {
+    if (doc.roots.empty()) {
         throw FormatError("material has no shader block");
+    }
+    if (!doc.roots.front().is_block) {
+        // The original's reader (KeyValues::LoadFromFile, MaterialSystem.dll
+        // 0x10026740) names the shader with the first word and reads its
+        // parameters only from a '{' straight after it: with any other word
+        // there the shader has none, and the rest is never read
+        // (materials/models/gibs/glass-gib.vmt, whose '{' is a '}').
+        Material mat;
+        mat.shader = to_lower(doc.roots.front().key);
+        mat.diagnostics = std::move(doc.diagnostics);
+        mat.diagnostics.push_back({doc.roots.front().line, "no '{' after the shader: it has no parameters"});
+        return mat;
     }
     if (doc.roots.size() > 1) {
         doc.diagnostics.push_back({doc.roots[1].line, "content after the shader block is ignored"});

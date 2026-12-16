@@ -97,6 +97,12 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | func_breakable | Spawnflag 256 and the club and poison scalings are computed and ignored whenever the hit carries dice | Kept (no effect) |
 | func_breakable | Spawnflag 1 does not stop impact damage (*medium*) | Not built (impact on brushes) |
 | func_breakable | Standing on one (spawnflag 4) breaks it after `PressureDelay` whatever its health: `sm_warehouse_1`'s 10000-health crush boxes break as soon as they are stood on | Not built (pressure) |
+| func_breakable_surf | Walked into, it may shatter the column after the next beside the toucher, not the next (`SurfaceTouch`'s `maxW + 1`, `vampire.dll` `0x101104c0`) ([props.md](scripting/props.md#func_breakable_surf)) | Kept |
+| func_breakable_surf | A blast flings the shards toward it: the force is along the normal turned to face the blast | Kept |
+| func_breakable_surf | The shards' collision speed (`client.dll` `0x10037d60`) counts the force's y twice and its x not at all. Glass facing along x, as `la_museum_1`'s does, is probed straight down, so its shards know only the sill and fall through the floor past it | Kept |
+| func_breakable_surf | A shard ending a move within 0.01 above a known plane never crosses it, and falls through. The bottom row's spray starts on the sill, finds no plane, and falls into it out of sight | Kept |
+| func_breakable_surf | Each shard starts half a shard along the world's x and z, whatever the glass's axes. Lying flat, its yaw becomes half its roll (for half the yaw), and its pitch settles at 92 | Kept |
+| func_breakable_surf | Loading a save throws every broken pane's shards again (`RecalcThink`, `0x1010ff40`) | Fixed: not thrown again |
 
 | Stacks | Ten stackable items give their limit as `stacklimit` 100 (`// maximum number in the stack`), a key neither DLL reads (both read `stack_limit`, `GetInt("stack_limit", 10)` at `vampire.dll` `0x1025a395`): their limit is the default 10, as players of the original know it ([containers.md](scripting/containers.md#stacks)) | Kept (the game as shipped) |
 | Stacks | A container's or vendor's item the player already carries is not shown unless it has `ammo` art, so the ten stackables without it (drugs, rings, watches, stereo) cannot be taken once one is carried, though they would merge (`0x1016dfa4`; *to confirm in the game*) | Fixed: a stackable carried is shown by its own art and can be taken |
@@ -163,6 +169,7 @@ The ones found while building OpenBL's features, below; a survey of the whole of
 |---|---|
 | 125 lines in 100 materials comment out with `\\` instead of `//`, shifting the keys after them | [formats/materials.md](formats/materials.md) |
 | 115 of 10,913 `$basetexture` references name textures that do not exist (typos, moved files) | 〃 |
+| `models/gibs/glass-gib.vmt` opens its block with `}`: the panes falling from broken glass are plain untextured `VertexLitGeneric`, not the translucent glass written | 〃 |
 | 58 zombie makers name `item_w_fists_zombie`, which is no item (the zombie is armed anyway) | [zombies.md](scripting/zombies.md#original-bugs-openbl-leaves-out) 8 |
 | `hw_luckystar_1`'s werewolf prop is sent `dance01`; its model has `dance` | [props.md](scripting/props.md) |
 | 58 lip-sync words end before they start | [formats/lipsync.md](formats/lipsync.md) |

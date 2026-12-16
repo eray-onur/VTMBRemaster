@@ -54,6 +54,9 @@
 #include "openbl/game/andrei_blood.hpp"
 #include "openbl/game/chang_brothers.hpp"
 #include "openbl/render/beam_renderer.hpp"
+#include "openbl/render/shard_renderer.hpp"
+#include "openbl/game/broken_glass.hpp"
+#include "openbl/sim/breakable_surf.hpp"
 #include "openbl/sim/beam.hpp"
 #include "openbl/sim/env_particle.hpp"
 #include "openbl/game/choreo_scenes.hpp"
@@ -1080,6 +1083,24 @@ public:
             beams_ = std::make_unique<render::BeamRenderer>(device, *materials_);
             std::cout << "ropes: " << ropes_->stats().ropes << " (" << ropes_->stats().missing_materials
                       << " with a missing material)\n";
+        }
+        // Breakable glass (docs/scripting/props.md#func_breakable_surf): its
+        // shards, and the materials of its pieces and shards read now, not
+        // as it first breaks.
+        shards_ = std::make_unique<render::ShardRenderer>(device, *materials_);
+        for (std::size_t i = 0; i < bsp_.entities.size(); ++i) {
+            const auto c = bsp_.entities[i].find("classname");
+            if (c != bsp_.entities[i].end() && c->second == "func_breakable_surf") {
+                glass_ids_.push_back(static_cast<sim::EntityId>(i));
+            }
+        }
+        if (!glass_ids_.empty()) {
+            for (int t = 0; t <= game::GlassPiece::kSolidTexture; ++t) {
+                materials_->material(game::glass_piece_material(t));
+            }
+            for (int m = 0; m < 4; ++m) {
+                materials_->material(game::glass_shard_material(m));
+            }
         }
         prop_fade_ = options.prop_fade;
         area_portals_ = options.area_portals;
@@ -3005,9 +3026,10 @@ public:
                     arm_npc(static_cast<sim::EntityId>(items_drawn_));
                     continue;
                 }
-                // Items dropped, the gibs of broken props, and env_shooter's.
+                // Items dropped, the gibs of broken props, env_shooter's, and panes of glass falling out whole.
                 if (!e || !(e->classname().starts_with("item_") || e->classname() == "prop_physics" ||
-                            e->classname() == "gib" || e->classname() == "prop_base") ||
+                            e->classname() == "gib" || e->classname() == "prop_base" ||
+                            e->classname() == "window_pane") ||
                     !e->drawn()) {
                     continue;
                 }
@@ -3307,6 +3329,7 @@ public:
             characters_->update_lighting(styles);
         }
         particles_->update(time, {viewpoint.x, viewpoint.y, viewpoint.z});
+        update_glass(time, {viewpoint.x, viewpoint.y, viewpoint.z});
         frame_lights_ = dynamic_lights_.at(time, {viewpoint.x, viewpoint.y, viewpoint.z});
         // The static props' fade follows the main camera in every view, as in the original.
         if (props_ && prop_fade_) {
@@ -3812,6 +3835,12 @@ private:
         if (beams_) {
             beams_->draw(cmd, m, {eye.x, eye.y, eye.z}, record_.beams, settings_.time);
         }
+        // Breaking glass's shards: small and mostly beyond the glass, so
+        // drawn before the translucent pass too (OpenBL's: the original sorts
+        // them with the translucent entities).
+        if (shards_) {
+            shards_->draw(cmd, m, {eye.x, eye.y, eye.z}, fog, record_.shards);
+        }
         draw_translucent(cmd, m, to_array(view), eye, fog, false, 1.0f, prop_settings, &character_settings);
     }
 
@@ -3908,6 +3937,7 @@ private:
         float body_cover = 0;          // Obfuscate's highlight over the player's body, how strongly.
         bool view_model_cover = false; // And over the view model and its hands.
         std::vector<render::BeamDraw> beams; // env_beam's and the guns' tracers.
+        std::vector<render::ShardDraw> shards; // Breaking glass's (update_glass).
         render::LodView lod; // The main camera's choice of the models' levels of detail.
     };
     FrameRecord record_;
@@ -3974,6 +4004,59 @@ private:
     viewer::Drawn<render::SpriteRenderer> sprites_;
     viewer::Drawn<render::RopeRenderer> ropes_;
     viewer::Drawn<render::BeamRenderer> beams_; // env_beam (docs/scripting/beams.md).
+    viewer::Drawn<render::ShardRenderer> shards_; // Breaking glass's shards.
+    // The map's func_breakable_surf, the panes each was last drawn with, and
+    // the shards of their breaks (update_glass).
+    std::vector<sim::EntityId> glass_ids_;
+    std::map<sim::EntityId, sim::GlassPanes> glass_shown_;
+    game::GlassShards glass_shards_{1234};
+    float shard_clock_ = -1.0f;
+    // Breakable glass (docs/scripting/props.md#func_breakable_surf): each
+    // one's pieces handed to the world's drawing whenever its panes change,
+    // and the shards of the breaks thrown and moved on the world's clock as
+    // seen from `eye` (the original's client moves them as it draws them).
+    void update_glass(float time, const formats::Vec3& eye) {
+        for (const sim::EntityId id : glass_ids_) {
+            const auto panes = sim::glass_panes(*simulation_, id);
+            if (!panes) {
+                continue;
+            }
+            const auto shown = glass_shown_.find(id);
+            if (shown != glass_shown_.end() && shown->second.broken == panes->broken &&
+                shown->second.solid == panes->solid && shown->second.wide == panes->wide &&
+                shown->second.high == panes->high) {
+                continue;
+            }
+            glass_shown_[id] = *panes;
+            if (!panes->broken) {
+                world_->clear_broken_glass(static_cast<std::int32_t>(id));
+                continue;
+            }
+            std::vector<render::GlassPiece> pieces;
+            for (const game::GlassPiece& p : game::broken_glass_pieces(*panes, static_cast<std::uint32_t>(id))) {
+                pieces.push_back({p.corners, p.uv, game::glass_piece_material(p.texture)});
+            }
+            world_->set_broken_glass(static_cast<std::int32_t>(id), pieces);
+        }
+        // What the shards bounce off: MASK_SOLID_BRUSHONLY (0x400b).
+        const auto trace = [&](const formats::Vec3& a, const formats::Vec3& b) {
+            const sim::Trace t = simulation_->trace(a, b, {0, 0, 0}, {0, 0, 0},
+                                                    sim::contents::Solid | sim::contents::Window |
+                                                        sim::contents::Grate | sim::contents::Moveable);
+            return game::GlassShards::Hit{t.fraction, t.normal};
+        };
+        for (const sim::World::Shatter& s : simulation_->take_shatters()) {
+            glass_shards_.add(s, trace);
+        }
+        const float dt = shard_clock_ >= 0.0f && time >= shard_clock_ ? time - shard_clock_ : 0.0f;
+        shard_clock_ = time;
+        std::vector<game::ShardQuad> quads;
+        glass_shards_.step(dt, eye, trace, quads);
+        record_.shards.clear();
+        for (const game::ShardQuad& q : quads) {
+            record_.shards.push_back({q.corner, q.right, q.up, q.color, game::glass_shard_material(q.material)});
+        }
+    }
     viewer::Drawn<render::DetailPropRenderer> detail_props_;
     bool draw_sprites_ = true; // false: --no-sprites.
     bool prop_fade_ = true;    // false: --no-prop-fade.
@@ -4187,13 +4270,15 @@ private:
     // player's middle (docs/scripting/physics.md#damage). False if it takes none.
     // `shot_points`: a gun's damage (sim::ranged_damage); a blow's is its
     // dice.
+    // `line`: what it came along (sim::Entity::Damage::line), the start to
+    // where it struck: breakable glass breaks there.
     bool strike_prop(const sim::Player& player, sim::EntityId id, const sim::MeleeWeapon& weapon,
-                     std::optional<float> shot_points = std::nullopt) {
+                     std::optional<float> shot_points, const std::array<formats::Vec3, 2>& line) {
         const formats::Vec3 f = player.feet(), lo = player.mins(), hi = player.maxs();
         const formats::Vec3 middle{f[0] + (lo[0] + hi[0]) * 0.5f, f[1] + (lo[1] + hi[1]) * 0.5f,
                                    f[2] + (lo[2] + hi[2]) * 0.5f};
         const float points = shot_points.value_or(static_cast<float>(weapon.damage.dice));
-        if (!simulation_->damage(id, {points, weapon.damage.bits, middle, player.id()})) {
+        if (!simulation_->damage(id, {points, weapon.damage.bits, middle, player.id(), line})) {
             return false;
         }
         simulation_->note_combat();
@@ -4272,11 +4357,11 @@ private:
     // original hands MeleeHit a trace whose point, normal and surface are
     // never filled, 0x10343eb0).
     void blow_on_prop(const sim::Player& player, sim::EntityId id, const formats::Vec3& lo, const formats::Vec3& hi) {
-        const bool took = strike_prop(player, id, melee_weapon_);
         const formats::Vec3 f = player.feet(), plo = player.mins(), phi = player.maxs();
         const formats::Vec3 middle{f[0] + (plo[0] + phi[0]) * 0.5f, f[1] + (plo[1] + phi[1]) * 0.5f,
                                    f[2] + (plo[2] + phi[2]) * 0.5f};
         const formats::Vec3 centre{(lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f};
+        const bool took = strike_prop(player, id, melee_weapon_, std::nullopt, {middle, centre});
         const sim::Trace t = simulation_->trace(middle, centre, {0, 0, 0}, {0, 0, 0},
                                                 sim::contents::Solid | sim::contents::Moveable | sim::contents::Window |
                                                     sim::contents::Debris,
@@ -7757,7 +7842,7 @@ private:
             const float share = static_cast<float>(hits) / pellet_count;
             const float points = me ? sim::ranged_damage(*me, shot_weapon, share)
                                     : static_cast<float>(shot_weapon.damage.dice) * share;
-            prop_took[id] = strike_prop(player, id, shot_weapon, points);
+            prop_took[id] = strike_prop(player, id, shot_weapon, points, {eye, p.t.end});
         }
         // Each pellet's impact where it met the world or a prop. A prop that
         // takes the damage, norm; one that takes none, soak. The world:

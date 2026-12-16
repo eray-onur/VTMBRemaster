@@ -46,7 +46,7 @@ Sound files are named under `sound/` with the data's own capitals and backslashe
 - `SourceEntityName`: heard from that entity (a brush entity from its middle, moving with it).
   Killed, the ambient_generic takes its sound with it wherever it is heard from (`CAmbientGeneric::UpdateOnRemove`; `Sound::owner`): the Ocean House's `Elev_Fall_Sound`, heard from the falling cage, stops as the crash relay kills it.
 - Inputs: `PlaySound` (a looping sound starts; a one-shot starts again from the beginning), `StopSound` (fading out if it has a fade out), `ToggleSound`, `Volume` (0..10), `FadeIn` and `FadeOut` (seconds).
-- `flag_no_sfx` is dry (0x800), `flag_no_voice_duck` 0x1000 (not lowered under speech), `flag_skip_collide` 0x200. `sound_event` and `sound_event_level` tell NPCs a sound was heard; OpenBL's NPCs do not listen yet. The pitch and volume LFOs and spin up/down are 0 in every map but one and are not run.
+- `flag_no_sfx` is dry (0x800), `flag_no_voice_duck` 0x1000 (not lowered under speech), `flag_skip_collide` 0x200. `sound_event` and `sound_event_level` tell NPCs a sound was heard; OpenBL's NPCs do not listen yet. That matters in `la_museum_1`, whose windows play their breaking from such ambients ([scripting/props.md](scripting/props.md#func_breakable_surf)). The pitch and volume LFOs and spin up/down are 0 in every map but one and are not run.
 
 ## Footsteps
 

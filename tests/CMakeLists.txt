@@ -29,6 +29,7 @@ add_executable(openbl_tests
     test_observatory.cpp
     test_patrols.cpp
     test_props.cpp
+    test_glass.cpp
     test_chang.cpp
     test_scripted.cpp
     test_eye_gaze.cpp

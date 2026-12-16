@@ -1871,7 +1871,31 @@ const Transform& World::prop_map_pose(EntityId id) const {
 std::optional<std::pair<formats::Vec3, formats::Vec3>> World::prop_box(EntityId id) const {
     const auto it = prop_groups_.find(id);
     if (it == prop_groups_.end()) {
-        return std::nullopt;
+        // A brush entity: its model's bounds, posed.
+        const Entity* e = entity(id);
+        const std::string_view model = e ? e->value("model") : std::string_view();
+        if (model.size() < 2 || model[0] != '*') {
+            return std::nullopt;
+        }
+        const auto index = static_cast<std::size_t>(std::strtoul(std::string(model.substr(1)).c_str(), nullptr, 10));
+        if (index == 0 || index >= bsp_.models.size()) {
+            return std::nullopt;
+        }
+        const auto& m = bsp_.models[index];
+        Transform pose = Transform::translate(e->origin());
+        if (const auto moved = render_transform(id)) {
+            pose = moved->after(pose);
+        }
+        formats::Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+        for (int c = 0; c < 8; ++c) {
+            const formats::Vec3 corner =
+                pose.apply({(c & 1) ? m.maxs[0] : m.mins[0], (c & 2) ? m.maxs[1] : m.mins[1], (c & 4) ? m.maxs[2] : m.mins[2]});
+            for (int k = 0; k < 3; ++k) {
+                lo[k] = std::min(lo[k], corner[k]);
+                hi[k] = std::max(hi[k], corner[k]);
+            }
+        }
+        return std::pair{lo, hi};
     }
     Transform pose = prop_map_pose(id);
     if (const auto moved = render_transform(id)) {
@@ -1888,6 +1912,32 @@ std::optional<std::pair<formats::Vec3, formats::Vec3>> World::prop_box(EntityId 
         }
     }
     return std::pair{lo, hi};
+}
+
+void World::set_brush_solid(EntityId id, bool solid) {
+    const auto it = std::find_if(solid_brushes_.begin(), solid_brushes_.end(), [&](const auto& b) { return b.first == id; });
+    if (!solid) {
+        if (it != solid_brushes_.end()) {
+            unsolid_brushes_.emplace_back(*it);
+            solid_brushes_.erase(it);
+            lay_out_solids();
+        }
+        return;
+    }
+    const auto was = std::find_if(unsolid_brushes_.begin(), unsolid_brushes_.end(), [&](const auto& b) { return b.first == id; });
+    if (it == solid_brushes_.end() && was != unsolid_brushes_.end()) {
+        solid_brushes_.emplace_back(*was);
+        unsolid_brushes_.erase(was);
+        lay_out_solids();
+    }
+}
+
+std::optional<std::pair<formats::Vec3, formats::Vec3>> World::model_bounds(std::string_view model) const {
+    const auto file = model_file(formats::normalize_game_path(std::string(model)));
+    if (!file) {
+        return std::nullopt;
+    }
+    return std::pair{file->hull_min, file->hull_max};
 }
 
 Trace World::trace_prop(EntityId id, const formats::Vec3& start, const formats::Vec3& end) const {

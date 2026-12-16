@@ -163,8 +163,75 @@ Not built: the gibs' bounce sounds (`shootsounds`, the material), as with the ph
 *Not built:*
 - the flight of shards, the client's `BreakModel`: a box of the material's gibs (`models/gibs/glass.mdl` and the like), (area / 432) of them up to 100, 2.5 to 4.5 s, half gravity;
 - the break sound (`debris/bust*.wav` by material, files the game does not ship);
-- breaking by a player's touch (spawnflag 2: the toucher's speed times 0.01 at least its health) and by standing on it (spawnflag 4: after `PressureDelay`, whatever its health; `sm_warehouse_1`'s crush boxes);
-- `func_breakable_surf`'s panes.
+- breaking by a player's touch (spawnflag 2: the toucher's speed times 0.01 at least its health) and by standing on it (spawnflag 4: after `PressureDelay`, whatever its health; `sm_warehouse_1`'s crush boxes).
+
+## func_breakable_surf
+
+Breakable glass: 49 in 12 maps, all glass (`surfacetype` 0), with `health` 1, 5, 10 or 50. The Ventrue tower has 11, the beach house 9, and `la_museum_1` 7. One of the museum's is the lab's window (`*68`), between the hall and Pisha's fetish (`item_g_pisha_fetish`), which the player breaks to get in. `vampire.dll`'s `CBreakableSurface` (`Spawn` `0x101134f0`, `TraceAttack` `0x10110da0`, `OnTakeDamage` `0x10110b20`, `Die` `0x10111ba0`) and `CWindowPane`; `client.dll`'s `C_BreakableSurface` and the shatter effect.
+
+Code:
+- `FuncBreakableSurf` and `WindowPane`, in `src/sim/breakable_surf.cpp`;
+- the pieces and the shards, in `src/game/broken_glass.cpp`;
+- the drawing: `WorldRenderer::set_broken_glass` and `render::ShardRenderer`.
+
+Tests: `tests/test_glass.cpp`.
+
+**Whole**, it is solid and drawn as its brush, whose one drawn face is the glass.
+- **Blows and shots** (`TraceAttack`) take their points off its health, if `dmg_filter_name` lets the attacker through, and fire `OnHealthChanged`.
+- **At 0** it breaks: `Die`. Once broken, each further hit that leaves it at 0 or less fires `OnBreak` again.
+- **Other damage** reaches it only through `OnTakeDamage`, which takes blasts alone. A blast strikes as if from where it went off to the glass's middle.
+- **Fists** carry no damage bits: they crack it, and shatter nothing.
+
+**Breaking** (`Die`):
+- `OnBreak` fires.
+- The face is laid out in panes of about 12 units, at most 16 across and 16 up. The museum's lab window is 16 by 6.
+- It faces the side it was struck from: struck from behind, its corners move a unit along the normal and the normal turns round.
+- It stops being solid (`FSOLID_TRIGGER` and `FSOLID_NOT_SOLID`). From then on shots pass through it; the player and NPCs walk into it; only blows and blasts still reach it. Melee swings gather it by its flag `0x20000000`, set by `Spawn`.
+- `error` 1 or 2 (Hammer's "not a quad" and "not flat") removes it at spawn instead: "Unable to create a breakable surface".
+
+**Its sound is the map's.**
+- The glass plays none of its own: no code of `CBreakableSurface` or `CWindowPane` names a sound (`vampire.dll` `0x1010f500` to `0x10113700`), and `Die` makes no sound call. Its surface, `glass`, has no break sound in `scripts/surfaceproperties.txt` either.
+- The museum's seven windows and the net cafe's four office windows have `OnBreak` play an `ambient_generic` of `environmental/city/glass breaks.wav`, heard to 1250 units. The other 38 break with no sound beyond the blow's or the shot's impact ([damage.md](damage.md#impact-effects)).
+- The museum's ambients also give NPCs a noise to hear (`sound_event`, `sound_event_level`). OpenBL's ambients do not yet ([AUDIO.md](../AUDIO.md)), so its guards do not hear the window go.
+
+**Panes shatter:**
+- **Struck** by a club, a blade, a bullet or buckshot (`0x4000086`):
+  - the pane hit shatters, flung along the blow at 500;
+  - so does each pane beside it, when the hit falls within a fifth of a pane of that edge;
+  - by chance (1 in 2) the pane above also shatters, at 1000, and then (1 in 2 again) the one above that.
+- **By a blast:** every pane shatters, flung at 3000 along the normal. Under a tenth broken, one spray covers the whole surface; otherwise there is one spray per run of panes left in each column.
+- **Walked into** (`SurfaceTouch`, `0x101104c0`, each frame the player or an NPC is inside its brush): the panes behind the toucher's box shatter, flung at five times its velocity from its origin. By chance (1 in 2 each) so do the column before them and the column after the next one.
+- **Too little holding them** (`BreakThink`, `0x10112650`): after any pane goes, each frame every pane's support is summed from its neighbours. The one under it counts 1.25; a missing edge counts as a pane. The sum is divided by 6.75. A pane held by less than `fragility` × 0.002 either falls out whole or shatters, at even odds, and the rest are looked at again. The museum's lab window keeps more than half of its panes after the player walks through it.
+- **A pane that falls out whole** (`DropPane`, `0x10112d50`) is a `window_pane` (`models/gibs/brokenglass_piece.mdl`) with a spray where it was. It falls under gravity, turns −120 to 120 degrees a second about each axis, and shatters at the first thing it touches. Its material, `models/gibs/glass-gib`, has a `}` for its `{`, so it is drawn plain, untextured and opaque ([formats/materials.md](../formats/materials.md#damaged-and-odd-materials)).
+
+**A save** keeps its health, its panes and their support. Panes falling as it is saved fall on after loading.
+
+**Drawn broken** (the client's `C_BreakableSurface`):
+- **The pieces:** the face's `$crackmaterial` (`glass/breaksurf/break_glass_a_cracked`, `ShatteredGlass`) is drawn in pieces. Each run of panes left up a column is one quad of the solid texture. Around each missing pane, a jagged edge comes from the edge textures: the type follows which neighbours are there, the style is one of three.
+- **The shader:** `ShatteredGlass` (`stdshader_dx8.dll` `0x1000e020`, `0x1000e270`) draws piece × crack × (0.7 × lightmap + 0.3) + reflection × piece × tint. The piece texture is also the reflection's mask.
+- **The shards** (the shatter effect, `client.dll` `0x10037d60`) are 4-unit squares over the area shattered, `effects/fleck_glass1` or `2`:
+  - each is 2 to 6 units across and lives 1 to 10 s, fading as it goes;
+  - 3 in 4 are flung at force × 40 / distance² from the force's origin, and all get up to 25 either way;
+  - they spin at up to 400 degrees a second;
+  - they fall at 500 and collide only with the planes found as the spray starts. `CParticleCollision` probes eight quarter-second steps of a fall along the force and both ways across it.
+  - On a plane they bounce, losing 60 to 80% of their speed. On ground they rest once moving down at 48 or less, and then lie flat.
+
+**The original's slips, kept** ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)):
+- **The probes' speed** counts the force's y twice and its x not at all. Glass facing along x, as the museum's does, is probed straight down: its shards know only the sill under it, and those that fly past the sill fall through the floor.
+- **Shards in the bottom row** start on the sill's face, where the probe starts inside it and finds no plane: they fall through it, out of sight.
+- **A shard a hair above a known plane** (within 0.01) at the end of a move never crosses it, and falls through.
+- **Each shard starts half a shard along the world's x and z**, whatever the glass's axes.
+- **A blast flings the shards toward it**, not away.
+- **Lying flat**, a shard's yaw becomes half its roll, and its pitch settles at 92, not 90.
+- **A touch can take the column after the next**, skipping the one next to it.
+
+**OpenBL's own:**
+- **The edge style** of each missing pane comes from a hash of the glass and the pane, not a random roll, so it does not change as the pieces are rebuilt.
+- **Decals on the glass** are no longer drawn once it is broken.
+- **Shards are drawn before the translucent pass**, unsorted (the original sorts them with the translucent entities).
+- **The probes' planes:** OpenBL's traces give no plane distance, so it is taken 1/32 beyond where the trace stopped, as the engine stops short.
+- **NPCs walking into the glass** fling it at their speed over the last frame.
+- **On load** the original throws every broken pane's shards again (`RecalcThink`, `0x1010ff40`). OpenBL does not.
 
 ## Radios (`prop_radio`)
 

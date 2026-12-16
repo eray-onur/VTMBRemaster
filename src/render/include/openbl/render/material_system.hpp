@@ -42,6 +42,9 @@ struct RenderMaterial {
     bool decal = false;
     float decal_scale = 1.0f; // $decalscale: world units per base-texture texel when used as a decal.
     std::string model_material; // $modelmaterial: the variant used when this decal lands on a model.
+    // $crackmaterial: what a breakable surface (func_breakable_surf) of it is
+    // drawn with once broken, a ShatteredGlass material (docs/scripting/props.md#func_breakable_surf).
+    std::string crack_material;
     bool modulate = false;    // DecalModulate: multiplies what is behind it by 2 x the texture.
     bool missing = false;    // The .vmt could not be found or parsed.
     bool camera_feed = false; // $basetexture is the camera render target (func_monitor screens).

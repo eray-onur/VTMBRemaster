@@ -6,6 +6,7 @@ add_library(openbl_sim
     classes.cpp
     collision.cpp
     beam.cpp
+    breakable_surf.cpp
     cover_hint.cpp
     creation.cpp
     damage.cpp

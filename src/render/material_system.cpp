@@ -260,7 +260,7 @@ void MaterialSystem::prefetch(const std::vector<std::string>& names) {
                     add_texture(formats::normalize_game_path(*env) == "env_cubemap" ? default_envmap_
                                                                                     : formats::material_texture_path(*env));
                 }
-                for (const char* var : {"$bottommaterial", "$modelmaterial"}) {
+                for (const char* var : {"$bottommaterial", "$modelmaterial", "$crackmaterial"}) {
                     if (auto other = mat->param(var); other && !other->empty()) {
                         add_material(*other);
                     }
@@ -605,6 +605,9 @@ RenderMaterial MaterialSystem::load(const std::string& name, std::optional<forma
     out.modulate = out.shader == "decalmodulate";
     if (auto variant = mat->param("$modelmaterial")) {
         out.model_material = std::string(*variant);
+    }
+    if (auto crack = mat->param("$crackmaterial")) {
+        out.crack_material = std::string(*crack);
     }
     if (auto scale = mat->param("$decalscale")) {
         out.decal_scale = static_cast<float>(std::atof(std::string(*scale).c_str()));

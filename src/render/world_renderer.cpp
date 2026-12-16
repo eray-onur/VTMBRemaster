@@ -92,6 +92,12 @@ constexpr std::uint32_t kEnvmapMaskShift = 9; // 2 bits: RenderMaterial::EnvmapM
 constexpr std::uint32_t kBump = 2048;         // A normal map lit by the directional lightmaps.
 constexpr std::uint32_t kDetail = 8192;       // $detail.
 constexpr std::uint32_t kOpacityOnly = 16384; // Alpha is the opacity alone (an opaque material fading).
+// A broken func_breakable_surf's pieces (ShatteredGlass): lit by 0.7 of the
+// lightmap and 0.3 of full light, times the crack texture (the detail) at
+// the brush's texture coordinates (the vertices' tangent_s).
+constexpr std::uint32_t kShattered = 32768;
+// begin_translucent calls (several a frame) before broken glass's old buffers go.
+constexpr std::uint64_t kGlassRetireAfter = 64;
 
 // Source polygons are wound clockwise seen from the front, and stay clockwise
 // in Vulkan framebuffer space with our Y-flipped projection (verified visually
@@ -254,6 +260,38 @@ struct WorldRenderer::DynamicDecals {
     };
     std::deque<Retired> retired;
     std::uint64_t draws = 0;
+};
+
+// A func_breakable_surf: its brush's drawn faces, and once broken the
+// pieces drawn in place of them (set_broken_glass), their buffers made on
+// the next draw and the old ones kept a while for the frames still drawing
+// with them.
+struct WorldRenderer::BrokenGlass {
+    std::int32_t entity = -1;
+    formats::Vec3 origin{};
+    struct Face {
+        std::size_t face = 0;
+        const RenderMaterial* crack = nullptr; // Its material's $crackmaterial.
+    };
+    std::vector<Face> faces;
+    std::int32_t batch = -1; // The translucent batch of its brush, whose place in the order the pieces take.
+    bool broken = false;
+    const rhi::Texture* envmap = nullptr; // The cubemap nearest it ("env_cubemap").
+    std::vector<Vertex> vertices;
+    std::vector<std::uint32_t> indices;
+    struct Draw {
+        std::uint32_t first_index = 0, index_count = 0;
+        const RenderMaterial* piece = nullptr;
+        const RenderMaterial* crack = nullptr;
+    };
+    std::vector<Draw> draws;
+    bool dirty = false;
+    std::unique_ptr<rhi::Buffer> vertices_buffer, indices_buffer;
+    struct Retired {
+        std::unique_ptr<rhi::Buffer> vertices, indices;
+        std::uint64_t at = 0;
+    };
+    std::deque<Retired> retired;
 };
 
 WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, const BspFile& bsp,
@@ -937,6 +975,222 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
                                           bump_or(*batch.material), detail_or(*batch.material)};
         batch.bind_group = device.create_bind_group(*decal_pipelines_[0], *decal_sampler_, textures);
     }
+
+    // The map's breakable glass (func_breakable_surf): the drawn faces of
+    // each one's brush, with their materials' $crackmaterial (a face whose
+    // material names none takes the brush's first), and the translucent
+    // batch whose place the pieces take once it breaks.
+    for (const ModelInstance& inst : model_instances(bsp)) {
+        if (!inst.entity || entity_value(*inst.entity, "classname") != "func_breakable_surf") {
+            continue;
+        }
+        BrokenGlass glass;
+        glass.entity = static_cast<std::int32_t>(inst.entity - bsp.entities.data());
+        glass.origin = inst.origin;
+        const auto& model = bsp.models[inst.model];
+        const RenderMaterial* first_crack = nullptr;
+        for (std::int32_t i = 0; i < model.num_faces; ++i) {
+            const std::size_t f = static_cast<std::size_t>(model.first_face + i);
+            if (!face_drawn(bsp, bsp.faces[f])) {
+                continue;
+            }
+            const auto texdata = static_cast<std::size_t>(bsp.texinfos[bsp.faces[f].texinfo].texdata);
+            const RenderMaterial& mat = materials.material(bsp.texdatas[texdata].material);
+            if (mat.skip) {
+                continue;
+            }
+            const RenderMaterial* crack = mat.crack_material.empty() ? nullptr : &materials.material(mat.crack_material);
+            if (crack && (crack->missing || crack->skip)) {
+                crack = nullptr;
+            }
+            first_crack = first_crack ? first_crack : crack;
+            glass.faces.push_back({f, crack});
+        }
+        for (BrokenGlass::Face& face : glass.faces) {
+            face.crack = face.crack ? face.crack : first_crack;
+        }
+        std::erase_if(glass.faces, [](const BrokenGlass::Face& face) { return face.crack == nullptr; });
+        for (std::size_t b = 0; b < translucent_.size(); ++b) {
+            if (translucent_[b].entity_index == glass.entity) {
+                glass.batch = static_cast<std::int32_t>(b);
+                break;
+            }
+        }
+        glass_.push_back(std::move(glass));
+    }
+}
+
+WorldRenderer::BrokenGlass* WorldRenderer::find_glass(std::int32_t entity) {
+    for (BrokenGlass& g : glass_) {
+        if (g.entity == entity) {
+            return &g;
+        }
+    }
+    return nullptr;
+}
+
+bool WorldRenderer::broken_glass(std::int32_t entity) const {
+    return entity >= 0 && std::any_of(glass_.begin(), glass_.end(),
+                                      [&](const BrokenGlass& g) { return g.entity == entity && g.broken; });
+}
+
+void WorldRenderer::set_broken_glass(std::int32_t entity, const std::vector<GlassPiece>& pieces) {
+    BrokenGlass* glass = find_glass(entity);
+    if (!glass) {
+        return;
+    }
+    const BspFile& bsp = *dynamic_->bsp;
+    glass->broken = true;
+    glass->dirty = true;
+    glass->vertices.clear();
+    glass->indices.clear();
+    glass->draws.clear();
+    // The cubemap nearest its middle, for the cracked material's "env_cubemap".
+    formats::Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+    for (const GlassPiece& p : pieces) {
+        for (const auto& c : p.corners) {
+            for (std::size_t k = 0; k < 3; ++k) {
+                lo[k] = std::min(lo[k], c[k]);
+                hi[k] = std::max(hi[k], c[k]);
+            }
+        }
+    }
+    if (!pieces.empty()) {
+        glass->envmap = materials_->nearest_cubemap({(lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f});
+    }
+    // The pieces over each face, grouped by their material: one draw each.
+    std::vector<std::string> order;
+    for (const GlassPiece& p : pieces) {
+        if (std::find(order.begin(), order.end(), p.material) == order.end()) {
+            order.push_back(p.material);
+        }
+    }
+    for (const BrokenGlass::Face& face : glass->faces) {
+        const BspFace& f = bsp.faces[face.face];
+        const formats::BspTexInfo& ti = bsp.texinfos[f.texinfo];
+        float width = 1.0f, height = 1.0f;
+        if (ti.texdata >= 0 && static_cast<std::size_t>(ti.texdata) < bsp.texdatas.size()) {
+            const auto& td = bsp.texdatas[static_cast<std::size_t>(ti.texdata)];
+            width = td.width > 0 ? static_cast<float>(td.width) : 1.0f;
+            height = td.height > 0 ? static_cast<float>(td.height) : 1.0f;
+        }
+        formats::Vec3 normal = bsp.planes[f.plane].normal;
+        if (f.side != 0) {
+            normal = {-normal[0], -normal[1], -normal[2]};
+        }
+        for (const std::string& name : order) {
+            const RenderMaterial& piece_material = materials_->material(name);
+            if (piece_material.missing || !piece_material.base) {
+                continue;
+            }
+            BrokenGlass::Draw draw;
+            draw.first_index = static_cast<std::uint32_t>(glass->indices.size());
+            draw.piece = &piece_material;
+            draw.crack = face.crack;
+            for (const GlassPiece& p : pieces) {
+                if (p.material != name) {
+                    continue;
+                }
+                const auto base = static_cast<std::uint32_t>(glass->vertices.size());
+                for (std::size_t c = 0; c < 4; ++c) {
+                    Vertex v{};
+                    const formats::Vec3& at = p.corners[c];
+                    const formats::Vec3 local{at[0] - glass->origin[0], at[1] - glass->origin[1], at[2] - glass->origin[2]};
+                    std::copy(at.begin(), at.end(), v.position);
+                    v.uv[0] = p.uv[c][0];
+                    v.uv[1] = p.uv[c][1];
+                    // The face's lightmap at the corner, and its texture
+                    // coordinates there, for the crack texture.
+                    const auto& ls = ti.lightmap_vecs[0];
+                    const auto& lt = ti.lightmap_vecs[1];
+                    dynamic_->light(v, face.face,
+                                    {local[0] * ls[0] + local[1] * ls[1] + local[2] * ls[2] + ls[3] -
+                                         static_cast<float>(f.lightmap_mins[0]),
+                                     local[0] * lt[0] + local[1] * lt[1] + local[2] * lt[2] + lt[3] -
+                                         static_cast<float>(f.lightmap_mins[1])});
+                    const auto& ts = ti.texture_vecs[0];
+                    const auto& tt = ti.texture_vecs[1];
+                    v.tangent_s[0] = (local[0] * ts[0] + local[1] * ts[1] + local[2] * ts[2] + ts[3]) / width;
+                    v.tangent_s[1] = (local[0] * tt[0] + local[1] * tt[1] + local[2] * tt[2] + tt[3]) / height;
+                    std::copy(normal.begin(), normal.end(), v.normal);
+                    glass->vertices.push_back(v);
+                }
+                glass->indices.insert(glass->indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+            }
+            draw.index_count = static_cast<std::uint32_t>(glass->indices.size()) - draw.first_index;
+            if (draw.index_count > 0) {
+                glass->draws.push_back(draw);
+            }
+        }
+    }
+}
+
+void WorldRenderer::clear_broken_glass(std::int32_t entity) {
+    if (BrokenGlass* glass = find_glass(entity)) {
+        glass->broken = false;
+        glass->dirty = true;
+        glass->vertices.clear();
+        glass->indices.clear();
+        glass->draws.clear();
+    }
+}
+
+void WorldRenderer::draw_broken_glass(rhi::CommandList& cmd, BrokenGlass& glass) {
+    while (!glass.retired.empty() && translucent_passes_ - glass.retired.front().at > kGlassRetireAfter) {
+        glass.retired.pop_front();
+    }
+    if (glass.dirty) {
+        glass.dirty = false;
+        if (glass.vertices_buffer) {
+            glass.retired.push_back({std::move(glass.vertices_buffer), std::move(glass.indices_buffer), translucent_passes_});
+        }
+        if (!glass.vertices.empty()) {
+            glass.vertices_buffer = device_.create_buffer(
+                {glass.vertices.size() * sizeof(Vertex), rhi::BufferUsage::Vertex}, std::as_bytes(std::span(glass.vertices)));
+            glass.indices_buffer = device_.create_buffer(
+                {glass.indices.size() * sizeof(std::uint32_t), rhi::BufferUsage::Index}, std::as_bytes(std::span(glass.indices)));
+        }
+    }
+    if (!glass.vertices_buffer || glass.draws.empty()) {
+        return;
+    }
+    const WorldDrawSettings& settings = pass_.settings;
+    MaterialSystem& ms = *materials_;
+    const rhi::Pipeline& pipeline = *pipelines_[1][1]; // Alpha-blended, both sides ($nocull).
+    cmd.set_pipeline(pipeline);
+    cmd.bind_shader_data(pass_.data);
+    cmd.set_vertex_buffer(*glass.vertices_buffer);
+    cmd.set_index_buffer(*glass.indices_buffer);
+    for (const BrokenGlass::Draw& draw : glass.draws) {
+        const RenderMaterial& crack = *draw.crack;
+        const rhi::Texture* envmap = crack.envmap_nearest && glass.envmap ? glass.envmap : crack.envmap;
+        auto& group = glass_groups_[{draw.piece, draw.crack, envmap}];
+        if (!group) {
+            // The piece's texture is the base and the envmap's mask (the
+            // shader's t0 in both); the crack texture is the detail.
+            const rhi::Texture* textures[] = {draw.piece->base,
+                                              draw.piece->base,
+                                              lightmap_.get(),
+                                              envmap ? envmap : ms.black_cube(),
+                                              draw.piece->base,
+                                              ms.white(),
+                                              crack.detail ? crack.detail : ms.white()};
+            group = device_.create_bind_group(pipeline, *sampler_, textures);
+        }
+        PushConstants pc{};
+        std::memcpy(pc.mvp, pass_.view_projection.data(), sizeof(pc.mvp));
+        pc.light_scale = settings.light_scale;
+        pc.flags = kTranslucent | kShattered | (settings.fullbright ? kUnlit : 0) |
+                   (envmap && settings.envmaps
+                        ? kEnvmap | (static_cast<std::uint32_t>(RenderMaterial::EnvmapMask::Texture) << kEnvmapMaskShift)
+                        : 0);
+        pc.params_index = crack.params_index < pass_.rows ? crack.params_index : 0;
+        pc.opacity = 1.0f;
+        cmd.set_bind_group(*group);
+        cmd.push_constants(&pc, sizeof(pc));
+        cmd.draw_indexed(draw.index_count, draw.first_index);
+    }
+    pass_.bound = nullptr; // The next item binds its own pipeline and the world's buffers again.
 }
 
 WorldRenderer::~WorldRenderer() = default;
@@ -1317,6 +1571,11 @@ void WorldRenderer::draw_batch(rhi::CommandList& cmd, const Batch& batch, const 
     if ((batch.monitor >= 0 && !settings.draw_monitors) || batch.skybox != settings.skybox || hidden(batch)) {
         return;
     }
+    // Broken glass: its pieces are drawn in its brush's place (and the
+    // decals on it gone with it).
+    if (batch.entity_index >= 0 && !glass_.empty() && broken_glass(batch.entity_index)) {
+        return;
+    }
     const RenderMaterial& m = *batch.material;
     // An area portal window's brush: by the viewer's distance to its bounds.
     float opacity = 1.0f;
@@ -1526,6 +1785,7 @@ void WorldRenderer::begin_translucent(rhi::CommandList& cmd, const std::array<fl
     pass_.settings = settings;
     pass_.rows = build_shader_data(settings);
     pass_.bound = nullptr;
+    ++translucent_passes_;
     if (!vertices_) {
         return;
     }
@@ -1540,11 +1800,21 @@ void WorldRenderer::draw_translucent_item(rhi::CommandList& cmd, std::uint32_t i
     if (rebind) {
         pass_.bound = nullptr;
     }
+    const Batch& batch = translucent_[index];
+    if (batch.entity_index >= 0 && !glass_.empty()) {
+        BrokenGlass* glass = find_glass(batch.entity_index);
+        if (glass && glass->broken) {
+            if (glass->batch == static_cast<std::int32_t>(index) && batch.skybox == pass_.settings.skybox) {
+                draw_broken_glass(cmd, *glass);
+            }
+            return;
+        }
+    }
     if (!pass_.bound) {
         cmd.set_vertex_buffer(*vertices_);
         cmd.set_index_buffer(*indices_);
     }
-    draw_batch(cmd, translucent_[index], pass_.view_projection, pass_.settings, pass_.rows, pass_.bound, &pass_.data);
+    draw_batch(cmd, batch, pass_.view_projection, pass_.settings, pass_.rows, pass_.bound, &pass_.data);
 }
 
 void WorldRenderer::draw_water(rhi::CommandList& cmd, const std::array<float, 16>& vp,

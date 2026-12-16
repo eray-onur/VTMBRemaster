@@ -32,6 +32,13 @@ static const uint kEnvmapMaskShift = 9;
 static const uint kBump = 2048;
 static const uint kOpacityOnly = 16384; // Alpha is the opacity alone (an opaque material fading).
 static const uint kDetail = 8192; // $detail, at the untransformed coordinates times $detailscale.
+// A broken func_breakable_surf's pieces, drawn with its ShatteredGlass
+// $crackmaterial (stdshader_dx8.dll's psh/shatteredglass_envmap): the
+// piece's texture times the crack texture (the detail, at the brush's own
+// texture coordinates: the vertex's tangent_s) times 0.7 of the lightmap
+// and 0.3 of full light ($unlitfactor's default, 0.3), on encoded values;
+// its alpha times the crack's.
+static const uint kShattered = 32768;
 
 struct VSInput {
     [[vk::location(0)]] float3 position : POSITION;
@@ -123,7 +130,7 @@ VSOutput vs_main(VSInput input) {
     output.styles = input.styles;
     output.style_step = input.style_step;
     output.bump_step = input.bump_step;
-    output.bump_uv = input.uv;
+    output.bump_uv = (pc.flags & kShattered) ? input.tangent_s.xy : input.uv;
     output.tangent_s = tangent_s;
     output.tangent_t = tangent_t;
     return output;
@@ -325,7 +332,14 @@ float4 ps_main(VSOutput input) : SV_Target {
         color = lerp(color, albedo * material_param(3).rgb, base.a);
     }
     float3 encoded = to_gamma(color);
-    if (pc.flags & kDetail) {
+    float crack_alpha = 1.0;
+    if (pc.flags & kShattered) {
+        // lrp r1, c3 (0.3), c1 (0.5), t1 on the lightmap stored at half, then x2.
+        const float4 crack = detail.Sample(texture_sampler, input.bump_uv);
+        const float3 lit = pow(max(light, 0.0), 1.0 / 2.2) * 0.7 + 0.3;
+        encoded = saturate(to_gamma(albedo * tint.rgb) * crack.rgb * lit);
+        crack_alpha = crack.a;
+    } else if (pc.flags & kDetail) {
         encoded = apply_detail(encoded, detail.Sample(texture_sampler, input.bump_uv * material_param(7).y).rgb);
     }
     // The environment map is added after lighting (so dark rooms still shine),
@@ -345,6 +359,6 @@ float4 ps_main(VSOutput input) : SV_Target {
     // Additive surfaces fade out in fog; the rest blend towards its colour.
     const float3 result = (pc.flags & kAdditive) ? encoded * (1.0 - fog) : fogged(encoded, fog_color, fog);
     // Opaque materials drawn translucent (area portal windows) fade by opacity alone.
-    const float alpha = (pc.flags & kOpacityOnly) ? 1.0 : base.a * tint.a;
+    const float alpha = (pc.flags & kOpacityOnly) ? 1.0 : base.a * tint.a * crack_alpha;
     return float4(result, (pc.flags & kTranslucent) ? alpha * pc.opacity : 1.0);
 }

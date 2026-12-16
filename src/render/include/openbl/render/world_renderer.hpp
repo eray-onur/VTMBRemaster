@@ -18,6 +18,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -106,6 +107,15 @@ struct SkyCamera {
     std::uint16_t area = 0; // BSP area holding the skybox.
 };
 
+// A quad of a broken func_breakable_surf (game::broken_glass_pieces): its
+// corners in order (triangles 0 1 2 and 0 2 3), their texture coordinates,
+// and its material (models/brokenglass/glassbroken_*).
+struct GlassPiece {
+    std::array<formats::Vec3, 4> corners{};
+    std::array<std::array<float, 2>, 4> uv{};
+    std::string material;
+};
+
 // A func_monitor screen showing its point_camera's view.
 struct MonitorView {
     std::array<float, 3> origin{};  // Camera position.
@@ -157,6 +167,19 @@ public:
                    const std::optional<formats::Vec3>& facing = std::nullopt, std::int32_t entity = -1,
                    bool combat = false);
     std::size_t decal_count() const;
+    // A func_breakable_surf broken (`entity`: its map entity's index;
+    // docs/scripting/props.md#func_breakable_surf): its brush and the decals
+    // on it are drawn no more, but `pieces` in its place in the translucent
+    // pass, as C_BreakableSurface draws them over each drawn face of its
+    // brush (client.dll 0x100b7bb0) with the face material's $crackmaterial,
+    // a ShatteredGlass material (stdshader_dx8.dll 0x1000e270): each piece's
+    // texture times the crack texture at the face's own texture coordinates,
+    // lit by 0.7 of the face's lightmap and 0.3 of full light ($unlitfactor),
+    // and its envmap masked by the piece's texture. An empty list draws
+    // nothing. Not one of the map's func_breakable_surf: ignored.
+    void set_broken_glass(std::int32_t entity, const std::vector<GlassPiece>& pieces);
+    // Drawn whole again (a game loaded from before it broke).
+    void clear_broken_glass(std::int32_t entity);
     // cl_v_combat_effects for decals (engine.dll's R_DecalShoot, 0x20085350,
     // and its decal drawing, 0x20085dc1): off, a combat decal is not placed
     // (add_decal is still true where it would lie), and those placed go.
@@ -275,6 +298,13 @@ private:
     std::array<std::unique_ptr<rhi::Pipeline>, 2> decal_pipelines_; // [alpha, modulate]
     struct DynamicDecals; // add_decal's (world_renderer.cpp).
     std::unique_ptr<DynamicDecals> dynamic_;
+    struct BrokenGlass; // set_broken_glass's (world_renderer.cpp).
+    std::vector<BrokenGlass> glass_; // The map's func_breakable_surf.
+    BrokenGlass* find_glass(std::int32_t entity);
+    bool broken_glass(std::int32_t entity) const;
+    void draw_broken_glass(rhi::CommandList& cmd, BrokenGlass& glass);
+    std::map<std::array<const void*, 3>, std::unique_ptr<rhi::BindGroup>> glass_groups_; // Piece, crack, envmap.
+    std::uint64_t translucent_passes_ = 0; // begin_translucent's, for retiring broken glass's old buffers.
     bool combat_decals_ = true;
     MaterialSystem* materials_ = nullptr;
     void draw_dynamic_decals(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
