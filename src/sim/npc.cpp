@@ -1020,7 +1020,7 @@ void Npc::croucher_think(World& world) {
     if (rate != fire->rate_scale()) {
         char text[32];
         std::snprintf(text, sizeof text, "%.9g", rate);
-        world.fire_input(croucher_->fire, "SetRateScale", text, id(), id());
+        world.call_input(croucher_->fire, "SetRateScale", text, id(), id()); // A call, hidden or not.
     }
 }
 

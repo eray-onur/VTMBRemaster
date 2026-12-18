@@ -34,6 +34,7 @@ Entity::Entity(EntityId id, formats::BspEntityPairs keyvalues) : id_(id), keyval
     classname_ = std::string(value("classname"));
     targetname_ = std::string(value("targetname"));
     hidden_ = value("StartHidden") == "1";
+    script_hidden_ = hidden_; // StartHidden runs ScriptHide (0x100aafc8).
     const std::string_view model = value("model");
     if (model.size() > 4 && iequals(model.substr(model.size() - 4), ".mdl")) {
         skin_ = static_cast<std::int32_t>(number("skin"));
@@ -267,6 +268,7 @@ void Entity::restore(World& world, const SavedFields& saved) {
         }
     }
     const bool hidden = saved_int(saved, "m_bScriptHidden") != 0;
+    script_hidden_ = hidden;
     if (hidden != hidden_) {
         set_hidden(hidden);
         world.touch();
@@ -304,9 +306,28 @@ std::vector<std::string> split(std::string_view text, char sep) {
 
 } // namespace
 
+void Entity::show(World& world, bool shown, bool script) {
+    if (shown) {
+        ++unhides_;
+        script_hidden_ = false;
+    } else if (script) {
+        script_hidden_ = true;
+    }
+    if (hidden_ == shown) {
+        hidden_ = !shown;
+        world.touch();
+        if (shown) {
+            world.note_moved(id_); // Shown, an NPC touches what it stands in.
+        }
+    }
+}
+
 void Entity::save_state(formats::KvNode& out) const {
     if (hidden_ != initial_hidden_) {
         formats::add_value(out, "hidden", hidden_ ? "1" : "0");
+    }
+    if (script_hidden_ != initial_script_hidden_) {
+        formats::add_value(out, "script_hidden", script_hidden_ ? "1" : "0");
     }
     if (removed_) {
         formats::add_value(out, "removed", "1");
@@ -404,6 +425,10 @@ void Entity::load_state(World& world, const formats::KvNode& in) {
     if (const std::string_view hidden = formats::value_of(in, "hidden"); !hidden.empty()) {
         hidden_ = hidden == "1";
     }
+    if (const std::string_view hidden = formats::value_of(in, "script_hidden"); !hidden.empty()) {
+        script_hidden_ = hidden == "1";
+    }
+    script_hidden_ = script_hidden_ && hidden_; // Saves made before it was kept: shown, not refusing.
     fake_silence_ = formats::value_of(in, "fake_silence") == "1";
     sound_override_ = std::string(formats::value_of(in, "sound_override"));
     skin_ = static_cast<std::int32_t>(formats::number_of(in, "skin", skin_));
@@ -511,15 +536,12 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
         // player's last 10 s of combat in the original; OpenBL has no such
         // timers yet.
         //
-        // A hidden one starts none. The input only sets the NPC's schedule
-        // (SCHED_TROIKA_START_PLAYER_DIALOG, 0x6d), which its think runs,
-        // and ScriptHide takes the think away (CBaseEntity::ScriptHide,
-        // 0x100a8710: ThinkSet(NULL), next think FLT_MAX; StartHidden hides
-        // the same way). hw_luckystar_1's Skelter-force_dialog_trigger, on
-        // the motel's upper floor, sends it to Damsel on every visit, and
-        // she stays hidden until the endgame. The schedule stays set in the
-        // original, and might still run once ScriptUnhide gives the think
-        // back; OpenBL drops the request
+        // A hidden one starts none: it never gets the input
+        // (CBaseEntity::AcceptInput drops all but ScriptUnhide for the
+        // hidden; World::fire_input). hw_luckystar_1's
+        // Skelter-force_dialog_trigger, on the motel's upper floor, sends
+        // it to Damsel on every visit, and she stays hidden until the
+        // endgame. Kept for calls that skip that check
         // (docs/formats/dialogue.md#talkers-inputs-and-outputs).
         if (talks() && !hidden()) {
             world.request_dialogue(id_, static_cast<float>(std::atof(std::string(parameter).c_str())),
@@ -583,17 +605,7 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
         return true;
     }
     if (iequals(name, "ScriptHide") || iequals(name, "ScriptUnhide")) {
-        const bool hide = iequals(name, "ScriptHide");
-        if (!hide) {
-            ++unhides_;
-        }
-        if (hidden_ != hide) {
-            hidden_ = hide;
-            world.touch();
-            if (!hide) {
-                world.note_moved(id_); // Shown, an NPC touches what it stands in.
-            }
-        }
+        show(world, iequals(name, "ScriptUnhide"));
         return true;
     }
     for (int n = 1; n <= 4; ++n) {

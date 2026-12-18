@@ -112,6 +112,7 @@ std::unique_ptr<Entity> World::make_entity(EntityId id, formats::BspEntityPairs 
     }
     // What saves compare against (its class may have changed them).
     e->initial_hidden_ = e->hidden_;
+    e->initial_script_hidden_ = e->script_hidden_;
     e->initial_skin_ = e->skin_;
     e->initial_body_ = e->body_;
     stats_.outputs += e->output_count();
@@ -249,7 +250,7 @@ void World::save_state(formats::KvNode& out) const {
     auto queue = events_;
     while (!queue.empty()) {
         const Event& e = queue.top();
-        formats::KvNode& ev = formats::add_block(events, e.script ? "script" : "input");
+        formats::KvNode& ev = formats::add_block(events, e.script ? "script" : e.direct ? "direct_input" : "input");
         formats::add_number(ev, "time", e.time);
         formats::add_number(ev, "order", static_cast<double>(e.order));
         formats::add_value(ev, "target", e.target);
@@ -489,7 +490,8 @@ void World::load_state(const formats::KvNode& in) {
                                std::string(formats::value_of(ev, "input")),
                                std::string(formats::value_of(ev, "parameter")),
                                static_cast<EntityId>(formats::number_of(ev, "activator", kNoEntity)),
-                               static_cast<EntityId>(formats::number_of(ev, "caller", kNoEntity))});
+                               static_cast<EntityId>(formats::number_of(ev, "caller", kNoEntity)),
+                               ev.key == "direct_input"});
         }
     }
     for (std::size_t i = 0; i < entities_.size(); ++i) {
@@ -787,6 +789,12 @@ void World::queue_input(std::string_view target, std::string_view input, std::st
                   std::string(parameter), activator, caller});
 }
 
+void World::queue_direct_input(std::string_view target, std::string_view input, std::string_view parameter,
+                               double delay, EntityId activator, EntityId caller) {
+    events_.push({time_ + std::max(delay, 0.0), next_order_++, false, std::string(target), std::string(input),
+                  std::string(parameter), activator, caller, true});
+}
+
 void World::queue_script(std::string_view statement, double delay, const ScriptContext& context) {
     events_.push({time_ + std::max(delay, 0.0), next_order_++, true, {}, std::string(statement), {},
                   context.activator, context.caller});
@@ -821,17 +829,44 @@ void World::deliver(const Event& event) {
         trace_({time_, false, kNoEntity, event.target, event.input, event.parameter, event.caller, false});
     }
     for (EntityId id : targets) {
-        fire_input(id, event.input, event.parameter, event.activator, event.caller, event.target);
+        send_input(id, event.input, event.parameter, event.activator, event.caller, event.target, !event.direct);
     }
 }
 
 bool World::fire_input(EntityId target, std::string_view input, std::string_view parameter, EntityId activator,
                        EntityId caller, std::string_view named) {
+    return send_input(target, input, parameter, activator, caller, named, true);
+}
+
+bool World::call_input(EntityId target, std::string_view input, std::string_view parameter, EntityId activator,
+                       EntityId caller, std::string_view named) {
+    return send_input(target, input, parameter, activator, caller, named, false);
+}
+
+bool World::send_input(EntityId target, std::string_view input, std::string_view parameter, EntityId activator,
+                       EntityId caller, std::string_view named, bool accept) {
     Entity* e = entity(target);
     if (!e || e->removed()) {
         return false;
     }
     ++stats_.inputs;
+    // CBaseEntity::AcceptInput (0x100abc90) asks first whether the entity is
+    // hidden (0x100b5190: m_bScriptHidden, +0xf4) and, if so, drops all but
+    // ScriptUnhide: Q_strnicmp(input, "ScriptUnhide", strlen(input)), so
+    // without case, and a shorter name ScriptUnhide begins with passes too.
+    // la_hub_1's doors into the Ventrue tower send ChangeNow to both
+    // trig_LA_to_1 and the endgame's trig_LA_to_1b, hidden until then.
+    constexpr std::string_view kUnhide = "ScriptUnhide";
+    const bool unhide = input.size() <= kUnhide.size() && iequals(input, kUnhide.substr(0, input.size()));
+    if (accept && e->script_hidden() && !unhide) {
+        if (trace_) {
+            TraceEntry t{time_, false, target, named.empty() ? std::string_view(e->targetname()) : named, input,
+                         parameter, caller, true};
+            t.ignored = true;
+            trace_(t);
+        }
+        return true;
+    }
     // Made physical by phys_convert: a simple physics object now, with the
     // inputs every entity has (its own class's are gone).
     const bool handled = converted(target)
@@ -881,6 +916,9 @@ EntityId World::create_player_controller() {
     pairs.emplace_back("spawnflags", "4");
     pairs.emplace_back("StartHidden", "1");
     controller_ = create(std::move(pairs));
+    // Not drawn, but not ScriptHidden: it takes the scripts' inputs
+    // (sm_hub_1's !playercontroller,SetBodyAsCameraTarget).
+    entities_[controller_]->script_hidden_ = false;
     spawn(controller_);
     // The player stands where it stood, still: its commands are dropped from
     // now on, so a run would never end.

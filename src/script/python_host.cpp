@@ -896,7 +896,8 @@ int entity_setattr(PyObject* self, char* name, PyObject* value) {
         return -1;
     }
     if (std::strcmp(name, "skin") == 0 && e->skin() >= 0) {
-        g_host->world->fire_input(e->id(), "Skin", *text, sim::kNoEntity, sim::kNoEntity);
+        // A field set, not an input: a hidden entity's skin changes too.
+        g_host->world->call_input(e->id(), "Skin", *text, sim::kNoEntity, sim::kNoEntity);
     } else {
         e->set_value(name, *text);
     }
@@ -1261,7 +1262,10 @@ PyObject* vampire_ChangeMap(PyObject*, PyObject* args) {
     // the delay, kept within 0.1 and 10 s, and the map changes when it has.
     delay = std::clamp(delay, 0.1, 10.0);
     world->fade_out(static_cast<float>(delay));
-    world->queue_input(trigger, "ChangeLevel", landmark, delay, sim::kNoEntity, sim::kNoEntity);
+    // Then the player finds the trigger by name and calls its ChangeLevelNow
+    // (0x1023cb8b), not an input: a hidden one changes the level too.
+    // sp_theatre's tutorial_change and sp_ninesintro's trig_to_LA are.
+    world->queue_direct_input(trigger, "ChangeLevel", landmark, delay, sim::kNoEntity, sim::kNoEntity);
     return none();
 }
 

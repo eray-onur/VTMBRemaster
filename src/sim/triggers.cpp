@@ -366,7 +366,10 @@ private:
 // (284 of 331) turns touching off: those are fired, never used (the player
 // cannot use a trigger): doors to other maps send ChangeNow as they open
 // (OnFullyOpen), scripts' ChangeMap ChangeLevel, the cab's and the sewers'
-// maps theirs. Hidden ones (StartHidden) wait for ScriptUnhide.
+// maps theirs. Hidden ones (StartHidden) are not touched, and take neither
+// ChangeNow nor ChangeLevel until ScriptUnhide (World::fire_input, as
+// CBaseEntity::AcceptInput): la_hub_1's tower doors fire both theirs, the
+// endgame's hidden. ChangeMap's reaches them all the same (a call).
 class TriggerChangeLevel final : public Trigger {
 public:
     using Trigger::Trigger;

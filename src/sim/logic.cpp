@@ -541,6 +541,12 @@ public:
         fleshpile_ = iequals(classname(), "npc_maker_fleshpile");
         enabled_ = value("Flag_StartDisabled") != "1";
         left_ = static_cast<int>(number("MaxNPCCount", 1.0f));
+        // Its StartHidden is its children's: it still takes Spawn, Enable and
+        // the rest (World::fire_input). The maps need it: sp_tutorial_1's
+        // disc2_maker and disc3_maker, la_ventruetower_1b's floor_2_spawner_2
+        // and _3. Why the original's maker is not refused (it is a Troika NPC,
+        // its ScriptHide 0x102c1ce0) was not read.
+        set_script_hidden(false);
     }
     void spawn(World& world) override {
         Entity::spawn(world);

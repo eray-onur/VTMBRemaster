@@ -1236,3 +1236,46 @@ TEST_CASE("Session: Mercurio's door leads to his apartment, and back to the hub"
     }
     CHECK(session.map() == "sm_hub_1");
 }
+
+// la_hub_1's two doors into the Ventrue tower open together, and each sends
+// ChangeNow to both trig_LA_to_1 (the lobby) and trig_LA_to_1b (the endgame's
+// lobby, with its SWAT), the right one's to trig_LA_to_1b first. That one is
+// hidden until the endgame, and a hidden entity takes no input but
+// ScriptUnhide (CBaseEntity::AcceptInput, vampire.dll 0x100abc90). OpenBL
+// delivered it, so the player always walked into la_ventruetower_1b.
+TEST_CASE("Level changes: la_hub_1's doors into the Ventrue tower lead to its lobby, not the endgame's hidden one") {
+    auto game = test::game_dir();
+    if (!game) {
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    for (const char* name : {"VentrueTowerdrr", "VentrueTowerdrl"}) {
+        CAPTURE(name);
+        game::Session session(gfs, {});
+        session.start("la_hub_1");
+        sim::World& hub = session.world();
+        REQUIRE(hub.entity(hub.find("trig_LA_to_1b").front())->script_hidden());
+        hub.fire_input(hub.find(name).front(), "Open", "", hub.player()->id(), hub.player()->id());
+        for (int i = 0; i < 60 && session.map() == "la_hub_1"; ++i) {
+            session.advance(0.1);
+        }
+        CHECK(session.map() == "la_ventruetower_1");
+    }
+
+    // The sewer manhole's endgame way in, trigger_ventrue_combat: refused
+    // while hidden (but handled, as the original's), taken once shown.
+    game::Session session(gfs, {});
+    session.start("la_hub_1");
+    sim::World& hub = session.world();
+    const EntityId endgame = hub.find("trigger_ventrue_combat").front();
+    REQUIRE(hub.entity(endgame)->script_hidden());
+    CHECK(hub.fire_input(endgame, "ChangeNow", "", hub.player()->id(), kNoEntity));
+    CHECK_FALSE(hub.take_level_change());
+    CHECK(hub.fire_input(endgame, "scriptunhide", "", kNoEntity, kNoEntity)); // Without case.
+    CHECK_FALSE(hub.entity(endgame)->script_hidden());
+    CHECK_FALSE(hub.entity(endgame)->hidden());
+    hub.fire_input(endgame, "ChangeNow", "", hub.player()->id(), kNoEntity);
+    const auto change = hub.take_level_change();
+    REQUIRE(change);
+    CHECK(change->map == "la_ventruetower_1b");
+}

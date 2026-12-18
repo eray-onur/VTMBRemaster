@@ -138,7 +138,7 @@ void Zombies::make_corpse(sim::World& world, sim::EntityId id, Zombie& z, float 
                                               {"skin", std::to_string(std::max(e->skin(), 0))},
                                               {"corpse_sequence", z.death}});
     world.spawn(corpse);
-    world.fire_input(id, "ScriptHide", "", id, id);
+    e->show(world, false, false); // Not ScriptHidden.
     z.remove_at = time + kCorpseRemove;
 }
 

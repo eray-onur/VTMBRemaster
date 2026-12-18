@@ -128,6 +128,7 @@ struct TraceEntry {
     std::string_view parameter;
     EntityId caller = kNoEntity;
     bool handled = false;        // Some class or common input understood it.
+    bool ignored = false;        // Dropped: its entity is hidden (World::fire_input).
 };
 
 // A level change an entity asked for (trigger_changelevel): the map, the
@@ -702,11 +703,24 @@ public:
     // NPC: nobody when there is none).
     void queue_input(std::string_view target, std::string_view input, std::string_view parameter, double delay,
                      EntityId activator, EntityId caller);
+    // As queue_input, delivered through call_input: what the original does
+    // to the entity directly, not as an input (scripts' ChangeMap).
+    void queue_direct_input(std::string_view target, std::string_view input, std::string_view parameter,
+                            double delay, EntityId activator, EntityId caller);
     // Delivers `input` to one entity now (scripts calling inputs as methods);
     // the outputs it fires are queued as usual. False if neither its class
     // nor the common inputs understood it, or the entity is gone. `named`:
     // how the sender named it, for the trace (default: its targetname).
+    //
+    // CBaseEntity::AcceptInput's (vampire.dll 0x100abc90), which the map's
+    // I/O and the scripts' input methods go through: a hidden entity
+    // (Entity::script_hidden: ScriptHide, StartHidden) takes no input but ScriptUnhide. The rest
+    // are dropped, counting as handled ("IGNORED by ScriptHidden() entity").
     bool fire_input(EntityId target, std::string_view input, std::string_view parameter, EntityId activator,
+                    EntityId caller, std::string_view named = {});
+    // fire_input without the hidden entity's refusal: for what the original
+    // does to an entity by calling its class directly.
+    bool call_input(EntityId target, std::string_view input, std::string_view parameter, EntityId activator,
                     EntityId caller, std::string_view named = {});
     // Queues a Python statement for the script host, after `delay` seconds.
     void queue_script(std::string_view statement, double delay, const ScriptContext& context);
@@ -1070,6 +1084,7 @@ private:
         std::string parameter;
         EntityId activator;
         EntityId caller;
+        bool direct = false; // Delivered through call_input (queue_direct_input).
     };
     struct Later {
         bool operator()(const Event& a, const Event& b) const {
@@ -1078,6 +1093,9 @@ private:
     };
     std::vector<EntityId> resolve(std::string_view target, EntityId activator, EntityId caller) const;
     void deliver(const Event& event);
+    // fire_input (accept: the hidden entity's refusal) and call_input.
+    bool send_input(EntityId target, std::string_view input, std::string_view parameter, EntityId activator,
+                    EntityId caller, std::string_view named, bool accept);
     // fire false: only notes which doors to other maps the player stands in.
     void touch_volumes(bool fire);
     // A map entity's object: its class's, or a plain Entity.

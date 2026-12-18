@@ -394,7 +394,7 @@ void ChangBrothers::run(sim::World& world, NpcActions& actions, NpcCombat& comba
         b.faced_since = time;
         b.target = *node;
         b.last_target = *node;
-        world.fire_input(b.id, "ScriptHide", "", sim::kNoEntity, sim::kNoEntity);
+        e.show(world, false, false); // Not ScriptHidden: map inputs still reach him.
         e.place(world, *node, b.plan == Plan::United && centre_ ? yaw_to(*node, *centre_) : yaw_to(*node, feet));
         actions.stop(world, b.id);
         b.phase = Phase::Vanished;

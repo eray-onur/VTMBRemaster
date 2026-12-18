@@ -261,7 +261,8 @@ TEST_CASE("Python host: scripts find entities, call their inputs and read their 
   "health" "25" "origin" "1 2 3" "angles" "0 90 0" }
 { "classname" "info_target" "targetname" "spot" }
 { "classname" "info_target" "targetname" "spot" }
-{ "classname" "trigger_changelevel" "targetname" "trig" "map" "other_map" "landmark" "door" "spawnflags" "2" }
+{ "classname" "trigger_changelevel" "targetname" "trig" "map" "other_map" "landmark" "door" "spawnflags" "2"
+  "StartHidden" "1" }
 )");
     sim::World world(bsp, &host);
     host.bind(&world);
@@ -329,7 +330,12 @@ TEST_CASE("Python host: scripts find entities, call their inputs and read their 
     CHECK(host.eval("Find('made').GetOrigin()") == "(4.0, 5.0, 6.0)");
 
     // ChangeMap: the named trigger_changelevel, after the delay, to its map,
-    // arriving at the landmark the script names.
+    // arriving at the landmark the script names. Hidden, it still goes (the
+    // player calls its ChangeLevelNow; sp_theatre's tutorial_change is), where
+    // the input refuses.
+    CHECK(host.exec("Find('trig').ChangeLevel('land')"));
+    world.advance(0.0);
+    CHECK_FALSE(world.take_level_change());
     CHECK(host.exec("ChangeMap(2.5, 'land', 'trig')"));
     world.advance(2.0);
     CHECK_FALSE(world.take_level_change());

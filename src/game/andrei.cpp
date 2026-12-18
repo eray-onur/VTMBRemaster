@@ -613,7 +613,9 @@ void Andrei::begin(sim::World& world, NpcActions& actions, NpcCombat& combat, co
             fail(world, actions, combat, player, b, false, time, rng);
             return;
         }
-        world.fire_input(b.id, "ScriptHide", "", b.id, b.id);
+        if (sim::Entity* gone = world.entity(b.id)) {
+            gone->show(world, false, false); // Not ScriptHidden: map inputs still reach him.
+        }
         b.until = time + kTeleportWait + std::uniform_real_distribution<float>(0.0f, kTeleportWait)(rng);
         say(world, b, "vanishes");
         return;
@@ -1078,7 +1080,9 @@ void Andrei::run(sim::World& world, NpcActions& actions, NpcCombat& combat, cons
                 voice(world, b, "dive_in_splash.wav");
             }
             if (time >= b.until) {
-                world.fire_input(b.id, "ScriptHide", "", b.id, b.id);
+                if (sim::Entity* gone = world.entity(b.id)) {
+                    gone->show(world, false, false); // Not ScriptHidden.
+                }
                 b.until = time + kDiveWait;
                 b.step = 2;
             }

@@ -1876,7 +1876,10 @@ int cmd_sim(const std::vector<std::string_view>& all_args) {
                 std::cout << "(" << t.parameter << ")";
             }
             std::cout << "   [from " << describe(t.caller) << "]"
-                      << (t.handled || t.entity == sim::kNoEntity ? "" : "  UNHANDLED") << "\n";
+                      << (t.ignored                                 ? "  IGNORED (hidden)"
+                          : t.handled || t.entity == sim::kNoEntity ? ""
+                                                                    : "  UNHANDLED")
+                      << "\n";
         });
     };
     game::Session session(gfs, options);

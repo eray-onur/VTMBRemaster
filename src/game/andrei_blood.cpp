@@ -146,7 +146,11 @@ void AndreiBlood::hide(sim::World& world, Blood& b, bool hidden) {
         return;
     }
     b.shown = !hidden;
-    world.fire_input(b.id, hidden ? "ScriptHide" : "ScriptUnhide", "", b.id, b.id);
+    if (!hidden) {
+        world.fire_input(b.id, "ScriptUnhide", "", b.id, b.id);
+    } else if (sim::Entity* e = world.entity(b.id)) {
+        e->show(world, false, false); // Not ScriptHidden: map inputs still reach it.
+    }
 }
 
 AndreiBlood::Sched AndreiBlood::select(sim::World& world, const Blood& b) const {

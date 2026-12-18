@@ -61,6 +61,17 @@ public:
 
     // Hidden entities are not drawn ("StartHidden", ScriptHide / ScriptUnhide).
     bool hidden() const { return hidden_; }
+    // The original's m_bScriptHidden (+0xf4): hidden by StartHidden or a
+    // ScriptHide, so it takes no input but ScriptUnhide (World::fire_input).
+    // Never without hidden(); hidden() is also OpenBL's own undrawn states
+    // (an env_sprite turned off, the player's controller, the stand-ins
+    // show(..., false) makes).
+    bool script_hidden() const { return script_hidden_; }
+    // Hides or shows it, as ScriptHide and ScriptUnhide do. Hiding with
+    // `script` false leaves m_bScriptHidden as it was: OpenBL's stand-in
+    // for a vanishing the original does otherwise (Andrei's and the Chang
+    // brothers' teleports, a zombie's corpse).
+    void show(World& world, bool shown, bool script = true);
     // How many times ScriptUnhide has reached it (CBaseEntity::Unhide, which
     // clears EF_NODRAW whatever set it: a zombie not yet out of the ground).
     std::uint32_t unhides() const { return unhides_; }
@@ -280,6 +291,7 @@ public:
 protected:
     void set_next_think(std::optional<double> time) { next_think_ = time; }
     void set_hidden(bool hidden) { hidden_ = hidden; }
+    void set_script_hidden(bool hidden) { script_hidden_ = hidden && hidden_; }
     void set_skin(World& world, std::int32_t skin);
     void set_body(World& world, std::int32_t body);
     void set_motion(World& world, std::optional<Transform> motion);
@@ -299,6 +311,7 @@ private:
     std::vector<Connection> outputs_;
     std::optional<double> next_think_;
     bool hidden_ = false;
+    bool script_hidden_ = false;
     std::uint32_t unhides_ = 0;
     bool fake_silence_ = false;
     std::string sound_override_; // m_iszScriptedSoundOverrideEnt: a name.
@@ -310,6 +323,7 @@ private:
     EntityId parent_ = kNoEntity;
     bool spawned_ = false;
     bool initial_hidden_ = false; // As the world made it.
+    bool initial_script_hidden_ = false;
     std::int32_t initial_skin_ = -1;
     std::int32_t initial_body_ = 0;
     bool keyvalues_changed_ = false; // Since the map (or create) made it.
