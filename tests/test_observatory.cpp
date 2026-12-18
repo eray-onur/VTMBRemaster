@@ -399,14 +399,19 @@ TEST_CASE("Werewolf: unseen by the player for 4 s it teleports out, and in again
     UserCommand away;
     away.yaw = 0.0f; // Along +x, away from the werewolf.
     player.move(w, away, 0.01f);
-    bool out = false, in = false;
+    bool out = false, in = false, gone = true;
     for (int i = 0; i < 400 && !(out && in); ++i) {
         step(0.05f);
         out = out || werewolf.doing(wolf) == game::Werewolf::Doing::Out;
+        if (werewolf.doing(wolf) == game::Werewolf::Doing::Out) {
+            // Out, it is not drawn (CBaseEntity::Hide), yet takes inputs.
+            gone = gone && w.entity(wolf)->hidden() && !w.entity(wolf)->script_hidden();
+        }
         in = in || (out && werewolf.doing(wolf) != game::Werewolf::Doing::Out && !w.entity(wolf)->hidden());
         player.move(w, away, 0.01f);
     }
     CHECK(out);
+    CHECK(gone);
     CHECK(in);
 }
 

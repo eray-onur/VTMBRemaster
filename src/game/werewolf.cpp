@@ -650,7 +650,11 @@ void Werewolf::teleport_out(sim::World& world, NpcActions& actions, sim::EntityI
     w.doing = Doing::Out;
     actions.stop(world, id);
     e->set_value("small_hull", "0");
-    e->input(world, "ScriptHide", "", id, id);
+    // CBaseEntity::Hide (0x1009d2a0, the virtual 0x108): EF_NODRAW, not
+    // m_bScriptHidden, so the map's inputs still reach it. (Until 2026-12-18
+    // OpenBL sent itself ScriptHide through its class's input alone, which
+    // has none: it never vanished.)
+    e->show(world, false, false);
     clear_zone_word(world);
     e->fire_output(world, "OnTeleportOut", id);
     say(*e, "teleports out");
@@ -928,7 +932,11 @@ std::vector<NpcBlow> Werewolf::update(sim::World& world, NpcActions& actions, si
                 if (h) {
                     w.out = false;
                     e->place(world, ground_point(world, id, h->position()), hint_yaw(*h));
-                    e->input(world, "ScriptUnhide", "", id, id);
+                    // CBaseEntity::Unhide (0x1009d380, the virtual 0x10c):
+                    // EF_NODRAW cleared; a ScriptHidden one stays hidden.
+                    if (!e->script_hidden()) {
+                        e->show(world, true);
+                    }
                     w.last_seen = time;
                     e->fire_output(world, "OnTeleportIn", id);
                     say(*e, "teleports in at " + name_of(*h));
