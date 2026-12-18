@@ -570,6 +570,59 @@ TEST_CASE("Dialogue integration: an NPC starting a conversation walks up to the 
     CHECK(waited == doctest::Approx(game::Session::kApproachStall).epsilon(0.1));
 }
 
+// The Grout mansion's gate: MingStartDialog (OnMapLoad) puts the player by
+// the gate and, 2 s in, sends Ming Xiao, as Nines, StartPlayerDialog 9999
+// from the top of the path, some 380 units up it. He walks down to them
+// before he talks.
+TEST_CASE("Dialogue integration: Nines walks down the Grout mansion's path to the player before he talks") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.set_walk_ups(true);
+    session.start("la_malkavian_1");
+    sim::World& world = session.world();
+    const sim::EntityId nines = world.find_by_name("MingXiao2").front();
+    for (int i = 0; i < 25 && !session.approach() && !session.dialogue(); ++i) {
+        session.advance(0.1);
+    }
+    REQUIRE_FALSE(session.dialogue());
+    REQUIRE(session.approach());
+    CHECK(session.approach()->npc == nines);
+    const auto graph = game::NavGraph::load(fs, "la_malkavian_1");
+    REQUIRE(graph);
+    sim::Entity& e = *world.entity(nines);
+    const formats::Vec3 goal = session.approach()->goal;
+    const float reach = session.approach_reach();
+    // The player stands inside the monster clip across the gate: the graph
+    // finds them all the same (NavGraph::clear).
+    CHECK(graph->path(world, nines, e.position(), goal).size() > 0);
+    game::NpcActions actions(fs);
+    game::NpcWalk walk;
+    float t = 0.0f;
+    bool lost = false;
+    for (int i = 0; i < 60 * 30 && !session.dialogue(); ++i) {
+        t += 1.0f / 60.0f;
+        if (session.approach()) {
+            const auto there = game::npc_walk_to(world, actions, &*graph, e, walk, session.approach()->goal,
+                                                 "ACT_RUN_RELAXED", session.approach_reach(), t, 1.0f / 60.0f);
+            if (!there || *there) {
+                lost = !there;
+                session.end_approach();
+            }
+        }
+        actions.update(world, t);
+        session.advance(1.0 / 60.0);
+    }
+    REQUIRE(session.dialogue());
+    CHECK_FALSE(lost); // Arrived, not given up on.
+    const formats::Vec3 now = e.position();
+    CHECK(std::hypot(now[0] - goal[0], now[1] - goal[1]) <= reach + 1.0f); // Down the path, by the player.
+    CHECK(t > 1.0f);
+}
+
 // The motel's upper floor before the endgame: Skelter-force_dialog_trigger
 // sends Damsel StartPlayerDialog, and she is hidden until the Anarchs are
 // there (docs/formats/dialogue.md#talkers-inputs-and-outputs).

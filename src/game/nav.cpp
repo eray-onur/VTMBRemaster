@@ -227,8 +227,48 @@ bool NavGraph::clear(const sim::World& world, sim::EntityId id, const formats::V
     const sim::Entity* e = world.entity(id);
     const sim::NpcHull hull = e ? sim::npc_hull(*e) : sim::npc_hull(std::string_view());
     constexpr float kStep = 18.0f, kEvery = 32.0f, kDrop = 128.0f;
+    // Starting inside monster clip, the brushes that stop NPCs alone, is no
+    // reason it cannot go. The original's AI asks only whether its traces
+    // got all the way, and one that starts inside a brush and gets out of
+    // it has met nothing (Source's trace: start solid, its fraction whole):
+    // so its nearest node to a place (CAI_Network::NearestNodeToNPCAtPoint,
+    // vampire.dll 0x102f3c10) is one the line from there to it, mask
+    // 0x202400b, reaches whole (0x102f39a0), start solid or not.
+    // la_malkavian_1's point_teleport (MingDialogPlayerTeleport) puts the
+    // player inside the clip across the mansion's gate, and Nines walks
+    // down the path to them (StartPlayerDialog). So a trace that starts
+    // solid where `from` is inside clip is taken again without it: floors
+    // are found through that clip, and a sweep is stopped only by what it
+    // meets on the way or by starting inside anything else. (Asked only of
+    // a trace that starts solid: this runs for every walker's look.)
+    std::optional<bool> clip;
+    const auto in_clip = [&] {
+        if (!clip) {
+            clip = world.trace({from[0], from[1], from[2] + 2.0f}, {from[0], from[1], from[2] + 1.0f}, {0, 0, 0},
+                               {0, 0, 0}, sim::contents::MonsterClip, id)
+                       .start_solid;
+        }
+        return *clip;
+    };
+    const auto sweep = [&](const formats::Vec3& a, const formats::Vec3& b, const formats::Vec3& mins,
+                           const formats::Vec3& maxs) {
+        sim::Trace t = world.trace(a, b, mins, maxs, kMask, id);
+        if (t.start_solid && in_clip()) {
+            t = world.trace(a, b, mins, maxs, kMask & ~sim::contents::MonsterClip, id);
+        }
+        return t;
+    };
+    // Stopped on the way, or by starting inside something other than clip.
+    const auto stopped = [&](const formats::Vec3& a, const formats::Vec3& b) {
+        const sim::Trace t = world.trace(a, b, hull.mins, hull.maxs, kMask, id);
+        if (t.fraction < 1.0f || !t.start_solid) {
+            return t.fraction < 1.0f;
+        }
+        return !in_clip() ||
+               world.trace(a, b, hull.mins, hull.maxs, kMask & ~sim::contents::MonsterClip, id).start_solid;
+    };
     const auto floor_under = [&](float x, float y, float top, float bottom) -> std::optional<float> {
-        const sim::Trace down = world.trace({x, y, top}, {x, y, bottom}, {0, 0, 0}, {0, 0, 0}, kMask, id);
+        const sim::Trace down = sweep({x, y, top}, {x, y, bottom}, {0, 0, 0}, {0, 0, 0});
         return !down.start_solid && down.fraction < 1.0f ? std::optional(down.end[2]) : std::nullopt;
     };
     // The floors under both ends. Nodes hover some 25 to 40 units above
@@ -238,8 +278,8 @@ bool NavGraph::clear(const sim::World& world, sim::EntityId id, const formats::V
     // where its hull rests: a box can rest on an edge (a rat on a ledge's
     // corner) with a drop under its middle.
     const auto start = [&]() -> std::optional<float> {
-        const sim::Trace down = world.trace({from[0], from[1], from[2] + 1.0f}, {from[0], from[1], from[2] - kDrop},
-                                            hull.mins, hull.maxs, kMask, id);
+        const sim::Trace down =
+            sweep({from[0], from[1], from[2] + 1.0f}, {from[0], from[1], from[2] - kDrop}, hull.mins, hull.maxs);
         if (down.start_solid) {
             return floor_under(from[0], from[1], from[2] + kLift, from[2] - kDrop);
         }
@@ -252,20 +292,16 @@ bool NavGraph::clear(const sim::World& world, sim::EntityId id, const formats::V
     // probe steps up, CAI_MoveProbe::TestGroundMove), so steps and slopes do
     // not stop it.
     float lift = kLift;
-    if (const sim::Trace up = world.trace({from[0], from[1], z0}, {from[0], from[1], z0 + kLift}, hull.mins, hull.maxs,
-                                          kMask, id);
+    if (const sim::Trace up = sweep({from[0], from[1], z0}, {from[0], from[1], z0 + kLift}, hull.mins, hull.maxs);
         !up.start_solid) {
         lift = up.end[2] - z0;
     }
-    const sim::Trace t = world.trace({from[0], from[1], z0 + lift}, {to[0], to[1], z1 + lift}, hull.mins, hull.maxs,
-                                     kMask, id);
-    if (t.start_solid || t.fraction < 1.0f) {
+    if (stopped({from[0], from[1], z0 + lift}, {to[0], to[1], z1 + lift})) {
         // Something low further on (the Ocean House basement's pipes, at a
         // running ghost's head): along the floor itself. Source's probe
         // steps up only where there is room at each step (TestGroundMove);
         // *OpenBL's:* a level way either lifted or not.
-        const sim::Trace flat = world.trace({from[0], from[1], z0}, {to[0], to[1], z1}, hull.mins, hull.maxs, kMask, id);
-        if (flat.start_solid || flat.fraction < 1.0f) {
+        if (stopped({from[0], from[1], z0}, {to[0], to[1], z1})) {
             return false;
         }
     }

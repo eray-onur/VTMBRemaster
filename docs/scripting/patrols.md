@@ -44,6 +44,10 @@ So the order matters: Setup, then Follow. Follow then Setup leaves a path withou
 - Only an NPC nothing else has patrols (`game::NpcOwner`; a scripted sequence comes first): the original picks the patrol in its Idle state's branch, before the disposition's stances. One that fights, reacts or talks keeps its place in the path and heads for the same point after.
 - An NPC with a patrol does not roll to look around.
 - While it walks, its eyes look at where it goes next.
+- **Where it starts or ends inside monster clip** (code: `game::NavGraph::clear`; test: "Dialogue integration: Nines walks down the Grout mansion's path to the player before he talks" in `tests/test_dialogue.cpp`). Monster clip, the brushes that stop NPCs alone, does not cut such a place off the graph.
+  - The original's nearest node to a place (`CAI_Network::NearestNodeToNPCAtPoint`, vampire.dll 0x102f3c10) is one that a line from the place reaches whole (0x102f39a0: mask 0x202400b, fraction 1). A Source trace that starts inside a brush and gets out of it reports start solid with its fraction whole, and the test reads only the fraction.
+  - OpenBL's way (`NavGraph::clear`) sweeps a hull. A sweep that starts solid where its start is inside clip is taken again without the clip, and the floors under it are found through that clip. It is stopped only by what it meets on the way, or by starting inside anything else.
+  - `la_malkavian_1` relies on this. `MingDialogPlayerTeleport` puts the player inside the clip across the Grout mansion's gate, and Nines walks down the path to them (`MingXiao2`, `StartPlayerDialog 9999`). Until 2026-12-18 OpenBL found no node from there, so he talked from the porch as the map began.
 
 ## Where OpenBL differs
 
