@@ -1582,7 +1582,14 @@ void CharacterRenderer::set_model(std::int32_t entity, const std::string& model_
                 inst.player->play(inst.idle->file, inst.idle->sequence, 0.0f);
             }
         }
-        inst.played_number = inst.wanted_number + 1;
+        // (A flag, not the played number set one past the wanted one: the
+        // numbers are the viewer's stamps, and the next asked for could be
+        // that very one. A model
+        // set before its first sequence, wanted 0, took 1 for played, and
+        // la_malkavian_2's first croucher, given the map's stalker.mdl and
+        // then the crouching woman's, was asked for stamp 1, her madness,
+        // so she stood in idle01 for good.)
+        inst.replay = true;
         inst.held = false;
         inst.ragdoll.clear();
         inst.skinning = formats::mdl_skinning_matrices(
@@ -2790,10 +2797,11 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
         if (!inst.in_view) {
             continue;
         }
-        if (inst.player && !inst.path.empty() && inst.wanted_number != inst.played_number) {
+        if (inst.player && !inst.path.empty() && (inst.wanted_number != inst.played_number || inst.replay)) {
             // The simulation's sequence (or, asked for none or for ACT_IDLE,
             // an idle picked by weight).
             inst.played_number = inst.wanted_number;
+            inst.replay = false;
             inst.held = false;
             std::optional<ModelLibrary::SequenceRef> found;
             inst.idling = inst.wanted.empty() || formats::iequals(inst.wanted, "ACT_IDLE");
