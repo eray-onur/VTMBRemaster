@@ -523,6 +523,25 @@ bool NpcActions::loop(sim::World& world, sim::EntityId id, std::string_view acti
     return true;
 }
 
+bool NpcActions::restart_loop(sim::World& world, sim::EntityId id, std::string_view activity, float time,
+                              float rate) {
+    const auto it = actors_.find(id);
+    if (it == actors_.end() || !formats::iequals(it->second.looping, activity)) {
+        return loop(world, id, activity, time, rate);
+    }
+    Actor kept = std::move(it->second);
+    actors_.erase(it);
+    if (!loop(world, id, activity, time, rate)) {
+        actors_[id] = std::move(kept);
+        return false;
+    }
+    // Told again: a change from none (ACT_RESET) to it.
+    if (const auto told = told_activity_.find(id); told != told_activity_.end()) {
+        told->second.clear();
+    }
+    return true;
+}
+
 void NpcActions::stop(sim::World& world, sim::EntityId id) {
     if (actors_.erase(id)) {
         world.touch();

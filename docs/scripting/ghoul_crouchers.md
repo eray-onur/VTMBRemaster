@@ -45,7 +45,13 @@ The maps give them two keys of their own: `disturbed` (0 or 1) and `on_fire` (0 
 
 ## Its madness
 
-Undisturbed, `SelectSchedule` (`0x1037bd60`) picks `SCHED_VGHOUL_CROUCHER_UNAWARE`: one task, `TASK_VGHOUL_CROUCHER_PLAY_UNAWARE_ACTIVITY`. It plays the pose's idle, a loop, and the task ends as the sequence finishes, which a loop does each time it comes round. The schedule is then chosen again, and the same idle goes on.
+Undisturbed, `SelectSchedule` (`0x1037bd60`) picks `SCHED_VGHOUL_CROUCHER_UNAWARE`: one task, `TASK_VGHOUL_CROUCHER_PLAY_UNAWARE_ACTIVITY`. It plays the pose's idle, a loop, and the task ends as the sequence finishes, which a loop does each time it comes round. The schedule is then chosen again, and the idle starts again.
+
+- **Reset each round** (code: `NpcActions::restart_loop`; test: "Ghoul crouchers: the madness loops; disturbed, the get-out as it comes round; struck, none" in `tests/test_ghoul_crouchers.cpp`). The task's `StartTask` (`0x1037b8b0`) resets the idle as the ideal activity (`ResetIdealActivity`, `0x10289ee0`). When `m_Activity` (`+0xfec`) is that activity already, it is set to `ACT_RESET` first, then `SetIdealActivity` (`0x10272650`, `m_IdealActivity` `+0xff0`) sets it again. So each round is a change of activity, and the loop starts afresh.
+- **Its sound.** Each such change goes to the sound scheme's activity hook ([voices.md](voices.md#activities)), which says the idle's sound again: `Madness_Loop`, `Laugh_Insane_Loop` or `Crying_Loop`. They are looked up in its voice folder, `character/monster/Zombie_Female` or `Zombie_Male`, and the folders above it.
+  - Vanilla ships none there (they are under `character/female` and `character/male`), so in vanilla the crouchers say nothing.
+  - The Unofficial Patch adds them under `character/monster` and its two zombie folders. Its `madness_loop.wav` is 2.0 s and its `crying_loop.wav` 1.7 s: the loops' lengths (`madness_idle` 61 frames, `sobbing_idle` 52, at 30 fps). The laugh, 13.5 s, is cut short each round on the voice channel.
+  - Until 2026-12-18 OpenBL kept the loop going unchanged, so a croucher said its sound once, as the map began.
 
 Disturbed but not yet out of its pose, it picks `SCHED_VGHOUL_CROUCHER_UNAWARE_EXIT`: the pose's get-out, after which it is out (`m_bUnawareExited`). A model without the get-out fails the task, out first. Out, the human combatant's schedules fight.
 

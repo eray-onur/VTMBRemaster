@@ -334,10 +334,29 @@ TEST_CASE("Ghoul crouchers: the madness loops; disturbed, the get-out as it come
     // Disturbed from the map: the fight's from the start.
     CHECK(crouchers.doing(s) == Doing::None);
     CHECK_FALSE(crouchers.driving(s));
-    // Still its idle a few loops on.
-    step(4.0f);
+    // Still its idle a few loops on, started afresh each time it comes
+    // round (ResetIdealActivity): a change of activity each time, so its
+    // sound (Madness_Loop...) is said again.
+    static constexpr const char* kActivities[4] = {"ACT_MADNESS_IDLE", "ACT_LAUGH_IDLE", "ACT_SOBBING_IDLE",
+                                                   "ACT_MADNESS_IDLE"};
+    actions.take_activity_changes();
+    const auto started = actions.playing(c1)->number;
+    int told = 0;
+    for (int i = 0; i < 80; ++i) { // 4 s.
+        step(0.05f);
+        for (const auto& change : actions.take_activity_changes()) {
+            if (change.id == c1) {
+                CHECK(change.from.empty());
+                CHECK(change.to == kActivities[type]);
+                ++told;
+            }
+        }
+    }
     CHECK(crouchers.doing(c1) == Doing::Unaware);
     CHECK(actions.playing(c1)->sequence == kIdles[type]);
+    CHECK(actions.playing(c1)->number != started);
+    CHECK(told >= 1); // A loop is 2 s at most (madness_idle's 61 frames at 30 fps).
+    CHECK(told <= 3);
 
     // Disturbed: the loop plays to its end, then the get-out; then out.
     npc_of(world, c1).disturb(world, kNoEntity);

@@ -67,6 +67,14 @@ public:
     // Unchanged if it loops that already (its rate too, as the original
     // sets it only as the activity changes). False if its model has none.
     bool loop(sim::World& world, sim::EntityId id, std::string_view activity, float time, float rate = 1.0f);
+    // Starts NPC `id`'s loop of `activity` afresh, from its start, even if it
+    // loops that already, and tells the change again (take_activity_changes:
+    // from none). The original's ResetIdealActivity (vampire.dll 0x10289ee0):
+    // m_Activity (+0xfec) set to ACT_RESET when it is that activity already,
+    // then SetIdealActivity (0x10272650), so the next SetActivity is a change,
+    // and the sound scheme's activity hook plays the activity's sounds again.
+    bool restart_loop(sim::World& world, sim::EntityId id, std::string_view activity, float time,
+                      float rate = 1.0f);
     // Back to its idle.
     void stop(sim::World& world, sim::EntityId id);
     // Playing a chain (a reaction or an attack), not a loop.

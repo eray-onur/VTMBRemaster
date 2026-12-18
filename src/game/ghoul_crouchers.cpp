@@ -39,13 +39,17 @@ void GhoulCrouchers::choose(sim::World& world, NpcActions& actions, sim::EntityI
     }
     const int type = std::clamp(state->unaware, 0, 3);
     if (!state->disturbed) {
-        // SCHED_VGHOUL_CROUCHER_UNAWARE: TASK_VGHOUL_CROUCHER_PLAY_UNAWARE_ACTIVITY,
-        // the idle as the ideal activity; done when its sequence finishes,
-        // which a loop does each time it comes round. Chosen again, the
-        // same activity goes on looping where it is.
-        const bool going_on = c.doing == Doing::Unaware;
+        // SCHED_VGHOUL_CROUCHER_UNAWARE: TASK_VGHOUL_CROUCHER_PLAY_UNAWARE_ACTIVITY
+        // (StartTask, 0x1037b8b0) resets the idle as the ideal activity
+        // (ResetIdealActivity, 0x10289ee0); done when its sequence finishes,
+        // which a loop does each time it comes round. Chosen again, it is
+        // reset again: the loop starts afresh and, a change of activity
+        // from ACT_RESET, says its sound again (Madness_Loop, Crying_Loop,
+        // Laugh_Insane_Loop: the Unofficial Patch's files under
+        // character/monster, cut to the loops' lengths; vanilla ships none
+        // there, so its crouchers say nothing).
         const auto info = actions.sequence(world, id, kIdle[type]);
-        if (!info || !actions.loop(world, id, kIdle[type], time)) {
+        if (!info || !actions.restart_loop(world, id, kIdle[type], time)) {
             // The task fails (0x15): it stands, and tries again.
             if (!c.failed) {
                 say(*npc, std::string("has no ") + kIdle[type]);
@@ -55,7 +59,7 @@ void GhoulCrouchers::choose(sim::World& world, NpcActions& actions, sim::EntityI
             return;
         }
         c.loop = std::max(info->duration, kThink);
-        c.until = going_on ? c.until + c.loop : time + c.loop;
+        c.until = time + c.loop;
         c.doing = Doing::Unaware;
         return;
     }
