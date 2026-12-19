@@ -128,6 +128,11 @@ struct MingXiaoState {
     // its second Event_Killed kills it), and who struck the killing blow.
     bool dying = false;
     EntityId killer = kNoEntity;
+    // Blood Boil's hit on her or a proxy (SCHED_TROIKA_D_BLOODBOIL_EXPLODE,
+    // which her TranslateSchedule, 0x10394570, makes
+    // SCHED_VMING_XIAO_D_BLOODBOIL_EXPLODE), for game::MingXiao to play
+    // out; it ends in her death (ming_xiao_blood_boil).
+    bool blood_boil = false;
     // Her throws (docs/scripting/ming_xiao.md#her-throws): m_hThrowObject,
     // the prop she goes for or holds; m_eThrowingTentacle, the back tentacle
     // (4 or 5) that takes it; m_vecPickupTargetPos, where she stands to take
@@ -301,6 +306,21 @@ inline constexpr bool kMingGrubDeath = true;
 // 0x1039ea60: its Die), and each proxy of hers likewise (0x10397f00, each
 // one's 0x10395ce0: ming_xiao_die). Their deaths play out as their own.
 void ming_xiao_kill_brood(World& world, Npc& ming);
+// A severed tentacle's Die (0x1039e970), its death not begun: dying (its
+// death schedule by its phase, game::MingXiaoTentacle's), its death begun
+// and invincible.
+void ming_xiao_tentacle_die(World& world, Npc& tentacle, EntityId killer);
+// Blood Boil's SCHED_TROIKA_D_BLOODBOIL_EXPLODE (Hit_Human's, by
+// disciplinetgt_004: a proxy's DisciplineStrata 4 and a severed tentacle's
+// 1 come to it; Ming herself, strata 6, takes Hit_Strata_6's damage and no
+// schedule) on one of hers, as their TranslateSchedule makes it theirs:
+// her or a proxy's SCHED_VMING_XIAO_D_BLOODBOIL_EXPLODE (0x16f; `blood_boil`
+// for game::MingXiao: SUPERNATURAL_ACT 2, a wait of 3 s and up to 2 more,
+// then VMING_XIAO_FORCED_DEATH, 0x10395ce0: ming_xiao_die unless its death
+// has begun); a severed tentacle's _TENTACLE_D_BLOODBOIL_EXPLODE (0x16d:
+// SUPERNATURAL_ACT 2, then TENTACLE_FORCED_DEATH, 0x1039ea60: its Die
+// unless begun). True if it is one of hers.
+bool ming_xiao_blood_boil(World& world, Npc& npc);
 
 // Her HealthToPercent (CNPC_VMingXiao, vtable +0x570, 0x103970d0), what
 // her boss bar shows: her body's share and her tentacles' blended by the

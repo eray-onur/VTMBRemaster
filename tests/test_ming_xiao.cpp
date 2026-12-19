@@ -2,13 +2,17 @@
 #include "openbl/formats/mdl.hpp"
 #include "openbl/formats/path.hpp"
 #include "openbl/game/boss_bars.hpp"
+#include "openbl/game/discipline_victims.hpp"
 #include "openbl/game/melee.hpp"
 #include "openbl/game/ming_xiao.hpp"
 #include "openbl/game/ming_xiao_tentacle.hpp"
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
+#include "openbl/game/npc_combat.hpp"
+#include "openbl/game/npc_reactions.hpp"
 #include "openbl/render/entity_state.hpp"
 #include "openbl/sim/character.hpp"
+#include "openbl/sim/discipline_targets.hpp"
 #include "openbl/sim/ming_xiao.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/script_host.hpp"
@@ -2202,4 +2206,154 @@ TEST_CASE("Ming Xiao's health bar: her body's share and her tentacles', blended 
     // Her body gone: nothing, whatever her tentacles.
     CHECK(ming_xiao_health_percent(r, s, 1000, 1000) == 0);
     CHECK(ming_xiao_health_percent(r, s, 0, 0) == 0);
+}
+
+TEST_CASE("Ming Xiao's Blood Boil: a severed tentacle dies its own death at once; on her or a proxy she waits 3 to "
+          "5 s, then dies hers. Her think leaves a slime trail along her tail") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const MingXiaoRules& r = rules.ming_xiao;
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/ch_temple_4.bsp"));
+    World world(bsp);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.start();
+    Player& player = world.spawn_player();
+    player.unkillable = true;
+    const EntityId id = world.find("MingXiao2").front();
+    auto* ming = dynamic_cast<Npc*>(world.entity(id));
+    REQUIRE(ming);
+    MingXiaoState* state = ming->ming_xiao();
+    REQUIRE(state);
+    world.advance(0.1);
+    REQUIRE(world.fire_input(id, "StartTransformation", {}, kNoEntity, kNoEntity));
+    world.advance(2.2);
+    REQUIRE(ming->ming_transformed());
+
+    game::NpcActions actions(fs);
+    game::NpcCombat combat(fs);
+    game::NpcReactions reactions;
+    game::DisciplineVictims victims;
+    game::MingXiao fight(fs);
+    fight.reset("ch_temple_4");
+    game::MingXiaoTentacle tentacles(fs);
+    tentacles.reset("ch_temple_4");
+    tentacles.link(fight);
+    std::mt19937 rng(7);
+    float t = 1.0f;
+    std::vector<std::string> log;
+    std::vector<game::MingXiao::Effect> effects;
+    const auto run = [&](float seconds) {
+        for (const float end = t + seconds; t < end; t += 1.0f / 60.0f) {
+            world.advance(1.0 / 60.0);
+            fight.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr);
+            tentacles.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr);
+            actions.update(world, t);
+            for (std::string& line : fight.take_log()) {
+                log.push_back(std::move(line));
+            }
+            for (std::string& line : tentacles.take_log()) {
+                log.push_back(std::move(line));
+            }
+            for (std::string& line : victims.take_log()) {
+                log.push_back(std::move(line));
+            }
+            for (game::MingXiao::Effect& fx : fight.take_effects()) {
+                effects.push_back(std::move(fx));
+            }
+        }
+    };
+    const auto said = [&](std::string_view what) {
+        return std::count_if(log.begin(), log.end(),
+                             [&](const std::string& l) { return l.find(what) != std::string::npos; });
+    };
+    const auto all = [&] {
+        std::string s;
+        for (const std::string& l : log) {
+            s += l + "\n";
+        }
+        return s;
+    };
+
+    // Her slime trail: some thinks (a tenth of them), each the root's
+    // emitter at Bip01 TailRoot and _emitter2 at Bip01 Tail1 to Tail6, a
+    // second each.
+    run(10.0f);
+    const auto root = std::count_if(effects.begin(), effects.end(), [&](const auto& fx) {
+        return fx.name == "Ming_xiao_slimetrail_emitter" && fx.on == id && fx.bone == "Bip01 TailRoot";
+    });
+    const auto tail = std::count_if(effects.begin(), effects.end(), [&](const auto& fx) {
+        return fx.name == "Ming_xiao_slimetrail_emitter2" && fx.on == id && fx.bone.starts_with("Bip01 Tail") &&
+               fx.seconds == doctest::Approx(1.0f);
+    });
+    CHECK(root >= 2);
+    CHECK(root <= 30); // About 10 of 100 thinks.
+    CHECK(tail == 6 * root);
+
+    // The hit tables Blood Boil deals them (disciplinetgt_004): Ming
+    // herself (strata 6) Hit_Strata_6's damage and no schedule; a severed
+    // tentacle (strata 1) the exploding death.
+    const auto power = std::find_if(rules.discipline_targets.begin(), rules.discipline_targets.end(),
+                                    [](const auto& p) { return p.name == "Blood Boil"; });
+    REQUIRE(power != rules.discipline_targets.end());
+    CHECK(sim::pick_hit(*power, sim::target_kind(world, id), 50) == "Hit_Strata_6");
+
+    // Her tentacle 2 severed.
+    world.hurt_npc(id, 1.0f, 0, player.id(), {false, false, 2, std::nullopt});
+    world.hurt_npc(id, r.tentacle_hp_initial, 0, player.id(), {false, false, 9, std::nullopt});
+    run(0.2f);
+    const EntityId child = state->severed[2];
+    REQUIRE(child != kNoEntity);
+    auto* severed = dynamic_cast<Npc*>(world.entity(child));
+    REQUIRE(severed);
+    MingXiaoTentacleState* own = severed->ming_xiao_tentacle();
+    REQUIRE(own);
+    CHECK(sim::pick_hit(*power, sim::target_kind(world, child), 50) == "Hit_Strata_1");
+
+    // On the tentacle: its death at once (its own, not the boil's burst).
+    DisciplineHit hit;
+    hit.name = "Blood Boil";
+    hit.caster = player.id();
+    hit.schedule = "SCHED_TROIKA_D_BLOODBOIL_EXPLODE";
+    hit.target = child;
+    victims.begin(world, actions, combat, reactions, hit, t);
+    CHECK(own->dying);
+    CHECK(own->played_death_anim);
+    CHECK(severed->number("invincible") == 1);
+    const Character* grub = world.character(child);
+    REQUIRE(grub);
+    for (int i = 0; i < 100 && !sim::dead(*grub); ++i) {
+        run(0.1f);
+    }
+    INFO(all());
+    CHECK(sim::dead(*grub));
+    CHECK(said("boils (Blood Boil)") == 1);
+
+    // On her (as on a proxy, strata 4): she boils, then her death.
+    hit.target = id;
+    victims.begin(world, actions, combat, reactions, hit, t);
+    CHECK(state->blood_boil);
+    CHECK_FALSE(state->dying);
+    run(0.05f);
+    CHECK(fight.schedule(id) == game::MingXiao::Sched::BloodBoil);
+    CHECK(said("MingXiao2 boils (Blood Boil)") == 1); // DisciplineVictims'.
+    CHECK(said("MingXiao2 boils") == 2);              // And her schedule's.
+    run(2.9f);
+    CHECK(fight.schedule(id) == game::MingXiao::Sched::BloodBoil);
+    CHECK_FALSE(state->dying);
+    run(2.1f);
+    CHECK(state->dying);
+    CHECK(state->played_death_anim);
+    CHECK(fight.schedule(id) == game::MingXiao::Sched::Die);
+    CHECK(said("MingXiao2 is dying") == 1);
+    const Character* sheet = world.character(id);
+    REQUIRE(sheet);
+    for (int i = 0; i < 100 && !sim::dead(*sheet); ++i) {
+        run(0.1f);
+    }
+    CHECK(sim::dead(*sheet));
 }

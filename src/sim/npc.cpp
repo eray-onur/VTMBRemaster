@@ -668,6 +668,7 @@ void Npc::save_state(formats::KvNode& out) const {
         formats::add_value(b, "played_death_anim", m.played_death_anim ? "1" : "0");
         formats::add_value(b, "dying", m.dying ? "1" : "0");
         formats::add_number(b, "killer", m.killer);
+        formats::add_value(b, "blood_boil", m.blood_boil ? "1" : "0");
         formats::add_number(b, "last_hit_group", m.last_hit_group);
         formats::add_number(b, "throw_object", m.throw_object);
         formats::add_number(b, "throwing_tentacle", m.throwing_tentacle);
@@ -791,6 +792,7 @@ void Npc::load_state(World& world, const formats::KvNode& in) {
         m.played_death_anim = formats::value_of(*b, "played_death_anim") == "1";
         m.dying = formats::value_of(*b, "dying") == "1";
         m.killer = static_cast<EntityId>(formats::number_of(*b, "killer", kNoEntity));
+        m.blood_boil = formats::value_of(*b, "blood_boil") == "1";
         m.last_hit_group = static_cast<std::int32_t>(formats::number_of(*b, "last_hit_group", 0));
         m.throw_object = static_cast<EntityId>(formats::number_of(*b, "throw_object", kNoEntity));
         m.throwing_tentacle = static_cast<int>(formats::number_of(*b, "throwing_tentacle", 0));

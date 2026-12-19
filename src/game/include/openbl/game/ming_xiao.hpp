@@ -196,6 +196,7 @@ public:
         Throw,           // TENTACLE_ATTACK_BACK_RIGHT / _LEFT: the back tentacle's throw.
         ThrowFailed,     // THROW_THROWABLE_OBJECT_FAILED.
         Die,             // DIE: her own death (a proxy's DieProxy).
+        BloodBoil,       // D_BLOODBOIL_EXPLODE: Blood Boil's, ending in her death.
     };
     State state(sim::EntityId id) const;
     Sched schedule(sim::EntityId id) const;
@@ -247,6 +248,14 @@ public:
     // What her death gives off (Ming_xiao_death_emitter, 190 frames, and
     // _emitter2, 240: 8 s); *OpenBL's:* taken away this long after.
     static constexpr float kDeathSeconds = 9.0f;
+    // Her slime trail's emitters (Ming_xiao_slimetrail_emitter, _emitter2)
+    // give no frames, so engine.dll's particle parser (0x200c8b65) gives
+    // them their fps in frames: they give off one second, then stop.
+    static constexpr float kSlimeSeconds = 1.0f;
+    // Her think's slime trail (0x10394b15): a roll of 0 to 99 under this.
+    static constexpr int kSlimeChance = 10;
+    // D_BLOODBOIL_EXPLODE's TASK_WAIT 3 and TASK_WAIT_RANDOM 2.
+    static constexpr float kBoilWait = 3.0f, kBoilWaitRandom = 2.0f;
     static constexpr int kMovementLevel = 75;     // movement.wav: attenuation 0.8.
     // Where her weapon's lines and shots leave from, above the place asked
     // about (Weapon_ShootPosition, 0x103338c0: the active weapon's
@@ -315,6 +324,7 @@ private:
         formats::Vec3 known_velocity{}; // Their velocity when last seen.
         std::uint32_t hits = 0;
         float next_think = 0;
+        float next_slime = 0; // Her slime trail's next roll (each think's).
         // Her conditions (COND_VMING_XIAO_*): each tentacle's blow can be
         // made; none could be even loosely (MELEE_HELPLESS, set and never
         // cleared: docs/ORIGINAL_ISSUES.md).
@@ -454,6 +464,8 @@ private:
     // ming_xiao_grub_death, her brood's deaths (sim::ming_xiao_kill_brood);
     // then the base's (World::kill_npc).
     void second_death(sim::World& world, sim::EntityId id, Fight& f);
+    // Her think's slime trail (docs/scripting/ming_xiao.md#her-slime-trail).
+    void slime(sim::World& world, sim::EntityId id, const BonePosition& bone_position);
 
     const vfs::GameFileSystem& files_;
     MingXiaoTentacle* tentacles_ = nullptr;
@@ -476,6 +488,9 @@ private:
     bool fresh_ = true; // A new map or a loaded game: no slow of hers is left.
     std::vector<Effect> effects_;
     std::vector<std::string> log_;
+    // *OpenBL's:* the slime trail's roll has its own random sequence, so
+    // that what shows does not move the fight's.
+    std::mt19937 slime_rng_{0};
 };
 
 } // namespace openbl::game

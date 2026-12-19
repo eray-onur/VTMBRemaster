@@ -1021,7 +1021,8 @@ void MingXiao::begin(sim::World& world, NpcActions& actions, sim::Player& player
                                              "gives up the prop",
                                              "throws",
                                              "waits, the throw failed",
-                                             "is dying"};
+                                             "is dying",
+                                             "boils"};
     if (s != f.sched || s == Sched::TentacleAttack || s == Sched::HitInTentacle || s == Sched::HitInHead ||
         s == Sched::Spit || s == Sched::Throw) {
         say(world, id, kNames[static_cast<int>(s)]);
@@ -1084,6 +1085,21 @@ void MingXiao::begin(sim::World& world, NpcActions& actions, sim::Player& player
             fail(world, actions, player, id, f, time, rng);
         }
         return;
+    case Sched::BloodBoil: {
+        // SCHED_VMING_XIAO_D_BLOODBOIL_EXPLODE (0x16f, her TranslateSchedule's
+        // for Blood Boil's SCHED_TROIKA_D_BLOODBOIL_EXPLODE):
+        // TASK_MAKE_OBLIVIOUS, D_IS_BUSY, DONT_INVESTIGATE, NO_DIALOG,
+        // NOT_FEEDABLE, SET_DYING, PRESERVE_PATH, STOP_MOVING (ACT_IDLE),
+        // SUPERNATURAL_ACT 2, TASK_WAIT 3, TASK_WAIT_RANDOM 2; then
+        // VMING_XIAO_FORCED_DEATH (run).
+        if (auto* npc = dynamic_cast<sim::Npc*>(e)) {
+            npc->make_oblivious(world);
+        }
+        loop(world, actions, id, f, "ACT_IDLE", time);
+        world.reactions().add_static_act({true, e->position(), 2, world.time() + 2.0, player.id(), id});
+        f.until = time + kBoilWait + uniform(rng, 0.0f, kBoilWaitRandom);
+        return;
+    }
     case Sched::Die:
     case Sched::DieProxy: {
         // DONT_INVESTIGATE, NO_DIALOG, TASK_SET_DYING; then
@@ -1592,6 +1608,24 @@ void MingXiao::run(sim::World& world, NpcActions& actions, sim::Player& player, 
     case Sched::ThrowFailed:
         finish();
         return;
+    case Sched::BloodBoil: {
+        if (time < f.until) {
+            return;
+        }
+        // VMING_XIAO_FORCED_DEATH (task 0x14e, 0x10395ce0): Die unless her
+        // death has begun, and with it DIE or DIE_PROXY.
+        auto* npc = dynamic_cast<sim::Npc*>(e);
+        sim::MingXiaoState* state = npc ? npc->ming_xiao() : nullptr;
+        if (!state) {
+            finish();
+            return;
+        }
+        if (!state->played_death_anim) {
+            sim::ming_xiao_die(world, *npc, sim::kNoEntity);
+        }
+        begin(world, actions, player, id, f, state->proxy() ? Sched::DieProxy : Sched::Die, time, rng);
+        return;
+    }
     case Sched::Throw: {
         sim::MingXiaoState* state = ming_state(world, id);
         if (!state) {
@@ -1695,6 +1729,29 @@ void MingXiao::second_death(sim::World& world, sim::EntityId id, Fight& f) {
     }
     world.kill_npc(id, state->killer);
     say(world, id, "dies");
+}
+
+void MingXiao::slime(sim::World& world, sim::EntityId id, const BonePosition& bone_position) {
+    // NPCThink (0x10394b15, after its facing, for her and each proxy): a
+    // roll of 0 to 99 under 10, then Ming_xiao_slimetrail_emitter at Bip01
+    // TailRoot and Ming_xiao_slimetrail_emitter2 at each of Bip01 Tail1 to
+    // Tail6 (0x102c42a0, attach type 2). *OpenBL's:* none where her model
+    // has no such bone (the human one, before her change; what the
+    // original's client does then was not looked at).
+    (void)world;
+    if (std::uniform_int_distribution<int>(0, 99)(slime_rng_) >= kSlimeChance) {
+        return;
+    }
+    static constexpr const char* kBones[] = {"Bip01 TailRoot", "Bip01 Tail1", "Bip01 Tail2", "Bip01 Tail3",
+                                             "Bip01 Tail4",    "Bip01 Tail5", "Bip01 Tail6"};
+    for (const char* bone : kBones) {
+        if (bone_position && !bone_position(id, bone)) {
+            continue;
+        }
+        const bool root = bone == kBones[0];
+        effects_.push_back({root ? "Ming_xiao_slimetrail_emitter" : "Ming_xiao_slimetrail_emitter2", id, false,
+                            kSlimeSeconds, bone, std::nullopt});
+    }
 }
 
 void MingXiao::set_mode(sim::World& world, sim::EntityId id, int mode) {
@@ -2239,6 +2296,11 @@ std::vector<NpcBlow> MingXiao::update(sim::World& world, NpcActions& actions, si
         }
         // What she holds, held to her tentacle this frame.
         hold(world, id, f, bone_position);
+        // Her think's slime trail, a proxy's too, dying or not.
+        if (!e->hidden() && !e->think_disabled() && time >= f.next_slime) {
+            f.next_slime = time + kThink;
+            slime(world, id, bone_position);
+        }
         // Her or a proxy's death begun (Die, 0x10395c70: SetSchedule(DIE)
         // or (DIE_PROXY)), whatever she was doing; it plays out alone.
         if (const auto* own = dynamic_cast<const sim::Npc*>(e);
@@ -2252,6 +2314,17 @@ std::vector<NpcBlow> MingXiao::update(sim::World& world, NpcActions& actions, si
             continue;
         }
         if (e->hidden() || e->think_disabled()) {
+            continue;
+        }
+        // Blood Boil's on her (DisciplineVictims hands it on): it plays out
+        // whatever she was doing, and ends in her death. *OpenBL's:* hits
+        // her damage forces meanwhile are let go.
+        if (const auto* own = dynamic_cast<const sim::Npc*>(e); own && own->ming_xiao() && own->ming_xiao()->blood_boil) {
+            f.forced = Sched::None;
+            if (f.sched != Sched::BloodBoil) {
+                begin(world, actions, player, id, f, Sched::BloodBoil, time, rng);
+            }
+            run(world, actions, player, id, f, time, dt, rng, blows);
             continue;
         }
         if (taken && taken(id)) {

@@ -7,7 +7,7 @@ In the temple the player finds Ming Xiao. Once she has talked, she changes into 
 - `game::MingXiao` runs the rest (`src/game/ming_xiao.cpp`);
 - tests: `tests/test_ming_xiao.cpp`.
 
-This page is being written as the fight is built. Built so far: [her change](#her-change), [her body groups](#her-body-groups), [her state](#her-state), [her damage](#her-damage), [her fight's first part](#her-fight) (her choice, her tentacles' blows, the charge, holding her distance, the chase, the spit), [the severed tentacle](#the-severed-tentacle), [the proxies](#the-proxies), [the regrowth](#the-regrowth), [her throws](#her-throws), [her death](#her-death) and [her health bar](#her-health-bar). None of it has been playtested yet.
+This page is being written as the fight is built. Built so far: [her change](#her-change), [her body groups](#her-body-groups), [her state](#her-state), [her damage](#her-damage), [her fight's first part](#her-fight) (her choice, her tentacles' blows, the charge, holding her distance, the chase, the spit), [the severed tentacle](#the-severed-tentacle), [the proxies](#the-proxies), [the regrowth](#the-regrowth), [her throws](#her-throws), [her death](#her-death), [her health bar](#her-health-bar), [her slime trail](#her-slime-trail) and [Blood Boil](#blood-boil): the whole fight. None of it has been playtested yet.
 
 ## The map
 
@@ -127,7 +127,7 @@ Where OpenBL differs, and what is not built yet:
 
 ## Her fight
 
-Once she is the monster, `game::MingXiao` runs her fight: her own conditions, states and schedules on the troika's. Before her change, OpenBL's conversation and scripts keep her. The double of her change and her proxies are left out (proxies: not built yet). Nothing else fights for her: `game::NpcCombat` and `game::NpcReactions` leave the class alone.
+Once she is the monster, `game::MingXiao` runs her fight: her own conditions, states and schedules on the troika's. Before her change, OpenBL's conversation and scripts keep her. The double of her change is left out; her proxies fight as she does ([the proxies](#the-proxies)). Nothing else fights for her: `game::NpcCombat` and `game::NpcReactions` leave the class alone.
 
 **Each think** (0.1 s), as `CAI_BaseNPC` runs it:
 1. **Her conditions.** The player is her enemy once she hates them (her change's `D_HT`) or they strike her. She sees them as `sim::Perception` does, or when they touch her. `COND_ENEMY_OCCLUDED` is set when the line from her eyes to the player's (the sight mask, past her) is not clear and does not meet them (`FVisible`, whatever her facing). Then her own (`GatherConditions`, `0x10394e40`), outside the idle state: for each tentacle, `CAN_ATTACK_*` when it can strike at all and one of its blows is made from where she stands. When none can strike at all, `MELEE_HELPLESS`, which nothing clears. Then `CAN_ATTACK_SPIT` when she can spit (below).
@@ -339,7 +339,6 @@ Leads not acted on:
 - Spectral Wolves make their victim invincible for a while. That is not modelled.
 - `SelectSchedule` clears the field `+0x5b80` with an enemy. Its use was not found.
 - `SquadNewEnemy` at the handover. OpenBL's handover covers each severed tentacle on its own.
-- Step 12: Blood Boil's `FORCED_DEATH` (case `0x156`).
 
 ## The proxies
 
@@ -582,6 +581,37 @@ OpenBL's code: `sim::ming_xiao_health_percent`. `game::BossBars` uses it for her
 Where OpenBL differs:
 - *OpenBL's:* while she dies her bar shows nothing. OpenBL keeps her a hit point until her death schedule ends; the original's health is gone by then.
 
-## Not built yet
+## Her slime trail
 
-The rest of her fight: slime trails and Blood Boil's boss schedules.
+Each think of hers (`NPCThink`, `0x10394b15`, after her facing; a proxy's too) rolls 0 to 99. Under 10 (a tenth of her thinks, about one a second), slime comes off her tail: `Ming_xiao_slimetrail_emitter` at `Bip01 TailRoot` and `Ming_xiao_slimetrail_emitter2` at each of `Bip01 Tail1` to `Tail6` (`0x102c42a0`, attach type 2: each bone as one point).
+- `_emitter` gives off flat `mingxiaoslime` sprites (`_fx1`, 5 a second) and `mingxiaobubble` bubbles (`_fx3`, 70 a second, 60 frames).
+- `_emitter2` gives off the same sprites and bursts of three `mingxiaosperm` (`_fx1-1`, 100 frames).
+- Neither gives `frames`, and neither loops. engine.dll's particle parser (`0x200c8b65`) gives a definition without `frames` its `fps` in frames, one second, so each gives off for a second.
+
+OpenBL's code: `game::MingXiao::slime`, by her think (`kThink`), dying or not; the viewer plays the effects at the bones for `kSlimeSeconds`. Test: "Ming Xiao's Blood Boil: …" in `tests/test_ming_xiao.cpp`.
+
+Where OpenBL differs:
+- *OpenBL's:* the roll has its own random sequence, so what shows does not move the fight's.
+- *OpenBL's:* nothing shows where her model has no such bone (her human model, before her change). What the original's client does then was not looked at.
+
+## Blood Boil
+
+Blood Boil ([disciplines.md](disciplines.md#blood-boil)) picks its hit table by the victim's template (`disciplinetgt_004`), trying the strata tables before `Boss`:
+- Ming herself (`MingXiao`: `Supernatural` 1, `DisciplineStrata` 6) gets `Hit_Strata_6`: 5 to 7% of her health (that hit's `Hit_Supernatural_Partial`, 3 s) and no schedule. It hurts her as any blow on her body does.
+- A proxy (`MingXiaoProxy`, strata 4) and a severed tentacle (`MingXiaoTentacle`, strata 1) get the human's hit, `SCHED_TROIKA_D_BLOODBOIL_EXPLODE`. Their `TranslateSchedule` makes it their own.
+
+**A proxy's** (`0x10394570`: `SCHED_VMING_XIAO_D_BLOODBOIL_EXPLODE`, `0x16f`): `TASK_MAKE_OBLIVIOUS`, `D_IS_BUSY`, `DONT_INVESTIGATE`, `NO_DIALOG`, `NOT_FEEDABLE`, `SET_DYING`, `PRESERVE_PATH`, `STOP_MOVING`, `SUPERNATURAL_ACT 2`, `TASK_WAIT 3`, `TASK_WAIT_RANDOM 2`. Then `VMING_XIAO_FORCED_DEATH` (task `0x14e`, `0x10395ce0`) calls `Die` unless the death has begun, and her death or a proxy's plays ([her death](#her-death), [a proxy's death](#a-proxys-death)). There is no burst and no blast: her schedule replaces the troika's, whose end casts them.
+
+**A severed tentacle's** (`SCHED_VMING_XIAO_TENTACLE_D_BLOODBOIL_EXPLODE`, `0x16d`): the same, with no wait. `TENTACLE_FORCED_DEATH` (task `0x156`, `0x1039ea60`) calls its `Die` unless begun, and its own death plays out ([its death](#its-death)).
+
+OpenBL's code:
+- `game::DisciplineVictims` hands the schedule on, in place of the troika's chain: `sim::ming_xiao_blood_boil`.
+- For a tentacle, the act and its death are at once (`sim::ming_xiao_tentacle_die`).
+- For her or a proxy, `MingXiaoState::blood_boil` (saved) starts `game::MingXiao`'s `Sched::BloodBoil`, which ends in `sim::ming_xiao_die`.
+
+Test: "Ming Xiao's Blood Boil: a severed tentacle dies its own death at once; on her or a proxy she waits 3 to 5 s, then dies hers…" in `tests/test_ming_xiao.cpp`.
+
+Where OpenBL differs:
+- *OpenBL's:* the hits her damage forces while she boils are let go, and the boil plays out. Whether the original's `SetSchedule` from her damage cuts it short was not read.
+- *OpenBL's:* a game loaded while she boils starts the wait again.
+- `SET_DYING` is listed and not modelled, as in her death.

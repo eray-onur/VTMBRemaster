@@ -305,12 +305,37 @@ MingXiaoTentacleHurt ming_xiao_tentacle_take_damage(World& world, Npc& npc, floa
     if (t->played_death_anim || !(points > 0) || static_cast<int>(points) < hit_points(*c)) {
         return {};
     }
+    ming_xiao_tentacle_die(world, npc, attacker);
+    return {true};
+}
+
+void ming_xiao_tentacle_die(World& world, Npc& tentacle, EntityId killer) {
+    MingXiaoTentacleState* t = tentacle.ming_xiao_tentacle();
+    if (!t) {
+        return;
+    }
     t->played_death_anim = true;
     t->dying = true;
-    t->killer = attacker;
-    npc.set_value("invincible", "1");
+    t->killer = killer;
+    tentacle.set_value("invincible", "1");
     world.touch();
-    return {true};
+}
+
+bool ming_xiao_blood_boil(World& world, Npc& npc) {
+    if (MingXiaoState* state = npc.ming_xiao()) {
+        if (!state->played_death_anim && !state->blood_boil) {
+            state->blood_boil = true;
+            world.touch();
+        }
+        return true;
+    }
+    if (const MingXiaoTentacleState* t = npc.ming_xiao_tentacle()) {
+        if (!t->played_death_anim) {
+            ming_xiao_tentacle_die(world, npc, kNoEntity);
+        }
+        return true;
+    }
+    return false;
 }
 
 void ming_xiao_tentacle_lost(World& world, Npc& ming, int tentacle) {
@@ -476,11 +501,7 @@ void ming_xiao_kill_brood(World& world, Npc& ming) {
         auto* t = dynamic_cast<Npc*>(world.entity(id));
         MingXiaoTentacleState* its = t && !t->removed() ? t->ming_xiao_tentacle() : nullptr;
         if (its && !its->played_death_anim) {
-            its->played_death_anim = true;
-            its->dying = true;
-            its->killer = kNoEntity;
-            t->set_value("invincible", "1");
-            world.touch();
+            ming_xiao_tentacle_die(world, *t, kNoEntity);
         }
     }
     for (const EntityId id : state->proxies) {

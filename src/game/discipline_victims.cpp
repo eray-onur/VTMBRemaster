@@ -4,6 +4,7 @@
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_combat.hpp"
 #include "openbl/game/npc_reactions.hpp"
+#include "openbl/sim/ming_xiao.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/reactions.hpp"
 #include "openbl/sim/world.hpp"
@@ -110,6 +111,29 @@ void DisciplineVictims::begin(sim::World& world, NpcActions& actions, NpcCombat&
     // dead; it falls (the viewer's ragdoll).
     if (const sim::Character* c = world.character(hit.target); c && sim::dead(*c)) {
         return;
+    }
+    // Blood Boil on Ming Xiao's brood: their TranslateSchedule makes it
+    // their own (docs/scripting/ming_xiao.md#blood-boil). A proxy's
+    // (0x10394570: SCHED_VMING_XIAO_D_BLOODBOIL_EXPLODE) is game::MingXiao's.
+    // A severed tentacle's (SCHED_VMING_XIAO_TENTACLE_D_BLOODBOIL_EXPLODE):
+    // TASK_MAKE_OBLIVIOUS, D_IS_BUSY, DONT_INVESTIGATE, NO_DIALOG,
+    // NOT_FEEDABLE, SET_DYING, PRESERVE_PATH, STOP_MOVING, SUPERNATURAL_ACT
+    // 2, then TENTACLE_FORCED_DEATH (0x1039ea60): its own death
+    // (game::MingXiaoTentacle's), not the boil's burst.
+    if (formats::iequals(s, "SCHED_TROIKA_D_BLOODBOIL_EXPLODE")) {
+        if (auto* npc = dynamic_cast<sim::Npc*>(world.entity(hit.target));
+            npc && (npc->ming_xiao() || npc->ming_xiao_tentacle())) {
+            if (npc->ming_xiao_tentacle() && !npc->ming_xiao_tentacle()->played_death_anim) {
+                npc->make_oblivious(world);
+                if (const sim::Player* p = world.player()) {
+                    world.reactions().add_static_act(
+                        {true, npc->position(), 2, world.time() + 2.0, p->id(), hit.target});
+                }
+            }
+            sim::ming_xiao_blood_boil(world, *npc);
+            log_.push_back(who + " boils (" + hit.name + ")");
+            return;
+        }
     }
     // Mesmerize's and Brainwipe's TASK_DISCONNECT_FROM_SQUAD (0x102a5370),
     // the hit's DoPossession (0x102c5200) and its DoFrenzy (Berserk's and
