@@ -90,6 +90,14 @@ Hull 13 in the maps' node graphs: a link is the pathfinder's when the NPC's capa
 - As it begins an attack, a grunt (`Exert_Heavy_1` to `3`), which cuts short the breath, as the next breath cuts it.
 - Their pain and death are their sound scheme's, `TC_Runner`.
 
+### Its death
+
+**A runner is always blown apart.** `CBaseCombatCharacter::OnTakeDamage` (`0x1032ef60`) kills a character through `Event_Killed` (its outputs, the act), then asks the class's `ShouldGib` (vtable `0x63c`, at `0x1032f198`). The runner's says yes, always (`0x103c3040`). So `Event_Gibbed` (`CAI_BaseNPC`, `0x102658f0`) runs in place of `Event_Dying`, which is what makes a corpse. It calls `CorpseGib` (`0x10327a90`): a head gib (`models/gibs/hgibs.mdl`) thrown from 64 units up, the template's `DeathGib` (`TzimisceCreation3`: `models/gibs/hgibs_TZ3_Runner.mdl`, `GibsCollide 0`) placed where it stood and broken at once into the pieces its `.phy` lists (`runner_head`, its arms, its torso), one time in twenty a severed arm to pick up. Then the runner is removed. There is no body, so its template's `Has_Burning_Death` never comes into play, and nothing burns.
+
+The base's `ShouldGib` says no (`0x1014fa30`), and the other Tzimisce creations keep it. Any NPC is blown apart the same way when the killing damage carries `DMG_ALWAYSGIB` (`0x2000`) without `DMG_NEVERGIB` (`0x1000`, `0x1032f1b5`).
+
+OpenBL: `sim::gibs_on_death` holds the rule, and `World::die` blows the NPC apart (`sim::gib_corpse`, as for zombies and Blood Boil) in place of the body, its burning and its loot. Until 2026-12-19 a runner fell limp and burned to a skeleton like any Kindred. Test: `tests/test_runners.cpp`.
+
 ## Damage and death
 
 In the fight a blow counts toward his share and does its damage, except the one that would bring his `Health` (damage taken) to `Max_Health`: that one is zeroed and marks him dying (`OnTakeDamage_Alive`). His running schedule finishes (no interrupts); the next is `DEATH`: he faces the player and vanishes as in the teleport, and when the animation ends `OnDeath` fires (the player its activator) and he is removed: no death animation, no body. `hw_609_1`'s `OnDeath` puts out the fire (`flame_sounds` `Kill`, `flames` `TurnOff`, `flames_blockade` `ScriptHide`), calls `andreiDead()` (the quest "Kings Way" to its next state) and unlocks `andrei_door*`. The runners still alive fight on; the piles make no more.

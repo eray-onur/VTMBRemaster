@@ -1,6 +1,7 @@
 #include "openbl/formats/ain.hpp"
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/mdl.hpp"
+#include "openbl/formats/path.hpp"
 #include "openbl/formats/phy.hpp"
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
@@ -11,6 +12,8 @@
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/sound.hpp"
 #include "openbl/sim/world.hpp"
+#include "openbl/sim/zombie.hpp"
+#include "openbl/sim/damage.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
 
@@ -280,6 +283,46 @@ TEST_CASE("Runners integration: a dead runner falls limp in one piece") {
         CHECK(below == 0);
         CHECK(ragdoll->centre()[2] < at[2] + 30.0f);
     }
+}
+
+TEST_CASE("Runners integration: a runner killed is blown apart into its template's gibs, no body left to burn") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Map609 m(*dir);
+    CHECK(sim::gibs_on_death("npc_VTzimisceRunner", 0)); // Its ShouldGib (0x103c3040): always.
+    CHECK_FALSE(sim::gibs_on_death("npc_VTzimisce", 0));
+    CHECK(sim::gibs_on_death("npc_VHuman", sim::damage_bits::AlwaysGib));
+    CHECK_FALSE(sim::gibs_on_death("npc_VHuman", sim::damage_bits::AlwaysGib | sim::damage_bits::NeverGib));
+    const sim::EntityId runner = m.world.create({{"classname", "npc_VTzimisceRunner"},
+                                                 {"origin", "-100 40 -250"},
+                                                 {"angles", "0 0 0"},
+                                                 {"model", kRunnerModel},
+                                                 {"stattemplate", "TzimisceCreation3"}});
+    m.world.spawn(runner);
+    REQUIRE(m.world.character(runner));
+    CHECK(m.world.character(runner)->burning_death); // Has_Burning_Death 1, which the gibs pass over.
+    (void)m.world.take_burnings();
+    const sim::EntityId before = static_cast<sim::EntityId>(m.world.entity_count());
+    REQUIRE(m.world.hurt_npc(runner, 10000.0f, 0, sim::kNoEntity));
+    m.world.advance(0.05);
+    CHECK(m.world.entity(runner)->removed());
+    CHECK(m.world.take_burnings().empty());
+    // The template's DeathGib, hgibs_TZ3_Runner.mdl, broken into the pieces
+    // its .phy lists (runner_head, runner_l_arm, ...), and the head gib.
+    int pieces = 0, heads = 0;
+    for (sim::EntityId id = before; id < m.world.entity_count(); ++id) {
+        const sim::Entity* e = m.world.entity(id);
+        if (!e || e->removed()) {
+            continue;
+        }
+        const std::string model = formats::normalize_game_path(std::string(e->value("model")));
+        pieces += model.find("gibs/runner_") != std::string::npos ? 1 : 0;
+        heads += model == "models/gibs/hgibs.mdl" ? 1 : 0;
+    }
+    CHECK(pieces >= 3);
+    CHECK(heads == 1);
 }
 
 TEST_CASE("Runners integration: low eyes and a low body; grown back on a pipe's curved floor") {

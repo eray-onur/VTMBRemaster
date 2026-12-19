@@ -66,4 +66,12 @@ int zombie_ai_from_name(std::string_view name);
 // up; the character itself removed.
 void gib_corpse(World& world, std::uint32_t id);
 
+// Whether an NPC killed by damage of these bits is blown apart in place of
+// dying (CBaseCombatCharacter::OnTakeDamage, 0x1032f18e: after Event_Killed,
+// Event_Gibbed when the class's ShouldGib, vtable 0x63c, says so, or the
+// damage is DMG_ALWAYSGIB without DMG_NEVERGIB; else Event_Dying, which
+// makes the corpse). Of the classes only npc_VTzimisceRunner's ShouldGib
+// says so (0x103c3040, always); the base's says not (0x1014fa30).
+bool gibs_on_death(std::string_view classname, int bits);
+
 } // namespace openbl::sim

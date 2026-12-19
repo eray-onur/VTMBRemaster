@@ -1392,7 +1392,7 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker, con
         }
         return false;
     }
-    die(id, *e, *c, attacker);
+    die(id, *e, *c, attacker, gibs_on_death(e->classname(), bits));
     return true;
 }
 
@@ -1408,7 +1408,7 @@ bool World::kill_npc(EntityId id, EntityId attacker) {
     return true;
 }
 
-void World::die(EntityId id, Entity& entity, const Character& character, EntityId attacker) {
+void World::die(EntityId id, Entity& entity, const Character& character, EntityId attacker, bool gibbed) {
     Entity* e = &entity;
     deaths_.push_back(id);
     play_character_sound(*this, id, "death");
@@ -1427,6 +1427,13 @@ void World::die(EntityId id, Entity& entity, const Character& character, EntityI
         }
     }
     const EntityId dropped = drop_weapon(id);
+    if (gibbed) {
+        // Event_Gibbed (CAI_BaseNPC, 0x102658f0): CorpseGib, then the NPC
+        // removed; no corpse is made, so none burns (CreateCorpse is
+        // Event_Dying's) and none keeps loot.
+        gib_corpse(*this, id);
+        return;
+    }
     if (Npc* npc = dynamic_cast<Npc*>(e)) {
         npc->fill_loot(*this, dropped != kNoEntity); // What the body keeps (containers.md#bodies).
     }

@@ -1074,7 +1074,9 @@ public:
 private:
     // An NPC's death, once it is dead on its sheet: hurt_npc's and
     // kill_npc's shared tail (Event_Killed's outputs, the body, the loot).
-    void die(EntityId id, Entity& entity, const Character& character, EntityId attacker);
+    // Gibbed (gibs_on_death), it is blown apart (gib_corpse) and leaves no
+    // body to burn or loot: Event_Gibbed in place of Event_Dying.
+    void die(EntityId id, Entity& entity, const Character& character, EntityId attacker, bool gibbed = false);
 
     struct Event {
         double time;

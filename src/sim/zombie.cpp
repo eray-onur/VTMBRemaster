@@ -30,6 +30,13 @@ int zombie_ai_from_name(std::string_view name) {
     return 0;
 }
 
+bool gibs_on_death(std::string_view classname, int bits) {
+    if (formats::iequals(classname, "npc_VTzimisceRunner")) {
+        return true;
+    }
+    return (bits & damage_bits::AlwaysGib) && !(bits & damage_bits::NeverGib);
+}
+
 void gib_corpse(World& world, std::uint32_t zombie) {
     Entity* e = world.entity(zombie);
     if (!e || e->removed()) {
