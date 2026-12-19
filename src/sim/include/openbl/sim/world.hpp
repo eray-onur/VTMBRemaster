@@ -300,6 +300,7 @@ public:
     struct BarterRequest {
         EntityId npc = kNoEntity;
         int stage = 0, vendor_state = 0;
+        int restrict_flags = 0; // StartBarter's second argument.
     };
     void request_barter(BarterRequest b) { barter_request_ = b; }
     std::optional<BarterRequest> take_barter_request() { return std::exchange(barter_request_, std::nullopt); }

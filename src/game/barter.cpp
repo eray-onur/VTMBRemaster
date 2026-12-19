@@ -40,6 +40,10 @@ const formats::ItemDef* def_of(const sim::Rules& rules, std::string_view item) {
 
 } // namespace
 
+bool buys(const formats::ItemDef& item, int vendor_restrict_flags) {
+    return item.droppable && (item.restrict_flags == 0 || (item.restrict_flags & vendor_restrict_flags) != 0);
+}
+
 bool sell_to(const sim::Rules& rules, const std::vector<std::string>& sold, std::string_view item) {
     const formats::ItemDef* def = def_of(rules, item);
     if (!def || !def->stackable) {

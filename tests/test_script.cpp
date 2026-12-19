@@ -397,6 +397,36 @@ TEST_CASE("Python host: scripts remodel, move and turn entities") {
     CHECK_FALSE(host.exec("Find('sire').SetModel()"));
 }
 
+// StartBarter(stage, restrict_flags, vendor_state) (vampire.dll 0x101993c0
+// into SyncVendorInventory, 0x10323cc0): Larry's dialogue passes
+// G.Larry_Special third, the vendor state that sells his MAC-10.
+TEST_CASE("Python host: StartBarter's arguments are the stage, the restrict flags and the vendor state") {
+    Files files;
+    files.files["python/vamputil.py"] = "import __main__\nFind = __main__.FindEntityByName\n";
+    std::string out;
+    PythonHost host(files.reader(), [&](std::string_view text) { out += text; });
+    const auto bsp = map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "npc_VHuman" "targetname" "Larry" "origin" "10 0 0" }
+)");
+    sim::World world(bsp, &host);
+    host.bind(&world);
+    world.start();
+    CHECK(host.exec("Find('Larry').StartBarter(30, 0, 1)"));
+    auto b = world.take_barter_request();
+    REQUIRE(b);
+    CHECK(b->stage == 30);
+    CHECK(b->restrict_flags == 0);
+    CHECK(b->vendor_state == 1);
+    // Trip's: StartBarter(G.Story_State, G.Trip_Drugs).
+    CHECK(host.exec("Find('Larry').StartBarter(5, 1)"));
+    b = world.take_barter_request();
+    REQUIRE(b);
+    CHECK(b->restrict_flags == 1);
+    CHECK(b->vendor_state == 0);
+    host.bind(nullptr);
+}
+
 // logic_pythoncheck: Test evaluates its python_script (escaped quotes kept
 // by the entity lump's parser) and fires OnTrue or OnFalse; one that raises
 // fires neither.

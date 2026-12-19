@@ -30,6 +30,10 @@ bool listed(const formats::Vendor& vendor, std::string_view item);
 // is not listed and stacks (0x100da3d1: the vendor's stack loses one; a
 // gun or another single item sold to it stays, and is sold again and
 // again, as is all that is listed).
+// Whether the vendor buys `item` at all (CanSell, client.dll 0x1007d790):
+// it is droppable, and its restrict_flags are none or share a bit with the
+// vendor's (StartBarter's second argument).
+bool buys(const formats::ItemDef& item, int vendor_restrict_flags);
 bool sell_to(const sim::Rules& rules, const std::vector<std::string>& sold, std::string_view item);
 void bought_from(const formats::Vendor& vendor, const sim::Rules& rules, std::vector<std::string>& sold,
                  std::string_view item);

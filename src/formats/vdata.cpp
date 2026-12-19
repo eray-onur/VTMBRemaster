@@ -308,6 +308,7 @@ ItemDef parse_item_def(const KvDocument& doc) {
         d.wield_model_m = text(root, "wieldmodel_m");
         d.wield_model_f = text(root, "wieldmodel_f");
         d.worth = number(root, "item_worth");
+        d.restrict_flags = number(root, "restrict_flags");
         d.anim_prefix = text(root, "anim_prefix");
         d.criminal_level = number(root, "CriminalLevel");
         d.muzzle_flash = text(root, "muzzleflash_particle");
@@ -319,6 +320,10 @@ ItemDef parse_item_def(const KvDocument& doc) {
             d.magazine = static_cast<int>(number(*m, "Size"));
             d.magazine_default = static_cast<int>(number(*m, "Default_Size"));
             d.dropped_ammo = static_cast<int>(number(*m, "Dropped_Ammo"));
+            d.has_magazine = true;
+            if (const KvNode* r = m->find("ReloadTime"); r && !r->is_block) {
+                d.reload_time = static_cast<float>(std::atof(r->value.c_str()));
+            }
             const KvNode* worth = m->find("ammo_worth");
             d.ammo_worth = worth && !worth->is_block ? std::atoi(worth->value.c_str()) : 123;
             if (const std::string type = text(*m, "Type"); !type.empty() && !iequals(type, "None")) {

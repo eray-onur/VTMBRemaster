@@ -11746,7 +11746,8 @@ int run(const Options& options) {
                 if (const auto barter = session->world().take_barter_request()) {
                     const sim::Entity* npc = session->world().entity(barter->npc);
                     if (const formats::Vendor* v = npc ? session->rules().vendor(npc->targetname()) : nullptr) {
-                        inventory->open_shop(*v, barter->stage, barter->vendor_state, session->world(), barter->npc);
+                        inventory->open_shop(*v, barter->stage, barter->vendor_state, session->world(), barter->npc,
+                                             barter->restrict_flags);
                         if (scene) {
                             scene->holster_command(true); // client.dll 0x1016ef73
                         }
@@ -11794,6 +11795,9 @@ int run(const Options& options) {
                 const float sx = static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));
                 const float sy = static_cast<float>(device->frame_height()) / static_cast<float>(std::max(wh, 1));
                 inventory->point(input.mouse_x() * sx, input.mouse_y() * sy);
+                if (inventory_open && input.wheel() != 0) {
+                    inventory->scroll(input.wheel());
+                }
                 if (inventory_open && input.pressed(platform::MouseButton::Left)) {
                     if (inventory->click(*session->world().player()->character(), input.mouse_x() * sx,
                                          input.mouse_y() * sy)) {

@@ -20,6 +20,7 @@ namespace openbl::sim {
 class World;
 }
 
+#include <cmath>
 #include <optional>
 #include <utility>
 #include <string>
@@ -44,8 +45,9 @@ public:
     // its stock. `npc`: the vendor (sim::Npc), whose sold goods join its
     // column after the stock (kNoEntity: none, the goods kept with the
     // screen). `world` and `vendor` outlive it.
+    // `restrict_flags`: StartBarter's second argument (game::buys).
     void open_shop(const formats::Vendor& vendor, int stage, int vendor_state, sim::World& world,
-                   sim::EntityId npc = sim::kNoEntity);
+                   sim::EntityId npc = sim::kNoEntity, int restrict_flags = 0);
     void close_shop() { shop_.reset(); }
     bool shopping() const { return shop_.has_value(); }
     // Looting a container (sim::Entity::contents); `world` outlives it.
@@ -76,6 +78,9 @@ public:
 
     // The mouse is at (x, y): the arrow under it lights.
     void point(float x, float y) { mouse_ = {x, y}; }
+    // The mouse wheel turned (notches, up positive): the item window's text
+    // scrolls, a line a notch.
+    void scroll(float notches) { text_scroll_ -= static_cast<int>(std::lround(notches)); }
 
     void draw(const sim::Character& character);
 
@@ -127,6 +132,7 @@ private:
         sim::World* world = nullptr;
         sim::EntityId npc = sim::kNoEntity;
         std::vector<std::string> sold; // With no vendor NPC.
+        int restrict_flags = 0;
     };
     // The vendor's sold goods (its Npc's, or the screen's own).
     std::vector<std::string>& sold_goods();
@@ -148,6 +154,8 @@ private:
     std::vector<std::pair<float, float>> tiles_, vendor_tiles_; // Top, bottom.
     std::optional<std::pair<Request, std::string>> request_;
     std::vector<std::string> sounds_;
+    int text_scroll_ = 0;   // The item window's first line shown.
+    std::string text_for_;  // The item it was scrolled for.
 };
 
 } // namespace openbl::ui

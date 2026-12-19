@@ -9,6 +9,7 @@
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/game/barter.hpp"
+#include "openbl/game/item_figures.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
 
@@ -463,6 +464,71 @@ TEST_CASE("Barter: what the player sells joins the vendor's goods, kept in the s
     auto* loaded = dynamic_cast<sim::Npc*>(again.entity(ids[0]));
     REQUIRE(loaded);
     CHECK(loaded->sold_goods() == std::vector<std::string>{"item_w_knife", "item_g_bluebloodpack"});
+}
+
+TEST_CASE("Item window: a weapon's figures, and what a vendor buys") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    auto c = sim::Character::from_template(rules, "Player_Gangrel", 1);
+    const int ranged = c.trait("Ranged_Combat").value_or(0);
+    const int melee = c.trait("Close_Combat_Melee").value_or(0);
+
+    // The Glock: SkillRequirement 5, BaseLethality 9, Dmg 2, Attack_Rate
+    // 0.4 (High), Range 20 (Medium: the mapping's entries are 0, 20, 100),
+    // ReloadTime 3.5 (Fast: 0, 3.0, 4.0).
+    const auto glock = game::weapon_figures(c, "item_w_glock_17c", rules.item_defs.at("item_w_glock_17c"));
+    REQUIRE(glock.size() == 9);
+    CHECK(glock[0] == "Damage ~  2");
+    CHECK(glock[1] == "Ranged Combat Requirement ~ 5");
+    CHECK(glock[2] == "Damage Potential ~ " + std::to_string((9 + ranged - 5) * 2));
+    CHECK(glock[3] == "Lethality ~ 9");
+    CHECK(glock[4] == "Feat Adjustment ~ " + std::to_string(ranged - 5));
+    CHECK(glock[5] == "Base Damage ~ 2");
+    CHECK(glock[6] == "Fire Rate ~ High");
+    CHECK(glock[7] == "Range ~ Medium");
+    CHECK(glock[8] == "Reload Speed ~ Fast");
+    // The Ithaca loads a shell at a time: the first word.
+    const auto ithaca = game::weapon_figures(c, "item_w_ithaca_m_37", rules.item_defs.at("item_w_ithaca_m_37"));
+    REQUIRE(ithaca.size() == 9);
+    CHECK(ithaca[8] == "Reload Speed ~ Slow");
+
+    // A melee weapon: by Close_Combat_Melee, no gun lines.
+    const formats::ItemDef& knife = rules.item_defs.at("item_w_knife");
+    const auto k = game::weapon_figures(c, "item_w_knife", knife);
+    REQUIRE(k.size() == 5);
+    CHECK(k[0].starts_with("Melee Combat Requirement ~ "));
+    const int req = std::atoi(k[0].substr(k[0].find('~') + 2).c_str());
+    CHECK(k[3] == "Feat Adjustment ~ " + std::to_string(melee - req));
+    // The fists: Brawl.
+    const auto fists = game::weapon_figures(c, "item_w_fists", rules.item_defs.at("item_w_fists"));
+    REQUIRE(fists.size() == 5);
+    CHECK(fists[0].starts_with("Brawl Combat Requirement ~ "));
+    // Not a weapon: none.
+    CHECK(game::weapon_figures(c, "item_g_bluebloodpack", rules.item_defs.at("item_g_bluebloodpack")).empty());
+
+    // The mappings: how many entries come below the value.
+    formats::RuleTable t;
+    t.values = {0.0f, 0.5f, 0.8f, 1.5f};
+    CHECK(game::figure_index(t, 0.0f) == 0);
+    CHECK(game::figure_index(t, 0.4f) == 1);
+    CHECK(game::figure_index(t, 0.5f) == 1);
+    CHECK(game::figure_index(t, 2.0f) == 4);
+    t.values = {0.0f, 20.0f, 100.0f};
+    CHECK(game::figure_index(t, 20.0f, true) == 1);
+    CHECK(game::figure_index(t, 21.0f, true) == 2);
+
+    // A vendor buys what is droppable whose restrict_flags meet its own.
+    formats::ItemDef item;
+    CHECK(game::buys(item, 0));
+    item.restrict_flags = 2;
+    CHECK_FALSE(game::buys(item, 1));
+    CHECK(game::buys(item, 3));
+    item.droppable = false;
+    CHECK_FALSE(game::buys(item, 3));
 }
 
 TEST_CASE("Creation: a new character's points, spent as the wizard spends them") {

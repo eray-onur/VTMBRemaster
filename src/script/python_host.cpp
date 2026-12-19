@@ -376,19 +376,25 @@ PyObject* entity_SetDisposition(PyObject* self, PyObject* args) {
     return none();
 }
 
-// npc.StartBarter(G.Story_State, 0): the vendor's barter screen, with what
-// it sells by that story stage (and vendor state). A third argument (a
-// special offer: G.Larry_Special) is accepted and not used yet.
+// npc.StartBarter(stage, restrict_flags=0, vendor_state=0): the vendor's
+// barter screen (vampire.dll 0x101993c0, "Oiii" or "Oii"). Its arguments go
+// to SyncVendorInventory (0x10323cc0) in that order: the story stage and
+// the vendor state against each item's MinStage and MinVendorState, and
+// the second as the vendor's m_iVendorRestrictFlags (+0xe34), which an
+// item's restrict_flags must meet for the vendor to buy it (client.dll
+// 0x1007d790). Larry's dialogue passes G.Larry_Special third, for his
+// MAC-10; Trip's G.Trip_Drugs second. Until 2026-12-19 OpenBL took the
+// second as the vendor state.
 PyObject* entity_StartBarter(PyObject* self, PyObject* args) {
-    int stage = 0, vendor_state = 0, special = 0;
-    if (!PyArg_ParseTuple(args, cs("|iii:StartBarter"), &stage, &vendor_state, &special)) {
+    int stage = 0, special = 0, vendor_state = 0;
+    if (!PyArg_ParseTuple(args, cs("|iii:StartBarter"), &stage, &special, &vendor_state)) {
         return nullptr;
     }
     sim::Entity* e = live(self);
     if (!e) {
         return nullptr;
     }
-    g_host->world->request_barter({e->id(), stage, vendor_state});
+    g_host->world->request_barter({e->id(), stage, vendor_state, special});
     return none();
 }
 
@@ -447,7 +453,7 @@ PyMethodDef entity_methods[] = {
     {cs("SetAngles"), entity_SetAngles, METH_VARARGS, cs("SetAngles((pitch, yaw, roll)): how it is turned")},
     {cs("IsAlive"), entity_IsAlive, METH_VARARGS, cs("IsAlive() -> 1 while the entity exists")},
     {cs("StartBarter"), entity_StartBarter, METH_VARARGS,
-     cs("StartBarter(stage, vendor_state=0): the barter screen with this vendor")},
+     cs("StartBarter(stage, restrict_flags=0, vendor_state=0): the barter screen with this vendor")},
     {cs("WorldMap"), entity_WorldMap, METH_VARARGS, cs("WorldMap(state=0): the cab's travel map")},
     {cs("SewerMap"), entity_SewerMap, METH_VARARGS, cs("SewerMap(state=0): the sewers' travel map")},
     {cs("SetDisposition"), entity_SetDisposition, METH_VARARGS,

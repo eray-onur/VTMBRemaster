@@ -8,6 +8,7 @@
 
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/game/barter.hpp"
+#include "openbl/game/item_figures.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -22,6 +23,7 @@ using render::UiRect;
 
 const UiColor kTitle = UiColor::rgba8(238, 228, 196);
 const UiColor kText = UiColor::rgba8(236, 236, 236);
+const UiColor kFigures = UiColor::rgba8(255, 255, 0); // A weapon's figures (client.dll 0x10184590).
 const UiColor kMoney = UiColor::rgba8(250, 224, 40); // "Current Money: $99999".
 const UiColor kButtonOn = UiColor::rgba8(236, 236, 236);
 const UiColor kButtonOff = UiColor::rgba8(120, 120, 120);
@@ -46,6 +48,7 @@ constexpr UiRect kVendorIcon{1093, 0, 96, 90}, kVendorImage{1186, 50, 58, 58};
 constexpr UiRect kPanel{424.3f, 48, 430.8f, 603.8f};
 constexpr UiRect kPicture{460, 95, 355, 165};
 constexpr float kTextX = 468, kTitleBaseline = 303, kTextBaseline = 360, kLineStep = 21, kTextWidth = 335;
+constexpr float kTextBottom = 620; // The last baseline inside the panel's frame.
 constexpr UiRect kButtons[] = {{445, 642, 123, 50}, {579, 642, 123, 50}, {713, 642, 123, 50}};
 constexpr float kMoneyX = 642, kMoneyBaseline = 25;
 
@@ -107,7 +110,7 @@ const std::vector<std::string>* Inventory::other() const {
 }
 
 void Inventory::open_shop(const formats::Vendor& vendor, int stage, int vendor_state, sim::World& world,
-                          sim::EntityId npc) {
+                          sim::EntityId npc, int restrict_flags) {
     close_loot();
     sim::Player* me = world.player();
     const sim::Character* player = me ? me->character() : nullptr;
@@ -115,7 +118,7 @@ void Inventory::open_shop(const formats::Vendor& vendor, int stage, int vendor_s
         const auto had = player ? player->items.find(item) : decltype(player->items.end()){};
         return player && had != player->items.end() && had->second > 0;
     };
-    shop_ = Shop{vendor.image, {}, game::stock(vendor, stage, vendor_state, carried), &vendor, &world, npc, {}};
+    shop_ = Shop{vendor.image, {}, game::stock(vendor, stage, vendor_state, carried), &vendor, &world, npc, {}, restrict_flags};
     restock();
     vendor_side_ = !shop_->items.empty();
     vendor_selected_ = 0;
@@ -162,9 +165,15 @@ Inventory::TheirColumn Inventory::their_column(const sim::Character& character) 
         out.source.push_back(i);
         out.ammo.push_back(carried);
         std::string label;
+        const auto held = std::count(items->begin(), items->end(), item);
         if (def != character.rules().item_defs.end() && def->second.stackable) {
             // "\n%d": how many of it the column holds.
-            label = std::to_string(std::count(items->begin(), items->end(), item));
+            label = std::to_string(held);
+        } else if (carried && def != character.rules().item_defs.end() && def->second.has_magazine) {
+            // A gun shown as its ammunition: "\n%d/%d", a magazine's Size
+            // and that times how many of it the column holds (0x1016e835).
+            const int size = def->second.magazine;
+            label = std::to_string(size) + "/" + std::to_string(size * static_cast<int>(held));
         }
         out.labels.push_back(label);
     }
@@ -311,7 +320,8 @@ bool Inventory::click(sim::Character& character, float x, float y) {
                     restock();
                     sounds_.push_back("Interface/InfoBar/Money_Gained.wav");
                 }
-            } else if (def->second.droppable && game::sell_to(character.rules(), sold_goods(), picked->first)) {
+            } else if (game::buys(def->second, shop_->restrict_flags) &&
+                       game::sell_to(character.rules(), sold_goods(), picked->first)) {
                 // It goes into the vendor's goods.
                 character.money += game::sell_price(character, def->second);
                 if (--character.items[picked->first] <= 0) {
@@ -533,14 +543,37 @@ void Inventory::draw(const sim::Character& character) {
             };
             paragraphs = {name(1) + " $" + std::to_string(character.money), "", name(wallet_step(character) + 2)};
         }
+        // A weapon's figures, in yellow, above it (0x1018626a; not for a gun
+        // shown as its ammunition, 0x10184fdd); the window scrolls when they
+        // do not fit (its RichText's scroll bar: the mouse wheel here).
+        std::vector<std::pair<std::string, UiColor>> lines;
+        if (!as_ammo && !selection_is_ammo(character)) {
+            for (const std::string& figure : game::weapon_figures(character, picked->first, def)) {
+                for (const std::string& line : ui_.wrap(*f, figure, X(kTextWidth))) {
+                    lines.emplace_back(line, kFigures);
+                }
+            }
+        }
         for (const std::string& paragraph : paragraphs) {
             if (paragraph.empty()) {
-                ty += kLineStep;
+                lines.emplace_back(std::string(), kText);
             }
             for (const std::string& line : ui_.wrap(*f, paragraph, X(kTextWidth))) {
-                ui_.text(*f, X(kTextX), Y(ty), line, kText);
-                ty += kLineStep;
+                lines.emplace_back(line, kText);
             }
+        }
+        const std::string key = picked->first + (vendors ? "|v" : "|o");
+        if (key != text_for_) {
+            text_for_ = key;
+            text_scroll_ = 0;
+        }
+        const int room = std::max(1, static_cast<int>((kTextBottom - ty) / kLineStep) + 1);
+        text_scroll_ = std::clamp(text_scroll_, 0, std::max(0, static_cast<int>(lines.size()) - room));
+        for (int i = text_scroll_; i < static_cast<int>(lines.size()) && i < text_scroll_ + room; ++i) {
+            if (!lines[i].first.empty()) {
+                ui_.text(*f, X(kTextX), Y(ty), lines[i].first, lines[i].second);
+            }
+            ty += kLineStep;
         }
     }
 
@@ -558,7 +591,7 @@ void Inventory::draw(const sim::Character& character) {
                             (buys_ammo || character.can_carry_one_more(picked->first))};
     } else if (shop_) {
         // (A stack the vendor holds at its limit takes no more.)
-        const bool sells = def.droppable && game::sell_to(character.rules(), sold_goods(), picked->first);
+        const bool sells = game::buys(def, shop_->restrict_flags) && game::sell_to(character.rules(), sold_goods(), picked->first);
         first = {sells ? "Sell" : "Can't Sell", sells};
     } else {
         first = action(character, def);

@@ -239,6 +239,10 @@ struct ItemDef {
     int stack_limit = 10;
     int blood_points = 0;   // bloodpoints_restored: a blood pack's points of blood.
     int worth = 0;          // item_worth: barter prices start from it.
+    // restrict_flags: a vendor buys it only if its StartBarter restrict
+    // flags share a bit with these (0: any vendor; client.dll 0x1007d790).
+    // No vanilla item sets them.
+    int restrict_flags = 0;
     int bucket = 0, bucket_position = 0; // Its weapon menu, and its place there.
     int magazine = 0; // Guns: the Magazine block's Size (rounds); 0: none.
     // Guns: the Magazine block's Default_Size (what an NPC's gun is loaded
@@ -251,6 +255,10 @@ struct ItemDef {
     // (the vendor's tile of a gun the player carries shows them:
     // client.dll 0x10184c2b).
     int ammo_worth = 0;
+    // Guns: whether it has a Magazine block (the item window's gun figures,
+    // client.dll 0x10184e62), and the block's ReloadTime (seconds).
+    bool has_magazine = false;
+    float reload_time = 0;
     std::string ammo_print_name, ammo_description, ammo_info_model;
     // Guns: reload_single, a round at a time (the Ithaca's shells:
     // m_bReloadsSingly); and item_flags (vampire.dll's default 8), whose 2
