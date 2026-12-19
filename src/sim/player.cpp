@@ -132,6 +132,12 @@ void Player::wolf_tick(World& world) {
         wolf_ = wolf_body_ = wolf_want_ = want;
         return;
     }
+    if (dead()) {
+        // The body is the corpse, which keeps the form it died in (the
+        // original's is a copy made at death, CreateCorpse): Protean
+        // running out on the dead starts no change back.
+        return;
+    }
     const auto tell = [&](const char* output) {
         for (const EntityId e : world.find_by_class("events_player")) {
             world.entity(e)->fire_output(world, output, id());
@@ -1180,6 +1186,14 @@ void Player::hurt_events(World& world, int taken) {
         }
     }
     if (dead()) {
+        // Event_Killed (0x10163af0) first removes the controller NPC
+        // (RemoveControllerNPC(1, 1), 0x101618e0), the war form's double
+        // among them, taking its model: a change under way is over, the
+        // body what it was changing into. The corpse is made of that.
+        if (wolf_morph_start_ >= 0) {
+            wolf_morph_start_ = -1;
+            wolf_body_ = wolf_ = wolf_want_;
+        }
         world.burn_body(id(), *character()); // Event_Killed's corpse (docs/scripting/damage.md#burning-death).
     }
 }

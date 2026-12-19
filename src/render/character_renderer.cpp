@@ -276,6 +276,9 @@ void CharacterRenderer::attach_weapon(std::optional<std::size_t> owner, const st
     }
     inst.cubemap = instances_[*owner].cubemap;
     inst.leaves = instances_[*owner].leaves;
+    // Given to a body burning to ash (what a dead frenzy's or war form's
+    // end hands it), it burns with the body, gone as it is.
+    inst.burn_start = instances_[*owner].burn_start;
     inst.hidden = true; // Until its owner is posed.
     instances_.push_back(std::move(inst));
 }
@@ -1910,12 +1913,24 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
         }
         PlayerState state;
         state.model = body->model;
+        // What it holds besides the weapon (an ornament, a burning body's
+        // skeleton), fitted to the new bones below.
+        std::vector<std::tuple<std::string, Instance::Slot, std::optional<float>>> held;
         if (player_) {
             state.instance = player_->instance;
             state.twin = player_->twin;
             state.twin_model = player_->twin_model;
             state.twin_sequence = player_->twin_sequence;
             state.twin_restart = player_->twin_restart;
+            // A body burning to ash goes on burning in its new shape (the
+            // war form's change finished as the player dies).
+            inst.burn_start = instances_[state.instance].burn_start;
+            inst.burn_fade = instances_[state.instance].burn_fade;
+            for (const Instance& w : instances_) {
+                if (w.owner && *w.owner == state.instance && w.slot != Instance::Slot::Weapon) {
+                    held.emplace_back(w.path, w.slot, w.burn_start);
+                }
+            }
             instances_[state.instance] = std::move(inst);
         } else {
             state.instance = instances_.size();
@@ -1926,6 +1941,13 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
         player_->lit_at = {0.0f, 0.0f, -1e9f};
         // What it holds, asked for before the body was there (wielded in
         // first person, the body not yet seen) or posed on another model.
+        for (const auto& [path, slot, burn] : held) {
+            const std::size_t before = instances_.size();
+            attach_weapon(player_->instance, path, slot);
+            if (burn && instances_.size() > before) {
+                instances_.back().burn_start = burn;
+            }
+        }
         attach_weapon(player_->instance, player_weapon_);
     }
     PlayerState& state = *player_;

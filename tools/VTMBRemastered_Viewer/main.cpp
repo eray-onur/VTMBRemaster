@@ -2065,7 +2065,9 @@ public:
             stealth_shot_ = "Stealth_Kill_" + std::to_string(1 + static_cast<int>(melee_rng_() % 4));
             return true;
         };
-        if (beast && !knockdown_) {
+        // Dead, the Beast drives nothing: Event_Killed removes the frenzy's
+        // shadow, the controller NPC (vampire.dll 0x10163c16).
+        if (beast && !knockdown_ && !player.dead()) {
             frenzy_drive(player, camera, cmd, dt);
         }
         // (In the embrace a click lets the victim go, below, and does nothing else.)
@@ -2566,8 +2568,10 @@ public:
         if (player.dead()) {
             if (!died_at_) {
                 // Killed, the weapon is holstered and the fov reset
-                // (vampire.dll 0x10163af0, 0x10163db5): the zoom goes.
+                // (vampire.dll 0x10163af0, 0x10163db5): the zoom goes, and
+                // a blow under way (a frenzy's too) lands on no one.
                 drop_zoom();
+                fighter_.stop();
                 settle_zoom(camera);
                 died_at_ = fight_clock_;
                 death_eye_ = eye;

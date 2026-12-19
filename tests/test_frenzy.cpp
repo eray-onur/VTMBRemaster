@@ -321,6 +321,39 @@ TEST_CASE("War form integration: the change into the beast and back, no frenzy m
     CHECK(me.fx("Fx_Model_Wolf") == 0);
 }
 
+TEST_CASE("War form integration: dying ends a change under way in the form it was changing into, and the corpse keeps it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Hub h(*dir);
+    sim::World& w = *h.w;
+    sim::Player& p = *h.player;
+    sim::Character& me = *h.me;
+    me.set("Protean", 5);
+    REQUIRE(sim::activate_discipline(me, "Protean") == sim::Activation::Activated);
+    w.advance(0.05);
+    w.advance(0.5);
+    REQUIRE(p.wolf_morph_start() >= 0);
+    REQUIRE_FALSE(p.wolf_body());
+    (void)w.take_burnings();
+    // Killed half way: Event_Killed's RemoveControllerNPC(1, 1) gives the
+    // player the double's model, so the corpse that burns is the beast's.
+    p.hurt(w, 1000.0f, 0);
+    REQUIRE(p.dead());
+    CHECK(p.wolf_morph_start() < 0);
+    CHECK(p.wolf_body());
+    CHECK(w.take_burnings().size() == 1);
+    // Protean running out on the dead starts no change back.
+    sim::end_discipline(me, "Protean");
+    for (int i = 0; i < 60; ++i) {
+        w.advance(0.05);
+    }
+    CHECK(p.wolf_morph_start() < 0);
+    CHECK(p.wolf_body());
+}
+
 TEST_CASE("Frenzy: the shadow's attacks and run on the player's body") {
     const auto dir = test::game_dir();
     if (!dir) {
