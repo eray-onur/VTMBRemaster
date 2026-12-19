@@ -19,6 +19,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
@@ -878,7 +880,9 @@ TEST_CASE("Ming Xiao's fight: she spits at the player beyond her tentacles' reac
     game::NpcActions actions(fs);
     game::MingXiao fight(fs);
     fight.reset("ch_temple_4");
-    std::mt19937 rng(11);
+    // (A seed whose spit strikes: her aim, the body target 20 units up,
+    // passes over a standing player's box on a high roll, as the original's.)
+    std::mt19937 rng(13);
     float t = 1.0f;
     std::vector<std::string> log;
     std::vector<game::MingXiao::Effect> effects;
@@ -1482,6 +1486,198 @@ TEST_CASE("Ming Xiao's tentacle lost for good grows back a second on, its regrow
     CHECK(state->regrow_gestures[0] == lost);
     run(1.2f);
     CHECK(state->regrow_gestures[0] == MingXiaoState::kNever);
+}
+
+TEST_CASE("Ming Xiao's throws: which back tentacle takes a prop, where she stands for it, how hard she throws") {
+    // 0x103989b0: facing +y (yaw 90), her right is +x.
+    const formats::Vec3 at{0, 0, 0};
+    CHECK(game::ming_xiao_throw_tentacle(at, 90.0f, {200, 0, 0}, 0) == 4);
+    CHECK(game::ming_xiao_throw_tentacle(at, 90.0f, {-200, 0, 0}, 0) == 5);
+    CHECK(game::ming_xiao_throw_tentacle(at, 90.0f, {200, 40, 0}, 0) == 4);   // 0.196 ahead.
+    CHECK_FALSE(game::ming_xiao_throw_tentacle(at, 90.0f, {0, 200, 0}, 0));   // Ahead.
+    CHECK_FALSE(game::ming_xiao_throw_tentacle(at, 90.0f, {200, 150, 0}, 0)); // 0.6 ahead.
+    CHECK_FALSE(game::ming_xiao_throw_tentacle(at, 90.0f, {200, -50, 0}, 0)); // -0.24: behind.
+    CHECK_FALSE(game::ming_xiao_throw_tentacle(at, 90.0f, {200, 0, 70}, 0));  // Too high.
+    CHECK(game::ming_xiao_throw_tentacle(at, 90.0f, {200, 0, -64}, 0) == 4);
+    CHECK_FALSE(game::ming_xiao_throw_tentacle(at, 90.0f, {200, 0, 0}, 1u << 4)); // Tentacle 4 gone.
+    CHECK(game::ming_xiao_throw_tentacle(at, 90.0f, {-200, 0, 0}, 1u << 4) == 5);
+    // 0x10398890: 15 ahead of the prop, 70 to the side away from it, so it
+    // ends at her side and a little behind.
+    const formats::Vec3 spot = game::ming_xiao_pickup_spot({200, 0, 0}, 90.0f, 4);
+    CHECK(spot[0] == doctest::Approx(130.0f));
+    CHECK(spot[1] == doctest::Approx(15.0f));
+    const formats::Vec3 left = game::ming_xiao_pickup_spot({-200, 0, 0}, 90.0f, 5);
+    CHECK(left[0] == doctest::Approx(-130.0f));
+    CHECK(left[1] == doctest::Approx(15.0f));
+    // 0x103990c0: 150 + 0.004 x the squared distance, 1,000 at most, and
+    // 0.0005 x the squared distance more upward.
+    formats::Vec3 v = game::ming_xiao_throw_velocity({0, 0, 0}, {300, 0, 0}, 0.0f);
+    CHECK(v[0] == doctest::Approx(510.0f));
+    CHECK(v[1] == doctest::Approx(0.0f));
+    CHECK(v[2] == doctest::Approx(45.0f));
+    v = game::ming_xiao_throw_velocity({0, 0, 0}, {1000, 0, 0}, 0.0f);
+    CHECK(v[0] == doctest::Approx(1000.0f));
+    CHECK(v[2] == doctest::Approx(500.0f));
+    // Held within 20 degrees of her facing: a unit across...
+    v = game::ming_xiao_throw_velocity({0, 0, 0}, {0, 300, 0}, 0.0f);
+    CHECK(std::atan2(v[1], v[0]) * 57.29578f == doctest::Approx(20.0f));
+    CHECK(std::hypot(v[0], v[1]) == doctest::Approx(510.0f));
+    // ...the height kept as it was, so a held throw at someone above goes
+    // nearly straight up (as coded).
+    v = game::ming_xiao_throw_velocity({0, 0, 0}, {0, 300, 100}, 0.0f);
+    const float speed = 150.0f + 0.004f * 100000.0f;
+    CHECK(v[2] > 0.99f * speed);
+}
+
+TEST_CASE("Ming Xiao's throws integration: she takes a pedestal at her side in a back tentacle, holds it there and "
+          "throws it at the player") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    CHECK(rules.ming_xiao.throw_chance == 30);
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/ch_temple_4.bsp"));
+    World world(bsp);
+    world.load_prop_collision(fs);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.start();
+    Player& player = world.spawn_player();
+    player.unkillable = true;
+    const EntityId id = world.find("MingXiao2").front();
+    auto* ming = dynamic_cast<Npc*>(world.entity(id));
+    REQUIRE(ming);
+    MingXiaoState* state = ming->ming_xiao();
+    REQUIRE(state);
+    // The eight pedestals are physics props with bodies.
+    const std::vector<EntityId> pedestals = world.find("Pedestal1");
+    CHECK(pedestals.size() == 8);
+    for (const EntityId p : pedestals) {
+        CHECK(world.physics().body(p));
+    }
+    world.advance(0.1);
+    game::NpcActions actions(fs);
+    game::MingXiao fight(fs);
+    fight.reset("ch_temple_4");
+    std::mt19937 rng(11);
+    float t = 1.0f;
+    std::vector<std::string> log;
+    // Her throwing tentacles' tips: 70 units to her side, 90 up (the
+    // renderer's bones stand-in).
+    const game::MingXiao::BonePosition bones = [&](EntityId who, std::string_view bone) -> std::optional<formats::Vec3> {
+        const Entity* e = world.entity(who);
+        if (!e) {
+            return std::nullopt;
+        }
+        const float y = e->yaw() / 57.29578f;
+        const float side = bone.find(" R ") != std::string_view::npos ? 70.0f : -70.0f;
+        const formats::Vec3 o = e->position();
+        return formats::Vec3{o[0] + std::sin(y) * side, o[1] - std::cos(y) * side, o[2] + 90.0f};
+    };
+    const auto run = [&](float seconds, const std::function<bool()>& until = {}) {
+        for (const float end = t + seconds; t < end; t += 1.0f / 60.0f) {
+            world.advance(1.0 / 60.0);
+            fight.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr, bones);
+            actions.update(world, t);
+            for (std::string& line : fight.take_log()) {
+                log.push_back(std::move(line));
+            }
+            if (until && until()) {
+                return;
+            }
+        }
+    };
+    const auto said = [&](std::string_view what) {
+        return std::count_if(log.begin(), log.end(),
+                             [&](const std::string& l) { return l.find(what) != std::string::npos; });
+    };
+    const auto all = [&] {
+        std::string s;
+        for (const std::string& l : log) {
+            s += l + "\n";
+        }
+        return s;
+    };
+    REQUIRE(world.fire_input(id, "StartTransformation", {}, kNoEntity, kNoEntity));
+    world.advance(2.2);
+    REQUIRE(ming->ming_transformed());
+    // The player 350 units ahead of her (+y): beyond her tentacles' blows,
+    // the pedestals at her sides (x 290 and -162 about her 64).
+    ming->face(world, 90.0f);
+    const formats::Vec3 home = ming->position();
+    REQUIRE(player.teleport(world, {home[0], home[1] + 350.0f, home[2] + 2.0f}));
+    player.move(world, {}, 1.0f / 60.0f);
+
+    // Sooner or later (ThrowChance 30 each choice) she goes for one.
+    run(20.0f, [&] { return state->throw_object != kNoEntity; });
+    INFO(all());
+    REQUIRE(state->throw_object != kNoEntity);
+    const EntityId prop = state->throw_object;
+    CHECK(std::find(pedestals.begin(), pedestals.end(), prop) != pedestals.end());
+    CHECK((state->throwing_tentacle == 4 || state->throwing_tentacle == 5));
+    CHECK(fight.schedule(id) == game::MingXiao::Sched::PickupThrowable);
+    CHECK(state->throw_mode == MingXiaoState::ThrowPathing);
+    // She passes through it from now on, until she lets go.
+    CHECK(state->ignoring == prop);
+    CHECK(state->ignoring_until == MingXiaoState::kNever);
+    const formats::Vec3 where = world.entity(prop)->position();
+    CHECK(state->pickup_target[2] == doctest::Approx(where[2]));
+    CHECK(std::hypot(state->pickup_target[0] - where[0], state->pickup_target[1] - where[1]) ==
+          doctest::Approx(std::hypot(70.0f, 15.0f)).epsilon(0.01));
+
+    // She walks there (keeping her facing) and takes it in her tentacle:
+    // held at the bone, off the floor.
+    run(15.0f, [&] { return state->animlink != kNoEntity; });
+    REQUIRE(state->animlink == prop);
+    CHECK(said("picks up") == 1);
+    CHECK(state->throw_mode == MingXiaoState::ThrowCarrying);
+    CHECK(world.physics().linked(prop));
+    run(0.5f);
+    const auto tip = bones(id, state->throwing_tentacle == 4 ? "Bip01 R ThrowingTenticle5" : "Bip01 L ThrowingTenticle5");
+    REQUIRE(tip);
+    CHECK(world.entity(prop)->position()[2] > where[2] + 40.0f);
+    CHECK(std::hypot(world.entity(prop)->position()[0] - (*tip)[0], world.entity(prop)->position()[1] - (*tip)[1]) <
+          32.0f);
+    // A save keeps what she holds and how.
+    {
+        formats::KvNode saved;
+        saved.is_block = true;
+        world.save_state(saved);
+        World again(bsp);
+        again.set_files(&fs);
+        again.set_rules(&rules);
+        again.start();
+        again.load_state(saved);
+        const auto* kept = dynamic_cast<const Npc*>(again.entity(id));
+        REQUIRE(kept);
+        REQUIRE(kept->ming_xiao());
+        CHECK(kept->ming_xiao()->throw_object == prop);
+        CHECK(kept->ming_xiao()->animlink == prop);
+        CHECK(kept->ming_xiao()->throw_mode == state->throw_mode);
+        CHECK(kept->ming_xiao()->throw_mode >= MingXiaoState::ThrowCarrying);
+        CHECK(kept->ming_xiao()->throwing_tentacle == state->throwing_tentacle);
+        CHECK(kept->ming_xiao()->ignoring_until == MingXiaoState::kNever);
+    }
+
+    // Her back tentacle's time come and the player 150 or more off: she
+    // throws it at them.
+    run(20.0f, [&] { return state->throw_object == kNoEntity; });
+    CHECK(said("throws Pedestal1 at the player") == 1);
+    CHECK(state->animlink == kNoEntity);
+    CHECK_FALSE(world.physics().linked(prop));
+    CHECK(state->throw_mode == MingXiaoState::ThrowNone);
+    CHECK(state->ignoring_until == doctest::Approx(world.time() + 0.75).epsilon(0.05));
+    const formats::Vec3 thrown = world.physics().body(prop)->v;
+    CHECK(thrown[1] > 150.0f); // Toward the player (+y).
+    // Her throw played out, both back tentacles wait their throw time
+    // before the next.
+    run(5.0f, [&] { return state->attack_timers[4] > 0.0; });
+    CHECK(state->attack_timers[4] > world.time());
+    CHECK(state->attack_timers[5] == state->attack_timers[4]);
+    run(2.0f);
+    CHECK(world.entity(prop)->position()[1] > where[1] + 60.0f);
 }
 
 TEST_CASE("Ming Xiao's proxies: one at a time from her proxy time, made by her ProxyGenerator where the grub "

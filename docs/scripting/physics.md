@@ -240,7 +240,7 @@ It is a crush's damage (`DMG_CRUSH`) from the striker, so it pushes as well. Cod
 - **Tethers:** a body hanging from the world through two links or more is kept, after the passes, no further from the world's point than the rigid links above it reach (moving it alone; the force counts on each link). `la_dane_1`'s ten-ton cargo hangs from the crane by a 20 kg hook: the passes alone moved the hook nearly all the way each time, and the cargo sagged 220 units while the hook flailed.
 - **Overlaps:** a body a constraint holds is not eased out of what it overlaps ([OpenBL's solver](#openbls-solver)); it stays where the constraint holds it. `sp_soc_2`'s `shutter11` is hinged half a unit into its window frame: eased out each substep and pulled back by its hinge, it never came to rest.
 
-Not built: `hingefriction` (3 hinges set it), `phys_thruster` (3), `phys_animlink` (1), `phys_constraintsystem`.
+Not built: `hingefriction` (3 hinges set it), `phys_thruster` (3), `phys_animlink` as a map entity (1), `phys_constraintsystem`. The animlink Ming Xiao makes for a prop she carries is `PhysicsProps::link`, and the collisions she ignores with it are `ignore_collisions` ([ming_xiao.md](ming_xiao.md#her-throws)).
 
 ## Characters
 

@@ -129,6 +129,25 @@ struct MingXiaoState {
     // A proxy's only, so far (her own death: not built yet).
     bool dying = false;
     EntityId killer = kNoEntity;
+    // Her throws (docs/scripting/ming_xiao.md#her-throws): m_hThrowObject,
+    // the prop she goes for or holds; m_eThrowingTentacle, the back tentacle
+    // (4 or 5) that takes it; m_vecPickupTargetPos, where she stands to take
+    // it; m_vecPickupSavedForward, her facing as she chose it, kept on the
+    // way; m_hPhysicsAnimlink: the prop a phys_animlink of hers holds to
+    // that tentacle (game::MingXiao keeps the physics link going while it
+    // does; kNoEntity none), which a failed task can leave held after
+    // m_hThrowObject is cleared; m_eThrowableObjectMode.
+    enum ThrowMode { ThrowNone = 0, ThrowPathing = 1, ThrowGrabbing = 2, ThrowCarrying = 3, ThrowThrowing = 4 };
+    EntityId throw_object = kNoEntity;
+    int throwing_tentacle = 0;
+    formats::Vec3 pickup_target{}, pickup_forward{};
+    EntityId animlink = kNoEntity;
+    int throw_mode = ThrowNone;
+    // StartIgnoringCollision (CBaseAnimating, 0x1008bb70) of the prop she
+    // chose, and when it stops (kNever while she goes for it or holds it;
+    // 0.75 s after she lets go: 0x102c43b0): she and it pass through each other.
+    EntityId ignoring = kNoEntity;
+    double ignoring_until = 0;
     // m_LastHitGroup (CBaseCombatCharacter's, +0x1594): the hit group the
     // last traced blow on her met. Of all the NPCs only her damage code
     // reads it, so OpenBL keeps it here.

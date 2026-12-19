@@ -66,6 +66,24 @@ std::string_view ming_xiao_attack_activity(int tentacle);
 // under 300, the middle two from 100 to under 200; the back two at 150 or
 // more (and then only holding something to throw).
 bool ming_xiao_tentacle_range(int tentacle, float distance);
+// The back tentacle that takes a prop at `prop` (0x103989b0), from her
+// place `at` facing `yaw`: within 64 units up or down; across the ground,
+// from -0.17 to 0.5 of the way along her facing (at her side, a little
+// ahead or behind); to her right tentacle 4, else 5, if that one is on
+// (`connected`: bit i tentacle i). Nullopt: none.
+std::optional<int> ming_xiao_throw_tentacle(const formats::Vec3& at, float yaw, const formats::Vec3& prop,
+                                            std::uint32_t severed_mask);
+// Where she stands to take it (0x10398890): 15 units ahead of the prop
+// along her facing and 70 to the side away from it (to its left for
+// tentacle 4, its right for 5), so it ends at her side.
+formats::Vec3 ming_xiao_pickup_spot(const formats::Vec3& prop, float yaw, int tentacle);
+// Her throw's velocity (0x103990c0) from `from` (the prop's origin) at
+// `aim`, her facing `yaw`: the way to the aim, held within 20 degrees of her
+// facing (held: a unit across, the height kept, as coded:
+// docs/ORIGINAL_ISSUES.md), made a unit; at ming_xiao_throw_base (150) plus
+// ming_xiao_throw_power (0.004) times the squared distance, 1,000 at most;
+// and ming_xiao_throw_hds (0.0005) times the squared distance more upward.
+formats::Vec3 ming_xiao_throw_velocity(const formats::Vec3& from, const formats::Vec3& aim, float yaw);
 
 class MingXiao {
 public:
@@ -156,8 +174,7 @@ public:
     // Her NPC states (SelectIdealState: combat with an enemy, else idle).
     enum class State { Idle, Combat };
     // Her schedules (SCHED_VMING_XIAO_*; IdleStand the base's
-    // SCHED_IDLE_STAND). Not built yet: the back tentacles' throws, the
-    // pickup, her death.
+    // SCHED_IDLE_STAND). Not built yet: her death.
     enum class Sched {
         None,
         IdleStand,
@@ -174,6 +191,10 @@ public:
         CloseDistanceDirect,
         CloseDistanceFailed,
         DieProxy,
+        PickupThrowable, // PICKUP_THROWABLE_OBJECT: to the prop and take it.
+        PickupFailed,    // PICKUP_THROWABLE_OBJECT_FAILED.
+        Throw,           // TENTACLE_ATTACK_BACK_RIGHT / _LEFT: the back tentacle's throw.
+        ThrowFailed,     // THROW_THROWABLE_OBJECT_FAILED.
     };
     State state(sim::EntityId id) const;
     Sched schedule(sim::EntityId id) const;
@@ -249,6 +270,27 @@ public:
     static constexpr float kDiscard = 60.0f;      // and given up after this long unseen.
     static constexpr float kStuck = 3.0f;         // A walk that gets nowhere this long fails.
     static constexpr float kVeer = 270.0f;        // Degrees a second her circling turns to a new way.
+    // Her throws (docs/scripting/ming_xiao.md#her-throws). FindThrowable
+    // (0x10398b20): the player at least this far (origin to origin); a prop
+    // within this of her origin; at rest (each part of its velocity within
+    // this); named starting so (strncmp, 8).
+    static constexpr float kThrowReach = 150.0f, kFindRadius = 257.0f, kFindRest = 0.1f;
+    static constexpr std::string_view kThrowablePrefix = "Pedestal";
+    // A prop chosen is not chosen again this long (0x103662d0: the troika's
+    // shunned list, as the first Tzimisce creation's ShunBody).
+    static constexpr float kShun = 20.0f;
+    // PICKUP_THROWABLE_OBJECT's TASK_SET_TOLERANCE_DISTANCE_ABS.
+    static constexpr float kPickupTolerance = 2.0f;
+    // After a throw or a drop, she and the prop pass through each other this
+    // much longer (0x102c43b0).
+    static constexpr float kLetGo = 0.75f;
+    // The aim's lead (0x102c36d0 at ming_xiao_throw_power's speed, as the
+    // first Tzimisce creation's: its time clamped to the longest): where she
+    // knows the player, plus this long of their way over the ground.
+    static constexpr float kThrowLead = 0.5f;
+    // Where the prop is held (phys_animlink, 0x10398db0).
+    static constexpr std::string_view kThrowBoneRight = "Bip01 R ThrowingTenticle5";
+    static constexpr std::string_view kThrowBoneLeft = "Bip01 L ThrowingTenticle5";
 
 private:
     struct Fight {
@@ -300,9 +342,17 @@ private:
         // (its weapon's next attack; *inferred:* Attack_Rate after the last).
         bool can_spit = false;
         float weapon_next = 0;
+        // The props she has chosen to throw (the troika's shunned list:
+        // not chosen again until then). *OpenBL's:* not saved.
+        std::map<sim::EntityId, float> shunned;
+        // OpenBL's: where the prop she holds sits by her (from her place,
+        // turned by her yaw) when no bone place is to be had.
+        formats::Vec3 held_offset{};
     };
 
     void events(sim::World& world, sim::Npc& npc, const BonePosition& bone_position);
+    // The last bone place handed to update (for the model events' attach).
+    BonePosition bone_position_;
     // Her think's regrowth (sim::ming_xiao_regrow), and her regrowth
     // gestures forgotten once over.
     void regrow(sim::World& world, NpcActions& actions, sim::Npc& ming);
@@ -342,7 +392,8 @@ private:
     // A run toward `goal` this step, done within `tolerance`: true there,
     // false on the way, nullopt no way (or stuck).
     std::optional<bool> run_to(sim::World& world, NpcActions& actions, sim::EntityId id, Fight& f,
-                               const formats::Vec3& goal, float tolerance, float time, float dt);
+                               const formats::Vec3& goal, float tolerance, float time, float dt,
+                               std::string_view activity = "ACT_RUN");
     // TASK_GET_PATH_TO_ENEMY_LKP_LOS's place: a node with her spit's line
     // to where the player was (FindLosNode), locked a second.
     std::optional<formats::Vec3> los_place(const sim::World& world, sim::EntityId id, const Fight& f,
@@ -373,6 +424,20 @@ private:
     void stick(sim::World& world, sim::Player& player, Spit& s, sim::EntityId on, float time);
     // Its slow off whom it held (its Think, 0x103f1b60: EndSlowEntity).
     void unstick(sim::World& world, sim::Player& player, const Spit& s);
+
+    // Her throws: the pickup's choice (0x10396bc0), FindThrowable
+    // (0x10398b20), the attach (0x10398db0), the throw (0x103990c0), the drop
+    // (0x10398fd0); each frame, what she holds held to her tentacle.
+    bool pickup_select(sim::World& world, const sim::Player& player, sim::EntityId id, Fight& f,
+                       std::mt19937& rng);
+    bool find_throwable(sim::World& world, const sim::Player& player, sim::EntityId id, Fight& f,
+                        float time);
+    bool attach(sim::World& world, sim::EntityId id, Fight& f, const BonePosition& bone_position);
+    void throw_prop(sim::World& world, const sim::Player& player, sim::EntityId id, Fight& f);
+    void drop(sim::World& world, sim::EntityId id);
+    void hold(sim::World& world, sim::EntityId id, Fight& f, const BonePosition& bone_position);
+    // The throwable mode (TASK_VMING_XIAO_SET_TO_MODE).
+    void set_mode(sim::World& world, sim::EntityId id, int mode);
 
     // CoordinateTroops (0x10399610): each think one of her tentacles'
     // severed tentacle and proxy, by turns.

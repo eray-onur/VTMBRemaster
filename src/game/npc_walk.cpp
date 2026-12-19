@@ -129,14 +129,20 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
     }
     const float ahead = std::max(std::hypot(dx, dy), 1e-3f);
     const float want = std::atan2(dy, dx) * kDegrees;
-    const float off = std::remainder(want - e.yaw(), 360.0f);
+    const float off = std::remainder(w.facing.value_or(want) - e.yaw(), 360.0f);
     const float turn_rate = w.turn_rate > 0.0f ? w.turn_rate : kTurnRate;
     if (const float turn = std::clamp(off, -turn_rate * dt, turn_rate * dt); turn != 0.0f) {
         e.face(world, e.yaw() + turn);
     }
-    const float speed = std::max(actions.ground_speed(world, e.id(), move), 20.0f) * w.rate;
+    float speed = std::max(actions.ground_speed(world, e.id(), move), 20.0f) * w.rate;
+    if (w.facing) {
+        // Its gait the way against its facing (as the circling's).
+        const float move_yaw = std::remainder(e.yaw() - want, 360.0f);
+        actions.set_move_yaw(e.id(), move_yaw);
+        speed = std::max(actions.ground_speed(world, e.id(), move, move_yaw), 20.0f) * w.rate;
+    }
     const float step = std::min(speed * dt, w.detour ? ahead : distance - reach);
-    if (step > 0.0f && std::abs(std::remainder(want - e.yaw(), 360.0f)) < 90.0f) {
+    if (step > 0.0f && (w.facing || std::abs(std::remainder(want - e.yaw(), 360.0f)) < 90.0f)) {
         npc_step(world, e, dx / ahead * step, dy / ahead * step);
         const formats::Vec3 now = e.position();
         if (std::hypot(now[0] - at[0], now[1] - at[1]) >= step * 0.25f) {

@@ -121,6 +121,16 @@ std::optional<sim::MeleeWeapon> weapon_of(const sim::Rules& rules, const std::st
     return sim::MeleeWeapon::from_activation(def->second.activations[def->second.primary()]);
 }
 
+sim::MingXiaoState* ming_state(sim::World& world, sim::EntityId id) {
+    auto* npc = dynamic_cast<sim::Npc*>(world.entity(id));
+    return npc ? npc->ming_xiao() : nullptr;
+}
+
+bool alive_entity(const sim::World& world, sim::EntityId id) {
+    const sim::Entity* e = id == sim::kNoEntity ? nullptr : world.entity(id);
+    return e && !e->removed();
+}
+
 } // namespace
 
 float ming_xiao_rate(const sim::MingXiaoRules& rules, const sim::MingXiaoState& state,
@@ -166,6 +176,63 @@ bool ming_xiao_tentacle_range(int tentacle, float d) {
     default:
         return false;
     }
+}
+
+std::optional<int> ming_xiao_throw_tentacle(const formats::Vec3& at, float yaw, const formats::Vec3& prop,
+                                            std::uint32_t severed_mask) {
+    // 0x103989b0: her origin to the prop's, within 64 up or down; across the
+    // ground made a unit (none: zero), along her facing (m_vecForward, +0x6290)
+    // from -0.17 to 0.5; along her right (+0x629c) over 0 tentacle 4, else 5.
+    const float dz = prop[2] - at[2];
+    if (std::abs(dz) > 64.0f) {
+        return std::nullopt;
+    }
+    float dx = prop[0] - at[0], dy = prop[1] - at[1];
+    if (const float l = std::hypot(dx, dy); l > 0.0f) {
+        dx /= l;
+        dy /= l;
+    }
+    const float y = yaw / kDegrees;
+    const float ahead = dx * std::cos(y) + dy * std::sin(y);
+    if (ahead < -0.17f || ahead > 0.5f) {
+        return std::nullopt;
+    }
+    const float right = dx * std::sin(y) - dy * std::cos(y); // Source's right: (sin, -cos).
+    const int tentacle = right > 0.0f ? 4 : 5;
+    if (severed_mask & (1u << tentacle)) {
+        return std::nullopt;
+    }
+    return tentacle;
+}
+
+formats::Vec3 ming_xiao_pickup_spot(const formats::Vec3& prop, float yaw, int tentacle) {
+    // 0x10398890: the prop, 15 along her forward, and -70 times her right
+    // added for tentacle 4, taken away for the other.
+    const float y = yaw / kDegrees;
+    const float side = tentacle == 4 ? -70.0f : 70.0f;
+    return {prop[0] + std::cos(y) * 15.0f + std::sin(y) * side, prop[1] + std::sin(y) * 15.0f - std::cos(y) * side,
+            prop[2]};
+}
+
+formats::Vec3 ming_xiao_throw_velocity(const formats::Vec3& from, const formats::Vec3& aim, float yaw) {
+    // 0x103990c0: the squared distance (no root taken); the way's yaw
+    // against hers (UTIL_AngleDiff), at -20 or less her yaw less 20, at 20 or
+    // more her yaw and 20 (UTIL_YawToVector: a unit across, the way's height
+    // kept as it was), then made a unit.
+    formats::Vec3 d{aim[0] - from[0], aim[1] - from[1], aim[2] - from[2]};
+    const float dist2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    const float off = std::remainder(std::atan2(d[1], d[0]) * kDegrees - yaw, 360.0f);
+    if (off <= -20.0f || off >= 20.0f) {
+        const float y = (yaw + (off > 0.0f ? 20.0f : -20.0f)) / kDegrees;
+        d[0] = std::cos(y);
+        d[1] = std::sin(y);
+    }
+    if (const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]); len > 0.0f) {
+        d = {d[0] / len, d[1] / len, d[2] / len};
+    }
+    constexpr float kBase = 150.0f, kPower = 0.004f, kHds = 0.0005f, kMost = 1000.0f;
+    const float speed = std::min(kBase + kPower * dist2, kMost);
+    return {d[0] * speed, d[1] * speed, d[2] * speed + kHds * dist2};
 }
 
 formats::Vec3 ming_xiao_severed_spot(const sim::World& world, sim::EntityId ming, const formats::Vec3& bone) {
@@ -328,18 +395,32 @@ void MingXiao::events(sim::World& world, sim::Npc& npc, const BonePosition& bone
             effects_.push_back({"Ming_xiao_tentacle_damage_emitter", npc.id(), false, 5.0f, {}, ev.at});
             break;
         case sim::MingXiaoState::Event::Kind::Severed:
+            // Sever (0x10397410): SetSchedule(SCHED_VMING_XIAO_HIT_IN_TENTACLE),
+            // whatever she was doing; on her way to a prop or taking it, it
+            // is dropped, carrying or throwing it, only if the tentacle cut
+            // is the one holding it; then its burst and the severed tentacle.
+            if (sim::MingXiaoState* state = npc.ming_xiao();
+                state && ((state->throw_mode >= sim::MingXiaoState::ThrowPathing &&
+                           state->throw_mode <= sim::MingXiaoState::ThrowGrabbing) ||
+                          ((state->throw_mode == sim::MingXiaoState::ThrowCarrying ||
+                            state->throw_mode == sim::MingXiaoState::ThrowThrowing) &&
+                           ev.tentacle == state->throwing_tentacle))) {
+                drop(world, npc.id());
+            }
             severed(world, npc, ev.tentacle, ev.made, bone_position);
-            // SetSchedule(SCHED_VMING_XIAO_HIT_IN_TENTACLE), whatever she
-            // was doing (the prop the tentacle carries dropped: her throws,
-            // not built yet).
             if (fight != fights_.end()) {
                 fight->second.forced = Sched::HitInTentacle;
             }
             break;
         case sim::MingXiaoState::Event::Kind::HeadStruck:
             // SetSchedule(SCHED_VMING_XIAO_HIT_IN_HEAD), whose first task
-            // drops the prop she carries (her throws, not built yet).
+            // drops what she carries; her damage drops it already in any
+            // mode but NONE (0x10395956).
             log_.push_back(name_of(npc) + " is struck in the head");
+            if (const sim::MingXiaoState* state = npc.ming_xiao();
+                state && state->throw_mode != sim::MingXiaoState::ThrowNone) {
+                drop(world, npc.id());
+            }
             if (fight != fights_.end()) {
                 fight->second.forced = Sched::HitInHead;
             }
@@ -568,17 +649,22 @@ bool MingXiao::can_attack(const sim::World& world, sim::EntityId id, Fight& f, c
     // (m_rflAttackTimers), no proxy of hers in the way (m_bBlockedByFriend,
     // for all six), the player as far as the tentacle strikes from
     // (m_flPlayerDistance: origin to origin). The back two also want a prop
-    // held to throw and to be the one throwing (her throws: not built yet,
-    // so never). `full`: one of its blows is made from where she stands, the
-    // melee weapon's choice of its activity (ChooseMeleeAttackSequence).
+    // to throw (m_hThrowObject, held or not) and to be the one throwing
+    // (m_eThrowingTentacle); they have no blows to choose from, so `full`
+    // asks nothing more of them. `full`: one of its blows is made from where
+    // she stands, the melee weapon's choice of its activity
+    // (ChooseMeleeAttackSequence).
     const auto* npc = dynamic_cast<const sim::Npc*>(world.entity(id));
     const sim::MingXiaoState* state = npc ? npc->ming_xiao() : nullptr;
     if (!state || !state->connected_tentacle(tentacle) ||
         world.time() < state->attack_timers[static_cast<std::size_t>(tentacle)] || state->blocked_by_friend) {
         return false;
     }
-    if (!ming_xiao_tentacle_range(tentacle, distance(npc->position(), player.feet())) || tentacle >= 4) {
+    if (!ming_xiao_tentacle_range(tentacle, distance(npc->position(), player.feet()))) {
         return false;
+    }
+    if (tentacle >= 4) {
+        return alive_entity(world, state->throw_object) && state->throwing_tentacle == tentacle;
     }
     if (!full) {
         return true;
@@ -789,6 +875,10 @@ bool MingXiao::interrupted(const Fight& f) const {
     case Sched::HitInTentacle:
     case Sched::Spit:
     case Sched::DieProxy:
+    case Sched::PickupThrowable:
+    case Sched::PickupFailed:
+    case Sched::Throw:
+    case Sched::ThrowFailed:
         return false;
     }
     return false;
@@ -796,7 +886,6 @@ bool MingXiao::interrupted(const Fight& f) const {
 
 MingXiao::Sched MingXiao::select(sim::World& world, const sim::Player& player, sim::EntityId id, Fight& f,
                                  std::mt19937& rng) {
-    (void)rng;
     // SelectSchedule (0x103941e0): idle, SCHED_IDLE_STAND.
     if (f.state != State::Combat) {
         return Sched::IdleStand;
@@ -806,12 +895,23 @@ MingXiao::Sched MingXiao::select(sim::World& world, const sim::Player& player, s
     if (!state) {
         return Sched::IdleStand;
     }
-    // (First a back tentacle's throw of what she carries: not built yet.)
-    // A tentacle that can strike, the first of them.
+    // First a back tentacle's throw of what she carries (0x10396dc0: a prop,
+    // mode CARRYING or THROWING, COND_CAN_ATTACK_BACK_RIGHT, then _LEFT);
+    // then a tentacle that can strike, the first of them (the back two
+    // throwing too: SCHED_VMING_XIAO_TENTACLE_ATTACK_BACK_*, whatever the mode).
+    if (alive_entity(world, state->throw_object) && state->throw_mode >= sim::MingXiaoState::ThrowCarrying &&
+        state->throw_mode <= sim::MingXiaoState::ThrowThrowing) {
+        for (const int i : {4, 5}) {
+            if (f.can_attack[static_cast<std::size_t>(i)]) {
+                f.tentacle = i;
+                return Sched::Throw;
+            }
+        }
+    }
     for (int i = 0; i < sim::kMingTentacles; ++i) {
         if (f.can_attack[static_cast<std::size_t>(i)]) {
             f.tentacle = i;
-            return Sched::TentacleAttack;
+            return i >= 4 ? Sched::Throw : Sched::TentacleAttack;
         }
     }
     // Then her spit; the player out of sight: after them.
@@ -821,8 +921,11 @@ MingXiao::Sched MingXiao::select(sim::World& world, const sim::Player& player, s
     if (f.occluded) {
         return Sched::ChaseLkp;
     }
-    // (Then a prop to pick up: her throws, not built yet.) A proxy closes in
-    // on the player (0x103942b9), neither charging nor keeping its distance.
+    // Then a prop to pick up (0x10396bc0). A proxy closes in on the player
+    // (0x103942b9), neither charging nor keeping its distance.
+    if (pickup_select(world, player, id, f, rng)) {
+        return Sched::PickupThrowable;
+    }
     if (state->proxy()) {
         return Sched::CloseDistance;
     }
@@ -912,9 +1015,13 @@ void MingXiao::begin(sim::World& world, NpcActions& actions, sim::Player& player
                                              "closes in on the player",
                                              "closes in on the player directly",
                                              "waits, no way to the player",
-                                             "is dying"};
+                                             "is dying",
+                                             "goes to pick up a prop",
+                                             "gives up the prop",
+                                             "throws",
+                                             "waits, the throw failed"};
     if (s != f.sched || s == Sched::TentacleAttack || s == Sched::HitInTentacle || s == Sched::HitInHead ||
-        s == Sched::Spit) {
+        s == Sched::Spit || s == Sched::Throw) {
         say(world, id, kNames[static_cast<int>(s)]);
     }
     f.sched = s;
@@ -925,7 +1032,7 @@ void MingXiao::begin(sim::World& world, NpcActions& actions, sim::Player& player
     f.moved_from = e->position();
     f.fighter.stop();
     f.melee_up = false;
-    if (s != Sched::TentacleAttack) {
+    if (s != Sched::TentacleAttack && s != Sched::Throw) {
         f.tentacle = -1;
     }
     ensure_moves(*e, f);
@@ -1044,6 +1151,36 @@ void MingXiao::begin(sim::World& world, NpcActions& actions, sim::Player& player
         fail(world, actions, player, id, f, time, rng);
         return;
     }
+    case Sched::PickupThrowable: {
+        // TASK_SET_FAIL_SCHEDULE PICKUP_THROWABLE_OBJECT_FAILED, SET_TO_MODE
+        // PATHING, TASK_SET_TOLERANCE_DISTANCE_ABS 2,
+        // TASK_VMING_XIAO_PATH_TO_THROWABLE (0x10393183: a way to the spot to
+        // take it from), TASK_WALK_PATH, TASK_WAIT_FOR_MOVEMENT. On the way
+        // and as she takes it, her think keeps her facing as she chose it
+        // (NPCThink, 0x10394990: AddFacingTarget of her origin and the saved
+        // forward in modes PATHING and GRABBING).
+        set_mode(world, id, sim::MingXiaoState::ThrowPathing);
+        const sim::MingXiaoState* state = ming_state(world, id);
+        if (!state || !alive_entity(world, state->throw_object)) {
+            fail(world, actions, player, id, f, time, rng);
+            return;
+        }
+        f.goal = state->pickup_target;
+        f.walk.facing = std::atan2(state->pickup_forward[1], state->pickup_forward[0]) * kDegrees;
+        return;
+    }
+    case Sched::PickupFailed:
+    case Sched::ThrowFailed:
+        // SET_TO_MODE NONE, TASK_SET_ACTIVITY ACT_IDLE.
+        set_mode(world, id, sim::MingXiaoState::ThrowNone);
+        loop(world, actions, id, f, "ACT_IDLE", time);
+        return;
+    case Sched::Throw:
+        // TASK_SET_FAIL_SCHEDULE THROW_THROWABLE_OBJECT_FAILED, SET_TO_MODE
+        // THROWING, TASK_FACE_ENEMY first.
+        set_mode(world, id, sim::MingXiaoState::ThrowThrowing);
+        loop(world, actions, id, f, "ACT_IDLE", time);
+        return;
     case Sched::HitInHead:
     case Sched::HitInTentacle: {
         // TASK_VMING_XIAO_PLAY_HEAD_HIT (0x103932e9): hit_yaw at random from
@@ -1071,8 +1208,16 @@ void MingXiao::begin(sim::World& world, NpcActions& actions, sim::Player& player
 
 void MingXiao::fail(sim::World& world, NpcActions& actions, sim::Player& player, sim::EntityId id, Fight& f,
                     float time, std::mt19937& rng) {
-    // TaskFail (0x10394090: the throw's mode cleared, then the base's): the
+    // TaskFail (0x10394090): carrying or throwing, her yaw speed 180; any
+    // other mode NONE and nothing to throw (an animlink stays as it is:
+    // docs/scripting/ming_xiao.md#her-throws). Then the base's: the
     // schedule's fail schedule.
+    if (sim::MingXiaoState* state = ming_state(world, id);
+        state && (state->throw_mode < sim::MingXiaoState::ThrowCarrying ||
+                  state->throw_mode > sim::MingXiaoState::ThrowThrowing)) {
+        state->throw_mode = sim::MingXiaoState::ThrowNone;
+        state->throw_object = sim::kNoEntity;
+    }
     switch (f.sched) {
     case Sched::ChaseLkp:
         if (f.step == 0) {
@@ -1090,6 +1235,12 @@ void MingXiao::fail(sim::World& world, NpcActions& actions, sim::Player& player,
         return;
     case Sched::CloseDistanceDirect:
         begin(world, actions, player, id, f, Sched::CloseDistanceFailed, time, rng);
+        return;
+    case Sched::PickupThrowable:
+        begin(world, actions, player, id, f, Sched::PickupFailed, time, rng);
+        return;
+    case Sched::Throw:
+        begin(world, actions, player, id, f, Sched::ThrowFailed, time, rng);
         return;
     default:
         // (The base's SCHED_FAIL: OpenBL's, a choice again.)
@@ -1161,20 +1312,21 @@ void MingXiao::strike(sim::World& world, const sim::Player& player, sim::EntityI
 }
 
 std::optional<bool> MingXiao::run_to(sim::World& world, NpcActions& actions, sim::EntityId id, Fight& f,
-                                     const formats::Vec3& goal, float tolerance, float time, float dt) {
+                                     const formats::Vec3& goal, float tolerance, float time, float dt,
+                                     std::string_view activity) {
     sim::Entity* e = world.entity(id);
     if (!e) {
         return std::nullopt;
     }
     // TASK_RUN_PATH: ACT_RUN at her movement rate (set as the run starts),
-    // turning at her yaw speed.
-    if (f.activity != "ACT_RUN") {
-        set_activity(world, id, f, "ACT_RUN");
+    // turning at her yaw speed (TASK_WALK_PATH: ACT_WALK).
+    if (f.activity != activity) {
+        set_activity(world, id, f, activity);
     }
     f.walk.rate = f.rate;
     const sim::MingXiaoRules rules = world.rules() ? world.rules()->ming_xiao : sim::MingXiaoRules{};
     f.walk.turn_rate = rules.turn_speed_normal * 10.0f;
-    const auto there = npc_walk_to(world, actions, graph(), *e, f.walk, goal, "ACT_RUN", tolerance, time, dt);
+    const auto there = npc_walk_to(world, actions, graph(), *e, f.walk, goal, activity, tolerance, time, dt);
     if (there && !*there) {
         // A run that gets nowhere fails (OpenBL's: the original's navigator
         // gives up on a blocked way).
@@ -1382,6 +1534,99 @@ void MingXiao::run(sim::World& world, NpcActions& actions, sim::Player& player, 
         }
         return;
     }
+    case Sched::PickupThrowable: {
+        sim::MingXiaoState* state = ming_state(world, id);
+        if (!state || !f.goal) {
+            finish();
+            return;
+        }
+        if (f.step == 0) {
+            const auto there = run_to(world, actions, id, f, *f.goal, kPickupTolerance, time, dt, "ACT_WALK");
+            if (!there) {
+                say(world, id, "finds no way to the prop");
+                fail(world, actions, player, id, f, time, rng);
+                return;
+            }
+            if (!*there) {
+                return;
+            }
+            // SET_TO_MODE GRABBING; TASK_VMING_XIAO_PICKUP_THROWABLE
+            // (0x1039321f): ACT_PICKUP_RIGHT for tentacle 4, else _LEFT.
+            set_mode(world, id, sim::MingXiaoState::ThrowGrabbing);
+            const char* act = state->throwing_tentacle == 4 ? "ACT_PICKUP_RIGHT" : "ACT_PICKUP_LEFT";
+            const float rate = set_activity(world, id, f, act);
+            const auto info = actions.sequence(world, id, act);
+            if (!info || !actions.play(world, id, {act}, time, std::nullopt, false, rate)) {
+                fail(world, actions, player, id, f, time, rng);
+                return;
+            }
+            f.until = time + info->duration / rate;
+            f.step = 1;
+            return;
+        }
+        if (f.walk.facing) {
+            turn(world, *e, *f.walk.facing, yaw_speed, dt);
+        }
+        if (time < f.until) {
+            return;
+        }
+        // Its RunTask (0x10393cf2): played, the attach unless she carries it
+        // already (its 2040 took it); then SET_TO_MODE CARRYING.
+        if (state->throw_mode != sim::MingXiaoState::ThrowCarrying) {
+            attach(world, id, f, bone_position_);
+        }
+        set_mode(world, id, sim::MingXiaoState::ThrowCarrying);
+        loop(world, actions, id, f, "ACT_IDLE", time);
+        finish();
+        return;
+    }
+    case Sched::PickupFailed:
+    case Sched::ThrowFailed:
+        finish();
+        return;
+    case Sched::Throw: {
+        sim::MingXiaoState* state = ming_state(world, id);
+        if (!state) {
+            finish();
+            return;
+        }
+        if (f.step == 0) {
+            // TASK_FACE_ENEMY, then TASK_VMING_XIAO_ATTACK_BACK_RIGHT (0x1039302d:
+            // ACT_THROW_RIGHT) or _LEFT (ACT_THROW_LEFT).
+            if (!face()) {
+                return;
+            }
+            const char* act = f.tentacle == 4 ? "ACT_THROW_RIGHT" : "ACT_THROW_LEFT";
+            const float rate = set_activity(world, id, f, act);
+            const auto info = actions.sequence(world, id, act);
+            if (!info || !actions.play(world, id, {act}, time, std::nullopt, false, rate)) {
+                fail(world, actions, player, id, f, time, rng);
+                return;
+            }
+            f.until = time + info->duration / rate;
+            f.step = 1;
+            return;
+        }
+        // Its RunTask (0x10393bd3): turned to the enemy as it plays; played,
+        // the throw unless its 3005 has thrown (any mode but NONE), her yaw
+        // speed 180, and both back tentacles' next not before GetAttackDelay
+        // of the throwing one from now.
+        face();
+        if (time < f.until) {
+            return;
+        }
+        if (state->throw_mode != sim::MingXiaoState::ThrowNone) {
+            throw_prop(world, player, id, f);
+        }
+        const double next =
+            world.time() + ming_xiao_attack_delay(rules, *state, state->throwing_tentacle,
+                                                  distance(e->position(), player.feet()));
+        state->attack_timers[4] = next;
+        state->attack_timers[5] = next;
+        loop(world, actions, id, f, "ACT_IDLE", time);
+        finish();
+        return;
+    }
     case Sched::HitInHead:
     case Sched::HitInTentacle:
         if (f.step == 0) {
@@ -1417,6 +1662,10 @@ void MingXiao::die_proxy(sim::World& world, sim::EntityId id, Fight& f) {
         world.stop_sound(f.movement);
         f.movement = 0;
     }
+    // What it holds is let go (0x10391230: the drop in any mode but NONE).
+    if (const sim::MingXiaoState* own = ming_state(world, id); own && own->throw_mode != sim::MingXiaoState::ThrowNone) {
+        drop(world, id);
+    }
     auto* npc = dynamic_cast<sim::Npc*>(world.entity(id));
     const sim::MingXiaoState* state = npc ? npc->ming_xiao() : nullptr;
     if (!state) {
@@ -1436,8 +1685,233 @@ void MingXiao::die_proxy(sim::World& world, sim::EntityId id, Fight& f) {
     say(world, id, "dies");
 }
 
+void MingXiao::set_mode(sim::World& world, sim::EntityId id, int mode) {
+    // TASK_VMING_XIAO_SET_TO_MODE (0x1039313d: 0 to 4, else 0; 0x10398d90).
+    if (sim::MingXiaoState* state = ming_state(world, id)) {
+        state->throw_mode = mode >= 0 && mode <= 4 ? mode : sim::MingXiaoState::ThrowNone;
+    }
+}
+
+bool MingXiao::pickup_select(sim::World& world, const sim::Player& player, sim::EntityId id, Fight& f,
+                             std::mt19937& rng) {
+    // 0x10396bc0: nothing held or gone for already; both back tentacles'
+    // times come (m_rflAttackTimers 4 and 5); a roll of 0 to 99 under
+    // ThrowChance, and FindThrowable's prop. Then she shuns it for 20 s
+    // (0x103662d0), passes through it from now (StartIgnoringCollision,
+    // 0x102c4380: its stop not due), mode PATHING, SCHED_VMING_XIAO_PICKUP_THROWABLE_OBJECT.
+    sim::MingXiaoState* state = ming_state(world, id);
+    if (!state || alive_entity(world, state->throw_object)) {
+        return false;
+    }
+    const double now = world.time();
+    if (now < state->attack_timers[5] || now < state->attack_timers[4]) {
+        return false;
+    }
+    const sim::MingXiaoRules rules = world.rules() ? world.rules()->ming_xiao : sim::MingXiaoRules{};
+    if (rules.throw_chance > std::uniform_int_distribution<int>(0, 99)(rng)) {
+        if (!find_throwable(world, player, id, f, static_cast<float>(now))) {
+            state->throw_object = sim::kNoEntity;
+        }
+    }
+    if (!alive_entity(world, state->throw_object)) {
+        return false;
+    }
+    f.shunned[state->throw_object] = static_cast<float>(now) + kShun;
+    state->ignoring = state->throw_object;
+    state->ignoring_until = sim::MingXiaoState::kNever;
+    state->throw_mode = sim::MingXiaoState::ThrowPathing;
+    const sim::Entity* prop = world.entity(state->throw_object);
+    say(world, id,
+        "goes for " + std::string(prop->targetname().empty() ? prop->classname() : prop->targetname()) + " with tentacle " +
+            std::to_string(state->throwing_tentacle));
+    return true;
+}
+
+bool MingXiao::find_throwable(sim::World& world, const sim::Player& player, sim::EntityId id, Fight& f,
+                              float time) {
+    // FindThrowable (0x10398b20): the player 150 units off or more
+    // (m_flPlayerDistance, origin to origin), a back tentacle on,
+    // ming_xiao_pickup (1). Then each entity within 257 units of her origin,
+    // nearer each time (the sphere drawn in to the last one taken; *OpenBL's:*
+    // its origin within, not its bounds): not shunned, its name starting
+    // "Pedestal", at rest (each part of its velocity within 0.1), a back
+    // tentacle to take it (0x103989b0). The last taken wins, its tentacle
+    // and the spot to take it from (0x10398890), her facing kept.
+    auto* npc = dynamic_cast<sim::Npc*>(world.entity(id));
+    sim::MingXiaoState* state = npc ? npc->ming_xiao() : nullptr;
+    if (!state) {
+        return false;
+    }
+    const formats::Vec3 at = npc->position();
+    if (distance(at, player.feet()) < kThrowReach || !(state->connected_tentacle(4) || state->connected_tentacle(5))) {
+        return false;
+    }
+    for (auto it = f.shunned.begin(); it != f.shunned.end();) {
+        it = time >= it->second ? f.shunned.erase(it) : std::next(it);
+    }
+    float radius = kFindRadius;
+    std::optional<sim::EntityId> best;
+    int tentacle = 0;
+    for (sim::EntityId n = 0; n < world.entity_count(); ++n) {
+        const sim::Entity* e = world.entity(n);
+        if (!e || e->removed() || n == id) {
+            continue;
+        }
+        const formats::Vec3 p = e->position();
+        const float d = distance(at, p);
+        if (d > radius || f.shunned.contains(n) || !e->targetname().starts_with(kThrowablePrefix)) {
+            continue;
+        }
+        // (*OpenBL's:* one without a body passed over; the original's would
+        // be carried as nothing. Every Pedestal1 has one.)
+        const sim::PhysicsProps::Body* b = world.physics().body(n);
+        if (!b || (!b->asleep && !b->frozen &&
+                   (std::abs(b->v[0]) > kFindRest || std::abs(b->v[1]) > kFindRest || std::abs(b->v[2]) > kFindRest))) {
+            continue;
+        }
+        const auto which = ming_xiao_throw_tentacle(at, npc->yaw(), p, state->severed_mask);
+        if (!which) {
+            continue;
+        }
+        tentacle = *which;
+        best = n;
+        radius = d;
+    }
+    if (!best) {
+        return false;
+    }
+    state->throw_object = *best;
+    state->throwing_tentacle = tentacle;
+    state->pickup_target = ming_xiao_pickup_spot(world.entity(*best)->position(), npc->yaw(), tentacle);
+    const float y = npc->yaw() / kDegrees;
+    state->pickup_forward = {std::cos(y), std::sin(y), 0.0f};
+    return true;
+}
+
+bool MingXiao::attach(sim::World& world, sim::EntityId id, Fight& f, const BonePosition& bone_position) {
+    // 0x10398db0: a phys_animlink holding the prop (its "Bone01" for a
+    // ragdoll prop, else its physics object) by its origin at
+    // Bip01 R ThrowingTenticle5 for tentacle 4, else Bip01 L ThrowingTenticle5;
+    // mode CARRYING. Nothing without the prop or its physics object.
+    sim::MingXiaoState* state = ming_state(world, id);
+    const sim::Entity* e = world.entity(id);
+    if (!state || !e || !alive_entity(world, state->throw_object) || !world.physics().body(state->throw_object)) {
+        return false;
+    }
+    if (alive_entity(world, state->animlink) && state->animlink != state->throw_object) {
+        world.physics().unlink(state->animlink); // (OpenBL's: one link at a time.)
+    }
+    const sim::Entity* prop = world.entity(state->throw_object);
+    const formats::Vec3 at = e->position(), p = prop->position();
+    const float y = e->yaw() / kDegrees;
+    const float dx = p[0] - at[0], dy = p[1] - at[1];
+    f.held_offset = {dx * std::cos(y) + dy * std::sin(y), -dx * std::sin(y) + dy * std::cos(y), p[2] - at[2]};
+    state->animlink = state->throw_object;
+    state->throw_mode = sim::MingXiaoState::ThrowCarrying;
+    hold(world, id, f, bone_position);
+    say(world, id, "picks up " + prop->targetname());
+    return true;
+}
+
+void MingXiao::hold(sim::World& world, sim::EntityId id, Fight& f, const BonePosition& bone_position) {
+    // Each frame: what she passes through, and what her animlink holds at
+    // its tentacle's bone as it is drawn (*OpenBL's*, no bone to be had:
+    // where it was taken, carried with her).
+    sim::MingXiaoState* state = ming_state(world, id);
+    const sim::Entity* e = world.entity(id);
+    if (!state || !e) {
+        return;
+    }
+    if (alive_entity(world, state->ignoring) && world.time() < state->ignoring_until) {
+        world.physics().ignore_collisions(state->ignoring, id, state->ignoring_until);
+    }
+    if (state->animlink == sim::kNoEntity) {
+        return;
+    }
+    if (!alive_entity(world, state->animlink) || !world.physics().body(state->animlink)) {
+        state->animlink = sim::kNoEntity;
+        return;
+    }
+    const std::string_view bone = state->throwing_tentacle == 4 ? kThrowBoneRight : kThrowBoneLeft;
+    std::optional<formats::Vec3> at = bone_position ? bone_position(id, bone) : std::nullopt;
+    if (!at) {
+        const formats::Vec3 o = e->position();
+        const float y = e->yaw() / kDegrees;
+        at = formats::Vec3{o[0] + f.held_offset[0] * std::cos(y) - f.held_offset[1] * std::sin(y),
+                           o[1] + f.held_offset[0] * std::sin(y) + f.held_offset[1] * std::cos(y),
+                           o[2] + f.held_offset[2]};
+    }
+    world.physics().link(state->animlink, *at);
+}
+
+void MingXiao::throw_prop(sim::World& world, const sim::Player& player, sim::EntityId id, Fight& f) {
+    // The throw (0x103990c0): the animlink removed; with an enemy, the prop
+    // set moving (not turning) at her aim: the lead from its origin
+    // (0x102c36d0 at ming_xiao_throw_power's speed: where she knows the
+    // player and half a second of their way over the ground) raised half
+    // their height. Then nothing held, her passing through it stopped in
+    // 0.75 s, mode NONE.
+    sim::MingXiaoState* state = ming_state(world, id);
+    const sim::Entity* e = world.entity(id);
+    if (!state || !e) {
+        return;
+    }
+    if (state->animlink != sim::kNoEntity) {
+        world.physics().unlink(state->animlink);
+        state->animlink = sim::kNoEntity;
+    }
+    if (f.enemy && !player.dead() && alive_entity(world, state->throw_object)) {
+        const sim::Entity* prop = world.entity(state->throw_object);
+        const formats::Vec3 from = prop->position();
+        formats::Vec3 aim{f.known[0] + f.known_velocity[0] * kThrowLead, f.known[1] + f.known_velocity[1] * kThrowLead,
+                          f.known[2]};
+        aim[2] += (player.maxs()[2] - player.mins()[2]) * 0.5f;
+        const formats::Vec3 v = ming_xiao_throw_velocity(from, aim, e->yaw());
+        world.physics().set_velocity(state->throw_object, {v[0], v[1], v[2]}, {0.0f, 0.0f, 0.0f});
+        say(world, id,
+            "throws " + prop->targetname() + " at the player at " +
+                std::to_string(static_cast<int>(std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]))) +
+                " units a second");
+    } else if (alive_entity(world, state->throw_object)) {
+        world.physics().wake(state->throw_object);
+    }
+    state->throw_object = sim::kNoEntity;
+    state->ignoring_until = world.time() + kLetGo;
+    state->throw_mode = sim::MingXiaoState::ThrowNone;
+}
+
+void MingXiao::drop(sim::World& world, sim::EntityId id) {
+    // The drop (0x10398fd0): the animlink removed (the prop falls), nothing
+    // held, her passing through it stopped in 0.75 s, mode NONE.
+    sim::MingXiaoState* state = ming_state(world, id);
+    if (!state) {
+        return;
+    }
+    if (state->animlink != sim::kNoEntity) {
+        world.physics().unlink(state->animlink);
+        if (alive_entity(world, state->animlink)) {
+            world.physics().wake(state->animlink);
+            say(world, id, "drops " + world.entity(state->animlink)->targetname());
+        }
+        state->animlink = sim::kNoEntity;
+    }
+    state->throw_object = sim::kNoEntity;
+    state->ignoring_until = world.time() + kLetGo;
+    state->throw_mode = sim::MingXiaoState::ThrowNone;
+}
+
 void MingXiao::event(sim::World& world, const sim::Player& player, sim::EntityId id, Fight& f,
                      std::int32_t number, const std::string& options, float time, std::mt19937& rng) {
+    // Her pickup's 2040 (NPC_EVENT_PICKUP): the attach, in mode GRABBING;
+    // her throw's 3005 (EVENT_WEAPON_THROW): the throw, in mode THROWING
+    // (else the original only warns).
+    if (const sim::MingXiaoState* state = ming_state(world, id)) {
+        if (number == 2040 && state->throw_mode == sim::MingXiaoState::ThrowGrabbing) {
+            attach(world, id, f, bone_position_);
+        } else if (number == 3005 && state->throw_mode == sim::MingXiaoState::ThrowThrowing) {
+            throw_prop(world, player, id, f);
+        }
+    }
     // HandleAnimEvent (0x10392a70) passes the rest to the troika's. Her
     // Rear_Up's 1005 (SCRIPT_EVENT_SENTENCE): a sentence of the group named
     // (MX_CHARGE_ROAR: exert_heavy_1 to 3), as Source's base plays it
@@ -1629,6 +2103,7 @@ std::vector<NpcBlow> MingXiao::update(sim::World& world, NpcActions& actions, si
                                       const std::function<bool(sim::EntityId)>& taken,
                                       const BonePosition& bone_position) {
     std::vector<NpcBlow> blows;
+    bone_position_ = bone_position;
     if (std::exchange(fresh_, false)) {
         // OpenBL's (as game::TzimisceHeadClaw's): a new map or a loaded game
         // starts unslowed (her spits are not carried over nor saved).
@@ -1704,7 +2179,12 @@ std::vector<NpcBlow> MingXiao::update(sim::World& world, NpcActions& actions, si
         }
         if (sim::dead(*ch)) {
             // (Her death, SCHED_VMING_XIAO_DIE: not built yet. OpenBL's
-            // death of an NPC takes her.)
+            // death of an NPC takes her.) What she holds is let go
+            // (0x10391230: the drop in any mode but NONE).
+            if (const sim::MingXiaoState* own = ming_state(world, id);
+                own && own->throw_mode != sim::MingXiaoState::ThrowNone) {
+                drop(world, id);
+            }
             f.dead_seen = true;
             f.sched = Sched::None;
             f.fighter.stop();
@@ -1716,6 +2196,8 @@ std::vector<NpcBlow> MingXiao::update(sim::World& world, NpcActions& actions, si
             say(world, id, "dies");
             continue;
         }
+        // What she holds, held to her tentacle this frame.
+        hold(world, id, f, bone_position);
         // A proxy's death begun (Die, 0x10395c70: SetSchedule(DIE_PROXY)),
         // whatever it was doing; it plays out alone.
         if (const auto* own = dynamic_cast<const sim::Npc*>(e);

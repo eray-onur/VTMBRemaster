@@ -669,6 +669,14 @@ void Npc::save_state(formats::KvNode& out) const {
         formats::add_value(b, "dying", m.dying ? "1" : "0");
         formats::add_number(b, "killer", m.killer);
         formats::add_number(b, "last_hit_group", m.last_hit_group);
+        formats::add_number(b, "throw_object", m.throw_object);
+        formats::add_number(b, "throwing_tentacle", m.throwing_tentacle);
+        formats::add_value(b, "pickup_target", list(m.pickup_target));
+        formats::add_value(b, "pickup_forward", list(m.pickup_forward));
+        formats::add_number(b, "animlink", m.animlink);
+        formats::add_number(b, "throw_mode", m.throw_mode);
+        formats::add_number(b, "ignoring", m.ignoring);
+        formats::add_number(b, "ignoring_until", m.ignoring_until == MingXiaoState::kNever ? -1.0 : m.ignoring_until);
     }
     if (ming_tentacle_) {
         formats::KvNode& t = formats::add_block(out, "ming_tentacle");
@@ -784,6 +792,17 @@ void Npc::load_state(World& world, const formats::KvNode& in) {
         m.dying = formats::value_of(*b, "dying") == "1";
         m.killer = static_cast<EntityId>(formats::number_of(*b, "killer", kNoEntity));
         m.last_hit_group = static_cast<std::int32_t>(formats::number_of(*b, "last_hit_group", 0));
+        m.throw_object = static_cast<EntityId>(formats::number_of(*b, "throw_object", kNoEntity));
+        m.throwing_tentacle = static_cast<int>(formats::number_of(*b, "throwing_tentacle", 0));
+        list("pickup_target", m.pickup_target);
+        list("pickup_forward", m.pickup_forward);
+        m.animlink = static_cast<EntityId>(formats::number_of(*b, "animlink", kNoEntity));
+        m.throw_mode = static_cast<int>(formats::number_of(*b, "throw_mode", MingXiaoState::ThrowNone));
+        m.ignoring = static_cast<EntityId>(formats::number_of(*b, "ignoring", kNoEntity));
+        m.ignoring_until = formats::number_of(*b, "ignoring_until", 0);
+        if (m.ignoring_until < 0) {
+            m.ignoring_until = MingXiaoState::kNever;
+        }
     }
     if (const formats::KvNode* t = formats::block_of(in, "ming_tentacle"); t && ming_tentacle_) {
         MingXiaoTentacleState& m = *ming_tentacle_;

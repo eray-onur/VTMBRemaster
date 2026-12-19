@@ -7,7 +7,7 @@ In the temple the player finds Ming Xiao. Once she has talked, she changes into 
 - `game::MingXiao` runs the rest (`src/game/ming_xiao.cpp`);
 - tests: `tests/test_ming_xiao.cpp`.
 
-This page is being written as the fight is built. Built so far: [her change](#her-change), [her body groups](#her-body-groups), [her state](#her-state), [her damage](#her-damage), [her fight's first part](#her-fight) (her choice, her tentacles' blows, the charge, holding her distance, the chase, the spit), [the severed tentacle](#the-severed-tentacle), [the proxies](#the-proxies) and [the regrowth](#the-regrowth). None of it has been playtested yet.
+This page is being written as the fight is built. Built so far: [her change](#her-change), [her body groups](#her-body-groups), [her state](#her-state), [her damage](#her-damage), [her fight's first part](#her-fight) (her choice, her tentacles' blows, the charge, holding her distance, the chase, the spit), [the severed tentacle](#the-severed-tentacle), [the proxies](#the-proxies), [the regrowth](#the-regrowth) and [her throws](#her-throws). None of it has been playtested yet.
 
 ## The map
 
@@ -16,7 +16,7 @@ This page is being written as the fight is built. Built so far: [her change](#he
 - **Ming Xiao** (`MingXiao2`): the human model (`models/character/npc/unique/Chinatown/Ming_Xiao/MingXiao.mdl`), template `MingXiao`, `is_bossmonster` 1, squad and team `MingXiao`. Her `OnDeath` runs `OnMingXiaoDead()` and triggers `logic_key_spawn`; her `OnDialogEnd` triggers `logic_switch_mx`.
 - **The sequence:** 3 s into the map, `logic_auto` sends her `StartPlayerDialogRemote`. As her conversation ends, `logic_switch_mx` sends her `StartTransformation` 0.5 s later.
 - **Two makers:** `ProxyGenerator` (`npc_VMingXiao`, template `MingXiaoProxy`, at most 6, disabled at the start) and `TentacleGenerator` (`npc_VMingXiaoTentacle`, template `MingXiaoTentacle`). She uses them herself.
-- **What she throws:** nine `prop_physics` named `Pedestal1`. The jars are not named `Pedestal*`, so they are never thrown.
+- **What she throws:** eight `prop_physics` named `Pedestal1` (`models/scenery/misc/pedestal/pedestal.mdl`, no spawnflags), in two rows at x 290 and −162. The jars are not named `Pedestal*`, so they are never thrown.
 - **The way out:** `logic_key_spawn` shows the key. Taking it leads through a `logic_teleporter` and a `trigger_transition` to `ExitTemple()`. `OnMingXiaoDead()` sets `G.Ming_Dead` and the quest `Ming` to 5 (when `Story_State` is 110) or 6.
 
 ## Her change
@@ -122,8 +122,7 @@ Where OpenBL differs, and what is not built yet:
 - *OpenBL's:* the severed tentacle stands on the floor under its place at once, as OpenBL's NPCs that are put somewhere do (`Npc::land`). It is not tossed, and it does not fall.
 - *OpenBL's:* the place is looked for 1,024 times at most. The original looks for ever, with a warning after 32 tries.
 - *OpenBL's:* only a melee weapon's blow counts as melee. The original asks what the attacker holds, so an explosion or a thrown prop of the player's counts as melee while a melee weapon is in hand.
-- Not built yet:
-  - the props dropped (her throws).
+- A blow that severs the tentacle holding a prop, or that strikes her head, makes her drop it ([her throws](#her-throws)).
 - Her floater is also kept off while she is invincible (`+0x63d8`, `m_bInvincible`). That never happens there: the troika's `OnTakeDamage` refuses an invincible NPC's damage before it reaches her code ([damage.md](damage.md#invincible)).
 
 ## Her fight
@@ -138,15 +137,15 @@ Once she is the monster, `game::MingXiao` runs her fight: her own conditions, st
 **Can a tentacle strike** (`CanTentacleAttack`, `0x10398030`):
 - The tentacle is on, its timer is out (`m_rflAttackTimers`), and no proxy is in her way (`m_bBlockedByFriend`, for all six).
 - The player's distance, origin to origin, is in its reach: the front two from 100 to under 300, the middle two from 100 to under 200.
-- The back two (150 or more) also need a prop held to throw, and her turn to throw. Her throws are not built yet, so they never strike.
+- The back two (150 or more) also need a prop she has gone for (`m_hThrowObject`) and to be the tentacle taking it (`m_eThrowingTentacle`). They have no blow, so nothing more is asked ([her throws](#her-throws)).
 - "One of its blows is made from where she stands" is the troika melee's choice (`ChooseMeleeAttackSequence`, `0x10347180`) of the tentacle's activity, as `game::NpcCombat` makes it. A blow is made from the distance over the ground. Its own movement must not be stopped by anything but the victim. Its swing must pass through where the victim stands straight ahead.
 
 **Her choice in combat** (`SelectSchedule`, `0x103941e0`), the first that applies:
-1. A back tentacle's throw (not built yet).
-2. The first tentacle, 0 to 5, that can strike: `TENTACLE_ATTACK_*`.
+1. A back tentacle's throw of a prop she carries ([her throws](#her-throws)).
+2. The first tentacle, 0 to 5, that can strike: `TENTACLE_ATTACK_*` (for the back two, the throw's `TENTACLE_ATTACK_BACK_*`, whatever she holds).
 3. She can spit: `ATTACK_SPIT`.
 4. The player occluded: `CHASE_ENEMY_LKP`.
-5. A prop to pick up, a proxy closing in (not built yet).
+5. A prop to pick up (`PICKUP_THROWABLE_OBJECT`); a proxy closes in ([the proxies](#the-proxies)).
 6. Cornered (`ming_xiao_charge`, 1): the player within 120 units.
    - If the charge is due (`m_flChargeReadyTime`): it is next due `ChargeResetTimeNormal` on (`Desperate` with fewer than three tentacles), and she `CHARGE_ATTACK`s.
    - If it is not due and she is helpless: it is due at once, and the first of the middle right, middle left, front right and front left that can strike at all strikes.
@@ -162,6 +161,8 @@ Once she is the monster, `game::MingXiao` runs her fight: her own conditions, st
 | `HOLD_DISTANCE_FAILED`, `CHASE_ENEMY_LKP_FAILED` | Faces the player, `ACT_IDLE`, 0.5 to 1 s. | any tentacle's blow, the spit |
 | `CHASE_ENEMY_LKP` | Runs (tolerance 24) to a node she could shoot the player from. None: `_FAILED`. Then she runs on to where they were heading (`TASK_GET_DIRECTED_PATH_TO_ENEMY_LKP` 2.0; a failure just ends it). | seeing the player, any blow, the spit |
 | `ATTACK_SPIT` | Faces the player, then [her spit](#her-spit). | nothing |
+| `PICKUP_THROWABLE_OBJECT` | Walks to the spot beside the prop, keeping her facing, then takes it ([her throws](#her-throws)). Its failure: `PICKUP_THROWABLE_OBJECT_FAILED`, mode none, `ACT_IDLE`. | nothing |
+| `TENTACLE_ATTACK_BACK_*` | Faces the player, then the throw (`ACT_THROW_RIGHT` / `_LEFT`). Its failure: `THROW_THROWABLE_OBJECT_FAILED`, as the pickup's. | nothing |
 | `HIT_IN_HEAD`, `HIT_IN_TENTACLE` | Forced by [her damage](#her-damage) whatever she was doing. One pass of `ACT_HIT_HEAD` (`hit_yaw` −90 to 90) or `ACT_HIT_TORSO`. Then she faces the player, idle for 0.5 to 1.5 s or 0.25 to 0.75 s. | nothing |
 
 **`hit_yaw` for the tentacle's hit** (`0x1039332c`) is the yaw from the lost tentacle's bone to her origin in the world (`UTIL_VecToYaw`, 0 to 360), negated, −15 to 15 off. It is not taken against her facing, so the reel's direction is wrong for most facings. Kept ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)).
@@ -415,7 +416,7 @@ Leads not acted on:
 - The static at `0x1093bd30` next to the hint cursor, in the navigator goal `FIND_TRANSFORM_PATH` builds. Its use was not read.
 - `TASK_SET_DYING` and `TASK_DIE` beyond `Event_Killed`, as for the severed tentacle.
 - The other `IsProxy` call (`0x1039a2b1`) is the developer command `ming_xiao_particle`, which shows one of her effects and passes proxies by. OpenBL has no console.
-- Step 9's pickup comes before `CLOSE_DISTANCE` in the proxy's choice. Step 10's console variable kills the proxies with her.
+- Step 10's console variable kills the proxies with her. (A proxy goes for props as she does: the pickup comes before its `CLOSE_DISTANCE`.)
 
 ## The regrowth
 
@@ -449,6 +450,75 @@ Where OpenBL differs:
 - *OpenBL's:* `gesture()`, the single gesture of a scene's line or the player's reload, still replaces the one before it. It counts as one of the four layers when a gesture is added.
 - *OpenBL's:* a gesture seen first part-way (she came into view, or a game was loaded) begins as far along as it is. Every event it has passed fires then, so the chain ends where it should.
 
+## Her throws
+
+Her back tentacles (4 and 5, the throwing ones) have no blow of their own. Instead they pick up a pedestal beside her and throw it at the player.
+
+Her fields:
+- `m_hThrowObject` (`+0x6718`);
+- `m_eThrowingTentacle` (`+0x671c`);
+- `m_vecPickupTargetPos` (`+0x6720`);
+- `m_vecPickupSavedForward` (`+0x672c`);
+- `m_hPhysicsAnimlink` (`+0x6738`);
+- `m_eThrowableObjectMode` (`+0x673c`: 0 none, 1 pathing, 2 grabbing, 3 carrying, 4 throwing).
+
+**Going for one** (`0x10396bc0`, the fifth item in her choice, before a proxy's `CLOSE_DISTANCE`):
+- She must not be going for a prop already, and both back tentacles' timers must be out (`m_rflAttackTimers` 4 and 5).
+- A roll of 0 to 99 must come under `ThrowChance` (30). Then `FindThrowable` (`0x10398b20`) looks for a prop:
+  - The player must be 150 units off or more (`m_flPlayerDistance`), a back tentacle must be on, and `ming_xiao_pickup` must be 1.
+  - It searches every entity within 257 units of her origin. Each time it takes one, the search sphere shrinks to that one's distance.
+  - An entity is taken when it is not shunned, its name starts with `Pedestal` (`strncmp`, 8 characters), it is at rest (each part of its velocity within 0.1), and a back tentacle can take it (`0x103989b0`).
+  - That last test: the prop is within 64 units of her height. Over the ground, the cosine of its angle from her facing is −0.17 to 0.5, which is 60° to 100° off on either side. On her right, tentacle 4 takes it, else tentacle 5, if that tentacle is on.
+  - The last one taken wins, with its tentacle. The spot to take it from (`0x10398890`) is the prop's place plus 15 units along her facing and 70 to the side away from it. Her facing is saved.
+- When one is found:
+  - she shuns it for 20 s (`0x103662d0`);
+  - she passes through it from now on (`StartIgnoringCollision`, `0x102c4380`, with no stop time);
+  - mode becomes pathing and she runs `PICKUP_THROWABLE_OBJECT`.
+
+**The pickup** (`SCHED_VMING_XIAO_PICKUP_THROWABLE_OBJECT`):
+- Tolerance 2. She gets a way to the spot (`TASK_VMING_XIAO_PATH_TO_THROWABLE`, `0x10393183`), then `TASK_WALK_PATH`, so she walks.
+- In pathing and grabbing modes her think (`0x10394990`) keeps her facing the saved way (`AddFacingTarget`). So she may walk to the spot sideways or backwards.
+- At the spot: mode becomes grabbing, and she plays `ACT_PICKUP_RIGHT` (`tenticle_R_Pickup`) for tentacle 4, else `ACT_PICKUP_LEFT` (`tenticle_L_Pickup`) (`0x1039321f`).
+- The animation's event 2040 takes the prop in grabbing mode (at cycle 0.625 on the right, 0.278 on the left). When the animation ends, the task takes it unless she carries it already (`0x10393cf2`). Then mode becomes carrying.
+- **Taking it** (`0x10398db0`): a `phys_animlink` (`0x1014f210`) holds the prop's origin at `Bip01 R ThrowingTenticle5` (tentacle 4) or `Bip01 L ThrowingTenticle5`. There is no offset or turn, and a shadow controller does the holding (speed 1e8). The prop follows the tentacle's tip as she moves and plays.
+
+**The throw.** While she carries a prop and has `COND_CAN_ATTACK_BACK_RIGHT` or `_LEFT` for the tentacle holding it, the first item in her choice (`0x10396dc0`) is `TENTACLE_ATTACK_BACK_*`:
+- Mode becomes throwing and she faces the player. She plays `ACT_THROW_RIGHT` (`tenticle_R_Throw`) or `ACT_THROW_LEFT` (`tenticle_L_Throw`) at yaw speed 20, turning to the player as it plays.
+- The animation's event 3005 throws the prop in throwing mode (at cycle 0.507 on the right, 0.463 on the left). When the animation ends, the task throws it if the event has not. Both back tentacles' next throw is then due `GetAttackDelay` of the throwing tentacle from now, at yaw speed 180.
+- **Throwing it** (`0x103990c0`): the animlink is removed. If she has an enemy, the prop is set moving, without spin:
+  - It is aimed from its origin at the lead (`0x102c36d0`): where she knows the player is, plus half a second of their way over the ground, raised by half their height.
+  - The aim's yaw is held within 20° of hers. When it is held, the two ground parts become a unit vector while the height part is kept, and then the whole vector is made a unit. So a target well above or below her makes the throw steep (kept, [ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)).
+  - Its speed is `ming_xiao_throw_base` 150 plus `ming_xiao_throw_power` 0.004 × the distance squared, at most 1,000. Then `ming_xiao_throw_hds` 0.0005 × the distance squared is added upward.
+- Then she holds nothing, passes through the prop for 0.75 s more (`0x102c43b0`), and mode becomes none.
+
+**What a throw does.** A thrown prop deals impact damage only if it has spawnflag 2 (`CPhysicsProp`, `vt+0x124`, `0x10191770`). The pedestals have no spawnflags, so her throws do no damage in the original: the pedestal flies at the player, bumps them and falls. OpenBL does the same ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)).
+
+**Dropping it** (`0x10398fd0`): the animlink is removed, she holds nothing, she passes through the prop for 0.75 s more, and mode becomes none. She drops a prop when:
+- a blow severs a tentacle while she is going for the prop or grabbing it, or severs the tentacle carrying it (`0x10397410`);
+- a blow strikes her head, in any mode but none (`0x10395956`);
+- *inferred:* she dies or is removed (`0x10391230`, a virtual function of hers that drops in any mode but none).
+
+When a task fails (`TaskFail`, `0x10394090`) in pathing or grabbing mode, she only forgets the prop and sets mode none. Her passing through it is never stopped (kept, [ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)).
+
+`SCHED_VMING_XIAO_THROW_THROWABLE_OBJECT` is registered but never chosen.
+
+OpenBL's code:
+- `game::MingXiao::pickup_select`, `find_throwable`, `attach`, `hold`, `throw_prop` and `drop`; and `ming_xiao_throw_tentacle`, `ming_xiao_pickup_spot` and `ming_xiao_throw_velocity`. Her throw fields are in `sim::MingXiaoState`, and they are saved.
+- `sim::PhysicsProps::link` is the animlink. Each substep it moves the body so that its origin reaches the place, working against gravity and damping its spin, and the body never falls asleep. `ignore_collisions` lets her pass through the prop until a given time.
+- `game::NpcWalk::facing` makes an NPC walk while facing one way, its gait blended by `move_yaw`.
+- `game::MingXiao::update` holds the prop at the tentacle's bone each frame, using the viewer's bone positions, and handles events 2040 and 3005.
+- Tests: "Ming Xiao's throws: which back tentacle takes a prop…" and "Ming Xiao's throws integration: she takes a pedestal at her side…" in `tests/test_ming_xiao.cpp`.
+
+Where OpenBL differs:
+- *OpenBL's:* a prop counts as within the sphere when its origin is. The original's sphere search takes any prop whose bounds reach it.
+- *OpenBL's:* a prop with no physics body is passed over. The original would go for it and carry nothing. Every `Pedestal1` has a body.
+- *OpenBL's:* when no bone position is available (her model is not drawn), the prop is held where she took it, carried with her.
+- *OpenBL's:* the lead uses the Tzimisce's reading of `0x102c36d0` ([tzimisce.md](tzimisce.md)): where she knows the player is, plus half a second of their ground velocity.
+
+Leads not acted on:
+- The animlink's shadow controller in full. OpenBL moves the body to the bone within one substep, with no speed limit, which is what a speed of 1e8 amounts to.
+- A ragdoll prop's `Bone01` for the animlink. No `Pedestal` is a ragdoll.
+
 ## Not built yet
 
-The rest of her fight, in the order it will be built: the throws (and pickups), her death, her health bar, and the rest (screen shakes, slime trails, Blood Boil's boss schedules).
+The rest of her fight, in the order it will be built: her death, her health bar, and the rest (screen shakes, slime trails, Blood Boil's boss schedules).

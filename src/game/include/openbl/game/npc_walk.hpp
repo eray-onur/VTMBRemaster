@@ -38,6 +38,11 @@ struct NpcWalk {
     // Degrees a second it turns (its MaxYawSpeed times 10, as Source's
     // UpdateYaw turns); 0: the walkers' 360.
     float turn_rate = 0;
+    // A yaw it keeps facing on the way (Source's AddFacingTarget: Ming
+    // Xiao's on her way to a prop): it turns to that rather than to its way
+    // and steps along its way to the side or back, its gait's move_yaw the
+    // way against its facing. None: it faces its way.
+    std::optional<float> facing;
 };
 
 // A step of `dt` seconds towards `goal`, looping `activity` (ACT_RUN where

@@ -155,6 +155,8 @@ public:
         moved_.clear();
         debris_.clear();
         tethers_dirty_ = true;
+        links_.clear();
+        ignores_.clear();
     }
     // The body of a prop removed (broken, faded out) goes with it.
     void remove(EntityId id);
@@ -258,6 +260,19 @@ public:
     // and 100 from there, on top of the player's own velocity.
     void throw_carried(World& world);
     const std::optional<Carry>& carried() const { return carry_; }
+    // phys_animlink (vampire.dll 0x1014f210: a shadow controller holding the
+    // body's origin at a carrier's bone, turned as the bone is, at any
+    // speed): body `id` held by its origin at `at` until unlinked, set again
+    // each frame with the bone's place (Ming Xiao's throwing tentacles).
+    // *OpenBL's:* only the place is held, not the turn; its spin dies away.
+    // It wakes, and it is stepped while held. False if `id` has no body.
+    bool link(EntityId id, const formats::Vec3& at);
+    void unlink(EntityId id) { links_.erase(id); }
+    bool linked(EntityId id) const { return links_.count(id) != 0; }
+    // CBaseAnimating::StartIgnoringCollision (0x1008bb70) and its stop:
+    // body `id` and character `who` pass through each other until `until`
+    // (world time; infinity: until told otherwise).
+    void ignore_collisions(EntityId id, EntityId who, double until);
     // Moves a body to its entity's pose now (a save loaded, a teleport).
     void sync(const World& world, EntityId id);
 
@@ -364,6 +379,19 @@ private:
     std::map<EntityId, Body> bodies_;
     std::set<std::pair<EntityId, EntityId>> overlapping_;
     std::optional<Carry> carry_;
+    // The anim links (link): each held body's origin's place.
+    std::map<EntityId, formats::Vec3> links_;
+    // ignore_collisions: the character each body passes through, and until when.
+    struct Ignore {
+        EntityId who = 0;
+        double until = 0;
+    };
+    std::map<EntityId, Ignore> ignores_;
+    double now_ = 0; // The world's time as the last advance ran (for ignores_).
+    // The character body `id` passes through now, else kNoEntity.
+    EntityId ignored_by(EntityId id) const;
+    // The links pulling their bodies to their places, each substep.
+    void pull_links(World& world, float h);
     bool frame_limited_ = false;
     double carry_time_ = 0; // Time not yet stepped.
     std::uint64_t ticks_ = 0;      // Ticks stepped (Body::tick's count).
