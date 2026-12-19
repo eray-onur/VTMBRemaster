@@ -94,6 +94,11 @@ bool AndreiBlood::busy(sim::EntityId id) const {
     return std::any_of(bloods_.begin(), bloods_.end(), [&](const Blood& b) { return b.id == id; });
 }
 
+bool AndreiBlood::fighting(const sim::World& world, sim::EntityId id) {
+    const sim::Npc* npc = dynamic_cast<const sim::Npc*>(world.entity(id));
+    return npc && sim::andrei_blood_class(npc->classname()) && npc->blood_boss().activated;
+}
+
 AndreiBlood::Sched AndreiBlood::schedule(sim::EntityId id) const {
     for (const Blood& b : bloods_) {
         if (b.id == id) {

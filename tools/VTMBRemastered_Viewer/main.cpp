@@ -8792,7 +8792,11 @@ private:
         lap("npcs: choreo");
         simulation_->follow_controller(); // The player goes with its controller NPC.
         // The bosses fought, for the HUD's bars.
-        boss_bars_.update(*simulation_, time, [this](sim::EntityId id) { return npc_combat_.fighting(id); });
+        // Listed as they enter combat: NpcCombat's fights, and Andrei's blood
+        // form, whose fight is his own (game::AndreiBlood).
+        boss_bars_.update(*simulation_, time, [this](sim::EntityId id) {
+            return npc_combat_.fighting(id) || game::AndreiBlood::fighting(*simulation_, id);
+        });
         lap("npcs: boss bars");
         // Patrols (docs/scripting/patrols.md), for the NPCs nothing else has.
         // Followers (docs/scripting/followers.md): before patrols and

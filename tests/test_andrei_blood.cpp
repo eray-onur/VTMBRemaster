@@ -1,5 +1,6 @@
 #include "openbl/formats/bsp.hpp"
 #include "openbl/game/andrei_blood.hpp"
+#include "openbl/game/boss_bars.hpp"
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_combat.hpp"
@@ -143,12 +144,23 @@ TEST_CASE("Andrei in 609 King's Way integration: he vanishes, summons runners, a
     world.hurt_npc(id, 50.0f, 0, player.id());
     CHECK(world.character(id)->health() == before);
     CHECK(!andrei->blood_boss().activated);
+    // His boss bar: flagged by his conversation's end (SetBossMonster 1),
+    // listed only once his fight begins, though NpcCombat never fights for him.
+    game::BossBars bars;
+    const auto in_fight = [&](sim::EntityId e) { return combat.fighting(e) || AndreiBlood::fighting(world, e); };
+    REQUIRE(world.fire_input(id, "SetBossMonster", "1", player.id(), player.id()));
+    bars.update(world, 1.0, in_fight);
+    CHECK(bars.bars().empty());
 
     // His conversation's end: TriggerCombat (and the map's other inputs,
     // the fire across the stairs among them).
     world.fire_input(world.find("flames_blockade").front(), "ScriptUnhide", {}, player.id(), player.id());
     REQUIRE(world.fire_input(id, "TriggerCombat", {}, player.id(), player.id()));
     CHECK(andrei->blood_boss().activated);
+    bars.update(world, 1.1, in_fight);
+    REQUIRE(bars.bars().size() == 1);
+    CHECK(bars.bars().front().npc == id);
+    CHECK(bars.bars().front().percent == 100);
     run(15.0f);
     CHECK(said("vanishes") >= 2);
     CHECK(said("comes back") >= 2);

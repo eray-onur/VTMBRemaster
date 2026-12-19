@@ -42,6 +42,10 @@ class AndreiBlood {
     // other: nothing else fights with him, moves or turns him, or has him
     // react.
     bool busy(sim::EntityId id) const;
+    // In his fight: TriggerCombat has activated him (InputTriggerCombat,
+    // 0x1035dd00, which puts him in combat), so his boss bar shows
+    // (docs/UI.md#boss-health-bars). NpcCombat never fights for him.
+    static bool fighting(const sim::World& world, sim::EntityId id);
 
     // His schedules (SCHED_VANDREIBLOOD_*; Idle: SCHED_TROIKA_IDLE_DISPOSITION,
     // where Activate puts him until the player can see him).
