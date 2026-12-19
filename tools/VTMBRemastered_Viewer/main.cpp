@@ -8808,7 +8808,8 @@ private:
         // Listed as they enter combat: NpcCombat's fights, and Andrei's blood
         // form, whose fight is his own (game::AndreiBlood).
         boss_bars_.update(*simulation_, time, [this](sim::EntityId id) {
-            return npc_combat_.fighting(id) || game::AndreiBlood::fighting(*simulation_, id);
+            return npc_combat_.fighting(id) || game::AndreiBlood::fighting(*simulation_, id) ||
+                   ming_xiao_.fighting(id);
         });
         lap("npcs: boss bars");
         // Patrols (docs/scripting/patrols.md), for the NPCs nothing else has.

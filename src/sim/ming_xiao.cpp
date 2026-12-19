@@ -68,6 +68,27 @@ MingXiaoRules MingXiaoRules::from_rules_txt(const formats::KvDocument& doc) {
     return r;
 }
 
+int ming_xiao_health_percent(const MingXiaoRules& rules, const MingXiaoState& state, int max_health, int damage,
+                             int scale) {
+    const int m = max_health, s = damage, h = scale;
+    const int whole = static_cast<int>(rules.tentacle_hp_initial * 6.0f * 0.25f);
+    if (m <= 0 || m + whole == 0) {
+        return 0;
+    }
+    // (The tentacles' quarters taken from the whole, each truncated toward
+    // zero: int(-0.25 x hit points).)
+    int t = whole;
+    for (int i = 0; i < kMingTentacles; ++i) {
+        if (state.connected_tentacle(i)) {
+            t += static_cast<int>(state.hit_points[static_cast<std::size_t>(i)] * -0.25f);
+        }
+    }
+    const int x = h * (m - s) / m;
+    const int y = (m + whole - t - s) * h / (m + whole);
+    const double r = static_cast<double>(m - s) / static_cast<double>(m);
+    return static_cast<int>(static_cast<double>(x) * (1.0 - r) + static_cast<double>(y) * r);
+}
+
 float ming_xiao_ideal_range(const MingXiaoState& state) {
     float sum = 0;
     int count = 0;

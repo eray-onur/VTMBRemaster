@@ -7,7 +7,7 @@ In the temple the player finds Ming Xiao. Once she has talked, she changes into 
 - `game::MingXiao` runs the rest (`src/game/ming_xiao.cpp`);
 - tests: `tests/test_ming_xiao.cpp`.
 
-This page is being written as the fight is built. Built so far: [her change](#her-change), [her body groups](#her-body-groups), [her state](#her-state), [her damage](#her-damage), [her fight's first part](#her-fight) (her choice, her tentacles' blows, the charge, holding her distance, the chase, the spit), [the severed tentacle](#the-severed-tentacle), [the proxies](#the-proxies), [the regrowth](#the-regrowth), [her throws](#her-throws) and [her death](#her-death). None of it has been playtested yet.
+This page is being written as the fight is built. Built so far: [her change](#her-change), [her body groups](#her-body-groups), [her state](#her-state), [her damage](#her-damage), [her fight's first part](#her-fight) (her choice, her tentacles' blows, the charge, holding her distance, the chase, the spit), [the severed tentacle](#the-severed-tentacle), [the proxies](#the-proxies), [the regrowth](#the-regrowth), [her throws](#her-throws), [her death](#her-death) and [her health bar](#her-health-bar). None of it has been playtested yet.
 
 ## The map
 
@@ -558,6 +558,30 @@ Where OpenBL differs:
 - *OpenBL's:* `ming_xiao_grub_death` is always on, since OpenBL has no console.
 - *OpenBL's:* the last shake may be handled a frame after her death ends, since OpenBL's model events arrive after the frame that passed them.
 
+## Her health bar
+
+She is a boss (`is_bossmonster` 1), so her bar shows as she enters combat, as any boss's does ([UI.md](../UI.md#boss-health-bars)). Her proxies are not bosses: the maker sets no flag.
+
+**What it shows** is her own `HealthToPercent` (vtable `+0x570`, `0x103970d0`), which counts her tentacles as well as her body. The base's (`0x1032fe60`) is H × (M − S) / M, in whole numbers, where:
+- M is her `Max_Health` (stat 17 of her template's block);
+- S is her `Health` (stat 15, the damage taken);
+- H is `m_iMaxHealth` (`+0x208`), the bar's scale of 100.
+
+Hers works it out as follows:
+- B = int(`TentacleHPInitial` × 6 × 0.25), the whole of her tentacles' quarters. `TentacleHPInitial` is `Ming_Xiao_Info`'s first field (the info at `+0x2bc`, `0x101e8da0`);
+- q is the sum of int(0.25 × hit points) over her connected tentacles (`m_rflHitPoints`, `0x10398000`). It is counted as B less each one's int(−0.25 × hit points), truncated toward zero;
+- X = H × (M − S) / M, her body's share;
+- Y = H × ((M − S) + q) / (M + B), her body and tentacles together. X and Y are whole numbers;
+- r = (M − S) / M;
+- the bar is int(X × (1 − r) + Y × r).
+
+So while her body is whole, her lost and hurt tentacles lower the bar. As her body's health runs out, the bar comes to show her body alone and ends at 0 with it.
+
+OpenBL's code: `sim::ming_xiao_health_percent`. `game::BossBars` uses it for her, and the viewer counts her combat (`game::MingXiao::fighting`) as a boss's. Tests: "Ming Xiao's health bar: her body's share and her tentacles'…", and her bar in "Ming Xiao's death…", in `tests/test_ming_xiao.cpp`.
+
+Where OpenBL differs:
+- *OpenBL's:* while she dies her bar shows nothing. OpenBL keeps her a hit point until her death schedule ends; the original's health is gone by then.
+
 ## Not built yet
 
-The rest of her fight, in the order it will be built: her health bar, and the rest (slime trails, Blood Boil's boss schedules).
+The rest of her fight: slime trails and Blood Boil's boss schedules.

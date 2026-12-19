@@ -1,6 +1,7 @@
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/mdl.hpp"
 #include "openbl/formats/path.hpp"
+#include "openbl/game/boss_bars.hpp"
 #include "openbl/game/melee.hpp"
 #include "openbl/game/ming_xiao.hpp"
 #include "openbl/game/ming_xiao_tentacle.hpp"
@@ -2056,12 +2057,14 @@ TEST_CASE("Ming Xiao's death: her killing blow plays her death, its effects and 
     std::vector<std::string> log;
     std::vector<game::MingXiao::Effect> effects;
     std::vector<World::Shake> shakes;
+    game::BossBars bars;
     const auto run = [&](float seconds) {
         for (const float end = t + seconds; t < end; t += 1.0f / 60.0f) {
             world.advance(1.0 / 60.0);
             fight.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr);
             tentacles.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr);
             actions.update(world, t);
+            bars.update(world, t, [&](EntityId e) { return fight.fighting(e); });
             for (std::string& line : fight.take_log()) {
                 log.push_back(std::move(line));
             }
@@ -2088,6 +2091,10 @@ TEST_CASE("Ming Xiao's death: her killing blow plays her death, its effects and 
         return s;
     };
 
+    // Her bar comes with her combat state (her change makes the player her
+    // enemy, and she sees them).
+    run(0.2f);
+    CHECK(fight.fighting(id) == !bars.bars().empty());
     // Her tentacle 2 severed, its grub formed.
     world.hurt_npc(id, 1.0f, 0, player.id(), {false, false, 2, std::nullopt});
     world.hurt_npc(id, r.tentacle_hp_initial, 0, player.id(), {false, false, 9, std::nullopt});
@@ -2104,6 +2111,19 @@ TEST_CASE("Ming Xiao's death: her killing blow plays her death, its effects and 
     INFO(all());
     REQUIRE(own->phase == MingXiaoTentacleState::Grub);
     CHECK_FALSE(own->dying);
+    // Fighting, her bar (is_bossmonster): her HealthToPercent, a tentacle
+    // fewer.
+    {
+        const std::vector<game::BossBars::Bar> shown = bars.bars();
+        REQUIRE(shown.size() == 1);
+        CHECK(shown[0].npc == id);
+        const Character* c = world.character(id);
+        REQUIRE(c);
+        const int expect = ming_xiao_health_percent(r, *state, c->current("Max_Health"), c->health());
+        CHECK(shown[0].percent == expect);
+        CHECK(expect < 100);
+        CHECK(expect > 0);
+    }
 
     // Her killing blow: alive, dying and invincible, her death schedule
     // (Ming_xiao_death_emitter over her, _emitter2 at Bip01 Spine6, her
@@ -2118,6 +2138,7 @@ TEST_CASE("Ming Xiao's death: her killing blow plays her death, its effects and 
     run(0.05f);
     CHECK(fight.schedule(id) == game::MingXiao::Sched::Die);
     CHECK(said("MingXiao2 is dying") == 1);
+    CHECK(bars.bars().empty()); // Dying: nothing left to show.
     CHECK(std::any_of(effects.begin(), effects.end(), [&](const auto& fx) {
         return fx.name == "Ming_xiao_death_emitter" && fx.on == id && fx.tree;
     }));
@@ -2158,4 +2179,27 @@ TEST_CASE("Ming Xiao's death: her killing blow plays her death, its effects and 
         run(0.1f);
     }
     CHECK(sim::dead(*grub));
+}
+
+TEST_CASE("Ming Xiao's health bar: her body's share and her tentacles', blended by the body's health left") {
+    MingXiaoRules r;
+    r.tentacle_hp_initial = 100; // The whole of her tentacles' quarters: int(100 x 6 x 0.25) = 150.
+    MingXiaoState s;
+    s.hit_points.fill(100.0f);
+    // Whole: all of it.
+    CHECK(ming_xiao_health_percent(r, s, 1000, 0) == 100);
+    // Two tentacles lost, her body whole: (1000 + 100) x 100 / 1150.
+    MingXiaoState lost = s;
+    lost.severed_mask = 0b11;
+    CHECK(ming_xiao_health_percent(r, lost, 1000, 0) == 95);
+    // Half her body: X 50, Y 56 (65000 / 1150), half each.
+    CHECK(ming_xiao_health_percent(r, s, 1000, 500) == 53);
+    CHECK(ming_xiao_health_percent(r, lost, 1000, 500) == 51);
+    // A tentacle at 50: its quarter 12 (12.5 truncated).
+    MingXiaoState hurt = s;
+    hurt.hit_points[3] = 50.0f;
+    CHECK(ming_xiao_health_percent(r, hurt, 1000, 0) == 98);
+    // Her body gone: nothing, whatever her tentacles.
+    CHECK(ming_xiao_health_percent(r, s, 1000, 1000) == 0);
+    CHECK(ming_xiao_health_percent(r, s, 0, 0) == 0);
 }

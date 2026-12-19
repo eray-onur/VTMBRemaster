@@ -302,6 +302,16 @@ inline constexpr bool kMingGrubDeath = true;
 // one's 0x10395ce0: ming_xiao_die). Their deaths play out as their own.
 void ming_xiao_kill_brood(World& world, Npc& ming);
 
+// Her HealthToPercent (CNPC_VMingXiao, vtable +0x570, 0x103970d0), what
+// her boss bar shows: her body's share and her tentacles' blended by the
+// body's health left. M her Max_Health, S her Health (the damage taken), H
+// m_iMaxHealth (the scale, 100); B = int(TentacleHPInitial x 6 x 0.25),
+// q the sum of int(0.25 x hit points) over her connected tentacles;
+// X = H(M-S)/M, Y = H((M-S) + q)/(M + B), both whole numbers, r = (M-S)/M:
+// int(X(1-r) + Yr). (The base's, 0x1032fe60: H(M-S)/M.)
+int ming_xiao_health_percent(const MingXiaoRules& rules, const MingXiaoState& state, int max_health, int damage,
+                             int scale = 100);
+
 // Her ideal range (0x103986b0): 400 for each front tentacle connected and
 // 300 for each middle one, over twice their number; 300 with none.
 float ming_xiao_ideal_range(const MingXiaoState& state);

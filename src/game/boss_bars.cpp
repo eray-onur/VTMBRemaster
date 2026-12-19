@@ -2,6 +2,8 @@
 
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/ming_xiao.hpp"
+#include "openbl/sim/npc.hpp"
 
 #include <algorithm>
 
@@ -55,9 +57,18 @@ void BossBars::update(sim::World& world, double time, const std::function<bool(s
     for (Listed& l : listed_) {
         const sim::Character* c = world.character(l.bar.npc);
         // HealthToPercent (0x1032fe60): the health left over the whole, in
-        // hundredths, rounded down.
+        // hundredths (m_iMaxHealth, 100), rounded down. Ming Xiao's own
+        // (0x103970d0) counts her tentacles too; dying, she shows nothing
+        // (*OpenBL's:* a dying NPC keeps a point until its death schedule
+        // ends; the original's health is gone).
         const int whole = c ? c->current("Max_Health") : 0;
         l.bar.percent = whole > 0 ? std::clamp(sim::hit_points(*c) * 100 / whole, 0, 100) : 0;
+        const auto* npc = dynamic_cast<const sim::Npc*>(world.entity(l.bar.npc));
+        if (const sim::MingXiaoState* ming = npc ? npc->ming_xiao() : nullptr; ming && c && whole > 0) {
+            const sim::MingXiaoRules rules = world.rules() ? world.rules()->ming_xiao : sim::MingXiaoRules{};
+            l.bar.percent =
+                ming->dying ? 0 : std::clamp(sim::ming_xiao_health_percent(rules, *ming, whole, c->health()), 0, 100);
+        }
         if (l.bar.percent <= 0 && l.died < 0) {
             l.died = time;
         }
