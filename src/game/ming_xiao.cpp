@@ -397,6 +397,35 @@ void MingXiao::severed(sim::World& world, sim::Npc& ming, int tentacle, bool mad
     log_.push_back(name_of(ming) + "'s tentacle " + std::to_string(tentacle) + " is severed");
 }
 
+void MingXiao::regrow(sim::World& world, NpcActions& actions, sim::Npc& ming) {
+    sim::MingXiaoState* state = ming.ming_xiao();
+    if (!state) {
+        return;
+    }
+    // NPCThink (0x10394bd8), before CoordinateTroops: a tentacle whose
+    // regrowth time has passed is on again.
+    const std::uint32_t before = state->severed_mask;
+    if (sim::ming_xiao_regrow(world, ming)) {
+        for (int i = 0; i < sim::kMingTentacles; ++i) {
+            if ((before & ~state->severed_mask & (1u << i)) != 0) {
+                log_.push_back(name_of(ming) + "'s tentacle " + std::to_string(i) + " grows back");
+            }
+        }
+    }
+    // Its regrowth gesture, autokilled at its end (a layer the model has no
+    // sequence for is never added): forgotten then.
+    for (int i = 0; i < sim::kMingTentacles; ++i) {
+        double& start = state->regrow_gestures[static_cast<std::size_t>(i)];
+        if (start == sim::MingXiaoState::kNever) {
+            continue;
+        }
+        const auto seq = actions.sequence(world, ming.id(), sim::ming_xiao_regrow_activity(i));
+        if (!seq || world.time() - start >= seq->duration) {
+            start = sim::MingXiaoState::kNever;
+        }
+    }
+}
+
 void MingXiao::coordinate(sim::World& world, sim::Npc& ming, const Fight& f, const sim::Player& player) {
     // CoordinateTroops (0x10399610, her think's, not a proxy's): this
     // think's tentacle (m_iCoordinateTentacleID): its severed tentacle, if
@@ -1742,6 +1771,7 @@ std::vector<NpcBlow> MingXiao::update(sim::World& world, NpcActions& actions, si
         if (time >= f.next_think) {
             f.next_think = time + kThink;
             if (auto* npc = dynamic_cast<sim::Npc*>(e)) {
+                regrow(world, actions, *npc);
                 coordinate(world, *npc, f, player);
             }
             gather(world, player, id, f, time, rng);

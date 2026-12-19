@@ -1,4 +1,5 @@
 #include "openbl/anim/animation.hpp"
+#include "openbl/anim/bone_chains.hpp"
 #include "openbl/anim/flex.hpp"
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/keyvalues.hpp"
@@ -210,6 +211,86 @@ TEST_CASE("Animation integration: a gesture over an idle, stretched to its event
     CHECK(pose_distance(half, idle_at(8.25f)) > 1e-3f);
     CHECK(pose_distance(player.pose(8.5f), idle_at(8.5f)) < 1e-4f);
     CHECK_FALSE(player.gesturing());
+}
+
+// Source's AddGesture: autokilled layers at their own length, one playing
+// started over, at most four layers with gesture()'s among them; each
+// layer's cycle for its events.
+TEST_CASE("Animation integration: gestures added over the sequence, four layers at most") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    const auto data = gfs.read("models/character/monster/mingxiao/mingxiao.mdl");
+    REQUIRE(data);
+    const auto file = std::make_shared<MdlFile>(parse_mdl(*data));
+    std::size_t idle = 0;
+    std::vector<std::size_t> regrow; // Front right, front left, mid right, mid left, back right, back left.
+    for (const char* act : {"ACT_TENTACLE_REGROW_FRONT_RIGHT", "ACT_TENTACLE_REGROW_FRONT_LEFT",
+                            "ACT_TENTACLE_REGROW_MID_RIGHT", "ACT_TENTACLE_REGROW_MID_LEFT",
+                            "ACT_TENTACLE_REGROW_BACK_RIGHT", "ACT_TENTACLE_REGROW_BACK_LEFT"}) {
+        for (std::size_t s = 0; s < file->sequences.size(); ++s) {
+            if (iequals(file->sequences[s].activity_name, act)) {
+                regrow.push_back(s);
+            }
+        }
+    }
+    for (std::size_t s = 0; s < file->sequences.size(); ++s) {
+        idle = iequals(file->sequences[s].label, "idle") ? s : idle;
+    }
+    REQUIRE(regrow.size() == 6);
+    // 39 frames at 4 fps: 9.5 s (38 frames on). Its chain off as it begins, on again at 0.79.
+    const MdlSequence& fr = file->sequences[regrow[0]];
+    CHECK(anim::sequence_duration(*file, fr) == doctest::Approx(9.5f));
+    REQUIRE(fr.events.size() == 2);
+    CHECK(fr.events[0].id == anim::kEventPhysicsChainOff);
+    CHECK(fr.events[0].cycle == doctest::Approx(0.0f));
+    CHECK(fr.events[1].id == anim::kEventPhysicsChainOn);
+    CHECK(fr.events[1].cycle == doctest::Approx(0.789474f));
+    CHECK(iequals(fr.events[0].options, "Bip01 R MainTenticleRoot"));
+
+    anim::AnimationPlayer player(file->bones);
+    player.play(file, idle, 0.0f);
+    const auto idle_only = [&](float t) {
+        anim::AnimationPlayer plain(file->bones);
+        plain.play(file, idle, 0.0f);
+        return plain.pose(t);
+    };
+    CHECK(player.add_gesture(file, regrow[0], 0.0f));
+    CHECK(player.add_gesture(file, regrow[1], 1.0f));
+    const auto layers = player.layers(2.0f);
+    REQUIRE(layers.size() == 2);
+    CHECK(layers[0].cycle == doctest::Approx(2.0f / 9.5f));
+    CHECK(layers[1].cycle == doctest::Approx(1.0f / 9.5f));
+    // It moves her tentacles over the idle.
+    CHECK(pose_distance(player.pose(4.0f), idle_only(4.0f)) > 1e-3f);
+    // The first again: started over, no new layer.
+    CHECK(player.add_gesture(file, regrow[0], 3.0f));
+    REQUIRE(player.layers(3.0f).size() == 2);
+    CHECK(player.layers(3.0f)[0].start == doctest::Approx(3.0f));
+    // Two more fill the four; a fifth is not added. gesture()'s takes one.
+    CHECK(player.add_gesture(file, regrow[2], 3.0f));
+    CHECK(player.add_gesture(file, regrow[3], 3.0f));
+    CHECK_FALSE(player.add_gesture(file, regrow[4], 3.0f));
+    CHECK(player.layers(3.5f).size() == 4);
+    // Each gone at its end: the second at 10.5, the rest at 12.5.
+    CHECK(player.layers(11.0f).size() == 3);
+    player.pose(11.0f);
+    CHECK(player.add_gesture(file, regrow[4], 11.0f));
+    CHECK_FALSE(player.add_gesture(file, regrow[5], 11.0f));
+    CHECK(player.layers(13.0f).size() == 1);
+    // After all of them, the idle alone.
+    CHECK(pose_distance(player.pose(21.0f), idle_only(21.0f)) < 1e-4f);
+    CHECK(player.layers(21.0f).empty());
+    // gesture()'s counts among the four.
+    player.gesture(file, idle, 22.0f, 5.0f);
+    CHECK(player.add_gesture(file, regrow[0], 22.0f));
+    CHECK(player.add_gesture(file, regrow[1], 22.0f));
+    CHECK(player.add_gesture(file, regrow[2], 22.0f));
+    CHECK_FALSE(player.add_gesture(file, regrow[3], 22.0f));
+    CHECK(player.layers(23.0f).size() == 4);
 }
 
 TEST_CASE("Animation integration: a gun's shot laid over the player's aim moves the arms, and is gone after it") {

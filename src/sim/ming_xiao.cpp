@@ -305,7 +305,40 @@ void ming_xiao_tentacle_lost(World& world, Npc& ming, int tentacle) {
     state->hit_points[i] = rules.tentacle_hp_regrown;
     state->attack_timers[i] = world.time() + 10.0;
     state->regrow_timers[i] = world.time() + 1.0;
+    state->regrow_gestures[i] = world.time();
     world.touch();
+}
+
+std::string_view ming_xiao_regrow_activity(int i) {
+    static constexpr std::array<std::string_view, kMingTentacles> kActs{
+        "ACT_TENTACLE_REGROW_FRONT_RIGHT", "ACT_TENTACLE_REGROW_FRONT_LEFT", "ACT_TENTACLE_REGROW_MID_RIGHT",
+        "ACT_TENTACLE_REGROW_MID_LEFT",    "ACT_TENTACLE_REGROW_BACK_RIGHT", "ACT_TENTACLE_REGROW_BACK_LEFT"};
+    return i >= 0 && i < kMingTentacles ? kActs[static_cast<std::size_t>(i)] : std::string_view{};
+}
+
+bool ming_xiao_regrow(World& world, Npc& ming) {
+    MingXiaoState* state = ming.ming_xiao();
+    if (!state || state->proxy()) {
+        return false;
+    }
+    // The entity's time over the timer (0x10394be0: fcomp, neither below
+    // nor equal), so a tentacle is on again only after its time.
+    bool any = false;
+    for (std::size_t i = 0; i < state->regrow_timers.size(); ++i) {
+        if (!(world.time() > state->regrow_timers[i])) {
+            continue;
+        }
+        state->severed_mask &= ~(1u << i);
+        state->regrow_timers[i] = MingXiaoState::kNever;
+        ++state->connected;
+        ming.ming_xiao_body(world);
+        state->ideal_range = ming_xiao_ideal_range(*state);
+        any = true;
+    }
+    if (any) {
+        world.touch();
+    }
+    return any;
 }
 
 bool ming_xiao_request_proxy(World& world, Npc& ming, EntityId grub) {

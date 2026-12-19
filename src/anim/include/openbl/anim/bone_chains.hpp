@@ -115,7 +115,7 @@ private:
 
 // Animation events that turn the chain starting at the bone their options
 // name off or on again (vampire.dll's HandleAnimEvent; only Ming Xiao's
-// tentacle attacks use them).
+// tentacle attacks and regrowth gestures use them).
 constexpr std::int32_t kEventPhysicsChainOff = 2070;
 constexpr std::int32_t kEventPhysicsChainOn = 2071;
 

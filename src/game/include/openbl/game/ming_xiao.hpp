@@ -303,6 +303,9 @@ private:
     };
 
     void events(sim::World& world, sim::Npc& npc, const BonePosition& bone_position);
+    // Her think's regrowth (sim::ming_xiao_regrow), and her regrowth
+    // gestures forgotten once over.
+    void regrow(sim::World& world, NpcActions& actions, sim::Npc& ming);
     void severed(sim::World& world, sim::Npc& ming, int tentacle, bool made, const BonePosition& bone_position);
 
     void gather(sim::World& world, sim::Player& player, sim::EntityId id, Fight& f, float time,

@@ -47,6 +47,17 @@ struct EntityState {
     // NPCs: flex controllers the simulation sets by name (a grub of Ming
     // Xiao's morphing into a proxy), under the face's (set_face).
     std::vector<std::pair<std::string, float>> flexes;
+    // NPCs: gestures its own code added over what it plays (Source's
+    // AddGesture: Ming Xiao's regrowths), by activity or label, each begun
+    // `age` seconds ago; a new `key` (the simulation's start time) plays it
+    // anew. Each plays once at its own length (AnimationPlayer::add_gesture).
+    struct Layer {
+        std::string sequence;
+        double key = 0;
+        float age = 0;
+        bool operator==(const Layer&) const = default;
+    };
+    std::vector<Layer> layers;
 };
 
 // Which of a body part's `count` models a body value shows, the part's

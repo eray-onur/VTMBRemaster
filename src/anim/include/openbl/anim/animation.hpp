@@ -193,6 +193,25 @@ public:
     // The gesture playing fades out from `time` over `seconds` (its line cut short).
     void end_gesture(float time, float seconds);
     bool gesturing() const { return gesture_.has_value(); }
+    // A gesture added over the others (Source's AddGesture: an NPC's own
+    // code playing an activity as an overlay layer, Ming Xiao's regrowth),
+    // `sequence` of `file` from `time` at its own length, played once and
+    // gone at its end (autokill), weighed as gesture()'s. The same sequence
+    // playing already starts over (IsPlayingGesture, RestartGesture). Source
+    // has four overlay layers, gesture()'s among them: with all four taken
+    // nothing is added (AddLayeredSequence's -1). False if not added.
+    static constexpr std::size_t kLayers = 4;
+    bool add_gesture(std::shared_ptr<const formats::MdlFile> file, std::size_t sequence, float time);
+    // The gestures playing at `time` (gesture()'s first, then those added),
+    // for their animation events (CBaseAnimatingOverlay::DispatchAnimEvents
+    // runs each layer's).
+    struct Layer {
+        const formats::MdlFile* file = nullptr;
+        std::size_t sequence = 0;
+        float start = 0;    // When it was played (one started over starts anew).
+        float cycle = 0;    // Where it is at `time`, 0 to 1.
+    };
+    std::vector<Layer> layers(float time) const;
     // A gesture's weight at `cycle` (0 to 1): up over the first `blend` of
     // it and down over the last, eased (3w^2 - 2w^3), as Source's
     // CAnimationLayer::StudioFrameAdvance weighs a layer.
@@ -228,6 +247,10 @@ private:
         float fade = 0;
     };
     std::optional<Gesture> gesture_;
+    std::vector<Gesture> added_; // add_gesture()'s, oldest first.
+    // Lays `g` over `out` at `time`; false once it is over (its cycle's end
+    // or its fade's).
+    bool overlay(const Gesture& g, float time, std::vector<formats::MdlBonePose>& out);
     std::vector<float> pose_values(const formats::MdlFile& file) const;
     std::unordered_map<std::string, float> params_; // Lowercase name -> value.
     std::unordered_map<const formats::MdlFile*, std::vector<int>> bone_maps_;

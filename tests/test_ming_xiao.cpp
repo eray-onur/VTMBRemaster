@@ -1379,6 +1379,111 @@ TEST_CASE("Ming Xiao's fight hands her enemy to each severed tentacle and looks 
           }) == 1);
 }
 
+TEST_CASE("Ming Xiao's tentacle lost for good grows back a second on, its regrowth gesture played over her") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const MingXiaoRules& r = rules.ming_xiao;
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/ch_temple_4.bsp"));
+    World world(bsp);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.start();
+    Player& player = world.spawn_player();
+    player.unkillable = true;
+    const EntityId id = world.find("MingXiao2").front();
+    auto* ming = dynamic_cast<Npc*>(world.entity(id));
+    REQUIRE(ming);
+    MingXiaoState* state = ming->ming_xiao();
+    REQUIRE(state);
+    world.advance(0.1);
+    game::NpcActions actions(fs);
+    game::MingXiao fight(fs);
+    fight.reset("ch_temple_4");
+    game::MingXiaoTentacle tentacles(fs);
+    tentacles.reset("ch_temple_4");
+    tentacles.link(fight);
+    std::mt19937 rng(5);
+    float t = 1.0f;
+    std::vector<std::string> log;
+    const auto run = [&](float seconds) {
+        for (const float end = t + seconds; t < end; t += 1.0f / 60.0f) {
+            world.advance(1.0 / 60.0);
+            fight.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr);
+            tentacles.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr);
+            actions.update(world, t);
+            for (std::string& line : fight.take_log()) {
+                log.push_back(std::move(line));
+            }
+        }
+    };
+    const auto said = [&](std::string_view what) {
+        return std::count_if(log.begin(), log.end(),
+                             [&](const std::string& l) { return l.find(what) != std::string::npos; });
+    };
+    REQUIRE(world.fire_input(id, "StartTransformation", {}, kNoEntity, kNoEntity));
+    world.advance(2.2);
+    REQUIRE(ming->ming_transformed());
+    world.hurt_npc(id, 1.0f, 0, player.id(), {false, false, 2, std::nullopt});
+    run(0.3f);
+    // Tentacle 0 (hit group 5) severed: hidden, her count and range down.
+    world.hurt_npc(id, r.tentacle_hp_initial, 0, player.id(), {false, false, 5, std::nullopt});
+    run(0.3f);
+    REQUIRE(state->severed_mask == 1u);
+    CHECK(state->connected == 5);
+    CHECK(ming->body() == 1);
+    const float shorter = state->ideal_range;
+    CHECK(shorter == doctest::Approx(sim::ming_xiao_ideal_range(*state)));
+    CHECK(state->regrow_gestures[0] == MingXiaoState::kNever);
+
+    // Lost for good (its grub's death, 0x10397930): its gesture begins now,
+    // the tentacle still gone until its time has passed.
+    const double lost = world.time();
+    sim::ming_xiao_tentacle_lost(world, *ming, 0);
+    CHECK(state->regrow_gestures[0] == lost);
+    CHECK(state->regrow_timers[0] == doctest::Approx(lost + 1.0));
+    CHECK(sim::ming_xiao_regrow_activity(0) == "ACT_TENTACLE_REGROW_FRONT_RIGHT");
+    CHECK(sim::ming_xiao_regrow_activity(5) == "ACT_TENTACLE_REGROW_BACK_LEFT");
+    run(0.8f);
+    CHECK(state->severed_mask == 1u);
+    CHECK(said("grows back") == 0);
+    // A save keeps the gesture's start and the regrowth due.
+    {
+        formats::KvNode saved;
+        saved.is_block = true;
+        world.save_state(saved);
+        World again(bsp);
+        again.set_files(&fs);
+        again.set_rules(&rules);
+        again.start();
+        again.load_state(saved);
+        const auto* kept = dynamic_cast<const Npc*>(again.entity(id));
+        REQUIRE(kept);
+        REQUIRE(kept->ming_xiao());
+        CHECK(kept->ming_xiao()->regrow_gestures[0] == doctest::Approx(lost));
+        CHECK(kept->ming_xiao()->regrow_gestures[1] == MingXiaoState::kNever);
+        CHECK(kept->ming_xiao()->regrow_timers[0] == doctest::Approx(lost + 1.0));
+    }
+    // Past its time, at her next think: on again, shown, her range back.
+    run(0.4f);
+    CHECK(state->severed_mask == 0u);
+    CHECK(state->connected == 6);
+    CHECK(ming->body() == 0);
+    CHECK(state->regrow_timers[0] == MingXiaoState::kNever);
+    CHECK(state->ideal_range == doctest::Approx(175.0f));
+    CHECK(state->ideal_range != doctest::Approx(shorter));
+    CHECK(said("tentacle 0 grows back") == 1);
+    // The gesture plays on (39 frames at 4 fps: 9.5 s), then is forgotten.
+    CHECK(state->regrow_gestures[0] == lost);
+    run(8.0f);
+    CHECK(state->regrow_gestures[0] == lost);
+    run(1.2f);
+    CHECK(state->regrow_gestures[0] == MingXiaoState::kNever);
+}
+
 TEST_CASE("Ming Xiao's proxies: one at a time from her proxy time, made by her ProxyGenerator where the grub "
           "was, and each one's death loses her its tentacle for good") {
     const auto dir = test::game_dir();

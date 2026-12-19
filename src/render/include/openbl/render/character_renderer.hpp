@@ -686,6 +686,18 @@ private:
         std::size_t event_sequence = 0;
         float event_start = 0;
         float event_cycle = 0;
+        // Its gestures' (AnimationPlayer::layers): each by its sequence and
+        // start, and the cycle reached.
+        struct LayerEvents {
+            const formats::MdlFile* file = nullptr;
+            std::size_t sequence = 0;
+            float start = 0, cycle = -1.0f;
+        };
+        std::vector<LayerEvents> layer_events;
+        // EntityState::layers as last given, and those added to its player
+        // (by sequence and key), so each is added once.
+        std::vector<EntityState::Layer> layers;
+        std::vector<std::pair<std::string, double>> layers_added;
         std::vector<BodyDecal> decals; // add_decal's.
         const Model* decals_model = nullptr; // The model they were made on.
     };

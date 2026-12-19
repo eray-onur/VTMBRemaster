@@ -582,31 +582,85 @@ std::vector<MdlBonePose> AnimationPlayer::pose(float time) {
         }
         first = false;
     }
-    if (gesture_) {
-        const Gesture& g = *gesture_;
-        const float cycle = (time - g.start) / g.duration;
-        const float faded = g.fade_start ? (g.fade > 0.0f ? 1.0f - (time - *g.fade_start) / g.fade : 0.0f) : 1.0f;
-        if (cycle >= 1.0f || faded <= 0.0f) {
-            gesture_.reset(); // Source's autokill: done at its cycle's end.
-        } else if (cycle >= 0.0f) {
-            const float weight = gesture_weight(cycle, g.blend) * std::min(faded, 1.0f);
-            const auto sampled = sample_sequence(*g.file, g.sequence, cycle, pose_values(*g.file));
-            const auto& map = bone_map(*g.file);
-            // As an overlay layer (Source's AccumulatePose through
-            // SlerpBones): each bone by its weight in the gesture, a delta
-            // gesture added.
-            const MdlSequence& seq = g.file->sequences[g.sequence];
-            for (std::size_t b = 0; b < bones_.size(); ++b) {
-                if (map[b] >= 0) {
-                    const auto fb = static_cast<std::size_t>(map[b]);
-                    const float w = seq.animation < 0 ? 0.0f : g.file->bone_weight(static_cast<std::size_t>(seq.animation), fb);
-                    // (A delta gesture's positions are added as they are.)
-                    const bool delta = (seq.flags & formats::sequence_flags::Delta) != 0;
-                    overlay_bone(out[b], delta || renames_.count(g.file.get()) ? sampled[fb] : on_own_bone(sampled[fb], g.file->bones[fb], bones_[b]), seq,
-                                 weight * w);
-                }
-            }
+    if (gesture_ && !overlay(*gesture_, time, out)) {
+        gesture_.reset(); // Source's autokill: done at its cycle's end.
+    }
+    std::erase_if(added_, [&](const Gesture& g) { return !overlay(g, time, out); });
+    return out;
+}
+
+bool AnimationPlayer::overlay(const Gesture& g, float time, std::vector<MdlBonePose>& out) {
+    const float cycle = (time - g.start) / g.duration;
+    const float faded = g.fade_start ? (g.fade > 0.0f ? 1.0f - (time - *g.fade_start) / g.fade : 0.0f) : 1.0f;
+    if (cycle >= 1.0f || faded <= 0.0f) {
+        return false;
+    }
+    if (cycle < 0.0f) {
+        return true;
+    }
+    const float weight = gesture_weight(cycle, g.blend) * std::min(faded, 1.0f);
+    const auto sampled = sample_sequence(*g.file, g.sequence, cycle, pose_values(*g.file));
+    const auto& map = bone_map(*g.file);
+    // As an overlay layer (Source's AccumulatePose through SlerpBones):
+    // each bone by its weight in the gesture, a delta gesture added.
+    const MdlSequence& seq = g.file->sequences[g.sequence];
+    for (std::size_t b = 0; b < bones_.size(); ++b) {
+        if (map[b] >= 0) {
+            const auto fb = static_cast<std::size_t>(map[b]);
+            const float w = seq.animation < 0 ? 0.0f : g.file->bone_weight(static_cast<std::size_t>(seq.animation), fb);
+            // (A delta gesture's positions are added as they are.)
+            const bool delta = (seq.flags & formats::sequence_flags::Delta) != 0;
+            overlay_bone(out[b],
+                         delta || renames_.count(g.file.get()) ? sampled[fb]
+                                                               : on_own_bone(sampled[fb], g.file->bones[fb], bones_[b]),
+                         seq, weight * w);
         }
+    }
+    return true;
+}
+
+bool AnimationPlayer::add_gesture(std::shared_ptr<const MdlFile> file, std::size_t sequence, float time) {
+    if (!file || sequence >= file->sequences.size()) {
+        return false;
+    }
+    const MdlSequence& seq = file->sequences[sequence];
+    const float length = sequence_duration(*file, seq);
+    if (length <= 0.0f) {
+        return false;
+    }
+    // Those over free their layers (pose() drops them too, but only for an
+    // instance posed since).
+    std::erase_if(added_, [&](const Gesture& g) { return time >= g.start + g.duration; });
+    const float blend = (seq.flags & formats::sequence_flags::Snap) != 0 ? 0.0f : 0.2f;
+    // AddGesture (vampire.dll 0x100991b0): playing already, started over
+    // (vt+0x438, vt+0x43c); else a free layer (vt+0x440, 0x10099470: the
+    // first of the four whose weight is 0), none free none added.
+    for (Gesture& g : added_) {
+        if (g.file == file && g.sequence == sequence) {
+            g = Gesture{std::move(file), sequence, time, length, blend, std::nullopt, 0.0f};
+            return true;
+        }
+    }
+    if (added_.size() + (gesture_ ? 1 : 0) >= kLayers) {
+        return false;
+    }
+    added_.push_back(Gesture{std::move(file), sequence, time, length, blend, std::nullopt, 0.0f});
+    return true;
+}
+
+std::vector<AnimationPlayer::Layer> AnimationPlayer::layers(float time) const {
+    std::vector<Layer> out;
+    const auto add = [&](const Gesture& g) {
+        const float cycle = (time - g.start) / g.duration;
+        if (cycle >= 0.0f && cycle < 1.0f) {
+            out.push_back({g.file.get(), g.sequence, g.start, cycle});
+        }
+    };
+    if (gesture_) {
+        add(*gesture_);
+    }
+    for (const Gesture& g : added_) {
+        add(g);
     }
     return out;
 }

@@ -642,9 +642,10 @@ void Npc::save_state(formats::KvNode& out) const {
         };
         // A regrowth not due is -1 (FLT_MAX in the original, which its
         // save and restore, +0x1f8 and +0x1fc, keep as it is).
-        std::array<double, kMingTentacles> regrow{};
+        std::array<double, kMingTentacles> regrow{}, gestures{};
         for (std::size_t i = 0; i < regrow.size(); ++i) {
             regrow[i] = m.regrow_timers[i] == MingXiaoState::kNever ? -1.0 : m.regrow_timers[i];
+            gestures[i] = m.regrow_gestures[i] == MingXiaoState::kNever ? -1.0 : m.regrow_gestures[i];
         }
         formats::add_number(b, "parent", m.parent);
         formats::add_number(b, "tentacle_id", m.tentacle_id);
@@ -656,6 +657,7 @@ void Npc::save_state(formats::KvNode& out) const {
         formats::add_value(b, "attack_timers", list(m.attack_timers));
         formats::add_value(b, "hit_points", list(m.hit_points));
         formats::add_value(b, "regrow_timers", list(regrow));
+        formats::add_value(b, "regrow_gestures", list(gestures));
         formats::add_number(b, "connected", m.connected);
         formats::add_number(b, "severed_mask", m.severed_mask);
         formats::add_number(b, "last_lost", m.last_lost);
@@ -764,7 +766,11 @@ void Npc::load_state(World& world, const formats::KvNode& in) {
         list("attack_timers", m.attack_timers);
         list("hit_points", m.hit_points);
         list("regrow_timers", m.regrow_timers);
+        list("regrow_gestures", m.regrow_gestures);
         for (double& t : m.regrow_timers) {
+            t = t < 0 ? MingXiaoState::kNever : t;
+        }
+        for (double& t : m.regrow_gestures) {
             t = t < 0 ? MingXiaoState::kNever : t;
         }
         m.connected = static_cast<int>(formats::number_of(*b, "connected", m.connected));

@@ -7,7 +7,7 @@ In the temple the player finds Ming Xiao. Once she has talked, she changes into 
 - `game::MingXiao` runs the rest (`src/game/ming_xiao.cpp`);
 - tests: `tests/test_ming_xiao.cpp`.
 
-This page is being written as the fight is built. Built so far: [her change](#her-change), [her body groups](#her-body-groups), [her state](#her-state), [her damage](#her-damage), [her fight's first part](#her-fight) (her choice, her tentacles' blows, the charge, holding her distance, the chase, the spit), [the severed tentacle](#the-severed-tentacle) and [the proxies](#the-proxies). None of it has been playtested yet.
+This page is being written as the fight is built. Built so far: [her change](#her-change), [her body groups](#her-body-groups), [her state](#her-state), [her damage](#her-damage), [her fight's first part](#her-fight) (her choice, her tentacles' blows, the charge, holding her distance, the chase, the spit), [the severed tentacle](#the-severed-tentacle), [the proxies](#the-proxies) and [the regrowth](#the-regrowth). None of it has been playtested yet.
 
 ## The map
 
@@ -307,7 +307,7 @@ Each death schedule waits 1 to 4 s in `ACT_IDLE`. `DELAYED_DIE` then plays `ACT_
 - its hit points are `TentacleHPRegrown`;
 - its next blow is not before 10 s;
 - its regrowth is due in 1 s;
-- the regrowth gesture plays (`ACT_TENTACLE_REGROW_FR` plus its number). Step 8, not built.
+- its regrowth gesture plays ([the regrowth](#the-regrowth)).
 
 Then the base's `Event_Killed` kills it.
 
@@ -339,7 +339,7 @@ Leads not acted on:
 - Spectral Wolves make their victim invincible for a while. That is not modelled.
 - `SelectSchedule` clears the field `+0x5b80` with an enemy. Its use was not found.
 - `SquadNewEnemy` at the handover. OpenBL's handover covers each severed tentacle on its own.
-- Step 8: the regrowth's reconnection and gesture. Step 12: Blood Boil's `FORCED_DEATH` (case `0x156`).
+- Step 12: Blood Boil's `FORCED_DEATH` (case `0x156`).
 
 ## The proxies
 
@@ -417,6 +417,38 @@ Leads not acted on:
 - The other `IsProxy` call (`0x1039a2b1`) is the developer command `ming_xiao_particle`, which shows one of her effects and passes proxies by. OpenBL has no console.
 - Step 9's pickup comes before `CLOSE_DISTANCE` in the proxy's choice. Step 10's console variable kills the proxies with her.
 
+## The regrowth
+
+A tentacle she has lost for good grows back. Its grub died, or the proxy that rose from it (`0x10397930`, [above](#its-death) and [a proxy's death](#a-proxys-death)).
+
+**The gesture.** As the tentacle is lost, she plays `ACT_TENTACLE_REGROW_FRONT_RIGHT` plus its number (`0x1124` + *i*) as a gesture over whatever she is doing: `CBaseAnimatingOverlay::AddGesture` (`0x100991b0`), autokilled.
+- If that gesture is still playing, it starts over (`vt+0x438`, `vt+0x43c`).
+- Otherwise it takes the first free one of her four overlay layers (`vt+0x440`, `0x10099470`). With none free it does not play.
+- The layer (`0x10099020`) plays at rate 1, with blends of 0.2 of its cycle in and out (none for a snapping sequence).
+- Each regrowth sequence (`Tenticle Regrow Front Right` and so on) is 39 frames at 4 fps, so it lasts 9.5 s (38 frames on).
+- Its two events turn the tentacle's physics chain over to the animation and back ([ANIMATION.md](../ANIMATION.md#bone-chains)):
+  - `EVENT_PHYSICSCHAIN_OFF` (2070) at cycle 0;
+  - `EVENT_PHYSICSCHAIN_ON` (2071) at 0.79, 7.5 s in.
+  - Each names the tentacle's root bone (`Bip01 R MainTenticleRoot`, `… PiercingTenticleRoot`, `… ThrowingTenticleRoot`, and the left ones).
+- The overlay's `DispatchAnimEvents` (`0x10098c80`) runs each layer's events after the sequence's (`CAnimationLayer`'s, `0x10098cd0`). A layer's event fires as the layer's cycle passes it, so one at cycle 0 fires as the layer begins. Only events under 5000 fire there (`0x10098d49`), the server's.
+
+**Back on.** Each think of hers, not a proxy's (`NPCThink`, `0x10394bd8`, before `CoordinateTroops`), a tentacle whose regrowth time has passed (strictly) is on again:
+- its severed bit is cleared, so her body value shows it again;
+- its regrowth is no longer due (`FLT_MAX`);
+- her count goes up, and her ideal range is worked out again.
+
+So the tentacle shows again a second after it was lost, while its gesture plays on. It takes `TentacleHPRegrown` hit points (80), and its first blow comes no sooner than 10 s on.
+
+OpenBL's code:
+- `sim::ming_xiao_tentacle_lost` notes the gesture's start (`MingXiaoState::regrow_gestures`, saved). `sim::ming_xiao_regrow` puts the tentacle back on, and `game::MingXiao::regrow` calls it each think. That function also forgets a gesture once its sequence is over.
+- The viewer hands her gestures to the renderer as `render::EntityState::layers`, each with its age. The renderer adds each one once, as far along as it is (`anim::AnimationPlayer::add_gesture`, four layers at most).
+- The renderer runs every NPC's gesture events under 5000 as the original does, so the regrowth's turn the chain off and on. Gestures from a choreographed scene's lines fire theirs too, as the original's do; until now OpenBL fired only the events of the sequence.
+- Tests: "Ming Xiao's tentacle lost for good grows back a second on…" in `tests/test_ming_xiao.cpp`, and "Animation integration: gestures added over the sequence…" in `tests/test_animation.cpp`.
+
+Where OpenBL differs:
+- *OpenBL's:* `gesture()`, the single gesture of a scene's line or the player's reload, still replaces the one before it. It counts as one of the four layers when a gesture is added.
+- *OpenBL's:* a gesture seen first part-way (she came into view, or a game was loaded) begins as far along as it is. Every event it has passed fires then, so the chain ends where it should.
+
 ## Not built yet
 
-The rest of her fight, in the order it will be built: the regrowth, the throws (and pickups), her death, her health bar, and the rest (screen shakes, slime trails, Blood Boil's boss schedules).
+The rest of her fight, in the order it will be built: the throws (and pickups), her death, her health bar, and the rest (screen shakes, slime trails, Blood Boil's boss schedules).

@@ -274,7 +274,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Animation events: guns' muzzle flashes and smoke at the weapon's attachment, by the item's emitters (5001-5023)
 - [x] Animation events: the targeted powers' callback (4020: Purge's damage on humans) ([scripting/disciplines.md](scripting/disciplines.md#callbacks))
 - [x] Animation events: the first-person weapon's shells and clips (6001-6004, 6011-6014), thrown, bouncing and heard ([formats/models.md](formats/models.md#shells-and-clips))
-- [ ] Animation events: shells from weapons in others' hands, reload details (5101-5105), physics chains (2070, 2071: Ming Xiao's tentacles, waiting for bone-chain physics), monsters' outputs (1003)
+- [ ] Animation events: shells from weapons in others' hands, reload details (5101-5105), monsters' outputs (1003)
 - [x] Locks and keys: door knobs, padlocks and locked containers picked with lockpicks over (5 − Lockpicking / 4) / Celerity seconds, Lockpicking against their difficulty; keys open them (and may be used up); the lockpick bar, the infobar texts ([scripting/locks.md](scripting/locks.md))
 - [x] Computers: terminals (`vdata/HackTerminals/*.txt`): menus, commands and their triggers, email, passwords, hacking with the Hacking feat ([scripting/computers.md](scripting/computers.md))
 - [x] Keypads (`prop_keypad`): their titles, passcodes, `OnCorrectPassword`/`OnIncorrectPassword`, hacking ([scripting/computers.md](scripting/computers.md#keypads))

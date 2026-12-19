@@ -1594,6 +1594,8 @@ void CharacterRenderer::set_model(std::int32_t entity, const std::string& model_
         // so she stood in idle01 for good.)
         inst.replay = true;
         inst.held = false;
+        inst.layers_added.clear(); // Its gestures added again on the new bones.
+        inst.layer_events.clear();
         inst.ragdoll.clear();
         inst.skinning = formats::mdl_skinning_matrices(
             model->mdl->bones, formats::mdl_bind_transforms(model->mdl->bones));
@@ -2760,6 +2762,7 @@ void CharacterRenderer::set_entity_states(const std::vector<EntityState>& states
             inst.flexes = state.flexes;
             inst.flex_dirty = true;
         }
+        inst.layers = state.layers;
         // Moved away (knocked back): the leaves and box it stands in again.
         const formats::Vec3 at{inst.transform[12], inst.transform[13], inst.transform[14]};
         const float dx = at[0] - inst.placed[0], dy = at[1] - inst.placed[1], dz = at[2] - inst.placed[2];
@@ -2877,6 +2880,29 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
         if (inst.player && inst.hold && !inst.held && inst.player->cycle(time) >= *inst.hold) {
             inst.player->set_rate(time, 0.0f);
             inst.held = true;
+        }
+        // The gestures its code added (EntityState::layers), each once, as
+        // far along as it is; one no longer listed is forgotten (its
+        // gesture plays on to its end, as an autokilled layer does).
+        if (inst.player && !inst.path.empty()) {
+            std::erase_if(inst.layers_added, [&](const auto& added) {
+                return std::none_of(inst.layers.begin(), inst.layers.end(), [&](const EntityState::Layer& l) {
+                    return l.sequence == added.first && l.key == added.second;
+                });
+            });
+            for (const EntityState::Layer& l : inst.layers) {
+                const std::pair<std::string, double> id{l.sequence, l.key};
+                if (std::find(inst.layers_added.begin(), inst.layers_added.end(), id) != inst.layers_added.end()) {
+                    continue;
+                }
+                inst.layers_added.push_back(id);
+                const auto found = library_.find_sequence(inst.path, [&](const formats::MdlSequence& s) {
+                    return formats::iequals(s.activity_name, l.sequence) || formats::iequals(s.label, l.sequence);
+                });
+                if (found) {
+                    inst.player->add_gesture(found->file, found->sequence, time - l.age);
+                }
+            }
         }
         if (!inst.owner && (ragdolled(inst) || inst.player)) {
             posing.push_back(static_cast<std::size_t>(&inst - instances_.data()));
@@ -3144,6 +3170,56 @@ void CharacterRenderer::fit_to_pose(Instance& inst) {
 }
 
 void CharacterRenderer::collect_events(Instance& inst, std::int32_t entity, float time) {
+    const auto fire = [&](const formats::MdlEvent& ev, const std::string& label) {
+        if (ev.id == anim::kEventPhysicsChainOff || ev.id == anim::kEventPhysicsChainOn) {
+            // The chain starting at the bone it names, off or on again
+            // (vampire.dll's TurnOffPhysicsChain and TurnOnPhysicsChain):
+            // it fades out to the animation, or back in.
+            const auto& bones = inst.model->mdl->bones;
+            for (std::size_t b = 0; inst.chains && b < bones.size(); ++b) {
+                if (formats::iequals(bones[b].name, ev.options)) {
+                    if (const std::int32_t c = inst.chains->find(static_cast<std::int32_t>(b)); c >= 0 && c < 32) {
+                        const std::uint32_t bit = 1u << c;
+                        inst.chains_off = ev.id == anim::kEventPhysicsChainOff ? inst.chains_off | bit
+                                                                                : inst.chains_off & ~bit;
+                    }
+                    break;
+                }
+            }
+        }
+        anim_events_.push_back({entity, ev.id, ev.options, label});
+    };
+    // An NPC's gestures' events, as each layer's cycle passes them
+    // (CBaseAnimatingOverlay::DispatchAnimEvents, vampire.dll 0x10098c80,
+    // after the sequence's: each of its four layers, CAnimationLayer's
+    // 0x10098cd0, an event from where the layer was to where it is; one at
+    // its cycle 0 fires as it begins). Only the server's events, under 5000
+    // (0x10098d49): the client fires its own for the sequence alone. The
+    // player's body and the view model leave their layers' events to their
+    // own code.
+    if (entity >= 0) {
+        const std::vector<anim::AnimationPlayer::Layer> layers = inst.player->layers(time);
+        std::vector<Instance::LayerEvents> kept;
+        for (const auto& l : layers) {
+            Instance::LayerEvents seen{l.file, l.sequence, l.start, -1.0f};
+            for (const Instance::LayerEvents& e : inst.layer_events) {
+                if (e.file == l.file && e.sequence == l.sequence && e.start == l.start) {
+                    seen = e;
+                }
+            }
+            const formats::MdlSequence& seq = l.file->sequences[l.sequence];
+            if (!seq.events.empty() && l.cycle != seen.cycle) {
+                anim::events_between(seq, seen.cycle, l.cycle, false, [&](const formats::MdlEvent& ev) {
+                    if (ev.id < 5000) {
+                        fire(ev, seq.label);
+                    }
+                });
+            }
+            seen.cycle = l.cycle;
+            kept.push_back(seen);
+        }
+        inst.layer_events = std::move(kept);
+    }
     const auto current = inst.player->current();
     if (!current) {
         return;
@@ -3162,25 +3238,8 @@ void CharacterRenderer::collect_events(Instance& inst, std::int32_t entity, floa
     }
     const formats::MdlSequence& seq = current->file->sequences[current->sequence];
     if (!seq.events.empty() && cycle != inst.event_cycle) {
-        anim::events_between(seq, inst.event_cycle, cycle, current->looping, [&](const formats::MdlEvent& ev) {
-            if (ev.id == anim::kEventPhysicsChainOff || ev.id == anim::kEventPhysicsChainOn) {
-                // The chain starting at the bone it names, off or on again
-                // (vampire.dll's TurnOffPhysicsChain and TurnOnPhysicsChain):
-                // it fades out to the animation, or back in.
-                const auto& bones = inst.model->mdl->bones;
-                for (std::size_t b = 0; inst.chains && b < bones.size(); ++b) {
-                    if (formats::iequals(bones[b].name, ev.options)) {
-                        if (const std::int32_t c = inst.chains->find(static_cast<std::int32_t>(b)); c >= 0 && c < 32) {
-                            const std::uint32_t bit = 1u << c;
-                            inst.chains_off = ev.id == anim::kEventPhysicsChainOff ? inst.chains_off | bit
-                                                                                    : inst.chains_off & ~bit;
-                        }
-                        break;
-                    }
-                }
-            }
-            anim_events_.push_back({entity, ev.id, ev.options, seq.label});
-        });
+        anim::events_between(seq, inst.event_cycle, cycle, current->looping,
+                             [&](const formats::MdlEvent& ev) { fire(ev, seq.label); });
     }
     inst.event_cycle = cycle;
 }

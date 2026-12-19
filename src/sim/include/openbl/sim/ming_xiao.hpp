@@ -107,6 +107,10 @@ struct MingXiaoState {
     std::array<double, kMingTentacles> attack_timers{};
     std::array<float, kMingTentacles> hit_points{};
     std::array<double, kMingTentacles> regrow_timers{};
+    // When each tentacle's regrowth gesture began (Regrow's AddGesture of
+    // ACT_TENTACLE_REGROW_*: an overlay layer of hers, saved with her);
+    // kNever: none. game::MingXiao forgets one once it is over.
+    std::array<double, kMingTentacles> regrow_gestures{};
     // m_iConnectedTentacleCount; m_iSeveredTentacleMask (bit i: tentacle i
     // gone); m_eLastLostTentacle (her Spawn leaves it 0).
     int connected = kMingTentacles;
@@ -157,6 +161,7 @@ struct MingXiaoState {
         proxies.fill(kNoEntity);
         severed.fill(kNoEntity);
         regrow_timers.fill(kNever);
+        regrow_gestures.fill(kNever);
     }
     // IsProxy (0x10398870).
     bool proxy() const { return tentacle_id != -1; }
@@ -221,8 +226,19 @@ MingXiaoTentacleHurt ming_xiao_tentacle_take_damage(World& world, Npc& npc, floa
 // OnSeveredTentacleDied, 0x103979d0, calls it when it is the one she has
 // for it): no severed tentacle, nor a proxy registered or alive for it;
 // its hit points TentacleHPRegrown; its next blow not before 10 s from now;
-// regrown 1 s from now (the regrowth and its gesture: not built yet).
+// regrown 1 s from now; and its regrowth gesture begun now (AddGesture,
+// 0x100991b0, of ACT_TENTACLE_REGROW_FRONT_RIGHT + `tentacle`, autokilled:
+// begun again if it plays still).
 void ming_xiao_tentacle_lost(World& world, Npc& ming, int tentacle);
+// The activity of tentacle `i`'s regrowth gesture (0x1124 + i:
+// ACT_TENTACLE_REGROW_FRONT_RIGHT, _FRONT_LEFT, _MID_RIGHT, _MID_LEFT,
+// _BACK_RIGHT, _BACK_LEFT).
+std::string_view ming_xiao_regrow_activity(int i);
+// Her think's regrowth (CNPC_VMingXiao::NPCThink, 0x10394bd8; not a
+// proxy's): each tentacle whose regrowth time has passed is on again, its
+// time no longer due, her count, body value and ideal range with it.
+// Returns whether any came back.
+bool ming_xiao_regrow(World& world, Npc& ming);
 
 // The maker of her proxies (an npc_maker by that name; cached at 0x1093bc54).
 inline constexpr std::string_view kMingProxyMaker = "ProxyGenerator";

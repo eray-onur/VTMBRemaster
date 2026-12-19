@@ -3094,6 +3094,19 @@ public:
                 } else if (sim::tzimisce_runner_class(e->classname()) && e->value("small_hull") == "1") {
                     states[i].sequence = "ACT_TZ_IDLE2"; // A runner small in a pipe idles crawling.
                 }
+                // Ming Xiao's regrowth gestures (her overlay layers).
+                if (formats::iequals(e->classname(), "npc_VMingXiao") && !e->removed()) {
+                    if (const auto* npc = dynamic_cast<const sim::Npc*>(e); npc && npc->ming_xiao()) {
+                        const sim::MingXiaoState& m = *npc->ming_xiao();
+                        for (int t = 0; t < sim::kMingTentacles; ++t) {
+                            const double start = m.regrow_gestures[static_cast<std::size_t>(t)];
+                            if (start != sim::MingXiaoState::kNever) {
+                                states[i].layers.push_back({std::string(sim::ming_xiao_regrow_activity(t)), start,
+                                                            static_cast<float>(simulation_->time() - start)});
+                            }
+                        }
+                    }
+                }
                 if (auto it = sequence_stamps_.find(i); it == sequence_stamps_.end()) {
                     if (key != 0) {
                         states[i].sequence_number = sequence_stamps_.emplace(i, std::pair(key, ++sequence_stamp_)).first->second.second;

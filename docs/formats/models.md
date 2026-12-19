@@ -307,7 +307,7 @@ Blend grids step evenly from the start to the end value. Andrei's `run` blends `
 | 4150, 4151, 4154 | 14 | `cel_ring`, `Whistling`, `Cough` | a sound from the character: `sound/Interesting_places/<male|female>/<options>.wav` if there is one, else `Interesting_places/<options>.wav` (4152, 2 uses: a dynamic light with it, not built) |
 | 5111–5120 | 111 | `Bip01 Neck;stealth_knife_emitter`, `CigSmoke_CIGINHALE_Emitter` | a particle emitter (`particles/<options>.txt`) on the character (`client.dll`): 5118's options are `<bone>;<emitter>`; 5115 at the `eyes` attachment, 5116 at `mouth`, 5119 `crotch`, 5120 `slampoint`, 5111–5114 at attachments 1–4, 5112 and 5117 at the origin. The stealth kills' blood, the cigarette's glow and smoke, bleeding eyes, vomit, Animalism's beasts, the sledgehammer's pound |
 | 5005 | 1 | `Animalism/.../Anm_Lvl4_Activate.wav` | a sound by path |
-| 2070, 2071 | 36 | `Bip01 L MainTenticleRoot` | a physics chain (cloth) off and on by its root bone (Ming Xiao's tentacles regrowing; not built) |
+| 2070, 2071 | 36 | `Bip01 L MainTenticleRoot` | a physics chain (cloth) off and on by its root bone (Ming Xiao's tentacles regrowing: [scripting/ming_xiao.md](../scripting/ming_xiao.md#the-regrowth)) |
 | 4005 | — | a number | sets the model's body group (`CBaseAnimating`, `0x6f0`) |
 | 4020 | 2 | `Thaumaturgy_Purge` | a targeted power's callback: the victim's hit table's `OnCallback` (`CVTgt_DisciplineFXMgr_t`; [disciplines.md](../scripting/disciplines.md#callbacks)) |
 | 1003 | 26 | `1`..`3` | fires the entity's numbered animation output (a monster class's table at `0x730`; not built); 1005 (1 use) `MX_CHARGE_ROAR` a sound |
