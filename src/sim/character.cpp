@@ -443,11 +443,16 @@ Character::GunTaken Character::take_gun(std::string_view gun, int rounds) {
         out.kept = true;
         return out;
     }
-    int& carried = ammo[name];
-    out.ammo = std::clamp(rules().ammo_cap(gun) - carried, 0, rounds);
-    carried += out.ammo;
+    out.ammo = give_ammo(gun, rounds);
     out.left = rounds - out.ammo;
     return out;
+}
+
+int Character::give_ammo(std::string_view gun, int rounds) {
+    int& carried = ammo[std::string(gun)];
+    const int given = std::clamp(rules().ammo_cap(gun) - carried, 0, std::max(rounds, 0));
+    carried += given;
+    return given;
 }
 
 const formats::DisciplineTarget* Rules::discipline_power(std::string_view discipline, int level) const {

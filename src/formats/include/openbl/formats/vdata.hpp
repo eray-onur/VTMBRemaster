@@ -245,6 +245,13 @@ struct ItemDef {
     // with as it is given one: at least 1) and Dropped_Ammo (an NPC's gun it
     // drops holds 1 to this many rounds).
     int magazine_default = 0, dropped_ammo = 0;
+    // Guns: the Magazine block's ammo_worth (123 if not given), what a
+    // magazine of rounds bought from a vendor is worth, and, for a Type
+    // other than None, its ammoprintname, ammodescription and ammoinfomodel
+    // (the vendor's tile of a gun the player carries shows them:
+    // client.dll 0x10184c2b).
+    int ammo_worth = 0;
+    std::string ammo_print_name, ammo_description, ammo_info_model;
     // Guns: reload_single, a round at a time (the Ithaca's shells:
     // m_bReloadsSingly); and item_flags (vampire.dll's default 8), whose 2
     // keeps an empty gun from reloading by itself.

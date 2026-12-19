@@ -452,9 +452,11 @@ The character stands on the Base tab's street as on the character screen ([model
 
 A vendor's dialogue opens it with `npc.StartBarter(G.Story_State, vendor_state[, special])`: the inventory screen with the vendor's goods. The vendor is the one in `vendors.txt` named as the NPC's targetname (`Slater`); `--barter VENDOR` opens one at stage 0. Code: the rules in `openbl/game/barter.hpp`, the screen in `openbl/ui/inventory.hpp`.
 
-- **Stock:** the vendor's items that are not `AmmoOnly`, with `MinStage` up to the stage and `MinVendorState` up to the vendor state, each once (Slater at stage 0: the Anaconda, the Mac-10, the sledgehammer and light leather).
+- **Stock:** the vendor's items with `MinStage` up to the stage and `MinVendorState` up to the vendor state, each once (Slater at stage 0: the Anaconda, the Mac-10, the sledgehammer and light leather). An `AmmoOnly` item is stock only if the player carries that gun as the barter starts, to sell its ammunition (`CBaseCombatCharacter::SyncVendorInventory`, vampire.dll 0x10323cc0: the vendor is given the gun only when the player owns one). Until 2026-12-18 OpenBL left out the `AmmoOnly` items.
+- **Ammunition:** a gun the player carries is shown in the vendor's column by its ammo art (`ammo`, `ammo2`), and the item window shows the Magazine block's `ammoprintname`, `ammodescription` and `ammoinfomodel` (client.dll 0x10184c2b). Buying it buys ammunition, not a second gun: one magazine's `Size` of rounds through `GiveAmmo`, at the Magazine block's `ammo_worth` (123 if not given) times the buy adjustment (the Buy command, vampire.dll 0x100da355; the price 0x102573a0). `GiveAmmo` gives only what fits under the most the player may carry; when nothing fits, nothing is bought. Buy stays lit whenever the player can pay (0x1007d760). Example: the Anaconda's .44 rounds, `ammo_worth` 15, cost $27 at Haggle 1. Until 2026-12-18 OpenBL sold a second gun at the gun's price.
 - **Prices:** the item's `worth` times `rules_tables.txt`'s `Barter_Buy_Adjustment` (buying) or `Barter_Sell_Adjustment` (selling) at Haggle − 1, rounded: 1.8 and 0.5 at Haggle 1, 1 at 10 (the Anaconda, worth 250: 450 and 125).
 - **Buying and selling:** Buy (disabled when the money carried is short) moves the item to the player and takes its price; Sell gives its sell price and the item goes; an item that is not droppable is Can't Sell.
+- **Sounds:** every buy and sale plays `Interface/InfoBar/Money_Gained.wav` from the player (vampire.dll 0x100da588, 0x100da831). Rounds bought play `GiveAmmo`'s `weapons/misc/ammo_pickup.wav` first. Until 2026-12-18 OpenBL's trades made no sound.
 
 | Part | At 1280×720 |
 |---|---|
@@ -463,4 +465,4 @@ A vendor's dialogue opens it with `npc.StartBarter(G.Story_State, vendor_state[,
 | Price | `Value: $p` above the description: the buy price for the vendor's item, the sell price for the player's |
 | Buttons | Buy / Sell / Can't Sell in Equip's place |
 
-Not yet: `StartBarter`'s third argument (the special offer), vendors' ammunition (`AmmoOnly` items sold as ammunition), the stock running out, weapons' figures.
+Not yet: `StartBarter`'s third argument (the special offer), the stock running out, weapons' figures, the ammunition count over a vendor's ammo tile (`\n%d/%d`, 0x1016e835), and `Barter_Class_Discount` (0x10257493; every clan's value is 1.0 in vanilla).

@@ -467,6 +467,10 @@ public:
         int left = 0;      // Rounds that did not fit: still in it.
     };
     GunTaken take_gun(std::string_view gun, int rounds);
+    // Gives up to `rounds` rounds to their ammunition for `gun`, as many as
+    // fit under the most they may carry (GiveAmmo, vampire.dll 0x10334180:
+    // Rules::ammo_cap); returns how many it gave.
+    int give_ammo(std::string_view gun, int rounds);
     // Blood Shield's Health_Buffer_Block_Percent: the part of each damage
     // its HealthBuffer takes while it lasts (docs/scripting/damage.md#taking-damage).
     int health_buffer_block_percent = 0;

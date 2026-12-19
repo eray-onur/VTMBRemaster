@@ -105,9 +105,13 @@ const std::vector<std::string>* Inventory::other() const {
     return nullptr;
 }
 
-void Inventory::open_shop(const formats::Vendor& vendor, int stage, int vendor_state) {
+void Inventory::open_shop(const formats::Vendor& vendor, int stage, int vendor_state, const sim::Character* player) {
     close_loot();
-    shop_ = Shop{vendor.image, game::stock(vendor, stage, vendor_state)};
+    const auto carried = [&](const std::string& item) {
+        const auto had = player ? player->items.find(item) : decltype(player->items.end()){};
+        return player && had != player->items.end() && had->second > 0;
+    };
+    shop_ = Shop{vendor.image, game::stock(vendor, stage, vendor_state, carried)};
     vendor_side_ = !shop_->items.empty();
     vendor_selected_ = 0;
 }
@@ -213,6 +217,14 @@ std::optional<std::pair<std::string, bool>> Inventory::selection(const sim::Char
     return std::pair{cat.items[std::min(selected_, cat.items.size() - 1)], false};
 }
 
+bool Inventory::selection_is_ammo(const sim::Character& character) const {
+    if (!vendor_side_) {
+        return false;
+    }
+    const TheirColumn theirs = their_column(character);
+    return vendor_selected_ < theirs.ammo.size() && theirs.ammo[vendor_selected_];
+}
+
 bool Inventory::click(sim::Character& character, float x, float y) {
     const auto cats = categories(character);
     const auto in = [&](const UiRect& r) { return x >= X(r.x) && x <= X(r.x + r.w) && y >= Y(r.y) && y <= Y(r.y + r.h); };
@@ -263,17 +275,28 @@ bool Inventory::click(sim::Character& character, float x, float y) {
         const auto picked = selection(character);
         const auto def = picked ? character.rules().item_defs.find(picked->first) : character.rules().item_defs.end();
         if (def != character.rules().item_defs.end()) {
-            if (picked->second) {
+            if (picked->second && game::buys_ammo(character, picked->first)) {
+                // A gun they carry: a magazine of its rounds, as many as
+                // they may carry; at the most already, nothing is bought.
+                const int price = game::buy_price(character, def->second, true);
+                if (character.money >= price && character.give_ammo(picked->first, def->second.magazine) > 0) {
+                    character.money -= price;
+                    sounds_.push_back("weapons/misc/ammo_pickup.wav");
+                    sounds_.push_back("Interface/InfoBar/Money_Gained.wav");
+                }
+            } else if (picked->second) {
                 const int price = game::buy_price(character, def->second);
                 if (character.money >= price && character.can_carry_one_more(picked->first)) {
                     character.money -= price;
                     ++character.items[picked->first];
+                    sounds_.push_back("Interface/InfoBar/Money_Gained.wav");
                 }
             } else if (def->second.droppable) {
                 character.money += game::sell_price(character, def->second);
                 if (--character.items[picked->first] <= 0) {
                     character.items.erase(picked->first);
                 }
+                sounds_.push_back("Interface/InfoBar/Money_Gained.wav");
             }
         }
     } else if (x >= X(kTileX) && x <= X(kTileX + kTileW)) {
@@ -357,7 +380,11 @@ std::string Inventory::info_model(const sim::Character& character) const {
         return {};
     }
     const auto found = character.rules().item_defs.find(picked->first);
-    return found == character.rules().item_defs.end() ? std::string() : found->second.info_model;
+    if (found == character.rules().item_defs.end()) {
+        return {};
+    }
+    return selection_is_ammo(character) && !found->second.ammo_info_model.empty() ? found->second.ammo_info_model
+                                                                                  : found->second.info_model;
 }
 
 render::UiRect Inventory::picture_rect() const {
@@ -443,8 +470,11 @@ void Inventory::draw(const sim::Character& character) {
     }
     const formats::ItemDef& def = found->second;
     const bool vendors = picked->second;
+    // A gun the player carries, in the other column: its ammunition.
+    const bool as_ammo = selection_is_ammo(character) && !def.ammo_print_name.empty();
+    const bool buys_ammo = shop_ && vendors && game::buys_ammo(character, picked->first);
     ui_.image("hud/infowindow", rect(kPanel));
-    if (picture_ && !def.info_model.empty()) {
+    if (picture_ && !(as_ammo && !def.ammo_info_model.empty() ? def.ammo_info_model : def.info_model).empty()) {
         // Its infomodel, turned in the model panel (client.dll 0x10184c42).
         ui_.texture(*picture_, rect(kPicture));
     } else {
@@ -459,19 +489,19 @@ void Inventory::draw(const sim::Character& character) {
                   {}, {0, 0, uw / tw, uh / th});
     }
     if (const render::UiFont* f = font("Vamp_MainFont", 26)) {
-        ui_.text(*f, X(kTextX), Y(kTitleBaseline), def.print_name, kTitle);
+        ui_.text(*f, X(kTextX), Y(kTitleBaseline), as_ammo ? def.ammo_print_name : def.print_name, kTitle);
     }
     if (const render::UiFont* f = font("Vamp_Plain", 20)) {
         float ty = kTextBaseline;
         if (shop_) {
             // What it costs us, or what the vendor pays.
-            const int price = vendors ? game::buy_price(character, def) : game::sell_price(character, def);
+            const int price = vendors ? game::buy_price(character, def, buys_ammo) : game::sell_price(character, def);
             ui_.text(*f, X(kTextX), Y(ty), "Value: $" + std::to_string(price), kText);
             ty += kLineStep;
         }
         // The wallet's: "Your Cash: $N", a blank line, and its step's line
         // (UI_Wallet_Strings' Name1, then Name2 to Name5: 0x1016eb51).
-        std::vector<std::string> paragraphs{def.description};
+        std::vector<std::string> paragraphs{as_ammo ? def.ammo_description : def.description};
         if (!def.status_sprites.empty()) {
             const auto table = character.rules().name_tables.find("UI_Wallet_Strings");
             const auto name = [&](std::size_t i) {
@@ -500,7 +530,9 @@ void Inventory::draw(const sim::Character& character) {
     } else if (loot_world_) {
         first = {def.droppable ? "Give" : "Can't drop", def.droppable};
     } else if (shop_ && vendors) {
-        first = {"Buy", character.money >= game::buy_price(character, def) && character.can_carry_one_more(picked->first)};
+        // (A gun's rounds: Buy whenever they can pay, 0x1007d760.)
+        first = {"Buy", character.money >= game::buy_price(character, def, buys_ammo) &&
+                            (buys_ammo || character.can_carry_one_more(picked->first))};
     } else if (shop_) {
         first = {def.droppable ? "Sell" : "Can't Sell", def.droppable};
     } else {

@@ -319,6 +319,13 @@ ItemDef parse_item_def(const KvDocument& doc) {
             d.magazine = static_cast<int>(number(*m, "Size"));
             d.magazine_default = static_cast<int>(number(*m, "Default_Size"));
             d.dropped_ammo = static_cast<int>(number(*m, "Dropped_Ammo"));
+            const KvNode* worth = m->find("ammo_worth");
+            d.ammo_worth = worth && !worth->is_block ? std::atoi(worth->value.c_str()) : 123;
+            if (const std::string type = text(*m, "Type"); !type.empty() && !iequals(type, "None")) {
+                d.ammo_print_name = text(*m, "ammoprintname");
+                d.ammo_description = text(*m, "ammodescription");
+                d.ammo_info_model = text(*m, "ammoinfomodel");
+            }
         }
         if (const KvNode* k = root.find("knockback_chance"); k && !k->is_block) {
             d.knockback_chance = static_cast<float>(std::atof(k->value.c_str()));

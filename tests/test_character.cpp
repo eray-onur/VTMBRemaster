@@ -372,6 +372,32 @@ TEST_CASE("Barter: what a vendor sells, and at what price") {
     CHECK(game::sell_price(gangrel, rules.item_defs.at("item_w_colt_anaconda")) == 125);
     // Later in the story, more.
     CHECK(game::stock(*slater, 65, 0).size() == 7);
+
+    // A gun the player carries: the vendor's AmmoOnly entries join its
+    // stock (SyncVendorInventory, vampire.dll 0x10323cc0), and buying one
+    // buys a magazine of rounds at its ammo_worth (0x100da355, 0x102573a0).
+    const formats::Vendor* trip = rules.vendor("Trip");
+    REQUIRE(trip);
+    const auto stock_trip = game::stock(*trip, 10, 0);
+    CHECK(std::find(stock_trip.begin(), stock_trip.end(), "item_w_glock_17c") == stock_trip.end());
+    auto buyer = sim::Character::from_template(rules, "Player_Gangrel", 1);
+    buyer.items["item_w_glock_17c"] = 1;
+    const auto carried = [&](const std::string& item) { return buyer.items.contains(item); };
+    const auto with_glock = game::stock(*trip, 10, 0, carried);
+    CHECK(std::count(with_glock.begin(), with_glock.end(), "item_w_glock_17c") == 1);
+    const formats::ItemDef& glock = rules.item_defs.at("item_w_glock_17c");
+    CHECK(glock.ammo_worth == 7);
+    CHECK(glock.magazine == 18);
+    CHECK(glock.ammo_print_name == "9mm Magazine");
+    CHECK(game::buys_ammo(buyer, "item_w_glock_17c"));
+    CHECK_FALSE(game::buys_ammo(buyer, "item_w_thirtyeight"));
+    CHECK(game::buy_price(buyer, glock, true) == 13); // 7 x 1.8, rounded.
+    const int cap = rules.ammo_cap("item_w_glock_17c");
+    REQUIRE(cap > 18);
+    CHECK(buyer.give_ammo("item_w_glock_17c", 18) == 18);
+    buyer.ammo["item_w_glock_17c"] = cap - 5;
+    CHECK(buyer.give_ammo("item_w_glock_17c", 18) == 5);
+    CHECK(buyer.give_ammo("item_w_glock_17c", 18) == 0);
 }
 
 TEST_CASE("Creation: a new character's points, spent as the wizard spends them") {

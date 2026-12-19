@@ -39,8 +39,10 @@ public:
     };
     static std::vector<Category> categories(const sim::Character& character);
 
-    // Bartering with a vendor (game/barter.hpp: its stock and prices), or not.
-    void open_shop(const formats::Vendor& vendor, int stage, int vendor_state);
+    // Bartering with a vendor (game/barter.hpp: its stock and prices), or
+    // not. `player`: the player's character (null: none), whose guns make
+    // the vendor's AmmoOnly items its stock.
+    void open_shop(const formats::Vendor& vendor, int stage, int vendor_state, const sim::Character* player);
     void close_shop() { shop_.reset(); }
     bool shopping() const { return shop_.has_value(); }
     // Looting a container (sim::Entity::contents); `world` outlives it.
@@ -57,6 +59,11 @@ public:
     // (sim::drink_blood_pack), Drop an item on the floor.
     enum class Request { Equip, Use, Drop };
     std::optional<std::pair<Request, std::string>> take_request() { return std::exchange(request_, std::nullopt); }
+    // The sounds a trade made, from the player, once: GiveAmmo's
+    // weapons/misc/ammo_pickup.wav for a gun's rounds, then
+    // Interface/InfoBar/Money_Gained.wav for any buy or sale (vampire.dll
+    // 0x100da588, 0x100da831).
+    std::vector<std::string> take_sounds() { return std::exchange(sounds_, {}); }
     // The model panel (docs/UI.md#model-panels): the selected item's
     // infomodel (empty: none), where it is shown (screen pixels), and the
     // picture of it the game draws (null: the tile art stands in).
@@ -104,6 +111,10 @@ private:
     TheirColumn their_column(const sim::Character& character) const;
     // The selected item, and whether it is the vendor's.
     std::optional<std::pair<std::string, bool>> selection(const sim::Character& character) const;
+    // Whether the selection is a tile of the other column shown as its
+    // ammunition (a class the player carries): the item window shows its
+    // ammoprintname, ammodescription and ammoinfomodel (client.dll 0x10184c2b).
+    bool selection_is_ammo(const sim::Character& character) const;
 
     struct Shop {
         std::string image; // The vendor's VendorImage.
@@ -125,6 +136,7 @@ private:
     // The tiles as last drawn (screen), for clicks.
     std::vector<std::pair<float, float>> tiles_, vendor_tiles_; // Top, bottom.
     std::optional<std::pair<Request, std::string>> request_;
+    std::vector<std::string> sounds_;
 };
 
 } // namespace openbl::ui

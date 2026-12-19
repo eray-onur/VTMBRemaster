@@ -13,10 +13,12 @@ int haggle_index(const sim::Character& character) {
 
 } // namespace
 
-std::vector<std::string> stock(const formats::Vendor& vendor, int stage, int vendor_state) {
+std::vector<std::string> stock(const formats::Vendor& vendor, int stage, int vendor_state,
+                               const std::function<bool(const std::string&)>& carried) {
     std::vector<std::string> out;
     for (const auto& item : vendor.items) {
-        if (!item.ammo_only && item.min_stage <= stage && item.min_vendor_state <= vendor_state &&
+        if (item.min_stage <= stage && item.min_vendor_state <= vendor_state &&
+            (!item.ammo_only || (carried && carried(item.internal_name))) &&
             std::find(out.begin(), out.end(), item.internal_name) == out.end()) {
             out.push_back(item.internal_name);
         }
@@ -24,9 +26,16 @@ std::vector<std::string> stock(const formats::Vendor& vendor, int stage, int ven
     return out;
 }
 
-int buy_price(const sim::Character& character, const formats::ItemDef& item) {
-    return static_cast<int>(
-        std::lround(item.worth * character.rules().table("Barter_Buy_Adjustment", haggle_index(character), 1.0f)));
+bool buys_ammo(const sim::Character& character, const std::string& item) {
+    const auto def = character.rules().item_defs.find(item);
+    const auto had = character.items.find(item);
+    return def != character.rules().item_defs.end() && sim::keeps_rounds(def->second) &&
+           had != character.items.end() && had->second > 0;
+}
+
+int buy_price(const sim::Character& character, const formats::ItemDef& item, bool ammo) {
+    return static_cast<int>(std::lround((ammo ? item.ammo_worth : item.worth) *
+                                        character.rules().table("Barter_Buy_Adjustment", haggle_index(character), 1.0f)));
 }
 
 int sell_price(const sim::Character& character, const formats::ItemDef& item) {
