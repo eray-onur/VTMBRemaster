@@ -7,7 +7,7 @@ In the temple the player finds Ming Xiao. Once she has talked, she changes into 
 - `game::MingXiao` runs the rest (`src/game/ming_xiao.cpp`);
 - tests: `tests/test_ming_xiao.cpp`.
 
-This page is being written as the fight is built. Built so far: [her change](#her-change), [her body groups](#her-body-groups), [her state](#her-state), [her damage](#her-damage), [her fight's first part](#her-fight) (her choice, her tentacles' blows, the charge, holding her distance, the chase, the spit), [the severed tentacle](#the-severed-tentacle), [the proxies](#the-proxies), [the regrowth](#the-regrowth) and [her throws](#her-throws). None of it has been playtested yet.
+This page is being written as the fight is built. Built so far: [her change](#her-change), [her body groups](#her-body-groups), [her state](#her-state), [her damage](#her-damage), [her fight's first part](#her-fight) (her choice, her tentacles' blows, the charge, holding her distance, the chase, the spit), [the severed tentacle](#the-severed-tentacle), [the proxies](#the-proxies), [the regrowth](#the-regrowth), [her throws](#her-throws) and [her death](#her-death). None of it has been playtested yet.
 
 ## The map
 
@@ -237,7 +237,6 @@ Where OpenBL differs:
   - a run that gets nowhere for 3 s fails;
   - circling turns to its new way at 270° a second.
 - *OpenBL's:* a schedule's failure with no fail schedule of its own picks again (the base's `SCHED_FAIL`).
-- *OpenBL's:* she dies as OpenBL's NPCs do. Her own death is not built yet.
 - *OpenBL's:* a spit meeting the world is gone at once. The base's `Touch` (`0x101eec30`) leaves a sticking projectile there until a removal time not read. It draws nothing there.
 - *OpenBL's:* the vomit effects are taken away 9 s after they start, what they gave off faded.
 - *OpenBL's,* as `game::TzimisceHeadClaw`: a new map or a loaded game starts with the player's `Encumbrance` at 0. Her spits are not saved.
@@ -390,7 +389,7 @@ Its killing blow (`Event_Killed`, `0x10395ba0`, its death not begun) calls `Die`
 3. `ACT_DIESIMPLE` played (`mingXiao_death`, 71 frames), at its general rate;
 4. `TASK_DIE`, which kills it again.
 
-This second `Event_Killed` tells her (`OnProxyKilled`, `0x10397a50`, through `0x1000be6f`). Her next proxy is not before `ProxyRespawnTime` (by the tentacles she has, at least 0) from now. If the proxy she has for its tentacle is this one, **she has lost that tentacle for good** (`0x10397930`, as for [a severed tentacle's death](#its-death)). Then the base's `Event_Killed` kills it. (Hers, with the console variable at `0x1093b9b4` set, also kills her severed tentacles and proxies: step 10.)
+This second `Event_Killed` tells her (`OnProxyKilled`, `0x10397a50`, through `0x1000be6f`). Her next proxy is not before `ProxyRespawnTime` (by the tentacles she has, at least 0) from now. If the proxy she has for its tentacle is this one, **she has lost that tentacle for good** (`0x10397930`, as for [a severed tentacle's death](#its-death)). Then the base's `Event_Killed` kills it. (Hers, with `ming_xiao_grub_death` set, also begins her severed tentacles' and proxies' deaths: [her death](#her-death).)
 
 ### In OpenBL
 
@@ -416,7 +415,7 @@ Leads not acted on:
 - The static at `0x1093bd30` next to the hint cursor, in the navigator goal `FIND_TRANSFORM_PATH` builds. Its use was not read.
 - `TASK_SET_DYING` and `TASK_DIE` beyond `Event_Killed`, as for the severed tentacle.
 - The other `IsProxy` call (`0x1039a2b1`) is the developer command `ming_xiao_particle`, which shows one of her effects and passes proxies by. OpenBL has no console.
-- Step 10's console variable kills the proxies with her. (A proxy goes for props as she does: the pickup comes before its `CLOSE_DISTANCE`.)
+- A proxy goes for props as she does: the pickup comes before its `CLOSE_DISTANCE`.
 
 ## The regrowth
 
@@ -496,7 +495,7 @@ Her fields:
 **Dropping it** (`0x10398fd0`): the animlink is removed, she holds nothing, she passes through the prop for 0.75 s more, and mode becomes none. She drops a prop when:
 - a blow severs a tentacle while she is going for the prop or grabbing it, or severs the tentacle carrying it (`0x10397410`);
 - a blow strikes her head, in any mode but none (`0x10395956`);
-- *inferred:* she dies or is removed (`0x10391230`, a virtual function of hers that drops in any mode but none).
+- she is removed (`UpdateOnRemove`, `0x10391230`, in any mode but none). Her death does not drop it: her body stays, with no ragdoll, and the prop stays held at its tentacle ([her death](#her-death)).
 
 When a task fails (`TaskFail`, `0x10394090`) in pathing or grabbing mode, she only forgets the prop and sets mode none. Her passing through it is never stopped (kept, [ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)).
 
@@ -506,7 +505,7 @@ OpenBL's code:
 - `game::MingXiao::pickup_select`, `find_throwable`, `attach`, `hold`, `throw_prop` and `drop`; and `ming_xiao_throw_tentacle`, `ming_xiao_pickup_spot` and `ming_xiao_throw_velocity`. Her throw fields are in `sim::MingXiaoState`, and they are saved.
 - `sim::PhysicsProps::link` is the animlink. Each substep it moves the body so that its origin reaches the place, working against gravity and damping its spin, and the body never falls asleep. `ignore_collisions` lets her pass through the prop until a given time.
 - `game::NpcWalk::facing` makes an NPC walk while facing one way, its gait blended by `move_yaw`.
-- `game::MingXiao::update` holds the prop at the tentacle's bone each frame, using the viewer's bone positions, and handles events 2040 and 3005.
+- `game::MingXiao::update` holds the prop at the tentacle's bone each frame, using the viewer's bone positions, and handles events 2040 and 3005. It keeps holding it on her body after her death, and drops it as she is removed.
 - Tests: "Ming Xiao's throws: which back tentacle takes a prop…" and "Ming Xiao's throws integration: she takes a pedestal at her side…" in `tests/test_ming_xiao.cpp`.
 
 Where OpenBL differs:
@@ -519,6 +518,46 @@ Leads not acted on:
 - The animlink's shadow controller in full. OpenBL moves the body to the bone within one substep, with no speed limit, which is what a speed of 1e8 amounts to.
 - A ragdoll prop's `Bone01` for the animlink. No `Pedestal` is a ragdoll.
 
+## Her death
+
+Her death goes the way a proxy's does ([a proxy's death](#a-proxys-death)), with effects of her own and the end of her brood.
+
+**The killing blow** (`Event_Killed`, `0x10395ba0`, her death not yet begun) sets the life state and calls `Die` (`0x10395c70`). `Die` does the following:
+- it sets her schedule to `SCHED_VMING_XIAO_DIE` whatever she was doing (`DIE_PROXY` for a proxy);
+- it sets her life state, `m_bPlayedDeathAnim`, and `m_bInvincible`, so nothing hurts her again.
+
+**`SCHED_VMING_XIAO_DIE`:**
+1. `DONT_INVESTIGATE`, `NO_DIALOG`, `TASK_SET_DYING`.
+2. `TASK_VMING_XIAO_PARTICLE_DEATH` (her `StartTask`, case `0x15e`) plays two effects:
+   - `Ming_xiao_death_emitter` over her body (`0x102c4310`, attach type 1; 190 frames);
+   - `Ming_xiao_death_emitter2` at `Bip01 Spine6` (`0x102c42a0`; 240 frames, 8 s).
+   
+   Both ship, unlike the proxy's second effect.
+3. `ACT_DIESIMPLE` plays (`mingXiao_death`, 71 frames at 30 fps), at her general rate. Its events shake the screen (`HandleAnimEvent`, `0x10392acc` and `0x10392afc`, `UTIL_ScreenShake` at her origin, started, not in the air):
+   - 2100 at cycle 0.886: amplitude 5, frequency 0.6, 0.2 s, within 512 units;
+   - 2101 at cycle 0.986: amplitude 15, frequency 1, 1.5 s, within 1,024 units.
+4. `TASK_DIE` calls `Event_Killed` a second time, now with her death begun:
+   - a proxy's parent is told (`OnProxyKilled`). She has no parent;
+   - with `ming_xiao_grub_death` (1), and only for her, not a proxy, her brood begins to die:
+     - each severed tentacle whose death has not begun begins it (`0x10397e90`, each one's `0x1039ea60`: its `Die`);
+     - each proxy whose death has not begun does the same (`0x10397f00`, each one's `0x10395ce0`: `Die`).
+     
+     Each one's death then plays out as usual ([its death](#its-death), [a proxy's death](#a-proxys-death)). A grub waits 1 to 4 s, plays its death and bursts;
+   - then the base's `Event_Killed` runs. Her `OnDeath` fires `OnMingXiaoDead()` and `logic_key_spawn`, which shows the key ([the map](#the-map)).
+
+**Her body.** Her model has no `.phy`, so no ragdoll is made and her body stays where she died. A prop she holds stays held at her tentacle on the body. Only her `UpdateOnRemove` (`0x10391230`) drops it, when she is removed ([her throws](#her-throws)).
+
+OpenBL's code:
+- `sim::ming_xiao_take_killing_blow` (for her too now), `ming_xiao_die` and `ming_xiao_kill_brood`. `sim::kMingGrubDeath` stands in for the console variable.
+- `game::MingXiao`'s `Sched::Die` and `second_death`. The shakes go to the viewer through `World::request_shake`.
+- Test: "Ming Xiao's death: her killing blow plays her death…" in `tests/test_ming_xiao.cpp`.
+
+Where OpenBL differs:
+- *OpenBL's,* as for a proxy: while she dies she keeps 1 hit point and holds her death's last frame until `TASK_DIE`. Then `World::kill_npc` kills her.
+- *OpenBL's:* a death begins this way only once she has changed into the monster. Before that, OpenBL's usual death of an NPC takes her; the original's `Die` would play her human model's `ACT_DIESIMPLE`. Her conversation and change leave no moment for it.
+- *OpenBL's:* `ming_xiao_grub_death` is always on, since OpenBL has no console.
+- *OpenBL's:* the last shake may be handled a frame after her death ends, since OpenBL's model events arrive after the frame that passed them.
+
 ## Not built yet
 
-The rest of her fight, in the order it will be built: her death, her health bar, and the rest (screen shakes, slime trails, Blood Boil's boss schedules).
+The rest of her fight, in the order it will be built: her health bar, and the rest (slime trails, Blood Boil's boss schedules).

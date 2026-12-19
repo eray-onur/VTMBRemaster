@@ -126,7 +126,6 @@ struct MingXiaoState {
     bool played_death_anim = false;
     // Dying (the life state Die sets: its death schedule plays out, and
     // its second Event_Killed kills it), and who struck the killing blow.
-    // A proxy's only, so far (her own death: not built yet).
     bool dying = false;
     EntityId killer = kNoEntity;
     // Her throws (docs/scripting/ming_xiao.md#her-throws): m_hThrowObject,
@@ -283,13 +282,25 @@ EntityId ming_xiao_spawn_proxy(World& world, Npc& ming, Npc& grub);
 // and the proxy she has for its tentacle this one, that tentacle lost for
 // good (ming_xiao_tentacle_lost).
 void ming_xiao_proxy_killed(World& world, Npc& ming, EntityId proxy);
-// A proxy's killing blow (CNPC_VMingXiao::Event_Killed, 0x10395ba0, its
-// death not begun): Die (0x10395c70): dying, SCHED_VMING_XIAO_DIE_PROXY,
-// its death begun, invincible. True if this blow began it (*OpenBL's:* its
-// health keeps a point until game::MingXiao's death schedule ends with
-// World::kill_npc, as the tentacle's). World::hurt_npc asks it. (Her own:
-// not built yet.)
+// Her or a proxy's killing blow (CNPC_VMingXiao::Event_Killed, 0x10395ba0,
+// its death not begun): ming_xiao_die. True if this blow began it
+// (*OpenBL's:* the health keeps a point until game::MingXiao's death
+// schedule ends with World::kill_npc, as the tentacle's; and she must have
+// changed into the monster: before, OpenBL's death of an NPC takes her).
+// World::hurt_npc asks it.
 bool ming_xiao_take_killing_blow(World& world, Npc& npc, float points, EntityId attacker);
+// Die (0x10395c70): SCHED_VMING_XIAO_DIE_PROXY for a proxy, else
+// SCHED_VMING_XIAO_DIE (game::MingXiao's, by `dying`); its death begun
+// (m_bPlayedDeathAnim), dying, invincible.
+void ming_xiao_die(World& world, Npc& npc, EntityId killer);
+// ming_xiao_grub_death (1; OpenBL has no console, so always on): read in
+// her second Event_Killed (0x10395be2), not a proxy's.
+inline constexpr bool kMingGrubDeath = true;
+// Her second Event_Killed with ming_xiao_grub_death: each severed tentacle
+// of hers whose death has not begun begins it (0x10397e90, each one's
+// 0x1039ea60: its Die), and each proxy of hers likewise (0x10397f00, each
+// one's 0x10395ce0: ming_xiao_die). Their deaths play out as their own.
+void ming_xiao_kill_brood(World& world, Npc& ming);
 
 // Her ideal range (0x103986b0): 400 for each front tentacle connected and
 // 300 for each middle one, over twice their number; 300 with none.

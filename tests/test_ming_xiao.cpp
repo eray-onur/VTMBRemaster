@@ -795,9 +795,11 @@ TEST_CASE("Ming Xiao's fight: once the monster she strikes with her tentacles, c
     run(4.0f);
     CHECK(fight.schedule(id) != game::MingXiao::Sched::HitInHead);
 
-    // Her death: nothing more of her own.
+    // Her death: her death schedule, then dead.
     world.hurt_npc(id, 100000.0f, 0, player.id());
     run(0.5f);
+    CHECK(fight.schedule(id) == game::MingXiao::Sched::Die);
+    run(8.0f);
     CHECK(said("dies") == 1);
     CHECK_FALSE(fight.driving(id));
     CHECK_FALSE(fight.fighting_anyone());
@@ -2013,4 +2015,147 @@ TEST_CASE("Ming Xiao's grub rises into a proxy where there is room for her, morp
     CHECK(state->proxy_ready > world.time() - 4.0);
     CHECK(state->proxy_ready <= world.time() + std::max(r.proxy_respawn.at(state->connected), 0.0f));
     CHECK_FALSE(fight.driving(p));
+}
+
+TEST_CASE("Ming Xiao's death: her killing blow plays her death, its effects and two screen shakes; her grub dies "
+          "with her, and her OnDeath shows the key") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const MingXiaoRules& r = rules.ming_xiao;
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/ch_temple_4.bsp"));
+    World world(bsp);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.start();
+    Player& player = world.spawn_player();
+    player.unkillable = true;
+    const EntityId id = world.find("MingXiao2").front();
+    auto* ming = dynamic_cast<Npc*>(world.entity(id));
+    REQUIRE(ming);
+    MingXiaoState* state = ming->ming_xiao();
+    REQUIRE(state);
+    const EntityId key = world.find("key").front();
+    CHECK(world.entity(key)->hidden());
+    world.advance(0.1);
+    REQUIRE(world.fire_input(id, "StartTransformation", {}, kNoEntity, kNoEntity));
+    world.advance(2.2);
+    REQUIRE(ming->ming_transformed());
+
+    game::NpcActions actions(fs);
+    game::MingXiao fight(fs);
+    fight.reset("ch_temple_4");
+    game::MingXiaoTentacle tentacles(fs);
+    tentacles.reset("ch_temple_4");
+    tentacles.link(fight);
+    std::mt19937 rng(7);
+    float t = 1.0f;
+    std::vector<std::string> log;
+    std::vector<game::MingXiao::Effect> effects;
+    std::vector<World::Shake> shakes;
+    const auto run = [&](float seconds) {
+        for (const float end = t + seconds; t < end; t += 1.0f / 60.0f) {
+            world.advance(1.0 / 60.0);
+            fight.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr);
+            tentacles.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr);
+            actions.update(world, t);
+            for (std::string& line : fight.take_log()) {
+                log.push_back(std::move(line));
+            }
+            for (std::string& line : tentacles.take_log()) {
+                log.push_back(std::move(line));
+            }
+            for (game::MingXiao::Effect& fx : fight.take_effects()) {
+                effects.push_back(std::move(fx));
+            }
+            for (World::Shake& s : world.take_shakes()) {
+                shakes.push_back(s);
+            }
+        }
+    };
+    const auto said = [&](std::string_view what) {
+        return std::count_if(log.begin(), log.end(),
+                             [&](const std::string& l) { return l.find(what) != std::string::npos; });
+    };
+    const auto all = [&] {
+        std::string s;
+        for (const std::string& l : log) {
+            s += l + "\n";
+        }
+        return s;
+    };
+
+    // Her tentacle 2 severed, its grub formed.
+    world.hurt_npc(id, 1.0f, 0, player.id(), {false, false, 2, std::nullopt});
+    world.hurt_npc(id, r.tentacle_hp_initial, 0, player.id(), {false, false, 9, std::nullopt});
+    run(0.2f);
+    const EntityId child = state->severed[2];
+    REQUIRE(child != kNoEntity);
+    auto* severed = dynamic_cast<Npc*>(world.entity(child));
+    REQUIRE(severed);
+    MingXiaoTentacleState* own = severed->ming_xiao_tentacle();
+    REQUIRE(own);
+    for (int i = 0; i < 120 && own->phase != MingXiaoTentacleState::Grub; ++i) {
+        run(0.1f);
+    }
+    INFO(all());
+    REQUIRE(own->phase == MingXiaoTentacleState::Grub);
+    CHECK_FALSE(own->dying);
+
+    // Her killing blow: alive, dying and invincible, her death schedule
+    // (Ming_xiao_death_emitter over her, _emitter2 at Bip01 Spine6, her
+    // death played).
+    const Character* sheet = world.character(id);
+    REQUIRE(sheet);
+    CHECK_FALSE(world.hurt_npc(id, 100000.0f, 0, player.id()));
+    CHECK(state->dying);
+    CHECK(state->played_death_anim);
+    CHECK(state->killer == player.id());
+    CHECK(ming->number("invincible") == 1);
+    run(0.05f);
+    CHECK(fight.schedule(id) == game::MingXiao::Sched::Die);
+    CHECK(said("MingXiao2 is dying") == 1);
+    CHECK(std::any_of(effects.begin(), effects.end(), [&](const auto& fx) {
+        return fx.name == "Ming_xiao_death_emitter" && fx.on == id && fx.tree;
+    }));
+    CHECK(std::any_of(effects.begin(), effects.end(), [&](const auto& fx) {
+        return fx.name == "Ming_xiao_death_emitter2" && fx.on == id && fx.bone == "Bip01 Spine6";
+    }));
+    REQUIRE(actions.playing(id));
+    CHECK(sim::dead(*sheet) == false);
+    CHECK_FALSE(world.hurt_npc(id, 100000.0f, 0, player.id())); // Invincible now.
+    CHECK(said("dies") == 0);
+
+    // Her death played (71 frames at 30 fps, at her general rate): its 2100
+    // and 2101 shake the screen near its end; then dead, her OnDeath
+    // (logic_key_spawn: the key shown), and her grub's death begun.
+    for (int i = 0; i < 100 && !sim::dead(*sheet); ++i) {
+        run(0.1f);
+    }
+    REQUIRE(sim::dead(*sheet));
+    run(0.2f);
+    CHECK(said("MingXiao2 dies") == 1);
+    REQUIRE(shakes.size() == 2);
+    CHECK(shakes[0].amplitude == doctest::Approx(5.0f));
+    CHECK(shakes[0].frequency == doctest::Approx(0.6f));
+    CHECK(shakes[0].duration == doctest::Approx(0.2f));
+    CHECK(shakes[0].radius == doctest::Approx(512.0f));
+    CHECK(shakes[1].amplitude == doctest::Approx(15.0f));
+    CHECK(shakes[1].frequency == doctest::Approx(1.0f));
+    CHECK(shakes[1].duration == doctest::Approx(1.5f));
+    CHECK(shakes[1].radius == doctest::Approx(1024.0f));
+    CHECK(std::hypot(shakes[1].origin[0] - ming->origin()[0], shakes[1].origin[1] - ming->origin()[1]) < 1.0f);
+    CHECK_FALSE(fight.driving(id));
+    CHECK_FALSE(world.entity(key)->hidden());
+    CHECK(own->dying);
+    // The grub's own death plays out (1 to 4 s, its Death), and it dies.
+    const Character* grub = world.character(child);
+    REQUIRE(grub);
+    for (int i = 0; i < 100 && !sim::dead(*grub); ++i) {
+        run(0.1f);
+    }
+    CHECK(sim::dead(*grub));
 }

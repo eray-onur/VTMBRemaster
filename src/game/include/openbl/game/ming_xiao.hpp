@@ -174,7 +174,7 @@ public:
     // Her NPC states (SelectIdealState: combat with an enemy, else idle).
     enum class State { Idle, Combat };
     // Her schedules (SCHED_VMING_XIAO_*; IdleStand the base's
-    // SCHED_IDLE_STAND). Not built yet: her death.
+    // SCHED_IDLE_STAND).
     enum class Sched {
         None,
         IdleStand,
@@ -195,6 +195,7 @@ public:
         PickupFailed,    // PICKUP_THROWABLE_OBJECT_FAILED.
         Throw,           // TENTACLE_ATTACK_BACK_RIGHT / _LEFT: the back tentacle's throw.
         ThrowFailed,     // THROW_THROWABLE_OBJECT_FAILED.
+        Die,             // DIE: her own death (a proxy's DieProxy).
     };
     State state(sim::EntityId id) const;
     Sched schedule(sim::EntityId id) const;
@@ -243,6 +244,9 @@ public:
     // What a proxy's death gives off (ming_xiao_death_proxy_emitter: 190
     // frames, 6.3 s at 30 a second); *OpenBL's:* taken away this long after.
     static constexpr float kProxyDeathSeconds = 8.0f;
+    // What her death gives off (Ming_xiao_death_emitter, 190 frames, and
+    // _emitter2, 240: 8 s); *OpenBL's:* taken away this long after.
+    static constexpr float kDeathSeconds = 9.0f;
     static constexpr int kMovementLevel = 75;     // movement.wav: attenuation 0.8.
     // Where her weapon's lines and shots leave from, above the place asked
     // about (Weapon_ShootPosition, 0x103338c0: the active weapon's
@@ -348,6 +352,9 @@ private:
         // OpenBL's: where the prop she holds sits by her (from her place,
         // turned by her yaw) when no bone place is to be had.
         formats::Vec3 held_offset{};
+        // The prop her animlink holds as last linked, let go as she is
+        // removed (her UpdateOnRemove, 0x10391230); kNoEntity none.
+        sim::EntityId held = sim::kNoEntity;
     };
 
     void events(sim::World& world, sim::Npc& npc, const BonePosition& bone_position);
@@ -442,9 +449,11 @@ private:
     // CoordinateTroops (0x10399610): each think one of her tentacles'
     // severed tentacle and proxy, by turns.
     void coordinate(sim::World& world, sim::Npc& ming, const Fight& f, const sim::Player& player);
-    // A proxy's second Event_Killed (0x10395ba0), its death schedule over:
-    // her OnProxyKilled (0x10397a50), then the base's (World::kill_npc).
-    void die_proxy(sim::World& world, sim::EntityId id, Fight& f);
+    // Her or a proxy's second Event_Killed (0x10395ba0), the death
+    // schedule over: a proxy's, her OnProxyKilled (0x10397a50); hers, with
+    // ming_xiao_grub_death, her brood's deaths (sim::ming_xiao_kill_brood);
+    // then the base's (World::kill_npc).
+    void second_death(sim::World& world, sim::EntityId id, Fight& f);
 
     const vfs::GameFileSystem& files_;
     MingXiaoTentacle* tentacles_ = nullptr;

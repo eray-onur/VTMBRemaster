@@ -875,6 +875,7 @@ bool MingXiao::interrupted(const Fight& f) const {
     case Sched::HitInTentacle:
     case Sched::Spit:
     case Sched::DieProxy:
+    case Sched::Die:
     case Sched::PickupThrowable:
     case Sched::PickupFailed:
     case Sched::Throw:
@@ -1019,7 +1020,8 @@ void MingXiao::begin(sim::World& world, NpcActions& actions, sim::Player& player
                                              "goes to pick up a prop",
                                              "gives up the prop",
                                              "throws",
-                                             "waits, the throw failed"};
+                                             "waits, the throw failed",
+                                             "is dying"};
     if (s != f.sched || s == Sched::TentacleAttack || s == Sched::HitInTentacle || s == Sched::HitInHead ||
         s == Sched::Spit || s == Sched::Throw) {
         say(world, id, kNames[static_cast<int>(s)]);
@@ -1082,17 +1084,22 @@ void MingXiao::begin(sim::World& world, NpcActions& actions, sim::Player& player
             fail(world, actions, player, id, f, time, rng);
         }
         return;
+    case Sched::Die:
     case Sched::DieProxy: {
         // DONT_INVESTIGATE, NO_DIALOG, TASK_SET_DYING; then
-        // TASK_VMING_XIAO_PARTICLE_DEATH_PROXY (her StartTask's case 0x15f):
-        // Ming_xiao_death_proxy_emitter over its body (0x102c4310, attach
-        // type 1) and Ming_xiao_death_proxy_emitter2 at Bip01 Spine6
-        // (0x102c42a0; its definition is not in the shipped particles/);
-        // TASK_PLAY_SEQUENCE ACT_DIESIMPLE at its rate, held at its end
-        // until TASK_DIE (OpenBL's, as the severed tentacle's).
-        effects_.push_back({"Ming_xiao_death_proxy_emitter", id, true, kProxyDeathSeconds});
-        effects_.push_back(
-            {"Ming_xiao_death_proxy_emitter2", id, false, kProxyDeathSeconds, "Bip01 Spine6", std::nullopt});
+        // TASK_VMING_XIAO_PARTICLE_DEATH (her StartTask's case 0x15e):
+        // Ming_xiao_death_emitter over her body (0x102c4310, attach type 1)
+        // and Ming_xiao_death_emitter2 at Bip01 Spine6 (0x102c42a0); a
+        // proxy's _PARTICLE_DEATH_PROXY (0x15f) the _death_proxy_ ones (its
+        // _emitter2 is not in the shipped particles/); TASK_PLAY_SEQUENCE
+        // ACT_DIESIMPLE (mingXiao_death: its 2100 and 2101 shake the
+        // screen) at the general rate, held at its end until TASK_DIE
+        // (OpenBL's, as the severed tentacle's).
+        const bool proxy = s == Sched::DieProxy;
+        const float last = proxy ? kProxyDeathSeconds : kDeathSeconds;
+        effects_.push_back({proxy ? "Ming_xiao_death_proxy_emitter" : "Ming_xiao_death_emitter", id, true, last});
+        effects_.push_back({proxy ? "Ming_xiao_death_proxy_emitter2" : "Ming_xiao_death_emitter2", id, false, last,
+                            "Bip01 Spine6", std::nullopt});
         const float rate = set_activity(world, id, f, "ACT_DIESIMPLE");
         const auto info = actions.sequence(world, id, "ACT_DIESIMPLE");
         f.until = time;
@@ -1512,10 +1519,11 @@ void MingXiao::run(sim::World& world, NpcActions& actions, sim::Player& player, 
         }
         return;
     }
+    case Sched::Die:
     case Sched::DieProxy:
-        // TASK_DIE: its second Event_Killed.
+        // TASK_DIE: the second Event_Killed.
         if (time >= f.until) {
-            die_proxy(world, id, f);
+            second_death(world, id, f);
         }
         return;
     case Sched::HoldDistance: {
@@ -1649,11 +1657,13 @@ void MingXiao::run(sim::World& world, NpcActions& actions, sim::Player& player, 
     }
 }
 
-void MingXiao::die_proxy(sim::World& world, sim::EntityId id, Fight& f) {
-    // Its second Event_Killed (0x10395ba0, its death begun): her
-    // OnProxyKilled (0x10397a50: her next proxy not before ProxyRespawnTime
-    // by her tentacles from now; the proxy she has for its tentacle this
-    // one, that tentacle lost for good), then the base's.
+void MingXiao::second_death(sim::World& world, sim::EntityId id, Fight& f) {
+    // The second Event_Killed (0x10395ba0, the death begun): a proxy's
+    // parent's OnProxyKilled (0x10397a50: her next proxy not before
+    // ProxyRespawnTime by her tentacles from now; the proxy she has for its
+    // tentacle this one, that tentacle lost for good); hers, with
+    // ming_xiao_grub_death (not a proxy's), her severed tentacles' and
+    // proxies' deaths begun; then the base's.
     f.sched = Sched::None;
     f.dead_seen = true;
     f.fighter.stop();
@@ -1662,10 +1672,9 @@ void MingXiao::die_proxy(sim::World& world, sim::EntityId id, Fight& f) {
         world.stop_sound(f.movement);
         f.movement = 0;
     }
-    // What it holds is let go (0x10391230: the drop in any mode but NONE).
-    if (const sim::MingXiaoState* own = ming_state(world, id); own && own->throw_mode != sim::MingXiaoState::ThrowNone) {
-        drop(world, id);
-    }
+    // (What it holds stays held, at its tentacle on the body: its
+    // UpdateOnRemove, 0x10391230, lets it go, and the body, no ragdoll,
+    // stays.)
     auto* npc = dynamic_cast<sim::Npc*>(world.entity(id));
     const sim::MingXiaoState* state = npc ? npc->ming_xiao() : nullptr;
     if (!state) {
@@ -1680,6 +1689,9 @@ void MingXiao::die_proxy(sim::World& world, sim::EntityId id, Fight& f) {
         if (its) {
             say(world, ming->id(), "has lost tentacle " + std::to_string(i) + " for good");
         }
+    }
+    if (sim::kMingGrubDeath && !state->proxy()) {
+        sim::ming_xiao_kill_brood(world, *npc);
     }
     world.kill_npc(id, state->killer);
     say(world, id, "dies");
@@ -1825,11 +1837,13 @@ void MingXiao::hold(sim::World& world, sim::EntityId id, Fight& f, const BonePos
     if (alive_entity(world, state->ignoring) && world.time() < state->ignoring_until) {
         world.physics().ignore_collisions(state->ignoring, id, state->ignoring_until);
     }
+    f.held = state->animlink;
     if (state->animlink == sim::kNoEntity) {
         return;
     }
     if (!alive_entity(world, state->animlink) || !world.physics().body(state->animlink)) {
         state->animlink = sim::kNoEntity;
+        f.held = sim::kNoEntity;
         return;
     }
     const std::string_view bone = state->throwing_tentacle == 4 ? kThrowBoneRight : kThrowBoneLeft;
@@ -1911,6 +1925,22 @@ void MingXiao::event(sim::World& world, const sim::Player& player, sim::EntityId
         } else if (number == 3005 && state->throw_mode == sim::MingXiaoState::ThrowThrowing) {
             throw_prop(world, player, id, f);
         }
+    }
+    // Her death's 2100 and 2101 (HandleAnimEvent, 0x10392acc and
+    // 0x10392afc): UTIL_ScreenShake at her origin, amplitude 5, frequency
+    // 0.6, 0.2 s within 512 units; then amplitude 15, frequency 1, 1.5 s
+    // within 1024; started, not in the air.
+    if (number == 2100 || number == 2101) {
+        if (const sim::Entity* e = world.entity(id)) {
+            sim::World::Shake shake;
+            shake.origin = e->origin();
+            shake.amplitude = number == 2100 ? 5.0f : 15.0f;
+            shake.frequency = number == 2100 ? 0.6f : 1.0f;
+            shake.duration = number == 2100 ? 0.2f : 1.5f;
+            shake.radius = number == 2100 ? 512.0f : 1024.0f;
+            world.request_shake(shake);
+        }
+        return;
     }
     // HandleAnimEvent (0x10392a70) passes the rest to the troika's. Her
     // Rear_Up's 1005 (SCRIPT_EVENT_SENTENCE): a sentence of the group named
@@ -2160,7 +2190,10 @@ std::vector<NpcBlow> MingXiao::update(sim::World& world, NpcActions& actions, si
     // Her model's events (HandleAnimEvent).
     for (const NpcActions::ModelEvent& ev :
          actions.take_model_events([this](sim::EntityId id) { return fights_.contains(id); })) {
-        if (const auto it = fights_.find(ev.npc); it != fights_.end() && !it->second.dead_seen) {
+        // (The death's last shake can come as the death ends: OpenBL's
+        // events arrive after the frame that passed them.)
+        if (const auto it = fights_.find(ev.npc);
+            it != fights_.end() && (!it->second.dead_seen || ev.id == 2100 || ev.id == 2101)) {
             event(world, player, ev.npc, it->second, ev.id, ev.options, time, rng);
         }
     }
@@ -2169,22 +2202,30 @@ std::vector<NpcBlow> MingXiao::update(sim::World& world, NpcActions& actions, si
         Fight& f = it->second;
         sim::Entity* e = world.entity(id);
         if (!e || e->removed()) {
+            // Her UpdateOnRemove (0x10391230): what she holds is dropped.
+            if (f.held != sim::kNoEntity) {
+                world.physics().unlink(f.held);
+                if (alive_entity(world, f.held)) {
+                    world.physics().wake(f.held);
+                }
+            }
             it = fights_.erase(it);
             continue;
         }
         ++it;
         const sim::Character* ch = world.character(id);
+        if (ch && f.dead_seen) {
+            // Dead, she holds it on at her tentacle's bone (the body stays:
+            // no ragdoll), until she is removed.
+            hold(world, id, f, bone_position);
+        }
         if (!ch || f.dead_seen) {
             continue;
         }
         if (sim::dead(*ch)) {
-            // (Her death, SCHED_VMING_XIAO_DIE: not built yet. OpenBL's
-            // death of an NPC takes her.) What she holds is let go
-            // (0x10391230: the drop in any mode but NONE).
-            if (const sim::MingXiaoState* own = ming_state(world, id);
-                own && own->throw_mode != sim::MingXiaoState::ThrowNone) {
-                drop(world, id);
-            }
+            // Dead without her death schedule (killed outright, or before
+            // her change: OpenBL's death of an NPC). What she holds stays
+            // held (above).
             f.dead_seen = true;
             f.sched = Sched::None;
             f.fighter.stop();
@@ -2198,13 +2239,14 @@ std::vector<NpcBlow> MingXiao::update(sim::World& world, NpcActions& actions, si
         }
         // What she holds, held to her tentacle this frame.
         hold(world, id, f, bone_position);
-        // A proxy's death begun (Die, 0x10395c70: SetSchedule(DIE_PROXY)),
-        // whatever it was doing; it plays out alone.
+        // Her or a proxy's death begun (Die, 0x10395c70: SetSchedule(DIE)
+        // or (DIE_PROXY)), whatever she was doing; it plays out alone.
         if (const auto* own = dynamic_cast<const sim::Npc*>(e);
             own && own->ming_xiao() && own->ming_xiao()->dying) {
-            if (f.sched != Sched::DieProxy) {
+            const Sched death = own->ming_xiao()->proxy() ? Sched::DieProxy : Sched::Die;
+            if (f.sched != death) {
                 f.forced = Sched::None;
-                begin(world, actions, player, id, f, Sched::DieProxy, time, rng);
+                begin(world, actions, player, id, f, death, time, rng);
             }
             run(world, actions, player, id, f, time, dt, rng, blows);
             continue;

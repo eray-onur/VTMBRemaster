@@ -1343,10 +1343,10 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker, con
     if (auto* npc = dynamic_cast<Npc*>(e); npc && npc->ming_xiao_tentacle()) {
         dying = ming_xiao_tentacle_take_damage(*this, *npc, points, attacker).dying;
     }
-    // A proxy of hers (CNPC_VMingXiao::Event_Killed, 0x10395ba0): its
-    // killing blow begins its death, which game::MingXiao plays out
-    // (docs/scripting/ming_xiao.md#a-proxys-death).
-    if (auto* npc = dynamic_cast<Npc*>(e); npc && npc->ming_xiao() && npc->ming_xiao()->proxy()) {
+    // She or a proxy of hers (CNPC_VMingXiao::Event_Killed, 0x10395ba0):
+    // the killing blow begins the death, which game::MingXiao plays out
+    // (docs/scripting/ming_xiao.md#her-death, #a-proxys-death).
+    if (auto* npc = dynamic_cast<Npc*>(e); npc && npc->ming_xiao()) {
         dying = ming_xiao_take_killing_blow(*this, *npc, points, attacker);
     }
     note_struck(id);

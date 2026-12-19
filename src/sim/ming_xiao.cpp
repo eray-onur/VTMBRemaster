@@ -426,18 +426,48 @@ void ming_xiao_proxy_killed(World& world, Npc& ming, EntityId proxy) {
 bool ming_xiao_take_killing_blow(World& world, Npc& npc, float points, EntityId attacker) {
     MingXiaoState* state = npc.ming_xiao();
     const Character* c = world.character(npc.id());
-    // (Her own death, SCHED_VMING_XIAO_DIE: not built yet; OpenBL's death
-    // of an NPC takes her.)
-    if (!state || !c || !state->proxy() || state->played_death_anim || !(points > 0) ||
-        static_cast<int>(points) < hit_points(*c)) {
+    if (!state || !c || (!state->proxy() && !npc.ming_transformed()) || state->played_death_anim ||
+        !(points > 0) || static_cast<int>(points) < hit_points(*c)) {
         return false;
+    }
+    ming_xiao_die(world, npc, attacker);
+    return true;
+}
+
+void ming_xiao_die(World& world, Npc& npc, EntityId killer) {
+    MingXiaoState* state = npc.ming_xiao();
+    if (!state) {
+        return;
     }
     state->played_death_anim = true;
     state->dying = true;
-    state->killer = attacker;
+    state->killer = killer;
     npc.set_value("invincible", "1");
     world.touch();
-    return true;
+}
+
+void ming_xiao_kill_brood(World& world, Npc& ming) {
+    const MingXiaoState* state = ming.ming_xiao();
+    if (!state) {
+        return;
+    }
+    for (const EntityId id : state->severed) {
+        auto* t = dynamic_cast<Npc*>(world.entity(id));
+        MingXiaoTentacleState* its = t && !t->removed() ? t->ming_xiao_tentacle() : nullptr;
+        if (its && !its->played_death_anim) {
+            its->played_death_anim = true;
+            its->dying = true;
+            its->killer = kNoEntity;
+            t->set_value("invincible", "1");
+            world.touch();
+        }
+    }
+    for (const EntityId id : state->proxies) {
+        auto* p = dynamic_cast<Npc*>(world.entity(id));
+        if (MingXiaoState* its = p && !p->removed() ? p->ming_xiao() : nullptr; its && !its->played_death_anim) {
+            ming_xiao_die(world, *p, kNoEntity);
+        }
+    }
 }
 
 } // namespace openbl::sim
