@@ -720,6 +720,13 @@ void Npc::save_state(formats::KvNode& out) const {
         }
         formats::add_value(out, "loot", all);
     }
+    if (!sold_goods_.empty()) {
+        std::string all;
+        for (const std::string& i : sold_goods_) {
+            all += (all.empty() ? "" : " ") + i;
+        }
+        formats::add_value(out, "sold_goods", all);
+    }
 }
 
 void Npc::load_state(World& world, const formats::KvNode& in) {
@@ -835,17 +842,24 @@ void Npc::load_state(World& world, const formats::KvNode& in) {
         script_ = static_cast<EntityId>(formats::number_of(in, "script"));
         script_state_ = static_cast<ScriptState>(static_cast<int>(formats::number_of(in, "script_state")));
     }
-    if (const formats::KvNode* n = in.find("loot")) {
-        loot_.clear();
+    const auto words = [](const std::string& all) {
+        std::vector<std::string> out;
         std::size_t at = 0;
-        const std::string& all = n->value;
         while (at < all.size()) {
             const std::size_t sp = std::min(all.find(' ', at), all.size());
             if (sp > at) {
-                loot_.push_back(all.substr(at, sp - at));
+                out.push_back(all.substr(at, sp - at));
             }
             at = sp + 1;
         }
+        return out;
+    };
+    if (const formats::KvNode* n = in.find("loot")) {
+        loot_ = words(n->value);
+    }
+    sold_goods_.clear();
+    if (const formats::KvNode* n = in.find("sold_goods")) {
+        sold_goods_ = words(n->value);
     }
 }
 

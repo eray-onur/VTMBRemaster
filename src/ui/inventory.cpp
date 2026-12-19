@@ -2,6 +2,7 @@
 
 #include "openbl/sim/feeding.hpp"
 
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 
@@ -105,15 +106,32 @@ const std::vector<std::string>* Inventory::other() const {
     return nullptr;
 }
 
-void Inventory::open_shop(const formats::Vendor& vendor, int stage, int vendor_state, const sim::Character* player) {
+void Inventory::open_shop(const formats::Vendor& vendor, int stage, int vendor_state, sim::World& world,
+                          sim::EntityId npc) {
     close_loot();
+    sim::Player* me = world.player();
+    const sim::Character* player = me ? me->character() : nullptr;
     const auto carried = [&](const std::string& item) {
         const auto had = player ? player->items.find(item) : decltype(player->items.end()){};
         return player && had != player->items.end() && had->second > 0;
     };
-    shop_ = Shop{vendor.image, game::stock(vendor, stage, vendor_state, carried)};
+    shop_ = Shop{vendor.image, {}, game::stock(vendor, stage, vendor_state, carried), &vendor, &world, npc, {}};
+    restock();
     vendor_side_ = !shop_->items.empty();
     vendor_selected_ = 0;
+}
+
+std::vector<std::string>& Inventory::sold_goods() {
+    if (auto* npc = dynamic_cast<sim::Npc*>(shop_->world->entity(shop_->npc))) {
+        return npc->sold_goods();
+    }
+    return shop_->sold;
+}
+
+void Inventory::restock() {
+    shop_->items = shop_->stock;
+    const std::vector<std::string>& sold = sold_goods();
+    shop_->items.insert(shop_->items.end(), sold.begin(), sold.end());
 }
 
 Inventory::TheirColumn Inventory::their_column(const sim::Character& character) const {
@@ -289,13 +307,18 @@ bool Inventory::click(sim::Character& character, float x, float y) {
                 if (character.money >= price && character.can_carry_one_more(picked->first)) {
                     character.money -= price;
                     ++character.items[picked->first];
+                    game::bought_from(*shop_->vendor, character.rules(), sold_goods(), picked->first);
+                    restock();
                     sounds_.push_back("Interface/InfoBar/Money_Gained.wav");
                 }
-            } else if (def->second.droppable) {
+            } else if (def->second.droppable && game::sell_to(character.rules(), sold_goods(), picked->first)) {
+                // It goes into the vendor's goods.
                 character.money += game::sell_price(character, def->second);
                 if (--character.items[picked->first] <= 0) {
                     character.items.erase(picked->first);
                 }
+                sold_goods().push_back(picked->first);
+                restock();
                 sounds_.push_back("Interface/InfoBar/Money_Gained.wav");
             }
         }
@@ -534,7 +557,9 @@ void Inventory::draw(const sim::Character& character) {
         first = {"Buy", character.money >= game::buy_price(character, def, buys_ammo) &&
                             (buys_ammo || character.can_carry_one_more(picked->first))};
     } else if (shop_) {
-        first = {def.droppable ? "Sell" : "Can't Sell", def.droppable};
+        // (A stack the vendor holds at its limit takes no more.)
+        const bool sells = def.droppable && game::sell_to(character.rules(), sold_goods(), picked->first);
+        first = {sells ? "Sell" : "Can't Sell", sells};
     } else {
         first = action(character, def);
     }

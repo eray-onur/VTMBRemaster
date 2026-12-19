@@ -40,9 +40,12 @@ public:
     static std::vector<Category> categories(const sim::Character& character);
 
     // Bartering with a vendor (game/barter.hpp: its stock and prices), or
-    // not. `player`: the player's character (null: none), whose guns make
-    // the vendor's AmmoOnly items its stock.
-    void open_shop(const formats::Vendor& vendor, int stage, int vendor_state, const sim::Character* player);
+    // not. `world`'s player: whose guns make the vendor's AmmoOnly items
+    // its stock. `npc`: the vendor (sim::Npc), whose sold goods join its
+    // column after the stock (kNoEntity: none, the goods kept with the
+    // screen). `world` and `vendor` outlive it.
+    void open_shop(const formats::Vendor& vendor, int stage, int vendor_state, sim::World& world,
+                   sim::EntityId npc = sim::kNoEntity);
     void close_shop() { shop_.reset(); }
     bool shopping() const { return shop_.has_value(); }
     // Looting a container (sim::Entity::contents); `world` outlives it.
@@ -118,8 +121,16 @@ private:
 
     struct Shop {
         std::string image; // The vendor's VendorImage.
-        std::vector<std::string> items;
+        std::vector<std::string> items; // The stock, then the goods sold to it.
+        std::vector<std::string> stock;
+        const formats::Vendor* vendor = nullptr;
+        sim::World* world = nullptr;
+        sim::EntityId npc = sim::kNoEntity;
+        std::vector<std::string> sold; // With no vendor NPC.
     };
+    // The vendor's sold goods (its Npc's, or the screen's own).
+    std::vector<std::string>& sold_goods();
+    void restock();
 
     render::UiRenderer& ui_;
     std::pair<float, float> mouse_{-1.0f, -1.0f};

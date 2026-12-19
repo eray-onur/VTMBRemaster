@@ -5,6 +5,7 @@
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/creation.hpp"
 #include "openbl/sim/disciplines.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/game/barter.hpp"
@@ -398,6 +399,70 @@ TEST_CASE("Barter: what a vendor sells, and at what price") {
     buyer.ammo["item_w_glock_17c"] = cap - 5;
     CHECK(buyer.give_ammo("item_w_glock_17c", 18) == 5);
     CHECK(buyer.give_ammo("item_w_glock_17c", 18) == 0);
+}
+
+TEST_CASE("Barter: what the player sells joins the vendor's goods, kept in the save") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const formats::Vendor* slater = rules.vendor("Slater");
+    REQUIRE(slater);
+    // Listed by name, at any stage (vampire.dll 0x10324190).
+    CHECK(game::listed(*slater, "item_w_colt_anaconda"));
+    CHECK_FALSE(game::listed(*slater, "item_w_knife"));
+    const formats::ItemDef& pack = rules.item_defs.at("item_g_bluebloodpack");
+    REQUIRE(pack.stackable);
+    REQUIRE_FALSE(game::listed(*slater, "item_g_bluebloodpack"));
+
+    // A stack sold to it runs out as it is bought back; a single item
+    // stays, as does all that is listed (0x100da3d1).
+    std::vector<std::string> sold{"item_g_bluebloodpack", "item_w_knife", "item_g_bluebloodpack"};
+    game::bought_from(*slater, rules, sold, "item_w_knife");
+    game::bought_from(*slater, rules, sold, "item_w_colt_anaconda");
+    CHECK(sold.size() == 3);
+    game::bought_from(*slater, rules, sold, "item_g_bluebloodpack");
+    CHECK(sold == std::vector<std::string>{"item_w_knife", "item_g_bluebloodpack"});
+    game::bought_from(*slater, rules, sold, "item_g_bluebloodpack");
+    CHECK(sold == std::vector<std::string>{"item_w_knife"});
+    // It takes a stack only up to its limit (Inventory_Can_Insert, 0x100da736).
+    CHECK(game::sell_to(rules, sold, "item_g_bluebloodpack"));
+    sold.insert(sold.end(), static_cast<std::size_t>(pack.stack_limit), "item_g_bluebloodpack");
+    CHECK_FALSE(game::sell_to(rules, sold, "item_g_bluebloodpack"));
+    CHECK(game::sell_to(rules, sold, "item_w_knife"));
+
+    // The vendor keeps them in the save.
+    formats::BspFile bsp;
+    bsp.entity_pairs = formats::parse_bsp_entity_pairs(R"(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "0 0 0" }
+{ "classname" "npc_VHuman" "targetname" "Slater" "origin" "100 0 0" }
+)");
+    sim::RecordingScriptHost scripts;
+    sim::World world(bsp, &scripts);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    const auto ids = world.find_by_name("Slater");
+    REQUIRE(ids.size() == 1);
+    auto* vendor = dynamic_cast<sim::Npc*>(world.entity(ids[0]));
+    REQUIRE(vendor);
+    vendor->sold_goods() = {"item_w_knife", "item_g_bluebloodpack"};
+    formats::KvNode saved;
+    saved.is_block = true;
+    world.save_state(saved);
+    sim::World again(bsp, &scripts);
+    again.set_files(&fs);
+    again.set_rules(&rules);
+    again.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    again.start();
+    again.load_state(saved);
+    auto* loaded = dynamic_cast<sim::Npc*>(again.entity(ids[0]));
+    REQUIRE(loaded);
+    CHECK(loaded->sold_goods() == std::vector<std::string>{"item_w_knife", "item_g_bluebloodpack"});
 }
 
 TEST_CASE("Creation: a new character's points, spent as the wizard spends them") {

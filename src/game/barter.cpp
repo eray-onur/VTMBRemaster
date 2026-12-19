@@ -26,6 +26,41 @@ std::vector<std::string> stock(const formats::Vendor& vendor, int stage, int ven
     return out;
 }
 
+bool listed(const formats::Vendor& vendor, std::string_view item) {
+    return std::any_of(vendor.items.begin(), vendor.items.end(),
+                       [&](const formats::VendorItem& v) { return formats::iequals(v.internal_name, item); });
+}
+
+namespace {
+
+const formats::ItemDef* def_of(const sim::Rules& rules, std::string_view item) {
+    const auto def = rules.item_defs.find(std::string(item));
+    return def == rules.item_defs.end() ? nullptr : &def->second;
+}
+
+} // namespace
+
+bool sell_to(const sim::Rules& rules, const std::vector<std::string>& sold, std::string_view item) {
+    const formats::ItemDef* def = def_of(rules, item);
+    if (!def || !def->stackable) {
+        return true;
+    }
+    const auto held = std::count_if(sold.begin(), sold.end(), [&](const std::string& s) { return formats::iequals(s, item); });
+    return held < def->stack_limit;
+}
+
+void bought_from(const formats::Vendor& vendor, const sim::Rules& rules, std::vector<std::string>& sold,
+                 std::string_view item) {
+    const formats::ItemDef* def = def_of(rules, item);
+    if (listed(vendor, item) || !def || !def->stackable) {
+        return;
+    }
+    const auto it = std::find_if(sold.begin(), sold.end(), [&](const std::string& s) { return formats::iequals(s, item); });
+    if (it != sold.end()) {
+        sold.erase(it);
+    }
+}
+
 bool buys_ammo(const sim::Character& character, const std::string& item) {
     const auto def = character.rules().item_defs.find(item);
     const auto had = character.items.find(item);

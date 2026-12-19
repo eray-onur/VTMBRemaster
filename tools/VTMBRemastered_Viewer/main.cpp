@@ -10829,8 +10829,7 @@ int run(const Options& options) {
             inventory_open = options.inventory;
             if (options.barter) {
                 if (const formats::Vendor* v = session->rules().vendor(*options.barter)) {
-                    auto* pl = session->world().player();
-                    inventory->open_shop(*v, 0, 0, pl ? pl->character() : nullptr);
+                    inventory->open_shop(*v, 0, 0, session->world());
                     inventory_open = true;
                 } else {
                     throw std::runtime_error("no vendor " + *options.barter);
@@ -11747,8 +11746,7 @@ int run(const Options& options) {
                 if (const auto barter = session->world().take_barter_request()) {
                     const sim::Entity* npc = session->world().entity(barter->npc);
                     if (const formats::Vendor* v = npc ? session->rules().vendor(npc->targetname()) : nullptr) {
-                        auto* pl = session->world().player();
-                        inventory->open_shop(*v, barter->stage, barter->vendor_state, pl ? pl->character() : nullptr);
+                        inventory->open_shop(*v, barter->stage, barter->vendor_state, session->world(), barter->npc);
                         if (scene) {
                             scene->holster_command(true); // client.dll 0x1016ef73
                         }

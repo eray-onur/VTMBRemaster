@@ -63,6 +63,13 @@ public:
     // Nothing goes into a body.
     bool give_item(World&, std::string_view, EntityId) override { return false; }
 
+    // A vendor's: what the player sold it, one entry a unit, in the order
+    // sold (the Sell command, vampire.dll 0x100da721: the item goes into
+    // the vendor's inventory, which keeps it from barter to barter and in
+    // the save). docs/UI.md#barter.
+    std::vector<std::string>& sold_goods() { return sold_goods_; }
+    const std::vector<std::string>& sold_goods() const { return sold_goods_; }
+
     // Its patrol (docs/scripting/patrols.md), by its inputs:
     // SetupPatrolType "repeats type schedule" starts a path anew;
     // FollowPatrolPath "group group ..." adds those patrol points (all of
@@ -252,6 +259,7 @@ private:
     std::uint32_t script_epoch_ = 0;
     int oblivious_ = 0;
     std::vector<std::string> loot_;
+    std::vector<std::string> sold_goods_;
     std::optional<PatrolPath> patrol_;
     std::uint32_t patrol_epoch_ = 0;
     std::vector<std::string> patrol_warnings_;

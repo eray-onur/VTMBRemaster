@@ -18,6 +18,22 @@ namespace openbl::game {
 std::vector<std::string> stock(const formats::Vendor& vendor, int stage, int vendor_state,
                                const std::function<bool(const std::string&)>& carried = {});
 
+// Whether `item` is in the vendor's vendors.txt list, at any stage (by its
+// name alone: vampire.dll 0x10324190). What is listed never runs out.
+bool listed(const formats::Vendor& vendor, std::string_view item);
+
+// What the player sold the vendor (sim::Npc::sold_goods), one entry a
+// unit. sell_to: whether the vendor takes one more `item` (its
+// Inventory_Can_Insert, 0x100da736: a stackable one only while its stack
+// is under its stack_limit; nothing is sold otherwise). bought_from: a unit
+// of `item` bought from the vendor's goods; one sold to it goes only if it
+// is not listed and stacks (0x100da3d1: the vendor's stack loses one; a
+// gun or another single item sold to it stays, and is sold again and
+// again, as is all that is listed).
+bool sell_to(const sim::Rules& rules, const std::vector<std::string>& sold, std::string_view item);
+void bought_from(const formats::Vendor& vendor, const sim::Rules& rules, std::vector<std::string>& sold,
+                 std::string_view item);
+
 // Whether buying `item` from a vendor buys its ammunition: the character
 // carries one already and it is not carried as a count (the Buy command,
 // vampire.dll 0x100da355: a magazine of rounds, `ItemDef::magazine`, at
