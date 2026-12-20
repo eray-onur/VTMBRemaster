@@ -156,7 +156,7 @@ bool NpcCombat::reload_think(sim::World& world, NpcActions& actions, const Foe& 
         // sight, it reloads where it stands (_HIDE_AND_RELOAD2), until it
         // sees them.
         const bool runs = fake || sees;
-        if (runs && graph_) {
+        if (runs && graph_ && !(rooted_ && rooted_(id))) {
             r.cover = graph_->cover_node(world, id, e.position(), foe.feet(), foe.eye(), kReloadCover);
         }
         r.seeing_breaks = !fake && (!runs || r.cover);

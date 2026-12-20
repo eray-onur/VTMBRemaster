@@ -1541,9 +1541,11 @@ bool Player::input(World& world, std::string_view name, std::string_view paramet
     if (!c) {
         return false;
     }
-    if (iequals(name, "RemoveDisciplinesNow")) {
+    if (iequals(name, "RemoveDisciplinesNow") || iequals(name, "ClearActiveDisciplines")) {
         // pc.RemoveDisciplinesNow(): the disciplines in force end at once
         // (events_player's input, sent to the player by scripts).
+        // pc.ClearActiveDisciplines() (InputClearActiveDisciplines,
+        // 0x1033d8a0) calls the same 0x10147a60 (sp_soc_4's logic_auto).
         end_all_disciplines(*c);
         world.touch();
         return true;

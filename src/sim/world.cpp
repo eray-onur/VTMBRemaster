@@ -1321,6 +1321,14 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker, con
             points = 0;
         }
     }
+    // Bach (CNPC_VBach::OnTakeDamage, 0x10363c70): nothing before his fight;
+    // his shield stops shots (docs/scripting/bach.md#his-shield).
+    if (auto* npc = dynamic_cast<Npc*>(e); npc && npc->bach()) {
+        points = npc->bach()->take_damage(points, bits);
+        if (points < 0) {
+            return false;
+        }
+    }
     // A ghoul croucher (CNPC_VGhoulCroucher::OnTakeDamage_Alive, 0x1037bc90):
     // disturbed by whoever struck it, and out of its pose at once, with no
     // get-out (docs/scripting/ghoul_crouchers.md#waking).

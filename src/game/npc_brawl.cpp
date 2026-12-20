@@ -629,6 +629,13 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
         log_.push_back(name_of(e) + " attacks from " + std::to_string(static_cast<int>(flat)) + " units (" + attack->label + ")");
         return std::nullopt;
     }
+    // Unable to move on the ground (set_rooted): it stands facing them
+    // (OpenBL's, for the moves' schedules failing).
+    if (rooted_ && rooted_(id)) {
+        b.until = time + 0.5f;
+        begin(Brawl::StandStill, "stands facing the player");
+        return std::nullopt;
+    }
     // A player above or below for 3 to 4 s: it runs at them.
     bool climb = false;
     if (std::abs(dz) > 64.0f) {

@@ -47,6 +47,10 @@ struct Camera {
     // the view drawn from the camera itself (client.dll's normal view adds
     // it, 0x10191427), not to forward().
     float punch_pitch = 0.0f, punch_yaw = 0.0f;
+    // Bach's holy light pulling the view (game::Bach::take_holy_light_pull;
+    // pitch up positive): added to the view drawn from the camera itself
+    // alone, not to forward() nor to what the player aims at.
+    float holy_pitch = 0.0f, holy_yaw = 0.0f;
 
     glm::vec3 forward() const;
     // The view drawn: from render_from when set.

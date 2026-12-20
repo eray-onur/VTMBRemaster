@@ -9,6 +9,7 @@
 
 #include "openbl/sim/entity.hpp"
 #include "openbl/sim/follower.hpp"
+#include "openbl/sim/bach.hpp"
 #include "openbl/sim/ming_xiao.hpp"
 #include "openbl/sim/patrol.hpp"
 
@@ -200,6 +201,11 @@ public:
     BloodBoss& blood_boss() { return blood_boss_; }
     const BloodBoss& blood_boss() const { return blood_boss_; }
 
+    // Bach's fight (npc_VBach; docs/scripting/bach.md): his fields, saved
+    // with him. game::Bach changes it, on the simulation thread.
+    BachState* bach() { return bach_ ? &*bach_ : nullptr; }
+    const BachState* bach() const { return bach_ ? &*bach_ : nullptr; }
+
     // A trigger_small_hull's touch starting and ending
     // (docs/scripting/andrei_blood.md#the-pipes). A runner
     // (CNPC_VTzimisceRunner) is made small (NotifyChangeSizeSmall,
@@ -287,6 +293,7 @@ private:
     double small_at_ = -1; // When it was last made small (this+0x6674).
     std::optional<Croucher> croucher_; // A ghoul croucher's; none for every other class.
     std::optional<MingXiaoState> ming_; // npc_VMingXiao's; none for every other class.
+    std::optional<BachState> bach_;     // npc_VBach's.
     std::optional<MingXiaoTentacleState> ming_tentacle_; // npc_VMingXiaoTentacle's.
 };
 

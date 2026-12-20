@@ -113,6 +113,9 @@ Npc::Npc(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
     if (ming_xiao_tentacle_class(classname())) {
         ming_tentacle_.emplace();
     }
+    if (bach_class(classname())) {
+        bach_.emplace();
+    }
 }
 
 void Npc::spawn(World& world) {
@@ -136,6 +139,10 @@ void Npc::spawn(World& world) {
     // invincible, its timers 0. (It also lets nothing collide with it for
     // 5 s, m_flIgnoreCollisionTimer: OpenBL's NPCs walk through each other
     // already.)
+    // CNPC_VBach::Spawn (0x10363850): on his perch, every other field 0.
+    if (bach_) {
+        bach_.emplace();
+    }
     if (ming_tentacle_) {
         const MingXiaoTentacleState old = *ming_tentacle_;
         ming_tentacle_.emplace();
@@ -449,6 +456,11 @@ bool Npc::input(World& world, std::string_view name, std::string_view parameter,
     // hw_609_1's Andrei begins his fight as his conversation ends. He hates
     // the player (AddClassRelationship: CLASS_PLAYER, D_HT, priority 10),
     // and game::AndreiBlood starts his SCHED_VANDREIBLOOD_WAIT_TO_TELEPORT.
+    // Bach's SignalVulnerable, GrenadeEnter and GrenadeExit (docs/scripting/bach.md#his-inputs).
+    if (bach_ && bach_->input(name, parameter)) {
+        world.touch();
+        return true;
+    }
     if (formats::iequals(name, "TriggerCombat") && andrei_blood_class(classname())) {
         blood_boss_.activated = true;
         set_value("player_reaction", "D_HT 10");
@@ -704,6 +716,9 @@ void Npc::save_state(formats::KvNode& out) const {
         formats::add_number(b, "ignoring", m.ignoring);
         formats::add_number(b, "ignoring_until", m.ignoring_until == MingXiaoState::kNever ? -1.0 : m.ignoring_until);
     }
+    if (bach_) {
+        bach_->save(formats::add_block(out, "bach"));
+    }
     if (ming_tentacle_) {
         formats::KvNode& t = formats::add_block(out, "ming_tentacle");
         const MingXiaoTentacleState& m = *ming_tentacle_;
@@ -831,6 +846,9 @@ void Npc::load_state(World& world, const formats::KvNode& in) {
         if (m.ignoring_until < 0) {
             m.ignoring_until = MingXiaoState::kNever;
         }
+    }
+    if (const formats::KvNode* b = formats::block_of(in, "bach"); b && bach_) {
+        bach_->load(*b);
     }
     if (const formats::KvNode* t = formats::block_of(in, "ming_tentacle"); t && ming_tentacle_) {
         MingXiaoTentacleState& m = *ming_tentacle_;

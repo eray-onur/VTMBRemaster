@@ -52,6 +52,7 @@
 #include "openbl/game/npc_voices.hpp"
 #include "openbl/game/andrei.hpp"
 #include "openbl/game/andrei_blood.hpp"
+#include "openbl/game/bach.hpp"
 #include "openbl/game/chang_brothers.hpp"
 #include "openbl/render/beam_renderer.hpp"
 #include "openbl/render/shard_renderer.hpp"
@@ -1177,6 +1178,7 @@ public:
         pvs_cluster_ = -2;
         scripted_.reset(npc_combat_.graph());
         chang_.reset();
+        bach_.reset();
         andrei_.reset();
         andrei_blood_.reset();
         andrei_blood_fx_.clear(); // (The map's particles are new.)
@@ -1214,7 +1216,7 @@ public:
             // A boss changing shape stands through it (its schedule has no
             // interrupts: SCHED_VSABBATLEADER_TRANSFORM_TO_BEAST).
             const auto* npc = dynamic_cast<const sim::Npc*>(simulation_->entity(id));
-            return chang_.busy(id) || andrei_.busy(id) || andrei_blood_.busy(id) || still_speaking_ == id ||
+            return chang_.busy(id) || bach_.busy(id) || andrei_.busy(id) || andrei_blood_.busy(id) || still_speaking_ == id ||
                    discipline_victims_.held(id) || stealth_kill_.victim() == id ||
                    (npc && npc->transform_start() >= 0) || crouchers_.driving(id);
         });
@@ -1227,8 +1229,11 @@ public:
                 return false;
             }
             return andrei_.choose(*simulation_, npc_actions_, npc_combat_, *p, id, fight_clock_, melee_rng_) ||
-                   chang_.choose(*simulation_, npc_actions_, npc_combat_, *p, id, fight_clock_);
+                   chang_.choose(*simulation_, npc_actions_, npc_combat_, *p, id, fight_clock_) ||
+                   bach_.choose(*simulation_, npc_actions_, npc_combat_, id, fight_clock_);
         });
+        // Bach without his MOVE_GROUND (docs/scripting/bach.md#where-he-stands).
+        npc_combat_.set_rooted([this](sim::EntityId id) { return bach_.rooted(*simulation_, id); });
         // Nor does the NPC talked to, one held, or one in a script react to
         // what it hears.
         npc_reactions_.set_skip([this](sim::EntityId id) {
@@ -1922,6 +1927,16 @@ public:
             }
         }
         camera.punch_yaw = punch_.yaw();
+        // Bach's holy light (CViewEffects::ApplyShake, client.dll 0x10196990):
+        // as it begins the view is turned at once to its fixed direction, an
+        // offset kept while it lasts and dropped as it ends.
+        if (bach_.take_holy_light_pull()) {
+            camera.holy_yaw = std::remainder(game::Bach::kHolyLightYaw - (camera.yaw + camera.punch_yaw), 360.0f);
+            camera.holy_pitch = std::remainder(game::Bach::kHolyLightPitch - (camera.pitch + camera.punch_pitch), 360.0f);
+        }
+        if (!bach_.holy_light_active()) {
+            camera.holy_yaw = camera.holy_pitch = 0.0f;
+        }
         if (!formats::iequals(accuracy_item_, player.active_weapon())) {
             accuracy_item_ = player.active_weapon();
             accuracy_.reset(camera.pitch + camera.punch_pitch, camera.yaw + camera.punch_yaw);
@@ -5565,6 +5580,35 @@ private:
                 }
             }
         };
+        // The disciplines' own visuals (CBaseCombatCharacter::
+        // UpdateDisciplineVisuals, vampire.dll 0x100521e0), for a
+        // discipline in force with no stats.txt particle (so never
+        // Potence's in vanilla): each a CDisciplineParticle whose rate,
+        // colour and size grow from the given share at level 1 to the
+        // whole at 5 (its Update, 0x100511e0).
+        struct Visual {
+            const char* discipline;
+            const char* definition;
+            const char* bone;
+            enum Kind { Tree, Bone, Origin, Border } kind;
+            float rate, colour, size;
+        };
+        static constexpr Visual kVisuals[] = {
+            {"Animalism", "D_Animalisim_BodySmoke_Emitter", "", Visual::Tree, 1.0f, 0.2f, 1.0f},
+            {"Animalism", "D_Animalisim_Ground_Emitter", "", Visual::Origin, 0.1f, 1.0f, 1.0f},
+            {"Auspex", "D_AuspexCast_Emitter", "Bip01 Head", Visual::Bone, 1.0f, 0.4f, 1.0f},
+            {"Auspex", "D_AuspexView_Emitter", "", Visual::Border, 1.0f, 0.3f, 0.5f},
+            {"Potence", "D_Potence_Emitter", "Bip01 L Hand", Visual::Bone, 0.5f, 0.1f, 1.0f},
+            {"Potence", "D_Potence_Emitter", "Bip01 R Hand", Visual::Bone, 0.5f, 0.1f, 1.0f},
+            {"Potence", "D_PotenceView_Emitter", "1", Visual::Border, 0.5f, 0.1f, 1.0f}, // Made twice.
+            {"Potence", "D_PotenceView_Emitter", "2", Visual::Border, 0.5f, 0.1f, 1.0f},
+            {"Thaumaturgy", "D_ThaumaturgyCast_Emitter", "Bip01 R Hand", Visual::Bone, 0.5f, 0.1f, 1.0f},
+            {"Shield_of_Faith", "N_ShieldOfFaith_Emitter", "Bip01 Spine1", Visual::Bone, 1.0f, 0.2f, 1.0f},
+            {"Divine_Vision", "N_DivineSight_Emitter", "Bip01 Head", Visual::Bone, 0.5f, 0.2f, 1.0f},
+            {"Divine_Vision", "N_DivineSightView_Emitter", "", Visual::Border, 1.0f, 0.3f, 0.5f},
+            {"Holy_Light", "N_HolyLight_Emitter", "Bip01 R Hand", Visual::Bone, 0.5f, 0.2f, 1.0f},
+            {"Mind_Shield", "N_MindShield_Emitter", "Bip01 Head", Visual::Bone, 0.5f, 0.2f, 1.0f},
+        };
         const std::vector<sim::EntityId>& npcs = simulation_->ids_of<sim::Npc>();
         for (std::size_t i = 0; i < npcs.size(); ++i) {
             const sim::EntityId id = npcs[i];
@@ -5573,41 +5617,40 @@ private:
             if (!c || e->removed() || e->hidden() || (player && id == player->id()) || sim::dead(*c)) {
                 continue;
             }
-            std::set<std::string> unused;
-            stat_particles(*c, static_cast<std::int32_t>(id), "npc" + std::to_string(id) + "|", unused);
+            std::set<std::string> with_particles;
+            const std::string prefix = "npc" + std::to_string(id) + "|";
+            stat_particles(*c, static_cast<std::int32_t>(id), prefix, with_particles);
+            // The same visuals on NPCs (UpdateDisciplineVisuals runs from
+            // the NPCs' think too, 0x103246d0: Bach's shield), the screen's
+            // borders aside.
+            for (const Visual& v : kVisuals) {
+                const int level = c->current(std::string("Active_") + v.discipline);
+                if (level <= 0 || v.kind == Visual::Border || with_particles.contains(v.discipline)) {
+                    continue;
+                }
+                const std::string key = prefix + "visual|" + v.definition + "|" + v.bone;
+                wanted.insert(key);
+                auto it = discipline_effects_.find(key);
+                if (it == discipline_effects_.end()) {
+                    auto fx = start_effect(v.definition, static_cast<std::int32_t>(id), v.bone, v.kind == Visual::Tree, {},
+                                           -1.0f, CharacterEffect::Screen::No,
+                                           v.kind == Visual::Bone     ? CharacterEffect::Fit::Bone
+                                           : v.kind == Visual::Origin ? CharacterEffect::Fit::Origin
+                                                                      : CharacterEffect::Fit::BoneOrigin);
+                    if (!fx) {
+                        continue;
+                    }
+                    it = discipline_effects_.emplace(key, std::move(*fx)).first;
+                }
+                const float t = static_cast<float>(std::min(level, 5) - 1) * 0.25f;
+                it->second.rate = (v.rate + (1.0f - v.rate) * t) * particle_scale_;
+                it->second.colour = v.colour + (1.0f - v.colour) * t;
+                it->second.size = v.size + (1.0f - v.size) * t;
+            }
         }
         if (walking_ && player && player->character()) {
             std::set<std::string> with_particles; // Disciplines with one: no hard-coded visuals.
             stat_particles(*player->character(), render::CharacterRenderer::kPlayerBody, "", with_particles);
-            // The disciplines' own visuals (CBaseCombatCharacter::
-            // UpdateDisciplineVisuals, vampire.dll 0x100521e0), for a
-            // discipline in force with no stats.txt particle (so never
-            // Potence's in vanilla): each a CDisciplineParticle whose rate,
-            // colour and size grow from the given share at level 1 to the
-            // whole at 5 (its Update, 0x100511e0).
-            struct Visual {
-                const char* discipline;
-                const char* definition;
-                const char* bone;
-                enum Kind { Tree, Bone, Origin, Border } kind;
-                float rate, colour, size;
-            };
-            static constexpr Visual kVisuals[] = {
-                {"Animalism", "D_Animalisim_BodySmoke_Emitter", "", Visual::Tree, 1.0f, 0.2f, 1.0f},
-                {"Animalism", "D_Animalisim_Ground_Emitter", "", Visual::Origin, 0.1f, 1.0f, 1.0f},
-                {"Auspex", "D_AuspexCast_Emitter", "Bip01 Head", Visual::Bone, 1.0f, 0.4f, 1.0f},
-                {"Auspex", "D_AuspexView_Emitter", "", Visual::Border, 1.0f, 0.3f, 0.5f},
-                {"Potence", "D_Potence_Emitter", "Bip01 L Hand", Visual::Bone, 0.5f, 0.1f, 1.0f},
-                {"Potence", "D_Potence_Emitter", "Bip01 R Hand", Visual::Bone, 0.5f, 0.1f, 1.0f},
-                {"Potence", "D_PotenceView_Emitter", "1", Visual::Border, 0.5f, 0.1f, 1.0f}, // Made twice.
-                {"Potence", "D_PotenceView_Emitter", "2", Visual::Border, 0.5f, 0.1f, 1.0f},
-                {"Thaumaturgy", "D_ThaumaturgyCast_Emitter", "Bip01 R Hand", Visual::Bone, 0.5f, 0.1f, 1.0f},
-                {"Shield_of_Faith", "N_ShieldOfFaith_Emitter", "Bip01 Spine1", Visual::Bone, 1.0f, 0.2f, 1.0f},
-                {"Divine_Vision", "N_DivineSight_Emitter", "Bip01 Head", Visual::Bone, 0.5f, 0.2f, 1.0f},
-                {"Divine_Vision", "N_DivineSightView_Emitter", "", Visual::Border, 1.0f, 0.3f, 0.5f},
-                {"Holy_Light", "N_HolyLight_Emitter", "Bip01 R Hand", Visual::Bone, 0.5f, 0.2f, 1.0f},
-                {"Mind_Shield", "N_MindShield_Emitter", "Bip01 Head", Visual::Bone, 0.5f, 0.2f, 1.0f},
-            };
             for (const Visual& v : kVisuals) {
                 const int level = player->character()->current(std::string("Active_") + v.discipline);
                 if (level <= 0 || with_particles.contains(v.discipline)) {
@@ -9006,6 +9049,37 @@ private:
                 resolve_npc_blow(*player, blow);
             }
             lap("npcs: chang");
+            // Bach's fight (docs/scripting/bach.md).
+            bach_.update(*simulation_, npc_actions_, npc_combat_, *player, time, dt, melee_rng_);
+            for (const std::string& line : bach_.take_log()) {
+                std::cout << "combat: " << line << "\n";
+            }
+            for (const game::NpcBlow& blow : bach_.take_blows()) {
+                resolve_npc_blow(*player, blow);
+            }
+            for (const sim::EntityId id : bach_.take_rearmed()) {
+                // His new weapon in his hand (none for the holy light).
+                if (characters_) {
+                    characters_->set_weapon(static_cast<std::int32_t>(id), "");
+                }
+                npc_actions_.arm(id, "");
+                arm_npc(id);
+            }
+            for (const formats::Vec3& at : bach_.take_bursts()) {
+                // The frag grenade's Detonate (0x103ef260): its light over
+                // its radius (512), its emitter, a shake over twice it.
+                if (combat_effects_) {
+                    dynamic_lights_.add({at[0], at[1], at[2]}, 255, 180, 100, 0, game::Bach::kGrenadeLight, 3.0f, 2000.0f,
+                                        time, render::kTempEntityLightKey);
+                }
+                if (const auto index = particles_ ? particles_->add("grenade_frag_emitter", at) : std::nullopt) {
+                    timed_effects_.push_back(CharacterEffect{*index, 0, {}, false, CharacterEffect::Screen::No,
+                                                             {0, 0, 0}, time + 2.0f});
+                    timed_effects_.back().fixed = {at[0], at[1], at[2]};
+                }
+                shake_.start({25.0f, 150.0f, 1.0f, game::Bach::kGrenadeRadius}, at, player->eye(), fight_clock_);
+            }
+            lap("npcs: bach");
             // Andrei's beast (docs/scripting/andrei.md).
             for (const game::NpcBlow& blow :
                  andrei_.update(*simulation_, npc_actions_, npc_combat_, *player, time, dt, melee_rng_)) {
@@ -9757,6 +9831,7 @@ private:
     game::ScriptedSequences scripted_;
     game::ChoreoScenes choreo_;
     game::ChangBrothers chang_;
+    game::Bach bach_; // Bach's fight (docs/scripting/bach.md).
     game::Andrei andrei_{gfs_};
     // Andrei in hw_609_1 (docs/scripting/andrei_blood.md), and his emitters
     // by his id and kind (the summon's, or the vanishing's and coming back's).

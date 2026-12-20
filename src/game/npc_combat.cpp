@@ -373,6 +373,7 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
         };
         unarmed_.erase(id);
         Fighter f;
+        f.held_item = item->first;
         f.ranged = true;
         f.weapon = sim::MeleeWeapon::from_activation(a);
         f.suffix = gun_class(item->first, item->second.anim_prefix);
@@ -423,6 +424,78 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
         return &fighters_.emplace(id, std::move(f)).first->second;
     }
     return nullptr;
+}
+
+void NpcCombat::rearm(sim::World& world, sim::EntityId id) {
+    unarmed_.erase(id);
+    const auto it = fighters_.find(id);
+    if (it == fighters_.end()) {
+        return; // Made from its weapon when it first fights.
+    }
+    Fighter old = std::move(it->second);
+    brawl_leave(id, old);
+    fighters_.erase(id);
+    const sim::Entity* e = world.entity(id);
+    if (old.ranged && old.magazine_size > 0 && !old.held_item.empty()) {
+        stowed_rounds_[{id, old.held_item}] = old.magazine;
+    }
+    Fighter* f = fighter(world, id);
+    if (!f || !e) {
+        return; // Its new weapon is none it fights with.
+    }
+    // What it knows of its fight.
+    f->hostile = old.hostile;
+    f->foe = old.foe;
+    f->player_enemy = old.player_enemy;
+    f->next_choose = old.next_choose;
+    f->next_look = old.next_look;
+    f->known = old.known;
+    f->goal = old.goal;
+    f->known_velocity = old.known_velocity;
+    f->lost_at = old.lost_at;
+    f->struck_at = old.struck_at;
+    f->gave_up_at = old.gave_up_at;
+    f->hits_seen = old.hits_seen;
+    f->health_seen = old.health_seen;
+    f->fake_reload_count = old.fake_reload_count;
+    if (const auto r = stowed_rounds_.find({id, f->held_item}); r != stowed_rounds_.end() && f->ranged) {
+        f->magazine = r->second;
+        f->reload_due = f->magazine_size > 0 && f->magazine <= 0;
+    }
+}
+
+std::vector<NpcBlow> NpcCombat::fire(sim::World& world, NpcActions& actions, sim::EntityId id, float time,
+                                     std::mt19937& rng) {
+    std::vector<NpcBlow> blows;
+    Fighter* f = fighter(world, id);
+    sim::Entity* e = world.entity(id);
+    const sim::Player* player = world.player();
+    if (!f || !f->ranged || !e) {
+        return blows;
+    }
+    const sim::Entity* other = f->foe == sim::kNoEntity ? nullptr : world.entity(f->foe);
+    if (!other && !player) {
+        return blows;
+    }
+    const Foe foe = other ? Foe::of(world, *other) : Foe::of(*player);
+    shoot(world, actions, foe, id, *f, *e, {"ACT_RANGE_ATTACK_" + f->suffix}, time, rng, blows);
+    return blows;
+}
+
+bool NpcCombat::reload(sim::World& world, NpcActions& actions, sim::EntityId id, bool sees, float time, float dt,
+                       std::mt19937& rng) {
+    Fighter* f = fighter(world, id);
+    sim::Entity* e = world.entity(id);
+    const sim::Player* player = world.player();
+    if (!f || !f->ranged || !e) {
+        return false;
+    }
+    const sim::Entity* other = f->foe == sim::kNoEntity ? nullptr : world.entity(f->foe);
+    if (!other && !player) {
+        return false;
+    }
+    const Foe foe = other ? Foe::of(world, *other) : Foe::of(*player);
+    return reload_think(world, actions, foe, id, *f, *e, sees, time, dt, rng);
 }
 
 void NpcCombat::refit(sim::World& world, sim::EntityId id) {

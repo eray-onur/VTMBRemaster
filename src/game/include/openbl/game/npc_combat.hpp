@@ -434,6 +434,27 @@ public:
     // (game::Andrei, game::ChangBrothers): at the end of each of its melee schedules it is asked
     // first, and true means it began a move of its own (busy from then on).
     void set_chooser(std::function<bool(sim::EntityId)> chooser) { chooser_ = std::move(chooser); }
+    // NPCs that cannot move on the ground now (Bach without MOVE_GROUND,
+    // CapabilitiesRemove(1): docs/scripting/bach.md#where-he-stands): in
+    // the melee they strike when they can and otherwise stand facing their
+    // foe; a reload is played where they stand. (OpenBL's, for the
+    // original's moving schedules failing into their fail schedules.)
+    void set_rooted(std::function<bool(sim::EntityId)> rooted) { rooted_ = std::move(rooted); }
+    // Its weapon changed (its "additionalequipment": Bach's Weapon_Switch):
+    // its fighter made again from it, what it knows of its fight kept; a
+    // gun it held before keeps the rounds it had in it.
+    void rearm(sim::World& world, sim::EntityId id);
+    // A gunman's shot at its foe now, from its own move rather than combat's
+    // (Bach's rifle, TASK_RANGE_ATTACK1): ACT_RANGE_ATTACK_<class> played,
+    // the gun's sound, one off its magazine; the blows, to resolve as
+    // combat's. Nothing when it holds no gun.
+    std::vector<NpcBlow> fire(sim::World& world, NpcActions& actions, sim::EntityId id, float time,
+                              std::mt19937& rng);
+    // A gunman's reload as its ranged choice picks it, from its own move
+    // (docs/scripting/melee.md#npcs-with-guns): true while one is under way
+    // (a fake one or its magazine's), begun now if one is due.
+    bool reload(sim::World& world, NpcActions& actions, sim::EntityId id, bool sees, float time, float dt,
+                std::mt19937& rng);
     // When NPC `id`'s last melee attack began (m_flLastAttackTime, stamped
     // as an ordinary swing starts); far in the past if none has.
     float last_attack(sim::EntityId id) const {
@@ -626,7 +647,9 @@ private:
         float next_attack = 0;
         float next_look = 0; // When it looks for the player again.
         std::vector<formats::Vec3> path; // The way to the player, when not straight.
-        // A gun: its activation's figures.
+        // A gun: its item (rearm keeps its rounds when it is put away) and
+        // its activation's figures.
+        std::string held_item;
         bool ranged = false;
         float spread = 0;      // SpreadAngle, degrees across.
         float range = 0;       // Range, in units (OpenBL: 40 a unit of Range).
@@ -862,6 +885,9 @@ private:
     std::function<bool(sim::EntityId)> handled_;
     std::function<bool(sim::EntityId)> busy_;
     std::function<bool(sim::EntityId)> chooser_;
+    std::function<bool(sim::EntityId)> rooted_;
+    // The rounds left in guns their holders put away (rearm), by holder and item.
+    std::map<std::pair<sim::EntityId, std::string>, int> stowed_rounds_;
     std::vector<Bullet> bullets_;
     std::uint32_t bullet_number_ = 0;
     std::vector<EnergyBall> balls_;

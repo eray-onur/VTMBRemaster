@@ -18,6 +18,7 @@ add_library(openbl_sim
     feeding.cpp
     filters.cpp
     logic.cpp
+    bach.cpp
     ming_xiao.cpp
     movers.cpp
     npc.cpp
