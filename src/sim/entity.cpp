@@ -568,7 +568,7 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
             sound.path = std::move(path);
             sound.soundlevel = 80;
             sound.height = 64.0f;
-            world.say(id_, std::move(sound));
+            world.say_line(id_, std::move(sound)); // Talking meanwhile (m_bIsTalking): no talk to the player.
         }
         return true;
     }

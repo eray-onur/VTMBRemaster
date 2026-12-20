@@ -1061,12 +1061,39 @@ void World::infobar(std::string_view name, int index, std::string_view detail) {
 }
 
 std::string_view World::talk_refusal(EntityId npc) const {
+    // In CanTalk's order (0x102c21c0), each refusal named.
     const Entity* e = entity(npc);
     if (!e) {
         return "gone";
     }
-    if (const auto c = npc_characters_.find(npc); c != npc_characters_.end() && dead(c->second)) {
+    const auto c = npc_characters_.find(npc);
+    if (c != npc_characters_.end() && dead(c->second)) {
         return "dead";
+    }
+    // IsUnconscious (0x10341aa0): MiscFlags bit 0, which a discipline hit's
+    // MiscFlag sets (no shipped hit names it; SetUnconscious has no caller).
+    if (c != npc_characters_.end() && (c->second.misc_flags & 1u) != 0) {
+        return "unconscious";
+    }
+    // 0x100b5190: the entity's +0xf4, ScriptHide's (0x100a8710).
+    if (e->script_hidden()) {
+        return "hidden";
+    }
+    const auto* n = dynamic_cast<const Npc*>(e);
+    // The state's mask without bit 4 and no NO_DIALOG: fighting, oblivious,
+    // what the game says (fleeing, cowering, suspicious, held by a power).
+    if (perception_.fighting(npc) || (n && n->oblivious()) || (npc_refuses_talk_ && npc_refuses_talk_(npc))) {
+        return "busy";
+    }
+    // Talking with someone else (0x102c1170): voicing a line
+    // (m_bIsTalking); the player's partner is the only conversation.
+    if (saying_line(npc)) {
+        return "talking";
+    }
+    // The player driven by a controller of class 3 (0x10175180: the
+    // frenzy's npc_VFrenzyShadow; the wolf form's is 2 and talks).
+    if (frenzy_.frenzying()) {
+        return "the player is in frenzy";
     }
     // Seen (0x10146b20): Obfuscate's cover, unless the NPC sees through it.
     // (sees_through keeps the NPC's senses worked out: a cache.)
@@ -1074,9 +1101,13 @@ std::string_view World::talk_refusal(EntityId npc) const {
     if (perception_.obfuscated(self) && !self.perception_.sees_through(self, npc)) {
         return "does not notice the player";
     }
-    const auto* n = dynamic_cast<const Npc*>(e);
-    if (perception_.fighting(npc) || (n && n->oblivious()) || (npc_refuses_talk_ && npc_refuses_talk_(npc))) {
+    // IsBusyWithDiscipline (0x1033e2b0): D_IS_BUSY.
+    if (npc_busy_with_discipline(npc)) {
         return "busy";
+    }
+    // The game rules' +0x4ac (0x1023bd00): a level change under way.
+    if (level_change_) {
+        return "the level is changing";
     }
     if (e->value("player_reaction").starts_with("D_FR")) {
         return "afraid"; // IRelationType D_FR (vt+0x650).

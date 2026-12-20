@@ -1837,6 +1837,32 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
     if (target != kNoEntity && target < entities_.size() && !entities_[target]->removed()) {
         target = entities_[target]->use_entity(*this, activator);
     }
+    // Nothing to use found: someone to talk to further along the view. The
+    // original's search (0x10167470), after what is about the player
+    // (within 80 units and its use arc), traces 160 units along the view
+    // (eye + forward × 80 × 2) for an NPC that will talk (CanTalk; or a
+    // weapon to pick up), then again with a mask without windows and
+    // debris (0x2004089: an NPC behind a pane of glass or a fallen crate)
+    // for an NPC that will talk alone. Its own further reach is
+    // DIST:DIALOG's 160, the walk-up's. *OpenBL's:* its search above
+    // keeps its own shape for things to use; these two traces add the
+    // talkers beyond it. Not built: the weapons further off, the mask's
+    // 0x80 (CONTENTS_OPAQUE, which OpenBL's brushes do not keep).
+    const Entity* found = target == kNoEntity ? nullptr : entity(target);
+    if (!found || found->removed() || !found->can_use()) {
+        constexpr float kTalkReach = 160.0f;
+        const formats::Vec3 far{eye[0] + direction[0] * kTalkReach, eye[1] + direction[1] * kTalkReach,
+                                eye[2] + direction[2] * kTalkReach};
+        for (const std::int32_t mask :
+             {contents::Use, contents::Solid | contents::Grate | contents::Moveable | contents::Monster}) {
+            const Trace t = trace(eye, far, {0, 0, 0}, {0, 0, 0}, mask, activator);
+            const Entity* npc = t.entity >= 0 ? entity(static_cast<EntityId>(t.entity)) : nullptr;
+            if (npc && !npc->removed() && npc->talks() && dynamic_cast<const Npc*>(npc) &&
+                talk_refusal(npc->id()).empty()) {
+                return npc->id();
+            }
+        }
+    }
     return target;
 }
 

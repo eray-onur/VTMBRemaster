@@ -665,6 +665,44 @@ TEST_CASE("Dialogue integration: a hidden NPC starts no conversation (hw_luckyst
     CHECK_FALSE(session.dialogue());
 }
 
+TEST_CASE("Dialogue integration: an NPC starts no conversation it would not hold now, nor one sent it while "
+          "busy with a discipline") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("hw_luckystar_1");
+    session.advance(0.1);
+    sim::World& world = session.world();
+    const sim::EntityId damsel = world.find_by_name("Damsel").front();
+    world.queue_input("Damsel", "ScriptUnhide", "", 0.0, sim::kNoEntity, sim::kNoEntity);
+    session.advance(0.1);
+    // Afraid of the player as it begins (TASK_START_PLAYER_DIALOG asks
+    // CanTalk, 0x102a4e98): none, and the request is gone.
+    world.entity(damsel)->set_value("player_reaction", "D_FR");
+    world.queue_input("Damsel", "StartPlayerDialogRemote", "", 0.0, sim::kNoEntity, sim::kNoEntity);
+    session.advance(0.1);
+    session.advance(0.1);
+    CHECK_FALSE(session.dialogue());
+    world.entity(damsel)->set_value("player_reaction", "D_NU");
+    session.advance(0.1);
+    CHECK_FALSE(session.dialogue());
+    // Busy with a discipline when it is sent (0x1029efc3): dropped.
+    world.set_npc_busy_with_discipline([&](sim::EntityId id) { return id == damsel; });
+    world.queue_input("Damsel", "StartPlayerDialogRemote", "", 0.0, sim::kNoEntity, sim::kNoEntity);
+    session.advance(0.1);
+    world.set_npc_busy_with_discipline({});
+    session.advance(0.1);
+    CHECK_FALSE(session.dialogue());
+    // Willing: it talks.
+    world.queue_input("Damsel", "StartPlayerDialogRemote", "", 0.0, sim::kNoEntity, sim::kNoEntity);
+    session.advance(0.1);
+    REQUIRE(session.dialogue());
+    CHECK(session.dialogue()->npc() == damsel);
+}
+
 TEST_CASE("Dialogue: the opening line: starting conditions, usescript, line 1, the first line") {
     std::map<std::string, std::string, std::less<>> files{{"python/vamputil.py", "import __main__\n"}};
     script::PythonHost host([&](std::string_view p) -> std::optional<std::string> {

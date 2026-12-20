@@ -516,6 +516,17 @@ SoundId World::voice(EntityId speaker) const {
     return it != voices_.end() && sounds_.contains(it->second) ? it->second : 0;
 }
 
+SoundId World::say_line(EntityId speaker, Sound sound) {
+    const SoundId id = say(speaker, std::move(sound));
+    lines_[speaker] = id;
+    return id;
+}
+
+bool World::saying_line(EntityId speaker) const {
+    const auto it = lines_.find(speaker);
+    return it != lines_.end() && voice(speaker) == it->second;
+}
+
 std::optional<World::SoundFile> World::sound_file(std::string_view path) const {
     if (!files_) {
         return std::nullopt;

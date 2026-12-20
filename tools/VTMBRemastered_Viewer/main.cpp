@@ -1210,6 +1210,9 @@ public:
             return s == game::NpcReactions::State::Fleeing || s == game::NpcReactions::State::Cowering ||
                    s == game::NpcReactions::State::Suspicion || discipline_victims_.held(id);
         });
+        // The same schedules set D_IS_BUSY (IsBusyWithDiscipline), which
+        // also drops a StartPlayerDialog sent the victim.
+        simulation_->set_npc_busy_with_discipline([this](sim::EntityId id) { return discipline_victims_.held(id); });
         // Held by a power (entranced, choking), it does not fight either.
         npc_combat_.set_busy([this](sim::EntityId id) {
             // The stealth kill's victim finds no one: it is already dying.

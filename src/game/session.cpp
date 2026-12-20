@@ -1098,8 +1098,12 @@ bool Session::advance(double seconds) {
     };
     // (One hidden since it asked, by a ScriptHide in the same step, has no
     // think left to walk up or talk with: sim::Entity's StartPlayerDialog.)
+    // The input drops it while the player talks with someone, or the NPC is
+    // busy with a discipline (0x1029ef80: [player+0xfe8], IsBusyWithDiscipline;
+    // NO_DIALOG_PERSISTENT is will_talk 0 here, which the input never got past).
     if (const auto request = w.take_dialogue_request();
-        request && !dialogue() && !(w.entity(request->npc) && w.entity(request->npc)->hidden())) {
+        request && !dialogue() && !(w.entity(request->npc) && w.entity(request->npc)->hidden()) &&
+        !w.npc_busy_with_discipline(request->npc)) {
         const sim::Entity* talker = w.entity(request->npc);
         const float reach = talker ? dialog_reach(*talker) : 0.0f;
         const sim::Player* player = w.player();
@@ -1109,7 +1113,7 @@ bool Session::advance(double seconds) {
             approach_ = Approach{request->npc, request->distance, reach, b, walk, w.time(), 1e30f, w.time()};
         } else {
             approach_.reset();
-            start_dialogue(request->npc);
+            start_npc_dialogue(request->npc);
         }
     }
     if (approach_) {
@@ -1140,8 +1144,24 @@ float Session::dialog_reach(const sim::Entity& npc) {
 
 void Session::end_approach() {
     if (const auto a = std::exchange(approach_, std::nullopt); a && !dialogue()) {
-        start_dialogue(a->npc);
+        start_npc_dialogue(a->npc);
     }
+}
+
+void Session::start_npc_dialogue(sim::EntityId npc) {
+    // TASK_START_PLAYER_DIALOG (0x102a4e98), both forms' last step: the
+    // conversation only if the NPC will talk now (CanTalk); refused, the
+    // task completes and nothing begins, the request gone.
+    if (const std::string_view why = current_->world->talk_refusal(npc); !why.empty()) {
+        const std::string message = "conversation not started: " + std::string(why) + "\n";
+        if (options_.output) {
+            options_.output(message);
+        } else {
+            std::fputs(message.c_str(), stdout);
+        }
+        return;
+    }
+    start_dialogue(npc);
 }
 
 bool Session::change_level() {

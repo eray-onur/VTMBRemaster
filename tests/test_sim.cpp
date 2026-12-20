@@ -1404,6 +1404,37 @@ TEST_CASE("Use icons: what the map gives, locked or not; computers; someone to t
     CHECK_FALSE(world.use_icon(named(world, "bum")));
     world.entity(named(world, "bum"))->set_value("player_reaction", "D_NU");
     CHECK(world.use_icon(named(world, "bum")));
+    // Busy with a discipline (D_IS_BUSY), voicing a line (PlayDialogFile's
+    // m_bIsTalking), a level change on its way (the game rules' +0x4ac),
+    // hidden by a script (+0xf4): none talk.
+    world.set_npc_busy_with_discipline([&](EntityId id) { return id == named(world, "bum"); });
+    CHECK(world.talk_refusal(named(world, "bum")) == "busy");
+    world.set_npc_busy_with_discipline({});
+    Sound line;
+    line.path = "character/test/line1.mp3";
+    const SoundId said = world.say_line(named(world, "bum"), line);
+    CHECK(world.talk_refusal(named(world, "bum")) == "talking");
+    world.stop_sound(said);
+    CHECK(world.talk_refusal(named(world, "bum")).empty());
+    world.say(named(world, "bum"), line); // A bark is no such line.
+    CHECK(world.talk_refusal(named(world, "bum")).empty());
+    world.request_level_change("sm_hub_1", "");
+    CHECK(world.talk_refusal(named(world, "bum")) == "the level is changing");
+    world.take_level_change();
+    CHECK(world.talk_refusal(named(world, "bum")).empty());
+    // The search's further look (0x10167470): a talker 160 units along the
+    // view, beyond the 96 of OpenBL's own search; not one that refuses,
+    // nor one further off.
+    const EntityId bum = named(world, "bum");
+    // (From the far side: the computer stands on the near one.)
+    CHECK(world.use_target(kNoEntity, {340, 0, 40}, {-1, 0, 0}) == bum);  // Its hull's face 127 off.
+    CHECK(world.use_target(kNoEntity, {380, 0, 40}, {-1, 0, 0}) != bum); // 167 off.
+    world.perception().set_fighting(bum, true);
+    CHECK(world.use_target(kNoEntity, {340, 0, 40}, {-1, 0, 0}) != bum);
+    world.perception().set_fighting(bum, false);
+    world.queue_input("bum", "ScriptHide", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.1);
+    CHECK(world.talk_refusal(bum) == "hidden");
     CHECK_FALSE(world.use_icon(named(world, "plain"))); // 0: none.
 }
 

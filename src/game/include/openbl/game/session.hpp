@@ -173,6 +173,9 @@ public:
     static constexpr float kDialogHeight = 18.0f;
     // The NPC cannot get there (no way): the conversation begins where it stands.
     void end_approach();
+    // A conversation the NPC starts (StartPlayerDialog's, at once or once
+    // walked up): only if it will talk now (World::talk_refusal).
+    void start_npc_dialogue(sim::EntityId npc);
     static constexpr float kDialogDistance = 160.0f;
     static constexpr double kApproachGiveUp = 30.0;
     static constexpr double kApproachStall = 3.0;

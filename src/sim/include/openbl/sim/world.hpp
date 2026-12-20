@@ -392,6 +392,12 @@ public:
     SoundId say(EntityId speaker, Sound sound);
     // What `speaker` is saying now; 0: nothing.
     SoundId voice(EntityId speaker) const;
+    // A line `speaker` voices outside a conversation (PlayDialogFile, the
+    // NPC's speech 0x102c0520): say()'s, and while it plays the NPC is
+    // talking (m_bIsTalking, +0x64c0) and will not talk to the player
+    // (talk_refusal). Barks and scenes' lines are no such line.
+    SoundId say_line(EntityId speaker, Sound sound);
+    bool saying_line(EntityId speaker) const;
     // A sound on `source`'s channel `channel` (CHAN_BODY 4, ...). The
     // original's engine gives an entity one sound a channel
     // (SND_PickDynamicChannel, engine.dll 0x20119250): a new one stops the
@@ -944,16 +950,27 @@ public:
     // will: the troika NPC's notice (CanTalk, its vt+0x49c, vampire.dll
     // 0x102c21c0), which the use icon (0x102c0220), the player's use
     // (CBasePlayer::PlayerUse, 0x10167a87: refused, nothing is used) and the
-    // talk search (0x10167470, which passes a refusing NPC by) ask. Built:
-    // dead ("dead"); hidden by Obfuscate ("does not notice the player");
-    // fighting, oblivious or what the game says (npc_refuses_talk: fleeing,
-    // cowering, suspicious), the states whose mask (+0x5b64, 0x1026e3e0) has
-    // bit 4 ("busy"); fearing the player ("afraid"; hating them is talks').
-    // docs/scripting/perception.md#its-notice.
+    // talk search (0x10167470) and an NPC starting a conversation
+    // (TASK_START_PLAYER_DIALOG, 0x102a4e98) ask: dead ("dead"),
+    // unconscious (MiscFlags bit 0, "unconscious"), hidden by a script
+    // (+0xf4, ScriptHide: "hidden"); voicing a line (PlayDialogFile:
+    // "talking"); fighting, oblivious, busy with a discipline or what the
+    // game says (npc_refuses_talk: fleeing, cowering, suspicious), the
+    // states whose mask (+0x5b64, 0x1026e3e0) has bit 4, and NO_DIALOG
+    // ("busy"); the player hidden by Obfuscate ("does not notice the
+    // player") or in frenzy (driven by npc_VFrenzyShadow, whose class is 3:
+    // "the player is in frenzy"); a level change on its way (the game
+    // rules' +0x4ac: "the level is changing"); fearing the player
+    // ("afraid"; hating them is talks'). docs/scripting/perception.md#its-notice.
     std::string_view talk_refusal(EntityId npc) const;
     // The game's part of that: an NPC in a state of the game layer's that
     // refuses (NpcReactions' flight, cowering and suspicion).
     void set_npc_refuses_talk(std::function<bool(EntityId)> refuses) { npc_refuses_talk_ = std::move(refuses); }
+    // Busy with a discipline (IsBusyWithDiscipline, 0x1033e2b0: the
+    // D_IS_BUSY flag the powers' hits' schedules set): no talk, and a
+    // StartPlayerDialog sent it is dropped (0x1029efc3).
+    void set_npc_busy_with_discipline(std::function<bool(EntityId)> busy) { npc_disciplined_ = std::move(busy); }
+    bool npc_busy_with_discipline(EntityId id) const { return npc_disciplined_ && npc_disciplined_(id); }
     // An infobar message for the player (infobartypes.txt by name, its text
     // strings.txt's Infobar_Strings at `index`, then `detail`): its sound
     // (Interface/Infobar/<name>.wav) now, the message for the HUD to take
@@ -1328,6 +1345,7 @@ private:
     std::function<void(const TraceEntry&)> trace_;
     std::function<bool(EntityId)> npc_busy_;
     std::function<bool(EntityId)> npc_refuses_talk_;
+    std::function<bool(EntityId)> npc_disciplined_;
     std::vector<Shake> shakes_;
     std::vector<ExplosionEffect> explosion_effects_;
     std::vector<AttachedParticle> attached_particles_;
@@ -1370,6 +1388,7 @@ private:
     const vfs::GameFileSystem* files_ = nullptr;
     std::map<SoundId, Sound> sounds_;
     std::map<EntityId, SoundId> voices_; // say()'s, by speaker.
+    std::map<EntityId, SoundId> lines_;  // say_line()'s, by speaker.
     std::map<std::pair<EntityId, int>, SoundId> channels_; // play_on_channel()'s.
     Perception perception_;
     PlayerActs acts_;
