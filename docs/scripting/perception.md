@@ -56,7 +56,7 @@ All of this was read from `vampire.dll`; the addresses are where.
 The same test hides it from three things:
 - **Sight** (`QuerySeeEntity`, `0x102b4760`).
 - **Hearing** (the NPC's `QueryHearSound`, `0x102b35b0`): a sound whose owner is hidden from the NPC is not heard. So an Obfuscated player's steps alert no one. A shot is heard, since firing breaks the cover first.
-- **Its notice** (`0x102c21c0`, an NPC's test of a player it neither hates nor fears, likely whether it will talk): refused for a player it cannot see. *Not built.*
+- **Its notice**: whether it will talk to the player. This is the troika NPC's vt+0x49c (`0x102c21c0`), which `CBasePlayer::PlayerUse` asks of an NPC used (`0x10167a87`) and the use-target search asks of one in view (`0x10167677`). It is refused for a player hidden from the NPC, and the use does nothing. The viewer refuses the conversation ("does not notice the player"). The test's other conditions are not built: alive, not scripted or busy, its flags at +0x1088, +0x5b64 and +0x14b8, and the player neither hated nor feared (OpenBL's `talks` refuses only the hated). Neither is the search moving on past a refusing NPC.
 
 **Its cover** is a set of bits for what the player does now (`0x10146e20`), tested against a mask for the level (`0x1046bae4`). The player's `SetAnimation` (`0x10164240`) computes the bits each time it runs, from the activity it just picked and the animation asked for.
 
@@ -81,9 +81,9 @@ Where the bits come from:
 - **Using** (0x40), any of:
   - the use key held (`IN_USE` in the buttons, `0x10146e5e`), whether or not anything is used;
   - the use animation (`SetAnimation` asked for 10);
-  - something in use (the use entity, `+0x1040`) or a script holding the player (`+0xfe8`);
+  - something in use (the use entity, `+0x1040`), or a conversation (the dialogue partner, `+0xfe8`, set by `SetDialogPartner`, `0x10107050`; read at `0x1014711d`);
   - an object carried in the physics hand (the weapon's `+0x42c`);
-  - an item taken (`Inventory_Insert` sets misc flag 0x80, `0x10334f43`).
+  - an item taken, by use or given by a script (`Inventory_Insert` sets misc flag 0x80, `0x10334f43`, which the cover reads once and clears, `0x101470ed`). A script's `GiveItem` notes it for the player.
 - **Attacking** (0x80), any of:
   - the feed key held (button 0x400000, `IN_FEED`);
   - an attack's activity (`ACT_MELEE_ATTACK` and its combo, heavy and crouched forms, `ACT_RANGE_ATTACK1` and its layer, crouched, leaning forms, `ACT_THROW`, `ACT_DRYFIRE_LAYER`);
@@ -121,9 +121,7 @@ The gameplay footage (`docs/gameplay_footages/obfuscate.mp4`, not in the reposit
 - A break plays `Obfuscate_Unhidden.wav` and the cover's return `Obfuscate_Hidden.wav` (the discipline's `Snd_Extra` sounds); where the original plays them on a break was not found.
 
 *Not built:*
-- An item given by a script counting as using (only taking one by use does).
-- A script holding the player counting as using.
-- The NPC's notice test above.
+- The rest of the NPC's notice test above.
 - The stealth-kill bonuses (`Obf_StealthAtk_Bonus_Percent3`..`5`: 150, 200, 300%): loaded by the original, no reader found.
 
 Code: `Perception::update_cover`, `sees_through`, `hears` in `src/sim/perception.cpp`; the start in `activate_discipline` (`src/sim/disciplines.cpp`). Tests: "Perception integration: an NPC sees the player in front, hears it behind; Obfuscate hides it" and "... Obfuscate 1 breaks as the player walks, and the HUD says why" in `tests/test_perception.cpp`.

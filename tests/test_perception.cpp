@@ -776,6 +776,16 @@ TEST_CASE("Perception integration: Obfuscate 1 breaks as the player walks, and t
     CHECK_FALSE(world.perception().obfuscated(world));
     pace({}, 2.0f);
     CHECK(world.perception().obfuscated(world));
+    // A conversation is using (its dialogue partner, +0xfe8): broken while
+    // it lasts, back the delay after.
+    player.set_talking(true);
+    pace({}, 1.0f);
+    CHECK_FALSE(world.perception().obfuscated(world));
+    pace({}, 3.0f);
+    CHECK_FALSE(world.perception().obfuscated(world));
+    player.set_talking(false);
+    pace({}, 3.0f);
+    CHECK(world.perception().obfuscated(world));
     // With the run key it runs from the first step, however slowly yet.
     sim::UserCommand run;
     run.forward = 1;

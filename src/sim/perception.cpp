@@ -537,9 +537,11 @@ void Perception::update_cover(World& world, double seconds) {
                                                          : kObfuscateWalking;
     }
     // Something in use (the player's use entity, +0x1040: a lock being
-    // picked, a bomb site, a sign read), or carried in the physics hand.
+    // picked, a bomb site, a sign read), a conversation (its dialogue
+    // partner, +0xfe8, SetDialogPartner 0x10107050; 0x1014711d), or
+    // carried in the physics hand.
     if (world.lockpicking() != kNoEntity || world.planting() != kNoEntity || world.sign_in_use() != kNoEntity ||
-        world.physics().carried()) {
+        p->talking() || world.physics().carried()) {
         bits |= kObfuscateUsing;
     }
     // An attack outside a stealth kill is one on someone, landed or not

@@ -2855,6 +2855,14 @@ public:
             if (const sim::Entity* npc = simulation_->entity(target);
                 npc && npc->talks() && !(sheet && sim::dead(*sheet)) && simulation_->planting() == sim::kNoEntity &&
                 simulation_->lockpicking() == sim::kNoEntity) {
+                // Its notice (the troika NPC's vt+0x49c, 0x102c21c0, which
+                // PlayerUse asks, 0x10167a87): refused for a player hidden
+                // from it by Obfuscate (0x10146b20), and nothing is used.
+                if (simulation_->perception().obfuscated(*simulation_) &&
+                    !simulation_->perception().sees_through(*simulation_, target)) {
+                    std::cout << npc->targetname() << " does not notice the player\n";
+                    return;
+                }
                 if (session_.start_dialogue(target)) {
                     std::cout << "talking to " << npc->targetname() << "\n";
                 } else {

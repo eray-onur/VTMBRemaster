@@ -8,6 +8,7 @@
 #include "openbl/sim/feeding.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/npc_camera.hpp"
+#include "openbl/sim/perception.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/sound.hpp"
 
@@ -561,6 +562,12 @@ PyObject* character_GiveItem(PyObject* self, PyObject* args) {
     // the original, and GiveNamedItem then says Inventory_Full_Dropped as
     // the pickup returned false; OpenBL's plays the sound, says nothing more.
     sim::World* world = g_host->world;
+    if (world && world->player() && world->player()->id() == e->id()) {
+        // Inventory_Insert (0x10334f3c) sets misc flag 0x80, which
+        // Obfuscate's cover reads as a moment of using and clears
+        // (0x101470ed): an item given breaks its cover below level 5.
+        world->perception().note_player_action(sim::kObfuscateUsing);
+    }
     if (world && world->player() && world->player()->id() == e->id() && !std::string_view(item).starts_with("item_m_")) {
         sim::play_item_sound(*world, item, "pickup", e->id());
         if (gained) {
