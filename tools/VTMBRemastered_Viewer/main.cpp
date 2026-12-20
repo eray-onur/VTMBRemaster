@@ -1199,11 +1199,14 @@ public:
         // suicides): no blow makes it flinch, dodge or block out of it.
         npc_actions_.set_unmoved([this](sim::EntityId id) { return discipline_victims_.doomed(id); });
         // Fleeing, cowering or suspicious (NPC_STATE_FLEEING, _COWERING,
-        // _CRIMINAL_SUSPICION): states whose mask refuses talk (CanTalk).
+        // _CRIMINAL_SUSPICION): states whose mask refuses talk (CanTalk);
+        // or held by a power, whose schedules set NO_DIALOG (0x80000 of
+        // +0x14b8, which CanTalk tests: SCHED_TROIKA_D_MESMERIZE and the
+        // other hits' and activities').
         simulation_->set_npc_refuses_talk([this](sim::EntityId id) {
             const auto s = npc_reactions_.state(id);
             return s == game::NpcReactions::State::Fleeing || s == game::NpcReactions::State::Cowering ||
-                   s == game::NpcReactions::State::Suspicion;
+                   s == game::NpcReactions::State::Suspicion || discipline_victims_.held(id);
         });
         // Held by a power (entranced, choking), it does not fight either.
         npc_combat_.set_busy([this](sim::EntityId id) {
@@ -7402,9 +7405,6 @@ public:
         if (def == defs.end()) {
             return;
         }
-        if (request == ui::Inventory::Request::Use) {
-            if (sim::drink_blood_pack(*simulation_, *c, item)) {
-                std::cout << "drank " << item << ": blood " << c->current("BloodPool") << "\n";
         if (request == ui::Inventory::Request::Read) {
             std::string raised;
             if (sim::read_book(*c, item, &raised)) {
@@ -7413,13 +7413,16 @@ public:
             }
             return;
         }
-            }
+        if (request == ui::Inventory::Request::Use) {
             if (formats::iequals(def->second.occult_power, "regen")) {
                 if (sim::drink_chalice(*simulation_, *c)) {
                     std::cout << "drank from the chalice: blood " << c->current("BloodPool") << ", "
                               << c->chalice_blood << " left in it\n";
                 }
                 return;
+            }
+            if (sim::drink_blood_pack(*simulation_, *c, item)) {
+                std::cout << "drank " << item << ": blood " << c->current("BloodPool") << "\n";
             }
             return;
         }
