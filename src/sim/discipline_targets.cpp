@@ -262,10 +262,15 @@ UseOutcome DisciplineHits::use(World& world, Player& player, const formats::Disc
     if (ready_at(power.internal_name) > now) {
         return UseOutcome::Recovering;
     }
-    if (c->current("BloodPool") < power.blood_cost) {
+    // The cost: the power's BloodCost and its caster's "BloodCost N" on the
+    // power's discipline (0x101e2da0 through 0x101e0650: the last such
+    // effect's value, added; only a test history sets one). *OpenBL's:*
+    // never below nothing, where the original's would give blood back.
+    const int cost = std::max(0, power.blood_cost + c->effect_value("BloodCost", power.discipline, 0));
+    if (c->current("BloodPool") < cost) {
         return UseOutcome::NoBlood;
     }
-    c->set("BloodPool", c->current("BloodPool") - power.blood_cost);
+    c->set("BloodPool", c->current("BloodPool") - cost);
     if (power.recovery_time > 0) {
         ready_[power.internal_name] = now + power.recovery_time;
     }
@@ -410,8 +415,53 @@ void DisciplineHits::land(World& world, const formats::DisciplineTarget& power, 
     const std::string_view duration = hit->field("Duration");
     const float seconds = duration.empty() ? 0.0f : roll_range(duration, rng_) * duration_scale;
     h.until = seconds < 0 ? -1.0 : now + seconds;
-    // The damage: a percent of the target's Max_Health, plain.
     Character* victim = character_of(world, id);
+    Character* source = id == caster ? nullptr : character_of(world, caster);
+    // Blood_Suck (0x101de765): a percent of the source's blood pool (15
+    // with no source) moved to the target a point at a time (IncBloodPool,
+    // DecBloodPool): the bats' return gives the player 40% of the blood of
+    // the one the bats fed on. A source drained dry dies (Die, no attacker:
+    // not the player's kill), blown apart with GibOnDeath.
+    bool drained = false;
+    if (const std::string_view suck = hit->field("Blood_Suck"); !suck.empty() && victim) {
+        const int pool = source ? source->current("BloodPool") : 15;
+        const int points = static_cast<int>(roll_range(suck, rng_)) * pool / 100;
+        for (int k = 0; k < points; ++k) {
+            victim->add("BloodPool", 1); // Up to the pool's Max.
+            if (source) {
+                source->add("BloodPool", -1);
+            }
+        }
+        if (source && points > 0 && points == pool && (!player || caster != player->id())) {
+            drained = true;
+            if (world.kill_npc(caster, kNoEntity) && std::atoi(std::string(hit->field("GibOnDeath")).c_str()) != 0) {
+                gib_corpse(world, caster);
+            }
+        }
+    }
+    // Dmg_Health_Src (0x101de7d9): a percent of the source's Max_Health,
+    // dealt to it by the target, scaled by the target's damage percent on
+    // the power's discipline (the bats' return: half the health of the one
+    // they fed on, the player's kill if it dies of it).
+    if (const std::string_view dmg = hit->field("Dmg_Health_Src"); !dmg.empty() && source && !dead(*source)) {
+        const float scale = victim ? victim->effect_percent("Damage", power.discipline) * 0.01f : 1.0f;
+        const float points = std::round(source->current("Max_Health") * roll_range(dmg, rng_) * scale / 100.0f);
+        if (points > 0) {
+            if (player && caster == player->id()) {
+                player->hurt(world, points, 0, id);
+            } else {
+                world.hurt_npc(caster, points, 0, id);
+            }
+        }
+    }
+    // A source drained dry by a power the player cannot start (the
+    // return, BloodCost 0: the loader's UserActivatable) ends the hit there
+    // (0x101de81f): no Dmg_Health or the rest.
+    if (drained && power.blood_cost <= 0) {
+        begun_.push_back(h);
+        return;
+    }
+    // The damage: a percent of the target's Max_Health, plain.
     if (const std::string_view dmg = hit->field("Dmg_Health"); !dmg.empty() && victim) {
         const float percent = roll_range(dmg, rng_) * damage_scale;
         h.damage = std::round(victim->current("Max_Health") * percent / 100.0f);

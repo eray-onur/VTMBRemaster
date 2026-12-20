@@ -356,6 +356,30 @@ TEST_CASE("Armour: worn, its Armor_Rating and Dexterity, its body; kept in saves
     CHECK(d.effects().size() == groups);
 }
 
+TEST_CASE("Trait effect modifiers: the last one on a trait decides, with or without its percent sign") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    Character c = Character::from_template(rules, "Player_Brujah", 1);
+    CHECK(c.effect_value("BloodCost", "Thaumaturgy", 0) == 0);
+    CHECK(c.damage_mod("BloodPool") == 0);
+    // The test history: Thaumaturgy's BloodCost 2 and Damage 200%,
+    // Fortitude's Duration 200 (no sign: still 200%), BloodPool's Damage -2.
+    c.add_effect("History (TEST Discipline Mods)");
+    CHECK(c.effect_value("BloodCost", "Thaumaturgy", 0) == 2);
+    CHECK(c.effect_percent("Damage", "Thaumaturgy") == 200);
+    CHECK(c.effect_percent("Duration", "Fortitude") == 200);
+    CHECK(c.damage_mod("BloodPool") == -2);
+    // Lowborn's Damage 2 after it: the last replaces, none adds (0x101f6e70).
+    c.add_effect("History (Lowborn)");
+    CHECK(c.damage_mod("BloodPool") == 2);
+    c.remove_effect("History (Lowborn)");
+    CHECK(c.damage_mod("BloodPool") == -2);
+}
+
 TEST_CASE("Occult items: each carried puts its equip effect in force; disciplines' and healing's percents") {
     const auto dir = test::game_dir();
     if (!dir) {

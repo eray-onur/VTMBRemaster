@@ -1175,25 +1175,18 @@ int Character::fx(std::string_view name) const {
 }
 
 int Character::damage_mod(std::string_view trait) const {
-    int sum = 0;
-    for (const std::string& name : effects_) {
-        const formats::TraitEffectGroup* g = rules_->trait_effect(name);
-        if (!g) {
-            continue;
-        }
-        for (const auto& e : g->effects) {
-            const std::string_view m = e.modifier;
-            if (!iequals(e.trait, trait) || m.size() < 7 || !iequals(m.substr(0, 6), "Damage") || m.back() == '%') {
-                continue;
-            }
-            sum += static_cast<int>(std::strtol(e.modifier.c_str() + 6, nullptr, 10));
-        }
-    }
-    return sum;
+    return effect_value("Damage", trait, 0);
 }
 
 int Character::effect_percent(std::string_view kind, std::string_view trait) const {
-    int percent = 100;
+    return effect_value(kind, trait, 100);
+}
+
+int Character::effect_value(std::string_view kind, std::string_view trait, int start) const {
+    // Each effect in force, in the order they came, whose modifier is the
+    // kind and whose trait is `trait`, replaces the value with its number,
+    // with or without a "%" (Effect_ModInfo 0x101f9ff0 through 0x101f6e70).
+    int value = start;
     for (const std::string& name : effects_) {
         const formats::TraitEffectGroup* g = rules_->trait_effect(name);
         if (!g) {
@@ -1201,14 +1194,14 @@ int Character::effect_percent(std::string_view kind, std::string_view trait) con
         }
         for (const auto& e : g->effects) {
             const std::string_view m = e.modifier;
-            if (!iequals(e.trait, trait) || m.size() <= kind.size() + 1 || m.back() != '%' ||
-                !iequals(m.substr(0, kind.size()), kind) || (m[kind.size()] != ' ' && m[kind.size()] != '\t')) {
+            if (!iequals(e.trait, trait) || m.size() <= kind.size() + 1 || !iequals(m.substr(0, kind.size()), kind) ||
+                (m[kind.size()] != ' ' && m[kind.size()] != '\t')) {
                 continue;
             }
-            percent = static_cast<int>(std::strtol(e.modifier.c_str() + kind.size(), nullptr, 10));
+            value = static_cast<int>(std::strtol(e.modifier.c_str() + kind.size(), nullptr, 10));
         }
     }
-    return percent;
+    return value;
 }
 
 void Character::sync_equip_effects() {

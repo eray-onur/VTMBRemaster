@@ -270,14 +270,16 @@ public:
     const std::vector<std::string>& effects() const { return effects_; }
     // An Fx_ trait's value from the effects in force; 0 without one.
     int fx(std::string_view name) const;
-    // The sum of the "Damage N" modifiers on `trait` from the effects in
-    // force, whole numbers only (the disciplines' "Damage 135%" are not
-    // counted): on BloodPool, the feeding bonus (docs/scripting/feeding.md#drinking).
+    // A modifier of kind `kind` ("Duration", "Damage", "BloodCost") on
+    // `trait` from the effects in force: the last one in the order they
+    // came, `start` without one (Effect_ModInfo, vampire.dll 0x101f9ff0:
+    // each matching effect replaces the value, none adds; a "%" after the
+    // number changes nothing).
+    int effect_value(std::string_view kind, std::string_view trait, int start) const;
+    // The "Damage N" on `trait`, 0 without one: on BloodPool, the feeding
+    // bonus (docs/scripting/feeding.md#drinking).
     int damage_mod(std::string_view trait) const;
-    // A discipline's "Duration N%" or "Damage N%" (kind "Duration" or
-    // "Damage") from the effects in force: the last one on `trait` in the
-    // order they came, 100 without one (Effect_ModInfo, vampire.dll
-    // 0x101f9ff0: each matching effect replaces the value, none adds).
+    // A discipline's "Duration N%" or "Damage N%", 100 without one.
     int effect_percent(std::string_view kind, std::string_view trait) const;
     // The occult items' equip_effect groups in force, one for each carried
     // (docs/scripting/characters.md#occult-items): the original applies one

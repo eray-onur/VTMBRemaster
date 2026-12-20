@@ -372,6 +372,73 @@ TEST_CASE("Discipline targets integration: Trance and Blood Strike on a pedestri
     CHECK(hits.use(w, player, *trance, victim, rng) == sim::UseOutcome::NoBlood);
 }
 
+TEST_CASE("Discipline targets integration: the bats' return drains the one they fed on; a BloodCost effect") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    vfs::GameFileSystem gfs(*dir);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    sim::Character& me = *player.character();
+    const auto folk = w.find("pedestrian_male");
+    REQUIRE_FALSE(folk.empty());
+    const sim::EntityId victim = folk.front();
+    const formats::Vec3 at = player.feet();
+    w.entity(victim)->place(w, {at[0] + 100.0f, at[1], at[2]}, 180.0f);
+    w.advance(0.1);
+    const formats::DisciplineTarget* communion = power(w.rules()->discipline_targets, "Bloodsuckers' Communion");
+    REQUIRE(communion);
+    sim::Character& them = *w.character(victim);
+    them.set("BloodPool", 5);
+    me.set("BloodPool", 8);
+    std::mt19937 rng{3};
+    sim::DisciplineHits& hits = w.discipline_hits();
+    // Three blood; five seconds on the victim, then the bats fly back
+    // (Animalism_Bloodsuckers_Return, or its stratum-1 twin) and land on
+    // the player: Blood_Suck moves the victim's blood to the player (all of
+    // it, or 40% with half its health off by Dmg_Health_Src).
+    REQUIRE(hits.use(w, player, *communion, victim, rng) == sim::UseOutcome::Used);
+    CHECK(me.current("BloodPool") == 5);
+    const int health = sim::hit_points(them);
+    for (int k = 0; k < 120 && !hits.hits().empty(); ++k) {
+        w.advance(0.1);
+    }
+    REQUIRE(hits.flights().size() == 1);
+    const std::string back = hits.flights()[0].power;
+    CHECK(hits.flights()[0].target == player.id());
+    for (int k = 0; k < 100 && !hits.flights().empty(); ++k) {
+        w.advance(0.1);
+    }
+    REQUIRE(hits.flights().empty());
+    if (back == "Animalism_Bloodsuckers_Return") {
+        // Drained dry: dead, as the original's Die with no attacker.
+        CHECK(me.current("BloodPool") == 10);
+        CHECK(them.current("BloodPool") == 0);
+        CHECK(sim::dead(them));
+    } else {
+        REQUIRE(back == "Animalism_Bloodsuckers_Return_Strata_1");
+        CHECK(me.current("BloodPool") == 7);
+        CHECK(them.current("BloodPool") == 3);
+        CHECK(health - sim::hit_points(them) == static_cast<int>(std::round(them.current("Max_Health") * 0.5f)));
+    }
+    // "BloodCost N" on a power's discipline adds to its cost (0x101e0650):
+    // the test history's Thaumaturgy 2 makes Blood Strike's one blood three.
+    const formats::DisciplineTarget* strike = power(w.rules()->discipline_targets, "Blood Strike");
+    REQUIRE(strike);
+    const auto folk2 = w.find("pedestrian_female");
+    const sim::EntityId other = folk2.empty() ? folk.back() : folk2.front();
+    w.entity(other)->place(w, {at[0] + 100.0f, at[1] + 40.0f, at[2]}, 180.0f);
+    me.add_effect("History (TEST Discipline Mods)");
+    me.set("BloodPool", 5);
+    REQUIRE(hits.use(w, player, *strike, other, rng) == sim::UseOutcome::Used);
+    CHECK(me.current("BloodPool") == 2);
+    me.remove_effect("History (TEST Discipline Mods)");
+}
+
 TEST_CASE("Discipline targets integration: Blood Boil's victim throbs, then bursts on those about it") {
     const auto dir = test::game_dir();
     if (!dir) {
