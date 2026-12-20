@@ -2711,6 +2711,13 @@ void CharacterRenderer::set_entity_states(const std::vector<EntityState>& states
         const EntityState& state = states[static_cast<std::size_t>(inst.entity)];
         inst.hidden = state.hidden;
         inst.body = state.body;
+        inst.frozen = state.frozen;
+        // A body fading out (Npc::corpse_fade) is drawn at its alpha; the
+        // bosses' change sets its own (set_shape_change).
+        if (state.alpha < 1.0f || inst.faded) {
+            inst.alpha = state.alpha;
+            inst.faded = state.alpha < 1.0f;
+        }
         // Turned (an NPC facing whoever talks to it): the motion after the
         // map pose. Its lighting stays as sampled in the map pose.
         inst.transform = state.transform ? multiply(transform_matrix(*state.transform), inst.map_transform)
@@ -2822,7 +2829,13 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
         if (!inst.in_view) {
             continue;
         }
-        if (inst.player && !inst.path.empty() && (inst.wanted_number != inst.played_number || inst.replay)) {
+        if (inst.player && inst.frozen) {
+            // Stopped where it is: nothing new is played.
+            if (!inst.held) {
+                inst.player->set_rate(time, 0.0f);
+                inst.held = true;
+            }
+        } else if (inst.player && !inst.path.empty() && (inst.wanted_number != inst.played_number || inst.replay)) {
             // The simulation's sequence (or, asked for none or for ACT_IDLE,
             // an idle picked by weight).
             inst.played_number = inst.wanted_number;

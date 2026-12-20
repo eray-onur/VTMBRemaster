@@ -92,11 +92,19 @@ Hull 13 in the maps' node graphs: a link is the pathfinder's when the NPC's capa
 
 ### Its death
 
-**A runner is always blown apart.** `CBaseCombatCharacter::OnTakeDamage` (`0x1032ef60`) kills a character through `Event_Killed` (its outputs, the act), then asks the class's `ShouldGib` (vtable `0x63c`, at `0x1032f198`). The runner's says yes, always (`0x103c3040`). So `Event_Gibbed` (`CAI_BaseNPC`, `0x102658f0`) runs in place of `Event_Dying`, which is what makes a corpse. It calls `CorpseGib` (`0x10327a90`): a head gib (`models/gibs/hgibs.mdl`) thrown from 64 units up, the template's `DeathGib` (`TzimisceCreation3`: `models/gibs/hgibs_TZ3_Runner.mdl`, `GibsCollide 0`) placed where it stood and broken at once into the pieces its `.phy` lists (`runner_head`, its arms, its torso), one time in twenty a severed arm to pick up. Then the runner is removed. There is no body, so its template's `Has_Burning_Death` never comes into play, and nothing burns.
+**A runner is always blown apart.** `CBaseCombatCharacter::OnTakeDamage` (`0x1032ef60`) kills a character through `Event_Killed` (its outputs, the act), then asks the class's `ShouldGib` (vtable `0x63c`, at `0x1032f198`). The runner's says yes, always (`0x103c3040`). So `Event_Gibbed` (`CAI_BaseNPC`, `0x102658f0`) runs in place of `Event_Dying`, which is what makes a corpse. It calls `CorpseGib` (`0x10327a90`): a head gib (`models/gibs/hgibs.mdl`) thrown from 64 units up, the template's `DeathGib` (`TzimisceCreation3`: `models/gibs/hgibs_TZ3_Runner.mdl`, `GibsCollide 0`) placed where it stood and broken at once into the pieces its `.phy` lists (`runner_l_arm`, `runner_l_arm01`, `runner_r_arm`, `runner_head`: no torso), one time in twenty a severed arm to pick up. No corpse is made, so its template's `Has_Burning_Death` never comes into play, and nothing burns.
+
+Its gibs are explosive (`HasExplosiveGibs`, vtable `0x638`, `0x10348a60`: yes for every class), so `Event_Gibbed` does not remove the runner. Instead:
+1. `CreateSecondaryDiscParticles` (`0x100544f0`) by the character's `+0xfd0`, which is 2 for every class but `npc_VGargoyle` (3, nothing played). Type 2 sets the misc flag `Allow_Thaum_Exp` and plays the table's third entry (`0x1053e4c8`): a `disc_particle` of `D_Thaum_Bld_Cauldron_Explode_Tgt_Emitter` at `Bip01 Spine2` (attach type 2), for 5 s. That is Blood Boil's burst: a red spray, ten blood clouds, and 400 drops that stain the walls and floor ([disciplines.md](disciplines.md#blood-boil)).
+2. Its `UpdateOnRemove` (vtable `0x134`).
+3. `CorpseFade` (`0x10326040`). The body stops where it is, frozen in its pose (`StopAnimation`), with no motion, and stops nothing. After 10 s it fades out (`SUB_StartFadeOut`, `0x102695d0`; `SUB_FadeOut`, `0x10269960`): its alpha drops by 7 every tenth of a second, goes to 0 once it is 7 or less (3.6 s), and the body is removed 0.2 s later.
+
+So the head and arms fly off in a cloud of blood while what is left of the body stands frozen, then fades.
 
 The base's `ShouldGib` says no (`0x1014fa30`), and the other Tzimisce creations keep it. Any NPC is blown apart the same way when the killing damage carries `DMG_ALWAYSGIB` (`0x2000`) without `DMG_NEVERGIB` (`0x1000`, `0x1032f1b5`).
 
-OpenBL: `sim::gibs_on_death` holds the rule, and `World::die` blows the NPC apart (`sim::gib_corpse`, as for zombies and Blood Boil) in place of the body, its burning and its loot. Until 2026-12-19 a runner fell limp and burned to a skeleton like any Kindred. Test: `tests/test_runners.cpp`.
+OpenBL: `sim::gibs_on_death` holds the rule, and `World::die` blows the NPC apart (`sim::gib_corpse`, as for zombies and Blood Boil) in place of the body, its burning and its loot. It asks for the burst (`World::take_bone_particles`, which the viewer plays at the bone) and fades the body (`Npc::corpse_fade`: drawn at `Npc::alpha`, frozen through `EntityState::frozen`, never a ragdoll). Until 2026-12-19 a runner fell limp and burned to a skeleton like any Kindred. Until 2026-12-20 it was removed as it was blown apart, with no burst. Test: `tests/test_runners.cpp`.
+- *Not modelled:* the troika's `UpdateOnRemove` here (OpenBL's squads and followers already let the dead go).
 
 ## Damage and death
 

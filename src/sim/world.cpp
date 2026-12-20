@@ -1428,10 +1428,29 @@ void World::die(EntityId id, Entity& entity, const Character& character, EntityI
     }
     const EntityId dropped = drop_weapon(id);
     if (gibbed) {
-        // Event_Gibbed (CAI_BaseNPC, 0x102658f0): CorpseGib, then the NPC
-        // removed; no corpse is made, so none burns (CreateCorpse is
-        // Event_Dying's) and none keeps loot.
-        gib_corpse(*this, id);
+        // Event_Gibbed (CAI_BaseNPC, 0x102658f0): CorpseGib; no corpse is
+        // made, so none burns (CreateCorpse is Event_Dying's) and none
+        // keeps loot. Its gibs are explosive (HasExplosiveGibs, 0x10348a60:
+        // every class), so it is not removed:
+        gib_corpse(*this, id, false);
+        // CreateSecondaryDiscParticles (0x100544f0) by its +0xfd0, which is
+        // 2 (0x103272a6) but for npc_VGargoyle's 3 (0x10377aa9: none): misc
+        // flag Allow_Thaum_Exp, and the table's third entry (0x1053e4c8 +
+        // 72), a disc_particle of D_Thaum_Bld_Cauldron_Explode_Tgt_Emitter
+        // at Bip01 Spine2 (attach type 2), for 5 s (0x10054613).
+        if (!iequals(e->classname(), "npc_VGargoyle")) {
+            if (Character* mutable_character = this->character(id)) {
+                mutable_character->misc_flags |= 1u << 3; // Allow_Thaum_Exp.
+            }
+            bone_particles_.push_back({id, "D_Thaum_Bld_Cauldron_Explode_Tgt_Emitter", "Bip01 Spine2", 5.0f});
+        }
+        // Then its UpdateOnRemove (vtable 0x134; not modelled: its squad
+        // and its followers let it go as they do the dead) and CorpseFade.
+        if (Npc* npc = dynamic_cast<Npc*>(e)) {
+            npc->corpse_fade(*this);
+        } else {
+            remove(id);
+        }
         return;
     }
     if (Npc* npc = dynamic_cast<Npc*>(e)) {

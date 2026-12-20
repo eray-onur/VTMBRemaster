@@ -503,6 +503,16 @@ public:
         attached_particles_.push_back({key, kNoEntity, {}, true, linger});
     }
     std::vector<AttachedParticle> take_attached_particles() { return std::exchange(attached_particles_, {}); }
+    // A discipline particle on a character's bone (CDisciplineParticle::
+    // Create, 0x10050ba5, attach type 2: the bone as one point), playing
+    // `seconds` then stopping, what it gave off finishing. Until taken.
+    struct BoneParticle {
+        EntityId entity = kNoEntity;
+        std::string particle;
+        std::string bone;
+        float seconds = 5.0f;
+    };
+    std::vector<BoneParticle> take_bone_particles() { return std::exchange(bone_particles_, {}); }
     // A params_explosion set off at `origin` by `inflictor`
     // (docs/scripting/physics.md#params_explosion): its light, damage,
     // particles, shake and sound as its spawnflags choose. False if `params`
@@ -1294,6 +1304,7 @@ private:
     std::vector<Shake> shakes_;
     std::vector<ExplosionEffect> explosion_effects_;
     std::vector<AttachedParticle> attached_particles_;
+    std::vector<BoneParticle> bone_particles_;
     std::uint32_t attached_particle_key_ = 0;
     std::vector<EntityId> model_changes_;
     // How its map pose turns it (none for a brush entity's model).

@@ -285,7 +285,8 @@ TEST_CASE("Runners integration: a dead runner falls limp in one piece") {
     }
 }
 
-TEST_CASE("Runners integration: a runner killed is blown apart into its template's gibs, no body left to burn") {
+TEST_CASE("Runners integration: a runner killed is blown apart into its template's gibs and a blood burst; its "
+          "body, frozen and burning not, fades out from 10 s") {
     const auto dir = test::game_dir();
     if (!dir) {
         return;
@@ -305,9 +306,28 @@ TEST_CASE("Runners integration: a runner killed is blown apart into its template
     CHECK(m.world.character(runner)->burning_death); // Has_Burning_Death 1, which the gibs pass over.
     (void)m.world.take_burnings();
     const sim::EntityId before = static_cast<sim::EntityId>(m.world.entity_count());
+    (void)m.world.take_bone_particles();
     REQUIRE(m.world.hurt_npc(runner, 10000.0f, 0, sim::kNoEntity));
     m.world.advance(0.05);
-    CHECK(m.world.entity(runner)->removed());
+    // Event_Gibbed's explosive gibs: the burst at its spine for 5 s, and
+    // CorpseFade: the body kept, whole until 10 s, then fading.
+    const std::vector<sim::World::BoneParticle> bursts = m.world.take_bone_particles();
+    REQUIRE(bursts.size() == 1);
+    CHECK(bursts[0].entity == runner);
+    CHECK(bursts[0].particle == "D_Thaum_Bld_Cauldron_Explode_Tgt_Emitter");
+    CHECK(bursts[0].bone == "Bip01 Spine2");
+    CHECK(bursts[0].seconds == doctest::Approx(5.0f));
+    CHECK((m.world.character(runner)->misc_flags & (1u << 3)) != 0); // Allow_Thaum_Exp.
+    const auto* body = dynamic_cast<const sim::Npc*>(m.world.entity(runner));
+    REQUIRE(body);
+    CHECK_FALSE(body->removed());
+    REQUIRE(body->corpse_fade_start() >= 0);
+    const double faded = body->corpse_fade_start();
+    CHECK(body->alpha(faded + 9.9) == doctest::Approx(1.0f));
+    CHECK(body->alpha(faded + 10.0) == doctest::Approx(248.0f / 255.0f));
+    CHECK(body->alpha(faded + 10.15) == doctest::Approx(241.0f / 255.0f));
+    CHECK(body->alpha(faded + 13.55) == doctest::Approx(3.0f / 255.0f));
+    CHECK(body->alpha(faded + 13.65) == doctest::Approx(0.0f));
     CHECK(m.world.take_burnings().empty());
     // The template's DeathGib, hgibs_TZ3_Runner.mdl, broken into the pieces
     // its .phy lists (runner_head, runner_l_arm, ...), and the head gib.
@@ -323,6 +343,13 @@ TEST_CASE("Runners integration: a runner killed is blown apart into its template
     }
     CHECK(pieces >= 3);
     CHECK(heads == 1);
+    // Removed 0.2 s after its alpha reaches 0 (13.8 s).
+    for (int i = 0; i < 134 && !body->removed(); ++i) {
+        m.world.advance(0.1);
+    }
+    CHECK_FALSE(body->removed());
+    m.world.advance(0.5);
+    CHECK(body->removed());
 }
 
 TEST_CASE("Runners integration: low eyes and a low body; grown back on a pipe's curved floor") {

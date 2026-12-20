@@ -3063,6 +3063,9 @@ public:
                 states[i].skin = e->skin();
                 states[i].body = e->body();
                 states[i].alpha = e->alpha(simulation_->time());
+                if (const auto* npc = dynamic_cast<const sim::Npc*>(e); npc && npc->corpse_fade_start() >= 0) {
+                    states[i].frozen = true; // CorpseFade's StopAnimation.
+                }
                 // A boss changing shape: it and its double, until the change is over.
                 if (const auto* boss = sim::npc_character_class(e->classname()) ? dynamic_cast<const sim::Npc*>(e) : nullptr;
                     boss && !e->removed() && boss->transform_start() >= 0 && !boss->transform_double()) {
@@ -4650,7 +4653,9 @@ private:
         // werewolf, Ming Xiao and her tentacles.
         for (const sim::EntityId id : simulation_->take_deaths()) {
             const sim::Entity* e = simulation_->entity(id);
+            const auto* fading = dynamic_cast<const sim::Npc*>(e);
             if (!e || e->removed() || dying_.contains(id) || ragdolls_.contains(id) ||
+                (fading && fading->corpse_fade_start() >= 0) || // Blown apart: frozen as it was (World::die).
                 sim::zombie_class(e->classname()) || sim::werewolf_class(e->classname()) ||
                 sim::ming_xiao_class(e->classname()) || sim::ming_xiao_tentacle_class(e->classname())) {
                 continue;
@@ -6353,6 +6358,14 @@ private:
                                                       time + linger});
             ending_effects_.back().fixed = a.last;
         };
+        // Discipline particles on a bone (a body blown apart: World::die),
+        // stopped after their time, what they gave off finishing.
+        for (const sim::World::BoneParticle& b : simulation_->take_bone_particles()) {
+            if (auto started = start_effect(b.particle, static_cast<std::int32_t>(b.entity), b.bone, false, {},
+                                            time + b.seconds, CharacterEffect::Screen::No, CharacterEffect::Fit::Bone)) {
+                timed_effects_.push_back(std::move(*started));
+            }
+        }
         for (const sim::World::AttachedParticle& a : simulation_->take_attached_particles()) {
             if (a.detach) {
                 if (const auto it = attached_effects_.find(a.key); it != attached_effects_.end()) {

@@ -63,8 +63,9 @@ int zombie_ai_from_name(std::string_view name);
 // flesh thrown from its head (25 s), its template's DeathGib model
 // (models/gibs/hgibs.mdl) broken at once into the pieces its .phy lists
 // (jaw, arms, leg, skull, torso), one time in twenty a severed arm to pick
-// up; the character itself removed.
-void gib_corpse(World& world, std::uint32_t id);
+// up; the character itself removed (unless `remove` is false: Event_Gibbed's
+// explosive gibs leave the body to fade, World::die).
+void gib_corpse(World& world, std::uint32_t id, bool remove = true);
 
 // Whether an NPC killed by damage of these bits is blown apart in place of
 // dying (CBaseCombatCharacter::OnTakeDamage, 0x1032f18e: after Event_Killed,

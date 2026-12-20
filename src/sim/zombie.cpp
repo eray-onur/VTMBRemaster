@@ -37,7 +37,7 @@ bool gibs_on_death(std::string_view classname, int bits) {
     return (bits & damage_bits::AlwaysGib) && !(bits & damage_bits::NeverGib);
 }
 
-void gib_corpse(World& world, std::uint32_t zombie) {
+void gib_corpse(World& world, std::uint32_t zombie, bool remove) {
     Entity* e = world.entity(zombie);
     if (!e || e->removed()) {
         return;
@@ -95,7 +95,9 @@ void gib_corpse(World& world, std::uint32_t zombie) {
             world.create({{"classname", "item_w_severed_arm"}, {"origin", origin_text}, {"angles", angles_text}});
         world.spawn(arm);
     }
-    world.remove(zombie);
+    if (remove) {
+        world.remove(zombie);
+    }
 }
 
 ZombieGrabRules ZombieGrabRules::from_rules_txt(const formats::KvDocument& doc) {

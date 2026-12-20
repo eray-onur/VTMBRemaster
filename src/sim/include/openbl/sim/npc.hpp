@@ -54,6 +54,15 @@ public:
     const std::vector<std::string>& loot() const { return loot_; }
 
     bool can_use() const override { return !loot_.empty() || Entity::can_use(); }
+    // CorpseFade (CBaseCombatCharacter, 0x10326040), as Event_Gibbed
+    // (0x102658f0) leaves a body blown apart into explosive gibs: it stops
+    // where it is, frozen in its pose (StopAnimation), stops nothing, and
+    // fades out from 10 s on (SUB_StartFadeOut, 0x102695d0; SUB_FadeOut,
+    // 0x10269960: its alpha 7 less every 0.1 s, once 7 or less 0, and
+    // removed 0.2 s later). corpse_fade_start: when it began; -1 never.
+    void corpse_fade(World& world);
+    double corpse_fade_start() const { return corpse_fade_; }
+    float alpha(double time) const override;
     float use_radius() const override { return loot_.empty() ? Entity::use_radius() : 32.0f; }
     formats::Vec3 use_point() const override;
     // Looting the body: the loot screen (World::request_loot).
@@ -144,6 +153,8 @@ public:
     // double (transform_partner(); of the two, transform_double() says
     // which this is) fade one into the other.
     static constexpr double kTransformTime = 2.0;
+    // SUB_StartFadeOut's wait before a corpse fades (corpse_fade).
+    static constexpr double kCorpseFadeDelay = 10.0;
     // What it changes into (CNPC_VVampireBoss +0x6680): its MorphModel, or
     // for npc_VSabbatLeader his beast's (set by his NPCInit, 0x103a6db8), for
     // npc_VMingXiao her monster's (her change's start, 0x1039a750).
@@ -268,6 +279,7 @@ private:
     mutable bool boss_resolved_ = false;
     mutable EntityId boss_ = kNoEntity;
     double transform_start_ = -1;
+    double corpse_fade_ = -1;
     EntityId transform_partner_ = kNoEntity;
     bool transform_double_ = false;
     bool ming_transformed_ = false;

@@ -612,9 +612,33 @@ void Npc::make_not_oblivious(World& world) {
     world.touch();
 }
 
+void Npc::corpse_fade(World& world) {
+    if (corpse_fade_ >= 0) {
+        return;
+    }
+    corpse_fade_ = world.time();
+    // SUB_FadeOut's last think at 10 + 3.6 s (alpha 255 down by 7 a tenth
+    // of a second: 37 thinks), SUB_Remove 0.2 s after.
+    world.queue_input("!self", "Kill", "", kCorpseFadeDelay + 3.6 + 0.2, kNoEntity, id());
+    world.touch();
+}
+
+float Npc::alpha(double time) const {
+    if (corpse_fade_ < 0 || time < corpse_fade_ + kCorpseFadeDelay) {
+        return Entity::alpha(time);
+    }
+    // Thinks done: one at the start, then one a tenth of a second.
+    const int n = static_cast<int>(std::floor((time - corpse_fade_ - kCorpseFadeDelay) / 0.1 + 1e-6)) + 1;
+    const int a = n <= 36 ? 255 - 7 * n : 0;
+    return static_cast<float>(a) / 255.0f;
+}
+
 void Npc::save_state(formats::KvNode& out) const {
     Entity::save_state(out);
     formats::add_value(out, "settled", "1");
+    if (corpse_fade_ >= 0) {
+        formats::add_number(out, "corpse_fade", corpse_fade_);
+    }
     if (transform_start_ >= 0) {
         formats::add_number(out, "transform_start", transform_start_);
         formats::add_number(out, "transform_partner", transform_partner_);
@@ -744,6 +768,7 @@ void Npc::load_state(World& world, const formats::KvNode& in) {
     Entity::load_state(world, in);
     boss_resolved_ = false; // Its boss found again by name (Restore).
     transform_start_ = in.find("transform_start") ? formats::number_of(in, "transform_start") : -1;
+    corpse_fade_ = in.find("corpse_fade") ? formats::number_of(in, "corpse_fade") : -1;
     transform_partner_ = transform_start_ >= 0 ? static_cast<EntityId>(formats::number_of(in, "transform_partner")) : kNoEntity;
     transform_double_ = formats::value_of(in, "transform_double") == "1";
     ming_transformed_ = formats::value_of(in, "ming_transformed") == "1";
