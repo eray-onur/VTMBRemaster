@@ -446,6 +446,7 @@ void NpcCombat::reset(std::optional<NavGraph> graph) {
     unarmed_.clear();
     bullets_.clear();
     balls_.clear();
+    landed_.clear();
     bursts_.clear();
     tracers_.clear();
     shooters_.clear();
@@ -1052,6 +1053,11 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             if (wall.fraction < 1.0f && !wall.start_solid) {
                 world_hits_.push_back({b.attacker, wall});
                 // A pellet's share, as each projectile carries.
+                if (b.weapon_projectile) {
+                    landed_.push_back({b.number, b.attacker,
+                                       wall.entity > 0 ? static_cast<sim::EntityId>(wall.entity) : sim::kNoEntity,
+                                       wall.end, b.direction, b.model, b.particles});
+                }
                 shoot_thing(world, b.attacker, static_cast<sim::EntityId>(std::max(wall.entity, 0)), b.share,
                             {b.position, wall.end});
             }
@@ -1732,11 +1738,12 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, si
         // pellet its own, with its share: FireBullets' projectiles). Its
         // speed over the player's Celerity's divisor (0x10268b23: 1 below
         // level 3), the projectile weapons' too.
-        if (f.fires_projectile || slow_bullets_ > 0) {
+        // (Only with a projectile_model: FireBullets, 0x10268b52.)
+        if ((f.fires_projectile || slow_bullets_ > 0) && !f.projectile_model.empty()) {
             const float divisor = std::max(slow_bullets_, 1.0f);
             bullets_.push_back({++bullet_number_, id, muzzle, dir, f.projectile_velocity / divisor,
                                 std::max(f.range, len * 2 + 64), f.projectile_particles, victim, share,
-                                f.projectile_model});
+                                f.projectile_model, f.fires_projectile});
             continue;
         }
         // Against the player's box, unless the world is in the way first

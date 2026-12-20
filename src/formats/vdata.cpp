@@ -359,11 +359,16 @@ ItemDef parse_item_def(const KvDocument& doc) {
         if (const KvNode* k = root.find("projectile_velocity"); k && !k->is_block) {
             d.projectile_velocity = static_cast<float>(std::atof(k->value.c_str()));
         }
-        if (const KvNode* k = root.find("projectile_model"); k && !k->is_block && !k->value.empty()) {
+        // (KeyValues::GetString: the default only for a key not given, so
+        // the crossbow's empty projectile_particles is no trail; 0x1025a4bf.)
+        if (const KvNode* k = root.find("projectile_model"); k && !k->is_block) {
             d.projectile_model = k->value;
         }
-        if (const KvNode* k = root.find("projectile_particles"); k && !k->is_block && !k->value.empty()) {
+        if (const KvNode* k = root.find("projectile_particles"); k && !k->is_block) {
             d.projectile_particles = k->value;
+        }
+        if (const KvNode* k = root.find("projectile_sticks"); k && !k->is_block) {
+            d.projectile_sticks = std::atoi(k->value.c_str()) != 0;
         }
         each_block(root, "Activation", [&](const KvNode& a) {
             d.activations.push_back(fields(&a));

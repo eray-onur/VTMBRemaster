@@ -324,7 +324,10 @@ struct ItemDef {
     bool fires_projectile = false;
     float projectile_velocity = 1000;
     std::string projectile_model = "models/weapons/projectile/bullet01.mdl";
-    std::string projectile_particles = "BulletTrail_Emitter";
+    std::string projectile_particles = "BulletTrail_Emitter"; // Empty when the item says "" (the crossbow).
+    // projectile_sticks (0x1025a42b): its projectile stays where it hits
+    // (the throwing star, Ming Xiao's spit; not the crossbows).
+    bool projectile_sticks = false;
     // A scoped gun's Scope_Ranges ("0, 5": the fovs its Zoom_Out_Loop
     // cycles through, 0 the view's own; at most 5, vampire.dll 0x1025ab68)
     // and its ZoomSway keys, with vampire.dll's defaults (0x1025a157): the

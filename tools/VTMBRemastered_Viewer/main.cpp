@@ -1152,6 +1152,7 @@ public:
         simulation_ = &session.world();
         npc_combat_.reset(game::NavGraph::load(gfs_, session.map()));
         player_bolts_.clear();
+        stuck_bolts_.clear();
         muzzle_shots_.clear();
         dynamic_lights_.clear();
         npc_reactions_.reset(npc_combat_.graph());
@@ -6083,13 +6084,19 @@ private:
             flying.insert(b.number);
             auto it = bullet_trails_.find(b.number);
             if (it == bullet_trails_.end()) {
-                const auto index = particles_->add(b.particles, b.position);
+                const auto index = b.particles.empty() ? std::nullopt : particles_->add(b.particles, b.position);
                 if (!index) {
                     continue;
                 }
                 it = bullet_trails_.emplace(b.number, *index).first;
             }
             particles_->place(it->second, b.position, {});
+        }
+        for (const StuckBolt& b : stuck_bolts_) {
+            flying.insert(b.number);
+            if (const auto it = bullet_trails_.find(b.number); it != bullet_trails_.end()) {
+                particles_->place(it->second, b.position, {});
+            }
         }
         for (const PlayerBolt& b : player_bolts_) {
             flying.insert(b.number);
@@ -6103,9 +6110,16 @@ private:
             }
             particles_->place(it->second, b.position, {});
         }
+        // A projectile gone: its trail gives off no more, and what it gave
+        // off lives out its 10 s (CVampireProjectile's removal, 0x101ee7d0).
         for (auto it = bullet_trails_.begin(); it != bullet_trails_.end();) {
             if (!flying.contains(it->first)) {
-                particles_->remove(it->second);
+                particles_->stop(it->second);
+                CharacterEffect fx;
+                fx.index = it->second;
+                fx.until = time + 10.0f;
+                fx.fixed = std::array<float, 3>{0, 0, 0}; // (Where it was left.)
+                ending_effects_.push_back(std::move(fx));
                 it = bullet_trails_.erase(it);
             } else {
                 ++it;
@@ -6183,6 +6197,9 @@ private:
                 flying[b.model].emplace_back(b.position, b.direction);
             }
             for (const PlayerBolt& b : player_bolts_) {
+                flying[b.model].emplace_back(b.position, b.direction);
+            }
+            for (const StuckBolt& b : stuck_bolts_) {
                 flying[b.model].emplace_back(b.position, b.direction);
             }
             if (!tzimisce_headclaw_.bolts().empty() && simulation_->rules()) {
@@ -7948,6 +7965,13 @@ private:
             if (here) {
                 std::cout << "bolt ";
                 resolve_shot(player, {p}, 1.0f / b.share, b.weapon, b.gun, b.knockback, b.skill, false);
+                // Stuck where it met the world, a prop or an NPC's hitbox.
+                if (p.victim && p.bone >= 0) {
+                    stick_bolt(b.number, b.model, b.particles, met, b.direction, p.id, p.bone);
+                } else if (!p.victim) {
+                    stick_bolt(b.number, b.model, b.particles, met, b.direction,
+                               p.t.entity > 0 && p.e ? p.id : sim::kNoEntity, -1);
+                }
                 it = player_bolts_.erase(it);
                 continue;
             }
@@ -7957,6 +7981,128 @@ private:
             }
             for (int k = 0; k < 3; ++k) {
                 b.position[k] += b.direction[k] * step;
+            }
+            ++it;
+        }
+    }
+    // Projectiles left where they hit (docs/scripting/melee.md#stuck-projectiles).
+    // The original's sticking (CVampireProjectile's touch, 0x101eec30, for an
+    // item with projectile_sticks): in the world it stays 15 s, in an entity
+    // 75 s, and for its last 5 s it falls (MOVETYPE_FLYGRAVITY, 0x101ee850);
+    // its trail gives off until it is gone. *OpenBL's:* every projectile
+    // weapon's bolt sticks (the crossbows' items say 0), and one in a
+    // character stays on its body when it dies (the original removes it then,
+    // IsAlive, 0x101ee935).
+    static constexpr float kStuckInWorld = 15.0f, kStuckInEntity = 75.0f, kStuckFalls = 5.0f;
+    static constexpr float kStuckOut = 7.0f; // How far back of the hit its origin stays (3 of bolt.mdl's 10 in).
+    struct StuckBolt {
+        std::uint32_t number = 0; // Its flight's (its trail's).
+        std::string model, particles;
+        sim::EntityId host = sim::kNoEntity; // The prop or NPC it is in; kNoEntity: the world.
+        std::int32_t bone = -1;              // An NPC's bone it is in.
+        formats::Vec3 local{}, local_dir{};  // Where, in the host's frame (the bone's, the prop's from its map pose).
+        formats::Vec3 position{}, direction{};
+        float until = 0;                     // fight_clock_ it goes.
+        bool falling = false, landed = false;
+        float fall_speed = 0;
+    };
+    std::vector<StuckBolt> stuck_bolts_;
+    // A host's frame now: an NPC's bone (as drawn), a prop's motion from its
+    // map pose; nothing if it is gone.
+    std::optional<sim::Transform> host_frame(sim::EntityId host, std::int32_t bone) const {
+        const sim::Entity* e = simulation_->entity(host);
+        if (!e || e->removed() || e->hidden()) {
+            return std::nullopt;
+        }
+        if (bone >= 0) {
+            const auto bones = characters_ ? characters_->bone_pose(static_cast<std::int32_t>(host)) : std::nullopt;
+            if (!bones || static_cast<std::size_t>(bone) >= bones->size()) {
+                return std::nullopt;
+            }
+            const formats::MdlMatrix& m = (*bones)[static_cast<std::size_t>(bone)];
+            sim::Transform t;
+            t.rotation = {m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2], m[2][0], m[2][1], m[2][2]};
+            t.translation = {m[0][3], m[1][3], m[2][3]};
+            return t;
+        }
+        return simulation_->drawn_transform(host).value_or(sim::Transform{});
+    }
+    static formats::Vec3 frame_in(const sim::Transform& t, const formats::Vec3& p, bool point) {
+        const formats::Vec3 d = point ? formats::Vec3{p[0] - t.translation[0], p[1] - t.translation[1],
+                                                       p[2] - t.translation[2]}
+                                      : p;
+        const auto& r = t.rotation; // (Its inverse: the transpose.)
+        return {r[0] * d[0] + r[3] * d[1] + r[6] * d[2], r[1] * d[0] + r[4] * d[1] + r[7] * d[2],
+                r[2] * d[0] + r[5] * d[1] + r[8] * d[2]};
+    }
+    static formats::Vec3 frame_out(const sim::Transform& t, const formats::Vec3& p, bool point) {
+        const auto& r = t.rotation;
+        formats::Vec3 o{r[0] * p[0] + r[1] * p[1] + r[2] * p[2], r[3] * p[0] + r[4] * p[1] + r[5] * p[2],
+                        r[6] * p[0] + r[7] * p[1] + r[8] * p[2]};
+        if (point) {
+            for (int k = 0; k < 3; ++k) {
+                o[k] += t.translation[k];
+            }
+        }
+        return o;
+    }
+    void stick_bolt(std::uint32_t number, const std::string& model, const std::string& particles,
+                    const formats::Vec3& at, const formats::Vec3& dir, sim::EntityId host, std::int32_t bone) {
+        StuckBolt s;
+        s.number = number;
+        s.model = model;
+        s.particles = particles;
+        // Its tip in what it struck: the model's origin is its tail
+        // (bolt.mdl runs 10 units forward of it), so it is set back by
+        // kStuckOut along its flight (*OpenBL's*: the original's projectile
+        // stops with its origin, its tail, at the surface).
+        s.position = {at[0] - dir[0] * kStuckOut, at[1] - dir[1] * kStuckOut, at[2] - dir[2] * kStuckOut};
+        s.direction = dir;
+        s.until = fight_clock_ + (host == sim::kNoEntity ? kStuckInWorld : kStuckInEntity);
+        if (host != sim::kNoEntity) {
+            const auto frame = host_frame(host, bone);
+            if (!frame) {
+                return; // (Gone with what it struck: a bottle broken.)
+            }
+            s.host = host;
+            s.bone = bone;
+            s.local = frame_in(*frame, s.position, true);
+            s.local_dir = frame_in(*frame, dir, false);
+        }
+        stuck_bolts_.push_back(std::move(s));
+    }
+    void update_stuck_bolts(float dt) {
+        for (auto it = stuck_bolts_.begin(); it != stuck_bolts_.end();) {
+            StuckBolt& s = *it;
+            if (fight_clock_ >= s.until) {
+                it = stuck_bolts_.erase(it);
+                continue;
+            }
+            if (!s.falling && s.host != sim::kNoEntity) {
+                const auto frame = host_frame(s.host, s.bone);
+                if (!frame) {
+                    it = stuck_bolts_.erase(it); // Its host gone (a prop broken, a body removed).
+                    continue;
+                }
+                s.position = frame_out(*frame, s.local, true);
+                s.direction = frame_out(*frame, s.local_dir, false);
+            }
+            // Its last seconds: it drops (sv_gravity's 800), to the floor.
+            if (!s.falling && fight_clock_ >= s.until - kStuckFalls) {
+                s.falling = true;
+                // (Drawn clear of what it was in, its tip out: OpenBL's.)
+                const float out = 10.0f - kStuckOut;
+                for (int k = 0; k < 3; ++k) {
+                    s.position[k] -= s.direction[k] * out;
+                }
+            }
+            if (s.falling && !s.landed) {
+                s.fall_speed += 800.0f * dt;
+                const formats::Vec3 to{s.position[0], s.position[1], s.position[2] - s.fall_speed * dt};
+                const sim::Trace t = simulation_->trace(s.position, to, {0, 0, 0}, {0, 0, 0},
+                                                        sim::contents::Solid | sim::contents::Moveable, sim::kNoEntity);
+                s.position = t.start_solid ? s.position : t.end;
+                s.landed = t.fraction < 1.0f || t.start_solid;
             }
             ++it;
         }
@@ -8618,6 +8764,10 @@ private:
             // The player's bolts on their way (the world's clock, slowed
             // with it).
             update_player_bolts(*player, bolt_dt);
+            for (game::NpcCombat::Landed& l : npc_combat_.take_landed()) {
+                stick_bolt(l.number, l.model, l.particles, l.position, l.direction, l.entity, -1);
+            }
+            update_stuck_bolts(bolt_dt);
             // Celerity 3 and up: others' bullets fly where the player can see
             // them, slower (docs/scripting/disciplines.md#celerity).
             static constexpr float kSlowBullets[6] = {0, 0, 0, 1.1f, 1.3f, 1.5f};

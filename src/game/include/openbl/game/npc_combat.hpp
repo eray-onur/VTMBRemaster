@@ -271,6 +271,7 @@ public:
         sim::EntityId victim = sim::kNoEntity; // Whom it was fired at (kNoEntity: the player).
         float share = 1.0f; // One over its volley's pellets (FireBullets' projectiles).
         std::string model;  // What is drawn of it (projectile_model: bullet01.mdl unless the gun says).
+        bool weapon_projectile = false; // Its gun fires projectiles (not a bullet Celerity slowed).
     };
     const std::vector<Bullet>& bullets() const { return bullets_; }
     // While the player's Celerity is 3 or more, others' bullets fly as
@@ -348,6 +349,18 @@ public:
         sim::Trace trace;
     };
     std::vector<WorldHit> take_world_hits() { return std::exchange(world_hits_, {}); }
+    // The projectile weapons' bolts that met the world or a prop since the
+    // last call, where they stopped (the viewer keeps them stuck there:
+    // docs/scripting/melee.md#stuck-projectiles). Not a bullet Celerity
+    // slowed, nor one that met a character.
+    struct Landed {
+        std::uint32_t number = 0; // The bullet's (its trail's).
+        sim::EntityId attacker = sim::kNoEntity;
+        sim::EntityId entity = sim::kNoEntity; // The prop met; kNoEntity: the world.
+        formats::Vec3 position{}, direction{};
+        std::string model, particles;
+    };
+    std::vector<Landed> take_landed() { return std::exchange(landed_, {}); }
     // A shot its animation fires (events 3030-3044, game::AnimEventAction::
     // WeaponFire) from an NPC this class does not fight with: a scripted
     // gunman's (the tutorial's raid). Its gun's attack_npc sound, and a
@@ -574,6 +587,7 @@ private:
         std::optional<formats::Vec3> passed;  // The way's last node passed (none: its first is ahead).
         NavGraph::Avoid avoid;                // What it found it could not walk, for a while.
         float avoid_until = 0;
+        std::optional<std::pair<formats::Vec3, formats::Vec3>> tried; // The last link it looked along.
         // Taking cover (docs/scripting/melee.md#taking-cover): its hint
         // (kNoEntity: none) and what it does there, a step of the original's
         // cover schedules at a time.
@@ -695,6 +709,7 @@ private:
     std::vector<std::array<formats::Vec3, 2>> tracers_;
     std::vector<sim::EntityId> shooters_;
     std::vector<WorldHit> world_hits_;
+    std::vector<Landed> landed_;
     std::vector<std::pair<sim::EntityId, Cue>> cues_;
     std::uint32_t ball_number_ = 0;
     float slow_bullets_ = 0;

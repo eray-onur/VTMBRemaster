@@ -1890,6 +1890,17 @@ TEST_CASE("Melee integration: under Celerity, bullets fly slowly enough to step 
         world.set_rules(&rules);
         world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
         world.start();
+    // The projectile's keys as KeyValues::GetString reads them: the
+    // default for a key not given, and an empty one as given (0x1025a4bf).
+    CHECK(rules.item_defs.at("item_w_thirtyeight").projectile_particles == "BulletTrail_Emitter");
+    CHECK(rules.item_defs.at("item_w_crossbow").projectile_particles.empty());
+    CHECK(rules.item_defs.at("item_w_crossbow_flaming").projectile_particles == "crossbow_flame_emitter");
+    CHECK(rules.item_defs.at("item_w_crossbow").projectile_model == "models/weapons/projectile/bolt.mdl");
+    // projectile_sticks: the throwing star and Ming Xiao's spit, not the crossbows.
+    CHECK(rules.item_defs.at("item_w_throwing_star").projectile_sticks);
+    CHECK(rules.item_defs.at("item_w_mingxiao_spit").projectile_sticks);
+    CHECK_FALSE(rules.item_defs.at("item_w_crossbow").projectile_sticks);
+    CHECK_FALSE(rules.item_defs.at("item_w_thirtyeight").projectile_sticks);
         sim::Player& player = world.spawn_player();
         world.advance(0.1);
         const sim::EntityId gun = world.find_by_name("thug_3").at(0);
