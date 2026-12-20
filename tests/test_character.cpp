@@ -4,6 +4,7 @@
 #include "openbl/sim/advancement.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/creation.hpp"
+#include "openbl/sim/damage.hpp"
 #include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
@@ -352,6 +353,68 @@ TEST_CASE("Armour: worn, its Armor_Rating and Dexterity, its body; kept in saves
     REQUIRE(d.wear("item_a_lt_cloth"));
     CHECK(d.current("Armor_Rating") == 0);
     CHECK(d.current("Dexterity") == dexterity);
+    CHECK(d.effects().size() == groups);
+}
+
+TEST_CASE("Occult items: each carried puts its equip effect in force; disciplines' and healing's percents") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    CHECK(rules.item_defs.at("item_p_occult_obfuscate").equip_effect == "Item (Occult Obfuscate)");
+    CHECK(rules.item_defs.at("item_p_gargoyle_talisman").equip_effect.empty());
+    CHECK(rules.equip_effects.contains("Item (Occult Long Durations)"));
+    Character c = Character::from_template(rules, "Player_Brujah", 1);
+    const std::size_t groups = c.effects().size();
+    const int dexterity = c.current("Dexterity");
+    CHECK(c.effect_percent("Duration", "Celerity") == 100);
+    // Carried: in force, once however often it is looked at.
+    ++c.items["item_p_occult_dexterity"];
+    ++c.items["item_p_occult_passive_durations"];
+    c.sync_equip_effects();
+    c.sync_equip_effects();
+    CHECK(c.effects().size() == groups + 2);
+    CHECK(c.current("Dexterity") == dexterity + 1);
+    CHECK(c.effect_percent("Duration", "Celerity") == 125);
+    CHECK(c.effect_percent("Damage", "Celerity") == 100);
+    // Celerity 1's 14 seconds made 17.5; renewed, Add_1's 14 made 17.5 too.
+    REQUIRE(activate_discipline(c, "Celerity") == Activation::Activated);
+    CHECK(c.discipline_time.at("Active_Celerity").remaining == doctest::Approx(17.5));
+    REQUIRE(activate_discipline(c, "Celerity") == Activation::Renewed);
+    CHECK(c.discipline_time.at("Active_Celerity").remaining == doctest::Approx(35));
+    end_discipline(c, "Celerity");
+    // The last effect on a trait decides: Long Durations' Obfuscate 125%,
+    // then Zharalketh's 140%; without Long Durations, Zharalketh's alone.
+    CHECK(c.effect_percent("Duration", "Obfuscate") == 125);
+    ++c.items["item_p_occult_obfuscate"];
+    c.sync_equip_effects();
+    CHECK(c.effect_percent("Duration", "Obfuscate") == 140);
+    // The Heal Rate item: the slow healing 80% as long.
+    c.set("Health", 10);
+    const double delay = heal_delay(c);
+    ++c.items["item_p_occult_heal_rate"];
+    c.sync_equip_effects();
+    CHECK(heal_delay(c) == doctest::Approx(delay * 0.8));
+    // Given up: gone with it.
+    c.items.erase("item_p_occult_dexterity");
+    c.items.erase("item_p_occult_heal_rate");
+    c.items.erase("item_p_occult_passive_durations");
+    c.sync_equip_effects();
+    CHECK(c.current("Dexterity") == dexterity);
+    CHECK(heal_delay(c) == doctest::Approx(delay));
+    CHECK(c.effect_percent("Duration", "Celerity") == 100);
+    CHECK(c.effect_percent("Duration", "Obfuscate") == 140);
+    // Kept in saves, not doubled when loaded and looked at again.
+    formats::KvNode saved;
+    c.save_state(saved);
+    Character d = Character::from_template(rules, "Player_Brujah", 1);
+    d.load_state(saved);
+    d.sync_equip_effects();
+    CHECK(std::count(d.effects().begin(), d.effects().end(), std::string("Item (Occult Obfuscate)")) == 1);
+    d.items.erase("item_p_occult_obfuscate");
+    d.sync_equip_effects();
     CHECK(d.effects().size() == groups);
 }
 

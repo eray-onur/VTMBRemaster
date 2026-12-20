@@ -304,6 +304,9 @@ struct ItemDef {
     // template's body (M_Body2, F_Body2) and the clan's inventory picture.
     // -1 for what is no armour.
     std::string wield_effect;
+    // An occult item's equip_effect: the group in force while it is carried
+    // ("Item (Occult Obfuscate)": Obfuscate's Duration 140%).
+    std::string equip_effect;
     int armor_index = -1;
     // A weapon's Activation blocks, as their leaf fields ("Tag" "Primary",
     // "BaseLethality" "8", "Dmg" "2 Bashing Close_Combat_Brawl DMG_FIST").

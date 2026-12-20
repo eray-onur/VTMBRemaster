@@ -328,6 +328,9 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
                     def.view_model.clear();
                 }
             }
+            if (!def.equip_effect.empty()) {
+                r.equip_effects.insert(def.equip_effect);
+            }
             r.item_defs.emplace(name, std::move(def));
         }
         if (!path.starts_with("vdata/system/") || !path.ends_with(".txt")) {
@@ -1183,6 +1186,56 @@ int Character::damage_mod(std::string_view trait) const {
         }
     }
     return sum;
+}
+
+int Character::effect_percent(std::string_view kind, std::string_view trait) const {
+    int percent = 100;
+    for (const std::string& name : effects_) {
+        const formats::TraitEffectGroup* g = rules_->trait_effect(name);
+        if (!g) {
+            continue;
+        }
+        for (const auto& e : g->effects) {
+            const std::string_view m = e.modifier;
+            if (!iequals(e.trait, trait) || m.size() <= kind.size() + 1 || m.back() != '%' ||
+                !iequals(m.substr(0, kind.size()), kind) || (m[kind.size()] != ' ' && m[kind.size()] != '\t')) {
+                continue;
+            }
+            percent = static_cast<int>(std::strtol(e.modifier.c_str() + kind.size(), nullptr, 10));
+        }
+    }
+    return percent;
+}
+
+void Character::sync_equip_effects() {
+    // Wanted: each carried item's group, once for each one carried.
+    std::map<std::string, int, ILess> wanted;
+    for (const auto& [item, count] : items) {
+        const auto def = rules_->item_defs.find(item);
+        if (count > 0 && def != rules_->item_defs.end() && !def->second.equip_effect.empty()) {
+            wanted[def->second.equip_effect] += count;
+        }
+    }
+    // In force: the equip groups among the effects (no other source names
+    // an "Item (Occult ...)" group).
+    std::map<std::string, int, ILess> held;
+    for (const std::string& e : effects_) {
+        if (rules_->equip_effects.contains(e)) {
+            ++held[e];
+        }
+    }
+    for (const auto& [group, count] : held) {
+        const auto w = wanted.find(group);
+        for (int k = w == wanted.end() ? 0 : w->second; k < count; ++k) {
+            remove_effect(group);
+        }
+    }
+    for (const auto& [group, count] : wanted) {
+        const auto h = held.find(group);
+        for (int k = h == held.end() ? 0 : h->second; k < count; ++k) {
+            add_effect(group);
+        }
+    }
 }
 
 void Character::apply_effects() {

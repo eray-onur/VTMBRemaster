@@ -438,6 +438,7 @@ ItemDef parse_item_def(const KvDocument& doc) {
             d.item_flags = std::atoi(k->value.c_str());
         }
         d.wield_effect = text(root, "wield_effect");
+        d.equip_effect = text(root, "equip_effect");
         if (d.type == "armor" || d.type.starts_with("armor ")) {
             // "hud/Inventory_Images/Armors/BrujahF/Brujah_F_A2": 2.
             const std::string& file = d.sprite;

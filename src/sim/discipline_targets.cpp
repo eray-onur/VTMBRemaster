@@ -400,13 +400,20 @@ void DisciplineHits::land(World& world, const formats::DisciplineTarget& power, 
     if (const formats::DisciplineBlock* on_interrupt = hit->block("OnInterrupt")) {
         h.interrupt_schedule = on_interrupt->field("AI_Schedule");
     }
+    // The caster's "Duration N%" and "Damage N%" on the power's discipline
+    // scale the hit's time (0x101dfc20 at 0x101dfce1) and its Dmg_Health
+    // (0x101de660 at 0x101de862): the Long Durations occult item's
+    // Presence 125%, the Daimonori's Thaumaturgy damage 138%.
+    const Character* by = character_of(world, caster);
+    const float duration_scale = by ? by->effect_percent("Duration", power.discipline) * 0.01f : 1.0f;
+    const float damage_scale = by ? by->effect_percent("Damage", power.discipline) * 0.01f : 1.0f;
     const std::string_view duration = hit->field("Duration");
-    const float seconds = duration.empty() ? 0.0f : roll_range(duration, rng_);
+    const float seconds = duration.empty() ? 0.0f : roll_range(duration, rng_) * duration_scale;
     h.until = seconds < 0 ? -1.0 : now + seconds;
     // The damage: a percent of the target's Max_Health, plain.
     Character* victim = character_of(world, id);
     if (const std::string_view dmg = hit->field("Dmg_Health"); !dmg.empty() && victim) {
-        const float percent = roll_range(dmg, rng_);
+        const float percent = roll_range(dmg, rng_) * damage_scale;
         h.damage = std::round(victim->current("Max_Health") * percent / 100.0f);
         if (h.damage > 0) {
             if (player && id == player->id()) {
@@ -739,9 +746,11 @@ float DisciplineHits::callback(World& world, EntityId target, std::string_view p
         return 0; // Over (or never): nothing (the hit's end forgets it).
     }
     const formats::DisciplineBlock* table = nullptr;
+    std::string_view discipline;
     for (const formats::DisciplineTarget& p : world.rules()->discipline_targets) {
         if (formats::iequals(p.internal_name, h->power)) {
             table = p.hit(h->table);
+            discipline = p.discipline;
             break;
         }
     }
@@ -752,7 +761,11 @@ float DisciplineHits::callback(World& world, EntityId target, std::string_view p
     }
     float damage = 0;
     if (const std::string_view dmg = on_callback->field("Dmg_Health"); !dmg.empty()) {
-        damage = std::round(victim->current("Max_Health") * roll_range(dmg, rng_) / 100.0f);
+        // The caster's "Damage N%" on the discipline, as the hit's (OpenBL's:
+        // the callback's own scaling was not traced).
+        const Character* by = character_of(world, h->caster);
+        const float scale = by ? by->effect_percent("Damage", discipline) * 0.01f : 1.0f;
+        damage = std::round(victim->current("Max_Health") * roll_range(dmg, rng_) * scale / 100.0f);
         if (damage > 0) {
             Player* player = world.player();
             if (player && target == player->id()) {

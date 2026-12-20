@@ -62,3 +62,25 @@ The player wears one of the five armours (code: `sim::Character::wear`, `armor`,
 - **What it does:** its `wield_effect` trait effect group is in force while it is worn (`traiteffects000.txt`): heavy clothing `Armor_Rating` +1; light leather +2 and `Dexterity` −1; heavy leather +3 and −1; body armour +4 and −2; light clothing has none. `Armor_Rating` is in the soak feats (`Soak_vs_Bashing` and `_Lethal`, the falling one halved; [damage.md](damage.md)), so a hit soaks that many dice more. The items' descriptions give other numbers (light leather "an armor rating of 3"); the effects are what counts.
 - **Its body:** the armour's index, the digit its sprite's name ends in (the item files: "For now, these need to be here to be 'correct' armor indexes for the code"): light clothing 0, heavy clothing 1, light leather 2, heavy leather 3, body armour 4. The player's model is the clan template's `M_Body<index>` or `F_Body<index>` (`clandoc000.txt`; 4 and 5 are armour 3's model). The same index picks the clan's inventory picture.
 - **From the start:** the starting kit's light clothing is worn. OpenBL's saves keep the armour worn; the original's give it by the player's `m_hActiveIArmor`, the slot of the armour item (−1 for none).
+
+## Occult items
+
+Each occult item (`item_p_occult_*`) names a trait effect group in its `equip_effect`, in force while it is carried (code: `sim::Character::sync_equip_effects`, run each frame by `Session::advance`; test: "Occult items: each carried puts its equip effect in force; disciplines' and healing's percents" in `tests/test_character.cpp`). The original applies the group in the item's `Equip` (`CBaseCombatWeapon`'s vt+0x4a8, `vampire.dll` `0x10252ea0`: the trait manager given the group's index, read with the item at `0x1025ac56`), which runs as the item is given, and takes it off as the item goes (vt+0x4ac, `0x10252a90`). Every item in the inventory is such a weapon, so carrying it is enough: there is no wearing or slot. The `occult_min` field asks for an Occult rating, a skill cut from the game: the powerup's `Equip` (`0x103e5f60`) sets the item's power bit (`occult_power`, by the `OccultGroups` names, into the owner's +0xe38) without looking at it, and the group goes on regardless.
+
+| Item | Group | What it does |
+|---|---|---|
+| `item_p_occult_blood_buff` | Item (Occult Blood Buff) | Blood Buff (`Corpus_Vampirus`) lasts 200% |
+| `item_p_occult_dexterity` | Item (Occult Dexterity) | `Dexterity` +1 |
+| `item_p_occult_dodge` | Item (Occult Dodge) | `Defensive_Maneuvers` +1 |
+| `item_p_occult_experience` | Item (Occult Experience) | nothing: the group is empty |
+| `item_p_occult_frenzy` | Item (Occult Frenzy) | `Frenzy_Check_Mod` +1 |
+| `item_p_occult_hacking` | Item (Occult Hacking) | `Computer` +1 |
+| `item_p_occult_heal_rate` | Item (Occult Heal Rate) | the slow healing's delay 80% ([damage.md](damage.md)) |
+| `item_p_occult_lockpicking` | Item (Occult LockPicking) | `Security` +1 |
+| `item_p_occult_obfuscate` (Zharalketh) | Item (Occult Obfuscate) | Obfuscate lasts 140% |
+| `item_p_occult_passive_durations` | Item (Occult Long Durations) | Celerity, Potence, Fortitude, Obfuscate, Presence, Protean and Auspex last 125% |
+| `item_p_occult_presence` | Item (Occult Presence) | `Soak_Pool` +1 |
+| `item_p_occult_strength` | Item (Occult Strength) | `Close_Combat_Melee` +1 |
+| `item_p_occult_thaum_damage` (Daimonori) | Item (Occult Thaumaturgy) | Thaumaturgy's `Dmg_Health` 138% |
+
+The `+N` modifiers work as any group's ([disciplines.md](disciplines.md#effects)); the percents are read where the time or damage is worked out, and two on one trait do not stack: the last in force counts (Long Durations then Zharalketh: Obfuscate 140%). `item_p_gargoyle_talisman` names no group, and `item_p_occult_regen` (the chalice) none either: its power bit (4) is the only one the game reads (`0x1032c5eb`), for its own regeneration, which is its action and not built (the inventory's [occult actions](../UI.md)). The other bits are set and read by nothing. OpenBL's saves keep the groups among the effects in force, and the first frame after loading matches them to the items carried.

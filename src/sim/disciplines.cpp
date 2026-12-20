@@ -123,6 +123,16 @@ double duration_of(const std::vector<float>& durations, int level) {
     return std::trunc(durations[static_cast<std::size_t>(std::clamp(level, 1, static_cast<int>(durations.size())) - 1)]);
 }
 
+// That time as the character's effects make it: a "Duration N%" on the
+// discipline (the occult items' Long Durations, Zharalketh's Obfuscate
+// 140%, the Blood Buff one's 200%) scales it, the last such effect alone
+// (the raise, 0x100d9220 at 0x100d92a1; renewing, 0x100d8830 at
+// 0x100d8f20: percent x seconds x 0.01, not whole any more).
+double duration_for(const Character& character, std::string_view discipline, double seconds) {
+    const int percent = character.effect_percent("Duration", discipline);
+    return percent == 100 ? seconds : percent * seconds * 0.01;
+}
+
 // Renewing passes this many blood points straight off the pool: three
 // for Blood Buff (its id, 4, hard-coded at 0x100d8d97), else one.
 int renew_cost(std::string_view discipline) {
@@ -170,7 +180,7 @@ Activation activate_discipline(Character& character, std::string_view discipline
         character.add("BloodPool", -cost);
         auto& time = character.discipline_time[name];
         if (time.remaining >= 0) {
-            time.remaining += duration_of(active->add_durations, now);
+            time.remaining += duration_for(character, def->internal_name, duration_of(active->add_durations, now));
             time.duration = time.remaining;
         }
         return Activation::Renewed;
@@ -205,7 +215,7 @@ Activation activate_discipline(Character& character, std::string_view discipline
     for (const std::string& e : effects_at(character, *active, level)) {
         character.add_effect(e);
     }
-    const double initial = duration_of(active->initial_durations, level);
+    const double initial = duration_for(character, def->internal_name, duration_of(active->initial_durations, level));
     int order = 0;
     for (const auto& [other, t] : character.discipline_time) {
         order = std::max(order, t.order);
@@ -299,7 +309,8 @@ void run_disciplines(Character& character, double seconds, bool allow_renewables
         if (allow_renewables && def && active && flag(*def, "Is_Renewable") && level > 0 &&
             character.current("BloodPool") >= 1) {
             character.add("BloodPool", -1);
-            const double initial = duration_of(active->initial_durations, std::min(2 * level, 5));
+            const double initial =
+                duration_for(character, def->internal_name, duration_of(active->initial_durations, std::min(2 * level, 5)));
             time.remaining = initial;
             time.duration = initial;
             character.discipline_restarts.push_back(name);

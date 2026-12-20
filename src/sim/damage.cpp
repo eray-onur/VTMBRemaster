@@ -398,6 +398,11 @@ double heal_delay(const Character& c) {
         return 15.0;
     }
     double delay = r.heal_rate;
+    // The time a "Duration N%" on VampHeal_Type makes of it (0x101e90f0,
+    // from 0x10324d7b): the Heal Rate occult item's 80% heals sooner.
+    if (const int percent = c.effect_percent("Duration", "VampHeal_Type"); percent != 100) {
+        delay = percent * delay * 0.01;
+    }
     if (c.current("Health_Aggravated_Dmg") > 0) {
         delay *= r.aggravated_heal_delay_percent * 0.01;
     }

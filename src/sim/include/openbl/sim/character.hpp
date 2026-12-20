@@ -128,6 +128,8 @@ struct Rules {
     std::set<std::string, ILess> item_names;
     // Each item's own file, by classname.
     std::map<std::string, formats::ItemDef, ILess> item_defs;
+    // The groups the items' equip_effect names (Character::sync_equip_effects).
+    std::set<std::string, ILess> equip_effects;
     // vendors.txt: who sells what.
     std::vector<formats::Vendor> vendors;
     // levelingtemplate_000.txt: how AutoLevel and the creation wizard spend points.
@@ -269,6 +271,18 @@ public:
     // force, whole numbers only (the disciplines' "Damage 135%" are not
     // counted): on BloodPool, the feeding bonus (docs/scripting/feeding.md#drinking).
     int damage_mod(std::string_view trait) const;
+    // A discipline's "Duration N%" or "Damage N%" (kind "Duration" or
+    // "Damage") from the effects in force: the last one on `trait` in the
+    // order they came, 100 without one (Effect_ModInfo, vampire.dll
+    // 0x101f9ff0: each matching effect replaces the value, none adds).
+    int effect_percent(std::string_view kind, std::string_view trait) const;
+    // The occult items' equip_effect groups in force, one for each carried
+    // (docs/scripting/characters.md#occult-items): the original applies one
+    // as the item is given (CBaseCombatWeapon's Equip, vt+0x4a8, 0x10252ea0)
+    // and takes it off as it goes (vt+0x4ac, 0x10252a90). Run each frame
+    // (Session::advance), as items change hands in many places; a group too
+    // many goes, one missing comes.
+    void sync_equip_effects();
 
     // Fields by the original's keyvalue names, as scripts read and write
     // them: "stealth" is the current value, "base_stealth" the base one; a
