@@ -49,3 +49,21 @@ Things the shipped game's data and code hold but never show. They are recorded h
 Footage of the pawnshop haven's computer confirms it: "DANG! It's big you know!!!111" is listed again after it was read.
 
 **In OpenBL.** OpenBL acted on the key until 2026-12-14, so these spams vanished once read; `51d3910` removed that. `formats::TerminalEmail` still parses the field, so it can be seen. Computers: [scripting/computers.md](scripting/computers.md).
+
+## Throwing stars
+
+**What it would have been.** A thrown weapon in the ranged menu: stars thrown one at a time, ten to a hand, sticking where they hit. The item file says how unfinished it was: "When you wish upon a throwing star, you wish you had infomodel, wieldmodels and a projectile model so you could finish implemented the damn thing."
+
+**What is there:**
+
+| | |
+|---|---|
+| `vdata/items/item_w_throwing_star.txt` | A full item: `weapon_thrown`, `camera_class` `thrown`, `fires_projectile` and `projectile_sticks` 1 at 550 units a second, a magazine of 10 (`ThrowingStar`), `2 Lethal Ranged_Combat`, the Anaconda's inventory pictures. Its models are `models/weapons/throwing_star/...` without `.mdl`. |
+| `models/weapons/projectile/star_proj.mdl` | The one star model shipped, a flat disc about 10 units across; its texture `oldchrome` is missing. |
+| `materials/models/weapons/throwing_star/throwingstar.vmt` | The star's material, used by no model. |
+| The character models | The full `ACT_*_THROWING_STAR` set, the player's and the NPCs'. |
+| `cfg/skill1.cfg` | `sk_plr_dmg_throwing_star` 2, `sk_npc_dmg_throwing_star` 1, `sk_max_throwing_star` 10. |
+
+**Why it never appears.** No map, vendor, container or script gives one. `vampire.dll` registers no `ThrowingStar` ammunition (the string is not in it) and only defines the three cvars, reading none of them. Its view model, wield models and sounds were not shipped.
+
+**OpenBL builds it anyway**, at the project's request: an exception to this page's rule. A player given one can ready it from F2 and throw it as a projectile gun. Thrown stars stick and can be picked up again. `star_proj.mdl` stands in for its missing models. All of it is OpenBL's: [scripting/melee.md](scripting/melee.md#throwing-stars).

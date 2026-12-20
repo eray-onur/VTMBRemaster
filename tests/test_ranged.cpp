@@ -1,5 +1,6 @@
 #include "openbl/anim/animation.hpp"
 #include "openbl/formats/mdl.hpp"
+#include "openbl/game/weapon_stances.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/ranged.hpp"
@@ -424,4 +425,44 @@ TEST_CASE("Zoom: the scoped guns' ranges, and the sway by the weapon feat") {
     CHECK(rules.item_defs.at("item_w_steyr_aug").scope_ranges == std::vector<int>{0, 15});
     CHECK(rules.item_defs.at("item_w_steyr_aug").zoom_sway_speed_max == doctest::Approx(3.0f)); // The default.
     CHECK(rules.item_defs.at("item_w_glock_17c").scope_ranges.empty());
+}
+
+TEST_CASE("Throwing stars: the cut weapon readied and thrown as a gun, on the model that was shipped") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const formats::ItemDef& star = rules.item_defs.at("item_w_throwing_star");
+    // A gun to the player: a weapon_thrown that fires projectiles (OpenBL's;
+    // vampire.dll has no class for it). The grenade, thrown without
+    // projectiles, is none; the guns are.
+    CHECK(sim::ranged_item(star));
+    CHECK_FALSE(sim::melee_item(star));
+    CHECK_FALSE(sim::ranged_item(rules.item_defs.at("item_w_grenade_frag")));
+    CHECK(sim::ranged_item(rules.item_defs.at("item_w_thirtyeight")));
+    CHECK(sim::ranged_item(rules.item_defs.at("item_w_crossbow")));
+    // Its projectile sticks, at 550 units a second, ten to a hand, ten more
+    // carried (skill1.cfg's sk_max_throwing_star, which vampire.dll reads
+    // nowhere: OpenBL's).
+    CHECK(star.fires_projectile);
+    CHECK(star.projectile_sticks);
+    CHECK(star.projectile_velocity == doctest::Approx(550.0f));
+    CHECK(star.magazine == 10);
+    CHECK(rules.ammo_cap("item_w_throwing_star") == 10);
+    // Its models name no .mdl and only the projectile's was shipped: that
+    // one stands for all of them, and no view model is drawn.
+    const std::string shipped = "models/weapons/projectile/star_proj.mdl";
+    CHECK(fs.exists(shipped));
+    CHECK(star.projectile_model == shipped);
+    CHECK(star.world_model == shipped);
+    CHECK(star.wield_model_m == shipped);
+    CHECK(star.wield_model_f == shipped);
+    CHECK(star.info_model == shipped);
+    CHECK(star.view_model.empty());
+    // The body's stance: the player models' THROWING_STAR set.
+    CHECK(game::player_weapon_activities("item_w_throwing_star", "ACT_AIM").front() == "ACT_AIM_THROWING_STAR");
+    CHECK(game::player_weapon_activities("item_w_throwing_star", "ACT_RANGE_ATTACK1_LAYER").front() ==
+          "ACT_RANGE_ATTACK_LAYER_THROWING_STAR");
 }

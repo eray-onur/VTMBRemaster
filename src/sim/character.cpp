@@ -1,6 +1,7 @@
 #include "openbl/sim/character.hpp"
 
 #include "openbl/formats/keyvalues.hpp"
+#include "openbl/formats/path.hpp"
 #include "openbl/sim/disciplines.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 
@@ -308,6 +309,25 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
             const std::string name = path.substr(12, path.size() - 16);
             formats::ItemDef def = formats::parse_item_def(doc(path));
             def.equip_mask = formats::equip_mask(name, def.equip_mask_text);
+            if (name == "item_w_throwing_star") {
+                // Cut content, built by OpenBL (docs/scripting/melee.md#throwing-stars):
+                // its file names models with no .mdl, and of them only the
+                // projectile's star_proj.mdl was shipped, so that one stands
+                // for the ground, wield and info models too; its view model
+                // was never shipped either, and none is drawn.
+                const std::string star = "models/weapons/projectile/star_proj.mdl";
+                for (std::string* model :
+                     {&def.world_model, &def.wield_model_m, &def.wield_model_f, &def.info_model, &def.projectile_model}) {
+                    std::string file = formats::normalize_game_path(*model);
+                    if (!file.empty() && !file.ends_with(".mdl")) {
+                        file += ".mdl";
+                    }
+                    *model = files.exists(file) ? file : star;
+                }
+                if (!files.exists(formats::normalize_game_path(def.view_model))) {
+                    def.view_model.clear();
+                }
+            }
             r.item_defs.emplace(name, std::move(def));
         }
         if (!path.starts_with("vdata/system/") || !path.ends_with(".txt")) {
@@ -365,6 +385,9 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
             {"BloodRound", "sk_max_bloodpack_round"},
             {"BlueBloodRound", "sk_max_bluebloodpack_round"},
             {"VitaeRound", "sk_max_eldervitaepack_round"},
+            // skill1.cfg says 10; vampire.dll defines the cvar and reads it
+            // nowhere, registering no ThrowingStar ammunition (*OpenBL's*).
+            {"ThrowingStar", "sk_max_throwing_star"},
         };
         std::map<std::string, int, ILess> cvars;
         const std::string cfg = text("cfg/skill1.cfg");

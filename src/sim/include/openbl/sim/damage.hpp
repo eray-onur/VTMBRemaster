@@ -122,6 +122,10 @@ int blow_dice(const Character* attacker, const MeleeWeapon& weapon);
 // a close-combat feat (Close_Combat_Brawl: fists, claws; Close_Combat_Melee:
 // knives, bats, swords), whatever its item_type (the claws' is "hidden").
 bool melee_item(const formats::ItemDef& item);
+// A weapon the player readies and fires as a gun: a weapon_firearm, or a
+// weapon_thrown that fires projectiles (the throwing star, cut content:
+// *OpenBL's*, as vampire.dll has no class for it; docs/scripting/melee.md#throwing-stars).
+bool ranged_item(const formats::ItemDef& item);
 
 // The attacker's attack value: the weapon's lethality plus the attacker's
 // value of its feat (Brawl + Strength for the fists) less the skill it asks

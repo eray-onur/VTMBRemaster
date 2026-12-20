@@ -1754,7 +1754,7 @@ public:
                             continue;
                         }
                         const bool fits = asked == 1   ? sim::melee_item(item->second)
-                                          : asked == 2 ? item->second.type.starts_with("weapon_firearm")
+                                          : asked == 2 ? sim::ranged_item(item->second)
                                                        : item->second.type.starts_with("armor");
                         if (fits) {
                             item_menu_.push_back(name);
@@ -6279,9 +6279,7 @@ private:
                     }
                 }
                 for (const auto& [model, shots] : flying) {
-                    // (A model that does not load is not tried again: the
-                    // throwing star's names no .mdl. What the original's
-                    // SetModel makes of that was not read.)
+                    // (A model that does not load is not tried again.)
                     if (model.empty() || formats::normalize_game_path(model).ends_with("w_null.mdl") ||
                         unloadable_projectiles_.contains(model)) {
                         continue;
@@ -6764,7 +6762,7 @@ private:
             held_before_ = restore; // Still not to be had back: kept.
         }
         knockdown_.reset(); // The moves change under a knockdown's animations: it ends.
-        if (def->second.type.starts_with("weapon_firearm") && ready_gun(best)) {
+        if (sim::ranged_item(def->second) && ready_gun(best)) {
             readied_gun_ = best;
             fists_ = false;
             camera_mode_.wield(game::CameraClass::Ranged);
@@ -7168,7 +7166,7 @@ private:
         const auto& items = simulation_->rules()->item_defs;
         const std::string best = c->next_best_weapon(readied_gun_, [&](const std::string& item) {
             const auto def = items.find(item);
-            if (def == items.end() || !def->second.type.starts_with("weapon_firearm")) {
+            if (def == items.end() || !sim::ranged_item(def->second)) {
                 return true; // No ammunition to run out of (a thrown weapon's is itself).
             }
             const auto loaded = c->magazines.find(item);
@@ -7239,7 +7237,7 @@ public:
                 !item->second.visible_in_hud) {
                 continue;
             }
-            if (kind == 1 ? sim::melee_item(item->second) : item->second.type.starts_with("weapon_firearm")) {
+            if (kind == 1 ? sim::melee_item(item->second) : sim::ranged_item(item->second)) {
                 out.push_back(name);
             }
         }
@@ -7301,7 +7299,7 @@ public:
             if (it == defs.end() || !have) {
                 break;
             }
-            const int kind = sim::melee_item(it->second) ? 1 : it->second.type.starts_with("weapon_firearm") ? 2 : 0;
+            const int kind = sim::melee_item(it->second) ? 1 : sim::ranged_item(it->second) ? 2 : 0;
             if (kind != 0) {
                 hold(kind, h.name, *player);
             }
@@ -7341,7 +7339,7 @@ public:
         }
         if (request == ui::Inventory::Request::Equip) {
             const int kind = sim::melee_item(def->second)                    ? 1
-                             : def->second.type.starts_with("weapon_firearm") ? 2
+                             : sim::ranged_item(def->second) ? 2
                              : def->second.type.starts_with("armor")          ? 3
                                                                               : 0;
             if (kind == 0) {
@@ -8018,10 +8016,10 @@ private:
                 resolve_shot(player, {p}, 1.0f / b.share, b.weapon, b.gun, b.knockback, b.skill, false);
                 // Stuck where it met the world, a prop or an NPC's hitbox.
                 if (p.victim && p.bone >= 0) {
-                    stick_bolt(b.number, b.model, b.particles, met, b.direction, p.id, p.bone);
+                    stick_bolt(b.number, b.model, b.particles, met, b.direction, p.id, p.bone, b.gun);
                 } else if (!p.victim) {
                     stick_bolt(b.number, b.model, b.particles, met, b.direction,
-                               p.t.entity > 0 && p.e ? p.id : sim::kNoEntity, -1);
+                               p.t.entity > 0 && p.e ? p.id : sim::kNoEntity, -1, b.gun);
                 }
                 it = player_bolts_.erase(it);
                 continue;
@@ -8055,6 +8053,14 @@ private:
         formats::Vec3 local{}, local_dir{};  // Where, in the host's frame (the bone's, the prop's from its map pose).
         formats::Vec3 position{}, direction{};
         float until = 0;                     // fight_clock_ it goes.
+        // How far back of the hit its origin stays, and how far ahead of its
+        // origin its tip is (bolt.mdl's 7 and 10; star_proj.mdl's 3 and 5,
+        // its origin its middle).
+        float out = kStuckOut, tip = 10.0f;
+        // The player's thrown weapon it is (a throwing star), picked up again
+        // where it lies (*OpenBL's*: docs/scripting/melee.md#throwing-stars);
+        // empty for a bolt.
+        std::string thrown;
         bool falling = false, landed = false;
         float fall_speed = 0;
     };
@@ -8099,16 +8105,25 @@ private:
         return o;
     }
     void stick_bolt(std::uint32_t number, const std::string& model, const std::string& particles,
-                    const formats::Vec3& at, const formats::Vec3& dir, sim::EntityId host, std::int32_t bone) {
+                    const formats::Vec3& at, const formats::Vec3& dir, sim::EntityId host, std::int32_t bone,
+                    const std::string& gun = {}) {
         StuckBolt s;
         s.number = number;
         s.model = model;
         s.particles = particles;
+        if (const auto& rules = simulation_->rules(); rules && !gun.empty()) {
+            if (const auto def = rules->item_defs.find(gun);
+                def != rules->item_defs.end() && def->second.type.starts_with("weapon_thrown")) {
+                s.thrown = gun;
+                s.out = 3.0f;
+                s.tip = 5.0f;
+            }
+        }
         // Its tip in what it struck: the model's origin is its tail
         // (bolt.mdl runs 10 units forward of it), so it is set back by
         // kStuckOut along its flight (*OpenBL's*: the original's projectile
         // stops with its origin, its tail, at the surface).
-        s.position = {at[0] - dir[0] * kStuckOut, at[1] - dir[1] * kStuckOut, at[2] - dir[2] * kStuckOut};
+        s.position = {at[0] - dir[0] * s.out, at[1] - dir[1] * s.out, at[2] - dir[2] * s.out};
         s.direction = dir;
         s.until = fight_clock_ + (host == sim::kNoEntity ? kStuckInWorld : kStuckInEntity);
         if (host != sim::kNoEntity) {
@@ -8143,7 +8158,7 @@ private:
             if (!s.falling && fight_clock_ >= s.until - kStuckFalls) {
                 s.falling = true;
                 // (Drawn clear of what it was in, its tip out: OpenBL's.)
-                const float out = 10.0f - kStuckOut;
+                const float out = s.tip - s.out;
                 for (int k = 0; k < 3; ++k) {
                     s.position[k] -= s.direction[k] * out;
                 }
@@ -8156,8 +8171,53 @@ private:
                 s.position = t.start_solid ? s.position : t.end;
                 s.landed = t.fraction < 1.0f || t.start_solid;
             }
+            if (!s.thrown.empty() && pick_up_thrown(s)) {
+                it = stuck_bolts_.erase(it);
+                continue;
+            }
             ++it;
         }
+    }
+    // A throwing star the player reaches, back in the hand (*OpenBL's*,
+    // docs/scripting/melee.md#throwing-stars): within 24 units of the
+    // player's hull's axis, feet to eyes, while the player carries the
+    // weapon, into its magazine or, the magazine full, the stars carried
+    // (skill1.cfg's sk_max_throwing_star, 10). One in a living
+    // character stays there.
+    bool pick_up_thrown(const StuckBolt& s) {
+        sim::Player* p = simulation_->player();
+        sim::Character* c = p ? p->character() : nullptr;
+        if (!c || sim::dead(*c) || !simulation_->rules()) {
+            return false;
+        }
+        if (const auto held = c->items.find(s.thrown); held == c->items.end() || held->second <= 0) {
+            return false;
+        }
+        if (s.host != sim::kNoEntity && !s.falling) {
+            if (const sim::Character* in = simulation_->character(s.host); in && !sim::dead(*in)) {
+                return false;
+            }
+        }
+        const formats::Vec3& feet = p->feet();
+        const float top = p->eye()[2];
+        const float z = std::clamp(s.position[2], feet[2], top);
+        if (std::hypot(s.position[0] - feet[0], s.position[1] - feet[1], s.position[2] - z) > 24.0f) {
+            return false;
+        }
+        const auto def = simulation_->rules()->item_defs.find(s.thrown);
+        if (def == simulation_->rules()->item_defs.end()) {
+            return false;
+        }
+        int& rounds = c->magazines.try_emplace(s.thrown, std::max(def->second.magazine, 1)).first->second;
+        if (rounds < std::max(def->second.magazine, 1)) {
+            ++rounds;
+        } else if (int& carried = c->ammo[s.thrown]; carried < simulation_->rules()->ammo_cap(s.thrown)) {
+            ++carried;
+        } else {
+            return false;
+        }
+        std::cout << "picked up " << s.thrown << " (" << rounds << " in hand)\n";
+        return true;
     }
     // What a shot's pellets met, struck (docs/scripting/melee.md#a-shots-damage):
     // the instant pellets of a volley, or a bolt that got there (one pellet

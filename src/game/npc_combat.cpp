@@ -363,7 +363,7 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
         }
         return &fighters_.emplace(id, std::move(f)).first->second;
     }
-    if (item != rules->item_defs.end() && item->second.type.starts_with("weapon_firearm") &&
+    if (item != rules->item_defs.end() && sim::ranged_item(item->second) &&
         !item->second.activations.empty()) {
         // A gun.
         const formats::VdataFields& a = item->second.activations[item->second.primary()];

@@ -27,6 +27,13 @@ inline std::string model_material_name(const AssetSource& assets, const formats:
             return name;
         }
     }
+    // The throwing star's projectile (cut content, built by OpenBL:
+    // docs/scripting/melee.md#throwing-stars) names "oldchrome", which was
+    // never shipped; the star's own material was.
+    if (formats::normalize_game_path(mdl.name).ends_with("weapons/projectile/star_proj.mdl") &&
+        assets.exists("materials/models/weapons/throwing_star/throwingstar.vmt")) {
+        return "models/weapons/throwing_star/throwingstar";
+    }
     return first.empty() ? formats::normalize_game_path(tex) : first;
 }
 

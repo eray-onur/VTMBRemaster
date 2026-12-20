@@ -67,6 +67,7 @@ constexpr ItemTable kItems[] = {
     {"item_w_uzi", "SUBMACHINEGUN", true, "UZI"},
     {"item_w_flamethrower", "FLAMETHROWER", true},
     {"item_w_grenade_frag", "GRENADE", true, "GRENADE_PINEAPPLE"},
+    {"item_w_throwing_star", "THROWING_STAR", true}, // Cut content (OpenBL builds it).
 };
 
 // Entries a table has before its suffixed ones (their rows, in order): the

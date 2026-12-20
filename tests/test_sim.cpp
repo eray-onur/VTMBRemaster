@@ -2055,8 +2055,9 @@ TEST_CASE("Guns integration: an NPC's dropped gun, picked up; one the player has
     CHECK(rules.ammo_cap("item_w_glock_17c") == 360);
     CHECK(rules.ammo_cap("item_w_remington_m_700") == 20);
     CHECK(rules.ammo_cap("item_w_knife") == 0);
-    // Every gun's ammunition is one the table names (the throwing star's
-    // ThrowingStar is not: none of it can be carried); blood packs stack.
+    // Every gun's ammunition is one the table names; blood packs stack. (The
+    // throwing star's ThrowingStar is not vampire.dll's; OpenBL, building the
+    // cut star, carries skill1.cfg's sk_max_throwing_star of it, 10.)
     for (const auto& [name, def] : rules.item_defs) {
         if (keeps_rounds(def) && def.type.starts_with("weapon_firearm")) {
             INFO(name << " takes " << def.ammo_type);
@@ -2064,7 +2065,7 @@ TEST_CASE("Guns integration: an NPC's dropped gun, picked up; one the player has
         }
     }
     CHECK_FALSE(keeps_rounds(rules.item_defs.at("item_g_bloodpack")));
-    CHECK(rules.ammo_cap("item_w_throwing_star") == 0);
+    CHECK(rules.ammo_cap("item_w_throwing_star") == 10);
     const auto& thirtyeight = rules.item_defs.at("item_w_thirtyeight");
     CHECK(thirtyeight.magazine == 6);
     CHECK(thirtyeight.magazine_default == 0);

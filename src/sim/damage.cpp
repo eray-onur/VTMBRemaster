@@ -253,6 +253,10 @@ bool melee_item(const formats::ItemDef& item) {
            MeleeWeapon::from_activation(item.activations[item.primary()]).feat.starts_with("Close_Combat");
 }
 
+bool ranged_item(const formats::ItemDef& item) {
+    return item.type.starts_with("weapon_firearm") || (item.type.starts_with("weapon_thrown") && item.fires_projectile);
+}
+
 int blow_dice(const Character* attacker, const MeleeWeapon& weapon) {
     // SetSrc (0x101fa960): the attacker's value of the stat, when the Dmg
     // names one, added to the number.
