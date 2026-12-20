@@ -79,6 +79,14 @@ public:
     std::size_t last_pick_number() const { return last_pick_number_; }
     // Counts the NPC lines said so far: changes when a new line starts.
     std::uint64_t said() const { return said_; }
+    // Counts the replies given so far, and the last one's text as the
+    // dialogue box's history keeps it (client.dll's AddHistory kind 3, the
+    // reply as displayed: an auto reply's "....", 0x10054929).
+    std::uint64_t picks() const { return picks_; }
+    const std::string& history_pick() const { return history_pick_; }
+    // Which conversation this is: a number new to each (the history is
+    // cleared as one starts, client.dll 0x100553c6).
+    std::uint64_t serial() const { return serial_; }
     // The current line's voice file: line<N>_col_n.mp3 for a Malkavian
     // where the line has a Malkavian text, _col_f for a woman where it has
     // a female text of its own, else _col_e (none to fall back on). Empty
@@ -150,6 +158,9 @@ private:
     std::size_t last_pick_number_ = 0;
     std::string voices_;
     std::uint64_t said_ = 0;
+    std::uint64_t picks_ = 0;
+    std::string history_pick_;
+    std::uint64_t serial_ = 0;
 };
 
 // A line is played as its scene, the .vcd beside its voice: the talker makes

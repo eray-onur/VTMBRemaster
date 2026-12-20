@@ -8,6 +8,7 @@
 #include "openbl/game/dialogue.hpp"
 #include "openbl/render/ui_renderer.hpp"
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -18,8 +19,17 @@ public:
     explicit DialogueBox(render::UiRenderer& ui) : ui_(ui) {}
 
     // The NPC's line above the replies: the left mouse button toggles it in
-    // the original, and a game option keeps it shown.
+    // the original, and a game option keeps it shown. It is the history's
+    // window (client.dll's CHudDialog: ToggleHistory, 0x10054b60, on
+    // dlghist and the left button).
     bool show_npc_line = false;
+    // The history (docs/UI.md#dialogue-history): the conversation's NPC
+    // lines and the replies given, a wrapped line each, kept from its start
+    // (AddHistory, 0x10054f70; ClearHistory, 0x10054e20). The NPC line's
+    // area shows as many of them as the current NPC line has, scrolled back
+    // `lines` lines a step (dlgscrlup, the wheel up: older; dlgscrldn, the
+    // wheel down: newer; 0x10054d80, 0x10054d10).
+    void scroll(int lines);
 
     // Lays out what the box shows now. malkavian: the player is a Malkavian,
     // whose replies use their own font. speaking: the NPC's voice line is
@@ -44,12 +54,25 @@ private:
         const render::UiFont* font;
         render::UiColor color;
         bool npc;
+        std::vector<render::UiColor> colors; // Per line, when not all `color`.
     };
     void draw_frame(const render::UiRect& panel, float s);
+    // What the history holds: 0 the current NPC line, 2 an earlier one, 3 a
+    // reply given (AddHistory's kinds; 1 is never sent).
+    struct Said {
+        int kind;
+        std::string text;
+    };
+    void add_history(int kind, const std::string& text, const render::UiFont& font, float width);
 
     render::UiRenderer& ui_;
     std::vector<Entry> entries_;
     bool has_content_ = false;
+    std::vector<Said> history_;       // As given.
+    std::vector<Said> history_lines_; // Wrapped, at history_width_.
+    float history_width_ = -1.0f;
+    std::uint64_t history_serial_ = 0, history_said_ = 0, history_picks_ = 0;
+    int scroll_ = 0;
 };
 
 } // namespace openbl::ui

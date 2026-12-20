@@ -206,7 +206,29 @@ Replies are picked with the number keys only: the original has no mouse selectio
 
 Not yet: the `[P]`/`[S]` markers from `vdata/system/dialog.txt` (unconfirmed on screen); the replies fading in after the NPC's line (footage of the Red Spot clerk shows them brightening from dim).
 
-Not yet: the dialogue box's frame art (`hud/dialogfrmcrnrs`, `dialogfrmedgs`) and the screens not described here.
+The frame's edges stretch the middle of `hud/dialogfrmcrnrs` (the table); whether the original draws `hud/dialogfrmedgs` there is unchecked.
+
+### Dialogue history
+
+The NPC's line above the replies is the window of a history (`client.dll`'s `CHudDialog`). The history holds the conversation's NPC lines and the replies given, kept from the conversation's start with no limit (`ClearHistory` `0x10054e20` runs when a conversation starts, `SetActive` `0x100553c6`):
+
+- A reply is added when it is picked (`DialogCtrl` case 5, `0x1005558c`). A line that only leads on is added as "....".
+- An NPC line is added when it is set (case 3, `0x100549bc`).
+- Each entry is wrapped at the box's width as it comes, and its empty pieces are dropped (`AddHistory` `0x10054f70`, `0x1005518e`).
+
+The colours (the constructor, `0x10052e1b`):
+
+| Line | Colour |
+|---|---|
+| Current NPC line | (230, 180, 0) |
+| Earlier NPC lines | (155, 110, 0); a new NPC line makes the last one earlier (`0x10055011`) |
+| Replies given | (170, 170, 170) |
+
+All of them are drawn at the text's alpha, 192 of 255 (`0x10224068`). At that alpha the current line's colour is (173, 135, 0), which the colour measured on footage matches.
+
+The window shows as many wrapped lines as the current NPC line has, ending at the newest (`PaintHistory` `0x1005383b`). The left mouse button and `dlghist` (HOME) show and hide it (`ToggleHistory` `0x10054b60`). `dlgscrlup` (PGUP) and the wheel turned up scroll one line further back; `dlgscrldn` (PGDN) and the wheel turned down scroll one line forward (`0x10054d80`, `0x10054d10`, `0x10055260`). The window stops at the oldest line and at the newest.
+
+*OpenBL's:* entries are wrapped by pixel width; the original wraps by a count of characters. Code: `ui::DialogueBox::scroll`, `add_history`; `game::Dialogue::picks`, `history_pick`, `serial`.
 
 ## Character sheet
 
@@ -430,7 +452,7 @@ The hotkeys (`vhotkey #N`, `showhotkeys`) are [above](#hotkeys).
 
 `+moveup` and `+movedown` do nothing on a ladder: `LadderMove` (`vampire.dll` `0x10123540`) reads only the move's forward (`+0x2c`) and side (`+0x30`), never its up.
 
-*Not yet:* the dialogue history (`dlghist`, `dlgscrlup`, `dlgscrldn`; HOME, PGUP and PGDN in `cfg/default.cfg`): its screen is not built ([dialogue](#dialogue)).
+The dialogue history's commands (`dlghist`, `dlgscrlup`, `dlgscrldn`; HOME, PGUP and PGDN in `cfg/default.cfg`) are covered under [Dialogue history](#dialogue-history).
 
 ### The description box
 

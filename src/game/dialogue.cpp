@@ -124,6 +124,8 @@ std::string without_directions(const std::string& text) {
 Dialogue::Dialogue(formats::DlgFile file, sim::World& world, script::PythonHost& scripts, sim::EntityId npc,
                    std::string voices)
     : file_(std::move(file)), world_(world), scripts_(scripts), npc_(npc), voices_(std::move(voices)) {
+    static std::uint64_t conversations = 0;
+    serial_ = ++conversations;
     sim::Entity* e = world_.entity(npc_);
     if (!e) {
         active_ = false;
@@ -566,6 +568,8 @@ void Dialogue::choose(std::size_t i) {
     const DialogueReply picked = replies_[i];
     last_pick_ = picked.text;
     last_pick_number_ = i + 1;
+    history_pick_ = picked.text;
+    ++picks_;
     // A discipline reply costs its blood and plays the discipline's
     // activation sound from the NPC (pc_charge_dependency, 0x100e8b90;
     // AddFakedDisciplineEffect, 0x1033e0a0: volume 1, attenuation 0.8).
@@ -590,6 +594,8 @@ void Dialogue::continue_() {
     if (!active_ || !replies_.empty()) {
         return;
     }
+    history_pick_ = "....";
+    ++picks_;
     if (pending_ && auto_kind(file_.lines[*pending_]) == Auto::End) {
         // An (Auto-End) releases the conversation (Release, 0x100e5240): the
         // reply's action, then the NPC line's (said or not), then the end;

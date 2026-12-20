@@ -104,10 +104,14 @@ TEST_CASE("Dialogue: starting conditions, reply blocks, traits, links, auto-end"
     CHECK(d.replies()[0].kind == game::ReplyKind::Normal);
 
     CHECK_FALSE(world.take_camera_request());
+    CHECK(d.picks() == 0);
     d.choose(0);
     CHECK(d.npc_line() == 11);
     CHECK(world.take_camera_request() == "Chunk2");
     CHECK(d.last_pick() == "Plain reply.");
+    // The dialogue box's history takes the reply as given (AddHistory kind 3).
+    CHECK(d.picks() == 1);
+    CHECK(d.history_pick() == "Plain reply.");
     CHECK(texts(d) == std::vector<std::string>{"On to 21."}); // Not female.
     d.choose(0);
     CHECK(d.npc_line() == 21);
@@ -117,9 +121,13 @@ TEST_CASE("Dialogue: starting conditions, reply blocks, traits, links, auto-end"
     d.continue_();
     CHECK_FALSE(d.active());
     CHECK(host.eval("G.Ended") == "1");
+    CHECK(d.picks() == 3);
+    CHECK(d.history_pick() == "...."); // An auto reply, as the client shows it.
 
     // Talking again: the second starting condition no longer holds.
     game::Dialogue again(formats::parse_dlg(dlg), world, host, 1);
+    CHECK(again.serial() != d.serial()); // A new conversation: the history starts over.
+    CHECK(again.picks() == 0);
     CHECK(again.npc_line() == 31);
     CHECK(again.waits());
     CHECK_FALSE(again.auto_ends()); // An (Auto-Link) leads on instead.

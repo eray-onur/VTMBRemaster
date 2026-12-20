@@ -12918,9 +12918,17 @@ int run(const Options& options) {
                         break;
                     }
                 }
-                if (input.pressed(platform::MouseButton::Left) && !options.dialogue_npc_lines) {
+                // The history (docs/UI.md#dialogue-history): the left button
+                // and dlghist (HOME) show and hide it (ToggleHistory,
+                // client.dll 0x10054b60); dlgscrlup and dlgscrldn (PGUP,
+                // PGDN) and the wheel scroll it a line a step (0x10055260).
+                if ((input.pressed(platform::MouseButton::Left) || command_pressed(input, "dlghist")) &&
+                    !options.dialogue_npc_lines) {
                     dialogue_box->show_npc_line = !dialogue_box->show_npc_line;
                 }
+                dialogue_box->scroll((command_pressed(input, "dlgscrlup") ? 1 : 0) -
+                                     (command_pressed(input, "dlgscrldn") ? 1 : 0) +
+                                     static_cast<int>(std::lround(input.wheel())));
             } else if (talk && inventory_open) {
                 // Bartering over the conversation: it waits.
             } else if (talk) {
@@ -12947,9 +12955,17 @@ int run(const Options& options) {
                         break;
                     }
                 }
-                if (input.pressed(platform::MouseButton::Left) && !options.dialogue_npc_lines) {
+                // The history (docs/UI.md#dialogue-history): the left button
+                // and dlghist (HOME) show and hide it (ToggleHistory,
+                // client.dll 0x10054b60); dlgscrlup and dlgscrldn (PGUP,
+                // PGDN) and the wheel scroll it a line a step (0x10055260).
+                if ((input.pressed(platform::MouseButton::Left) || command_pressed(input, "dlghist")) &&
+                    !options.dialogue_npc_lines) {
                     dialogue_box->show_npc_line = !dialogue_box->show_npc_line;
                 }
+                dialogue_box->scroll((command_pressed(input, "dlgscrlup") ? 1 : 0) -
+                                     (command_pressed(input, "dlgscrldn") ? 1 : 0) +
+                                     static_cast<int>(std::lround(input.wheel())));
             } else if (sheet_open || inventory_open || (travel_map && travel_map->is_open()) || terminal ||
                        (hotkeys_window && hotkeys_window->is_open()) ||
                        (sign_window && sign_window->visible(wall_clock))) {
