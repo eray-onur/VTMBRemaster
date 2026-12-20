@@ -6186,6 +6186,34 @@ private:
                 ++it;
             }
         }
+        // *OpenBL's:* a burning bolt lights what is around it, flying or
+        // stuck, while its trail burns (the original's fire trails light
+        // nothing; docs/scripting/melee.md#burning-bolts). A flicker of a
+        // fire's colour, renewed each frame under its own key, gone a
+        // tenth of a second after the bolt. None without Combat Effects,
+        // as the muzzle flashes' lights.
+        if (combat_effects_) {
+            const auto burning_light = [&](std::uint32_t number, const std::string& particles,
+                                           const formats::Vec3& at) {
+                if (particles != "crossbow_flame_emitter") {
+                    return;
+                }
+                const float t = time * 9.0f + static_cast<float>(number % 97u);
+                const float flicker = 0.85f + 0.1f * std::sin(t) + 0.05f * std::sin(t * 2.7f + 1.3f);
+                dynamic_lights_.add({at[0], at[1], at[2]}, 150, 80, 30, 0, kBurningBoltRadius * flicker, 0.1f, 0.0f,
+                                    time, render::kProjectileLightKey +
+                                        static_cast<int>((number & 0x7fffffu) | ((number >> 8) & 0x800000u)));
+            };
+            for (const PlayerBolt& b : player_bolts_) {
+                burning_light(b.number, b.particles, b.position);
+            }
+            for (const StuckBolt& b : stuck_bolts_) {
+                burning_light(b.number, b.particles, b.position);
+            }
+            for (const game::NpcCombat::Bullet& b : npc_combat_.bullets()) {
+                burning_light(b.number, b.particles, b.position);
+            }
+        }
         // Projectiles in flight drawn as their models (CVampireProjectile's
         // SetModel: the gun's projectile_model, bullet01.mdl unless it says;
         // the head's bolt.mdl), facing along their flight; the energy balls
@@ -7994,6 +8022,7 @@ private:
     // character stays on its body when it dies (the original removes it then,
     // IsAlive, 0x101ee935).
     static constexpr float kStuckInWorld = 15.0f, kStuckInEntity = 75.0f, kStuckFalls = 5.0f;
+    static constexpr float kBurningBoltRadius = 128.0f; // A burning bolt's light (OpenBL's).
     static constexpr float kStuckOut = 7.0f; // How far back of the hit its origin stays (3 of bolt.mdl's 10 in).
     struct StuckBolt {
         std::uint32_t number = 0; // Its flight's (its trail's).

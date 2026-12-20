@@ -31,6 +31,9 @@ constexpr std::size_t kDynamicLightFloats = 8;
 // muzzle flash's, its shooter's entity number plus this (0x10093421).
 constexpr int kTempEntityLightKey = 0x10000000;
 constexpr int kMuzzleFlashLightKey = 0x40000000;
+// OpenBL's own: a burning projectile's (the flaming crossbow's bolt), its
+// number's low bits plus this.
+constexpr int kProjectileLightKey = 0x20000000;
 
 // Packs the lights for a shader (unused slots: radius 0), positions made
 // relative to `origin` and turned by the rows of `rotation` (world to model
