@@ -219,7 +219,7 @@ TEST_CASE("NPC voices: a calmed NPC's idle lines are Upset") {
     CHECK(calm == 0);
 }
 
-TEST_CASE("NPC voices: in the alert state the idle line is Idle_Agitated") {
+TEST_CASE("NPC voices: Idle_Agitated for the fighting and the suspicious; the alert say calm lines") {
     const auto dir = test::game_dir();
     if (!dir) {
         return;
@@ -234,26 +234,49 @@ TEST_CASE("NPC voices: in the alert state the idle line is Idle_Agitated") {
     game::NpcVoices voices;
     std::mt19937 rng(9);
     game::NpcVoices::Senses senses;
-    // The bum looks into something (NpcReactions' Investigating: the alert
-    // state); everyone else flees or plays a reaction, not alert.
-    senses.owner = [](sim::EntityId) { return game::NpcOwner::Reacting; };
     senses.in_pvs = [](sim::EntityId) { return true; };
     senses.in_sight = [](sim::EntityId) { return true; };
-    senses.alert = [&](sim::EntityId id) { return id == bum; };
-    int agitated = 0, others = 0;
+    // Lines from the bum, and anyone else's, over 2000 s.
     float t = 0;
-    for (int i = 0; i < 20000; ++i) {
-        t += 0.1f;
-        voices.update(w, t, rng, senses, {}, {});
-        for (const std::string& line : voices.take_log()) {
-            if (line.starts_with("haven_bum_male")) {
-                agitated += line.ends_with(": idle_agitated") ? 1 : 0;
-            } else if (line.ends_with(": idle_calm") || line.ends_with(": idle_agitated")) {
-                ++others;
+    const auto listen = [&](int& agitated, int& calm, int& others) {
+        agitated = calm = others = 0;
+        for (int i = 0; i < 20000; ++i) {
+            t += 0.1f;
+            voices.update(w, t, rng, senses, {}, {});
+            for (const std::string& line : voices.take_log()) {
+                const bool idle = line.ends_with(": idle_calm") || line.ends_with(": idle_agitated");
+                if (!line.starts_with("haven_bum_male")) {
+                    others += idle ? 1 : 0;
+                } else {
+                    agitated += line.ends_with(": idle_agitated") ? 1 : 0;
+                    calm += line.ends_with(": idle_calm") ? 1 : 0;
+                }
             }
         }
-    }
-    MESSAGE(agitated << " Idle_Agitated lines in 2000 s");
-    CHECK(agitated >= 1);
+    };
+    int agitated = 0, calm = 0, others = 0;
+    // The bum looks into something (the Alert state, which the gate takes;
+    // its mask has no agitated bit): calm lines. Everyone else reacts
+    // otherwise (fleeing, a reaction): no idle lines.
+    senses.owner = [](sim::EntityId) { return game::NpcOwner::Reacting; };
+    senses.alert = [&](sim::EntityId id) { return id == bum; };
+    listen(agitated, calm, others);
+    MESSAGE(calm << " calm lines alert");
+    CHECK(calm >= 1);
+    CHECK(agitated == 0);
     CHECK(others == 0);
+    // Suspicious (Criminal Suspicion's mask 0x7f): agitated.
+    senses.alert = {};
+    senses.suspicious = [&](sim::EntityId id) { return id == bum; };
+    listen(agitated, calm, others);
+    MESSAGE(agitated << " Idle_Agitated lines suspicious");
+    CHECK(agitated >= 1);
+    CHECK(calm == 0);
+    CHECK(others == 0);
+    // Fighting (Combat's mask 0x8f): agitated, everyone.
+    senses.suspicious = {};
+    senses.owner = [](sim::EntityId) { return game::NpcOwner::Fighting; };
+    listen(agitated, calm, others);
+    CHECK(agitated >= 1);
+    CHECK(calm == 0);
 }

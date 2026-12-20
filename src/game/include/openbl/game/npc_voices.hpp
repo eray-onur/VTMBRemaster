@@ -38,9 +38,13 @@ public:
         // Calmed (D_CALM: once mesmerized by Presence): its idle lines are Upset.
         std::function<bool(sim::EntityId)> calm;
         // In the alert state (looking into something it heard or saw:
-        // NpcReactions' Investigating and Alert): its idle line is
-        // Idle_Agitated.
+        // NpcReactions' Investigating and Alert): it says idle lines, as
+        // the original's gate takes the state (calm ones: its mask, 0x39,
+        // lacks the agitated bit).
         std::function<bool(sim::EntityId)> alert;
+        // In the criminal suspicion state (NpcReactions' Suspicion): its
+        // mask (0x7f) picks Idle_Agitated, as fighting's does (0x8f).
+        std::function<bool(sim::EntityId)> suspicious;
     };
     void update(sim::World& world, float time, std::mt19937& rng, const Senses& senses,
                 const std::vector<std::pair<sim::EntityId, NpcCombat::Cue>>& fight,
