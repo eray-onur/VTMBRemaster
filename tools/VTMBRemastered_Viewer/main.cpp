@@ -2842,10 +2842,11 @@ public:
                 if (a == sim::Activation::Targeted && shown) {
                     cast_targeted(player, camera, shown->discipline, shown->level);
                 } else {
-                    std::cout << (shown ? shown->discipline : std::string("no discipline")) << ": "
-                              << (sim::activation_message(a).empty() ? std::string_view("on")
-                                                                     : sim::activation_message(a))
-                              << "\n";
+                    const std::string_view said = !sim::activation_message(a).empty() ? sim::activation_message(a)
+                                                  : a == sim::Activation::TurnedOff  ? std::string_view("off")
+                                                  : a == sim::Activation::Renewed    ? std::string_view("renewed")
+                                                                                     : std::string_view("on");
+                    std::cout << (shown ? shown->discipline : std::string("no discipline")) << ": " << said << "\n";
                 }
             }
             // A power aimed at others shown: whom it is aimed at, for its
