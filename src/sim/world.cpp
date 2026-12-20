@@ -1471,8 +1471,9 @@ bool World::burn_body(EntityId id, const Character& character) {
     burnings_.push_back({id, female ? "models/character/npc/common/skeleton/skeleton_female.mdl"
                                     : "models/character/npc/common/skeleton/skeleton_male.mdl"});
     if (!mine) {
-        // The corpse's think: SUB_Remove at curtime + 10 (0x1032c33e).
-        queue_input("!self", "Kill", "", 10.0, kNoEntity, id);
+        // The corpse's think: SUB_Remove at curtime + 10 (0x1032c33e). A
+        // think, not an input: a hidden body goes too (the tutorial's Sabbat).
+        queue_direct_input("!self", "Kill", "", 10.0, kNoEntity, id);
     }
     return true;
 }

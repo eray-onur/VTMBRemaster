@@ -619,7 +619,8 @@ void Npc::corpse_fade(World& world) {
     corpse_fade_ = world.time();
     // SUB_FadeOut's last think at 10 + 3.6 s (alpha 255 down by 7 a tenth
     // of a second: 37 thinks), SUB_Remove 0.2 s after.
-    world.queue_input("!self", "Kill", "", kCorpseFadeDelay + 3.6 + 0.2, kNoEntity, id());
+    // (A think, not an input: a hidden body goes too.)
+    world.queue_direct_input("!self", "Kill", "", kCorpseFadeDelay + 3.6 + 0.2, kNoEntity, id());
     world.touch();
 }
 
