@@ -233,7 +233,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Inventory: Equip (weapons in hand, clothes remembered), Use (blood packs drunk), Drop (laid on the floor, a gun with its rounds) ([UI.md](UI.md#inventory), [scripting/feeding.md](scripting/feeding.md#blood-packs))
 - [x] Armour worn: F3 and the inventory's Equip, its trait effects (Armor_Rating in the soak feats, Dexterity), the player's body by its index, kept in saves and read from the original's ([scripting/characters.md](scripting/characters.md#armour))
 - [x] Model panels: the inventory's infomodel and the character screen's body, posed, lit by the panel's light and turned by dragging ([UI.md](UI.md#model-panels))
-- [ ] Inventory: weapons' figures (the occult items' actions and Read are built: the Odious Chalice, the research books)
+- [x] Inventory: weapons' figures, the ammunition's `ammoinfomodel`, the wallet's art and text by the money carried; the occult items' actions and Read (the Odious Chalice, the research books) ([UI.md](UI.md#inventory))
 - [x] Main menu: the turning skybox, the glow under the mouse, the title and buttons as `CVMainMenu` lays them out; Escape opens it over a game ([UI.md](UI.md#main-menu))
 - [x] Load menu: the saves with their name, map title, play time and date, loaded from the list ([UI.md](UI.md#load-game))
 - [x] Options menu: the six pages as the original lays them out; the mouse, volume and subtitles applied ([UI.md](UI.md#options))

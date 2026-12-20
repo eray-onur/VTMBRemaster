@@ -243,7 +243,7 @@ On the Sheet tab a click on a bubble raises its stat to it, a dot at a time whil
 - **The count:** a label over the tile, in `HudFont` (`Vamp_Dialog_Base`, weight 900, 9 tall at 1280×720). It sits bottom-right in a box 95 by 58 of the tile's 100 by 64 frame from its corner. It is white under the mouse, else `LabelDimText` (160, 170, 149).
 - **What it says:** on the player's side, the count and the limit ("3/10", shown at 1 too); on the other side, the count ("3").
 
-The picture is the item's `infomodel` turned in a [model panel](#model-panels). Not yet: the wallet's picture by the money carried.
+The picture is the item's `infomodel` turned in a [model panel](#model-panels), or a gun shown as its ammunition's `ammoinfomodel`. The wallet's tile is its `status0` to `status3` art by the money carried against `Wallet_Scale`, and its text is `UI_Wallet_Strings`' cash line and that step's line; its `i_wallet.mdl` has one skin and one sequence, so its picture stays the same.
 
 **A weapon's figures** (`VItemInfoUI`, client.dll 0x10184bc0; code: `game::weapon_figures`) are shown in yellow (255, 255, 0) above the description, one `Label ~ value` line each, with `UIInfoStrs` labels. They appear for an item whose `items.txt` type is IsWeapon and IsWielded, not for a gun shown as its ammunition. The values come from its first activation:
 - **A gun** (it has a Magazine block): `Damage ~  N` (`CVDmg_t::ToShortStr`'s `" %d"`, the Dmg's dice), then `Ranged Combat Requirement ~ R` (SkillRequirement), `Damage Potential ~ (L + A) × N`, `Lethality ~ L` (BaseLethality), `Feat Adjustment ~ A` (the player's Ranged_Combat less R, not clamped), `Base Damage ~ N`. After those come `Fire Rate`, `Range` and `Reload Speed`. Each is the word of `ItemFireRateStrs`, `ItemRangeStrs` or `ItemReloadStrs` at the index that `Attack_Rate`, `Range` or the Magazine block's `ReloadTime` reaches in `rules_tables.txt`'s `Item_*_Str_Mapping`: the number of entries below the value (0x10160280; whole numbers for Range, 0x10160250). A gun loaded a round at a time (`reload_single`) takes the first word, Slow. The Glock reads High, Medium and Fast; the Ithaca reads Slow. With a SkillRequirement below 0 only the Damage line is shown.
@@ -268,7 +268,7 @@ Creation's sheet has the character standing on it too, on both tabs (the Base ta
 
 The activity's sequence is picked by weight each time its loop ends (the Gangrel's three fidgets: crouched head down, looking up, sniffing). Creation's model turns by dragging as the character screen's does, and runs on the menus' clock (it stood frozen on its first frame).
 
-*Not yet:* `ammoinfomodel`.
+The inventory's ammunition shows its `ammoinfomodel` in place of the gun's `infomodel` ([inventory](#inventory)).
 
 ## Main menu
 
