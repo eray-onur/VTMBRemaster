@@ -2,6 +2,7 @@
 #include "openbl/game/choreo_scenes.hpp"
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
+#include "openbl/game/npc_places.hpp"
 #include "openbl/game/scripted_sequences.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/sim/env_particle.hpp"
@@ -19,7 +20,9 @@
 #include <cctype>
 #include <cmath>
 #include <map>
+#include <random>
 #include <string>
+#include <vector>
 
 using namespace openbl;
 
@@ -1301,4 +1304,91 @@ TEST_CASE("Scripted sequences integration: the net cafe's Razor dies as Bob's ju
     const std::vector<sim::EntityId> deaths = world.take_deaths();
     CHECK(std::count(deaths.begin(), deaths.end(), razor) == 1);
     CHECK(world.take_deaths().empty()); // Told once.
+}
+
+TEST_CASE("Scripted sequences integration: Grout's library ghoul pulls the sconce by his model's sequence 0, readying "
+          "the lamp puzzle") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Brujah", false, [](std::string_view) {}, {}});
+    session.start("la_malkavian_2");
+    sim::World& world = session.world();
+    std::map<std::string, int, std::less<>> sent;
+    world.set_trace([&](const sim::TraceEntry& t) {
+        if (!t.script) {
+            ++sent[std::string(t.target) + "." + std::string(t.input)];
+        }
+    });
+    game::NpcActions actions(fs);
+    game::NpcPlaces places(fs);
+    places.reset(nullptr);
+    const auto graph = game::NavGraph::load(fs, "la_malkavian_2");
+    game::ScriptedSequences scripted;
+    scripted.reset(graph ? &*graph : nullptr);
+    std::mt19937 rng(1);
+    std::vector<std::string> log;
+    const auto run = [&](double seconds) {
+        for (const double end = world.time() + seconds; world.time() < end - 1e-6;) {
+            session.advance(0.05);
+            const float t = static_cast<float>(world.time());
+            scripted.update(world, actions, t, 0.05f);
+            places.update(world, actions, t, 0.05f, rng, [&](sim::EntityId id) {
+                return scripted.possessed(id) ? game::NpcOwner::Scripted : game::NpcOwner::Idle;
+            });
+            actions.update(world, t);
+            for (std::string& line : scripted.take_log()) {
+                log.push_back(std::move(line));
+            }
+        }
+    };
+    const auto fire = [&](std::string_view name, std::string_view input) {
+        for (const sim::EntityId e : world.find_by_name(name)) {
+            world.fire_input(e, input, "", sim::kNoEntity, sim::kNoEntity);
+        }
+    };
+    const auto global = [&](std::string_view name) { return session.scripts().eval(name).value_or("") == "1"; };
+    const auto pulls = [&] { return sent["library_light_switch_2.Toggle"]; };
+    run(0.5);
+    CHECK_FALSE(global("G.MalkavianMansion_Library_Light_Ready"));
+    // The library's doors open: its camera, the player held; on the way
+    // there the ghoul was sent to the sconce.
+    fire("library_sconce_sequence", "BeginSequence");
+    fire("library_sequence_relay", "Trigger");
+    run(0.5);
+    CHECK(world.player()->immobile);
+    // He is told lever_pull; his model has lever_pull_idle alone, its
+    // sequence 0, whose event 1003 fires OnScriptEvent01: a laugh, the
+    // counter and lamp 2, once as the action and once more each time his
+    // looped post-idle plays it (113 frames at 30 fps).
+    run(9.0);
+    CHECK(std::find(log.begin(), log.end(),
+                    "library_sconce_sequence: ghoul_library_s_1 has no lever_pull, plays its sequence 0, "
+                    "lever_pull_idle") != log.end());
+    CHECK(pulls() >= 2);
+    CHECK(sent["laugh.PlaySound"] == pulls());
+    // Two pulls: the counter at its max readies the puzzle and lets the player go.
+    CHECK(global("G.MalkavianMansion_Library_Light_Ready"));
+    CHECK_FALSE(world.player()->immobile);
+    CHECK(world.find_by_name("library_light_script_counter").empty());
+    // Found by the player, he lets go of the sconce (OnFoundPlayer kills the
+    // script); the player then lights the three lamps: lamp 1 turns lights 2
+    // and 3, lamp 2 light 1 and light 3 by turns.
+    fire("library_sconce_sequence", "Kill");
+    run(4.0);
+    const int pulled = pulls();
+    run(8.0);
+    CHECK(pulls() == pulled);
+    const auto light = [&](int i) { return global("G.MalkavianMansion_Library_Lights[" + std::to_string(i) + "]"); };
+    for (int i = 0; i < 12 && !(light(0) && light(1) && light(2)); ++i) {
+        fire(light(1) != light(2) || light(1) ? "library_light_switch_2" : "library_light_switch_1", "Toggle");
+        run(1.5);
+    }
+    CHECK((light(0) && light(1) && light(2)));
+    CHECK(sent["great_hall_door_bar_relay_1.Trigger"] == 1);
+    run(2.0);
+    CHECK(sent["greathall3.Open"] >= 1);
+    CHECK(sent["greathall4.Open"] >= 1);
 }

@@ -147,6 +147,9 @@ public:
         bool looping = false;
     };
     std::optional<SequenceInfo> sequence(const sim::World& world, sim::EntityId id, std::string_view activity);
+    // The model's sequence 0: its own first, else its includes' first, in
+    // the order sequence() searches them.
+    std::optional<SequenceInfo> first_sequence(const sim::World& world, sim::EntityId id);
     // The heaviest of the model's sequences for `activity` (Source's
     // SelectHeaviestSequence; the first of the heaviest).
     std::optional<SequenceInfo> heaviest(const sim::World& world, sim::EntityId id, std::string_view activity);

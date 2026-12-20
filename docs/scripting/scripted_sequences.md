@@ -48,6 +48,8 @@ Inputs: `BeginSequence`, `MoveToPosition` (no map uses it), `CancelSequence`. Ou
 4. **The post-idle**, once; looping with spawnflag 256, until another script wants the NPC. A script with something waiting skips it. So do the map's chains: their next script is known from the start.
 5. **The end.** The NPC is let go, or taken by the next script. A script may be its own next only if it is repeatable (Doris's cower: a loop that never ends).
 
+**A sequence the model lacks**, as pre-idle, action or post-idle, plays the model's sequence 0 (`StartSequence`, `0x101a82d0`: it warns "unknown scripted sequence" and sets sequence 0; the lookup, `0x10428470`, takes a label, then an activity, by `_stricmp`; that the pre-idle and post-idle go through it too is Source's, not traced). 24 scripts in the shipped maps name 27 such sequences. Most play by it in the original: Grout's library ghoul (`la_malkavian_2`), told `lever_pull`, has only `lever_pull_idle`, whose event 1003 pulls the sconce (`OnScriptEvent01`), so that two pulls ready the lamp puzzle and let the player go; Santa Monica's arena vampire is told `pre_fight_bow` and bows by `prefight_bow`; the Ocean House ghosts' `dance` is their `walk_0`; the burning ghouls of `la_malkavian_4` (`ACT_BURNING_IDLE`) pull the lever in their post-idle.
+
 **Scripts of one name start together.** Each NPC on its way to a mark is counted over all scripts of that name; when the last has arrived, all their actions start 0.05 s later. A named script that started on spawn and was never begun still plays on arrival, for the same reason.
 
 ## The player's puppet
@@ -122,7 +124,7 @@ Animation event 1003 in what an NPC plays is `CAI_BaseNPC::HandleAnimEvent`'s (`
 ## Where OpenBL differs
 
 - **A mark no way leads to.** After three tries the NPC is put on the mark, so that what waits for the script goes on. The original keeps trying.
-- **A sequence the model lacks** plays nothing: the phase ends at once. The original plays the model's first sequence. 27 scripts in the shipped maps name such sequences.
+- **A sequence the model lacks, where sequence 0 is the ragdoll pose** (`ACT_DIERAGDOLL`), plays nothing: the phase ends at once. The original plays the pose: Giovanni's guards and Nadia at the secret doors (`open_secret_door_Male`, `_female`), Yukie (`Idle`, `Yuki_Jump`), the Lotus tub guy (`idle`) and the Vesuvius patron (`lap_dance_02_idle`).
 - **A looping pre-idle that is also the action** loops. The original holds its first frame.
 - **Planted on the mark, the NPC keeps the height it stands at.**
 - **It turns at 360 degrees a second**, as OpenBL's other walkers.

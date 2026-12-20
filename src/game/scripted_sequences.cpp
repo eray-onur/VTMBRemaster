@@ -29,6 +29,25 @@ struct Shown {
 
 constexpr int kTriesBeforePlanting = 3; // OpenBL's: a mark no way leads to is taken anyway.
 
+// The sequence a script's pre-idle, action or post-idle plays. A name the
+// model lacks plays its sequence 0 (StartSequence, vampire.dll 0x101a82d0:
+// "unknown scripted sequence", then sequence 0): Grout's library ghoul is
+// told lever_pull, has only lever_pull_idle, and pulls the sconce by it.
+// OpenBL's: not when sequence 0 is the model's ragdoll pose (Giovanni's
+// guards and Nadia at the secret door, Yukie, the Lotus tub guy, the
+// Vesuvius patron); nothing then. None: none.
+std::string playable(const sim::World& world, NpcActions& actions, sim::EntityId npc, std::string_view name) {
+    if (name.empty() || actions.sequence(world, npc, name)) {
+        return std::string(name);
+    }
+    const auto first = actions.first_sequence(world, npc);
+    const auto ragdoll = actions.sequence(world, npc, "ACT_DIERAGDOLL");
+    if (!first || (ragdoll && formats::iequals(ragdoll->label, first->label))) {
+        return {};
+    }
+    return first->label;
+}
+
 } // namespace
 
 void ScriptedSequences::reset(const NavGraph* graph) {
@@ -309,11 +328,11 @@ void ScriptedSequences::drive(sim::World& world, NpcActions& actions, sim::Scrip
             // The pre-idle (TASK_WAIT_FOR_SCRIPT, 0x102868f2). The same
             // one-shot as the action: held on its first frame. None: what a
             // custom move left it in, else its idle.
-            const std::string_view pre = script.pre_idle();
+            const std::string pre = playable(world, actions, id, script.pre_idle());
             bool shown = false;
             if (!pre.empty()) {
                 const auto info = actions.sequence(world, id, pre);
-                if (info && !info->looping && formats::iequals(pre, script.action())) {
+                if (info && !info->looping && formats::iequals(script.pre_idle(), script.action())) {
                     shown = actions.play(world, id, {std::string(pre)}, time, 0.0f, false);
                 } else {
                     shown = show(world, actions, id, pre, time);
@@ -337,14 +356,16 @@ void ScriptedSequences::drive(sim::World& world, NpcActions& actions, sim::Scrip
         if (p.shown != state) {
             p.shown = state;
             p.ends_at = time;
-            const std::string_view action = script.action();
-            // An action the model lacks is over at once (the original
-            // plays its sequence 0).
+            const std::string_view named = script.action();
+            const std::string action = playable(world, actions, id, named);
+            if (!named.empty() && !formats::iequals(named, action)) {
+                log_.push_back(name_of(script) + ": " + name_of(npc) + " has no " + std::string(named) +
+                               (action.empty() ? std::string() : ", plays its sequence 0, " + action));
+            }
+            // None to play: over at once.
             if (show(world, actions, id, action, time, &p.ends_at)) {
                 p.number = Shown::of(actions, id);
-                log_.push_back(name_of(script) + ": " + name_of(npc) + " plays " + std::string(action));
-            } else if (!action.empty()) {
-                log_.push_back(name_of(script) + ": " + name_of(npc) + " has no " + std::string(action));
+                log_.push_back(name_of(script) + ": " + name_of(npc) + " plays " + action);
             }
         }
         if (time < p.ends_at) {
@@ -357,7 +378,7 @@ void ScriptedSequences::drive(sim::World& world, NpcActions& actions, sim::Scrip
     case sim::ScriptState::PostIdle: {
         if (p.shown != state) {
             p.shown = state;
-            const std::string_view post = script.post_idle();
+            const std::string post = playable(world, actions, id, script.post_idle());
             const auto info = actions.sequence(world, id, post);
             p.ends_at = time;
             if (info && show(world, actions, id, post, time)) {

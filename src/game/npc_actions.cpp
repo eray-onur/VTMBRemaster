@@ -267,6 +267,22 @@ std::optional<NpcActions::SequenceInfo> NpcActions::sequence(const sim::World& w
     return SequenceInfo{seq.label, s->duration, (seq.flags & formats::sequence_flags::Looping) != 0};
 }
 
+std::optional<NpcActions::SequenceInfo> NpcActions::first_sequence(const sim::World& world, sim::EntityId id) {
+    const sim::Entity* e = world.entity(id);
+    if (!e) {
+        return std::nullopt;
+    }
+    std::optional<SequenceInfo> first;
+    each_sequence(formats::normalize_game_path(e->value("model")),
+                  [&](const std::shared_ptr<const formats::MdlFile>& file, std::size_t i) {
+                      const formats::MdlSequence& s = file->sequences[i];
+                      first = SequenceInfo{s.label, anim::sequence_duration(*file, s),
+                                           (s.flags & formats::sequence_flags::Looping) != 0};
+                      return true;
+                  });
+    return first;
+}
+
 std::optional<NpcActions::SequenceInfo> NpcActions::heaviest(const sim::World& world, sim::EntityId id,
                                                              std::string_view activity) {
     const sim::Entity* e = world.entity(id);
