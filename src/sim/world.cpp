@@ -2864,6 +2864,19 @@ bool World::damage(EntityId id, const Entity::Damage& damage) {
     if (!e || e->removed()) {
         return false;
     }
+    if (damage.line && damage.trace_push > 0) {
+        // CBaseEntity::TraceAttack (0x100a7de0): before AddMultiDamage, the
+        // physics object takes ApplyForceOffset (vt +0x7c) of the shot's
+        // direction x GetDmg x 10 at the trace's end (0x100a7ed3). Every
+        // prop class keeps that TraceAttack (CBreakable's ends in it).
+        const auto& [a, b] = *damage.line;
+        const formats::Vec3 d{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+        const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        if (len > 1e-3f) {
+            const float f = damage.trace_push * 10.0f / len;
+            physics_.push(id, b, {d[0] * f, d[1] * f, d[2] * f});
+        }
+    }
     if (converted(id)) {
         // A simple physics object: CBaseEntity::OnTakeDamage's push alone.
         physics_.push_by_damage(*this, id, damage.points, damage.bits, damage.from, damage.attacker);

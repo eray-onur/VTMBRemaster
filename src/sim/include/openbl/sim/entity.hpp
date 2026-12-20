@@ -245,6 +245,12 @@ public:
         // (MeleeSwingStep's, 0x10343eb0). None: plain damage (a blast's,
         // a trigger's).
         std::optional<std::array<formats::Vec3, 2>> line;
+        // What the original's TraceAttack reads (CVDmg_t::GetDmg of the
+        // hit's CVDmg_t): a shot's lethality, a blow's dice. Before the
+        // damage, CBaseEntity::TraceAttack (vampire.dll 0x100a7de0) pushes
+        // a physics object by it x 10 along the line, where it struck
+        // (World::damage). 0: no such push.
+        float trace_push = 0;
     };
     virtual bool take_damage(World&, const Damage&) { return false; }
     // Something that breaks besides the physics props (the original's flag

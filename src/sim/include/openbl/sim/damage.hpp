@@ -180,6 +180,9 @@ RangedHit ranged_damage(const Character& attacker, const Character& victim, cons
 // that number in g_MultiDamage as plain damage (no CVDmg_t, 0x101c28ab), and
 // the thing's OnTakeDamage takes it off its health, cut short.
 float ranged_damage(const Character& attacker, const MeleeWeapon& gun, float multiplier);
+// A shot's lethality: its attack value, at least 1 (RangedDamage,
+// 0x10268474). What its TraceAttack pushes by (Entity::Damage::trace_push).
+int ranged_lethality(const Character& attacker, const MeleeWeapon& gun);
 
 // Landing at `speed` (units per second down) under `gravity`: how far that
 // fall was, past the safe distance, in dice (the game rules'

@@ -1656,7 +1656,9 @@ void NpcCombat::swing_at_things(sim::World& world, sim::EntityId id, Fighter& f,
         // The melee hit's CVDmg_t, no dice rolled (GetDmg): the Dmg's number
         // and the attacker's stat it names (SetSrc).
         const float points = static_cast<float>(sim::blow_dice(world.character(id), f.weapon));
-        if (world.damage(i, {points, f.weapon.damage.bits, middle, id, std::array<formats::Vec3, 2>{middle, mid}})) {
+        // TraceAttack pushes it by the dice too (Entity::Damage::trace_push).
+        if (world.damage(i,
+                         {points, f.weapon.damage.bits, middle, id, std::array<formats::Vec3, 2>{middle, mid}, points})) {
             log_.push_back(name_of(*me) + " strikes " + std::string(e->classname()) + " for " +
                            std::to_string(static_cast<int>(points)));
         }
@@ -1672,11 +1674,13 @@ bool NpcCombat::shoot_thing(sim::World& world, sim::EntityId attacker, sim::Enti
     }
     const sim::Character* sheet = world.character(attacker);
     const float points = sheet ? sim::ranged_damage(*sheet, *gun, share) : static_cast<float>(gun->damage.dice) * share;
+    // Its TraceAttack's push goes by the lethality alone, once a thing.
+    const float lethality = sheet ? static_cast<float>(sim::ranged_lethality(*sheet, *gun)) : 1.0f;
     const sim::NpcHull hull = sim::npc_hull(*e);
     const formats::Vec3 at = e->position();
     const formats::Vec3 middle{at[0] + (hull.mins[0] + hull.maxs[0]) * 0.5f, at[1] + (hull.mins[1] + hull.maxs[1]) * 0.5f,
                                at[2] + (hull.mins[2] + hull.maxs[2]) * 0.5f};
-    return world.damage(thing, {points, gun->damage.bits, middle, attacker, line});
+    return world.damage(thing, {points, gun->damage.bits, middle, attacker, line, lethality});
 }
 
 void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,

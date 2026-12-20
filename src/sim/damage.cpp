@@ -349,9 +349,12 @@ RangedHit ranged_damage(const Character& attacker, const Character& victim, cons
     return h;
 }
 
+int ranged_lethality(const Character& attacker, const MeleeWeapon& gun) {
+    return std::max(1, melee_attack_value(attacker, gun));
+}
+
 float ranged_damage(const Character& attacker, const MeleeWeapon& gun, float multiplier) {
-    return static_cast<float>(std::max(1, melee_attack_value(attacker, gun))) * static_cast<float>(gun.damage.dice) *
-           multiplier;
+    return static_cast<float>(ranged_lethality(attacker, gun)) * static_cast<float>(gun.damage.dice) * multiplier;
 }
 
 int fall_dice(const HealthRules& rules, float speed, float gravity) {

@@ -515,6 +515,34 @@ TEST_CASE("Physics: damage names as the original reads them") {
     CHECK(w.damage.bits == damage_bits::Faith);
 }
 
+TEST_CASE("Physics integration: a shot's TraceAttack pushes a prop by its lethality x 10 along the shot") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Tutorial t(*dir);
+    World& world = *t.world;
+    world.advance(3.0);
+    const EntityId bottle = t.barrel("bottle.mdl");
+    REQUIRE(bottle != kNoEntity);
+    const PhysicsProps::Body& b = *world.physics().body(bottle);
+    const auto side = clear_side(world, bottle, 30.0f);
+    REQUIRE(side);
+    const formats::Vec3 at = b.x;
+    // No damage (so no VPhysicsTakeDamage push) and no TraceAttack push:
+    // it stays.
+    world.damage(bottle, {0.0f, damage_bits::Bullet, *side, kNoEntity, std::array<formats::Vec3, 2>{*side, at}});
+    CHECK(std::hypot(b.v[0], b.v[1], b.v[2]) < 1e-3f);
+    // A lethality of 5 struck at its mass centre: an impulse of 50 along the
+    // line (CBaseEntity::TraceAttack, 0x100a7ed3).
+    world.damage(bottle, {0.0f, damage_bits::Bullet, *side, kNoEntity, std::array<formats::Vec3, 2>{*side, at}, 5.0f});
+    const formats::Vec3 d{at[0] - (*side)[0], at[1] - (*side)[1], at[2] - (*side)[2]};
+    const float len = std::hypot(d[0], d[1], d[2]);
+    for (int k = 0; k < 3; ++k) {
+        CHECK(b.v[k] == doctest::Approx(50.0f / b.mass * d[k] / len).epsilon(0.01));
+    }
+}
+
 TEST_CASE("Physics integration: blows push props, break the crates and spill their gibs") {
     const auto dir = test::game_dir();
     if (!dir) {

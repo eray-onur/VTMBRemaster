@@ -4299,7 +4299,12 @@ private:
                                    f[2] + (lo[2] + hi[2]) * 0.5f};
         const float points =
             shot_points.value_or(static_cast<float>(sim::blow_dice(player.character(), weapon)));
-        if (!simulation_->damage(id, {points, weapon.damage.bits, middle, player.id(), line})) {
+        // What TraceAttack pushes a physics object by (x 10 along the line):
+        // a shot's lethality, a blow's dice.
+        const sim::Character* me = player.character();
+        const float trace_push =
+            !shot_points ? points : me ? static_cast<float>(sim::ranged_lethality(*me, weapon)) : 1.0f;
+        if (!simulation_->damage(id, {points, weapon.damage.bits, middle, player.id(), line, trace_push})) {
             return false;
         }
         simulation_->note_combat();
@@ -7862,8 +7867,9 @@ private:
         }
         const float pellet_count = static_cast<float>(pellets.size());
         // The props struck: the lethality times the Dmg's number, by the
-        // share of the pellets (CBaseEntity::TraceAttack, 0x100a7de0, has no
-        // soak; sim::ranged_damage).
+        // share of the pellets, unsoaked (RangedDamage's plain damage,
+        // 0x10268706; sim::ranged_damage), once a thing, on its last
+        // pellet's line.
         std::map<sim::EntityId, bool> prop_took;
         for (const auto& [id, hits] : struck) {
             const Pellet& p = *last_on[id];
