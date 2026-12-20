@@ -62,7 +62,7 @@ public:
     // What the inventory's own buttons ask of the game, once (the game holds
     // the weapons in hand): Equip a weapon or the clothes, Use a blood pack
     // (sim::drink_blood_pack), Drop an item on the floor.
-    enum class Request { Equip, Use, Drop };
+    enum class Request { Equip, Use, Drop, Read };
     std::optional<std::pair<Request, std::string>> take_request() { return std::exchange(request_, std::nullopt); }
     // The sounds a trade made, from the player, once: GiveAmmo's
     // weapons/misc/ammo_pickup.wav for a gun's rounds, then

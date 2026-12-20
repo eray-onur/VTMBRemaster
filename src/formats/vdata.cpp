@@ -439,6 +439,10 @@ ItemDef parse_item_def(const KvDocument& doc) {
         }
         d.wield_effect = text(root, "wield_effect");
         d.equip_effect = text(root, "equip_effect");
+        d.occult_power = text(root, "occult_power");
+        d.upgrade_ability = text(root, "upgrade_ability");
+        d.grade = text(root, "grade");
+        d.knowledge_min = static_cast<int>(number(root, "knowledge_min"));
         if (d.type == "armor" || d.type.starts_with("armor ")) {
             // "hud/Inventory_Images/Armors/BrujahF/Brujah_F_A2": 2.
             const std::string& file = d.sprite;

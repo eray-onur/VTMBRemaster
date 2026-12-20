@@ -1,5 +1,6 @@
 #include "openbl/ui/inventory.hpp"
 
+#include "openbl/sim/advancement.hpp"
 #include "openbl/sim/feeding.hpp"
 
 #include "openbl/sim/npc.hpp"
@@ -187,6 +188,18 @@ std::pair<std::string, bool> Inventory::action(const sim::Character& character, 
         const bool on = sim::can_drink_blood_pack(character);
         return {on ? "Use" : "Can't Use", on};
     }
+    // A research book (client.dll 0x1016f642): Read / Can't Read (9, 10).
+    if (!item.upgrade_ability.empty()) {
+        const bool on = sim::can_read_book(character, item);
+        return {on ? "Read" : "Can't Read", on};
+    }
+    // The Odious Chalice (client.dll 0x1016f929: occult power 4, always
+    // Use; *OpenBL's:* Can't Use while it holds nothing or nothing would
+    // take it).
+    if (formats::iequals(item.occult_power, "regen")) {
+        const bool on = sim::can_drink_chalice(character);
+        return {on ? "Use" : "Can't Use", on};
+    }
     // (The armour worn is worn already.)
     const bool worn = type == "armor" && item.armor_index >= 0 && !character.armor().empty() &&
                       character.rules().item_defs.contains(character.armor()) &&
@@ -293,7 +306,10 @@ bool Inventory::click(sim::Character& character, float x, float y) {
                         request_ = std::pair{Request::Drop, picked->first};
                     }
                 } else if (const auto [label, on] = action(character, def->second); on) {
-                    request_ = std::pair{label == "Use" ? Request::Use : Request::Equip, picked->first};
+                    request_ = std::pair{label == "Use"    ? Request::Use
+                                         : label == "Read" ? Request::Read
+                                                           : Request::Equip,
+                                         picked->first};
                 }
             }
         }

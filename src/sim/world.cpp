@@ -6,6 +6,7 @@
 #include "openbl/sim/advancement.hpp"
 #include "openbl/sim/camera_track.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/feeding.hpp"
 #include "openbl/sim/npc_camera.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/sound.hpp"
@@ -1421,6 +1422,10 @@ void World::die(EntityId id, Entity& entity, const Character& character, EntityI
         // The player's kill (CNPC_VPlayerController::Event_TookLife): a
         // criminal act of 4, and an innocent's costs Humanity
         // (docs/scripting/reactions.md#humanity).
+        // The Odious Chalice counts it first (0x1017fb48).
+        if (Character* pc = player_->character()) {
+            chalice_kill(*pc);
+        }
         criminal_act(4, -1, "Event_TookLife");
         if (innocent(*this, id)) {
             humanity_toward(*this, 3);

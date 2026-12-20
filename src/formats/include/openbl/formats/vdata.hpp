@@ -307,6 +307,14 @@ struct ItemDef {
     // An occult item's equip_effect: the group in force while it is carried
     // ("Item (Occult Obfuscate)": Obfuscate's Duration 140%).
     std::string equip_effect;
+    // occult_power: the power it gives ("regen": the Odious Chalice's
+    // blood from kills, used from the inventory); empty for none.
+    std::string occult_power;
+    // A research book's: the skill it raises (upgrade_ability: "dodge",
+    // "computer" ...), the Research it asks (knowledge_min) and its grade
+    // ("low", "mid", "high"), which says at what ratings it can be read.
+    std::string upgrade_ability, grade;
+    int knowledge_min = 0;
     int armor_index = -1;
     // A weapon's Activation blocks, as their leaf fields ("Tag" "Primary",
     // "BaseLethality" "8", "Dmg" "2 Bashing Close_Combat_Brawl DMG_FIST").

@@ -73,4 +73,16 @@ private:
     std::map<std::string, int, ILess> raised_;
 };
 
+// The research books (item_p_research_*: an item with upgrade_ability;
+// docs/scripting/characters.md#research-books). The inventory offers Read
+// (client.dll 0x1016f642) when the reader's Research (feat 4: Academics +
+// Intelligence) is at least the book's knowledge_min and the skill's rating
+// fits its grade: low below 2, mid 2 or 3, high 4; else Can't Read. Read
+// (powerupability, vampire.dll 0x100dad50): the skill one higher
+// (AbilityBonus, 0x103387a0: base and current, up to its most), the book
+// used up, "Skill_Increased" on the infobar (its 25th message).
+bool can_read_book(const Character& character, const formats::ItemDef& book);
+// Reads it: true if it could; the skill raised is in `raised`.
+bool read_book(Character& character, std::string_view item, std::string* raised = nullptr);
+
 } // namespace openbl::sim

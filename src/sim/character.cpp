@@ -612,6 +612,8 @@ void Character::save_state(formats::KvNode& out) const {
     // With the world's record of the volumes it stands in, so a load inside
     // one neither loses the bonus nor adds it again (docs/ORIGINAL_ISSUES.md).
     formats::add_number(out, "stealth_bonus", stealth_bonus);
+    formats::add_number(out, "chalice_kills", chalice_kills);
+    formats::add_number(out, "chalice_blood", chalice_blood);
     formats::KvNode& q = formats::add_block(out, "quests");
     for (const auto& [title, state] : quests) {
         formats::add_number(q, title, state);
@@ -689,6 +691,8 @@ void Character::load_state(const formats::KvNode& in) {
     money = static_cast<int>(formats::number_of(in, "money"));
     experience_hundredths = static_cast<int>(formats::number_of(in, "experience_hundredths"));
     stealth_bonus = static_cast<int>(formats::number_of(in, "stealth_bonus"));
+    chalice_kills = static_cast<int>(formats::number_of(in, "chalice_kills"));
+    chalice_blood = static_cast<int>(formats::number_of(in, "chalice_blood"));
     auto counts = [&](std::string_view block, std::map<std::string, int, ILess>& out) {
         out.clear();
         if (const formats::KvNode* b = formats::block_of(in, block)) {

@@ -7405,6 +7405,21 @@ public:
         if (request == ui::Inventory::Request::Use) {
             if (sim::drink_blood_pack(*simulation_, *c, item)) {
                 std::cout << "drank " << item << ": blood " << c->current("BloodPool") << "\n";
+        if (request == ui::Inventory::Request::Read) {
+            std::string raised;
+            if (sim::read_book(*c, item, &raised)) {
+                simulation_->infobar("Skill_Increased");
+                std::cout << "read " << item << ": " << raised << " " << c->current(raised) << "\n";
+            }
+            return;
+        }
+            }
+            if (formats::iequals(def->second.occult_power, "regen")) {
+                if (sim::drink_chalice(*simulation_, *c)) {
+                    std::cout << "drank from the chalice: blood " << c->current("BloodPool") << ", "
+                              << c->chalice_blood << " left in it\n";
+                }
+                return;
             }
             return;
         }

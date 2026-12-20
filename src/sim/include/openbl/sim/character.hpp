@@ -65,6 +65,9 @@ struct HealthRules {
     int heal_percent = 5;
     int aggravated_heal_delay_percent = 100;
     int blood_to_health = 10; // VampFeedingHeal_Info: health a blood point heals.
+    // Occult_Info: the Odious Chalice fills a blood point every this many
+    // kills, holding at most this many.
+    int occult_regen_kill_count = 5, occult_regen_max_blood = 10;
     // Damage_Info: the difficulty of the soak roll and of melee's defence
     // roll, for the player and for NPCs.
     int soak_difficulty_pc = 3, soak_difficulty_npc = 7;
@@ -395,6 +398,10 @@ public:
     // original save).
     std::string player_name;
     int money = 0;
+    // The Odious Chalice (item_p_occult_regen; sim::chalice_kill,
+    // drink_chalice): kills left before its next blood point
+    // (m_iRechargeKillCounter) and the blood it holds (m_iStolenBloodCount).
+    int chalice_kills = 0, chalice_blood = 0;
     // Quest states by quest title.
     std::map<std::string, int, ILess> quests;
     // The quests the journal shows as new, in green, until the log is

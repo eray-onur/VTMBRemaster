@@ -28,6 +28,8 @@ HealthRules HealthRules::from_rules_txt(const formats::KvDocument& doc) {
     r.aggravated_heal_delay_percent =
         integer("RuleData/VampHeal_Info/Aggravated_Heal_Delay_Percent", r.aggravated_heal_delay_percent);
     r.blood_to_health = integer("RuleData/VampHeal_Info/VampFeedingHeal_Info/BloodToHealthRatio", r.blood_to_health);
+    r.occult_regen_kill_count = integer("RuleData/Occult_Info/Occult_Regen_Kill_Count", r.occult_regen_kill_count);
+    r.occult_regen_max_blood = integer("RuleData/Occult_Info/Occult_Regen_Max_Blood", r.occult_regen_max_blood);
     r.soak_difficulty_pc = integer("RuleData/Damage_Info/Soak_Difficulty_PC", r.soak_difficulty_pc);
     r.soak_difficulty_npc = integer("RuleData/Damage_Info/Soak_Difficulty_NPC", r.soak_difficulty_npc);
     r.defense_difficulty_pc = integer("RuleData/Damage_Info/Defense_Difficulty_PC", r.defense_difficulty_pc);

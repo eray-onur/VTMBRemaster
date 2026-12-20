@@ -418,6 +418,57 @@ TEST_CASE("Occult items: each carried puts its equip effect in force; discipline
     CHECK(d.effects().size() == groups);
 }
 
+TEST_CASE("Research books: read by Research and the skill's rating for the grade; the skill a dot up, the book used") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const formats::ItemDef& low = rules.item_defs.at("item_p_research_lg_dodge");
+    const formats::ItemDef& mid = rules.item_defs.at("item_p_research_mg_melee");
+    const formats::ItemDef& high = rules.item_defs.at("item_p_research_hg_dodge");
+    CHECK(low.upgrade_ability == "dodge");
+    CHECK(low.grade == "low");
+    CHECK(low.knowledge_min == 2);
+    CHECK(high.knowledge_min == 8);
+    Character c = Character::from_template(rules, "Player_Brujah", 1);
+    // Research is Academics + Intelligence.
+    c.set("Academics", 0);
+    c.set("Intelligence", 1);
+    c.set("Dodge", 0);
+    c.set("Melee", 2);
+    CHECK_FALSE(can_read_book(c, low)); // Research 1 of 2.
+    c.set("Intelligence", 2);
+    CHECK(can_read_book(c, low));
+    CHECK_FALSE(can_read_book(c, mid)); // Research 2 of 5.
+    // Read: Dodge 1, the book gone.
+    c.items["item_p_research_lg_dodge"] = 1;
+    std::string raised;
+    REQUIRE(read_book(c, "item_p_research_lg_dodge", &raised));
+    CHECK(raised == "Dodge");
+    CHECK(c.current("Dodge") == 1);
+    CHECK(c.stat("Dodge")->base == 1);
+    CHECK_FALSE(c.items.contains("item_p_research_lg_dodge"));
+    CHECK_FALSE(read_book(c, "item_p_research_lg_dodge"));
+    // Low books below 2 only; mid at 2 or 3; high at 4.
+    c.set("Dodge", 2);
+    CHECK_FALSE(can_read_book(c, low));
+    c.set("Academics", 5);
+    c.set("Intelligence", 5);
+    CHECK(can_read_book(c, mid));
+    c.set("Melee", 3);
+    CHECK(can_read_book(c, mid));
+    c.set("Melee", 4);
+    CHECK_FALSE(can_read_book(c, mid));
+    c.set("Dodge", 3);
+    CHECK_FALSE(can_read_book(c, high));
+    c.set("Dodge", 4);
+    CHECK(can_read_book(c, high));
+    // Not a book: no.
+    CHECK_FALSE(can_read_book(c, rules.item_defs.at("item_w_knife")));
+}
+
 TEST_CASE("Barter: what a vendor sells, and at what price") {
     const auto dir = test::game_dir();
     if (!dir) {

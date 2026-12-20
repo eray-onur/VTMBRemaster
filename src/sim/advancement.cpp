@@ -198,4 +198,48 @@ void Advancement::accept() {
     auto_level(*character_);
 }
 
+namespace {
+
+// The stat a book raises, by its upgrade_ability (the stat's name, any case).
+const formats::StatDef* book_stat(const Character& c, const formats::ItemDef& book) {
+    return book.upgrade_ability.empty() ? nullptr : c.rules().stat(book.upgrade_ability);
+}
+
+} // namespace
+
+bool can_read_book(const Character& c, const formats::ItemDef& book) {
+    const formats::StatDef* stat = book_stat(c, book);
+    if (!stat || c.trait("Research").value_or(0) < book.knowledge_min) {
+        return false;
+    }
+    const int rating = c.current(stat->internal_name);
+    if (formats::iequals(book.grade, "low")) {
+        return rating < 2;
+    }
+    if (formats::iequals(book.grade, "mid")) {
+        return rating == 2 || rating == 3;
+    }
+    if (formats::iequals(book.grade, "high")) {
+        return rating == 4;
+    }
+    return false;
+}
+
+bool read_book(Character& c, std::string_view item, std::string* raised) {
+    const auto def = c.rules().item_defs.find(item);
+    const auto had = c.items.find(std::string(item));
+    if (def == c.rules().item_defs.end() || had == c.items.end() || had->second <= 0 || !can_read_book(c, def->second)) {
+        return false;
+    }
+    const formats::StatDef* stat = book_stat(c, def->second);
+    c.add(stat->internal_name, 1);
+    if (raised) {
+        *raised = stat->internal_name;
+    }
+    if (--had->second <= 0) {
+        c.items.erase(had);
+    }
+    return true;
+}
+
 } // namespace openbl::sim

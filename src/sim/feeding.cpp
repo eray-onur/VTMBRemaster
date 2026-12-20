@@ -226,6 +226,51 @@ bool drink_blood_pack(World& world, Character& c, std::string_view item) {
     return true;
 }
 
+namespace {
+
+bool carries_chalice(const Character& c) {
+    for (const auto& [item, count] : c.items) {
+        const auto def = c.rules().item_defs.find(item);
+        if (count > 0 && def != c.rules().item_defs.end() && formats::iequals(def->second.occult_power, "regen")) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+void chalice_kill(Character& c) {
+    if (!carries_chalice(c)) {
+        return;
+    }
+    const HealthRules& r = c.rules().health;
+    if (--c.chalice_kills > 0) {
+        return;
+    }
+    c.chalice_kills = r.occult_regen_kill_count;
+    if (c.chalice_blood < r.occult_regen_max_blood) {
+        ++c.chalice_blood;
+    }
+}
+
+bool can_drink_chalice(const Character& c) {
+    return c.chalice_blood > 0 && carries_chalice(c) && can_drink_blood_pack(c);
+}
+
+bool drink_chalice(World& world, Character& c) {
+    if (!can_drink_chalice(c)) {
+        return false;
+    }
+    while (c.chalice_blood > 0 && can_drink_blood_pack(c)) {
+        c.add("BloodPool", 1);
+        --c.chalice_blood;
+        heal(c, c.rules().health.blood_to_health);
+    }
+    world.touch();
+    return true;
+}
+
 // The player's side: FeedBegin, Feed's pulses, the release.
 
 void Player::begin_feeding(World& world, EntityId victim, int bonus, bool seductive) {

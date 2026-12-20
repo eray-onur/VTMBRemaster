@@ -82,6 +82,22 @@ FeedAttempt seductive_feed(World& world, Player& player, EntityId victim);
 bool can_drink_blood_pack(const Character& character);
 bool drink_blood_pack(World& world, Character& character, std::string_view item);
 
+// The Odious Chalice (item_p_occult_regen, occult_power "regen";
+// docs/scripting/characters.md#occult-items). Carried, each kill of the
+// character's counts down (Event_TookLife, vampire.dll 0x1017fb30, through
+// 0x1032c580 to COccultRegen's 0x103f9160): at 0 it starts again from
+// Occult_Regen_Kill_Count (5) and holds a blood point more, up to
+// Occult_Regen_Max_Blood (10). It starts at 0, so the first kill fills one.
+void chalice_kill(Character& character);
+// Its Use (the inventory's, occult_regen_trigger, 0x103f9240, 0x103f91d0):
+// each point it holds a point of blood (IncBloodPool) that heals
+// BloodToHealthRatio. *OpenBL's:* only while the pool is not full or the
+// character is hurt (blood packs' test), the rest kept; the original pours
+// every point, wasted past the pool's top. False (nothing) when it holds
+// none, is not carried, or nothing would take it.
+bool can_drink_chalice(const Character& character);
+bool drink_chalice(World& world, Character& character);
+
 // The player tries to feed on `victim` (`fighting`: the victim fights the
 // player, the only time an NPC resists). Out of a fight it always works;
 // fighting, the victim rolls its Hacking feat (the original's NPC feed

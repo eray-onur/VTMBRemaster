@@ -605,6 +605,71 @@ TEST_CASE("Blood packs: drunk for their points up to a full pool, healing; none 
     CHECK_FALSE(sim::drink_blood_pack(w, me, "item_w_knife"));
 }
 
+TEST_CASE("The Odious Chalice: kills fill it, a point every five, ten at most; drunk as blood that heals") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Character& me = *w.player()->character();
+    CHECK(me.rules().health.occult_regen_kill_count == 5);
+    CHECK(me.rules().health.occult_regen_max_blood == 10);
+    CHECK(me.rules().item_defs.at("item_p_occult_regen").occult_power == "regen");
+    // Not carried: kills count for nothing.
+    sim::chalice_kill(me);
+    CHECK(me.chalice_blood == 0);
+    CHECK(me.chalice_kills == 0);
+    me.items["item_p_occult_regen"] = 1;
+    // A kill by the player's hand (World::die): the first fills a point.
+    const auto bums = w.find_by_name("haven_bum_male");
+    REQUIRE_FALSE(bums.empty());
+    REQUIRE(w.kill_npc(bums.front(), w.player()->id()));
+    CHECK(me.chalice_blood == 1);
+    CHECK(me.chalice_kills == 5);
+    // Then one every five, up to ten.
+    for (int i = 0; i < 4; ++i) {
+        sim::chalice_kill(me);
+    }
+    CHECK(me.chalice_blood == 1);
+    sim::chalice_kill(me);
+    CHECK(me.chalice_blood == 2);
+    for (int i = 0; i < 100; ++i) {
+        sim::chalice_kill(me);
+    }
+    CHECK(me.chalice_blood == 10);
+    // Drunk: a point of blood each, healing 10, while the pool takes it or
+    // the player is hurt; the rest stays in it.
+    me.set("BloodPool", 10);
+    me.set("Health", 20);
+    REQUIRE(sim::can_drink_chalice(me));
+    REQUIRE(sim::drink_chalice(w, me));
+    CHECK(me.current("BloodPool") == 15);
+    CHECK(me.current("Health") == 0);
+    CHECK(me.chalice_blood == 5);
+    // Full and unhurt: nothing taken.
+    CHECK_FALSE(sim::can_drink_chalice(me));
+    CHECK_FALSE(sim::drink_chalice(w, me));
+    CHECK(me.chalice_blood == 5);
+    // Kept in saves.
+    formats::KvNode saved;
+    me.save_state(saved);
+    sim::Character other = sim::Character::from_template(me.rules(), "Player_Brujah", 1);
+    other.load_state(saved);
+    CHECK(other.chalice_blood == 5);
+    CHECK(other.chalice_kills == me.chalice_kills);
+    // Empty, or not carried: nothing.
+    me.set("BloodPool", 3);
+    me.items.erase("item_p_occult_regen");
+    CHECK_FALSE(sim::can_drink_chalice(me));
+    me.items["item_p_occult_regen"] = 1;
+    me.chalice_blood = 0;
+    CHECK_FALSE(sim::can_drink_chalice(me));
+}
+
 TEST_CASE("Feeding integration: a victim with its back to a wall throws the player off") {
     auto game = test::game_dir();
     if (!game) {
