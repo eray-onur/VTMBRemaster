@@ -623,6 +623,22 @@ bool NpcCombat::shoots(sim::EntityId id) const {
     return it != fighters_.end() && it->second.ranged;
 }
 
+int NpcCombat::shots_to_fake_reload(sim::EntityId id) const {
+    const auto it = fighters_.find(id);
+    return it == fighters_.end() || !it->second.fake_reload_count ? -1 : *it->second.fake_reload_count;
+}
+
+void NpcCombat::set_shots_to_fake_reload(sim::EntityId id, int shots) {
+    if (const auto it = fighters_.find(id); it != fighters_.end()) {
+        it->second.fake_reload_count = shots;
+    }
+}
+
+int NpcCombat::rounds(sim::EntityId id) const {
+    const auto it = fighters_.find(id);
+    return it == fighters_.end() || !it->second.ranged ? -1 : it->second.magazine;
+}
+
 bool NpcCombat::armed(sim::World& world, sim::EntityId id) {
     return fighter(world, id) != nullptr;
 }
@@ -1390,10 +1406,15 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         // in the way.
         const bool kick_may_look =
             f.kick_prop == sim::kNoEntity && f.cover.hint == sim::kNoEntity && time >= f.next_kick_look &&
-            sees && !throwing && !may_throw && !(f.ranged && (f.reload_due || f.reloading)) &&
+            sees && !throwing && !may_throw && !(f.ranged && (f.reload_due || f.reload.kind != Fighter::Reload::Kind::None ||
+                                                       (f.fake_reload_count && *f.fake_reload_count <= 0))) &&
             e->value("allow_kick_hint_use") == "1" &&
             (f.ranged ? !shooting : distance > kReach + 8.0f && !way_clear(world, id, foe));
         if (kick_think(world, actions, foe, id, f, *e, time, dt, kick_may_look)) {
+            continue;
+        }
+        // A gunman's reload, faked or not (npc_cover.cpp).
+        if (f.ranged && reload_think(world, actions, foe, id, f, *e, sees, time, dt, rng)) {
             continue;
         }
         const bool knows = sees || (f.lost_at >= 0 && time - f.lost_at < kFreeKnowledge);
@@ -1542,31 +1563,6 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         if (brawls && !run_to) {
             brawl_act(world, actions, foe, id, f, *e, time, dt);
             continue;
-        }
-        // A gunman fired empty reloads where he stands (Source's
-        // COND_NO_PRIMARY_AMMO, SCHED_RELOAD and TASK_RELOAD, which the
-        // Troika schedules keep): once his last shot has played, his
-        // weapon's reload (ACT_RELOAD_<class>: the .38's 3.2 s) with the
-        // magazine's reload_npc sound; full when it is over.
-        if (f.ranged && (f.reload_due || f.reloading)) {
-            if (actions.reacting(id)) {
-                continue;
-            }
-            if (f.reloading) {
-                f.reloading = false;
-                f.magazine = f.magazine_size;
-            } else {
-                f.reload_due = false;
-                const std::string reload =
-                    actions.has(world, id, "ACT_RELOAD_" + f.suffix) ? "ACT_RELOAD_" + f.suffix : "ACT_RELOAD";
-                if (actions.play(world, id, {reload}, time, std::nullopt, false)) {
-                    sim::play_item_sound(world, e->value("additionalequipment"), "reload_npc", id);
-                    f.reloading = true;
-                    log_.push_back(name_of(*e) + " reloads");
-                    continue;
-                }
-                f.magazine = f.magazine_size; // (No reload of its own: full at once.)
-            }
         }
         if (distance > reach + 8.0f) {
             // Running at the player, up to reach.
@@ -1746,6 +1742,9 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, si
     shooters_.push_back(id);
     if (f.magazine_size > 0 && --f.magazine <= 0) {
         f.reload_due = true;
+    }
+    if (f.fake_reload_count) {
+        --*f.fake_reload_count; // A shot, not a pellet (FireBullets, 0x10268919).
     }
     const float pause = std::uniform_real_distribution<float>(f.npc_rate_min, f.npc_rate_max)(rng);
     f.next_attack = time + std::max(f.attack_rate, f.attack_rate + (pause - f.attack_rate) * distance / f.npc_rate_range);

@@ -1151,7 +1151,7 @@ TEST_CASE("Melee integration: an NPC with a gun shoots the player from where he 
             }
         }
         for (const std::string& line : combat.take_log()) {
-            reloads += line.find("reloads") != std::string::npos ? 1 : 0;
+            reloads += line.find("reload") != std::string::npos ? 1 : 0;
         }
         for (const auto& [from, to] : combat.take_tracers()) {
             // A tracer every shot, hit or miss, from his muzzle to what it
@@ -1169,13 +1169,91 @@ TEST_CASE("Melee integration: an NPC with a gun shoots the player from where he 
     }
     // He stays where he stands and hits now and then (a pause of 1 to 2.5 s
     // at 120 units, longer further off; some shots miss); his six rounds
-    // spent, he reloads (ACT_RELOAD_SMITH).
+    // spent, he reloads: a fake reload first, as his template's six shots
+    // to one are spent with them, then his gun's (ACT_RELOAD_SMITH).
     MESSAGE(shots << " shots hit in 15 s, " << reloads << " reloads in 30 s");
     CHECK(nearest > 150.0f);
     CHECK(shots >= 2);
     CHECK(shots <= 12);
     CHECK(tracers >= shots);
     CHECK(reloads >= 1);
+}
+
+TEST_CASE("Melee integration: a gunman whose shots to a fake reload are spent fakes one, his gun untouched") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    sim::Player& player = world.spawn_player();
+    world.advance(0.1);
+    const sim::EntityId gun = world.find_by_name("thug_3").at(0);
+    game::NpcCombat combat(fs);
+    game::NpcActions actions(fs);
+    std::mt19937 rng(11);
+    REQUIRE(combat.armed(world, gun));
+    world.fire_input(gun, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+    const formats::Vec3 at = world.entity(gun)->position();
+    bool placed = false;
+    for (const float yaw : {0.0f, 90.0f, 180.0f, 270.0f}) {
+        const float r = yaw / 57.29578f;
+        const formats::Vec3 to{at[0] + 200.0f * std::cos(r), at[1] + 200.0f * std::sin(r), at[2]};
+        const sim::Trace clear = world.trace({at[0], at[1], at[2] + 56}, {to[0], to[1], to[2] + 56}, {-16, -16, -16},
+                                             {16, 16, 16}, sim::contents::Solid, gun);
+        if (clear.fraction == 1.0f && player.teleport(world, to)) {
+            placed = true;
+            break;
+        }
+    }
+    REQUIRE(placed);
+    player.move(world, {}, 1.0f / 60.0f);
+    combat.provoke(world, gun);
+    const auto step = [&](int i) {
+        const float t = i / 60.0f;
+        world.advance(1.0 / 60.0);
+        combat.update(world, actions, player, t, rng);
+        actions.update(world, t);
+        return combat.take_log();
+    };
+    // His count drawn at his first look (his template's
+    // NpcFakeReloadCountMin, 6, with no Max); each shot one off it.
+    int i = 1;
+    for (; i <= 60 * 10 && combat.rounds(gun) == 6; ++i) {
+        step(i);
+    }
+    REQUIRE(combat.rounds(gun) == 5);
+    CHECK(combat.shots_to_fake_reload(gun) == 5);
+    // Spent: he fakes one (ACT_RELOAD_FAST where his model has it), with
+    // nothing put in his gun, and draws the count again.
+    combat.set_shots_to_fake_reload(gun, 0);
+    int fakes = 0, real = 0;
+    for (const int stop = i + 60 * 10; i <= stop && fakes == 0; ++i) {
+        for (const std::string& line : step(i)) {
+            fakes += line.find("fakes a reload") != std::string::npos ? 1 : 0;
+            real += line.find(" reloads") != std::string::npos ? 1 : 0;
+        }
+    }
+    REQUIRE(fakes == 1);
+    CHECK(real == 0);
+    CHECK(combat.shots_to_fake_reload(gun) == 6);
+    // It holds him while it plays (his model has no ACT_RELOAD_FAST: his
+    // gun's reload), and no round is put in his gun.
+    int held = 0;
+    bool other = false;
+    for (const int stop = i + 60 * 5; i <= stop && !other; ++i) {
+        other = !step(i).empty();
+        ++held;
+        CHECK(combat.rounds(gun) == 5);
+    }
+    MESSAGE("held " << held / 60.0f << " s");
+    CHECK(held > 60);
 }
 
 TEST_CASE("Melee integration: an NPC's shot that meets a prop strikes it, unsoaked: the lethality x the Dmg's "

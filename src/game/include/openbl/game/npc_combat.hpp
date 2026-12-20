@@ -128,6 +128,11 @@ sim::EntityId break_relief(sim::World& world, const formats::Vec3& at, std::mt19
 // in capitals. OpenBL's table, from the activities the models have.
 std::string gun_class(std::string_view item, std::string_view anim_prefix);
 
+// Shots between an NPC's fake reloads (the reroll, 0x102c54c0: RandomInt of
+// its template's NpcFakeReloadCountMin and Max, read at 0x101d439a with 8
+// and the min as the defaults).
+int fake_reload_count(const sim::World& world, std::string_view stat_template, std::mt19937& rng);
+
 // The weapon class a gun's activity falls back on when the model lacks the
 // gun's own: the pistols' PISTOL, the long guns' TWOHANDED (the guns'
 // second activity tables in vampire.dll: the .38's, Glock's, Anaconda's and
@@ -287,6 +292,11 @@ public:
     static std::string weapon_suffix(const sim::Rules& rules, std::string_view item);
     // Whether it fights with a gun (docs/scripting/melee.md#npcs-with-guns).
     bool shoots(sim::EntityId id) const;
+    // A gunman's shots to its next fake reload (-1: none drawn yet), and
+    // the rounds in its gun (-1: no gunman).
+    int shots_to_fake_reload(sim::EntityId id) const;
+    void set_shots_to_fake_reload(sim::EntityId id, int shots);
+    int rounds(sim::EntityId id) const;
     // A gunman's cover (docs/scripting/melee.md#taking-cover): the hint it
     // holds (kNoEntity: none), whether it has got there, and whether it is
     // out of it now (aiming or firing) rather than hidden.
@@ -305,6 +315,9 @@ public:
     static constexpr float kCoverLock = 60.0f;     // A hint given up waits this long (ClearHintNode(60)).
     static constexpr float kCoverLook = 0.5f;      // OpenBL's: seconds between looks for a hint.
     static constexpr float kCoverReach = 8.0f;     // OpenBL's: it snaps there from within this.
+    static constexpr float kHeavyDamage = 20.0f;   // A blow of this much is COND_HEAVY_DAMAGE.
+    static constexpr float kReloadCover = 1024.0f; // A reload's cover is looked for this near (CoverRadius).
+    static constexpr float kReloadRun = 10.0f;     // OpenBL's: the run to it given up after this.
     static constexpr float kCoverGiveUp = 10.0f;   // OpenBL's: seconds it tries to get there.
 
     // The Chang brothers' energy balls (docs/scripting/melee.md#npcs-throwing):
@@ -558,6 +571,25 @@ private:
         // reloads once its last shot has played, and is full after.
         int magazine = 0, magazine_size = 0;
         bool reload_due = false, reloading = false;
+        // Its shots to its next fake reload (m_iFakeReloadCount, +0x65f0:
+        // drawn from its template's NpcFakeReloadCountMin to Max at spawn
+        // and after each, one off each shot; none: not drawn yet), and the
+        // reload under way in the open (docs/scripting/melee.md#reloading):
+        // a fake one (SCHED_TROIKA_HIDE_AND_FAKE_RELOAD1, _2) or its
+        // magazine's (_HIDE_AND_RELOAD1, _2, SCHED_RELOAD), to cover first
+        // when it has some.
+        std::optional<int> fake_reload_count;
+        struct Reload {
+            enum class Kind { None, Fake, Real } kind = Kind::None;
+            std::optional<formats::Vec3> cover; // TASK_FIND_COVER_FROM_ENEMY's place (none: where it stands).
+            NpcWalk walk;
+            float give_up = 0;
+            bool playing = false;               // Its sequence under way.
+            bool seeing_breaks = false;         // COND_SEE_ENEMY ends it (_HIDE_AND_RELOAD2).
+        };
+        Reload reload;
+        std::uint32_t hits_seen = 0; // Its hits and health when last looked at:
+        float health_seen = 0;    // a hit of kHeavyDamage is COND_HEAVY_DAMAGE.
         bool fires_projectile = false;
         float projectile_velocity = 1000;
         std::string projectile_particles, projectile_model;
@@ -649,6 +681,10 @@ private:
                      sim::Entity& e, bool sees, bool knows, bool can_shoot, const formats::Vec3& aim, float time,
                      float dt, std::mt19937& rng, std::vector<NpcBlow>& blows);
     // The hint it would take now; kNoEntity if none.
+    // A gunman's reload in the open (npc_cover.cpp): true while it runs
+    // to cover for it or plays it.
+    bool reload_think(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
+                      sim::Entity& e, bool sees, float time, float dt, std::mt19937& rng);
     sim::EntityId find_cover(sim::World& world, sim::EntityId id, const Fighter& f, const sim::Entity& e,
                              const formats::Vec3& enemy, float time);
     // It gives its hint up, which no one takes for `lock` seconds.

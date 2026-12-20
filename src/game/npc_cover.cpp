@@ -7,12 +7,15 @@
 
 #include "openbl/game/npc_combat.hpp"
 
+#include "openbl/formats/vdata.hpp"
 #include "openbl/sim/collision.hpp"
 #include "openbl/sim/interesting_place.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/sound.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace openbl::game {
 namespace {
@@ -83,6 +86,140 @@ std::vector<std::string> then(std::vector<std::string> names, std::initializer_l
 }
 
 } // namespace
+
+int fake_reload_count(const sim::World& world, std::string_view stat_template, std::mt19937& rng) {
+    int lo = 8, hi = 8;
+    if (const sim::Rules* rules = world.rules()) {
+        const formats::CharTemplate t = formats::resolve_char_template(rules->templates, std::string(stat_template));
+        const auto number = [&](std::string_view key, int fallback) {
+            const std::string_view v = formats::vdata_field(t.general, key);
+            return v.empty() ? fallback : static_cast<int>(std::atof(std::string(v).c_str()));
+        };
+        lo = number("NpcFakeReloadCountMin", lo);
+        hi = number("NpcFakeReloadCountMax", lo);
+    }
+    return std::uniform_int_distribution<int>(std::min(lo, hi), std::max(lo, hi))(rng);
+}
+
+bool NpcCombat::reload_think(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
+                             sim::Entity& e, bool sees, float time, float dt, std::mt19937& rng) {
+    using Kind = Fighter::Reload::Kind;
+    Fighter::Reload& r = f.reload;
+    // COND_HEAVY_DAMAGE: a new blow of kHeavyDamage or more.
+    bool heavy = false;
+    const auto* npc = dynamic_cast<const sim::Npc*>(&e);
+    const sim::Character* sheet = world.character(id);
+    const float health = sheet ? static_cast<float>(sheet->current("Health")) : 0.0f;
+    if (npc && npc->hits() != f.hits_seen) {
+        heavy = f.health_seen - health >= kHeavyDamage;
+        f.hits_seen = npc->hits();
+    }
+    f.health_seen = health;
+    if (!f.fake_reload_count) {
+        f.fake_reload_count = fake_reload_count(world, e.value("stattemplate"), rng); // (NPCInit, 0x1029a556.)
+    }
+
+    const auto end = [&] {
+        r = {};
+        f.reloading = false;
+        return false;
+    };
+    if (r.kind != Kind::None) {
+        // Every reload schedule's interrupts: COND_HEAVY_DAMAGE; the real
+        // one's at the end (_HIDE_AND_RELOAD2's) also COND_SEE_ENEMY. A
+        // real reload cut short is still due.
+        if (heavy || (r.seeing_breaks && sees && !r.cover)) {
+            log_.push_back(name_of(e) + (r.kind == Kind::Fake ? " stops faking a reload" : " stops reloading"));
+            return end();
+        }
+    } else {
+        // The choice (0x102b8620, early in the ranged one, 0x102b7fc0): a
+        // gunman whose shots to a fake reload are spent fakes one, the
+        // count drawn again (debug_allow_fake_reload is 1); else one fired
+        // empty reloads. At a hint cover_think does it.
+        if (f.cover.hint != sim::kNoEntity || actions.reacting(id)) {
+            return false;
+        }
+        const bool fake = *f.fake_reload_count <= 0;
+        if (!fake && !f.reload_due) {
+            return false;
+        }
+        r.kind = fake ? Kind::Fake : Kind::Real;
+        if (fake) {
+            f.fake_reload_count = fake_reload_count(world, e.value("stattemplate"), rng);
+        }
+        // SCHED_TROIKA_HIDE_AND_FAKE_RELOAD1 runs for cover
+        // (TASK_FIND_COVER_FROM_ENEMY) and plays it there; with none, its
+        // fail schedule plays it where it stands. A real reload runs for
+        // cover only when the enemy is in sight (_HIDE_AND_RELOAD1, its
+        // fail schedule SCHED_RELOAD, which nothing in sight ends); out of
+        // sight, it reloads where it stands (_HIDE_AND_RELOAD2), until it
+        // sees them.
+        const bool runs = fake || sees;
+        if (runs && graph_) {
+            r.cover = graph_->cover_node(world, id, e.position(), foe.feet(), foe.eye(), kReloadCover);
+        }
+        r.seeing_breaks = !fake && (!runs || r.cover);
+        r.give_up = time + kReloadRun;
+        log_.push_back(name_of(e) + (fake ? " fakes a reload" : " reloads") +
+                       (r.cover ? " behind cover" : ""));
+    }
+
+    if (r.cover) {
+        // TASK_RUN_PATH, TASK_WAIT_FOR_MOVEMENT (OpenBL's: given up after
+        // kReloadRun, then played where it is).
+        const std::string run = actions.has(world, id, "ACT_RUN_" + f.suffix) ? "ACT_RUN_" + f.suffix : "ACT_RUN";
+        const std::optional<bool> there =
+            npc_walk_to(world, actions, graph(), e, r.walk, *r.cover, run, 16.0f, time, dt);
+        if (there && !*there && time < r.give_up) {
+            return true;
+        }
+        r.cover.reset();
+    }
+    if (r.playing) {
+        if (actions.reacting(id)) {
+            return true;
+        }
+        if (r.kind == Kind::Real) {
+            // Full once its reload is over (TASK_RELOAD).
+            f.magazine = f.magazine_size;
+            f.reload_due = false;
+        }
+        return end();
+    }
+    // TASK_FACE_ENEMY.
+    const formats::Vec3 here = e.position();
+    const float yaw = std::atan2(foe.feet()[1] - here[1], foe.feet()[0] - here[0]) * kDegrees;
+    if (!npc_turn_to(world, e, yaw, dt)) {
+        actions.loop(world, id, "ACT_IDLE", time);
+        return true;
+    }
+    if (r.kind == Kind::Fake) {
+        // TASK_PLAY_SEQUENCE ACT_RELOAD_FAST as the gun has it: no sound,
+        // nothing put in the gun (OpenBL's: the gun's reload on a model
+        // without it).
+        const std::string reload = first_had(world, actions, id,
+                                             then(gun_activity("ACT_RELOAD_FAST", f.suffix),
+                                                  {"ACT_RELOAD_" + f.suffix, "ACT_RELOAD"}));
+        if (!reload.empty() && actions.play(world, id, {reload}, time, std::nullopt, false)) {
+            r.playing = true;
+            return true;
+        }
+        return end();
+    }
+    // TASK_RELOAD: the weapon's reload (ACT_RELOAD_<class>: the .38's
+    // 3.2 s) with the magazine's reload_npc sound.
+    const std::string reload = first_had(world, actions, id, {"ACT_RELOAD_" + f.suffix, "ACT_RELOAD"});
+    if (!reload.empty() && actions.play(world, id, {reload}, time, std::nullopt, false)) {
+        sim::play_item_sound(world, e.value("additionalequipment"), "reload_npc", id);
+        f.reloading = true;
+        r.playing = true;
+        return true;
+    }
+    f.magazine = f.magazine_size; // (No reload of its own: full at once.)
+    f.reload_due = false;
+    return end();
+}
 
 std::string_view gun_family(std::string_view gun_class) {
     const std::vector<std::string> tables = weapon_tables(gun_class);
@@ -472,10 +609,12 @@ bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const Foe& p
         }
         break;
     case Cover::Step::Reload:
-        // The reload in cover is over: full.
-        f.magazine = f.magazine_size;
-        f.reload_due = false;
-        f.reloading = false;
+        // The reload in cover is over: full (a fake one puts nothing in).
+        if (f.reloading) {
+            f.magazine = f.magazine_size;
+            f.reload_due = false;
+            f.reloading = false;
+        }
         c.step = Cover::Step::Choose;
         break;
     case Cover::Step::Aim:
@@ -557,8 +696,23 @@ bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const Foe& p
     }
 
     // The next schedule (0x102b7690, at the hint).
-    // Its gun empty: a reload in cover (SCHED_TROIKA_HIDE_AND_FAKE_RELOAD_COVER:
-    // ACT_RELOAD_FAST as the hint has it, hidden at a med or low one).
+    // Its shots to a fake reload spent: one in cover
+    // (SCHED_TROIKA_HIDE_AND_FAKE_RELOAD_COVER, 0x102b8620: ACT_RELOAD_FAST
+    // as the hint has it, hidden at a med or low one), with no sound and
+    // nothing put in the gun; the count drawn again.
+    if (f.fake_reload_count && *f.fake_reload_count <= 0) {
+        f.fake_reload_count = fake_reload_count(world, e.value("stattemplate"), rng);
+        const std::string reload = first_had(
+            world, actions, id, then(gun_activity(acts.reload, f.suffix), {"ACT_RELOAD_" + f.suffix, "ACT_RELOAD"}));
+        log_.push_back(name_of(e) + " fakes a reload in cover");
+        if (!reload.empty() && actions.play(world, id, {reload}, time, std::nullopt, false)) {
+            c.step = Cover::Step::Reload;
+            return true;
+        }
+    }
+    // Its gun empty: a reload in cover, the same move with the
+    // magazine's sound, full after (OpenBL's: the original's real reload
+    // is _HIDE_AND_RELOAD1's, which leaves the hint).
     if (f.reload_due) {
         const std::string reload = first_had(
             world, actions, id, then(gun_activity(acts.reload, f.suffix), {"ACT_RELOAD_" + f.suffix, "ACT_RELOAD"}));

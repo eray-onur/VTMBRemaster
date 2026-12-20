@@ -73,21 +73,9 @@ std::pair<std::string, std::string> kit_items(const sim::Rules& rules) {
     return {claw.empty() ? "item_w_tzimisce2_claw" : claw, head.empty() ? "item_w_tzimisce2_head" : head};
 }
 
-// Its shots between fake reloads (the reroll, 0x102c54c0: RandomInt of its
-// template's NpcFakeReloadCountMin and Max, read at 0x101d439a with 8 and
-// the min as the defaults; TzimisceCreation2 has NPCGeneric's 8).
+// Its shots between fake reloads (TzimisceCreation2 has NPCGeneric's 8).
 int fake_reload_count(const sim::World& world, std::mt19937& rng) {
-    int lo = 8, hi = 8;
-    if (const sim::Rules* rules = world.rules()) {
-        const formats::CharTemplate t = formats::resolve_char_template(rules->templates, "TzimisceCreation2");
-        const auto number = [&](std::string_view key, int fallback) {
-            const std::string_view v = formats::vdata_field(t.general, key);
-            return v.empty() ? fallback : static_cast<int>(std::atof(std::string(v).c_str()));
-        };
-        lo = number("NpcFakeReloadCountMin", lo);
-        hi = number("NpcFakeReloadCountMax", lo);
-    }
-    return std::uniform_int_distribution<int>(std::min(lo, hi), std::max(lo, hi))(rng);
+    return game::fake_reload_count(world, "TzimisceCreation2", rng);
 }
 
 std::optional<sim::MeleeWeapon> item_weapon(const sim::Rules& rules, const std::string& item) {
