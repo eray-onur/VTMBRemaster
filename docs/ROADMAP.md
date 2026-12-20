@@ -172,7 +172,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Damage: tracers, Half-Life 2's, on every shot ([scripting/damage.md](scripting/damage.md#tracers))
 - [x] Damage: decals on props and characters' models, a breakable's glass marks, NPCs' bullet holes
 - [x] Filters and map logic: the six filter classes (triggers and buttons naming one, `TestActivator`), `logic_case`, `logic_pythoncheck`, `logic_npc_condition` ([scripting/triggers.md](scripting/triggers.md))
-- [ ] Triggers: the Bloodlines-specific ones (stealth, werewolf zones, discipline context)
+- [x] Triggers: the Bloodlines-specific ones (stealth, werewolf zones; the discipline context does nothing in the original either) and `trigger_push` ([scripting/triggers.md](scripting/triggers.md#pushes-trigger_push))
 - [x] Player: the jump as `rules.txt` and `vampire.dll` make it (BaseJumpVelocity 185, kept while the button is held for JumpHoldTime 0.2 s: 28 units tapped, 65 held), checked on footage
 - [x] Player: water: the level by depth (wading steps of the water's material, no fall damage), swimming from the waist (along the view, up on jump, sinking idle, Source's water move with `vampire.dll`'s accelerate and friction) ([scripting/movement.md](scripting/movement.md#water))
 - [x] Player: moving brushes carry and push the player as Source's pushers do; a player pinned by one slips through it (hw_warrens_4's fan) ([scripting/movement.md](scripting/movement.md#moving-brushes))

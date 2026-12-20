@@ -2847,6 +2847,56 @@ TEST_CASE("Pushers: hw_warrens_4's fan carries the player, and they slip through
     CHECK(player.passing_through() == kNoEntity);
 }
 
+TEST_CASE("Pushes: sm_junkyard_1's trigger_push drives a falling player down; disabled it does not; SetTargetSpeed eases its speed") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_junkyard_1.bsp"));
+    World world(bsp);
+    world.load_prop_collision(fs);
+    world.set_files(&fs);
+    world.start();
+    Player& player = world.spawn_player();
+    // push_down: speed 500, angles 90 0 0 (straight down), accel 20, the
+    // player's; a volume over the yard from z 44 to 232 (the ground at
+    // about -110), keeping the player off the junk piles' tops.
+    const EntityId push = world.find_by_name("push_down").at(0);
+    const formats::Vec3 above{104.0f, 2088.0f, 150.0f};
+    const auto fall = [&] {
+        REQUIRE(player.teleport(world, above));
+        player.set_velocity({0, 0, 0});
+        float most = 0;
+        for (int i = 0; i < 12; ++i) { // 0.2 s
+            player.move(world, {}, 1.0f / 60.0f);
+            world.advance(1.0 / 60.0);
+            most = std::max(most, -player.base_velocity()[2]);
+        }
+        return std::pair{above[2] - player.feet()[2], most};
+    };
+    const auto [pushed, base] = fall();
+    CHECK(base == doctest::Approx(500.0f).epsilon(0.01));
+    world.entity(push)->input(world, "Disable", "", kNoEntity, kNoEntity);
+    const auto [free, none] = fall();
+    CHECK(none == 0.0f);
+    // Free: about 800 x 0.2^2 / 2 = 16 units; pushed, 500 a second more
+    // each second besides (StartGravity), some 10 units further.
+    CHECK(free == doctest::Approx(16.0f).epsilon(0.25));
+    CHECK(pushed > free + 6.0f);
+    // SetTargetSpeed 100: eased there at accel 20 a second; SetSpeed at once.
+    auto speed = [&] {
+        formats::KvNode node;
+        world.entity(push)->save_state(node);
+        return formats::number_of(node, "push_speed");
+    };
+    world.entity(push)->input(world, "SetTargetSpeed", "100", kNoEntity, kNoEntity);
+    world.advance(1.0);
+    CHECK(speed() == doctest::Approx(480.0).epsilon(0.01));
+    world.entity(push)->input(world, "SetSpeed", "60", kNoEntity, kNoEntity);
+    CHECK(speed() == doctest::Approx(60.0));
+}
+
 TEST_CASE("Beams: on, struck for its life again and again, switched off; its damage to the player crossing it") {
     RecordingScriptHost scripts;
     World world(map_from(R"(

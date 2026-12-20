@@ -5,6 +5,7 @@
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/filters.hpp"
 #include "openbl/sim/npc.hpp"
+#include "openbl/sim/physics.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/triggers.hpp"
 
@@ -566,6 +567,136 @@ public:
     }
 };
 
+// trigger_push (CTriggerPush, vampire.dll; Touch 0x101c8c40, Spawn
+// 0x101c8aa0; docs/scripting/triggers.md#pushes): what touches it is pushed
+// at "speed" along its "angles" (none: yaw 360, along +X), each step it is
+// inside (its first too, with OnStartTouch, as every trigger's):
+// - the player: its base velocity (Player::add_base_velocity); in water
+//   (FL_INWATER or FL_SWIM) its velocity is set to the push instead, while
+//   the speed is 0.1 or more;
+// - a physics object (spawnflag 8): a force at its mass centre of the push
+//   x 100 x the step (IPhysicsObject::ApplyForceCenter, an impulse: as much
+//   as the push's speed each second to a 100 kg body);
+// - spawnflag 128 (push once): the push added to its velocity, then the
+//   trigger is gone (no shipped one).
+// SetSpeed sets the speed; SetTargetSpeed eases it there at "accel" units a
+// second each second (CTriggerPushAccelThink 0x101c8b60: a step each 0.1 s,
+// the time since the last taken between 0.001 and 0.2 s); SetAcceleration
+// sets "accel". *OpenBL's:* NPCs are not pushed (one shipped trigger lets
+// them in, hw_warrens_2's Flow_Push); its think stops once the speed is
+// reached (the original's compares the speed with its next think time, so
+// it runs on, changing nothing).
+class TriggerPush final : public Trigger {
+public:
+    TriggerPush(EntityId id, formats::BspEntityPairs kv) : Trigger(id, std::move(kv)) {
+        float a[3] = {0, 0, 0};
+        std::sscanf(std::string(value("angles")).c_str(), "%f %f %f", &a[0], &a[1], &a[2]);
+        if (a[0] == 0 && a[1] == 0 && a[2] == 0) {
+            a[1] = 360.0f;
+        }
+        const float pitch = a[0] * 3.14159265f / 180.0f, yaw = a[1] * 3.14159265f / 180.0f;
+        dir_ = {std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), -std::sin(pitch)};
+        speed_ = number("speed");
+        target_ = speed_;
+        accel_ = number("accel");
+    }
+    float speed() const { return speed_; }
+    const formats::Vec3& direction() const { return dir_; }
+    void start_touch(World& world, EntityId activator) override {
+        Trigger::start_touch(world, activator);
+        push(world, activator);
+    }
+    void touching(World& world, EntityId activator) override {
+        Trigger::touching(world, activator);
+        push(world, activator);
+    }
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        const float v = static_cast<float>(std::atof(std::string(parameter).c_str()));
+        if (iequals(name, "SetSpeed")) {
+            speed_ = v;
+            return true;
+        }
+        if (iequals(name, "SetTargetSpeed")) {
+            if (v != speed_) {
+                target_ = v;
+                last_ = world.time();
+                set_next_think(world.time() + 0.01);
+            }
+            return true;
+        }
+        if (iequals(name, "SetAcceleration")) {
+            accel_ = v;
+            return true;
+        }
+        return Trigger::input(world, name, parameter, activator, caller);
+    }
+    void think(World& world) override {
+        const double dt = std::clamp(world.time() - last_, 0.001, 0.2);
+        last_ = world.time();
+        const float step = accel_ * static_cast<float>(dt);
+        speed_ = speed_ > target_ ? std::max(speed_ - step, target_) : std::min(speed_ + step, target_);
+        if (speed_ != target_) {
+            set_next_think(world.time() + 0.1);
+        }
+    }
+    void restore(World& world, const SavedFields& saved) override {
+        Trigger::restore(world, saved);
+        speed_ = saved_float(saved, "m_flSpeed");
+        target_ = saved_float(saved, "m_flTargetSpeed");
+        accel_ = saved_float(saved, "m_flAccel");
+    }
+    void save_state(formats::KvNode& out) const override {
+        Trigger::save_state(out);
+        formats::add_number(out, "push_speed", speed_);
+        formats::add_number(out, "push_target", target_);
+        formats::add_number(out, "push_accel", accel_);
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Trigger::load_state(world, in);
+        speed_ = static_cast<float>(formats::number_of(in, "push_speed"));
+        target_ = static_cast<float>(formats::number_of(in, "push_target"));
+        accel_ = static_cast<float>(formats::number_of(in, "push_accel"));
+    }
+
+private:
+    void push(World& world, EntityId activator) {
+        const formats::Vec3 v{speed_ * dir_[0], speed_ * dir_[1], speed_ * dir_[2]};
+        Player* player = world.player();
+        if (player && activator == player->id()) {
+            if (spawnflags() & 128) {
+                const formats::Vec3& now = player->velocity();
+                const formats::Vec3 after{now[0] + v[0], now[1] + v[1], now[2] + v[2]};
+                if (after[2] > 0) {
+                    player->launch(after);
+                } else {
+                    player->set_velocity(after);
+                }
+                world.remove(id());
+                return;
+            }
+            if (player->water_level() >= 1) {
+                if (std::abs(speed_) >= 0.1f) {
+                    player->set_velocity(v);
+                }
+                return;
+            }
+            player->add_base_velocity(world, v);
+            return;
+        }
+        if (const PhysicsProps::Body* b = world.physics().body(activator)) {
+            const float k = 100.0f * static_cast<float>(world.frame_seconds());
+            world.physics().push(activator, b->x, {v[0] * k, v[1] * k, v[2] * k});
+            if (spawnflags() & 128) {
+                world.remove(id());
+            }
+        }
+    }
+    formats::Vec3 dir_{1, 0, 0};
+    float speed_ = 0, target_ = 0, accel_ = 0;
+    double last_ = 0;
+};
+
 } // namespace
 
 void add_trigger_classes(EntityClasses& classes) {
@@ -577,6 +708,7 @@ void add_trigger_classes(EntityClasses& classes) {
     classes["trigger_multiple"] = make<TriggerMultiple>();
     classes["trigger_once"] = make<TriggerOnce>();
     classes["trigger_player_activity_level"] = make<TriggerPlayerActivityLevel>();
+    classes["trigger_push"] = make<TriggerPush>();
     classes["trigger_small_hull"] = make<TriggerSmallHull>();
     classes["trigger_stealth_mod"] = make<TriggerStealthMod>();
     classes["trigger_teleport"] = make<TriggerTeleport>();

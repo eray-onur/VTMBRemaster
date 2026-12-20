@@ -363,6 +363,9 @@ public:
     // in time order (inputs queued with no delay run in the same step).
     void advance(double seconds);
     double time() const { return time_; }
+    // How long the last advance was (Source's gpGlobals->frametime, for the
+    // touches at its end: a trigger_push's force on a prop).
+    double frame_seconds() const { return frame_seconds_; }
     // Inputs and statements queued and not yet due.
     std::size_t pending_events() const { return events_.size(); }
 
@@ -1344,6 +1347,7 @@ private:
     std::priority_queue<Event, std::vector<Event>, Later> events_;
     std::uint64_t next_order_ = 0;
     double time_ = 0.0;
+    double frame_seconds_ = 0.0;
     ScriptHost* scripts_ = nullptr;
     std::array<bool, kLightStyleCount> style_on_{};
     std::array<std::string, kLightStyleCount> style_patterns_;

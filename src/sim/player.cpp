@@ -780,6 +780,11 @@ void Player::move(World& world, const UserCommand& given, float dt) {
     if (dt <= 0 || dead()) {
         return;
     }
+    // What trigger_pushes pushed it by since the last move, for this one
+    // (none while a controller holds it: taken all the same).
+    const Vec3 base = base_set_ ? base_velocity_ : Vec3{};
+    base_set_ = false;
+    base_velocity_ = {};
     if (world.player_controller() != kNoEntity) {
         // Its commands dropped, the player still touches what it stands in
         // at each step: CBasePlayer::PhysicsSimulate (0x10155fb0) runs every
@@ -949,6 +954,10 @@ void Player::move(World& world, const UserCommand& given, float dt) {
     }
 
     const bool grounded = on_ground_;
+    // The base velocity's upward part (StartGravity: out of the water).
+    if (water_level_ < 2) {
+        velocity_[2] += base[2] * dt;
+    }
     if (water_level_ == 2 && water_jump_time_ <= 0) {
         check_water_jump(world, cmd);
     }
@@ -968,7 +977,11 @@ void Player::move(World& world, const UserCommand& given, float dt) {
         swim(world, cmd, dt);
     } else if (on_ground_) {
         velocity_[2] = 0;
+        velocity_[0] += base[0];
+        velocity_[1] += base[1];
         walk(world, dt);
+        velocity_[0] -= base[0];
+        velocity_[1] -= base[1];
         stay_on_ground(world);
     } else {
         // Held, the jump keeps rising at its speed for jump_hold seconds;
@@ -980,7 +993,11 @@ void Player::move(World& world, const UserCommand& given, float dt) {
         } else {
             velocity_[2] -= s.gravity * s.gravity_scale * dt;
         }
+        velocity_[0] += base[0];
+        velocity_[1] += base[1];
         slide(world, dt);
+        velocity_[0] -= base[0];
+        velocity_[1] -= base[1];
     }
     categorize_moving(world);
     if (on_ground_) {
@@ -1415,6 +1432,25 @@ void Player::walk(World& world, float dt) {
     } else {
         velocity_[2] = down_velocity[2];
     }
+}
+
+void Player::add_base_velocity(World& world, const Vec3& push) {
+    Vec3 v = push;
+    if (base_set_) {
+        for (int k = 0; k < 3; ++k) {
+            v[k] += base_velocity_[k];
+        }
+    }
+    if (v[2] > 0 && on_ground_) {
+        // Off the ground, a unit up (where there is room).
+        on_ground_ = false;
+        ground_entity_ = kNoEntity;
+        const Trace up = world.trace(feet_, {feet_[0], feet_[1], feet_[2] + 1.0f}, mins(), maxs(),
+                                     contents::PlayerSolid, id(), carried(world));
+        feet_ = up.end;
+    }
+    base_velocity_ = v;
+    base_set_ = true;
 }
 
 void Player::stay_on_ground(World& world) {

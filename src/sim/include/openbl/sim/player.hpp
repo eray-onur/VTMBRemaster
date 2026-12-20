@@ -166,6 +166,18 @@ public:
         on_ground_ = false;
         jumping_ = false;
     }
+    // Its velocity set outright (a trigger_push in water, or pushing once).
+    void set_velocity(const formats::Vec3& velocity) { velocity_ = velocity; }
+    // A trigger_push's push (CTriggerPush::Touch, vampire.dll 0x101c8c40):
+    // the base velocity (m_vecBaseVelocity, FL_BASEVELOCITY), added to what
+    // others pushed it by since its last move. Pushed up while on the ground,
+    // it leaves the ground a unit up. Its next move carries it along: the
+    // flat part added to its velocity for the move and taken back out after
+    // (Source's WalkMove and AirMove, 0x101204f6), the upward part added to
+    // its velocity times the step (StartGravity, 0x10123eab). Not swimming
+    // nor on a ladder, which take none; then it is gone, until pushed again.
+    void add_base_velocity(World& world, const formats::Vec3& push);
+    const formats::Vec3& base_velocity() const { return base_velocity_; }
     // The eyes: 64 above the feet standing and 28 in sneak mode, eased from
     // one to the other while the stance changes.
     formats::Vec3 eye() const { return {feet_[0], feet_[1], feet_[2] + 64.0f - 36.0f * duck_fraction_}; }
@@ -417,6 +429,8 @@ private:
 
     formats::Vec3 feet_;
     formats::Vec3 velocity_{};
+    formats::Vec3 base_velocity_{}; // Pushed since the last move (add_base_velocity).
+    bool base_set_ = false;         // FL_BASEVELOCITY.
     bool on_ground_ = false;
     // Sneak mode (Duck, vampire.dll 0x10126fd0).
     void update_stance(World& world, bool key, float dt);
