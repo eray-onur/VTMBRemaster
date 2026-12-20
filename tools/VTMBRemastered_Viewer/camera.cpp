@@ -49,6 +49,7 @@ void Camera::look(const platform::Input& input, bool always) {
     // (the tutorial's jackflashChopshopDoor and jackflashChopshopOffice).
     yaw = 360.0f / 65536.0f * static_cast<float>(static_cast<int>(yaw * (65536.0f / 360.0f)) & 0xffff);
     mouse_forward = 0.0f;
+    mouse_side = 0.0f;
     if (always || input.down(platform::MouseButton::Right)) {
         float dx = input.mouse_dx(), dy = input.mouse_dy();
         if (mouse_filter) {
@@ -61,13 +62,20 @@ void Camera::look(const platform::Input& input, bool always) {
             last_dx = dx;
             last_dy = dy;
         }
-        yaw -= dx * degrees_per_pixel;
-        if (mouse_look || !always) {
+        // The motion scaled by sensitivity (m_yaw is 0.022 a unit).
+        const float sensitivity = degrees_per_pixel / 0.022f;
+        const bool strafing = strafe && always;
+        if (strafing) {
+            mouse_side = dx * 0.8f * sensitivity / 400.0f; // m_side over cl_sidespeed.
+        } else {
+            yaw -= dx * degrees_per_pixel;
+        }
+        if ((mouse_look && !strafing) || !always) {
             pitch = std::clamp(pitch - dy * degrees_per_pixel * (reverse ? -1.0f : 1.0f), -89.0f, 89.0f);
         } else {
             // m_forward (1) x the motion scaled by sensitivity (m_yaw is
             // 0.022), over cl_forwardspeed.
-            mouse_forward = -dy * (degrees_per_pixel / 0.022f) / 400.0f;
+            mouse_forward = -dy * sensitivity / 400.0f;
         }
     }
 }

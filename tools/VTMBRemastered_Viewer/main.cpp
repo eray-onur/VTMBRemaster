@@ -1691,6 +1691,15 @@ public:
         cmd.forward = std::clamp(cmd.forward + camera.mouse_forward, -1.0f, 1.0f); // Mouse look off.
         camera.mouse_forward = 0.0f; // Used once.
         cmd.side = (command_down(input, "+moveright") ? 1.0f : 0.0f) - (command_down(input, "+moveleft") ? 1.0f : 0.0f);
+        // +strafe held: +right and +left step aside at cl_sidespeed instead
+        // of turning (client.dll 0x10102a62; AdjustYaw returns at once,
+        // 0x101025fa), and the mouse's left and right too (Camera::look).
+        const bool strafe = command_down(input, "+strafe");
+        if (strafe) {
+            cmd.side += (command_down(input, "+right") ? 1.0f : 0.0f) - (command_down(input, "+left") ? 1.0f : 0.0f);
+        }
+        cmd.side = std::clamp(cmd.side + camera.mouse_side, -1.0f, 1.0f);
+        camera.mouse_side = 0.0f; // Used once.
         cmd.yaw = camera.yaw;
         cmd.pitch = -camera.pitch; // Source's pitch, down positive (the camera's is up positive).
         cmd.jump = command_down(input, "+jump");
@@ -1706,7 +1715,7 @@ public:
         // second, times cl_anglespeedkey (0.67) while +speed is held
         // (CL_AdjustAngles, client.dll 0x101025f0 and 0x101025b0).
         if (const float turn = (command_down(input, "+left") ? 1.0f : 0.0f) - (command_down(input, "+right") ? 1.0f : 0.0f);
-            turn != 0.0f) {
+            turn != 0.0f && !strafe) {
             camera.yaw += turn * 210.0f * (cmd.walk ? 0.67f : 1.0f) * dt;
             cmd.yaw = camera.yaw;
         }
@@ -12971,6 +12980,11 @@ int run(const Options& options) {
                 const Profile::Scope profile("walk");
                 scene->walk(nothing, camera, std::min(dt, 0.1f));
             } else if (scene->walking()) {
+                // Mouse look: the option, or +mlook held (in_mlook; the
+                // original's config types +mlook at the start, so the key
+                // matters only with the option off). +strafe: Camera::strafe.
+                camera.mouse_look = settings.mouse_look || command_down(input, "+mlook");
+                camera.strafe = command_down(input, "+strafe");
                 camera.look(input, interactive); // Screenshot runs keep their view.
                 camera.yaw += options.turn * std::min(dt, 0.1f);
                 const Profile::Scope profile("walk");

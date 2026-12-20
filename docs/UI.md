@@ -426,7 +426,11 @@ Also: `+left` and `+right` turn the view at `cl_yawspeed` (210 degrees a second)
 
 The hotkeys (`vhotkey #N`, `showhotkeys`) are [above](#hotkeys).
 
-*Not yet:* `+strafe`, `+mlook` (the mouse always looks), the dialogue history's keys, `+moveup` and `+movedown` on ladders.
+`+strafe` (the Strafe modifier) held: `+left` and `+right` step aside at `cl_sidespeed` (400) in place of turning (`client.dll` `0x10102a62`; `AdjustYaw` returns at once, `0x101025fa`), the mouse's left and right step aside by `m_side` (0.8) times the motion scaled by the sensitivity (`0x101065c8`) in place of turning, and its up and down walk forward and back by `m_forward` in place of pitching, mouse look or not (`0x1010660b`; with noclip they would rise and sink: OpenBL's walking has no noclip). `lookstrafe` (0 in `cfg/default.cfg`), which would do the same whenever the mouse looks, is not built. `+mlook` held looks with the mouse while the options' Mouse look is off; the original's `cfg/default.cfg` types `+mlook` at the start, so with it on the key changes nothing (Source's buttons stay down while anything holds them). Code: `viewer::Camera::strafe`, `mouse_side`; the viewer's `walk`.
+
+`+moveup` and `+movedown` do nothing on a ladder: `LadderMove` (`vampire.dll` `0x10123540`) reads only the move's forward (`+0x2c`) and side (`+0x30`), never its up.
+
+*Not yet:* the dialogue history (`dlghist`, `dlgscrlup`, `dlgscrldn`; HOME, PGUP and PGDN in `cfg/default.cfg`): its screen is not built ([dialogue](#dialogue)).
 
 ### The description box
 

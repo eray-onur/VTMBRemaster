@@ -29,6 +29,14 @@ struct Camera {
     // That walk this frame, as a share of a held +forward (cl_forwardspeed
     // 400); set by look().
     float mouse_forward = 0.0f;
+    // +strafe held (in_strafe, client.dll 0x104d3978): the mouse's left and
+    // right steps aside instead of turning (sidemove += m_side, 0.8, x the
+    // scaled motion: 0x101065c8), and its up and down walks instead of
+    // pitching, mouse look or not (0x1010660b). Set each frame.
+    bool strafe = false;
+    // That step this frame, as a share of a held +moveright (cl_sidespeed
+    // 400); set by look().
+    float mouse_side = 0.0f;
 
     // Where the picture is drawn from when that is not the camera itself
     // (the third-person camera behind the player, while the camera stays at
