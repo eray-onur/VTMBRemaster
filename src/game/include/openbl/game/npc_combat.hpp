@@ -358,9 +358,9 @@ public:
     void stray_shot(sim::World& world, sim::EntityId id, const formats::Vec3& muzzle, const formats::Vec3& dir);
     // A fighter's shot meeting a thing that is not a character (a prop, a
     // breakable): FireBullets (0x10268900) strikes each thing its pellets
-    // met once, by the share of them, and CBaseEntity::TraceAttack
-    // (0x100a7de0) passes the lethality on unsoaked, so it takes the
-    // lethality x the Dmg's number x the share (sim::ranged_damage), pushed
+    // met once, by the share of them, and RangedDamage (0x10268330) hands
+    // it, unsoaked, the lethality x the Dmg's number x the share as plain
+    // damage (sim::ranged_damage), pushed
     // from the shooter's middle (docs/scripting/melee.md#a-shots-damage).
     // Whether it took the damage.
     bool shoot_thing(sim::World& world, sim::EntityId attacker, sim::EntityId thing, float share,
@@ -644,7 +644,7 @@ private:
     // What else its swing strikes: the physics bodies and the breakables in
     // the box its points sweep (MeleeSwingStep, 0x10343020, which
     // UpdateCharacter runs for every character: UTIL_EntitiesInBox, mask
-    // 0x22102080), each once a stretch, for the weapon's dice in points (a
+    // 0x22102080), each once a stretch, for the weapon's dice in points (sim::blow_dice; a
     // blow at what is not a character rolls none:
     // docs/scripting/physics.md#damage). *Not drawn:* its impact.
     void swing_at_things(sim::World& world, sim::EntityId id, Fighter& f, const MeleeStrike& s);

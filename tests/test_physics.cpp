@@ -504,6 +504,15 @@ TEST_CASE("Physics: damage names as the original reads them") {
     fields.clear();
     fields.emplace_back("Dmg", "2 Bashing Close_Combat_Brawl DMG_FIST");
     CHECK(MeleeWeapon::from_activation(fields).damage.bits == 0);
+    // A stat before the number (CVDmg_t::Parse).
+    fields.clear();
+    fields.emplace_back("Dmg", "Strength 2 Lethal Close_Combat_Melee DMG_FAITH");
+    w = MeleeWeapon::from_activation(fields);
+    CHECK(w.dice_stat == "Strength");
+    CHECK(w.damage.dice == 2);
+    CHECK(w.damage.kind == DamageKind::Lethal);
+    CHECK(w.feat == "Close_Combat_Melee");
+    CHECK(w.damage.bits == damage_bits::Faith);
 }
 
 TEST_CASE("Physics integration: blows push props, break the crates and spill their gibs") {
@@ -617,12 +626,14 @@ TEST_CASE("Physics integration: the tutorial's bottles tell of a shot, the input
     });
     const auto popup = world.find_by_name("trig_popup_shoot");
     REQUIRE_FALSE(popup.empty());
-    // A shot (2 dice, a bullet) from where the player shoots: pushed by the
-    // line meeting it, 2 of its 100 gone, OnHealthChanged hides the popup.
+    // A new Brujah's shot with the Brokk (lethality 5 x its 2 dice, a bullet:
+    // RangedDamage's plain damage) from where the player shoots: pushed by
+    // the line meeting it, 10 of its 100 gone, OnHealthChanged hides the
+    // popup.
     const PhysicsProps::Body& b = *physics.body(bottle);
     const auto side = clear_side(world, bottle, 30.0f);
     REQUIRE(side);
-    REQUIRE(world.damage(bottle, {2.0f, damage_bits::Bullet, *side, kNoEntity}));
+    REQUIRE(world.damage(bottle, {10.0f, damage_bits::Bullet, *side, kNoEntity}));
     CHECK(std::hypot(b.v[0], b.v[1]) > 50.0f);
     world.advance(0.1);
     CHECK(world.entity(popup.front())->hidden());

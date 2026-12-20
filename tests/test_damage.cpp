@@ -581,3 +581,34 @@ TEST_CASE("Damage: a burning body's fade and BurnPeel's pixels") {
     // Wholly faded, the noise alone (at most 33/255) never shows.
     CHECK(render::burn_pixel(0.0f, 1.0f, 33.0f / 255.0f) == P::Gone);
 }
+
+TEST_CASE("Damage: a Dmg naming a stat adds the attacker's value of it to a blow's dice") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    // CVDmg_t::Parse: "Strength 1 Aggravated Close_Combat_Brawl
+    // DMG_SUPERCLAWBITE", a stat before the number.
+    const auto head = rules.item_defs.find("item_w_wolf_head");
+    REQUIRE(head != rules.item_defs.end());
+    REQUIRE_FALSE(head->second.activations.empty());
+    const MeleeWeapon w = MeleeWeapon::from_activation(head->second.activations[0]);
+    CHECK(w.dice_stat == "Strength");
+    CHECK(w.damage.dice == 1);
+    CHECK(w.damage.kind == DamageKind::Aggravated);
+    CHECK(w.feat == "Close_Combat_Brawl");
+    CHECK(w.damage.bits == damage_bits::SuperClawBite);
+    // SetSrc: the attacker's Strength onto the number.
+    Character me = Character::from_template(rules, "Player_Brujah", 1);
+    me.set("Strength", 3);
+    CHECK(blow_dice(&me, w) == 4);
+    CHECK(blow_dice(nullptr, w) == 1);
+    // The fists name none: their 2 whatever the Strength.
+    const auto fists = rules.item_defs.find("item_w_fists");
+    REQUIRE(fists != rules.item_defs.end());
+    const MeleeWeapon f = MeleeWeapon::from_activation(fists->second.activations[0]);
+    CHECK(f.dice_stat.empty());
+    CHECK(blow_dice(&me, f) == 2);
+}

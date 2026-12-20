@@ -100,11 +100,23 @@ struct MeleeWeapon {
     int skill_requirement = 1; // SkillRequirement.
     std::string feat;          // The Dmg's feat, whose value is the attacker's skill.
     DiceDamage damage;         // The Dmg's kind and bits; its dice are left to the blow.
+    // A stat the Dmg names before its number ("Strength 1 Aggravated ...":
+    // the werewolf's head, the holy light, the physics hands), whose value
+    // the attacker adds to the dice (CVDmg_t::SetSrc, 0x101fa960). Empty
+    // for most.
+    std::string dice_stat;
     // From an activation's fields ("Dmg" "2 Bashing Close_Combat_Brawl
-    // DMG_FIST"): its bits as StrToDMGFlags finds the names anywhere in it
+    // DMG_FIST"), as CVDmg_t::Parse (0x101fb010) reads it: a first word
+    // that is not a number is a stat (dice_stat), then the number and the
+    // kind; its bits as StrToDMGFlags finds the names anywhere in it
     // (DMG_FIST gives none), and DMG_FALL's.
     static MeleeWeapon from_activation(const formats::VdataFields& activation);
 };
+
+// The number of a blow's CVDmg_t: the Dmg's number plus the attacker's value
+// of its dice_stat (SetSrc). What a blow does to what is not a character
+// (CVDmg_t::GetDmg, 0x101faa70, with no dice rolled).
+int blow_dice(const Character* attacker, const MeleeWeapon& weapon);
 
 // A weapon for hand-to-hand fighting: its first activation's damage goes by
 // a close-combat feat (Close_Combat_Brawl: fists, claws; Close_Combat_Melee:
@@ -163,8 +175,10 @@ struct RangedHit {
 RangedHit ranged_damage(const Character& attacker, const Character& victim, const MeleeWeapon& gun, float multiplier,
                         std::mt19937& rng, bool firearm = true);
 // A gun's hit on what is not a character (a prop, a breakable): no soak nor
-// defence, the lethality times the Dmg's number times the multiplier
-// (CBaseEntity::TraceAttack, 0x100a7de0, adds the lethality as it is).
+// defence, the lethality times the Dmg's number times the multiplier.
+// RangedDamage (0x10268330) does this for whatever a volley struck: it puts
+// that number in g_MultiDamage as plain damage (no CVDmg_t, 0x101c28ab), and
+// the thing's OnTakeDamage takes it off its health, cut short.
 float ranged_damage(const Character& attacker, const MeleeWeapon& gun, float multiplier);
 
 // Landing at `speed` (units per second down) under `gravity`: how far that

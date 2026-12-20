@@ -4289,7 +4289,7 @@ private:
     // prop): the weapon's dice as the points, with its damage bits, from the
     // player's middle (docs/scripting/physics.md#damage). False if it takes none.
     // `shot_points`: a gun's damage (sim::ranged_damage); a blow's is its
-    // dice.
+    // dice and the player's stat its Dmg names (sim::blow_dice).
     // `line`: what it came along (sim::Entity::Damage::line), the start to
     // where it struck: breakable glass breaks there.
     bool strike_prop(const sim::Player& player, sim::EntityId id, const sim::MeleeWeapon& weapon,
@@ -4297,7 +4297,8 @@ private:
         const formats::Vec3 f = player.feet(), lo = player.mins(), hi = player.maxs();
         const formats::Vec3 middle{f[0] + (lo[0] + hi[0]) * 0.5f, f[1] + (lo[1] + hi[1]) * 0.5f,
                                    f[2] + (lo[2] + hi[2]) * 0.5f};
-        const float points = shot_points.value_or(static_cast<float>(weapon.damage.dice));
+        const float points =
+            shot_points.value_or(static_cast<float>(sim::blow_dice(player.character(), weapon)));
         if (!simulation_->damage(id, {points, weapon.damage.bits, middle, player.id(), line})) {
             return false;
         }

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <string>
@@ -209,6 +210,12 @@ MeleeWeapon MeleeWeapon::from_activation(const formats::VdataFields& activation)
         }
         i = j;
     }
+    // CVDmg_t::Parse (0x101fb010): a first word that is not a number
+    // (isdigit) names a stat, and the number follows.
+    if (!words.empty() && !std::isdigit(static_cast<unsigned char>(words[0][0]))) {
+        w.dice_stat = words[0];
+        words.erase(words.begin());
+    }
     if (words.size() > 0) {
         w.damage.dice = std::atoi(words[0].c_str());
     }
@@ -244,6 +251,13 @@ MeleeWeapon MeleeWeapon::from_activation(const formats::VdataFields& activation)
 bool melee_item(const formats::ItemDef& item) {
     return !item.activations.empty() &&
            MeleeWeapon::from_activation(item.activations[item.primary()]).feat.starts_with("Close_Combat");
+}
+
+int blow_dice(const Character* attacker, const MeleeWeapon& weapon) {
+    // SetSrc (0x101fa960): the attacker's value of the stat, when the Dmg
+    // names one, added to the number.
+    const int stat = attacker && !weapon.dice_stat.empty() ? attacker->trait(weapon.dice_stat).value_or(0) : 0;
+    return weapon.damage.dice + stat;
 }
 
 int melee_attack_value(const Character& attacker, const MeleeWeapon& weapon) {

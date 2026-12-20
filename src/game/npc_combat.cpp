@@ -1639,7 +1639,9 @@ void NpcCombat::swing_at_things(sim::World& world, sim::EntityId id, Fighter& f,
         f.fighter.mark_struck(s, i, true);
         const formats::Vec3 mid{(box->first[0] + box->second[0]) * 0.5f, (box->first[1] + box->second[1]) * 0.5f,
                                 (box->first[2] + box->second[2]) * 0.5f};
-        const float points = static_cast<float>(f.weapon.damage.dice);
+        // The melee hit's CVDmg_t, no dice rolled (GetDmg): the Dmg's number
+        // and the attacker's stat it names (SetSrc).
+        const float points = static_cast<float>(sim::blow_dice(world.character(id), f.weapon));
         if (world.damage(i, {points, f.weapon.damage.bits, middle, id, std::array<formats::Vec3, 2>{middle, mid}})) {
             log_.push_back(name_of(*me) + " strikes " + std::string(e->classname()) + " for " +
                            std::to_string(static_cast<int>(points)));
