@@ -919,7 +919,9 @@ bool NpcCombat::dodge_think(sim::World& world, NpcActions& actions, const Foe& f
         // TASK_MELEE_PREBLOCK's run (0x10384cd8): held until the attacker's
         // swing has reached each of its hit windows; then the task is
         // complete and its next choice comes at once, the guard's sequence
-        // cut off. (OpenBL's: the swing over ends it too.)
+        // cut off; the swing over (the attacker's sequence with no hit
+        // records) ends it too. (OpenBL's: the warned swing's windows, by
+        // its start and length, not the attacker's live animation.)
         const float length = b.swing_end - b.swing_start;
         const float cycle = length > 0.0f ? (time - b.swing_start) / length : 1.0f;
         if (swing_on && cycle < b.guard_until_cycle) {
