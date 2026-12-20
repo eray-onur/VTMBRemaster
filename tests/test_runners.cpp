@@ -352,6 +352,48 @@ TEST_CASE("Runners integration: a runner killed is blown apart into its template
     CHECK(body->removed());
 }
 
+TEST_CASE("Runners integration: the bedroom door's env_physexplosion reaches the runner glenn behind it and blows "
+          "him apart") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    // beddoor-logic_relay (the first runner's OnDeath) sets off "boom"
+    // (magnitude 600, radius 128) 0.03 s on. Explode (0x1004ec60) skips
+    // only the player of what has a physics object, and an NPC has its
+    // shadow hull, so glenn, about 100 units off, takes some 560 plain
+    // points against his 56: his ShouldGib always says yes.
+    Map609 m(*dir);
+    const std::vector<sim::EntityId> glenns = m.world.find_by_name("glenn");
+    REQUIRE(glenns.size() == 1);
+    const sim::EntityId glenn = glenns.front();
+    REQUIRE(m.world.character(glenn));
+    REQUIRE_FALSE(sim::dead(*m.world.character(glenn)));
+    sim::EntityId boom = sim::kNoEntity;
+    for (const sim::EntityId id : m.world.find_by_name("boom")) {
+        if (m.world.entity(id)->classname() == "env_physexplosion") {
+            boom = id;
+        }
+    }
+    REQUIRE(boom != sim::kNoEntity);
+    const auto t = m.world.phys_blast_target(glenn);
+    REQUIRE(t);
+    CHECK(t->npc);
+    const formats::Vec3 at = m.world.entity(boom)->position();
+    const float d = std::sqrt((t->target[0] - at[0]) * (t->target[0] - at[0]) +
+                              (t->target[1] - at[1]) * (t->target[1] - at[1]) +
+                              (t->target[2] - at[2]) * (t->target[2] - at[2]));
+    MESSAGE("glenn's body target is " << d << " units from the blast");
+    CHECK(d < 128.0f);
+    (void)m.world.take_bone_particles();
+    REQUIRE(m.world.fire_input(boom, "Explode", "", sim::kNoEntity, sim::kNoEntity));
+    m.world.advance(0.05);
+    CHECK(sim::dead(*m.world.character(glenn)));
+    const std::vector<sim::World::BoneParticle> bursts = m.world.take_bone_particles();
+    REQUIRE(bursts.size() == 1); // Event_Gibbed's burst.
+    CHECK(bursts[0].entity == glenn);
+}
+
 TEST_CASE("Runners integration: low eyes and a low body; grown back on a pipe's curved floor") {
     const auto dir = test::game_dir();
     if (!dir) {

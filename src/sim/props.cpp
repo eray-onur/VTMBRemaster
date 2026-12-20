@@ -1239,13 +1239,16 @@ public:
     }
 };
 
-// env_physexplosion (CPhysExplosion, datadesc 0x1053d174): Explode damages
-// and so pushes the physics objects that are not characters, by "magnitude"
-// less 0.4 for each unit from it to the nearest point of each, within
-// "radius" (0: any distance). Those it reaches: the entities
-// "targetentityname" names, else those within the radius (the magnitude
-// times 2.5 when it is 0) of it (0x1004ebb0, 0x1004ec60). The damage is a
-// blast's (DMG_BLAST), from the explosion's place: breakable props lose it.
+// env_physexplosion (CPhysExplosion, datadesc 0x1053d174): Explode
+// (0x1004ec60) gathers the entities "targetentityname" names, else those
+// whose box meets a sphere of "radius" about it (the magnitude times 2.5
+// when 0; FindEntityInSphere, 0x100f79b0) (0x1004ebb0). Of those it hurts
+// what takes damage and is MOVETYPE_VPHYSICS or has a physics object, the
+// player aside (World::phys_blast_target): "magnitude" less 0.4 for each
+// unit from it to the thing's body target (BodyTarget, noisy), not below
+// 0, skipping those beyond "radius" when there is one. The damage is
+// plain, a blast's (DMG_BLAST), from the explosion's place: physics
+// objects are pushed, breakables lose it, NPCs take its points unsoaked.
 class PhysExplosion final : public Entity {
 public:
     using Entity::Entity;
@@ -1269,7 +1272,7 @@ public:
             found = world.find_by_name(target);
         } else {
             for (EntityId i = 0; i < world.entity_count(); ++i) {
-                if (world.physics().has(i) && distance(world, i, at) <= reach) {
+                if (const auto t = world.phys_blast_target(i); t && meets(t->lo, t->hi, at, reach)) {
                     found.push_back(i);
                 }
             }
@@ -1277,40 +1280,36 @@ public:
         for (const EntityId i : found) {
             // (Hidden ones too: the original's damage reaches them, and the
             // push, its line meeting nothing, comes at their middle.)
-            const Entity* e = world.entity(i);
-            if (!e || e->removed() || !world.physics().has(i)) {
+            const auto t = world.phys_blast_target(i);
+            if (!t) {
                 continue;
             }
-            const float d = distance(world, i, at);
+            float d = 0;
+            for (int k = 0; k < 3; ++k) {
+                d += (t->target[k] - at[k]) * (t->target[k] - at[k]);
+            }
+            d = std::sqrt(d);
             if (radius > 0 && d > radius) {
                 continue;
             }
-            world.damage(i, {std::max(0.0f, magnitude - d * 0.4f), damage_bits::Blast, at, id()});
+            const float points = std::max(0.0f, magnitude - d * 0.4f);
+            if (t->npc) {
+                world.hurt_npc(i, points, damage_bits::Blast, id(), {false, false, std::nullopt, at});
+            } else {
+                world.damage(i, {points, damage_bits::Blast, at, id()});
+            }
         }
     }
 
 private:
-    // From `at` to the nearest point of the body's box (CalcNearestPoint):
-    // its collision points' box, along the world's axes.
-    static float distance(const World& world, EntityId id, const formats::Vec3& at) {
-        const PhysicsProps::Body* b = world.physics().body(id);
-        if (!b) {
-            return 1e30f;
-        }
-        formats::Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
-        for (std::size_t i = 0; i < b->points.size(); ++i) {
-            const formats::Vec3 c = PhysicsProps::corner(*b, i);
-            for (int k = 0; k < 3; ++k) {
-                lo[k] = std::min(lo[k], c[k]);
-                hi[k] = std::max(hi[k], c[k]);
-            }
-        }
+    // IsBoxIntersectingSphere: the box's nearest point within `r` of `at`.
+    static bool meets(const formats::Vec3& lo, const formats::Vec3& hi, const formats::Vec3& at, float r) {
         float sum = 0;
         for (int k = 0; k < 3; ++k) {
-            const float out = at[k] < lo[k] ? lo[k] - at[k] : at[k] > hi[k] ? at[k] - hi[k] : 0.0f;
+            const float out = std::clamp(at[k], lo[k], hi[k]) - at[k];
             sum += out * out;
         }
-        return std::sqrt(sum);
+        return sum <= r * r;
     }
 };
 

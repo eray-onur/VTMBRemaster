@@ -101,6 +101,8 @@ Its gibs are explosive (`HasExplosiveGibs`, vtable `0x638`, `0x10348a60`: yes fo
 
 So the head and arms fly off in a cloud of blood while what is left of the body stands frozen, then fades.
 
+**`glenn`, behind the bedroom door.** The first runner's (`delgadp`'s) `OnDeath` fires `beddoor-logic_relay`. That relay shows the door's gibs, starts `glenn`'s scripted roll (`glenn_first_move`) and, 0.03 s on, sets off the `env_physexplosion` `boom` (magnitude 600, radius 128). `Explode` hurts every NPC it reaches but not the player ([physics.md](physics.md#env_physexplosion)), and `glenn` stands some 100 units off (113 in the test). He takes about 560 plain points against his 56 and is blown apart before he can roll. *Inferred from the code;* not seen in the running game. Test: "the bedroom door's env_physexplosion reaches the runner glenn behind it" in `tests/test_runners.cpp`.
+
 The base's `ShouldGib` says no (`0x1014fa30`), and the other Tzimisce creations keep it. Any NPC is blown apart the same way when the killing damage carries `DMG_ALWAYSGIB` (`0x2000`) without `DMG_NEVERGIB` (`0x1000`, `0x1032f1b5`).
 
 OpenBL: `sim::gibs_on_death` holds the rule, and `World::die` blows the NPC apart (`sim::gib_corpse`, as for zombies and Blood Boil) in place of the body, its burning and its loot. It asks for the burst (`World::take_bone_particles`, which the viewer plays at the bone) and fades the body (`Npc::corpse_fade`: drawn at `Npc::alpha`, frozen through `EntityState::frozen`, never a ragdoll). Until 2026-12-19 a runner fell limp and burned to a skeleton like any Kindred. Until 2026-12-20 it was removed as it was blown apart, with no burst. Test: `tests/test_runners.cpp`.

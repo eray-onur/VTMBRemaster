@@ -1,6 +1,7 @@
 #include "openbl/game/session.hpp"
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/state_tree.hpp"
+#include "openbl/sim/breakable_surf.hpp"
 #include "openbl/sim/env_particle.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/damage.hpp"
@@ -1555,6 +1556,108 @@ TEST_CASE("Haunted props integration: the Blackout Room goes dark, then flickers
 // la_hospital_1's barricades: stacked shelf boards (shelfsupport.mdl,
 // health 1), most of them prop_dynamics, which break as the physics props
 // do (CDynamicProp over CBreakableProp; docs/scripting/props.md#breaking).
+TEST_CASE("Physics integration: env_physexplosion reaches what has a physics object, by its body target: "
+          "sm_oceanhouse_2's elevator top breaks, sp_observatory_2's skylight glass shatters") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto load = [&](const char* map, formats::BspFile& bsp) {
+        bsp = formats::parse_bsp(*fs.read(map));
+        auto w = std::make_unique<World>(bsp);
+        w->load_prop_collision(fs);
+        w->set_files(&fs);
+        w->start();
+        w->advance(1.0);
+        return w;
+    };
+    const auto named = [](World& w, std::string_view name, std::string_view cls) {
+        for (const EntityId id : w.find_by_name(name)) {
+            if (w.entity(id)->classname() == cls) {
+                return id;
+            }
+        }
+        return kNoEntity;
+    };
+    const auto middle = [](const World::PhysBlastTarget& t) {
+        return formats::Vec3{(t.lo[0] + t.hi[0]) * 0.5f, (t.lo[1] + t.hi[1]) * 0.5f, (t.lo[2] + t.hi[2]) * 0.5f};
+    };
+
+    // The falling elevator's top (a prop_dynamic of health 5, parented to
+    // elev_falling): its origin is 110 units from lowhole_explosion_5
+    // (magnitude 50, no radius), but its middle, the body target, some 158
+    // while the cage still hangs at the top (it falls later, by
+    // ElevFall_Relay): reached, it takes 50 - 0.4 x 158, nothing, and stands.
+    formats::BspFile ocean_bsp;
+    std::unique_ptr<World> ocean = load("maps/sm_oceanhouse_2.bsp", ocean_bsp);
+    EntityId top = kNoEntity;
+    for (const EntityId id : ocean->find_by_class("prop_dynamic")) {
+        if (ocean->entity(id)->value("model").ends_with("elevator_top.mdl")) {
+            top = id;
+        }
+    }
+    REQUIRE(top != kNoEntity);
+    const EntityId hole = named(*ocean, "lowhole_explosion_5", "env_physexplosion");
+    REQUIRE(hole != kNoEntity);
+    const auto t = ocean->phys_blast_target(top);
+    REQUIRE(t);
+    CHECK_FALSE(t->npc);
+    CHECK(distance(t->target, middle(*t)) < 0.001f); // CBaseEntity::BodyTarget: its middle.
+    const float d = distance(t->target, ocean->entity(hole)->position());
+    MESSAGE("the elevator top's middle is " << d << " units from the blast");
+    CHECK(d > 125.0f);
+    REQUIRE(ocean->fire_input(hole, "Explode", "", kNoEntity, kNoEntity));
+    ocean->advance(0.1);
+    CHECK_FALSE(ocean->entity(top)->removed());
+    // What has no physics object is not reached (the explosion itself).
+    CHECK_FALSE(ocean->phys_blast_target(hole));
+    // A blast of the same magnitude 20 units from its middle (42 points)
+    // breaks it, where OpenBL's reached only physics bodies before.
+    const formats::Vec3 near{t->target[0], t->target[1], t->target[2] - 20.0f};
+    const EntityId close = ocean->create({{"classname", "env_physexplosion"},
+                                          {"magnitude", "50"},
+                                          {"origin", std::to_string(near[0]) + " " + std::to_string(near[1]) + " " +
+                                                         std::to_string(near[2])}});
+    ocean->spawn(close);
+    REQUIRE(ocean->fire_input(close, "Explode", "", kNoEntity, kNoEntity));
+    ocean->advance(0.1);
+    CHECK(ocean->entity(top)->removed());
+
+    // The werewolf's leap through the first skylight: its relay hides the
+    // skylight, breaks its frame and sets off skylight_1_boom (magnitude
+    // 200, radius 100) just under the glass, an unnamed func_breakable_surf
+    // of health 5 that nothing else breaks.
+    formats::BspFile obs_bsp;
+    std::unique_ptr<World> obs = load("maps/sp_observatory_2.bsp", obs_bsp);
+    EntityId glass = kNoEntity;
+    for (const EntityId id : obs->find_by_class("func_breakable_surf")) {
+        if (obs->entity(id)->value("model") == "*137") {
+            glass = id;
+        }
+    }
+    REQUIRE(glass != kNoEntity);
+    REQUIRE(glass_panes(*obs, glass));
+    CHECK_FALSE(glass_panes(*obs, glass)->broken);
+    REQUIRE(obs->phys_blast_target(glass));
+    const EntityId relay = obs->find_by_name("skylight_1_relay").front();
+    REQUIRE(obs->fire_input(relay, "Trigger", "", kNoEntity, kNoEntity));
+    obs->advance(0.2);
+    REQUIRE(glass_panes(*obs, glass));
+    CHECK(glass_panes(*obs, glass)->broken);
+    // The stairs' func_breakable (health 1) is within the blasts' gathering
+    // sphere but its middle is past their radius: shardboom_1 leaves it.
+    const EntityId stairs = obs->find_by_name("breakable_stairs_brush_2").front();
+    const auto st = obs->phys_blast_target(stairs);
+    REQUIRE(st);
+    const EntityId shard = named(*obs, "shardboom_1", "env_physexplosion");
+    REQUIRE(shard != kNoEntity);
+    CHECK(distance(st->target, obs->entity(shard)->position()) > 256.0f);
+    REQUIRE(obs->fire_input(shard, "Explode", "", kNoEntity, kNoEntity));
+    obs->advance(0.2);
+    CHECK_FALSE(obs->entity(stairs)->removed());
+}
+
 TEST_CASE("Physics integration: la_hospital_1's boarded doorways, prop_dynamics with health, break into their gibs") {
     const auto dir = test::game_dir();
     if (!dir) {

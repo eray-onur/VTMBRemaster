@@ -2948,6 +2948,83 @@ bool World::explode(std::string_view params, const formats::Vec3& origin, Entity
     return true;
 }
 
+namespace {
+
+// CAI_BaseNPC::BodyTarget (0x102789c0), noisy: from a quarter of the way
+// down from its middle to its origin up to its eyes, by two draws of 0 to
+// 0.5 (a bell curve). `lo` and `hi` are its hull's box where it stands.
+formats::Vec3 npc_body_target(const formats::Vec3& at, const formats::Vec3& lo, const formats::Vec3& hi,
+                              const formats::Vec3& eye, std::mt19937& rng) {
+    const auto uniform = [&](float a, float b) { return std::uniform_real_distribution<float>(a, b)(rng); };
+    const formats::Vec3 middle{(lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f};
+    const float r = uniform(0.0f, 0.5f) + uniform(0.0f, 0.5f);
+    formats::Vec3 target{};
+    for (int k = 0; k < 3; ++k) {
+        const float low = middle[k] - (middle[k] - at[k]) * 0.25f;
+        target[k] = low + (eye[k] - low) * r;
+    }
+    return target;
+}
+
+} // namespace
+
+std::optional<World::PhysBlastTarget> World::phys_blast_target(EntityId id) {
+    Entity* e = entity(id);
+    if (!e || e->removed()) {
+        return std::nullopt;
+    }
+    PhysBlastTarget out;
+    if (npc_solid_class(e->classname())) {
+        // Its shadow hull (CAI_BaseNPC's VPhysicsInitShadow, 0x10272f40);
+        // the dead take no damage.
+        const Character* c = character(id);
+        if (!c || dead(*c)) {
+            return std::nullopt;
+        }
+        const NpcHull hull = npc_hull(*e);
+        const formats::Vec3 at = e->position();
+        for (int k = 0; k < 3; ++k) {
+            out.lo[k] = at[k] + hull.mins[k];
+            out.hi[k] = at[k] + hull.maxs[k];
+        }
+        out.target = npc_body_target(at, out.lo, out.hi, npc_eye(*this, *e), sound_rng_);
+        out.npc = true;
+        return out;
+    }
+    if (const PhysicsProps::Body* b = physics_.body(id)) {
+        // Its collision points' box.
+        out.lo = {1e30f, 1e30f, 1e30f};
+        out.hi = {-1e30f, -1e30f, -1e30f};
+        for (std::size_t i = 0; i < b->points.size(); ++i) {
+            const formats::Vec3 c = PhysicsProps::corner(*b, i);
+            for (int k = 0; k < 3; ++k) {
+                out.lo[k] = std::min(out.lo[k], c[k]);
+                out.hi[k] = std::max(out.hi[k], c[k]);
+            }
+        }
+    } else {
+        // A solid prop (CDynamicProp::CreateVPhysics: a static object unless
+        // SOLID_NONE), or a func_breakable or func_breakable_surf (always).
+        const std::string_view cls = e->classname();
+        const bool prop = cls.starts_with("prop_dynamic") && prop_groups_.count(id) != 0;
+        const bool brush = cls == "func_breakable" || cls == "func_breakable_surf";
+        if (!prop && !brush) {
+            return std::nullopt;
+        }
+        const auto box = prop_box(id);
+        if (!box) {
+            return std::nullopt;
+        }
+        out.lo = box->first;
+        out.hi = box->second;
+    }
+    // CBaseEntity::BodyTarget (0x1009f2c0): its middle (WorldSpaceCenter).
+    for (int k = 0; k < 3; ++k) {
+        out.target[k] = (out.lo[k] + out.hi[k]) * 0.5f;
+    }
+    return out;
+}
+
 std::optional<int> World::radius_damage(const Blast& blast, bool hurt_player) {
     // CSingleplayRules::RadiusDamage (0x10128850): for each thing whose
     // bounds meet the sphere (CEntitySphereQuery) that takes damage and is
@@ -3043,17 +3120,8 @@ std::optional<int> World::radius_damage(const Blast& blast, bool hurt_player) {
             if (!meets(lo, hi)) {
                 continue;
             }
-            // CAI_BaseNPC::BodyTarget (0x102789c0), noisy: from a quarter of
-            // the way down from its middle to its origin up to its eyes, by
-            // two draws of 0 to 0.5 (a bell curve).
-            const formats::Vec3 middle{(lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f};
             const formats::Vec3 eye = npc_eye(*this, e);
-            const float r = uniform(0.0f, 0.5f) + uniform(0.0f, 0.5f);
-            formats::Vec3 target{};
-            for (int k = 0; k < 3; ++k) {
-                const float low = middle[k] - (middle[k] - at[k]) * 0.25f;
-                target[k] = low + (eye[k] - low) * r;
-            }
+            const formats::Vec3 target = npc_body_target(at, lo, hi, eye, sound_rng_);
             if (const auto dice = dice_at(target, water_level(lo, hi, eye))) {
                 const int taken = roll_damage(*c, DiceDamage{blast.kind, *dice, blast.bits}, sound_rng_);
                 // (Dice, struck where it went off: RadiusDamage's damage

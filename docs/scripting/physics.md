@@ -157,7 +157,26 @@ Spawnflag 4 makes a prop debris (`CPhysicsProp`'s Spawn, `0x10191450`, sets `COL
 
 ## env_physexplosion
 
-60 in the maps (`hw_ash_sewer_1`'s wall blown in, the junkyard's barrels and crates, Bradbury's doors). `Explode` (`CPhysExplosion`, `0x1004ec60`) damages each physics object it reaches that is not a character, from the explosion's place: `magnitude` less 0.4 for each unit to the nearest point of its box, not below 0; `DMG_BLAST`. Those it reaches: the entities `targetentityname` names (`0x1004ebb0`), else those within `radius` of it (the magnitude × 2.5 when the radius is 0); and of either, those within `radius` (at any distance when it is 0). Hidden ones too: their push, the line meeting nothing, comes at their middle. Breakable props lose the damage like any other. Code: `sim::PhysExplosion` (`src/sim/props.cpp`). Many target `func_physbox`es or doors, which are not built.
+60 in the maps (`hw_ash_sewer_1`'s wall blown in, the junkyard's barrels and crates, Bradbury's doors). `Explode` (`CPhysExplosion`, `0x1004ec60`):
+
+1. **Gathers** the entities `targetentityname` names, else those whose collision box meets a sphere of `radius` about it, or of the magnitude × 2.5 when the radius is 0 (`0x1004ebb0`; `FindEntityInSphere`, `0x100f79b0`, `IsBoxIntersectingSphere` in each one's collision space).
+2. **Hurts** those that take damage (`m_takedamage`, `+0x1fc`) and are `MOVETYPE_VPHYSICS` (`GetMoveType`, vt `+0x178`, 7) or have a physics object (`+0x36c`) and are not the player (`+0xa8`, the object only the player has). That is:
+   - every physics body;
+   - every living NPC (its shadow hull, `0x10272f40`);
+   - every solid `prop_dynamic` (`CDynamicProp::CreateVPhysics`, `0x101907e0`: a static object unless `SOLID_NONE`);
+   - every `func_breakable` and `func_breakable_surf` (`0x1010d880`, `0x10114bb0`: always one).
+3. **Measures** from its place to each one's body target (`BodyTarget`, vt `+0x314`, noisy): a prop's or a brush's middle (`0x1009f2c0`), an NPC's point between a quarter down from its middle and its eyes, drawn as for a blast ([damage.md](damage.md#blasts)). With a `radius`, those farther than it are left.
+4. **Deals** `magnitude` less 0.4 for each unit of that distance, not below 0, as plain damage (`DMG_BLAST`, from the explosion's place). A physics object is pushed; a breakable loses it; an NPC takes the points unsoaked.
+
+Hidden ones too: their push, the line meeting nothing, comes at their middle. Code: `sim::PhysExplosion` (`src/sim/props.cpp`), `World::phys_blast_target`. Test: "env_physexplosion reaches what has a physics object, by its body target" in `tests/test_physics.cpp`. Many target doors, which are not built.
+
+What the maps' blasts reach beyond physics bodies (checked over all 60):
+- `sp_observatory_2`'s `skylight_1_boom` and `skylight_2_boom` (magnitude 200, radius 100) shatter the skylights' glass (`func_breakable_surf`, health 5, 11 units off). The werewolf's leap sets them off with the skylight's relay, and nothing else breaks that glass.
+- `hw_609_1`'s `boom` (magnitude 600, radius 128), which blows the bedroom door open once the first runner dies, reaches the runner `glenn` behind it, some 100 units off: about 560 points against his 56, so he is blown apart before his scripted roll. *Inferred from the code;* not seen in the running game ([andrei_blood.md](andrei_blood.md#its-death)).
+- `sm_oceanhouse_2`'s `lowhole_explosion_5` (magnitude 50) reaches the falling elevator's top (health 5) but, its middle some 158 units off while the cage still hangs, takes nothing from it.
+- The rest are health-less props (`m_takedamage` 1: their events alone) and `sp_observatory_2`'s stairs (`func_breakable`, health 1), whose middle lies past the `shardboom` blasts' radius.
+
+Until 2026-12-20 OpenBL's reached only physics bodies, measured to the nearest point of each one's box.
 
 In `hw_ash_sewer_1` the wall's 22 pieces lie in each other, hidden; the relay shows them and the two blasts push them out. A piece whose line from a blast meets another piece first is not pushed and hangs where it was: 20 of the 22 fly (the farthest some 200 units in 0.7 s).
 
@@ -302,7 +321,7 @@ The diary (`item_g_oh_diary`) sets the kitchen off from its `OnPlayerPickup` (`l
 ## Not built
 
 - Impact damage on characters (above).
-- A `prop_dynamic` hurt by a striker that causes impact damage, or reached by an `env_physexplosion`: the original's are, OpenBL's are not ([props.md](props.md#breaking)).
+- A `prop_dynamic` hurt by a striker that causes impact damage: the original's are, OpenBL's are not ([props.md](props.md#breaking)).
 - NPCs' blows and shots at props; the original's first-frame rule (damage in the frame a prop was made only fires its events).
 - `func_breakable`'s flight of shards, sounds, and breaking by touch or by standing on it ([props.md](props.md#func_breakable)).
 - Ipion's own drag (an air density and each object's drag coefficient) and its contact solver.

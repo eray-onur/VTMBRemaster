@@ -540,6 +540,18 @@ public:
     // truncated. The dice the player is to take (none: the blast misses
     // them); with `hurt_player` false, the caller hurts them.
     std::optional<int> radius_damage(const Blast& blast, bool hurt_player = true);
+    // What an env_physexplosion's Explode (0x1004ec60) reaches: what takes
+    // damage and is MOVETYPE_VPHYSICS or has a physics object, the player
+    // aside (docs/scripting/physics.md#env_physexplosion). Here: a physics
+    // body; a living NPC (its shadow hull); a solid prop (CDynamicProp's
+    // static object, 0x101907e0); a func_breakable or func_breakable_surf
+    // (theirs, 0x1010d880, 0x10114bb0). The box it is found by and its body
+    // target (BodyTarget, noisy: an NPC's drawn as for a blast).
+    struct PhysBlastTarget {
+        formats::Vec3 lo{}, hi{}, target{};
+        bool npc = false;
+    };
+    std::optional<PhysBlastTarget> phys_blast_target(EntityId id);
     SoundSchemes& sound_schemes() { return sound_schemes_; }
     const SoundSchemes& sound_schemes() const { return sound_schemes_; }
     // The game says the player is fighting (striking, struck, or an NPC
