@@ -107,6 +107,8 @@ Kindred burn to ash as they die, the player too. `CBaseCombatCharacter::CreateCo
 - gives each hitbox of the model's first set its own `DMGFX_vampire_death` effect (`env_particle`, attach type 4 `HitBox`, on the hitbox's bone). 0.1 s later each gets rate scale 0 with a ramp time of 1.5 s (`0x100fbc50`), and each is removed 1.6 s after that. The effect gives off rising red ash (`_fx1`, 50 a second), a big orange glow (`_fx2`, `ember5` at size 70) and a burst of 25 sparks (`_fx3`);
 - makes a `dynamic_prop` of the skeleton, render fx 27 too, its burn start curtime + 0.5. It follows the body bone by bone (`SetAimEnt`, move type 11) and is removed 3 s after its start.
 
+The viewer draws a burn when the body is first drawn, timed from the death. A player killed in first person has no body drawn until the death camera has switched to third person, a frame later. OpenBL used to drop that burn, so the player's body lay whole with no ash.
+
 **The look** (`client.dll`, C_BaseAnimating's draw at `0x10092ddb`):
 
 - **Fade.** A body of render fx 27 is drawn with blend 1 − (now − burn start) × 0.5, held within 0 and 1.

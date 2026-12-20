@@ -1256,6 +1256,7 @@ public:
         }
         arm_npcs();
         dying_.clear();
+        burnings_waiting_.clear();
         ragdolls_.clear();
         shape_changes_.clear();
         items_drawn_ = 0;
@@ -2592,6 +2593,7 @@ public:
             death_blend_ = 0;
             ragdolls_.erase(player.id());
             dying_.erase(player.id());
+            std::erase_if(burnings_waiting_, [&](const auto& b) { return b.first.body == player.id(); });
             if (characters_) {
                 characters_->set_ragdoll(render::CharacterRenderer::kPlayerBody, {});
             }
@@ -5912,12 +5914,22 @@ private:
         // DMGFX_vampire_death along its hitboxes (attach type 4), its rate
         // ramped to nothing from 0.1 s over 1.5 s (SetRateScale 0,
         // SetRampTime 1.5 at 0x100fbc50), gone 1.6 s after that.
+        // The player's body waits until it is drawn: killed in first person
+        // it is made only as the death camera draws back, and the burn
+        // starts from its death all the same.
         for (const sim::World::Burning& b : simulation_->take_burnings()) {
-            if (!characters_) {
-                break;
-            }
+            burnings_waiting_.push_back({b, time});
+        }
+        for (auto it = burnings_waiting_.begin(); characters_ && it != burnings_waiting_.end();) {
+            const sim::World::Burning& b = it->first;
+            const float start = it->second;
             const std::int32_t body = player && b.body == player->id() ? render::CharacterRenderer::kPlayerBody
                                                                         : static_cast<std::int32_t>(b.body);
+            if (body == render::CharacterRenderer::kPlayerBody && characters_->hitbox_bones(body).empty()) {
+                ++it;
+                continue;
+            }
+            it = burnings_waiting_.erase(it);
             // The corpse keeps the pose it died in (the original burns a
             // client ragdoll or a static copy of the body, SpawnStaticCorpse
             // 0x1032be80): held there unless a ragdoll takes it.
@@ -5926,15 +5938,15 @@ private:
                     characters_->set_ragdoll(body, std::move(*pose));
                 }
             }
-            characters_->set_burn(body, time, b.skeleton);
+            characters_->set_burn(body, start, b.skeleton);
             for (const std::string& bone : characters_->hitbox_bones(body)) {
-                if (auto fx = start_effect("DMGFX_vampire_death", body, bone, false, {}, time + 1.7f,
+                if (auto fx = start_effect("DMGFX_vampire_death", body, bone, false, {}, start + 1.7f,
                                            CharacterEffect::Screen::No, CharacterEffect::Fit::HitBox)) {
-                    fx->ramp = {time + 0.1f, time + 1.6f};
+                    fx->ramp = {start + 0.1f, start + 1.6f};
                     timed_effects_.push_back(std::move(*fx));
                 }
             }
-            std::cout << "burning death: " << b.body << " at " << time << '\n';
+            std::cout << "burning death: " << b.body << " at " << start << " (drawn at " << time << ")\n";
         }
         // Powers aimed at others (docs/scripting/disciplines.md#powers-aimed-at-others):
         // a cast's effects on the caster; the hits begun take their victims
@@ -6663,6 +6675,9 @@ private:
         }
     }
     std::map<sim::EntityId, formats::Vec3> dying_; // Killed, and how fast thrown.
+    // Burnings to ash not yet drawn (the player's body not yet made), and
+    // when they began.
+    std::vector<std::pair<sim::World::Burning, float>> burnings_waiting_;
     std::map<sim::EntityId, game::Ragdoll> ragdolls_;
     std::map<std::string, std::shared_ptr<const formats::MdlFile>> hitbox_models_;
     std::optional<float> ragdoll_clock_;
