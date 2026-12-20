@@ -73,6 +73,7 @@ constexpr float kStall = 4.0f;  // Seconds without moving on a hunt's chase (a d
 constexpr float kReplan = 5.0f; // Seconds a way is kept while it makes progress (looked for sooner, the start node
                                 // found nearest can change with each step, and the NPC turn back and forth).
 constexpr float kAvoidSeconds = 30.0f; // How long a link it could not walk is kept off its ways.
+constexpr int kLinkTries = 4;          // Links found unwalkable and ways looked for again, at most, in one update.
 constexpr double kStruckKnowledge = 0.5; // Seconds a blow tells it where the player is (the original's memory of the attacker).
 
 std::string name_of(const sim::Entity& e) {
@@ -1442,10 +1443,48 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 f.planned = aim;
                 f.moved_at = time;
             }
-            while (f.path.size() > 1 && (std::hypot(f.path[0][0] - at[0], f.path[0][1] - at[1]) < 16.0f ||
-                                         NavGraph::clear(world, id, at, f.path[1]))) {
-                f.passed = f.path.front();
-                f.path.erase(f.path.begin());
+            for (int tries = 0; tries < kLinkTries; ++tries) {
+                while (f.path.size() > 1 && (std::hypot(f.path[0][0] - at[0], f.path[0][1] - at[1]) < 16.0f ||
+                                             NavGraph::clear(world, id, at, f.path[1]))) {
+                    f.passed = f.path.front();
+                    f.path.erase(f.path.begin());
+                }
+                // At a node, the link on to the next one looked along once:
+                // one its hull cannot walk straight, and that nothing but
+                // the world stops (a door is opened below), is kept off its
+                // ways at once and another way looked for. The shipped
+                // graphs link across what a human cannot walk: by
+                // sm_warehouse_1's stairs three links cut across the
+                // stairs' side, and walked into, each held the thug until
+                // he was stuck (1.5 s), some 12 s in all. OpenBL's, after
+                // Source's navigator, which marks a link it fails to move
+                // along stale at once (not traced in vampire.dll).
+                if (!f.passed || f.path.size() < 2 ||
+                    std::hypot((*f.passed)[0] - at[0], (*f.passed)[1] - at[1]) > 24.0f) {
+                    break;
+                }
+                const std::pair link{*f.passed, f.path.front()};
+                if (f.tried == link) {
+                    break;
+                }
+                f.tried = link;
+                if (NavGraph::clear(world, id, at, link.second)) {
+                    break;
+                }
+                const sim::NpcHull hull = sim::npc_hull(*e);
+                const sim::Trace in_way =
+                    world.trace({at[0], at[1], at[2] + 18.0f}, {link.second[0], link.second[1], link.second[2] + 18.0f},
+                                hull.mins, hull.maxs, kMask & ~sim::contents::Monster, id);
+                if (in_way.entity >= 0) {
+                    break;
+                }
+                f.avoid.links.push_back(link);
+                f.avoid_until = time + kAvoidSeconds;
+                f.path = graph_->path(world, id, at, aim, &f.avoid);
+                f.passed.reset();
+                f.next_plan = time + kReplan;
+                f.planned = aim;
+                f.moved_at = time;
             }
             if (!f.path.empty()) {
                 goal = f.path.front();

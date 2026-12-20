@@ -227,6 +227,7 @@ bool NavGraph::clear(const sim::World& world, sim::EntityId id, const formats::V
     const sim::Entity* e = world.entity(id);
     const sim::NpcHull hull = e ? sim::npc_hull(*e) : sim::npc_hull(std::string_view());
     constexpr float kStep = 18.0f, kEvery = 32.0f, kDrop = 128.0f;
+    constexpr int kHalvings = 3; // 32 units down to 4.
     // Starting inside monster clip, the brushes that stop NPCs alone, is no
     // reason it cannot go. The original's AI asks only whether its traces
     // got all the way, and one that starts inside a brush and gets out of
@@ -296,35 +297,69 @@ bool NavGraph::clear(const sim::World& world, sim::EntityId id, const formats::V
         !up.start_solid) {
         lift = up.end[2] - z0;
     }
-    if (stopped({from[0], from[1], z0 + lift}, {to[0], to[1], z1 + lift})) {
-        // Something low further on (the Ocean House basement's pipes, at a
-        // running ghost's head): along the floor itself. Source's probe
-        // steps up only where there is room at each step (TestGroundMove);
-        // *OpenBL's:* a level way either lifted or not.
-        if (stopped({from[0], from[1], z0}, {to[0], to[1], z1})) {
-            return false;
-        }
-    }
+    // A way swept between two points, lifted, or else along the floor
+    // itself: something low further on (the Ocean House basement's pipes,
+    // at a running ghost's head). Source's probe steps up only where there
+    // is room at each step (TestGroundMove); *OpenBL's:* a level way either
+    // lifted or not.
+    const auto blocked = [&](const formats::Vec3& a, const formats::Vec3& b) {
+        return stopped({a[0], a[1], a[2] + lift}, {b[0], b[1], b[2] + lift}) && stopped(a, b);
+    };
+    const bool straight = !blocked({from[0], from[1], z0}, {to[0], to[1], z1});
     if (!start) {
-        return true; // In the air: nothing to say.
+        return straight; // In the air: nothing more to say.
     }
     // And a floor to walk on all the way: under each few units of the line
     // a floor no more than a step above the last one's (drops are walked
     // off): a hull sweeping clear over a ledge is no way to walk.
+    // Where the floor a sample on rises more than a step (the sample starts
+    // inside what rises), or drops more than one, the stretch is halved,
+    // down to 4 units, before it is taken for a wall or a drop: stairs rise
+    // more than a step in kEvery units (sm_warehouse_1's, 13.5 units in
+    // 20), one step at a time, and were taken for a wall; and a sample
+    // started a step over the last floor but already under a hollow ramp
+    // that rises faster (its second flight, 0.9 up for 1 along) fell
+    // through to the floor below it.
     float last = *start;
     const float dx = to[0] - from[0], dy = to[1] - from[1];
+    std::vector<formats::Vec3> floors{{from[0], from[1], z0}}; // Each point's floor, lifted a unit.
+    const auto walk = [&](auto&& self, float f0, float f1, int halvings) -> bool {
+        const float x = from[0] + dx * f1, y = from[1] + dy * f1;
+        const auto floor = floor_under(x, y, last + kStep + 2.0f, last - kDrop);
+        if (floor && (*floor >= last - kStep - 2.0f || halvings == 0)) {
+            last = *floor;
+            floors.push_back({x, y, *floor + 1.0f});
+            return true;
+        }
+        const float mid = 0.5f * (f0 + f1);
+        return halvings > 0 && self(self, f0, mid, halvings - 1) && self(self, mid, f1, halvings - 1);
+    };
     const int samples = std::max(1, static_cast<int>(std::hypot(dx, dy) / kEvery));
     for (int i = 1; i <= samples; ++i) {
-        const float f = static_cast<float>(i) / static_cast<float>(samples);
-        const auto floor = floor_under(from[0] + dx * f, from[1] + dy * f, last + kStep + 2.0f, last - kDrop);
-        if (!floor) {
+        if (!walk(walk, static_cast<float>(i - 1) / static_cast<float>(samples),
+                  static_cast<float>(i) / static_cast<float>(samples), kHalvings)) {
             return false;
         }
-        last = *floor;
     }
     // And the walk must end on the floor the goal stands on, not on the one
     // under it (a mezzanine's node from the ground floor below).
-    return !end || std::abs(*end - last) <= kStep + 2.0f;
+    if (end && std::abs(*end - last) > kStep + 2.0f) {
+        return false;
+    }
+    if (straight) {
+        return true;
+    }
+    // The straight sweep stopped: swept again from floor to floor along
+    // the samples, as the walk goes. A ramp or stairs that start a way on
+    // rise more steeply than the line from floor to floor, which cut into
+    // them (sm_warehouse_1's second flight, 0.9 up for 1 along, from 20
+    // units of level floor).
+    for (std::size_t i = 1; i < floors.size(); ++i) {
+        if (blocked(floors[i - 1], floors[i])) {
+            return false;
+        }
+    }
+    return true;
 }
 
 std::optional<std::size_t> NavGraph::nearest(const sim::World& world, sim::EntityId id, const formats::Vec3& at,

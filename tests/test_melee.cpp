@@ -844,8 +844,12 @@ TEST_CASE("Melee integration: an NPC finds its way to the player by the node gra
     // up the stairs, through an office door he opens and past a patrolling
     // thug he steps around. Without the graph he stops 141 units short.
     // (The links he could only jump are not his: the way is the long one
-    // round by the offices, some 1,300 units, 30 s with the time he takes
-    // at the foot of the stairs.)
+    // round by the offices, some 1,300 units. The graph also links across
+    // the stairs' side, which he cannot walk: each such link is found so
+    // and left as he comes to it, and he climbs the stairs from their foot
+    // and reaches the player on their floor in about 10 s. Until
+    // 2026-12-20 he walked into each until stuck, some 12 s at the stairs,
+    // and took 28 s.)
     const auto length = [](const std::vector<formats::Vec3>& way, formats::Vec3 from) {
         float sum = 0;
         for (const formats::Vec3& p : way) {
@@ -878,13 +882,15 @@ TEST_CASE("Melee integration: an NPC finds its way to the player by the node gra
     std::mt19937 rng(7);
     combat.provoke(world, thug);
     float nearest = 1e9f;
-    for (int i = 1; i <= 60 * 30; ++i) {
+    for (int i = 1; i <= 60 * 15; ++i) {
         const float t = i / 60.0f;
         combat.update(world, actions, player, t, rng);
         world.advance(1.0 / 60.0); // Doors swing.
         actions.update(world, t);
         const formats::Vec3 p = world.entity(thug)->position();
-        nearest = std::min(nearest, std::hypot(p[0] - player.feet()[0], p[1] - player.feet()[1]));
+        if (std::abs(p[2] - player.feet()[2]) < 24.0f) { // On the player's floor.
+            nearest = std::min(nearest, std::hypot(p[0] - player.feet()[0], p[1] - player.feet()[1]));
+        }
     }
     CHECK(nearest <= game::NpcCombat::kReach + 12.0f);
 }
