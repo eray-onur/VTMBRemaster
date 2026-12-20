@@ -54,7 +54,7 @@ Constraints (the DLLs' defaults for those a shot leaves out in brackets, client.
 | `AutoPositionFromTarget` | backs the camera off along the line from the look point until the lower target is in view (CenterFullView, DialogMediumShot, MediumShot) |
 | `SyncRotateOnMove` | while it moves, it turns so as to finish as it arrives |
 | `SnapOnShotChange` | the shot starts on its end point, looking at its target: a cut (`tTherese`, `tJeanette`, `Lu`) |
-| `ShowHud` | the HUD (not done) |
+| `ShowHud` | the HUD under a map's shot ([the maps' cameras](#the-maps-cameras)); only `special-case.txt`'s `Intrusion` and `Hacking` set it, to 1 (`hackcam.txt` and `npcfollowcut.txt` write 0) |
 | `DrawViewmodel` | the weapon in view, and only while the camera is not moving: `client.dll` `0x100019a0` asks for the shot's flag and the camera's move speed (`+0x4a4`) at most 1, which it is before it sets off and once it arrives (`game::ShotCamera::draws_view_model`). Done for the lockpick's view model under `Intrusion` ([scripting/locks.md](../scripting/locks.md#the-attempt)), the only one OpenBL draws under a shot |
 
 ## Conversations
@@ -80,7 +80,7 @@ A conversation opens with the NPC's `default_camera` keyvalue: a shot's name (`D
 - `Bone: <name>` is the bone as drawn, about the head without it.
 - `Center` and `Top` stand at 36 and 72 above the feet, and `EyePosition` at 64, where the original takes the bounding box's centre and top and the NPC's eye from its head bone.
 
-**Not yet:** `ShowHud` under a conversation's shot (a map's shot obeys it: [the maps' cameras](#the-maps-cameras)), `DrawViewmodel` for view models other than the lockpick's.
+No conversation's shot sets `ShowHud` or `DrawViewmodel` (of the 72 shots, only `special-case.txt`'s `Intrusion` sets `DrawViewmodel` 1, and it and `Hacking` alone `ShowHud` 1), so a conversation hides the HUD and draws no view model, as OpenBL does.
 
 `GrappleAttacker` and `GrappleVictim` are the player and its victim during a stealth kill ([scripting/stealth_kills.md](../scripting/stealth_kills.md)), the only grapple with a shot.
 
