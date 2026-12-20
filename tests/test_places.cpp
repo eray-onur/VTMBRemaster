@@ -1,5 +1,6 @@
 #include "openbl/formats/bsp.hpp"
 #include "openbl/game/nav.hpp"
+#include "openbl/game/npc_combat.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_places.hpp"
 #include "openbl/sim/interesting_place.hpp"
@@ -373,4 +374,30 @@ TEST_CASE("Interesting places integration: the warehouse's thugs stop talking as
     CHECK_FALSE(talk->places_off());
     m.run(25.0f);
     CHECK(talk->talking());
+}
+
+TEST_CASE("Interesting places integration: a pedestrian walking into a pole does not climb it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    PlacesRun m(fs, rules, "hw_hub_1");
+    m.world.load_prop_collision(fs); // The street light is a static prop.
+    sim::Entity* walker = nullptr;
+    for (const sim::EntityId id : m.world.find_by_name("male_citizen")) {
+        walker = m.world.entity(id);
+        break;
+    }
+    REQUIRE(walker);
+    // Where a thug on his way to a place went up a street light, a step
+    // with each move (seen in the viewer): blocked, the step up got a hair
+    // further against its tapering side and stood him on it.
+    walker->place(m.world, {-2034.7f, -2115.2f, -112.0f}, 210.0f);
+    for (int i = 0; i < 120; ++i) {
+        game::npc_step(m.world, *walker, -0.87f * 1.25f, -0.49f * 1.25f);
+    }
+    CHECK(walker->position()[2] < -112.0f + 18.0f);
 }

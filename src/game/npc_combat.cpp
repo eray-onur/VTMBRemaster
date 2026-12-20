@@ -80,6 +80,7 @@ std::string name_of(const sim::Entity& e) {
 }
 constexpr float kSight = 3072.0f;    // How far a hater looks (m_LookDist; whether it sees: openbl/sim/perception.hpp).
 constexpr float kStepSize = 18.0f;   // As the player's.
+constexpr float kFloorNormal = 0.7f; // The least upward normal of what it can stand on, as the player's.
 constexpr std::int32_t kMask = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
                                sim::contents::Moveable | sim::contents::MonsterClip | sim::contents::Monster;
 
@@ -832,7 +833,20 @@ void npc_step(sim::World& world, sim::Entity& e, float dx, float dy, bool aside)
                                           hull.maxs, kMask, e.id(), passes);
         const sim::Trace over = world.trace(up.end, {up.end[0] + dx, up.end[1] + dy, up.end[2]}, hull.mins,
                                             hull.maxs, kMask, e.id(), passes);
+        // Only onto something it can stand on (or off a ledge). Against a
+        // tapering pole the move a step up gets a hair further, and the
+        // sweep down then stops at once on the pole's side: taken, the NPC
+        // stood a step higher on it, and climbed another step with every
+        // move, up the telephone poles and street lights of Hollywood
+        // (OpenBL's; Source's NPCs stand on nothing steeper than the player
+        // can, a normal 0.7 up, not traced in vampire.dll).
+        bool lands = false;
         if (!over.start_solid && over.fraction > t.fraction) {
+            const sim::Trace landing = world.trace(over.end, {over.end[0], over.end[1], over.end[2] - kStepSize - 1.0f - 8.0f},
+                                                   hull.mins, hull.maxs, kMask, e.id(), passes);
+            lands = !landing.start_solid && (landing.fraction >= 1.0f || landing.normal[2] >= kFloorNormal);
+        }
+        if (lands) {
             to = over.end;
         } else {
             // Slide along what it hit.

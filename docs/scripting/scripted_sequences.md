@@ -93,6 +93,7 @@ Not built: the controller's `LookAtEntityEye`, `LookAtEntityCenter` and `LookAtE
 - Something in the way for half a second (a door's open leaf, a chair): the NPC goes by a point to its side, the nearest that is clear from where it stands and clear to where it heads. This stands in for Source's local navigation.
 - Another character in the way: a step along the side of it that was met, the way the NPC's heading leans (met square on, away from the other's middle); if that is not clear, a step turned 60 or 90 degrees to the left or the right, whichever is (`game::npc_step`). *OpenBL's.* Until 2026-12-13 only the turned steps were tried, and an NPC shook from side to side for about two seconds before it got past one standing in its way.
 - An NPC that finds itself inside something that moved against it steps out of it (`game::npc_step`).
+- Blocked, it steps up (18 units) and on, but only onto what it can stand on, a floor at least 0.7 upward as the player's, or off a ledge; otherwise it slides along what it met (`game::npc_step`). *OpenBL's*, after Source's rule; not traced in `vampire.dll`. Until 2026-12-20 any step up that got further was taken. Against a tapering pole the step up got a hair further, the sweep down stopped at once on the pole's side, and the NPC stood a step higher; with each move it climbed again. Hollywood's pedestrians went up its telephone poles and street lights to the wires. Test: "Interesting places integration: a pedestrian walking into a pole does not climb it" in `tests/test_places.cpp`.
 
 ## `OnScriptEvent`
 
