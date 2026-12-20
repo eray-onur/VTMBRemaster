@@ -614,8 +614,12 @@ void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target, doub
     if (world.player() && world.player()->dead()) {
         return; // The original's death shows none.
     }
-    // Someone to talk to: no crosshair (the footage); their icon instead.
-    if (const auto icon = world.use_icon(use_target); icon && icon->talk) {
+    // m_bDrawCrosshair (vampire.dll's target info, 0x10174580): cleared
+    // while the player is busy (crosshair_.hidden) and for the talk icons
+    // (14, 15: 0x10174988), so someone to talk to shows their icon alone
+    // (the footage, cursor_interaction_with_npcs.mp4).
+    const auto icon = world.use_icon(use_target);
+    if (crosshair_.hidden || (icon && icon->talk)) {
         return;
     }
     // client.dll's ammo element draws it (0x100643e9). A sprite's size
@@ -643,7 +647,27 @@ void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target, doub
     };
     if (!crosshair_.accuracy) {
         if (!crosshair_.sprite.empty()) {
-            middle(crosshair_.sprite, {1, 1, 1, 1});
+            // Lit (0x1005e8f0 sets 0x103eeddc; DrawCrosshair, 0x1009bb81,
+            // then draws "crosshair2" in place of "crosshair"): the use
+            // target straight under the view, or an icon its use finder's
+            // cone takes unlit everywhere else: Use_Bomb (17), dance_male
+            // (62), dance_female (63). The footage shows the green ring over
+            // a note (computer_and_other_items.mp4).
+            const auto is_icon = [&](std::string_view name) {
+                if (!icon || icon->material.size() < name.size()) {
+                    return false;
+                }
+                const std::string_view tail = std::string_view(icon->material).substr(icon->material.size() - name.size());
+                return std::equal(tail.begin(), tail.end(), name.begin(), name.end(), [](char a, char b) {
+                    return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+                });
+            };
+            const bool lit = !crosshair_.lit.empty() &&
+                             (crosshair_.aimed || is_icon("/Use_Bomb") || is_icon("/dance_male") || is_icon("/dance_female"));
+            // DrawCrosshair passes (255, 208, 80) with it, yet the footage's
+            // ring adds grey (its green and blue over its red near 1): drawn
+            // as its art, white or green.
+            middle(lit ? crosshair_.lit : crosshair_.sprite, {1, 1, 1, 1});
         }
         return;
     }

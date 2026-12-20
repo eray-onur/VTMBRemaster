@@ -8726,8 +8726,15 @@ public:
         }
         const formats::ItemDef& d = item->second;
         ui::Hud::Crosshair c;
+        // m_bDrawCrosshair cleared (vampire.dll 0x10174a89; docs/UI.md#crosshair):
+        // the player busy (a lock, a sign or a bomb site in use, the view
+        // given to a camera), in a pair (feeding; held by a zombie) or
+        // driven by a controller NPC (the frenzy's shadow).
+        c.hidden = busy() || (p->character() && p->character()->paired) || p->grabbed_by() != sim::kNoEntity ||
+                   simulation_->player_controller() != sim::kNoEntity;
         if (!d.sprite_crosshair.empty()) {
             c.sprite = d.sprite_crosshair;
+            c.lit = d.sprite_crosshair_lit;
         } else if (d.uses_accuracy_cursors) {
             c.accuracy = true;
             c.middle = d.crosshair_x;
@@ -13685,7 +13692,23 @@ int run(const Options& options) {
                     }
                     hud->set_stealth_target(scene->stealth_target());
                     hud->set_wielded(scene->wielded());
-                    hud->set_crosshair(scene->crosshair());
+                    {
+                        // The holstered ring lit with the use target straight
+                        // under the view (client.dll 0x1005e720: a trace of
+                        // 160 units from the view, every content, that hits
+                        // the target itself).
+                        ui::Hud::Crosshair ch = scene->crosshair();
+                        if (target != sim::kNoEntity && world.player()) {
+                            const glm::vec3 to = camera.position + f * 160.0f;
+                            const sim::Trace aim = world.trace(
+                                {camera.position.x, camera.position.y, camera.position.z}, {to.x, to.y, to.z}, {0, 0, 0},
+                                {0, 0, 0},
+                                sim::contents::Use | sim::contents::PlayerClip | sim::contents::MonsterClip,
+                                world.player()->id());
+                            ch.aimed = aim.entity >= 0 && static_cast<sim::EntityId>(aim.entity) == target;
+                        }
+                        hud->set_crosshair(std::move(ch));
+                    }
                     hud->set_allow_renewables(settings.auto_renew_disciplines);
                     scene->set_allow_renewables(settings.auto_renew_disciplines);
                     {
