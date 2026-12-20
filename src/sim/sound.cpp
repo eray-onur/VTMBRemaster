@@ -14,6 +14,7 @@
 #include "openbl/formats/zip.hpp"
 #include "openbl/formats/wav.hpp"
 #include "openbl/sim/npc.hpp"
+#include "openbl/sim/perception.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -1056,7 +1057,8 @@ private:
 // seconds)) ramp it from "volstart" when it starts and to nothing when it
 // stops. Played from "SourceEntityName" when that names an entity.
 // PlaySound, StopSound, ToggleSound, Volume (0..10), FadeIn and FadeOut
-// (seconds).
+// (seconds). Its "sound_event" makes NPCs a noise each time it starts
+// (docs/AUDIO.md#ambient_generic).
 class AmbientGeneric final : public Entity {
 public:
     AmbientGeneric(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
@@ -1144,7 +1146,7 @@ public:
         active_ = false;
         if (active) {
             fadein_ = 0;
-            toggle(world);
+            toggle(world, false);
         }
     }
 
@@ -1157,8 +1159,9 @@ private:
         world.set_sound_volume(sound_, static_cast<float>(volume_) / 100.0f);
     }
     // As Source's ToggleSound: on, a looping sound becomes active; a
-    // one-shot starts again from the beginning each time.
-    void toggle(World& world) {
+    // one-shot starts again from the beginning each time. (`noise`: false
+    // for a loaded game's sound played again.)
+    void toggle(World& world, bool noise = true) {
         if (active_) {
             if (fadeout_) {
                 fading_out_ = true;
@@ -1189,6 +1192,52 @@ private:
         if (fading_in_) {
             set_next_think(world.time() + 0.2);
         }
+        if (noise) {
+            sound_event(world);
+        }
+    }
+    // Its noise for NPCs as it starts (the start of vampire.dll's
+    // ToggleSound, 0x101ad470, from 0x101ad789): sound_event's SOUND_ bits
+    // (m_nSoundEvent, +0x4cc), owned by sound_event_owner (+0x4d4, found by
+    // name each time until found, 0x101ad9a0); none without an owner but
+    // for CARCASS (0x20) and DANGER_SNIPERONLY (0x800) ("%s has invalid
+    // NPC sound event parameters"). Its level (+0x4d0) held within 1 and 3
+    // is the volume, VolumeLevels' (180, 240, 1200 units); it lasts the
+    // sound file's length, at least 1 s (the engine's GetSoundDuration);
+    // CSoundEnt::InsertSound (0x101bac90) is told it is not occludable.
+    // From where the sound plays (its source's centre).
+    void sound_event(World& world) {
+        const int bits = static_cast<int>(number("sound_event"));
+        if (bits == 0 || !world.rules()) {
+            return;
+        }
+        if (owner_ == kNoEntity || !world.entity(owner_) || world.entity(owner_)->removed()) {
+            owner_ = kNoEntity;
+            const std::string_view name = value("sound_event_owner");
+            if (iequals(name, "!player")) {
+                owner_ = world.player() ? world.player()->id() : kNoEntity;
+            } else if (!name.empty()) {
+                if (const auto found = world.find_by_name(name); !found.empty()) {
+                    owner_ = found.front();
+                }
+            }
+        }
+        if (owner_ == kNoEntity && bits != 0x20 && bits != 0x800) {
+            return;
+        }
+        const auto klass = noise_class_of_bits(bits);
+        const auto& volumes = world.rules()->sound_volumes.volumes;
+        const auto level = static_cast<std::size_t>(std::clamp(static_cast<int>(number("sound_event_level")), 1, 3));
+        if (!klass || level >= volumes.size()) {
+            return;
+        }
+        double seconds = 0;
+        if (const auto file = world.sound_file(value("message"))) {
+            seconds = file->seconds;
+        }
+        const Entity* from = world.entity(source_ != kNoEntity ? source_ : id());
+        world.perception().insert_noise(world, *klass, from ? from->position() : position(), volumes[level],
+                                        std::max(seconds, 1.0), false, owner_);
     }
 
     bool active_ = false;  // A looping sound is on.
@@ -1199,6 +1248,7 @@ private:
     int fadein_ = 0, fadeout_ = 0; // Per step; 0: none.
     bool fading_in_ = false, fading_out_ = false;
     EntityId source_ = kNoEntity;
+    EntityId owner_ = kNoEntity; // sound_event_owner, once found.
     SoundId sound_ = 0;
 };
 

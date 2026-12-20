@@ -191,7 +191,7 @@ Tests: `tests/test_glass.cpp`.
 **Its sound is the map's.**
 - The glass plays none of its own: no code of `CBreakableSurface` or `CWindowPane` names a sound (`vampire.dll` `0x1010f500` to `0x10113700`), and `Die` makes no sound call. Its surface, `glass`, has no break sound in `scripts/surfaceproperties.txt` either.
 - The museum's seven windows and the net cafe's four office windows have `OnBreak` play an `ambient_generic` of `environmental/city/glass breaks.wav`, heard to 1250 units. The other 38 break with no sound beyond the blow's or the shot's impact ([damage.md](damage.md#impact-effects)).
-- The museum's ambients also give NPCs a noise to hear (`sound_event`, `sound_event_level`). OpenBL's ambients do not yet ([AUDIO.md](../AUDIO.md)), so its guards do not hear the window go.
+- Of the museum's glass ambients, only `sound_glass_06` gives NPCs a noise to hear: a combat noise owned by the player. The lab window's `sound_glass_03` and two others name no `sound_event_owner`, and the original refuses their player noise ([AUDIO.md](../AUDIO.md#its-noise-for-npcs)). So the guards do not hear the lab window go.
 
 **Panes shatter:**
 - **Struck** by a club, a blade, a bullet or buckshot (`0x4000086`):

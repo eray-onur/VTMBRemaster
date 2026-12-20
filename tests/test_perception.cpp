@@ -841,3 +841,78 @@ TEST_CASE("Perception integration: an NPC's eyes are its model's, or three quart
     CHECK(world.model_eye("models/character/monster/tzimisce/creation2/creation2_full.mdl")->at(2) ==
           doctest::Approx(65.0f).epsilon(0.01));
 }
+
+TEST_CASE("Perception integration: an ambient_generic's sound_event is a noise NPCs hear, from its owner, while it lasts") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_warehouse_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_files(&fs);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    sim::Player& player = world.spawn_player();
+    world.advance(0.5);
+    const auto heard = [&](sim::EntityId id) {
+        const sim::Awareness* a = world.perception().awareness(id);
+        return a ? a->heard_at : -1.0;
+    };
+    // The NPCs within force_noise's 1200 units (sound_event 2, WORLD; level
+    // 3; owner !Player), not occluded.
+    const auto noise = world.find_by_name("force_noise");
+    REQUIRE(noise.size() == 1);
+    const formats::Vec3 at = world.entity(noise[0])->position();
+    std::vector<sim::EntityId> near;
+    for (sim::EntityId id = 0; id < static_cast<sim::EntityId>(world.entity_count()); ++id) {
+        const sim::Entity* e = world.entity(id);
+        if (e && !e->removed() && !e->hidden() && dynamic_cast<const sim::Npc*>(e) && world.character(id) &&
+            !sim::dead(*world.character(id))) {
+            const formats::Vec3 p = e->position();
+            if (std::hypot(p[0] - at[0], p[1] - at[1]) < 900.0f) {
+                near.push_back(id);
+            }
+        }
+    }
+    REQUIRE_FALSE(near.empty());
+    // An owner-less PLAYER noise (fakesnd_conversation_1) is refused.
+    const double before = world.time();
+    world.fire_input(world.find_by_name("fakesnd_conversation_1").at(0), "PlaySound", {}, sim::kNoEntity,
+                     sim::kNoEntity);
+    world.advance(0.3);
+    for (const sim::EntityId id : near) {
+        CHECK(heard(id) < before);
+    }
+    const double fired = world.time();
+    world.fire_input(noise[0], "PlaySound", {}, sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.3);
+    int heard_it = 0;
+    for (const sim::EntityId id : near) {
+        const sim::Awareness* a = world.perception().awareness(id);
+        if (a && a->heard_at >= fired) {
+            ++heard_it;
+            CHECK(a->heard_class == sim::NoiseClass::World);
+            CHECK(a->heard_owner == player.id());
+            CHECK(a->heard_player_at >= fired);
+        }
+    }
+    MESSAGE(heard_it << " of " << near.size() << " NPCs heard it");
+    REQUIRE(heard_it > 0);
+    // null.wav lasts less than a second: the noise is heard for 1 s.
+    world.advance(0.5);
+    int still = 0;
+    for (const sim::EntityId id : near) {
+        still += heard(id) >= fired + 0.6 ? 1 : 0;
+    }
+    CHECK(still > 0);
+    world.advance(0.7);
+    const double later = world.time();
+    world.advance(0.3);
+    for (const sim::EntityId id : near) {
+        CHECK(heard(id) < later);
+    }
+}

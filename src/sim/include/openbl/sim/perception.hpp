@@ -73,6 +73,10 @@ std::string_view noise_type_name(NoiseType type);
 // bottles WORLD. Explosions OpenBL reckons COMBAT.
 enum class NoiseClass { Player, Combat, World, Danger, BulletImpact, PhysicsDanger, Flinch };
 NoiseClass noise_class(NoiseType type);
+// The class of CSoundEnt's SOUND_ bits as a map gives them (an
+// ambient_generic's sound_event): one of those above, else none (CARCASS
+// 0x20, MEAT 0x40 and the like, which no NPC here listens for).
+std::optional<NoiseClass> noise_class_of_bits(int bits);
 
 // How far an average human hears a kind of noise (its level's volume, in
 // units) and whether the world stops it (its level occludable). Unknown
@@ -218,7 +222,8 @@ std::string cover_break_message(const Rules& rules, const CoverBreak& b);
 // A noise in the world (CSoundEnt's sounds): heard by NPCs within its
 // volume (scaled by their hearing) at its origin.
 struct Noise {
-    NoiseType type{};
+    NoiseType type{};      // (A map's noise, by its class alone: the default.)
+    NoiseClass klass{};    // noise_class(type) for a kind's.
     formats::Vec3 origin{};
     float volume = 0;
     bool occludable = false;
@@ -226,6 +231,7 @@ struct Noise {
     bool player = false; // The player's: stealth's hearing distance comes off its range.
     double time = 0;     // When it was made.
     bool listened = false; // NPCs have had their chance to hear it (the next think drops it).
+    double until = 0;      // Heard at every think until then (CSound's expiry); a kind's: none after the first.
 };
 
 // What an NPC has sensed of the player.
@@ -253,6 +259,11 @@ public:
     // A noise made at `origin` (by `owner`, the player's own when it is the
     // player): what an NPC hears at its next think.
     void make_noise(World& world, NoiseType type, const formats::Vec3& origin, EntityId owner = kNoEntity);
+    // A noise of a class rather than a kind (CSoundEnt::InsertSound as a
+    // map's ambient_generic calls it): `volume` units for an average human,
+    // heard at each think for `seconds`.
+    void insert_noise(World& world, NoiseClass klass, const formats::Vec3& origin, float volume, double seconds,
+                      bool occludable, EntityId owner);
     // The player did something Obfuscate's cover cares about (attacking,
     // using, a shot or a cast): bits of ObfuscateAction, for this moment.
     void note_player_action(std::uint32_t bits) { actions_ |= bits; }

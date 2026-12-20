@@ -407,7 +407,40 @@ void Perception::make_noise(World& world, NoiseType type, const formats::Vec3& o
         return;
     }
     const Player* p = world.player();
-    noises_.push_back({type, origin, level.volume, level.occludable, owner, p && owner == p->id(), world.time()});
+    noises_.push_back({type, noise_class(type), origin, level.volume, level.occludable, owner, p && owner == p->id(),
+                       world.time()});
+}
+
+void Perception::insert_noise(World& world, NoiseClass klass, const formats::Vec3& origin, float volume, double seconds,
+                              bool occludable, EntityId owner) {
+    if (volume <= 0) {
+        return;
+    }
+    const Player* p = world.player();
+    Noise n{{}, klass, origin, volume, occludable, owner, p && owner == p->id(), world.time()};
+    n.until = world.time() + seconds;
+    noises_.push_back(n);
+}
+
+std::optional<NoiseClass> noise_class_of_bits(int bits) {
+    switch (bits) {
+    case 0x1:
+        return NoiseClass::Combat;
+    case 0x2:
+        return NoiseClass::World;
+    case 0x4:
+        return NoiseClass::Player;
+    case 0x8:
+        return NoiseClass::Danger;
+    case 0x10:
+        return NoiseClass::BulletImpact;
+    case 0x400:
+        return NoiseClass::PhysicsDanger;
+    case 0x800:
+        return NoiseClass::Flinch;
+    default:
+        return std::nullopt;
+    }
 }
 
 bool Perception::advance(World& world, double seconds) {
@@ -418,7 +451,7 @@ bool Perception::advance(World& world, double seconds) {
     }
     next_think_ = world.time() + kThink;
     // What was listened to last think is gone; the player's noise is made anew.
-    std::erase_if(noises_, [](const Noise& n) { return n.listened; });
+    std::erase_if(noises_, [&](const Noise& n) { return n.listened && world.time() >= n.until; });
     sense(world);
     return true;
 }
@@ -877,7 +910,7 @@ void Perception::sense(World& world) {
     // The player's noise, made anew each think.
     if (p && player_noise_ > 0) {
         const NoiseType type = p->crouched() ? NoiseType::PlayerFootstepSneak : NoiseType::PlayerFootstepWalk;
-        noises_.push_back({type, player_centre(*p), player_noise_,
+        noises_.push_back({type, noise_class(type), player_centre(*p), player_noise_,
                            noise_level(world.rules()->sound_volumes, type).occludable, p->id(), true, world.time()});
     }
     const double now = world.time();
@@ -929,15 +962,15 @@ void Perception::sense(World& world) {
             }
         }
         for (const Noise& n : noises_) {
-            if (senses && !n.listened && hears(world, id, n)) {
-                if (n.player && fight != fights_.end() && noise_class(n.type) == NoiseClass::Combat) {
+            if (senses && (!n.listened || now < n.until) && hears(world, id, n)) {
+                if (n.player && fight != fights_.end() && n.klass == NoiseClass::Combat) {
                     double& until = sees_until_[id];
                     until = std::max(until, now + kGunfireSees);
                 }
                 a.heard_at = now;
                 a.heard_from = n.origin;
                 a.heard = n.type;
-                a.heard_class = noise_class(n.type);
+                a.heard_class = n.klass;
                 a.heard_owner = n.owner;
                 if (n.player) {
                     a.heard_player_at = now;

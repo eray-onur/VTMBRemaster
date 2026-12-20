@@ -46,7 +46,25 @@ Sound files are named under `sound/` with the data's own capitals and backslashe
 - `SourceEntityName`: heard from that entity (a brush entity from its middle, moving with it).
   Killed, the ambient_generic takes its sound with it wherever it is heard from (`CAmbientGeneric::UpdateOnRemove`; `Sound::owner`): the Ocean House's `Elev_Fall_Sound`, heard from the falling cage, stops as the crash relay kills it.
 - Inputs: `PlaySound` (a looping sound starts; a one-shot starts again from the beginning), `StopSound` (fading out if it has a fade out), `ToggleSound`, `Volume` (0..10), `FadeIn` and `FadeOut` (seconds).
-- `flag_no_sfx` is dry (0x800), `flag_no_voice_duck` 0x1000 (not lowered under speech), `flag_skip_collide` 0x200. `sound_event` and `sound_event_level` tell NPCs a sound was heard; OpenBL's NPCs do not listen yet. That matters in `la_museum_1`, whose windows play their breaking from such ambients ([scripting/props.md](scripting/props.md#func_breakable_surf)). The pitch and volume LFOs and spin up/down are 0 in every map but one and are not run.
+- `flag_no_sfx` is dry (0x800), `flag_no_voice_duck` 0x1000 (not lowered under speech), `flag_skip_collide` 0x200. `sound_event`, `sound_event_level` and `sound_event_owner` make NPCs a noise ([below](#its-noise-for-npcs)). The pitch and volume LFOs and spin up/down are 0 in every map but one and are not run.
+
+### Its noise for NPCs
+
+Each time an `ambient_generic` starts (`ToggleSound`, `vampire.dll` `0x101ad470`, from `0x101ad789`), a non-zero `sound_event` puts a noise in the world for NPCs to hear (`CSoundEnt::InsertSound`, `0x101bac90`; [perception.md](scripting/perception.md#noises)):
+
+- **Its class** is `sound_event`'s `SOUND_` bits (`m_nSoundEvent`, +0x4cc): 1 combat, 2 world, 4 player, 8 danger, and so on.
+- **Its owner** is the entity named by `sound_event_owner` (+0x4d4, looked up by name until found, `0x101ad9a0`; `!player` is the player). Without one only `CARCASS` (0x20) and `DANGER_SNIPERONLY` (0x800) are made; any other prints "%s has invalid NPC sound event parameters" and makes nothing.
+- **Its volume** is `VolumeLevels`' entry for `sound_event_level` (+0x4d0), held within 1 and 3: 180, 240 or 1200 units for an average human.
+- **It lasts** the sound file's length, at least 1 s (the engine's `GetSoundDuration`), and NPCs hear it at each think while it lasts. It is never occluded: the call's occlusion flag is 0, which `CanHearSound` reads (`0x1030f89c`).
+- **It comes from** where the sound plays.
+
+A noise owned by the player is the player's: stealth's hearing distance comes off it, and Obfuscate hides it. Eleven ambients set `sound_event`:
+
+- `sm_warehouse_1`'s four `sneak_barrier_*` and two `force_noise*`: world noises owned by the player, at level 3.
+- `la_museum_1`'s `sound_glass_06`: a combat noise owned by the player, at level 3.
+- The museum's `sound_glass_01` to `_03` (`_03` is the lab window before Pisha's fetish) and `sm_warehouse_1`'s `fakesnd_conversation_1`: player noises with no owner, so the original makes nothing for them and OpenBL keeps it so.
+
+Code: `AmbientGeneric::sound_event` (`src/sim/sound.cpp`) and `Perception::insert_noise`. A loaded game's sounds played again make no noise.
 
 ## Footsteps
 
