@@ -401,10 +401,13 @@ private:
     // Bodies that touched each other this tick (the lower id first), for impact damage.
     std::set<std::pair<EntityId, EntityId>> touched_;
     std::set<std::pair<EntityId, EntityId>> touched_characters_; // Body, character.
+    // Body, and an entity it met that is no body nor a character: one with
+    // a static physics object (a solid prop_dynamic, a func_breakable).
+    std::set<std::pair<EntityId, EntityId>> touched_statics_;
     // Those touching at the end of the last tick: impact damage is for a
     // collision that begins, not for staying in touch (Ipion's collision
     // events are new contacts; staying is friction).
-    std::set<std::pair<EntityId, EntityId>> touching_before_, touching_characters_before_;
+    std::set<std::pair<EntityId, EntityId>> touching_before_, touching_characters_before_, touching_statics_before_;
     std::map<EntityId, formats::Vec3> npc_places_; // Where each NPC was, for its speed.
     // The player and the NPCs standing (alive, shown) as a tick begins:
     // their hulls, for collide_characters.

@@ -898,6 +898,71 @@ TEST_CASE("Physics integration: a junked car that causes impact damage crushes a
     CHECK_FALSE(world.entity(car)->causes_impact_damage());
 }
 
+TEST_CASE("Physics integration: sm_warehouse_1's falling shelf, which causes impact damage, breaks a crate "
+          "prop_dynamic, a static object, weighed by its .phy's mass") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_warehouse_1.bsp"));
+    World world(bsp);
+    world.load_prop_collision(fs);
+    world.set_files(&fs);
+    world.start();
+    world.advance(1.0);
+    PhysicsProps& physics = world.physics();
+    // phys_shelve: a func_physbox of 350 kg (override_mass), spawnflag 9
+    // (asleep, causing impact damage).
+    const std::vector<EntityId> shelves = world.find_by_name("phys_shelve");
+    REQUIRE(shelves.size() == 1);
+    const EntityId shelf = shelves.front();
+    REQUIRE(physics.has(shelf));
+    CHECK(world.entity(shelf)->causes_impact_damage());
+    CHECK(physics.body(shelf)->mass == doctest::Approx(350.0f));
+    // Two crates (break_crate.mdl, solid 6, health 7, no physdamagescale: 0.1).
+    std::vector<EntityId> crates;
+    for (const EntityId id : world.find_by_class("prop_dynamic")) {
+        const Entity& e = *world.entity(id);
+        if (crates.size() < 2 && e.value("model").ends_with("break_crate.mdl") && e.number("health") == 7 &&
+            !e.hidden() && world.prop_box(id)) {
+            crates.push_back(id);
+        }
+    }
+    REQUIRE(crates.size() == 2);
+    // The shelf set over a crate's top, `drop` units up, falling at `speed`.
+    const auto drop_on = [&](EntityId crate, float drop, float speed) {
+        const auto box = world.prop_box(crate);
+        REQUIRE(box);
+        const formats::Vec3 top{(box->first[0] + box->second[0]) * 0.5f, (box->first[1] + box->second[1]) * 0.5f,
+                                box->second[2]};
+        const formats::Vec3 at = world.entity(shelf)->position(), mc = physics.body(shelf)->x;
+        const formats::Vec3 offset{at[0] - mc[0], at[1] - mc[1], at[2] - mc[2]};
+        float lo = 1e30f;
+        for (std::size_t i = 0; i < physics.body(shelf)->points.size(); ++i) {
+            lo = std::min(lo, PhysicsProps::corner(*physics.body(shelf), i)[2]);
+        }
+        const float half = mc[2] - lo;
+        world.entity(shelf)->place(world, {top[0] + offset[0], top[1] + offset[1], top[2] + drop + half + offset[2]},
+                                   world.entity(shelf)->yaw());
+        physics.sync(world, shelf);
+        physics.set_velocity(shelf, {0, 0, -speed}, {0, 0, 0});
+        for (int i = 0; i < 90 && !world.entity(crate)->removed(); ++i) {
+            world.advance(1.0 / 60.0);
+        }
+    };
+    for (const EntityId crate : crates) {
+        CHECK(world.entity(crate)->receives_impact_damage());
+        CHECK_FALSE(physics.has(crate)); // A static object, not a body.
+    }
+    // Set down gently (0.2 units, slower than 24 units/s): too slight, none.
+    drop_on(crates[1], 0.2f, 0.0f);
+    CHECK_FALSE(world.entity(crates[1])->removed());
+    // Dropped from 150 units at 400 units/s: broken into its gibs.
+    drop_on(crates[0], 150.0f, 400.0f);
+    CHECK(world.entity(crates[0])->removed());
+}
+
 TEST_CASE("Physics integration: sp_tutorial_1's point_explosion sets off its params_explosion") {
     const auto dir = test::game_dir();
     if (!dir) {

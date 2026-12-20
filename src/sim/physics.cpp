@@ -1160,6 +1160,8 @@ void PhysicsProps::collide(World& world, EntityId id, Body& b, float h, std::vec
                 touched_.insert({std::min(id, o), std::max(id, o)});
             } else if (t.entity >= 0 && (t.contents & contents::Monster)) {
                 touched_characters_.insert({id, static_cast<EntityId>(t.entity)});
+            } else if (t.entity > 0) {
+                touched_statics_.insert({id, static_cast<EntityId>(t.entity)});
             }
             c.at = t.end;
             c.n = n;
@@ -1761,6 +1763,7 @@ void PhysicsProps::advance(World& world, double seconds) {
         }
         touched_.clear();
         touched_characters_.clear();
+        touched_statics_.clear();
         std::vector<Contact> all_contacts;
         for (int s = 0; s < kSubsteps; ++s) {
             std::vector<Contact> tick_contacts;
@@ -1880,6 +1883,26 @@ void PhysicsProps::advance(World& world, double seconds) {
     }
 }
 
+namespace {
+
+// The mass of an entity's static physics object: its model's .phy, or a
+// brush's solid in the map's collision lump; 0 without either.
+float static_mass(World& world, const Entity& e) {
+    const std::string_view model = e.value("model");
+    if (model.size() > 1 && model[0] == '*') {
+        const auto index = static_cast<std::size_t>(std::strtoul(std::string(model.substr(1)).c_str(), nullptr, 10));
+        if (index == 0 || index >= world.bsp().models.size()) {
+            return 0;
+        }
+        const auto shape = PhysicsShape::from_brush(world.bsp(), index);
+        return shape ? shape->mass : 0.0f;
+    }
+    const PhysicsShape* shape = world.physics_shape(model);
+    return shape ? shape->mass : 0.0f;
+}
+
+} // namespace
+
 void PhysicsProps::impact_damage(World& world, const std::map<EntityId, std::pair<Vec3, Vec3>>& before) {
     // CBaseEntity::TakeDamageFromCollision (0x100a8400): the one struck is
     // hurt if the other causes impact damage and it receives it, by
@@ -1895,13 +1918,63 @@ void PhysicsProps::impact_damage(World& world, const std::map<EntityId, std::pai
     // Only the collisions that begin this tick.
     const auto touched = touched_;
     const auto touched_characters = touched_characters_;
+    const auto touched_statics = touched_statics_;
     std::erase_if(touched_, [&](const auto& p) { return touching_before_.count(p) != 0; });
     std::erase_if(touched_characters_, [&](const auto& p) { return touching_characters_before_.count(p) != 0; });
+    std::erase_if(touched_statics_, [&](const auto& p) { return touching_statics_before_.count(p) != 0; });
     touching_before_ = touched;
     touching_characters_before_ = touched_characters;
+    touching_statics_before_ = touched_statics;
     const auto pre = [&](EntityId id) {
         const auto it = before.find(id);
         return it != before.end() ? it->second : std::pair<Vec3, Vec3>{};
+    };
+    // The struck one's damage from the striker `other` (id `by`): its own
+    // mass and the speed it lost (CalculatePhysicsImpactDamage, 0x10151c00).
+    const auto blow = [&](const Entity& ve, float my_mass, float my_dv, const Body& other, EntityId by) {
+        const ImpactTable& table = kNpcImpactTable;
+        const auto [other_v, other_w] = pre(by);
+        // Angular velocity in degrees a second, along the body's own axes (Ipion's).
+        const Vec3 local_w = scale(rotate(conj(other.q), other_w), 57.29578f);
+        const float other_speed_sqr = dot(other_v, other_v);
+        const float other_ang_sqr = dot(local_w, local_w);
+        const float other_mass = other.mass;
+        // m_impactEnergyScale: physdamagescale, 0.1 for 0 (CBreakableProp's
+        // Spawn), 1 if below.
+        float scale_e = ve.number("physdamagescale");
+        if (scale_e == 0) {
+            scale_e = 0.1f;
+        } else if (scale_e < 0) {
+            scale_e = 1.0f;
+        }
+        if (other_mass < table.min_mass ||
+            (other_mass < table.small_mass_max && other_speed_sqr < table.small_mass_min_speed_sqr) ||
+            (other_speed_sqr < table.min_speed_sqr && other_ang_sqr < table.min_rot_speed_sqr)) {
+            return 0.0f;
+        }
+        float damage = 0;
+        if (other_ang_sqr > table.min_rot_speed_sqr) {
+            // (Ipion's inertia, as GetInertia gives it: kilogram square metres.)
+            const Vec3 inertia = scale(Vec3{1.0f / other.inv_inertia[0], 1.0f / other.inv_inertia[1], 1.0f / other.inv_inertia[2]},
+                                       kSquareMetresPerSquareInch);
+            const float momentum = std::abs(inertia[0] * local_w[0]) + std::abs(inertia[1] * local_w[1]) +
+                                   std::abs(inertia[2] * local_w[2]);
+            damage = read_damage_table(table.angular, momentum * scale_e);
+        }
+        // The energy the collision took from each, in this one's mass.
+        float energy = my_dv * my_dv * my_mass;
+        const float other_dv = length(other_v) - length(other.v);
+        float other_energy = other_dv * other_dv * other_mass;
+        if (other_mass >= table.large_mass_min) {
+            other_energy *= table.large_mass_scale;
+        }
+        energy += other_energy;
+        energy *= scale_e / my_mass;
+        damage += read_damage_table(table.linear, energy);
+        if (other_mass < table.small_mass_max && table.small_mass_cap > 0) {
+            damage = std::clamp(damage, 0.0f, table.small_mass_cap);
+        }
+        return damage;
     };
     for (const auto& [a, c] : touched_) {
         for (const auto& [victim, by] : {std::pair{a, c}, std::pair{c, a}}) {
@@ -1912,55 +1985,38 @@ void PhysicsProps::impact_damage(World& world, const std::map<EntityId, std::pai
                 !ve->receives_impact_damage()) {
                 continue;
             }
-            const ImpactTable& table = kNpcImpactTable;
             const Body& me = vb->second;
             const Body& other = bb->second;
-            const auto [other_v, other_w] = pre(by);
-            const auto [my_v, my_w] = pre(victim);
-            // Angular velocity in degrees a second, along the body's own axes (Ipion's).
-            const Vec3 local_w = scale(rotate(conj(other.q), other_w), 57.29578f);
-            const float other_speed_sqr = dot(other_v, other_v);
-            const float other_ang_sqr = dot(local_w, local_w);
-            const float other_mass = other.mass;
-            // m_impactEnergyScale: physdamagescale, 0.1 for 0 (CBreakableProp's
-            // Spawn), 1 if below.
-            float scale_e = ve->number("physdamagescale");
-            if (scale_e == 0) {
-                scale_e = 0.1f;
-            } else if (scale_e < 0) {
-                scale_e = 1.0f;
-            }
-            if (other_mass < table.min_mass ||
-                (other_mass < table.small_mass_max && other_speed_sqr < table.small_mass_min_speed_sqr) ||
-                (other_speed_sqr < table.min_speed_sqr && other_ang_sqr < table.min_rot_speed_sqr)) {
-                continue;
-            }
-            float damage = 0;
-            if (other_ang_sqr > table.min_rot_speed_sqr) {
-                // (Ipion's inertia, as GetInertia gives it: kilogram square metres.)
-                const Vec3 inertia = scale(Vec3{1.0f / other.inv_inertia[0], 1.0f / other.inv_inertia[1], 1.0f / other.inv_inertia[2]},
-                                           kSquareMetresPerSquareInch);
-                const float momentum = std::abs(inertia[0] * local_w[0]) + std::abs(inertia[1] * local_w[1]) +
-                                       std::abs(inertia[2] * local_w[2]);
-                damage = read_damage_table(table.angular, momentum * scale_e);
-            }
-            // The energy the collision took from each, in this one's mass.
-            const float my_dv = length(my_v) - length(me.v);
-            float energy = my_dv * my_dv * me.mass;
-            const float other_dv = length(other_v) - length(other.v);
-            float other_energy = other_dv * other_dv * other_mass;
-            if (other_mass >= table.large_mass_min) {
-                other_energy *= table.large_mass_scale;
-            }
-            energy += other_energy;
-            energy *= scale_e / me.mass;
-            damage += read_damage_table(table.linear, energy);
-            if (other_mass < table.small_mass_max && table.small_mass_cap > 0) {
-                damage = std::clamp(damage, 0.0f, table.small_mass_cap);
-            }
-            if (damage > 0) {
+            const float my_dv = length(pre(victim).first) - length(me.v);
+            if (const float damage = blow(*ve, me.mass, my_dv, other, by); damage > 0) {
                 hits.push_back({victim, by, damage, {other.x[0], other.x[1], other.x[2]}});
             }
+        }
+    }
+    // A static object struck (a solid prop_dynamic, a func_breakable:
+    // CBreakableProp's and CBreakable's VPhysicsCollision, 0x1018fe80 and
+    // 0x1010e5c0, call TakeDamageFromCollision too). It does not move, so
+    // it lost no speed; not moveable, its inverse mass is 1 over its
+    // object's mass (0x10151ebe), the .phy's (the brush's solid in the
+    // collision lump). *OpenBL's:* a prop without a .phy (its object a box)
+    // has no mass to weigh by, and is not hurt. That Ipion reports a
+    // collision with a static object to the game is Source's
+    // (CALLBACK_GLOBAL_COLLIDE_STATIC); vphysics.dll was not read.
+    for (const auto& [by, victim] : touched_statics_) {
+        const Entity* ve = world.entity(victim);
+        const Entity* be = world.entity(by);
+        const auto bb = bodies_.find(by);
+        if (!ve || !be || ve->removed() || bb == bodies_.end() || bodies_.count(victim) || !be->causes_impact_damage() ||
+            !ve->receives_impact_damage()) {
+            continue;
+        }
+        const float mass = static_mass(world, *ve);
+        if (mass <= 0) {
+            continue;
+        }
+        const Body& other = bb->second;
+        if (const float damage = blow(*ve, mass, 0.0f, other, by); damage > 0) {
+            hits.push_back({victim, by, damage, {other.x[0], other.x[1], other.x[2]}});
         }
     }
     for (const Hit& h : hits) {

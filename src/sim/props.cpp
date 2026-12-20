@@ -298,6 +298,10 @@ public:
     // with health left, the ones a blow does something to (no map listens
     // to a health-less one's OnHealthChanged).
     bool breakable() const override { return takes_ == Takes::Yes && !removed(); }
+    // CBreakableProp::ReceivesImpactDamage (0x1018fe50): m_takedamage 2,
+    // with health. Its VPhysicsCollision (0x1018fe80) hands a striker's blow
+    // to TakeDamageFromCollision (PhysicsProps::impact_damage).
+    bool receives_impact_damage() const override { return takes_ == Takes::Yes && !removed(); }
 
     // CBreakableProp::OnTakeDamage (0x1018f400): the health lost (whole
     // points, cut short), OnHealthChanged with what is left (0 without

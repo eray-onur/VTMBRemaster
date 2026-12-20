@@ -223,6 +223,8 @@ Things struck by a physics object are hurt by it only when the striker **causes*
 |---|---|---|
 | `prop_physics` | spawnflag 2 (`0x10191770`; `SetCausesImpactDamage` sets it): 39 props, the junkyard's cars and crates, the temple's traps, `sp_soc_1`'s boulder | with health left (`m_takedamage` 2, `0x1018fe50`) |
 | `func_physbox` | spawnflag 8 (`0x1004e8a0`): 3 in the warehouse | no |
+| `prop_dynamic` | no | with health left (`m_takedamage` 2: `CBreakableProp`'s, `0x1018fe50`, and its `VPhysicsCollision`, `0x1018fe80`) |
+| `func_breakable` | no | unless unbreakable glass (material 7; `IsBreakable`, `0x1010efc0`; its `VPhysicsCollision`, `0x1010e5c0`) |
 | characters | what they strike has flag `0x20000000` | always |
 | the world, anything else | no | no |
 
@@ -233,6 +235,7 @@ So nothing breaks by falling or being thrown against a wall: only those few stri
 - **The blow:** the energy each lost in the collision (the drop in speed, squared, times the mass; the striker's × 4 from 500 kg), over the struck's mass, × the scale, read in the linear table (22,500: 5; 62,500: 10; 122,500: 50; 250,000: 100; 1,000,000: 500), added on.
 - A striker under 5 kg does at most 2.
 - **The scale** is the struck's `physdamagescale` (0.1 for 0: CBreakableProp's Spawn).
+- **A static object struck** (a solid `prop_dynamic`, a `func_breakable`) does not move, so it lost no speed. Its mass is its physics object's, the model's `.phy` or the brush's solid in the collision lump: the struck's inverse mass is `GetInvMass` when it is moveable and 1 over `GetMass` when not (`0x10151ebe`), so a static one is weighed as a body of its mass. That Ipion reports a body's collision with a static object to the game is Source's (`CALLBACK_GLOBAL_COLLIDE_STATIC`); `vphysics.dll` was not read. *OpenBL's:* a prop with no `.phy` (its object a box) has no mass to weigh by and is not hurt; `func_breakable_surf` is left out (how its damage takes a crush was not read). Test: "sm_warehouse_1's falling shelf, which causes impact damage, breaks a crate prop_dynamic" in `tests/test_physics.cpp`. Until 2026-12-20 OpenBL noted only collisions between two bodies or with a character, so nothing striking a `prop_dynamic` or a `func_breakable` hurt it.
 
 It is a crush's damage (`DMG_CRUSH`) from the striker, so it pushes as well. Code: `PhysicsProps::impact_damage`, `Entity::causes_impact_damage`, `receives_impact_damage`. Test: a junked car dropped on a junkyard crate crushes it.
 
@@ -321,7 +324,6 @@ The diary (`item_g_oh_diary`) sets the kitchen off from its `OnPlayerPickup` (`l
 ## Not built
 
 - Impact damage on characters (above).
-- A `prop_dynamic` hurt by a striker that causes impact damage: the original's are, OpenBL's are not ([props.md](props.md#breaking)).
 - NPCs' blows and shots at props; the original's first-frame rule (damage in the frame a prop was made only fires its events).
 - `func_breakable`'s flight of shards, sounds, and breaking by touch or by standing on it ([props.md](props.md#func_breakable)).
 - Ipion's own drag (an air density and each object's drag coefficient) and its contact solver.
