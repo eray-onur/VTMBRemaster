@@ -204,7 +204,25 @@ While the NPC's voice line plays, the replies wait: the reply picked shows alone
 
 Replies are picked with the number keys only: the original has no mouse selection (checked in the game), and the left mouse button only shows and hides the NPC's line. OpenBL keeps it that way for now.
 
-Not yet: the `[P]`/`[S]` markers from `vdata/system/dialog.txt` (unconfirmed on screen); the replies fading in after the NPC's line (footage of the Red Spot clerk shows them brightening from dim).
+Not yet: the `[P]`/`[S]` markers from `vdata/system/dialog.txt` (unconfirmed on screen).
+
+### Replies fading in
+
+The replies have their own alpha (`CHudDialog::ComputeAlpha`, `client.dll` `0x10053200`; `+0x1a8`), apart from the history's (`+0x1ac`):
+
+- While the replies are up it moves toward 192, and toward 0 while they are not.
+- The rate is twice `Dlg_FillBkg`'s alpha a second: 350 with the scheme's 175, so 0.55 s from nothing to full.
+- It drops to 0.8 of the fill's alpha (140 a second, 1.37 s) while the last pick shows, or while the replies are up and the history's alpha is 0, that is, with the NPC's line hidden.
+- Each step is held to between 0.01 and 0.15 s.
+- The paint draws the replies, or the last pick alone, at this alpha.
+
+Footage of the original (the Red Spot clerk, with the NPC's line shown) has the replies brighten from dim to full in about 0.4 s each time they come up.
+
+*OpenBL's:*
+- The step has no 0.01 s floor. The original, past 100 frames a second, fades faster than its rate.
+- The panel and the last pick keep the timings measured on footage above. In the original the panel's alpha is the larger of the two text alphas, capped at the fill's. Its last pick takes the replies' alpha, so it would dim at once after the pick. The footage shows it held for half a second instead, which the code read here does not explain.
+
+Code: `ui::DialogueBox::fade`.
 
 The frame's edges stretch the middle of `hud/dialogfrmcrnrs` (the table); whether the original draws `hud/dialogfrmedgs` there is unchecked.
 

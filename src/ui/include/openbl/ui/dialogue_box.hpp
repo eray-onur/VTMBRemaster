@@ -43,6 +43,12 @@ public:
     // The reply picked is shown this long, then fades over kReplyFade
     // (measured on footage: 0.47 to 0.53 s, then about a third of a second).
     static constexpr float kReplyHold = 0.5f, kReplyFade = 0.35f;
+    // Moves the replies' own alpha, as client.dll's CHudDialog::ComputeAlpha
+    // (0x10053200) does (docs/UI.md#replies-fading-in): toward full while
+    // the replies are up, toward none while they are not, at 350 of 192 a
+    // second (twice Dlg_FillBkg's alpha), or at 0.8 of the fill's alpha
+    // while the NPC's line is hidden. The step is held to 0.15 s.
+    void fade(float dt);
     // Whether the last update() had anything to show.
     bool has_content() const { return has_content_; }
     // Draws the last content that had any, at this opacity.
@@ -55,6 +61,7 @@ private:
         render::UiColor color;
         bool npc;
         std::vector<render::UiColor> colors; // Per line, when not all `color`.
+        bool reply = false; // Drawn at the replies' alpha.
     };
     void draw_frame(const render::UiRect& panel, float s);
     // What the history holds: 0 the current NPC line, 2 an earlier one, 3 a
@@ -73,6 +80,8 @@ private:
     float history_width_ = -1.0f;
     std::uint64_t history_serial_ = 0, history_said_ = 0, history_picks_ = 0;
     int scroll_ = 0;
+    bool replies_up_ = false;
+    float reply_alpha_ = 0.0f; // 0..1: the original's 0..192 (CHudDialog +0x1a8).
 };
 
 } // namespace openbl::ui

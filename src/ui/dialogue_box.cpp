@@ -97,6 +97,7 @@ void DialogueBox::update(const game::Dialogue& dialogue, bool malkavian, bool sp
         history_.clear();
         history_lines_.clear();
         history_said_ = history_picks_ = 0;
+        reply_alpha_ = 0.0f; // Cleared with the rest at the start (0x10054651).
     }
     if (text_w != history_width_) {
         history_width_ = text_w;
@@ -182,20 +183,36 @@ void DialogueBox::update(const game::Dialogue& dialogue, bool malkavian, bool sp
             picked_only = !show_npc_line;
         }
     } else if (dialogue.waits()) {
-        entries.push_back({{"(press 1 to continue)"}, base, kReplyColor, false, {}});
+        entries.push_back({{"(press 1 to continue)"}, base, kReplyColor, false, {}, true});
     }
     for (std::size_t i = 0; i < (speaking ? 0 : dialogue.replies().size()); ++i) {
         const auto& r = dialogue.replies()[i];
         const auto [font, color] = font_for(r.kind);
         entries.push_back(
-            {ui_.wrap(*font, std::to_string(i + 1) + ". " + r.text, text_w), font, color, false, {}});
+            {ui_.wrap(*font, std::to_string(i + 1) + ". " + r.text, text_w), font, color, false, {}, true});
     }
+    replies_up_ = !speaking && (dialogue.waits() || !dialogue.replies().empty());
     // The reply alone holds the box up for its half second; then the box
     // fades with it still in it.
     has_content_ = !entries.empty() && !(picked_only && pick_age >= kReplyHold);
     if (!entries.empty()) {
         entries_ = std::move(entries);
     }
+}
+
+void DialogueBox::fade(float dt) {
+    // ComputeAlpha (client.dll 0x10053200): the step held to [0.01, 0.15] s
+    // (0x10053267; OpenBL's takes the frame's own time below 0.01 s, where
+    // the original, faster than 100 frames a second, would fade faster).
+    // The rate: twice Dlg_FillBkg's alpha (175) a second, or 0.8 of it
+    // while the last pick shows or the replies are up with the history's
+    // alpha at 0 (the NPC's line hidden). Footage of the original (the Red
+    // Spot clerk, the NPC's line shown) has the replies brighten from dim to
+    // full in about 0.4 s each time they come up.
+    constexpr float kFill = 175.0f, kFull = 192.0f;
+    const float step = std::min(dt, 0.15f);
+    const float rate = (replies_up_ && show_npc_line ? 2.0f : 0.8f) * kFill / kFull;
+    reply_alpha_ = replies_up_ ? std::min(reply_alpha_ + rate * step, 1.0f) : std::max(reply_alpha_ - rate * step, 0.0f);
 }
 
 void DialogueBox::draw(float opacity) {
@@ -228,8 +245,9 @@ void DialogueBox::draw(float opacity) {
     std::size_t b = 0;
     for (const Entry& e : entries) {
         for (std::size_t l = 0; l < e.lines.size(); ++l) {
-            ui_.text(*e.font, panel.x + kTextInset * s, panel.y + baselines[b++], e.lines[l],
-                     l < e.colors.size() ? e.colors[l] : e.color);
+            UiColor colour = l < e.colors.size() ? e.colors[l] : e.color;
+            colour.a *= e.reply ? reply_alpha_ : 1.0f;
+            ui_.text(*e.font, panel.x + kTextInset * s, panel.y + baselines[b++], e.lines[l], colour);
         }
     }
     ui_.set_opacity(1.0f);

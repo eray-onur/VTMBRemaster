@@ -13619,6 +13619,7 @@ int run(const Options& options) {
                                          mixer.playing(voice) || conversation->said() != voiced ||
                                              (pending_voice && pending_voice->npc == conversation->npc()),
                                          static_cast<float>(scene_clock) - picked_at);
+                    dialogue_box->fade(dt); // The replies' own alpha (docs/UI.md#replies-fading-in).
                 }
                 const bool box_up = conversation && dialogue_box->has_content() &&
                                     (!shot_camera || shot_camera->reached());
