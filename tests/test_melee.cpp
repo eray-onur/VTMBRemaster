@@ -644,6 +644,19 @@ TEST_CASE("Melee integration: warned of a blow, an NPC dodges it or raises its g
         // Held to 0.4 of the swing, which began just before it was raised.
         CHECK(r.t - raised == doctest::Approx(0.4f).epsilon(0.3));
         CHECK(r.logged("raises its guard"));
+        // The task complete, its next choice at once: the guard's sequence cut off.
+        const auto* now = r.actions.playing(r.npc);
+        CHECK((!now || now->sequence.find("preblock") == std::string::npos));
+    }
+    SUBCASE("A warning waits for its next choice; a schedule begun otherwise (struck) clears it") {
+        Run r(fs, rules, bsp, "sabbat_redshirt_3");
+        r.run(0.2f);
+        REQUIRE(r.combat.fighting(r.npc));
+        r.clear();
+        REQUIRE(r.combat.warn_block(r.world, r.npc, r.player->feet(), &swing, r.t, r.t + 1.0f, r.t));
+        r.combat.interrupt(r.npc);
+        r.run(0.5f);
+        CHECK_FALSE(r.logged("raises its guard"));
     }
     SUBCASE("A blow it avoids reaching it, it blocks; a staggering block is heavy, then it counters") {
         Run r(fs, rules, bsp, "sabbat_redshirt_3");

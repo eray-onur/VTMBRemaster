@@ -765,10 +765,13 @@ void NpcCombat::recoil(sim::World& world, NpcActions& actions, sim::EntityId id,
 void NpcCombat::interrupt(sim::EntityId id) {
     if (const auto it = fighters_.find(id); it != fighters_.end()) {
         it->second.fighter.stop();
-        Brawl& doing = it->second.brain.doing;
-        if (doing == Brawl::Dodge || doing == Brawl::Guard || doing == Brawl::Block) {
-            doing = Brawl::None;
+        Brain& b = it->second.brain;
+        if (b.doing == Brawl::Dodge || b.doing == Brawl::Guard || b.doing == Brawl::Block) {
+            b.doing = Brawl::None;
         }
+        // Struck, its reaction's schedule begins: SetSchedule (0x10280e50)
+        // clears its conditions, the notice's too.
+        b.dodge_due = b.block_due = false;
     }
 }
 
@@ -1224,13 +1227,28 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         }
         if (!f.hostile || (busy_ && busy_(id))) {
             f.brain.doing = Brawl::None; // A move of its own: it chooses anew after.
+            f.brain.dodge_due = f.brain.block_due = false; // (Its schedule clears them.)
             continue;
         }
+        // Each step of a hunt begun is a schedule begun, which clears its
+        // conditions (SetSchedule, 0x10280e50): the notice's dodge and
+        // block too. A hunt over as it sees the player again goes to the
+        // melee's choice, which reads them first (brawl).
+        struct HuntStep {
+            Fighter& f;
+            Fighter::Hunt was;
+            ~HuntStep() {
+                if (f.hunt != was && f.hunt != Fighter::Hunt::None) {
+                    f.brain.dodge_due = f.brain.block_due = false;
+                }
+            }
+        } hunt_step{f, f.hunt};
         if (!choose_foe(world, id, f, *e, time)) {
             // No one left it hates: it stops (a follower follows again).
             log_.push_back(name_of(*e) + " stops fighting");
             brawl_leave(id, f);
             f.cover = {};
+            f.brain.dodge_due = f.brain.block_due = false; // No enemy: its conditions cleared (0x1027be60).
             f.hostile = false;
             f.foe = sim::kNoEntity;
             f.next_look = 0;
@@ -1356,6 +1374,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 f.gave_up_at = world.time();
                 f.cover = {};
                 log_.push_back(name_of(*e) + " gives up the hunt");
+                f.brain.dodge_due = f.brain.block_due = false; // (Its idle schedule clears them.)
                 if (!foe.player) {
                     // An NPC forgotten: the next choice finds another, or it stops.
                     f.foe = sim::kNoEntity;

@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <initializer_list>
+#include <utility>
 
 namespace openbl::game {
 namespace {
@@ -472,6 +473,11 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
         return std::nullopt;
     }
 
+    // The conditions the notice set are read by this choice, then cleared
+    // as the schedule it picks begins (SetSchedule, 0x10280e50, clears them
+    // all), whatever it picks.
+    const bool dodge_due = std::exchange(b.dodge_due, false);
+    const bool block_due = std::exchange(b.block_due, false);
     // Its own SelectSchedule first (game::Andrei's): a move of its own.
     if (chooser_ && chooser_(id)) {
         ++b.choices;
@@ -594,17 +600,11 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
     }
     // COND_SHOULD_DODGE: warned of a blow while busy, the dodge now;
     // COND_SHOULD_BLOCK, the guard.
-    if (b.dodge_due) {
-        if (time <= b.dodge_due_until && dodge_start(world, actions, id, f, e, time)) {
-            return std::nullopt;
-        }
-        b.dodge_due = false;
+    if (dodge_due && dodge_start(world, actions, id, f, e, time)) {
+        return std::nullopt;
     }
-    if (b.block_due) {
-        if (time <= b.block_due_until && guard_start(world, actions, id, f, e, time)) {
-            return std::nullopt;
-        }
-        b.block_due = false;
+    if (block_due && guard_start(world, actions, id, f, e, time)) {
+        return std::nullopt;
     }
     if (b.stepback && !stepback.empty() && actions.play(world, id, {stepback}, time)) {
         b.last_stepback = time;
@@ -819,7 +819,6 @@ bool NpcCombat::dodge_start(sim::World& world, NpcActions& actions, sim::EntityI
     // (ACT_DODGE_DUCK), else ACT_STEPBACK, in its weapon's form. Its model
     // without it: the schedule fails (OpenBL: no dodge).
     Brain& b = f.brain;
-    b.dodge_due = false;
     const std::string activity = b.dodge_activity.empty() ? std::string("ACT_STEPBACK") : b.dodge_activity;
     const std::string name = first_of(world, actions, id, activity_chain(activity, f.suffix));
     if (name.empty()) {
@@ -831,6 +830,7 @@ bool NpcCombat::dodge_start(sim::World& world, NpcActions& actions, sim::EntityI
     if (!actions.play(world, id, {name}, time)) {
         return false;
     }
+    b.dodge_due = b.block_due = false; // The schedule begun clears them.
     const auto info = actions.sequence(world, id, name);
     b.dodge_length = info && info->duration > 0.05f ? info->duration : 1.0f;
     b.dodge_started = time;
@@ -869,7 +869,6 @@ bool NpcCombat::guard_start(sim::World& world, NpcActions& actions, sim::EntityI
     // 0x1038498d): ACT_PREBLOCK in its weapon's form, turned to the
     // attacker.
     Brain& b = f.brain;
-    b.block_due = false;
     const std::string name = first_of(world, actions, id, activity_chain("ACT_PREBLOCK", f.suffix));
     if (name.empty()) {
         return false;
@@ -880,6 +879,7 @@ bool NpcCombat::guard_start(sim::World& world, NpcActions& actions, sim::EntityI
     if (!actions.play(world, id, {name}, time)) {
         return false;
     }
+    b.dodge_due = b.block_due = false; // The schedule begun clears them.
     b.doing = Brawl::Guard;
     log_.push_back(name_of(e) + " raises its guard (" + name + ")");
     return true;
@@ -917,15 +917,14 @@ bool NpcCombat::dodge_think(sim::World& world, NpcActions& actions, const Foe& f
         counter = !b.ducking && swing_on && b.counter;
     } else if (b.doing == Brawl::Guard) {
         // TASK_MELEE_PREBLOCK's run (0x10384cd8): held until the attacker's
-        // swing has reached each of its hit windows (or is over: no
-        // attacker's swing).
+        // swing has reached each of its hit windows; then the task is
+        // complete and its next choice comes at once, the guard's sequence
+        // cut off. (OpenBL's: the swing over ends it too.)
         const float length = b.swing_end - b.swing_start;
         const float cycle = length > 0.0f ? (time - b.swing_start) / length : 1.0f;
         if (swing_on && cycle < b.guard_until_cycle) {
             return true;
         }
-        b.doing = Brawl::None;
-        return false; // Its next choice; the guard plays on until then.
     } else {
         // TASK_MELEE_BLOCK, _BLOCK_HEAVY's run (0x10384c4e): until its
         // sequence ends, or 0.3 s after it began (+0x1564). After a heavy
@@ -954,10 +953,9 @@ bool NpcCombat::warn_dodge(sim::World& world, NpcActions& actions, sim::EntityId
     Brain& b = f.brain;
     // The notice (0x1029fa50): COND_BEING_ATTACKED; able to dodge (vt+0x514,
     // the troika's always), COND_SHOULD_DODGE; doing what a dodge cuts
-    // into, the dodge's schedule now. *OpenBL's:* the condition left for
-    // its next choice lapses after a second.
+    // into, the dodge's schedule now; else the condition waits for its
+    // next choice (or a schedule begun otherwise, which clears it).
     b.dodge_due = true;
-    b.dodge_due_until = time + 1.0f;
     b.dodge_from = from;
     b.dodge_activity = attack ? attack->dodge : std::string();
     b.swing_end = swing_end;
@@ -977,10 +975,9 @@ bool NpcCombat::warn_block(sim::World& world, sim::EntityId id, const formats::V
     }
     Brain& b = it->second.brain;
     // The notice (0x1029fa50): able to block (vt+0x510, the troika's
-    // always), COND_SHOULD_BLOCK; no schedule now. *OpenBL's:* it lapses
-    // after a second.
+    // always), COND_SHOULD_BLOCK; no schedule now: it waits for its next
+    // choice (or a schedule begun otherwise, which clears it).
     b.block_due = true;
-    b.block_due_until = time + 1.0f;
     b.dodge_from = from;
     b.swing_start = swing_start;
     b.swing_end = swing_end;

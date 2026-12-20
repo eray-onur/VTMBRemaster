@@ -582,25 +582,25 @@ private:
         float high_at = -1;   // m_flMeleeHeightDiffTimer: when a player above or below has been so long enough.
         float next_think = 0; // Its conditions are gathered ten times a second.
         bool stepback = false; // COND_SHOULD_STEPBACK.
-        // COND_SHOULD_DODGE (warn_dodge), until then; the blow's attacker's
-        // feet, the dodge its attack calls for, when its swing is over,
-        // whether the roll gave a counter. The dodge under way: ducking
-        // (ACT_DODGE_DUCK), since when, its sequence's length.
+        // COND_SHOULD_DODGE (warn_dodge), until its next choice or the
+        // next schedule begun otherwise (SetSchedule clears the conditions);
+        // the blow's attacker's feet, the dodge its attack calls for, when
+        // its swing is over, whether the roll gave a counter. The dodge
+        // under way: ducking (ACT_DODGE_DUCK), since when, its sequence's
+        // length.
         bool dodge_due = false;
-        float dodge_due_until = 0;
         formats::Vec3 dodge_from{};
         std::string dodge_activity;
         float swing_end = 0;
         bool counter = false;
         bool ducking = false;
         float dodge_started = 0, dodge_length = 1;
-        // COND_SHOULD_BLOCK (warn_block), until then; the blow's swing's
+        // COND_SHOULD_BLOCK (warn_block), as long; the blow's swing's
         // start, and the cycle its last hit window opens at (the guard is
         // held until then). Blocking: until when, heavily (a counter
         // follows). Its attack under way is a counter (no condition cuts
         // it short).
         bool block_due = false;
-        float block_due_until = 0;
         float swing_start = 0, guard_until_cycle = 0;
         float block_until = 0;
         bool heavy = false;

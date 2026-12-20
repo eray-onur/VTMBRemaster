@@ -71,6 +71,7 @@ void NpcCombat::occluded_choose(sim::World& world, sim::EntityId id, Fighter& f,
     (void)world;
     f.occluded = {};
     f.occluded.squad = squad_sees;
+    f.brain.dodge_due = f.brain.block_due = false; // The schedule it picks clears them (SetSchedule).
     f.hunt_walks = false;
     f.hunt_settles = false;
     f.hunt_on.reset();
