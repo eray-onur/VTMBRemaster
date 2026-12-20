@@ -1037,6 +1037,9 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         if (wall.fraction < 1.0f || b.left <= 0) {
             if (wall.fraction < 1.0f && !wall.start_solid) {
                 world_hits_.push_back({b.attacker, wall});
+                // A pellet's share, as each projectile carries.
+                shoot_thing(world, b.attacker, static_cast<sim::EntityId>(std::max(wall.entity, 0)), b.share,
+                            {b.position, wall.end});
             }
             it = bullets_.erase(it);
             continue;
@@ -1318,6 +1321,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                     blows.push_back({id, f.fighter.current(), s.hit, std::nullopt, std::nullopt,
                                      foe.player ? sim::kNoEntity : foe.id()});
                 }
+                swing_at_things(world, id, f, s);
             }
             continue;
         }
@@ -1593,6 +1597,72 @@ void NpcCombat::stray_shot(sim::World& world, sim::EntityId id, const formats::V
     }
 }
 
+void NpcCombat::swing_at_things(sim::World& world, sim::EntityId id, const MeleeStrike& s) {
+    if (const auto it = fighters_.find(id); it != fighters_.end()) {
+        swing_at_things(world, id, it->second, s);
+    }
+}
+
+void NpcCombat::swing_at_things(sim::World& world, sim::EntityId id, Fighter& f, const MeleeStrike& s) {
+    const sim::Entity* me = world.entity(id);
+    if (!me) {
+        return;
+    }
+    const sim::NpcHull hull = sim::npc_hull(*me);
+    const formats::Vec3 at = me->position();
+    const formats::Vec3 middle{at[0] + (hull.mins[0] + hull.maxs[0]) * 0.5f, at[1] + (hull.mins[1] + hull.maxs[1]) * 0.5f,
+                               at[2] + (hull.mins[2] + hull.maxs[2]) * 0.5f};
+    for (sim::EntityId i = 0; i < world.entity_count(); ++i) {
+        const sim::Entity* e = world.entity(i);
+        if (i == id || !e || e->hidden() || e->removed() || world.character(i) || f.fighter.struck(s, i)) {
+            continue;
+        }
+        // A physics body by its points' box; the rest that breaks by the
+        // box about its shape.
+        std::optional<std::pair<formats::Vec3, formats::Vec3>> box;
+        if (const sim::PhysicsProps::Body* b = world.physics().body(i)) {
+            formats::Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+            for (std::size_t c = 0; c < b->points.size(); ++c) {
+                const formats::Vec3 v = sim::PhysicsProps::corner(*b, c);
+                for (int k = 0; k < 3; ++k) {
+                    lo[k] = std::min(lo[k], v[k]);
+                    hi[k] = std::max(hi[k], v[k]);
+                }
+            }
+            box = std::pair{lo, hi};
+        } else if (e->breakable()) {
+            box = world.prop_box(i);
+        }
+        if (!box || !strike_overlaps(s, box->first, box->second)) {
+            continue;
+        }
+        f.fighter.mark_struck(s, i, true);
+        const formats::Vec3 mid{(box->first[0] + box->second[0]) * 0.5f, (box->first[1] + box->second[1]) * 0.5f,
+                                (box->first[2] + box->second[2]) * 0.5f};
+        const float points = static_cast<float>(f.weapon.damage.dice);
+        if (world.damage(i, {points, f.weapon.damage.bits, middle, id, std::array<formats::Vec3, 2>{middle, mid}})) {
+            log_.push_back(name_of(*me) + " strikes " + std::string(e->classname()) + " for " +
+                           std::to_string(static_cast<int>(points)));
+        }
+    }
+}
+
+bool NpcCombat::shoot_thing(sim::World& world, sim::EntityId attacker, sim::EntityId thing, float share,
+                            const std::array<formats::Vec3, 2>& line) const {
+    const sim::Entity* e = world.entity(attacker);
+    const sim::MeleeWeapon* gun = weapon(attacker);
+    if (thing == 0 || !e || !gun || world.character(thing)) {
+        return false; // The world, or a character (its own blow).
+    }
+    const sim::Character* sheet = world.character(attacker);
+    const float points = sheet ? sim::ranged_damage(*sheet, *gun, share) : static_cast<float>(gun->damage.dice) * share;
+    const sim::NpcHull hull = sim::npc_hull(*e);
+    const formats::Vec3 at = e->position();
+    const formats::Vec3 middle{at[0] + (hull.mins[0] + hull.maxs[0]) * 0.5f, at[1] + (hull.mins[1] + hull.maxs[1]) * 0.5f,
+                               at[2] + (hull.mins[2] + hull.maxs[2]) * 0.5f};
+    return world.damage(thing, {points, gun->damage.bits, middle, attacker, line});
+}
+
 void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
                       sim::Entity& e, const std::vector<std::string>& activities, float time, std::mt19937& rng,
                       std::vector<NpcBlow>& blows) {
@@ -1628,6 +1698,8 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, si
                            aim[0] * side[1] - aim[1] * side[0]};
     const float share = 1.0f / static_cast<float>(f.pellets);
     std::vector<std::array<formats::Vec3, 2>> lines; // The pellets that reach the foe.
+    // The things not characters that pellets met: how many, and the last one's line.
+    std::map<sim::EntityId, std::pair<int, std::array<formats::Vec3, 2>>> things;
     for (int n = 0; n < f.pellets; ++n) {
         const float cone = f.spread * 0.5f / kDegrees * std::sqrt(std::uniform_real_distribution<float>(0, 1)(rng));
         const float around = std::uniform_real_distribution<float>(0, 6.2831853f)(rng);
@@ -1661,6 +1733,11 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, si
                                                       muzzle[2] + dir[2] * reach}});
             if (!on_foe && line.fraction < 1.0f && !line.start_solid) {
                 world_hits_.push_back({id, line});
+                if (line.entity > 0) {
+                    auto& [count, last] = things[static_cast<sim::EntityId>(line.entity)];
+                    ++count;
+                    last = {muzzle, line.end};
+                }
             }
         }
         if (!t0) {
@@ -1672,6 +1749,9 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, si
             const float far = len * 2 + 64;
             lines.push_back({muzzle, formats::Vec3{muzzle[0] + dir[0] * far, muzzle[1] + dir[1] * far, muzzle[2] + dir[2] * far}});
         }
+    }
+    for (const auto& [thing, hit] : things) {
+        shoot_thing(world, id, thing, share * static_cast<float>(hit.first), hit.second);
     }
     if (!lines.empty()) {
         // One blow for the volley: the foe struck once, by the share of the

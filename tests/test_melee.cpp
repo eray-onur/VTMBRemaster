@@ -1172,6 +1172,129 @@ TEST_CASE("Melee integration: an NPC with a gun shoots the player from where he 
     CHECK(reloads >= 1);
 }
 
+TEST_CASE("Melee integration: an NPC's shot that meets a prop strikes it, unsoaked: the lethality x the Dmg's "
+          "number x the share") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_files(&fs);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    world.spawn_player();
+    world.advance(0.1);
+    const sim::EntityId gun = world.find_by_name("thug_3").at(0);
+    game::NpcCombat combat(fs);
+    REQUIRE(combat.armed(world, gun));
+    const sim::MeleeWeapon* weapon = combat.weapon(gun);
+    REQUIRE(weapon);
+    REQUIRE(world.character(gun));
+    // FireBullets strikes a thing once by its share of the volley's pellets;
+    // CBaseEntity::TraceAttack does not soak (sim::ranged_damage).
+    const float points = sim::ranged_damage(*world.character(gun), *weapon, 1.0f);
+    MESSAGE("the .38's shot does " << points << " to a prop");
+    REQUIRE(points >= 1.0f);
+    const formats::Vec3 at = world.entity(gun)->position();
+    const auto crate = [&](int health) {
+        const sim::EntityId id =
+            world.create({{"classname", "prop_dynamic"},
+                          {"model", "models/scenery/structural/warehouse/break_crate_small.mdl"},
+                          {"solid", "6"},
+                          {"health", std::to_string(health)},
+                          {"origin", std::to_string(at[0] + 100.0f) + " " + std::to_string(at[1]) + " " +
+                                         std::to_string(at[2])}});
+        world.spawn(id);
+        return id;
+    };
+    const std::array<formats::Vec3, 2> line{formats::Vec3{at[0], at[1], at[2] + 56.0f},
+                                            formats::Vec3{at[0] + 100.0f, at[1], at[2] + 20.0f}};
+    // Health of the whole shot's points: one shot breaks it.
+    const sim::EntityId weak = crate(static_cast<int>(points));
+    CHECK(combat.shoot_thing(world, gun, weak, 1.0f, line));
+    world.advance(0.1);
+    CHECK(world.entity(weak)->removed());
+    // One more: it stands.
+    const sim::EntityId strong = crate(static_cast<int>(points) + 1);
+    CHECK(combat.shoot_thing(world, gun, strong, 1.0f, line));
+    world.advance(0.1);
+    CHECK_FALSE(world.entity(strong)->removed());
+    // Not the world, nor a character (a character's is its own blow).
+    CHECK_FALSE(combat.shoot_thing(world, gun, 0, 1.0f, line));
+    CHECK_FALSE(combat.shoot_thing(world, gun, gun, 1.0f, line));
+}
+
+TEST_CASE("Melee integration: an NPC's swing strikes a breakable prop in its box for its weapon's dice") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.load_prop_collision(fs);
+    world.set_files(&fs);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    world.spawn_player();
+    world.advance(1.0);
+    game::NpcCombat combat(fs);
+    const sim::EntityId bat = world.find_by_name("thug_2").at(0);
+    REQUIRE(combat.armed(world, bat));
+    const sim::MeleeWeapon* weapon = combat.weapon(bat);
+    REQUIRE(weapon);
+    const int dice = weapon->damage.dice;
+    REQUIRE(dice >= 1);
+    // A bottle (a physics body), its health set to the bat's dice.
+    sim::EntityId bottle = sim::kNoEntity;
+    for (const sim::EntityId id : world.find_by_class("prop_physics")) {
+        if (bottle == sim::kNoEntity && world.entity(id)->value("model").ends_with("bottle.mdl") &&
+            !world.entity(id)->hidden() && world.physics().body(id)) {
+            bottle = id;
+        }
+    }
+    REQUIRE(bottle != sim::kNoEntity);
+    REQUIRE(world.fire_input(bottle, "SetHealth", std::to_string(dice), sim::kNoEntity, sim::kNoEntity));
+    const sim::PhysicsProps::Body& b = *world.physics().body(bottle);
+    formats::Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+    for (std::size_t c = 0; c < b.points.size(); ++c) {
+        const formats::Vec3 v = sim::PhysicsProps::corner(b, c);
+        for (int k = 0; k < 3; ++k) {
+            lo[k] = std::min(lo[k], v[k]);
+            hi[k] = std::max(hi[k], v[k]);
+        }
+    }
+    // A strike whose box lies beside it: nothing.
+    game::MeleeStrike miss;
+    miss.mins = {hi[0] + 10.0f, hi[1] + 10.0f, lo[2]};
+    miss.maxs = {hi[0] + 30.0f, hi[1] + 30.0f, hi[2]};
+    miss.rays = {{miss.mins, miss.maxs}};
+    combat.swing_at_things(world, bat, miss);
+    world.advance(0.1);
+    CHECK_FALSE(world.entity(bottle)->removed());
+    // One whose box overlaps it: struck for the dice, and broken.
+    game::MeleeStrike strike;
+    strike.mins = {lo[0] - 4.0f, lo[1] - 4.0f, lo[2]};
+    strike.maxs = {hi[0] + 4.0f, hi[1] + 4.0f, hi[2]};
+    strike.rays = {{strike.mins, strike.maxs}};
+    combat.swing_at_things(world, bat, strike);
+    world.advance(0.1);
+    CHECK(world.entity(bottle)->removed());
+    bool logged = false;
+    for (const std::string& l : combat.take_log()) {
+        logged = logged || l.find("strikes prop_physics for " + std::to_string(dice)) != std::string::npos;
+    }
+    CHECK(logged);
+}
+
 TEST_CASE("Cover hints: their defaults, the test a hint must pass, where an NPC stands at one") {
     const auto dir = test::game_dir();
     if (!dir) {

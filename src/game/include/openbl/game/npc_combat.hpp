@@ -356,6 +356,18 @@ public:
     // *OpenBL's:* it hurts nobody (the original's weapon fires as in a fight,
     // at its enemy; the raid's gunmen have none).
     void stray_shot(sim::World& world, sim::EntityId id, const formats::Vec3& muzzle, const formats::Vec3& dir);
+    // A fighter's shot meeting a thing that is not a character (a prop, a
+    // breakable): FireBullets (0x10268900) strikes each thing its pellets
+    // met once, by the share of them, and CBaseEntity::TraceAttack
+    // (0x100a7de0) passes the lethality on unsoaked, so it takes the
+    // lethality x the Dmg's number x the share (sim::ranged_damage), pushed
+    // from the shooter's middle (docs/scripting/melee.md#a-shots-damage).
+    // Whether it took the damage.
+    bool shoot_thing(sim::World& world, sim::EntityId attacker, sim::EntityId thing, float share,
+                     const std::array<formats::Vec3, 2>& line) const;
+    // What else a fighter's strike hits besides its foe (the private
+    // overload's rule, below), for the fighter `id`.
+    void swing_at_things(sim::World& world, sim::EntityId id, const MeleeStrike& s);
     // What its fight gives an NPC to say, since the last call
     // (docs/scripting/voices.md#barks): Spotted, it has a new enemy
     // (COND_NEW_ENEMY: seen or struck); Lost, it gave up its hunt (its
@@ -629,6 +641,13 @@ private:
     void leave_cover(sim::World& world, sim::EntityId id, Fighter& f, float lock, float time);
     // The hint's place on the floor (worked out once).
     const formats::Vec3& hint_floor(const sim::World& world, sim::EntityId id, const sim::CoverHint& hint);
+    // What else its swing strikes: the physics bodies and the breakables in
+    // the box its points sweep (MeleeSwingStep, 0x10343020, which
+    // UpdateCharacter runs for every character: UTIL_EntitiesInBox, mask
+    // 0x22102080), each once a stretch, for the weapon's dice in points (a
+    // blow at what is not a character rolls none:
+    // docs/scripting/physics.md#damage). *Not drawn:* its impact.
+    void swing_at_things(sim::World& world, sim::EntityId id, Fighter& f, const MeleeStrike& s);
     // A shot at the player: `activities` played, the gun's sound, the
     // magazine, the pause to the next, and the bullet's way.
     void shoot(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
