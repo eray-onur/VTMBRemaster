@@ -253,3 +253,34 @@ TEST_CASE("Faces integration: Lacroix's first line as the original pulls it") {
         }
     }
 }
+
+TEST_CASE("Faces: the AI state's face over the disposition's") {
+    game::DispositionFace d;
+    d.expression = "Happy";
+    d.talking_expression = "Joy_NoDeform";
+    d.intensity = 0.7f;
+    d.loud_expressions = {"Raised Both"};
+    // Idle and the states the DLL leaves alone keep the disposition's.
+    const auto idle = game::state_face(d, game::NpcFaceState::Idle);
+    CHECK(idle.expression == "Happy");
+    CHECK(idle.intensity == doctest::Approx(0.7f));
+    // 0x102adfe0's three faces; the loud expressions stay the disposition's.
+    const auto combat = game::state_face(d, game::NpcFaceState::Combat);
+    CHECK(combat.expression == "Anger");
+    CHECK(combat.talking_expression == "Anger_No Deform");
+    CHECK(combat.intensity == doctest::Approx(1.0f));
+    CHECK(combat.loud_expressions == d.loud_expressions);
+    CHECK(game::state_face(d, game::NpcFaceState::Alert).intensity == doctest::Approx(0.5f));
+    CHECK(game::state_face(d, game::NpcFaceState::Hunting).intensity == doctest::Approx(0.5f));
+    const auto fleeing = game::state_face(d, game::NpcFaceState::Fleeing);
+    CHECK(fleeing.expression == "Fear");
+    CHECK(fleeing.talking_expression == "Fear_NoDeform");
+    CHECK(fleeing.intensity == doctest::Approx(1.0f));
+
+    CHECK(game::animated_face_class("npc_VHuman"));
+    CHECK(game::animated_face_class("npc_vcop"));
+    CHECK_FALSE(game::animated_face_class("npc_VCamera"));
+    CHECK_FALSE(game::animated_face_class("npc_VCameraSecurity"));
+    CHECK_FALSE(game::animated_face_class("npc_maker"));
+    CHECK_FALSE(game::animated_face_class("prop_dynamic"));
+}

@@ -49,6 +49,20 @@ struct DispositionFace {
 // resting one.
 DispositionFace disposition_face(const std::vector<formats::Disposition>& table, std::string_view name, int level);
 
+// The AI states that set an NPC's face over its disposition's
+// (docs/ANIMATION.md#faces): vampire.dll's state change (OnStateChange,
+// 0x102ae140, then 0x102adfe0) sets the resting and talking expressions and
+// the weight by NPC_STATE: COMBAT; HUNTING; ALERT and CRIMINAL_SUSPICION;
+// FLEEING and COWERING. Every other state takes the disposition's.
+enum class NpcFaceState { Idle, Combat, Hunting, Alert, Fleeing };
+// `d` with the state's face: "Anger" (talking "Anger_No Deform") at 1 in
+// combat and at 0.5 hunting or alert, "Fear" ("Fear_NoDeform") at 1 fleeing.
+DispositionFace state_face(DispositionFace d, NpcFaceState state);
+// Whether an NPC of this class has a face the server moves
+// (bits_CAP_ANIMATEDFACE, 0x800000, which CAI_BaseNPCTroika::Spawn adds,
+// 0x10298df7): every npc_V* class but the security cameras.
+bool animated_face_class(std::string_view classname);
+
 // A .vcd expression event: an expression (the event's param2; its set name,
 // param, is not used) from `start` to `end` seconds into the line, weighted
 // along `ramp`.

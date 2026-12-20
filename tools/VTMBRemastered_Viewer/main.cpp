@@ -679,6 +679,8 @@ public:
     virtual std::vector<game::ChoreoScenes::SceneFace> take_scene_faces() { return {}; }
     virtual std::vector<sim::EntityId> take_ended_scene_faces() { return {}; }
     virtual bool scene_face(sim::EntityId) const { return false; }
+    // The AI state an NPC's face shows (game::state_face).
+    virtual game::NpcFaceState face_state(sim::EntityId) const { return game::NpcFaceState::Idle; }
     // The conversation now (before draw()): the NPC talked to moves as its
     // disposition and the line's choreography have it.
     virtual void converse(const Conversation&) {}
@@ -1426,6 +1428,32 @@ public:
     std::vector<game::ChoreoScenes::SceneFace> take_scene_faces() override { return choreo_.take_faces(); }
     std::vector<sim::EntityId> take_ended_scene_faces() override { return choreo_.take_ended(); }
     bool scene_face(sim::EntityId id) const override { return choreo_.scene_face(id); }
+    // NPC_STATE as the fights and reactions have it: COMBAT while engaged and
+    // HUNTING while out of sight; FLEEING and COWERING; CRIMINAL_SUSPICION;
+    // ALERT for a noise turned to, looked into or looked about. *OpenBL's:*
+    // a zone's act looked into (COND_INVESTIGATE_LEVEL) counts as ALERT;
+    // its state was not traced.
+    game::NpcFaceState face_state(sim::EntityId id) const override {
+        if (npc_combat_.hunting(id)) {
+            return game::NpcFaceState::Hunting;
+        }
+        if (npc_combat_.fighting(id)) {
+            return game::NpcFaceState::Combat;
+        }
+        switch (npc_reactions_.state(id)) {
+        case game::NpcReactions::State::Fleeing:
+        case game::NpcReactions::State::Cowering:
+            return game::NpcFaceState::Fleeing;
+        case game::NpcReactions::State::Suspicion:
+        case game::NpcReactions::State::Investigating:
+        case game::NpcReactions::State::Alert:
+        case game::NpcReactions::State::LookAround:
+            return game::NpcFaceState::Alert;
+        case game::NpcReactions::State::None:
+            break;
+        }
+        return game::NpcFaceState::Idle;
+    }
     // Kept for update() to hand the renderer, in the order given: the game's
     // loop moves a speaker's mouth each frame, and the main thread would
     // otherwise wait for the drawing every time (render_thread.hpp). A face
@@ -3379,6 +3407,8 @@ public:
                 }
             }
             lap("draw: characters before update");
+            characters_->set_blink_centre(simulation_->player() ? std::optional(simulation_->player()->origin())
+                                                                : std::nullopt);
             characters_->update(time, main_visibility_.get(), monitor_seen_);
             lap("draw: characters update");
             update_gaze(time);
@@ -10641,17 +10671,22 @@ private:
     render::UiRect label_;
 };
 
+// Each file read once per file system: every NPC with a face reads its own
+// and the shared expressions.vfe and phoneme sets.
 std::optional<formats::ExpressionSet> read_vfe(const vfs::GameFileSystem& gfs, const std::string& path) {
-    const auto data = gfs.read(path);
-    if (!data) {
-        return std::nullopt;
+    static std::map<std::pair<const vfs::GameFileSystem*, std::string>, std::optional<formats::ExpressionSet>> cache;
+    if (const auto it = cache.find({&gfs, path}); it != cache.end()) {
+        return it->second;
     }
-    try {
-        return formats::parse_vfe(*data);
-    } catch (const std::exception& e) {
-        std::cout << path << ": " << e.what() << "\n";
-        return std::nullopt;
+    std::optional<formats::ExpressionSet> set;
+    if (const auto data = gfs.read(path)) {
+        try {
+            set = formats::parse_vfe(*data);
+        } catch (const std::exception& e) {
+            std::cout << path << ": " << e.what() << "\n";
+        }
     }
+    return cache.emplace(std::pair{&gfs, path}, std::move(set)).first->second;
 }
 
 // An NPC's face: its expressions (expressions/<model name>_expressions.vfe,
@@ -10912,7 +10947,11 @@ int run(const Options& options) {
         float picked_at = -1e9f; // When the player last picked a reply, on the scene's clock.
         bool box_seen = false;   // The box has been up in this conversation: it comes back quicker.
         bool sneak_spotted = false;                   // The sneak HUD's "!" last frame.
-        std::map<sim::EntityId, std::pair<std::string, int>> face_dispositions;
+        // The disposition and AI state each face was last given.
+        std::map<sim::EntityId, std::pair<std::pair<std::string, int>, game::NpcFaceState>> face_dispositions;
+        // The same for the NPCs not in `faces`, whose faces are set once.
+        std::map<sim::EntityId, std::pair<std::pair<std::string, int>, game::NpcFaceState>> resting_faces;
+        float resting_clock = 1.0f;
         std::map<sim::EntityId, sim::SoundId> world_voiced; // The PlayDialogFile line each face was given.
         // The dialogue camera: the NPC's shot while talking, then back to the
         // player's eyes; and the view it left.
@@ -11215,6 +11254,7 @@ int run(const Options& options) {
             shot_camera.reset();
             faces.clear();
             face_dispositions.clear();
+            resting_faces.clear();
             world_voiced.clear();
             mixer.stop(voice);
             voice = 0;
@@ -12646,6 +12686,7 @@ int run(const Options& options) {
                 shot_camera.reset();
                 faces.clear();
                 face_dispositions.clear();
+                resting_faces.clear();
                 world_voiced.clear();
                 auto map = std::make_unique<MapScene>(*device, *gfs, *session, options, false);
                 map->follow_player(camera, walking);
@@ -12847,15 +12888,18 @@ int run(const Options& options) {
                     }
                 }
             }
-            // Faces: each NPC talked to keeps its disposition's expression;
-            // the one speaking pulls loud expressions and moves its mouth in
-            // step with how far the voice has played.
+            // Faces: each NPC keeps its disposition's expression, or its AI
+            // state's (docs/ANIMATION.md#faces); the one speaking pulls loud
+            // expressions and moves its mouth in step with how far the voice
+            // has played.
             for (auto& [id, face] : faces) {
-                const auto disposition = session->disposition_of(id);
+                const auto disposition = std::pair{session->disposition_of(id), scene->face_state(id)};
                 if (face_dispositions[id] != disposition) {
                     face_dispositions[id] = disposition;
-                    face.set_disposition(
-                        game::disposition_face(session->dispositions(), disposition.first, disposition.second));
+                    face.set_disposition(game::state_face(
+                        game::disposition_face(session->dispositions(), disposition.first.first,
+                                               disposition.first.second),
+                        disposition.second));
                 }
                 // The one whose voice plays moves its mouth: in the
                 // conversation, or saying its last line after it.
@@ -12867,6 +12911,38 @@ int run(const Options& options) {
                     }
                 }
                 scene->set_face(id, face.controllers(std::chrono::duration<float>(now - start_time).count(), voice_time));
+            }
+            // Every other NPC with a face (docs/ANIMATION.md#faces): its
+            // disposition's resting expression from the level's start
+            // (CAI_BaseNPCTroika::Activate, 0x1028e310, sets its
+            // default_disposition), or its AI state's. With nothing else
+            // pulling, the face is still, so it is set only as either
+            // changes; looked at every 0.03 s, the original's update step
+            // within 512 units of the player. *OpenBL's:* farther NPCs are
+            // looked at as often (the original's step grows with distance).
+            resting_clock += dt;
+            if (resting_clock >= 0.03f) {
+                resting_clock = 0.0f;
+                sim::World& w = session->world();
+                const std::vector<sim::EntityId>& npcs = w.ids_of<sim::Npc>();
+                for (std::size_t i = 0; i < npcs.size(); ++i) {
+                    const sim::EntityId id = npcs[i];
+                    const sim::Entity* e = w.entity(id);
+                    if (!e || e->removed() || faces.contains(id) || !game::animated_face_class(e->classname())) {
+                        continue;
+                    }
+                    const auto want = std::pair{session->disposition_of(id), scene->face_state(id)};
+                    if (const auto was = resting_faces.find(id); was != resting_faces.end() && was->second == want) {
+                        continue;
+                    }
+                    resting_faces[id] = want;
+                    game::Face face = load_face(*gfs, *e);
+                    face.set_disposition(game::state_face(
+                        game::disposition_face(session->dispositions(), want.first.first, want.first.second),
+                        want.second));
+                    scene->set_face(id, face.controllers(std::chrono::duration<float>(now - start_time).count(),
+                                                         std::nullopt));
+                }
             }
             if (talk && voice && !speaking) {
                 // The line has been said, or cut short (NPCNotifyDoneTalking,

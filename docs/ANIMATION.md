@@ -140,7 +140,34 @@ Code: `openbl/anim/lipsync.hpp`. Read from the original's `client.dll` (the per-
 
 ## Faces
 
-Code: `openbl/game/face.hpp`. The face of an NPC talked to is the one vampire.dll's `CBaseCombatCharacter::UpdateExpressions` (0x10106050) keeps.
+Code: `openbl/game/face.hpp`. An NPC's face is the one vampire.dll's `CBaseCombatCharacter::UpdateExpressions` (0x10106050) keeps. Every NPC has one, talked to or not.
+
+**Who has a face.**
+- `UpdateCharacter` (0x103246d0) runs `UpdateExpressions` for the player and for every NPC with `bits_CAP_ANIMATEDFACE` (0x800000). `CAI_BaseNPCTroika::Spawn` adds that capability (0x10298df7): every `npc_V*` class but `npc_VCamera` and `npc_VCameraSecurity`. Nothing removes it.
+- `CAI_BaseNPCTroika::Activate` (0x1028e310) sets each NPC's `default_disposition` as the level starts, so the face is there from the first frame.
+- Nothing in `UpdateExpressions` needs a conversation. A conversation only adds the line's events and the talking expression.
+- *OpenBL's:*
+  - An NPC with nothing pulling its face (no line, no scene) keeps a face that does not change. So it is worked out once, and again only as its disposition or AI state changes, looked at every 0.03 s (`resting_faces` in the viewer).
+  - The original steps faces every 0.03 s within 512 units of the player and more rarely farther away, up to 8 s. The flex weights are kept between steps.
+  - The player's own face is not set (the original's would be expression 0).
+
+**The AI state's face.** A change of `NPC_STATE` (`OnStateChange`, 0x102ae140, then 0x102adfe0) replaces the disposition's expressions:
+
+| State | Resting | Talking | Weight |
+|---|---|---|---|
+| COMBAT | Anger | Anger_No Deform (with the space) | 1 |
+| HUNTING, ALERT, CRIMINAL_SUSPICION | Anger | Anger_No Deform | 0.5 |
+| FLEEING, COWERING | Fear | Fear_NoDeform | 1 |
+| any other | the disposition's | the disposition's | the disposition's |
+
+OpenBL's states map onto these as follows:
+- An NPC engaged in a fight is COMBAT; one hunting the player out of sight is HUNTING.
+- Fleeing and cowering are FLEEING and COWERING.
+- Suspicion is CRIMINAL_SUSPICION.
+- A noise turned to, looked into or looked about is ALERT.
+- *OpenBL's:* a zone's act looked into also counts as ALERT; its state was not traced.
+
+Code: `game::state_face`, `NpcFaceState`, `animated_face_class`; the viewer's `face_state`.
 
 **What pulls on the face.**
 - **The line's expression events** (`.vcd` `expression`; 1,127 events in 228 dialogue lines: Lacroix, Jack, Larry, Mercurio, Jeanette, Therese and others).
@@ -164,13 +191,17 @@ Code: `openbl/game/face.hpp`. The face of an NPC talked to is the one vampire.dl
 - **Lip-sync** (below) is added on top, as the client adds its visemes to the weights the server sends. The client's blink replaces any expression's `blink`.
 
 **Where OpenBL differs.**
-- **Missing disposition expressions.** The original freezes the face when the disposition's resting expression is missing from the character's sets ('Happy', 'Frightened'), and blanks it when the talking one is ('Joy_NoDeform', Joy's). OpenBL pulls toward a blank face in both cases.
+- **Missing expressions.** OpenBL pulls toward a blank face whenever an expression is missing from the character's sets. The original:
+  - A disposition's resting or talking expression that is missing ('Happy', 'Frightened', 'Joy_NoDeform') becomes expression 0. `SetDisposition`'s lookups (0x100ec360 and its talking twin) return the index only when it is valid (0x10012db4), else 0. Which expression index 0 is was not traced.
+  - A state's 'Anger' or 'Fear' that is missing stays −1 (`LookupExpressionIndex`, 0x10106a40, unchecked). `UpdateExpressions` then returns at once, so the face freezes while the NPC is in that state.
 - **Network quantisation.** The original rounds the weights to 1/64 to network them. OpenBL does not.
 - **The 0.03 s steps** are taken as their settled result, as above.
 
 **Dispositions.** An entry is chosen by name and `DispositionLevel` (the first of each pair: Anger level 1 appears twice), falling back to its level 1, then to the entry whose `Animation Name` it is (78 dialogue lines call Flirtatious "Flirt"), then to Neutral. It starts from Neutral's values ("The "Neutral" disposition must be the first on in the list, it is what the others will get their starting values from"), then those of the entry its `CopyDataFrom` names (the first of that name). An entry naming a resting expression but no talking one (Anger, Enraged) talks with its resting one, as the DLL reads it ("Talking Expression" defaults to the entry's own "Expression Name", 0x100ebb5d). The body's stances and the eyes follow vampire.dll's own lookup, which matches names by their start ([Conversation stances](#conversation-stances), [Eyes](#eyes)).
 
 ## Blinking
+
+NPCs blink only within 512 units of the player. The server toggles the blink (`CBaseFlex::Blink`, 0x100b5ce0) from the Troika update 0x102bff20, which counts down only within 512 units of the closest player. The client plays the curve below at each toggle. Farther away, OpenBL starts the countdown again without a blink (`CharacterRenderer::set_blink_centre`). The player's own body blinks wherever it is; the player's blinking is not traced.
 
 Characters whose heads have a `blink` controller blink every 2.5 to 6 seconds (`vdata/system/dispositiontable.txt`: "Min Blink Interval" and "Max Blink Interval", 2.5 and 6.0 in every disposition that sets them under that name; the five entries written `"MinBlinkInterval` lack a quote and the DLL reads only the spaced name). Each blink is the client's: 0.3 seconds, the controller at 2√cos x folded back below 1 (2 − v above it), x running from π/2 to 0, so the lids close fully a little past half way and reopen. Each character's first blink falls within its first 6 seconds, at a time seeded per character so crowds do not blink together.
 

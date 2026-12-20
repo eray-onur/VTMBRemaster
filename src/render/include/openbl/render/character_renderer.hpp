@@ -437,8 +437,14 @@ public:
     std::optional<bool> posed(std::int32_t entity) const;
     // Facial flex controller values for a map entity's character from now on
     // (lip-sync), by controller name, over CharacterOptions::flex_controllers;
-    // empty: back to those alone.
+    // empty: back to those alone. Kept for a character made after it (an
+    // NPC spawned later), which takes it at its first update.
     void set_face(std::int32_t entity, const std::map<std::string, float>& controllers);
+    // Where the player stands (call before update()): characters farther
+    // than 512 units from it start no blinks, as vampire.dll's NPCs blink
+    // only within 512 units of the closest player (0x102bff20). Empty: all
+    // blink.
+    void set_blink_centre(std::optional<formats::Vec3> at) { blink_centre_ = at; }
     // Where a map entity's character looks, in the world: its eyes turn each
     // iris to the point (Source's eyeball projection, R_StudioEyeballPosition).
     // nullopt: they look the way its eyeballs rest.
@@ -782,6 +788,8 @@ private:
     const formats::BspFile& bsp_;
     CharacterOptions options_;
     std::uint32_t seed_ = 12345; // Spreads the characters' blinks and idles.
+    std::unordered_map<std::int32_t, std::map<std::string, float>> faces_; // set_face's, by entity.
+    std::optional<formats::Vec3> blink_centre_;
     std::unique_ptr<PropLighting> lighting_;
     bool cloth_ = true; // CharacterOptions::cloth.
     std::uint64_t frame_ = 0; // update() calls, for the cloth's three-frame rule.

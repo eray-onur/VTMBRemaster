@@ -129,6 +129,36 @@ float scripted_weight(float since, float fade_in, float fade_out, float hold) {
 
 } // namespace
 
+DispositionFace state_face(DispositionFace d, NpcFaceState state) {
+    // 0x102adfe0: the state's expressions looked up by name; "Anger_No
+    // Deform" is spelt with a space, as the DLL has it.
+    switch (state) {
+    case NpcFaceState::Combat:
+    case NpcFaceState::Hunting:
+    case NpcFaceState::Alert:
+        d.expression = "Anger";
+        d.talking_expression = "Anger_No Deform";
+        d.intensity = state == NpcFaceState::Combat ? 1.0f : 0.5f;
+        break;
+    case NpcFaceState::Fleeing:
+        d.expression = "Fear";
+        d.talking_expression = "Fear_NoDeform";
+        d.intensity = 1.0f;
+        break;
+    case NpcFaceState::Idle:
+        break;
+    }
+    return d;
+}
+
+bool animated_face_class(std::string_view classname) {
+    if (classname.size() < 5 || !formats::iequals(classname.substr(0, 5), "npc_V")) {
+        return false;
+    }
+    // CNPC_VCamera and CNPC_VCameraSecurity never reach the Troika Spawn.
+    return !formats::iequals(classname, "npc_VCamera") && !formats::iequals(classname, "npc_VCameraSecurity");
+}
+
 DispositionFace disposition_face(const std::vector<formats::Disposition>& table, std::string_view name, int lvl) {
     DispositionFace face;
     const formats::Disposition* neutral = first(table, "Neutral");

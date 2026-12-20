@@ -865,6 +865,11 @@ void CharacterRenderer::apply_flex(Instance& inst, const std::map<std::string, f
 }
 
 void CharacterRenderer::set_face(std::int32_t entity, const std::map<std::string, float>& controllers) {
+    if (controllers.empty()) {
+        faces_.erase(entity);
+    } else {
+        faces_[entity] = controllers;
+    }
     for (Instance& inst : instances_) {
         if (inst.entity == entity && (!inst.face.empty() || !controllers.empty())) {
             inst.face = controllers;
@@ -891,7 +896,17 @@ void CharacterRenderer::update_blink(Instance& inst, float time) const {
         inst.next_blink = time + 6.0f * random();
         inst.blink_start = -1.0f;
     } else if (time >= inst.next_blink) {
-        inst.blink_start = inst.next_blink;
+        // Farther than 512 units from the player: the countdown starts again
+        // with no blink (vampire.dll 0x102bff20 does not count down there).
+        // The player's own body blinks wherever it is (not traced).
+        const float dx = inst.transform[12] - (blink_centre_ ? (*blink_centre_)[0] : 0.0f);
+        const float dy = inst.transform[13] - (blink_centre_ ? (*blink_centre_)[1] : 0.0f);
+        const float dz = inst.transform[14] - (blink_centre_ ? (*blink_centre_)[2] : 0.0f);
+        const bool near = !blink_centre_ || dx * dx + dy * dy + dz * dz < 512.0f * 512.0f ||
+                          (player_ && &inst == &instances_[player_->instance]);
+        if (near) {
+            inst.blink_start = inst.next_blink;
+        }
         inst.next_blink = std::max(inst.next_blink, time) + 2.5f + 3.5f * random();
     }
     const float b = inst.blink_start >= 0.0f ? anim::blink_weight(time - inst.blink_start) : 0.0f;
@@ -3121,6 +3136,13 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
             inst.lit_posed.reset();
         }
         update_gaze(inst);
+        if (inst.face.empty() && !faces_.empty()) {
+            // A face given before this character was made.
+            if (const auto f = faces_.find(inst.entity); f != faces_.end()) {
+                inst.face = f->second;
+                apply_flex(inst, inst.face);
+            }
+        }
         update_blink(inst, time);
         // StudioRender steps a piece as it draws the model, so only what the
         // view draws: not one hidden or outside the frustum (PVS alone kept
