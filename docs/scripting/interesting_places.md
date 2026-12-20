@@ -22,7 +22,7 @@ Read from `vampire.dll`: the entity `CAI_InterestingPlace` (its spawn `0x102d9c2
 
 - **Inputs:** `Enable`, `Disable`. Disabled, a place sends off whoever it has (`0x102daac0`): an NPC on its way gives it up, and looks again in 5 to 10 s; one at its activity is done there as if its time were up, by the way out if the type has one.
 - **Outputs:** `OnNPCArrived` and `OnNPCLeft`, the NPC the activator; `OnAnimEvent1` to `8` (four uses of `OnAnimEvent1`, the zombies at the cemetery gates): animation event 1003 in what the NPC plays there, its option n from 1 to 8, fires `OnAnimEventn` (`0x102db3e0`), unless the NPC has a scripted sequence ([zombies.md](zombies.md#the-gates), [scripted_sequences.md](scripted_sequences.md#onscriptevent)).
-- **Hidden or not:** 84 places have `StartHidden` 1, Doris's coffee and soda spots among them. Nothing in the place's code looks at it: enabled, they are gone to.
+- **Hidden or not:** 84 places have `StartHidden` 1, Doris's coffee and soda spots among them. Nothing in the place's code looks at it: enabled, they are gone to. But a hidden entity takes no input but `ScriptUnhide` (`CBaseEntity::AcceptInput`, [maps.md](../formats/maps.md#hidden-entities)), so one that starts hidden and disabled is enabled only once unhidden. No shipped map or script does that for Doris's spots: she keeps to her register.
 
 ## The NPC
 

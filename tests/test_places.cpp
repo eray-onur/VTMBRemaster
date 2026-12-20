@@ -126,8 +126,14 @@ TEST_CASE("Interesting places integration: the types of the game, and Doris at h
     run(0.5f);
     CHECK(places.place(doris[0]) == sim::kNoEntity);
     CHECK(spot->visitors().empty());
+    // Hidden (StartHidden), it takes no input but ScriptUnhide, as every
+    // entity (CBaseEntity::AcceptInput): Enable alone does nothing.
+    auto* coffee_place = dynamic_cast<const sim::InterestingPlace*>(world.entity(coffee[0]));
     world.fire_input(coffee[0], "Enable", {}, sim::kNoEntity, sim::kNoEntity);
-    CHECK(world.entity(coffee[0])->hidden()); // It starts hidden, which does not keep her from it.
+    CHECK_FALSE(coffee_place->enabled());
+    world.fire_input(coffee[0], "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+    world.fire_input(coffee[0], "Enable", {}, sim::kNoEntity, sim::kNoEntity);
+    CHECK(coffee_place->enabled());
     world.fire_input(doris[0], "UseInteresting", "1", sim::kNoEntity, sim::kNoEntity);
     run(1.0f);
     for (const std::string& line : places.take_log()) {
