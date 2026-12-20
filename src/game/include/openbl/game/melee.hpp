@@ -57,6 +57,9 @@ struct MeleeAttack {
     std::int32_t directions = -1;
     std::string next;                           // The combo's next attack; empty: none.
     std::string blocked;                        // Its blocked reaction's activity (ACT_BLOCKED_REACTION_LEFT).
+    // The dodge it calls for in an NPC it is aimed at (ACT_DODGE_DUCK);
+    // empty: none, the NPC steps back (docs/scripting/melee.md#the-npcs-dodge).
+    std::string dodge;
     std::array<float, 3> window{0.0f, 1.0f, 1.0f}; // A click in [0, 1] chains the next, which starts at [2].
     float duration = 0;                          // Seconds.
     std::vector<MeleeHitWindow> hits;

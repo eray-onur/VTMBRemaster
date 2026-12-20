@@ -765,6 +765,9 @@ void NpcCombat::recoil(sim::World& world, NpcActions& actions, sim::EntityId id,
 void NpcCombat::interrupt(sim::EntityId id) {
     if (const auto it = fighters_.find(id); it != fighters_.end()) {
         it->second.fighter.stop();
+        if (it->second.brain.doing == Brawl::Dodge) {
+            it->second.brain.doing = Brawl::None;
+        }
     }
 }
 
@@ -1392,6 +1395,10 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 }
                 swing_at_things(world, id, f, s);
             }
+            continue;
+        }
+        // Its dodge under way (npc_brawl.cpp), and its counter.
+        if (dodge_think(world, actions, foe, id, f, *e, time, dt)) {
             continue;
         }
         if (actions.reacting(id)) {

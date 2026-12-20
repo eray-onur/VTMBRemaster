@@ -19,6 +19,7 @@ MeleeAttack make_attack(const std::shared_ptr<const formats::MdlFile>& file, std
     a.directions = s.attack_directions;
     a.next = s.combo_next;
     a.blocked = s.blocked_activity;
+    a.dodge = s.dodge_activity;
     a.window = s.combo_window;
     a.duration = anim::sequence_duration(*file, s);
     a.range = s.melee_range;

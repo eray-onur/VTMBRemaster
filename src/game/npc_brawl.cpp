@@ -377,6 +377,7 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
     case Brawl::None:
     case Brawl::Attack:   // Played out: here only once it is.
     case Brawl::Stepback:
+    case Brawl::Dodge:
         over = true;
         break;
     case Brawl::Idle:
@@ -583,6 +584,13 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
         }
         return running();
     }
+    // COND_SHOULD_DODGE: warned of a blow while busy, the dodge now.
+    if (b.dodge_due) {
+        if (time <= b.dodge_due_until && dodge_start(world, actions, id, f, e, time)) {
+            return std::nullopt;
+        }
+        b.dodge_due = false;
+    }
     if (b.stepback && !stepback.empty() && actions.play(world, id, {stepback}, time)) {
         b.last_stepback = time;
         b.stepback = false;
@@ -738,6 +746,154 @@ void NpcCombat::brawl_act(sim::World& world, NpcActions& actions, const Foe& pla
     default:
         break;
     }
+}
+
+
+// The NPC's dodge (docs/scripting/melee.md#the-npcs-dodge).
+
+bool NpcCombat::dodge_cuts_in(const sim::World& world, NpcActions& actions, sim::EntityId id, const Fighter& f) {
+    // vt+0x938 (0x1029f940): fighting (0x1028a190: NPC_STATE_COMBAT, an
+    // enemy), and its activity one of these (m_Activity, the activity
+    // asked for before its weapon's translation: ACT_IDLE for
+    // ACT_IDLE_KNIFE). Others (a block, a blocked recoil, a counter, a
+    // flying knockback, a kick, a fidget) leave the dodge to its next
+    // choice.
+    static constexpr std::string_view kCutInto[] = {
+        "ACT_IDLE", "ACT_WALK", "ACT_RUN", "ACT_LAND", "ACT_MELEE_ATTACK", "ACT_MELEE_ATTACK_2COMBO", "ACT_STEPBACK",
+        "ACT_HIT_HEAD", "ACT_HIT_TORSO", "ACT_KNOCKBACK_SMALLLOW", "ACT_KNOCKBACK_SMALLHIGH",
+        "ACT_KNOCKBACK_BIGHIGHLEFT", "ACT_KNOCKBACK_BIGHIGHRIGHT", "ACT_KNOCKBACK_BIGUPPERCUT",
+        "ACT_KNOCKBACK_BIGUPPERCUTLEFT", "ACT_KNOCKBACK_BIGUPPERCUTRIGHT", "ACT_KNOCKBACK_BIGLOW",
+        "ACT_KNOCKBACK_KNOCKDOWNRIGHT", "ACT_KNOCKBACK_SMALLHIGHRIGHT", "ACT_KNOCKBACK_SMALLHIGHLEFT",
+        "ACT_KNOCKBACK_SMALLDAZED", "ACT_KNOCKBACK_SMALL_LOW_BACK", "ACT_KNOCKBACK_SMALL_HIGH_FORWARD",
+        "ACT_KNOCKBACK_SMALL_HIGH_RIGHT", "ACT_KNOCKBACK_SMALL_HIGH_LEFT", "ACT_KNOCKBACK_SMALL_HIGH_BACK",
+        "ACT_KNOCKBACK_NORMAL_LOW_BACK", "ACT_KNOCKBACK_NORMAL_HIGH_FORWARD", "ACT_KNOCKBACK_NORMAL_HIGH_RIGHT",
+        "ACT_KNOCKBACK_NORMAL_HIGH_LEFT", "ACT_KNOCKBACK_NORMAL_HIGH_BACK", "ACT_COMBATMOVE_MELEESHARED_ONEHAND",
+        "ACT_COMBATMOVE_MELEESHARED_TWOHAND", "ACT_COMBATMOVE", "ACT_DODGE_DUCK", "ACT_DODGE_SIDE"};
+    if (!fighting(id)) {
+        return false;
+    }
+    if (const MeleeAttack* a = f.fighter.current()) {
+        // An attack of its own (ACT_MELEE_ATTACK), not a blocked recoil.
+        return f.moves.find(a->label) != nullptr;
+    }
+    const NpcActions::Playing* p = actions.playing(id);
+    if (!p) {
+        return true; // Standing or moving: idles, walks, runs, combat moves.
+    }
+    std::string activity = p->activity;
+    if (activity.empty()) {
+        if (const auto found = actions.find_sequence(world, id, p->sequence)) {
+            activity = found->file->sequences[found->index].activity_name;
+        }
+    }
+    // The weapon's (ACT_STEPBACK_MELEESHARED_ONEHAND) as the plain one it
+    // stands for.
+    for (const std::string_view plain : kCutInto) {
+        if (activity.size() >= plain.size() && formats::iequals(std::string_view(activity).substr(0, plain.size()), plain) &&
+            (activity.size() == plain.size() || activity[plain.size()] == '_')) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool NpcCombat::dodge_start(sim::World& world, NpcActions& actions, sim::EntityId id, Fighter& f, sim::Entity& e,
+                            float time) {
+    // TASK_STOP_MOVING, TASK_MELEE_DODGE (CNPC_VHuman's start, 0x103848dc):
+    // turned to the attacker, the dodge the blow's attack calls for
+    // (ACT_DODGE_DUCK), else ACT_STEPBACK, in its weapon's form. Its model
+    // without it: the schedule fails (OpenBL: no dodge).
+    Brain& b = f.brain;
+    b.dodge_due = false;
+    const std::string activity = b.dodge_activity.empty() ? std::string("ACT_STEPBACK") : b.dodge_activity;
+    const std::string name = first_of(world, actions, id, activity_chain(activity, f.suffix));
+    if (name.empty()) {
+        return false;
+    }
+    f.fighter.stop();
+    const formats::Vec3 at = e.position();
+    e.face(world, std::atan2(b.dodge_from[1] - at[1], b.dodge_from[0] - at[0]) * kDegrees);
+    if (!actions.play(world, id, {name}, time)) {
+        return false;
+    }
+    const auto info = actions.sequence(world, id, name);
+    b.dodge_length = info && info->duration > 0.05f ? info->duration : 1.0f;
+    b.dodge_started = time;
+    b.ducking = formats::iequals(activity, "ACT_DODGE_DUCK");
+    b.doing = Brawl::Dodge;
+    log_.push_back(name_of(e) + " dodges (" + name + ")");
+    return true;
+}
+
+bool NpcCombat::dodge_think(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
+                            sim::Entity& e, float time, float dt) {
+    Brain& b = f.brain;
+    if (b.doing != Brawl::Dodge) {
+        return false;
+    }
+    // CNPC_VHuman's run of TASK_MELEE_DODGE (0x10384b40): facing the enemy
+    // throughout. Ducking, it ends with the blow's swing
+    // (IsMeleeSwingOver); else at half its sequence while the attacker's
+    // roll against it stands (GetMeleeDiceRolls; OpenBL: until the swing
+    // is over), at its end when not. Then, the roll a dodge with a
+    // counter and its model with ACT_DODGE_ATTACK in its weapon's form,
+    // the counter (TASK_MELEE_DODGE_ATTACK, 0x102a733f): an attack of its
+    // own, facing the enemy, whose hits strike. Else the schedule fails
+    // into the melee's idle (OpenBL: its next choice). Never after a duck.
+    const formats::Vec3 at = e.position(), target = foe.feet();
+    const float want = std::atan2(target[1] - at[1], target[0] - at[0]) * kDegrees;
+    const float turn = std::clamp(std::remainder(want - e.yaw(), 360.0f), -360.0f * dt, 360.0f * dt);
+    if (turn != 0.0f) {
+        e.face(world, e.yaw() + turn);
+    }
+    const bool swing_on = time < b.swing_end;
+    const float cycle = (time - b.dodge_started) / b.dodge_length;
+    const bool done = b.ducking ? !swing_on : cycle >= (swing_on ? 0.5f : 1.0f) || !actions.reacting(id);
+    if (!done) {
+        return true;
+    }
+    const bool counter = !b.ducking && swing_on && b.counter;
+    const MeleeAttack* attack = counter ? f.moves.reaction("ACT_DODGE_ATTACK") : nullptr;
+    if (attack && !attack->hits.empty()) {
+        f.fighter.start(*attack, time);
+        actions.play(world, id, {attack->label}, time);
+        // (OpenBL's: the attack's sounds, as an attack of its own.)
+        if (!sim::play_item_sound(world, e.value("additionalequipment"), "attack_npc", id)) {
+            sim::play_item_sound(world, e.value("additionalequipment"), "swish", id);
+        }
+        b.last_attack = time;
+        b.doing = Brawl::Attack;
+        log_.push_back(name_of(e) + " counters (" + attack->label + ")");
+        return true;
+    }
+    actions.stop(world, id);
+    b.doing = Brawl::None;
+    return false;
+}
+
+bool NpcCombat::warn_dodge(sim::World& world, NpcActions& actions, sim::EntityId id, const formats::Vec3& from,
+                           const MeleeAttack* attack, float swing_end, bool counter, float time) {
+    const auto it = fighters_.find(id);
+    sim::Entity* e = world.entity(id);
+    if (it == fighters_.end() || it->second.ranged || !e) {
+        return false;
+    }
+    Fighter& f = it->second;
+    Brain& b = f.brain;
+    // The notice (0x1029fa50): COND_BEING_ATTACKED; able to dodge (vt+0x514,
+    // the troika's always), COND_SHOULD_DODGE; doing what a dodge cuts
+    // into, the dodge's schedule now. *OpenBL's:* the condition left for
+    // its next choice lapses after a second.
+    b.dodge_due = true;
+    b.dodge_due_until = time + 1.0f;
+    b.dodge_from = from;
+    b.dodge_activity = attack ? attack->dodge : std::string();
+    b.swing_end = swing_end;
+    b.counter = counter;
+    if (dodge_cuts_in(world, actions, id, f)) {
+        dodge_start(world, actions, id, f, *e, time);
+    }
+    return true;
 }
 
 } // namespace openbl::game

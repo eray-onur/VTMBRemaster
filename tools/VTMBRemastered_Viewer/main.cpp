@@ -9787,6 +9787,19 @@ private:
                 const std::string weapon = item != me->rules().item_defs.end() ? item->second.anim_prefix : std::string();
                 const float raw = static_cast<float>(me->trait(melee_weapon_.feat).value_or(0));
                 npc_combat_.provoke(*simulation_, id);
+                // A dodge is the fighter's own (its notice: now, or at its
+                // next choice, and its counter); a block plays now.
+                // (The swing's end on the world's clock as on the
+                // player's: off under Celerity.)
+                const game::MeleeAttack* swing = fighter_.current();
+                const float swing_end =
+                    fight_clock_ + (swing ? fighter_.started() + swing->duration / fighter_.rate() - player_clock_ : 0.0f);
+                const bool dodge =
+                    reaction == sim::DefenderReaction::Dodge || reaction == sim::DefenderReaction::DodgeAttack;
+                if (dodge && npc_combat_.warn_dodge(*simulation_, npc_actions_, id, at, swing, swing_end,
+                                                    reaction == sim::DefenderReaction::DodgeAttack, fight_clock_)) {
+                    continue;
+                }
                 npc_combat_.interrupt(id);
                 npc_actions_.react(*simulation_, id, at, reaction, nullptr, weapon, false, raw, fight_clock_, melee_rng_);
             }

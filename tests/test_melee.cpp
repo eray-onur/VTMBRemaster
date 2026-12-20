@@ -500,6 +500,124 @@ TEST_CASE("Melee integration: an NPC with a melee weapon fights the player") {
     CHECK(combat.choices(bat) > 3);
 }
 
+TEST_CASE("Melee integration: warned of a blow, an NPC steps back or ducks it, at once or when free, and counters") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    // The player's blows as they call for a dodge: most for none (a step
+    // back), katana_attack_Left_Right2 for ACT_DODGE_DUCK.
+    game::MeleeAttack plain, duck;
+    plain.label = "plain";
+    duck.label = "duck";
+    duck.dodge = "ACT_DODGE_DUCK";
+    struct Run {
+        sim::World world;
+        sim::Player* player = nullptr;
+        game::NpcCombat combat;
+        game::NpcActions actions;
+        std::mt19937 rng{5};
+        sim::EntityId npc = sim::kNoEntity;
+        float t = 0;
+        int blows = 0;
+        Run(const vfs::GameFileSystem& fs, const sim::Rules& rules, const formats::BspFile& bsp, std::string_view name)
+            : world(bsp), combat(fs), actions(fs) {
+            world.set_rules(&rules);
+            world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+            world.start();
+            player = &world.spawn_player();
+            world.advance(0.1);
+            npc = world.find_by_name(name).at(0);
+            world.fire_input(npc, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+            // The player 90 units in front of it, where its counter reaches.
+            const formats::Vec3 at = world.entity(npc)->position();
+            REQUIRE(player->teleport(world, {at[0], at[1] - 90, at[2]}));
+            world.entity(npc)->face(world, -90);
+            player->move(world, {}, 1.0f / 60.0f);
+            combat.provoke(world, npc);
+        }
+        void run(float seconds) {
+            for (int i = 0; i < static_cast<int>(seconds * 60); ++i) {
+                t += 1.0f / 60.0f;
+                world.advance(1.0 / 60.0);
+                blows += static_cast<int>(combat.update(world, actions, *player, t, rng).size());
+                actions.update(world, t);
+            }
+        }
+        std::vector<std::string> lines;
+        void clear() {
+            combat.take_log();
+            lines.clear();
+        }
+        bool logged(std::string_view what) {
+            for (std::string& line : combat.take_log()) {
+                MESSAGE(line);
+                lines.push_back(std::move(line));
+            }
+            return std::any_of(lines.begin(), lines.end(),
+                               [&](const std::string& line) { return line.find(what) != std::string::npos; });
+        }
+    };
+    using Brawl = game::NpcCombat::Brawl;
+
+    SUBCASE("The shovelhead steps back from a blow at once, then counters with its claws, which strike") {
+        Run r(fs, rules, bsp, "sabbat_redshirt_3");
+        r.run(0.2f);
+        REQUIRE(r.combat.fighting(r.npc));
+        r.clear();
+        const formats::Vec3 from = r.player->feet();
+        REQUIRE(r.combat.warn_dodge(r.world, r.actions, r.npc, from, &plain, r.t + 1.0f, true, r.t));
+        CHECK(r.combat.brawl(r.npc) == Brawl::Dodge);
+        REQUIRE(r.actions.playing(r.npc));
+        CHECK(r.actions.playing(r.npc)->sequence.find("stepback") != std::string::npos);
+        // At half its step back, the swing still on: the counter.
+        r.blows = 0;
+        r.run(0.7f);
+        CHECK(r.logged("counters (claws_dodge_attack)"));
+        r.run(0.6f);
+        CHECK(r.blows >= 1);
+    }
+    SUBCASE("A blow calling for a duck is ducked, until its swing is over, and never countered") {
+        Run r(fs, rules, bsp, "sabbat_redshirt_3");
+        r.run(0.2f);
+        r.clear();
+        REQUIRE(r.combat.warn_dodge(r.world, r.actions, r.npc, r.player->feet(), &duck, r.t + 0.6f, true, r.t));
+        CHECK(r.combat.brawl(r.npc) == Brawl::Dodge);
+        REQUIRE(r.actions.playing(r.npc));
+        CHECK(r.actions.playing(r.npc)->sequence.find("duck") != std::string::npos);
+        r.run(0.5f);
+        CHECK(r.combat.brawl(r.npc) == Brawl::Dodge); // The swing goes on.
+        r.run(0.3f);
+        CHECK(r.combat.brawl(r.npc) != Brawl::Dodge);
+        CHECK_FALSE(r.logged("counters"));
+    }
+    SUBCASE("Blocking when warned, it dodges once the block is over; the bat has no counter") {
+        Run r(fs, rules, bsp, "thug_2");
+        r.run(0.2f);
+        REQUIRE(r.combat.fighting(r.npc));
+        r.clear();
+        r.combat.interrupt(r.npc); // (As the viewer's block: its attack cut short.)
+        REQUIRE_FALSE(r.actions.react(r.world, r.npc, r.player->feet(), sim::DefenderReaction::Block, nullptr,
+                                      "baseballbat", false, 3.0f, r.t, r.rng)
+                          .empty());
+        REQUIRE(r.combat.warn_dodge(r.world, r.actions, r.npc, r.player->feet(), &plain, r.t + 1.5f, true, r.t));
+        CHECK(r.combat.brawl(r.npc) != Brawl::Dodge); // A block is not cut into.
+        bool dodged = false;
+        for (int i = 0; i < 60 && !dodged; ++i) {
+            r.run(1.0f / 60.0f);
+            dodged = r.combat.brawl(r.npc) == Brawl::Dodge;
+        }
+        CHECK(dodged);
+        r.run(1.5f);
+        CHECK(r.logged("dodges"));
+        CHECK_FALSE(r.logged("counters")); // baseballbat_dodge_attack has no activity.
+    }
+}
+
 TEST_CASE("Melee integration: an NPC with fists fights the player on sight") {
     const auto dir = test::game_dir();
     if (!dir) {

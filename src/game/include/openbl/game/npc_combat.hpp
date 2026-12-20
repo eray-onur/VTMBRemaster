@@ -464,6 +464,17 @@ public:
     void recoil(sim::World& world, NpcActions& actions, sim::EntityId id, float time);
     // Struck: its attack under way is cut short (its knockback plays).
     void interrupt(sim::EntityId id);
+    // Warned of the player's blow (the troika's notice, vampire.dll
+    // 0x1029fa50, from MeleeRollAndSendNotice), which the roll made then
+    // says it dodges (docs/scripting/melee.md#the-npcs-dodge):
+    // COND_SHOULD_DODGE. Fighting, and doing what a dodge cuts into
+    // (0x1029f940), it dodges now (SCHED_TROIKA_MELEE_DODGE); else at its
+    // next choice. `from`: the attacker's feet; `attack`: the blow's (the
+    // dodge it calls for); `swing_end`: when its swing is over;
+    // `counter`: the roll was a dodge with a counter. False when it is no
+    // fighter hand to hand (its dodge is not this one).
+    bool warn_dodge(sim::World& world, NpcActions& actions, sim::EntityId id, const formats::Vec3& from,
+                    const MeleeAttack* attack, float swing_end, bool counter, float time);
     // It forgets its fight and the player (Brainwipe): as if never provoked.
     void forget(sim::EntityId id) {
         places_.remove(id);
@@ -498,6 +509,7 @@ public:
         WaitAdvance,   // ..._WAIT_FOR_MELEE_ADVANCE: no place; running up to circling distance.
         WaitStill,     // A runner's wait where the others circle: standing facing the player.
         AdvanceNear,   // SCHED_VTZIMISCERUNNER_ADVANCE_ON_POTENTIAL_ENEMY: a runner running near.
+        Dodge,         // SCHED_TROIKA_MELEE_DODGE: stepping back or ducking a blow (a counter is an Attack).
     };
     Brawl brawl(sim::EntityId id) const {
         const auto it = fighters_.find(id);
@@ -554,6 +566,18 @@ private:
         float high_at = -1;   // m_flMeleeHeightDiffTimer: when a player above or below has been so long enough.
         float next_think = 0; // Its conditions are gathered ten times a second.
         bool stepback = false; // COND_SHOULD_STEPBACK.
+        // COND_SHOULD_DODGE (warn_dodge), until then; the blow's attacker's
+        // feet, the dodge its attack calls for, when its swing is over,
+        // whether the roll gave a counter. The dodge under way: ducking
+        // (ACT_DODGE_DUCK), since when, its sequence's length.
+        bool dodge_due = false;
+        float dodge_due_until = 0;
+        formats::Vec3 dodge_from{};
+        std::string dodge_activity;
+        float swing_end = 0;
+        bool counter = false;
+        bool ducking = false;
+        float dodge_started = 0, dodge_length = 1;
         std::string cheer;    // The activity it stands by with.
         bool breaks = false;  // A runner's wait: cut short by an attack it can make.
         std::uint32_t choices = 0;
@@ -710,6 +734,16 @@ private:
     void brawl_act(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
                    sim::Entity& e, float time, float dt);
     void brawl_leave(sim::EntityId id, Fighter& f);
+    // The dodge (npc_brawl.cpp): whether what it plays now is one a dodge
+    // cuts into (0x1029f940); its start (TASK_MELEE_DODGE), false when its
+    // model has no sequence for it; and its run, with the counter
+    // (TASK_MELEE_DODGE_ATTACK). dodge_think is true while the frame is
+    // the dodge's.
+    bool dodge_cuts_in(const sim::World& world, NpcActions& actions, sim::EntityId id, const Fighter& f);
+    bool dodge_start(sim::World& world, NpcActions& actions, sim::EntityId id, Fighter& f, sim::Entity& e,
+                     float time);
+    bool dodge_think(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
+                     sim::Entity& e, float time, float dt);
     // Kicking a prop at the player: looking for one in the way (every 2 s,
     // when `may_look`), running behind it, kicking it. True while the
     // frame is the kick's.
