@@ -241,6 +241,8 @@ bool NpcCombat::choose_foe(sim::World& world, sim::EntityId id, Fighter& f, cons
         f.lost_at = -1;
         f.hunt = Fighter::Hunt::None;
         f.path.clear();
+        f.occluded = {};
+        f.unreachable_at.reset();
         f.fighter.stop();
         if (next != sim::kNoEntity) {
             f.next_look = -1;
@@ -285,6 +287,8 @@ void NpcCombat::join_followers_fights(sim::World& world, float time) {
         f->lost_at = -1;
         f->hunt = Fighter::Hunt::None;
         f->path.clear();
+        f->occluded = {};
+        f->unreachable_at.reset();
         f->next_choose = time + kChooseEvery;
         world.perception().set_fighting(a, true);
         cues_.push_back({a, Cue::Spotted});
@@ -385,6 +389,10 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
         f.projectile_model = item->second.projectile_model;
         f.magazine_size = std::max(item->second.magazine, 0);
         f.magazine = f.magazine_size;
+        const auto share = [&](std::string_view key) { return std::atoi(std::string(e->value(key)).c_str()); };
+        f.occluded_shares = occluded_thresholds(share("percent_occluded_wait"), share("percent_occluded_cover"),
+                                                share("percent_occluded_walk"), share("percent_occluded_flank"),
+                                                share("percent_occluded_chase"));
         return &fighters_.emplace(id, std::move(f)).first->second;
     }
     if (item == rules->item_defs.end() || !sim::melee_item(item->second)) {
@@ -662,6 +670,8 @@ void NpcCombat::provoke(sim::World& world, sim::EntityId id) {
             f->lost_at = -1;
             f->hunt = Fighter::Hunt::None;
             f->path.clear();
+            f->occluded = {};
+            f->unreachable_at.reset();
         }
         f->player_enemy = true;
         f->hostile = true;
@@ -700,6 +710,8 @@ void NpcCombat::provoke(sim::World& world, sim::EntityId id, sim::EntityId by) {
         f->lost_at = -1;
         f->hunt = Fighter::Hunt::None;
         f->path.clear();
+        f->occluded = {};
+        f->unreachable_at.reset();
     }
     f->hostile = true;
     f->next_look = -1;
@@ -1220,6 +1232,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             f.next_look = 0;
             f.lost_at = -1;
             f.hunt = Fighter::Hunt::None;
+            f.occluded = {};
             f.fighter.stop();
             actions.stop(world, id);
             world.perception().set_fighting(id, false);
@@ -1271,12 +1284,17 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             world.squads().report_seen(id, foe.id(), target,
                                        foe.player ? player.velocity() : formats::Vec3{0, 0, 0}, world.time());
             f.known = target;
+            f.known_velocity = foe.player ? player.velocity() : formats::Vec3{0, 0, 0};
             if (f.lost_at >= 0) {
                 log_.push_back(name_of(*e) + " sees " + foe_name + " again");
                 cues_.push_back({id, Cue::Reacquired});
             }
             f.lost_at = -1;
             f.hunt = Fighter::Hunt::None;
+            f.hunt_walks = f.hunt_settles = false;
+            if (f.occluded.plan != Fighter::Occluded::Plan::TakeCover) {
+                f.occluded = {};
+            }
         } else {
             if (f.lost_at < 0) {
                 f.lost_at = time;
@@ -1286,11 +1304,20 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 f.stood = at;
                 f.moved_at = time;
                 log_.push_back(name_of(*e) + " loses sight of " + foe_name);
+                // A gunman chooses what it does then (npc_occluded.cpp); a
+                // fighter hand to hand runs to where it last knew them
+                // (CNPC_VHuman's melee choice, 0x102b6fe0 from 0x10385e40:
+                // SCHED_TROIKA_MELEE_ADVANCE_NR_LKP; the shares are not
+                // asked) once its cover from a player out of reach, which
+                // sight lost does not cut short, is over.
+                if (f.ranged) {
+                    occluded_choose(world, id, f, *e, world.squads().sees(id, foe.id(), world.time()), time, rng);
+                }
             } else if (time - f.lost_at < kFreeKnowledge) {
                 f.known = target;
             } else if (foe.player && a && a->heard_player_at >= 0 && world.time() - a->heard_player_at < 0.5) {
                 f.known = a->heard_from; // A noise of theirs places them anew.
-                if (f.hunt != Fighter::Hunt::Chase) {
+                if (f.hunt != Fighter::Hunt::Chase && f.occluded.plan == Fighter::Occluded::Plan::None) {
                     f.hunt = Fighter::Hunt::Chase;
                     f.path.clear();
                     f.stood = at;
@@ -1300,15 +1327,19 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             // Its squad's memory: seen by a squadmate since it last knew,
             // where and when are the squad's (their true place for 2.5 s
             // after). While its squad sees them (COND_SQUAD_SEE_ENEMY) a
-            // lone hunt is broken off and it runs at them
-            // (SCHED_TROIKA_CHASE_ENEMY_SQUAD, the occluded choice's
-            // pick then; OpenBL's NPCs always chase, docs/scripting/melee.md).
+            // lone hunt is broken off: a gunman chooses anew, by its squad's
+            // variants (npc_occluded.cpp); a fighter hand to hand runs at
+            // them (its ..._MELEE_ADVANCE_NR_LKP again, to where its squad
+            // now knows them).
             if (const sim::SquadEnemy* told = world.squads().recall(id, foe.id())) {
                 const float told_at = time - static_cast<float>(world.time() - told->seen_at);
                 if (told_at > f.lost_at) {
                     f.lost_at = told_at;
                     f.known = told->known;
-                    if (f.hunt != Fighter::Hunt::Chase && world.squads().sees(id, foe.id(), world.time())) {
+                    if (f.ranged && !f.occluded.squad && world.squads().sees(id, foe.id(), world.time())) {
+                        occluded_choose(world, id, f, *e, true, time, rng);
+                    } else if (!f.ranged && f.hunt != Fighter::Hunt::Chase &&
+                               world.squads().sees(id, foe.id(), world.time())) {
                         f.hunt = Fighter::Hunt::Chase;
                         f.path.clear();
                         f.stood = at;
@@ -1331,6 +1362,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 cues_.push_back({id, Cue::Lost});
                 f.next_look = time;
                 f.hunt = Fighter::Hunt::None;
+                f.occluded = {};
                 f.fighter.stop();
                 actions.stop(world, id);
                 world.perception().set_fighting(id, false);
@@ -1422,7 +1454,92 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         if (f.ranged && cover_think(world, actions, foe, id, f, *e, sees, knows, shooting, aim, time, dt, rng, blows)) {
             continue;
         }
-        const bool brawls = knows && !f.ranged && !throwing && !may_throw;
+        // A gunman's hunt is cut short by the player out of reach
+        // (COND_ENEMY_UNREACHABLE): it chooses anew, which is the wait.
+        if (f.ranged && !sees && f.occluded.plan == Fighter::Occluded::Plan::None &&
+            f.hunt != Fighter::Hunt::None && unreachable(f, target, time)) {
+            occluded_choose(world, id, f, *e, world.squads().sees(id, foe.id(), world.time()), time, rng);
+        }
+        // A fighter hand to hand that sees the player and holds them out of
+        // reach (no way led there), as its next choice comes or its run up
+        // fails, leaves the melee and takes cover (CNPC_VHuman's melee
+        // choice, 0x103861dc: LeaveMelee, schedule 0x17,
+        // TAKE_COVER_FROM_ENEMY). *OpenBL's:* a run up whose way is not
+        // found ends at once (the original's falls to its fail schedule,
+        // the idle's combat moves, first). The runners take it too (their
+        // melee choice, 0x103c3310, without leaving the melee). Not the
+        // Chang brothers, whose choice (0x1036d800) has no such line, nor
+        // Andrei's beast, whose class's was not read.
+        const bool covers = !std::string_view(e->classname()).starts_with("npc_VChangBros") &&
+                            e->classname() != "npc_VSabbatLeader";
+        if (!f.ranged && covers && sees && !throwing && !may_throw &&
+            f.occluded.plan == Fighter::Occluded::Plan::None &&
+            (f.brain.doing == Brawl::None || f.brain.doing == Brawl::Advance ||
+             f.brain.doing == Brawl::AdvanceSlow || f.brain.doing == Brawl::WaitAdvance) &&
+            unreachable(f, target, time)) {
+            brawl_leave(id, f);
+            f.brain.doing = Brawl::None;
+            f.occluded.plan = Fighter::Occluded::Plan::TakeCover;
+            f.occluded.until = time + 0.2f;
+            log_.push_back(name_of(*e) + " cannot reach " + foe_name + ": takes cover");
+        }
+        // The player out of sight or reach (npc_occluded.cpp): a gunman's
+        // plan, a fighter's cover.
+        if (occluded_think(world, actions, foe, id, f, *e, sees, time, dt, rng)) {
+            brawl_leave(id, f);
+            continue;
+        }
+        // The hunt's way on, its look about and its wait, wherever it has
+        // got to: on along the way they were going (TASK_WALK_PATH_HUNT,
+        // walking), looking about 3 to 6 s, idling up to a second and
+        // waiting 10 to 30 s; then the schedule again (a gunman chooses
+        // anew). *OpenBL's:* a way on it cannot walk ends where it is.
+        if (!sees && (f.hunt == Fighter::Hunt::On || f.hunt == Fighter::Hunt::Look || f.hunt == Fighter::Hunt::Wait)) {
+            brawl_leave(id, f);
+            if (f.hunt == Fighter::Hunt::On) {
+                const std::string gait = actions.has(world, id, "ACT_WALK_" + f.suffix) ? "ACT_WALK_" + f.suffix : "ACT_WALK";
+                const auto there =
+                    f.hunt_on ? npc_walk_to(world, actions, graph_ ? &*graph_ : nullptr, *e, f.hunt_walk, *f.hunt_on,
+                                            gait, kKnownReach, time, dt)
+                              : std::optional<bool>(true);
+                if (!there || *there || time >= f.hunt_until) {
+                    f.hunt = Fighter::Hunt::Look;
+                    f.hunt_until = time + kLookMin + std::uniform_real_distribution<float>(0, kLookRandom)(rng);
+                    log_.push_back(name_of(*e) + " looks about where " + foe_name + " was");
+                }
+                continue;
+            }
+            if (f.hunt == Fighter::Hunt::Look) {
+                if (!actions.loop(world, id, "ACT_ALERT_FIDGET_AGRO_LOOKAROUND_" + f.suffix, time) &&
+                    !actions.loop(world, id, "ACT_ALERT_FIDGET_AGRO_LOOKAROUND", time) &&
+                    !actions.loop(world, id, "ACT_ALERT_FIDGET_LOOKAROUND", time)) {
+                    actions.loop(world, id, "ACT_IDLE", time);
+                }
+                if (time >= f.hunt_until) {
+                    f.hunt = Fighter::Hunt::Wait;
+                    f.hunt_until = time + std::uniform_real_distribution<float>(0, 1)(rng) + kWaitMin +
+                                   std::uniform_real_distribution<float>(0, kWaitRandom)(rng);
+                }
+            } else {
+                if (!actions.loop(world, id, "ACT_IDLE_" + f.suffix, time)) {
+                    actions.loop(world, id, "ACT_IDLE", time);
+                }
+                if (time >= f.hunt_until) {
+                    if (f.ranged) {
+                        occluded_choose(world, id, f, *e, world.squads().sees(id, foe.id(), world.time()), time, rng);
+                    } else {
+                        f.hunt = Fighter::Hunt::Chase;
+                        f.stood = at;
+                        f.moved_at = time;
+                    }
+                }
+            }
+            continue;
+        }
+        // (Out of sight, a player it holds out of reach is not run at for
+        // the free knowledge's 2.5 s: its run to where it last knew them
+        // finds no way, ..._MELEE_ADVANCE_NR_LKP_FAILED.)
+        const bool brawls = knows && !f.ranged && !throwing && !may_throw && (sees || !unreachable(f, target, time));
         std::optional<float> run_to;
         if (brawls) {
             run_to = brawl_think(world, actions, foe, id, f, *e, time, rng);
@@ -1459,6 +1576,20 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                     f.avoid = {};
                 }
                 f.path = graph_->path(world, id, at, aim, f.avoid.empty() ? nullptr : &f.avoid);
+                if (f.path.empty()) {
+                    // No way there: the player out of reach (RememberUnreachable),
+                    // where they are now.
+                    f.unreachable_at = target;
+                    f.unreachable_until = time + kUnreachableTime;
+                    if (!sees && !f.ranged && f.hunt == Fighter::Hunt::Chase) {
+                        // A fighter's run to where it last knew them fails:
+                        // it looks about where it stands
+                        // (..._MELEE_ADVANCE_NR_LKP_FAILED).
+                        f.hunt = Fighter::Hunt::Look;
+                        f.hunt_until = time + kLookMin + std::uniform_real_distribution<float>(0, kLookRandom)(rng);
+                        log_.push_back(name_of(*e) + " finds no way to where " + foe_name + " was");
+                    }
+                }
                 f.passed.reset();
                 f.next_plan = time + kReplan;
                 f.planned = aim;
@@ -1565,10 +1696,12 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             continue;
         }
         if (distance > reach + 8.0f) {
-            // Running at the player, up to reach.
-            std::string move = "ACT_RUN_" + f.suffix;
+            // Running at the player, up to reach (walking, on a gunman's
+            // walk to where it last knew them, TASK_WALK_PATH).
+            const char* gait = !sees && f.hunt_walks ? "ACT_WALK" : "ACT_RUN";
+            std::string move = std::string(gait) + "_" + f.suffix;
             if (!actions.loop(world, id, move, time)) {
-                move = "ACT_RUN";
+                move = gait;
                 actions.loop(world, id, move, time);
             }
             const float speed = std::max(actions.ground_speed(world, id, move), 20.0f);
@@ -1584,34 +1717,23 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             continue; // Arrived: its next choice is the melee's.
         }
         if (!sees) {
-            // At where it last knew them: it looks about 3 to 6 s, idles up
-            // to a second, waits 10 to 30 s, and looks about again.
-            if (f.hunt != Fighter::Hunt::Look && f.hunt != Fighter::Hunt::Wait) {
-                f.hunt = Fighter::Hunt::Look;
-                f.hunt_until = time + kLookMin + std::uniform_real_distribution<float>(0, kLookRandom)(rng);
-                log_.push_back(name_of(*e) + " looks about where " + foe_name + " was");
+            // At where it last knew them (within 24 units). A walk at them
+            // while its squad saw them (..._CHASE_ENEMY_WALK_SQUAD) ends
+            // there: it chooses anew. Else it goes on along the way they
+            // were going (TASK_GET_DIRECTED_PATH_TO_ENEMY_LKP_RND 2.5 for a
+            // gunman's chase: 1.25 to 2.5 s at their speed when last seen;
+            // _LKP 1.0 for a fighter's, ..._MELEE_ADVANCE_NR_LKP_EXTRAPOLATE),
+            // then looks about.
+            if (f.hunt_settles) {
+                occluded_choose(world, id, f, *e, world.squads().sees(id, foe.id(), world.time()), time, rng);
+                continue;
             }
-            if (f.hunt == Fighter::Hunt::Look) {
-                if (!actions.loop(world, id, "ACT_ALERT_FIDGET_AGRO_LOOKAROUND_" + f.suffix, time) &&
-                    !actions.loop(world, id, "ACT_ALERT_FIDGET_AGRO_LOOKAROUND", time) &&
-                    !actions.loop(world, id, "ACT_ALERT_FIDGET_LOOKAROUND", time)) {
-                    actions.loop(world, id, "ACT_IDLE", time);
-                }
-                if (time >= f.hunt_until) {
-                    f.hunt = Fighter::Hunt::Wait;
-                    f.hunt_until = time + std::uniform_real_distribution<float>(0, 1)(rng) + kWaitMin +
-                                   std::uniform_real_distribution<float>(0, kWaitRandom)(rng);
-                }
-            } else {
-                if (!actions.loop(world, id, "ACT_IDLE_" + f.suffix, time)) {
-                    actions.loop(world, id, "ACT_IDLE", time);
-                }
-                if (time >= f.hunt_until) {
-                    f.hunt = Fighter::Hunt::Chase;
-                    f.stood = at;
-                    f.moved_at = time;
-                }
-            }
+            const float seconds = f.ranged ? std::uniform_real_distribution<float>(1.25f, 2.5f)(rng) : 1.0f;
+            f.hunt_on = graph_ ? graph_->directed_point(world, id, f.known, f.known_velocity, seconds)
+                               : std::optional(f.known);
+            f.hunt_walk = {};
+            f.hunt = Fighter::Hunt::On;
+            f.hunt_until = time + kPlanGiveUp;
             continue;
         }
         if (f.ranged) {

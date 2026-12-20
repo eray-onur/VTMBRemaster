@@ -38,6 +38,7 @@ add_library(openbl_game
     npc_brawl.cpp
     npc_combat.cpp
     npc_cover.cpp
+    npc_occluded.cpp
     npc_reactions.cpp
     options.cpp
     player_body.cpp

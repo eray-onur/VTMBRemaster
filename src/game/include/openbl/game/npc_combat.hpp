@@ -133,6 +133,14 @@ std::string gun_class(std::string_view item, std::string_view anim_prefix);
 // and the min as the defaults).
 int fake_reload_count(const sim::World& world, std::string_view stat_template, std::mt19937& rng);
 
+// What a gunman does with the player out of sight, by its map keys
+// percent_occluded_wait, _cover, _walk, _flank and _chase
+// (docs/scripting/melee.md#out-of-sight-out-of-reach): the troika Spawn's
+// cumulative thresholds of a roll of 0 to 99 (0x102990f3), each share over
+// their sum. Shares adding to nothing (the keys not given) are the
+// defaults, 10, 30, 10, 20 and 30: thresholds 10, 40, 50 and 70.
+std::array<int, 4> occluded_thresholds(int wait, int cover, int walk, int flank, int chase);
+
 // The weapon class a gun's activity falls back on when the model lacks the
 // gun's own: the pistols' PISTOL, the long guns' TWOHANDED (the guns'
 // second activity tables in vampire.dll: the .38's, Glock's, Anaconda's and
@@ -319,6 +327,13 @@ public:
     static constexpr float kReloadCover = 1024.0f; // A reload's cover is looked for this near (CoverRadius).
     static constexpr float kReloadRun = 10.0f;     // OpenBL's: the run to it given up after this.
     static constexpr float kCoverGiveUp = 10.0f;   // OpenBL's: seconds it tries to get there.
+
+    // The player out of sight or reach (docs/scripting/melee.md#out-of-sight-out-of-reach).
+    static constexpr float kUnreachableTime = 3.0f;   // RememberUnreachable holds this long,
+    static constexpr float kUnreachableMove = 120.0f; // or until the player moves this far.
+    static constexpr float kOccludedCoverReach = 1024.0f; // CoverRadius (0x101a6c20).
+    static constexpr float kStepBackPace = 40.0f;     // A step back's units a second (inferred).
+    static constexpr float kPlanGiveUp = 10.0f;       // OpenBL's: a walk to a spot given up after this.
 
     // The Chang brothers' energy balls (docs/scripting/melee.md#npcs-throwing):
     // each leaves the hand up at 45 degrees at 800 units a second, is
@@ -611,8 +626,35 @@ private:
         // World time it last gave up a hunt: its squad's older news of the
         // player does not set it on them again.
         double gave_up_at = -1;
-        enum class Hunt { None, Chase, Look, Wait } hunt = Hunt::None;
+        // The hunt: running (walking) to where it last knew them, on along
+        // the way they were going (On), looking about, waiting.
+        enum class Hunt { None, Chase, On, Look, Wait } hunt = Hunt::None;
         float hunt_until = 0;
+        bool hunt_walks = false;              // SCHED_TROIKA_CHASE_ENEMY_LKP_WALK: walking, not running.
+        bool hunt_settles = false;            // ..._WALK_SQUAD: it ends where it gets to, and chooses anew.
+        formats::Vec3 known_velocity{};       // The player's when last seen (where they were going).
+        std::optional<formats::Vec3> hunt_on; // Where the way on ends.
+        NpcWalk hunt_walk;
+        // The player out of reach (COND_ENEMY_UNREACHABLE: RememberUnreachable,
+        // IsUnreachable 0x102741e0): no way led there, and they have not
+        // moved kUnreachableMove from where they were then, for
+        // kUnreachableTime at most.
+        std::optional<formats::Vec3> unreachable_at;
+        float unreachable_until = 0;
+        // A gunman with the player out of sight (npc_occluded.cpp): its
+        // thresholds (occluded_thresholds) and what it chose: the wait,
+        // cover, the flank (the walk and the chase are the hunt's), or a
+        // fighter's cover from a player out of reach.
+        std::array<int, 4> occluded_shares{10, 40, 50, 70};
+        struct Occluded {
+            enum class Plan { None, Wait, Cover, Flank, TakeCover } plan = Plan::None;
+            bool squad = false; // Its squad's variant (chosen while the squad saw the player).
+            int step = 0;
+            float until = 0;
+            std::optional<formats::Vec3> spot;
+            NpcWalk walk;
+        };
+        Occluded occluded;
         formats::Vec3 stood{}; // Its progress: where it last moved from, and when.
         float moved_at = 0;
         formats::Vec3 planned{};              // What the way was looked for to.
@@ -680,6 +722,17 @@ private:
     bool cover_think(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
                      sim::Entity& e, bool sees, bool knows, bool can_shoot, const formats::Vec3& aim, float time,
                      float dt, std::mt19937& rng, std::vector<NpcBlow>& blows);
+    // The player out of sight or out of reach (npc_occluded.cpp).
+    // occluded_choose: a gunman's choice (the occluded selector,
+    // 0x102b8320), which sets its plan or the hunt. occluded_think: the
+    // plan under way; true while the frame is its.
+    void occluded_choose(sim::World& world, sim::EntityId id, Fighter& f, const sim::Entity& e, bool squad_sees,
+                         float time, std::mt19937& rng);
+    bool occluded_think(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
+                        sim::Entity& e, bool sees, float time, float dt, std::mt19937& rng);
+    // Whether it holds the player out of reach now (forgetting it once
+    // that no longer holds).
+    bool unreachable(Fighter& f, const formats::Vec3& feet, float time) const;
     // The hint it would take now; kNoEntity if none.
     // A gunman's reload in the open (npc_cover.cpp): true while it runs
     // to cover for it or plays it.

@@ -72,7 +72,7 @@ What each controller does with it:
   - The player, or an NPC it hates, is a foe candidate once its squad remembers them, however far off.
   - It reports what it sees.
   - Not seeing its foe, it takes the squad's newer news of where they are.
-  - While its squad sees them, it gives up a lone search and chases (OpenBL's fighters always chase, see [melee](melee.md)).
+  - While its squad sees them, a lone search is cut short: a fighter hand to hand runs at them, and a gunman chooses anew by its squad's variants ([melee](melee.md#out-of-sight-out-of-reach)).
   - Once it has given up a hunt, only news newer than that brings it back.
 - **The second Tzimisce creation** (`game::TzimisceHeadClaw`):
   - It reports what it sees and where the player is when they strike it.

@@ -810,6 +810,138 @@ TEST_CASE("Melee integration: an NPC that loses sight of the player hunts where 
     CHECK(combat.fighting(thug));
 }
 
+TEST_CASE("Out of sight: the shares a gunman's percent_occluded keys make") {
+    // Spawn's thresholds (0x102990f3): each share over their sum, added up.
+    CHECK(game::occluded_thresholds(10, 30, 10, 20, 30) == std::array<int, 4>{10, 40, 50, 70});
+    CHECK(game::occluded_thresholds(0, 0, 0, 0, 100) == std::array<int, 4>{0, 0, 0, 0});
+    CHECK(game::occluded_thresholds(100, 0, 0, 0, 0) == std::array<int, 4>{100, 100, 100, 100});
+    CHECK(game::occluded_thresholds(1, 1, 1, 1, 0) == std::array<int, 4>{25, 50, 75, 100});
+    CHECK(game::occluded_thresholds(1, 1, 1, 0, 0) == std::array<int, 4>{33, 66, 99, 99});
+    // None given (or adding to nothing): the defaults, 10, 30, 10, 20, 30.
+    CHECK(game::occluded_thresholds(0, 0, 0, 0, 0) == std::array<int, 4>{10, 40, 50, 70});
+}
+
+TEST_CASE("Melee integration: a gunman that loses sight of the player waits, takes cover, walks, flanks or runs") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_warehouse_1.bsp"));
+    const auto graph = game::NavGraph::load(fs, "sm_warehouse_1");
+    REQUIRE(graph);
+    struct Case {
+        const char* key;
+        bool squad;                     // In his squad, whose memory still holds his own sighting (0.2 s).
+        std::vector<std::string> lines; // One of these is what he does.
+    };
+    const std::string squad = " (its squad sees the player)";
+    const std::vector<Case> cases = {
+        {"percent_occluded_wait", false, {" waits for the player to show"}},
+        {"percent_occluded_cover", false, {" takes cover from where the player was"}},
+        {"percent_occluded_walk", false, {" walks to where the player was"}},
+        {"percent_occluded_flank", false, {" flanks the player", " finds no way round: runs to where the player was"}},
+        {"percent_occluded_chase", false, {" runs to where the player was"}},
+        // His squad seeing them: its variants (..._WAIT_FOR_OCCLUDED_ENEMY_SQUAD,
+        // _COVER_FROM_OCCLUDED_ENEMY_SQUAD, _CHASE_ENEMY_WALK_SQUAD, and
+        // _CHASE_ENEMY_SQUAD for the flank and the chase alike).
+        {"percent_occluded_wait", true, {" waits for the player to show" + squad}},
+        {"percent_occluded_cover", true, {" takes cover from where the player was" + squad}},
+        {"percent_occluded_walk", true, {" walks at the player" + squad}},
+        {"percent_occluded_flank", true, {" runs at the player" + squad}},
+        {"percent_occluded_chase", true, {" runs at the player" + squad}},
+    };
+    for (const Case& c : cases) {
+        CAPTURE(c.key);
+        CAPTURE(c.squad);
+        sim::World world(bsp);
+        world.set_rules(&rules);
+        world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+        world.start();
+        sim::Player& player = world.spawn_player();
+        world.advance(0.1);
+        const sim::EntityId thug = world.find_by_name("thug_outback").at(0);
+        sim::Entity& e = *world.entity(thug);
+        REQUIRE(world.squads().same_squad(thug, thug));
+        if (!c.squad) {
+            world.squads().leave(thug);
+        }
+        // thug_outback with a .38 and this share alone.
+        e.set_value("additionalequipment", "item_w_thirtyeight");
+        for (const char* key : {"percent_occluded_wait", "percent_occluded_cover", "percent_occluded_walk",
+                                "percent_occluded_flank", "percent_occluded_chase"}) {
+            e.set_value(key, std::string_view(key) == c.key ? "100" : "0");
+        }
+        game::NpcCombat combat(fs);
+        combat.reset(graph);
+        game::NpcActions actions(fs);
+        std::mt19937 rng(7);
+        REQUIRE(combat.armed(world, thug));
+        world.fire_input(thug, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+        const formats::Vec3 at = e.position();
+        bool seen = false;
+        for (const float yaw : {0.0f, 90.0f, 180.0f, 270.0f}) {
+            const float r = yaw / 57.29578f;
+            const formats::Vec3 to{at[0] + 150.0f * std::cos(r), at[1] + 150.0f * std::sin(r), at[2]};
+            const sim::Trace clear = world.trace({at[0], at[1], at[2] + 64}, {to[0], to[1], to[2] + 64}, {0, 0, 0},
+                                                 {0, 0, 0}, sim::contents::Solid, thug);
+            if (clear.fraction == 1.0f && player.teleport(world, to)) {
+                e.set_value("angles", "0 " + std::to_string(yaw) + " 0");
+                seen = true;
+                break;
+            }
+        }
+        REQUIRE(seen);
+        const auto run = [&](float seconds) {
+            for (int i = 0; i < static_cast<int>(seconds * 60); ++i) {
+                world.advance(1.0 / 60.0);
+                combat.update(world, actions, player, static_cast<float>(world.time()), rng);
+                actions.update(world, static_cast<float>(world.time()));
+            }
+        };
+        player.move(world, {}, 1.0f / 60.0f);
+        run(2.0f);
+        REQUIRE(combat.fighting(thug));
+        combat.take_log();
+        // Gone far off, out of his sight: what his share has him do.
+        bool away = false;
+        for (const formats::Vec3& n : graph->nodes()) {
+            const formats::Vec3 here = e.position();
+            if (std::hypot(n[0] - here[0], n[1] - here[1]) < 700 || game::NavGraph::clear(world, thug, here, n)) {
+                continue;
+            }
+            if (player.teleport(world, {n[0], n[1], n[2] + 8})) {
+                away = true;
+                break;
+            }
+        }
+        REQUIRE(away);
+        const formats::Vec3 left = e.position();
+        run(4.0f);
+        const auto log = combat.take_log();
+        REQUIRE_FALSE(log.empty());
+        CHECK(log.front().ends_with(" loses sight of the player"));
+        const bool did = std::any_of(log.begin(), log.end(), [&](const std::string& line) {
+            return std::any_of(c.lines.begin(), c.lines.end(), [&](const std::string& l) { return line.ends_with(l); });
+        });
+        CHECK(did);
+        for (const std::string& line : log) {
+            MESSAGE(line);
+        }
+        const formats::Vec3 now = e.position();
+        const float moved = std::hypot(now[0] - left[0], now[1] - left[1]);
+        MESSAGE("moved " << moved << " units in 4 s");
+        if (std::string_view(c.key) == "percent_occluded_wait") {
+            CHECK(moved < 8.0f); // Idling and looking about where he stood.
+        } else if (std::string_view(c.key) != "percent_occluded_cover") {
+            CHECK(moved > 40.0f);
+        }
+        CHECK(combat.hunting(thug));
+    }
+}
+
 TEST_CASE("Melee integration: an NPC finds its way to the player by the node graph") {
     const auto dir = test::game_dir();
     if (!dir) {
@@ -2363,4 +2495,56 @@ TEST_CASE("Melee integration: a ragdoll made past its joints' limits lies where 
         const formats::Vec3 end = ragdoll->centre();
         CHECK(std::hypot(end[0] - start[0], end[1] - start[1]) < 8.0f);
     }
+}
+
+
+TEST_CASE("Melee integration: a fighter that sees the player but cannot reach them takes cover") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_warehouse_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    world.load_prop_collision(fs);
+    sim::Player& player = world.spawn_player();
+    world.advance(0.1);
+    game::NpcCombat combat(fs);
+    combat.reset(game::NavGraph::load(fs, "sm_warehouse_1"));
+    game::NpcActions actions(fs);
+    std::mt19937 rng(7);
+    const sim::EntityId thug = world.find_by_name("thug_outback").at(0);
+    REQUIRE(combat.armed(world, thug));
+    world.fire_input(thug, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+    // The player up on a ledge 214 units over him, 149 off, in his sight,
+    // where no way of the graph leads.
+    REQUIRE(player.teleport(world, {514, 1764, -104}));
+    const formats::Vec3 at = world.entity(thug)->position();
+    world.entity(thug)->face(world, std::atan2(1764 - at[1], 514 - at[0]) * 57.29578f);
+    const auto run = [&](float seconds) {
+        for (int i = 0; i < static_cast<int>(seconds * 60); ++i) {
+            world.advance(1.0 / 60.0);
+            combat.update(world, actions, player, static_cast<float>(world.time()), rng);
+            actions.update(world, static_cast<float>(world.time()));
+        }
+    };
+    run(6.0f);
+    REQUIRE(combat.fighting(thug));
+    const auto log = combat.take_log();
+    for (const std::string& line : log) {
+        MESSAGE(line);
+    }
+    CHECK(std::any_of(log.begin(), log.end(),
+                      [](const std::string& line) { return line.ends_with(" cannot reach the player: takes cover"); }));
+    // Where he ends up, the player's eyes do not see his.
+    const formats::Vec3 now = world.entity(thug)->position();
+    const sim::Trace seen = world.trace(player.eye(), {now[0], now[1], now[2] + 64}, {0, 0, 0}, {0, 0, 0},
+                                        sim::contents::Solid | sim::contents::Moveable, thug);
+    MESSAGE("he went " << std::hypot(now[0] - at[0], now[1] - at[1]) << " units");
+    CHECK(seen.fraction < 1.0f);
 }
