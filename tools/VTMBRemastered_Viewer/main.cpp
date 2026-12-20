@@ -4498,12 +4498,18 @@ private:
             // attacker recoils.
             const auto item = me->rules().item_defs.find(e->value("additionalequipment"));
             const std::string weapon = item != me->rules().item_defs.end() ? item->second.anim_prefix : std::string();
-            // (Warned as the swing began, it is dodging or blocking already.)
-            const std::string played =
-                warned || ming || tentacle
-                    ? std::string()
-                    : npc_actions_.react(*simulation_, id, player.feet(), reaction, reactions, weapon, false,
-                                         raw_attack, fight_clock_, melee_rng_);
+            // A fighter blocks it now, dodged or blocked (vt+0x4f8: its
+            // block, heavy on a staggering one, then a counter). Others
+            // warned as the swing began are dodging or blocking already;
+            // not warned, they play it now (OpenBL's).
+            std::string played;
+            if (ming || tentacle) {
+            } else if (npc_combat_.blocked(*simulation_, npc_actions_, id, player.feet(), reaction, fight_clock_)) {
+                played = "its block";
+            } else if (!warned) {
+                played = npc_actions_.react(*simulation_, id, player.feet(), reaction, reactions, weapon, false,
+                                            raw_attack, fight_clock_, melee_rng_);
+            }
             std::cout << ", " << kReactions[static_cast<int>(reaction)] << (played.empty() ? "" : " (" + played + ")");
             const sim::AttackerReaction recoil = sim::attacker_reaction(me->rules().health, roll.margin());
             if (recoil != sim::AttackerReaction::Hit && !fighter_.current()->blocked.empty()) {
@@ -9842,8 +9848,8 @@ private:
                 const std::string weapon = item != me->rules().item_defs.end() ? item->second.anim_prefix : std::string();
                 const float raw = static_cast<float>(me->trait(melee_weapon_.feat).value_or(0));
                 npc_combat_.provoke(*simulation_, id);
-                // A dodge is the fighter's own (its notice: now, or at its
-                // next choice, and its counter); a block plays now.
+                // A dodge or a block is the fighter's own (its notice: the
+                // dodge now or at its next choice, the guard at its next).
                 // (The swing's end on the world's clock as on the
                 // player's: off under Celerity.)
                 const game::MeleeAttack* swing = fighter_.current();
@@ -9853,6 +9859,10 @@ private:
                     reaction == sim::DefenderReaction::Dodge || reaction == sim::DefenderReaction::DodgeAttack;
                 if (dodge && npc_combat_.warn_dodge(*simulation_, npc_actions_, id, at, swing, swing_end,
                                                     reaction == sim::DefenderReaction::DodgeAttack, fight_clock_)) {
+                    continue;
+                }
+                const float swing_start = fight_clock_ - (swing ? player_clock_ - fighter_.started() : 0.0f);
+                if (!dodge && npc_combat_.warn_block(*simulation_, id, at, swing, swing_start, swing_end, fight_clock_)) {
                     continue;
                 }
                 npc_combat_.interrupt(id);

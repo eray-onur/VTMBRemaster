@@ -378,6 +378,8 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
     case Brawl::Attack:   // Played out: here only once it is.
     case Brawl::Stepback:
     case Brawl::Dodge:
+    case Brawl::Guard:
+    case Brawl::Block:
         over = true;
         break;
     case Brawl::Idle:
@@ -445,6 +447,11 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
         over = flat <= b.tolerance + 8.0f || time >= b.until;
         break;
     }
+    // COND_SHOULD_BLOCK interrupts the melee's idles, advances and waits
+    // (their schedules' interrupts), as its conditions are gathered.
+    if (think && b.block_due && b.doing != Brawl::AdvanceNear) {
+        over = true;
+    }
     const auto running = [&]() -> std::optional<float> {
         return b.doing == Brawl::Advance || b.doing == Brawl::WaitAdvance || b.doing == Brawl::AdvanceNear
                    ? std::optional(b.tolerance)
@@ -474,6 +481,7 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
     // The next choice (SelectScheduleMeleeCombat).
     const Brawl was = b.doing;
     ++b.choices;
+    b.countering = false;
     b.blocked = false;
     b.chose_in = static_cast<int>(cond);
     const auto begin = [&](Brawl doing, std::string_view what) {
@@ -584,12 +592,19 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
         }
         return running();
     }
-    // COND_SHOULD_DODGE: warned of a blow while busy, the dodge now.
+    // COND_SHOULD_DODGE: warned of a blow while busy, the dodge now;
+    // COND_SHOULD_BLOCK, the guard.
     if (b.dodge_due) {
         if (time <= b.dodge_due_until && dodge_start(world, actions, id, f, e, time)) {
             return std::nullopt;
         }
         b.dodge_due = false;
+    }
+    if (b.block_due) {
+        if (time <= b.block_due_until && guard_start(world, actions, id, f, e, time)) {
+            return std::nullopt;
+        }
+        b.block_due = false;
     }
     if (b.stepback && !stepback.empty() && actions.play(world, id, {stepback}, time)) {
         b.last_stepback = time;
@@ -825,21 +840,59 @@ bool NpcCombat::dodge_start(sim::World& world, NpcActions& actions, sim::EntityI
     return true;
 }
 
+bool NpcCombat::counter_start(sim::World& world, NpcActions& actions, sim::EntityId id, Fighter& f,
+                              sim::Entity& e, float time) {
+    // TASK_MELEE_DODGE_ATTACK (0x102a733f): ACT_DODGE_ATTACK in its
+    // weapon's form, facing the enemy, an attack of its own whose hits
+    // strike. (OpenBL: none without one with hits.)
+    Brain& b = f.brain;
+    const MeleeAttack* attack = f.moves.reaction("ACT_DODGE_ATTACK");
+    if (!attack || attack->hits.empty()) {
+        return false;
+    }
+    f.fighter.start(*attack, time);
+    actions.play(world, id, {attack->label}, time);
+    // (OpenBL's: the attack's sounds, as an attack of its own.)
+    if (!sim::play_item_sound(world, e.value("additionalequipment"), "attack_npc", id)) {
+        sim::play_item_sound(world, e.value("additionalequipment"), "swish", id);
+    }
+    b.last_attack = time;
+    b.doing = Brawl::Attack;
+    b.countering = true;
+    log_.push_back(name_of(e) + " counters (" + attack->label + ")");
+    return true;
+}
+
+bool NpcCombat::guard_start(sim::World& world, NpcActions& actions, sim::EntityId id, Fighter& f, sim::Entity& e,
+                            float time) {
+    // TASK_STOP_MOVING, TASK_MELEE_PREBLOCK (CNPC_VHuman's start,
+    // 0x1038498d): ACT_PREBLOCK in its weapon's form, turned to the
+    // attacker.
+    Brain& b = f.brain;
+    b.block_due = false;
+    const std::string name = first_of(world, actions, id, activity_chain("ACT_PREBLOCK", f.suffix));
+    if (name.empty()) {
+        return false;
+    }
+    f.fighter.stop();
+    const formats::Vec3 at = e.position();
+    e.face(world, std::atan2(b.dodge_from[1] - at[1], b.dodge_from[0] - at[0]) * kDegrees);
+    if (!actions.play(world, id, {name}, time)) {
+        return false;
+    }
+    b.doing = Brawl::Guard;
+    log_.push_back(name_of(e) + " raises its guard (" + name + ")");
+    return true;
+}
+
 bool NpcCombat::dodge_think(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
                             sim::Entity& e, float time, float dt) {
     Brain& b = f.brain;
-    if (b.doing != Brawl::Dodge) {
+    if (b.doing != Brawl::Dodge && b.doing != Brawl::Guard && b.doing != Brawl::Block) {
         return false;
     }
-    // CNPC_VHuman's run of TASK_MELEE_DODGE (0x10384b40): facing the enemy
-    // throughout. Ducking, it ends with the blow's swing
-    // (IsMeleeSwingOver); else at half its sequence while the attacker's
-    // roll against it stands (GetMeleeDiceRolls; OpenBL: until the swing
-    // is over), at its end when not. Then, the roll a dodge with a
-    // counter and its model with ACT_DODGE_ATTACK in its weapon's form,
-    // the counter (TASK_MELEE_DODGE_ATTACK, 0x102a733f): an attack of its
-    // own, facing the enemy, whose hits strike. Else the schedule fails
-    // into the melee's idle (OpenBL: its next choice). Never after a duck.
+    // Each faces the enemy throughout (their runs, 0x10384b40, 0x10384cd8,
+    // 0x10384c4e).
     const formats::Vec3 at = e.position(), target = foe.feet();
     const float want = std::atan2(target[1] - at[1], target[0] - at[0]) * kDegrees;
     const float turn = std::clamp(std::remainder(want - e.yaw(), 360.0f), -360.0f * dt, 360.0f * dt);
@@ -847,23 +900,42 @@ bool NpcCombat::dodge_think(sim::World& world, NpcActions& actions, const Foe& f
         e.face(world, e.yaw() + turn);
     }
     const bool swing_on = time < b.swing_end;
-    const float cycle = (time - b.dodge_started) / b.dodge_length;
-    const bool done = b.ducking ? !swing_on : cycle >= (swing_on ? 0.5f : 1.0f) || !actions.reacting(id);
-    if (!done) {
-        return true;
-    }
-    const bool counter = !b.ducking && swing_on && b.counter;
-    const MeleeAttack* attack = counter ? f.moves.reaction("ACT_DODGE_ATTACK") : nullptr;
-    if (attack && !attack->hits.empty()) {
-        f.fighter.start(*attack, time);
-        actions.play(world, id, {attack->label}, time);
-        // (OpenBL's: the attack's sounds, as an attack of its own.)
-        if (!sim::play_item_sound(world, e.value("additionalequipment"), "attack_npc", id)) {
-            sim::play_item_sound(world, e.value("additionalequipment"), "swish", id);
+    bool counter = false;
+    if (b.doing == Brawl::Dodge) {
+        // CNPC_VHuman's run of TASK_MELEE_DODGE (0x10384b40). Ducking, it
+        // ends with the blow's swing (IsMeleeSwingOver); else at half its
+        // sequence while the attacker's roll against it stands
+        // (GetMeleeDiceRolls; OpenBL: until the swing is over), at its end
+        // when not. Then, the roll a dodge with a counter, the counter;
+        // else the schedule fails into the melee's idle (OpenBL: its next
+        // choice). Never after a duck.
+        const float cycle = (time - b.dodge_started) / b.dodge_length;
+        const bool done = b.ducking ? !swing_on : cycle >= (swing_on ? 0.5f : 1.0f) || !actions.reacting(id);
+        if (!done) {
+            return true;
         }
-        b.last_attack = time;
-        b.doing = Brawl::Attack;
-        log_.push_back(name_of(e) + " counters (" + attack->label + ")");
+        counter = !b.ducking && swing_on && b.counter;
+    } else if (b.doing == Brawl::Guard) {
+        // TASK_MELEE_PREBLOCK's run (0x10384cd8): held until the attacker's
+        // swing has reached each of its hit windows (or is over: no
+        // attacker's swing).
+        const float length = b.swing_end - b.swing_start;
+        const float cycle = length > 0.0f ? (time - b.swing_start) / length : 1.0f;
+        if (swing_on && cycle < b.guard_until_cycle) {
+            return true;
+        }
+        b.doing = Brawl::None;
+        return false; // Its next choice; the guard plays on until then.
+    } else {
+        // TASK_MELEE_BLOCK, _BLOCK_HEAVY's run (0x10384c4e): until its
+        // sequence ends, or 0.3 s after it began (+0x1564). After a heavy
+        // block, the counter.
+        if (time < b.block_until && actions.reacting(id)) {
+            return true;
+        }
+        counter = b.heavy;
+    }
+    if (counter && counter_start(world, actions, id, f, e, time)) {
         return true;
     }
     actions.stop(world, id);
@@ -893,6 +965,66 @@ bool NpcCombat::warn_dodge(sim::World& world, NpcActions& actions, sim::EntityId
     if (dodge_cuts_in(world, actions, id, f)) {
         dodge_start(world, actions, id, f, *e, time);
     }
+    return true;
+}
+
+
+bool NpcCombat::warn_block(sim::World& world, sim::EntityId id, const formats::Vec3& from, const MeleeAttack* attack,
+                           float swing_start, float swing_end, float time) {
+    const auto it = fighters_.find(id);
+    if (it == fighters_.end() || it->second.ranged || !world.entity(id)) {
+        return false;
+    }
+    Brain& b = it->second.brain;
+    // The notice (0x1029fa50): able to block (vt+0x510, the troika's
+    // always), COND_SHOULD_BLOCK; no schedule now. *OpenBL's:* it lapses
+    // after a second.
+    b.block_due = true;
+    b.block_due_until = time + 1.0f;
+    b.dodge_from = from;
+    b.swing_start = swing_start;
+    b.swing_end = swing_end;
+    b.guard_until_cycle = 0.0f;
+    if (attack) {
+        for (const MeleeHitWindow& h : attack->hits) {
+            b.guard_until_cycle = std::max(b.guard_until_cycle, h.start);
+        }
+    }
+    return true;
+}
+
+bool NpcCombat::blocked(sim::World& world, NpcActions& actions, sim::EntityId id, const formats::Vec3& from,
+                        sim::DefenderReaction reaction, float time) {
+    const auto it = fighters_.find(id);
+    sim::Entity* e = world.entity(id);
+    if (it == fighters_.end() || it->second.ranged || !e || !fighting(id)) {
+        return false;
+    }
+    Fighter& f = it->second;
+    Brain& b = f.brain;
+    // vt+0x4f8 (0x1029fcf0): fighting (0x1028a190), the block now, heavy on
+    // a staggering block (the roll's reaction 3); it lasts until 0.3 s
+    // on (+0x1564). TASK_STOP_MOVING, TASK_MELEE_BLOCK (ACT_BLOCK,
+    // 0x10384966) or TASK_MELEE_BLOCK_HEAVY (ACT_BLOCK_HEAVY, 0x10384978),
+    // in its weapon's form. Its model without it: the schedule fails
+    // (OpenBL: nothing).
+    const bool heavy = reaction == sim::DefenderReaction::BlockStagger;
+    const std::string name =
+        first_of(world, actions, id, activity_chain(heavy ? "ACT_BLOCK_HEAVY" : "ACT_BLOCK", f.suffix));
+    if (name.empty()) {
+        return false;
+    }
+    f.fighter.stop();
+    b.dodge_due = b.block_due = false;
+    const formats::Vec3 at = e->position();
+    e->face(world, std::atan2(from[1] - at[1], from[0] - at[0]) * kDegrees);
+    if (!actions.play(world, id, {name}, time)) {
+        return false;
+    }
+    b.block_until = time + 0.3f;
+    b.heavy = heavy;
+    b.doing = Brawl::Block;
+    log_.push_back(name_of(*e) + (heavy ? " blocks heavily (" : " blocks (") + name + ")");
     return true;
 }
 

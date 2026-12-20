@@ -500,7 +500,7 @@ TEST_CASE("Melee integration: an NPC with a melee weapon fights the player") {
     CHECK(combat.choices(bat) > 3);
 }
 
-TEST_CASE("Melee integration: warned of a blow, an NPC steps back or ducks it, at once or when free, and counters") {
+TEST_CASE("Melee integration: warned of a blow, an NPC dodges it or raises its guard, blocks it, and counters") {
     const auto dir = test::game_dir();
     if (!dir) {
         MESSAGE("OPENBL_GAME_DIR not set; skipping");
@@ -615,6 +615,62 @@ TEST_CASE("Melee integration: warned of a blow, an NPC steps back or ducks it, a
         r.run(1.5f);
         CHECK(r.logged("dodges"));
         CHECK_FALSE(r.logged("counters")); // baseballbat_dodge_attack has no activity.
+    }
+    // A blow whose hit windows open at 0.2 and 0.4 of its swing.
+    game::MeleeAttack swing;
+    swing.label = "swing";
+    swing.hits.resize(2);
+    swing.hits[0].start = 0.2f;
+    swing.hits[1].start = 0.4f;
+    SUBCASE("Warned of a blow it blocks, it raises its guard until the blow's hit windows open") {
+        Run r(fs, rules, bsp, "sabbat_redshirt_3");
+        r.run(0.2f);
+        REQUIRE(r.combat.fighting(r.npc));
+        r.clear();
+        REQUIRE(r.combat.warn_block(r.world, r.npc, r.player->feet(), &swing, r.t, r.t + 1.0f, r.t));
+        // Within a tenth of a second (COND_SHOULD_BLOCK cuts short what it does).
+        bool guard = false;
+        for (int i = 0; i < 12 && !guard; ++i) {
+            r.run(1.0f / 60.0f);
+            guard = r.combat.brawl(r.npc) == Brawl::Guard;
+        }
+        REQUIRE(guard);
+        REQUIRE(r.actions.playing(r.npc));
+        CHECK(r.actions.playing(r.npc)->sequence.find("preblock") != std::string::npos);
+        const float raised = r.t;
+        while (r.combat.brawl(r.npc) == Brawl::Guard && r.t < raised + 2.0f) {
+            r.run(1.0f / 60.0f);
+        }
+        // Held to 0.4 of the swing, which began just before it was raised.
+        CHECK(r.t - raised == doctest::Approx(0.4f).epsilon(0.3));
+        CHECK(r.logged("raises its guard"));
+    }
+    SUBCASE("A blow it avoids reaching it, it blocks; a staggering block is heavy, then it counters") {
+        Run r(fs, rules, bsp, "sabbat_redshirt_3");
+        r.run(0.2f);
+        r.clear();
+        REQUIRE(r.combat.blocked(r.world, r.actions, r.npc, r.player->feet(), sim::DefenderReaction::Block, r.t));
+        CHECK(r.combat.brawl(r.npc) == Brawl::Block);
+        r.run(0.35f); // 0.3 s at the most.
+        CHECK(r.combat.brawl(r.npc) != Brawl::Block);
+        CHECK(r.logged("blocks (ACT_BLOCK_CLAWS)"));
+        CHECK_FALSE(r.logged("counters"));
+        r.clear();
+        r.run(1.5f);
+        r.clear();
+        REQUIRE(r.combat.blocked(r.world, r.actions, r.npc, r.player->feet(), sim::DefenderReaction::BlockStagger, r.t));
+        r.run(0.35f);
+        CHECK(r.logged("blocks heavily"));
+        CHECK(r.logged("counters (claws_dodge_attack)"));
+    }
+    SUBCASE("Dodging, the blow still reaching it is blocked") {
+        Run r(fs, rules, bsp, "sabbat_redshirt_3");
+        r.run(0.2f);
+        REQUIRE(r.combat.warn_dodge(r.world, r.actions, r.npc, r.player->feet(), &plain, r.t + 1.0f, true, r.t));
+        CHECK(r.combat.brawl(r.npc) == Brawl::Dodge);
+        r.run(0.2f);
+        REQUIRE(r.combat.blocked(r.world, r.actions, r.npc, r.player->feet(), sim::DefenderReaction::DodgeAttack, r.t));
+        CHECK(r.combat.brawl(r.npc) == Brawl::Block);
     }
 }
 

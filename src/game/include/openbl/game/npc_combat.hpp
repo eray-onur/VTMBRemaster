@@ -475,6 +475,20 @@ public:
     // fighter hand to hand (its dodge is not this one).
     bool warn_dodge(sim::World& world, NpcActions& actions, sim::EntityId id, const formats::Vec3& from,
                     const MeleeAttack* attack, float swing_end, bool counter, float time);
+    // The same notice for a block (COND_SHOULD_BLOCK): its guard
+    // (SCHED_TROIKA_MELEE_PREBLOCK) at its next choice, which the
+    // condition brings within a tenth of a second from most of what it
+    // does. `swing_start`, `swing_end`: the blow's swing (its hit windows
+    // in between end the guard). False when it is no fighter hand to hand.
+    bool warn_block(sim::World& world, sim::EntityId id, const formats::Vec3& from, const MeleeAttack* attack,
+                    float swing_start, float swing_end, float time);
+    // A blow it avoids reaching it (the troika's vt+0x4f8, 0x1029fcf0,
+    // from the melee damage, 0x10257c97, for a dodge as for a block):
+    // fighting, it blocks now (SCHED_TROIKA_MELEE_BLOCK), heavily on a
+    // staggering block (..._BLOCK_HEAVY, then its counter). False when it
+    // does not (no fighter, not fighting).
+    bool blocked(sim::World& world, NpcActions& actions, sim::EntityId id, const formats::Vec3& from,
+                 sim::DefenderReaction reaction, float time);
     // It forgets its fight and the player (Brainwipe): as if never provoked.
     void forget(sim::EntityId id) {
         places_.remove(id);
@@ -510,6 +524,8 @@ public:
         WaitStill,     // A runner's wait where the others circle: standing facing the player.
         AdvanceNear,   // SCHED_VTZIMISCERUNNER_ADVANCE_ON_POTENTIAL_ENEMY: a runner running near.
         Dodge,         // SCHED_TROIKA_MELEE_DODGE: stepping back or ducking a blow (a counter is an Attack).
+        Guard,         // SCHED_TROIKA_MELEE_PREBLOCK: its guard raised against a blow.
+        Block,         // SCHED_TROIKA_MELEE_BLOCK, _BLOCK_HEAVY: blocking a blow that reached it.
     };
     Brawl brawl(sim::EntityId id) const {
         const auto it = fighters_.find(id);
@@ -578,6 +594,17 @@ private:
         bool counter = false;
         bool ducking = false;
         float dodge_started = 0, dodge_length = 1;
+        // COND_SHOULD_BLOCK (warn_block), until then; the blow's swing's
+        // start, and the cycle its last hit window opens at (the guard is
+        // held until then). Blocking: until when, heavily (a counter
+        // follows). Its attack under way is a counter (no condition cuts
+        // it short).
+        bool block_due = false;
+        float block_due_until = 0;
+        float swing_start = 0, guard_until_cycle = 0;
+        float block_until = 0;
+        bool heavy = false;
+        bool countering = false;
         std::string cheer;    // The activity it stands by with.
         bool breaks = false;  // A runner's wait: cut short by an attack it can make.
         std::uint32_t choices = 0;
@@ -744,6 +771,12 @@ private:
                      float time);
     bool dodge_think(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
                      sim::Entity& e, float time, float dt);
+    // The guard's start (TASK_MELEE_PREBLOCK), false without its sequence;
+    // and the counter (TASK_MELEE_DODGE_ATTACK), false without one.
+    bool guard_start(sim::World& world, NpcActions& actions, sim::EntityId id, Fighter& f, sim::Entity& e,
+                     float time);
+    bool counter_start(sim::World& world, NpcActions& actions, sim::EntityId id, Fighter& f, sim::Entity& e,
+                       float time);
     // Kicking a prop at the player: looking for one in the way (every 2 s,
     // when `may_look`), running behind it, kicking it. True while the
     // frame is the kick's.

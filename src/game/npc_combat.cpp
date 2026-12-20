@@ -765,8 +765,9 @@ void NpcCombat::recoil(sim::World& world, NpcActions& actions, sim::EntityId id,
 void NpcCombat::interrupt(sim::EntityId id) {
     if (const auto it = fighters_.find(id); it != fighters_.end()) {
         it->second.fighter.stop();
-        if (it->second.brain.doing == Brawl::Dodge) {
-            it->second.brain.doing = Brawl::None;
+        Brawl& doing = it->second.brain.doing;
+        if (doing == Brawl::Dodge || doing == Brawl::Guard || doing == Brawl::Block) {
+            doing = Brawl::None;
         }
     }
 }
@@ -1371,6 +1372,15 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 world.perception().set_fighting(id, false);
                 continue;
             }
+        }
+        // COND_SHOULD_BLOCK cuts its attack short (SCHED_TROIKA_MELEE_ATTACK1's
+        // interrupts), at its next gathering of conditions; not a counter
+        // (SCHED_TROIKA_MELEE_DODGE, _BLOCK_HEAVY) nor a blocked recoil.
+        if (f.fighter.current() && f.brain.block_due && !f.brain.countering && f.brain.doing == Brawl::Attack &&
+            time >= f.brain.next_think) {
+            f.fighter.stop();
+            actions.stop(world, id);
+            f.brain.doing = Brawl::None;
         }
         // An attack under way: its strikes on the player. It turns to
         // keep facing them through it (the attack task's run, 0x102ab2b2).
