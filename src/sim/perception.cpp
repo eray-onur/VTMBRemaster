@@ -549,6 +549,10 @@ void Perception::update_cover(World& world, double seconds) {
     if (bits & kObfuscateAttacking) {
         bits = stealth_kill ? bits & ~kObfuscateAttackingNotStealth : bits | kObfuscateAttackingNotStealth;
     }
+    constexpr std::uint32_t kAttacks = kObfuscateAttacking | kObfuscateAttackingNotStealth;
+    if (!(bits & kAttacks)) {
+        stealth_attack_ = false; // (0x1014720c.)
+    }
     // In a grapple that is not a stealth kill: feeding, or held by a zombie.
     if (!stealth_kill && (p->feeding() != kNoEntity || p->grabbed_by() != kNoEntity)) {
         bits |= kObfuscateFeeding;
@@ -597,6 +601,7 @@ void Perception::update_cover(World& world, double seconds) {
         if (const std::uint32_t breaking = bits & obfuscate_breaking(*asked)) {
             cover_broken_ = say_cover_break(world, *asked, breaking);
             cover_back_at_ = now + delay;
+            stealth_attack_ = stealth_attack_ || (breaking & kAttacks) != 0;
         } else {
             world.play_sound(p->id(), "disciplines/obfuscate/obfuscate_unhidden.wav");
         }
@@ -628,6 +633,8 @@ void Perception::update_cover(World& world, double seconds) {
         if (cover_) {
             cover_broken_ = say_cover_break(world, level, breaking);
             cover_back_at_ = now + delay;
+            // Broken by an attack: a stealth attack (0x10147811).
+            stealth_attack_ = stealth_attack_ || (breaking & kAttacks) != 0;
         }
         cover_ = false;
     } else if (!cover_ && (cover_back_at_ == 0 || now > cover_back_at_)) {

@@ -2,6 +2,7 @@
 #include "openbl/formats/mdl.hpp"
 #include "openbl/formats/path.hpp"
 #include "openbl/game/session.hpp"
+#include "openbl/sim/damage.hpp"
 #include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/perception.hpp"
@@ -925,4 +926,57 @@ TEST_CASE("Perception integration: an ambient_generic's sound_event is a noise N
     for (const sim::EntityId id : near) {
         CHECK(heard(id) < later);
     }
+}
+
+TEST_CASE("Perception integration: a swing that breaks Obfuscate's cover is a stealth attack, its bonus by the level") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Malkavian", false, [](std::string_view) {}, {}});
+    session.start("sp_tutorial_1");
+    session.advance(0.5);
+    sim::World& world = session.world();
+    sim::Player& player = *world.player();
+    sim::Character& c = *player.character();
+    // rules.txt's Obf_StealthAtk_Bonus_Percent1..5: 0, 0, 150, 200, 300.
+    // A 0 is no change (OpenBL's: the original's blow would do nothing).
+    const sim::HealthRules& rules = c.rules().health;
+    CHECK(sim::stealth_attack_scale(rules, 1) == doctest::Approx(1.0f));
+    CHECK(sim::stealth_attack_scale(rules, 2) == doctest::Approx(1.0f));
+    CHECK(sim::stealth_attack_scale(rules, 3) == doctest::Approx(1.5f));
+    CHECK(sim::stealth_attack_scale(rules, 4) == doctest::Approx(2.0f));
+    CHECK(sim::stealth_attack_scale(rules, 5) == doctest::Approx(3.0f));
+    CHECK(sim::stealth_attack_scale(rules, 0) == doctest::Approx(1.0f));
+    c.set("Obfuscate", 3);
+    c.set("BloodPool", c.current("BloodPool_Max"));
+    REQUIRE(player.teleport(world, {-807, 737, -40}));
+    world.update_touches();
+    session.advance(3.0);
+    REQUIRE(sim::activate_discipline(c, "Obfuscate", 3) == sim::Activation::Activated);
+    session.advance(0.5);
+    REQUIRE(world.perception().obfuscated(world));
+    sim::Perception& senses = world.perception();
+    CHECK_FALSE(senses.take_stealth_attack());
+    // A swing (an attack that is no stealth kill) breaks level 3: the swing
+    // is a stealth attack for as long as it goes on.
+    senses.note_player_action(sim::kObfuscateAttacking);
+    session.advance(1.0 / 60.0);
+    CHECK_FALSE(senses.obfuscated(world));
+    senses.note_player_action(sim::kObfuscateAttacking);
+    session.advance(1.0 / 60.0);
+    CHECK(senses.take_stealth_attack());
+    CHECK_FALSE(senses.take_stealth_attack()); // One blow takes it.
+    // Broken already, another swing is none; nor is the first one once it
+    // has ended before a blow landed.
+    senses.note_player_action(sim::kObfuscateAttacking);
+    session.advance(1.0 / 60.0);
+    CHECK_FALSE(senses.take_stealth_attack());
+    session.advance(3.5);
+    REQUIRE(senses.obfuscated(world));
+    senses.note_player_action(sim::kObfuscateAttacking);
+    session.advance(1.0 / 60.0);
+    session.advance(1.0 / 60.0); // The swing over.
+    CHECK_FALSE(senses.take_stealth_attack());
 }

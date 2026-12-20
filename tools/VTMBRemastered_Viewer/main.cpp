@@ -1166,6 +1166,7 @@ public:
         // behind, they end on their own.)
         slow_effects_.clear();
         projectile_models_.clear(); // (The prop renderer is the new map's.)
+        obfuscate_was_on_ = false;
         // (The creations' model events: game::Tzimisce and
         // game::TzimisceHeadClaw watch the map's anew.)
         npc_actions_.unwatch_events();
@@ -2285,6 +2286,11 @@ public:
             simulation_->perception().note_player_action(sim::kObfuscateUsing);
         }
         if (command_down(input, "+feed")) {
+            simulation_->perception().note_player_action(sim::kObfuscateAttacking);
+        }
+        // An attack's activity is an attack for as long as it plays, not the
+        // press alone (0x10146e20 reads the activity SetAnimation picked).
+        if (fighter_.current()) {
             simulation_->perception().note_player_action(sim::kObfuscateAttacking);
         }
         if (stealth_kill_.active()) {
@@ -4510,7 +4516,14 @@ private:
             show_impact(blow_hit, wielded_, sim::ImpactOutcome::Soak);
             return;
         }
-        const float points = sim::melee_damage(*victim, roll, melee_weapon_.damage);
+        float points = sim::melee_damage(*victim, roll, melee_weapon_.damage);
+        // A swing that broke Obfuscate's cover: its level's stealth attack
+        // bonus (MeleeHit, vampire.dll 0x10257eba; docs/scripting/perception.md#obfuscate).
+        if (simulation_->perception().take_stealth_attack()) {
+            const float scale = sim::stealth_attack_scale(me->rules().health, me->current("Active_Obfuscate"));
+            points *= scale;
+            std::cout << "; from Obfuscate's cover, x" << scale;
+        }
         // (Dice from a melee weapon, its swing's trace meeting the box, no
         // hitbox: hit group 0.)
         const bool killed = simulation_->hurt_npc(id, points, melee_weapon_.damage.bits, player.id(),
@@ -4797,6 +4810,7 @@ private:
         std::optional<std::pair<std::string, double>> hit;
     };
     std::map<std::string, CharacterEffect> discipline_effects_; // By discipline, value, definition and bone.
+    bool obfuscate_was_on_ = false; // Active_Obfuscate above 0 when last looked at (its In and Out effects).
     // The options' Particles (particle_scale, 0.2..1): the disciplines' own
     // visuals' rates (CEnvParticle::SetRateScale, vampire.dll 0x100fb980,
     // scales those flagged at 0x4a1: the CDisciplineParticles made at
@@ -5599,6 +5613,47 @@ private:
                 it->second.rate = (v.rate + (1.0f - v.rate) * t) * particle_scale_;
                 it->second.colour = v.colour + (1.0f - v.colour) * t;
                 it->second.size = v.size + (1.0f - v.size) * t;
+            }
+            // Obfuscate going on and off (vampire.dll 0x10147960, from
+            // UpdateDisciplineVisuals at 0x100523dc, whatever stats.txt's
+            // particles): from no level to one, D_ObfuscateIn_Emitter over
+            // the body's bone tree (attach type 1, discipline 8: it lasts
+            // while Obfuscate does, then stops and what it gave off lives
+            // out its 10 s); back to none, D_ObfuscateOut_Emitter the same
+            // way, which stops at once and lives out its 10 s. Both at the
+            // shares 1, 0.3, 0.5 (the In's raised with the level as the
+            // others'; the Out's at level 1's). The cover breaking is no
+            // change of level: docs/scripting/disciplines.md#obfuscate.
+            {
+                const int level = player->character()->current("Active_Obfuscate");
+                const auto fill = [&](CharacterEffect& fx, int at) {
+                    const float t = static_cast<float>(std::clamp(at, 1, 5) - 1) * 0.25f;
+                    fx.rate = particle_scale_; // (A rate share of 1: whole at every level.)
+                    fx.colour = 0.3f + (1.0f - 0.3f) * t;
+                    fx.size = 0.5f + (1.0f - 0.5f) * t;
+                };
+                if (level > 0) {
+                    const std::string key = "visual|D_ObfuscateIn_Emitter|";
+                    wanted.insert(key);
+                    auto it = discipline_effects_.find(key);
+                    if (it == discipline_effects_.end()) {
+                        if (auto fx = start_effect("D_ObfuscateIn_Emitter", render::CharacterRenderer::kPlayerBody, "",
+                                                   true, {}, -1.0f)) {
+                            it = discipline_effects_.emplace(key, std::move(*fx)).first;
+                        }
+                    }
+                    if (it != discipline_effects_.end()) {
+                        fill(it->second, level);
+                    }
+                } else if (obfuscate_was_on_) {
+                    if (auto fx = start_effect("D_ObfuscateOut_Emitter", render::CharacterRenderer::kPlayerBody, "",
+                                               true, {}, time + 10.0f)) {
+                        fill(*fx, 1);
+                        place_effect(*fx);
+                        timed_effects_.push_back(std::move(*fx));
+                    }
+                }
+                obfuscate_was_on_ = level > 0;
             }
             // The highlight (TgtHightlightParticle) on whom a power aimed at
             // others is aimed at, kept while the view stays on them: at their

@@ -86,6 +86,11 @@ struct HealthRules {
     // Obfuscate_Info/Obf_Broke_Reset_Delay: seconds after Obfuscate's cover
     // breaks before it hides the player again (the shipped file: 2.5).
     float obfuscate_reset_delay = 2.5f;
+    // Obfuscate_Info/Obf_StealthAtk_Bonus_Percent1..5: a melee blow from
+    // Obfuscate's cover (the swing that broke it) does this percent of its
+    // damage, by the level (vampire.dll's default 200 for each, 0x10146608;
+    // the shipped file: 0, 0, 150, 200, 300). sim::stealth_attack_scale.
+    std::array<float, 5> obfuscate_stealth_attack_percent{200, 200, 200, 200, 200};
     // Obfuscate_Info/StealthMeter_FudgePercent: the sneak HUD's orb turns
     // orange within 100 plus this percent of a threat's (stealth-shrunk)
     // seek distance (the shipped file: 14; vampire.dll adds the 100 as it

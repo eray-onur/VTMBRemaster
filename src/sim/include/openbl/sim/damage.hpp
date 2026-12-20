@@ -126,6 +126,10 @@ bool melee_item(const formats::ItemDef& item);
 // weapon_thrown that fires projectiles (the throwing star, cut content:
 // *OpenBL's*, as vampire.dll has no class for it; docs/scripting/melee.md#throwing-stars).
 bool ranged_item(const formats::ItemDef& item);
+// What a melee blow from Obfuscate's cover is multiplied by
+// (docs/scripting/perception.md#obfuscate): the level's
+// Obf_StealthAtk_Bonus_Percent over 100, 1 where it is 0 (OpenBL's).
+float stealth_attack_scale(const HealthRules& rules, int obfuscate_level);
 
 // The attacker's attack value: the weapon's lethality plus the attacker's
 // value of its feat (Brawl + Strength for the fists) less the skill it asks

@@ -296,6 +296,12 @@ public:
     // Cover broken since the last call (the original's D_ObfuscateBroke_
     // Emitter on the player's spine; Obfuscate_Unhidden.wav), and regained.
     std::optional<CoverBreak> take_cover_broken() { return std::exchange(cover_broken_, std::nullopt); }
+    // An attack broke the cover (its breaking bits had 0x80 or 0x100: the
+    // break, vampire.dll 0x10147811, sets the player's misc flag 0x100000),
+    // and the player has attacked since: the next melee blow to land takes
+    // the stealth attack bonus (MeleeHit, 0x10257eba, which clears it). The
+    // cover's bits clear it the first time they hold no attack (0x1014720c).
+    bool take_stealth_attack() { return std::exchange(stealth_attack_, false); }
     bool take_cover_regained() { return std::exchange(cover_regained_, false); }
     // Obfuscate's timer paused (true) or running again (false) since the
     // last call (Character::lurking).
@@ -380,6 +386,7 @@ private:
     // When a broken cover may come back (+0x14e0: set as it breaks, 0 none).
     double cover_back_at_ = 0;
     std::optional<CoverBreak> cover_broken_;
+    bool stealth_attack_ = false;
     bool cover_regained_ = false;
     std::optional<bool> lurking_change_;
     bool was_airborne_ = false;

@@ -50,6 +50,11 @@ HealthRules HealthRules::from_rules_txt(const formats::KvDocument& doc) {
     shake("Radius", r.potence_shake_radius);
     r.obfuscate_reset_delay =
         formats::vdata_number(doc, "RuleData/Obfuscate_Info/Obf_Broke_Reset_Delay", r.obfuscate_reset_delay);
+    for (std::size_t n = 0; n < r.obfuscate_stealth_attack_percent.size(); ++n) {
+        r.obfuscate_stealth_attack_percent[n] = formats::vdata_number(
+            doc, "RuleData/Obfuscate_Info/Obf_StealthAtk_Bonus_Percent" + std::to_string(n + 1),
+            r.obfuscate_stealth_attack_percent[n]);
+    }
     r.stealth_meter_fudge_percent = formats::vdata_number(doc, "RuleData/Obfuscate_Info/StealthMeter_FudgePercent",
                                                           r.stealth_meter_fudge_percent);
     const auto frenzy = [&](std::string_view key, auto& out) {
@@ -251,6 +256,17 @@ MeleeWeapon MeleeWeapon::from_activation(const formats::VdataFields& activation)
 bool melee_item(const formats::ItemDef& item) {
     return !item.activations.empty() &&
            MeleeWeapon::from_activation(item.activations[item.primary()]).feat.starts_with("Close_Combat");
+}
+
+float stealth_attack_scale(const HealthRules& rules, int obfuscate_level) {
+    // The level's percent (0x101e8f20: 0 for no level), over 100
+    // (0x10257ed7). The original multiplies by it as it is, so a 0 makes
+    // the blow harmless: the shipped file's levels 1 and 2, and a blow
+    // landing after Obfuscate ran out. OpenBL takes a percent of 0 or less
+    // as no change (docs/ORIGINAL_ISSUES.md).
+    const int level = std::min(obfuscate_level, static_cast<int>(rules.obfuscate_stealth_attack_percent.size()));
+    const float percent = level > 0 ? rules.obfuscate_stealth_attack_percent[static_cast<std::size_t>(level - 1)] : 0;
+    return percent > 0 ? percent / 100.0f : 1.0f;
 }
 
 bool ranged_item(const formats::ItemDef& item) {
