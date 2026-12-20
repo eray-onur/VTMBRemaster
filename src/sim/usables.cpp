@@ -5,6 +5,7 @@
 #include "openbl/sim/filters.hpp"
 
 #include "openbl/sim/disciplines.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/sound.hpp"
 #include "openbl/sim/terminal_state.hpp"
@@ -1059,6 +1060,30 @@ void World::infobar(std::string_view name, int index, std::string_view detail) {
     infobars_.push_back(std::move(m));
 }
 
+std::string_view World::talk_refusal(EntityId npc) const {
+    const Entity* e = entity(npc);
+    if (!e) {
+        return "gone";
+    }
+    if (const auto c = npc_characters_.find(npc); c != npc_characters_.end() && dead(c->second)) {
+        return "dead";
+    }
+    // Seen (0x10146b20): Obfuscate's cover, unless the NPC sees through it.
+    // (sees_through keeps the NPC's senses worked out: a cache.)
+    World& self = const_cast<World&>(*this);
+    if (perception_.obfuscated(self) && !self.perception_.sees_through(self, npc)) {
+        return "does not notice the player";
+    }
+    const auto* n = dynamic_cast<const Npc*>(e);
+    if (perception_.fighting(npc) || (n && n->oblivious()) || (npc_refuses_talk_ && npc_refuses_talk_(npc))) {
+        return "busy";
+    }
+    if (e->value("player_reaction").starts_with("D_FR")) {
+        return "afraid"; // IRelationType D_FR (vt+0x650).
+    }
+    return {};
+}
+
 std::optional<World::UseIcon> World::use_icon(EntityId target) const {
     // Carrying something: the hand closed (vampire.dll precaches
     // hud/PhysicsHand_Closed.vmt with the hand, 0x1014a07e).
@@ -1102,7 +1127,11 @@ std::optional<World::UseIcon> World::use_icon(EntityId target) const {
         icon.material = icon_material(6);
         return icon;
     }
-    // Someone to talk to: their gender's mouth (the footage; no glow).
+    // Someone to talk to: their gender's mouth (the footage; no glow); one
+    // that will not now shows nothing (0x102c0220 asks CanTalk).
+    if (e->talks() && dynamic_cast<const Npc*>(e) && !talk_refusal(target).empty()) {
+        return std::nullopt;
+    }
     if (e->talks()) {
         UseIcon icon;
         icon.material = icon_material(npc_female(*this, target) ? 14 : 15);

@@ -940,6 +940,20 @@ public:
         bool talk = false;     // Someone to talk to: no crosshair then.
     };
     std::optional<UseIcon> use_icon(EntityId target) const;
+    // Why an NPC that talks will not talk to the player now, empty when it
+    // will: the troika NPC's notice (CanTalk, its vt+0x49c, vampire.dll
+    // 0x102c21c0), which the use icon (0x102c0220), the player's use
+    // (CBasePlayer::PlayerUse, 0x10167a87: refused, nothing is used) and the
+    // talk search (0x10167470, which passes a refusing NPC by) ask. Built:
+    // dead ("dead"); hidden by Obfuscate ("does not notice the player");
+    // fighting, oblivious or what the game says (npc_refuses_talk: fleeing,
+    // cowering, suspicious), the states whose mask (+0x5b64, 0x1026e3e0) has
+    // bit 4 ("busy"); fearing the player ("afraid"; hating them is talks').
+    // docs/scripting/perception.md#its-notice.
+    std::string_view talk_refusal(EntityId npc) const;
+    // The game's part of that: an NPC in a state of the game layer's that
+    // refuses (NpcReactions' flight, cowering and suspicion).
+    void set_npc_refuses_talk(std::function<bool(EntityId)> refuses) { npc_refuses_talk_ = std::move(refuses); }
     // An infobar message for the player (infobartypes.txt by name, its text
     // strings.txt's Infobar_Strings at `index`, then `detail`): its sound
     // (Interface/Infobar/<name>.wav) now, the message for the HUD to take
@@ -1313,6 +1327,7 @@ private:
     WorldStats stats_;
     std::function<void(const TraceEntry&)> trace_;
     std::function<bool(EntityId)> npc_busy_;
+    std::function<bool(EntityId)> npc_refuses_talk_;
     std::vector<Shake> shakes_;
     std::vector<ExplosionEffect> explosion_effects_;
     std::vector<AttachedParticle> attached_particles_;

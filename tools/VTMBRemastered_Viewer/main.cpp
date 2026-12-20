@@ -1198,6 +1198,13 @@ public:
         // On its way to a power's death (Blood Boil's cauldron_death, the
         // suicides): no blow makes it flinch, dodge or block out of it.
         npc_actions_.set_unmoved([this](sim::EntityId id) { return discipline_victims_.doomed(id); });
+        // Fleeing, cowering or suspicious (NPC_STATE_FLEEING, _COWERING,
+        // _CRIMINAL_SUSPICION): states whose mask refuses talk (CanTalk).
+        simulation_->set_npc_refuses_talk([this](sim::EntityId id) {
+            const auto s = npc_reactions_.state(id);
+            return s == game::NpcReactions::State::Fleeing || s == game::NpcReactions::State::Cowering ||
+                   s == game::NpcReactions::State::Suspicion;
+        });
         // Held by a power (entranced, choking), it does not fight either.
         npc_combat_.set_busy([this](sim::EntityId id) {
             // The stealth kill's victim finds no one: it is already dying.
@@ -2862,11 +2869,14 @@ public:
                 npc && npc->talks() && !(sheet && sim::dead(*sheet)) && simulation_->planting() == sim::kNoEntity &&
                 simulation_->lockpicking() == sim::kNoEntity) {
                 // Its notice (the troika NPC's vt+0x49c, 0x102c21c0, which
-                // PlayerUse asks, 0x10167a87): refused for a player hidden
-                // from it by Obfuscate (0x10146b20), and nothing is used.
-                if (simulation_->perception().obfuscated(*simulation_) &&
-                    !simulation_->perception().sees_through(*simulation_, target)) {
-                    std::cout << npc->targetname() << " does not notice the player\n";
+                // PlayerUse asks, 0x10167a87): refused (hidden from it by
+                // Obfuscate, fighting, fleeing, afraid ...), nothing is used.
+                if (const std::string_view why = simulation_->talk_refusal(target); !why.empty()) {
+                    if (why == "does not notice the player") {
+                        std::cout << npc->targetname() << " does not notice the player\n";
+                    } else {
+                        std::cout << npc->targetname() << " will not talk now (" << why << ")\n";
+                    }
                     return;
                 }
                 if (session_.start_dialogue(target)) {

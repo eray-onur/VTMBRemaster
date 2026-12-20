@@ -1387,6 +1387,23 @@ TEST_CASE("Use icons: what the map gives, locked or not; computers; someone to t
     CHECK(icon->talk);
     CHECK(icon->material == "hud/context_icons/Talk_Male");
     CHECK(icon->highlight.empty());
+    CHECK(world.talk_refusal(named(world, "bum")).empty());
+    // One that will not talk now shows nothing (CanTalk, 0x102c21c0):
+    // fighting, in a state the game says refuses, afraid of the player.
+    world.perception().set_fighting(named(world, "bum"), true);
+    CHECK(world.talk_refusal(named(world, "bum")) == "busy");
+    CHECK_FALSE(world.use_icon(named(world, "bum")));
+    world.perception().set_fighting(named(world, "bum"), false);
+    CHECK(world.use_icon(named(world, "bum")));
+    world.set_npc_refuses_talk([&](EntityId id) { return id == named(world, "bum"); });
+    CHECK(world.talk_refusal(named(world, "bum")) == "busy");
+    CHECK_FALSE(world.use_icon(named(world, "bum")));
+    world.set_npc_refuses_talk({});
+    world.entity(named(world, "bum"))->set_value("player_reaction", "D_FR");
+    CHECK(world.talk_refusal(named(world, "bum")) == "afraid");
+    CHECK_FALSE(world.use_icon(named(world, "bum")));
+    world.entity(named(world, "bum"))->set_value("player_reaction", "D_NU");
+    CHECK(world.use_icon(named(world, "bum")));
     CHECK_FALSE(world.use_icon(named(world, "plain"))); // 0: none.
 }
 
