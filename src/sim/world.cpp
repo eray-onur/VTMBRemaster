@@ -1572,6 +1572,20 @@ void World::item_gained(std::string_view item) {
     infobar("Item_Gained", text);
 }
 
+bool World::refuse_second_weapon(std::string_view item) {
+    const Character* c = player_ ? player_->character() : nullptr;
+    const auto def = rules_ ? rules_->item_defs.find(item) : decltype(rules_->item_defs.end()){};
+    if (!c || !rules_ || def == rules_->item_defs.end() || !def->second.type.starts_with("weapon_melee")) {
+        return false;
+    }
+    const auto had = c->items.find(std::string(item));
+    if (had == c->items.end() || had->second <= 0) {
+        return false;
+    }
+    infobar("Cant_Get_Weapon");
+    return true;
+}
+
 void World::take_loot(std::string_view item, int rounds) {
     Character* c = player_ ? player_->character() : nullptr;
     if (!c) {
@@ -1837,30 +1851,106 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
     if (target != kNoEntity && target < entities_.size() && !entities_[target]->removed()) {
         target = entities_[target]->use_entity(*this, activator);
     }
-    // Nothing to use found: someone to talk to further along the view. The
-    // original's search (0x10167470), after what is about the player
-    // (within 80 units and its use arc), traces 160 units along the view
-    // (eye + forward × 80 × 2) for an NPC that will talk (CanTalk; or a
-    // weapon to pick up), then again with a mask without windows and
-    // debris (0x2004089: an NPC behind a pane of glass or a fallen crate)
-    // for an NPC that will talk alone. Its own further reach is
-    // DIST:DIALOG's 160, the walk-up's. *OpenBL's:* its search above
-    // keeps its own shape for things to use; these two traces add the
-    // talkers beyond it. Not built: the weapons further off, the mask's
-    // 0x80 (CONTENTS_OPAQUE, which OpenBL's brushes do not keep).
+    // Nothing to use found: someone to talk to, or a weapon to pick up,
+    // further along the view. The original's search (0x10167470), after
+    // what is about the player (within 80 units and its use arc), traces
+    // 160 units along the view (eye + forward × 80 × 2) for an NPC that will
+    // talk (CanTalk) or a weapon the player may take (their virtual 0x5f8,
+    // 0x10177210: a melee weapon they own is refused, with Cant_Get_Weapon's
+    // notice), then again with a mask without windows and debris
+    // (0x2004089: an NPC behind a pane of glass or a fallen crate) for an
+    // NPC that will talk alone. Its own further reach is DIST:DIALOG's 160,
+    // the walk-up's. *OpenBL's:* its search above keeps its own shape for
+    // things to use; these traces add what is beyond it. A weapon lying
+    // about is not solid to OpenBL's traces: the line is tested against its
+    // model's bounds as posed (a unit wider each way, for a blade lying
+    // flat), nearer than what the first trace hits. One the player may not
+    // take is found all the same: using it gives the notice (ItemPickup's
+    // use, as the original's BumpWeapon asks the same), where the original
+    // gives it and goes on to the second trace.
     const Entity* found = target == kNoEntity ? nullptr : entity(target);
     if (!found || found->removed() || !found->can_use()) {
-        constexpr float kTalkReach = 160.0f;
-        const formats::Vec3 far{eye[0] + direction[0] * kTalkReach, eye[1] + direction[1] * kTalkReach,
-                                eye[2] + direction[2] * kTalkReach};
-        for (const std::int32_t mask :
-             {contents::Use, contents::Solid | contents::Grate | contents::Moveable | contents::Monster}) {
-            const Trace t = trace(eye, far, {0, 0, 0}, {0, 0, 0}, mask, activator);
+        constexpr float kFarReach = 160.0f;
+        const formats::Vec3 far{eye[0] + direction[0] * kFarReach, eye[1] + direction[1] * kFarReach,
+                                eye[2] + direction[2] * kFarReach};
+        const auto talker = [&](const Trace& t) {
             const Entity* npc = t.entity >= 0 ? entity(static_cast<EntityId>(t.entity)) : nullptr;
-            if (npc && !npc->removed() && npc->talks() && dynamic_cast<const Npc*>(npc) &&
-                talk_refusal(npc->id()).empty()) {
-                return npc->id();
+            return npc && !npc->removed() && npc->talks() && dynamic_cast<const Npc*>(npc) &&
+                           talk_refusal(npc->id()).empty()
+                       ? npc->id()
+                       : kNoEntity;
+        };
+        const Trace first = trace(eye, far, {0, 0, 0}, {0, 0, 0}, contents::Use, activator);
+        // The nearest weapon the line passes through before that.
+        float weapon_at = first.fraction * kFarReach;
+        EntityId weapon = kNoEntity;
+        for (const auto& e : entities_) {
+            if (e->removed() || e->hidden() || !e->classname().starts_with("item_w_") || !e->can_use() ||
+                e->use_radius() <= 0) {
+                continue;
             }
+            const auto moved = render_transform(e->id());
+            const formats::Vec3 o = moved ? moved->apply(e->origin()) : e->origin();
+            constexpr float kNear = kFarReach + 64.0f;
+            if (std::abs(o[0] - eye[0]) > kNear || std::abs(o[1] - eye[1]) > kNear || std::abs(o[2] - eye[2]) > kNear) {
+                continue;
+            }
+            const std::string model = drawn_model(*e, rules_);
+            const auto file = model.empty() || model.starts_with('*')
+                                  ? nullptr
+                                  : model_file(formats::normalize_game_path(model));
+            if (!file || !(file->hull_max[0] >= file->hull_min[0])) {
+                continue;
+            }
+            Transform pose = prop_map_pose(e->id());
+            if (moved) {
+                pose = moved->after(pose);
+            }
+            // The line in the model's space (the pose turns without
+            // scaling: its rotation's transpose undoes it), then the slab
+            // test against its bounds.
+            const auto& r = pose.rotation;
+            const formats::Vec3 d0{eye[0] - pose.translation[0], eye[1] - pose.translation[1],
+                                   eye[2] - pose.translation[2]};
+            const formats::Vec3 a{r[0] * d0[0] + r[3] * d0[1] + r[6] * d0[2], r[1] * d0[0] + r[4] * d0[1] + r[7] * d0[2],
+                                  r[2] * d0[0] + r[5] * d0[1] + r[8] * d0[2]};
+            const formats::Vec3 v{r[0] * direction[0] + r[3] * direction[1] + r[6] * direction[2],
+                                  r[1] * direction[0] + r[4] * direction[1] + r[7] * direction[2],
+                                  r[2] * direction[0] + r[5] * direction[1] + r[8] * direction[2]};
+            float lo = 0.0f, hi = weapon_at;
+            for (int k = 0; k < 3 && lo <= hi; ++k) {
+                const float mn = file->hull_min[k] - 1.0f, mx = file->hull_max[k] + 1.0f;
+                if (std::abs(v[k]) < 1e-6f) {
+                    if (a[k] < mn || a[k] > mx) {
+                        hi = -1.0f;
+                    }
+                    continue;
+                }
+                float t0 = (mn - a[k]) / v[k], t1 = (mx - a[k]) / v[k];
+                if (t0 > t1) {
+                    std::swap(t0, t1);
+                }
+                lo = std::max(lo, t0);
+                hi = std::min(hi, t1);
+            }
+            if (lo <= hi && lo < weapon_at) {
+                weapon_at = lo;
+                weapon = e->id();
+            }
+        }
+        if (weapon != kNoEntity) {
+            return weapon;
+        }
+        if (const EntityId npc = talker(first); npc != kNoEntity) {
+            return npc;
+        }
+        // CONTENTS_OPAQUE besides (0x80).
+        const Trace second = trace(eye, far, {0, 0, 0}, {0, 0, 0},
+                                   contents::Solid | contents::Grate | contents::Opaque | contents::Moveable |
+                                       contents::Monster,
+                                   activator);
+        if (const EntityId npc = talker(second); npc != kNoEntity) {
+            return npc;
         }
     }
     return target;

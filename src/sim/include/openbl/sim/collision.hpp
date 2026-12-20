@@ -24,6 +24,9 @@ namespace contents {
 constexpr std::int32_t Solid = 0x1;
 constexpr std::int32_t Window = 0x2;
 constexpr std::int32_t Grate = 0x8;
+// Source's CONTENTS_OPAQUE: the use search's masks keep it. (No shipped
+// map has a brush with it and none of Use's other bits: 8 in all have it.)
+constexpr std::int32_t Opaque = 0x80;
 constexpr std::int32_t Water = 0x20; // Water brushes (not solid: for what is in them).
 constexpr std::int32_t Ladder = 0x20000000; // Ladder brushes (solid as grates or windows besides).
 constexpr std::int32_t Moveable = 0x4000;
@@ -42,7 +45,7 @@ constexpr std::int32_t SkipProps = 0x40000000;
 constexpr std::int32_t Debris = 0x4000000;
 // What the player's use search traces stop at (vampire.dll's 0x600408b:
 // Source's MASK_SOLID and debris; not the player clips).
-constexpr std::int32_t Use = Solid | Window | Grate | Moveable | Monster | Debris;
+constexpr std::int32_t Use = Solid | Window | Grate | Opaque | Moveable | Monster | Debris;
 // Not contents: a mask with it leaves out the static props that cast no
 // shadow (their flag 0x10, Source's STATIC_PROP_NO_SHADOW), as the
 // engine's light at a point traces (engine.dll 0x200a55d0).

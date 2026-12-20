@@ -907,6 +907,13 @@ public:
     // ammunition; what did not fit stays in the gun, laid at their feet
     // (OpenBL's). Anything else joins their items.
     void take_loot(std::string_view item, int rounds);
+    // Whether the player may not take `item`, told so with Cant_Get_Weapon's
+    // notice ("You already have this weapon."): a melee weapon of a kind
+    // they carry. The original's pickup (BumpWeapon, 0x10173f90, a loot
+    // screen's Take too) asks the player's virtual 0x5f8 (0x10177210): a
+    // weapon whose flags have 0x18000, every CWeaponMelee's, and
+    // Weapon_OwnsThisType. Guns, thrown weapons and the rest pass.
+    bool refuse_second_weapon(std::string_view item);
     // Item_Gained's notice for `item`, new to the player: "Item Gained: "
     // and its PrintName (UIHudFeedbackStrs' Name3, cut at 63 characters), as
     // the original's pickup sends it (vampire.dll 0x10174245). Picking up and

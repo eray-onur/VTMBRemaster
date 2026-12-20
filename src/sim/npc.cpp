@@ -256,6 +256,11 @@ bool Npc::take_item(World& world, std::size_t index, EntityId taker) {
     if (index >= loot_.size() || !c || !c->can_carry_one_more(loot_[index])) {
         return false; // (A full stack takes no more: Inventory_Can_Insert.)
     }
+    // A melee weapon the player has already stays on the body, with the
+    // notice (World::refuse_second_weapon; as a container's, OpenBL's).
+    if (world.refuse_second_weapon(loot_[index])) {
+        return false;
+    }
     const std::string item = loot_[index];
     loot_.erase(loot_.begin() + static_cast<std::ptrdiff_t>(index));
     // A gun: the one it held loaded as it was given it (Inventory_Insert,

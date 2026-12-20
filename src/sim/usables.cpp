@@ -476,7 +476,10 @@ public:
             fire_output(world, "OnItemRemove", taker);
             return true;
         }
-        if (!c->can_carry_one_more(items_[index])) {
+        // A melee weapon they have already stays in it, with the notice.
+        // (*OpenBL's:* where the original's goes, taken out before its pickup
+        // turns it down, was not traced.)
+        if (!c->can_carry_one_more(items_[index]) || world.refuse_second_weapon(items_[index])) {
             return false;
         }
         const std::string item = items_[index];
@@ -683,6 +686,11 @@ public:
         // Gained, not added to what they carry (below).
         const auto carried = c->items.find(classname());
         const bool had = carried != c->items.end() && carried->second > 0;
+        // A melee weapon they have already: refused, with "You already have
+        // this weapon." (World::refuse_second_weapon).
+        if (world.refuse_second_weapon(classname())) {
+            return false;
+        }
         const bool money = classname().starts_with("item_m_") && number("starting_money") > 0;
         if (money) {
             c->money += static_cast<int>(number("starting_money"));

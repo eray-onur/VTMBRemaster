@@ -892,3 +892,74 @@ TEST_CASE("Props integration: an item lying on a table, its origin inside the to
     session.advance(0.1);
     CHECK(session.scripts().eval("G.Netcafe_Key") == "2");
 }
+
+TEST_CASE("Props integration: a weapon lying beyond the near search is taken along the view's 160 units; a second melee weapon is refused") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("hw_netcafe_1");
+    sim::World& world = session.world();
+    sim::Player& player = world.spawn_player();
+    player.teleport(world, {455.0f, 977.0f, -64.0f});
+    session.advance(0.5);
+    const formats::Vec3 eye = player.eye();
+    const auto toward = [&](const formats::Vec3& at) {
+        formats::Vec3 d{at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]};
+        const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        return formats::Vec3{d[0] / len, d[1] / len, d[2] / len};
+    };
+    // A katana laid 130 units off, where nothing stands between: past the
+    // near search's 96, inside the far look's 160.
+    sim::EntityId katana = sim::kNoEntity;
+    formats::Vec3 at{};
+    const float floor = player.feet()[2];
+    for (int k = 0; k < 16 && katana == sim::kNoEntity; ++k) {
+        const float a = static_cast<float>(k) * 3.14159265f / 8.0f;
+        const formats::Vec3 spot{eye[0] + std::cos(a) * 130.0f, eye[1] + std::sin(a) * 130.0f, floor};
+        const sim::EntityId laid = world.lay_item("item_w_katana", spot, 0.0f);
+        REQUIRE(laid != sim::kNoEntity);
+        const formats::Vec3 o = world.entity(laid)->origin();
+        const formats::Vec3 d = toward(o);
+        const sim::Trace t = world.trace(eye, o, {0, 0, 0}, {0, 0, 0}, sim::contents::Use, player.id());
+        const float flat = std::hypot(o[0] - eye[0], o[1] - eye[1]);
+        if (t.fraction >= 0.99f && flat > 110.0f &&
+            world.use_target(player.id(), eye, d) == laid) {
+            katana = laid;
+            at = o;
+        } else {
+            world.remove(laid);
+        }
+    }
+    REQUIRE(katana != sim::kNoEntity);
+    // Looked past it, not taken.
+    const formats::Vec3 d = toward(at);
+    const formats::Vec3 aside = toward({at[0], at[1], at[2] + 40.0f});
+    CHECK(world.use_target(player.id(), eye, aside) != katana);
+    // Taken from there.
+    CHECK(world.use(player.id(), eye, d) == katana);
+    CHECK(world.entity(katana)->removed());
+    CHECK(player.character()->items["item_w_katana"] == 1);
+    world.take_infobars();
+    // A second: found, but not taken. "You already have this weapon."
+    // (Cant_Get_Weapon, the original's BumpWeapon refusal.)
+    const sim::EntityId second = world.lay_item("item_w_katana", at, 0.0f);
+    REQUIRE(second != sim::kNoEntity);
+    CHECK(world.use_target(player.id(), eye, d) == second);
+    CHECK(world.use(player.id(), eye, d) == sim::kNoEntity);
+    CHECK_FALSE(world.entity(second)->removed());
+    CHECK(player.character()->items["item_w_katana"] == 1);
+    bool told = false;
+    for (const auto& m : world.take_infobars()) {
+        told = told || (m.type == "Cant_Get_Weapon" && m.text == "You already have this weapon.");
+    }
+    CHECK(told);
+    world.remove(second);
+    // A gun they have passes: its rounds go to their ammunition.
+    player.character()->items["item_w_glock_17c"] = 1;
+    const sim::EntityId glock = world.lay_item("item_w_glock_17c", at, 0.0f);
+    REQUIRE(glock != sim::kNoEntity);
+    CHECK(world.use(player.id(), eye, toward(world.entity(glock)->origin())) == glock);
+}

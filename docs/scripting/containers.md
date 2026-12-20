@@ -50,6 +50,7 @@ Some items are carried as a count: `is_stackable` 1 in the item's file, with a `
 - **Prices:** each unit is priced on its own.
 - **Vendors:** their listed goods are never used up.
 - **The loot sound:** the loot screen's Take is the floor pickup (`0x10173f90`), so the item's `pickup` sound plays (a blood pack's `bloodpack_reload.wav`). A gun you carry already only gives its rounds, with the ammunition sound.
+- **A melee weapon you carry already** is refused by that pickup first, with the infobar's "You already have this weapon." (`Cant_Get_Weapon`; the player's vt+0x5f8, `0x10177210`: every `CWeaponMelee` and `Weapon_OwnsThisType`; [perception.md](perception.md) has the use search's side). *OpenBL's:* it stays in the container or on the body; where the original's goes, taken out before its pickup turns it down, was not traced. Until 2026-12-21 OpenBL took a second one. Code: `World::refuse_second_weapon`.
 
 What the screens show is in [UI.md](../UI.md#inventory). Code: `Character::can_carry_one_more`, `ui::Inventory::their_column`. Test: `tests/test_stacking.cpp`.
 

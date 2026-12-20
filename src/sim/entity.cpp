@@ -556,7 +556,9 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
         // (OpenBL's: 64 units up) at 80 dB, its speech volume (1;
         // SetSpeechVolume changes it, which nothing shipped sends) and pitch
         // 100. A path under "sound/" or "*sound/" loses that. (A .vcd plays
-        // as a scripted_scene instead; no script gives one.)
+        // as a scripted_scene with the NPC its actor instead, 0x102c0572;
+        // no shipped script, map or dialogue gives one, and OpenBL makes
+        // none.)
         std::string path(parameter);
         for (const std::string_view prefix : {std::string_view("sound/"), std::string_view("*sound/")}) {
             if (path.starts_with(prefix)) {
