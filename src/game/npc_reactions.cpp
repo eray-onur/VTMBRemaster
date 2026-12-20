@@ -31,6 +31,8 @@ constexpr float kFlinchSeconds = 1.0f;     // The cower-into before a combat sou
 constexpr float kLookAroundSeconds = 3.0f; // ALERT_LOOK_AROUND_NI: 3 s plus up to 3, then up to 2 idle.
 constexpr float kFleeRadius = 1500.0f;     // Nodes considered when running away.
 constexpr float kFleeStraight = 400.0f;    // Without a graph: this far straight away.
+constexpr float kFleeBlocked = 1.5f;       // Seconds a fleeing NPC gets no nearer before it cowers (OpenBL's)
+constexpr float kFleeProgress = 8.0f;      // by this much.
 
 float yaw_to(const formats::Vec3& from, const formats::Vec3& to) {
     return std::atan2(to[1] - from[1], to[0] - from[0]) * kDegrees;
@@ -160,6 +162,8 @@ void NpcReactions::begin(sim::World& world, NpcActions& actions, sim::EntityId i
     case State::Fleeing:
         n.goal = flee_goal(world, id, at);
         n.until = time + kCowerSeconds;
+        n.best_distance = 1e9f;
+        n.moved_at = time;
         world.perception().set_alert(id, true);
         break;
     case State::Cowering:
@@ -437,11 +441,22 @@ void NpcReactions::update(sim::World& world, NpcActions& actions, NpcCombat& com
         }
         const formats::Vec3 at = e->position();
         switch (n.state) {
-        case State::Fleeing:
-            if (go(world, actions, *e, n, n.goal, "ACT_PANIC_RUN", 48.0f, time, dt)) {
+        case State::Fleeing: {
+            const bool there = go(world, actions, *e, n, n.goal, "ACT_PANIC_RUN", 48.0f, time, dt);
+            // Blocked (someone standing at an alley's end, the way it runs):
+            // after a while without getting nearer, it cowers where it is.
+            // OpenBL's: it ran on the spot, stepping from side to side, until
+            // its fright was over.
+            const formats::Vec3 now = e->position();
+            if (const float d = std::hypot(n.goal[0] - now[0], n.goal[1] - now[1]); d < n.best_distance - kFleeProgress) {
+                n.best_distance = d;
+                n.moved_at = time;
+            }
+            if (there || time - n.moved_at >= kFleeBlocked) {
                 begin(world, actions, id, n, State::Cowering, time);
             }
             break;
+        }
         case State::Cowering:
             if (!actions.reacting(id)) {
                 actions.loop(world, id, "ACT_COWER", time);
