@@ -134,7 +134,7 @@ bool NpcCombat::occluded_think(sim::World& world, NpcActions& actions, const Foe
             o = {};
             return false;
         }
-        const bool squad_sees = world.squads().sees(id, foe.id(), world.time());
+        const bool squad_sees = world.squads().others_see(id, foe.id(), world.time());
         const bool out_of_reach = unreachable(f, foe.feet(), time);
         // COND_SQUAD_SEE_ENEMY cuts short the plans chosen without it, and
         // COND_ENEMY_UNREACHABLE all of them: chosen anew. (The wait's
@@ -184,7 +184,7 @@ bool NpcCombat::occluded_think(sim::World& world, NpcActions& actions, const Foe
         if (o.plan == Fighter::Occluded::Plan::TakeCover) {
             o = {};
         } else {
-            occluded_choose(world, id, f, e, world.squads().sees(id, foe.id(), world.time()), time, rng);
+            occluded_choose(world, id, f, e, world.squads().others_see(id, foe.id(), world.time()), time, rng);
         }
         return true;
     };

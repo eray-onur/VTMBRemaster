@@ -832,30 +832,38 @@ TEST_CASE("Melee integration: a gunman that loses sight of the player waits, tak
     const auto bsp = formats::parse_bsp(*fs.read("maps/sm_warehouse_1.bsp"));
     const auto graph = game::NavGraph::load(fs, "sm_warehouse_1");
     REQUIRE(graph);
+    // Out of his squad; in it, its memory holding only his own sighting;
+    // in it, a squadmate seeing the player.
+    enum class Squad { Out, Alone, Sees };
     struct Case {
         const char* key;
-        bool squad;                     // In his squad, whose memory still holds his own sighting (0.2 s).
+        Squad squad;
         std::vector<std::string> lines; // One of these is what he does.
     };
     const std::string squad = " (its squad sees the player)";
     const std::vector<Case> cases = {
-        {"percent_occluded_wait", false, {" waits for the player to show"}},
-        {"percent_occluded_cover", false, {" takes cover from where the player was"}},
-        {"percent_occluded_walk", false, {" walks to where the player was"}},
-        {"percent_occluded_flank", false, {" flanks the player", " finds no way round: runs to where the player was"}},
-        {"percent_occluded_chase", false, {" runs to where the player was"}},
-        // His squad seeing them: its variants (..._WAIT_FOR_OCCLUDED_ENEMY_SQUAD,
+        {"percent_occluded_wait", Squad::Out, {" waits for the player to show"}},
+        {"percent_occluded_cover", Squad::Out, {" takes cover from where the player was"}},
+        {"percent_occluded_walk", Squad::Out, {" walks to where the player was"}},
+        {"percent_occluded_flank", Squad::Out,
+         {" flanks the player", " finds no way round: runs to where the player was"}},
+        {"percent_occluded_chase", Squad::Out, {" runs to where the player was"}},
+        // His own sighting, still in his squad's memory, is not his squad
+        // seeing them (OpenBL's): the lone choices.
+        {"percent_occluded_cover", Squad::Alone, {" takes cover from where the player was"}},
+        {"percent_occluded_walk", Squad::Alone, {" walks to where the player was"}},
+        // A squadmate seeing them: its variants (..._WAIT_FOR_OCCLUDED_ENEMY_SQUAD,
         // _COVER_FROM_OCCLUDED_ENEMY_SQUAD, _CHASE_ENEMY_WALK_SQUAD, and
         // _CHASE_ENEMY_SQUAD for the flank and the chase alike).
-        {"percent_occluded_wait", true, {" waits for the player to show" + squad}},
-        {"percent_occluded_cover", true, {" takes cover from where the player was" + squad}},
-        {"percent_occluded_walk", true, {" walks at the player" + squad}},
-        {"percent_occluded_flank", true, {" runs at the player" + squad}},
-        {"percent_occluded_chase", true, {" runs at the player" + squad}},
+        {"percent_occluded_wait", Squad::Sees, {" waits for the player to show" + squad}},
+        {"percent_occluded_cover", Squad::Sees, {" takes cover from where the player was" + squad}},
+        {"percent_occluded_walk", Squad::Sees, {" walks at the player" + squad}},
+        {"percent_occluded_flank", Squad::Sees, {" runs at the player" + squad}},
+        {"percent_occluded_chase", Squad::Sees, {" runs at the player" + squad}},
     };
     for (const Case& c : cases) {
         CAPTURE(c.key);
-        CAPTURE(c.squad);
+        CAPTURE(static_cast<int>(c.squad));
         sim::World world(bsp);
         world.set_rules(&rules);
         world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
@@ -865,9 +873,25 @@ TEST_CASE("Melee integration: a gunman that loses sight of the player waits, tak
         const sim::EntityId thug = world.find_by_name("thug_outback").at(0);
         sim::Entity& e = *world.entity(thug);
         REQUIRE(world.squads().same_squad(thug, thug));
-        if (!c.squad) {
+        if (c.squad == Squad::Out) {
             world.squads().leave(thug);
         }
+        // A squadmate of his (he has none: another NPC joins him) to see the
+        // player once he no longer does.
+        sim::EntityId mate = sim::kNoEntity;
+        if (c.squad == Squad::Sees) {
+            for (std::size_t i = 0; i < world.entity_count() && mate == sim::kNoEntity; ++i) {
+                const auto m = static_cast<sim::EntityId>(i);
+                const sim::Entity* other = world.entity(m);
+                if (m != thug && other && !other->removed() && other->classname().starts_with("npc_V")) {
+                    mate = m;
+                }
+            }
+            REQUIRE(mate != sim::kNoEntity);
+            world.squads().join(mate, world.squads().squad_of(thug));
+            REQUIRE(world.squads().same_squad(thug, mate));
+        }
+        bool mate_sees = false;
         // thug_outback with a .38 and this share alone.
         e.set_value("additionalequipment", "item_w_thirtyeight");
         for (const char* key : {"percent_occluded_wait", "percent_occluded_cover", "percent_occluded_walk",
@@ -896,6 +920,9 @@ TEST_CASE("Melee integration: a gunman that loses sight of the player waits, tak
         REQUIRE(seen);
         const auto run = [&](float seconds) {
             for (int i = 0; i < static_cast<int>(seconds * 60); ++i) {
+                if (mate_sees) {
+                    world.squads().report_seen(mate, player.id(), player.position(), {}, world.time());
+                }
                 world.advance(1.0 / 60.0);
                 combat.update(world, actions, player, static_cast<float>(world.time()), rng);
                 actions.update(world, static_cast<float>(world.time()));
@@ -918,6 +945,7 @@ TEST_CASE("Melee integration: a gunman that loses sight of the player waits, tak
             }
         }
         REQUIRE(away);
+        mate_sees = c.squad == Squad::Sees;
         const formats::Vec3 left = e.position();
         run(4.0f);
         const auto log = combat.take_log();

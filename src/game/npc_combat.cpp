@@ -1311,7 +1311,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 // asked) once its cover from a player out of reach, which
                 // sight lost does not cut short, is over.
                 if (f.ranged) {
-                    occluded_choose(world, id, f, *e, world.squads().sees(id, foe.id(), world.time()), time, rng);
+                    occluded_choose(world, id, f, *e, world.squads().others_see(id, foe.id(), world.time()), time, rng);
                 }
             } else if (time - f.lost_at < kFreeKnowledge) {
                 f.known = target;
@@ -1336,7 +1336,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 if (told_at > f.lost_at) {
                     f.lost_at = told_at;
                     f.known = told->known;
-                    if (f.ranged && !f.occluded.squad && world.squads().sees(id, foe.id(), world.time())) {
+                    if (f.ranged && !f.occluded.squad && world.squads().others_see(id, foe.id(), world.time())) {
                         occluded_choose(world, id, f, *e, true, time, rng);
                     } else if (!f.ranged && f.hunt != Fighter::Hunt::Chase &&
                                world.squads().sees(id, foe.id(), world.time())) {
@@ -1458,7 +1458,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         // (COND_ENEMY_UNREACHABLE): it chooses anew, which is the wait.
         if (f.ranged && !sees && f.occluded.plan == Fighter::Occluded::Plan::None &&
             f.hunt != Fighter::Hunt::None && unreachable(f, target, time)) {
-            occluded_choose(world, id, f, *e, world.squads().sees(id, foe.id(), world.time()), time, rng);
+            occluded_choose(world, id, f, *e, world.squads().others_see(id, foe.id(), world.time()), time, rng);
         }
         // A fighter hand to hand that sees the player and holds them out of
         // reach (no way led there), as its next choice comes or its run up
@@ -1526,7 +1526,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 }
                 if (time >= f.hunt_until) {
                     if (f.ranged) {
-                        occluded_choose(world, id, f, *e, world.squads().sees(id, foe.id(), world.time()), time, rng);
+                        occluded_choose(world, id, f, *e, world.squads().others_see(id, foe.id(), world.time()), time, rng);
                     } else {
                         f.hunt = Fighter::Hunt::Chase;
                         f.stood = at;
@@ -1725,7 +1725,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             // _LKP 1.0 for a fighter's, ..._MELEE_ADVANCE_NR_LKP_EXTRAPOLATE),
             // then looks about.
             if (f.hunt_settles) {
-                occluded_choose(world, id, f, *e, world.squads().sees(id, foe.id(), world.time()), time, rng);
+                occluded_choose(world, id, f, *e, world.squads().others_see(id, foe.id(), world.time()), time, rng);
                 continue;
             }
             const float seconds = f.ranged ? std::uniform_real_distribution<float>(1.25f, 2.5f)(rng) : 1.0f;

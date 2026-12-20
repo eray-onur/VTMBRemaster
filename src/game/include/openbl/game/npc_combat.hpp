@@ -725,7 +725,11 @@ private:
     // The player out of sight or out of reach (npc_occluded.cpp).
     // occluded_choose: a gunman's choice (the occluded selector,
     // 0x102b8320), which sets its plan or the hunt. occluded_think: the
-    // plan under way; true while the frame is its.
+    // plan under way; true while the frame is its. `squad_sees`: a
+    // squadmate saw the player within 0.2 s (Squads::others_see).
+    // *OpenBL's*: the original's COND_SQUAD_SEE_ENEMY counts its own
+    // sighting too, so its first choice in a squad was always a squad
+    // variant.
     void occluded_choose(sim::World& world, sim::EntityId id, Fighter& f, const sim::Entity& e, bool squad_sees,
                          float time, std::mt19937& rng);
     bool occluded_think(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,

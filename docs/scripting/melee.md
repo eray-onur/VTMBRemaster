@@ -247,7 +247,7 @@ What each does:
 - **The chase:** the hunt ([Losing the player](#npcs-fighting-back)). It runs to where it last knew them and walks on 1.25 to 2.5 s of their speed along the way they were going (`TASK_GET_DIRECTED_PATH_TO_ENEMY_LKP_RND` 2.5). Then it looks about, idles and waits as above, and chooses again.
 - **The squad's variants:** the same, but its squad's sighting no longer cuts them short. The walk goes at the player and ends where it gets to; the chase runs at them.
 - **When these end:** seeing the player, or the player out of reach, cuts each short. A choice made without its squad's sight is cut short when its squad sees the player, and it chooses again.
-- **Its first choice:** in a squad, its first choice is a squad variant. `0x102b2730` sets `COND_SQUAD_SEE_ENEMY` while the squad's memory saw the player within 0.2 s, and that memory holds the NPC's own last sighting. OpenBL does the same.
+- **Its squad seeing the player:** *OpenBL's:* a squadmate saw them within 0.2 s (`sim::Squads::others_see`). The original's `COND_SQUAD_SEE_ENEMY` (`0x102b2730`) reads the squad's memory, which holds the NPC's own last sighting too, so in a squad its first choice on losing sight was always a squad variant, and the map's shares were never used as written. OpenBL leaves its own sighting out of this choice: it takes the squad variants only while a squadmate really sees the player.
 
 Not built of it:
 - The selector's frenzied chase (`m_bfNPCFrenziedFlags` 0x100): OpenBL has no frenzy for these NPCs.

@@ -39,6 +39,11 @@ struct SquadEnemy {
     formats::Vec3 velocity{}; // Its velocity then.
     double first_seen = -1;   // World times.
     double seen_at = -1;      // timeLastSeen.
+    // Who saw it at seen_at, and when anyone else last did: what
+    // others_see reads (OpenBL's). Not saved: a loaded game's sighting is
+    // anyone's.
+    EntityId seen_by = kNoEntity;
+    double others_seen_at = -1;
 };
 
 class Squads {
@@ -84,6 +89,10 @@ public:
     const SquadEnemy* recall(EntityId npc, EntityId enemy) const;
     // COND_SQUAD_SEE_ENEMY: its squad saw `enemy` within kSeeWindow of `now`.
     bool sees(EntityId npc, EntityId enemy, double now) const;
+    // The same, counting only the sightings of `npc`'s squadmates, not its
+    // own (*OpenBL's*: a gunman's choice out of sight,
+    // docs/scripting/melee.md#out-of-sight-out-of-reach).
+    bool others_see(EntityId npc, EntityId enemy, double now) const;
 
     // From an NPC's own update: it sees `enemy` at `at` now (world time).
     // Writes only `npc`'s own place; read at the next advance.
@@ -118,6 +127,7 @@ private:
         EntityId enemy = kNoEntity;
         formats::Vec3 at{}, velocity{};
         double time = 0;
+        EntityId npc = kNoEntity; // Who saw it.
     };
     struct Member {
         int squad = -1; // Into squads_; -1: none.

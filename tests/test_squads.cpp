@@ -152,6 +152,15 @@ TEST_CASE("Squads: one memory, the same whatever order its members report in; se
     // (COND_SQUAD_SEE_ENEMY); not one outside the squad.
     REQUIRE(squads.recall(b, player.id()));
     CHECK(squads.sees(b, player.id(), world.time()));
+    // A squadmate saw them, for b; for a only its own sighting (others_see,
+    // OpenBL's) until b sees them too, then a's is b's other.
+    CHECK(squads.others_see(b, player.id(), world.time()));
+    CHECK(squads.sees(a, player.id(), world.time()));
+    CHECK_FALSE(squads.others_see(a, player.id(), world.time()));
+    squads.report_seen(b, player.id(), player.feet(), {0, 0, 0}, world.time());
+    world.advance(1.0 / 60.0);
+    CHECK(squads.others_see(a, player.id(), world.time()));
+    CHECK(squads.others_see(b, player.id(), world.time()));
     CHECK_FALSE(squads.recall(lone, player.id()));
     squads.report_seen(lone, player.id(), player.feet(), {0, 0, 0}, world.time()); // In none: nowhere.
     // 0.2 s later the squad no longer sees them, but remembers them.

@@ -197,6 +197,15 @@ bool Squads::sees(EntityId npc, EntityId enemy, double now) const {
     return e && e->seen_at >= 0 && now - e->seen_at <= kSeeWindow;
 }
 
+bool Squads::others_see(EntityId npc, EntityId enemy, double now) const {
+    const SquadEnemy* e = recall(npc, enemy);
+    if (!e) {
+        return false;
+    }
+    const double at = e->seen_by == npc ? e->others_seen_at : e->seen_at;
+    return at >= 0 && now - at <= kSeeWindow;
+}
+
 void Squads::report_seen(EntityId npc, EntityId enemy, const formats::Vec3& at, const formats::Vec3& velocity,
                          double time) {
     // Its own place only: no other NPC's update touches it.
@@ -206,11 +215,11 @@ void Squads::report_seen(EntityId npc, EntityId enemy, const formats::Vec3& at, 
     }
     for (Sighting& s : m->reports) {
         if (s.enemy == enemy) {
-            s = {enemy, at, velocity, time};
+            s = {enemy, at, velocity, time, npc};
             return;
         }
     }
-    m->reports.push_back({enemy, at, velocity, time});
+    m->reports.push_back({enemy, at, velocity, time, npc});
 }
 
 void Squads::advance(World& world) {
@@ -264,7 +273,7 @@ void Squads::advance(World& world) {
                 auto it = std::find_if(memory.begin(), memory.end(),
                                        [&](const SquadEnemy& e) { return e.enemy == s.enemy; });
                 if (it == memory.end()) {
-                    memory.push_back({s.enemy, s.at, s.velocity, s.time, s.time});
+                    memory.push_back({s.enemy, s.at, s.velocity, s.time, s.time, s.npc});
                     news_.push_back({squads_[m.squad].name, s.enemy});
                     continue;
                 }
@@ -274,7 +283,16 @@ void Squads::advance(World& world) {
                     it->known = s.at;
                     it->velocity = s.velocity;
                 }
-                it->seen_at = std::max(it->seen_at, s.time);
+                // Who saw it last, and when anyone else did (others_see).
+                if (s.time >= it->seen_at) {
+                    if (s.npc != it->seen_by) {
+                        it->others_seen_at = it->seen_at;
+                        it->seen_by = s.npc;
+                    }
+                    it->seen_at = s.time;
+                } else if (s.npc != it->seen_by) {
+                    it->others_seen_at = std::max(it->others_seen_at, s.time);
+                }
             }
         }
         m.reports.clear();
