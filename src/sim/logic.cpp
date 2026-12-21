@@ -4,15 +4,18 @@
 #include "classes.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/disciplines.hpp"
+#include "openbl/sim/perception.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <random>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace openbl::sim {
 
@@ -1296,6 +1299,152 @@ void maker_child_died(World& world, EntityId child) {
     }
 }
 
+// logic_visibility_test (CLogicVisible; ch_glaze_1's logic_see_ricky,
+// sm_medical_1's guard_sees_player): CheckVisibility (0x1020fe70) asks
+// whether any of "source_ent" sees any of "target_ent" ("!player": the
+// player). The names are looked up once, at the first check (0x1020fad0),
+// and it removes itself then if either names nobody. OnCanSeeTarget at the
+// first pair that does, else OnNotSeeTarget (+0x474: left out of its
+// datadesc's table, added to it by hand at 0x1020f90d).
+//
+// A pair sees (0x10210250, 0x102102e0) when the source stands within
+// "radius" of the target counted along the axes (|dx| + |dy| + |dz|, origin
+// to origin), and a sight trace (0x2804091, past the source) from the
+// source's eyes meets nothing, or the target, on its way to the target's
+// centre, or else to its box's lower or upper corner. When every source
+// and target is a character (+0x9c set; the player always counts), the
+// source must also have the target in its view cone (FInViewCone, vtable
+// 0x5ac) and the target must not be hidden from it by Obfuscate
+// (0x10146b20), between the distance and the trace.
+//
+// OpenBL's: the original first asks that the source stand in the target's
+// PVS (0x101d20a0); the clear sight line within the radius stands for it
+// here. A player as source (no map has one) has no view cone to ask.
+class LogicVisibilityTest final : public Entity {
+public:
+    using Entity::Entity;
+    bool input(World& world, std::string_view name, std::string_view, EntityId activator, EntityId) override {
+        if (!iequals(name, "CheckVisibility")) {
+            return false;
+        }
+        look_up(world);
+        for (const EntityId target : targets_) {
+            for (const EntityId source : sources_) {
+                if (alive(world, source) && alive(world, target) && sees(world, source, target)) {
+                    fire_output(world, "OnCanSeeTarget", activator);
+                    return true;
+                }
+            }
+        }
+        fire_output(world, "OnNotSeeTarget", activator);
+        return true;
+    }
+
+private:
+    static constexpr std::int32_t kSight = 0x2804091;
+
+    std::vector<EntityId> named(const World& world, std::string_view name) const {
+        if (iequals(name, "!player")) {
+            const Player* p = world.player();
+            return p ? std::vector<EntityId>{p->id()} : std::vector<EntityId>{};
+        }
+        return world.find_by_name(name);
+    }
+
+    void look_up(World& world) {
+        if (looked_up_) {
+            return;
+        }
+        looked_up_ = true;
+        sources_ = named(world, value("source_ent"));
+        targets_ = named(world, value("target_ent"));
+        characters_ = true;
+        for (const auto* list : {&sources_, &targets_}) {
+            for (const EntityId id : *list) {
+                characters_ = characters_ && character(world, id);
+            }
+        }
+        if (sources_.empty() || targets_.empty()) {
+            world.remove(id());
+        }
+    }
+
+    static bool alive(const World& world, EntityId id) {
+        const Entity* e = world.entity(id);
+        return e && !e->removed();
+    }
+    static bool character(const World& world, EntityId id) {
+        const Player* p = world.player();
+        const Entity* e = world.entity(id);
+        return (p && id == p->id()) || (e && npc_character_class(e->classname()));
+    }
+    static const Player* as_player(const World& world, EntityId id) {
+        const Player* p = world.player();
+        return p && p->id() == id ? p : nullptr;
+    }
+    static formats::Vec3 origin(const World& world, EntityId id) {
+        const Player* p = as_player(world, id);
+        return p ? p->feet() : world.entity(id)->position();
+    }
+    static formats::Vec3 eye(const World& world, EntityId id) {
+        if (const Player* p = as_player(world, id)) {
+            return p->eye();
+        }
+        const Entity& e = *world.entity(id);
+        return npc_character_class(e.classname()) ? npc_eye(world, e) : e.position();
+    }
+    static std::pair<formats::Vec3, formats::Vec3> box(const World& world, EntityId id) {
+        if (const Player* p = as_player(world, id)) {
+            const formats::Vec3 f = p->feet(), lo = p->mins(), hi = p->maxs();
+            return {{f[0] + lo[0], f[1] + lo[1], f[2] + lo[2]}, {f[0] + hi[0], f[1] + hi[1], f[2] + hi[2]}};
+        }
+        if (const auto b = world.entity_box(id)) {
+            return *b;
+        }
+        const formats::Vec3 o = world.entity(id)->position();
+        return {o, o};
+    }
+
+    bool sees(World& world, EntityId source, EntityId target) const {
+        const formats::Vec3 from = origin(world, source), to = origin(world, target);
+        const float distance =
+            std::abs(to[0] - from[0]) + std::abs(to[1] - from[1]) + std::abs(to[2] - from[2]);
+        if (distance > static_cast<float>(number("radius"))) {
+            return false;
+        }
+        const auto [lo, hi] = box(world, target);
+        const formats::Vec3 centre{(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2};
+        if (characters_ && !as_player(world, source)) {
+            Perception& senses = world.perception();
+            const bool player = as_player(world, target) != nullptr;
+            if (player ? !senses.player_in_view_cone(world, source) : !senses.in_view_cone_of(world, source, centre)) {
+                return false;
+            }
+            if (player && senses.obfuscated(world) && !senses.sees_through(world, source)) {
+                return false;
+            }
+        }
+        const formats::Vec3 at = eye(world, source);
+        const auto reaches = [&](const formats::Vec3& point) {
+            const Trace t = world.trace(at, point, {0, 0, 0}, {0, 0, 0}, kSight, source);
+            if (t.fraction >= 1.0f) {
+                return true;
+            }
+            for (int i = 0; i < 3; ++i) {
+                if (t.end[i] < lo[i] - 1 || t.end[i] > hi[i] + 1) {
+                    return false;
+                }
+            }
+            return true; // It met the target itself.
+        };
+        return reaches(centre) || reaches(lo) || reaches(hi);
+    }
+
+    bool looked_up_ = false;
+    bool characters_ = false;
+    std::vector<EntityId> sources_, targets_;
+};
+
 void add_logic_classes(EntityClasses& classes) {
     classes["npc_maker"] = make<NpcMaker>();
     classes["npc_maker_zombie"] = make<NpcMaker>();
@@ -1312,6 +1461,7 @@ void add_logic_classes(EntityClasses& classes) {
     classes["logic_pythoncheck"] = make<LogicPythonCheck>();
     classes["logic_npc_condition"] = make<LogicNpcCondition>();
     classes["logic_squad_condition"] = make<LogicSquadCondition>();
+    classes["logic_visibility_test"] = make<LogicVisibilityTest>();
     classes["light"] = make<SwitchableLight>();
     classes["light_spot"] = make<SwitchableLight>();
 }

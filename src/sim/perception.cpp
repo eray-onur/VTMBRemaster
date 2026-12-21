@@ -707,6 +707,14 @@ bool Perception::player_in_view_cone(World& world, EntityId npc) {
                         stealth_.cone);
 }
 
+bool Perception::in_view_cone_of(World& world, EntityId npc, const formats::Vec3& point) {
+    if (!world.rules() || !alive_npc(world, npc)) {
+        return false;
+    }
+    const Entity& e = *world.entity(npc);
+    return in_view_cone(npc_eye(world, e), npc_forward(e), point, senses_of(world, npc).fov, 1.0f);
+}
+
 ThreatReading threat_reading(float seek, float vision, float fudge_percent, float distance) {
     ThreatReading r;
     if (seek <= 0) {

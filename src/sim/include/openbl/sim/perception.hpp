@@ -328,6 +328,10 @@ public:
     // the player within the NPC's view cone (or a camera's), as its senses
     // and the player's stealth have it, however far and whatever is between.
     bool player_in_view_cone(World& world, EntityId npc);
+    // FInViewCone on anything else: `point` within the NPC's own view cone
+    // (unshrunk: stealth shrinks it for the player only), however far and
+    // whatever is between.
+    bool in_view_cone_of(World& world, EntityId npc, const formats::Vec3& point);
     // Whether an NPC sees a place: within its view cone (its own, unshrunk)
     // and in clear sight from its eyes through NPCs and the player (what
     // stands at the place): the static acts' test (0x1028ebc0).

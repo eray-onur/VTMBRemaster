@@ -2,7 +2,7 @@
 
 These are the entity classes the Steam maps place that no OpenBL code handles yet. The list comes from the census of 2026-12-21: each map run a second in `openbl-cli sim`, its "classes without behaviour yet" line, each class then looked for in `src/`. All of them are registered in `vampire.dll` (each name has a factory there), so each does something in the original. What is written here comes from the maps' own keys and I/O, and from the factory and the files the class names. It is a starting point for each class's work, not a reading of its code; anything marked *lead* is unconfirmed.
 
-Built since the census: `trigger_electric_bugaloo`, the dance floors ([triggers.md](triggers.md#dance-floors)); `prop_destructable`, props that break by stages ([props.md](props.md#destructable-props-prop_destructable)); `inspection_node` and `inspection_brush`, the glints on things worth a look ([inspection.md](inspection.md)); `light_dynamic`, the moving lamps ([RENDERING.md](../RENDERING.md#moving-lights)).
+Built since the census: `trigger_electric_bugaloo`, the dance floors ([triggers.md](triggers.md#dance-floors)); `prop_destructable`, props that break by stages ([props.md](props.md#destructable-props-prop_destructable)); `inspection_node` and `inspection_brush`, the glints on things worth a look ([inspection.md](inspection.md)); `light_dynamic`, the moving lamps ([RENDERING.md](../RENDERING.md#moving-lights)); `logic_visibility_test`, whether someone sees someone ([triggers.md](triggers.md)).
 
 Counts are entities in the Steam install's 101 maps. "Inputs sent" are the inputs other entities' outputs send to them, by name.
 
@@ -12,7 +12,6 @@ Counts are entities in the Steam install's 101 maps. "Inputs sent" are the input
 | [`env_particle_hud`](#env_particle_hud) | 3 | 2 | `0x100fc4b4` |
 | [`prop_physics_contested`](#prop_physics_contested) | 3 | 2 | `0x1019298a` |
 | [`trigger_autosave`](#trigger_autosave) | 2 | 2 | `0x101c9784` |
-| [`logic_visibility_test`](#logic_visibility_test) | 2 | 2 | `0x1020f7fc` |
 | [`env_spark`](#env_spark) | 1 | 1 | `0x10103d1c` |
 | [`trigger_impact`](#trigger_impact) | 1 | 1 | `0x101cb076` |
 | [`trigger_checkvolume`](#trigger_checkvolume) | 1 | 1 | `0x101cb785` |
@@ -34,10 +33,6 @@ Counts are entities in the Steam install's 101 maps. "Inputs sent" are the input
 ## `trigger_autosave`
 
 2 in 2 maps: `sm_pawnshop_1` and `sp_tutorial_1` (`trig_autosave`). No keys beyond the model. Saves the game when the player enters.
-
-## `logic_visibility_test`
-
-2 in 2 maps: `ch_glaze_1`'s `logic_see_ricky` (`gangster_bodyguard` to `pt_ricky`) and `sm_medical_1`'s `guard_sees_player` (`clinic_guard` to `!player`). Keys: `source_ent`, `target_ent`, `radius` 768. Inputs sent: `CheckVisibility` (2). Outputs: `OnCanSeeTarget` (4).
 
 ## `env_spark`
 

@@ -76,6 +76,7 @@ add_executable(openbl_tests
     test_places.cpp
     test_inspection.cpp
     test_light_dynamic.cpp
+    test_logic_visibility.cpp
     test_perception.cpp
     test_ranged.cpp
     test_reactions.cpp
