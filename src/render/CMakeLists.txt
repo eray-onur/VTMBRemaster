@@ -35,6 +35,8 @@ openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/water.hlsl frag ps
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/skinned.hlsl vert vs_main openbl_skinned_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/skinned.hlsl frag ps_main openbl_skinned_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/shadow.hlsl vert vs_main openbl_shadow_vs)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/shadow.hlsl vert vs_skinned openbl_shadow_skinned_vs)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/shadow.hlsl vert vs_model openbl_shadow_model_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/shadow.hlsl frag ps_main openbl_shadow_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/particle.hlsl vert vs_main openbl_particle_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/particle.hlsl frag ps_main openbl_particle_ps)

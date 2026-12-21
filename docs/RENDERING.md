@@ -339,6 +339,8 @@ Bloodlines replaces Source's single top-down shadow with its own settings: `cl_v
   - the world's faces in the leaves within 160 units across and from 64 below to 160 above the feet;
   - displacements;
   - the static props, except those in the 3D skybox, translucent ones and prop entities. A prop's triangles face their front when clockwise (Direct3D's winding).
+  - other characters within 256 units of the feet (since 2026-12-21): their opaque, lit, solid meshes as posed this frame, skinned again in `shadow.hlsl`'s `vs_skinned` (flexes and cloth left out) and pushed 0.25 units off their surfaces, drawn after the characters (`CharacterRenderer::draw_shadows_on_characters`), without the contact shadow. Alpha-tested cards (hair) and self-illuminated or unlit meshes are left out, as are a fading or burning body and the view model. Not under Simple, whose blob is for the ground.
+  - prop entities (`prop_physics`, `prop_dynamic`...) within 256 units, as they stand this frame (`PropRenderer::moving_shadow_receivers`, `shadow.hlsl`'s `vs_model`): their opaque, lit, solid meshes, pushed 0.25 units off; not those posed bone by bone in the shader, fading or in the 3D skybox.
 
   All of these must be opaque and lit, and not self-illuminated: a glowing surface keeps its glow. They are gathered again once the feet have moved 48 units, with the old buffers kept for 64 draws. They are drawn 0.25 units off their surfaces after the world and the props, so the characters cover them.
 - **Each pixel**, for each light, compares its depth from the light with the map's.

@@ -97,6 +97,9 @@ struct CharacterDrawSettings {
     std::array<float, 3> eye{}; // Camera position, for environment maps.
     bool envmaps = true;
     bool bumpmaps = true; // Light and reflect $bumpmap materials about the bumped normal.
+    // OpenBL's: the prop entities shown now, for the shadows to fall on
+    // too (PropRenderer::moving_shadow_receivers); null: none.
+    const std::vector<MovingShadowReceiver>* moving_receivers = nullptr;
     // What this view can see (docs/RENDERING.md#visibility); null: everything.
     const formats::ViewVisibility* visibility = nullptr;
     // The dynamic lights this frame (DynamicLights::at); null: none.
@@ -769,6 +772,10 @@ private:
     // from, easing in and out, and the triangles around it, gathered again
     // as it moves.
     void update_shadow(Instance& inst, float time);
+    // OpenBL's: each shadow on the other characters near it, over their
+    // opaque meshes as drawn (draw_opaque, after them).
+    void draw_shadows_on_characters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
+                                    const CharacterDrawSettings& settings);
     // The world's and static props' triangles round `feet` that shadows can fall on.
     std::unique_ptr<ShadowReceivers> gather_receivers(const formats::Vec3& feet);
     // Its lighting at `origin` facing `yaw` (sampled at chest height).
@@ -806,6 +813,8 @@ private:
     std::unique_ptr<rhi::Sampler> sampler_;
     std::array<std::array<std::unique_ptr<rhi::Pipeline>, 2>, 3> pipelines_; // [blend][cull]
     std::unique_ptr<rhi::Pipeline> shadow_pipeline_;
+    std::unique_ptr<rhi::Pipeline> shadow_skinned_pipeline_; // Shadows on other characters (OpenBL's).
+    std::unique_ptr<rhi::Pipeline> shadow_model_pipeline_;   // And on prop entities.
     const rhi::Texture* burn_texture_ = nullptr; // materials/effects/burnpeel, loaded at the first set_burn.
     std::unique_ptr<rhi::Pipeline> overlay_modulate_; // set_overlay's first pass: what is there times a colour.
     std::unique_ptr<rhi::Sampler> shadow_sampler_;

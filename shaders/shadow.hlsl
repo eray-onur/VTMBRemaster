@@ -10,7 +10,8 @@
 
 struct PushConstants {
     float4x4 mvp;
-    float4 params; // x: 0 soft, 1 hard (the options' Complex), 2 the blob (Simple); y: depth texels per side.
+    float4 params; // x: 0 soft, 1 hard (the options' Complex), 2 the blob (Simple); y: depth texels per side;
+                   // z: 1 on another character (vs_skinned; no contact shadow).
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
@@ -64,6 +65,66 @@ struct VSOutput {
     [[vk::location(1)]] float3 normal : NORMAL;
     [[vk::location(2)]] float depth : TEXCOORD1;
 };
+
+// OpenBL's: another character in the shadow (docs/RENDERING.md#character-shadows),
+// skinned as skinned.hlsl skins it (flexes and cloth left out), pushed
+// kSkinnedOffset off its surface. After the five rows of each light: its
+// model-to-world rows (3), then 3 rows per bone.
+static const uint kReceiverRows = 3 + 3 * 5;
+static const uint kReceiverBones = kReceiverRows + 3;
+static const float kSkinnedOffset = 0.25;
+
+struct SkinnedInput {
+    [[vk::location(0)]] float3 position : POSITION;
+    [[vk::location(2)]] float3 normal : NORMAL;
+    [[vk::location(3)]] uint4 bones : BLENDINDICES;
+    [[vk::location(4)]] float4 weights : BLENDWEIGHT;
+};
+
+float3 bone_transform(uint bone, float4 p) {
+    const uint b = kReceiverBones + bone * 3;
+    return float3(dot(shader_data[b], p), dot(shader_data[b + 1], p), dot(shader_data[b + 2], p));
+}
+
+VSOutput vs_skinned(SkinnedInput input) {
+    float3 position = float3(0, 0, 0);
+    float3 normal = float3(0, 0, 0);
+    [unroll] for (uint k = 0; k < 4; ++k) {
+        const float w = input.weights[k];
+        if (w > 0) {
+            position += w * bone_transform(input.bones[k], float4(input.position, 1.0));
+            normal += w * bone_transform(input.bones[k], float4(input.normal, 0.0));
+        }
+    }
+    const float4 r0 = shader_data[kReceiverRows], r1 = shader_data[kReceiverRows + 1],
+                 r2 = shader_data[kReceiverRows + 2];
+    const float4 p = float4(position, 1.0);
+    const float3 n = normalize(float3(dot(r0.xyz, normal), dot(r1.xyz, normal), dot(r2.xyz, normal)) + 1e-6);
+    const float3 world = float3(dot(r0, p), dot(r1, p), dot(r2, p)) + n * kSkinnedOffset;
+    VSOutput output;
+    output.position = mul(pc.mvp, float4(world, 1.0));
+    output.world = world;
+    output.normal = n;
+    output.depth = output.position.w;
+    return output;
+}
+
+// OpenBL's: a prop entity in the shadow, its model moved to where it is now
+// by the rows at kReceiverRows, pushed kSkinnedOffset off its surface.
+VSOutput vs_model(VSInput input) {
+    const float4 r0 = shader_data[kReceiverRows], r1 = shader_data[kReceiverRows + 1],
+                 r2 = shader_data[kReceiverRows + 2];
+    const float4 p = float4(input.position, 1.0);
+    const float3 n =
+        normalize(float3(dot(r0.xyz, input.normal), dot(r1.xyz, input.normal), dot(r2.xyz, input.normal)) + 1e-6);
+    const float3 world = float3(dot(r0, p), dot(r1, p), dot(r2, p)) + n * kSkinnedOffset;
+    VSOutput output;
+    output.position = mul(pc.mvp, float4(world, 1.0));
+    output.world = world;
+    output.normal = n;
+    output.depth = output.position.w;
+    return output;
+}
 
 VSOutput vs_main(VSInput input) {
     VSOutput output;
@@ -175,7 +236,7 @@ float4 ps_main(VSOutput input) : SV_Target {
     float3 factor = float3(1.0, 1.0, 1.0);
     // The contact shadow: on the ground round the feet, whatever the light.
     const float4 feet = shader_data[2];
-    if (feet.w > 0.0) {
+    if (feet.w > 0.0 && pc.params.z < 0.5) {
         const float across = length(input.world.xy - feet.xy);
         const float below = feet.z - input.world.z;
         const float contact = (1.0 - smoothstep(kContactRadius * 0.25, kContactRadius, across)) *

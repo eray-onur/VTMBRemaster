@@ -13,6 +13,8 @@
 #include "model_materials.hpp"
 #include "openbl/formats/draw_order.hpp"
 #include "openbl_shadow_ps.h"
+#include "openbl_shadow_model_vs.h"
+#include "openbl_shadow_skinned_vs.h"
 #include "openbl_shadow_vs.h"
 #include "openbl_skinned_ps.h"
 #include "openbl_skinned_vs.h"
@@ -1398,6 +1400,21 @@ CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materi
     sd.depth_write = false;
     sd.blend = rhi::BlendMode::Modulate;
     shadow_pipeline_ = device.create_pipeline(sd);
+    // On other characters: their vertices skinned (position, normal, bones, weights).
+    sd.vertex.spirv = openbl_shadow_skinned_vs;
+    sd.vertex_entry = "vs_skinned";
+    sd.vertex_stride = sizeof(Vertex);
+    sd.attributes = {{0, rhi::Format::RGB32_Float, 0},
+                     {2, rhi::Format::RGB32_Float, 20},
+                     {3, rhi::Format::RGBA16_UInt, 32},
+                     {4, rhi::Format::RGBA8_UNorm, 40}};
+    shadow_skinned_pipeline_ = device.create_pipeline(sd);
+    // On prop entities: PropRenderer's vertices (position, normal).
+    sd.vertex.spirv = openbl_shadow_model_vs;
+    sd.vertex_entry = "vs_model";
+    sd.vertex_stride = 48;
+    sd.attributes = {{0, rhi::Format::RGB32_Float, 0}, {1, rhi::Format::RGB32_Float, 20}};
+    shadow_model_pipeline_ = device.create_pipeline(sd);
     rhi::SamplerDesc clamped;
     clamped.address = rhi::AddressMode::Clamp;
     clamped.max_anisotropy = 1.0f;
@@ -3696,6 +3713,139 @@ void CharacterRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<floa
         retired_shadows_.pop_front();
     }
     draw_pass(cmd, view_projection, settings, false);
+    draw_shadows_on_characters(cmd, view_projection, settings);
+}
+
+void CharacterRenderer::draw_shadows_on_characters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
+                                                   const CharacterDrawSettings& settings) {
+    // Soft and Complex: the blob (Simple) is for the ground.
+    if (!shadows_on() || shadow_mode_ == ShadowMode::Simple) {
+        return;
+    }
+    // A shadow reaches no farther than this from its character's feet:
+    // its light's view holds kShadowRadius round it, widening behind it,
+    // and it fades out over shadow.hlsl's kFade (192) past it.
+    constexpr float kReach = 256.0f;
+    const auto fog = settings.fog.rows();
+    const auto in_view = [&](std::size_t i) {
+        // The view model and what it holds are drawn in their own depth range.
+        return view_ && (i == view_->instance || (instances_[i].owner && *instances_[i].owner == view_->instance));
+    };
+    const rhi::Pipeline* bound = nullptr;
+    std::vector<float> data;
+    static const std::vector<MovingShadowReceiver> kNone;
+    const std::vector<MovingShadowReceiver>& moving = settings.moving_receivers ? *settings.moving_receivers : kNone;
+    for (std::size_t c = 0; c < instances_.size(); ++c) {
+        const Instance& caster = instances_[c];
+        if (!caster.shadow || !caster.shadow->ready || caster.hidden) {
+            continue;
+        }
+        const Shadow& s = *caster.shadow;
+        // shadow.hlsl's: the fog, no contact shadow, five rows per light.
+        std::array<float, 12 + 20 * kShadowLights> block{};
+        std::copy(fog.begin(), fog.end(), block.begin());
+        bool any = false;
+        for (std::size_t k = 0; k < kShadowLights; ++k) {
+            const ShadowLight& l = s.lights[k];
+            if (l.weight > 0.0f && l.drawn) {
+                std::copy(l.rows.begin(), l.rows.end(), block.begin() + 12 + 20 * static_cast<std::ptrdiff_t>(k));
+                any = true;
+            }
+        }
+        if (!any) {
+            continue;
+        }
+        const float cx = caster.transform[12], cy = caster.transform[13], cz = caster.transform[14];
+        for (std::size_t r = 0; r < instances_.size(); ++r) {
+            const Instance& inst = instances_[r];
+            // Not on itself (it is in its own depth maps), nor on what is
+            // hidden, fading, burning or not yet posed.
+            if (r == c || inst.hidden || !inst.posed || !inst.model || inst.skinning.empty() || inst.alpha < 1.0f ||
+                inst.burn_start || in_view(r) ||
+                (settings.visibility && !settings.visibility->object(inst.leaves, inst.mins, inst.maxs))) {
+                continue;
+            }
+            const float dx = inst.transform[12] - cx, dy = inst.transform[13] - cy, dz = inst.transform[14] - cz;
+            if (dx * dx + dy * dy + dz * dz > kReach * kReach) {
+                continue;
+            }
+            // The caster's block, the receiver's model-to-world rows, its bones.
+            data.assign(block.begin(), block.end());
+            for (std::size_t row = 0; row < 3; ++row) {
+                for (std::size_t col = 0; col < 4; ++col) {
+                    data.push_back(inst.transform[col * 4 + row]); // Column-major.
+                }
+            }
+            const std::size_t bones = data.size();
+            data.resize(bones + inst.skinning.size() * 12);
+            for (std::size_t b = 0; b < inst.skinning.size(); ++b) {
+                std::memcpy(&data[bones + b * 12], inst.skinning[b].data(), 12 * sizeof(float));
+            }
+            if (data.size() * sizeof(float) > rhi::kMaxShaderDataSize) {
+                continue;
+            }
+            if (bound != shadow_skinned_pipeline_.get()) {
+                cmd.set_pipeline(*shadow_skinned_pipeline_);
+                bound = shadow_skinned_pipeline_.get();
+            }
+            cmd.set_vertex_buffer(*inst.model->vertices);
+            cmd.set_index_buffer(*inst.model->indices);
+            cmd.set_shader_data(data.data(), data.size() * sizeof(float));
+            cmd.set_bind_group(*s.bind_group);
+            ShadowPushConstants pc{};
+            std::memcpy(pc.mvp, view_projection.data(), sizeof(pc.mvp));
+            pc.params[0] = shadow_mode_ == ShadowMode::Soft ? 0.0f : 1.0f;
+            pc.params[1] = static_cast<float>(kShadowSize);
+            pc.params[2] = 1.0f;
+            cmd.push_constants(&pc, sizeof(pc));
+            for (const Mesh& mesh : inst.model->skins[inst.skin]) {
+                // Lit, opaque and solid: an alpha-tested card (hair) would
+                // darken its cut-away parts, a glowing one keeps its glow.
+                const RenderMaterial& m = *mesh.material;
+                if (m.translucent || m.alpha_test || m.self_illum || m.unlit || !inst.model->shows(mesh, inst.body)) {
+                    continue;
+                }
+                const auto [first, count] = mesh.range(inst.lod);
+                if (count) {
+                    cmd.draw_indexed(count, first);
+                }
+            }
+        }
+        // The prop entities near it, as they stand now.
+        for (const MovingShadowReceiver& r : moving) {
+            // The nearest point of its box.
+            const float nx = std::clamp(cx, r.mins[0], r.maxs[0]) - cx;
+            const float ny = std::clamp(cy, r.mins[1], r.maxs[1]) - cy;
+            const float nz = std::clamp(cz, r.mins[2], r.maxs[2]) - cz;
+            if (nx * nx + ny * ny + nz * nz > kReach * kReach || !r.vertices || !r.indices ||
+                (settings.visibility && !settings.visibility->object(r.leaves, r.mins, r.maxs))) {
+                continue;
+            }
+            data.assign(block.begin(), block.end());
+            for (std::size_t row = 0; row < 3; ++row) {
+                for (std::size_t col = 0; col < 4; ++col) {
+                    data.push_back(r.transform[col * 4 + row]); // Column-major.
+                }
+            }
+            if (bound != shadow_model_pipeline_.get()) {
+                cmd.set_pipeline(*shadow_model_pipeline_);
+                bound = shadow_model_pipeline_.get();
+            }
+            cmd.set_vertex_buffer(*r.vertices);
+            cmd.set_index_buffer(*r.indices);
+            cmd.set_shader_data(data.data(), data.size() * sizeof(float));
+            cmd.set_bind_group(*s.bind_group);
+            ShadowPushConstants pc{};
+            std::memcpy(pc.mvp, view_projection.data(), sizeof(pc.mvp));
+            pc.params[0] = shadow_mode_ == ShadowMode::Soft ? 0.0f : 1.0f;
+            pc.params[1] = static_cast<float>(kShadowSize);
+            pc.params[2] = 1.0f;
+            cmd.push_constants(&pc, sizeof(pc));
+            for (const auto& [first, count] : r.ranges) {
+                cmd.draw_indexed(count, first);
+            }
+        }
+    }
 }
 
 void CharacterRenderer::collect_translucent(const formats::BspDrawOrder& order, const CharacterDrawSettings& settings,

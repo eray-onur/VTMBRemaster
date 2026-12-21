@@ -4173,6 +4173,10 @@ private:
                                                          &materials_->params()};
         character_settings.visibility = settings_.visibility;
         character_settings.dynamic_lights = &frame_model_lights_;
+        // Character shadows on the prop entities too (OpenBL's).
+        const std::vector<render::MovingShadowReceiver> moving_receivers =
+            props_ && !v.cubemap ? props_->moving_shadow_receivers() : std::vector<render::MovingShadowReceiver>{};
+        character_settings.moving_receivers = &moving_receivers;
         character_settings.fog = fog;
         character_settings.eye = {eye.x, eye.y, eye.z};
         character_settings.envmaps = settings_.envmaps;

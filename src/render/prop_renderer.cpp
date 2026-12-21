@@ -1582,4 +1582,41 @@ std::vector<ShadowReceiverProp> PropRenderer::shadow_receivers() const {
     return out;
 }
 
+std::vector<MovingShadowReceiver> PropRenderer::moving_shadow_receivers() const {
+    std::vector<MovingShadowReceiver> out;
+    for (const Instance& inst : instances_) {
+        if (inst.entity < 0 || inst.hidden || !inst.model || inst.skybox || inst.alpha < 1.0f ||
+            !inst.palette.empty() || inst.skin >= inst.model->skins.size()) {
+            continue;
+        }
+        MovingShadowReceiver r;
+        for (const Mesh& mesh : inst.model->skins[inst.skin]) {
+            const RenderMaterial* m = mesh.material;
+            if (!m || m->translucent || m->alpha_test || m->self_illum || m->unlit) {
+                continue;
+            }
+            const auto range = mesh.range(inst.lod);
+            if (range[1] > 0) {
+                r.ranges.push_back(range);
+            }
+        }
+        if (r.ranges.empty()) {
+            continue;
+        }
+        r.vertices = inst.model->vertices.get();
+        r.indices = inst.model->indices.get();
+        r.transform = inst.transform;
+        if (inst.rigid_pose) {
+            // Its bone's pose after its place, as it is drawn.
+            const glm::mat4 m = glm::make_mat4(inst.transform.data()) * glm::make_mat4(inst.rigid_pose->data());
+            std::memcpy(r.transform.data(), glm::value_ptr(m), sizeof(r.transform));
+        }
+        r.mins = inst.mins;
+        r.maxs = inst.maxs;
+        r.leaves = inst.leaves;
+        out.push_back(std::move(r));
+    }
+    return out;
+}
+
 } // namespace openbl::render

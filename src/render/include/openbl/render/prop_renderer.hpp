@@ -157,6 +157,10 @@ public:
     // The static props character shadows can fall on (docs/RENDERING.md#character-shadows):
     // those outside the 3D skybox with no translucent mesh.
     std::vector<ShadowReceiverProp> shadow_receivers() const;
+    // OpenBL's: the prop entities shown now, for character shadows to fall
+    // on (docs/RENDERING.md#character-shadows). Those posed bone by bone
+    // in the shader, translucent, fading or in the 3D skybox are left out.
+    std::vector<MovingShadowReceiver> moving_shadow_receivers() const;
 
 private:
     struct Mesh {
