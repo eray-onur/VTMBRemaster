@@ -87,8 +87,6 @@ public:
         }
         bosses_ = std::move(bars);
     }
-    // The player frenzying (docs/scripting/frenzy.md): the screen seen red.
-    void set_frenzy(bool on) { frenzy_ = on; }
     // The frenzy's counter (10 as it begins, down to 0 as it ends), as the
     // FrenzyBar message carries it whenever it changes (docs/UI.md#the-frenzy-bar).
     void set_frenzy_count(int count, double now);
@@ -167,8 +165,6 @@ private:
     // The sneak HUD (client.dll's VStealth element): the light gauge, the
     // orb in its ring for the nearest threat, Obfuscate's mask.
     void draw_sneak(const sim::World& world, double now);
-    // The frenzy's red over the view (client.dll's CViewRender::DrawRedVision).
-    void draw_frenzy(double now);
     void draw_messages(const sim::World* world, double now);
     void draw_item_menu(const sim::World& world);
     std::vector<std::string> menu_;
@@ -199,7 +195,6 @@ private:
     float sneak_alpha_ = 0, mask_alpha_ = 0; // The gauge's and the mask's fades, 0..1.
     float gauge_level_ = -1;                 // The gauge's eased light level times 10, 0 (lit) to 100 (dark); -1: not shown yet.
     double sneak_clock_ = 0;
-    bool frenzy_ = false;
     std::optional<float> grab_;
     // CProgBar's state (client.dll 0x1005fa90): shown, fading in or out, its
     // alpha (0 to 255), and the last message's four bytes (the flags, the
@@ -210,8 +205,6 @@ private:
     int bar_flags_ = 0, bar_percent_ = 0, bar_difficulty_ = 0, bar_skill_ = 0;
     std::optional<sim::World::ProgressBarMessage> bar_lock_;
     double bar_time_ = -1;
-    float frenzy_alpha_ = 0; // The red's fade, 0..1.
-    double frenzy_clock_ = 0;
     // CFrenzyBar's state (client.dll 0x10050ba0): the last counter sent, the
     // fill in percent, and when it hides (3 s after the last message).
     int frenzy_count_ = 0, frenzy_fill_ = 0;

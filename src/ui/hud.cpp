@@ -977,23 +977,6 @@ void Hud::draw_sneak(const sim::World& world, double now) {
     }
 }
 
-// While the player frenzies the original's view goes through its RedVision
-// shader (effects/redvision, CViewRender::DrawRedVision at 0x1019f480:
-// the frame drawn again red-tinted and a little blurred,
-// cl_overlay_redvision_intensity 1.0, _blur_radius 0.005), for the frenzy
-// (the FrenzyBar's state with the player's own flag) and for the stat
-// effect 0xb's holders. OpenBL has no frame copy to tint in the HUD, so it
-// washes the view red, fading in and out over half a second.
-void Hud::draw_frenzy(double now) {
-    const double dt = std::clamp(now - frenzy_clock_, 0.0, 0.25);
-    frenzy_clock_ = now;
-    frenzy_alpha_ = std::clamp(frenzy_alpha_ + static_cast<float>(dt / 0.5) * (frenzy_ ? 1.0f : -1.0f), 0.0f, 1.0f);
-    if (frenzy_alpha_ <= 0) {
-        return;
-    }
-    ui_.fill({0, 0, ui_.width(), ui_.height()}, render::UiColor{0.6f, 0.03f, 0.03f, 0.32f * frenzy_alpha_});
-}
-
 // The boss health bars (docs/UI.md#boss-health-bars): client.dll's
 // CBossHealthBar, in 1024x768 units by the screen's height, centred. Each
 // bar is hud/BloodBar_Empty, the frame with its trough, 512 by 64 at 47
@@ -1132,7 +1115,6 @@ void Hud::draw_feed_bar(double now) {
 }
 
 void Hud::draw(const sim::World* world, sim::EntityId use_target, double now, bool crosshair) {
-    draw_frenzy(now);
     draw_frenzy_bar(now);
     draw_feed_bar(now);
     if (world) {

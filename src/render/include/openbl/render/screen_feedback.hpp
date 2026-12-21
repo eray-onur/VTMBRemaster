@@ -37,14 +37,16 @@ public:
     // (rhi::CommandList::resume_render_target), which keeps its depth.
     // Between the scene's end_render_target() and that resume.
     const rhi::Texture& copy_scene(rhi::CommandList& cmd);
-    // Draws the combined frame onto the window, before anything over it.
-    void present(rhi::CommandList& cmd);
+    // Draws the combined frame onto the window, before anything over it;
+    // `red`: through the RedVision shader's colours (CViewRender::DrawRedVision,
+    // after the other overlays; docs/RENDERING.md#red-vision).
+    void present(rhi::CommandList& cmd, bool red = false);
     // Forgets the trails (the effect stopped): the next frame starts clean.
     void reset() { fresh_ = true; }
 
 private:
     void draw(rhi::CommandList& cmd, const rhi::Texture& frame, const rhi::Texture& previous, const rhi::Texture& mask,
-              float inset, float alpha, float blur);
+              float inset, float alpha, float blur, bool red = false);
 
     rhi::Device& device_;
     std::unique_ptr<rhi::Pipeline> pipeline_;

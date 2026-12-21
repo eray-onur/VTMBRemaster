@@ -5,13 +5,15 @@
 // screen and shows it through its $masktexture: the last frame times the
 // mask's colour, at `alpha` times the mask's alpha (OpenBL's reading of the
 // original's ScreenFeedback shader). Drawn back each frame, the trails build
-// up. Alpha 0 copies the frame.
+// up. Alpha 0 copies the frame. `red`: the frame through the RedVision
+// shader's colours (redvision_ps20, CViewRender::DrawRedVision; drawn over
+// the frame with its alpha 1, so in its place).
 
 struct PushConstants {
     float inset;
     float alpha;
     float blur; // Radius of the last frame's blur, a fraction of the screen; 0: none.
-    float pad;
+    float red;
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
@@ -47,5 +49,13 @@ float4 ps_main(VSOutput input) : SV_Target {
                   previous.Sample(texture_sampler, zoomed - float2(0, pc.blur)).rgb) / 5.0;
     }
     const float4 m = mask.Sample(texture_sampler, input.uv);
-    return float4(lerp(now, before * m.rgb, pc.alpha * m.a), 1.0);
+    float3 c = lerp(now, before * m.rgb, pc.alpha * m.a);
+    if (pc.red > 0.0) {
+        // redvision_ps20: s = c^2 (3 - 2c) for each channel (smoothstep);
+        // red s (2 - r^3), green and blue s^2. Greys go red, black and
+        // white stay.
+        const float3 s = c * c * (3.0 - 2.0 * c);
+        c = float3(s.r * (2.0 - c.r * c.r * c.r), s.g * s.g, s.b * s.b);
+    }
+    return float4(c, 1.0);
 }

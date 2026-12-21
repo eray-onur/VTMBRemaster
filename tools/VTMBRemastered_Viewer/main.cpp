@@ -1890,6 +1890,8 @@ public:
                 frenzy_target_ = sim::kNoEntity;
                 frenzy_tried_ = -10;
                 frenzy_unreachable_.clear();
+                frenzy_heard_ = simulation_->time();
+                frenzy_noise_.reset();
             } else {
                 std::cout << "frenzy: ends\n";
                 fighter_.stop();
@@ -3589,6 +3591,7 @@ public:
         record_.hidden = hidden;
         record_.shielded = shielded;
         record_.body_cover = body_cover_;
+        record_.red = red_vision();
         record_.view_model_cover = view_model_.has_value() && !staged_ && !third_person_.body_visible();
         lap("draw: overlays, beams");
     }
@@ -3660,7 +3663,7 @@ public:
         // Refracting particles (Obfuscate's broken cover:
         // docs/PARTICLES.md#refracting) need the frame's copy too; whether
         // there are any is known once a view is drawn, so the frame after.
-        if (r.trail > 0 || r.hidden > 0.0f || r.shielded || !r.shielded_npcs.empty() || particles_refracting_) {
+        if (r.trail > 0 || r.hidden > 0.0f || r.shielded || !r.shielded_npcs.empty() || particles_refracting_ || r.red) {
             if (!feedback_) {
                 feedback_ = std::make_unique<render::ScreenFeedback>(device_);
             }
@@ -3721,12 +3724,14 @@ public:
             } else if (r.shielded) {
                 feedback_->combine(cmd, 0.0f, 0.6f, 0.002f, overlay_mask("bloodshield_overlay"));
             } else if (r.trail == 0) {
-                feedback_->combine(cmd, 0.0f, 0.0f); // Only shielded NPCs: the view as it is.
+                feedback_->combine(cmd, 0.0f, 0.0f); // Only shielded NPCs or the red: the view as it is.
             } else {
                 const float x = static_cast<float>(std::clamp(r.trail - 1, 0, 4)) * 0.125f;
                 feedback_->combine(cmd, (0.005f + 0.025f * x) * 0.5f, (0.5f + 0.2f * x) * 0.3f);
             }
-            feedback_->present(cmd);
+            // The red after them all (client.dll 0x1019e000-0x1019e069:
+            // the first overlay that draws, then DrawRedVision).
+            feedback_->present(cmd, r.red);
             return;
         }
         if (feedback_) {
@@ -4067,6 +4072,7 @@ private:
         int body_shielded = 0; // The player's body shows Blood Shield's highlight (1), or its brighter one, struck (2).
         std::vector<std::pair<std::int32_t, bool>> shielded_npcs; // NPC bodies under Blood Shield's highlight; struck.
         float body_cover = 0;          // Obfuscate's highlight over the player's body, how strongly.
+        bool red = false;              // The frenzy's RedVision (red_vision()).
         bool view_model_cover = false; // And over the view model and its hands.
         std::vector<render::BeamDraw> beams; // env_beam's and the guns' tracers.
         std::vector<render::ShardDraw> shards; // Breaking glass's (update_glass).
@@ -7120,8 +7126,48 @@ private:
         cmd.crouch = false;
         cmd.walk = false;
         if (frenzy_target_ == sim::kNoEntity) {
+            // No one to turn on: the shadow stands alert
+            // (SCHED_TROIKA_ALERT_WAIT, TASK_RUN_DISPOSITION 5), and a noise
+            // interrupts it (COND_INVESTIGATE_SOUND): ALERT_TURN_TO_SOUND,
+            // the look at it. *OpenBL's:* any noise not the player's own
+            // that reaches the player's ears (its volume, the world between
+            // stopping an occludable one); the shadow's investigate_mode and
+            // the walks of the higher alert levels are not read.
+            const formats::Vec3 ear = player.eye();
+            for (const sim::Noise& n : simulation_->perception().noises()) {
+                if (n.player || n.owner == player.id() || n.time <= frenzy_heard_) {
+                    continue;
+                }
+                const float dx = n.origin[0] - ear[0], dy = n.origin[1] - ear[1], dz = n.origin[2] - ear[2];
+                if (dx * dx + dy * dy + dz * dz > n.volume * n.volume) {
+                    continue;
+                }
+                if (n.occludable) {
+                    const sim::Trace t = simulation_->trace(n.origin, ear, {0, 0, 0}, {0, 0, 0},
+                                                            sim::contents::Solid | sim::contents::Moveable, player.id());
+                    if (t.fraction < 1 && !t.start_solid) {
+                        continue;
+                    }
+                }
+                if (!frenzy_noise_) {
+                    std::cout << "frenzy: turns to a noise\n";
+                }
+                frenzy_heard_ = n.time;
+                frenzy_noise_ = n.origin;
+            }
+            if (frenzy_noise_) {
+                const formats::Vec3& to = *frenzy_noise_;
+                const float yaw = std::atan2(to[1] - at[1], to[0] - at[0]) * 57.29577951308232f;
+                const float turn = std::clamp(std::remainder(yaw - camera.yaw, 360.0f), -540.0f * dt, 540.0f * dt);
+                camera.yaw = std::remainder(camera.yaw + turn, 360.0f);
+                cmd.yaw = camera.yaw;
+                if (std::abs(std::remainder(yaw - camera.yaw, 360.0f)) < 1.0f) {
+                    frenzy_noise_.reset(); // Faced: done.
+                }
+            }
             return;
         }
+        frenzy_noise_.reset();
         const formats::Vec3 o = simulation_->entity(frenzy_target_)->position();
         const float dx = o[0] - at[0], dy = o[1] - at[1], dz = o[2] - at[2];
         const float dist = std::sqrt(dx * dx + dy * dy);
@@ -10607,6 +10653,8 @@ private:
     float frenzy_closest_ = 0;   // The nearest it has come to the prey,
     float frenzy_closer_at_ = 0; // and when, by 16 units or more.
     std::map<sim::EntityId, float> frenzy_unreachable_; // Prey let be, until when.
+    double frenzy_heard_ = 0;                  // The last noise turned to (its world time),
+    std::optional<formats::Vec3> frenzy_noise_; // and where, while the turn lasts.
     formats::Vec3 frenzy_planned_{};        // Where it was when the way was planned.
     float frenzy_replan_ = 0;
     float fight_clock_ = 0; // Seconds walked on the world's clock (slowed by Celerity): NPCs, feeding.
@@ -13931,7 +13979,6 @@ int run(const Options& options) {
                         }
                         hud->set_bosses(std::move(bars), time);
                     }
-                    hud->set_frenzy(scene->red_vision());
                     hud->set_frenzy_count(scene->frenzy_count(), time);
                     hud->set_feed(scene->feed_reading(), time);
                     hud->set_grab(scene->grab_left());

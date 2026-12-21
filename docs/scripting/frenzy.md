@@ -23,7 +23,7 @@ A feed the frenzy begins (`Replenish(1)` succeeding, from the shadow's task, or 
 ## The frenzy bar and the red
 
 - **The bar** (`client.dll`'s `CFrenzyBar`): the server sends the user message `FrenzyBar`, one byte, whenever the frenzy's counter changes (`0x10175eea`): 10 as it begins, 9 to 1 at each update, 0 at the end. 1 to 10 fill the bar to the count × 100 / 11 percent (90 at 10, 9 at 1) and show it until 3 s after the last message; 0, 11 or more, or the player dead, empty and hide it (`SetFrenzy`, `0x10050ba0`). Drawn ([UI.md](../UI.md#the-frenzy-bar)) half the screen wide, 64 of 768 tall, centred, its top 564 of 768 down: `hud/FrenzyBar_Empty`, and over it the right-hand part of `hud/FrenzyBar_Full` that is its fill, which keeps to the right end and shrinks toward it. While it shows, the feeding bar (`CFeedBar`) is drawn its own height higher.
-- **The red** (`CViewRender::DrawRedVision`, its test at `0x1019f559`): Protean active, or the frenzy bar filled, or the frenzy's embrace.
+- **The red** (`CViewRender::DrawRedVision`, its test at `0x1019f559`): Protean active, or the frenzy bar filled, or the frenzy's embrace. The view goes through the `RedVision` shader, which greys turn red and black and white keep ([RENDERING.md](../RENDERING.md#red-vision)).
 
 ## OpenBL
 
@@ -31,7 +31,9 @@ A feed the frenzy begins (`Replenish(1)` succeeding, from the shadow's task, or 
 
 *OpenBL's:* the shadow's choice of prey is the nearest NPC (the original scores reachable, hating the player, seen, then priority, ties to the nearest). For reachable, if the player has come no closer to the prey by 16 units in two seconds, short of striking it, that prey is let be for three seconds and the next nearest taken (`frenzy: no way to NAME`); with none other the player stands. Until 2026-12-21 the drive ran at each NPC's map origin, not where it was. So the Beast went for the spots NPCs had walked from (or fled from, in `hw_netcafe_1`), clawing the walls and furniture in the way. It also clawed at prey on the floor above, through the ceiling (a dancer on `sm_asylum_1`'s upper level). The box was 1024 units up and down where the original's is 128. With two hostile NPCs near it still goes for the nearest's blood; the bar shows at once (the original steps its alpha 5 a paint); the run is always the first of the three, and the attacks' pace is the fists' `Attack_Rate` (the shadow's own melee timing is not read).
 
-*Not built yet:* turning to noises once the prey is gone, the frenzying player hated by every character, its camera mode (7, not traced).
+**With no prey left** the shadow stands alert (`SCHED_TROIKA_ALERT_WAIT`: `TASK_RUN_DISPOSITION 5`, interrupted by `COND_INVESTIGATE_SOUND` among others) and turns to a noise (`ALERT_TURN_TO_SOUND`). OpenBL turns the player to face any noise not the player's own that reaches their ears: within its volume, an occludable one not stopped by the world (`frenzy: turns to a noise`). *OpenBL's:* the shadow's `investigate_mode` is not read, so every such noise counts, and the walks of the higher alert levels are not built. Not playtested.
+
+*Not built yet:* the frenzying player hated by every character, its camera mode (7, not traced).
 
 ## The original's slips
 

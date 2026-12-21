@@ -12,7 +12,7 @@ struct PushConstants {
     float inset = 0;
     float alpha = 0;
     float blur = 0;
-    float pad = 0;
+    float red = 0; // 1: the RedVision shader's colours.
 };
 
 } // namespace
@@ -62,7 +62,7 @@ const rhi::RenderTarget& ScreenFeedback::scene() {
 }
 
 void ScreenFeedback::draw(rhi::CommandList& cmd, const rhi::Texture& frame, const rhi::Texture& previous,
-                          const rhi::Texture& mask, float inset, float alpha, float blur) {
+                          const rhi::Texture& mask, float inset, float alpha, float blur, bool red) {
     auto& group = groups_[{&frame, &previous, &mask}];
     if (!group) {
         const rhi::Texture* textures[] = {&frame, &previous, &mask};
@@ -70,7 +70,7 @@ void ScreenFeedback::draw(rhi::CommandList& cmd, const rhi::Texture& frame, cons
     }
     cmd.set_pipeline(*pipeline_);
     cmd.set_bind_group(*group);
-    const PushConstants pc{inset, alpha, blur, 0};
+    const PushConstants pc{inset, alpha, blur, red ? 1.0f : 0.0f};
     cmd.push_constants(&pc, sizeof(pc));
     cmd.set_vertex_buffer(*corners_);
     cmd.set_index_buffer(*indices_);
@@ -97,9 +97,9 @@ void ScreenFeedback::combine(rhi::CommandList& cmd, float inset, float alpha, fl
     fresh_ = false;
 }
 
-void ScreenFeedback::present(rhi::CommandList& cmd) {
+void ScreenFeedback::present(rhi::CommandList& cmd, bool red) {
     const rhi::Texture& t = combined_[current_]->texture();
-    draw(cmd, t, t, *white_, 0.0f, 0.0f, 0.0f);
+    draw(cmd, t, t, *white_, 0.0f, 0.0f, 0.0f, red);
 }
 
 } // namespace openbl::render
