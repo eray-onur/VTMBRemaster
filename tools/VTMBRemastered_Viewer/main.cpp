@@ -1804,6 +1804,20 @@ public:
                     wield("item_w_fists");
                 }
             }
+            // The paces from the item in hand's walk, run and sneak
+            // (docs/scripting/movement.md#speeds; vampire.dll 0x10350620
+            // translates the activities before it reads the blends).
+            {
+                const std::string item = gun_ready_ ? readied_gun_ : fists_ ? wielded_ : std::string("item_w_unarmed");
+                if (item != pace_item_) {
+                    pace_item_ = item;
+                    sim::PaceActivities acts;
+                    acts.walk = game::player_weapon_activities(item, "ACT_WALK");
+                    acts.run = game::player_weapon_activities(item, "ACT_RUN");
+                    acts.sneak = game::player_weapon_activities(item, "ACT_SNEAK");
+                    player.set_pace_activities(std::move(acts));
+                }
+            }
             // The body's shape: the beast's in the war form
             // (docs/scripting/disciplines.md#the-war-form), whose moves are
             // the shared male ones its model includes.
@@ -10494,6 +10508,7 @@ private:
     std::map<sim::EntityId, float> throb_started_; // Blood Boil's victims throbbing, since when.
     std::string shape_model_;
     const std::string& moves_model() const { return shape_model_.empty() ? body_model_ : shape_model_; }
+    std::string pace_item_; // The item the player's pace activities were last given for.
     bool vomit_view_held_ = false, vomit_in_third_person_ = false; // The view held while vomiting, and as it was.
     bool plant_view_held_ = false, plant_in_third_person_ = false; // The same while planting a bomb, or dancing.
     // The dance the body plays on a dance floor: the floor and model it was

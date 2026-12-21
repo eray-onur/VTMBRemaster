@@ -634,11 +634,19 @@ const formats::MdlSequence* find_activity(const World& world, const std::string&
 // A pace from a nine-column move blend: each column's root motion over its
 // pass, by its seconds (0x10350620: the movement over the cycle, times the
 // fps over the frames less one), times `scale`.
-std::optional<Pace> read_pace(const World& world, const std::string& model, std::string_view activity, float scale) {
+std::optional<Pace> read_pace(const World& world, const std::string& model, const std::vector<std::string>& activities,
+                              float scale) {
     std::vector<std::shared_ptr<const formats::MdlFile>> keep;
     const formats::MdlFile* file = nullptr;
-    const formats::MdlSequence* seq = find_activity(world, model, activity, keep, 0, file);
-    if (!seq || seq->grid[0] != 9 || seq->blend_animations.empty()) {
+    const formats::MdlSequence* seq = nullptr;
+    for (const std::string& activity : activities) {
+        seq = find_activity(world, model, activity, keep, 0, file);
+        if (seq && seq->grid[0] == 9 && !seq->blend_animations.empty()) {
+            break;
+        }
+        seq = nullptr;
+    }
+    if (!seq) {
         return std::nullopt;
     }
     Pace pace;
@@ -661,15 +669,15 @@ std::optional<Pace> read_pace(const World& world, const std::string& model, std:
 
 } // namespace
 
-std::optional<PlayerPaces> read_paces(const World& world, std::string_view model) {
+std::optional<PlayerPaces> read_paces(const World& world, std::string_view model, const PaceActivities& activities) {
     const std::string path = formats::normalize_game_path(model);
     if (path.empty()) {
         return std::nullopt;
     }
     // sv_walkscale 1, sv_runscale 1, sv_sneakscale 2.3 (0x103508b0).
-    const auto walk = read_pace(world, path, "ACT_WALK", 1.0f);
-    const auto run = read_pace(world, path, "ACT_RUN", 1.0f);
-    const auto sneak = read_pace(world, path, "ACT_SNEAK", 2.3f);
+    const auto walk = read_pace(world, path, activities.walk, 1.0f);
+    const auto run = read_pace(world, path, activities.run, 1.0f);
+    const auto sneak = read_pace(world, path, activities.sneak, 2.3f);
     if (!walk || !run || !sneak) {
         return std::nullopt;
     }
@@ -755,11 +763,12 @@ void Player::update_stance(World& world, bool key, float dt) {
 
 void Player::update_paces(World& world) {
     const std::string model(value("model"));
-    if (model == paces_model_) {
+    if (model == paces_model_ && pace_activities_ == paces_read_for_) {
         return;
     }
     paces_model_ = model;
-    settings.paces = read_paces(world, model);
+    paces_read_for_ = pace_activities_;
+    settings.paces = read_paces(world, model, pace_activities_);
     if (settings.paces) {
         constexpr std::size_t kForward = 4;
         settings.walk_speed = settings.paces->walk.forward[kForward];

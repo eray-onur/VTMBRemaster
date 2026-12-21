@@ -32,15 +32,16 @@ The female walk is 39.9 forward and the female run 193.4 forward (but 126.6 back
 
 **OpenBL** (`sim::read_paces`, `Player::update_paces`): the tables are read from the player's `model` (the body the viewer gives it) whenever it changes, and the ground move takes the column's speeds, scaled by how far a stick is pushed. `MoveSettings::walk_speed`, `run_speed` and `crouch_speed` become the forward speeds, for the body's walk and run choice and for swimming. Without a body model that has the three blends (the tests' bare player), the old single speeds remain (90 walking, 190 running, 70 crouched, 0.6 backing).
 
+**The item in hand.** Before it looks a blend up, `0x10350620` runs `ACT_WALK`, `ACT_RUN` and `ACT_SNEAK` through the player's activity translation (slots `0x5dc`, `0x5f4`, `0x5e0`), so the paces are the wielded weapon's own animations': `ACT_WALK_CLAWS` with the claws, `ACT_RUN_GLOCK` with a pistol readied. OpenBL gives the player the same translation the body animates by (`sim::PaceActivities`, `Player::set_pace_activities`; the viewer's `game::player_weapon_activities` for the readied gun, the melee weapon in hand, or `item_w_unarmed` holstered), each tried in order until the model has a nine-column blend, the plain one last, and re-reads the tables when the item changes. On the male Brujah most weapons share the body's blends; the claws walk at 67.8 and run at 175.9 (unarmed: 53.8 and 188.5), and the guns' fastest way is 204.8 against 208.0.
+
 The body's legs play at the body's speed over the ground speed of the way they step at that moment ([ANIMATION.md](../ANIMATION.md#sampling-a-sequence)). Walking forward at a walk that is 53.8 over 53.8: as authored. Before, the walk was 90 against the backward walk's 34.9, the first column, so it played 2.6 times too fast.
 
 Not built:
 
-- The weapons' own activities. A wielded weapon turns `ACT_WALK` into its own (`ACT_WALK_KATANA`…) before the tables are read, and the speeds are those animations'. OpenBL reads the unarmed ones.
 - The player's speed multiplier on the run and sneak tables (the field at `+0x1488`; OpenBL's Celerity is its own).
 - The flag that makes the run table the walk's (`+0x2544`).
 
-Tested: `tests/test_sim.cpp`, "Player: walks, runs and creeps at its body's paces"; `tests/test_animation.cpp`, "a move blend's pace is the way it steps".
+Tested: `tests/test_sim.cpp`, "Player: walks, runs and creeps at its body's paces" and "Player: the item in hand's walk, run and sneak give the paces"; `tests/test_animation.cpp`, "a move blend's pace is the way it steps".
 
 ## Sneak mode
 

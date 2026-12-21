@@ -1,6 +1,7 @@
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/path.hpp"
 #include "openbl/formats/entity_io.hpp"
+#include "openbl/game/weapon_stances.hpp"
 #include "openbl/sim/beam.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/filters.hpp"
@@ -3108,4 +3109,62 @@ TEST_CASE("Movers: a func_elevator goes floor to floor, passing those between") 
     world.advance(0.1);
     CHECK_FALSE(world.render_transform(lift));
     CHECK(scripts.calls.size() == 7);
+}
+
+TEST_CASE("Player: the item in hand's walk, run and sneak give the paces, as vampire.dll translates them") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_hub_1.bsp"));
+    World world(bsp);
+    world.set_files(&fs);
+    world.start();
+    const char* model = "models/character/pc/male/brujah/armor0/brujah_male_armor_0.mdl";
+    const auto of = [](std::string_view item) {
+        PaceActivities a;
+        a.walk = game::player_weapon_activities(item, "ACT_WALK");
+        a.run = game::player_weapon_activities(item, "ACT_RUN");
+        a.sneak = game::player_weapon_activities(item, "ACT_SNEAK");
+        return a;
+    };
+    CHECK(of("item_w_katana").walk.front() == "ACT_WALK_KATANA");
+    CHECK(of("item_w_katana").walk.back() == "ACT_WALK");
+    // Holstered: the plain ones.
+    const auto bare = read_paces(world, model, of("item_w_unarmed"));
+    REQUIRE(bare);
+    CHECK(bare->walk.forward[4] == doctest::Approx(53.81f).epsilon(0.001));
+    CHECK(bare->max == doctest::Approx(207.99f).epsilon(0.001));
+    // The claws walk faster and run slower (ACT_WALK_CLAWS, ACT_RUN_CLAWS).
+    const auto claws = read_paces(world, model, of("item_w_claws"));
+    REQUIRE(claws);
+    CHECK(claws->walk.forward[4] == doctest::Approx(67.85f).epsilon(0.001));
+    CHECK(claws->run.forward[4] == doctest::Approx(175.88f).epsilon(0.001));
+    // A gun's run's fastest way is slower.
+    const auto glock = read_paces(world, model, of("item_w_glock_17c"));
+    REQUIRE(glock);
+    CHECK(glock->max == doctest::Approx(204.76f).epsilon(0.001));
+
+    // The player re-reads them as the item changes.
+    Player& player = world.spawn_player();
+    player.set_value("model", model);
+    REQUIRE(player.teleport(world, {300, -2300, -100}));
+    UserCommand walk;
+    walk.forward = 1;
+    walk.walk = true;
+    walk.yaw = 270;
+    const auto speed_after = [&](UserCommand cmd, float seconds) {
+        for (float t = 0; t < seconds; t += 1.0f / 60.0f) {
+            player.move(world, cmd, 1.0f / 60.0f);
+        }
+        return std::hypot(player.velocity()[0], player.velocity()[1]);
+    };
+    CHECK(speed_after(walk, 1.5f) == doctest::Approx(53.81f).epsilon(0.01));
+    player.set_pace_activities(of("item_w_claws"));
+    REQUIRE(player.teleport(world, {300, -2300, -100}));
+    speed_after({}, 1.0f);
+    CHECK(speed_after(walk, 1.5f) == doctest::Approx(67.85f).epsilon(0.01));
+    REQUIRE(player.settings.paces);
+    CHECK(player.settings.walk_speed == doctest::Approx(67.85f).epsilon(0.001));
 }

@@ -21,6 +21,7 @@
 #include <random>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace openbl::formats {
 struct SurfaceProperty;
@@ -79,6 +80,15 @@ struct PlayerPaces {
     // (signs; right positive); -1 for none.
     static int column(float forward, float side);
 };
+// The activities the paces are read from, each tried in order until the
+// model has one that is a nine-column move blend: the item in hand's
+// translation of ACT_WALK, ACT_RUN and ACT_SNEAK (vampire.dll 0x10350620
+// asks the player's translation, slots 0x5dc, 0x5f4 and 0x5e0, before it
+// looks the sequence up: ACT_WALK_KATANA with a katana), the plain one last.
+struct PaceActivities {
+    std::vector<std::string> walk{"ACT_WALK"}, run{"ACT_RUN"}, sneak{"ACT_SNEAK"};
+    bool operator==(const PaceActivities&) const = default;
+};
 
 struct MoveSettings {
     float gravity = 800; // sv_gravity, which fall damage reckons with.
@@ -128,7 +138,8 @@ struct MoveSettings {
 // The paces of a body model (and the models it includes): its ACT_WALK,
 // ACT_RUN and ACT_SNEAK sequences with move blends of nine columns. Nothing
 // if it has none of them so.
-std::optional<PlayerPaces> read_paces(const World& world, std::string_view model);
+std::optional<PlayerPaces> read_paces(const World& world, std::string_view model,
+                                      const PaceActivities& activities = {});
 
 class Player final : public Entity {
 public:
@@ -239,6 +250,9 @@ public:
     formats::Vec3 maxs() const { return {16, 16, crouched_ ? 36.0f : 72.0f}; }
 
     MoveSettings settings;
+    // The item in hand's walk, run and sneak (PaceActivities), for the
+    // paces: read again at the next move when they change.
+    void set_pace_activities(PaceActivities activities) { pace_activities_ = std::move(activities); }
 
     // The character sheet, once the world has rules (World::spawn_player).
     using Entity::character;
@@ -438,7 +452,8 @@ private:
     const formats::SurfaceProperty& ground_surface(const World& world) const;
     // A physics prop the player walks into is shoved along (docs/scripting/physics.md).
     void push_props(World& world, const UserCommand& cmd);
-    // The paces of the body model ("model"), read again when it changes.
+    // The paces of the body model ("model"), read again when it or the
+    // activities change.
     void update_paces(World& world);
     bool talking_ = false;
     bool holster_requested_ = false;
@@ -446,6 +461,7 @@ private:
     std::string queued_whisper_; // +0x1ca4, playing at whisper_at_ (+0x1ca8).
     double whisper_at_ = 0;
     std::string paces_model_;
+    PaceActivities pace_activities_, paces_read_for_;
 
     formats::Vec3 feet_;
     formats::Vec3 velocity_{};
