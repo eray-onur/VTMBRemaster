@@ -136,7 +136,8 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
         return {slider(40, 35, 180, "GameUI_SoundEffectVolume", "Volume", s.volume, 0, 1, "", ""),
                 check(40, 104, "GameUI_EnableCaptions", "View Subtitles", s.subtitles),
                 check(40, 128, "GameUI_DSP", "Environmental Effects", s.environmental_effects),
-                check(40, 160, "GameUI_HiSound", "High Quality Audio", s.high_quality_audio)};
+                check(40, 160, "GameUI_HiSound", "High Quality Audio", s.high_quality_audio),
+                check(40, 184, "", "Lower Sounds Under Dialogue", s.dialogue_ducking)}; // OpenBL's.
     case Tab::Video: {
         // OpenBL's: the whole screen or a window (ticked: not windowed),
         // vertical sync and the field of view, under Bump Mapping;
@@ -168,6 +169,7 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
                 slider(40, 140, 180, "GameUI_GeometricDetail", "Geometric Detail", s.geometric_detail, 0, 5,
                        text("GameUI_GeomDetailLow", "Low"), text("GameUI_GeomDetailHigh", "High")),
                 check(340, 160, "GameUI_CombatEffects", "Combat Effects", s.combat_effects),
+                check(340, 76, "", "Bloom", s.bloom), // OpenBL's, beside Shadows.
                 slider(40, 216, 180, "GameUI_Gamma", "Gamma", s.gamma, 1, 3, "1.00", "3.00"),
                 slider(340, 216, 180, "GameUI_Particles", "Particles", s.particles, 0.2f, 1,
                        text("GameUI_ParticlesMin", "Min"), text("GameUI_ParticlesMax", "Normal"))};

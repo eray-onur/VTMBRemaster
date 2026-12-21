@@ -27,6 +27,9 @@ struct Settings {
     bool subtitles = false;    // cl_captions: the NPC's line stays on screen while it is said.
     bool environmental_effects = true; // dsp_on.
     bool high_quality_audio = true;    // hisound.
+    // OpenBL's: the other sounds lowered under a conversation's lines
+    // (audio::Mixer::set_ducking; saved as snd_duck_dialogue).
+    bool dialogue_ducking = true;
     // Video.
     int resolution = 0; // Into the menu's list of screen sizes (not saved: screen_width and screen_height are).
     bool bump_mapping = true;
@@ -60,6 +63,9 @@ struct Settings {
     int shadows = 3;               // None, Simple, Complex, Soft (cl_v_shadows "3").
     float geometric_detail = 5.0f; // 0..5: Low..High (cl_v_geometric_detail "5").
     bool combat_effects = true;
+    // OpenBL's: the view's bright parts glow (saved as mat_bloom;
+    // docs/RENDERING.md#bloom).
+    bool bloom = true;
     float gamma = 1.5f;            // 1..3.
     float particles = 1.0f;        // 0.2..1: Min..Normal (particle_scale).
     // Gameplay.

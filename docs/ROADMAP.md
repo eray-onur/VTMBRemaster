@@ -441,6 +441,8 @@ Beyond the original, for frame rate, picture and controls; listed 2026-12-13, al
 - [x] Sharp reflections: each map's cubemaps drawn again from the map as it starts, at 256 a side in place of the stored 32, an option on the Video page ([RENDERING.md](RENDERING.md#cubemaps-drawn-from-the-map))
 - [x] High Quality Audio resamples each sound through a windowed sinc in place of linear interpolation (the original's `hisound` changes nothing) ([AUDIO.md](AUDIO.md#the-mixer))
 - [x] Sounds behind walls muffled as well as lowered: low-passes by the share of the occlusion's traces blocked ([AUDIO.md](AUDIO.md#occlusion))
+- [x] Bloom: the view's bright parts blurred down a chain of smaller targets and added back, an option on the Visual page ([RENDERING.md](RENDERING.md#bloom))
+- [x] Sounds lowered under a conversation's lines, at the engine's own ducking values, an option on the Audio page ([AUDIO.md](AUDIO.md#occlusion))
 
 ## Parity testing
 

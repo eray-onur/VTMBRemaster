@@ -67,11 +67,25 @@ void Mixer::mix(float* out, int frames) {
     std::vector<std::pair<int, float>> spatial;
     const bool high_quality = high_quality_.load();
     const bool dsp_on = dsp_on_.load();
+    // Ducking (OpenBL's): the gain every sound but the ducker eases to over
+    // this buffer, linearly at the attack's or release's rate.
+    const Sound ducker = ducker_.load();
+    const float duck0 = duck_;
+    float duck1 = duck0;
     constexpr float kUnset = 1e30f; // A low-pass state not yet started.
     SincTaps taps;
     {
         std::lock_guard lock(mutex_);
         spatial.swap(spatial_);
+        {
+            const auto d = ducker ? sounds_.find(ducker) : sounds_.end();
+            const bool under = ducking_.load() && d != sounds_.end() && !d->second.finished &&
+                               !(paused_ && d->second.voice.pausable);
+            const float span = static_cast<float>(frames) / kRate;
+            duck1 = under ? std::max(kDuckVolume, duck0 - span * (1.0f - kDuckVolume) / kDuckAttack)
+                          : std::min(1.0f, duck0 + span * (1.0f - kDuckVolume) / kDuckRelease);
+            duck_ = duck1;
+        }
         for (auto& [id, s] : sounds_) {
             if (s.finished || (paused_ && s.voice.pausable)) {
                 continue;
@@ -100,10 +114,13 @@ void Mixer::mix(float* out, int frames) {
             s.filtering = muffled;
             const float k = muffled ? 1.0f - std::exp(-2.0f * 3.14159265f * muffle_cutoff(s.voice.muffle) / kRate)
                                     : 1.0f;
-            // Gains ease from the last buffer's to the ones set now.
-            const float l0 = s.left, r0 = s.right;
-            const float dl = (s.voice.left - l0) / static_cast<float>(frames);
-            const float dr = (s.voice.right - r0) / static_cast<float>(frames);
+            // Gains ease from the last buffer's to the ones set now (and the
+            // ducking's, but for the ducker).
+            const bool ducked = id != ducker && (duck0 < 1.0f || duck1 < 1.0f);
+            const float k0 = ducked ? duck0 : 1.0f, k1 = ducked ? duck1 : 1.0f;
+            const float l0 = s.left * k0, r0 = s.right * k0;
+            const float dl = (s.voice.left * k1 - l0) / static_cast<float>(frames);
+            const float dr = (s.voice.right * k1 - r0) / static_cast<float>(frames);
             // The room share too; a sound with none paints one bus.
             const float m0 = s.voice.dry ? 0.0f : s.room;
             const float dm = s.voice.dry ? 0.0f : (s.voice.room - m0) / static_cast<float>(frames);

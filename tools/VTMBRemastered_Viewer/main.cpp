@@ -26,6 +26,7 @@
 #include "openbl/render/sky_renderer.hpp"
 #include "openbl/render/detail_prop_renderer.hpp"
 #include "openbl/render/rope_renderer.hpp"
+#include "openbl/render/bloom.hpp"
 #include "openbl/render/screen_feedback.hpp"
 #include "openbl/render/sprite_renderer.hpp"
 #include "openbl/render/world_renderer.hpp"
@@ -158,7 +159,7 @@ using namespace openbl;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N]\n"
+    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]";
 
@@ -286,6 +287,7 @@ struct Options {
     // --cubemaps N: the maps' cubemaps drawn from the map at N texels a side
     // (0: as stored) over the options' for this run.
     std::optional<std::uint32_t> cubemaps;
+    std::optional<bool> bloom; // --bloom on|off: over the options' for this run.
     bool hud = true; // false: --no-hud.
     bool dialogue_npc_lines = false; // --dialogue-npc-lines: always show the NPC's line (the original's option).
     std::optional<std::string> sheet; // --sheet [sheet|info|quests]: open the character screen at that tab.
@@ -551,6 +553,8 @@ Options parse_args(int argc, char** argv) {
             o.msaa = static_cast<std::uint32_t>(std::stoul(next()));
         } else if (a == "--cubemaps") {
             o.cubemaps = static_cast<std::uint32_t>(std::stoul(next()));
+        } else if (a == "--bloom") {
+            o.bloom = next() != "off";
         } else {
             throw std::runtime_error("unknown argument " + a + "\n" + kUsage);
         }
@@ -3152,6 +3156,7 @@ public:
             }
             drawn_combat_effects_ = options_->combat_effects;
         }
+        record_.bloom = options_ && options_->bloom;
         // What the player can use glows (docs/UI.md#use-icons): the
         // material's Sine proxy on $alpha, as its vmt has it.
         if (props_) {
@@ -3840,13 +3845,32 @@ public:
                 const float x = static_cast<float>(std::clamp(r.trail - 1, 0, 4)) * 0.125f;
                 feedback_->combine(cmd, (0.005f + 0.025f * x) * 0.5f, (0.5f + 0.2f * x) * 0.3f);
             }
+            if (r.bloom) {
+                bloom().prepare(cmd, feedback_->scene().texture(), kBloomThreshold);
+            }
             // The red after them all (client.dll 0x1019e000-0x1019e069:
             // the first overlay that draws, then DrawRedVision).
             feedback_->present(cmd, r.red);
+            if (r.bloom) {
+                bloom().add_glow(cmd, kBloomStrength);
+            }
             return;
         }
         if (feedback_) {
             feedback_->reset();
+        }
+        if (r.bloom) {
+            // The view into a target, its glow made from it, then both onto the window.
+            const float black[4] = {0, 0, 0, 1};
+            cmd.begin_render_target(bloom().scene(), black);
+            draw_view(cmd, main);
+            cmd.end_render_target();
+            particles_refracting_ = particles_->has_refracting();
+            bloom().prepare(cmd, bloom().scene().texture(), kBloomThreshold);
+            bloom().present_scene(cmd);
+            bloom().add_glow(cmd, kBloomStrength);
+            lap("draw: main view");
+            return;
         }
         draw_view(cmd, main);
         particles_refracting_ = particles_->has_refracting();
@@ -4258,6 +4282,7 @@ private:
         std::vector<render::BeamDraw> beams; // env_beam's and the guns' tracers.
         std::vector<render::ShardDraw> shards; // Breaking glass's (update_glass).
         render::LodView lod; // The main camera's choice of the models' levels of detail.
+        bool bloom = false;  // The options' Bloom (OpenBL's).
     };
     FrameRecord record_;
     float frame_time_ = 0; // The world's clock this frame (advance()'s, for update()).
@@ -4280,6 +4305,16 @@ private:
     }
     rhi::Device& device_;
     std::unique_ptr<render::ScreenFeedback> feedback_; // Celerity's motion blur, Obfuscate's overlay.
+    // Bloom (OpenBL's; docs/RENDERING.md#bloom): made when first drawn.
+    std::unique_ptr<render::Bloom> bloom_;
+    render::Bloom& bloom() {
+        if (!bloom_) {
+            bloom_ = std::make_unique<render::Bloom>(device_);
+        }
+        return *bloom_;
+    }
+    static constexpr float kBloomThreshold = 0.6f; // The brightest channel where the glow starts.
+    static constexpr float kBloomStrength = 0.8f;
     std::map<std::string, std::unique_ptr<rhi::Texture>> overlay_masks_; // Read once each; null if unreadable.
     // A ScreenFeedback overlay's $masktexture (effects/Obfuscate_overlay,
     // effects/Bloodshield_overlay), a .tth/.ttz pair as the game ships
@@ -11821,6 +11856,7 @@ int run(const Options& options) {
             mixer.set_volume(settings.volume);
             mixer.set_dsp_enabled(settings.environmental_effects); // dsp_on.
             mixer.set_high_quality(settings.high_quality_audio);   // OpenBL's: the sinc resampling.
+            mixer.set_ducking(settings.dialogue_ducking);          // OpenBL's: ducking under conversations.
             if (dialogue_box) {
                 dialogue_box->show_npc_line = options.dialogue_npc_lines || settings.subtitles;
             }
@@ -13407,6 +13443,7 @@ int run(const Options& options) {
                 if (!due.path.empty()) {
                     if (due.clip) {
                         voice = mixer.play(*due.clip);
+                        mixer.set_ducker(voice); // The other sounds lowered under it (OpenBL's).
                     }
                     std::cout << "voice " << due.path << (voice ? "" : " (not played)") << std::endl;
                     voice_trails = !talk || talk->npc() != due.npc;
@@ -14223,7 +14260,14 @@ int run(const Options& options) {
                     panel_dragging = false;
                 }
                 scene->set_panel(panel);
-                scene->set_options(settings);
+                {
+                    // Bloom (OpenBL's): capture runs draw without it, as
+                    // their shots were made, unless given --bloom.
+                    game::Settings drawn = settings;
+                    drawn.bloom = options.bloom ? *options.bloom
+                                                : !(options.screenshot || options.shots) && settings.bloom;
+                    scene->set_options(drawn);
+                }
                 if (map_frame) {
                     const Profile::Scope profile("update");
                     scene->update(drawn_view.projection(aspect), drawn_view.view(), drawn_view, time);

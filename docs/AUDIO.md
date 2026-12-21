@@ -136,6 +136,8 @@ A sound behind walls is quieter (`engine.dll` `0x2011a6a8`..`0x2011aec1`; `game:
 
 **Ducking.** The engine's ducking (`snd_duckvolume` 0.4, `snd_duckattacktime` 0.25 s, `snd_duckreleasetime` 3.0 s; `0x20120560`) answers only voice-chat sources (the channels whose source says it is voice, its virtual at `+0x10`). The second kind it measures (`+0x44`) only drives the speakers' mouths (`0x20118880`). So nothing lowers the game's sounds under an NPC's speech in single player, and OpenBL lowers nothing either. `ambient_generic`'s `flag_no_voice_duck` has nothing to opt out of.
 
+*OpenBL's:* with the Audio page's Lower Sounds Under Dialogue on (the default, saved as `snd_duck_dialogue`), the conversation's voice is the mixer's ducker (`Mixer::set_ducker`): while it plays every other sound is lowered to the engine's own 0.4, over its 0.25 s attack, and comes back over its 3 s release once the line ends, eased across each buffer (`Mixer::set_ducking`). Off, nothing is lowered, as in the original.
+
 ## Room effects
 
 `engine.dll`'s DSP (a 2003 Source `snd_dsp`) runs presets from `scripts/dsp_presets.txt` in slots over the mix. OpenBL ports it (`audio::dsp`, `src/audio/dsp.cpp`) routine by routine: integer samples of the 16-bit range, its Q12 fixed point (4096 = 1.0) with arithmetic shifts and truncating conversions (its `_ftol`), and its hard-coded 44100 Hz rate, at which OpenBL's mixer now runs.

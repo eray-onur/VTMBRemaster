@@ -106,6 +106,15 @@ public:
     // nothing in the original): each sound resampled through a windowed sinc
     // (audio::sinc_taps), else by linear interpolation (docs/AUDIO.md#the-mixer).
     void set_high_quality(bool on) { high_quality_.store(on); }
+    // OpenBL's: while `sound` (a conversation's line) plays, every other
+    // sound is lowered to kDuckVolume, easing down over kDuckAttack seconds
+    // and back over kDuckRelease: engine.dll's ducking (snd_duckvolume,
+    // snd_duckattacktime, snd_duckreleasetime), which the original runs
+    // only under voice chat (docs/AUDIO.md#hearing-a-sound). 0: none.
+    // `on` is the options' Lower Sounds Under Dialogue.
+    void set_ducker(Sound sound) { ducker_.store(sound); }
+    void set_ducking(bool on) { ducking_.store(on); }
+    static constexpr float kDuckVolume = 0.4f, kDuckAttack = 0.25f, kDuckRelease = 3.0f;
     // The local player's eyes under water: dsp_water's preset (14) runs.
     void set_underwater(bool under) { underwater_.store(under); }
     // The spatial pass's value for dsp_spatial's delay on `channel` (0 left,
@@ -152,6 +161,9 @@ private:
     std::atomic<bool> underwater_{false};
     std::atomic<bool> dsp_on_{true};
     std::atomic<bool> high_quality_{true};
+    std::atomic<Sound> ducker_{0};
+    std::atomic<bool> ducking_{true};
+    float duck_ = 1.0f; // The other sounds' gain under the ducker (the audio thread's).
     std::vector<float> wet_;  // This buffer's sounds that are not dry, but for their room shares.
     std::vector<float> room_; // Their room shares: dsp_room's bus.
 };
