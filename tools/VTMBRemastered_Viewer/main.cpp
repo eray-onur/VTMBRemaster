@@ -1175,7 +1175,21 @@ public:
         // game::TzimisceHeadClaw watch the map's anew.)
         npc_actions_.unwatch_events();
         places_.set_event_hint([this](sim::EntityId id) { return werewolf_.event_hint(id); });
+        // A place with holster_weapon: the weapon put away, its model out
+        // of the hand and its activities plain; back as the NPC leaves
+        // (UpdateWeaponHolster, vampire.dll 0x102ae310).
+        places_.set_holster([this](sim::EntityId id, bool away) {
+            if (!away) {
+                arm_npc(id);
+                return;
+            }
+            if (characters_) {
+                characters_->set_weapon(static_cast<std::int32_t>(id), "");
+            }
+            npc_actions_.arm(id, "");
+        });
         places_.reset(npc_combat_.graph(), rats_.graph());
+        patrols_.set_places(&places_); // Their stops at points.
         followers_.reset(npc_combat_.graph());
         npc_voices_.reset();
         pvs_cluster_ = -2;
@@ -4742,7 +4756,10 @@ private:
                 if (const std::string suffix = game::NpcCombat::weapon_suffix(*simulation_->rules(), item->first);
                     !suffix.empty()) {
                     npc_actions_.arm(id, suffix);
-                    armed_npcs_.push_back(id);
+                    // (Armed again, as after a holster: listed once.)
+                    if (std::find(armed_npcs_.begin(), armed_npcs_.end(), id) == armed_npcs_.end()) {
+                        armed_npcs_.push_back(id);
+                    }
                 }
             }
         }
@@ -9881,7 +9898,9 @@ private:
         if (!f.gone) {
             const sim::Character* c = simulation_->character(id);
             const sim::Player* p = simulation_->player();
-            f.dead = (c && sim::dead(*c)) || dying_.count(id) != 0 || ragdolls_.count(id) != 0;
+            // (One playing its death at an interesting place is dead to all
+            // else: SCHED_TROIKA_DO_INTERESTING_PLACE_DEATH has no interrupts.)
+            f.dead = (c && sim::dead(*c)) || dying_.count(id) != 0 || ragdolls_.count(id) != 0 || places_.dying(id);
             // (DisableThink holds it too: nothing has it, and it keeps what it plays.)
             f.held = discipline_victims_.held(id) || feed_animation_.victim() == id || stealth_kill_.victim() == id ||
                      (p && p->feeding() == id) || e->think_disabled();

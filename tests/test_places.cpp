@@ -2,8 +2,10 @@
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_combat.hpp"
 #include "openbl/game/npc_actions.hpp"
+#include "openbl/game/npc_patrols.hpp"
 #include "openbl/game/npc_places.hpp"
 #include "openbl/sim/interesting_place.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -406,4 +408,134 @@ TEST_CASE("Interesting places integration: a pedestrian walking into a pole does
         game::npc_step(m.world, *walker, -0.87f * 1.25f, -0.49f * 1.25f);
     }
     CHECK(walker->position()[2] < -112.0f + 18.0f);
+}
+
+TEST_CASE("Interesting places integration: a patrol stops at its points' places, as the points face") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    PlacesRun m(fs, rules, "sp_tutorial_1");
+    game::NpcPatrols patrols;
+    patrols.reset(m.graph ? &*m.graph : nullptr);
+    patrols.set_places(&m.places);
+    // The tutorial's points A2 and A3 name the places pt2 and pt3 (Idle,
+    // 3 to 6 s; pt2 does not match orientations, pt3 does; both disabled,
+    // which a stop pays no heed), each with ip_percent 100. No map patrol
+    // walks them (Chinatown's guards walk points of the same names), so Jack
+    // is set down beside A2 and told to.
+    const auto jack = m.world.find_by_name("Jack");
+    REQUIRE(jack.size() == 1);
+    auto* npc = dynamic_cast<sim::Npc*>(m.world.entity(jack[0]));
+    REQUIRE(npc);
+    npc->place(m.world, {-531.0f, 150.0f, -40.0f}, 0.0f);
+    npc->input(m.world, "SetupPatrolType", "9999 0 FOLLOW_PATROL_PATH_WALK", sim::kNoEntity, sim::kNoEntity);
+    npc->input(m.world, "FollowPatrolPath", "A2 A3", sim::kNoEntity, sim::kNoEntity);
+    REQUIRE(npc->patrol());
+    const sim::EntityId pt2 = m.world.find_by_name("pt2").at(0), pt3 = m.world.find_by_name("pt3").at(0);
+    const auto owner = [&](sim::EntityId id) {
+        return patrols.driving(id) ? game::NpcOwner::Patrolling
+               : m.places.driving(id) ? game::NpcOwner::Visiting
+                                      : game::NpcOwner::Idle;
+    };
+    std::map<sim::EntityId, float> stopped; // Place -> seconds stopped there.
+    float yaw_at_pt3 = 1000;
+    for (int i = 0; i < 60 * 60 && stopped[pt3] < 2.0f; ++i) {
+        m.t += 1.0f / 60.0f;
+        m.world.advance(1.0 / 60.0);
+        patrols.update(m.world, m.actions, m.t, 1.0f / 60.0f, owner);
+        m.places.update(m.world, m.actions, m.t, 1.0f / 60.0f, m.rng, owner);
+        m.actions.update(m.world, m.t);
+        if (m.places.stopping(jack[0])) {
+            stopped[m.places.place(jack[0])] += 1.0f / 60.0f;
+            if (m.places.place(jack[0]) == pt3 && m.places.stage(jack[0]) == game::NpcPlaces::Stage::Stay) {
+                yaw_at_pt3 = npc->yaw();
+            }
+            // It takes no slot there.
+            CHECK(dynamic_cast<const sim::InterestingPlace*>(m.world.entity(m.places.place(jack[0])))->visitors().empty());
+            CHECK(owner(jack[0]) == game::NpcOwner::Patrolling);
+        }
+    }
+    for (const std::string& line : patrols.take_log()) {
+        MESSAGE(line);
+    }
+    for (const std::string& line : m.places.take_log()) {
+        MESSAGE(line);
+    }
+    // At pt2 the place's 3 to 6 s, then on to A3 and a stop at pt3, turned
+    // as A3 faces (90).
+    CHECK(stopped[pt2] >= 3.0f);
+    CHECK(stopped[pt2] <= 6.5f);
+    CHECK(stopped[pt3] >= 2.0f);
+    CHECK(std::fabs(std::remainder(yaw_at_pt3 - 90.0f, 360.0f)) < 2.0f);
+}
+
+TEST_CASE("Interesting places integration: a card player puts its weapon away, and a blow is its death there") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    PlacesRun m(fs, rules, "sm_warehouse_1");
+    std::vector<std::pair<sim::EntityId, bool>> holsters;
+    m.places.set_holster([&](sim::EntityId id, bool away) { holsters.emplace_back(id, away); });
+    // The card game: two places of one name (cards_forward_left and
+    // _right, holster_weapon 1, each with its Death_Activities:
+    // ACT_SITFORWARD_UPFAST_LEFT or _RIGHT, 100).
+    const auto tables = m.world.find_by_name("Node_Conversation_Card_Game");
+    REQUIRE(tables.size() == 2);
+    const sim::EntityId player_id = m.world.player()->id();
+    sim::EntityId thug = sim::kNoEntity;
+    const sim::InterestingPlace* place = nullptr;
+    for (int i = 0; i < 40 && thug == sim::kNoEntity; ++i) {
+        m.run(1.0f);
+        for (const sim::EntityId t : tables) {
+            const auto* p = dynamic_cast<const sim::InterestingPlace*>(m.world.entity(t));
+            REQUIRE(p);
+            CHECK(p->holster_weapon());
+            for (const sim::EntityId id : p->arrivals()) {
+                if (thug == sim::kNoEntity && m.places.stage(id) == game::NpcPlaces::Stage::Stay) {
+                    thug = id;
+                    place = p;
+                }
+            }
+        }
+    }
+    REQUIRE(thug != sim::kNoEntity);
+    const std::string death =
+        place->type() == "cards_forward_left" ? "ACT_SITFORWARD_UPFAST_LEFT" : "ACT_SITFORWARD_UPFAST_RIGHT";
+    // Its weapon away as it turned to the table, and only that.
+    const auto count = [&](bool away) {
+        return std::count(holsters.begin(), holsters.end(), std::pair<sim::EntityId, bool>{thug, away});
+    };
+    CHECK(count(true) == 1);
+    CHECK(count(false) == 0);
+    auto* npc = dynamic_cast<sim::Npc*>(m.world.entity(thug));
+    REQUIRE(npc);
+    CHECK(npc->place_death());
+
+    // A blow of a point: it springs up from the table, then dies.
+    const sim::Character* c = m.world.character(thug);
+    REQUIRE(c);
+    m.world.hurt_npc(thug, 1.0f, 0, player_id);
+    CHECK_FALSE(sim::dead(*c));
+    m.run(0.1f);
+    CHECK(m.places.stage(thug) == game::NpcPlaces::Stage::Dying);
+    REQUIRE(m.actions.playing(thug));
+    CHECK(m.actions.playing(thug)->activity == death);
+    CHECK_FALSE(sim::dead(*c));
+    m.run(5.0f);
+    CHECK(sim::dead(*c));
+    CHECK(m.places.stage(thug) == game::NpcPlaces::Stage::None);
+    CHECK_FALSE(place->arrived(thug));
+    // Its weapon out again as it left the table, before its death; and
+    // dead, it goes back to no place.
+    CHECK(count(false) == 1);
+    m.run(10.0f);
+    CHECK(m.places.place(thug) == sim::kNoEntity);
 }

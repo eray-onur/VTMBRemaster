@@ -58,6 +58,10 @@ public:
     // Who has a hint whose OnAnimEvent its animation event 1003 fires (the
     // werewolf's: game::Werewolf::event_hint); kNoEntity for none.
     void set_event_hint(std::function<sim::EntityId(sim::EntityId)> hint) { event_hint_ = std::move(hint); }
+    // Puts an NPC's weapon away (true) or brings it out again (false): at a
+    // place with holster_weapon (UpdateWeaponHolster, vampire.dll
+    // 0x102ae310, as TASK_FACE_INTEREST starts), and as it leaves.
+    void set_holster(std::function<void(sim::EntityId, bool)> holster) { holster_ = std::move(holster); }
     // A new map: its graph (null: straight lines only), and its graph for
     // the rat hull (the rats'; null: theirs is the other).
     void reset(const NavGraph* graph, const NavGraph* rat_graph = nullptr);
@@ -79,6 +83,7 @@ public:
         Stay,   // Its activity, for the place's time.
         Outof,  // The way out of it.
         Wait,   // Done, until the player could see it.
+        Dying,  // Struck at a place with death activities: one, then death.
     };
     Stage stage(sim::EntityId id) const;
     // The place it goes to or is at; kNoEntity: none.
@@ -94,6 +99,18 @@ public:
     sim::EntityId listening_to(const sim::World& world, sim::EntityId id) const;
     std::vector<std::string> take_log() { return std::exchange(log_, {}); }
     const PlaceTypes& types() const { return types_; }
+
+    // A patrol's stop (docs/scripting/patrols.md#stops-at-points): the NPC,
+    // at its patrol point, acts at `place` as at any (its way in, its
+    // activities for the place's time, its way out), turning first to `yaw`
+    // (the point's) if the place matches orientations; then it is done and
+    // game::NpcPatrols takes it on. False if `place` is no interesting
+    // place of a known type. It counts as visiting while it stops.
+    bool stop_at(sim::World& world, sim::EntityId npc, sim::EntityId place, float yaw);
+    // Stopping on its patrol now.
+    bool stopping(sim::EntityId id) const;
+    // Playing its death at a place: nothing else is to have it.
+    bool dying(sim::EntityId id) const { return stage(id) == Stage::Dying; }
 
     static constexpr float kReach = 4.0f;       // Within this of its spot it is there.
     static constexpr float kRetryMin = 5.0f, kRetryRandom = 5.0f; // ..._WALK_TO_INTERESTING_PLACE_FAILED.
@@ -116,9 +133,16 @@ private:
         bool looping = false;
         bool acting = false;   // This system has its animation.
         bool paused = false;   // Talked to: it goes on after.
+        bool patrol = false;   // A patrol's stop, not a place it chose.
+        bool stopped = false;  // The stop's OnNPCArrived has fired.
+        float stop_yaw = 0;    // The patrol point's yaw, faced at a stop.
+        bool holstered = false; // Its weapon put away for the place.
+        sim::EntityId killer = sim::kNoEntity; // Dying: who struck it.
         std::optional<formats::Vec3> wander; // A zombie with no place to go: the node it shuffles to.
     };
     void leave(sim::World& world, NpcActions& actions, sim::EntityId id, Visitor& v, bool stop);
+    // Tells the NPC whether a blow would be its death where it is (sim::Npc::place_death).
+    void arm_death(sim::World& world, sim::EntityId id);
     sim::EntityId find_place(sim::World& world, const sim::Entity& npc, const Visitor& v, std::mt19937& rng) const;
     void start_activity(sim::World& world, NpcActions& actions, sim::EntityId id, Visitor& v, const PlaceType& type,
                         float time, std::mt19937& rng);
@@ -127,6 +151,7 @@ private:
     const NavGraph* graph_ = nullptr;
     const NavGraph* rat_graph_ = nullptr;
     std::function<sim::EntityId(sim::EntityId)> event_hint_;
+    std::function<void(sim::EntityId, bool)> holster_;
     std::vector<sim::EntityId> npcs_;
     std::size_t counted_ = 0;
     std::map<sim::EntityId, Visitor> visitors_;

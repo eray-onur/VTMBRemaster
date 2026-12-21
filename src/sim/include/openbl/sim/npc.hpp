@@ -97,6 +97,25 @@ public:
     // What the inputs complained of, as the original prints it, until taken.
     std::vector<std::string> take_patrol_warnings() { return std::exchange(patrol_warnings_, {}); }
 
+    // At an interesting place whose type has Death_Activities (the card
+    // tables; game::NpcPlaces says so while it is there): a blow that does
+    // any damage and leaves it alive starts its death there
+    // (CAI_BaseNPCTroika::OnTakeDamage_Alive, vampire.dll 0x102beda0;
+    // docs/scripting/interesting_places.md#deaths-at-a-place). World::hurt_npc
+    // marks it struck, the attacker kept; game::NpcPlaces plays it out.
+    bool place_death() const { return place_death_; }
+    void set_place_death(bool armed) { place_death_ = armed; }
+    std::optional<EntityId> place_death_struck() const { return place_death_struck_; }
+    void strike_place_death(EntityId attacker) {
+        if (place_death_ && !place_death_struck_) {
+            place_death_struck_ = attacker;
+        }
+    }
+    void clear_place_death() {
+        place_death_ = false;
+        place_death_struck_.reset();
+    }
+
     // The scripted_sequence that has it (kNoEntity: none), and where in it;
     // the script's to set (sim::ScriptedSequence).
     EntityId script() const { return script_; }
@@ -280,6 +299,8 @@ private:
     std::optional<PatrolPath> patrol_;
     std::uint32_t patrol_epoch_ = 0;
     std::vector<std::string> patrol_warnings_;
+    bool place_death_ = false;
+    std::optional<EntityId> place_death_struck_;
     std::uint32_t hits_ = 0;
     EntityId last_attacker_ = kNoEntity;
     mutable bool boss_resolved_ = false;

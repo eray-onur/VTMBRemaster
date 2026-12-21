@@ -40,7 +40,7 @@ So the order matters: Setup, then Follow. Follow then Setup leaves a path withou
 
 - The NPC walks to the point the path is at, by the map's node graph (every patrol point is a graph node), at its sequence's ground speed. The Santa Monica cop's forward walk is 53.8 units a second.
 - It opens the doors in its way, and steps round what stands in it (`game::npc_walk_to`, shared with the [scripted sequences](scripted_sequences.md#the-walk)).
-- Within 20 units of the point (`TASK_SET_TOLERANCE_DISTANCE 20`) the path moves on. There is no stop at a point by default.
+- Within 20 units of the point (`TASK_SET_TOLERANCE_DISTANCE 20`) it may stop there a while ([below](#stops-at-points)); then the path moves on.
 - Only an NPC nothing else has patrols (`game::NpcOwner`; a scripted sequence comes first): the original picks the patrol in its Idle state's branch, before the disposition's stances. One that fights, reacts or talks keeps its place in the path and heads for the same point after.
 - An NPC with a patrol does not roll to look around.
 - While it walks, its eyes look at where it goes next.
@@ -56,7 +56,22 @@ So the order matters: Setup, then Follow. Follow then Setup leaves a path withou
 - Weapon gaits (`ACT_WALK_<weapon>`, the relaxed runs) are not picked.
 - A walking NPC keeps the lighting of where it stood at the map's start.
 
+## Stops at points
+
+A patrol point's `target_name` names an interesting place, and its `ip_percent` the chance of a stop there (the hint's `m_strTargetName`, `m_iIPPercent`). 53 points in 16 maps name one: the Society guards' cigarettes and whistles, the Ventrue tower's look-arounds, the Giovanni guards, the metalheads, the skyline's panel and lift.
+
+- **The roll** (`0x1029f650`): `ip_percent` greater than a number from 0 to 99, made as the path heads for a point. That is at `FollowPatrolPath` (`0x1029f547`), as the path moves on (`TASK_NEXT_PATROL_POINT`, `0x102aa9e0`), and as the patrol is taken up after something else had the NPC (the troika's idle, `0x102af738`). 100 always stops.
+- **The stop** (the schedules' `TASK_FACE_PATROL_INTEREST` and `TASK_DO_PATROL_INTEREST_ACTIVITY`, `0x102a63bd`, `0x102a64a6`, and their runs). With the roll come up and a place by that name (the first, `0x1029f780`):
+  1. Where it stands, within 20 units of the point, it turns as the **point** faces (`0x102d12e0`), if the place matches orientations.
+  2. It acts there as at any place ([interesting_places.md](interesting_places.md#going-there)): its way in, its activities for the place's `min_time` to `max_time`, its way out.
+  3. Then on to the next point, without waiting for the player's view.
+- **No slot.** The place's arrival and leaving are called uncounted (`0x102da7c0`, `0x102da600`): `OnNPCArrived`, `OnNPCLeft` and the NPC's `OnInterestingPlaceArrived` and `OnInterestingPlaceLeft` fire, but the stop takes no room there. So `max_npcs`, whether the place is enabled (the tutorial's `pt2` and `pt3` start off) and its conversation pay it no heed.
+- A fight or a fright ends the stop. The patrol, taken up again, rolls anew. One talked to on its stop goes on with it after.
+
+Code: `game::NpcPatrols` rolls and hands the stop to `game::NpcPlaces::stop_at`. Test: "a patrol stops at its points' places, as the points face" in `tests/test_places.cpp`, on the tutorial's points A2 and A3 (no map walks them; Chinatown's guards walk points of the same names in `ch_hub_1`).
+
+- *OpenBL's:* a stop cut short by a fight fires the place's `OnNPCLeft` and the NPC's `OnInterestingPlaceLeft`, so they pair with the arrival. The original's interrupted task was not followed that far.
+
 ## Not built
 
-- **Stops at points.** A point's `ip_percent` rolls for its `target_name`, an interesting place, where the NPC would act a while. These stops are not built (51 in 15 maps); the places themselves are ([interesting_places.md](interesting_places.md)).
 - Ten patrols are broken in the shipped maps and stay so. Among them `la_malkavian_3`'s `malk3_MapLoad`, which names a ghoul that does not exist (the Python error OpenBL prints is the original's too).

@@ -18,7 +18,7 @@ Read from `vampire.dll`: the entity `CAI_InterestingPlace` (its spawn `0x102d9c2
 | `min_time`, `max_time` | how long an NPC stays, in seconds, somewhere between the two |
 | `min_bounds`, `max_bounds` | the room there is: an NPC's spot is within them less its own width (a 16-unit hull grown by one), so the usual 32-unit square puts it within a unit of the middle |
 | `match_orientation` | 1: the NPC turns to the place's `angles` before it acts |
-| `holster_weapon` | 1: it puts its weapon away there (not built) |
+| `holster_weapon` | 1: it puts its weapon away there ([below](#the-weapon-put-away)) |
 
 - **Inputs:** `Enable`, `Disable`. Disabled, a place sends off whoever it has (`0x102daac0`): an NPC on its way gives it up, and looks again in 5 to 10 s; one at its activity is done there as if its time were up, by the way out if the type has one.
 - **Outputs:** `OnNPCArrived` and `OnNPCLeft`, the NPC the activator; `OnAnimEvent1` to `8` (four uses of `OnAnimEvent1`, the zombies at the cemetery gates): animation event 1003 in what the NPC plays there, its option n from 1 to 8, fires `OnAnimEventn` (`0x102db3e0`), unless the NPC has a scripted sequence ([zombies.md](zombies.md#the-gates), [scripted_sequences.md](scripted_sequences.md#onscriptevent)).
@@ -53,13 +53,38 @@ Read from `vampire.dll`: the entity `CAI_InterestingPlace` (its spawn `0x102d9c2
 | `Into_Activities` (27 types) | the way in: `ACT_WALL_LEAN_INTO` |
 | `Activities` | what it does there: `ACT_WALL_LEAN_IDLE` |
 | `Outof_Activities` (26) | the way out |
-| `Death_Activities` (10) | how one killed there dies (the booths: not built) |
+| `Death_Activities` (10) | how one struck there dies ([below](#deaths-at-a-place)) |
 | `Talker_Activities`, `Listener_Activities` (4) | the two parts of a conversation ([below](#conversations)) |
 | `AcceptedClasses` (18) | the classes that go there; not looked at by the choice above |
 
 **The frequencies are out of a hundred** (`0x102dd470`): a number from 0 to 100 is taken off by each in turn, and the first to bring it under 0 is played. They need not add up: what they leave over is `ACT_IDLE`. `Doorknock` (`ACT_IDLE` 5, `ACT_DOORKNOCK` 1) knocks one time in a hundred.
 
 `ACT_IDLE` and `ACT_DISPOSITION` are the NPC's own standing about: OpenBL plays nothing of the place's then, and the NPC idles as it would anywhere.
+
+## The weapon put away
+
+At a place with `holster_weapon` 1 (170 places: idles, crossed arms, cigarettes, conversations, payphones, the card tables), an armed NPC puts its weapon away as it turns to the place, and brings it out again as it leaves, for whatever reason: its time up, a fight, the place switched off (`UpdateWeaponHolster`, `vampire.dll` `0x102ae310`, called by `TASK_FACE_INTEREST`'s start `0x102a634a` and by the leaving `0x102b5554`). Holstered, its weapon is out of its hand and what it plays is plain (`ACT_IDLE`, not `ACT_IDLE_KNIFE`).
+
+- An NPC with an enemy keeps its weapon out; the places are not gone to in a fight anyway.
+- A patrol's stop does not holster: `TASK_FACE_PATROL_INTEREST` does not call it.
+- Not built: the function's other case, an NPC in some states (1, 4, 12, 13) holstering while a target of its (`+0x628c`) stands in one relation to it (`IRelationType`, `0x10299da0`, returning 1). What sets that target was not read.
+
+## Deaths at a place
+
+Ten types have `Death_Activities`, each a single activity at 100: the diner booths' and the card tables' `ACT_SITBACK_UPFAST_*` and `ACT_SITFORWARD_UPFAST_*`, springing up from the seat. Only the card tables are used (`ch_lotus_1`, `ch_temple_2`, `sm_beachhouse_1`, `sm_warehouse_1`): no map places a booth.
+
+**A blow there is death** (`CAI_BaseNPCTroika::OnTakeDamage_Alive`, `0x102beda0`). A blow of any damage, before soak, that leaves the NPC alive:
+
+1. its face for pain (`AddExpressionForEvent`);
+2. with the NPC flag `ONE_HIT_KILL` (`0x40000000`), killed at once;
+3. else, at a place whose type has death activities, one of them is picked (by the frequencies) and `SCHED_TROIKA_DO_INTERESTING_PLACE_DEATH` set: `TASK_DO_INTEREST_DEATH_ACTIVITY` plays it to its end (`0x102a650b`, `0x102abb50`), then `TASK_DIE_IMMEDIATE` (`0x102abc76`) is `CBaseCombatCharacter::Die`. The schedule has no interrupts. An activity the model lacks: "Can not find interest death activity '…' in the activity list.  Dying immediately."
+
+A killing blow kills it as anywhere. So a card player dies of one punch, soaked or not, as the original has it: it cannot fight from its seat. The death counts as the striker's: the criminal act and the Humanity of a kill, its `OnDeath`.
+
+Code: `World::hurt_npc` marks the NPC struck (`sim::Npc::strike_place_death`) while `game::NpcPlaces` says it is at such a place (`sim::Npc::place_death`); `NpcPlaces` plays the activity (its stage `Dying`) and then calls `World::kill_npc`. Dying there, the viewer counts it dead for every other system. Test: "a card player puts its weapon away, and a blow is its death there" in `tests/test_places.cpp`.
+
+- *OpenBL's:* only once it is there (its way in, its stay, its way out). The original's test is its place handle (`+0x62ec`), held from the pick: struck on its way, it would spring up from a seat it is not in.
+- `ONE_HIT_KILL` is not built: no map or script was seen to set it.
 
 ## Conversations
 
@@ -102,4 +127,6 @@ Read from `vampire.dll`: its wait and talk thinks (`0x102dc180`, `0x102dbfb0`), 
 - **Who.** The classes whose idle is `CAI_BaseNPCTroika`'s (humans, pedestrians, vampires, cops: `game::disposition_idle_class`). The zombies go about theirs too, by their own copies of the schedules (`SCHED_VZOMBIE_…`), which seeing the player does not interrupt and which have no wait for the player's view ([zombies.md](zombies.md#the-gates)). The rats go about theirs by their own copies (`SCHED_VSCURRYING_…`): no turn to the place's yaw, a failed walk straight back to the search, and the player near or a bullet's impact cutting them short ([animals.md](animals.md#idle)). The dog's are not built (no map has one).
 - **The spot** is taken as the walk ends within 4 units of it; whether another NPC already stands on a spot of the same place is not looked at.
 - **A looping activity** is changed at its pick, not at its loop's end.
-- Not built: the weapon put away, deaths at a place, the stops at patrol points ([patrols.md](patrols.md)). Of all this only whether a place is enabled is saved: an NPC picks anew after a load.
+- The stops at patrol points are built ([patrols.md](patrols.md#stops-at-points)): a stop is played here as a stay, without a slot.
+- The dead go to no place, whatever the caller says of who has them.
+- Of all this only whether a place is enabled is saved: an NPC picks anew after a load.

@@ -127,6 +127,10 @@ void InterestingPlace::release(World& world, EntityId npc) {
     }
 }
 
+void InterestingPlace::pass_by(World& world, EntityId npc, bool arriving) {
+    fire_output(world, arriving ? "OnNPCArrived" : "OnNPCLeft", npc);
+}
+
 bool InterestingPlace::arrived(EntityId npc) const {
     return std::find(arrived_.begin(), arrived_.end(), npc) != arrived_.end();
 }

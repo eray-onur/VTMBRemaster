@@ -77,6 +77,11 @@ public:
     // if it had arrived.
     void release(World& world, EntityId npc);
     bool arrived(EntityId npc) const;
+    // An NPC on its patrol that stops here (TASK_DO_PATROL_INTEREST_ACTIVITY:
+    // 0x102da7c0 and 0x102da600 called uncounted): OnNPCArrived as it
+    // stops, OnNPCLeft as it goes on. It takes no slot: the place's
+    // max_npcs, whether it is enabled, and its conversation pay it no heed.
+    void pass_by(World& world, EntityId npc, bool arriving);
 
 private:
     std::uint32_t group_ = 1;

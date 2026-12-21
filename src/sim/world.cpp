@@ -1401,6 +1401,13 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker, con
         if (hurt) {
             play_character_sound(*this, id, "pain");
         }
+        // At a place with death activities (CAI_BaseNPCTroika::
+        // OnTakeDamage_Alive, 0x102beda0): a blow of any damage, soaked or
+        // not, that leaves it alive is its death there all the same
+        // (game::NpcPlaces plays it). A killing blow kills it as anywhere.
+        if (auto* npc = dynamic_cast<Npc*>(e); npc && points > 0) {
+            npc->strike_place_death(attacker);
+        }
         return false;
     }
     die(id, *e, *c, attacker, gibs_on_death(e->classname(), bits));

@@ -142,7 +142,72 @@ sim::EntityId NpcPlaces::listening_to(const sim::World& world, sim::EntityId id)
     return talker != id ? talker : sim::kNoEntity;
 }
 
+bool NpcPlaces::stop_at(sim::World& world, sim::EntityId npc, sim::EntityId place, float yaw) {
+    const auto* p = dynamic_cast<const sim::InterestingPlace*>(world.entity(place));
+    const sim::Entity* e = world.entity(npc);
+    if (!p || p->removed() || !types_.find(p->type()) || !e) {
+        return false;
+    }
+    Visitor& v = visitors_[npc];
+    // A place it had chosen (it should have given it up as the patrol took
+    // it) is given up now.
+    if (v.place != sim::kNoEntity && !v.patrol) {
+        if (auto* had = dynamic_cast<sim::InterestingPlace*>(world.entity(v.place))) {
+            had->release(world, npc);
+        }
+    }
+    v.stage = Stage::Face;
+    v.place = place;
+    v.patrol = true;
+    v.stopped = false;
+    v.stop_yaw = yaw;
+    v.spot = e->position();
+    v.walk = {};
+    v.paused = false;
+    v.acting = false;
+    v.activity.clear();
+    v.mode = sim::TalkMode::None;
+    log_.push_back(name_of(*e) + " stops at " + name_of(*p) + " (" + std::string(p->type()) + ")");
+    return true;
+}
+
+bool NpcPlaces::stopping(sim::EntityId id) const {
+    const auto it = visitors_.find(id);
+    return it != visitors_.end() && it->second.patrol && it->second.stage != Stage::None;
+}
+
 void NpcPlaces::leave(sim::World& world, NpcActions& actions, sim::EntityId id, Visitor& v, bool stop) {
+    if (v.holstered) {
+        // Gone from the place: its weapon out again (UpdateWeaponHolster
+        // as it leaves, 0x102b5554).
+        v.holstered = false;
+        if (holster_) {
+            holster_(id, false);
+        }
+    }
+    if (v.patrol) {
+        // A patrol's stop (TASK_DO_PATROL_INTEREST_ACTIVITY's end, 0x102abab5):
+        // OnInterestingPlaceLeft and the place's OnNPCLeft, uncounted. Where
+        // it last chose to go is not touched.
+        auto* place = dynamic_cast<sim::InterestingPlace*>(world.entity(v.place));
+        if (place && v.stopped) {
+            if (sim::Entity* e = world.entity(id)) {
+                e->fire_output(world, "OnInterestingPlaceLeft", v.place);
+            }
+            place->pass_by(world, id, false);
+        }
+        if (stop && v.acting) {
+            actions.stop(world, id);
+        }
+        v.place = sim::kNoEntity;
+        v.patrol = v.stopped = false;
+        v.acting = false;
+        v.activity.clear();
+        v.mode = sim::TalkMode::None;
+        v.walk = {};
+        v.stage = Stage::None;
+        return;
+    }
     if (auto* place = dynamic_cast<sim::InterestingPlace*>(world.entity(v.place))) {
         const bool was_there = place->arrived(id);
         place->release(world, id);
@@ -197,8 +262,15 @@ void NpcPlaces::start_activity(sim::World& world, NpcActions& actions, sim::Enti
         return;
     }
     // TASK_DO_INTEREST_ACTIVITY's start (0x102a9f40): it has arrived; its
-    // time there runs from now; the type's way in first, if it has one.
-    place->arrive(world, id);
+    // time there runs from now; the type's way in first, if it has one. A
+    // patrol's stop (TASK_DO_PATROL_INTEREST_ACTIVITY, the same start) takes
+    // no slot.
+    if (v.patrol) {
+        place->pass_by(world, id, true);
+        v.stopped = true;
+    } else {
+        place->arrive(world, id);
+    }
     e->fire_output(world, "OnInterestingPlaceArrived", v.place);
     v.stay_until = time + uniform(rng, place->min_stay(), place->max_stay());
     v.activity.clear();
@@ -271,8 +343,21 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
         // SCHED_VSCURRYING_...; docs/scripting/animals.md#interesting-places).
         const bool zombie = e && sim::zombie_class(e->classname());
         const bool rat = e && sim::scurrying_class(e->classname());
-        const bool wants = e && !e->removed() && e->number("use_interesting") != 0 &&
-                           (disposition_idle_class(e->classname()) || zombie || rat);
+        // (A patrol's stop, whatever its use_interesting.)
+        const bool on_stop = it != visitors_.end() && it->second.patrol && it->second.stage != Stage::None;
+        // (The dead go nowhere, whoever else is asked.)
+        const sim::Character* alive = e ? world.character(id) : nullptr;
+        const bool wants = e && !e->removed() && !(alive && sim::dead(*alive)) &&
+                           (on_stop || (e->number("use_interesting") != 0 &&
+                                         (disposition_idle_class(e->classname()) || zombie || rat)));
+        // Whether a blow would be its death there, as it stands once this
+        // update is done with it.
+        struct ArmAfter {
+            NpcPlaces& self;
+            sim::World& world;
+            sim::EntityId id;
+            ~ArmAfter() { self.arm_death(world, id); }
+        } arm_after{*this, world, id};
         const NavGraph* graph = rat && rat_graph_ ? rat_graph_ : graph_; // A rat goes by the rat hull's.
         if (!wants) {
             // Told to stop (UseInteresting 0), or gone: its place is free.
@@ -285,12 +370,58 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
             continue;
         }
         Visitor& v = it != visitors_.end() ? it->second : visitors_[id];
+        auto* npc = dynamic_cast<sim::Npc*>(e);
+        // Its death at a place (SCHED_TROIKA_DO_INTERESTING_PLACE_DEATH: no
+        // interrupts, so before whatever else would have it).
+        if (v.stage == Stage::Dying) {
+            const sim::Character* c = world.character(id);
+            if (!c || sim::dead(*c)) {
+                leave(world, actions, id, v, false); // Killed outright meanwhile.
+                v.stage = Stage::None;
+            } else if (time >= v.act_until) {
+                // TASK_DIE_IMMEDIATE (0x102abc76): CBaseCombatCharacter::Die.
+                const sim::EntityId killer = v.killer;
+                log_.push_back(name_of(*e) + " dies at " + name_of(*world.entity(v.place)));
+                leave(world, actions, id, v, false);
+                v.stage = Stage::None;
+                world.kill_npc(id, killer);
+            }
+            continue;
+        }
+        if (npc && npc->place_death_struck()) {
+            auto* at = dynamic_cast<sim::InterestingPlace*>(world.entity(v.place));
+            const PlaceType* t = at ? types_.find(at->type()) : nullptr;
+            const sim::EntityId killer = *npc->place_death_struck();
+            npc->clear_place_death();
+            if (!v.patrol && t && !t->death.empty() &&
+                (v.stage == Stage::Into || v.stage == Stage::Stay || v.stage == Stage::Outof)) {
+                // OnTakeDamage_Alive (0x102bee93): one of the type's
+                // Death_Activities, played to its end, then death; one the
+                // model lacks, death at once.
+                const std::string activity = PlaceType::pick(t->death, rng);
+                const auto info = actions.sequence(world, id, activity);
+                if (info && actions.play(world, id, {activity}, time, 1.0f)) {
+                    log_.push_back(name_of(*e) + " is struck at " + name_of(*at) + " (" + activity + ")");
+                    v.stage = Stage::Dying;
+                    v.killer = killer;
+                    v.act_until = time + info->duration;
+                    v.acting = true;
+                } else {
+                    log_.push_back("Can not find interest death activity '" + activity +
+                                   "' in the activity list.  Dying immediately.");
+                    leave(world, actions, id, v, true);
+                    v.stage = Stage::None;
+                    world.kill_npc(id, killer);
+                }
+                continue;
+            }
+        }
         const NpcOwner o = owner ? owner(id) : NpcOwner::Idle;
         if (o == NpcOwner::Talking) {
             v.paused = true; // The conversation has it; its place is kept.
             continue;
         }
-        if (o != NpcOwner::Idle && o != NpcOwner::Visiting) {
+        if (o != NpcOwner::Idle && o != NpcOwner::Visiting && !(v.patrol && o == NpcOwner::Patrolling)) {
             // Something else has it (a fight, a fright, a script, a
             // patrol): the place is given up, and another picked after.
             if (v.stage != Stage::None) {
@@ -316,7 +447,7 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
             leave(world, actions, id, v, true);
             v.stage = Stage::None;
         }
-        if (place && !place->enabled()) {
+        if (place && !place->enabled() && !v.patrol) {
             // The place switched off (0x102daac0): one on its way gives it
             // up and looks again after a while; one at its activity is
             // done there, by the way out if the type has one.
@@ -395,13 +526,23 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
                     start_activity(world, actions, id, v, *type, time, rng);
                 } else {
                     v.stage = Stage::Face;
+                    // TASK_FACE_INTEREST's start (0x102a634a): its weapon
+                    // put away at a place that says so (UpdateWeaponHolster,
+                    // 0x102ae310).
+                    if (place->holster_weapon() && holster_ && !v.holstered) {
+                        holster_(id, true);
+                        v.holstered = true;
+                    }
                 }
             }
             break;
         }
         case Stage::Face:
-            // TASK_FACE_INTEREST: as the place faces, if it says so.
-            if (!place->match_orientation() || npc_turn_to(world, *e, place->yaw(), dt)) {
+            // TASK_FACE_INTEREST: as the place faces, if it says so. A
+            // patrol's stop (TASK_FACE_PATROL_INTEREST, 0x102a63bd) faces as
+            // its patrol point does (0x102d12e0), not the place.
+            if (!place->match_orientation() ||
+                npc_turn_to(world, *e, v.patrol ? v.stop_yaw : place->yaw(), dt)) {
                 start_activity(world, actions, id, v, *type, time, rng);
             }
             break;
@@ -427,8 +568,11 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
                     }
                 }
                 log_.push_back(name_of(*e) + " is done at " + name_of(*place));
+                // (A patrol's stop goes on with its patrol: TASK_NEXT_PATROL_POINT,
+                // no wait for the player's view.)
+                const bool patrol = v.patrol;
                 leave(world, actions, id, v, true);
-                v.stage = Stage::Wait;
+                v.stage = patrol ? Stage::None : Stage::Wait;
                 break;
             }
             // In a conversation (0x102aa2e9): the talker plays from the
@@ -438,12 +582,15 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
             // talker (the viewer's eyes, by listening_to) and, if the
             // conversation says so, turn to them at three quarters of their
             // turning speed.
-            const sim::TalkMode mode = place->talk_mode();
+            // (A patrol's stop is no part of the place's conversation: it
+            // has no slot there.)
+            const sim::TalkMode mode = v.patrol ? sim::TalkMode::None : place->talk_mode();
             const PlaceType::Activities& list = mode == sim::TalkMode::Talker && !type->talker.empty() ? type->talker
                                                 : mode == sim::TalkMode::Listener && !type->listener.empty()
                                                     ? type->listener
                                                     : type->activities;
-            if (const auto* talk = dynamic_cast<const sim::PlaceConversation*>(world.entity(place->conversation()))) {
+            if (const auto* talk = v.patrol ? nullptr
+                                            : dynamic_cast<const sim::PlaceConversation*>(world.entity(place->conversation()))) {
                 const sim::Entity* talker = world.entity(talk->talker(world));
                 if (talker && talker->id() != id && talk->turn_towards_talker()) {
                     const formats::Vec3 to = talker->position(), at = e->position();
@@ -495,8 +642,9 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
         case Stage::Outof:
             if (time >= v.act_until) {
                 log_.push_back(name_of(*e) + " is done at " + name_of(*place));
+                const bool patrol = v.patrol;
                 leave(world, actions, id, v, false);
-                v.stage = Stage::Wait;
+                v.stage = patrol ? Stage::None : Stage::Wait;
             }
             break;
         case Stage::Wait:
@@ -508,6 +656,30 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
             }
             break;
         }
+    }
+}
+
+void NpcPlaces::arm_death(sim::World& world, sim::EntityId id) {
+    auto* npc = dynamic_cast<sim::Npc*>(world.entity(id));
+    if (!npc) {
+        return;
+    }
+    // The original's test is m_hInterestingPlace (0x62ec), held from its
+    // pick to its leaving and none at a patrol's stop. *OpenBL's:* only
+    // once it is there (its way in, its stay, its way out): not on its way,
+    // where a booth's spring to its feet would be played in the aisle.
+    const auto it = visitors_.find(id);
+    bool armed = false;
+    if (it != visitors_.end() && !it->second.patrol &&
+        (it->second.stage == Stage::Into || it->second.stage == Stage::Stay || it->second.stage == Stage::Outof)) {
+        const auto* place = dynamic_cast<const sim::InterestingPlace*>(world.entity(it->second.place));
+        const PlaceType* type = place ? types_.find(place->type()) : nullptr;
+        armed = type && !type->death.empty();
+    }
+    if (armed) {
+        npc->set_place_death(true);
+    } else if (npc->place_death()) {
+        npc->clear_place_death();
     }
 }
 
