@@ -51,6 +51,10 @@ struct Settings {
     // OpenBL's: vertical sync (saved as mat_vsync; the original syncs unless
     // started with -mat_novsync).
     bool vsync = true;
+    // OpenBL's: the maps' cubemaps drawn again from the map as it starts, at
+    // 256 texels a side, in place of the stored 32 (saved as
+    // mat_sharp_reflections; docs/RENDERING.md#cubemaps-drawn-from-the-map).
+    bool sharp_reflections = true;
     // Visual. Defaults and ranges are client.dll's cvars' and gameui.dll's
     // sliders' (docs/UI.md#options).
     int shadows = 3;               // None, Simple, Complex, Soft (cl_v_shadows "3").
@@ -81,6 +85,9 @@ inline float output_gamma(const Settings& s) {
 
 // The samples a pixel the Anti-aliasing choice asks for: 1, 2, 4 or 8.
 inline std::uint32_t msaa_samples(const Settings& s) { return 1u << std::clamp(s.antialias, 0, 3); }
+
+// The size the maps' cubemaps are drawn at (render::MaterialSystem::set_cubemap_size); 0: as stored.
+inline std::uint32_t cubemap_size(const Settings& s) { return s.sharp_reflections ? 256u : 0u; }
 
 // The Video page's frame rate limits (OpenBL's choices; 0: Unlimited, last).
 inline constexpr float kFrameRateLimits[] = {30, 60, 75, 90, 120, 144, 165, 240, 300, 0};

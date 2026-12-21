@@ -3,6 +3,8 @@
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/image_decode.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <optional>
 #include <vector>
 
@@ -68,6 +70,75 @@ PreparedTexture prepare_vtf(const formats::VtfTexture& vtf, std::uint32_t frame)
             }
         }
         out.blocks.push_back(std::move(block));
+    }
+    return out;
+}
+
+PreparedTexture prepare_cube_upscaled(const formats::VtfTexture& vtf, std::uint32_t size) {
+    const auto& h = vtf.header();
+    const std::uint32_t first = vtf.largest_available_mip();
+    if (first >= h.mip_count) {
+        throw formats::FormatError("texture has no image data");
+    }
+    const std::uint32_t w = vtf.mip_width(first);
+    if (vtf.face_count() < 6 || w != vtf.mip_height(first) || size == 0 || (size & (size - 1)) != 0) {
+        return prepare_vtf(vtf);
+    }
+    PreparedTexture out;
+    std::uint32_t levels = 1;
+    while ((size >> levels) != 0) {
+        ++levels;
+    }
+    out.desc = {size, size, levels, rhi::Format::RGBA8_UNorm};
+    out.desc.cube = true;
+    out.desc.updatable = true;
+    std::vector<std::uint8_t> level(std::size_t{size} * size * 4 * 6);
+    const float scale = static_cast<float>(w) / static_cast<float>(size);
+    for (std::uint32_t f = 0; f < 6; ++f) {
+        const auto rgba = formats::decode_to_rgba8(h.format, vtf.image(first, 0, f), w, w);
+        const auto at = [&](std::uint32_t x, std::uint32_t y, std::uint32_t c) {
+            return static_cast<float>(rgba[(std::size_t{y} * w + x) * 4 + c]);
+        };
+        for (std::uint32_t y = 0; y < size; ++y) {
+            const float sy = std::clamp((static_cast<float>(y) + 0.5f) * scale - 0.5f, 0.0f, static_cast<float>(w - 1));
+            const auto y0 = static_cast<std::uint32_t>(sy);
+            const std::uint32_t y1 = std::min(y0 + 1, w - 1);
+            const float ty = sy - static_cast<float>(y0);
+            for (std::uint32_t x = 0; x < size; ++x) {
+                const float sx =
+                    std::clamp((static_cast<float>(x) + 0.5f) * scale - 0.5f, 0.0f, static_cast<float>(w - 1));
+                const auto x0 = static_cast<std::uint32_t>(sx);
+                const std::uint32_t x1 = std::min(x0 + 1, w - 1);
+                const float tx = sx - static_cast<float>(x0);
+                std::uint8_t* dst = &level[((std::size_t{f} * size + y) * size + x) * 4];
+                for (std::uint32_t c = 0; c < 4; ++c) {
+                    const float top = at(x0, y0, c) + (at(x1, y0, c) - at(x0, y0, c)) * tx;
+                    const float bottom = at(x0, y1, c) + (at(x1, y1, c) - at(x0, y1, c)) * tx;
+                    dst[c] = static_cast<std::uint8_t>(std::lround(top + (bottom - top) * ty));
+                }
+            }
+        }
+    }
+    out.blocks.push_back(std::move(level));
+    for (std::uint32_t m = 1; m < levels; ++m) {
+        const std::uint32_t from = size >> (m - 1), to = size >> m;
+        const std::vector<std::uint8_t>& above = out.blocks.back();
+        std::vector<std::uint8_t> next(std::size_t{to} * to * 4 * 6);
+        for (std::uint32_t f = 0; f < 6; ++f) {
+            for (std::uint32_t y = 0; y < to; ++y) {
+                for (std::uint32_t x = 0; x < to; ++x) {
+                    for (std::uint32_t c = 0; c < 4; ++c) {
+                        const auto src = [&](std::uint32_t sx, std::uint32_t sy) {
+                            return static_cast<unsigned>(above[((std::size_t{f} * from + sy) * from + sx) * 4 + c]);
+                        };
+                        next[((std::size_t{f} * to + y) * to + x) * 4 + c] = static_cast<std::uint8_t>(
+                            (src(2 * x, 2 * y) + src(2 * x + 1, 2 * y) + src(2 * x, 2 * y + 1) +
+                             src(2 * x + 1, 2 * y + 1) + 2) / 4);
+                    }
+                }
+            }
+        }
+        out.blocks.push_back(std::move(next));
     }
     return out;
 }

@@ -255,6 +255,28 @@ struct ShaderDataRing {
     const Chunk& chunk_of(VkDeviceSize offset) const { return (*chunks)[static_cast<std::size_t>(offset / chunk_size)]; }
 };
 
+// A layout change of some mips and layers of a colour image, waiting on
+// everything before it: for the copies made while a map starts, where its
+// cost does not matter.
+inline void range_barrier(VkCommandBuffer cmd, VkImage image, std::uint32_t mip, std::uint32_t mips,
+                          std::uint32_t layer, std::uint32_t layers, VkImageLayout from, VkImageLayout to) {
+    VkImageMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    barrier.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+    barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    barrier.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    barrier.oldLayout = from;
+    barrier.newLayout = to;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = image;
+    barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, mip, mips, layer, layers};
+    VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dep.imageMemoryBarrierCount = 1;
+    dep.pImageMemoryBarriers = &barrier;
+    vkCmdPipelineBarrier2(cmd, &dep);
+}
+
 class VulkanCommandList final : public CommandList {
 public:
     // What is recorded into: outside a pass, the frame's primary command
@@ -419,6 +441,70 @@ public:
         rect.rect = {{0, 0}, extent};
         rect.layerCount = 1;
         vkCmdClearAttachments(cmd, 1, &clear, 1, &rect);
+    }
+
+    // A cube face is read from inside the cube: a view drawn from its middle
+    // along the face's axis, its up the face's, is mirrored left to right
+    // into it.
+    void copy_to_cube_face(const RenderTarget& rt, const Texture& cube, std::uint32_t face) override {
+        if (part_ || target || main_begun) {
+            throw std::logic_error("cube faces are copied outside any pass, before the window");
+        }
+        const VulkanTexture& src = static_cast<const VulkanRenderTarget&>(rt).color();
+        const auto& dst = static_cast<const VulkanTexture&>(cube);
+        if (!dst.desc().cube || !dst.desc().updatable || face >= 6) {
+            throw std::invalid_argument("copy_to_cube_face needs an updatable cube texture and a face under 6");
+        }
+        range_barrier(primary, src.image(), 0, 1, 0, 1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                      VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        range_barrier(primary, dst.image(), 0, 1, face, 1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        VkImageBlit blit{};
+        blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        blit.srcOffsets[0] = {static_cast<std::int32_t>(src.desc().width), 0, 0};
+        blit.srcOffsets[1] = {0, static_cast<std::int32_t>(src.desc().height), 1};
+        blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, face, 1};
+        blit.dstOffsets[1] = {static_cast<std::int32_t>(dst.desc().width), static_cast<std::int32_t>(dst.desc().height), 1};
+        vkCmdBlitImage(primary, src.image(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst.image(),
+                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+        range_barrier(primary, src.image(), 0, 1, 0, 1, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        range_barrier(primary, dst.image(), 0, 1, face, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    }
+
+    void generate_mips(const Texture& texture) override {
+        if (part_ || target || main_begun) {
+            throw std::logic_error("mips are made outside any pass, before the window");
+        }
+        const auto& t = static_cast<const VulkanTexture&>(texture);
+        const TextureDesc& d = t.desc();
+        if (!d.updatable) {
+            throw std::invalid_argument("generate_mips needs an updatable texture");
+        }
+        const std::uint32_t layers = d.cube ? 6 : 1;
+        for (std::uint32_t m = 1; m < d.mip_levels; ++m) {
+            range_barrier(primary, t.image(), m - 1, 1, 0, layers,
+                          m == 1 ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            range_barrier(primary, t.image(), m, 1, 0, layers, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            VkImageBlit blit{};
+            blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m - 1, 0, layers};
+            blit.srcOffsets[1] = {static_cast<std::int32_t>(std::max(1u, d.width >> (m - 1))),
+                                  static_cast<std::int32_t>(std::max(1u, d.height >> (m - 1))), 1};
+            blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m, 0, layers};
+            blit.dstOffsets[1] = {static_cast<std::int32_t>(std::max(1u, d.width >> m)),
+                                  static_cast<std::int32_t>(std::max(1u, d.height >> m)), 1};
+            vkCmdBlitImage(primary, t.image(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, t.image(),
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+        }
+        if (d.mip_levels > 1) {
+            range_barrier(primary, t.image(), 0, d.mip_levels - 1, 0, layers, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            range_barrier(primary, t.image(), d.mip_levels - 1, 1, 0, layers, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
     }
 
     void record_parallel(std::size_t count, const std::function<void(std::size_t, CommandList&)>& part) override;
@@ -658,7 +744,8 @@ public:
         info.flags = desc.cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
         info.samples = VK_SAMPLE_COUNT_1_BIT;
         info.tiling = VK_IMAGE_TILING_OPTIMAL;
-        info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                     (desc.updatable ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0); // generate_mips reads it.
         VmaAllocationCreateInfo alloc{};
         alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
         VkImage image = VK_NULL_HANDLE;
@@ -753,7 +840,8 @@ public:
         info.arrayLayers = 1;
         info.samples = VK_SAMPLE_COUNT_1_BIT;
         info.tiling = VK_IMAGE_TILING_OPTIMAL;
-        info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                     VK_IMAGE_USAGE_TRANSFER_SRC_BIT; // copy_to_cube_face.
         VkImage image = VK_NULL_HANDLE;
         VmaAllocation allocation = nullptr;
         check(vmaCreateImage(allocator_, &info, &alloc, &image, &allocation, nullptr), "render target image");

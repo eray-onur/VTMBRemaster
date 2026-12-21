@@ -63,6 +63,9 @@ struct TextureDesc {
     // A cube map (sampled as TextureCube): each mip's data holds its six faces
     // one after another, in the order +X, -X, +Y, -Y, +Z, -Z.
     bool cube = false;
+    // Drawn into after it is made (CommandList::copy_to_cube_face,
+    // generate_mips): OpenBL's cubemaps made from the map as it loads.
+    bool updatable = false;
 };
 
 class Texture {
@@ -185,6 +188,15 @@ public:
     virtual void resume_render_target(const RenderTarget& target) = 0;
     // Clears the depth of whatever is being drawn to (e.g. after a 3D skybox).
     virtual void clear_depth() = 0;
+
+    // Outside any render target and before the window is drawn, like a
+    // render target: copies what `source` last held into face `face` (+X,
+    // -X, +Y, -Y, +Z, -Z) of the largest mip of the cube texture `cube`
+    // (made updatable), scaled to fit with linear filtering.
+    virtual void copy_to_cube_face(const RenderTarget& source, const Texture& cube, std::uint32_t face) = 0;
+    // Remakes every smaller mip of an updatable texture from its largest,
+    // each half the one before.
+    virtual void generate_mips(const Texture& texture) = 0;
 
     // Records `count` parts of what is being drawn, each into commands of
     // its own on the job pool's threads (docs/ARCHITECTURE.md, decision 7),

@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace openbl::render {
@@ -168,6 +169,17 @@ public:
     void set_map(const std::string& map_name, const std::vector<formats::BspCubemap>& cubemaps);
     // The cube map nearest to `position` (the default one if the map has none); null without a map.
     const rhi::Texture* nearest_cubemap(const std::array<float, 3>& position);
+    // OpenBL's: the map's cubemaps (not cubemapdefault) are made this many
+    // texels a side, updatable, to be drawn again from the map as it starts
+    // (docs/RENDERING.md#cubemaps-drawn-from-the-map); 0 keeps them as stored.
+    // Set before set_map.
+    void set_cubemap_size(std::uint32_t size) { cubemap_size_ = size; }
+    struct MapCubemap {
+        std::array<float, 3> origin;
+        const rhi::Texture* texture; // Updatable.
+    };
+    // The map's cubemaps made updatable, loading them if need be.
+    std::vector<MapCubemap> map_cubemaps();
     // A black cube map and a white texture, for materials without an
     // environment map or mask.
     const rhi::Texture* black_cube() const { return black_cube_.get(); }
@@ -209,6 +221,8 @@ private:
     std::string default_envmap_;
     std::string map_dir_; // materials/maps/<map>/
     std::vector<formats::BspCubemap> cubemaps_;
+    std::uint32_t cubemap_size_ = 0;
+    std::unordered_set<std::string> cubemap_paths_; // cubemap_path of each of cubemaps_.
     std::unordered_map<std::string, std::unique_ptr<rhi::Texture>> textures_; // Null entries cache misses.
     // The textures loaded that have an alpha channel (VTF flags ONEBITALPHA
     // or EIGHTBITALPHA: Source's ITexture::IsTranslucent).

@@ -26,6 +26,12 @@ struct PreparedTexture {
     std::vector<std::vector<std::uint8_t>> blocks; // Empty: the VTF's mips as stored.
 };
 PreparedTexture prepare_vtf(const formats::VtfTexture& vtf, std::uint32_t frame = 0);
+// OpenBL's: a cube map made `size` texels a side (a power of two), RGBA8 with
+// every mip and updatable, its faces the VTF's largest scaled up bilinearly
+// (each clamped at its own edges): what a map's cubemap shows until it is
+// drawn again from the map (docs/RENDERING.md#cubemaps-drawn-from-the-map).
+// Anything but a square cube map is prepared as prepare_vtf does.
+PreparedTexture prepare_cube_upscaled(const formats::VtfTexture& vtf, std::uint32_t size);
 // `vtf` must be the one `prepared` was made from.
 std::unique_ptr<rhi::Texture> upload_prepared(rhi::Device& device, const formats::VtfTexture& vtf,
                                               const PreparedTexture& prepared);

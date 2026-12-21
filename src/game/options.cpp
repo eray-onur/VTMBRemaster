@@ -147,6 +147,8 @@ void Bindings::run(std::string_view text, Settings* settings) {
                 s.fps_max = v > 0.0f ? std::clamp(v, 0.1f, 1000.0f) : 0.0f; // engine.dll's bounds.
             } else if (w[0] == "mat_vsync") {
                 s.vsync = on;
+            } else if (w[0] == "mat_sharp_reflections") {
+                s.sharp_reflections = on;
             } else if (w[0] == "vdiscipline_allow_renewables") {
                 s.auto_renew_disciplines = on;
             } else if (w[0] == "damage_floaters") {
@@ -212,7 +214,8 @@ std::string config_text(const Bindings& bindings, const Settings& s) {
     cvar("vdiscipline_allow_renewables", s.auto_renew_disciplines ? "1" : "0");
     cvar("damage_floaters", s.damage_floaters ? "1" : "0");
     // OpenBL's: the screen, the field of view, anti-aliasing, the frame rate
-    // limit (the original's own cvar, which it does not save) and vertical sync.
+    // limit (the original's own cvar, which it does not save), vertical sync
+    // and sharp reflections.
     cvar("screen_width", std::to_string(s.screen_width));
     cvar("screen_height", std::to_string(s.screen_height));
     cvar("screen_windowed", s.windowed ? "1" : "0");
@@ -220,6 +223,7 @@ std::string config_text(const Bindings& bindings, const Settings& s) {
     cvar("mat_antialias", std::to_string(msaa_samples(s)));
     cvar("fps_max", number(s.fps_max));
     cvar("mat_vsync", s.vsync ? "1" : "0");
+    cvar("mat_sharp_reflections", s.sharp_reflections ? "1" : "0");
     return out;
 }
 

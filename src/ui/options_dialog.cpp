@@ -141,7 +141,8 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
         // OpenBL's: the whole screen or a window (ticked: not windowed),
         // vertical sync and the field of view, under Bump Mapping;
         // anti-aliasing and the frame rate limit under Resolution (where the
-        // .res places the Image Quality slider the footage lacks).
+        // .res places the Image Quality slider the footage lacks); sharp
+        // reflections under the field of view, from the next map loaded.
         Control fullscreen = check(340, 100, "", "Fullscreen", s.windowed);
         fullscreen.inverted = true;
         std::vector<std::string> limits;
@@ -156,7 +157,8 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
                 slider(340, 164, 180, "", "Field of View", s.fov, game::kMinFov, game::kMaxFov,
                        std::to_string(static_cast<int>(game::kMinFov)), std::to_string(static_cast<int>(game::kMaxFov))),
                 combo(40, 140, "", "Anti-aliasing", s.antialias, {"Off", "2x", "4x", "8x"}),
-                combo(40, 204, "", "Frame rate limit", fps_choice_, std::move(limits))};
+                combo(40, 204, "", "Frame rate limit", fps_choice_, std::move(limits)),
+                check(340, 228, "", "Sharp reflections", s.sharp_reflections)};
     }
     case Tab::Visual:
         return {note("GameUI_NotifyVisual", "Changes to visual settings will take\neffect immediately."),

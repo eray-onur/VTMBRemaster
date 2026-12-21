@@ -158,6 +158,22 @@ void MaterialSystem::set_map(const std::string& map_name, const std::vector<form
     map_dir_ = "materials/maps/" + map_name + "/";
     default_envmap_ = map_dir_ + "cubemapdefault";
     cubemaps_ = cubemaps;
+    cubemap_paths_.clear();
+    for (const formats::BspCubemap& c : cubemaps_) {
+        cubemap_paths_.insert(cubemap_path(c));
+    }
+}
+
+std::vector<MaterialSystem::MapCubemap> MaterialSystem::map_cubemaps() {
+    std::vector<MapCubemap> out;
+    for (const formats::BspCubemap& c : cubemaps_) {
+        if (const rhi::Texture* t = texture(cubemap_path(c)); t && t->desc().updatable) {
+            out.push_back({{static_cast<float>(c.origin[0]), static_cast<float>(c.origin[1]),
+                            static_cast<float>(c.origin[2])},
+                           t});
+        }
+    }
+    return out;
 }
 
 std::string MaterialSystem::cubemap_path(const formats::BspCubemap& cubemap) const {
@@ -276,7 +292,9 @@ void MaterialSystem::prefetch(const std::vector<std::string>& names) {
         try {
             vtfs[i].emplace(load_vtf(assets_, paths[i]));
             if (*vtfs[i]) {
-                prepared[i].emplace(prepare_vtf(**vtfs[i]));
+                prepared[i].emplace(cubemap_size_ && cubemap_paths_.contains(paths[i])
+                                        ? prepare_cube_upscaled(**vtfs[i], cubemap_size_)
+                                        : prepare_vtf(**vtfs[i]));
             }
         } catch (const std::exception&) {
         }
@@ -309,6 +327,8 @@ const rhi::Texture* MaterialSystem::texture(const std::string& path) {
         if (auto vtf = read_vtf(path)) {
             if (auto prepared = prefetched_uploads_.extract(path)) {
                 tex = upload_prepared(device_, *vtf, prepared.mapped());
+            } else if (cubemap_size_ && cubemap_paths_.contains(path)) {
+                tex = upload_prepared(device_, *vtf, prepare_cube_upscaled(*vtf, cubemap_size_));
             } else {
                 tex = upload_vtf(device_, *vtf);
             }

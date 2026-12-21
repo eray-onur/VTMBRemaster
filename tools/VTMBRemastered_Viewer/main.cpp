@@ -157,7 +157,7 @@ using namespace openbl;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N]\n"
+    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]";
 
@@ -282,6 +282,9 @@ struct Options {
     bool validation = false;
     bool vsync = true;
     std::optional<std::uint32_t> msaa; // --msaa N: anti-aliasing samples over the options' for this run.
+    // --cubemaps N: the maps' cubemaps drawn from the map at N texels a side
+    // (0: as stored) over the options' for this run.
+    std::optional<std::uint32_t> cubemaps;
     bool hud = true; // false: --no-hud.
     bool dialogue_npc_lines = false; // --dialogue-npc-lines: always show the NPC's line (the original's option).
     std::optional<std::string> sheet; // --sheet [sheet|info|quests]: open the character screen at that tab.
@@ -545,6 +548,8 @@ Options parse_args(int argc, char** argv) {
             o.vsync = false;
         } else if (a == "--msaa") {
             o.msaa = static_cast<std::uint32_t>(std::stoul(next()));
+        } else if (a == "--cubemaps") {
+            o.cubemaps = static_cast<std::uint32_t>(std::stoul(next()));
         } else {
             throw std::runtime_error("unknown argument " + a + "\n" + kUsage);
         }
@@ -1028,8 +1033,10 @@ class MapScene final : public Scene {
 public:
     // Draws the session's current map. `first`: the map the viewer started on
     // (--show and --input apply to it).
+    // `cubemap_size`: the map's cubemaps drawn from it at that size as it
+    // starts (render::MaterialSystem::set_cubemap_size); 0 keeps them as stored.
     MapScene(rhi::Device& device, const vfs::GameFileSystem& gfs, game::Session& session, const Options& options,
-             bool first)
+             bool first, std::uint32_t cubemap_size)
         : settings_{options.light_scale, options.fullbright, {}, 0.0f, options.light_styles}, device_(device),
           gfs_(gfs), bsp_(session.bsp()), session_(session) {
         session_.set_walk_ups(true); // NPCs walk up to talk: this scene walks them.
@@ -1041,8 +1048,14 @@ public:
         pak_ = std::make_unique<formats::ZipArchive>(bsp_.pakfile);
         assets_ = std::make_unique<render::AssetSource>(gfs, pak_.get());
         materials_ = std::make_unique<render::MaterialSystem>(device, *assets_);
-        // Cubemaps for environment maps (docs/RENDERING.md).
+        // Cubemaps for environment maps (docs/RENDERING.md), made to be drawn
+        // again from the map in its first frame (OpenBL's).
+        materials_->set_cubemap_size(cubemap_size);
         materials_->set_map(std::filesystem::path(path).stem().string(), bsp_.cubemaps);
+        if (cubemap_size && !bsp_.cubemaps.empty()) {
+            cubemap_target_ = device.create_render_target(cubemap_size, cubemap_size, kCubemapSamples);
+            cubemaps_pending_ = true;
+        }
         // What the renderers below load, read on every thread first.
         materials_->prefetch(render::map_material_names(*assets_, bsp_));
         world_ = std::make_unique<render::WorldRenderer>(device, *materials_, bsp_, options.shown);
@@ -3667,6 +3680,11 @@ public:
     void record(rhi::CommandList& cmd) override {
         const FrameRecord& r = record_;
         Profile::Lap lap;
+        if (cubemaps_pending_) {
+            cubemaps_pending_ = false;
+            draw_cubemaps(cmd, r.lod);
+            lap("draw: cubemaps");
+        }
         // Character shadows' silhouettes, for the shadows the main view can see.
         if (characters_) {
             render::CharacterDrawSettings shadow_settings{settings_.light_scale, settings_.fullbright,
@@ -3828,7 +3846,72 @@ private:
         std::optional<render::Fog> fog; // Instead of the world's.
         std::optional<glm::vec3> pvs_eye; // Whose PVS limits what is drawn, if not the eye's.
         bool reflection = false; // The water's reflection: its eye is mirrored (draw_translucent).
+        // A cubemap's face (draw_cubemaps): what stays put, without
+        // characters, particles, beams or breaking glass.
+        bool cubemap = false;
     };
+
+    // Sharp reflections (OpenBL's; docs/RENDERING.md#cubemaps-drawn-from-the-map):
+    // each of the map's cubemaps drawn again from where the map compiler drew
+    // it, six 90-degree views into its faces and its mips made from them,
+    // before anything else in the map's first frame. Each view picks its
+    // models' levels of detail from its own eye, as a monitor's does.
+    // Reflective surfaces in these views show the stored cubemaps scaled up.
+    void draw_cubemaps(rhi::CommandList& cmd, const render::LodView& main_lod) {
+        if (!cubemap_target_) {
+            return;
+        }
+        const std::vector<render::MaterialSystem::MapCubemap> cubes = materials_->map_cubemaps();
+        // Each face looks along its axis, its up the opposite of the axis its
+        // rows run along (the cube faces' convention: +X, -X, +Y, -Y, +Z, -Z).
+        static constexpr std::array<std::array<glm::vec3, 2>, 6> kFaces{{{glm::vec3(1, 0, 0), glm::vec3(0, 1, 0)},
+                                                                          {glm::vec3(-1, 0, 0), glm::vec3(0, 1, 0)},
+                                                                          {glm::vec3(0, 1, 0), glm::vec3(0, 0, -1)},
+                                                                          {glm::vec3(0, -1, 0), glm::vec3(0, 0, 1)},
+                                                                          {glm::vec3(0, 0, 1), glm::vec3(0, 1, 0)},
+                                                                          {glm::vec3(0, 0, -1), glm::vec3(0, 1, 0)}}};
+        glm::mat4 projection = glm::perspective(glm::radians(90.0f), 1.0f, 2.0f, 65536.0f);
+        projection[1][1] *= -1.0f; // Vulkan clip space has +Y down.
+        const bool lods = main_lod.enabled;
+        const auto start = std::chrono::steady_clock::now();
+        for (const render::MaterialSystem::MapCubemap& cube : cubes) {
+            const glm::vec3 eye(cube.origin[0], cube.origin[1], cube.origin[2]);
+            if (lods) {
+                render::LodView lod = main_lod;
+                lod.eye = cube.origin;
+                lod.metric_scale =
+                    100.0f / std::max(static_cast<float>(cubemap_target_->texture().desc().height), 1.0f);
+                if (props_) {
+                    props_->update_lods(lod);
+                }
+                if (characters_) {
+                    characters_->update_lods(lod);
+                }
+            }
+            for (std::uint32_t f = 0; f < 6; ++f) {
+                const float black[4] = {0, 0, 0, 1};
+                cmd.begin_render_target(*cubemap_target_, black);
+                View v{projection, projection, glm::lookAt(eye, eye + kFaces[f][0], kFaces[f][1]), eye};
+                v.monitors = v.water = false;
+                v.cubemap = true;
+                draw_view(cmd, v);
+                cmd.end_render_target();
+                cmd.copy_to_cube_face(*cubemap_target_, *cube.texture, f);
+            }
+            cmd.generate_mips(*cube.texture);
+        }
+        if (lods) {
+            if (props_) {
+                props_->update_lods(main_lod);
+            }
+            if (characters_) {
+                characters_->update_lods(main_lod);
+            }
+        }
+        std::cout << "cubemaps: " << cubes.size() << " drawn at " << cubemap_target_->texture().desc().width << " ("
+                  << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()
+                  << " ms to record)\n";
+    }
 
     // The water's reflection (the scene mirrored about the surface, only what
     // is above it, drawn mirrored left to right so the triangle winding is
@@ -3954,6 +4037,7 @@ private:
         settings_.draw_monitors = v.monitors;
         settings_.draw_water = v.water;
         drawing_reflection_ = v.reflection;
+        drawing_cubemap_ = v.cubemap;
         if (sky_ && v.sky) {
             sky_->draw(cmd, to_array(projection * glm::mat4(glm::mat3(view))));
         }
@@ -4023,12 +4107,12 @@ private:
                                   }
                               },
                               [&](rhi::CommandList& c) {
-                                  if (characters_) {
+                                  if (characters_ && !v.cubemap) {
                                       characters_->draw_shadows(c, m, character_settings);
                                   }
                               },
                               [&](rhi::CommandList& c) {
-                                  if (characters_) {
+                                  if (characters_ && !v.cubemap) {
                                       characters_->draw_opaque(c, m, character_settings);
                                   }
                               },
@@ -4043,16 +4127,17 @@ private:
         // The beams shown now: added to what is behind, so drawn before the
         // translucent pass in any order (OpenBL's: the original sorts them
         // with the translucent entities).
-        if (beams_) {
+        if (beams_ && !v.cubemap) {
             beams_->draw(cmd, m, {eye.x, eye.y, eye.z}, record_.beams, settings_.time);
         }
         // Breaking glass's shards: small and mostly beyond the glass, so
         // drawn before the translucent pass too (OpenBL's: the original sorts
         // them with the translucent entities).
-        if (shards_) {
+        if (shards_ && !v.cubemap) {
             shards_->draw(cmd, m, {eye.x, eye.y, eye.z}, fog, record_.shards);
         }
-        draw_translucent(cmd, m, to_array(view), eye, fog, false, 1.0f, prop_settings, &character_settings);
+        draw_translucent(cmd, m, to_array(view), eye, fog, false, 1.0f, prop_settings,
+                         v.cubemap ? nullptr : &character_settings);
     }
 
     // Draws that share nothing they change, recorded on the job pool's
@@ -4090,8 +4175,10 @@ private:
             sprites_->collect_translucent(draw_order, {eye.x, eye.y, eye.z}, skybox, kSprites, translucent_,
                                           settings_.visibility);
         }
-        particles_->collect_translucent(draw_order, {eye.x, eye.y, eye.z}, skybox, kParticles, translucent_,
-                                        settings_.visibility);
+        if (!drawing_cubemap_) {
+            particles_->collect_translucent(draw_order, {eye.x, eye.y, eye.z}, skybox, kParticles, translucent_,
+                                            settings_.visibility);
+        }
         render::sort_back_to_front(translucent_);
         world_->begin_translucent(cmd, m, settings_);
         if (props_) {
@@ -4277,6 +4364,12 @@ private:
     formats::BspDrawOrder draw_order_{bsp_}, sky_draw_order_{bsp_};
     formats::BspDrawOrder reflection_draw_order_{bsp_}, reflection_sky_draw_order_{bsp_};
     bool drawing_reflection_ = false; // The view being drawn is the water's reflection.
+    bool drawing_cubemap_ = false;    // The view being drawn is a cubemap's face (View::cubemap).
+    // draw_cubemaps' view, multisampled; and whether the map's first frame
+    // is still to draw them.
+    static constexpr std::uint32_t kCubemapSamples = 4;
+    std::unique_ptr<rhi::RenderTarget> cubemap_target_;
+    bool cubemaps_pending_ = false;
     std::optional<render::LightStyles> light_styles_; // Set once the map is parsed.
     std::array<float, render::LightStyles::kCount> frame_styles_{};
     // The stealth's light samples, one a frame in turn (set_player_light).
@@ -11590,6 +11683,14 @@ int run(const Options& options) {
         // options' samples, set before the scenes make their pipelines.
         // Capture runs take 1 (single-sampled, as the shots were made), or
         // --msaa's.
+        // Sharp reflections (OpenBL's; docs/RENDERING.md#cubemaps-drawn-from-the-map):
+        // the options' size for the next map loaded. Capture runs keep the
+        // stored cubemaps (as the shots were made), or take --cubemaps'.
+        auto map_cubemap_size = [&]() -> std::uint32_t {
+            return options.cubemaps                        ? *options.cubemaps
+                   : options.screenshot || options.shots ? 0u
+                                                         : game::cubemap_size(settings);
+        };
         auto apply_msaa = [&]() {
             render_thread.join();
             device->set_msaa(options.msaa                         ? *options.msaa
@@ -11725,7 +11826,7 @@ int run(const Options& options) {
             }
             session->scripts().set_cvar("name", sheet ? sheet->name : "unnamed");
             render_thread.join();
-            auto map = std::make_unique<MapScene>(*device, *gfs, *session, options, first_map);
+            auto map = std::make_unique<MapScene>(*device, *gfs, *session, options, first_map, map_cubemap_size());
             first_map = false;
             camera.render_from.reset(); // The new map's walking places it again.
             if (from_save) {
@@ -13149,7 +13250,7 @@ int run(const Options& options) {
                 face_dispositions.clear();
                 resting_faces.clear();
                 world_voiced.clear();
-                auto map = std::make_unique<MapScene>(*device, *gfs, *session, options, false);
+                auto map = std::make_unique<MapScene>(*device, *gfs, *session, options, false, map_cubemap_size());
                 map->follow_player(camera, walking);
                 map->set_third_person(third_person);
                 camera.render_from.reset();
