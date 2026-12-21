@@ -923,6 +923,11 @@ void SoundSchemes::update(World& world, double dt_seconds) {
     std::erase_if(randoms_, [&](const Random& r) { return r.end <= world.time(); });
 }
 
+int SoundSchemes::room_dsp(const World& world) const {
+    const Entity* e = room_scheme_ != kNoEntity ? world.entity(room_scheme_) : nullptr;
+    return e && !e->removed() ? room_dsp_ : 0;
+}
+
 bool SoundSchemes::random_playing(EntityId scheme, std::size_t index) const {
     return std::ranges::any_of(randoms_, [&](const Random& r) { return r.scheme == scheme && r.index == index; });
 }
@@ -1046,6 +1051,7 @@ private:
             return;
         }
         world.sound_schemes().fade_in(world, scheme_, std::max(0.5f, seconds));
+        world.sound_schemes().set_room_scheme(id(), scheme_.room_dsp);
         enabled_ = true;
         set_next_think(world.time() + 0.1);
     }

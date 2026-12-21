@@ -10899,7 +10899,6 @@ int run(const Options& options) {
                 mixer.set_dsp_presets(std::string_view(reinterpret_cast<const char*>(data->data()), data->size()));
             }
         }
-        bool frenzy_dsp = false; // dsp_player set for the frenzy.
         bool snapshot_pending = false; // snapshot pressed: the next frame is written.
         int snapshot_count = 0;        // The engine's count, from 0 at the start.
         // The voice of the NPC line being said, and which line it is.
@@ -12725,17 +12724,16 @@ int run(const Options& options) {
             game::Dialogue* talk = session ? session->dialogue() : nullptr;
             Profile::Lap sound_lap;
             mixer.update();
-            // Frenzying, dsp_player 140 (the frenzy's preset), set as it begins
-            // and ends (OpenBL's reading: vampire.dll's setter is not traced, so
-            // whether it is set again while a frenzy outlasts the preset's 70 s
-            // is not known). Under water to the eyes, dsp_water's preset.
-            if (const bool frenzy_now = scene && scene->frenzying(); frenzy_now != frenzy_dsp) {
-                frenzy_dsp = frenzy_now;
-                mixer.set_player_dsp(frenzy_now ? 140 : 0);
-            }
+            // What the player sends the client each update, which hands it to
+            // the engine's sound (client.dll 0x100a6450: SetRoomType and
+            // SetPlayerDSP): dsp_room from its room type, dsp_player from its
+            // state (Player::room_dsp, player_dsp). Under water to the eyes,
+            // dsp_water's preset too.
             {
                 const sim::Player* p = session && scene ? session->world().player() : nullptr;
                 mixer.set_underwater(p && p->water_level() > 2);
+                mixer.set_room_dsp(p ? p->room_dsp(session->world()) : 0);
+                mixer.set_player_dsp(p ? p->player_dsp(session->world()) : 0);
             }
             if (world_sounds) {
                 // Heard from where the picture is drawn from; Source's +y is left.

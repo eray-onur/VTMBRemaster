@@ -178,6 +178,21 @@ public:
     // nor on a ladder, which take none; then it is gone, until pushed again.
     void add_base_velocity(World& world, const formats::Vec3& push);
     const formats::Vec3& base_velocity() const { return base_velocity_; }
+    // The room type a trigger_environmental_audio gives it while touched
+    // (CBasePlayer +0x1e08, set with the frame at +0x1e0c by 0x101753a0;
+    // -1 none), and the room DSP it sends the client each update
+    // (0x10175290): -1 again five frames after it was last set; above 0
+    // itself; else the RoomDSP of the ambient_soundscheme that last faded in
+    // (+0x1e04), 0 without one. The client makes it dsp_room.
+    void set_room_type(const World& world, int room);
+    int room_type() const { return room_type_; }
+    int room_dsp(const World& world) const;
+    // dsp_player as the player sends it each update (0x10175220): 140 in a
+    // frenzy (driven by the frenzy's npc_VFrenzyShadow), 16 while the
+    // Sheriff's bat screech holds it (+0x2454 bit 1; not built), 40 while
+    // Obfuscate is on and its cover holds (0x10146a80:
+    // m_bMeetsObfuscateRules), 15 with its eyes under water; else 0.
+    int player_dsp(const World& world) const;
     // The eyes: 64 above the feet standing and 28 in sneak mode, eased from
     // one to the other while the stance changes.
     formats::Vec3 eye() const { return {feet_[0], feet_[1], feet_[2] + 64.0f - 36.0f * duck_fraction_}; }
@@ -431,6 +446,8 @@ private:
     formats::Vec3 velocity_{};
     formats::Vec3 base_velocity_{}; // Pushed since the last move (add_base_velocity).
     bool base_set_ = false;         // FL_BASEVELOCITY.
+    int room_type_ = -1;
+    std::uint64_t room_frame_ = 0;
     bool on_ground_ = false;
     // Sneak mode (Duck, vampire.dll 0x10126fd0).
     void update_stance(World& world, bool key, float dt);

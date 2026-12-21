@@ -1,5 +1,6 @@
 #include "openbl/audio/spatial.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace openbl::audio {
@@ -43,6 +44,30 @@ float distance_gain(int soundlevel, float distance) {
 
 Stereo pan(float gain, float right_dot_direction) {
     return {gain * (1.0f - right_dot_direction) / 2.0f, gain * (1.0f + right_dot_direction) / 2.0f};
+}
+
+RoomRange room_range(float mix_min, float mix_max, float db_min, float mixdrop, int soundlevel) {
+    // The channel's distance multiplier (a float), as the falloff uses it.
+    int level = 0;
+    if (soundlevel != 0) {
+        const float dist_mult =
+            std::pow(10.0f, kRefDb / 20.0f) / std::pow(10.0f, static_cast<float>(soundlevel) / 20.0f) / kRefDistance;
+        const double db = 20.0 * std::log10(std::pow(10.0, static_cast<double>(kRefDb) / 20.0) /
+                                            (static_cast<double>(kRefDistance) * static_cast<double>(dist_mult)));
+        level = static_cast<int>(db); // _ftol: toward zero.
+    }
+    RoomRange r{mix_min, mix_max};
+    if (level <= static_cast<int>(db_min)) { // The cvar's integer value.
+        r.min *= mixdrop;
+        r.max *= mixdrop;
+    }
+    return r;
+}
+
+float room_share(const RoomRange& range, float distance) {
+    constexpr float kDistMin = 0.0f, kDistMax = 1440.0f; // dsp_dist_min, dsp_dist_max.
+    const float d = std::clamp(static_cast<float>(static_cast<int>(distance)), kDistMin, kDistMax);
+    return range.min + (range.max - range.min) * ((d - kDistMin) / (kDistMax - kDistMin));
 }
 
 } // namespace openbl::audio

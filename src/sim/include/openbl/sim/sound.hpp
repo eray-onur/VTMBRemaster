@@ -199,6 +199,15 @@ public:
     // the scheme entity's.
     void play_random(World& world, EntityId scheme, std::size_t index, const formats::SchemeRandomSound& sound,
                      const formats::Vec3& scheme_origin, std::mt19937& rng);
+    // The ambient_soundscheme that last faded in (vampire.dll 0x1022b590
+    // hands it to the player, +0x1e04) and its RoomDSP: the room the player
+    // is in when no trigger_environmental_audio says otherwise. Only the
+    // unused test2.txt has one (111).
+    void set_room_scheme(EntityId scheme, int room_dsp) {
+        room_scheme_ = scheme;
+        room_dsp_ = room_dsp;
+    }
+    int room_dsp(const World& world) const;
 
 private:
     void set_track(World& world, Slot slot, const std::optional<formats::SchemeTrack>& track, float seconds);
@@ -216,6 +225,8 @@ private:
     };
     std::vector<Random> randoms_;
     Mood mood_ = Mood::Calm;
+    EntityId room_scheme_ = kNoEntity;
+    int room_dsp_ = 0;
 };
 
 } // namespace openbl::sim

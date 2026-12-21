@@ -42,6 +42,10 @@ public:
         // No room effects (sound flag 0x800: a scheme's Dry, ambient_generic's
         // flag_no_sfx): added after the DSP slots, as engine.dll's dry buffer.
         bool dry = false;
+        // The share of it painted into dsp_room's bus (SND_GetDspMix, 0..1;
+        // room_share below); the rest goes to the bus the room's output
+        // joins. 0 for sounds the world does not place (the menus').
+        float room = 0.0f;
     };
 
     using Sound = std::uint32_t; // 0: none.
@@ -59,6 +63,8 @@ public:
     // do not click) or pitch.
     void set_gains(Sound sound, float left, float right);
     void set_pitch(Sound sound, float pitch);
+    // Changes a playing sound's room share (eased as its gains are).
+    void set_room(Sound sound, float share);
     // Pausable sounds hold where they are (the game stopped for a menu).
     void set_paused(bool paused);
     // Every sound's loudness, 0..1 (the options' Volume).
@@ -71,6 +77,20 @@ public:
     // A one-shot preset that runs out sets it back.
     void set_player_dsp(int preset) { player_dsp_.store(preset); }
     int player_dsp() const { return player_dsp_.load(); }
+    // dsp_room, as its cvar: the preset dsp_room's slot runs over the room
+    // bus (the player's room type, which trigger_environmental_audio sets;
+    // 0 none). Applied when the slot is not crossfading; a one-shot that runs
+    // out sets it back. Each change writes the preset's mix range (below).
+    void set_room_dsp(int preset) { room_dsp_.store(preset); }
+    int room_dsp() const { return room_dsp_.load(); }
+    // dsp_mix_min, dsp_mix_max, dsp_db_min and dsp_db_mixdrop: their cvar
+    // defaults until a room preset is applied, then that preset's
+    // (DSP_SetPreset 0x2012d0c0, for the room slot alone).
+    struct RoomMix {
+        float min = 0.6f, max = 0.99f;
+        float db_min = 70.0f, mixdrop = 0.85f;
+    };
+    RoomMix room_mix() const;
     // dsp_on (the options' Environmental Effects): off, DSP_Process
     // (0x2012f310) returns at once, and no slot runs over the mix.
     void set_dsp_enabled(bool on) { dsp_on_.store(on); }
@@ -92,6 +112,7 @@ private:
         Voice voice;
         double frame = 0;         // Where in the clip, in its frames.
         float left = 0, right = 0; // The gains last mixed with.
+        float room = 0;            // The room share last mixed with.
         bool started = false;      // Mixed at least once (gains start where they are set).
         bool finished = false;
     };
@@ -110,9 +131,13 @@ private:
     std::unique_ptr<Dsp> dsp_;
     std::vector<std::pair<int, float>> spatial_; // Waiting for the next buffer (under mutex_).
     std::atomic<int> player_dsp_{0};
+    std::atomic<int> room_dsp_{0};
+    mutable std::mutex room_mix_mutex_;
+    RoomMix room_mix_;
     std::atomic<bool> underwater_{false};
     std::atomic<bool> dsp_on_{true};
-    std::vector<float> wet_; // This buffer's sounds that are not dry.
+    std::vector<float> wet_;  // This buffer's sounds that are not dry, but for their room shares.
+    std::vector<float> room_; // Their room shares: dsp_room's bus.
 };
 
 } // namespace openbl::audio

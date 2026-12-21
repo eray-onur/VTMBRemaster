@@ -13,6 +13,7 @@
 #include <future>
 #include <map>
 #include <memory>
+#include <optional>
 #include <vector>
 #include <string>
 
@@ -66,6 +67,13 @@ audio::Stereo sound_gains(const sim::World& world, const sim::Sound& sound, cons
 // everywhere are never obscured.
 float obscured_target(const sim::World& world, const sim::Sound& sound, const Listener& listener);
 
+// The share of a sound painted into dsp_room's bus (SND_GetDspMix,
+// audio::room_share): 0 for a dry one; else along the range it latched when
+// first placed (`latched`, set from `mix` the first time) by its distance
+// from the listener, 12 units for the player's own.
+float room_share(const sim::World& world, const sim::Sound& sound, const Listener& listener,
+                 std::optional<audio::RoomRange>& latched, const audio::Mixer::RoomMix& mix);
+
 class SoundPlayer {
 public:
     SoundPlayer(audio::Mixer& mixer, const vfs::GameFileSystem& files) : mixer_(mixer), files_(files) {}
@@ -101,6 +109,8 @@ private:
         // a quarter of a second); not traced yet (or not heard since).
         float obscured = 1.0f, obscured_target = 1.0f;
         bool traced = false;
+        // The room range it latched when first placed (audio::room_range).
+        std::optional<audio::RoomRange> room;
     };
     double clock_ = 0.0; // Seconds of updates.
     sim::SoundId trace_turn_ = 0; // The last sound traced in its turn.

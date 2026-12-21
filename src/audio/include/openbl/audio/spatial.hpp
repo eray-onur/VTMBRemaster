@@ -22,4 +22,19 @@ struct Stereo {
 // when it has none: at the listener, or heard everywhere).
 Stereo pan(float gain, float right_dot_direction);
 
+// SND_GetDspMix (engine.dll 0x20119690): how much of a sound is painted into
+// dsp_room's bus (docs/AUDIO.md#room-effects). A sound latches its range the
+// first time it is placed and keeps it while it plays: the cvars'
+// dsp_mix_min and dsp_mix_max, both times dsp_db_mixdrop for a quiet sound
+// (its level, recovered from its distance multiplier as 20 log10(10^(60/20)
+// / (36 x mult)) and truncated, at most dsp_db_min; a sound heard everywhere
+// has no multiplier and so a level of 0).
+struct RoomRange {
+    float min = 0, max = 0;
+};
+RoomRange room_range(float mix_min, float mix_max, float db_min, float mixdrop, int soundlevel);
+// The share `distance` units away (truncated, held to dsp_dist_min 0 ..
+// dsp_dist_max 1440): min + (max - min) x distance / 1440.
+float room_share(const RoomRange& range, float distance);
+
 } // namespace openbl::audio

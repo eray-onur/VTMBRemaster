@@ -7,7 +7,10 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <cstdlib>
 #include <limits>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -212,4 +215,76 @@ TEST_CASE("DSP: the spatial pass's world-only traces pass through a static prop"
     REQUIRE(changes.size() == 2);
     CHECK(changes[0].value == doctest::Approx(0.0f));
     CHECK(changes[1].value == doctest::Approx(-0.5f));
+}
+
+TEST_CASE("DSP: a sound's share of the room bus, as SND_GetDspMix gives it") {
+    // A 75 dB sound keeps the range; one of 70 dB or less, or heard
+    // everywhere (level 0), has both ends times the mixdrop.
+    const RoomRange loud = room_range(0.8f, 0.9f, 70.0f, 0.75f, 75);
+    CHECK(loud.min == doctest::Approx(0.8f));
+    CHECK(loud.max == doctest::Approx(0.9f));
+    const RoomRange quiet = room_range(0.8f, 0.9f, 70.0f, 0.75f, 70);
+    CHECK(quiet.min == doctest::Approx(0.6f));
+    CHECK(quiet.max == doctest::Approx(0.675f));
+    CHECK(room_range(0.8f, 0.9f, 70.0f, 0.75f, 0).max == doctest::Approx(0.675f));
+    // Along the range by distance, 0 to 1440 units, held there.
+    CHECK(room_share(loud, 0.0f) == doctest::Approx(0.8f));
+    CHECK(room_share(loud, 720.0f) == doctest::Approx(0.85f));
+    CHECK(room_share(loud, 5000.0f) == doctest::Approx(0.9f));
+
+    // A world's sound: latched the first time it is placed, kept after the
+    // room (the cvars) changes; a dry one has none and latches nothing.
+    formats::BspFile bsp;
+    sim::World world(bsp);
+    sim::Sound sound;
+    sound.origin = {720, 0, 0};
+    sound.soundlevel = 75;
+    const game::Listener listener;
+    std::optional<RoomRange> latched;
+    Mixer::RoomMix duct; // Preset 108's: 0.8 0.9, 70 dB, 0.75.
+    duct.min = 0.8f;
+    duct.max = 0.9f;
+    duct.db_min = 70.0f;
+    duct.mixdrop = 0.75f;
+    CHECK(game::room_share(world, sound, listener, latched, duct) == doctest::Approx(0.85f));
+    REQUIRE(latched);
+    const Mixer::RoomMix defaults; // The cvars' own: 0.6 0.99.
+    CHECK(game::room_share(world, sound, listener, latched, defaults) == doctest::Approx(0.85f));
+    sound.dry = true;
+    std::optional<RoomRange> none;
+    CHECK(game::room_share(world, sound, listener, none, duct) == 0.0f);
+    CHECK_FALSE(none);
+}
+
+TEST_CASE("DSP: every room the maps' trigger_environmental_audio name is a preset") {
+    const auto presets = shipped_presets();
+    if (presets.empty()) {
+        return;
+    }
+    // The room types of the 252 shipped triggers (20 maps).
+    for (const int room : {0, 3, 5, 6, 7, 8, 9, 10, 13, 15, 16, 17, 18, 19, 22, 23, 24, 25, 104, 107, 108, 109, 110,
+                           113, 123}) {
+        CAPTURE(room);
+        REQUIRE(room < static_cast<int>(presets.size()));
+        CHECK(presets[static_cast<std::size_t>(room)].used);
+        if (room != 0) {
+            CHECK_FALSE(presets[static_cast<std::size_t>(room)].processors.empty());
+        }
+    }
+    // And the players' own: Obfuscate's 40, under water 15, the bat's 16, the frenzy's 140.
+    for (const int preset : {15, 16, 40, 140}) {
+        CHECK(presets[static_cast<std::size_t>(preset)].used);
+    }
+    // A room slot running the duct: a click at the start rings on.
+    dsp::Random random;
+    dsp::Slot room(presets, 0, 200.0f, 1, random);
+    room.set_preset(108);
+    std::vector<int> block(2 * 44100, 0);
+    block[0] = block[1] = 20000;
+    room.process(block.data(), 44100);
+    int later = 0;
+    for (std::size_t i = 2 * 4410; i < block.size(); ++i) {
+        later = std::max(later, std::abs(block[i]));
+    }
+    CHECK(later > 0);
 }

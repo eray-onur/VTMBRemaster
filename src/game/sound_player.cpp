@@ -29,6 +29,30 @@ audio::Stereo sound_gains(const sim::World& world, const sim::Sound& sound, cons
     return {2.0f * s.left, 2.0f * s.right};
 }
 
+float room_share(const sim::World& world, const sim::Sound& sound, const Listener& listener,
+                 std::optional<audio::RoomRange>& latched, const audio::Mixer::RoomMix& mix) {
+    // A dry sound (0x800) or one whose name starts with '>' has none, and
+    // latches nothing.
+    if (sound.dry || sound.path.starts_with('>')) {
+        return 0.0f;
+    }
+    if (!latched) {
+        latched = audio::room_range(mix.min, mix.max, mix.db_min, mix.mixdrop, sound.soundlevel);
+    }
+    // The listener's own sounds are 12 units off, along its view
+    // (SND_Spatialize 0x2011e915: the forward vector x 12).
+    float distance = 12.0f;
+    const sim::Player* player = world.player();
+    if (!player || sound.source != player->id()) {
+        const formats::Vec3 at = world.sound_position(sound);
+        const float dx = at[0] - listener.position[0];
+        const float dy = at[1] - listener.position[1];
+        const float dz = at[2] - listener.position[2];
+        distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+    }
+    return audio::room_share(*latched, distance);
+}
+
 namespace {
 
 using sim::SoundId;
@@ -235,6 +259,7 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
         }
     }
     const auto& sounds = world->sounds();
+    const audio::Mixer::RoomMix room_mix = mixer_.room_mix();
     for (auto it = playing_.begin(); it != playing_.end();) {
         if (!sounds.contains(it->first)) {
             mixer_.stop(it->second.handle);
@@ -287,6 +312,7 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
         if (p.handle) {
             mixer_.set_gains(p.handle, gains.left, gains.right);
             mixer_.set_pitch(p.handle, sound.pitch);
+            mixer_.set_room(p.handle, room_share(*world, sound, listener, p.room, room_mix));
             continue;
         }
         bool pending = false;
@@ -302,6 +328,7 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
         v.loop = sound.loop;
         v.pausable = !sound.no_pause;
         v.dry = sound.dry;
+        v.room = room_share(*world, sound, listener, p.room, room_mix);
         p.handle = mixer_.play(std::move(c), v);
         p.failed = p.handle == 0;
     }

@@ -1434,6 +1434,26 @@ void Player::walk(World& world, float dt) {
     }
 }
 
+void Player::set_room_type(const World& world, int room) {
+    room_type_ = room;
+    room_frame_ = world.frames();
+}
+
+int Player::room_dsp(const World& world) const {
+    const int room = world.frames() > room_frame_ + 5 ? -1 : room_type_;
+    return room > 0 ? room : world.sound_schemes().room_dsp(world);
+}
+
+int Player::player_dsp(const World& world) const {
+    if (world.frenzy().frenzying()) {
+        return 140;
+    }
+    if (character_ && character_->current("Active_Obfuscate") >= 1 && world.perception().cover()) {
+        return 40;
+    }
+    return water_level_ >= 3 ? 15 : 0;
+}
+
 void Player::add_base_velocity(World& world, const Vec3& push) {
     Vec3 v = push;
     if (base_set_) {

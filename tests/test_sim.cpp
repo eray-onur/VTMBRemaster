@@ -2897,6 +2897,59 @@ TEST_CASE("Pushes: sm_junkyard_1's trigger_push drives a falling player down; di
     CHECK(speed() == doctest::Approx(60.0));
 }
 
+TEST_CASE("Rooms: la_museum_1's trigger_environmental_audio gives the player its room; leaving it, the room goes; a room type lapses after five frames") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/la_museum_1.bsp"));
+    World world(bsp);
+    world.load_prop_collision(fs);
+    world.set_files(&fs);
+    world.start();
+    Player& player = world.spawn_player();
+    // The start (251 1156 438) stands in the museum's great volume
+    // (room_type 25, about 2530 x 2820 x 950 units round 218 -206.5 766.5).
+    // (sp_tutorial_1's 17 all start disabled, and nothing enables them.)
+    const auto step = [&](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            player.move(world, {}, 1.0f / 60.0f);
+            world.advance(1.0 / 60.0);
+        }
+    };
+    step(3);
+    CHECK(player.room_type() == 25);
+    CHECK(player.room_dsp(world) == 25);
+    EntityId room = kNoEntity;
+    for (const EntityId id : world.find_by_class("trigger_environmental_audio")) {
+        if (world.entity(id)->value("room_type") == "25" && std::abs(world.entity(id)->origin()[0] - 218.0f) < 1.0f) {
+            room = id;
+        }
+    }
+    REQUIRE(room != kNoEntity);
+    // Disabled, its touch ends: -1, and the museum's schemes have no RoomDSP.
+    world.entity(room)->input(world, "Disable", "", kNoEntity, kNoEntity);
+    step(2);
+    CHECK(player.room_type() == -1);
+    CHECK(player.room_dsp(world) == 0);
+    world.entity(room)->input(world, "Enable", "", kNoEntity, kNoEntity);
+    step(2);
+    CHECK(player.room_dsp(world) == 25);
+    // A room type no touch renews lasts five frames (0x10175290).
+    world.entity(room)->input(world, "Disable", "", kNoEntity, kNoEntity);
+    step(2);
+    player.set_room_type(world, 7);
+    for (int i = 0; i < 5; ++i) {
+        world.advance(1.0 / 60.0);
+        CHECK(player.room_dsp(world) == 7);
+    }
+    world.advance(1.0 / 60.0);
+    CHECK(player.room_dsp(world) == 0);
+    // dsp_player: none here (not in a frenzy, Obfuscate off, dry).
+    CHECK(player.player_dsp(world) == 0);
+}
+
 TEST_CASE("Beams: on, struck for its life again and again, switched off; its damage to the player crossing it") {
     RecordingScriptHost scripts;
     World world(map_from(R"(

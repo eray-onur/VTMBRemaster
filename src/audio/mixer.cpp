@@ -10,20 +10,20 @@
 namespace openbl::audio {
 
 // The slots MIX_PaintChannels runs (engine.dll 0x20135ab0; docs/AUDIO.md#room-effects),
-// as DSP_Init (0x201318c0) makes them: dsp_water (14, mono, 100 ms
-// crossfades), dsp_player (mono, 100 ms) and dsp_spatial (40, a side each,
-// 300 ms). dsp_room stays at 0 in the shipped game (nothing sets it), which
-// passes the sound through, so it is not run here; dsp_speaker never runs in
-// the original (its pass is gated on a byte nothing sets).
+// as DSP_Init (0x201318c0) makes them: dsp_room (mono, 200 ms crossfades)
+// over the room bus alone, then dsp_water (14, mono, 100 ms), dsp_player
+// (mono, 100 ms) and dsp_spatial (40, a side each, 300 ms) over the room
+// bus's output and the rest together; dsp_speaker never runs in the original
+// (its pass is gated on a byte nothing sets).
 struct Mixer::Dsp {
     std::vector<dsp::PresetDef> presets;
     dsp::Random random;
-    dsp::Slot water, player, spatial;
-    int player_saved = 0; // The cvar as last applied (DSP_CheckNewPresets).
-    std::vector<int> pairs;
+    dsp::Slot room, water, player, spatial;
+    int room_saved = 0, player_saved = 0; // The cvars as last applied (DSP_CheckNewPresets).
+    std::vector<int> pairs, room_pairs;
     explicit Dsp(std::vector<dsp::PresetDef> defs)
-        : presets(std::move(defs)), water(presets, 14, 100.0f, 1, random), player(presets, 0, 100.0f, 1, random),
-          spatial(presets, 40, 300.0f, 2, random) {}
+        : presets(std::move(defs)), room(presets, 0, 200.0f, 1, random), water(presets, 14, 100.0f, 1, random),
+          player(presets, 0, 100.0f, 1, random), spatial(presets, 40, 300.0f, 2, random) {}
 };
 
 Mixer::Mixer() {
@@ -61,6 +61,7 @@ void Mixer::callback(void* self, SDL_AudioStream* stream, int additional, int) {
 
 void Mixer::mix(float* out, int frames) {
     wet_.assign(static_cast<std::size_t>(frames) * 2, 0.0f);
+    room_.assign(static_cast<std::size_t>(frames) * 2, 0.0f);
     std::vector<std::pair<int, float>> spatial;
     {
         std::lock_guard lock(mutex_);
@@ -80,12 +81,17 @@ void Mixer::mix(float* out, int frames) {
             if (!s.started) {
                 s.left = s.voice.left;
                 s.right = s.voice.right;
+                s.room = s.voice.room;
                 s.started = true;
             }
             // Gains ease from the last buffer's to the ones set now.
             const float l0 = s.left, r0 = s.right;
             const float dl = (s.voice.left - l0) / static_cast<float>(frames);
             const float dr = (s.voice.right - r0) / static_cast<float>(frames);
+            // The room share too; a sound with none paints one bus.
+            const float m0 = s.voice.dry ? 0.0f : s.room;
+            const float dm = s.voice.dry ? 0.0f : (s.voice.room - m0) / static_cast<float>(frames);
+            const bool shared = m0 > 0.0f || dm != 0.0f;
             const std::int16_t* samples = clip.samples.data();
             const bool stereo = clip.channels == 2;
             // The frame after `i`, as the loop wraps it.
@@ -109,20 +115,30 @@ void Mixer::mix(float* out, int frames) {
                 const float t = static_cast<float>(s.frame - static_cast<double>(i));
                 const float gl = l0 + dl * static_cast<float>(f);
                 const float gr = r0 + dr * static_cast<float>(f);
+                float a, b;
                 if (stereo) {
-                    const float a = samples[2 * i] + (samples[2 * j] - samples[2 * i]) * t;
-                    const float b = samples[2 * i + 1] + (samples[2 * j + 1] - samples[2 * i + 1]) * t;
+                    a = samples[2 * i] + (samples[2 * j] - samples[2 * i]) * t;
+                    b = samples[2 * i + 1] + (samples[2 * j + 1] - samples[2 * i + 1]) * t;
+                } else {
+                    a = b = samples[i] + (samples[j] - samples[i]) * t;
+                }
+                if (shared) {
+                    // MIX_ScaleChannelVolume (0x20135f80): the room bus at
+                    // the volume times the share, the other at the rest.
+                    const float m = m0 + dm * static_cast<float>(f);
+                    into[2 * f] += a * gl * (1.0f - m);
+                    into[2 * f + 1] += b * gr * (1.0f - m);
+                    room_[2 * f] += a * gl * m;
+                    room_[2 * f + 1] += b * gr * m;
+                } else {
                     into[2 * f] += a * gl;
                     into[2 * f + 1] += b * gr;
-                } else {
-                    const float a = samples[i] + (samples[j] - samples[i]) * t;
-                    into[2 * f] += a * gl;
-                    into[2 * f + 1] += a * gr;
                 }
                 s.frame += step;
             }
             s.left = s.voice.left;
             s.right = s.voice.right;
+            s.room = s.voice.room;
         }
     }
     std::unique_lock dsp_lock(mutex_); // set_dsp_presets replaces it under the lock.
@@ -138,13 +154,37 @@ void Mixer::mix(float* out, int frames) {
             d->player.set_preset(wanted);
             d->player_saved = wanted;
         }
+        // dsp_room the same way. A change writes the new preset's mix range
+        // and sound level threshold into the cvars sounds latch them from.
+        const int room = room_dsp_.load();
+        if (room == d->room_saved && !d->room.crossfading() && d->room.expired()) {
+            room_dsp_.store(d->room.oneshot_return());
+        }
+        if (room != d->room_saved && !d->room.crossfading()) {
+            const int before = d->room.preset();
+            d->room.set_preset(room);
+            d->room_saved = room;
+            if (d->room.preset() != before && room >= 0 && room < static_cast<int>(d->presets.size())) {
+                const dsp::PresetDef& def = d->presets[static_cast<std::size_t>(room)];
+                std::lock_guard mix_lock(room_mix_mutex_);
+                room_mix_ = {def.mix_min, def.mix_max, def.db_min, def.db_mixdrop};
+            }
+        }
         for (const auto& [channel, value] : spatial) {
             d->spatial.change_value(channel, 0, value);
         }
-        // The paint buffer is integers: the samples truncated.
+        // The paint buffers are integers: the samples truncated.
         d->pairs.resize(static_cast<std::size_t>(frames) * 2);
+        d->room_pairs.resize(d->pairs.size());
         for (std::size_t i = 0; i < d->pairs.size(); ++i) {
             d->pairs[i] = static_cast<int>(wet_[i]);
+            d->room_pairs[i] = static_cast<int>(room_[i]);
+        }
+        if (dsp_on_.load()) {
+            d->room.process(d->room_pairs.data(), frames);
+        }
+        for (std::size_t i = 0; i < d->pairs.size(); ++i) {
+            d->pairs[i] += d->room_pairs[i];
         }
         if (dsp_on_.load()) {
             if (underwater_.load()) {
@@ -158,7 +198,7 @@ void Mixer::mix(float* out, int frames) {
         }
     } else {
         for (std::size_t i = 0; i < wet_.size(); ++i) {
-            out[i] += wet_[i];
+            out[i] += wet_[i] + room_[i];
         }
     }
     // Samples are 16-bit integers: clipped to them (MIX_ClipPaintBuffer), to
@@ -244,6 +284,18 @@ void Mixer::set_pitch(Sound sound, float pitch) {
     if (const auto it = sounds_.find(sound); it != sounds_.end()) {
         it->second.voice.pitch = pitch;
     }
+}
+
+void Mixer::set_room(Sound sound, float share) {
+    std::lock_guard lock(mutex_);
+    if (const auto it = sounds_.find(sound); it != sounds_.end()) {
+        it->second.voice.room = share;
+    }
+}
+
+Mixer::RoomMix Mixer::room_mix() const {
+    std::lock_guard lock(room_mix_mutex_);
+    return room_mix_;
 }
 
 void Mixer::set_paused(bool paused) {

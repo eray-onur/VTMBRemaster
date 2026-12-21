@@ -697,10 +697,39 @@ private:
     double last_ = 0;
 };
 
+// trigger_environmental_audio (CTriggerEnvAudio, vampire.dll; 252 in 20
+// maps): the room the player is in, for the room DSP. Each frame the player
+// touches it (Touch 0x101cbbc0, after Source's StartTouch) it sets the
+// player's room type to its "room_type" (m_nRoomType: a preset of
+// scripts/dsp_presets.txt: 0-29 Source's rooms, 102 up Troika's); leaving
+// it (EndTouch 0x101cbc10) sets it to -1 if it is still this one's.
+// Only the player has a room type (the toucher's +0xa8).
+class TriggerEnvAudio final : public Trigger {
+public:
+    using Trigger::Trigger;
+    void start_touch(World& world, EntityId activator) override {
+        Trigger::start_touch(world, activator);
+        touching(world, activator);
+    }
+    void touching(World& world, EntityId activator) override {
+        if (Player* p = world.player(); p && activator == p->id()) {
+            p->set_room_type(world, static_cast<int>(number("room_type")));
+        }
+    }
+    void end_touch(World& world, EntityId activator) override {
+        Trigger::end_touch(world, activator);
+        if (Player* p = world.player();
+            p && activator == p->id() && p->room_type() == static_cast<int>(number("room_type"))) {
+            p->set_room_type(world, -1);
+        }
+    }
+};
+
 } // namespace
 
 void add_trigger_classes(EntityClasses& classes) {
     classes["trigger_bomb_site"] = make<TriggerBombSite>();
+    classes["trigger_environmental_audio"] = make<TriggerEnvAudio>();
     classes["trigger_changelevel"] = make<TriggerChangeLevel>();
     classes["trigger_hurt"] = make<TriggerHurt>();
     classes["trigger_inventory_check"] = make<TriggerInventoryCheck>();
