@@ -388,7 +388,7 @@ The options' Gamma, as the original's hardware gamma ramp (`shaderapidx9.dll` `0
 - **GPU limits.** A count the GPU cannot draw both colour and depth with drops to the next lower one.
 - **Capture runs** (`--screenshot`, `--shots`) draw single-sampled, as their reference shots were made, unless given `--msaa N`.
 
-It smooths geometry's edges only. Alpha-tested surfaces (foliage, fences) keep their stair-steps inside the texture: alpha to coverage is not used yet.
+**Alpha to coverage.** Alpha-tested surfaces (foliage, fences, grates) would keep their stair-steps inside the texture, so the opaque pipelines of the world, props, characters, detail props and ropes turn the pixel shader's alpha into coverage when drawn multisampled (`rhi::PipelineDesc::alpha_to_coverage`). Their pixel shaders then see specialization constant 0 (`kAlphaToCoverage`, `shaders/color.hlsli`). An alpha-tested texel covers as many samples as its alpha is past the reference, over a pixel's width: (alpha − reference) / fwidth(alpha) + 0.5, clamped. That sharpening keeps the texture's edge where the test puts it, and every other draw covers all its samples. Drawn single-sampled (1x, capture runs, water's and monitors' targets), the test cuts as before: the `la_hub_1` capture at 1x differs from the build before only where its NPCs walk and the HUD's bars move. At 4x, the trees' leaves against the lit windows lose their stair-steps.
 
 **Checks.** At 1 sample, captures are pixel-identical to before: `la_hub_1` with and without gamma, and the `ch_lotus_1` pool. At 4x, 23,000 of the 1.44 million pixels at the `la_hub_1` test spot change by more than 8 levels, all on edges (cables, legs, kerbs). Obfuscate, Celerity, the gamma pass, water and the haven TV draw as at 1x.
 

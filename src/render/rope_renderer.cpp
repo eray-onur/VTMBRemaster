@@ -197,6 +197,7 @@ RopeRenderer::RopeRenderer(rhi::Device& device, MaterialSystem& materials, const
     }
 
     rhi::PipelineDesc pd;
+    pd.alpha_to_coverage = true; // OpenBL's: alpha-tested edges smoothed under anti-aliasing.
     pd.vertex.spirv = openbl_rope_vs;
     pd.pixel.spirv = openbl_rope_ps;
     pd.vertex_stride = sizeof(Vertex);

@@ -50,6 +50,26 @@ float3 envmap_term(float3 encoded_env, float4 tint_contrast, float saturation) {
     return lerp(float3(grey, grey, grey), c, saturation);
 }
 
+// OpenBL's alpha to coverage (rhi::PipelineDesc::alpha_to_coverage): true
+// in an opaque pipeline drawn multisampled. Alpha-tested texels then cover
+// as many of a pixel's samples as their alpha is past the reference, over
+// the width of a pixel (sharpened, so a texture's edge stays where the
+// test puts it), in place of all or none; ps_main returns coverage() as
+// its alpha.
+[[vk::constant_id(0)]] const bool kAlphaToCoverage = false;
+static float g_coverage = 1.0;
+void alpha_test(float alpha, float reference) {
+    if (kAlphaToCoverage) {
+        g_coverage = saturate((alpha - reference) / max(fwidth(alpha), 1e-4) + 0.5);
+        clip(g_coverage - 1.0 / 255.0);
+    } else {
+        clip(alpha - reference);
+    }
+}
+float4 with_coverage(float4 colour) {
+    return kAlphaToCoverage ? float4(colour.rgb, g_coverage) : colour;
+}
+
 // The cube map's encoded colour seen along the eye vector reflected about
 // `normal` (both world space; `normal` need not be unit length).
 float3 envmap_reflection(float3 normal, float3 to_eye, TextureCube cube, SamplerState s) {

@@ -224,7 +224,7 @@ void add_bumped_dynamic_lights(Luxels lux, float3 s, float3 t, float3 n, inout f
     }
 }
 
-float4 ps_main(VSOutput input) : SV_Target {
+float4 ps_colour(VSOutput input) {
     float4 base = base_texture.Sample(texture_sampler, input.uv);
     if (pc.flags & kBlendLayers) {
         base = lerp(base, base_texture2.Sample(texture_sampler, input.uv), input.blend);
@@ -233,7 +233,7 @@ float4 ps_main(VSOutput input) : SV_Target {
         base *= base_texture2.Sample(texture_sampler, input.uv2);
     }
     if (pc.flags & kAlphaTest) {
-        clip(base.a - pc.alpha_ref);
+        alpha_test(base.a, pc.alpha_ref);
     }
     const float4 fog_color = style_values[kFogStart];
     const float fog = fog_amount(input.depth_z.x, input.depth_z.y, fog_color, style_values[kFogStart + 1]);
@@ -361,4 +361,8 @@ float4 ps_main(VSOutput input) : SV_Target {
     // Opaque materials drawn translucent (area portal windows) fade by opacity alone.
     const float alpha = (pc.flags & kOpacityOnly) ? 1.0 : base.a * tint.a * crack_alpha;
     return float4(result, (pc.flags & kTranslucent) ? alpha * pc.opacity : 1.0);
+}
+
+float4 ps_main(VSOutput input) : SV_Target {
+    return with_coverage(ps_colour(input));
 }

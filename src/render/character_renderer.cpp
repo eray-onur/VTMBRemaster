@@ -1356,6 +1356,7 @@ CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materi
       lighting_(std::make_unique<PropLighting>(bsp)), cloth_(options.cloth), library_(assets),
       flex_controllers_(options.flex_controllers) {
     rhi::PipelineDesc pd;
+    pd.alpha_to_coverage = true; // OpenBL's: alpha-tested edges smoothed under anti-aliasing.
     pd.vertex.spirv = openbl_skinned_vs;
     pd.pixel.spirv = openbl_skinned_ps;
     pd.vertex_stride = sizeof(Vertex);

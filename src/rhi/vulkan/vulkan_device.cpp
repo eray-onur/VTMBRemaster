@@ -930,6 +930,14 @@ public:
                      desc.vertex_entry.c_str(), nullptr};
         stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, b.ps,
                      desc.pixel_entry.c_str(), nullptr};
+        // Alpha to coverage, and the pixel shader told so (constant 0).
+        const VkBool32 a2c =
+            desc.alpha_to_coverage && desc.blend == BlendMode::Opaque && samples != VK_SAMPLE_COUNT_1_BIT;
+        const VkSpecializationMapEntry a2c_entry{0, 0, sizeof(VkBool32)};
+        const VkSpecializationInfo a2c_info{1, &a2c_entry, sizeof(VkBool32), &a2c};
+        if (desc.alpha_to_coverage) {
+            stages[1].pSpecializationInfo = &a2c_info;
+        }
 
         const VkVertexInputBindingDescription vertex_binding{0, desc.vertex_stride, VK_VERTEX_INPUT_RATE_VERTEX};
         std::vector<VkVertexInputAttributeDescription> attributes;
@@ -956,6 +964,7 @@ public:
         raster.lineWidth = 1.0f;
         VkPipelineMultisampleStateCreateInfo multisample{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
         multisample.rasterizationSamples = samples;
+        multisample.alphaToCoverageEnable = a2c;
         VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
         depth.depthTestEnable = desc.depth_test;
         depth.depthWriteEnable = desc.depth_write;

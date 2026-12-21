@@ -143,6 +143,11 @@ struct PipelineDesc {
     bool depth_test = true;
     bool depth_write = true;
     BlendMode blend = BlendMode::Opaque;
+    // OpenBL's: an opaque pipeline drawn multisampled turns its pixel
+    // shader's alpha into how many of a pixel's samples it covers, and its
+    // pixel shader sees specialization constant 0 (kAlphaToCoverage in
+    // shaders/color.hlsli) true; drawn single-sampled, neither.
+    bool alpha_to_coverage = false;
 };
 
 class Pipeline {

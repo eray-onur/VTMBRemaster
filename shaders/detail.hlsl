@@ -42,12 +42,16 @@ VSOutput vs_main(VSInput input) {
 [[vk::binding(0, 0)]] SamplerState texture_sampler;
 [[vk::binding(1, 0)]] Texture2D base_texture;
 
-float4 ps_main(VSOutput input) : SV_Target {
+float4 ps_colour(VSOutput input) {
     const float4 base = base_texture.Sample(texture_sampler, input.uv);
     if (pc.flags & kAlphaTest) {
-        clip(base.a - pc.alpha_ref);
+        alpha_test(base.a, pc.alpha_ref);
     }
     const float fog = fog_amount(input.depth_z.x, input.depth_z.y, fog_data[0], fog_data[1]);
     const float3 color = fogged(to_gamma(to_linear(base.rgb) * input.light), fog_data[0], fog);
     return float4(color, (pc.flags & kTranslucent) ? base.a : 1.0);
+}
+
+float4 ps_main(VSOutput input) : SV_Target {
+    return with_coverage(ps_colour(input));
 }

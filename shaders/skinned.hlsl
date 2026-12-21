@@ -178,7 +178,7 @@ VSOutput vs_main(VSInput input) {
 [[vk::binding(5, 0)]] Texture2D bumpmap;     // Tangent-space normal map, raw values.
 [[vk::binding(6, 0)]] Texture2D detail;      // Raw values.
 
-float4 ps_main(VSOutput input) : SV_Target {
+float4 ps_colour(VSOutput input) {
     float4 base = base_texture.Sample(texture_sampler, input.uv);
     if (pc.flags & kBurn) {
         const float4 burn = detail.Sample(texture_sampler, input.uv);
@@ -226,7 +226,7 @@ float4 ps_main(VSOutput input) : SV_Target {
         return float4(refracted, 1.0);
     }
     if (pc.flags & kAlphaTest) {
-        clip(base.a - pc.alpha_ref);
+        alpha_test(base.a, pc.alpha_ref);
     }
     if ((pc.flags & kOverlay) && pc.overlay.a >= 0.5) {
         return float4(pc.overlay.rgb, 1.0);
@@ -276,4 +276,8 @@ float4 ps_main(VSOutput input) : SV_Target {
     }
     const float3 result = (pc.flags & kAdditive) ? encoded * (1.0 - fog) : fogged(encoded, fog_color, fog);
     return float4(result, (pc.flags & kTranslucent) ? base.a * tint.a : ((pc.flags & kFade) ? tint.a : 1.0));
+}
+
+float4 ps_main(VSOutput input) : SV_Target {
+    return with_coverage(ps_colour(input));
 }

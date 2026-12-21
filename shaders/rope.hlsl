@@ -55,10 +55,10 @@ VSOutput vs_main(VSInput input) {
 [[vk::binding(1, 0)]] Texture2D base_texture;
 [[vk::binding(2, 0)]] Texture2D bumpmap; // Raw values; white without one.
 
-float4 ps_main(VSOutput input) : SV_Target {
+float4 ps_colour(VSOutput input) {
     const float4 base = base_texture.Sample(texture_sampler, input.uv);
     if (pc.flags & kAlphaTest) {
-        clip(base.a - pc.alpha_ref);
+        alpha_test(base.a, pc.alpha_ref);
     }
     float3 color = to_linear(base.rgb);
     if (!(pc.flags & kUnlit)) {
@@ -68,4 +68,8 @@ float4 ps_main(VSOutput input) : SV_Target {
     }
     const float fog = fog_amount(input.depth_z.x, input.depth_z.y, fog_data[0], fog_data[1]);
     return float4(fogged(to_gamma(color), fog_data[0], fog), 1.0);
+}
+
+float4 ps_main(VSOutput input) : SV_Target {
+    return with_coverage(ps_colour(input));
 }

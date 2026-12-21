@@ -160,13 +160,13 @@ VSOutput vs_main(VSInput input) {
 [[vk::binding(5, 0)]] Texture2D bumpmap;     // Tangent-space normal map, raw values.
 [[vk::binding(6, 0)]] Texture2D detail;      // Raw values.
 
-float4 ps_main(VSOutput input) : SV_Target {
+float4 ps_colour(VSOutput input) {
     float4 base = base_texture.Sample(texture_sampler, input.uv);
     if (pc.flags & kMultiplyLayers) {
         base *= base_texture2.Sample(texture_sampler, input.uv2);
     }
     if (pc.flags & kAlphaTest) {
-        clip(base.a - pc.alpha_ref);
+        alpha_test(base.a, pc.alpha_ref);
     }
     if (pc.flags & kModulate) {
         // As the world's modulating decals: 2 * src * dst on encoded values;
@@ -208,4 +208,8 @@ float4 ps_main(VSOutput input) : SV_Target {
     const float3 result = (pc.flags & kAdditive) ? encoded * (1.0 - fog) : fogged(encoded, material_params[0], fog);
     const float fade = 1.0 - (float)(pc.flags >> kFadeShift) / 255.0;
     return float4(result, ((pc.flags & kTranslucent) ? base.a * tint.a : 1.0) * fade);
+}
+
+float4 ps_main(VSOutput input) : SV_Target {
+    return with_coverage(ps_colour(input));
 }

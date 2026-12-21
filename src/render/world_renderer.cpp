@@ -888,6 +888,7 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
     }
 
     rhi::PipelineDesc pd;
+    pd.alpha_to_coverage = true; // OpenBL's: alpha-tested edges smoothed under anti-aliasing.
     pd.vertex.spirv = openbl_world_vs;
     pd.pixel.spirv = openbl_world_ps;
     pd.vertex_stride = sizeof(Vertex);

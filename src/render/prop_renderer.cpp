@@ -127,6 +127,7 @@ PropRenderer::PropRenderer(rhi::Device& device, MaterialSystem& materials, const
                            const formats::BspFile& bsp, const std::vector<std::string>& shown)
     : device_(device), materials_(materials), assets_(assets), bsp_(bsp) {
     rhi::PipelineDesc pd;
+    pd.alpha_to_coverage = true; // OpenBL's: alpha-tested edges smoothed under anti-aliasing.
     pd.vertex.spirv = openbl_prop_vs;
     pd.pixel.spirv = openbl_prop_ps;
     pd.vertex_stride = sizeof(Vertex);
