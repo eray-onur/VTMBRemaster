@@ -314,6 +314,10 @@ public:
     };
     void request_map_screen(MapScreenRequest r) { map_screen_request_ = r; }
     std::optional<MapScreenRequest> take_map_screen_request() { return std::exchange(map_screen_request_, std::nullopt); }
+    // The game asked to be saved (trigger_autosave's "autosave" command):
+    // whoever runs the world writes the autosave.
+    void request_autosave() { autosave_ = true; }
+    bool take_autosave() { return std::exchange(autosave_, false); }
     // A destination picked on it (client.dll's "worldmap_transition
     // <landmark> <trigger> <map>"): the trigger_changelevel named `trigger`
     // takes the player to `map` at `landmark`. False without that trigger.
@@ -1277,6 +1281,7 @@ private:
     std::vector<ScheduleRequest> schedule_requests_;
     std::optional<BarterRequest> barter_request_;
     std::optional<MapScreenRequest> map_screen_request_;
+    bool autosave_ = false;
     struct CameraRole {
         EntityId track = kNoEntity; // A camera_track; the target's may be an NPC.
         double since = 0; // When it took the role.

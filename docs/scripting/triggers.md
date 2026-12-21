@@ -121,6 +121,10 @@ The Bloodlines handler was not read; this is Source's.
 
 1 in the maps (`CTriggerCheckVolume`): `sm_warehouse_1`'s `explosion_playervolume`, which the blast's relay checks. Its `OnEntityInVolume` whites the screen and starts the blast's HUD emitter for a player still inside. `CheckNow` (vtable `0x3ec`, `0x101cb7d0`) fires `OnEntityInVolume` once for each entity in its box that passes its trigger filters, with that entity as the activator. A disabled one fires nothing. The box is the brush's world bounds (`UTIL_EntitiesInBox` on its collision box), and each entity counts by its own box: the player with spawnflag 1, NPCs with spawnflag 2. Otherwise it is an ordinary trigger. Code: `TriggerCheckVolume` in `src/sim/triggers.cpp`. Test: "trigger_checkvolume: …" in `tests/test_map_classes.cpp`.
 
+## Autosaves (`trigger_autosave`)
+
+2 in the maps (`CTriggerSave`): `sm_pawnshop_1`'s and `sp_tutorial_1`'s `trig_autosave`. The player touching one removes it and saves the game: its Touch (`0x101c9810`) asks only that the toucher is the player, whatever the spawnflags (neither map sets any), then sends the engine's `autosave` command. It fires no outputs. In OpenBL the world asks for the save (`World::request_autosave`), and the viewer writes it as one of OpenBL's own saves, `autosave.oblsave`, beside the quick save, titled "Autosave". Only played runs write it; test runs (screenshots, captures) leave the folder alone. Code: `TriggerAutosave` in `src/sim/triggers.cpp`. Test: "trigger_autosave: …" in `tests/test_map_classes.cpp`.
+
 ## Light patterns
 
 `SetPattern` on a `light` or `light_spot` (28 connections in 7 maps: the Ocean House's flames, the Fu Syndicate's lab) gives its switchable style a pattern: a letter of brightness every tenth of a second, `a` dark, `m` as lit, `z` just over twice as bright, round and round. A light's `pattern` key sets it from the start. Off is off whatever the pattern. Code: `World::light_pattern`, `light_style_value`.

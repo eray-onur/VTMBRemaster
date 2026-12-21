@@ -2,7 +2,7 @@
 
 These are the entity classes the Steam maps place that no OpenBL code handles yet. The list comes from the census of 2026-12-21: each map run a second in `openbl-cli sim`, its "classes without behaviour yet" line, each class then looked for in `src/`. All of them are registered in `vampire.dll` (each name has a factory there), so each does something in the original. What is written here comes from the maps' own keys and I/O, and from the factory and the files the class names. It is a starting point for each class's work, not a reading of its code; anything marked *lead* is unconfirmed.
 
-Built since the census: `trigger_electric_bugaloo`, the dance floors ([triggers.md](triggers.md#dance-floors)); `prop_destructable`, props that break by stages ([props.md](props.md#destructable-props-prop_destructable)); `inspection_node` and `inspection_brush`, the glints on things worth a look ([inspection.md](inspection.md)); `light_dynamic`, the moving lamps ([RENDERING.md](../RENDERING.md#moving-lights)); `logic_visibility_test`, whether someone sees someone, and `trigger_checkvolume`, who is inside ([triggers.md](triggers.md)).
+Built since the census: `trigger_electric_bugaloo`, the dance floors ([triggers.md](triggers.md#dance-floors)); `prop_destructable`, props that break by stages ([props.md](props.md#destructable-props-prop_destructable)); `inspection_node` and `inspection_brush`, the glints on things worth a look ([inspection.md](inspection.md)); `light_dynamic`, the moving lamps ([RENDERING.md](../RENDERING.md#moving-lights)); `logic_visibility_test`, whether someone sees someone, `trigger_checkvolume`, who is inside, and `trigger_autosave` ([triggers.md](triggers.md)).
 
 Counts are entities in the Steam install's 101 maps. "Inputs sent" are the inputs other entities' outputs send to them, by name.
 
@@ -11,7 +11,6 @@ Counts are entities in the Steam install's 101 maps. "Inputs sent" are the input
 | [`game_text`](#game_text) | 3 | 2 | `0x1020e196` |
 | [`env_particle_hud`](#env_particle_hud) | 3 | 2 | `0x100fc4b4` |
 | [`prop_physics_contested`](#prop_physics_contested) | 3 | 2 | `0x1019298a` |
-| [`trigger_autosave`](#trigger_autosave) | 2 | 2 | `0x101c9784` |
 | [`env_spark`](#env_spark) | 1 | 1 | `0x10103d1c` |
 | [`trigger_impact`](#trigger_impact) | 1 | 1 | `0x101cb076` |
 | [`game_ui`](#game_ui) | 1 | 1 | `0x10118ab8` |
@@ -28,10 +27,6 @@ Counts are entities in the Steam install's 101 maps. "Inputs sent" are the input
 ## `prop_physics_contested`
 
 3 in 2 maps: rusted handrails (`handrailrustedbar.mdl`) in `sm_hub_1` (`breakable_rail`) and `la_abandoned_building_1`. Keys: `required_strength` 2, `health` 0, `physdamagescale`, `override_mass`, `break_sound`, `npc_kickable`. Outputs: `OnBreakConstraint` (2). *Lead:* a physics prop held in place until someone strong enough pulls it free.
-
-## `trigger_autosave`
-
-2 in 2 maps: `sm_pawnshop_1` and `sp_tutorial_1` (`trig_autosave`). No keys beyond the model. Saves the game when the player enters.
 
 ## `env_spark`
 

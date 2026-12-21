@@ -885,9 +885,28 @@ public:
     }
 };
 
+// trigger_autosave (CTriggerSave; sm_pawnshop_1's and sp_tutorial_1's
+// trig_autosave): the player touching it (its Touch, 0x101c9810, asks only
+// that the toucher be the player, whatever the spawnflags: neither map
+// sets any) removes it and saves the game ("autosave", the engine's
+// command). It fires nothing.
+class TriggerAutosave final : public Trigger {
+public:
+    using Trigger::Trigger;
+    bool active() const override { return enabled() && !hidden() && !removed(); }
+    bool active_for_npcs() const override { return false; }
+    void start_touch(World& world, EntityId activator) override {
+        if (const Player* p = world.player(); p && activator == p->id()) {
+            world.remove(id());
+            world.request_autosave();
+        }
+    }
+};
+
 } // namespace
 
 void add_trigger_classes(EntityClasses& classes) {
+    classes["trigger_autosave"] = make<TriggerAutosave>();
     classes["trigger_bomb_site"] = make<TriggerBombSite>();
     classes["trigger_electric_bugaloo"] = make<TriggerElectricBugaloo>();
     classes["trigger_environmental_audio"] = make<TriggerEnvAudio>();

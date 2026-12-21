@@ -13858,6 +13858,12 @@ int run(const Options& options) {
                     load_game(quick);
                 }
             }
+            // An autosave the map asked for (trigger_autosave; the engine's
+            // "autosave" writes autosave.sav), as OpenBL's own save beside
+            // the quick save. Played runs only: test runs leave the folder be.
+            if (session && session->world().take_autosave() && interactive) {
+                write_save(user_saves / "autosave.oblsave", "Autosave");
+            }
             if (input.pressed(platform::Key::F8)) {
                 char args[128];
                 std::snprintf(args, sizeof(args), "--pos %.2f %.2f %.2f --angles %.2f %.2f", camera.position.x,

@@ -88,3 +88,28 @@ TEST_CASE("trigger_checkvolume: the warehouse blast whites the screen of a playe
     run.send(volume, "CheckNow");
     CHECK(run.take("explosion_fade.Fade") == 0);
 }
+
+TEST_CASE("trigger_autosave: the player walking in saves the game, once") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    MapRun run(*dir, "sp_tutorial_1");
+    const sim::EntityId volume = run.only("trig_autosave");
+    const auto box = run.world->entity_box(volume);
+    REQUIRE(box);
+    CHECK_FALSE(run.world->take_autosave());
+    const float x = (box->first[0] + box->second[0]) / 2, y = (box->first[1] + box->second[1]) / 2;
+    bool in = false;
+    for (float z = box->first[2]; z < box->second[2] && !in; z += 4) {
+        in = run.world->player()->teleport(*run.world, {x, y, z});
+    }
+    REQUIRE(in);
+    run.world->update_touches(); // As the player's move does.
+    CHECK(run.world->take_autosave());
+    CHECK(run.world->entity(volume)->removed());
+    run.world->update_touches();
+    run.world->advance(0.1);
+    CHECK_FALSE(run.world->take_autosave());
+}
