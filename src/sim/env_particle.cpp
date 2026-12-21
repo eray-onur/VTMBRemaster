@@ -9,6 +9,7 @@
 #include "openbl/sim/world.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <cmath>
 #include <cstdlib>
 #include <string>
@@ -31,9 +32,17 @@ EnvParticle::EnvParticle(EntityId id, formats::BspEntityPairs kv) : Entity(id, s
     }
 }
 
+bool EnvParticle::on_screen() const {
+    return attach_type_ == 5 || attach_type_ == 7 || attach_type_ == 14 || attach_type_ == 16;
+}
+
 void EnvParticle::activate(World& world) {
     Entity::activate(world);
     attached_ = parent();
+    if (hud() && !on_screen()) {
+        std::fprintf(stderr, "%s has an invalid attach type!\n", targetname().c_str());
+        world.remove(id());
+    }
 }
 
 bool EnvParticle::input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
@@ -44,6 +53,9 @@ bool EnvParticle::input(World& world, std::string_view name, std::string_view pa
         // turned on every 0.2 s by a timer and never off).
         on_ = true;
         ++starts_;
+        if (hud() && world.player()) {
+            attached_ = world.player()->id();
+        }
     } else if (iequals(name, "TurnOff")) {
         on_ = false;
     } else if (iequals(name, "SetParent")) {
@@ -217,6 +229,7 @@ std::vector<InspectionGlint> inspection_glints(const World& world) {
 
 void add_particle_classes(EntityClasses& classes) {
     classes["env_particle"] = make<EnvParticle>();
+    classes["env_particle_hud"] = make<EnvParticle>();
     classes["env_steam"] = make<EnvSteam>();
     classes["env_steamjet"] = make<EnvSteam>();
     classes["inspection_node"] = make<InspectionNode>();

@@ -2,6 +2,7 @@
 // (docs/scripting/unbuilt_classes.md had them before they were built).
 
 #include "openbl/formats/bsp.hpp"
+#include "openbl/sim/env_particle.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -145,4 +146,33 @@ TEST_CASE("game_text: DisplayWindow opens the player's info window with its mess
     shown = world.take_info_windows();
     REQUIRE(shown.size() == 1);
     CHECK_FALSE(shown[0].open);
+}
+
+TEST_CASE("env_particle_hud: TurnOn puts the Ocean House's flash on the player's screen") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    MapRun run(*dir, "sm_oceanhouse_2");
+    sim::World& world = *run.world;
+    const sim::EntityId flash = run.only("Teleport_Effect");
+    const auto* e = dynamic_cast<const sim::EnvParticle*>(world.entity(flash));
+    REQUIRE(e);
+    CHECK(e->hud());
+    CHECK(e->on_screen()); // ScreenCenter, 14.
+    CHECK(e->hud_draw_third());
+    CHECK_FALSE(e->on());
+    run.send(flash, "TurnOn");
+    CHECK(e->on());
+    CHECK(e->starts() == 1);
+    CHECK(e->attached() == world.player()->id());
+    // One with a world attach type is removed as it spawns.
+    formats::BspEntityPairs pairs{{"classname", "env_particle_hud"},
+                                  {"targetname", "bad_hud"},
+                                  {"attach_type", "0"},
+                                  {"particle_definition", "particles/Ethereal_HUD_boom-emitter.txt"}};
+    const sim::EntityId bad = world.create(pairs);
+    world.spawn(bad);
+    CHECK((world.entity(bad) == nullptr || world.entity(bad)->removed()));
 }

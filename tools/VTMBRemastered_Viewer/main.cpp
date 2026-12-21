@@ -5643,8 +5643,12 @@ private:
                 // SetRateScale as it changes (a ghoul croucher's fire, by
                 // the player's distance), and ScriptHide.
                 sp.fx->rate = e->rate_scale();
-                if (sp.hidden != e->hidden()) {
-                    sp.hidden = e->hidden();
+                // A screen effect only in first person, unless hud_draw_third
+                // (CViewRender::DrawViewModel, 0x10198fa0).
+                const bool hide = e->hidden() || (sp.fx->screen != CharacterEffect::Screen::No &&
+                                                  third_person_.body_visible() && !e->hud_draw_third());
+                if (sp.hidden != hide) {
+                    sp.hidden = hide;
                     particles_->set_hidden(sp.fx->index, sp.hidden);
                 }
                 place_effect(*sp.fx);
@@ -5915,9 +5919,31 @@ private:
         }
     }
     std::optional<CharacterEffect> start_scripted_particle(const sim::EnvParticle& e, float time) {
-        const std::string definition(e.value("particle_definition"));
+        std::string definition(e.value("particle_definition"));
+        // env_particle_hud's are named as files ("particles/Ethereal_HUD_
+        // boom-emitter.txt"): the effect is the file's.
+        if (definition.size() > 10 && sim::iequals(std::string_view(definition).substr(0, 10), "particles/")) {
+            definition.erase(0, 10);
+        }
+        if (definition.size() > 4 && sim::iequals(std::string_view(definition).substr(definition.size() - 4), ".txt")) {
+            definition.resize(definition.size() - 4);
+        }
         std::string bone(e.value("bone"));
         const int type = e.attach_type();
+        // On the player's screen (env_particle_hud, on its view model): the
+        // view model's space, as the disciplines' view effects.
+        if (const sim::Player* p = simulation_->player(); p && e.attached() == p->id() && e.on_screen()) {
+            const auto screen = type == 5   ? CharacterEffect::Screen::Border
+                                : type == 7 ? CharacterEffect::Screen::BottomAndSides
+                                            : CharacterEffect::Screen::Center;
+            auto fx = start_effect(definition, render::CharacterRenderer::kPlayerBody, {}, false, {}, -1.0f, screen);
+            if (fx) {
+                fx->rate = e.rate_scale();
+            }
+            std::cout << "particle: " << e.targetname() << " (" << definition << ") on the screen"
+                      << (fx ? "" : ": missing") << " at " << time << "\n";
+            return fx;
+        }
         // Attachment (6) and ModelAttachmentNoFollow (17): a model
         // attachment of what it follows, a character or not.
         const bool attachment = type == 6 || type == 17;

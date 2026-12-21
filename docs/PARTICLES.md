@@ -22,6 +22,15 @@ An `env_particle` the map's scripts turn on (code: `sim::EnvParticle`, the viewe
 - **Held models** (*OpenBL's reading*). The muzzle flash follows `mac10_2`, a `prop_dynamic_ornament` whose only link to the gunman is `parentname` (no `InitialOwner`, so `COrnamentProp`'s Activate, `0x10191090`, leaves it alone). Its bone `flash` is the gun's. OpenBL takes that bone from the model the character holds (`CharacterRenderer::held_bone_position`), which is where the original shows the flash.
 - **Content slip, kept.** `logic_particle_setup`'s last output has an empty name. So the Sheriff's hand, turned on 1.25 s into the map, stays on until `logic_shot_7`, on the hidden Sheriff, out of sight.
 
+## Screen effects (`env_particle_hud`)
+
+3 in the maps: `sm_oceanhouse_2`'s `Teleport_Effect` and `Teleport_Effect2`, the flash as the house throws the player into the sun room and back (`Ethereal_HUD_boom-emitter`), and `sm_warehouse_1`'s `Particles_Explosion_Hud`, which the blast's `trigger_hurt`s turn on as they kill. Each is its own class on `CEnvParticle` (vtable `0x1045685c`) with the same keys, its effect named as a file (`particles/….txt`):
+- **Spawn** (`0x100fc500`): one whose `attach_type` is not a screen type (`ScreenBorder` 5, `ScreenBottomAndSides` 7, `ScreenCenter` 14, `ScreenRandom` 16) is reported (`%s has an invalid attach type!`) and removed. All three are 14.
+- **TurnOn** (vtable `0x3c4`, `0x100fc570`): puts it on the player's view model first, then turns it on as `env_particle` does.
+- **Drawing:** in the view model's space, as the disciplines' view effects are ([disciplines.md](scripting/disciplines.md#particles)). Only in first person, unless `hud_draw_third` (`m_bHUDDrawThird`, one of `CEnvParticle`'s keys) is 1, as all three are: `CViewRender::DrawViewModel` (`0x10198fa0`) skips the others in third person.
+
+*OpenBL's:* `ScreenRandom` is drawn as `ScreenCenter` (no shipped one uses it). Seen in the viewer: `sm_oceanhouse_2`, `--input Teleport_Effect,TurnOn,,2`, a pale wash over the hall 0.4 s later. Code: `sim::EnvParticle::hud`, `on_screen`, `hud_draw_third`; the viewer's `start_scripted_particle`. Test: "env_particle_hud: …" in `tests/test_map_classes.cpp`.
+
 ## Torches
 
 `la_bradbury_3` hangs five torches over the floor (`item_w_torch`, `falling_torch_1` to `_5`), each held by a `phys_constraint` and a `phys_ballsocket`. Three `env_particle`s follow each one, on its `particle` attachment: `falling_particle_pre_N` (`torch_Emitter`, attach type 6, on from the start), `falling_particle_post_N` (the same, off) and `falling_particle_shower_N` (`Impact_Metal_Emitter`, attach type 17, off). Walking under one fires `falling_trigger_N`. The sparks burst, the first flame goes out and the second starts, and the torch is meant to drop. The map's other seven torch flames are plain `env_particle`s at their own places (attach type 0). Code: the viewer's `update_scripted_particles` and `update_torch_flames`, `World::attachment_frame`, `CharacterRenderer::attachment_frame`.

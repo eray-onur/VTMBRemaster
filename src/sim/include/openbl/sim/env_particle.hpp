@@ -42,6 +42,17 @@ public:
     // docs/scripting/disciplines.md#particles).
     int attach_type() const { return attach_type_; }
     float rate_scale() const { return rate_scale_; }
+    // On the screen (ScreenBorder 5, ScreenBottomAndSides 7, ScreenCenter
+    // 14, ScreenRandom 16).
+    bool on_screen() const;
+    // m_bHUDDrawThird ("hud_draw_third"): a screen effect drawn in third
+    // person too (CViewRender::DrawViewModel otherwise skips it there).
+    bool hud_draw_third() const { return number("hud_draw_third") != 0; }
+    // env_particle_hud (its own class, vtable 0x1045685c, on CEnvParticle):
+    // its Spawn (0x100fc500) removes one whose attach type is not a screen
+    // type ("%s has an invalid attach type!"); its TurnOn (vtable 0x3c4,
+    // 0x100fc570) first puts it on the player's view model.
+    bool hud() const { return classname() == "env_particle_hud"; }
 
 private:
     bool on_ = false;
