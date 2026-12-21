@@ -10,6 +10,7 @@ add_library(openbl_render
     beam_renderer.cpp
     rope_renderer.cpp
     screen_feedback.cpp
+    ambient_occlusion.cpp
     bloom.cpp
     shard_renderer.cpp
     sky_renderer.cpp
@@ -52,6 +53,8 @@ openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/sprite.hlsl vert v
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/sprite.hlsl frag ps_main openbl_sprite_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/feedback.hlsl vert vs_main openbl_feedback_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/feedback.hlsl frag ps_main openbl_feedback_ps)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/ambient_occlusion.hlsl vert vs_main openbl_ambient_occlusion_vs)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/ambient_occlusion.hlsl frag ps_main openbl_ambient_occlusion_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/bloom.hlsl vert vs_main openbl_bloom_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/bloom.hlsl frag ps_main openbl_bloom_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/ui.hlsl vert vs_main openbl_ui_vs)

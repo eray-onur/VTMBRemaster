@@ -86,6 +86,10 @@ class RenderTarget {
 public:
     virtual ~RenderTarget() = default;
     virtual const Texture& texture() const = 0;
+    // Made with sampled depth (Device::create_render_target): a copy of its
+    // depth (0 near to 1 far, in .r) as each pass on it ends, single-sampled
+    // (each pixel's first sample when multisampled); else null.
+    virtual const Texture* depth_texture() const { return nullptr; }
 };
 
 enum class Filter : std::uint8_t { Nearest, Linear };
@@ -258,8 +262,10 @@ public:
     virtual std::unique_ptr<Sampler> create_sampler(const SamplerDesc& desc) = 0;
     // `samples` above 1 (as many as the device takes, up to 8): drawn
     // multisampled, and resolved into texture() as each pass on it ends.
+    // `sampled_depth`: its depth copied out too (RenderTarget::depth_texture).
     virtual std::unique_ptr<RenderTarget> create_render_target(std::uint32_t width, std::uint32_t height,
-                                                               std::uint32_t samples = 1) = 0;
+                                                               std::uint32_t samples = 1,
+                                                               bool sampled_depth = false) = 0;
     virtual std::unique_ptr<Pipeline> create_pipeline(const PipelineDesc& desc) = 0;
     // `textures.size()` must equal the pipeline's texture_count.
     virtual std::unique_ptr<BindGroup> create_bind_group(const Pipeline& pipeline, const Sampler& sampler,

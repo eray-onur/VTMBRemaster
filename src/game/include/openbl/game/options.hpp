@@ -69,6 +69,10 @@ struct Settings {
     // OpenBL's: the view's bright parts glow (saved as mat_bloom;
     // docs/RENDERING.md#bloom).
     bool bloom = true;
+    // OpenBL's: corners, creases and the ground under things darkened by
+    // the geometry near them (saved as mat_ambient_occlusion;
+    // docs/RENDERING.md#ambient-occlusion).
+    bool ambient_occlusion = true;
     float gamma = 1.5f;            // 1..3.
     float particles = 1.0f;        // 0.2..1: Min..Normal (particle_scale).
     // Gameplay.

@@ -21,8 +21,9 @@ public:
     ~Bloom();
 
     // The target to draw the view into when nothing else takes it (the
-    // window's size and samples); made again when those change.
-    const rhi::RenderTarget& scene();
+    // window's size and samples, its depth sampled for ambient occlusion if
+    // asked); made again when those change.
+    const rhi::RenderTarget& scene(bool sampled_depth = false);
     // The glow of `frame` (the view as drawn, the window's size): its
     // brightest channel past `threshold` (0..1, with a soft knee to 1)
     // blurred down and up the chain. Before the window's pass.
@@ -44,6 +45,7 @@ private:
     std::unique_ptr<rhi::Buffer> corners_, indices_;
     std::unique_ptr<rhi::RenderTarget> scene_;
     std::uint32_t scene_samples_ = 0;
+    bool scene_sampled_depth_ = false;
     std::array<std::unique_ptr<rhi::RenderTarget>, kLevels> levels_;
     std::map<std::pair<const rhi::Pipeline*, const rhi::Texture*>, std::unique_ptr<rhi::BindGroup>> groups_;
 };

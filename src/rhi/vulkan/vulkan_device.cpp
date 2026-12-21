@@ -129,9 +129,11 @@ class VulkanRenderTarget final : public RenderTarget {
 public:
     VulkanRenderTarget(VulkanDevice& device, std::unique_ptr<VulkanTexture> color, VkImageView attachment_view,
                        VkImage depth, VkImageView depth_view, VmaAllocation depth_allocation,
-                       VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, MsaaImage msaa = {})
+                       VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, MsaaImage msaa = {},
+                       std::unique_ptr<VulkanTexture> depth_copy = nullptr)
         : device_(device), color_(std::move(color)), attachment_view_(attachment_view), depth_(depth),
-          depth_view_(depth_view), depth_allocation_(depth_allocation), samples_(samples), msaa_(msaa) {}
+          depth_view_(depth_view), depth_allocation_(depth_allocation), samples_(samples), msaa_(msaa),
+          depth_copy_(std::move(depth_copy)) {}
     ~VulkanRenderTarget() override;
     // Multisampled: drawn into msaa() and its depth at samples(), resolved
     // into the texture as each pass on it ends.
@@ -144,6 +146,10 @@ public:
     VkImageView attachment_view() const { return attachment_view_; }
     VkImage depth() const { return depth_; }
     VkImageView depth_view() const { return depth_view_; }
+    // Sampled depth: single-sampled, resolved into (sample zero) as each
+    // multisampled pass ends, else copied into; shader-readable between passes.
+    const VulkanTexture* depth_copy() const { return depth_copy_.get(); }
+    const Texture* depth_texture() const override { return depth_copy_.get(); }
 
 private:
     VulkanDevice& device_;
@@ -154,6 +160,7 @@ private:
     VmaAllocation depth_allocation_;
     VkSampleCountFlagBits samples_;
     MsaaImage msaa_;
+    std::unique_ptr<VulkanTexture> depth_copy_;
 };
 
 class VulkanSampler final : public Sampler {
@@ -385,6 +392,17 @@ public:
                          VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                          VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                          VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT);
+        // A pass that starts afresh resolves its depth into the copy; a resumed
+        // one leaves the copy to be sampled while it draws.
+        depth_resolving = msaa && target->depth_copy() && clear_color;
+        if (depth_resolving) {
+            // Resolved into whole as the pass ends.
+            image_barrier_fn(primary, target->depth_copy()->image(), VK_IMAGE_ASPECT_DEPTH_BIT, 1,
+                             VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                             VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
+                             VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                             VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+        }
         const VkExtent2D extent{target->texture().desc().width, target->texture().desc().height};
         VkRenderingAttachmentInfo color_info{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         color_info.imageView = msaa ? target->msaa().view : target->attachment_view();
@@ -405,6 +423,11 @@ public:
         depth_info.loadOp = clear_color ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
         depth_info.storeOp = VK_ATTACHMENT_STORE_OP_STORE; // Kept for resume_render_target.
         depth_info.clearValue.depthStencil = {1.0f, 0};
+        if (depth_resolving) {
+            depth_info.resolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT; // Every device takes it (Vulkan 1.2).
+            depth_info.resolveImageView = target->depth_copy()->view();
+            depth_info.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+        }
         VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
         rendering.renderArea = {{0, 0}, extent};
         rendering.layerCount = 1;
@@ -426,6 +449,46 @@ public:
                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                          VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                          VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        if (const VulkanTexture* copy = target->depth_copy()) {
+            const VkImage image = copy->image();
+            if (target->samples() != VK_SAMPLE_COUNT_1_BIT) {
+                if (depth_resolving) {
+                image_barrier_fn(primary, image, VK_IMAGE_ASPECT_DEPTH_BIT, 1, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                 VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT |
+                                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                                 VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+                }
+            } else {
+                // Copied; the depth goes back to an attachment for resume_render_target.
+                image_barrier_fn(primary, target->depth(), VK_IMAGE_ASPECT_DEPTH_BIT, 1,
+                                 VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                 VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                                 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT,
+                                 VK_ACCESS_2_TRANSFER_READ_BIT);
+                image_barrier_fn(primary, image, VK_IMAGE_ASPECT_DEPTH_BIT, 1, VK_IMAGE_LAYOUT_UNDEFINED,
+                                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
+                                 VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+                VkImageCopy region{};
+                region.srcSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
+                region.dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
+                region.extent = {copy->desc().width, copy->desc().height, 1};
+                vkCmdCopyImage(primary, target->depth(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image,
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+                image_barrier_fn(primary, target->depth(), VK_IMAGE_ASPECT_DEPTH_BIT, 1,
+                                 VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                                 VK_PIPELINE_STAGE_2_COPY_BIT, 0,
+                                 VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
+                                     VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                                 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
+                                     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT);
+                image_barrier_fn(primary, image, VK_IMAGE_ASPECT_DEPTH_BIT, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,
+                                 VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                                 VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            }
+        }
         target = nullptr;
         pipeline = nullptr;
     }
@@ -536,6 +599,7 @@ public:
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT; // The pass's: its pipelines' variant.
     bool main_begun = false;
     const VulkanRenderTarget* target = nullptr;
+    bool depth_resolving = false; // The target's pass resolves its depth into its copy.
     void (*image_barrier_fn)(VkCommandBuffer, VkImage, VkImageAspectFlags, std::uint32_t, VkImageLayout, VkImageLayout,
                              VkPipelineStageFlags2, VkAccessFlags2, VkPipelineStageFlags2, VkAccessFlags2) = nullptr;
     VulkanDevice* device = nullptr;
@@ -823,7 +887,7 @@ public:
     }
 
     std::unique_ptr<RenderTarget> create_render_target(std::uint32_t width, std::uint32_t height,
-                                                       std::uint32_t sample_count) override {
+                                                       std::uint32_t sample_count, bool sampled_depth) override {
         const std::lock_guard lock(mutex_);
         if (width == 0 || height == 0) {
             throw std::invalid_argument("bad render target size");
@@ -862,10 +926,27 @@ public:
 
         info.format = kDepthFormat;
         info.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+        if (sampled_depth && samples == VK_SAMPLE_COUNT_1_BIT) {
+            info.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT; // Copied out as each pass ends.
+        }
         VkImage depth = VK_NULL_HANDLE;
         VmaAllocation depth_allocation = nullptr;
         check(vmaCreateImage(allocator_, &info, &alloc, &depth, &depth_allocation, nullptr), "render target depth");
         const VkImageView depth_view = create_view(depth, kDepthFormat, VK_IMAGE_ASPECT_DEPTH_BIT);
+
+        std::unique_ptr<VulkanTexture> depth_copy;
+        if (sampled_depth) {
+            info.samples = VK_SAMPLE_COUNT_1_BIT;
+            info.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                         VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+            VkImage copy = VK_NULL_HANDLE;
+            VmaAllocation copy_allocation = nullptr;
+            check(vmaCreateImage(allocator_, &info, &alloc, &copy, &copy_allocation, nullptr),
+                  "render target sampled depth");
+            const VkImageView copy_view = create_view(copy, kDepthFormat, VK_IMAGE_ASPECT_DEPTH_BIT);
+            depth_copy = std::make_unique<VulkanTexture>(*this, TextureDesc{width, height, 1, Format::D32_Float}, copy,
+                                                         copy_view, copy_allocation);
+        }
 
         // Start black and ready to sample.
         submit_upload([&](VkCommandBuffer cmd) {
@@ -879,9 +960,23 @@ public:
                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_CLEAR_BIT,
                           VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                           VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            if (depth_copy) {
+                // Far everywhere until a pass is drawn.
+                image_barrier(cmd, depth_copy->image(), VK_IMAGE_ASPECT_DEPTH_BIT, 1, VK_IMAGE_LAYOUT_UNDEFINED,
+                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0,
+                              VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+                const VkClearDepthStencilValue far{1.0f, 0};
+                const VkImageSubresourceRange depth_range{VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+                vkCmdClearDepthStencilImage(cmd, depth_copy->image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &far, 1,
+                                            &depth_range);
+                image_barrier(cmd, depth_copy->image(), VK_IMAGE_ASPECT_DEPTH_BIT, 1,
+                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                              VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                              VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            }
         });
         return std::make_unique<VulkanRenderTarget>(*this, std::move(color), attachment_view, depth, depth_view,
-                                                    depth_allocation, samples, msaa);
+                                                    depth_allocation, samples, msaa, std::move(depth_copy));
     }
 
     std::unique_ptr<Pipeline> create_pipeline(const PipelineDesc& desc) override {
@@ -1373,7 +1468,7 @@ private:
         if (!gamma_source_ || gamma_source_->texture().desc().width != extent_.width ||
             gamma_source_->texture().desc().height != extent_.height) {
             gamma_group_.reset();
-            gamma_source_ = create_render_target(extent_.width, extent_.height, 1);
+            gamma_source_ = create_render_target(extent_.width, extent_.height, 1, false);
             const Texture* textures[] = {&gamma_source_->texture()};
             gamma_group_ = create_bind_group(*gamma_pipeline_, *gamma_sampler_, textures);
         }

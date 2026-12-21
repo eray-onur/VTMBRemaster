@@ -26,6 +26,7 @@
 #include "openbl/render/sky_renderer.hpp"
 #include "openbl/render/detail_prop_renderer.hpp"
 #include "openbl/render/rope_renderer.hpp"
+#include "openbl/render/ambient_occlusion.hpp"
 #include "openbl/render/bloom.hpp"
 #include "openbl/render/screen_feedback.hpp"
 #include "openbl/render/sprite_renderer.hpp"
@@ -161,7 +162,7 @@ using namespace openbl;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off]\n"
+    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]";
 
@@ -290,6 +291,7 @@ struct Options {
     // (0: as stored) over the options' for this run.
     std::optional<std::uint32_t> cubemaps;
     std::optional<bool> bloom; // --bloom on|off: over the options' for this run.
+    std::optional<bool> occlusion; // --ao on|off: ambient occlusion, over the options' for this run.
     bool hud = true; // false: --no-hud.
     bool dialogue_npc_lines = false; // --dialogue-npc-lines: always show the NPC's line (the original's option).
     std::optional<std::string> sheet; // --sheet [sheet|info|quests]: open the character screen at that tab.
@@ -557,6 +559,8 @@ Options parse_args(int argc, char** argv) {
             o.cubemaps = static_cast<std::uint32_t>(std::stoul(next()));
         } else if (a == "--bloom") {
             o.bloom = next() != "off";
+        } else if (a == "--ao") {
+            o.occlusion = next() != "off";
         } else {
             throw std::runtime_error("unknown argument " + a + "\n" + kUsage);
         }
@@ -3196,6 +3200,7 @@ public:
             drawn_combat_effects_ = options_->combat_effects;
         }
         record_.bloom = options_ && options_->bloom;
+        record_.occlusion = options_ && options_->ambient_occlusion;
         // What the player can use glows (docs/UI.md#use-icons): the
         // material's Sine proxy on $alpha, as its vmt has it.
         if (props_) {
@@ -3818,7 +3823,9 @@ public:
                 feedback_ = std::make_unique<render::ScreenFeedback>(device_);
             }
             const float black[4] = {0, 0, 0, 1};
-            cmd.begin_render_target(feedback_->scene(), black);
+            const rhi::RenderTarget& scene = feedback_->scene(r.occlusion);
+            main.occlusion_target = r.occlusion ? &scene : nullptr;
+            cmd.begin_render_target(scene, black);
             draw_view(cmd, main);
             cmd.end_render_target();
             particles_refracting_ = particles_->has_refracting();
@@ -3833,7 +3840,7 @@ public:
             if (bodies || particles_refracting_) {
                 const rhi::Texture& behind = feedback_->copy_scene(cmd);
                 const float w = static_cast<float>(behind.desc().width), h = static_cast<float>(behind.desc().height);
-                cmd.resume_render_target(feedback_->scene());
+                cmd.resume_render_target(scene);
                 if (particles_refracting_) {
                     particles_->draw_refracting(cmd, behind);
                 }
@@ -3885,7 +3892,7 @@ public:
                 feedback_->combine(cmd, (0.005f + 0.025f * x) * 0.5f, (0.5f + 0.2f * x) * 0.3f);
             }
             if (r.bloom) {
-                bloom().prepare(cmd, feedback_->scene().texture(), kBloomThreshold);
+                bloom().prepare(cmd, scene.texture(), kBloomThreshold);
             }
             // The red after them all (client.dll 0x1019e000-0x1019e069:
             // the first overlay that draws, then DrawRedVision).
@@ -3898,16 +3905,23 @@ public:
         if (feedback_) {
             feedback_->reset();
         }
-        if (r.bloom) {
-            // The view into a target, its glow made from it, then both onto the window.
+        if (r.bloom || r.occlusion) {
+            // The view into a target (whose depth ambient occlusion reads),
+            // its glow made from it, then both onto the window.
             const float black[4] = {0, 0, 0, 1};
-            cmd.begin_render_target(bloom().scene(), black);
+            const rhi::RenderTarget& scene = bloom().scene(r.occlusion);
+            main.occlusion_target = r.occlusion ? &scene : nullptr;
+            cmd.begin_render_target(scene, black);
             draw_view(cmd, main);
             cmd.end_render_target();
             particles_refracting_ = particles_->has_refracting();
-            bloom().prepare(cmd, bloom().scene().texture(), kBloomThreshold);
+            if (r.bloom) {
+                bloom().prepare(cmd, scene.texture(), kBloomThreshold);
+            }
             bloom().present_scene(cmd);
-            bloom().add_glow(cmd, kBloomStrength);
+            if (r.bloom) {
+                bloom().add_glow(cmd, kBloomStrength);
+            }
             lap("draw: main view");
             return;
         }
@@ -3931,6 +3945,9 @@ private:
         // A cubemap's face (draw_cubemaps): what stays put, without
         // characters, particles, beams or breaking glass.
         bool cubemap = false;
+        // The render target being drawn into, made with sampled depth:
+        // ambient occlusion goes over the opaque pass (OpenBL's).
+        const rhi::RenderTarget* occlusion_target = nullptr;
     };
 
     // Sharp reflections (OpenBL's; docs/RENDERING.md#cubemaps-drawn-from-the-map):
@@ -4210,6 +4227,17 @@ private:
                                       detail_props_->draw(c, m, {eye.x, eye.y, eye.z}, fog, settings_.visibility);
                                   }
                               }});
+        // Ambient occlusion (OpenBL's; docs/RENDERING.md#ambient-occlusion):
+        // from the depth so far, over what is opaque, under the rest.
+        if (v.occlusion_target && v.occlusion_target->depth_texture()) {
+            cmd.end_render_target();
+            if (!occlusion_) {
+                occlusion_ = std::make_unique<render::AmbientOcclusion>(device_);
+            }
+            occlusion_->prepare(cmd, *v.occlusion_target->depth_texture(), v.clip_projection, fog);
+            cmd.resume_render_target(*v.occlusion_target);
+            occlusion_->apply(cmd);
+        }
         // The beams shown now: added to what is behind, so drawn before the
         // translucent pass in any order (OpenBL's: the original sorts them
         // with the translucent entities).
@@ -4326,6 +4354,7 @@ private:
         std::vector<render::ShardDraw> shards; // Breaking glass's (update_glass).
         render::LodView lod; // The main camera's choice of the models' levels of detail.
         bool bloom = false;  // The options' Bloom (OpenBL's).
+        bool occlusion = false; // The options' Ambient Occlusion (OpenBL's).
     };
     FrameRecord record_;
     float frame_time_ = 0; // The world's clock this frame (advance()'s, for update()).
@@ -4350,6 +4379,7 @@ private:
     std::unique_ptr<render::ScreenFeedback> feedback_; // Celerity's motion blur, Obfuscate's overlay.
     // Bloom (OpenBL's; docs/RENDERING.md#bloom): made when first drawn.
     std::unique_ptr<render::Bloom> bloom_;
+    std::unique_ptr<render::AmbientOcclusion> occlusion_; // Likewise (docs/RENDERING.md#ambient-occlusion).
     render::Bloom& bloom() {
         if (!bloom_) {
             bloom_ = std::make_unique<render::Bloom>(device_);
@@ -14402,11 +14432,15 @@ int run(const Options& options) {
                 }
                 scene->set_panel(panel);
                 {
-                    // Bloom (OpenBL's): capture runs draw without it, as
-                    // their shots were made, unless given --bloom.
+                    // Bloom and ambient occlusion (OpenBL's): capture runs
+                    // draw without them, as their shots were made, unless
+                    // given --bloom or --ao.
                     game::Settings drawn = settings;
                     drawn.bloom = options.bloom ? *options.bloom
                                                 : !(options.screenshot || options.shots) && settings.bloom;
+                    drawn.ambient_occlusion = options.occlusion ? *options.occlusion
+                                                                : !(options.screenshot || options.shots) &&
+                                                                      settings.ambient_occlusion;
                     scene->set_options(drawn);
                 }
                 if (map_frame) {

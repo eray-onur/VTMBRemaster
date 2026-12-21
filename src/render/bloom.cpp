@@ -44,13 +44,14 @@ Bloom::Bloom(rhi::Device& device) : device_(device) {
 
 Bloom::~Bloom() = default;
 
-const rhi::RenderTarget& Bloom::scene() {
+const rhi::RenderTarget& Bloom::scene(bool sampled_depth) {
     const std::uint32_t w = device_.frame_width(), h = device_.frame_height(), samples = device_.msaa();
     if (!scene_ || scene_->texture().desc().width != w || scene_->texture().desc().height != h ||
-        scene_samples_ != samples) {
+        scene_samples_ != samples || scene_sampled_depth_ != sampled_depth) {
         groups_.clear();
-        scene_ = device_.create_render_target(w, h, samples);
+        scene_ = device_.create_render_target(w, h, samples, sampled_depth);
         scene_samples_ = samples;
+        scene_sampled_depth_ = sampled_depth;
     }
     return *scene_;
 }
