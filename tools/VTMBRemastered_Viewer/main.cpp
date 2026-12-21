@@ -4144,11 +4144,23 @@ private:
         }
         render::PropDrawSettings prop_settings{settings_.light_scale, settings_.fullbright, &materials_->params()};
         // The 3D skybox: its area seen from the sky camera plus the eye / scale,
-        // same orientation, with its own fog; then the depth is cleared so the
-        // world draws over it.
+        // same orientation, with its own fog. As client.dll's
+        // CViewRender::Draw3dSkyboxworld (0x1019d600) has it, its near and far
+        // planes are the view's divided by the scale, so its depths are those
+        // of the world it stands for (P[3][2] / scale: the same depth as at
+        // scale times the distance), and the depth is kept: the caller
+        // (0x1019de3f) clears neither colour nor depth after it. The world is
+        // drawn over it only where nearer than the skybox's scaled-up scenery,
+        // so world faces past it (hw_hub_1's dark wall behind the alley's
+        // nodraw brush, face 9255) stay hidden behind the skybox's copy.
+        // The water views clip the world with an oblique projection whose
+        // depths are not the skybox's: there the depth is cleared after it.
         if (const auto& sky = world_->sky_camera(); sky && v.sky) {
             const glm::vec3 sky_eye = glm::vec3(sky->origin[0], sky->origin[1], sky->origin[2]) + eye / sky->scale;
-            const auto sm = to_array(projection * glm::mat4(glm::mat3(view)) * glm::translate(glm::mat4(1.0f), -sky_eye));
+            glm::mat4 sky_projection = projection;
+            sky_projection[3][2] /= sky->scale;
+            const auto sm =
+                to_array(sky_projection * glm::mat4(glm::mat3(view)) * glm::translate(glm::mat4(1.0f), -sky_eye));
             settings_.camera_position = {sky_eye.x, sky_eye.y, sky_eye.z};
             settings_.skybox = true;
             settings_.dynamic_lights = nullptr;
@@ -4174,7 +4186,9 @@ private:
                 ropes_->draw_opaque(cmd, sm, {sky_eye.x, sky_eye.y, sky_eye.z}, sky_fog, true);
             }
             draw_translucent(cmd, sm, to_array(view), sky_eye, sky_fog, true, sky->scale, prop_settings, nullptr);
-            cmd.clear_depth();
+            if (v.clip_projection != v.projection) {
+                cmd.clear_depth();
+            }
             settings_.skybox = false;
             prop_settings.skybox = false;
         }
