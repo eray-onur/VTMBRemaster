@@ -1,5 +1,9 @@
 #include "openbl/sim/ranged.hpp"
 
+#include "openbl/sim/collision.hpp"
+#include "openbl/sim/entity.hpp"
+#include "openbl/sim/world.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -244,6 +248,32 @@ std::array<float, 3> spread_direction(const std::array<float, 3>& forward, const
         d[k] = forward[k] + x * spread * right[k] + y * spread * up[k];
     }
     return d;
+}
+
+bool shootable_prop(const Entity& e) {
+    // The classes over CBreakableProp (their RTTI: CDynamicProp,
+    // CPhysicsProp, CPropDestructable). prop_switch is a CBaseProp alone,
+    // so the three switches marked so (sp_tutorial_1's among them) are not
+    // targets, nor is hw_netcafe_1's marked prop_ragdoll.
+    const std::string_view cls = e.classname();
+    const bool breakable = cls == "prop_dynamic" || cls == "dynamic_prop" || cls == "prop_physics" ||
+                           cls == "prop_destructable";
+    return breakable && !e.removed() && (e.spawnflags() & 0x2000) != 0;
+}
+
+EntityId gun_target(const World& world, EntityId shooter, const std::array<float, 3>& eye,
+                    const std::array<float, 3>& dir) {
+    constexpr float kReach = 4096.0f;
+    const formats::Vec3 end{eye[0] + dir[0] * kReach, eye[1] + dir[1] * kReach, eye[2] + dir[2] * kReach};
+    const Trace t = world.trace(eye, end, {0, 0, 0}, {0, 0, 0}, contents::Shot, shooter);
+    if (t.fraction >= 1.0f || t.entity < 0) {
+        return kNoEntity;
+    }
+    const auto id = static_cast<EntityId>(t.entity);
+    const Entity* e = world.entity(id);
+    // (The original also refuses a combat character, +0x9c; none of these
+    // classes is one.)
+    return e && shootable_prop(*e) ? id : kNoEntity;
 }
 
 } // namespace openbl::sim

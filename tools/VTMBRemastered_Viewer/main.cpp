@@ -1963,22 +1963,28 @@ public:
         }
         camera.punch_pitch = -punch_.pitch(); // Source's pitch is down positive.
         // The crosshair's IFF (docs/UI.md#crosshair; the player's target
-        // info, vampire.dll 0x10174580): a living character looked at
-        // within use reach is a foe (2) when it hates the player
-        // (IRelationType D_HT), a friend (1) when it likes them (D_LI),
-        // otherwise neither (3, grey); nothing looked at, 0. The original
-        // also counts a friend any NPC holding a handle at +0x647c (not
-        // yet identified). The reach is *OpenBL's*: use's, 96 units.
+        // info, vampire.dll 0x10174580): a living character it targets is a
+        // foe (2) when it hates the player (IRelationType D_HT), a friend
+        // (1) when it likes them (D_LI), otherwise neither (3, grey);
+        // nothing, 0. With a gun the target is the NPC a shot along the aim
+        // meets within 4000 units (MASK_SHOT; the weapon's slot 0x474,
+        // 0x10255430, asked when the use finders find nothing: the talkers
+        // they find hide the crosshair anyway). The original also counts a
+        // friend any NPC holding a handle at +0x647c (not yet identified).
+        // The gun's own target, a shootable prop, beside it (sim::gun_target:
+        // Interactive_Crosshair).
         target_iff_ = 0;
+        gun_target_ = sim::kNoEntity;
         if (gun_ready_) {
             const float ty = glm::radians(camera.yaw + camera.punch_yaw);
             const float tp = glm::radians(camera.pitch + camera.punch_pitch);
             const formats::Vec3 eye = player.eye();
-            constexpr float kLook = 96.0f;
-            const formats::Vec3 end{eye[0] + std::cos(tp) * std::cos(ty) * kLook,
-                                    eye[1] + std::cos(tp) * std::sin(ty) * kLook, eye[2] + std::sin(tp) * kLook};
-            const sim::Trace look = simulation_->trace(
-                eye, end, {0, 0, 0}, {0, 0, 0}, sim::contents::Solid | sim::contents::Monster, player.id());
+            const formats::Vec3 aim{std::cos(tp) * std::cos(ty), std::cos(tp) * std::sin(ty), std::sin(tp)};
+            constexpr float kLook = 4000.0f;
+            const formats::Vec3 end{eye[0] + aim[0] * kLook, eye[1] + aim[1] * kLook, eye[2] + aim[2] * kLook};
+            gun_target_ = sim::gun_target(*simulation_, player.id(), eye, aim);
+            const sim::Trace look =
+                simulation_->trace(eye, end, {0, 0, 0}, {0, 0, 0}, sim::contents::Shot, player.id());
             const auto id = static_cast<sim::EntityId>(look.entity);
             const sim::Entity* e = look.entity >= 0 ? simulation_->entity(id) : nullptr;
             const sim::Character* who = e && sim::npc_character_class(e->classname()) ? simulation_->character(id) : nullptr;
@@ -9032,6 +9038,7 @@ private:
     sim::ScopeSway scope_sway_;
     float unzoomed_fov_ = 0, unzoomed_dpp_ = 0;
     int target_iff_ = 0; // The crosshair's m_targetIFF (ui::Hud::Crosshair::iff).
+    sim::EntityId gun_target_ = sim::kNoEntity; // The gun's m_hEntTgt (ui::Hud::Crosshair::interactive).
     // The readied gun's Ammo_Cost (rounds a shot takes) and Ammo_Fired
     // (pellets a shot fires).
     int gun_cost_ = 1, gun_pellets_ = 1;
@@ -9190,6 +9197,9 @@ public:
             c.size = accuracy_.shown();
             c.zoomed = zoom_fov() > 0;
             c.iff = target_iff_;
+            if (gun_target_ != sim::kNoEntity) {
+                c.interactive = d.crosshair_interactive;
+            }
         }
         return c;
     }
@@ -14262,9 +14272,12 @@ int run(const Options& options) {
                         // The holstered ring lit with the use target straight
                         // under the view (client.dll 0x1005e720: a trace of
                         // 160 units from the view, every content, that hits
-                        // the target itself).
+                        // the target itself). Only something that can be used:
+                        // the target info's target is what the use finders
+                        // find, where World::use_target answers with whatever
+                        // its line meets first (an enemy, a crate).
                         ui::Hud::Crosshair ch = scene->crosshair();
-                        if (target != sim::kNoEntity && world.player()) {
+                        if (target != sim::kNoEntity && world.player() && world.use_icon(target)) {
                             const glm::vec3 to = camera.position + f * 160.0f;
                             const sim::Trace aim = world.trace(
                                 {camera.position.x, camera.position.y, camera.position.z}, {to.x, to.y, to.z}, {0, 0, 0},

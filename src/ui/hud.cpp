@@ -675,15 +675,20 @@ void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target, doub
     // of 255; the art is additive): green at a friend, red at a foe, else
     // grey. Zoomed, or spread 5 or less: Crosshair_Zero alone; else
     // Crosshair_X with four Crosshair_UP about it, pushed out by the spread.
+    // A shootable prop aimed at puts Interactive_Crosshair, the red target,
+    // in the middle's place (0x10064456), tinted as the rest: its art is
+    // red, so it shows red over the grey of a prop.
     const float half = 127.0f / 255.0f;
     const render::UiColor tint = crosshair_.iff == 1   ? render::UiColor{0.0f, half, 0.0f, 1.0f}
                                  : crosshair_.iff == 2 ? render::UiColor{half, 0.0f, 0.0f, 1.0f}
                                                        : render::UiColor{half, half, half, 1.0f};
-    if (crosshair_.zoomed || crosshair_.size <= 5) {
-        middle(crosshair_.zero, tint);
+    const bool alone = crosshair_.zoomed || crosshair_.size <= 5;
+    const std::string& centre =
+        !crosshair_.interactive.empty() ? crosshair_.interactive : alone ? crosshair_.zero : crosshair_.middle;
+    middle(centre, tint);
+    if (alone) {
         return;
     }
-    middle(crosshair_.middle, tint);
     const auto piece = scaled(crosshair_.piece);
     if (!piece) {
         return;

@@ -8,6 +8,7 @@
 // scales.
 
 #include "openbl/formats/vdata.hpp"
+#include "openbl/sim/script_host.hpp"
 
 #include <array>
 #include <string_view>
@@ -139,5 +140,20 @@ std::string_view knockback_activity(ShotKnockback k);
 // as the original's.
 std::array<float, 3> spread_direction(const std::array<float, 3>& forward, const std::array<float, 3>& right,
                                       const std::array<float, 3>& up, float spread, std::mt19937& rng);
+
+class Entity;
+class World;
+
+// The gun's target, its m_hEntTgt (docs/UI.md#crosshair), for which the
+// crosshair shows Interactive_Crosshair: every ranged weapon asks it each
+// frame from its buttons' handling (0x10253f41, through 0x1023a210, its slot
+// 0x494: 0x10239f70). A shot's trace along the aim, 4096 units (MASK_SHOT),
+// that meets a breakable prop (CBreakableProp: prop_dynamic, prop_physics,
+// prop_destructable; not a character) with spawnflag 0x2000 (m_spawnflags,
+// +0x204, bit 13): the props a map means to be shot, as ch_fulab_1's gas
+// tanks or the Society's laser emitters. kNoEntity otherwise.
+bool shootable_prop(const Entity& e);
+EntityId gun_target(const World& world, EntityId shooter, const std::array<float, 3>& eye,
+                    const std::array<float, 3>& dir);
 
 } // namespace openbl::sim

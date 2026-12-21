@@ -111,8 +111,9 @@ public:
         std::string sprite;   // A sprite crosshair; empty: none (unless `accuracy`).
         // Its "crosshair2" (item_w_unarmed's green unarmed_lit), drawn in
         // its place while lit (client.dll 0x1009bb81): `aimed` (the use
-        // target under a 160-unit trace along the view, 0x1005e720), or a
-        // use icon of Use_Bomb, dance_male or dance_female (0x1005e974).
+        // target, something that can be used, under a 160-unit trace along
+        // the view, 0x1005e720), or a use icon of Use_Bomb, dance_male or
+        // dance_female (0x1005e974).
         std::string lit;
         bool aimed = false;
         // The server's m_bDrawCrosshair cleared (vampire.dll 0x10174a89):
@@ -123,6 +124,11 @@ public:
         // Its sprites: Crosshair_X (the middle), Crosshair_UP (the four
         // pieces), Crosshair_Zero (the middle alone).
         std::string middle, piece, zero;
+        // Interactive_Crosshair (the red target, hud/crosshairs/
+        // crosshair_interactive): drawn in place of the middle, whichever
+        // it is, while the gun has a target (sim::gun_target; client.dll
+        // 0x10064456). Empty: none.
+        std::string interactive;
         int size = 0;          // m_iCurrentRangedAccuracy, 0 to 99 (sim::RangedAccuracy::shown).
         bool zoomed = false;   // The fov under default_fov: the middle alone.
         // m_targetIFF: what the character the player looks at thinks of

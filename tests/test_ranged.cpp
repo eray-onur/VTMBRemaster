@@ -1,9 +1,13 @@
 #include "openbl/anim/animation.hpp"
+#include "openbl/formats/bsp.hpp"
 #include "openbl/formats/mdl.hpp"
+#include "openbl/game/session.hpp"
 #include "openbl/game/weapon_stances.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/player.hpp"
 #include "openbl/sim/ranged.hpp"
+#include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
 
@@ -465,4 +469,56 @@ TEST_CASE("Throwing stars: the cut weapon readied and thrown as a gun, on the mo
     CHECK(game::player_weapon_activities("item_w_throwing_star", "ACT_AIM").front() == "ACT_AIM_THROWING_STAR");
     CHECK(game::player_weapon_activities("item_w_throwing_star", "ACT_RANGE_ATTACK1_LAYER").front() ==
           "ACT_RANGE_ATTACK_LAYER_THROWING_STAR");
+}
+
+TEST_CASE("Crosshair: the props a gun's interactive crosshair takes, by their class and spawnflag 0x2000") {
+    formats::BspFile bsp;
+    bsp.entity_pairs = formats::parse_bsp_entity_pairs(R"MAP(
+{ "classname" "worldspawn" }
+{ "classname" "prop_destructable" "targetname" "tank" "model" "models/tank.mdl" "spawnflags" "8192" }
+{ "classname" "prop_dynamic" "targetname" "emitter" "model" "models/emitter.mdl" "spawnflags" "8448" }
+{ "classname" "prop_physics" "targetname" "can" "model" "models/can.mdl" "spawnflags" "8192" }
+{ "classname" "prop_destructable" "targetname" "extinguisher" "model" "models/fire.mdl" "spawnflags" "0" }
+{ "classname" "prop_switch" "targetname" "switch" "model" "models/switch.mdl" "spawnflags" "8192" }
+)MAP");
+    sim::World world(bsp);
+    world.start();
+    const auto shootable = [&](std::string_view name) {
+        return sim::shootable_prop(*world.entity(world.find_by_name(name).front()));
+    };
+    CHECK(shootable("tank"));
+    CHECK(shootable("emitter"));
+    CHECK(shootable("can"));
+    CHECK_FALSE(shootable("extinguisher")); // Not marked.
+    CHECK_FALSE(shootable("switch"));       // A CBaseProp, not a CBreakableProp.
+}
+
+TEST_CASE("Crosshair integration: a gun's target is a gas tank of the Fu Syndicate lab, not the floor") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("ch_fulab_1");
+    sim::World& world = session.world();
+    sim::Player& player = world.spawn_player();
+    session.advance(0.5);
+    const auto found = world.find_by_name("tank_1");
+    REQUIRE(found.size() == 1);
+    const sim::EntityId tank = found.front();
+    CHECK(sim::shootable_prop(*world.entity(tank)));
+    // tank_1 stands against the room's east wall at (1872.81, 1464, 236),
+    // behind something low; looked at from 140 units west, 32 over its
+    // foot, at 44 over it (its model is 54 high).
+    const std::array<float, 3> eye{1732.81f, 1464.0f, 268.0f};
+    std::array<float, 3> aim{140.0f, 0.0f, 12.0f};
+    const float length = std::sqrt(aim[0] * aim[0] + aim[2] * aim[2]);
+    aim = {aim[0] / length, 0.0f, aim[2] / length};
+    CHECK(sim::gun_target(world, player.id(), eye, aim) == tank);
+    CHECK(sim::gun_target(world, player.id(), eye, {0.0f, 0.0f, -1.0f}) == sim::kNoEntity);
+    // Broken (it explodes), it is no target.
+    world.fire_input(tank, "Break", {}, sim::kNoEntity, sim::kNoEntity);
+    session.advance(0.5);
+    CHECK(sim::gun_target(world, player.id(), eye, aim) != tank);
 }
