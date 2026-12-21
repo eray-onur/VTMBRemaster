@@ -33,6 +33,7 @@ Switches, buttons, the props maps animate, the ornaments NPCs hold, radios, and 
   - A sequence that does not loop fires `OnAnimationDone` at the first tenth of a second past its end, and the prop holds its last frame.
   - One that loops never fires it.
   - A name the model lacks does nothing (`hw_luckystar_1`'s werewolf is sent `dance01`; its model has `dance`).
+- A loaded original save puts each prop back in the sequence it was saved in, as far through it ([saves](../formats/saves.md#loading-a-save)).
 - Bloodlines has no `DefaultAnim`, `SetDefaultAnimation` or `prop_dynamic_override`. `demo_sequence` is an editor key the game does not read.
 
 ### Breaking

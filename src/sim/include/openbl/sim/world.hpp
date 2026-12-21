@@ -470,6 +470,12 @@ public:
     // without files, or if the model has no such sequence. "#0" is its
     // first sequence, whatever its label (the renderer's too).
     std::optional<float> sequence_seconds(std::string_view model, std::string_view label) const;
+    // The label (lowercase) of a model's sequence by its index, as the
+    // original numbers them (CBaseAnimating's m_nSequence, as saves keep
+    // it): the model's own sequences, then its includes', depth first, a
+    // label already numbered given none again. nullopt past the last, or
+    // without files.
+    std::optional<std::string> sequence_label(std::string_view model, int index) const;
     bool sequence_loops(std::string_view model, std::string_view label) const;
     // A screen shake (env_shake) for the client to play (docs/scripting/effects.md#shakes):
     // those asked for until taken.

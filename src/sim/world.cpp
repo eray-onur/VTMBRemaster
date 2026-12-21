@@ -3554,6 +3554,38 @@ const World::ModelSequence* World::model_sequence(std::string_view model, std::s
     return found == it->second.end() ? nullptr : &found->second;
 }
 
+std::optional<std::string> World::sequence_label(std::string_view model, int index) const {
+    if (index < 0) {
+        return std::nullopt;
+    }
+    // The order model_sequence walks them in.
+    std::vector<std::string> stack{formats::normalize_game_path(model)}, seen, labels;
+    while (!stack.empty() && seen.size() < 64) {
+        const std::string at = stack.back();
+        stack.pop_back();
+        if (std::find(seen.begin(), seen.end(), at) != seen.end()) {
+            continue;
+        }
+        seen.push_back(at);
+        const auto file = model_file(at);
+        if (!file) {
+            continue;
+        }
+        for (const auto& [name, sequence] : file->sequences) {
+            if (std::find(labels.begin(), labels.end(), name) == labels.end()) {
+                labels.push_back(name);
+                if (labels.size() > static_cast<std::size_t>(index)) {
+                    return labels.back();
+                }
+            }
+        }
+        for (auto inc = file->includes.rbegin(); inc != file->includes.rend(); ++inc) {
+            stack.push_back(*inc);
+        }
+    }
+    return std::nullopt;
+}
+
 std::optional<float> World::sequence_seconds(std::string_view model, std::string_view label) const {
     const ModelSequence* s = model_sequence(model, label);
     return s ? std::optional(s->seconds) : std::nullopt;

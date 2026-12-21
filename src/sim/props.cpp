@@ -3,6 +3,7 @@
 // (vtable 0x104862fc), CPropButton (0x10489724) and CDynamicProp.
 
 #include "classes.hpp"
+#include "openbl/formats/path.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/filters.hpp"
 #include "openbl/sim/player.hpp"
@@ -371,6 +372,36 @@ public:
         } else if (std::exchange(playing_, false)) {
             fire_output(world, "OnAnimationDone", id());
         }
+    }
+    // An original save's sequence (m_nSequence, the model's index; left out
+    // for the first) and how far through it (m_flCycle, 0 to 1): what an
+    // input set it playing before the save, which the map does not do again
+    // (sp_theatre's stakes at sire_post, the Giovanni yard's truck shut).
+    // One that ends and had not got there plays on to its end, then
+    // OnAnimationDone; none is begun again (no OnAnimationBegun). One the
+    // map has it in already is left as it goes.
+    void restore(World& world, const SavedFields& saved) override {
+        Entity::restore(world, saved);
+        const int index = saved_int(saved, "m_nSequence", -1);
+        if (index < 0) {
+            return;
+        }
+        const std::string model(value("model"));
+        if (const auto it = saved.find("m_ModelName");
+            it != saved.end() && formats::normalize_game_path(it->second->as_string()) != formats::normalize_game_path(model)) {
+            return; // Another model set by script: not followed.
+        }
+        const auto label = world.sequence_label(model, index);
+        if (!label || (animation() && iequals(animation()->sequence, *label))) {
+            return;
+        }
+        const float seconds = world.sequence_seconds(model, *label).value_or(0.0f);
+        const bool loops = world.sequence_loops(model, *label);
+        const float cycle = std::clamp(saved_float(saved, "m_flCycle"), 0.0f, 1.0f);
+        set_animation(world, Animation{*label, world.time() - static_cast<double>(cycle * seconds), seconds, {}, loops});
+        starting_ = false;
+        playing_ = !loops && cycle < 1.0f && seconds > 0;
+        set_next_think(playing_ ? std::optional(world.time() + played_after(seconds * (1.0f - cycle))) : std::nullopt);
     }
     void save_state(formats::KvNode& out) const override {
         Entity::save_state(out);

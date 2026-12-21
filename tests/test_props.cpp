@@ -10,7 +10,9 @@
 
 #include <doctest/doctest.h>
 
+#include <cctype>
 #include <cmath>
+#include <cstring>
 #include <map>
 #include <string>
 
@@ -1045,4 +1047,88 @@ TEST_CASE("Props integration: Zhao's crates break by stages under fire, and at t
     formats::KvNode saved;
     world.entity(cover)->save_state(saved);
     CHECK(formats::number_of(saved, "damage_level") == 3);
+}
+
+TEST_CASE("Props integration: an original save's prop sequence, by the model's index, as far through as saved") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    formats::BspFile bsp;
+    bsp.entity_pairs = formats::parse_bsp_entity_pairs(R"({
+"classname" "prop_dynamic"
+"targetname" "stake"
+"model" "models/cinematic/Santa_Monica/Haven/Cin_Stake.mdl"
+"OnAnimationBegun" "begun,Trigger,,0,-1"
+"OnAnimationDone" "done,Trigger,,0,-1"
+})");
+    sim::World world(bsp);
+    std::map<std::string, int, std::less<>> sent;
+    world.set_trace([&](const sim::TraceEntry& t) {
+        if (!t.script) {
+            ++sent[std::string(t.target)];
+        }
+    });
+    world.set_files(&fs);
+    world.start();
+    const std::string stake = "models/cinematic/Santa_Monica/Haven/Cin_Stake.mdl";
+    const auto lower = [](std::string s) {
+        for (char& c : s) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        return s;
+    };
+    // Its own sequences in their order (no includes): idle01, pc_pre, pc_post,
+    // sire_pre, sire_fly, sire_post, pc_post_female.
+    CHECK(world.sequence_label(stake, 0) == "idle01");
+    CHECK(world.sequence_label(stake, 5) == "sire_post");
+    CHECK(world.sequence_label(stake, 6) == "pc_post_female");
+    CHECK_FALSE(world.sequence_label(stake, 7));
+    CHECK_FALSE(world.sequence_label(stake, -1));
+    // A body's: its own, then its includes' (a label already numbered not
+    // again).
+    const std::string body = "models/character/pc/male/brujah/armor0/brujah_male_armor_0.mdl";
+    const auto file = fs.model(body);
+    REQUIRE(file);
+    REQUIRE_FALSE(file->include_models.empty());
+    const auto first = fs.model(file->include_models.front());
+    REQUIRE(first);
+    REQUIRE_FALSE(first->sequences.empty());
+    const int own = static_cast<int>(file->sequences.size());
+    if (own > 0) {
+        CHECK(world.sequence_label(body, 0) == lower(file->sequences.front().label));
+    }
+    bool repeated = false;
+    for (const auto& s : file->sequences) {
+        repeated = repeated || formats::iequals(s.label, first->sequences.front().label);
+    }
+    if (!repeated) {
+        CHECK(world.sequence_label(body, own) == lower(first->sequences.front().label));
+    }
+
+    // Saved halfway through sire_post (m_nSequence 5, m_flCycle 0.5): in it,
+    // begun half its length ago, not begun again; done at its end.
+    sim::Entity& prop = *world.entity(world.find_by_name("stake").front());
+    const float seconds = world.sequence_seconds(stake, "sire_post").value_or(0);
+    REQUIRE(seconds > 0.2f);
+    std::vector<formats::SaveRecord> records(2);
+    records[0].name = "m_nSequence";
+    records[1].name = "m_flCycle";
+    const std::int32_t index = 5;
+    const float cycle = 0.5f;
+    records[0].data.resize(4);
+    records[1].data.resize(4);
+    std::memcpy(records[0].data.data(), &index, 4);
+    std::memcpy(records[1].data.data(), &cycle, 4);
+    const sim::SavedFields saved{{"m_nSequence", &records[0]}, {"m_flCycle", &records[1]}};
+    prop.restore(world, saved);
+    REQUIRE(prop.animation());
+    CHECK(prop.animation()->sequence == "sire_post");
+    CHECK(world.time() - prop.animation()->started == doctest::Approx(seconds * 0.5));
+    world.advance(seconds * 0.5 - 0.15);
+    CHECK(sent["done"] == 0);
+    world.advance(0.3);
+    CHECK(sent["done"] == 1);
+    CHECK(sent["begun"] == 0);
 }

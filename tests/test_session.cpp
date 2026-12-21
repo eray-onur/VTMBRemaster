@@ -688,6 +688,15 @@ TEST_CASE("Session: loading the original's saves") {
         std::vector<std::pair<std::string, int>> quests; // Titles with their idxState.
         std::map<std::string, int> quest_orders;          // Titles with their iOrder.
         std::map<std::string, int> magazines;             // The player's guns' rounds.
+        std::vector<std::int32_t> spare;                  // m_iAmmo: rounds carried by ammo type.
+        std::map<std::string, int> ammo_types;            // The player's guns' (m_iAmmoTypes' first).
+        // prop_dynamics in a sequence (m_nSequence): name, model, index, cycle.
+        struct Posed {
+            std::string name, model;
+            int index = 0;
+            float cycle = 0;
+        };
+        std::vector<Posed> posed;
         std::int32_t player_id = -1;
         std::size_t events = 0;      // PEvents with a target and input, or a statement.
         std::set<std::string> other_maps; // The other maps the save holds.
@@ -749,6 +758,12 @@ TEST_CASE("Session: loading the original's saves") {
                             money = *r.as_int();
                         } else if (r.name == "netname") {
                             netname = r.as_string();
+                        } else if (r.name == "m_iAmmo") {
+                            for (std::size_t k = 0; k + 4 <= r.data.size(); k += 4) {
+                                std::int32_t n = 0;
+                                std::memcpy(&n, r.data.data() + k, 4);
+                                spare.push_back(n);
+                            }
                         } else if (r.name == "m_QuestList" && r.data.size() > 4) {
                             has_quests = true;
                             const std::span<const std::byte> list(r.data);
@@ -784,6 +799,18 @@ TEST_CASE("Session: loading the original's saves") {
                 const auto* mags = e.field("m_iMagazineCurAmts");
                 if (e.classname.starts_with("item_") && owner && owner->as_int() == player_id) {
                     owned.insert(e.classname);
+                    if (const auto* types = e.field("m_iAmmoTypes"); types && types->data.size() >= 4) {
+                        std::int32_t type = -1;
+                        std::memcpy(&type, types->data.data(), 4);
+                        if (type >= 0) {
+                            ammo_types[e.classname] = type;
+                        }
+                    }
+                }
+                if (e.classname == "prop_dynamic" && e.field("m_nSequence") && e.field("m_iName") && e.field("m_ModelName")) {
+                    const auto* cycle = e.field("m_flCycle");
+                    posed.push_back({e.field("m_iName")->as_string(), e.field("m_ModelName")->as_string(),
+                                     *e.field("m_nSequence")->as_int(), cycle ? cycle->as_float().value_or(0) : 0.0f});
                 }
                 if (e.classname.starts_with("item_w_") && owner && owner->as_int() == player_id && mags &&
                     mags->data.size() >= 4) {
@@ -855,6 +882,35 @@ TEST_CASE("Session: loading the original's saves") {
             const auto it = player->character()->magazines.find(gun);
             REQUIRE(it != player->character()->magazines.end());
             CHECK(it->second == rounds);
+        }
+        // The rounds carried for each gun: m_iAmmo by its ammo type (one
+        // spare .38 round in the unpatched game's autosave01).
+        for (const auto& [gun, type] : ammo_types) {
+            CAPTURE(gun);
+            const int want = static_cast<std::size_t>(type) < spare.size() ? spare[static_cast<std::size_t>(type)] : 0;
+            const auto it = player->character()->ammo.find(gun);
+            CHECK((it == player->character()->ammo.end() ? 0 : it->second) == want);
+        }
+        // The props an input set in a sequence before the save, in it again,
+        // as far through as saved (sp_theatre's stakes at sire_post).
+        for (const Posed& p : posed) {
+            const auto ids = session.world().find_by_name(p.name);
+            if (ids.size() != 1) {
+                continue; // Several of a name: which is which is not asked here.
+            }
+            const sim::Entity* e = session.world().entity(ids.front());
+            const auto label = session.world().sequence_label(p.model, p.index);
+            if (!e || !label || e->classname() != "prop_dynamic") {
+                continue;
+            }
+            CAPTURE(p.name);
+            REQUIRE(e->animation());
+            CHECK(formats::iequals(e->animation()->sequence, *label));
+            const float seconds = e->animation()->seconds;
+            if (seconds > 0 && !e->animation()->loops) {
+                CHECK(session.world().time() - e->animation()->started ==
+                      doctest::Approx(p.cycle * seconds).epsilon(0.001));
+            }
         }
         // What the player carries (the wallet and the keyring past the
         // tutorial's first minute).
