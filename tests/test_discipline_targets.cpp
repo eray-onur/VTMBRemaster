@@ -3,6 +3,7 @@
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_combat.hpp"
 #include "openbl/game/npc_reactions.hpp"
+#include "openbl/game/player_view.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/damage.hpp"
@@ -998,4 +999,35 @@ TEST_CASE("Tutorial integration: a level 1 Dominate sets the lesson's flag throu
     CHECK(flag("cDominate1") == "1");
     CHECK(flag("cDominate2") == "0");
     CHECK(flag("cThaumaturgy1") == "0");
+}
+
+TEST_CASE("Auspex's focus: the insight amount eases as client.dll's GetInsightAmount, and shows nothing under 0.1") {
+    game::InsightFocus f;
+    CHECK(f.amount() == 0.0f);
+    CHECK_FALSE(f.target());
+    // Level 5: 255, so toward 0.8, at 0.8 a second.
+    CHECK(game::insight_intensity(5) == 255);
+    CHECK(game::insight_intensity(1) == 51);
+    CHECK(game::insight_intensity(9) == 255);
+    f.update(7u, 255, 0.1f);
+    CHECK(f.amount() == doctest::Approx(0.0f)); // 0.08: under the floor.
+    CHECK(f.target() == 7u);
+    f.update(7u, 255, 0.1f);
+    CHECK(f.amount() == doctest::Approx(0.16f));
+    f.update(7u, 255, 5.0f);
+    CHECK(f.amount() == doctest::Approx(0.8f)); // Never past it.
+    // Another looked at: the amount carries on.
+    f.update(9u, 255, 0.1f);
+    CHECK(f.amount() == doctest::Approx(0.8f));
+    CHECK(f.target() == 9u);
+    // No one: the target goes at once, the amount fades.
+    f.update(std::nullopt, 255, 0.5f);
+    CHECK_FALSE(f.target());
+    CHECK(f.amount() == doctest::Approx(0.4f));
+    f.update(std::nullopt, 255, 0.4f);
+    CHECK(f.amount() == 0.0f); // 0.08.
+    // Level 1 eases to 0.16.
+    game::InsightFocus low;
+    low.update(3u, game::insight_intensity(1), 2.0f);
+    CHECK(low.amount() == doctest::Approx(0.16f));
 }

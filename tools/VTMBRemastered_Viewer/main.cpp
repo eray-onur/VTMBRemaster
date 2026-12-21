@@ -1172,6 +1172,8 @@ public:
         slow_effects_.clear();
         projectile_models_.clear(); // (The prop renderer is the new map's.)
         obfuscate_was_on_ = false;
+        insight_ = {};
+        insight_body_.reset();
         // (The creations' model events: game::Tzimisce and
         // game::TzimisceHeadClaw watch the map's anew.)
         npc_actions_.unwatch_events();
@@ -2954,6 +2956,27 @@ public:
                               ? sim::find_discipline_target(*simulation_, player, -camera.pitch, camera.yaw,
                                                             aim_power_->range)
                               : sim::kNoEntity;
+            // Auspex's focus (game::InsightFocus;
+            // docs/scripting/disciplines.md#auspex-focus): *OpenBL's* target
+            // for the original's insight drawing, the character under the
+            // crosshair within the aura's reach, while Auspex's aura shows.
+            {
+                const sim::AuraSight sight = sim::aura_sight(*c);
+                std::optional<std::uint32_t> focus;
+                if (sight.kind == sim::AuraSight::Kind::Aura) {
+                    const sim::EntityId seen =
+                        sim::find_discipline_target(*simulation_, player, -camera.pitch, camera.yaw, sight.radius);
+                    if (seen != sim::kNoEntity) {
+                        focus = seen;
+                    }
+                }
+                if (focus && focus != insight_.target()) {
+                    if (const sim::Entity* seen = simulation_->entity(*focus)) {
+                        std::cout << "auspex: looks at " << seen->targetname() << " (" << seen->classname() << ")\n";
+                    }
+                }
+                insight_.update(focus, game::insight_intensity(c->current("Active_Auspex")), dt);
+            }
             if (command_pressed(input, "vdiscipline_endall")) {
                 sim::end_all_disciplines(*c);
             }
@@ -3587,6 +3610,23 @@ public:
                 }
             }
             fortitude_struck_ = std::move(hard);
+            // Auspex's focus: the one looked at drawn again in
+            // highlights/insight at a quarter of the amount
+            // (CViewRender::DrawInsightModel, 0x1019fb50: ForcedMaterialOverride,
+            // SetBlend), not while Celerity's trail is on (+0x1074). A
+            // Fortitude flash has the body first.
+            std::optional<sim::EntityId> focus;
+            if (sheet && trail <= 0 && insight_.amount() > 0.0f && insight_.target() &&
+                !fortitude_struck_.contains(*insight_.target())) {
+                focus = *insight_.target();
+            }
+            if (insight_body_ && insight_body_ != focus && !fortitude_struck_.contains(*insight_body_)) {
+                characters_->set_material_override(body(*insight_body_), {});
+            }
+            if (focus) {
+                characters_->set_material_override(body(*focus), "highlights/insight", insight_.amount() * 0.25f);
+            }
+            insight_body_ = focus;
         }
         // The beams shown (env_beam's, and the guns' tracers): the same in
         // every view of the frame.
@@ -3610,6 +3650,7 @@ public:
         record_.panel = panel_;
         record_.trail = trail;
         record_.hidden = hidden;
+        record_.insight = sheet ? insight_.amount() : 0.0f;
         record_.shielded = shielded;
         record_.body_cover = body_cover_;
         record_.red = red_vision();
@@ -3684,7 +3725,8 @@ public:
         // Refracting particles (Obfuscate's broken cover:
         // docs/PARTICLES.md#refracting) need the frame's copy too; whether
         // there are any is known once a view is drawn, so the frame after.
-        if (r.trail > 0 || r.hidden > 0.0f || r.shielded || !r.shielded_npcs.empty() || particles_refracting_ || r.red) {
+        if (r.trail > 0 || r.hidden > 0.0f || r.shielded || r.insight > 0.0f || !r.shielded_npcs.empty() ||
+            particles_refracting_ || r.red) {
             if (!feedback_) {
                 feedback_ = std::make_unique<render::ScreenFeedback>(device_);
             }
@@ -3744,6 +3786,11 @@ public:
                 feedback_->combine(cmd, 0.0f, 0.6f * r.hidden, 0.002f, overlay_mask("obfuscate_overlay"));
             } else if (r.shielded) {
                 feedback_->combine(cmd, 0.0f, 0.6f, 0.002f, overlay_mask("bloodshield_overlay"));
+            } else if (r.trail == 0 && r.insight > 0.0f) {
+                // Auspex's focus (CViewRender::DrawInsightBlur, 0x1019fa30):
+                // effects/insight_blur at the amount (at most 0.99), blurred
+                // by 0.004, after Blood Shield's in the original's order.
+                feedback_->combine(cmd, 0.0f, std::min(r.insight, 0.99f), 0.004f);
             } else if (r.trail == 0) {
                 feedback_->combine(cmd, 0.0f, 0.0f); // Only shielded NPCs or the red: the view as it is.
             } else {
@@ -4089,6 +4136,7 @@ private:
         // behind them (Celerity, Obfuscate, Blood Shield, Fortitude).
         int trail = 0;
         float hidden = 0;
+        float insight = 0; // Auspex's focus: game::InsightFocus::amount().
         bool shielded = false;
         int body_shielded = 0; // The player's body shows Blood Shield's highlight (1), or its brighter one, struck (2).
         std::vector<std::pair<std::int32_t, bool>> shielded_npcs; // NPC bodies under Blood Shield's highlight; struck.
@@ -4260,6 +4308,8 @@ private:
     // screen's overlay follow it), when it was last moved on, and how
     // strongly its highlight goes over the body drawn this frame.
     game::ObfuscateLook obfuscate_look_;
+    game::InsightFocus insight_;                   // Auspex's focus.
+    std::optional<sim::EntityId> insight_body_;    // The body drawn in highlights/insight.
     float obfuscate_look_time_ = 0.0f;
     float body_cover_ = 0.0f;
     // The main view last drawn held refracting particles.

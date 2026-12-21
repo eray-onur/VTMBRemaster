@@ -253,6 +253,18 @@ float ObfuscateLook::hidden() const {
     return 1.0f - std::clamp((alpha_ - low) / (255.0f - low), 0.0f, 1.0f);
 }
 
+void InsightFocus::update(std::optional<std::uint32_t> target, int intensity, float seconds) {
+    target_ = target;
+    const float goal = target ? static_cast<float>(std::clamp(intensity, 0, 255)) / 255.0f * kScale : 0.0f;
+    // 0x100cd9e0: straight toward it, by rate x the frame's time, never past.
+    const float step = kRate * std::max(seconds, 0.0f);
+    amount_ = amount_ < goal ? std::min(amount_ + step, goal) : std::max(amount_ - step, goal);
+}
+
+int insight_intensity(int auspex) {
+    return std::clamp(auspex, 0, 5) * 255 / 5;
+}
+
 int night_vision(int auspex, bool protean, float hidden) {
     const double level = protean ? 5.0 : static_cast<double>(std::clamp(auspex, 0, 5));
     const double senses = std::pow(level, 1.5) * 5.0;

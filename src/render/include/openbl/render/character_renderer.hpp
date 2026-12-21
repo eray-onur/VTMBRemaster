@@ -372,7 +372,10 @@ public:
     // Fortitude's blow, render fx 0x1a, is highlights/Fortitude_Hit_character).
     // `material` is relative to materials/, without extension; empty takes
     // it away. kPlayerBody for the player's. What it holds is not drawn so.
-    void set_material_override(std::int32_t entity, const std::string& material);
+    // `alpha`: its $alpha set to that (the original's AlphaModulate, as
+    // SetBlend gives it); nullopt keeps the material's.
+    void set_material_override(std::int32_t entity, const std::string& material,
+                               std::optional<float> alpha = std::nullopt);
     // Blood Boil's throbbing on map entity `entity`'s body (render fx 29:
     // anim::make_throb, apply_throb), from `start` (the scene time it began);
     // nullopt stops it.
@@ -686,6 +689,7 @@ private:
         float burn_fade = 1.0f;          // burn_fade() at the last update.
         std::optional<Overlay> overlay; // set_overlay.
         const RenderMaterial* forced = nullptr; // set_material_override.
+        std::optional<float> forced_alpha;      // And its $alpha.
         std::optional<float> throb_start;       // set_throb.
         std::optional<anim::Throb> throb;       // Made for its model when it starts.
         // Its animation events: the sequence last looked at and the cycle

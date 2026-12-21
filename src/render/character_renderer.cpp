@@ -175,20 +175,26 @@ void CharacterRenderer::set_shape_change(std::int32_t entity, std::int32_t into,
     }
 }
 
-void CharacterRenderer::set_material_override(std::int32_t entity, const std::string& material) {
+void CharacterRenderer::set_material_override(std::int32_t entity, const std::string& material,
+                                              std::optional<float> alpha) {
     const RenderMaterial* forced = material.empty() ? nullptr : &materials_.material(material);
     if (forced && (forced->missing || forced->skip)) {
         forced = nullptr;
     }
+    if (!forced) {
+        alpha.reset();
+    }
     if (entity == kPlayerBody) {
         if (player_) {
             instances_[player_->instance].forced = forced;
+            instances_[player_->instance].forced_alpha = alpha;
         }
         return;
     }
     for (Instance& inst : instances_) {
         if (inst.entity == entity && !inst.owner) {
             inst.forced = forced;
+            inst.forced_alpha = alpha;
         }
     }
 }
@@ -3399,6 +3405,9 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             MaterialParams p = settings.material_params && index < settings.material_params->size()
                                    ? (*settings.material_params)[index]
                                    : MaterialParams{};
+            if (forced && forced == inst.forced && inst.forced_alpha) {
+                p.color[3] = *inst.forced_alpha; // (set_material_override's alpha.)
+            }
             if (fading) {
                 p.color[3] *= inst.alpha;
             }

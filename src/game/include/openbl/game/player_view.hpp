@@ -195,4 +195,34 @@ private:
 // is (ObfuscateLook::hidden). A whole number, cut short.
 int night_vision(int auspex, bool protean, float hidden);
 
+// Auspex's focus (docs/scripting/disciplines.md#auspex-focus): the client's
+// insight drawing, which the original never sets off, set off by OpenBL.
+// How strongly it shows is client.dll's GetInsightAmount (0x100a7990): once a
+// frame it moves toward intensity / 255 x 0.8 while there is a target, and
+// toward 0 when there is none, at 0.8 a second; under 0.1 it shows nothing.
+// The view is blurred by it, and the target drawn again in
+// highlights/insight at a quarter of it.
+class InsightFocus {
+public:
+    // One frame: whom the player looks at (nullopt: no one) and how intensely
+    // (m_nInsightIntensity, 0 to 255).
+    void update(std::optional<std::uint32_t> target, int intensity, float seconds);
+    // How strongly it shows, 0 to 0.8 (0 under 0.1).
+    float amount() const { return amount_ > kFloor ? amount_ : 0.0f; }
+    // The one drawn again (m_idxInsightTarget): the target now; nullopt as
+    // soon as there is none, while the blur still fades.
+    std::optional<std::uint32_t> target() const { return target_; }
+
+    static constexpr float kScale = 0.8f; // Of intensity / 255 (0x1022e900).
+    static constexpr float kRate = 0.8f;  // A second (0x100cd9e0's rate).
+    static constexpr float kFloor = 0.1f; // Under it, nothing (0x10224050).
+
+private:
+    float amount_ = 0.0f;
+    std::optional<std::uint32_t> target_;
+};
+// *OpenBL's:* the intensity Auspex looks with, by its level (Active_Auspex):
+// a fifth of 255 a level, whole at 5.
+int insight_intensity(int auspex);
+
 } // namespace openbl::game

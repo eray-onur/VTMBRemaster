@@ -135,7 +135,21 @@ While it is in force Auspex shows `D_AuspexCast_Emitter` at the head (a `Bone` e
 
 **The dark made visible.** While Auspex is at work the world's lightmaps are built with night vision, more at each level (5, 14, 25, 40, 55): dark rooms can be read and colours deepen, while characters and props stay as they were ([RENDERING.md](../RENDERING.md#night-vision); OpenBL: `game::night_vision`). Not built until 2026-12-13.
 
-Wits and Perception rise with the levels (the effects above); the `default_fov` changes are `UNUSED_`. The highlight on things worth a look is not Auspex's: it is the inspection glints, stars rising from them by the player's Inspection ([inspection.md](inspection.md)). Unbuilt, and likely unused: the client's insight drawing. What the client does with it is read. `GetInsightAmount` (`0x100a7990`) eases toward the player's `m_nInsightIntensity` / 255 × 0.8 while `m_idxInsightTarget` names an entity. `DrawInsightBlur` (`0x1019fa30`) blurs the view through `effects/insight_blur`, the `ScreenFeedback` overlay ([RENDERING.md](../RENDERING.md#screen-feedback)). `DrawInsightModel` (`0x1019fb50`) draws the target again in `highlights/insight` (additive, self-lit, the `havenrm` envmap) at a quarter of the amount, but not while `m_nMotionTrail` is on. Nothing sets the target: the two fields are `CPlayerLocalData`'s +0x88 and +0x8c (the send table at `0x1018a972`). In `vampire.dll` nothing writes +0x88 by its offset, and +0x8c is only cleared, with the crosshair's target (`0x10174a7c`).
+Wits and Perception rise with the levels (the effects above); the `default_fov` changes are `UNUSED_`. The highlight on things worth a look is not Auspex's: it is the inspection glints, stars rising from them by the player's Inspection ([inspection.md](inspection.md)). ### Auspex focus
+
+The original's client has a whole effect that the game never sets off: the view blurred, and one entity drawn again over it, glowing. Both materials ship (`effects/insight_blur`, a `ScreenFeedback` with `$blur`; `highlights/insight`, additive, self-lit, the `havenrm` envmap). What turns it on are two fields the server sends, `m_idxInsightTarget` and `m_nInsightIntensity` (`CPlayerLocalData`'s +0x8c and +0x88, the send table at `0x1018a972`). In `vampire.dll` nothing writes +0x88 by its offset, and +0x8c is only cleared, with the crosshair's target (`0x10174a7c`). So it is a cut feature, likely meant for what the player looks at.
+
+**OpenBL sets it off with Auspex:** while Auspex's aura shows, the character under the crosshair within the aura's reach (`sim::find_discipline_target`, the radius of `sim::aura_sight`) is the target, and the intensity is a fifth of 255 a level, whole at level 5 (`game::insight_intensity`). Both are *OpenBL's*. The rest is the original's client:
+
+- **How strongly** (`GetInsightAmount`, `0x100a7990`; `game::InsightFocus`): once a frame it moves straight toward intensity / 255 × 0.8 while there is a target, and toward 0 when there is none, at 0.8 a second. Under 0.1 it shows nothing. So at level 5 it reaches 0.8 in a second; at level 1, 0.16. Looking from one character to another carries the amount over.
+- **The blur** (`DrawInsightBlur`, `0x1019fa30`): `effects/insight_blur` as a screen feedback overlay at the amount (at most 0.99), blurred by 0.004, no expansion, white. It is one of the overlays only one of which draws a frame, after Celerity's, Obfuscate's and Blood Shield's (`0x1019e040`).
+- **The target drawn again** (`DrawInsightModel`, `0x1019fb50`, after the frenzy's red, `0x1019e069`): its model in `highlights/insight` (`ForcedMaterialOverride`) at a quarter of the amount (`SetBlend`, which sets the material's `$alpha`). Not while Celerity's trail is on (+0x1074), and gone the moment there is no target, while the blur still fades.
+
+Code: the viewer picks the target each frame and logs `auspex: looks at X`; `CharacterRenderer::set_material_override` takes the alpha. Test: "Auspex's focus: the insight amount eases…" in `tests/test_discipline_targets.cpp`.
+
+- *OpenBL's:* the glow is drawn with the body in the scene, so the blur's trails touch it too; the original draws it after the overlay, sharp over the blurred frame.
+- *OpenBL's:* a Fortitude flash on the same body is drawn instead of the glow for its fifth of a second.
+- Only characters: things the player can use already glow under the crosshair (`highlights/default`, [UI.md](../UI.md#use-icons)).
 
 ## Celerity
 
