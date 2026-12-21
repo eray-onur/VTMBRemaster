@@ -11,6 +11,7 @@
 // follows when it ends by its time (the suicides after possession,
 // berserk and Bedlam; the ravens' disoriented end).
 
+#include "openbl/game/copy_props.hpp"
 #include "openbl/sim/discipline_targets.hpp"
 
 #include "openbl/sim/entity.hpp"
@@ -63,6 +64,12 @@ public:
     // A calmed NPC's idle lines are Upset (docs/scripting/voices.md#idle-lines).
     bool calm(sim::EntityId id) const { return calm_.count(id) != 0; }
     std::vector<std::string> take_log() { return std::exchange(log_, {}); }
+    // The summoned creatures copying the victims (the Ravens', the Spectral
+    // Wolves', the Bloodsuckers'), for the client to draw.
+    const CopyProps& copies() const { return copies_; }
+    // Victims that dropped their weapon as their chain went on (Pestilence's
+    // TASK_DROP_ALL_WEAPONS), for the client to take it from their hand.
+    std::vector<sim::EntityId> take_disarmed() { return std::exchange(disarmed_, {}); }
 
 private:
     // What follows the chain: nothing, the disoriented end, or death as the
@@ -80,12 +87,15 @@ private:
         std::string then;   // After::Then: the OnEnd's schedule, a chain of its own.
         bool explode = false; // After::Die by bursting (Blood Boil).
         bool timed = false;   // The way in ends at `until` alone, not when nothing plays.
+        bool burns = false;   // Pestilence's: burnt away and disarmed as the way in ends.
+        float copy_fade = 0;  // Its creatures' fade before the way out (seconds; 0 none).
     };
     // The chain of `schedule` on `target` begun; false if it names none.
     bool start_chain(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId target,
                      const std::string& schedule, const std::string& name, float time);
     void leave(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id, Victim& v, float time);
     void finish(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id, Victim& v, float time);
+    void burn_and_drop(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id);
     std::map<sim::EntityId, Victim> victims_;
     std::set<sim::EntityId> possessed_;
     std::set<sim::EntityId> calm_;
@@ -99,6 +109,8 @@ private:
     std::map<sim::EntityId, float> knocked_;
     static constexpr float kKnockedMost = 3.0f;
     std::vector<std::string> log_;
+    CopyProps copies_;
+    std::vector<sim::EntityId> disarmed_;
 };
 
 } // namespace openbl::game

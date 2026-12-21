@@ -46,8 +46,10 @@ constexpr Chain kChains[] = {
      "beset by ravens"},
     {"SCHED_TROIKA_D_SPECTRAL_WOLVES", "ACT_SPECTRAL_WOLF_INTO", "ACT_SPECTRAL_WOLF_IDLE", "ACT_SPECTRAL_WOLF_OUTOF",
      false, false, 0, "savaged by the wolf"},
+    // The escape's way out is ACT_SPECTRAL_WOLF_BREAK (until 2026-12-21
+    // OpenBL played the mauling's OUTOF).
     {"SCHED_TROIKA_D_SPECTRAL_WOLVES_ESCAPE", "ACT_SPECTRAL_WOLF_INTO", "ACT_SPECTRAL_WOLF_IDLE",
-     "ACT_SPECTRAL_WOLF_OUTOF", false, false, 0, "fights the wolf off"},
+     "ACT_SPECTRAL_WOLF_BREAK", false, false, 0, "fights the wolf off"},
     {"SCHED_TROIKA_D_BLOODSUCKERS_COMMUNION", "ACT_BLOODSUCKERS_COMMUNION", "", "", false, true, 0,
      "drained by the bats"},
     {"SCHED_TROIKA_SWAT_INSECTS", "ACT_PESTILENCE_INTO", "ACT_PESTILENCE_IDLE", "ACT_PESTILENCE_OUTOF", false, false,
@@ -59,6 +61,37 @@ constexpr Chain kChains[] = {
     {"SCHED_TROIKA_D_VISION_OF_DEATH", "ACT_VISION_OF_DEATH", "", "", true, false, 0, "sees death"},
     {"SCHED_TROIKA_D_MASS_HALLUCINATION", "", "ACT_IDLE", "", false, false, 0, "hallucinates", false, false},
 };
+
+// The chains with summoned creatures copying the victim (game::CopyProps):
+// their TASK_ACTIVITY_COPY_PROP_* (the troika's start cases 0x13e to
+// 0x144). The spawn comes before the way in; _SET_RANDOM 0 and _FADEOUT
+// before the way out (none for the bats); _CLEAR after it.
+struct Copies {
+    const char* schedule;
+    const char* model;
+    int count;      // _SET_COUNT.
+    bool random;    // _SET_RANDOM 1.
+    float forward;  // _FORWARD.
+    float colour;   // _NIVBED_COLOR.
+    float fade;     // _FADEOUT's seconds.
+};
+constexpr Copies kCopies[] = {
+    {"SCHED_TROIKA_D_RAVENS", "models/character/monster/Animalism_raven/Animalism_Raven.mdl", 5, true, 0, 0, 1.0f},
+    {"SCHED_TROIKA_D_SPECTRAL_WOLVES", "models/character/monster/wolf_form/Wolf_Form.mdl", 1, false, 18, 0, 3.0f},
+    {"SCHED_TROIKA_D_SPECTRAL_WOLVES_ESCAPE", "models/character/monster/wolf_form/Wolf_Form.mdl", 1, false, 0, 0,
+     1.833f},
+    {"SCHED_TROIKA_D_BLOODSUCKERS_COMMUNION", "models/character/monster/Animalism_bat/Animalism_bat.mdl", 1, false, 0,
+     4, 0},
+};
+
+const Copies* copies_of(std::string_view schedule) {
+    for (const Copies& c : kCopies) {
+        if (formats::iequals(schedule, c.schedule)) {
+            return &c;
+        }
+    }
+    return nullptr;
+}
 
 const Chain* chain_of(std::string_view schedule) {
     for (const Chain& chain : kChains) {
@@ -216,6 +249,8 @@ bool DisciplineVictims::start_chain(sim::World& world, NpcActions& actions, NpcC
         v.explode = chain.explode;
         v.loop_activity = chain.loop;
         v.getout_activity = chain.getout;
+        // Pestilence's TASK_BURN_MODEL and TASK_DROP_ALL_WEAPONS after the way in.
+        v.burns = formats::iequals(schedule, "SCHED_TROIKA_D_PESTILENCE");
         combat.interrupt(hit.target);
         if (chain.act > 0 && p) {
             world.reactions().add_static_act(
@@ -252,6 +287,12 @@ bool DisciplineVictims::start_chain(sim::World& world, NpcActions& actions, NpcC
             v.until = time;
         }
         log_.push_back(who + " " + chain.said + " (" + hit.name + ")");
+        if (const Copies* c = copies_of(schedule)) {
+            v.copy_fade = c->fade;
+            copies_.spawn(world, hit.target, {c->model, c->count, c->random, c->forward, c->colour}, time);
+        } else {
+            copies_.clear(hit.target);
+        }
         victims_[hit.target] = std::move(v);
         // Its TASK_MAKE_OBLIVIOUS TRUE. A chain after another keeps the
         // hold (the original lets it go at the change and makes it again).
@@ -274,6 +315,7 @@ void DisciplineVictims::end(sim::World& world, NpcActions& actions, NpcCombat& c
     const sim::Character* c = world.character(hit.target);
     if (!c || sim::dead(*c)) {
         victims_.erase(hit.target);
+        copies_.clear(hit.target);
         return;
     }
     const auto it = victims_.find(hit.target);
@@ -326,6 +368,9 @@ void DisciplineVictims::end(sim::World& world, NpcActions& actions, NpcCombat& c
 // The way out, then what follows.
 void DisciplineVictims::leave(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id, Victim& v,
                               float time) {
+    // The creatures' random start off, and their fade.
+    copies_.set_random(id, false);
+    copies_.fade(id, v.copy_fade, time);
     if (!v.getout_activity.empty() &&
         actions.play(world, id, {v.getout_activity}, time, v.after == After::Die ? std::optional<float>(1.0f) : std::nullopt)) {
         v.phase = Phase::GetOut;
@@ -339,6 +384,9 @@ void DisciplineVictims::leave(sim::World& world, NpcActions& actions, NpcCombat&
 // What follows the chain.
 void DisciplineVictims::finish(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id, Victim& v,
                                float time) {
+    // The creatures gone (_CLEAR after the way out; ACTIVITY_COPY_PROP_CLEAN
+    // when broken off).
+    copies_.clear(id);
     switch (v.after) {
     case After::Then: {
         const std::string then = v.then, name = v.name;
@@ -380,6 +428,7 @@ void DisciplineVictims::update(sim::World& world, NpcActions& actions, NpcCombat
         // Killed meanwhile by something else (a frenzy's claws): its chain
         // is over, no burst after.
         if (const sim::Character* c = world.character(id); c && sim::dead(*c) && v.phase != Phase::Dying) {
+            copies_.clear(id);
             victims_.erase(it);
             it = next;
             continue;
@@ -387,6 +436,10 @@ void DisciplineVictims::update(sim::World& world, NpcActions& actions, NpcCombat
         switch (v.phase) {
         case Phase::Into:
             if ((!v.timed && !actions.reacting(id)) || (v.until >= 0 && time >= v.until)) {
+                if (v.burns) {
+                    burn_and_drop(world, actions, combat, id);
+                    v.burns = false;
+                }
                 if (!v.loop_activity.empty() && !v.ended) {
                     v.phase = Phase::Loop;
                     if (!actions.loop(world, id, v.loop_activity, time)) {
@@ -420,6 +473,7 @@ void DisciplineVictims::update(sim::World& world, NpcActions& actions, NpcCombat
         }
         it = next;
     }
+    copies_.update(world, actions, time);
     // The holds whose schedule has changed, let go (OnScheduleChange,
     // 0x102a0a45): a chain over or on to the disoriented end, a knockback
     // played out.
@@ -444,6 +498,23 @@ void DisciplineVictims::update(sim::World& world, NpcActions& actions, NpcCombat
         }
         it = knocked_.erase(it);
     }
+}
+
+// Pestilence's TASK_BURN_MODEL (BurnModel with its skeleton: the victim
+// burns away alive) and TASK_DROP_ALL_WEAPONS (Weapon_Drop_All, the
+// troika's vtable 0x60c, 0x1032d2e0: the death's Weapon_Drop, so not with
+// "cantdropweapons").
+void DisciplineVictims::burn_and_drop(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id) {
+    world.burn_model(id);
+    if (world.drop_weapon(id) != sim::kNoEntity) {
+        if (sim::Entity* e = world.entity(id)) {
+            e->set_value("additionalequipment", "");
+        }
+        combat.refit(world, id);
+        actions.arm(id, "");
+        disarmed_.push_back(id);
+    }
+    log_.push_back(name_of(world, id) + " burns away");
 }
 
 bool DisciplineVictims::doomed(sim::EntityId id) const {

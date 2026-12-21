@@ -1481,7 +1481,11 @@ void CharacterRenderer::add_character(std::int32_t entity, const formats::BspEnt
     // NPCs, and the maps' ragdolls (prop_ragdoll: posed by their ragdoll,
     // set_ragdoll, once it is made).
     const bool ragdoll_prop = cls != e.end() && cls->second == "prop_ragdoll";
-    if (cls == e.end() || model_key == e.end() || (!cls->second.starts_with("npc_") && !ragdoll_prop) ||
+    // The summoned creatures of the targeted disciplines (vampire.dll's
+    // activity_copy_prop; the viewer adds and poses them, game::CopyProps).
+    const bool copy_prop = cls != e.end() && cls->second == "activity_copy_prop";
+    if (cls == e.end() || model_key == e.end() ||
+        (!cls->second.starts_with("npc_") && !ragdoll_prop && !copy_prop) ||
         cls->second.starts_with("npc_maker")) {
         return;
     }
@@ -2741,83 +2745,95 @@ void CharacterRenderer::set_entity_states(const std::vector<EntityState>& states
     // or a body falling into the light, was lit as where it began. A few a
     // frame (sampling traces rays), every 16 units or 10 degrees; the rest
     // wait their turn.
-    constexpr int kRelightsPerFrame = 8;
     int relights = 0;
     for (Instance& inst : instances_) {
         if (inst.entity < 0 || static_cast<std::size_t>(inst.entity) >= states.size()) {
             continue;
         }
-        const EntityState& state = states[static_cast<std::size_t>(inst.entity)];
-        inst.hidden = state.hidden;
-        inst.body = state.body;
-        inst.frozen = state.frozen;
-        // A body fading out (Npc::corpse_fade) is drawn at its alpha; the
-        // bosses' change sets its own (set_shape_change).
-        if (state.alpha < 1.0f || inst.faded) {
-            inst.alpha = state.alpha;
-            inst.faded = state.alpha < 1.0f;
+        apply_state(inst, states[static_cast<std::size_t>(inst.entity)], relights);
+    }
+}
+
+void CharacterRenderer::set_entity_state(std::int32_t entity, const EntityState& state) {
+    int relights = 0;
+    for (Instance& inst : instances_) {
+        if (inst.entity == entity) {
+            apply_state(inst, state, relights);
         }
-        // Turned (an NPC facing whoever talks to it): the motion after the
-        // map pose. Its lighting stays as sampled in the map pose.
-        inst.transform = state.transform ? multiply(transform_matrix(*state.transform), inst.map_transform)
-                                         : inst.map_transform;
-        if (state.transform && !inst.owner && !inst.cinematic && relights < kRelightsPerFrame) {
-            const formats::Vec3 at{inst.transform[12], inst.transform[13], inst.transform[14]};
-            const float yaw = glm::degrees(std::atan2(inst.transform[1], inst.transform[0]));
-            const float dx = at[0] - inst.lit_at[0], dy = at[1] - inst.lit_at[1], dz = at[2] - inst.lit_at[2];
-            if (dx * dx + dy * dy + dz * dz > 256.0f || std::abs(std::remainder(yaw - inst.lit_yaw, 360.0f)) > 10.0f) {
-                light_instance(inst, at, yaw);
-                inst.lit_at = at;
-                inst.lit_yaw = yaw;
-                if (inst.envmapped) {
-                    inst.cubemap = materials_.nearest_cubemap({at[0], at[1], at[2] + kLightingHeight});
-                }
-                ++relights;
-            }
-        }
-        inst.wanted = state.sequence;
-        inst.extra_models = state.extra_models;
-        inst.rename_from = state.rename_from;
-        inst.rename_to = state.rename_to;
-        inst.wanted_number = state.sequence_number;
-        inst.wanted_cycle = state.sequence_cycle;
-        inst.wanted_rate = state.sequence_rate;
-        inst.hold = state.sequence_hold;
-        if (inst.player && !inst.path.empty() && state.move_yaw != inst.move_yaw) {
-            inst.move_yaw = state.move_yaw;
-            inst.player->set_pose_parameter("move_yaw", inst.move_yaw);
-        }
-        for (const auto& [name, value] : state.poses) {
-            const auto pose = std::find_if(inst.poses.begin(), inst.poses.end(),
-                                           [&](const auto& p) { return p.first == name; });
-            if (pose != inst.poses.end() && pose->second == value) {
-                continue;
-            }
-            if (pose != inst.poses.end()) {
-                pose->second = value;
-            } else {
-                inst.poses.emplace_back(name, value);
-            }
-            if (inst.player && !inst.path.empty()) {
-                inst.player->set_pose_parameter(name, value);
-            }
-        }
-        // The simulation's flex controllers: applied with the next blink
-        // check (update_blink).
-        if (state.flexes != inst.flexes) {
-            inst.flexes = state.flexes;
-            inst.flex_dirty = true;
-        }
-        inst.layers = state.layers;
-        // Moved away (knocked back): the leaves and box it stands in again.
+    }
+}
+
+void CharacterRenderer::apply_state(Instance& inst, const EntityState& state, int& relights) {
+    constexpr int kRelightsPerFrame = 8;
+    inst.hidden = state.hidden;
+    inst.body = state.body;
+    inst.frozen = state.frozen;
+    // A body fading out (Npc::corpse_fade) is drawn at its alpha; the
+    // bosses' change sets its own (set_shape_change).
+    if (state.alpha < 1.0f || inst.faded) {
+        inst.alpha = state.alpha;
+        inst.faded = state.alpha < 1.0f;
+    }
+    // Turned (an NPC facing whoever talks to it): the motion after the
+    // map pose. Its lighting stays as sampled in the map pose.
+    inst.transform = state.transform ? multiply(transform_matrix(*state.transform), inst.map_transform)
+                                     : inst.map_transform;
+    if (state.transform && !inst.owner && !inst.cinematic && relights < kRelightsPerFrame) {
         const formats::Vec3 at{inst.transform[12], inst.transform[13], inst.transform[14]};
-        const float dx = at[0] - inst.placed[0], dy = at[1] - inst.placed[1], dz = at[2] - inst.placed[2];
-        if (dx * dx + dy * dy + dz * dz > 64.0f) {
-            inst.placed = at;
-            inst.leaves = formats::leaves_in_box(bsp_, {at[0] - 16, at[1] - 16, at[2]}, {at[0] + 16, at[1] + 16, at[2] + 72});
-            inst.mins = {at[0] - 48, at[1] - 48, at[2] - 16};
-            inst.maxs = {at[0] + 48, at[1] + 48, at[2] + 96};
+        const float yaw = glm::degrees(std::atan2(inst.transform[1], inst.transform[0]));
+        const float dx = at[0] - inst.lit_at[0], dy = at[1] - inst.lit_at[1], dz = at[2] - inst.lit_at[2];
+        if (dx * dx + dy * dy + dz * dz > 256.0f || std::abs(std::remainder(yaw - inst.lit_yaw, 360.0f)) > 10.0f) {
+            light_instance(inst, at, yaw);
+            inst.lit_at = at;
+            inst.lit_yaw = yaw;
+            if (inst.envmapped) {
+                inst.cubemap = materials_.nearest_cubemap({at[0], at[1], at[2] + kLightingHeight});
+            }
+            ++relights;
         }
+    }
+    inst.wanted = state.sequence;
+    inst.extra_models = state.extra_models;
+    inst.rename_from = state.rename_from;
+    inst.rename_to = state.rename_to;
+    inst.wanted_number = state.sequence_number;
+    inst.wanted_cycle = state.sequence_cycle;
+    inst.wanted_rate = state.sequence_rate;
+    inst.hold = state.sequence_hold;
+    if (inst.player && !inst.path.empty() && state.move_yaw != inst.move_yaw) {
+        inst.move_yaw = state.move_yaw;
+        inst.player->set_pose_parameter("move_yaw", inst.move_yaw);
+    }
+    for (const auto& [name, value] : state.poses) {
+        const auto pose = std::find_if(inst.poses.begin(), inst.poses.end(),
+                                       [&](const auto& p) { return p.first == name; });
+        if (pose != inst.poses.end() && pose->second == value) {
+            continue;
+        }
+        if (pose != inst.poses.end()) {
+            pose->second = value;
+        } else {
+            inst.poses.emplace_back(name, value);
+        }
+        if (inst.player && !inst.path.empty()) {
+            inst.player->set_pose_parameter(name, value);
+        }
+    }
+    // The simulation's flex controllers: applied with the next blink
+    // check (update_blink).
+    if (state.flexes != inst.flexes) {
+        inst.flexes = state.flexes;
+        inst.flex_dirty = true;
+    }
+    inst.layers = state.layers;
+    // Moved away (knocked back): the leaves and box it stands in again.
+    const formats::Vec3 at{inst.transform[12], inst.transform[13], inst.transform[14]};
+    const float dx = at[0] - inst.placed[0], dy = at[1] - inst.placed[1], dz = at[2] - inst.placed[2];
+    if (dx * dx + dy * dy + dz * dz > 64.0f) {
+        inst.placed = at;
+        inst.leaves = formats::leaves_in_box(bsp_, {at[0] - 16, at[1] - 16, at[2]}, {at[0] + 16, at[1] + 16, at[2] + 72});
+        inst.mins = {at[0] - 48, at[1] - 48, at[2] - 16};
+        inst.maxs = {at[0] + 48, at[1] + 48, at[2] + 96};
     }
 }
 

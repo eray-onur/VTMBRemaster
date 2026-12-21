@@ -222,6 +222,11 @@ public:
     // hidden, skin), indexed like BspFile::entities. Until this is
     // called, entities with StartHidden are hidden unless named in CharacterOptions::shown.
     void set_entity_states(const std::vector<EntityState>& states);
+    // One character's state, whatever its number: one drawn for something
+    // that is no entity (a summoned creature copying a power's victim,
+    // added under a number below kViewModel), which set_entity_states
+    // passes over.
+    void set_entity_state(std::int32_t entity, const EntityState& state);
     void draw_opaque(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                      const CharacterDrawSettings& settings);
     // The translucent pass in the original's order (render/translucent.hpp):
@@ -346,7 +351,8 @@ public:
     std::optional<std::vector<formats::MdlMatrix>> bone_pose(std::int32_t entity) const;
     // A character for an entity made while the map runs (an npc_maker's
     // NPC), from its keys as a map entity's ("model", "origin", "angles",
-    // "skin", "StartHidden"...), as the map's characters are made.
+    // "skin", "StartHidden"...), as the map's characters are made. Also
+    // "activity_copy_prop" (game::CopyProps), under its own number.
     void add_character(std::int32_t entity, const formats::BspEntity& keys);
     // A character's model swapped (a script's SetModel): what comes from
     // the model made again (its pose, idle, faces, cloth, the weapon in its
@@ -736,6 +742,7 @@ private:
     // idle01 30, fidget01..03 1 each); else any sequence named like an idle.
     std::optional<ModelLibrary::SequenceRef> pick_idle(Instance& inst);
     void collect_events(Instance& inst, std::int32_t entity, float time);
+    void apply_state(Instance& inst, const EntityState& state, int& relights);
     std::vector<AnimEvent> anim_events_;
     // Morphs the instance's flexes by the options' controllers plus `face`.
     void apply_flex(Instance& inst, const std::map<std::string, float>& face) const;

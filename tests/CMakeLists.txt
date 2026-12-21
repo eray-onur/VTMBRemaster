@@ -64,6 +64,7 @@ add_executable(openbl_tests
     test_npc_voices.cpp
     test_npc_fires.cpp
     test_npc_comfort.cpp
+    test_copy_props.cpp
     test_zombies.cpp
     test_ghoul_crouchers.cpp
     test_ming_xiao.cpp

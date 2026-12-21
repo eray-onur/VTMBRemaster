@@ -1195,6 +1195,7 @@ public:
         // behind, they end on their own.)
         slow_effects_.clear();
         projectile_models_.clear(); // (The prop renderer is the new map's.)
+        copy_bodies_.clear(); // (And the character renderer.)
         obfuscate_was_on_ = false;
         insight_ = {};
         insight_body_.reset();
@@ -3411,6 +3412,7 @@ public:
             }
             if (characters_) {
                 characters_->set_entity_states(states);
+                draw_copy_props(time);
             }
             // Area portals open and close with their doors.
             if (visibility_ && area_portals_) {
@@ -5369,11 +5371,102 @@ private:
     std::vector<render::DynamicLight> frame_model_lights_; // And lighting the models.
     // The characters' animation events this frame (docs/formats/models.md#events):
     // particle emitters at their bones, ornaments in their hands, sounds.
+    // The summoned creatures (docs/scripting/disciplines.md#the-summoned-creatures):
+    // each copy drawn as a character of its model where it stands, playing
+    // what its think picked, at its fade's alpha, tinted by its colour (the
+    // bats' turn to red: render colour as an overlay multiplying the body).
+    // A body whose copy is gone is hidden, its effects ended, and kept.
+    void draw_copy_props(float time) {
+        const auto& copies = discipline_victims_.copies().copies();
+        for (CopyBody& b : copy_bodies_) {
+            if (b.key == 0 || std::any_of(copies.begin(), copies.end(),
+                                          [&](const game::CopyProps::Copy& c) { return c.key == b.key; })) {
+                continue;
+            }
+            b.key = 0;
+            b.victim = sim::kNoEntity;
+            for (CharacterEffect& fx : timed_effects_) {
+                if (fx.entity == b.id) {
+                    fx.until = std::min(fx.until, time);
+                }
+            }
+            render::EntityState hidden;
+            hidden.hidden = true;
+            characters_->set_entity_state(b.id, hidden);
+        }
+        for (const game::CopyProps::Copy& c : copies) {
+            auto body = std::find_if(copy_bodies_.begin(), copy_bodies_.end(),
+                                     [&](const CopyBody& b) { return b.key == c.key; });
+            if (body == copy_bodies_.end()) {
+                body = std::find_if(copy_bodies_.begin(), copy_bodies_.end(),
+                                    [&](const CopyBody& b) { return b.key == 0 && b.model == c.model; });
+            }
+            if (body == copy_bodies_.end()) {
+                const std::int32_t id = kCopyProps - static_cast<std::int32_t>(copy_bodies_.size());
+                formats::BspEntity keys;
+                keys["classname"] = "activity_copy_prop";
+                keys["model"] = c.model;
+                keys["origin"] = "0 0 0";
+                keys["angles"] = "0 0 0";
+                characters_->add_character(id, keys);
+                copy_bodies_.push_back({id, c.model});
+                body = std::prev(copy_bodies_.end());
+            }
+            body->key = c.key;
+            body->victim = c.victim;
+            render::EntityState state;
+            const float yaw = glm::radians(c.yaw);
+            const float cs = std::cos(yaw), sn = std::sin(yaw);
+            state.transform = std::array<float, 12>{cs, -sn, 0.0f, c.position[0], sn, cs, 0.0f, c.position[1],
+                                                    0.0f, 0.0f, 1.0f, c.position[2]};
+            state.alpha = game::CopyProps::alpha(c, fight_clock_);
+            state.hidden = state.alpha <= 0.0f;
+            state.sequence = c.sequence;
+            state.sequence_number = c.number;
+            state.sequence_cycle = c.cycle;
+            if (!c.looping && !c.sequence.empty()) {
+                state.sequence_hold = 1.0f;
+            }
+            characters_->set_entity_state(body->id, state);
+            const auto colour = game::CopyProps::colour(c, fight_clock_);
+            if (colour != body->colour) {
+                body->colour = colour;
+                const bool white = colour == std::array<float, 3>{255, 255, 255};
+                characters_->set_overlay(body->id, white ? std::nullopt
+                                                         : std::optional<render::CharacterRenderer::Overlay>(
+                                                               render::CharacterRenderer::Overlay{
+                                                                   {colour[0] / 255.0f, colour[1] / 255.0f,
+                                                                    colour[2] / 255.0f}}));
+            }
+        }
+    }
+
     void handle_anim_events(float time) {
         for (const render::CharacterRenderer::AnimEvent& ev : characters_->take_anim_events()) {
             const bool mine = ev.entity == render::CharacterRenderer::kPlayerBody;
             const bool view = ev.entity == render::CharacterRenderer::kViewModel;
             const sim::Player* p = simulation_->player();
+            // A summoned creature's own events (its model's: the ravens' eyes
+            // and trails, the wolf's mist, the bats' trails and sound): its
+            // particles on its bones, its sounds from its victim.
+            if (ev.entity <= kCopyProps) {
+                const auto body = std::find_if(copy_bodies_.begin(), copy_bodies_.end(),
+                                               [&](const CopyBody& b) { return b.id == ev.entity; });
+                if (body == copy_bodies_.end() || body->key == 0) {
+                    continue;
+                }
+                const auto mdl = npc_actions_.model(formats::normalize_game_path(body->model));
+                const game::AnimEventAction a = game::anim_event_action(
+                    ev.id, ev.options, mdl.get(), false, [&](const std::string& path) { return gfs_.exists(path); });
+                if (a.kind == game::AnimEventAction::Kind::Particles) {
+                    if (auto fx = start_effect(a.name, ev.entity, a.bone, false, {}, time + 10.0f)) {
+                        timed_effects_.push_back(std::move(*fx));
+                    }
+                } else if (a.kind == game::AnimEventAction::Kind::Sound && simulation_->entity(body->victim)) {
+                    simulation_->play_sound(body->victim, a.path);
+                }
+                continue;
+            }
             const auto id = static_cast<sim::EntityId>(ev.entity);
             const sim::Entity* e = mine || view ? nullptr : simulation_->entity(id);
             if (!mine && !view && !e) {
@@ -6725,7 +6818,9 @@ private:
             // The corpse keeps the pose it died in (the original burns a
             // client ragdoll or a static copy of the body, SpawnStaticCorpse
             // 0x1032be80): held there unless a ragdoll takes it.
-            if (!dying_.contains(b.body) && !ragdolls_.contains(b.body)) {
+            // (Not a living one, the Pestilence's (World::burn_model): it
+            // goes on moving as it burns.)
+            if (!b.alive && !dying_.contains(b.body) && !ragdolls_.contains(b.body)) {
                 if (auto pose = characters_->bone_pose(body)) {
                     characters_->set_ragdoll(body, std::move(*pose));
                 }
@@ -6848,6 +6943,12 @@ private:
         discipline_victims_.update(*simulation_, npc_actions_, npc_combat_, fight_clock_);
         for (const std::string& line : discipline_victims_.take_log()) {
             std::cout << "discipline: " << line << "\n";
+        }
+        // The Pestilence's victims, their weapons dropped (TASK_DROP_ALL_WEAPONS).
+        for (const sim::EntityId id : discipline_victims_.take_disarmed()) {
+            if (characters_) {
+                characters_->set_weapon(static_cast<std::int32_t>(id), {});
+            }
         }
         npc_fires_.update(*simulation_, npc_actions_, fight_clock_);
         for (const std::string& line : npc_fires_.take_log()) {
@@ -10676,6 +10777,19 @@ private:
     game::DisciplineVictims discipline_victims_;
     game::NpcFires npc_fires_; // NPCs on fire, in their SCHED_TROIKA_ONFIRE.
     game::NpcComfort comfort_; // NPCs comforting the victims of comfort hits.
+    // The summoned creatures' bodies (game::CopyProps, draw_copy_props):
+    // characters numbered from kCopyProps down, each showing one copy (its
+    // key, 0 none) and kept for the next copy of its model; the colour its
+    // overlay was last given.
+    static constexpr std::int32_t kCopyProps = -1000;
+    struct CopyBody {
+        std::int32_t id = 0;
+        std::string model;
+        std::uint32_t key = 0;
+        sim::EntityId victim = sim::kNoEntity;
+        std::array<float, 3> colour{255, 255, 255};
+    };
+    std::vector<CopyBody> copy_bodies_;
     // The fires NPCs caught (World::take_ignitions): each one's particle
     // and when it ends by itself, to put out early (World::take_fires_out).
     std::map<sim::EntityId, std::vector<std::pair<std::size_t, float>>> fire_effects_;

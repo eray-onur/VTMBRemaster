@@ -1567,6 +1567,16 @@ void World::die(EntityId id, Entity& entity, const Character& character, EntityI
     burn_body(id, character);
 }
 
+void World::burn_model(EntityId id) {
+    if (!burnt_.insert(id).second) {
+        return;
+    }
+    burnings_.push_back({id,
+                         npc_female(*this, id) ? "models/character/npc/common/skeleton/skeleton_female.mdl"
+                                               : "models/character/npc/common/skeleton/skeleton_male.mdl",
+                         true});
+}
+
 bool World::burn_body(EntityId id, const Character& character) {
     if (!character.burning_death) {
         return false;
@@ -1576,8 +1586,11 @@ bool World::burn_body(EntityId id, const Character& character) {
     play_sound(id, "character/vampire burning death.wav", 1.0f, 75);
     const bool mine = player_ && id == player_->id();
     const bool female = mine ? !character.male() : npc_female(*this, id);
-    burnings_.push_back({id, female ? "models/character/npc/common/skeleton/skeleton_female.mdl"
-                                    : "models/character/npc/common/skeleton/skeleton_male.mdl"});
+    // Burnt away alive already (burn_model): nothing more to draw.
+    if (burnt_.count(id) == 0) {
+        burnings_.push_back({id, female ? "models/character/npc/common/skeleton/skeleton_female.mdl"
+                                        : "models/character/npc/common/skeleton/skeleton_male.mdl"});
+    }
     if (!mine) {
         // The corpse's think: SUB_Remove at curtime + 10 (0x1032c33e). A
         // think, not an input: a hidden body goes too (the tutorial's Sabbat).

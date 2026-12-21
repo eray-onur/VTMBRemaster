@@ -29,6 +29,7 @@ add_library(openbl_game
     npc_voices.cpp
     npc_fires.cpp
     npc_comfort.cpp
+    copy_props.cpp
     anim_events.cpp
     andrei.cpp
     andrei_blood.cpp

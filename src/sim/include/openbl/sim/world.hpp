@@ -31,6 +31,7 @@
 #include <memory>
 #include <optional>
 #include <queue>
+#include <set>
 #include <string>
 #include <string_view>
 #include <typeindex>
@@ -656,6 +657,7 @@ public:
     struct Burning {
         EntityId body = kNoEntity;
         std::string skeleton;
+        bool alive = false; // burn_model's: the body goes on playing as it burns.
     };
     std::vector<Burning> take_burnings() { return std::exchange(burnings_, {}); }
     // The NPCs that have died (die(): hurt_npc's and kill_npc's), whatever
@@ -687,6 +689,14 @@ public:
     // told; an NPC's body is removed 10 seconds later (the corpse's
     // SUB_Remove). The player's stays for the death sign. True if it burns.
     bool burn_body(EntityId id, const Character& character);
+    // A living NPC's BurnModel (TASK_BURN_MODEL, the pestilence's
+    // SCHED_TROIKA_D_PESTILENCE: the troika's start case 0x145, vtable 0x3cc
+    // with GetSkeletonModelName, 0x3d0): it burns to ash as it goes on, its
+    // skeleton within, with neither the death's sound nor its removal. A
+    // kindred's death later still sounds and removes the body, but draws no
+    // second burn (OpenBL's: the original's CreateCorpse burns it again;
+    // what shows then was not checked).
+    void burn_model(EntityId id);
     // A living character about to take damage, whatever it will come to
     // (the top of CBaseCombatCharacter::OnTakeDamage_Alive, vampire.dll
     // 0x103302e0; docs/scripting/disciplines.md#fortitude). With Fortitude
@@ -1547,6 +1557,7 @@ private:
     std::mt19937 fire_rng_{0x65bc};
     std::vector<Floater> floaters_;
     std::vector<Burning> burnings_;
+    std::set<EntityId> burnt_; // Burnt away alive (burn_model).
     std::vector<EntityId> deaths_;
     std::vector<Shatter> shatters_;
     std::map<EntityId, std::pair<double, StruckFlash>> struck_; // When, and how (note_struck).
