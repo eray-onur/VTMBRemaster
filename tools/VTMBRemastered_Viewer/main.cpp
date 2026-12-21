@@ -18,6 +18,7 @@
 #include "openbl/platform/window.hpp"
 #include "openbl/render/asset_source.hpp"
 #include "openbl/render/character_renderer.hpp"
+#include "openbl/render/god_light.hpp"
 #include "openbl/render/map_materials.hpp"
 #include "openbl/render/material_system.hpp"
 #include "openbl/render/particle_renderer.hpp"
@@ -34,6 +35,7 @@
 #include "openbl/audio/mixer.hpp"
 #include "openbl/formats/mp3.hpp"
 #include "openbl/formats/vcd.hpp"
+#include "openbl/game/god_light.hpp"
 #include "openbl/game/conversation_body.hpp"
 #include "openbl/game/eye_gaze.hpp"
 #include "openbl/game/face.hpp"
@@ -3207,6 +3209,17 @@ public:
         }
         record_.bloom = options_ && options_->bloom;
         record_.occlusion = options_ && options_->ambient_occlusion;
+        // Bach's holy light: while it blinds the player, the cone of rays
+        // moves on by the world's clock (stopping with it), once per drawn
+        // frame (CGodLight::Update; docs/scripting/bach.md#on-the-players-screen).
+        if (bach_.holy_light_active()) {
+            god_rays_.update(holy_clock_ >= 0.0f ? std::clamp(time - holy_clock_, 0.0f, 0.1f) : 0.0f);
+            holy_clock_ = time;
+            record_.holy_light = god_rays_.rays();
+        } else {
+            holy_clock_ = -1.0f;
+            record_.holy_light.reset();
+        }
         // What the player can use glows (docs/UI.md#use-icons): the
         // material's Sine proxy on $alpha, as its vmt has it.
         if (props_) {
@@ -3832,6 +3845,7 @@ public:
         settings_.water_targets = water_targets_ && draw_water_targets(cmd, r.projection, r.view, r.viewpoint);
         lap("draw: panel, water");
         View main{r.projection, r.projection, r.view, r.viewpoint};
+        main.holy_light = r.holy_light ? &*r.holy_light : nullptr;
         // An eye under water sees everything through the water's fog.
         if (const auto water = underwater(r.viewpoint)) {
             const render::RenderMaterial& m = *water->material;
@@ -3971,6 +3985,8 @@ private:
         // The render target being drawn into, made with sampled depth:
         // ambient occlusion goes over the opaque pass (OpenBL's).
         const rhi::RenderTarget* occlusion_target = nullptr;
+        // Bach's holy light's rays: the holylight sky box and these in place of the scene.
+        const std::vector<game::GodLightRay>* holy_light = nullptr;
     };
 
     // Sharp reflections (OpenBL's; docs/RENDERING.md#cubemaps-drawn-from-the-map):
@@ -4160,6 +4176,33 @@ private:
         settings_.draw_water = v.water;
         drawing_reflection_ = v.reflection;
         drawing_cubemap_ = v.cubemap;
+        if (v.holy_light) {
+            // Blinded by Bach's holy light: client.dll's view render
+            // (0x1019dde2) skips the 3D skybox, the visibility, the scene
+            // (world, entities, water) and the view model, and draws in
+            // their place CViewEffects::RenderHolyLightBox (0x10197800): the
+            // holylight sky box round the eye, world-aligned and untinted,
+            // then the cone of rays (docs/scripting/bach.md#on-the-players-screen).
+            if (!holy_sky_ && !holy_sky_missing_) {
+                try {
+                    holy_sky_ = std::make_unique<render::SkyRenderer>(device_, *materials_, "holylight");
+                } catch (const std::runtime_error& e) {
+                    std::fprintf(stderr, "holy light sky box: %s\n", e.what());
+                    holy_sky_missing_ = true;
+                }
+            }
+            if (holy_sky_) {
+                holy_sky_->draw(cmd, to_array(projection * glm::mat4(glm::mat3(view))));
+            }
+            if (!god_light_) {
+                const std::vector<std::uint32_t> indices = game::GodLightRays::indices();
+                god_light_ = std::make_unique<render::GodLightRenderer>(
+                    device_, indices, static_cast<std::uint32_t>(game::GodLightRays::kRays * 3));
+            }
+            god_light_->draw(cmd, to_array(v.clip_projection * view),
+                             game::GodLightRays::mesh(*v.holy_light, {eye.x, eye.y, eye.z}));
+            return;
+        }
         // The sky, 2D and 3D, only where it can be seen from the view's leaf:
         // client.dll's view render (0x1019ddfc) asks the engine's
         // CVRenderView::IsSkyboxVisible of the view origin, and without it
@@ -4403,8 +4446,16 @@ private:
         render::LodView lod; // The main camera's choice of the models' levels of detail.
         bool bloom = false;  // The options' Bloom (OpenBL's).
         bool occlusion = false; // The options' Ambient Occlusion (OpenBL's).
+        // Bach's holy light blinds the player: its rays as they stand, drawn
+        // with the holylight sky box in place of the map.
+        std::optional<std::vector<game::GodLightRay>> holy_light;
     };
     FrameRecord record_;
+    game::GodLightRays god_rays_; // Kept from blind to blind, as the original's static one.
+    float holy_clock_ = -1.0f;
+    std::unique_ptr<render::GodLightRenderer> god_light_;
+    std::unique_ptr<render::SkyRenderer> holy_sky_;
+    bool holy_sky_missing_ = false;
     float frame_time_ = 0; // The world's clock this frame (advance()'s, for update()).
     std::vector<std::pair<sim::EntityId, std::map<std::string, float>>> pending_faces_; // set_face()'s.
     // The options (set_options), for update() to hand the renderers.

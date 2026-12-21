@@ -47,6 +47,7 @@ add_executable(openbl_tests
     test_physics.cpp
     test_pickle.cpp
     test_player_view.cpp
+    test_god_light.cpp
     test_rope.cpp
     test_runners.cpp
     test_tzimisce.cpp

@@ -1,6 +1,7 @@
 add_library(openbl_render
     character_renderer.cpp
     detail_prop_renderer.cpp
+    god_light.cpp
     light_styles.cpp
     map_materials.cpp
     material_system.cpp
@@ -56,6 +57,8 @@ openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/feedback.hlsl frag
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/ambient_occlusion.hlsl vert vs_main openbl_ambient_occlusion_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/ambient_occlusion.hlsl frag ps_main openbl_ambient_occlusion_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/bloom.hlsl vert vs_main openbl_bloom_vs)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/god_light.hlsl vert vs_main openbl_god_light_vs)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/god_light.hlsl frag ps_main openbl_god_light_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/bloom.hlsl frag ps_main openbl_bloom_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/ui.hlsl vert vs_main openbl_ui_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/ui.hlsl frag ps_main openbl_ui_ps)
