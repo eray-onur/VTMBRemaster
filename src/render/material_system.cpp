@@ -619,6 +619,13 @@ RenderMaterial MaterialSystem::load(const std::string& name, std::optional<forma
     if (!base_alpha) {
         out.self_illum = false;
     }
+    // The Eyes shader never reads $selfillum (stdshader_dx8.dll's Eyes,
+    // 0x100053f0: its shaders and textures only, no flag tested). Ming
+    // Xiao's eyeball_r.vmt sets it and eyeball_l.vmt does not; drawn, her
+    // right eye glowed pale beside the left.
+    if (out.shader == "eyes") {
+        out.self_illum = false;
+    }
     out.no_cull = flag(*mat, "$nocull");
     out.decal = flag(*mat, "$decal");
     out.unlit = out.shader.starts_with("unlitgeneric") || out.shader == "sprite" || out.shader == "unlittwotexture";
