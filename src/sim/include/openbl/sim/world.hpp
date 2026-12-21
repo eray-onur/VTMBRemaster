@@ -916,6 +916,33 @@ public:
     // Returns whether it died of it; nothing happens to an NPC already dead.
     // `from` says how it came, for Ming Xiao's damage code (HurtFrom).
     bool hurt_npc(EntityId id, float points, int bits, EntityId attacker, const HurtFrom& from = {});
+    // Catching fire (docs/scripting/damage.md#catching-fire): a burn on an
+    // NPC that can be set on fire (can_be_set_on_fire) lights it for 4 to
+    // 5.5 s and is held back, not dealt (CreateDamageEffects, 0x10330d00,
+    // flags it and OnTakeDamage stops at 0x1033050b); its SCHED_TROIKA_ONFIRE
+    // (game::NpcFires) deals it at the burning loop's end (end_burning).
+    struct Ignition {
+        EntityId npc = kNoEntity;
+        float seconds = 0; // How long its fire burns unless put out.
+    };
+    std::vector<Ignition> take_ignitions() { return std::exchange(ignitions_, {}); }
+    // The NPCs whose fire was put out (end_burning): it stops, and what it
+    // gave off is gone 2 s on.
+    std::vector<EntityId> take_fires_out() { return std::exchange(fires_out_, {}); }
+    // Its fire burns (COND_ON_FIRE, which the troika's GatherConditions,
+    // 0x102b2d0e, sets while any of its hitboxes' fires is on).
+    bool npc_on_fire(EntityId id) const;
+    // CAI_BaseNPCTroika::CanBeSetOnFire (0x102ad0c0): a class that takes it
+    // (catches_fire_class), alive, not on fire, and 15 s since its last fire
+    // was put out.
+    bool can_be_set_on_fire(EntityId id) const;
+    // TASK_ON_FIRE_LOOP's end (0x102abffe): the burns held back dealt; then,
+    // alive, its fire put out and 15 s before it can catch again (vtable
+    // +0x9a0, 0x102ad110).
+    void end_burning(EntityId id);
+    // The burns held back dealt now, the fire left burning (OpenBL's: for
+    // an NPC whose schedule cannot start).
+    void deal_held_burns(EntityId id);
     // An NPC killed outright, as the original's stealth kill kills
     // (CBasePlayer 0x10165d90: Event_Killed, then Event_Dying, never
     // TakeDamage): its death as hurt_npc's (OnDeath, the death sound, the
@@ -1476,6 +1503,23 @@ private:
     mutable std::map<std::string, std::optional<SoundFile>, std::less<>> sound_files_;
     std::optional<double> last_combat_;
     std::vector<DamageEvent> damage_events_;
+    struct NpcFire {
+        double out_at = 0; // When it goes out by itself.
+        bool lit = false;
+        bool dealing = false; // end_burning dealing the held burns: they light nothing.
+        struct Held {
+            float points = 0;
+            int bits = 0;
+            EntityId attacker = kNoEntity;
+            HurtFrom from;
+        };
+        std::vector<Held> held;
+    };
+    std::map<EntityId, NpcFire> npc_fires_;
+    std::map<EntityId, double> fire_cooldowns_; // +0x65bc: none catches before.
+    std::vector<Ignition> ignitions_;
+    std::vector<EntityId> fires_out_;
+    std::mt19937 fire_rng_{0x65bc};
     std::vector<Floater> floaters_;
     std::vector<Burning> burnings_;
     std::vector<EntityId> deaths_;
@@ -1491,6 +1535,15 @@ private:
     mutable std::optional<std::map<std::string, CharacterSound, ILess>> character_sounds_;
     mutable std::optional<std::map<std::string, std::vector<std::string>, ILess>> sentence_groups_;
 };
+
+// The NPC classes a burn sets on fire with their own schedule
+// (SCHED_TROIKA_ONFIRE): the troika's humans and vampires, whose
+// CanBeSetOnFire is the troika's (0x102ad0c0). *OpenBL's* choice of
+// classes: the bosses, zombies and Tzimisce creations, whose classes take
+// it too, are left out, as are those that refuse it (the werewolf's and the
+// rat's 0x103ca6b0, 0x103ad790 return false; the ghoul croucher's,
+// gargoyle's and hengeyokai's own are not read).
+bool catches_fire_class(std::string_view classname);
 
 // Builds the entity for one map entity; the class registry maps classnames
 // to these (classes without one become plain Entity objects).

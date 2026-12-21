@@ -27,7 +27,7 @@ Each think (`CAI_BaseNPC::GatherConditions`, `0x1026ec30`), an NPC in the Idle o
 - **Target_Reacquired:** an enemy that had eluded it seen again (`UpdateEnemyMemory`); not while a power holds it.
 - **Target_Suspect** and **Suspect_Giveup:** when it investigates and gives up ([reactions.md](reactions.md)).
 - **Flee:** once a flight begun at a crime or a supernatural act (the `INITIAL_FLEE` flag).
-- **Fear_Start:** in a fight, fearing its enemy and struck by it; and catching fire.
+- **Fear_Start:** in a fight, fearing its enemy and struck by it; and catching fire ([damage.md](damage.md#catching-fire)).
 - **Scream_Death:** one think in a hundred while frenzied by Dementation (`D_INSANE`, which Berserk's schedule sets: Berserk, Bedlam), whatever the NPC does (`0x102931c9`).
 
 ## Activities
@@ -62,7 +62,7 @@ The zombies' idle and float are their own ([zombies.md](zombies.md)); the bosses
 - "in sight" is in the player's PVS with a clear line from their eyes to its head;
 - the activity sounds are never muted (the `+0x5cd8` byte is not copied); an activity that lasts less than a frame says nothing.
 
-*Not built yet:* comforting (the comfort list Berserk's and Suicide's victims join, `AddToComfort`, and the friends who come to them: `SCHED_TROIKA_COMFORT` and its `Comfort` lines), Fear_Start on catching fire (nothing burns yet).
+*Not built yet:* comforting (the comfort list Berserk's and Suicide's victims join, `AddToComfort`, and the friends who come to them: `SCHED_TROIKA_COMFORT` and its `Comfort` lines).
 
 ## The original's slips
 

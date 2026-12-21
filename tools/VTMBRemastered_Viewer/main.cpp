@@ -50,6 +50,7 @@
 #include "openbl/game/ghoul_crouchers.hpp"
 #include "openbl/game/ming_xiao.hpp"
 #include "openbl/game/ming_xiao_tentacle.hpp"
+#include "openbl/game/npc_fires.hpp"
 #include "openbl/game/npc_voices.hpp"
 #include "openbl/game/andrei.hpp"
 #include "openbl/game/andrei_blood.hpp"
@@ -1210,6 +1211,8 @@ public:
         patrols_.set_places(&places_); // Their stops at points.
         followers_.reset(npc_combat_.graph());
         npc_voices_.reset();
+        npc_fires_.reset();
+        fire_effects_.clear();
         pvs_cluster_ = -2;
         scripted_.reset(npc_combat_.graph());
         chang_.reset();
@@ -1234,7 +1237,10 @@ public:
         });
         // On its way to a power's death (Blood Boil's cauldron_death, the
         // suicides): no blow makes it flinch, dodge or block out of it.
-        npc_actions_.set_unmoved([this](sim::EntityId id) { return discipline_victims_.doomed(id); });
+        // Burning, its schedule has no interrupts: no blow moves it either
+        // (SCHED_TROIKA_ONFIRE, docs/scripting/damage.md#catching-fire).
+        npc_actions_.set_unmoved(
+            [this](sim::EntityId id) { return discipline_victims_.doomed(id) || npc_fires_.burning(id); });
         // Fleeing, cowering or suspicious (NPC_STATE_FLEEING, _COWERING,
         // _CRIMINAL_SUSPICION): states whose mask refuses talk (CanTalk);
         // or held by a power, whose schedules set NO_DIALOG (0x80000 of
@@ -1258,7 +1264,7 @@ public:
             const sim::Player* p = simulation_->player();
             return chang_.busy(id) || bach_.busy(id) || andrei_.busy(id) || andrei_blood_.busy(id) || still_speaking_ == id ||
                    discipline_victims_.held(id) || stealth_kill_.victim() == id || feed_animation_.victim() == id ||
-                   (p && p->feeding() == id) ||
+                   (p && p->feeding() == id) || npc_fires_.burning(id) ||
                    (npc && npc->transform_start() >= 0) || crouchers_.driving(id);
         });
         // Andrei's beast and the Chang brothers pick their own schedules
@@ -1282,7 +1288,7 @@ public:
             return talking(id) || (p && p->feeding() == id) || feed_animation_.victim() == id ||
                    stealth_kill_.victim() == id || discipline_victims_.held(id) ||
                    discipline_victims_.possessed(id) || scripted_.possessed(id) || choreo_.held(id) ||
-                   andrei_blood_.busy(id) || crouchers_.driving(id);
+                   andrei_blood_.busy(id) || crouchers_.driving(id) || npc_fires_.burning(id);
         });
         // NPCs fighting, talking, fed on, being killed or held by a power do
         // not react to the player's acts; nor those in a script that cannot
@@ -1292,7 +1298,8 @@ public:
             return npc_combat_.fighting(id) || talking(id) || (p && p->feeding() == id) ||
                    feed_animation_.victim() == id || stealth_kill_.victim() == id ||
                    discipline_victims_.held(id) || discipline_victims_.possessed(id) ||
-                   scripted_.shielded(id) || andrei_blood_.busy(id) || crouchers_.driving(id);
+                   scripted_.shielded(id) || andrei_blood_.busy(id) || crouchers_.driving(id) ||
+                   npc_fires_.burning(id);
         });
         // A scripted_sequence that does not override takes no NPC that
         // fights, flees, talks or is held (CanPlaySequence).
@@ -6529,7 +6536,12 @@ private:
                     timed_effects_.push_back(std::move(*fx));
                 }
             };
-            if (d.bits & 8) { // DMG_BURN.
+            // An NPC that catches fire with its own schedule is lit by its
+            // ignition (below), not by each burn: one alight already, or
+            // within 15 s of its last fire, gets no new fire
+            // (CreateDamageEffects skips it, 0x10330ee7).
+            const sim::Entity* burnt = mine ? nullptr : simulation_->entity(d.victim);
+            if ((d.bits & 8) && !(burnt && sim::catches_fire_class(burnt->classname()))) { // DMG_BURN.
                 const float burn = std::uniform_real_distribution<float>(4.0f, 5.5f)(melee_rng_);
                 effect("DMGFX_body_fire_emitter", burn, CharacterEffect::Screen::No);
                 if (mine) {
@@ -6583,6 +6595,43 @@ private:
                 }
                 std::cout << "blast: thrown at " << speed << " (" << into << ")\n";
             }
+        }
+        // NPCs catching fire (docs/scripting/damage.md#catching-fire): the
+        // fire on the body for its time with fire_hit.wav, and the schedule
+        // (game::NpcFires); a fire put out at the burning loop's end stops,
+        // and what it gave off is gone 2 s on (0x100fbbb0).
+        for (const sim::World::Ignition& ig : simulation_->take_ignitions()) {
+            const auto id = static_cast<std::int32_t>(ig.npc);
+            if (auto fx = start_effect("DMGFX_body_fire_emitter", id, "Bip01", true, {}, time + ig.seconds,
+                                       CharacterEffect::Screen::No)) {
+                fire_effects_[ig.npc].emplace_back(fx->index, time + ig.seconds);
+                timed_effects_.push_back(std::move(*fx));
+            }
+            simulation_->play_sound(ig.npc, "environmental/fire/fire_hit.wav");
+            npc_fires_.ignite(*simulation_, npc_actions_, ig.npc, fight_clock_, fire_cannot_take(ig.npc));
+        }
+        for (auto it = fire_effects_.begin(); it != fire_effects_.end();) {
+            std::erase_if(it->second, [&](const auto& f) { return time > f.second; });
+            it = it->second.empty() ? fire_effects_.erase(it) : std::next(it);
+        }
+        for (const sim::EntityId out : simulation_->take_fires_out()) {
+            const auto fires = fire_effects_.find(out);
+            if (fires == fire_effects_.end()) {
+                continue;
+            }
+            for (auto e = timed_effects_.begin(); e != timed_effects_.end();) {
+                const bool fire = std::any_of(fires->second.begin(), fires->second.end(),
+                                              [&](const auto& f) { return f.first == e->index; });
+                if (!fire) {
+                    ++e;
+                    continue;
+                }
+                particles_->stop(e->index);
+                e->until = time + 2.0f;
+                ending_effects_.push_back(std::move(*e));
+                e = timed_effects_.erase(e);
+            }
+            fire_effects_.erase(fires);
         }
         // Kindred burning to ash as they die (docs/scripting/damage.md#burning-death;
         // CBaseAnimating::BurnModel, vampire.dll 0x10090580): the body in
@@ -6732,6 +6781,10 @@ private:
         discipline_victims_.update(*simulation_, npc_actions_, npc_combat_, fight_clock_);
         for (const std::string& line : discipline_victims_.take_log()) {
             std::cout << "discipline: " << line << "\n";
+        }
+        npc_fires_.update(*simulation_, npc_actions_, fight_clock_);
+        for (const std::string& line : npc_fires_.take_log()) {
+            std::cout << "fire: " << line << "\n";
         }
         // Obfuscate's cover (docs/scripting/perception.md#obfuscate): broken,
         // D_ObfuscateBroke_Emitter on the player's spine (vampire.dll
@@ -10350,7 +10403,7 @@ private:
             f.dead = (c && sim::dead(*c)) || dying_.count(id) != 0 || ragdolls_.count(id) != 0 || places_.dying(id);
             // (DisableThink holds it too: nothing has it, and it keeps what it plays.)
             f.held = discipline_victims_.held(id) || feed_animation_.victim() == id || stealth_kill_.victim() == id ||
-                     (p && p->feeding() == id) || e->think_disabled();
+                     (p && p->feeding() == id) || e->think_disabled() || npc_fires_.burning(id);
             f.talking = talking(id);
             f.fighting = npc_combat_.fighting(id) || zombies_.driving(id) || werewolf_.driving(id) ||
                          tzimisce_.driving(id) || tzimisce_headclaw_.driving(id) || andrei_blood_.busy(id) ||
@@ -10410,7 +10463,15 @@ private:
         return npc_combat_.fighting(id) || reaction == game::NpcReactions::State::Fleeing ||
                reaction == game::NpcReactions::State::Cowering || talking(id) ||
                discipline_victims_.held(id) || feed_animation_.victim() == id || stealth_kill_.victim() == id ||
-               (p && p->feeding() == id);
+               (p && p->feeding() == id) || npc_fires_.burning(id);
+    }
+    // What its SCHED_TROIKA_ONFIRE gives way to (the original's forced
+    // schedule refuses an NPC a script holds, 0x102ae780; OpenBL's: also one
+    // talking, held by a power, fed on or in a scene, each driven elsewhere).
+    bool fire_cannot_take(sim::EntityId id) {
+        const sim::Player* p = simulation_->player();
+        return scripted_.shielded(id) || choreo_.held(id) || talking(id) || discipline_victims_.held(id) ||
+               feed_animation_.victim() == id || stealth_kill_.victim() == id || (p && p->feeding() == id);
     }
 
     // The idle NPCs in their dispositions' stances, and those of them that
@@ -10518,6 +10579,10 @@ private:
     // their victims, the power shown and whom it is aimed at (its highlight),
     // and a cast made this frame whose caster's effects are to play.
     game::DisciplineVictims discipline_victims_;
+    game::NpcFires npc_fires_; // NPCs on fire, in their SCHED_TROIKA_ONFIRE.
+    // The fires NPCs caught (World::take_ignitions): each one's particle
+    // and when it ends by itself, to put out early (World::take_fires_out).
+    std::map<sim::EntityId, std::vector<std::pair<std::size_t, float>>> fire_effects_;
     const formats::DisciplineTarget* aim_power_ = nullptr;
     sim::EntityId aim_target_ = sim::kNoEntity;
     const formats::DisciplineTarget* cast_fx_ = nullptr;

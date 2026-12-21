@@ -104,7 +104,7 @@ The surface is what the ground trace hits: the brush side's or displacement's te
 
 **Loudness.** These sounds play at full volume and 75 dB (Source's `ATTN_NORM`, as its 2003 `WeaponSound` emits), from the entity (the player's own are in front at full volume). The original's levels for them are not read.
 
-Waiting for the gameplay they belong to: physics impacts and scrapes (`impact`, `scrape`: moving physics props), computers and keypads (`usable/computers`: hacking), feeding, stealth kills, ejected shells (`client.dll` plays `weapons/ejection/drop_*` as the brass models `cl_ejectbrass` throws land). Not yet: the remaining character sounds (`riled`, `fear_*`, idles, combat barks) and the whispers of Malkavian dialogue.
+Waiting for the gameplay they belong to: computers and keypads (`usable/computers`: hacking), feeding, stealth kills. Built elsewhere: physics props' impacts ([physics.md](scripting/physics.md#impact-sounds); the original plays no scrapes), ejected shells (`weapons/ejection/drop_*` as the brass lands), Fear_Start as an NPC catches fire ([damage.md](scripting/damage.md#catching-fire)). Not yet: the remaining character sounds (`riled`, `fear_*`, idles, combat barks) and the whispers of Malkavian dialogue.
 
 ## Hearing a sound
 

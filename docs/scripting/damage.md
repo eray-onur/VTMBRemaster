@@ -69,7 +69,7 @@ Dead, the player stops moving. The client shows `vdata/signs/death.txt`: "You've
 
 ## Not yet
 
-Knockbacks, burning (a burn sets NPCs alight) and the weighting tables Heavy and Light. These belong with combat. Melee blows, their defence and soak rolls and damage to NPCs are in [melee.md](melee.md#resolution). The frenzy check a big hit asks (`VampFrenzy_Info`'s `Dmg_Amount` 26, `AggrDmg_Amount` 22) is in [frenzy.md](frenzy.md).
+Knockbacks and the weighting tables Heavy and Light (NPCs set alight: [Catching fire](#catching-fire)). These belong with combat. Melee blows, their defence and soak rolls and damage to NPCs are in [melee.md](melee.md#resolution). The frenzy check a big hit asks (`VampFrenzy_Info`'s `Dmg_Amount` 26, `AggrDmg_Amount` 22) is in [frenzy.md](frenzy.md).
 
 ## Death
 
@@ -143,6 +143,24 @@ So as the blend falls, the skin turns to charred embers in a speckled band. It t
 - **Shocks** (`DMG_SHOCK`, 256): `DMGFX_body_shock_emitter`, and for the player `DMGFX_hud_shock_emitter`, with `disciplines/potence/melee_hit.wav`.
 
 How long the freezing and shock effects last is not read: OpenBL keeps them 3 seconds. A blast (`DMG_BLAST`, 64; `0x10331144`) also throws the one struck: away from the damage's attacker (its inflictor failing that), centre to centre, or backward with neither, at the damage × 50 units a second within 200 and 1000, the vertical share tripled, handed to the character's throw virtual (slot `0x2a8`), which only `CBasePlayer` fills (`0x10171150`: added to its velocity, off the ground); NPCs are not thrown, nor is a physics object (it gets the force instead). Shipped sources: `la_ventruetower_2`'s `explosion_player` trigger (30 a second, `damagetype` 64) and the Chang brothers' thrown weapons (`item_w_chang_energy_ball`, `_ghost`: `Throwing`, aggravated, `DMG_BLAST`; the frag grenade is in the files but on no map). OpenBL (`sim::blast_throw_speed`, the viewer's damage events with the damage's attacker): the throw as the original's, played as a flying knockback (the throw animation for the side the blast comes from, the flight, the landing), which the original does not play; the Chang brothers' energy balls detonate as blasts of their item's 10 aggravated dice within 256 units, less the falloff ([blasts](#blasts), [melee.md](melee.md#npcs-throwing)).
+
+## Catching fire
+
+A burn sets an NPC alight and makes it stop to put the fire out (code: `sim::World::hurt_npc`, `end_burning`; `game::NpcFires`; test: `tests/test_npc_fires.cpp`).
+
+- **Who catches.** `CreateDamageEffects` lights an NPC only if its `CanBeSetOnFire` (vtable `+0x99c`) agrees. The troika's (`0x102ad0c0`): not while `COND_ON_FIRE` is set, and only once the time at `+0x65bc` has passed. The werewolf's and the rat's return false (`0x103ca6b0`, `0x103ad790`); the ghoul croucher, the gargoyle and the hengeyokai have their own (not read). The player always catches.
+- **The burn held back.** Alight, the NPC keeps a copy of the damage (a queue at `+0x65a8`, its dice rolled into points) and its schedule is forced to `SCHED_TROIKA_ONFIRE` (0x151; `0x10331042`, through `0x102ae780`, which refuses it to the dead and to an NPC a script holds). `CreateDamageEffects` then returns a flag that makes `OnTakeDamage` stop (`0x1033050b`): the burn deals nothing yet, floats nothing, plays no pain and fires no `OnDamaged`.
+- **On fire.** The troika's `GatherConditions` sets `COND_ON_FIRE` while any of its hitboxes' fires burns (the 18 handles at `+0xff8`, `0x102b2d0e`). Each fire lasts 4 to 5.5 s.
+- **The schedule** (no interrupts): `TASK_STOP_MOVING`, the knockback expression, `TASK_ON_FIRE_INTO` (`0x102a6f70`: the fear sound, vtable `+0x7b0`, which says `Fear_Start` every time, and `ACT_BURNING_INTO`), `TASK_ON_FIRE_LOOP` (`ACT_BURNING_LOOP`, done when the sequence finishes a pass, `0x102abffe`) and `TASK_ON_FIRE_OUTOF` (`ACT_BURNING_OUTOF`). A task that fails goes to `SCHED_TROIKA_FLEE_AND_COWER_SCREAM`. The shared animations are 0.9 s, 3.3 s a pass and 2.9 s, so the loop ends about 4.2 s after the fire started, before it would go out by itself.
+- **The loop's end** deals the copies through `TakeDamage` (`0x100a1250`), oldest first. Then, if the NPC still lives, each hitbox fire is turned off (vtable `+0x3c8`) and removed 2 s later (`0x100fbbb0`). Last, vtable `+0x9a0` (`0x102ad110`) clears `COND_ON_FIRE` and sets `+0x65bc` 15 s on, so it cannot catch again for 15 s.
+
+OpenBL:
+
+- The humans and vampires catch fire (`sim::catches_fire_class`: the troika's classes OpenBL drives as such). *OpenBL's:* the bosses, zombies and Tzimisce creations are left out; their classes take the troika's rule, but each is driven by its own code. Those NPCs, and the classes that refuse, keep a fire from every burn, as before.
+- The fire is drawn along the whole body (`DMGFX_body_fire_emitter` from `Bip01`) with `environmental/fire/fire_hit.wav`. Put out, it stops, and what it gave off is gone 2 s later.
+- The NPC is held while its schedule runs: it neither fights, walks nor reacts, and no blow moves it.
+- *OpenBL's:* an NPC its schedule cannot take (held by a script, a scene, a conversation, a power, a feed) is dealt the held burns at once; the original never deals them. So is one whose model has no `ACT_BURNING_INTO`. Copies dealt at the loop's end light nothing, even when the fire has already gone out by itself; the original's would light it again.
+- *Not read:* the original lights only a burn that names a hitbox (its `+0x14` above 0). OpenBL lights every burn. *Not built:* the knockback expression, and fires kept in saves.
 
 ## Blasts
 

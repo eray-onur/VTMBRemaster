@@ -1302,6 +1302,24 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker, con
     if (e->number("invincible") != 0) {
         return false;
     }
+    // Catching fire (CBaseCombatCharacter::CreateDamageEffects, 0x10330d00,
+    // from the base's OnTakeDamage at 0x103304ff): a burn (DMG_BURN) on one
+    // that can be set on fire lights it for 4 to 5.5 s (BurnHitbox,
+    // 0x1032f770, RandomFloat(4, 5.5)), keeps a copy of the damage
+    // (+0x65a8) and forces its SCHED_TROIKA_ONFIRE (0x10331042); the flag it
+    // returns makes OnTakeDamage stop there (0x1033050b): no points, floater,
+    // pain or OnDamaged until the burning loop's end deals the copy
+    // (end_burning). *Not read:* the original lights only a burn that names
+    // a hitbox (its +0x14 above 0); OpenBL lights every burn.
+    if ((bits & 8) != 0 && can_be_set_on_fire(id)) {
+        NpcFire& fire = npc_fires_[id];
+        const float seconds = std::uniform_real_distribution<float>(4.0f, 5.5f)(fire_rng_);
+        fire.lit = true;
+        fire.out_at = time_ + seconds;
+        fire.held.push_back({points, bits, attacker, from});
+        ignitions_.push_back({id, seconds});
+        return false;
+    }
     // hw_609_1's Andrei (CNPC_VAndreiBlood::OnTakeDamage_Alive, 0x1035e6d0):
     // out of reach while untouchable; before his fight every blow zeroed;
     // in it each counts, and the one that would bring his Health to
@@ -1413,6 +1431,72 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker, con
     }
     die(id, *e, *c, attacker, gibs_on_death(e->classname(), bits));
     return true;
+}
+
+bool catches_fire_class(std::string_view classname) {
+    static constexpr std::string_view kClasses[] = {
+        "npc_VHuman",        "npc_VHumanCombatant", "npc_VPedestrian",  "npc_VDialogPedestrian", "npc_VCop",
+        "npc_VGuard1",       "npc_VTaxiDriver",     "npc_VHunter",      "npc_VYukie",            "npc_VHumanCombatPatrol",
+        "npc_VSabbatGunman", "npc_VStalker",        "npc_VProneDialog", "npc_VVampire",          "npc_VBrujah",
+        "npc_VGangrel",      "npc_VLasombra",       "npc_VMalkavian",   "npc_VNosferatu",        "npc_VToreador",
+        "npc_VTremere",      "npc_VVentrue"};
+    return std::any_of(std::begin(kClasses), std::end(kClasses),
+                       [&](std::string_view c) { return iequals(c, classname); });
+}
+
+bool World::npc_on_fire(EntityId id) const {
+    const auto it = npc_fires_.find(id);
+    return it != npc_fires_.end() && it->second.lit && time_ < it->second.out_at;
+}
+
+bool World::can_be_set_on_fire(EntityId id) const {
+    const Entity* e = entity(id);
+    const Character* c = e ? const_cast<World*>(this)->character(id) : nullptr;
+    if (!e || !c || dead(*c) || e->removed() || !catches_fire_class(e->classname())) {
+        return false;
+    }
+    if (const auto it = npc_fires_.find(id); it != npc_fires_.end() && it->second.dealing) {
+        return false;
+    }
+    const auto cool = fire_cooldowns_.find(id);
+    return !npc_on_fire(id) && (cool == fire_cooldowns_.end() || time_ > cool->second);
+}
+
+void World::deal_held_burns(EntityId id) {
+    const auto it = npc_fires_.find(id);
+    if (it == npc_fires_.end()) {
+        return;
+    }
+    // Each copy as TakeDamage deals it (0x100a1250, oldest first). They are
+    // burns, but the NPC is still on fire as they land (COND_ON_FIRE is
+    // cleared after them), so they light nothing. *OpenBL's:* a fire run out
+    // before the loop's end would let the original's copies light it again.
+    it->second.dealing = true;
+    const std::vector<NpcFire::Held> held = std::exchange(it->second.held, {});
+    for (const NpcFire::Held& h : held) {
+        hurt_npc(id, h.points, h.bits, h.attacker, h.from);
+    }
+    if (const auto again = npc_fires_.find(id); again != npc_fires_.end()) {
+        again->second.dealing = false;
+    }
+}
+
+void World::end_burning(EntityId id) {
+    deal_held_burns(id);
+    const Character* c = character(id);
+    if (!c || dead(*c)) {
+        return; // Its fires burn on, on the body, to their end.
+    }
+    // Alive: each hitbox's fire turned off (vtable +0x3c8) and removed 2 s
+    // on (0x100fbbb0); COND_ON_FIRE cleared and none catches for 15 s
+    // (0x102ad110, 0x10463584).
+    if (const auto it = npc_fires_.find(id); it != npc_fires_.end()) {
+        if (it->second.lit && time_ < it->second.out_at) {
+            fires_out_.push_back(id);
+        }
+        npc_fires_.erase(it);
+    }
+    fire_cooldowns_[id] = time_ + 15.0;
 }
 
 bool World::kill_npc(EntityId id, EntityId attacker) {
