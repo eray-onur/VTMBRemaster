@@ -899,7 +899,9 @@ namespace {
 
 class PhysicsProp final : public Entity {
 public:
-    using Entity::Entity;
+    PhysicsProp(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
+        contested_ = classname() == "prop_physics_contested";
+    }
 
     void spawn(World& world) override {
         Entity::spawn(world);
@@ -965,6 +967,9 @@ public:
         Entity::save_state(out);
         formats::add_number(out, "health", health_);
         formats::add_number(out, "takes_damage", static_cast<int>(takes_));
+        if (contested_broken_) {
+            formats::add_number(out, "constraint_broken", 1);
+        }
         if (breaking_) {
             formats::add_number(out, "breaker", breaker_);
         }
@@ -979,6 +984,7 @@ public:
             health_ = static_cast<int>(formats::number_of(in, "health"));
             takes_ = static_cast<Takes>(static_cast<int>(formats::number_of(in, "takes_damage", 1)));
         }
+        contested_broken_ = in.find("constraint_broken") != nullptr;
         breaking_ = in.find("breaker") != nullptr;
         breaker_ = breaking_ ? static_cast<EntityId>(formats::number_of(in, "breaker")) : kNoEntity;
         fade_.reset();
@@ -1042,8 +1048,31 @@ public:
     // The physics hand (docs/scripting/physics.md#the-physics-hand): use
     // takes hold of it where the player's eyes meet it, if their Strength
     // lifts it. (Whether it can be is the HUD's to show: World::use_icon.)
+    // prop_physics_contested (CPhysicsPropContested, vtable 0x1047568c;
+    // the rusted handrails of sm_hub_1 and la_abandoned_building_1): held
+    // still from its Spawn (0x10192ab0: motion disabled) until used. Its
+    // OnUseBegin (vtable 0x9c, 0x10192e60) asks the user's Strength (stat 1
+    // of their sheet): under "required_strength", the infobar's
+    // Physics_Hand_Object_Too_Heavy and the use ends; at it or over, it is
+    // pulled free (pull_free) and the hand takes it as any physics prop's.
+    // Until then the HUD shows the hand over it whatever the Strength
+    // (vtable 0x8c, 0x10193130: context icon 9; World::use_icon).
     bool can_use() const override { return true; }
-    bool use(World& world, EntityId activator) override { return grab_with_hand(world, id(), activator); }
+    bool use(World& world, EntityId activator) override {
+        if (contested_ && !contested_broken_) {
+            const Player* p = world.player();
+            if (!p || activator != p->id()) {
+                return false;
+            }
+            const Character* c = p->character();
+            if ((c ? c->current("Strength") : 0) < static_cast<int>(number("required_strength"))) {
+                world.infobar("Physics_Hand_Object_Too_Heavy");
+                return true;
+            }
+            pull_free(world, activator);
+        }
+        return grab_with_hand(world, id(), activator);
+    }
 
     int health() const { return health_; }
 
@@ -1057,6 +1086,39 @@ private:
     // VPhysicsTakeDamage (0x100a1580): PhysicsProps::push_by_damage.
     void push(World& world, const Damage& d) {
         world.physics().push_by_damage(world, id(), d.points, d.bits, d.from, d.attacker);
+    }
+
+    // A contested prop pulled free (0x10192b50): its motion enabled and
+    // woken; the puller's view punched by a random angle of up to 6 x
+    // required_strength on each axis (CBasePlayer::ViewPunch, the roll
+    // dropped: OpenBL's punch has none) and their velocity given 60 x
+    // required_strength back from where their body faces (ApplyAbsVelocity-
+    // Impulse along -BodyDirection3D; OpenBL takes the body's yaw, level);
+    // OnBreakConstraint, with them the activator; its "break_sound".
+    void pull_free(World& world, EntityId puller) {
+        contested_broken_ = true;
+        PhysicsProps& physics = world.physics();
+        physics.set_frozen(id(), false);
+        physics.wake(id());
+        const float strength = static_cast<float>(number("required_strength"));
+        if (Player* p = world.player(); p && p->id() == puller) {
+            const float most = 6.0f * std::fabs(strength);
+            const auto random = [&] {
+                return most > 0 ? std::uniform_real_distribution<float>(-most, most)(world.sound_rng()) : 0.0f;
+            };
+            const float pitch = random(), yaw = random();
+            world.request_view_kick(pitch, yaw);
+            const float facing = p->body_yaw() * 3.14159265f / 180.0f;
+            formats::Vec3 v = p->velocity();
+            v[0] -= std::cos(facing) * 60.0f * strength;
+            v[1] -= std::sin(facing) * 60.0f * strength;
+            p->set_velocity(v);
+        }
+        fire_output(world, "OnBreakConstraint", puller);
+        if (const std::string_view sound = value("break_sound"); !sound.empty()) {
+            world.play_sound(id(), std::string(sound));
+        }
+        world.touch();
     }
 
     // Event_Killed (0x1018f580): it takes no more damage, and breaks at its
@@ -1095,6 +1157,7 @@ private:
     int health_ = 0;
     Takes takes_ = Takes::EventsOnly;
     bool breaking_ = false;
+    bool contested_ = false, contested_broken_ = false; // m_bConstraintBroken.
     EntityId breaker_ = kNoEntity;
     std::optional<Fade> fade_;
 };
@@ -1883,6 +1946,7 @@ void add_prop_classes(EntityClasses& classes) {
     classes["prop_slashable"] = make<PropSlashable>();
     classes["prop_destructable"] = make<PropDestructable>();
     classes["prop_physics"] = make<PhysicsProp>();
+    classes["prop_physics_contested"] = make<PhysicsProp>();
     classes["env_physexplosion"] = make<PhysExplosion>();
     classes["func_physbox"] = make<PhysBox>();
     classes["func_breakable"] = make<FuncBreakable>();

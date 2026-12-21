@@ -1157,6 +1157,16 @@ std::optional<World::UseIcon> World::use_icon(EntityId target) const {
     // A physics prop the player's Strength lifts, within the hand's reach:
     // the hand (context icon 9, hud/Context_Icons/PhysicsHand).
     if (physics_.has(target)) {
+        // A prop_physics_contested still held (its motion disabled until
+        // pulled free): the hand whatever the Strength (vtable 0x8c,
+        // 0x10193130: 9 until broken).
+        const PhysicsProps::Body* b = physics_.body(target);
+        const Entity* held = entity(target);
+        if (b && b->frozen && held && held->classname() == "prop_physics_contested") {
+            UseIcon icon;
+            icon.material = icon_material(9);
+            return icon;
+        }
         if (!player_ || !physics_.why_not_grab(*this, target, player_->eye()).empty()) {
             return std::nullopt;
         }

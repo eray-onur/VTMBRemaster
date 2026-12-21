@@ -297,3 +297,45 @@ TEST_CASE("env_floating_camera: the Elizabeth Dane's waves raise and roll the vi
     REQUIRE(run.world->floating_camera());
     CHECK(run.world->floating_camera()->start == doctest::Approx(run.world->time()).epsilon(0.05));
 }
+
+TEST_CASE("prop_physics_contested: the rusted handrail holds until someone strong enough pulls it free") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    MapRun run(*dir, "sm_hub_1");
+    run.world->load_prop_collision(run.fs); // Where the bodies of props are made.
+    const auto rails = run.world->find_by_name("breakable_rail");
+    REQUIRE(rails.size() == 2);
+    const sim::EntityId rail = rails[0];
+    REQUIRE(run.world->physics().has(rail));
+    CHECK(run.world->physics().body(rail)->frozen); // Held from the start.
+    sim::Player& player = *run.world->player();
+    sim::Character& me = *player.character();
+    run.world->take_infobars();
+    run.world->take_view_kicks();
+    // Strength 1 (required_strength 2): too heavy, still held.
+    me.set("Strength", 1);
+    CHECK(run.world->entity(rail)->use(*run.world, player.id()));
+    run.world->advance(0.01);
+    const auto said = run.world->take_infobars();
+    REQUIRE(said.size() == 1);
+    CHECK(said[0].type == "Physics_Hand_Object_Too_Heavy");
+    CHECK(run.world->physics().body(rail)->frozen);
+    CHECK(run.take("broken_bar_inspection.Kill") == 0);
+    // Strength 3: pulled free. OnBreakConstraint kills the inspection
+    // glint; the view is punched and the player pushed back.
+    me.set("Strength", 3);
+    run.world->entity(rail)->use(*run.world, player.id());
+    run.world->advance(0.01);
+    CHECK_FALSE(run.world->physics().body(rail)->frozen);
+    CHECK(run.take("broken_bar_inspection.Kill") == 1);
+    CHECK(run.world->take_view_kicks().size() == 1);
+    // Once free it is a physics prop like any: no second pull.
+    run.world->physics().drop(*run.world);
+    run.world->entity(rail)->use(*run.world, player.id());
+    run.world->advance(0.01);
+    CHECK(run.take("broken_bar_inspection.Kill") == 0);
+    CHECK(run.world->take_view_kicks().empty());
+}

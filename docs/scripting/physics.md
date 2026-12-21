@@ -325,6 +325,15 @@ The diary (`item_g_oh_diary`) sets the kitchen off from its `OnPlayerPickup` (`l
 
 *OpenBL's:* a flight hurts each character once; a contact closing slower than 50 units a second is a resting one, not a collision; the break waits for the prop's next think, out of the physics step.
 
+## Rails held until pulled free (`prop_physics_contested`)
+
+3 in the maps (`CPhysicsPropContested`, vtable `0x1047568c`): the rusted handrails (`handrailrustedbar.mdl`) of `sm_hub_1` (two `breakable_rail`, whose `OnBreakConstraint` kills the inspection glint `broken_bar_inspection`) and `la_abandoned_building_1`. Each is a physics prop held still from its Spawn (`0x10192ab0`: motion disabled) until someone strong enough uses it:
+- **Use** (its OnUseBegin, vtable `0x9c`, `0x10192e60`) asks the user's Strength, stat 1 of their sheet. Under `required_strength` (2 on all three), the infobar says `Physics_Hand_Object_Too_Heavy` and the use ends. At it or over, the rail is pulled free and the physics hand takes it as any physics prop's, if the user's Strength lifts its mass.
+- **Pulled free** (`0x10192b50`), its motion is enabled and it wakes. The puller's view is punched (`CBasePlayer::ViewPunch`) by a random angle of up to 6 × `required_strength` on each axis. Their velocity gets 60 × `required_strength` back from where their body faces (along −`BodyDirection3D`). `OnBreakConstraint` fires with them as the activator, and `break_sound` plays at the rail (volume 1, attenuation 0.8: 75 dB). Once free it is a plain physics prop.
+- **The HUD** shows the hand over a held rail, whatever the Strength (its context icon, vtable `0x8c`, `0x10193130`: 9 until broken).
+
+*OpenBL's:* the punch's roll is dropped, because OpenBL's view punch has none. The push takes the body's yaw, level. Code: `PhysicsProp::use` and `pull_free` in `src/sim/props.cpp`; the hand icon in `World::use_icon`. Test: "prop_physics_contested: …" in `tests/test_map_classes.cpp`.
+
 ## Not built
 
 - Impact damage on characters (above).
