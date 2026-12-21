@@ -97,9 +97,10 @@ public:
     // What the inputs complained of, as the original prints it, until taken.
     std::vector<std::string> take_patrol_warnings() { return std::exchange(patrol_warnings_, {}); }
 
-    // At an interesting place whose type has Death_Activities (the card
-    // tables; game::NpcPlaces says so while it is there): a blow that does
-    // any damage and leaves it alive starts its death there
+    // At an interesting place whose type prefers an instant death (its
+    // InstantDeathPreference: a wall lean, a card table; game::NpcPlaces
+    // says so while it is there): a blow that does any damage and leaves it
+    // alive is its death there, its death activity first if it has one
     // (CAI_BaseNPCTroika::OnTakeDamage_Alive, vampire.dll 0x102beda0;
     // docs/scripting/interesting_places.md#deaths-at-a-place). World::hurt_npc
     // marks it struck, the attacker kept; game::NpcPlaces plays it out.

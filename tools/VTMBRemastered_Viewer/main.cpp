@@ -1175,19 +1175,16 @@ public:
         // game::TzimisceHeadClaw watch the map's anew.)
         npc_actions_.unwatch_events();
         places_.set_event_hint([this](sim::EntityId id) { return werewolf_.event_hint(id); });
-        // A place with holster_weapon: the weapon put away, its model out
-        // of the hand and its activities plain; back as the NPC leaves
-        // (UpdateWeaponHolster, vampire.dll 0x102ae310).
-        places_.set_holster([this](sim::EntityId id, bool away) {
-            if (!away) {
-                arm_npc(id);
-                return;
+        // Come to a place with holster_weapon, or gone from it: the weapon
+        // looked at again (check_weapon; UpdateWeaponHolster, vampire.dll
+        // 0x102ae310).
+        places_.set_holster([this](sim::EntityId id, bool) {
+            if (std::find(wielders_.begin(), wielders_.end(), id) != wielders_.end()) {
+                check_weapon(id);
             }
-            if (characters_) {
-                characters_->set_weapon(static_cast<std::int32_t>(id), "");
-            }
-            npc_actions_.arm(id, "");
         });
+        weapon_states_.clear();
+        holstered_.clear();
         places_.reset(npc_combat_.graph(), rats_.graph());
         patrols_.set_places(&places_); // Their stops at points.
         followers_.reset(npc_combat_.graph());
@@ -4729,6 +4726,7 @@ private:
         if (!characters_ || !simulation_ || !simulation_->rules()) {
             return;
         }
+        wielders_.clear();
         for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
             arm_npc(id);
         }
@@ -4753,6 +4751,10 @@ private:
                                                                                    : item->second.wield_model_m;
             if (!wield.empty() && !formats::normalize_game_path(wield).ends_with("w_null.mdl")) {
                 characters_->set_weapon(static_cast<std::int32_t>(id), wield);
+                holstered_.erase(id);
+                if (std::find(wielders_.begin(), wielders_.end(), id) == wielders_.end()) {
+                    wielders_.push_back(id);
+                }
                 // What it plays is its weapon's from now on (docs/ANIMATION.md#armed-npcs).
                 if (const std::string suffix = game::NpcCombat::weapon_suffix(*simulation_->rules(), item->first);
                     !suffix.empty()) {
@@ -4763,6 +4765,81 @@ private:
                     }
                 }
             }
+        }
+    }
+    // An NPC's state as the original's m_NPCState would have it, from the
+    // pieces OpenBL keeps it in: its fight, its conversation, its script,
+    // its fright, suspicion or alert, its obliviousness.
+    sim::NpcState npc_state(sim::EntityId id) {
+        using S = game::NpcReactions::State;
+        const auto* npc = dynamic_cast<const sim::Npc*>(simulation_->entity(id));
+        const sim::Character* c = simulation_->character(id);
+        if (!npc || (c && sim::dead(*c)) || dying_.contains(id) || ragdolls_.contains(id) || places_.dying(id)) {
+            return sim::NpcState::Dead;
+        }
+        if (npc_combat_.fighting(id)) {
+            return sim::NpcState::Combat;
+        }
+        if (talking(id)) {
+            return sim::NpcState::Dialog;
+        }
+        if (scripted_.possessed(id) || choreo_.held(id)) {
+            return sim::NpcState::Script;
+        }
+        if (const S s = npc_reactions_.state(id); s == S::Fleeing) {
+            return sim::NpcState::Fleeing;
+        } else if (s == S::Cowering) {
+            return sim::NpcState::Cowering;
+        } else if (s == S::Suspicion) {
+            return sim::NpcState::CriminalSuspicion;
+        } else if (s != S::None) {
+            return sim::NpcState::Alert;
+        }
+        return npc->oblivious() ? sim::NpcState::Oblivious : sim::NpcState::Idle;
+    }
+    // Its weapon out or put away as vampire.dll's 0x102ae310 has it
+    // (game::npc_weapon_away; docs/scripting/interesting_places.md#the-weapon-put-away).
+    // Put away (Holster, 0x10253ca0) it is hidden, and what the NPC plays is
+    // no longer its weapon's (Weapon_TranslateActivity skips a hidden
+    // weapon, 0x10327f91); drawn (Deploy, 0x10253c50) it is shown again.
+    void check_weapon(sim::EntityId id) {
+        game::NpcWeaponFacts f;
+        f.enemy = npc_combat_.fighting(id);
+        f.place_holsters = places_.holster_place(*simulation_, id);
+        f.state = npc_state(id);
+        f.player_known = simulation_->player() != nullptr;
+        f.hates_player = npc_combat_.hates_player(*simulation_, id);
+        if (f.state == sim::NpcState::Dead) {
+            return;
+        }
+        if (game::npc_weapon_away(f)) {
+            holster_weapon(id);
+        } else {
+            draw_weapon(id);
+        }
+    }
+    void holster_weapon(sim::EntityId id) {
+        if (holstered_.contains(id) || !characters_) {
+            return;
+        }
+        holstered_.insert(id);
+        characters_->set_weapon(static_cast<std::int32_t>(id), "");
+        npc_actions_.arm(id, "");
+        std::cout << "weapon: " << simulation_->entity(id)->targetname() << " puts it away\n";
+        // Its weapon's put_away_npc (0x13): no shipped weapon has one.
+        if (const sim::Entity* e = simulation_->entity(id)) {
+            sim::play_item_sound(*simulation_, e->value("additionalequipment"), "put_away_npc", id);
+        }
+    }
+    void draw_weapon(sim::EntityId id) {
+        if (!holstered_.contains(id)) {
+            return;
+        }
+        arm_npc(id); // (Takes it off holstered_.)
+        std::cout << "weapon: " << simulation_->entity(id)->targetname() << " draws it\n";
+        // Its weapon's deploy_npc (0xf): no shipped weapon has one.
+        if (const sim::Entity* e = simulation_->entity(id)) {
+            sim::play_item_sound(*simulation_, e->value("additionalequipment"), "deploy_npc", id);
         }
     }
     // A map's prop_ragdoll: its ragdoll from its placed pose, at rest
@@ -9082,6 +9159,9 @@ private:
     std::map<std::size_t, std::pair<std::uint64_t, std::uint32_t>> sequence_stamps_;
     std::vector<sim::EntityId> animated_props_;           // Entities with a sequence to pose them by.
     std::vector<sim::EntityId> armed_npcs_;               // NPCs holding a weapon (arm_npc).
+    std::vector<sim::EntityId> wielders_;                 // NPCs with a weapon in hand to show (arm_npc).
+    std::set<sim::EntityId> holstered_;                   // Theirs put away (check_weapon).
+    std::map<sim::EntityId, sim::NpcState> weapon_states_; // Their states when last looked at.
     std::set<sim::EntityId> fortitude_struck_; // Bodies drawn in Fortitude's blow material now.
     std::map<sim::EntityId, std::string> worn_ornaments_; // By wearer: the ornament's model.
     std::uint32_t sequence_stamp_ = 0;
@@ -9670,6 +9750,16 @@ private:
             [this](sim::EntityId id) { return in_player_pvs(id); });
         for (const std::string& line : places_.take_log()) {
             std::cout << "place: " << line << "\n";
+        }
+        // Armed NPCs' weapons, out or put away (check_weapon), as their
+        // state changes (OnStateChange, 0x102ae140). *OpenBL's:* the first
+        // look is taken once the player is in the map.
+        for (const sim::EntityId id : wielders_) {
+            const sim::NpcState state = npc_state(id);
+            if (const auto it = weapon_states_.find(id); it == weapon_states_.end() || it->second != state) {
+                weapon_states_[id] = state;
+                check_weapon(id);
+            }
         }
         lap("npcs: places");
         // What NPCs say on their own (docs/scripting/voices.md): idle lines,

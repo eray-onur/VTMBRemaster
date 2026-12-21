@@ -4,6 +4,7 @@
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_patrols.hpp"
 #include "openbl/game/npc_places.hpp"
+#include "openbl/sim/damage.hpp"
 #include "openbl/sim/interesting_place.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
@@ -538,4 +539,92 @@ TEST_CASE("Interesting places integration: a card player puts its weapon away, a
     CHECK(count(false) == 1);
     m.run(10.0f);
     CHECK(m.places.place(thug) == sim::kNoEntity);
+}
+
+TEST_CASE("Interesting places: the weapon put away, and the types that prefer a death of their own") {
+    // 0x102ae310: an enemy has it out; a place that says so puts it away;
+    // else idle, scripted, talking or oblivious put it away unless the
+    // player is hated (or not there yet); any other state has it out.
+    using S = sim::NpcState;
+    const auto away = [](bool enemy, bool place, S state, bool known, bool hates) {
+        return game::npc_weapon_away({enemy, place, state, known, hates});
+    };
+    CHECK(away(false, false, S::Idle, true, false));
+    CHECK(away(false, false, S::Script, true, false));
+    CHECK(away(false, false, S::Dialog, true, false));
+    CHECK(away(false, false, S::Oblivious, true, false));
+    CHECK_FALSE(away(false, false, S::Idle, true, true));
+    CHECK_FALSE(away(false, false, S::Idle, false, false));
+    CHECK_FALSE(away(false, false, S::Alert, true, false));
+    CHECK_FALSE(away(false, false, S::Combat, true, false));
+    CHECK(away(false, true, S::Idle, true, true)); // The gang guard at a holster_weapon place.
+    CHECK(away(false, true, S::Alert, true, true));
+    CHECK_FALSE(away(true, true, S::Idle, true, false)); // An enemy: out, whatever the place says.
+
+    // InstantDeathPreference: its Flags' value, else whether it has a way in.
+    const game::PlaceTypes types = game::PlaceTypes::parse(R"(InterestingPlaceTypeList {
+        InterestingPlaceType {
+            Identifiers { "Name" "diner_booth_back_left" }
+            Into_Activities { "ACT_SITBACK_LEFT" "100.0" }
+            Activities { "ACT_SITBACK_IDLE_LEFT" "100.0" }
+            Death_Activities { "ACT_SITBACK_UPFAST_LEFT" "100.0" }
+        }
+        InterestingPlaceType {
+            Identifiers { "Name" "cigarette" }
+            Into_Activities { "ACT_CIGARETTE_INTO" "100.0" }
+            Activities { "ACT_CIGARETTE_IDLE" "100.0" }
+            Flags { "InstantDeathPreference" "0" }
+        }
+        InterestingPlaceType {
+            Identifiers { "Name" "Idle" }
+            Activities { "ACT_IDLE" "100.0" }
+        }
+    })");
+    REQUIRE(types.size() == 3);
+    CHECK(types.find("diner_booth_back_left")->instant_death);
+    CHECK_FALSE(types.find("cigarette")->instant_death);
+    CHECK_FALSE(types.find("Idle")->instant_death);
+    std::mt19937 rng(3);
+    CHECK(game::PlaceType::pick(types.find("diner_booth_back_left")->death, rng, "") == "ACT_SITBACK_UPFAST_LEFT");
+    CHECK(game::PlaceType::pick({}, rng, "").empty()); // No death list: none, so at once.
+}
+
+TEST_CASE("Interesting places integration: struck at a place with no death of its own, Jack dies at once") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    PlacesRun m(fs, rules, "sp_tutorial_1");
+    const sim::EntityId jack = m.world.find_by_name("Jack").at(0);
+    m.world.entity(jack)->set_value("invincible", "0");
+    auto* npc = dynamic_cast<sim::Npc*>(m.world.entity(jack));
+    REQUIRE(npc);
+    // Until he is at a place whose type prefers an instant death and has
+    // no Death_Activities (wall_lean and the like: a way in, no Flags).
+    const game::PlaceType* type = nullptr;
+    for (int i = 0; i < 180 * 10 && !type; ++i) {
+        m.run(0.1f);
+        const auto* p = dynamic_cast<const sim::InterestingPlace*>(m.world.entity(m.places.place(jack)));
+        const game::PlaceType* t = p ? m.places.types().find(p->type()) : nullptr;
+        if (t && t->instant_death && t->death.empty() && m.places.stage(jack) == game::NpcPlaces::Stage::Stay) {
+            type = t;
+        } else if (m.places.stage(jack) == game::NpcPlaces::Stage::Walk) {
+            CHECK_FALSE(npc->place_death()); // Not on his way.
+        }
+    }
+    REQUIRE(type);
+    MESSAGE("Jack at a " << type->name);
+    CHECK(npc->place_death());
+    const sim::Character* c = m.world.character(jack);
+    REQUIRE(c);
+    REQUIRE(sim::hit_points(*c) > 1);
+    // A blow of a point: dead at his next update, with nothing played.
+    m.world.hurt_npc(jack, 1.0f, 0, m.world.player()->id());
+    CHECK_FALSE(sim::dead(*c));
+    m.run(0.1f);
+    CHECK(sim::dead(*c));
+    CHECK(m.places.stage(jack) != game::NpcPlaces::Stage::Dying);
 }

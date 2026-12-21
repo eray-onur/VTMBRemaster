@@ -12,6 +12,7 @@
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_owner.hpp"
 #include "openbl/game/npc_walk.hpp"
+#include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/interesting_place.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -33,10 +34,15 @@ struct PlaceType {
     using Activities = std::vector<std::pair<std::string, float>>;
     std::string name;
     Activities into, activities, outof, death, talker, listener;
+    // Flags' InstantDeathPreference (0x102dd0a0; without Flags, or without
+    // the key, whether it has a way in, 0x102dd450): one struck here dies
+    // of it (docs/scripting/interesting_places.md#deaths-at-a-place).
+    bool instant_death = false;
     // One of `list` by its frequencies (0x102dd470): a number from 0 to 100
     // is taken off by each in turn, the first to bring it under 0 chosen;
-    // none (they need not add up to 100): ACT_IDLE.
-    static std::string pick(const Activities& list, std::mt19937& rng);
+    // none (they need not add up to 100): `leftover` (the original's is
+    // empty, which an activity list takes as standing about, ACT_IDLE).
+    static std::string pick(const Activities& list, std::mt19937& rng, std::string_view leftover = "ACT_IDLE");
 };
 
 class PlaceTypes {
@@ -50,6 +56,23 @@ private:
     std::vector<PlaceType> types_;
 };
 
+// What decides whether an armed NPC has its weapon out or put away, as
+// vampire.dll's CAI_BaseNPCTroika asks it (UpdateWeaponHolster, 0x102ae310)
+// as its state changes, as it comes to its interesting place
+// (TASK_FACE_INTEREST's start) and as it leaves one
+// (docs/scripting/interesting_places.md#the-weapon-put-away).
+struct NpcWeaponFacts {
+    bool enemy = false;          // It has one (GetEnemy): out, whatever else.
+    bool place_holsters = false; // Its place, or its patrol stop's, says holster_weapon.
+    sim::NpcState state = sim::NpcState::Idle;
+    bool player_known = false;   // Its closest player (m_hClosestPlayer) is set.
+    bool hates_player = false;   // It hates that player (D_HT).
+};
+// Put away: with no enemy, at a place that says so; else idle, in a
+// script, in a dialogue or oblivious, with a player it does not hate.
+// Anything else: out.
+bool npc_weapon_away(const NpcWeaponFacts& facts);
+
 class NpcPlaces {
 public:
     explicit NpcPlaces(const vfs::GameFileSystem& files) : types_(PlaceTypes::load(files)) {}
@@ -58,9 +81,10 @@ public:
     // Who has a hint whose OnAnimEvent its animation event 1003 fires (the
     // werewolf's: game::Werewolf::event_hint); kNoEntity for none.
     void set_event_hint(std::function<sim::EntityId(sim::EntityId)> hint) { event_hint_ = std::move(hint); }
-    // Puts an NPC's weapon away (true) or brings it out again (false): at a
-    // place with holster_weapon (UpdateWeaponHolster, vampire.dll
-    // 0x102ae310, as TASK_FACE_INTEREST starts), and as it leaves.
+    // Has an NPC's weapon looked at again (npc_weapon_away; true: it has
+    // come to a place with holster_weapon, false: it has left one), as
+    // UpdateWeaponHolster (vampire.dll 0x102ae310) runs as
+    // TASK_FACE_INTEREST starts and as it leaves.
     void set_holster(std::function<void(sim::EntityId, bool)> holster) { holster_ = std::move(holster); }
     // A new map: its graph (null: straight lines only), and its graph for
     // the rat hull (the rats'; null: theirs is the other).
@@ -83,7 +107,7 @@ public:
         Stay,   // Its activity, for the place's time.
         Outof,  // The way out of it.
         Wait,   // Done, until the player could see it.
-        Dying,  // Struck at a place with death activities: one, then death.
+        Dying,  // Struck at an instant-death place: its death activity, then death.
     };
     Stage stage(sim::EntityId id) const;
     // The place it goes to or is at; kNoEntity: none.
@@ -109,6 +133,9 @@ public:
     bool stop_at(sim::World& world, sim::EntityId npc, sim::EntityId place, float yaw);
     // Stopping on its patrol now.
     bool stopping(sim::EntityId id) const;
+    // At a place, or a patrol's stop, that says holster_weapon
+    // (NpcWeaponFacts::place_holsters).
+    bool holster_place(const sim::World& world, sim::EntityId id) const;
     // Playing its death at a place: nothing else is to have it.
     bool dying(sim::EntityId id) const { return stage(id) == Stage::Dying; }
 

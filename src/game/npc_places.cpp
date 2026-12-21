@@ -33,7 +33,7 @@ bool own_idle(std::string_view activity) {
 
 } // namespace
 
-std::string PlaceType::pick(const Activities& list, std::mt19937& rng) {
+std::string PlaceType::pick(const Activities& list, std::mt19937& rng, std::string_view leftover) {
     float left = uniform(rng, 0.0f, 99.99f);
     for (const auto& [activity, frequency] : list) {
         left -= frequency;
@@ -41,7 +41,7 @@ std::string PlaceType::pick(const Activities& list, std::mt19937& rng) {
             return activity;
         }
     }
-    return "ACT_IDLE";
+    return std::string(leftover);
 }
 
 PlaceTypes PlaceTypes::parse(std::string_view text) {
@@ -73,6 +73,12 @@ PlaceTypes PlaceTypes::parse(std::string_view text) {
             list("Death_Activities", type.death);
             list("Talker_Activities", type.talker);
             list("Listener_Activities", type.listener);
+            type.instant_death = !type.into.empty();
+            if (const formats::KvNode* flags = node.find("Flags")) {
+                if (const formats::KvNode* f = flags->find("InstantDeathPreference")) {
+                    type.instant_death = std::atoi(f->value.c_str()) != 0;
+                }
+            }
             if (!type.name.empty()) {
                 out.types_.push_back(std::move(type));
             }
@@ -93,6 +99,23 @@ const PlaceType* PlaceTypes::find(std::string_view name) const {
         }
     }
     return nullptr;
+}
+
+bool npc_weapon_away(const NpcWeaponFacts& f) {
+    // 0x102ae310: an enemy (vt+0x29c) has it out; else its place's
+    // holster_weapon (+0x62ec's +0x571), or its patrol stop place's
+    // (+0x6300's), puts it away; else m_NPCState: idle (1), script (4),
+    // dialog (12) or oblivious (13) put it away unless it hates its closest
+    // player (IRelationType 1, D_HT) or has none; any other has it out.
+    if (f.enemy) {
+        return false;
+    }
+    if (f.place_holsters) {
+        return true;
+    }
+    using S = sim::NpcState;
+    const bool calm = f.state == S::Idle || f.state == S::Script || f.state == S::Dialog || f.state == S::Oblivious;
+    return calm && f.player_known && !f.hates_player;
 }
 
 void NpcPlaces::reset(const NavGraph* graph, const NavGraph* rat_graph) {
@@ -174,6 +197,21 @@ bool NpcPlaces::stop_at(sim::World& world, sim::EntityId npc, sim::EntityId plac
 bool NpcPlaces::stopping(sim::EntityId id) const {
     const auto it = visitors_.find(id);
     return it != visitors_.end() && it->second.patrol && it->second.stage != Stage::None;
+}
+
+bool NpcPlaces::holster_place(const sim::World& world, sim::EntityId id) const {
+    const auto it = visitors_.find(id);
+    if (it == visitors_.end()) {
+        return false;
+    }
+    const Visitor& v = it->second;
+    if (v.holstered) {
+        return true; // Come to it (TASK_FACE_INTEREST's start).
+    }
+    // A patrol's stop (+0x6300): looked at as its state changes, not as it
+    // stops (no UpdateWeaponHolster there).
+    const auto* place = dynamic_cast<const sim::InterestingPlace*>(world.entity(v.place));
+    return v.patrol && v.stage != Stage::None && place && place->holster_weapon();
 }
 
 void NpcPlaces::leave(sim::World& world, NpcActions& actions, sim::EntityId id, Visitor& v, bool stop) {
@@ -393,13 +431,15 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
             const PlaceType* t = at ? types_.find(at->type()) : nullptr;
             const sim::EntityId killer = *npc->place_death_struck();
             npc->clear_place_death();
-            if (!v.patrol && t && !t->death.empty() &&
+            if (!v.patrol && t && t->instant_death &&
                 (v.stage == Stage::Into || v.stage == Stage::Stay || v.stage == Stage::Outof)) {
-                // OnTakeDamage_Alive (0x102bee93): one of the type's
-                // Death_Activities, played to its end, then death; one the
-                // model lacks, death at once.
-                const std::string activity = PlaceType::pick(t->death, rng);
-                const auto info = actions.sequence(world, id, activity);
+                // OnTakeDamage_Alive (0x102beeb2): one of the type's
+                // Death_Activities, played to its end, then death; none
+                // (a type with no list, or the pick's leftover, which is
+                // empty here, 0x102dd4b2) or one the model lacks, death at
+                // once.
+                const std::string activity = PlaceType::pick(t->death, rng, "");
+                const auto info = activity.empty() ? std::nullopt : actions.sequence(world, id, activity);
                 if (info && actions.play(world, id, {activity}, time, 1.0f)) {
                     log_.push_back(name_of(*e) + " is struck at " + name_of(*at) + " (" + activity + ")");
                     v.stage = Stage::Dying;
@@ -409,6 +449,7 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
                 } else {
                     log_.push_back("Can not find interest death activity '" + activity +
                                    "' in the activity list.  Dying immediately.");
+                    log_.push_back(name_of(*e) + " dies at " + name_of(*at) + " at once");
                     leave(world, actions, id, v, true);
                     v.stage = Stage::None;
                     world.kill_npc(id, killer);
@@ -530,8 +571,8 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
                     // put away at a place that says so (UpdateWeaponHolster,
                     // 0x102ae310).
                     if (place->holster_weapon() && holster_ && !v.holstered) {
+                        v.holstered = true; // (Before the call: holster_place says so.)
                         holster_(id, true);
-                        v.holstered = true;
                     }
                 }
             }
@@ -674,7 +715,7 @@ void NpcPlaces::arm_death(sim::World& world, sim::EntityId id) {
         (it->second.stage == Stage::Into || it->second.stage == Stage::Stay || it->second.stage == Stage::Outof)) {
         const auto* place = dynamic_cast<const sim::InterestingPlace*>(world.entity(it->second.place));
         const PlaceType* type = place ? types_.find(place->type()) : nullptr;
-        armed = type && !type->death.empty();
+        armed = type && type->instant_death;
     }
     if (armed) {
         npc->set_place_death(true);

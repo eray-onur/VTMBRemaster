@@ -57,7 +57,7 @@ Read from `vampire.dll`: the entity `CAI_InterestingPlace` (its spawn `0x102d9c2
 | `Talker_Activities`, `Listener_Activities` (4) | the two parts of a conversation ([below](#conversations)) |
 | `AcceptedClasses` (18) | the classes that go there; not looked at by the choice above |
 
-**The frequencies are out of a hundred** (`0x102dd470`): a number from 0 to 100 is taken off by each in turn, and the first to bring it under 0 is played. They need not add up: what they leave over is `ACT_IDLE`. `Doorknock` (`ACT_IDLE` 5, `ACT_DOORKNOCK` 1) knocks one time in a hundred.
+**The frequencies are out of a hundred** (`0x102dd470`): a number from 0 to 100 is taken off by each in turn, and the first to bring it under 0 is played. They need not add up: what they leave over is nothing (an empty name, `0x102dd4b2`), which an activity list takes as `ACT_IDLE` and a death list as [death at once](#deaths-at-a-place). `Doorknock` (`ACT_IDLE` 5, `ACT_DOORKNOCK` 1) knocks one time in a hundred.
 
 `ACT_IDLE` and `ACT_DISPOSITION` are the NPC's own standing about: OpenBL plays nothing of the place's then, and the NPC idles as it would anywhere.
 
@@ -65,25 +65,37 @@ Read from `vampire.dll`: the entity `CAI_InterestingPlace` (its spawn `0x102d9c2
 
 At a place with `holster_weapon` 1 (170 places: idles, crossed arms, cigarettes, conversations, payphones, the card tables), an armed NPC puts its weapon away as it turns to the place, and brings it out again as it leaves, for whatever reason: its time up, a fight, the place switched off (`UpdateWeaponHolster`, `vampire.dll` `0x102ae310`, called by `TASK_FACE_INTEREST`'s start `0x102a634a` and by the leaving `0x102b5554`). Holstered, its weapon is out of its hand and what it plays is plain (`ACT_IDLE`, not `ACT_IDLE_KNIFE`).
 
-- An NPC with an enemy keeps its weapon out; the places are not gone to in a fight anyway.
-- A patrol's stop does not holster: `TASK_FACE_PATROL_INTEREST` does not call it.
-- Not built: the function's other case, an NPC in some states (1, 4, 12, 13) holstering while a target of its (`+0x628c`) stands in one relation to it (`IRelationType`, `0x10299da0`, returning 1). What sets that target was not read.
+The place's flag is one case of a rule for every armed NPC (`CAI_BaseNPCTroika`, all its classes), which the same function applies:
+
+1. An NPC with an enemy (`GetEnemy`) has its weapon out.
+2. Else, at a place with `holster_weapon` (or its patrol stop's place, `+0x6300`), put away.
+3. Else, put away if its state (`m_NPCState`) is idle (1), scripted (4), in a dialogue (12) or oblivious (13), it has a closest player (`m_hClosestPlayer`, `+0x628c`, the nearest player within 20000 units: in single player, the player) and it does not hate that player (`IRelationType`, `0x10299da0`, not 1, `D_HT`).
+4. Anything else (alert, in a fight, hunting, fleeing, suspicious, cowering) has it out.
+
+So a neutral armed NPC stands about with its weapon away anywhere, and draws it as it is alarmed. The flag matters for those who hate the player and idle at places: gang guards, the warehouse's thugs, temple guards. The function runs at three moments only: as the NPC turns to its place, as it leaves one, and on every change of its state (`OnStateChange`, `0x102ae140`).
+
+- Holster (`0x10253ca0`) hides the weapon (`EF_NODRAW`); it stays the NPC's, not dropped. Deploy (`0x10253c50`) shows it again. No NPC animation is played for either. Each plays the weapon's sound `put_away_npc` or `deploy_npc`; no shipped weapon has them.
+- A patrol's stop does not holster as it stops (`TASK_FACE_PATROL_INTEREST` does not call it), only on a state change while there.
+- Code: `game::npc_weapon_away` is the rule; the viewer's `check_weapon` gathers its facts (the state from OpenBL's fight, conversation, script, fright and obliviousness pieces; the relation from `game::NpcCombat::hates_player`) and logs `weapon: X puts it away` / `draws it`. Test: "the weapon put away, and the types that prefer a death of their own".
+- *OpenBL's:* the first look at each NPC's state is taken once the player is in the map, so neutral armed NPCs have their weapons away from the first frame.
 
 ## Deaths at a place
 
-Ten types have `Death_Activities`, each a single activity at 100: the diner booths' and the card tables' `ACT_SITBACK_UPFAST_*` and `ACT_SITFORWARD_UPFAST_*`, springing up from the seat. Only the card tables are used (`ch_lotus_1`, `ch_temple_2`, `sm_beachhouse_1`, `sm_warehouse_1`): no map places a booth.
+What makes a place deadly is its type's **`InstantDeathPreference`** (`Flags`, `0x102dd0a0`; type `+0x19c`). Without `Flags` or without the key, it is whether the type has a way in (`Into_Activities`, `0x102dd450`). So wall leans, payphones, pissing, couches, barstools, the booths and the card tables are deadly unless the type says `"InstantDeathPreference" "0"`; plain `Idle`, `conversation_normal` and the other types with no way in are not.
+
+Ten types have `Death_Activities`, each a single activity at 100: the diner booths' and the card tables' `ACT_SITBACK_UPFAST_*` and `ACT_SITFORWARD_UPFAST_*`, springing up from the seat. The card tables are used (`ch_lotus_1`, `ch_temple_2`, `sm_beachhouse_1`, `sm_warehouse_1`); no map places a booth. Every other deadly type has no list, and one struck there dies on the spot.
 
 **A blow there is death** (`CAI_BaseNPCTroika::OnTakeDamage_Alive`, `0x102beda0`). A blow of any damage, before soak, that leaves the NPC alive:
 
 1. its face for pain (`AddExpressionForEvent`);
 2. with the NPC flag `ONE_HIT_KILL` (`0x40000000`), killed at once;
-3. else, at a place whose type has death activities, one of them is picked (by the frequencies) and `SCHED_TROIKA_DO_INTERESTING_PLACE_DEATH` set: `TASK_DO_INTEREST_DEATH_ACTIVITY` plays it to its end (`0x102a650b`, `0x102abb50`), then `TASK_DIE_IMMEDIATE` (`0x102abc76`) is `CBaseCombatCharacter::Die`. The schedule has no interrupts. An activity the model lacks: "Can not find interest death activity '…' in the activity list.  Dying immediately."
+3. else, at a place whose type prefers an instant death (`0x102beeb2`), one of its death activities is picked (by the frequencies; nothing when it has none, or when the pick leaves something over) and `SCHED_TROIKA_DO_INTERESTING_PLACE_DEATH` set: `TASK_DO_INTEREST_DEATH_ACTIVITY` plays it to its end (`0x102a650b`, `0x102abb50`), then `TASK_DIE_IMMEDIATE` (`0x102abc76`) is `CBaseCombatCharacter::Die`. The schedule has no interrupts. No activity, or one the model lacks: "Can not find interest death activity '…' in the activity list.  Dying immediately." (`Event_Killed`, `0x102bef13`).
 
-A killing blow kills it as anywhere. So a card player dies of one punch, soaked or not, as the original has it: it cannot fight from its seat. The death counts as the striker's: the criminal act and the Humanity of a kill, its `OnDeath`.
+A killing blow kills it as anywhere. So a card player, or Larry at his wall in `la_hub_1`, dies of one punch, soaked or not, as the original has it. The death counts as the striker's: the criminal act and the Humanity of a kill, its `OnDeath`.
 
-Code: `World::hurt_npc` marks the NPC struck (`sim::Npc::strike_place_death`) while `game::NpcPlaces` says it is at such a place (`sim::Npc::place_death`); `NpcPlaces` plays the activity (its stage `Dying`) and then calls `World::kill_npc`. Dying there, the viewer counts it dead for every other system. Test: "a card player puts its weapon away, and a blow is its death there" in `tests/test_places.cpp`.
+Code: `World::hurt_npc` marks the NPC struck (`sim::Npc::strike_place_death`) while `game::NpcPlaces` says it is at such a place (`sim::Npc::place_death`); `NpcPlaces` plays the activity (its stage `Dying`) and then calls `World::kill_npc`. Dying there, the viewer counts it dead for every other system. With no activity it calls `kill_npc` at its next update (the place's log: `X dies at Y at once`). Tests: "a card player puts its weapon away, and a blow is its death there" and "struck at a place with no death of its own, Jack dies at once" in `tests/test_places.cpp`.
 
-- *OpenBL's:* only once it is there (its way in, its stay, its way out). The original's test is its place handle (`+0x62ec`), held from the pick: struck on its way, it would spring up from a seat it is not in.
+- Only once it is there (its way in, its stay, its way out). The original's place handle (`+0x62ec`) is held from the pick, but its death block is passed over unless `m_iInterestingDeathActivity` (`+0x6308`) is -1. That is set only as the activity at a place starts (`0x102a6454`) and is never put back on leaving. So the first walk to a place is safe in both. *OpenBL's:* later walks are safe too, where the original's stale -1 would let a blow on the way kill or spring the NPC up from a seat it is not in.
 - `ONE_HIT_KILL` is not built: no map or script was seen to set it.
 
 ## Conversations
