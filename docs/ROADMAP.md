@@ -258,6 +258,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Feeding: the thrown-off release (`RELEASE_PC_FLYBACK` when the victim's back is to a wall, the player landing where the body does), rat feeding (the cone search, the `ACT_RAT_FEED_` embrace, the Nosferatu's three points and the Ventrue's none), the histories' feed bonus and penalty gated by sex and tramps, the clans' trait effects at creation ([scripting/feeding.md](scripting/feeding.md))
 - [x] Feeding: Humanity for killing an innocent (any kill by the player's hand; `HumanityAdd`'s doubling and clamps), the cowering victim's roll skipped ([scripting/reactions.md](scripting/reactions.md#humanity))
 - [x] Feeding: a victim held by a power (entranced, mesmerized) does not resist, as the original's mesmerized, disoriented and lost
+- [x] Feeding: a blow ends a feed or the seduction as `OnTakeDamage` does, not a rat's; a rat's cannot be let go; a drained rat stays in hand through its release; the victim out of its fight while held; the feeding bar keeps its shape and fades in and out ([scripting/feeding.md](scripting/feeding.md#the-feed-key), [UI.md](UI.md#the-feeding-bar))
 - [x] Disciplines' particles on the body and in the view (Fortitude's and Protean's views)
 - [x] Potence: Strength per level, its glow on the body, its blows' and killing blows' effects, sounds, flash of light and screen shake
 - [x] Dynamic lights (`te->DynamicLight`) on the world, props and characters

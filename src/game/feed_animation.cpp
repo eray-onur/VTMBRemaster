@@ -240,14 +240,18 @@ void FeedAnimation::release(std::string_view plain, bool dead, sim::World& world
     // Drained, the victim falls where it is (the caller's ragdoll) and plays
     // no release; alive, it stumbles off by its release's motion, or throws
     // the player off when its back is to a wall (not a rat: it has no such
-    // sequence).
+    // sequence). A rat, drained at its one pulse within the grab, plays its
+    // side of the release all the same, held in the player's hand until the
+    // player lets it drop, and falls as it ends (OpenBL's: the original's
+    // dead rat was not read; dropped at once, it left the hand a second
+    // early).
     phase_ = Phase::Release;
     const sim::Player* player = world.player();
     thrown_ = !dead && !rat_ && !seductive_ && player && sim::thrown_back(world, victim_, player->id()) &&
               find(player_model_, attacker("RELEASE_PC_FLYBACK")) &&
               find(victim_model_, victim_activity("RELEASE_PC_FLYBACK"));
-    begin(thrown_ ? "RELEASE_PC_FLYBACK" : plain, world, actions, time, false, !dead, true);
-    if (dead && !zombie_) {
+    begin(thrown_ ? "RELEASE_PC_FLYBACK" : plain, world, actions, time, false, !dead || rat_, true);
+    if (dead && !zombie_ && !rat_) {
         drained_ = victim_;
     }
 }
@@ -362,6 +366,9 @@ std::optional<FeedAnimation::Body> FeedAnimation::update(sim::World& world, NpcA
     case Phase::Release:
         if (thrown_) {
             land(world);
+        }
+        if (rat_ && dead) {
+            drained_ = victim_; // Out of the hand now.
         }
         victim_ = sim::kNoEntity;
         phase_ = Phase::Engage;

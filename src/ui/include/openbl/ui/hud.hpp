@@ -216,6 +216,8 @@ private:
     int feed_sent_ = -1, feed_fill_ = 0, feed_full_ = 15;
     double feed_at_ = 0, feed_until_ = -1;
     float feed_interval_ = 0;
+    float feed_alpha_ = 0;     // Faded in and out (the original's 5 a paint).
+    double feed_clock_ = -1;   // The last paint's time, for the fade.
     void draw_feed_bar(double now);
 };
 

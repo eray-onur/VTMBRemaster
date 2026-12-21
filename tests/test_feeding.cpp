@@ -489,6 +489,78 @@ TEST_CASE("Feeding integration: rats in the cone, one pulse each; the Nosferatu'
     CHECK_FALSE(feed.active());
 }
 
+TEST_CASE("Feeding integration: a blow ends a feed or the seduction, not a rat's; a drained rat stays in hand") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    sim::Character& me = *player.character();
+    std::mt19937 rng(5);
+    player.teleport(w, {-953.0f, -2267.35f, -106.0f});
+    const sim::EntityId victim = w.find("pedestrian_male").front();
+    // OnTakeDamage (0x10163020): any blow that lands ends the feed, its dice
+    // not yet rolled: plain damage, then dice.
+    me.set("BloodPool", 1);
+    REQUIRE(sim::attempt_feed(w, player, victim, false, rng) == sim::FeedAttempt::Fed);
+    player.hurt(w, 3.0f, 0, sim::kNoEntity);
+    CHECK(player.feeding() == sim::kNoEntity);
+    REQUIRE(sim::attempt_feed(w, player, victim, false, rng) == sim::FeedAttempt::Fed);
+    player.hurt(w, sim::DiceDamage{sim::DamageKind::Bashing, 1, 0}, sim::kNoEntity);
+    CHECK(player.feeding() == sim::kNoEntity);
+    // No blow, no end.
+    REQUIRE(sim::attempt_feed(w, player, victim, false, rng) == sim::FeedAttempt::Fed);
+    player.hurt(w, 0.0f, 0, sim::kNoEntity);
+    CHECK(player.feeding() == victim);
+    player.stop_feeding(w);
+    // The seductive embrace (type 2) too.
+    player.begin_feeding(w, victim, 0, true);
+    REQUIRE(player.feeding_seductively());
+    player.hurt(w, 3.0f, 0, sim::kNoEntity);
+    CHECK(player.feeding() == sim::kNoEntity);
+    // A rat's (type 6) goes on.
+    const sim::EntityId rat = make_rat(w, player, 180.0f, 50.0f);
+    me.set("Health", 0); // (Damage taken: unhurt.)
+    REQUIRE(sim::attempt_feed(w, player, rat, false, rng) == sim::FeedAttempt::Fed);
+    CHECK(player.feeding_rat());
+    game::NpcActions actions(gfs);
+    game::FeedAnimation feed(actions);
+    REQUIRE(feed.start(w, actions, player, game::player_body_model(*w.rules(), me), rat, 0.0f));
+    player.hurt(w, 3.0f, 0, sim::kNoEntity);
+    CHECK(player.feeding() == rat);
+    // Drained at its pulse, 0.6 s in, within the grab: it plays its side of
+    // the release in the player's hand, and is let fall only as that ends.
+    std::string release;
+    bool dropped_early = false;
+    sim::EntityId drained = sim::kNoEntity;
+    float t = 0.0f;
+    for (; t < 6.0f; t += 0.05f) {
+        w.advance(0.05);
+        const auto b = feed.update(w, actions, player.feeding() != sim::kNoEntity, t);
+        drained = feed.take_drained();
+        if (!b) {
+            break;
+        }
+        dropped_early = dropped_early || drained != sim::kNoEntity;
+        if (b->sequence.ends_with("_release") && release.empty()) {
+            const auto* playing = actions.playing(rat);
+            REQUIRE(playing);
+            release = playing->sequence;
+        }
+    }
+    CHECK(sim::dead(*w.character(rat)));
+    CHECK_FALSE(dropped_early);
+    CHECK(drained == rat);
+    MESSAGE("the rat's release: " << release << ", over at " << t << " s");
+    CHECK(release.find("victim") != std::string::npos);
+    CHECK(release.ends_with("_release"));
+}
+
 TEST_CASE("Feeding integration: bad blood is drunk, then vomited; a Ventrue drinks a commoner") {
     auto game = test::game_dir();
     if (!game) {

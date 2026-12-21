@@ -1216,14 +1216,17 @@ public:
         // The same schedules set D_IS_BUSY (IsBusyWithDiscipline), which
         // also drops a StartPlayerDialog sent the victim.
         simulation_->set_npc_busy_with_discipline([this](sim::EntityId id) { return discipline_victims_.held(id); });
-        // Held by a power (entranced, choking), it does not fight either.
+        // Held by a power (entranced, choking), it does not fight either; nor
+        // one fed on, the grapple its schedule till the release.
         npc_combat_.set_busy([this](sim::EntityId id) {
             // The stealth kill's victim finds no one: it is already dying.
             // A boss changing shape stands through it (its schedule has no
             // interrupts: SCHED_VSABBATLEADER_TRANSFORM_TO_BEAST).
             const auto* npc = dynamic_cast<const sim::Npc*>(simulation_->entity(id));
+            const sim::Player* p = simulation_->player();
             return chang_.busy(id) || bach_.busy(id) || andrei_.busy(id) || andrei_blood_.busy(id) || still_speaking_ == id ||
-                   discipline_victims_.held(id) || stealth_kill_.victim() == id ||
+                   discipline_victims_.held(id) || stealth_kill_.victim() == id || feed_animation_.victim() == id ||
+                   (p && p->feeding() == id) ||
                    (npc && npc->transform_start() >= 0) || crouchers_.driving(id);
         });
         // Andrei's beast and the Chang brothers pick their own schedules
@@ -2259,8 +2262,10 @@ public:
         if (simulation_->frenzy().grapple() && player.feeding() == sim::kNoEntity) {
             simulation_->frenzy().grapple_over(); // (FeedInterrupt clears its flags.)
         }
+        // (OpenBL's: never a rat's. The original asks the same of one, but
+        // its one point of blood is drunk 0.6 s in, before the keys count.)
         if (player.feeding() != sim::kNoEntity && !beast && !simulation_->frenzy().grapple() &&
-            fight_clock_ - feed_started_ >= 1.0f &&
+            !player.feeding_rat() && fight_clock_ - feed_started_ >= 1.0f &&
             (command_pressed(input, "+feed") || command_pressed(input, "+attack") || command_pressed(input, "+jump") ||
              command_pressed(input, "+forward") || command_pressed(input, "+back") ||
              command_pressed(input, "+moveleft") || command_pressed(input, "+moveright"))) {
@@ -4787,11 +4792,14 @@ private:
         // death schedule makes every NPC a client ragdoll, whatever killed it
         // (docs/scripting/melee.md#ragdolls). Those whose own code plays
         // their deaths are left to it: the zombies (game::Zombies), the
-        // werewolf, Ming Xiao and her tentacles.
+        // werewolf, Ming Xiao and her tentacles; and a rat drained in the
+        // player's hand, which falls once the release lets it go
+        // (FeedAnimation::take_drained).
         for (const sim::EntityId id : simulation_->take_deaths()) {
             const sim::Entity* e = simulation_->entity(id);
             const auto* fading = dynamic_cast<const sim::Npc*>(e);
             if (!e || e->removed() || dying_.contains(id) || ragdolls_.contains(id) ||
+                (feed_animation_.victim() == id && feed_animation_.rat()) ||
                 (fading && fading->corpse_fade_start() >= 0) || // Blown apart: frozen as it was (World::die).
                 sim::zombie_class(e->classname()) || sim::werewolf_class(e->classname()) ||
                 sim::ming_xiao_class(e->classname()) || sim::ming_xiao_tentacle_class(e->classname())) {
@@ -8854,13 +8862,21 @@ public:
                (c && c->current("Active_Protean") >= 1);
     }
     // The feed under way, for the feeding bar: its victim's blood, its blood
-    // when full (m_iClientFeedMaxBloodPool), the time between pulses.
+    // when full (m_iClientFeedMaxBloodPool), the time between pulses. Sent
+    // while the player holds anyone, the release included (vampire.dll
+    // 0x10175b1d: the grapple partner's BloodPool), so a victim drained
+    // sends its 0, which hides the bar; until 2026-12-21 OpenBL stopped with
+    // the feed, and the bar stayed 3 s at its last sliver.
     std::optional<ui::Hud::FeedReading> feed_reading() const override {
         const sim::Player* p = simulation_ ? simulation_->player() : nullptr;
-        if (!p || p->feeding() == sim::kNoEntity) {
+        const sim::EntityId held = !p                                   ? sim::kNoEntity
+                                   : p->feeding() != sim::kNoEntity     ? p->feeding()
+                                   : feed_animation_.zombie()           ? sim::kNoEntity
+                                                                        : feed_animation_.victim();
+        if (held == sim::kNoEntity) {
             return std::nullopt;
         }
-        const sim::Character* victim = simulation_->character(p->feeding());
+        const sim::Character* victim = simulation_->character(held);
         if (!victim) {
             return std::nullopt;
         }

@@ -1061,6 +1061,7 @@ void Hud::draw_frenzy_bar(double now) {
 void Hud::set_feed(const std::optional<FeedReading>& feed, double now) {
     feed_interval_ = feed ? feed->interval : 0.0f;
     if (!feed) {
+        feed_sent_ = -1; // (The next feed's first reading is sent whatever it is.)
         return;
     }
     const int blood = std::max(feed->blood, 0);
@@ -1079,18 +1080,30 @@ void Hud::set_feed(const std::optional<FeedReading>& feed, double now) {
     }
 }
 
-// Drawn (its Paint, 0x10050610) as the boss bars are: hud/BloodBar_Empty
-// half the screen wide and 64 of 768 tall, centred, its top 47 of 768
-// down; over it the part of hud/BloodBar_Full that is its fill, the
-// texture's columns from 75 + 360 - 3.6 x the percent to 435, drawn from 77
-// units into the frame (its layout, 0x10050270, scales across by the
-// screen's width over 1024). While the feed runs, the fill drains a point's
-// worth over the time to the next pulse (m_flClientFeedTime), so it goes
-// down smoothly. With the frenzy bar filled it is drawn its own height
-// higher. (OpenBL's: shown at once, not faded in 5 a paint; the original
-// also drops it a bar's height under a HUD flag, 0x100000, not read.)
+// Drawn (its Paint, 0x10050610) as the boss bars are: hud/BloodBar_Empty,
+// 512 by 64 of 768, centred, its top 47 of 768 down; over it the part of
+// hud/BloodBar_Full that is its fill, the texture's columns from 75 + 360 -
+// 3.6 x the percent to 435, drawn from 77 units into the frame. While the
+// feed runs, the fill drains a point's worth over the time to the next pulse
+// (m_flClientFeedTime), so it goes down smoothly. With the frenzy bar filled
+// it is drawn its own height higher. It fades in as it comes on and out
+// once its 3 s are up (the original's alpha, 5 a paint either way, +0x1a0).
+// OpenBL's: in 1024x768 units by the screen's height across too, as the
+// boss bars and the footage's bar are: the original's layout (0x10050270)
+// scales across by the width over 1024, which stretches it a third wider
+// at 16:9. The fades take half a second whatever the frame rate. The
+// original also drops it a bar's height under a HUD flag (0x100000), not
+// read.
 void Hud::draw_feed_bar(double now) {
-    if (feed_fill_ <= 0 || now >= feed_until_) {
+    const double dt = feed_clock_ < 0 ? 0.0 : std::clamp(now - feed_clock_, 0.0, 0.25);
+    feed_clock_ = now;
+    const bool shown = feed_fill_ > 0 && now < feed_until_;
+    if (feed_fill_ <= 0) {
+        feed_alpha_ = 0; // Emptied: gone at once (SetFeed's 0).
+        return;
+    }
+    feed_alpha_ = std::clamp(feed_alpha_ + static_cast<float>(dt / 0.5) * (shown ? 1.0f : -1.0f), 0.0f, 1.0f);
+    if (feed_alpha_ <= 0) {
         return;
     }
     int fill = feed_fill_;
@@ -1099,18 +1112,18 @@ void Hud::draw_feed_bar(double now) {
         fill -= static_cast<int>(std::lround(t * (100.0 / feed_full_)));
     }
     fill = std::clamp(fill, 0, 100);
-    const float sw = ui_.width(), sh = ui_.height();
-    const float sx = sw / 1024.0f;
-    const float w = std::floor(512.0f * sx), h = std::floor(64.0f * sh / 768.0f);
-    const float x0 = std::floor((sw - w) * 0.5f);
-    float y = std::floor(47.0f * sh / 768.0f);
+    const float s = ui_.height() / 768.0f;
+    const float w = std::floor(512.0f * s), h = std::floor(64.0f * s);
+    const float x0 = std::floor((ui_.width() - w) * 0.5f);
+    float y = std::floor(47.0f * s);
     if (frenzy_fill_ > 0) {
         y -= h;
     }
-    const float fill_off = std::floor(77.0f * sx);
-    ui_.image("hud/BloodBar_Empty", {x0, y, w, h}, {1, 1, 1, 1});
+    const float fill_off = std::floor(77.0f * s);
+    const render::UiColor tint{1, 1, 1, feed_alpha_};
+    ui_.image("hud/BloodBar_Empty", {x0, y, w, h}, tint);
     const float left = static_cast<float>(75 + 360 - fill * 360 / 100);
-    ui_.image("hud/BloodBar_Full", {x0 + fill_off, y, (w - fill_off) - sx * left, h}, {1, 1, 1, 1},
+    ui_.image("hud/BloodBar_Full", {x0 + fill_off, y, (w - fill_off) - s * left, h}, tint,
               {left / 512.0f, 0.0f, (435.0f - left) / 512.0f, 1.0f});
 }
 

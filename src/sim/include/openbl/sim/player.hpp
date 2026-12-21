@@ -315,6 +315,9 @@ public:
     void begin_feeding(World& world, EntityId victim, int bonus = 0, bool seductive = false);
     // The feed under way is the seductive embrace.
     bool feeding_seductively() const { return feeding_ && feeding_->seductive; }
+    // The feed under way is on a rat (grapple type 6): no blow ends it
+    // (struck_while_feeding), and OpenBL lets no key let go of it either.
+    bool feeding_rat() const { return feeding_ && feeding_->rat; }
     // Seconds from one pulse of the feed under way to the next
     // (m_flNextFeedDuration; the feeding bar drains a point over them); 0: none.
     float feed_interval() const { return feeding_ ? feeding_->interval : 0.0f; }
@@ -425,6 +428,8 @@ private:
     // Damage that came through (more than 0) fades the screen
     // (docs/scripting/damage.md#the-damage-fade).
     void damage_fade(World& world);
+    // A blow landed: a feed under way, not on a rat, ends (OnTakeDamage).
+    void struck_while_feeding(World& world);
     // Footsteps, as vampire.dll's step sound update times and voices them.
     void step_sounds(World& world, const UserCommand& cmd, float dt);
     // One step on a surface: the other foot's file, at that volume.

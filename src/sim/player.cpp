@@ -1120,6 +1120,7 @@ int Player::hurt(World& world, float amount, int bits, EntityId attacker) {
     if (amount > 0) {
         world.note_struck(id());
         world.note_damage({id(), amount, bits, attacker});
+        struck_while_feeding(world);
     }
     const int taken = sim::take_damage(*c, amount, bits, unkillable);
     if (amount > 0) {
@@ -1140,6 +1141,7 @@ int Player::hurt(World& world, const DiceDamage& damage, EntityId attacker) {
     // whatever they come to (the soak sounds are for blows soaked whole too).
     if (damage.dice > 0) {
         world.note_struck(id());
+        struck_while_feeding(world);
     }
     const int points = roll_damage(*c, damage, rng_);
     if (points > 0) {
@@ -1152,6 +1154,18 @@ int Player::hurt(World& world, const DiceDamage& damage, EntityId attacker) {
     hurt_events(world, taken);
     world.frenzy().on_damage(world, taken, damage.bits);
     return taken;
+}
+
+void Player::struck_while_feeding(World& world) {
+    // CBasePlayer::OnTakeDamage (0x10163020, at 0x10163094): a blow that
+    // reaches the player in a feed or the seductive embrace (grapple types 0
+    // and 2) ends it before its dice are rolled: FeedInterrupt (vt+0x584,
+    // 0x1033a9e0), then EndGrapple (0x10329560). Not a rat's (type 6), nor a
+    // zombie's grab (8); nor the frenzy's feed's flag (m_bCantBreakGrapple)
+    // stops it, which only keeps the keys from letting go.
+    if (feeding_ && !feeding_->rat) {
+        stop_feeding(world);
+    }
 }
 
 void Player::damage_fade(World& world) {
