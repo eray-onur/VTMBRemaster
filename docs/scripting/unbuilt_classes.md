@@ -2,14 +2,12 @@
 
 These are the entity classes the Steam maps place that no OpenBL code handles yet. The list comes from the census of 2026-12-21: each map run a second in `openbl-cli sim`, its "classes without behaviour yet" line, each class then looked for in `src/`. All of them are registered in `vampire.dll` (each name has a factory there), so each does something in the original. What is written here comes from the maps' own keys and I/O, and from the factory and the files the class names. It is a starting point for each class's work, not a reading of its code; anything marked *lead* is unconfirmed.
 
-Built since the census: `trigger_electric_bugaloo`, the dance floors ([triggers.md](triggers.md#dance-floors)); `prop_destructable`, props that break by stages ([props.md](props.md#destructable-props-prop_destructable)).
+Built since the census: `trigger_electric_bugaloo`, the dance floors ([triggers.md](triggers.md#dance-floors)); `prop_destructable`, props that break by stages ([props.md](props.md#destructable-props-prop_destructable)); `inspection_node` and `inspection_brush`, the glints on things worth a look ([inspection.md](inspection.md)).
 
 Counts are entities in the Steam install's 101 maps. "Inputs sent" are the inputs other entities' outputs send to them, by name.
 
 | Class | Entities | Maps | Its factory (`vampire.dll`, where it names the class) |
 |---|---|---|---|
-| [`inspection_node`](#inspection_node-and-inspection_brush) | 128 | 56 | `0x100fbf14` |
-| [`inspection_brush`](#inspection_node-and-inspection_brush) | 31 | 11 | `0x100fd024` |
 | [`light_dynamic`](#light_dynamic) | 34 | 8 | `0x10056416` |
 | [`game_text`](#game_text) | 3 | 2 | `0x1020e196` |
 | [`env_particle_hud`](#env_particle_hud) | 3 | 2 | `0x100fc4b4` |
@@ -21,13 +19,6 @@ Counts are entities in the Steam install's 101 maps. "Inputs sent" are the input
 | [`trigger_checkvolume`](#trigger_checkvolume) | 1 | 1 | `0x101cb785` |
 | [`game_ui`](#game_ui) | 1 | 1 | `0x10118ab8` |
 | [`env_floating_camera`](#env_floating_camera) | 1 | 1 | `0x10103696` |
-
-## `inspection_node` and `inspection_brush`
-
-The biggest gap by maps.
-- **`inspection_node`:** 128 in 56 maps, almost all parented (`parentname`) to an item or prop: `ch_dragon_1`'s `normal_watch`, `ch_fishmarket_1`'s `cash`. Keys: `start_enabled` and `inspection`, a number (5, 8...). Three have `OnPlayerPickup`. Inputs sent: `Kill` (40), `ScriptUnhide` (8), `ScriptHide` (4), `Disable` (1).
-- **`inspection_brush`:** 31 in 11 maps, brush volumes on walls and panels (`ch_temple_2`'s `Panel_1_Inspect`, `ch_temple_3`'s `secretdoor1_inspect`; nine in each Giovanni mansion map). Keys: `start_enabled` and `inspection`. Inputs sent: `Kill` (29).
-- **Lead:** these are the glints on things worth a look. The game ships `particles/inspection_emitter.txt`, `inspection_insight_emitter.txt`, `inspection_stars.txt`, `inspection_brush_emitter.txt` and `inspection_brush_insight_emitter.txt`. The `inspection` key would be the level of the player's Inspection feat it needs, and "insight" the stronger form. Neither the feat check nor the emitters are read yet.
 
 ## `light_dynamic`
 

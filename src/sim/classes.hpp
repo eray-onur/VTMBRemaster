@@ -40,5 +40,7 @@ void add_breakable_surf_classes(EntityClasses& classes); // breakable_surf.cpp
 void spawn_prop_gibs(World& world, const Entity& prop, EntityId breaker);
 // item_*: an item lying in the world, picked up by using it (usables.cpp).
 std::unique_ptr<Entity> make_item(EntityId id, formats::BspEntityPairs kv);
+// The items lying about (make_item's), in the order of their ids.
+const std::vector<EntityId>& item_ids(const World& world); // usables.cpp
 
 } // namespace openbl::sim

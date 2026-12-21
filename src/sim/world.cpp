@@ -186,7 +186,8 @@ void World::start(bool new_game) {
         const std::string& cls = e->classname();
         if (model.size() < 2 || model[0] != '*' || cls == "worldspawn" || cls.rfind("trigger_", 0) == 0 ||
             !formats::game_class(cls) || cls == "func_illusionary" || cls == "func_areaportal" ||
-            cls == "func_areaportalwindow" || cls == "func_particle" || cls == "func_dustmotes" ||
+            cls == "func_areaportalwindow" || cls == "func_particle" || cls == "inspection_brush" ||
+            cls == "func_dustmotes" ||
             cls == "func_precipitation" || (cls == "func_lod" && e->number("Solid", 0.0f) != 0.0f) ||
             cls == "func_ladder" || cls == "func_monitor" || cls == "func_occluder" ||
             (cls == "func_brush" && e->value("Solidity") == "1") ||
@@ -1552,6 +1553,10 @@ EntityId World::lay_item(std::string_view item, const formats::Vec3& at, float y
     std::snprintf(angles, sizeof angles, "0 %g 0", yaw);
     formats::BspEntityPairs kv{
         {"classname", std::string(item)}, {"origin", origin}, {"angles", angles}, {"model", def->second.world_model}};
+    // A weapon dropped (CBaseCombatWeapon's Drop, 0x10252a90) or an item
+    // the player could not take (0x101720c6) gets an inspection_node: it
+    // glints (sim::item_glints).
+    kv.emplace_back("glints", "1");
     if (rounds >= 0) {
         kv.emplace_back("rounds", std::to_string(rounds));
     }
@@ -2128,6 +2133,36 @@ std::optional<std::pair<formats::Vec3, formats::Vec3>> World::prop_box(EntityId 
     for (int c = 0; c < 8; ++c) {
         const formats::Vec3 corner =
             pose.apply({(c & 1) ? ghi[0] : glo[0], (c & 2) ? ghi[1] : glo[1], (c & 4) ? ghi[2] : glo[2]});
+        for (int k = 0; k < 3; ++k) {
+            lo[k] = std::min(lo[k], corner[k]);
+            hi[k] = std::max(hi[k], corner[k]);
+        }
+    }
+    return std::pair{lo, hi};
+}
+
+std::optional<std::pair<formats::Vec3, formats::Vec3>> World::entity_box(EntityId id) const {
+    const Entity* e = entity(id);
+    if (!e) {
+        return std::nullopt;
+    }
+    const std::string model = drawn_model(*e, rules_);
+    if (model.starts_with('*')) {
+        return prop_box(id);
+    }
+    const auto file = model.empty() ? nullptr : model_file(formats::normalize_game_path(model));
+    if (!file || !(file->hull_max[0] > file->hull_min[0])) {
+        return std::nullopt;
+    }
+    Transform pose = prop_map_pose(id);
+    if (const auto moved = render_transform(id)) {
+        pose = moved->after(pose);
+    }
+    formats::Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+    for (int c = 0; c < 8; ++c) {
+        const formats::Vec3 corner = pose.apply({(c & 1) ? file->hull_max[0] : file->hull_min[0],
+                                                 (c & 2) ? file->hull_max[1] : file->hull_min[1],
+                                                 (c & 4) ? file->hull_max[2] : file->hull_min[2]});
         for (int k = 0; k < 3; ++k) {
             lo[k] = std::min(lo[k], corner[k]);
             hi[k] = std::max(hi[k], corner[k]);

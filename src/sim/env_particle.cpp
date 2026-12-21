@@ -4,9 +4,12 @@
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/path.hpp"
 #include "openbl/formats/state_tree.hpp"
+#include "openbl/sim/character.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <string>
 
@@ -115,10 +118,109 @@ void EnvSteam::load_state(World& world, const formats::KvNode& in) {
     on_ = formats::value_of(in, "on") == "1";
 }
 
+InspectionNode::InspectionNode(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
+    brush_ = classname() == "inspection_brush";
+    rating_ = static_cast<int>(number("inspection"));
+}
+
+void InspectionNode::activate(World& world) {
+    Entity::activate(world);
+    if (!brush_) {
+        set_next_think(world.time());
+    }
+}
+
+void InspectionNode::think(World& world) {
+    // Its parent gone, or none: it goes (UTIL_Remove, 0x100fc217).
+    const Entity* p = world.entity(parent());
+    if (!p || p->removed()) {
+        set_next_think(std::nullopt);
+        world.remove(id());
+        return;
+    }
+    set_next_think(world.time() + 0.1);
+}
+
+bool item_glints(const Entity& item) {
+    const std::string& c = item.classname();
+    if (item.value("glints") == "1") {
+        return true;
+    }
+    return (c.starts_with("item_g_") || c.starts_with("item_k_") || c.starts_with("item_m_") ||
+            c.starts_with("item_p_")) &&
+           c != "item_g_warrens4_passkey";
+}
+
+std::vector<InspectionGlint> inspection_glints(const World& world) {
+    std::vector<InspectionGlint> out;
+    const Player* player = world.player();
+    const Character* c = player ? player->character() : nullptr;
+    if (!c) {
+        return out;
+    }
+    const formats::Vec3 eye = player->eye();
+    // The feat (the feats list's Inspection, 0x100fc338) and the clan
+    // template (0x100fc397).
+    const int feat = c->trait("Inspection").value_or(0);
+    const auto malkavian = clan_number("Malkavian");
+    const bool insight = malkavian && c->current("Clan") == *malkavian;
+    const auto consider = [&](EntityId source, EntityId on, bool brush, int rating) {
+        const auto box = world.entity_box(on);
+        if (!box) {
+            return;
+        }
+        float d2 = 0.0f;
+        for (int k = 0; k < 3; ++k) {
+            const float m = (box->first[k] + box->second[k]) * 0.5f - eye[k];
+            d2 += m * m;
+        }
+        // Off from its range on (0x100fc2b7: 600 a node, 0x100fd2f7: 800 a
+        // brush), and below its rating (0x100fc393).
+        const float range = brush ? 800.0f : 600.0f;
+        const float d = std::sqrt(d2);
+        if (d >= range || feat < rating) {
+            return;
+        }
+        InspectionGlint g;
+        g.source = source;
+        g.on = on;
+        g.brush = brush;
+        g.insight = insight;
+        g.size = std::clamp(1.0f - d / range, 0.05f, 1.0f);
+        g.box = {box->first, box->second};
+        out.push_back(g);
+    };
+    const std::vector<EntityId>& nodes = world.ids_of<InspectionNode>();
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        const auto* n = static_cast<const InspectionNode*>(world.entity(nodes[i]));
+        if (n->removed() || n->hidden()) {
+            continue;
+        }
+        if (n->brush()) {
+            consider(n->id(), n->id(), true, n->rating());
+            continue;
+        }
+        const Entity* p = world.entity(n->parent());
+        if (p && !p->removed()) {
+            consider(n->id(), p->id(), false, n->rating());
+        }
+    }
+    const std::vector<EntityId>& items = item_ids(world);
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        const Entity* e = world.entity(items[i]);
+        if (!e->removed() && !e->hidden() && item_glints(*e)) {
+            consider(e->id(), e->id(), false, 0);
+        }
+    }
+    return out;
+}
+
 void add_particle_classes(EntityClasses& classes) {
     classes["env_particle"] = make<EnvParticle>();
     classes["env_steam"] = make<EnvSteam>();
     classes["env_steamjet"] = make<EnvSteam>();
+    classes["inspection_node"] = make<InspectionNode>();
+    classes["inspection_brush"] = make<InspectionNode>();
 }
 
 } // namespace openbl::sim

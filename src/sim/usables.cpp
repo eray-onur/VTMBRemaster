@@ -973,6 +973,8 @@ std::unique_ptr<Entity> make_item(EntityId id, formats::BspEntityPairs kv) {
     return std::make_unique<ItemPickup>(id, std::move(kv));
 }
 
+const std::vector<EntityId>& item_ids(const World& world) { return world.ids_of<ItemPickup>(); }
+
 void add_usable_classes(EntityClasses& classes) {
     classes["prop_doorknob"] = make<Lock>();
     classes["prop_doorknob_electronic"] = make<Lock>();

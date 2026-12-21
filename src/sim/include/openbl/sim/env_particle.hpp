@@ -6,8 +6,10 @@
 
 #include "openbl/sim/entity.hpp"
 
+#include <array>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace openbl::sim {
 
@@ -71,5 +73,61 @@ public:
 private:
     bool on_ = false;
 };
+
+// inspection_node and inspection_brush (docs/scripting/inspection.md): the
+// glints on things worth a look, vampire.dll's CInspectionNode (an
+// env_particle: its factory 0x100fbef0) and CInspectionBrush (a
+// func_particle: 0x100fd000, not solid). Their keys (datadescs 0x10566e84,
+// 0x1056706c) are "inspection" (m_iDetectionRating: the Inspection feat the
+// player needs to see one) and "start_enabled" (m_bActive, which the rule of
+// inspection_glints sets again every frame, so it is not read). Every other
+// input is env_particle's or every entity's: Kill, ScriptHide. A node
+// follows its parent and goes once that has gone (or when it has none, as
+// 0x100fc1e0 finds its parent handle empty).
+class InspectionNode final : public Entity {
+public:
+    InspectionNode(EntityId id, formats::BspEntityPairs kv);
+
+    void activate(World& world) override;
+    void think(World& world) override;
+
+    bool brush() const { return brush_; }
+    int rating() const { return rating_; }
+
+private:
+    bool brush_ = false;
+    int rating_ = 0;
+};
+
+// A glint on now, for the client to draw (each frame: the rule of
+// CInspectionNode's update, 0x100fc1e0, and CInspectionBrush's, 0x100fd270,
+// which ShouldTransmit runs for the player).
+struct InspectionGlint {
+    EntityId source = kNoEntity; // The node, the brush, or the item that glints itself.
+    EntityId on = kNoEntity;     // Whose box it fills: the node's parent, the brush, the item.
+    bool brush = false;          // Inspection_Brush_Emitter's, not Inspection_Emitter's.
+    bool insight = false;        // A Malkavian's: the _Insight_ emitter.
+    float size = 1.0f;           // Its stars' size scale, by the player's distance.
+    std::array<formats::Vec3, 2> box{}; // Where its stars start, in the world.
+};
+
+// The glints the player sees now. Each one's box is its entity's
+// (World::entity_box: a node's parent's, measured from its middle to the
+// player's eye; a brush's own); it is off from 600 units on (a brush's, 800),
+// its stars sized 1 - distance / range (at least 0.05), and only if the
+// player's Inspection feat is at least its rating. A Malkavian's take the
+// Insight emitters (the player's clan template is Player_Malkavian). A node
+// ScriptHide hid is off. The items: as each node with rating 0 its Spawn
+// gives them (item_glints).
+std::vector<InspectionGlint> inspection_glints(const World& world);
+
+// Whether an item lying about glints: the original's items spawn an
+// inspection_node on themselves, of rating 0 (0x103f4400, the Spawn of
+// CWeaponIGeneric and the classes under it: item_g_*, item_k_*, item_m_*,
+// item_p_*), but the warrens' passkey (item_g_warrens4_passkey); and a
+// weapon gets one as it is dropped (CBaseCombatWeapon's Drop, 0x10252a90:
+// World::lay_item, which marks it "glints"). *OpenBL's:* the item glints
+// itself rather than through a node of its own, and not while it is hidden.
+bool item_glints(const Entity& item);
 
 } // namespace openbl::sim

@@ -1020,6 +1020,13 @@ public:
     // func_breakable by: CBreakable's flag 0x20000000); nullopt for one
     // without (load_prop_collision).
     std::optional<std::pair<formats::Vec3, formats::Vec3>> prop_box(EntityId id) const;
+    // An entity's box in the world, its middle WorldSpaceCenter (what an
+    // inspection_node's glint fills, client.dll's EntityBox, 0x100b01a0: its
+    // parent's render bounds, as posed): a brush entity's as prop_box; any
+    // other's, its drawn model's hull (an item's world model) as posed now.
+    // nullopt for one without a model that reads. *OpenBL's:* the box about
+    // the posed one, along the world's axes.
+    std::optional<std::pair<formats::Vec3, formats::Vec3>> entity_box(EntityId id) const;
     // A brush entity made solid or not, as SOLID_BSP or FSOLID_NOT_SOLID
     // makes it: traces go through one that is not (a func_breakable_surf
     // once broken). Only those the map made solid (solid_brushes_).

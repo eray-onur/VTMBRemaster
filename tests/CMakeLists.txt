@@ -74,6 +74,7 @@ add_executable(openbl_tests
     test_anim_events.cpp
     test_melee.cpp
     test_places.cpp
+    test_inspection.cpp
     test_perception.cpp
     test_ranged.cpp
     test_reactions.cpp

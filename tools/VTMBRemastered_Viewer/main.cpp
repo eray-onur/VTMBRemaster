@@ -3461,6 +3461,7 @@ public:
             set_view_frame(camera, projection);
             update_character_effects(time);
             update_scripted_particles(time);
+            update_inspection_glints(time);
             update_torch_flames(time);
             lap("draw: gaze, events, ragdolls, effects");
         }
@@ -4977,6 +4978,14 @@ private:
         bool hidden = false;   // Its entity hidden: running, undrawn.
     };
     std::map<sim::EntityId, ScriptedParticle> scripted_particles_;
+    // The inspection glints on (update_inspection_glints), by the entity
+    // glinting: its effect and which emitter runs it.
+    struct InspectionGlintFx {
+        std::size_t index = 0; // In particles_.
+        bool insight = false;
+        bool brush = false;
+    };
+    std::map<sim::EntityId, InspectionGlintFx> inspection_glints_;
     // Torches lit in characters' hands (update_torch_flames), by holder:
     // kPlayerBody or an NPC's entity.
     struct TorchFlame {
@@ -5410,6 +5419,55 @@ private:
             } else if (removed) {
                 scripted_particles_.erase(found);
             }
+        }
+    }
+    // The glints on things worth a look (docs/scripting/inspection.md):
+    // each one sim::inspection_glints has on runs its emitter
+    // (Inspection_Emitter, a brush's Inspection_Brush_Emitter, a Malkavian's
+    // Insight ones: client.dll's C_EnvParticle, turned on as it comes in
+    // reach), its stars starting in its box (EntityBox, BrushEmitter) at the
+    // size its distance gives. One that goes off stops emitting; its stars
+    // finish (ending_effects_).
+    void update_inspection_glints(float time) {
+        if (!particles_ || !simulation_) {
+            return;
+        }
+        const std::vector<sim::InspectionGlint> on = sim::inspection_glints(*simulation_);
+        const auto end = [&](std::map<sim::EntityId, InspectionGlintFx>::iterator it) {
+            particles_->stop(it->second.index);
+            ending_effects_.push_back(CharacterEffect{it->second.index, 0, {}, false, CharacterEffect::Screen::No,
+                                                      {0, 0, 0}, time + 10.0f});
+            ending_effects_.back().fixed = std::array<float, 3>{0, 0, 0};
+            return inspection_glints_.erase(it);
+        };
+        std::set<sim::EntityId> seen;
+        for (const sim::InspectionGlint& g : on) {
+            seen.insert(g.source);
+            const particles::Vec3 centre{(g.box[0][0] + g.box[1][0]) * 0.5f, (g.box[0][1] + g.box[1][1]) * 0.5f,
+                                         (g.box[0][2] + g.box[1][2]) * 0.5f};
+            auto it = inspection_glints_.find(g.source);
+            if (it != inspection_glints_.end() && (it->second.insight != g.insight || it->second.brush != g.brush)) {
+                end(it);
+                it = inspection_glints_.end();
+            }
+            if (it == inspection_glints_.end()) {
+                const char* definition = g.brush ? (g.insight ? "Inspection_Brush_Insight_Emitter" : "Inspection_Brush_Emitter")
+                                                 : (g.insight ? "Inspection_Insight_Emitter" : "Inspection_Emitter");
+                const auto index = particles_->add(definition, centre);
+                if (!index) {
+                    continue;
+                }
+                it = inspection_glints_.emplace(g.source, InspectionGlintFx{*index, g.insight, g.brush}).first;
+            }
+            particles::SystemPlacement placement;
+            placement.volume = std::array<particles::Vec3, 2>{
+                particles::Vec3{g.box[0][0], g.box[0][1], g.box[0][2]},
+                particles::Vec3{g.box[1][0], g.box[1][1], g.box[1][2]}};
+            placement.size_scale = g.size;
+            particles_->place(it->second.index, centre, placement);
+        }
+        for (auto it = inspection_glints_.begin(); it != inspection_glints_.end();) {
+            it = seen.contains(it->first) ? std::next(it) : end(it);
         }
     }
     // An env_steam's jet (docs/PARTICLES.md#steam-jets), as client.dll's
