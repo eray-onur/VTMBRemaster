@@ -839,6 +839,10 @@ public:
     // solid the same way, with a body if it is a prop_physics. False
     // without files, or if its model has no hull.
     bool add_prop_collision(EntityId id);
+    // A prop entity whose model changed (a prop_destructable's next damage
+    // model) made solid by its new model's hulls in place of its old ones.
+    // False if the new model has none (it is then not solid).
+    bool reshape_prop_collision(EntityId id);
     // Damage done to an entity that is not a character (Entity::take_damage;
     // one phys_convert made physical is pushed by it): false if it takes none.
     bool damage(EntityId id, const Entity::Damage& damage);

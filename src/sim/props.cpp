@@ -445,6 +445,231 @@ private:
     EntityId breaker_ = kNoEntity;
 };
 
+// prop_destructable (CPropDestructable, vampire.dll vtable 0x10476094,
+// datadesc 0x1058dc3c; over CBreakableProp, not CDynamicProp): a prop that
+// breaks by stages, one model to the next (docs/scripting/props.md#destructable-props):
+// the cemetery's gates, Zhao's crates, the Fu lab's coils and power panels.
+// Its models: its own, then dmg_model_1 to dmg_model_7 (m_DmgModels; Spawn
+// 0x10193a50 puts the model in the first), the last level the last of those
+// given without a gap (Activate 0x10193be0). Killed (Event_Killed
+// 0x10194080) short of the last level, it goes to the next (SetLevel
+// 0x10193cc0: its gibs as the model it had, OnBreakLevelN, the next model)
+// and gets its health back (m_iMaxHealth, kept at Spawn); at the last it
+// fires OnBreakLastLevel, then breaks as CBreakableProp does with
+// break_on_end, else stays, taking damage still.
+class PropDestructable final : public Entity {
+public:
+    using Entity::Entity;
+    static constexpr int kLevels = 8;
+
+    void spawn(World& world) override {
+        Entity::spawn(world);
+        // CBreakableProp's Spawn (0x1018f340) first: with health it takes damage.
+        health_ = static_cast<int>(number("health"));
+        max_health_ = health_;
+        takes_ = health_ > 0 ? Takes::Yes : Takes::EventsOnly;
+        level_ = 0;
+        initial_model_ = std::string(value("model"));
+    }
+
+    // As a prop_dynamic's: swings gather it while it takes damage, unless
+    // only inputs hurt it.
+    bool breakable() const override { return takes_ == Takes::Yes && !removed() && number("only_dmg_on_input") == 0; }
+    bool receives_impact_damage() const override { return breakable(); }
+
+    // OnTakeDamage (0x10193fb0): nothing with only_dmg_on_input (m_bOnlyDmgOnInput),
+    // nor at damage_absorption or less (m_nDamageAbsorbtion), which comes
+    // off the rest; then CBreakableProp's (0x1018f400): its damage filter
+    // (dmg_filter_name), the health lost (CBaseEntity's, 0x100a0e40, which
+    // kills it at 0), then OnHealthChanged with what is left.
+    bool take_damage(World& world, const Damage& d) override {
+        if (number("only_dmg_on_input") != 0 || takes_ == Takes::No || removed()) {
+            return false;
+        }
+        const float absorbs = static_cast<float>(static_cast<int>(number("damage_absorption")));
+        if (!(d.points > absorbs)) {
+            return false;
+        }
+        if (const std::string_view filter = value("dmg_filter_name");
+            !filter.empty() && !passes_filter(world, filter, d.attacker)) {
+            return true; // Taken, and nothing done.
+        }
+        if (takes_ == Takes::Yes) {
+            health_ = static_cast<int>(static_cast<float>(health_) - (d.points - absorbs));
+            if (health_ <= 0) {
+                killed(world, d.attacker);
+            }
+        }
+        fire_output(world, "OnHealthChanged", d.attacker, std::to_string(health_));
+        return true;
+    }
+
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        const int n = std::atoi(std::string(parameter).c_str());
+        if (iequals(name, "RemoveHealth")) {
+            // InputRemoveHealth (0x10193ea0): what passes damage_absorption,
+            // whatever only_dmg_on_input says; OnHealthChanged; at 0 or less
+            // killed, the activator its attacker.
+            const int absorbs = static_cast<int>(number("damage_absorption"));
+            if (n > absorbs && !removed()) {
+                health_ -= n - absorbs;
+                fire_output(world, "OnHealthChanged", activator, std::to_string(health_));
+                if (health_ <= 0) {
+                    killed(world, activator);
+                }
+            }
+            return true;
+        }
+        if (iequals(name, "SetToDamageLevel")) {
+            // InputSetToDamageLevel (0x10193c30): levels counted from 1.
+            // *OpenBL's:* no further than its last model (the original
+            // takes up to 8, a level without a model emptying it; no map
+            // sends it).
+            set_level(world, std::clamp(n - 1, 0, last_level()), activator);
+            return true;
+        }
+        if (iequals(name, "PlayAnimation")) {
+            // InputPlayAnimation (0x10194160): the sequence named, if the
+            // model has it (no longer a static prop, FL_STATICPROP off).
+            if (const auto seconds = world.sequence_seconds(value("model"), parameter)) {
+                set_animation(world, Animation{std::string(parameter), world.time(), *seconds, {},
+                                               world.sequence_loops(value("model"), parameter)});
+            }
+            return true;
+        }
+        // CBreakableProp's: Break at once; SetHealth and AddHealth fire
+        // OnHealthChanged and break it at 0 or less.
+        if (iequals(name, "Break")) {
+            if (!removed()) {
+                takes_ = Takes::No;
+                breaking_ = false;
+                break_apart(world, activator);
+            }
+            return true;
+        }
+        if (iequals(name, "SetHealth") || iequals(name, "AddHealth")) {
+            health_ = iequals(name, "SetHealth") ? n : health_ + n;
+            fire_output(world, "OnHealthChanged", activator, std::to_string(health_));
+            if (health_ <= 0 && takes_ != Takes::No && !removed()) {
+                takes_ = Takes::No;
+                break_apart(world, activator);
+            }
+            return true;
+        }
+        return Entity::input(world, name, parameter, activator, caller);
+    }
+
+    void think(World& world) override {
+        if (std::exchange(breaking_, false)) {
+            break_apart(world, breaker_);
+        }
+    }
+
+    int level() const { return level_; }
+    int health() const { return health_; }
+
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        formats::add_number(out, "prop_health", health_);
+        formats::add_number(out, "max_health", max_health_);
+        formats::add_number(out, "takes_damage", static_cast<int>(takes_));
+        formats::add_number(out, "damage_level", level_);
+        formats::add_value(out, "initial_model", initial_model_);
+        if (breaking_) {
+            formats::add_number(out, "breaker", breaker_);
+        }
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        if (in.find("prop_health")) {
+            health_ = static_cast<int>(formats::number_of(in, "prop_health"));
+            max_health_ = static_cast<int>(formats::number_of(in, "max_health", health_));
+            takes_ = static_cast<Takes>(static_cast<int>(formats::number_of(in, "takes_damage", 1)));
+            level_ = static_cast<int>(formats::number_of(in, "damage_level"));
+            initial_model_ = std::string(formats::value_of(in, "initial_model"));
+        }
+        breaking_ = in.find("breaker") != nullptr;
+        breaker_ = breaking_ ? static_cast<EntityId>(formats::number_of(in, "breaker")) : kNoEntity;
+        if (level_ > 0) {
+            world.reshape_prop_collision(id()); // Its model (a key, restored) is the level's.
+        }
+    }
+
+private:
+    enum class Takes { No = 0, EventsOnly = 1, Yes = 2 }; // m_takedamage.
+
+    // m_DmgModels: its own model first (as Spawn puts it), then the keys.
+    std::string model_of(int level) const {
+        if (level == 0) {
+            return initial_model_.empty() ? std::string(value("model")) : initial_model_;
+        }
+        return std::string(value("dmg_model_" + std::to_string(level)));
+    }
+    // Activate (0x10193be0): the last of the models given from the first on.
+    int last_level() const {
+        int last = 0;
+        for (int i = 1; i < kLevels && !model_of(i).empty(); ++i) {
+            last = i;
+        }
+        return last;
+    }
+
+    // Event_Killed (0x10194080).
+    void killed(World& world, EntityId attacker) {
+        if (level_ != last_level()) {
+            set_level(world, level_ + 1, attacker);
+            health_ = max_health_;
+            return;
+        }
+        fire_output(world, "OnBreakLastLevel", attacker);
+        if (number("break_on_end") != 0) {
+            // CBreakableProp's (0x1018f580): no more damage, broken at its
+            // next think (0.001 s on).
+            takes_ = Takes::No;
+            breaker_ = attacker;
+            breaking_ = true;
+            set_next_think(world.time() + 0.001);
+        }
+        // Else it lives on (m_lifeState 0, m_takedamage 2), its health at
+        // or below 0: each blow after kills it again, OnBreakLastLevel and all.
+    }
+
+    // SetLevel (0x10193cc0): the gibs of the model it had
+    // (PropBreakableCreateAll, moving as it moved), OnBreakLevelN for the
+    // level it leaves (the first, OnBreakLevel1), the next model.
+    // *OpenBL's:* its collision is the new model's. Not built: physics_level
+    // (m_nPhysicsMoveOnLevel), the level from which it would be a physics
+    // object that falls; every map gives 9999, so it stays static.
+    void set_level(World& world, int level, EntityId activator) {
+        if (level == level_ || removed()) {
+            return;
+        }
+        if (initial_model_.empty()) {
+            initial_model_ = std::string(value("model"));
+        }
+        spawn_prop_gibs(world, *this, activator);
+        fire_output(world, "OnBreakLevel" + std::to_string(level_ + 1), activator);
+        level_ = level;
+        if (world.set_model(id(), model_of(level))) {
+            world.reshape_prop_collision(id());
+        }
+    }
+
+    // Break (0x1018fb90): OnBreak, its gibs, and it is gone.
+    void break_apart(World& world, EntityId breaker) {
+        fire_output(world, "OnBreak", breaker);
+        spawn_prop_gibs(world, *this, breaker);
+        world.remove(id());
+    }
+
+    int health_ = 0, max_health_ = 0, level_ = 0;
+    Takes takes_ = Takes::EventsOnly;
+    bool breaking_ = false;
+    EntityId breaker_ = kNoEntity;
+    std::string initial_model_; // Its own model (m_DmgModels[0]).
+};
+
 // prop_slashable: a painting cut with a knife (CPropSlashable, datadesc
 // 0x1058dba8; Gallery Noir's four, sm_gallery_1). Only a blow from someone
 // whose weapon in hand is item_w_knife touches it (OnTakeDamage,
@@ -1625,6 +1850,7 @@ void add_prop_classes(EntityClasses& classes) {
     classes["dynamic_prop"] = make<PropDynamic>();
     classes["prop_dynamic_ornament"] = make<OrnamentProp>();
     classes["prop_slashable"] = make<PropSlashable>();
+    classes["prop_destructable"] = make<PropDestructable>();
     classes["prop_physics"] = make<PhysicsProp>();
     classes["env_physexplosion"] = make<PhysExplosion>();
     classes["func_physbox"] = make<PhysBox>();

@@ -508,6 +508,12 @@ std::size_t Collision::add_group() {
     return groups_.size() - 1;
 }
 
+void Collision::clear_group(std::size_t group) {
+    groups_[group].clear();
+    group_bounds_[group] = {};
+    group_reach_[group] = 0;
+}
+
 void Collision::add_group_hull(std::size_t group, std::span<const Vec3> points,
                                std::span<const std::array<std::uint32_t, 3>> triangles) {
     if (auto h = make_hull(points, triangles)) {

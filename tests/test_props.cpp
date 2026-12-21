@@ -963,3 +963,86 @@ TEST_CASE("Props integration: a weapon lying beyond the near search is taken alo
     REQUIRE(glock != sim::kNoEntity);
     CHECK(world.use(player.id(), eye, toward(world.entity(glock)->origin())) == glock);
 }
+
+TEST_CASE("Props integration: the cemetery's gate breaks by stages under RemoveHealth alone, and at the last breaks for good") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("hw_cemetery_1");
+    sim::World& world = session.world();
+    sim::Player& player = world.spawn_player();
+    session.advance(0.2);
+    // gate_south: health 33, neogate then neogate_2 to _4, only_dmg_on_input,
+    // break_on_end. (The zombies' bangs send it RemoveHealth 1; 33 at once
+    // is a level whatever they took.)
+    const auto found = world.find_by_name("gate_south");
+    REQUIRE(found.size() == 1);
+    const sim::EntityId gate = found.front();
+    const auto model = [&] { return std::string(world.entity(gate)->value("model")); };
+    REQUIRE(model() == "models/scenery/misc/gate/neogate.mdl");
+    // Blows and shots do nothing to it.
+    CHECK_FALSE(world.damage(gate, {500.0f, 128 /* DMG_CLUB */, player.position(), player.id()}));
+    CHECK(model() == "models/scenery/misc/gate/neogate.mdl");
+    // Nothing past damage_absorption (0): nothing.
+    world.fire_input(gate, "RemoveHealth", "0", player.id(), sim::kNoEntity);
+    const auto hit = [&] {
+        world.fire_input(gate, "RemoveHealth", "33", player.id(), sim::kNoEntity);
+        session.advance(0.05);
+    };
+    hit();
+    CHECK(model() == "models/scenery/misc/gate/neogate_2.mdl");
+    // OnHealthChanged's relay bangs it (PlayAnimation bang).
+    REQUIRE(world.entity(gate)->animation());
+    CHECK(world.entity(gate)->animation()->sequence == "bang");
+    hit();
+    CHECK(model() == "models/scenery/misc/gate/neogate_3.mdl");
+    hit();
+    CHECK(model() == "models/scenery/misc/gate/neogate_4.mdl");
+    CHECK_FALSE(world.entity(gate)->removed());
+    hit();
+    CHECK(world.entity(gate)->removed());
+}
+
+TEST_CASE("Props integration: Zhao's crates break by stages under fire, and at the last uncover the low cover") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("ch_zhaos_1");
+    sim::World& world = session.world();
+    sim::Player& player = world.spawn_player();
+    session.advance(0.2);
+    // cover_1: health 1, BoxesBreakable_D0 to D3, not break_on_end; at the
+    // last level it hides med_01 to 03 and shows low_01 to 03.
+    const auto found = world.find_by_name("cover_1");
+    REQUIRE(found.size() == 1);
+    const sim::EntityId cover = found.front();
+    const auto model = [&] { return std::string(world.entity(cover)->value("model")); };
+    const sim::EntityId med = world.find_by_name("med_01").front();
+    const sim::EntityId low = world.find_by_name("low_01").front();
+    REQUIRE_FALSE(world.entity(med)->script_hidden());
+    const auto shoot = [&] {
+        CHECK(world.damage(cover, {5.0f, 2 /* DMG_BULLET */, player.position(), player.id()}));
+        session.advance(0.05);
+    };
+    shoot();
+    CHECK(model() == "models/scenery/misc/BoxesBreakable/BoxesBreakable_D1.mdl");
+    shoot();
+    shoot();
+    CHECK(model() == "models/scenery/misc/BoxesBreakable/BoxesBreakable_D3.mdl");
+    CHECK_FALSE(world.entity(med)->script_hidden());
+    shoot();
+    CHECK(model() == "models/scenery/misc/BoxesBreakable/BoxesBreakable_D3.mdl");
+    CHECK_FALSE(world.entity(cover)->removed());
+    CHECK(world.entity(med)->script_hidden());
+    CHECK_FALSE(world.entity(low)->script_hidden());
+    // A save keeps its stage.
+    formats::KvNode saved;
+    world.entity(cover)->save_state(saved);
+    CHECK(formats::number_of(saved, "damage_level") == 3);
+}

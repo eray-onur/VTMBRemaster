@@ -2984,6 +2984,32 @@ bool World::add_prop_collision(EntityId id) {
     return true;
 }
 
+bool World::reshape_prop_collision(EntityId id) {
+    const auto it = prop_groups_.find(id);
+    if (it == prop_groups_.end()) {
+        return add_prop_collision(id);
+    }
+    const Entity* e = entity(id);
+    if (!e || !files_) {
+        return false;
+    }
+    collision_->clear_group(it->second);
+    const std::string model = formats::normalize_game_path(e->value("model"));
+    const bool vphysics = e->value("solid") != "2";
+    PropShape& shape = prop_shapes_[model + (vphysics ? "#6" : "#2")];
+    if (!shape.loaded) {
+        shape = read_prop_shape(*files_, model, vphysics);
+    }
+    if (!shape.pieces.empty() || (shape.box && !solid_vphysics(*e))) {
+        emit_prop_shape(shape, Transform{}, [&](const auto& points, const auto& triangles) {
+            collision_->add_group_hull(it->second, points, triangles);
+        });
+    }
+    lay_out_solids();
+    touch();
+    return !collision_->group_empty(it->second);
+}
+
 const PhysicsShape* World::physics_shape(std::string_view model) {
     if (!files_) {
         return nullptr;

@@ -74,6 +74,49 @@ A `prop_dynamic` is a breakable prop, as `prop_physics` is. Code: `PropDynamic` 
   - Decals on such a prop stay where the stored mesh had them.
 - **Where it is drawn.** A pose can carry the mesh far from the prop's origin: the cab's `move` drives it some 2500 units down the street from the spot where its `idle` parks it. So the box it is culled by and the leaves it is seen from follow the pose, and it is lit where it is now, refitted each time it moves 16 units. Until 2026-12-13 the cab was culled at the scene's spot, where it never is, and the cabbie was seen driving nothing.
 
+## Destructable props (`prop_destructable`)
+
+32 in 8 maps: props that break by stages, each a model more damaged than the last. `vampire.dll`'s `CPropDestructable` (factory `0x101938d0`, vtable `0x10476094`, datadesc `0x1058dc3c`) is over `CBreakableProp`, not `CDynamicProp`. Code: `PropDestructable` in `src/sim/props.cpp`.
+
+| Where | What | Health | Models | `break_on_end` | What its outputs do |
+|---|---|---|---|---|---|
+| `hw_cemetery_1` | the gates, `gate_north` and `gate_south` | 33 | 4 (`neogate` to `neogate_4`) | 1 | `only_dmg_on_input`: only the zombies' bangs hurt them (`RemoveHealth 1` from the `zombie_bang_gate` places, [zombies.md](zombies.md#the-gates)). Each bang plays `bang` and its sound; the last level opens the way |
+| `ch_zhaos_1` (5), `hw_metalhead_1` (1) | crates as cover, `cover_1`... | 1 | 4 (`BoxesBreakable_D0` to `D3`) | 0 | At the last level the tall cover (`med_*`) is hidden and the low cover (`low_*`) shown |
+| `ch_fulab_1` | the coils `node_1`, `node_2` | 120 | 2 (the same model twice) | 0 | Level 1 kills their beams, counts `nodes_destroyed` down, hides the coil and shows its broken double |
+| `ch_fulab_1` | the blades' power panels | 1, 5, 5 | 2 (`E_panel`, `E_panel_damaged`) | 0 | Level 1 stops the blade, its sound, and counts `blades_disabled` down |
+| `ch_fulab_1` | helium tanks `tank_1` to `_4` | 2 | 2 | 0 | Level 1 sets off `boom_N` and stops the flame timers |
+| `hw_ash_sewer_1` | cinder blocks | 1 | 3 | 0 | none |
+| `sp_soc_3` | crates over the shell boxes | 5 | 1 | 1 | Broken (`Break` from another's `OnBreak` too) |
+| `ch_fulab_1`, `hw_netcafe_1`, `la_dane_1` | fire extinguishers | 1 | 1 | 0 | none: killed at its only level, it fires `OnBreakLastLevel` and stays |
+
+How it works:
+
+- **Its models** (`m_DmgModels`): its own model (Spawn `0x10193a50` puts it first), then `dmg_model_1` to `dmg_model_7`. The last level is the last of those given without a gap (Activate `0x10193be0`). Spawn runs `CBreakableProp`'s first (`0x1018f340`) and keeps the starting health as the most it has (`m_iMaxHealth`, +0x780).
+- **Damage** (OnTakeDamage `0x10193fb0`):
+  - With `only_dmg_on_input` it takes none.
+  - Damage of `damage_absorption` or less does nothing; above it, that much comes off.
+  - Then `CBreakableProp`'s OnTakeDamage (`0x1018f400`): its damage filter, the health lost (killed at 0), then `OnHealthChanged` with what is left. Killed short of the last level, that is the health given back.
+- **Killed** (Event_Killed `0x10194080`):
+  - Short of the last level: the next level, and its health back.
+  - At the last level: `OnBreakLastLevel`. With `break_on_end` it then breaks as a `prop_dynamic` does: no more damage; at its next think `OnBreak`, its gibs, and it is gone. Without it, it lives on (`m_lifeState` 0, `m_takedamage` 2) with its health at 0 or less, so every blow after kills it again and fires `OnBreakLastLevel` again. Every map's last-level outputs are hides and shows, which come to the same.
+- **A level** (SetLevel `0x10193cc0`):
+  - The gibs of the model it had (`PropBreakableCreateAll`), moving as it moved.
+  - `OnBreakLevelN` for the level it leaves: leaving the first fires `OnBreakLevel1`.
+  - The next model.
+- **Inputs:**
+  - `RemoveHealth n` (`0x10193ea0`): what passes `damage_absorption` comes off whatever `only_dmg_on_input` says; `OnHealthChanged`; at 0 or less, killed, the activator its attacker.
+  - `SetToDamageLevel n` (`0x10193c30`): level n − 1, held to 0..7.
+  - `PlayAnimation name` (`0x10194160`): the model's sequence of that name, if it has one. Spawn marks it a static prop (`FL_STATICPROP`); this clears it.
+  - `CBreakableProp`'s `Break`, `SetHealth` and `AddHealth`, as a `prop_dynamic`'s.
+- `physics_level` (`m_nPhysicsMoveOnLevel`) is the level from which it would become a physics object that falls (`VPhysicsInitNormal` in place of a static one, `0x10193de9`). Every map gives 9999, so all stay static.
+
+*OpenBL's:*
+- Its collision follows its model (`World::reshape_prop_collision`): a gate's broken stages are solid as they are drawn.
+- `SetToDamageLevel` goes no further than its last model. The original takes up to 8, and a level with no model leaves it with none. No map sends it.
+- Not built: `physics_level` below 9999; `crossfade_skin_time` (14 have 2.0; it is not in the class's datadesc, so it would be a base class's) and spawnflag 8192 (the helium tanks).
+
+Tests: "Props integration: the cemetery's gate breaks by stages under RemoveHealth alone, and at the last breaks for good" and "Props integration: Zhao's crates break by stages under fire, and at the last uncover the low cover" in `tests/test_props.cpp`. Until 2026-12-21 OpenBL had no such class: the gates never broke, the crates and the Fu lab's panels and coils took no damage.
+
 ## Ornaments (`prop_dynamic_ornament`)
 
 28 in 11 maps: Romero's shotgun, the prophet's sign, Jack's knife.

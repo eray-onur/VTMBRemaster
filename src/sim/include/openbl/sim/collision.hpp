@@ -100,6 +100,8 @@ public:
     void add_group_hull(std::size_t group, std::span<const formats::Vec3> points,
                         std::span<const std::array<std::uint32_t, 3>> triangles);
     bool group_empty(std::size_t group) const { return groups_[group].empty(); }
+    // Empties a group, to be filled again (a prop whose model changed).
+    void clear_group(std::size_t group);
     // The group's bounds in its own space, and how far from its origin it
     // reaches however it is turned.
     std::pair<formats::Vec3, formats::Vec3> group_bounds(std::size_t group) const { return group_bounds_[group]; }

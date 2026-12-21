@@ -2,7 +2,7 @@
 
 These are the entity classes the Steam maps place that no OpenBL code handles yet. The list comes from the census of 2026-12-21: each map run a second in `openbl-cli sim`, its "classes without behaviour yet" line, each class then looked for in `src/`. All of them are registered in `vampire.dll` (each name has a factory there), so each does something in the original. What is written here comes from the maps' own keys and I/O, and from the factory and the files the class names. It is a starting point for each class's work, not a reading of its code; anything marked *lead* is unconfirmed.
 
-Built since the census: `trigger_electric_bugaloo`, the dance floors ([triggers.md](triggers.md#dance-floors)).
+Built since the census: `trigger_electric_bugaloo`, the dance floors ([triggers.md](triggers.md#dance-floors)); `prop_destructable`, props that break by stages ([props.md](props.md#destructable-props-prop_destructable)).
 
 Counts are entities in the Steam install's 101 maps. "Inputs sent" are the inputs other entities' outputs send to them, by name.
 
@@ -11,7 +11,6 @@ Counts are entities in the Steam install's 101 maps. "Inputs sent" are the input
 | [`inspection_node`](#inspection_node-and-inspection_brush) | 128 | 56 | `0x100fbf14` |
 | [`inspection_brush`](#inspection_node-and-inspection_brush) | 31 | 11 | `0x100fd024` |
 | [`light_dynamic`](#light_dynamic) | 34 | 8 | `0x10056416` |
-| [`prop_destructable`](#prop_destructable) | 32 | 8 | `0x101938ec` |
 | [`game_text`](#game_text) | 3 | 2 | `0x1020e196` |
 | [`env_particle_hud`](#env_particle_hud) | 3 | 2 | `0x100fc4b4` |
 | [`prop_physics_contested`](#prop_physics_contested) | 3 | 2 | `0x1019298a` |
@@ -33,10 +32,6 @@ The biggest gap by maps.
 ## `light_dynamic`
 
 34 in 8 maps: spotlights that move with what they are parented to (33 have `parentname`). Examples: the elevator lights of `ch_dragon_1` and the Ventrue tower, `sm_oceanhouse_1`, `hw_warrens_3`, `sm_warehouse_1`. Keys: `_light` (colour and brightness), `brightness`, `distance`, `_inner_cone`, `_cone`, `spotlight_radius`, `pitch`, `style` (19), `target` (2), `spawnflags` (11). No I/O. A renderer feature: a moving light the baked lighting does not hold.
-
-## `prop_destructable`
-
-32 in 8 maps: `ch_fulab_1` (10), `sp_soc_3` (6), `ch_zhaos_1` (5), `hw_ash_sewer_1` (4), and two or one in `hw_cemetery_1`, `hw_netcafe_1`, `la_dane_1` and `hw_metalhead_1`. `CPropDestructable`, a class of its own (vtable `0x10476094`, 0x88c bytes): a prop that goes through damage stages. Keys: `health`, `damage_absorption`, `physics_level`, `break_on_end`, `dmg_model_1` to `dmg_model_3` (the models of the stages; the datadesc holds `m_DmgModels`, `dmg_model_0` and up, at +0x794), `collideable_gibs`, `crossfade_skin_time`, `only_dmg_on_input` (`m_bOnlyDmgOnInput`), `dmg_filter_name`. Outputs: `OnBreakLevel1` to `OnBreakLevel4`, `OnBreakLastLevel`, `OnHealthChanged`. Its datadesc has `RemoveHealth` and `PlayAnimation` inputs.
 
 ## `game_text`
 
