@@ -1,0 +1,90 @@
+// The smaller map classes, one or two entities each in the shipped maps
+// (docs/scripting/unbuilt_classes.md had them before they were built).
+
+#include "openbl/formats/bsp.hpp"
+#include "openbl/sim/player.hpp"
+#include "openbl/sim/world.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+#include "test_support.hpp"
+
+#include <doctest/doctest.h>
+
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <string>
+
+using namespace openbl;
+
+namespace {
+
+// A map running, the player in it, and the inputs sent.
+struct MapRun {
+    vfs::GameFileSystem fs;
+    sim::Rules rules;
+    formats::BspFile bsp;
+    std::unique_ptr<sim::World> world;
+    std::map<std::string, int> sent;
+
+    MapRun(const std::filesystem::path& dir, const std::string& map)
+        : fs(dir), rules(sim::Rules::load(fs)), bsp(formats::parse_bsp(*fs.read("maps/" + map + ".bsp"))) {
+        world = std::make_unique<sim::World>(bsp);
+        world->set_files(&fs);
+        world->set_rules(&rules);
+        world->set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+        world->start();
+        world->spawn_player();
+        world->advance(0.1);
+        world->set_trace([this](const sim::TraceEntry& t) {
+            if (!t.script) {
+                ++sent[std::string(t.target) + "." + std::string(t.input)];
+            }
+        });
+    }
+    sim::EntityId only(const char* name) const {
+        const auto ids = world->find_by_name(name);
+        REQUIRE(ids.size() == 1);
+        return ids[0];
+    }
+    int take(const std::string& key) {
+        const int n = sent[key];
+        sent.erase(key);
+        return n;
+    }
+    void send(sim::EntityId to, const char* input, const char* parameter = "") {
+        world->fire_input(to, input, parameter, sim::kNoEntity, sim::kNoEntity);
+        world->advance(0.01);
+    }
+};
+
+} // namespace
+
+TEST_CASE("trigger_checkvolume: the warehouse blast whites the screen of a player inside") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    MapRun run(*dir, "sm_warehouse_1");
+    const sim::EntityId volume = run.only("explosion_playervolume");
+    const auto box = run.world->entity_box(volume);
+    REQUIRE(box);
+    sim::Player& player = *run.world->player();
+    // Outside it (where the player starts): nothing.
+    run.send(volume, "CheckNow");
+    CHECK(run.take("explosion_fade.Fade") == 0);
+    // Inside: once per check.
+    // On the floor below the box's middle.
+    const float x = (box->first[0] + box->second[0]) / 2, y = (box->first[1] + box->second[1]) / 2;
+    const sim::Trace down = run.world->trace({x, y, box->second[2] - 1}, {x, y, box->first[2] - 512}, {-16, -16, 0},
+                                             {16, 16, 72}, sim::contents::PlayerSolid);
+    INFO("box " << box->first[0] << " " << box->first[1] << " " << box->first[2] << " .. " << box->second[0] << " "
+                << box->second[1] << " " << box->second[2] << " floor " << down.end[2]);
+    REQUIRE(player.teleport(*run.world, {x, y, down.end[2] + 1}));
+    run.send(volume, "CheckNow");
+    CHECK(run.take("explosion_fade.Fade") == 1);
+    // Disabled: nothing.
+    run.send(volume, "Disable");
+    run.send(volume, "CheckNow");
+    CHECK(run.take("explosion_fade.Fade") == 0);
+}

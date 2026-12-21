@@ -179,7 +179,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Inspection glints: `inspection_node`, `inspection_brush` and the items' own, by the player's Inspection and distance, a Malkavian's Insight stars ([scripting/inspection.md](scripting/inspection.md))
 - [x] Moving lights: `light_dynamic`, a light at the lamp and its pool where it points, spots on the models ([RENDERING.md](RENDERING.md#moving-lights))
 - [x] Sight tests: `logic_visibility_test` (the clinic guard's warning, the Glaze bodyguard finding Ricky) ([scripting/triggers.md](scripting/triggers.md))
-- [ ] Map classes not built yet: `game_text` and eight more ([scripting/unbuilt_classes.md](scripting/unbuilt_classes.md))
+- [x] Volume checks: `trigger_checkvolume` (the warehouse blast whites the screen of a player inside) ([scripting/triggers.md](scripting/triggers.md#checking-who-is-inside-trigger_checkvolume))
+- [ ] Map classes not built yet: `game_text` and seven more ([scripting/unbuilt_classes.md](scripting/unbuilt_classes.md))
 - [x] Player: the jump as `rules.txt` and `vampire.dll` make it (BaseJumpVelocity 185, kept while the button is held for JumpHoldTime 0.2 s: 28 units tapped, 65 held), checked on footage
 - [x] Player: water: the level by depth (wading steps of the water's material, no fall damage), swimming from the waist (along the view, up on jump, sinking idle, Source's water move with `vampire.dll`'s accelerate and friction) ([scripting/movement.md](scripting/movement.md#water))
 - [x] Player: moving brushes carry and push the player as Source's pushers do; a player pinned by one slips through it (hw_warrens_4's fan) ([scripting/movement.md](scripting/movement.md#moving-brushes))

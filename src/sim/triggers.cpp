@@ -832,6 +832,59 @@ public:
     }
 };
 
+// trigger_checkvolume (CTriggerCheckVolume; sm_warehouse_1's
+// explosion_playervolume, whose OnEntityInVolume whites the screen and
+// starts the blast's HUD emitter): CheckNow (vtable 0x3ec, 0x101cb7d0) fires
+// OnEntityInVolume once for each entity within its box that passes its
+// trigger filters (the toucher its activator), unless it is disabled. The
+// box is the brush's world bounds (UTIL_EntitiesInBox on its collision
+// box), the entities' theirs: here the player (spawnflag 1) and the NPCs
+// (spawnflag 2). Otherwise it is a trigger like any.
+class TriggerCheckVolume final : public Trigger {
+public:
+    using Trigger::Trigger;
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        if (!iequals(name, "CheckNow")) {
+            return Trigger::input(world, name, parameter, activator, caller);
+        }
+        const auto box = world.entity_box(id());
+        if (!enabled() || !box) {
+            return true;
+        }
+        const auto overlaps = [&](const formats::Vec3& lo, const formats::Vec3& hi) {
+            for (int i = 0; i < 3; ++i) {
+                if (hi[i] < box->first[i] || lo[i] > box->second[i]) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        if (const Player* p = world.player(); p && (spawnflags() & 1) && accepts(world, p->id())) {
+            const formats::Vec3 f = p->feet(), lo = p->mins(), hi = p->maxs();
+            if (overlaps({f[0] + lo[0], f[1] + lo[1], f[2] + lo[2]}, {f[0] + hi[0], f[1] + hi[1], f[2] + hi[2]})) {
+                fire_output(world, "OnEntityInVolume", p->id());
+            }
+        }
+        if (spawnflags() & 2) {
+            for (std::size_t i = 0; i < world.entity_count(); ++i) {
+                const auto npc = static_cast<EntityId>(i);
+                const Entity* e = world.entity(npc);
+                if (!e || e->removed() || !npc_character_class(e->classname()) || !accepts(world, npc)) {
+                    continue;
+                }
+                const formats::Vec3 o = e->position();
+                const NpcHull hull = npc_hull(e->classname());
+                if (overlaps({o[0] + hull.mins[0], o[1] + hull.mins[1], o[2] + hull.mins[2]},
+                             {o[0] + hull.maxs[0], o[1] + hull.maxs[1], o[2] + hull.maxs[2]})) {
+                    fire_output(world, "OnEntityInVolume", npc);
+                }
+            }
+        }
+        return true;
+    }
+};
+
 } // namespace
 
 void add_trigger_classes(EntityClasses& classes) {
@@ -839,6 +892,7 @@ void add_trigger_classes(EntityClasses& classes) {
     classes["trigger_electric_bugaloo"] = make<TriggerElectricBugaloo>();
     classes["trigger_environmental_audio"] = make<TriggerEnvAudio>();
     classes["trigger_changelevel"] = make<TriggerChangeLevel>();
+    classes["trigger_checkvolume"] = make<TriggerCheckVolume>();
     classes["trigger_hurt"] = make<TriggerHurt>();
     classes["trigger_inventory_check"] = make<TriggerInventoryCheck>();
     classes["trigger_look"] = make<TriggerLook>();

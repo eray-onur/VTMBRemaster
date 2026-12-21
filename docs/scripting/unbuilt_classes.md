@@ -2,7 +2,7 @@
 
 These are the entity classes the Steam maps place that no OpenBL code handles yet. The list comes from the census of 2026-12-21: each map run a second in `openbl-cli sim`, its "classes without behaviour yet" line, each class then looked for in `src/`. All of them are registered in `vampire.dll` (each name has a factory there), so each does something in the original. What is written here comes from the maps' own keys and I/O, and from the factory and the files the class names. It is a starting point for each class's work, not a reading of its code; anything marked *lead* is unconfirmed.
 
-Built since the census: `trigger_electric_bugaloo`, the dance floors ([triggers.md](triggers.md#dance-floors)); `prop_destructable`, props that break by stages ([props.md](props.md#destructable-props-prop_destructable)); `inspection_node` and `inspection_brush`, the glints on things worth a look ([inspection.md](inspection.md)); `light_dynamic`, the moving lamps ([RENDERING.md](../RENDERING.md#moving-lights)); `logic_visibility_test`, whether someone sees someone ([triggers.md](triggers.md)).
+Built since the census: `trigger_electric_bugaloo`, the dance floors ([triggers.md](triggers.md#dance-floors)); `prop_destructable`, props that break by stages ([props.md](props.md#destructable-props-prop_destructable)); `inspection_node` and `inspection_brush`, the glints on things worth a look ([inspection.md](inspection.md)); `light_dynamic`, the moving lamps ([RENDERING.md](../RENDERING.md#moving-lights)); `logic_visibility_test`, whether someone sees someone, and `trigger_checkvolume`, who is inside ([triggers.md](triggers.md)).
 
 Counts are entities in the Steam install's 101 maps. "Inputs sent" are the inputs other entities' outputs send to them, by name.
 
@@ -14,7 +14,6 @@ Counts are entities in the Steam install's 101 maps. "Inputs sent" are the input
 | [`trigger_autosave`](#trigger_autosave) | 2 | 2 | `0x101c9784` |
 | [`env_spark`](#env_spark) | 1 | 1 | `0x10103d1c` |
 | [`trigger_impact`](#trigger_impact) | 1 | 1 | `0x101cb076` |
-| [`trigger_checkvolume`](#trigger_checkvolume) | 1 | 1 | `0x101cb785` |
 | [`game_ui`](#game_ui) | 1 | 1 | `0x10118ab8` |
 | [`env_floating_camera`](#env_floating_camera) | 1 | 1 | `0x10103696` |
 
@@ -41,10 +40,6 @@ Counts are entities in the Steam install's 101 maps. "Inputs sent" are the input
 ## `trigger_impact`
 
 1, in `la_malkavian_4`: `teleport_explosion_impact`. Keys: `Magnitude` 500, `noise` 0.1, `viewkick` 0.05, `angles`. Inputs sent: `Impact` (1). Source's `trigger_impact` pushes the physics objects inside along its angles, and kicks the player's view.
-
-## `trigger_checkvolume`
-
-1, in `sm_warehouse_1`: `explosion_playervolume`. Inputs sent: `CheckNow` (1). Outputs: `OnEntityInVolume` (3). *Lead:* the explosion's check whether the player is inside.
 
 ## `game_ui`
 
