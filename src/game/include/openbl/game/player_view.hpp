@@ -65,7 +65,7 @@ struct ThirdPersonSettings {
     float target_angle = 15.0f;   // cam_targetangle: the eyes' line of sight seen from the camera, in degrees.
     float trace_radius = 9.0f;    // cam_trace_radius.
     float fade_start = 32.0f;     // cam_fadestart: the player fades out as the camera
-    float fade_end = 18.0f;       // cam_fadeend: comes within these of the eyes.
+    float fade_end = 18.0f;       // cam_fadeend: comes within these of the eyes (camera_body_fade).
     float aim_distance = 2000.0f; // How far along the line of sight the aim point is.
     float transition_speed = 2.0f; // The views blend over 1/this seconds.
     // The camera's spring (client.dll 0x100fd0b0 from the think 0x100fd350;
@@ -75,6 +75,13 @@ struct ThirdPersonSettings {
     float hookes_constant = 4.0f;
     float hookes_constant_wall = 15.0f;
 };
+
+// How opaque client.dll draws the player with a camera `gap` units from the
+// eyes (0x100ff4f2..0x100ff6a9, then the draw's 0x100a195f): opaque from
+// min(cam_fadestart, cam_idealdist) out, gone at cam_fadeend (held within 0
+// and that start) or nearer, a smoothstep between; under 0.15 it is not
+// drawn at all.
+float camera_body_fade(float gap, const ThirdPersonSettings& settings);
 
 class ThirdPersonCamera {
 public:

@@ -3532,8 +3532,7 @@ public:
                 // unseen).
                 const auto eye = staged->eye();
                 const float gap = glm::length(camera.view_position() - glm::vec3(eye[0], eye[1], eye[2]));
-                const game::ThirdPersonSettings& s = third_person_.settings();
-                const float near = std::clamp((gap - s.fade_end) / (s.fade_start - s.fade_end), 0.0f, 1.0f);
+                const float near = game::camera_body_fade(gap, third_person_.settings());
                 body_->alpha = near * obfuscate_look_.alpha();
                 body_cover_ = near * obfuscate_look_.hidden();
             }

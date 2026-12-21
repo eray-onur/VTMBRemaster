@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <utility>
 
 using namespace openbl;
 using game::CameraClass;
@@ -122,8 +123,9 @@ TEST_CASE("Third-person camera: walls pull it in and fade the player") {
     game::CameraView v = camera.update(eye, 0, 0, true, 0.016f, wall);
     const formats::Vec3 arm = minus(v.position, eye);
     CHECK(std::sqrt(arm[0] * arm[0] + arm[1] * arm[1] + arm[2] * arm[2]) == doctest::Approx(25.5f));
-    // Fading between 32 and 18 units.
-    CHECK(camera.body_alpha() == doctest::Approx((25.5f - 18) / 14));
+    // Fading between 32 and 18 units, eased.
+    const float x = (25.5f - 18) / 14;
+    CHECK(camera.body_alpha() == doctest::Approx((3 - 2 * x) * x * x));
     // Once the wall is gone it goes back out at 170 units a second (the
     // arm; the camera trails it on its spring, so measured without).
     game::ThirdPersonSettings off;
@@ -141,7 +143,33 @@ TEST_CASE("Third-person camera: walls pull it in and fade the player") {
     low.update(eye, 0, 0, true, 0.016f, [](const formats::Vec3&, const formats::Vec3&, float r) {
         return r > 0 ? game::CameraHit{0.3f, {0, 0, -1}} : game::CameraHit{};
     });
-    CHECK(low.body_alpha() == doctest::Approx((25.5f - 7 - 18) / 14));
+    // 18.5 units out: 0.004, under what the draw shows.
+    CHECK(low.body_alpha() == 0.0f);
+}
+
+TEST_CASE("Third-person camera: the player's fade, as the original draws it") {
+    // The original at hw_luckystar_1 -815 -2247 -111, a wall holding the
+    // camera 29.84 units from the eyes: the body went at cam_fadestart
+    // 30.05 with cam_fadeend half a unit under (so measured from the eyes),
+    // and the opacity fitted from its frames with cam_fadeend 18 at each
+    // cam_fadestart followed the smoothstep, not a straight line.
+    game::ThirdPersonSettings s;
+    const float gap = 29.84f;
+    const std::pair<float, float> measured[] = {{32, 0.915f}, {34, 0.805f}, {36, 0.710f}, {40, 0.551f},
+                                                {50, 0.324f}, {60, 0.212f}, {80, 0.016f}};
+    for (const auto& [start, alpha] : measured) {
+        s.fade_start = start;
+        CHECK(game::camera_body_fade(gap, s) == doctest::Approx(alpha).epsilon(0.03)); // A straight line misses by 0.07.
+    }
+    // Never nearer than cam_idealdist: at its 85 a body 84 out is still fading.
+    s.fade_start = 1000;
+    CHECK(game::camera_body_fade(84, s) < 1.0f);
+    CHECK(game::camera_body_fade(85, s) == 1.0f);
+    // cam_fadeend past the start is held to it: a hard cut.
+    s.fade_start = 32;
+    s.fade_end = 40;
+    CHECK(game::camera_body_fade(31.9f, s) == 0.0f);
+    CHECK(game::camera_body_fade(32.1f, s) == 1.0f);
 }
 
 TEST_CASE("Third-person camera: its spring, as client.dll's") {

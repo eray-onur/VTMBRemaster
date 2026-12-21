@@ -37,6 +37,19 @@ float smoothstep(float t) {
 
 } // namespace
 
+float camera_body_fade(float gap, const ThirdPersonSettings& s) {
+    const float start = std::min(s.fade_start, s.ideal_distance);
+    const float end = std::clamp(s.fade_end, 0.0f, start);
+    float alpha = 1.0f;
+    if (gap <= end) {
+        alpha = 0.0f;
+    } else if (gap < start) {
+        alpha = smoothstep((gap - end) / (start - end));
+    }
+    // The draw takes alpha under 0.15 as none (0x100a195f, then x 255 as the render amount).
+    return alpha < 0.15f ? 0.0f : alpha;
+}
+
 CameraClass parse_camera_class(std::string_view name) {
     if (formats::iequals(name, "ranged")) {
         return CameraClass::Ranged;
@@ -211,7 +224,8 @@ CameraView ThirdPersonCamera::update(const formats::Vec3& eye, float pitch, floa
     view.position = camera;
     view.pitch = -angle_normalize(camera_pitch);
     view.yaw = camera_yaw;
-    body_alpha_ = std::clamp((distance * t - s.fade_end) / (s.fade_start - s.fade_end), 0.0f, 1.0f);
+    // Measured from the eyes along the arm, as eased (client.dll 0x100ff4f2: the arm's length).
+    body_alpha_ = camera_body_fade(distance * t, s);
     return view;
 }
 

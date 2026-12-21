@@ -3405,9 +3405,18 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
         if (burning && inst.burn_fade <= 0.0f) {
             return; // Wholly peeled: the noise's alpha (at most 33/255) is under the test's 0.35.
         }
+        // Fading (the player as the camera nears, a corpse going): all of it
+        // blended in the translucent pass, sorted with the world's and the
+        // props' translucent things, as client.dll's IsTransparent has the
+        // player while 0.01 < alpha < 1 (0x100a5930). Drawn in the opaque
+        // pass, it left no depth, and a translucent rug behind it went over it.
+        const bool fade_pass = inst.alpha < 1.0f && !shadow_build && !overlay && !forced && !refraction && !burning;
+        const auto in_pass = [&](const RenderMaterial& m) {
+            return burning ? !translucent : (m.translucent || fade_pass) == translucent;
+        };
         bool any = forced != nullptr;
         for (const Mesh& mesh : inst.model->skins[inst.skin]) {
-            any = any || (burning ? !translucent : mesh.material->translucent == translucent);
+            any = any || in_pass(*mesh.material);
         }
         if (!any) {
             return;
@@ -3554,8 +3563,7 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             const RenderMaterial& m = forced ? *forced : *mesh.material;
             const bool projected = iris_projected[mesh_index];
             pc.params_row = params_rows[mesh_index++];
-            if (!inst.model->shows(mesh, inst.body) ||
-                (!forced && (burning ? translucent : m.translucent != translucent))) {
+            if (!inst.model->shows(mesh, inst.body) || (!forced && !in_pass(m))) {
                 continue;
             }
             const std::size_t blend_mode = burning ? 0 : !m.translucent ? (fading ? 1 : 0) : (m.additive ? 2 : 1);
@@ -3868,7 +3876,7 @@ void CharacterRenderer::collect_translucent(const formats::BspDrawOrder& order, 
                                             std::uint32_t source, std::vector<TranslucentItem>& out) const {
     for (std::size_t i = 0; i < instances_.size(); ++i) {
         const Instance& inst = instances_[i];
-        if (inst.hidden || !(inst.has_translucent || inst.overlay || inst.forced) ||
+        if (inst.hidden || !(inst.has_translucent || inst.overlay || inst.forced || inst.alpha < 1.0f) ||
             (settings.visibility && !settings.visibility->object(inst.leaves, inst.mins, inst.maxs))) {
             continue;
         }
@@ -3895,6 +3903,11 @@ void CharacterRenderer::draw_translucent_item(rhi::CommandList& cmd, std::uint32
         if (inst.burn_start) {
             return; // Render fx 27 draws it whole in BurnPeel, opaque (draw_instance).
         }
+        // Fading: the whole body here, under what goes over it (draw_instance's fade_pass).
+        const bool fading = inst.alpha < 1.0f;
+        if (fading) {
+            draw_instance(cmd, pass_view_projection_, pass_settings_, inst, true);
+        }
         // A highlight goes over the body, under its own translucent parts.
         if (inst.overlay) {
             // The blend is Source's mod2x (twice the product): half the colour multiplies by it.
@@ -3913,7 +3926,7 @@ void CharacterRenderer::draw_translucent_item(rhi::CommandList& cmd, std::uint32
             draw_instance(cmd, pass_view_projection_, pass_settings_, inst, inst.forced->translucent, false, nullptr,
                           nullptr, inst.forced);
         }
-        if (inst.has_translucent) {
+        if (inst.has_translucent && !fading) {
             draw_instance(cmd, pass_view_projection_, pass_settings_, inst, true);
         }
     }
