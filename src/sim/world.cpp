@@ -1748,18 +1748,22 @@ EntityId World::use(EntityId activator, const formats::Vec3& eye, const formats:
     }
     // The original's order (CBasePlayer::PlayerUse, vampire.dll 0x10167850):
     // the entity in use (pressing use again stops planting, or picking a
-    // lock, wherever the player looks), what is looked at, then the bomb
-    // site stood in.
+    // lock, or dancing, wherever the player looks), what is looked at, then
+    // the bomb site stood in, else the dance floor (0x10167a26: the floor
+    // only when there is no site).
     EntityId target = planting_ != kNoEntity      ? planting_
                       : lockpicking_ != kNoEntity ? lockpicking_
+                      : dancing_ != kNoEntity     ? dancing_
                                                   : use_target(activator, eye, direction);
     Entity* e = entity(target);
     if (!e || !e->use(*this, activator)) {
-        Entity* site = entity(bomb_site_);
-        if (!site || !player_ || activator != player_->id() || !site->use(*this, activator)) {
+        const Entity* site = entity(bomb_site_);
+        const EntityId floor = site && !site->removed() ? bomb_site_ : dance_floor_;
+        Entity* f = entity(floor);
+        if (!f || f->removed() || !player_ || activator != player_->id() || !f->use(*this, activator)) {
             return kNoEntity;
         }
-        target = bomb_site_;
+        target = floor;
     }
     if (player_ && activator == player_->id()) {
         perception_.note_player_action(kObfuscateUsing); // Breaks Obfuscate below level 5.

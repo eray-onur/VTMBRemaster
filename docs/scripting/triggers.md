@@ -90,6 +90,27 @@ A `trigger_bomb_site` (Bloodlines' `CTriggerBombSite`, `vampire.dll` vtable `0x1
 
 Code: `TriggerBombSite` in `src/sim/triggers.cpp`, `World::bomb_site`, `World::planting`, `World::use_icon`; the viewer holds the player and plays the activity. Test: "Warehouse integration: use in the bomb site plants the astrolite over six seconds, then OnBombPlaced" in `tests/test_signs.cpp`. Until 2026-12-12 OpenBL had no such class, so nothing could be planted.
 
+## Dance floors
+
+A `trigger_electric_bugaloo` (Bloodlines' `CTriggerElectricBugaloo`, `vampire.dll` vtable `0x1048e714`, datadesc `0x105b5960`) is a dance floor. There are three, each named `player_dance_trigger`: the Asylum's (`sm_asylum_1`), the Asp Hole's (`hw_asphole_1`) and Confession's (`la_confession_1`). Each one's `OnUseBegin` enables `dance_spot_player` and disables `dance_spot`, and its `OnUseEnd` does the reverse. Both are `intersting_place`s of type `Dance` ([interesting_places.md](interesting_places.md)), so while the player dances, the NPCs dance at the spots around the player. It works as the bomb site does:
+
+- **Standing on it.** Touching it makes it the player's dance floor (the player's +0x1cbc; StartTouch `0x10231370` fires `OnStartTouch` past the filters but sets the floor anyway). Leaving clears it if it is still that floor (EndTouch `0x102313f0`).
+- **Use.** Use with nothing else to use takes the bomb site if the player stands in one, else the dance floor (`CBasePlayer::PlayerUse`, `0x10167a26`). The target info does the same for the icon (`0x10174899`). It can be used (CanUse `0x10231520`) while it is enabled, it is the player's floor, and nobody else is dancing on it.
+- **Dancing.** BeginUse (`0x10231640`) fires `OnUseBegin`, holds the player (`0x1015ef40`, +0x1d60 bit 1) and keeps the time the dance began (`m_flDanceTime`). The body plays the floor's activity, `ACT_DANCE` (`0x10231480`, read by `SetAnimation`'s state 0xa). The PC models have three: `dance01` (111 frames), `dance02` (112) and `dance03` (54), at 30 fps, all looping; one is picked by weight as the dance begins. The attack does nothing, as while planting.
+- **Stopping.** Use again stops the dance (the base's slot 44 returns 1). So does CanUse failing, which the player's use asks each frame (`0x101678e5`): the floor left, or disabled (`CBaseTrigger::Disable` makes it not solid, as Source's does, so its touch ends and the floor is no longer the player's). EndUse (`0x10231690`) lets the player go, then fires `OnUseEnd`.
+- **The reward.** Each frame the dancer touches the floor (Touch `0x102316d0`, after the base's), `0x10231790` checks whether 300 seconds (`0x1048e708`) have passed since the dance began. If so it gives a point of Humanity (`HumanityAdd`, doubled with `Fx_Humanity_Mods_Doubled`) and sets `m_bGaveReward`. That flag is never cleared, so each floor gives the point once. Stopping starts the five minutes over.
+- The player's `m_bitsCharState` gets 0x200 while dancing as while planting (`0x101819ac`). No reader of it was found.
+- **The use icon.** On the floor, with nothing else usable aimed at and no bomb site, the target info takes the floor. Its icon (`0x102314a0`) is 62, `dance_male`, or 63, `dance_female`, by the player's gender (`IsMale`, `0x10336920`). No glow. The target info asks no CanUse: the icon shows whenever the player is on the floor.
+- **Original bug.** EndTouch fires `OnStartTouch` again (its +0x568, where `CBaseTrigger::EndTouch` fires +0x580, `OnEndTouch`). No map listens to either.
+
+*OpenBL's:*
+- The view goes to third person while dancing, so the dance shows, as while planting. No view change was found for it in the original.
+- Leaving the floor fires `OnEndTouch`.
+- CanUse is asked each fiftieth of a second, not each frame.
+- Dancing is using something to Obfuscate's cover ([perception.md](perception.md#obfuscate)).
+
+Code: `TriggerElectricBugaloo` in `src/sim/triggers.cpp`, `World::dance_floor`, `World::dancing`, `World::use`, `World::use_icon`; `game::weighted_sequence` picks the dance. The viewer holds the player and plays it. Test: "Asylum integration: use on the dance floor dances; five minutes of it give a point of Humanity, once" in `tests/test_signs.cpp`. Until 2026-12-21 OpenBL had no such class, so no one could dance.
+
 ## Looking (`trigger_look`)
 
 47 in the maps (Source's `CTriggerLook`). `OnTrigger` fires once the player, inside the volume, has looked at its `target` for `LookTime` seconds on end. Looking means the view is within `FieldOfView` of the line from the eyes to the target, as the cosine of the angle between them (0.9 is about 26 degrees). Looking away starts the count again. Spawnflag 128 fires once and removes it. The Ocean House's dryer, its axe-throwing ghost and its sconces are these.

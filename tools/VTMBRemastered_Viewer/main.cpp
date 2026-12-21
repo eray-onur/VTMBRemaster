@@ -1540,14 +1540,15 @@ public:
     }
     // The player busy (0x101681a0), as far as OpenBL has the original's
     // states: something in use (+0x1040: a lock being picked, a sign being
-    // read, a bomb being planted), or the view given to a camera or a
+    // read, a bomb being planted, a dance), or the view given to a camera or a
     // camera track (+0x19b4 with +0x1ec4, +0x19c0, +0x19cc). Not counted:
     // a script holding the player (+0xfe8), the controller NPC (+0x1db0,
     // unless it classifies as 3), a barter or loot window (+0x1eb8) and
     // the game rules' states (+0x49c 2, +0x4ac).
     bool busy() const {
         return simulation_->lockpicking() != sim::kNoEntity || simulation_->planting() != sim::kNoEntity ||
-               simulation_->sign_in_use() != sim::kNoEntity || simulation_->camera_override().has_value();
+               simulation_->dancing() != sim::kNoEntity || simulation_->sign_in_use() != sim::kNoEntity ||
+               simulation_->camera_override().has_value();
     }
     // The zoom's fov let go once the gun no longer zooms (put away, or the
     // zoom dropped), walking or not.
@@ -2142,11 +2143,12 @@ public:
         // (In the embrace a click lets the victim go, below, and does nothing else.)
         const bool click = !beast && command_pressed(input, "+attack") && !knockdown_ && !menu_click &&
                            simulation_->lockpicking() == sim::kNoEntity && simulation_->planting() == sim::kNoEntity &&
-                           player.feeding() == sim::kNoEntity && !feed_animation_.active();
+                           simulation_->dancing() == sim::kNoEntity && player.feeding() == sim::kNoEntity &&
+                           !feed_animation_.active();
         // An allow_autofire gun's attack held fires again as it comes due.
         const bool held_attack = !beast && command_down(input, "+attack") && !knockdown_ && !menu_click &&
                                  simulation_->lockpicking() == sim::kNoEntity &&
-                                 simulation_->planting() == sim::kNoEntity &&
+                                 simulation_->planting() == sim::kNoEntity && simulation_->dancing() == sim::kNoEntity &&
                                  player.feeding() == sim::kNoEntity && !feed_animation_.active();
         const bool autofire = gun_ready_ && gun_autofire_ && held_attack && !click;
         // A Toggle_Primary_Mode gun's secondary attack (each a press).
@@ -2328,8 +2330,11 @@ public:
         // Planting astrolite at a bomb site (docs/scripting/triggers.md#bomb-sites):
         // the player is held (vampire.dll's +0x1d60 bit 1) while its body
         // plays ACT_PLACE_BOMB. (OpenBL's: seen from behind while it lasts,
-        // as vomiting; the original's site asks for no view.)
-        if (simulation_->planting() != sim::kNoEntity) {
+        // as vomiting; the original's site asks for no view.) Dancing on a
+        // dance floor (docs/scripting/triggers.md#dance-floors) holds the
+        // player likewise while its body plays ACT_DANCE. (OpenBL's: seen
+        // from behind too; no view change was found for it.)
+        if (simulation_->planting() != sim::kNoEntity || simulation_->dancing() != sim::kNoEntity) {
             cmd.forward = 0;
             cmd.side = 0;
             cmd.jump = false;
@@ -2342,6 +2347,9 @@ public:
         } else if (plant_view_held_) {
             plant_view_held_ = false;
             camera_mode_.set_third_person(plant_in_third_person_);
+        }
+        if (simulation_->dancing() == sim::kNoEntity) {
+            dance_floor_shown_ = sim::kNoEntity; // The next dance picks again.
         }
         // Obfuscate's cover reads the keys (vampire.dll 0x10146e5e): use held
         // is using, feed held an attack; so is being at a computer (the
@@ -2768,6 +2776,18 @@ public:
             animation.sequence = "ACT_PLACE_BOMB";
             animation.move_yaw = 0;
             animation.speed = 0;
+        } else if (simulation_->dancing() != sim::kNoEntity) {
+            // The floor's activity (0x10231480): ACT_DANCE, one of its three
+            // (dance01 to 03) picked by weight as the dance begins, looping.
+            if (dance_floor_shown_ != simulation_->dancing() || dance_model_ != moves_model()) {
+                dance_floor_shown_ = simulation_->dancing();
+                dance_model_ = moves_model();
+                dance_sequence_ = game::weighted_sequence(gfs_, moves_model(), "ACT_DANCE", dance_seed_);
+                std::cout << "dance: " << (dance_sequence_.empty() ? "no ACT_DANCE" : dance_sequence_) << '\n';
+            }
+            animation.sequence = dance_sequence_.empty() ? "ACT_DANCE" : dance_sequence_;
+            animation.move_yaw = 0;
+            animation.speed = 0;
         } else if (const auto& vomit = player.vomiting()) {
             using Phase = sim::Player::Vomit::Phase;
             animation.sequence = vomit->phase == Phase::Into   ? "vomit_into"
@@ -2809,7 +2829,8 @@ public:
         // original's special states' animators, one is read clearing the
         // player's layer (0x10165330); the others are not read.
         if (body_layer_ && (fight_clock_ >= body_layer_->start + body_layer_->seconds || stealth_body || call_body_ ||
-                            fed || simulation_->planting() != sim::kNoEntity || player.vomiting() || knockdown_ ||
+                            fed || simulation_->planting() != sim::kNoEntity ||
+                            simulation_->dancing() != sim::kNoEntity || player.vomiting() || knockdown_ ||
                             puppet != sim::kNoEntity || player.wolf_morph_start() >= 0 || died_at_)) {
             body_layer_.reset();
         }
@@ -2926,7 +2947,7 @@ public:
             // (Planting or picking a lock, use goes to that: World::use.)
             if (const sim::Entity* npc = simulation_->entity(target);
                 npc && npc->talks() && !(sheet && sim::dead(*sheet)) && simulation_->planting() == sim::kNoEntity &&
-                simulation_->lockpicking() == sim::kNoEntity) {
+                simulation_->lockpicking() == sim::kNoEntity && simulation_->dancing() == sim::kNoEntity) {
                 // Its notice (the troika NPC's vt+0x49c, 0x102c21c0, which
                 // PlayerUse asks, 0x10167a87): refused (hidden from it by
                 // Obfuscate, fighting, fleeing, afraid ...), nothing is used.
@@ -9966,7 +9987,12 @@ private:
     std::string shape_model_;
     const std::string& moves_model() const { return shape_model_.empty() ? body_model_ : shape_model_; }
     bool vomit_view_held_ = false, vomit_in_third_person_ = false; // The view held while vomiting, and as it was.
-    bool plant_view_held_ = false, plant_in_third_person_ = false; // The same while planting a bomb.
+    bool plant_view_held_ = false, plant_in_third_person_ = false; // The same while planting a bomb, or dancing.
+    // The dance the body plays on a dance floor: the floor and model it was
+    // picked for, and the pick's generator.
+    sim::EntityId dance_floor_shown_ = sim::kNoEntity;
+    std::string dance_model_, dance_sequence_;
+    std::uint32_t dance_seed_ = std::random_device{}();
     // What the physics hand put away as it took hold of something, to be
     // drawn again as it lets go.
     std::optional<std::pair<int, std::string>> carry_put_away_;

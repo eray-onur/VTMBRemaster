@@ -1079,6 +1079,16 @@ public:
     // body plays the site's ACT_PLACE_BOMB.
     EntityId planting() const { return planting_; }
     void set_planting(EntityId site) { planting_ = site; }
+    // The trigger_electric_bugaloo the player stands on (the player's
+    // +0x1cbc: docs/scripting/triggers.md#dance-floors), or kNoEntity. Use
+    // with nothing else to use, and no bomb site, uses it.
+    EntityId dance_floor() const { return dance_floor_; }
+    void set_dance_floor(EntityId floor) { dance_floor_ = floor; }
+    // The dance floor the player is dancing on (its use entity), or
+    // kNoEntity: the player is held, its attack does nothing and its body
+    // plays ACT_DANCE.
+    EntityId dancing() const { return dancing_; }
+    void set_dancing(EntityId floor) { dancing_ = floor; }
     // Where an entity's model attachment ("camera_position") is now, in the
     // world: where the model's bones rest (its first sequence's first frame;
     // the bind pose without animation), placed as the entity is (its
@@ -1419,6 +1429,8 @@ private:
     EntityId lockpicking_ = kNoEntity;
     EntityId bomb_site_ = kNoEntity;
     EntityId planting_ = kNoEntity;
+    EntityId dance_floor_ = kNoEntity;
+    EntityId dancing_ = kNoEntity;
     std::optional<EntityId> terminal_request_;
     std::vector<SignRequest> sign_requests_;
     EntityId sign_in_use_ = kNoEntity;

@@ -199,6 +199,37 @@ float sequence_seconds(const vfs::GameFileSystem& files, const std::string& mode
     return 0.0f;
 }
 
+std::string weighted_sequence(const vfs::GameFileSystem& files, const std::string& model, std::string_view activity,
+                              std::uint32_t& seed) {
+    std::vector<std::string> labels;
+    std::vector<int> weights;
+    std::vector<std::string> stack{formats::normalize_game_path(model)}, seen;
+    while (!stack.empty() && seen.size() < 64) {
+        const std::string path = stack.back();
+        stack.pop_back();
+        if (std::find(seen.begin(), seen.end(), path) != seen.end()) {
+            continue;
+        }
+        seen.push_back(path);
+        const auto file = files.model(path);
+        if (!file) {
+            continue;
+        }
+        for (const formats::MdlSequence& s : file->sequences) {
+            if (s.animation < 0 || !same(s.activity_name, activity) ||
+                std::any_of(labels.begin(), labels.end(), [&](const std::string& l) { return same(l, s.label); })) {
+                continue;
+            }
+            labels.push_back(s.label);
+            weights.push_back(s.activity_weight);
+        }
+        for (auto inc = file->include_models.rbegin(); inc != file->include_models.rend(); ++inc) {
+            stack.push_back(formats::normalize_game_path(*inc));
+        }
+    }
+    return labels.empty() ? std::string() : labels[anim::pick_weighted(weights, seed)];
+}
+
 ActivitySet model_activities(const vfs::GameFileSystem& files, const std::string& model) {
     ActivitySet out;
     std::vector<std::string> stack{formats::normalize_game_path(model)}, seen;

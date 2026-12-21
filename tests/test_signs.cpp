@@ -1,4 +1,6 @@
 #include "openbl/game/session.hpp"
+#include "openbl/sim/character.hpp"
+#include "openbl/sim/interesting_place.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/triggers.hpp"
 #include "openbl/sim/world.hpp"
@@ -266,6 +268,87 @@ TEST_CASE("Warehouse integration: use in the bomb site plants the astrolite over
     CHECK(timer_shown());
     // The site is spent.
     CHECK_FALSE(dynamic_cast<sim::Trigger*>(w.entity(site))->active());
+}
+
+TEST_CASE("Asylum integration: use on the dance floor dances; five minutes of it give a point of Humanity, once") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sm_asylum_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    const auto floors = w.find_by_class("trigger_electric_bugaloo");
+    REQUIRE(floors.size() == 1);
+    const sim::EntityId floor = floors.front();
+    // The NPCs' dance spots (intersting_place, type Dance) the floor's
+    // OnUseBegin and OnUseEnd swap.
+    const auto spot_enabled = [&](std::string_view name) {
+        const auto* place = dynamic_cast<const sim::InterestingPlace*>(w.entity(w.find(name).front()));
+        REQUIRE(place);
+        return place->enabled();
+    };
+    const auto stand = [&](double seconds) {
+        for (double t = 0; t < seconds; t += 0.1) {
+            player.move(w, {}, 0.1f);
+            w.advance(0.1);
+        }
+    };
+    const formats::Vec3 nowhere{0, 0, 1};
+    CHECK(w.dance_floor() == sim::kNoEntity);
+    // On it (60 by 52 units round -930 74, its foot at -273).
+    REQUIRE(player.teleport(w, {-930.0f, 74.0f, -272.0f}));
+    w.update_touches();
+    REQUIRE(w.dance_floor() == floor);
+    // Nothing aimed at, on the floor: the player's gender's dance icon.
+    REQUIRE(w.use_icon(sim::kNoEntity));
+    CHECK(w.use_icon(sim::kNoEntity)->material ==
+          (player.character()->male() ? "hud/context_icons/dance_male" : "hud/context_icons/dance_female"));
+    const int humanity = player.character()->current("Humanity");
+    REQUIRE(humanity < 10);
+    CHECK(w.use(player.id(), player.eye(), nowhere) == floor);
+    CHECK(w.dancing() == floor);
+    w.advance(0.1);
+    CHECK(spot_enabled("dance_spot_player"));
+    CHECK_FALSE(spot_enabled("dance_spot"));
+    // Use again stops it; the five minutes start over with the next dance.
+    stand(200.0);
+    CHECK(w.use(player.id(), player.eye(), nowhere) == floor);
+    CHECK(w.dancing() == sim::kNoEntity);
+    w.advance(0.1);
+    CHECK_FALSE(spot_enabled("dance_spot_player"));
+    CHECK(spot_enabled("dance_spot"));
+    CHECK(w.use(player.id(), player.eye(), nowhere) == floor);
+    stand(200.0);
+    CHECK(player.character()->current("Humanity") == humanity);
+    stand(101.0);
+    CHECK(w.dancing() == floor);
+    CHECK(player.character()->current("Humanity") > humanity);
+    const int rewarded = player.character()->current("Humanity");
+    // Once ever: another five minutes give nothing more.
+    CHECK(w.use(player.id(), player.eye(), nowhere) == floor);
+    CHECK(w.use(player.id(), player.eye(), nowhere) == floor);
+    stand(301.0);
+    CHECK(player.character()->current("Humanity") == rewarded);
+    // Disabled, it stops touching the player: the dance ends.
+    w.fire_input(floor, "Disable", "", sim::kNoEntity, sim::kNoEntity);
+    stand(0.2);
+    CHECK(w.dancing() == sim::kNoEntity);
+    CHECK(w.dance_floor() == sim::kNoEntity);
+    CHECK_FALSE(w.use_icon(sim::kNoEntity));
+    CHECK(w.use(player.id(), player.eye(), nowhere) == sim::kNoEntity);
+    // Enabled again, then leaving the floor ends a dance too.
+    w.fire_input(floor, "Enable", "", sim::kNoEntity, sim::kNoEntity);
+    stand(0.2);
+    REQUIRE(w.dance_floor() == floor);
+    CHECK(w.use(player.id(), player.eye(), nowhere) == floor);
+    REQUIRE(player.teleport(w, {-930.0f, 200.0f, -272.0f}));
+    w.update_touches();
+    CHECK(w.dance_floor() == sim::kNoEntity);
+    CHECK(w.dancing() == sim::kNoEntity);
 }
 
 TEST_CASE("Red Dragon integration: the elevator door's !player,Holster asks the game to put the weapon away, once") {

@@ -8,6 +8,7 @@
 // player's (CBasePlayer::NPC_TranslateActivity, 0x101647a0); the first
 // translation the body's model has a sequence for is played.
 
+#include <cstdint>
 #include <set>
 #include <string>
 #include <string_view>
@@ -51,6 +52,13 @@ ActivitySet model_activities(const vfs::GameFileSystem& files, const std::string
 // model or its includes, looked for in the renderer's order
 // (ModelLibrary::find_sequence); 0 if none.
 float sequence_seconds(const vfs::GameFileSystem& files, const std::string& model, std::string_view activity);
+
+// One of the sequences of `activity` in a model or its includes (the
+// model's own first, a label counted once), picked by their weights as
+// Source's SelectWeightedSequence picks (anim::pick_weighted, advancing
+// `seed`): its label; empty if none.
+std::string weighted_sequence(const vfs::GameFileSystem& files, const std::string& model, std::string_view activity,
+                              std::uint32_t& seed);
 
 // The first of `candidates` that `have` holds; empty if none.
 std::string first_present(const std::vector<std::string>& candidates, const ActivitySet& have);

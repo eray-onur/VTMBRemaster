@@ -1141,6 +1141,15 @@ std::optional<World::UseIcon> World::use_icon(EntityId target) const {
             icon.material = icon_material(17);
             return icon;
         }
+        // Else the dance floor stood on: dance_male or dance_female by the
+        // player's gender (0x102314a0, IsMale), unlit, whether it can be
+        // used or not (the target info asks no CanUse).
+        if (const Entity* floor = entity(dance_floor_); floor && !floor->removed()) {
+            const Character* me = player_ ? player_->character() : nullptr;
+            UseIcon icon;
+            icon.material = icon_material(me && !me->male() ? 63 : 62);
+            return icon;
+        }
         return std::nullopt;
     }
     // A physics prop the player's Strength lifts, within the hand's reach:

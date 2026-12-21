@@ -7,6 +7,7 @@
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/physics.hpp"
 #include "openbl/sim/player.hpp"
+#include "openbl/sim/reactions.hpp"
 #include "openbl/sim/triggers.hpp"
 
 #include <algorithm>
@@ -533,6 +534,112 @@ private:
     int percent_ = 0;
 };
 
+// trigger_electric_bugaloo (CTriggerElectricBugaloo, vampire.dll vtable
+// 0x1048e714, datadesc 0x105b5960): a dance floor, player_dance_trigger in
+// sm_asylum_1, hw_asphole_1 and la_confession_1
+// (docs/scripting/triggers.md#dance-floors). Touching it makes it the
+// player's dance floor (+0x1cbc; StartTouch 0x10231370, cleared on leaving
+// by EndTouch 0x102313f0). Use with nothing else to use, and no bomb site
+// stood in, dances (the player's use and target info fall back to the bomb
+// site, then the floor: 0x10167a26, 0x10174899), its icon the player's
+// gender's dance_male or dance_female (0x102314a0). CanUse (0x10231520):
+// enabled, the player's floor, nobody else on it; asked again each frame
+// (0x101678e5), so leaving the floor or a Disable ends the dance. BeginUse
+// (0x10231640): OnUseBegin, the player held (0x1015ef40, +0x1d60 bit 1) and
+// its body playing ACT_DANCE (0x10231480), the dance's start kept
+// (m_flDanceTime). Use again stops it (the base's 0xb0: always); EndUse
+// (0x10231690) lets the player go, then OnUseEnd. Touched by the dancer
+// (0x102316d0): five minutes after the dance began, once ever
+// (m_bGaveReward), a point of Humanity (0x10231790: HumanityAdd, doubled by
+// Fx_Humanity_Mods_Doubled).
+class TriggerElectricBugaloo final : public Trigger {
+public:
+    using Trigger::Trigger;
+    static constexpr double kRewardSeconds = 300.0; // 0x1048e708.
+    // The original asks CanUse each frame; OpenBL each fiftieth of a second.
+    static constexpr double kStep = 0.02;
+
+    void start_touch(World& world, EntityId activator) override {
+        Trigger::start_touch(world, activator);
+        if (world.player() && activator == world.player()->id()) {
+            world.set_dance_floor(id());
+        }
+    }
+    void touching(World& world, EntityId activator) override {
+        if (world.dancing() != id() || !world.player() || activator != world.player()->id()) {
+            return;
+        }
+        if (!gave_reward_ && world.time() >= dance_time_ + kRewardSeconds) {
+            humanity_add(world, 1);
+            gave_reward_ = true;
+        }
+    }
+    // *OpenBL's:* OnEndTouch on leaving. The original's EndTouch fires
+    // OnStartTouch again (its +0x568, where CBaseTrigger::EndTouch fires
+    // +0x580); no map listens to either.
+    void end_touch(World& world, EntityId activator) override {
+        Trigger::end_touch(world, activator);
+        if (world.dance_floor() == id()) {
+            world.set_dance_floor(kNoEntity);
+        }
+        if (world.dancing() == id()) {
+            stop(world); // No longer the player's floor: CanUse fails.
+        }
+    }
+    bool can_use() const override { return enabled(); }
+    bool use(World& world, EntityId activator) override {
+        if (world.dancing() == id()) {
+            stop(world);
+            return true;
+        }
+        if (!enabled() || world.dance_floor() != id() || !world.player() || activator != world.player()->id() ||
+            world.dancing() != kNoEntity) {
+            return false;
+        }
+        fire_output(world, "OnUseBegin", activator);
+        world.set_dancing(id());
+        dance_time_ = world.time();
+        set_next_think(world.time() + kStep);
+        return true;
+    }
+    void think(World& world) override {
+        if (world.dancing() != id()) {
+            return;
+        }
+        if (!enabled() || world.dance_floor() != id()) {
+            stop(world);
+            return;
+        }
+        set_next_think(world.time() + kStep);
+    }
+    void save_state(formats::KvNode& out) const override {
+        Trigger::save_state(out);
+        formats::add_number(out, "dance_time", dance_time_);
+        formats::add_value(out, "gave_reward", gave_reward_ ? "1" : "0");
+        formats::add_value(out, "dancing", next_think() ? "1" : "0"); // Thinks only while danced on.
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Trigger::load_state(world, in);
+        dance_time_ = formats::number_of(in, "dance_time");
+        gave_reward_ = formats::value_of(in, "gave_reward") == "1";
+        if (formats::value_of(in, "dancing") == "1") {
+            world.set_dancing(id());
+            world.set_dance_floor(id());
+            set_next_think(world.time());
+        }
+    }
+
+private:
+    void stop(World& world) {
+        world.set_dancing(kNoEntity);
+        set_next_think(std::nullopt);
+        fire_output(world, "OnUseEnd", world.player() ? world.player()->id() : kNoEntity);
+    }
+
+    double dance_time_ = 0;
+    bool gave_reward_ = false;
+};
+
 // trigger_small_hull (CSmallHullTrigger, vtable 0x10482a8c): the runners'
 // pipes (docs/scripting/andrei_blood.md#the-pipes). Every NPC touching it
 // is told, whatever the spawnflags (StartTouch 0x101cbda0: the base's, then
@@ -729,6 +836,7 @@ public:
 
 void add_trigger_classes(EntityClasses& classes) {
     classes["trigger_bomb_site"] = make<TriggerBombSite>();
+    classes["trigger_electric_bugaloo"] = make<TriggerElectricBugaloo>();
     classes["trigger_environmental_audio"] = make<TriggerEnvAudio>();
     classes["trigger_changelevel"] = make<TriggerChangeLevel>();
     classes["trigger_hurt"] = make<TriggerHurt>();
