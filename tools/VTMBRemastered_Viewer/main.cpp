@@ -50,6 +50,7 @@
 #include "openbl/game/ghoul_crouchers.hpp"
 #include "openbl/game/ming_xiao.hpp"
 #include "openbl/game/ming_xiao_tentacle.hpp"
+#include "openbl/game/npc_comfort.hpp"
 #include "openbl/game/npc_fires.hpp"
 #include "openbl/game/npc_voices.hpp"
 #include "openbl/game/andrei.hpp"
@@ -1212,6 +1213,7 @@ public:
         followers_.reset(npc_combat_.graph());
         npc_voices_.reset();
         npc_fires_.reset();
+        comfort_.reset(npc_combat_.graph());
         fire_effects_.clear();
         pvs_cluster_ = -2;
         scripted_.reset(npc_combat_.graph());
@@ -1249,7 +1251,8 @@ public:
         simulation_->set_npc_refuses_talk([this](sim::EntityId id) {
             const auto s = npc_reactions_.state(id);
             return s == game::NpcReactions::State::Fleeing || s == game::NpcReactions::State::Cowering ||
-                   s == game::NpcReactions::State::Suspicion || discipline_victims_.held(id);
+                   s == game::NpcReactions::State::Suspicion || discipline_victims_.held(id) ||
+                   comfort_.comforting(id); // SCHED_TROIKA_COMFORT sets NO_DIALOG.
         });
         // The same schedules set D_IS_BUSY (IsBusyWithDiscipline), which
         // also drops a StartPlayerDialog sent the victim.
@@ -6561,6 +6564,7 @@ private:
         }
         for (const sim::World::DamageEvent& d : simulation_->take_damage_events()) {
             const bool mine = player && d.victim == player->id();
+            comfort_.interrupt(d.victim); // COND_LIGHT_DAMAGE, COND_HEAVY_DAMAGE.
             const std::int32_t body =
                 mine ? render::CharacterRenderer::kPlayerBody : static_cast<std::int32_t>(d.victim);
             auto effect = [&](const char* definition, float seconds, CharacterEffect::Screen screen) {
@@ -9762,6 +9766,32 @@ private:
             lap("npcs: combat");
             npc_reactions_.update(*simulation_, npc_actions_, npc_combat_, *player, time, dt, melee_rng_);
             lap("npcs: reactions");
+            // Comforting (docs/scripting/squads.md#comfort): the victims of
+            // the comfort hits under way are the list.
+            {
+                std::vector<sim::EntityId> listed;
+                for (const sim::DisciplineHit& h : simulation_->discipline_hits().hits()) {
+                    if (h.comfort) {
+                        listed.push_back(h.target);
+                    }
+                }
+                game::NpcComfort::Senses cs;
+                cs.idle = [this](sim::EntityId id) {
+                    const game::NpcOwner o = owner(id);
+                    return o == game::NpcOwner::Idle || o == game::NpcOwner::Patrolling ||
+                           o == game::NpcOwner::Visiting || o == game::NpcOwner::Following;
+                };
+                cs.interrupted = [this](sim::EntityId id) {
+                    const sim::Player* p = simulation_->player();
+                    return npc_combat_.fighting(id) || npc_reactions_.handling(id) || discipline_victims_.held(id) ||
+                           npc_fires_.burning(id) || talking(id) || scripted_.possessed(id) || choreo_.held(id) ||
+                           feed_animation_.victim() == id || stealth_kill_.victim() == id || (p && p->feeding() == id);
+                };
+                comfort_.update(*simulation_, npc_actions_, listed, cs, time, dt, melee_rng_);
+                for (const std::string& line : comfort_.take_log()) {
+                    std::cout << "comfort: " << line << "\n";
+                }
+            }
             // The Chang brothers' own moves (docs/scripting/chang_brothers.md).
             chang_.update(*simulation_, npc_actions_, npc_combat_, *player, time, dt, melee_rng_);
             for (const game::ChangBrothers::Effect& fx : chang_.take_effects()) {
@@ -10177,6 +10207,7 @@ private:
             senses.suspicious = [this](sim::EntityId id) {
                 return npc_reactions_.state(id) == game::NpcReactions::State::Suspicion;
             };
+            senses.comforting = [this](sim::EntityId id) { return comfort_.comforting(id); };
             npc_voices_.update(*simulation_, time, melee_rng_, senses, npc_combat_.take_cues(), npc_reactions_.take_cues(),
                                npc_actions_.take_activity_changes());
             for (const std::string& line : npc_voices_.take_log()) {
@@ -10443,7 +10474,8 @@ private:
                          crouchers_.driving(id) || ming_xiao_.driving(id) || ming_tentacles_.driving(id);
             // (What an NPC plays at its interesting place is no reaction.)
             f.visiting = places_.driving(id);
-            f.reacting = npc_reactions_.handling(id) || rats_.driving(id) || (npc_actions_.reacting(id) && !f.visiting);
+            f.reacting = npc_reactions_.handling(id) || rats_.driving(id) || (npc_actions_.reacting(id) && !f.visiting) ||
+                         comfort_.comforting(id);
             f.patrolling = patrols_.driving(id);
             f.following = followers_.driving(id);
             f.scripted = scripted_.possessed(id) || choreo_.held(id); // (A scene's actor too.)
@@ -10613,6 +10645,7 @@ private:
     // and a cast made this frame whose caster's effects are to play.
     game::DisciplineVictims discipline_victims_;
     game::NpcFires npc_fires_; // NPCs on fire, in their SCHED_TROIKA_ONFIRE.
+    game::NpcComfort comfort_; // NPCs comforting the victims of comfort hits.
     // The fires NPCs caught (World::take_ignitions): each one's particle
     // and when it ends by itself, to put out early (World::take_fires_out).
     std::map<sim::EntityId, std::vector<std::pair<std::size_t, float>>> fire_effects_;

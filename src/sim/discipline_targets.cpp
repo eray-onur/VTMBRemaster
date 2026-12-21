@@ -389,6 +389,7 @@ void DisciplineHits::land(World& world, const formats::DisciplineTarget& power, 
     h.npc_flag = hit->field("AI_NPCFlag");
     h.possession = std::atoi(std::string(hit->field("DoPossession")).c_str()) != 0;
     h.frenzy = std::atoi(std::string(hit->field("DoFrenzy")).c_str()) != 0;
+    h.comfort = std::atoi(std::string(hit->field("AddToComfort")).c_str()) != 0;
     h.effect = hit->field("Effect");
     // Or its TraitEffect block's (Blood Shield's Fx_Bloodshield, Presence's
     // and Dementation's: 33 hits name theirs so).

@@ -62,7 +62,7 @@ The zombies' idle and float are their own ([zombies.md](zombies.md)); the bosses
 - "in sight" is in the player's PVS with a clear line from their eyes to its head;
 - the activity sounds are never muted (the `+0x5cd8` byte is not copied); an activity that lasts less than a frame says nothing.
 
-*Not built yet:* comforting (the comfort list Berserk's and Suicide's victims join, `AddToComfort`, and the friends who come to them: `SCHED_TROIKA_COMFORT` and its `Comfort` lines).
+Comforting someone ([squads.md](squads.md#comfort)), an NPC says its idle lines one think in 21, and they are `Comfort` (`game::NpcComfort`; the voices' `Senses::comforting`).
 
 ## The original's slips
 

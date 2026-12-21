@@ -45,6 +45,9 @@ public:
         // In the criminal suspicion state (NpcReactions' Suspicion): its
         // mask (0x7f) picks Idle_Agitated, as fighting's does (0x8f).
         std::function<bool(sim::EntityId)> suspicious;
+        // Comforting someone (SCHED_TROIKA_COMFORT, game::NpcComfort): it
+        // says idle lines one think in 21, and they are Comfort.
+        std::function<bool(sim::EntityId)> comforting;
     };
     void update(sim::World& world, float time, std::mt19937& rng, const Senses& senses,
                 const std::vector<std::pair<sim::EntityId, NpcCombat::Cue>>& fight,

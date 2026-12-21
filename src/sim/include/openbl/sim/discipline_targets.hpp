@@ -67,6 +67,12 @@ struct DisciplineHit {
     // read at 0x101dfb00): the victim is possessed (0x102c5200) or frenzies
     // (0x102c5310), either way cut off from its squad until the hit ends.
     bool possession = false, frenzy = false;
+    // AddToComfort (two hits on humans: disciplinetgt_001's and _002's
+    // Hit_Human): the victim joins the comfort list as the hit lands
+    // (AddToComfortList, 0x10323630, from 0x101de95d) and leaves it as the
+    // hit ends or it dies (RemoveFromComfortList, 0x10323770): idle NPCs
+    // come to comfort it (game::NpcComfort).
+    bool comfort = false;
     std::string effect;       // Its trait effect group on the target, off when it ends.
     float damage = 0;         // Dmg_Health dealt.
     double until = 0;         // When it ends; below 0, not by time.

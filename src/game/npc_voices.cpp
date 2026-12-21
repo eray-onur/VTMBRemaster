@@ -190,8 +190,9 @@ void NpcVoices::update(sim::World& world, float time, std::mt19937& rng, const S
         const bool alert = o == NpcOwner::Reacting && senses.alert && senses.alert(id);
         const bool suspicious = o == NpcOwner::Reacting && senses.suspicious && senses.suspicious(id);
         const bool agitated = o == NpcOwner::Fighting || suspicious;
+        const bool comforting = o == NpcOwner::Reacting && senses.comforting && senses.comforting(id);
         if (o != NpcOwner::Idle && o != NpcOwner::Visiting && o != NpcOwner::Patrolling && o != NpcOwner::Following &&
-            !alert && !agitated) {
+            !alert && !agitated && !comforting) {
             continue;
         }
         if (e.spawnflags() & 2) {
@@ -219,13 +220,17 @@ void NpcVoices::update(sim::World& world, float time, std::mt19937& rng, const S
                 continue;
             }
         }
-        // Else one time in a thousand (CAI_BaseNPC_IdleSound, 0x1026ed47):
+        // Else one time in a thousand, one in 21 while comforting someone
+        // (SCHED_TROIKA_COMFORT; CAI_BaseNPC_IdleSound, 0x1026ed47):
         // Idle_Agitated when its state's mask has 0x2 (fighting, suspicion),
-        // else Upset when calmed (D_CALM), else Idle_Calm. (Comfort, one
-        // think in 21 while comforting someone, SCHED_TROIKA_COMFORT, is
-        // not built.)
-        if (roll(1, 1000)) {
-            say(world, id, agitated ? "idle_agitated" : senses.calm && senses.calm(id) ? "upset" : "idle_calm");
+        // else Upset when calmed (D_CALM), else Comfort while comforting,
+        // else Idle_Calm.
+        if (roll(1, comforting ? 21 : 1000)) {
+            say(world, id,
+                agitated                       ? "idle_agitated"
+                : senses.calm && senses.calm(id) ? "upset"
+                : comforting                   ? "comfort"
+                                               : "idle_calm");
         }
     }
 }
