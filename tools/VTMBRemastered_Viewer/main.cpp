@@ -4139,7 +4139,18 @@ private:
         settings_.draw_water = v.water;
         drawing_reflection_ = v.reflection;
         drawing_cubemap_ = v.cubemap;
-        if (sky_ && v.sky) {
+        // The sky, 2D and 3D, only where it can be seen from the view's leaf:
+        // client.dll's view render (0x1019ddfc) asks the engine's
+        // CVRenderView::IsSkyboxVisible of the view origin, and without it
+        // draws neither (0x1019de50). From inside solid (noclip) the sky is
+        // left out and the view clears to black, as in the original.
+        bool sky_seen = v.sky;
+        if (sky_seen && !bsp_.leafs.empty() && !bsp_.nodes.empty()) {
+            const glm::vec3 from = v.pvs_eye.value_or(eye);
+            const std::size_t leaf = bsp_.leaf_at({from.x, from.y, from.z});
+            sky_seen = leaf < sky_leaves_.size() && sky_leaves_[leaf];
+        }
+        if (sky_ && sky_seen) {
             sky_->draw(cmd, to_array(projection * glm::mat4(glm::mat3(view))));
         }
         render::PropDrawSettings prop_settings{settings_.light_scale, settings_.fullbright, &materials_->params()};
@@ -4155,7 +4166,7 @@ private:
         // nodraw brush, face 9255) stay hidden behind the skybox's copy.
         // The water views clip the world with an oblique projection whose
         // depths are not the skybox's: there the depth is cleared after it.
-        if (const auto& sky = world_->sky_camera(); sky && v.sky) {
+        if (const auto& sky = world_->sky_camera(); sky && sky_seen) {
             const glm::vec3 sky_eye = glm::vec3(sky->origin[0], sky->origin[1], sky->origin[2]) + eye / sky->scale;
             glm::mat4 sky_projection = projection;
             sky_projection[3][2] /= sky->scale;
@@ -4431,6 +4442,9 @@ private:
     bool water_targets_ = true; // false: water without reflection and refraction (--no-water).
     render::Fog world_fog_; // From worldspawn.
     const formats::BspFile& bsp_; // The session's.
+    // Per leaf: whether the sky is seen from it (engine.dll's load-time pass;
+    // BspFile::sky_visible_leaves).
+    const std::vector<bool> sky_leaves_ = bsp_.sky_visible_leaves();
     std::unique_ptr<formats::ZipArchive> pak_;
     std::unique_ptr<render::AssetSource> assets_;
     // The renderers: the render thread draws with them while the main
@@ -14457,7 +14471,13 @@ int run(const Options& options) {
             rhi::CommandList* cmd = nullptr;
             {
                 const Profile::Scope profile("begin_frame");
-                cmd = device->begin_frame({});
+                // Black where nothing is drawn, as the original clears (the
+                // RHI's default is a dark blue-grey): seen when the view goes
+                // straight to the window (bloom and ambient occlusion off)
+                // and looks at nothing, e.g. from inside solid with noclip.
+                rhi::FrameDesc frame;
+                frame.clear_color[0] = frame.clear_color[1] = frame.clear_color[2] = 0.0f;
+                cmd = device->begin_frame(frame);
             }
             if (!cmd) {
                 continue;

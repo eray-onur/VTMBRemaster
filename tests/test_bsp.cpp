@@ -1195,3 +1195,30 @@ TEST_CASE("BSP integration: the blood on Mercurio's door lies on the door's face
     });
     CHECK(on_door);
 }
+
+TEST_CASE("BSP integration: where the sky can be seen from (engine.dll's IsSkyboxVisible)") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = parse_bsp(*fs.read("maps/hw_hub_1.bsp"));
+    const std::vector<bool> sky = bsp.sky_visible_leaves();
+    REQUIRE(sky.size() == bsp.leafs.size());
+    // hw_hub_1's alley, where the third-person camera stands under the
+    // skybox's copy of the wall: the sky is seen.
+    CHECK(sky[bsp.leaf_at({-1856.21f, -2097.83f, -54.45f})]);
+    // Inside the alley's wall (a leaf without a cluster): it is not, so the
+    // original draws neither sky there.
+    const std::size_t solid = bsp.leaf_at({-1735.0f, -1863.0f, 85.0f});
+    CHECK(bsp.leafs[solid].cluster < 0);
+    CHECK_FALSE(sky[solid]);
+    std::size_t marked = 0;
+    for (const bool s : sky) {
+        marked += s ? 1 : 0;
+    }
+    MESSAGE(marked << " of " << sky.size() << " leaves see the sky");
+    CHECK(marked > 0);
+    CHECK(marked < sky.size());
+}

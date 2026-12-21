@@ -378,6 +378,13 @@ struct BspFile {
 
     // Index of the world leaf containing `point`.
     std::size_t leaf_at(const Vec3& point) const;
+    // Per leaf: whether the sky can be seen from it, as engine.dll works it
+    // out when a map loads (0x200bbc00; the leaf's contents bit 0x400 there,
+    // read by CVRenderView::IsSkyboxVisible): the PVS rows of every cluster
+    // with a leaf holding a sky face (texinfo Sky) are joined, and a leaf is
+    // marked if its cluster is in them. Leaves without a cluster (inside
+    // solid) are not. Without visibility data every leaf is marked.
+    std::vector<bool> sky_visible_leaves() const;
     // True if the segment from `a` to `b` passes through a world leaf whose
     // contents intersect `mask` (solid by default).
     bool segment_blocked(const Vec3& a, const Vec3& b, std::int32_t mask = contents::Solid) const;

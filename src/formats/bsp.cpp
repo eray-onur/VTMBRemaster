@@ -1032,6 +1032,48 @@ std::size_t BspFile::leaf_at(const Vec3& point) const {
     return node < 0 ? static_cast<std::size_t>(-static_cast<std::int64_t>(node) - 1) : 0;
 }
 
+std::vector<bool> BspFile::sky_visible_leaves() const {
+    std::vector<bool> out(leafs.size(), visibility.clusters <= 0);
+    if (visibility.clusters <= 0) {
+        return out;
+    }
+    const std::size_t bytes = (static_cast<std::size_t>(visibility.clusters) + 7) / 8;
+    std::vector<std::uint8_t> seen(bytes, 0);
+    std::vector<bool> joined(static_cast<std::size_t>(visibility.clusters), false);
+    for (const BspLeaf& leaf : leafs) {
+        if (leaf.cluster < 0 || leaf.cluster >= visibility.clusters || joined[static_cast<std::size_t>(leaf.cluster)]) {
+            continue;
+        }
+        bool sky = false;
+        for (std::uint16_t i = 0; i < leaf.num_leaf_faces && !sky; ++i) {
+            const std::size_t lf = std::size_t{leaf.first_leaf_face} + i;
+            if (lf >= leaf_faces.size() || leaf_faces[lf] >= faces.size()) {
+                continue;
+            }
+            const std::size_t ti = faces[leaf_faces[lf]].texinfo;
+            sky = ti < texinfos.size() && (texinfos[ti].flags & surf_flags::Sky) != 0;
+        }
+        if (!sky) {
+            continue;
+        }
+        joined[static_cast<std::size_t>(leaf.cluster)] = true;
+        std::vector<std::uint8_t> row;
+        try {
+            row = visibility.decompress(leaf.cluster);
+        } catch (const FormatError&) {
+            return std::vector<bool>(leafs.size(), true); // Unreadable visibility: the sky everywhere.
+        }
+        for (std::size_t b = 0; b < bytes && b < row.size(); ++b) {
+            seen[b] |= row[b];
+        }
+    }
+    for (std::size_t l = 0; l < leafs.size(); ++l) {
+        const std::int32_t c = leafs[l].cluster;
+        out[l] = c >= 0 && c < visibility.clusters && (seen[static_cast<std::size_t>(c) >> 3] & (1u << (c & 7))) != 0;
+    }
+    return out;
+}
+
 namespace {
 
 // Recursive segment test through the BSP tree.
