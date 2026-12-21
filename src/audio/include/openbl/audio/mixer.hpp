@@ -94,6 +94,10 @@ public:
     // dsp_on (the options' Environmental Effects): off, DSP_Process
     // (0x2012f310) returns at once, and no slot runs over the mix.
     void set_dsp_enabled(bool on) { dsp_on_.store(on); }
+    // OpenBL's: the options' High Quality Audio (hisound, which changes
+    // nothing in the original): each sound resampled through a windowed sinc
+    // (audio::sinc_taps), else by linear interpolation (docs/AUDIO.md#the-mixer).
+    void set_high_quality(bool on) { high_quality_.store(on); }
     // The local player's eyes under water: dsp_water's preset (14) runs.
     void set_underwater(bool under) { underwater_.store(under); }
     // The spatial pass's value for dsp_spatial's delay on `channel` (0 left,
@@ -114,6 +118,7 @@ private:
         float left = 0, right = 0; // The gains last mixed with.
         float room = 0;            // The room share last mixed with.
         bool started = false;      // Mixed at least once (gains start where they are set).
+        bool wrapped = false;      // Gone round its loop at least once (what comes before the loop's start).
         bool finished = false;
     };
     // Mixes `frames` stereo frames into `out` (the audio thread).
@@ -136,6 +141,7 @@ private:
     RoomMix room_mix_;
     std::atomic<bool> underwater_{false};
     std::atomic<bool> dsp_on_{true};
+    std::atomic<bool> high_quality_{true};
     std::vector<float> wet_;  // This buffer's sounds that are not dry, but for their room shares.
     std::vector<float> room_; // Their room shares: dsp_room's bus.
 };

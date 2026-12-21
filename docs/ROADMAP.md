@@ -183,7 +183,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Autosaves: `trigger_autosave` (the tutorial's and the pawnshop's), written as OpenBL's own save ([scripting/triggers.md](scripting/triggers.md#autosaves-trigger_autosave))
 - [x] The info window: `game_text`'s `DisplayWindow` and `CloseWindow`, `client.dll`'s `CHudInfo` box ([scripting/triggers.md](scripting/triggers.md#info-window-game_text))
 - [x] Screen effects: `env_particle_hud` (the Ocean House's flash) on the player's view ([PARTICLES.md](PARTICLES.md#screen-effects-env_particle_hud))
-- [ ] Map classes not built yet: `prop_physics_contested` and four more ([scripting/unbuilt_classes.md](scripting/unbuilt_classes.md))
+- [ ] Map classes not built yet: `prop_physics_contested` and three more (`env_spark` read: inert in vanilla) ([scripting/unbuilt_classes.md](scripting/unbuilt_classes.md))
 - [x] Player: the jump as `rules.txt` and `vampire.dll` make it (BaseJumpVelocity 185, kept while the button is held for JumpHoldTime 0.2 s: 28 units tapped, 65 held), checked on footage
 - [x] Player: water: the level by depth (wading steps of the water's material, no fall damage), swimming from the waist (along the view, up on jump, sinking idle, Source's water move with `vampire.dll`'s accelerate and friction) ([scripting/movement.md](scripting/movement.md#water))
 - [x] Player: moving brushes carry and push the player as Source's pushers do; a player pinned by one slips through it (hw_warrens_4's fan) ([scripting/movement.md](scripting/movement.md#moving-brushes))
@@ -439,6 +439,7 @@ Beyond the original, for frame rate, picture and controls; listed 2026-12-13, al
 - [x] A map loads on every core: its materials, textures and models read ahead, its props' and ropes' light traced and its decals placed on the workers, its models' vertex data built and its textures decoded on the workers, its uploads recorded together and waited for once. `la_hub_1`'s scene is made in 0.82 s, down from 3.53 s ([ARCHITECTURE.md](ARCHITECTURE.md#7-threading)). Left: the world's faces grouped and built on one thread (0.23 s)
 - [x] The stall as a map starts: one parse of each model, shared ([ARCHITECTURE.md](ARCHITECTURE.md#9-a-frames-time-is-measured-not-guessed)), took the `la_hub_1` start's first frames from 459 and 72 ms to 99 and 23 ms; a level change's load and first frame are behind the loading screen, and the game's clock moves at most 0.1 s a frame, as the original's ([CAMERA.md](CAMERA.md#frame-times)). Left: the NPCs choosing their places on their first think (8-10 ms on each of two frames)
 - [x] Sharp reflections: each map's cubemaps drawn again from the map as it starts, at 256 a side in place of the stored 32, an option on the Video page ([RENDERING.md](RENDERING.md#cubemaps-drawn-from-the-map))
+- [x] High Quality Audio resamples each sound through a windowed sinc in place of linear interpolation (the original's `hisound` changes nothing) ([AUDIO.md](AUDIO.md#the-mixer))
 
 ## Parity testing
 

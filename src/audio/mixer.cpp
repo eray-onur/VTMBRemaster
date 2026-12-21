@@ -1,5 +1,7 @@
 #include "openbl/audio/mixer.hpp"
 
+#include "openbl/audio/resampler.hpp"
+
 #include <SDL3/SDL.h>
 
 #include <algorithm>
@@ -63,6 +65,8 @@ void Mixer::mix(float* out, int frames) {
     wet_.assign(static_cast<std::size_t>(frames) * 2, 0.0f);
     room_.assign(static_cast<std::size_t>(frames) * 2, 0.0f);
     std::vector<std::pair<int, float>> spatial;
+    const bool high_quality = high_quality_.load();
+    SincTaps taps;
     {
         std::lock_guard lock(mutex_);
         spatial.swap(spatial_);
@@ -102,6 +106,35 @@ void Mixer::mix(float* out, int frames) {
                 }
                 return std::min(i, length - 1);
             };
+            // High Quality Audio: frame `k` as the loop wraps it (what came
+            // before the loop's start, once it has gone round, is its end),
+            // silence outside the clip.
+            const auto first_loop = static_cast<std::int64_t>(loop_start);
+            const auto end_loop = static_cast<std::int64_t>(loop_end);
+            const std::int64_t span = end_loop - first_loop;
+            const auto sample = [&](std::int64_t k, int channel) -> float {
+                if (loops && span > 0) {
+                    if (k >= end_loop) {
+                        k = first_loop + (k - first_loop) % span;
+                    } else if (k < first_loop && s.wrapped) {
+                        k = end_loop - 1 - (first_loop - 1 - k) % span;
+                    }
+                }
+                if (k < 0 || k >= static_cast<std::int64_t>(length)) {
+                    return 0.0f;
+                }
+                return samples[static_cast<std::size_t>(k) * clip.channels + static_cast<std::size_t>(channel)];
+            };
+            // A clip read frame for frame stays on its frames: nothing to
+            // filter. Nor a sound this quiet: linear interpolation's images
+            // of it are far below hearing, and it costs a tenth as much.
+            constexpr float kQuiet = 0.05f; // -26 dB.
+            const bool resample = high_quality && step != 1.0 &&
+                                  std::max({std::abs(l0), std::abs(r0), std::abs(s.voice.left),
+                                            std::abs(s.voice.right)}) >= kQuiet;
+            // Steps up to 1 (the clip at or below the mix's rate) take the
+            // table of weights; faster ones have theirs made each frame.
+            const bool phased = step <= 1.0;
             for (int f = 0; f < frames; ++f) {
                 if (s.frame >= (loops ? loop_end : static_cast<double>(length))) {
                     if (!loops || loop_end <= loop_start) {
@@ -109,6 +142,7 @@ void Mixer::mix(float* out, int frames) {
                         break;
                     }
                     s.frame = loop_start + std::fmod(s.frame - loop_start, loop_end - loop_start);
+                    s.wrapped = true;
                 }
                 const auto i = static_cast<std::size_t>(s.frame);
                 const auto j = next(i);
@@ -116,7 +150,57 @@ void Mixer::mix(float* out, int frames) {
                 const float gl = l0 + dl * static_cast<float>(f);
                 const float gr = r0 + dr * static_cast<float>(f);
                 float a, b;
-                if (stereo) {
+                if (resample) {
+                    const double frac = s.frame - static_cast<double>(i);
+                    SincPhase phase;
+                    int first = SincPhase::kFirst, count = SincPhase::kTaps;
+                    if (phased) {
+                        phase = sinc_phase(frac);
+                    } else {
+                        sinc_taps(frac, step, taps);
+                        first = taps.first;
+                        count = taps.count;
+                    }
+                    const std::int64_t from = static_cast<std::int64_t>(i) + first;
+                    const std::int64_t to = from + count;
+                    a = b = 0.0f;
+                    const bool inside = from >= 0 && to <= static_cast<std::int64_t>(length) &&
+                                        (!loops || (to <= end_loop && (!s.wrapped || from >= first_loop)));
+                    if (inside && phased) {
+                        // The whole window in the clip, inside its loop once it wraps.
+                        if (stereo) {
+                            sinc_stereo(samples + 2 * from, phase, a, b);
+                        } else {
+                            a = b = sinc_mono(samples + from, phase);
+                        }
+                    } else if (inside) {
+                        if (stereo) {
+                            const std::int16_t* p = samples + 2 * from;
+                            for (int n = 0; n < taps.count; ++n) {
+                                a += p[2 * n] * taps.weights[n];
+                                b += p[2 * n + 1] * taps.weights[n];
+                            }
+                        } else {
+                            const std::int16_t* p = samples + from;
+                            for (int n = 0; n < taps.count; ++n) {
+                                a += p[n] * taps.weights[n];
+                            }
+                            b = a;
+                        }
+                    } else {
+                        // At the clip's ends or its loop's seam.
+                        for (int n = 0; n < count; ++n) {
+                            const float w = phased ? sinc_weight(phase, n) : taps.weights[n];
+                            a += sample(from + n, 0) * w;
+                            if (stereo) {
+                                b += sample(from + n, 1) * w;
+                            }
+                        }
+                        if (!stereo) {
+                            b = a;
+                        }
+                    }
+                } else if (stereo) {
                     a = samples[2 * i] + (samples[2 * j] - samples[2 * i]) * t;
                     b = samples[2 * i + 1] + (samples[2 * j + 1] - samples[2 * i + 1]) * t;
                 } else {

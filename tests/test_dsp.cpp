@@ -1,4 +1,5 @@
 #include "openbl/audio/dsp.hpp"
+#include "openbl/audio/resampler.hpp"
 #include "openbl/formats/bsp.hpp"
 #include "openbl/game/sound_player.hpp"
 #include "openbl/sim/world.hpp"
@@ -8,6 +9,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <limits>
 #include <optional>
@@ -287,4 +289,80 @@ TEST_CASE("DSP: every room the maps' trigger_environmental_audio name is a prese
         later = std::max(later, std::abs(block[i]));
     }
     CHECK(later > 0);
+}
+
+TEST_CASE("High Quality Audio: the windowed sinc keeps a 22 kHz clip's highs where linear interpolation loses them") {
+    // A 7 kHz tone at 22050 Hz played at 44100 Hz (a step of half a frame),
+    // against the tone itself at the output's times.
+    constexpr double kPi = 3.14159265358979323846;
+    constexpr double kTone = 7000.0, kRate = 22050.0;
+    std::vector<double> clip(4096);
+    for (std::size_t n = 0; n < clip.size(); ++n) {
+        clip[n] = std::sin(2.0 * kPi * kTone * static_cast<double>(n) / kRate);
+    }
+    SincTaps taps;
+    double sinc_error = 0.0, linear_error = 0.0;
+    int count = 0;
+    for (double pos = 1000.0; pos < 3000.0; pos += 0.5 + 1.0 / 7.0) {
+        const auto i = static_cast<std::int64_t>(pos);
+        const double t = pos - static_cast<double>(i);
+        const double want = std::sin(2.0 * kPi * kTone * pos / kRate);
+        sinc_taps(t, 0.5, taps);
+        double sum = 0.0, weights = 0.0;
+        for (int n = 0; n < taps.count; ++n) {
+            sum += clip[static_cast<std::size_t>(i + taps.first + n)] * taps.weights[n];
+            weights += taps.weights[n];
+        }
+        CHECK(weights == doctest::Approx(1.0).epsilon(1e-5));
+        const double linear = clip[static_cast<std::size_t>(i)] +
+                              (clip[static_cast<std::size_t>(i) + 1] - clip[static_cast<std::size_t>(i)]) * t;
+        sinc_error += (sum - want) * (sum - want);
+        linear_error += (linear - want) * (linear - want);
+        ++count;
+    }
+    sinc_error = std::sqrt(sinc_error / count);
+    linear_error = std::sqrt(linear_error / count);
+    MESSAGE("rms error: sinc " << sinc_error << ", linear " << linear_error);
+    CHECK(linear_error > 0.2);
+    CHECK(sinc_error < 0.02);
+
+    // The table of weights for steps up to 1, on 16-bit frames: as close,
+    // its weights summing to 1, the two channels each as one alone.
+    std::vector<std::int16_t> mono(clip.size()), stereo(clip.size() * 2);
+    for (std::size_t n = 0; n < clip.size(); ++n) {
+        mono[n] = static_cast<std::int16_t>(std::lround(clip[n] * 16000.0));
+        stereo[2 * n] = mono[n];
+        stereo[2 * n + 1] = static_cast<std::int16_t>(-mono[n]);
+    }
+    double table_error = 0.0;
+    count = 0;
+    for (double pos = 1000.0; pos < 3000.0; pos += 0.5 + 1.0 / 7.0) {
+        const auto i = static_cast<std::int64_t>(pos);
+        const SincPhase phase = sinc_phase(pos - static_cast<double>(i));
+        float weights = 0.0f;
+        for (int n = 0; n < SincPhase::kTaps; ++n) {
+            weights += sinc_weight(phase, n);
+        }
+        CHECK(weights == doctest::Approx(1.0f).epsilon(1e-4));
+        const std::size_t from = static_cast<std::size_t>(i + SincPhase::kFirst);
+        const float m = sinc_mono(mono.data() + from, phase);
+        float l = 0.0f, r = 0.0f;
+        sinc_stereo(stereo.data() + 2 * from, phase, l, r);
+        CHECK(l == doctest::Approx(m).epsilon(1e-4));
+        CHECK(r == doctest::Approx(-m).epsilon(1e-4));
+        const double want = 16000.0 * std::sin(2.0 * kPi * kTone * pos / kRate);
+        table_error += (m - want) * (m - want);
+        ++count;
+    }
+    table_error = std::sqrt(table_error / count) / 16000.0;
+    MESSAGE("rms error, table: " << table_error);
+    CHECK(table_error < 0.002);
+
+    // Read faster than the output's rate (a step of 3), its cutoff follows,
+    // with as many frames each side as that needs.
+    sinc_taps(0.25, 3.0, taps);
+    CHECK(taps.count == 2 * static_cast<int>(std::ceil(SincTaps::kZeroCrossings * 3.0 / SincTaps::kCutoff)));
+    CHECK(taps.first == 1 - taps.count / 2);
+    sinc_taps(0.0, 100.0, taps);
+    CHECK(taps.count <= SincTaps::kMaxTaps);
 }
