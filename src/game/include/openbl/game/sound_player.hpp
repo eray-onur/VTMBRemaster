@@ -56,6 +56,12 @@ private:
 // view entity's.
 audio::Stereo sound_gains(const sim::World& world, const sim::Sound& sound, const Listener& listener);
 
+// How far ahead of the listener a sound is (audio::Mixer::Voice::front):
+// the listener's forward . the unit direction to it, as the original's
+// SpatializeChannel takes it for its four speakers; 1 (ahead) for the
+// player's own sounds, sounds heard everywhere and sounds at the listener.
+float sound_front(const sim::World& world, const sim::Sound& sound, const Listener& listener);
+
 // Occlusion (engine.dll 0x2011a6a8..0x2011aec1, docs/AUDIO.md#occlusion):
 // the gain a sound behind walls aims for. A trace from the listener to the
 // sound through the world's solid and moveable brushes and props (mask

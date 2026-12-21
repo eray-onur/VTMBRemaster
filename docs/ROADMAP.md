@@ -443,6 +443,7 @@ Beyond the original, for frame rate, picture and controls; listed 2026-12-13, al
 - [x] Sounds behind walls muffled as well as lowered: low-passes by the share of the occlusion's traces blocked ([AUDIO.md](AUDIO.md#occlusion))
 - [x] Bloom: the view's bright parts blurred down a chain of smaller targets and added back, an option on the Visual page ([RENDERING.md](RENDERING.md#bloom))
 - [x] Sounds lowered under a conversation's lines, at the engine's own ducking values, an option on the Audio page ([AUDIO.md](AUDIO.md#occlusion))
+- [x] 3D sound: the original's four-speaker split (its hidden `snd_surround`) on quad, 5.1 and 7.1 devices, the rear pair kept apart through the DSP, and on two speakers sounds behind muffled a little, an option on the Audio page ([AUDIO.md](AUDIO.md#surround))
 
 ## Parity testing
 

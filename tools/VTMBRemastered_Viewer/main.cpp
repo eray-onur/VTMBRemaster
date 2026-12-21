@@ -11857,6 +11857,7 @@ int run(const Options& options) {
             mixer.set_dsp_enabled(settings.environmental_effects); // dsp_on.
             mixer.set_high_quality(settings.high_quality_audio);   // OpenBL's: the sinc resampling.
             mixer.set_ducking(settings.dialogue_ducking);          // OpenBL's: ducking under conversations.
+            mixer.set_3d(settings.sound_3d);                       // OpenBL's: surround, rear cue.
             if (dialogue_box) {
                 dialogue_box->show_npc_line = options.dialogue_npc_lines || settings.subtitles;
             }

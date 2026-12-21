@@ -116,6 +116,32 @@ TEST_CASE("Sound levels and distance falloff as the original's engine computes t
     CHECK(audio::pan(1, 0).right == doctest::Approx(0.5f));
     CHECK(audio::pan(0.8f, 1).right == doctest::Approx(0.8f));
     CHECK(audio::pan(0.8f, 1).left == doctest::Approx(0.0f));
+    // Four speakers (the original's snd_surround split): ahead all front,
+    // behind all rear, beside half each; the shares always sum to 1.
+    CHECK(audio::front_rear(1).front == doctest::Approx(1.0f));
+    CHECK(audio::front_rear(-1).rear == doctest::Approx(1.0f));
+    CHECK(audio::front_rear(0).front == doctest::Approx(0.5f));
+    CHECK(audio::front_rear(0.3f).front + audio::front_rear(0.3f).rear == doctest::Approx(1.0f));
+    // On two speakers (OpenBL's): muffled only behind, most straight behind.
+    CHECK(audio::rear_muffle(1) == 0.0f);
+    CHECK(audio::rear_muffle(0) == 0.0f);
+    CHECK(audio::rear_muffle(-1) == doctest::Approx(audio::kRearMuffle));
+    CHECK(audio::rear_muffle(-0.5f) == doctest::Approx(audio::kRearMuffle / 2));
+    // The speakers' layouts: the rear pair to the back (sides on 7, both on
+    // 8), nothing on the centre or the LFE.
+    const float front[2] = {1, 2}, rear[2] = {3, 4};
+    float out[8];
+    audio::spread(front, rear, 1, 4, out);
+    CHECK((out[0] == 1 && out[1] == 2 && out[2] == 3 && out[3] == 4));
+    audio::spread(front, rear, 1, 6, out);
+    CHECK((out[0] == 1 && out[1] == 2 && out[2] == 0 && out[3] == 0 && out[4] == 3 && out[5] == 4));
+    audio::spread(front, rear, 1, 7, out);
+    CHECK((out[4] == 0 && out[5] == 3 && out[6] == 4));
+    audio::spread(front, rear, 1, 8, out);
+    CHECK(out[4] == doctest::Approx(3 * 0.70710678f));
+    CHECK(out[7] == doctest::Approx(4 * 0.70710678f));
+    audio::spread(front, nullptr, 1, 5, out);
+    CHECK((out[0] == 1 && out[1] == 2 && out[2] == 0 && out[3] == 0 && out[4] == 0));
 }
 
 TEST_CASE("Sound schemes: blocks, defaults and limits as vampire.dll reads them") {

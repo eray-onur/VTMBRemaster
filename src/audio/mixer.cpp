@@ -1,6 +1,7 @@
 #include "openbl/audio/mixer.hpp"
 
 #include "openbl/audio/resampler.hpp"
+#include "openbl/audio/spatial.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -21,11 +22,18 @@ struct Mixer::Dsp {
     std::vector<dsp::PresetDef> presets;
     dsp::Random random;
     dsp::Slot room, water, player, spatial;
+    // OpenBL's: the rear pair's own (docs/AUDIO.md#surround). The
+    // original runs each slot over the front and rear pairs' mean and
+    // plays the result on both (0x2012fec0, 0x201307a0), so through
+    // dsp_spatial, which always runs, only dry sounds kept front from back.
+    dsp::Slot rear_water, rear_player, rear_spatial;
     int room_saved = 0, player_saved = 0; // The cvars as last applied (DSP_CheckNewPresets).
-    std::vector<int> pairs, room_pairs;
+    std::vector<int> pairs, room_pairs, rear_pairs, rear_room_pairs;
     explicit Dsp(std::vector<dsp::PresetDef> defs)
         : presets(std::move(defs)), room(presets, 0, 200.0f, 1, random), water(presets, 14, 100.0f, 1, random),
-          player(presets, 0, 100.0f, 1, random), spatial(presets, 40, 300.0f, 2, random) {}
+          player(presets, 0, 100.0f, 1, random), spatial(presets, 40, 300.0f, 2, random),
+          rear_water(presets, 14, 100.0f, 1, random), rear_player(presets, 0, 100.0f, 1, random),
+          rear_spatial(presets, 40, 300.0f, 2, random) {}
 };
 
 Mixer::Mixer() {
@@ -33,8 +41,15 @@ Mixer::Mixer() {
         std::fprintf(stderr, "audio: %s\n", SDL_GetError());
         return;
     }
-    // The mix: 32-bit float stereo at 44.1 kHz; SDL converts it for the device.
-    const SDL_AudioSpec spec{SDL_AUDIO_F32, 2, kRate};
+    // The mix: 32-bit float at 44.1 kHz; SDL converts it for the device.
+    // Stereo, or laid out for the default device's speakers when it has
+    // four or more (3D Sound's surround; docs/AUDIO.md#surround).
+    SDL_AudioSpec device{};
+    if (SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &device, nullptr) && device.channels >= 4) {
+        speakers_ = std::min(device.channels, 8);
+        std::fprintf(stderr, "audio: %d speakers\n", speakers_);
+    }
+    const SDL_AudioSpec spec{SDL_AUDIO_F32, speakers_, kRate};
     stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, &Mixer::callback, this);
     if (!stream_) {
         std::fprintf(stderr, "audio: no playback device (%s)\n", SDL_GetError());
@@ -54,16 +69,37 @@ void Mixer::callback(void* self, SDL_AudioStream* stream, int additional, int) {
     if (additional <= 0) {
         return;
     }
-    const int frames = additional / static_cast<int>(2 * sizeof(float));
-    thread_local std::vector<float> buffer;
-    buffer.assign(static_cast<std::size_t>(frames) * 2, 0.0f);
-    static_cast<Mixer*>(self)->mix(buffer.data(), frames);
-    SDL_PutAudioStreamData(stream, buffer.data(), frames * static_cast<int>(2 * sizeof(float)));
+    Mixer& m = *static_cast<Mixer*>(self);
+    const int channels = m.speakers_;
+    const int frames = additional / static_cast<int>(channels * sizeof(float));
+    if (frames <= 0) {
+        return;
+    }
+    const bool on = m.sound_3d_.load();
+    thread_local std::vector<float> front, rear, buffer;
+    front.assign(static_cast<std::size_t>(frames) * 2, 0.0f);
+    if (channels == 2) {
+        m.mix(front.data(), nullptr, frames, on);
+        SDL_PutAudioStreamData(stream, front.data(), frames * static_cast<int>(2 * sizeof(float)));
+        return;
+    }
+    if (on) {
+        rear.assign(front.size(), 0.0f);
+    }
+    m.mix(front.data(), on ? rear.data() : nullptr, frames, false);
+    buffer.assign(static_cast<std::size_t>(frames) * static_cast<std::size_t>(channels), 0.0f);
+    spread(front.data(), on ? rear.data() : nullptr, frames, channels, buffer.data());
+    SDL_PutAudioStreamData(stream, buffer.data(), frames * channels * static_cast<int>(sizeof(float)));
 }
 
-void Mixer::mix(float* out, int frames) {
+void Mixer::mix(float* out, float* rear, int frames, bool rear_cue) {
     wet_.assign(static_cast<std::size_t>(frames) * 2, 0.0f);
     room_.assign(static_cast<std::size_t>(frames) * 2, 0.0f);
+    const bool quad = rear != nullptr;
+    if (quad) {
+        wet_rear_.assign(wet_.size(), 0.0f);
+        room_rear_.assign(wet_.size(), 0.0f);
+    }
     std::vector<std::pair<int, float>> spatial;
     const bool high_quality = high_quality_.load();
     const bool dsp_on = dsp_on_.load();
@@ -92,6 +128,7 @@ void Mixer::mix(float* out, int frames) {
             }
             // The dry sounds straight out; the rest through the DSP.
             float* const into = s.voice.dry ? out : wet_.data();
+            float* const into_rear = !quad ? nullptr : s.voice.dry ? rear : wet_rear_.data();
             const formats::AudioClip& clip = *s.clip;
             const std::size_t length = clip.frames();
             const bool loops = s.voice.loop || clip.loop.has_value();
@@ -102,17 +139,21 @@ void Mixer::mix(float* out, int frames) {
                 s.left = s.voice.left;
                 s.right = s.voice.right;
                 s.room = s.voice.room;
+                s.front = s.voice.front;
                 s.started = true;
             }
-            // Behind walls (OpenBL's): the low-passes' coefficient for this
-            // buffer; starting, they start from the sound as it is.
-            const bool muffled = dsp_on && s.voice.muffle > 0.001f;
+            // Behind walls, and on two speakers behind the listener
+            // (OpenBL's): the low-passes' coefficient for this buffer;
+            // starting, they start from the sound as it is.
+            const float muffle = 1.0f - (1.0f - (dsp_on ? s.voice.muffle : 0.0f)) *
+                                            (1.0f - (rear_cue ? rear_muffle(s.voice.front) : 0.0f));
+            const bool muffled = muffle > 0.001f;
             if (muffled && !s.filtering) {
                 s.filtering = true;
                 std::fill(std::begin(s.low), std::end(s.low), kUnset);
             }
             s.filtering = muffled;
-            const float k = muffled ? 1.0f - std::exp(-2.0f * 3.14159265f * muffle_cutoff(s.voice.muffle) / kRate)
+            const float k = muffled ? 1.0f - std::exp(-2.0f * 3.14159265f * muffle_cutoff(muffle) / kRate)
                                     : 1.0f;
             // Gains ease from the last buffer's to the ones set now (and the
             // ducking's, but for the ducker).
@@ -125,6 +166,10 @@ void Mixer::mix(float* out, int frames) {
             const float m0 = s.voice.dry ? 0.0f : s.room;
             const float dm = s.voice.dry ? 0.0f : (s.voice.room - m0) / static_cast<float>(frames);
             const bool shared = m0 > 0.0f || dm != 0.0f;
+            // The front pair's share, the rest the rear's (3D Sound on four
+            // speakers or more), eased as the gains are.
+            const float c0 = quad ? front_rear(s.front).front : 1.0f;
+            const float dc = quad ? (front_rear(s.voice.front).front - c0) / static_cast<float>(frames) : 0.0f;
             const std::int16_t* samples = clip.samples.data();
             const bool stereo = clip.channels == 2;
             // The frame after `i`, as the loop wraps it.
@@ -247,23 +292,39 @@ void Mixer::mix(float* out, int frames) {
                     a = s.low[1];
                     b = s.low[3];
                 }
-                if (shared) {
+                const float pa = a * gl, pb = b * gr;
+                if (quad) {
+                    // Split as the original's SpatializeChannel splits it.
+                    const float c = c0 + dc * static_cast<float>(f);
+                    const float m = shared ? m0 + dm * static_cast<float>(f) : 0.0f;
+                    into[2 * f] += pa * (1.0f - m) * c;
+                    into[2 * f + 1] += pb * (1.0f - m) * c;
+                    into_rear[2 * f] += pa * (1.0f - m) * (1.0f - c);
+                    into_rear[2 * f + 1] += pb * (1.0f - m) * (1.0f - c);
+                    if (shared) {
+                        room_[2 * f] += pa * m * c;
+                        room_[2 * f + 1] += pb * m * c;
+                        room_rear_[2 * f] += pa * m * (1.0f - c);
+                        room_rear_[2 * f + 1] += pb * m * (1.0f - c);
+                    }
+                } else if (shared) {
                     // MIX_ScaleChannelVolume (0x20135f80): the room bus at
                     // the volume times the share, the other at the rest.
                     const float m = m0 + dm * static_cast<float>(f);
-                    into[2 * f] += a * gl * (1.0f - m);
-                    into[2 * f + 1] += b * gr * (1.0f - m);
-                    room_[2 * f] += a * gl * m;
-                    room_[2 * f + 1] += b * gr * m;
+                    into[2 * f] += pa * (1.0f - m);
+                    into[2 * f + 1] += pb * (1.0f - m);
+                    room_[2 * f] += pa * m;
+                    room_[2 * f + 1] += pb * m;
                 } else {
-                    into[2 * f] += a * gl;
-                    into[2 * f + 1] += b * gr;
+                    into[2 * f] += pa;
+                    into[2 * f + 1] += pb;
                 }
                 s.frame += step;
             }
             s.left = s.voice.left;
             s.right = s.voice.right;
             s.room = s.voice.room;
+            s.front = s.voice.front;
         }
     }
     std::unique_lock dsp_lock(mutex_); // set_dsp_presets replaces it under the lock.
@@ -277,6 +338,7 @@ void Mixer::mix(float* out, int frames) {
         }
         if (wanted != d->player_saved && !d->player.crossfading()) {
             d->player.set_preset(wanted);
+            d->rear_player.set_preset(wanted);
             d->player_saved = wanted;
         }
         // dsp_room the same way. A change writes the new preset's mix range
@@ -297,6 +359,7 @@ void Mixer::mix(float* out, int frames) {
         }
         for (const auto& [channel, value] : spatial) {
             d->spatial.change_value(channel, 0, value);
+            d->rear_spatial.change_value(channel, 0, value);
         }
         // The paint buffers are integers: the samples truncated.
         d->pairs.resize(static_cast<std::size_t>(frames) * 2);
@@ -305,25 +368,66 @@ void Mixer::mix(float* out, int frames) {
             d->pairs[i] = static_cast<int>(wet_[i]);
             d->room_pairs[i] = static_cast<int>(room_[i]);
         }
+        if (quad) {
+            d->rear_pairs.resize(d->pairs.size());
+            d->rear_room_pairs.resize(d->pairs.size());
+            for (std::size_t i = 0; i < d->pairs.size(); ++i) {
+                d->rear_pairs[i] = static_cast<int>(wet_rear_[i]);
+                d->rear_room_pairs[i] = static_cast<int>(room_rear_[i]);
+            }
+        }
         if (dsp_on_.load()) {
-            d->room.process(d->room_pairs.data(), frames);
+            const bool room_runs = d->room.preset() != 0 || d->room.crossfading();
+            if (quad && room_runs) {
+                // The original's mono slot over four speakers (0x2012fec0):
+                // the four's mean through it, its output on all four.
+                for (std::size_t i = 0; i < d->room_pairs.size(); ++i) {
+                    d->room_pairs[i] = (d->room_pairs[i] + d->rear_room_pairs[i]) >> 1;
+                }
+                d->room.process(d->room_pairs.data(), frames);
+                d->rear_room_pairs = d->room_pairs;
+            } else {
+                d->room.process(d->room_pairs.data(), frames);
+            }
         }
         for (std::size_t i = 0; i < d->pairs.size(); ++i) {
             d->pairs[i] += d->room_pairs[i];
         }
+        if (quad) {
+            for (std::size_t i = 0; i < d->pairs.size(); ++i) {
+                d->rear_pairs[i] += d->rear_room_pairs[i];
+            }
+        }
         if (dsp_on_.load()) {
             if (underwater_.load()) {
                 d->water.process(d->pairs.data(), frames);
+                if (quad) {
+                    d->rear_water.process(d->rear_pairs.data(), frames);
+                }
             }
             d->player.process(d->pairs.data(), frames);
             d->spatial.process(d->pairs.data(), frames);
+            if (quad) {
+                d->rear_player.process(d->rear_pairs.data(), frames);
+                d->rear_spatial.process(d->rear_pairs.data(), frames);
+            }
         }
         for (std::size_t i = 0; i < d->pairs.size(); ++i) {
             out[i] += static_cast<float>(d->pairs[i]);
         }
+        if (quad) {
+            for (std::size_t i = 0; i < d->pairs.size(); ++i) {
+                rear[i] += static_cast<float>(d->rear_pairs[i]);
+            }
+        }
     } else {
         for (std::size_t i = 0; i < wet_.size(); ++i) {
             out[i] += wet_[i] + room_[i];
+        }
+        if (quad) {
+            for (std::size_t i = 0; i < wet_.size(); ++i) {
+                rear[i] += wet_rear_[i] + room_rear_[i];
+            }
         }
     }
     // Samples are 16-bit integers: clipped to them (MIX_ClipPaintBuffer), to
@@ -331,6 +435,11 @@ void Mixer::mix(float* out, int frames) {
     const float scale = volume_.load() / 32768.0f;
     for (int i = 0; i < frames * 2; ++i) {
         out[i] = std::clamp(out[i], -32767.0f, 32767.0f) * scale;
+    }
+    if (quad) {
+        for (int i = 0; i < frames * 2; ++i) {
+            rear[i] = std::clamp(rear[i], -32767.0f, 32767.0f) * scale;
+        }
     }
 }
 
@@ -427,6 +536,13 @@ void Mixer::set_muffle(Sound sound, float muffle) {
     std::lock_guard lock(mutex_);
     if (auto it = sounds_.find(sound); it != sounds_.end()) {
         it->second.voice.muffle = std::clamp(muffle, 0.0f, 1.0f);
+    }
+}
+
+void Mixer::set_front(Sound sound, float front) {
+    std::lock_guard lock(mutex_);
+    if (auto it = sounds_.find(sound); it != sounds_.end()) {
+        it->second.voice.front = std::clamp(front, -1.0f, 1.0f);
     }
 }
 

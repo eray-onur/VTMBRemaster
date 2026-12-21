@@ -30,6 +30,9 @@ struct Settings {
     // OpenBL's: the other sounds lowered under a conversation's lines
     // (audio::Mixer::set_ducking; saved as snd_duck_dialogue).
     bool dialogue_ducking = true;
+    // OpenBL's: surround on four speakers or more, sounds behind muffled a
+    // little on two (audio::Mixer::set_3d; saved as snd_3d).
+    bool sound_3d = true;
     // Video.
     int resolution = 0; // Into the menu's list of screen sizes (not saved: screen_width and screen_height are).
     bool bump_mapping = true;

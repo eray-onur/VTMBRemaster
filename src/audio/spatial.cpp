@@ -46,6 +46,48 @@ Stereo pan(float gain, float right_dot_direction) {
     return {gain * (1.0f - right_dot_direction) / 2.0f, gain * (1.0f + right_dot_direction) / 2.0f};
 }
 
+FrontRear front_rear(float forward_dot_direction) {
+    const float f = std::clamp(forward_dot_direction, -1.0f, 1.0f);
+    return {(1.0f + f) / 2.0f, (1.0f - f) / 2.0f};
+}
+
+float rear_muffle(float forward_dot_direction) {
+    return kRearMuffle * std::clamp(-forward_dot_direction, 0.0f, 1.0f);
+}
+
+void spread(const float* front, const float* rear, int frames, int channels, float* out) {
+    // Where the front left and the rear left (each the right one after
+    // it) go; -1: nowhere.
+    int fl = 0, rl = -1, rl2 = -1;
+    float rear_gain = 1.0f;
+    switch (channels) {
+    case 4: rl = 2; break;
+    case 5: rl = 3; break;
+    case 6: rl = 4; break;
+    case 7: rl = 5; break;
+    case 8:
+        rl = 4;
+        rl2 = 6;
+        rear_gain = 0.70710678f;
+        break;
+    default: break;
+    }
+    for (int i = 0; i < frames; ++i) {
+        float* o = out + static_cast<std::ptrdiff_t>(i) * channels;
+        std::fill(o, o + channels, 0.0f);
+        o[fl] = front[2 * i];
+        o[fl + 1] = front[2 * i + 1];
+        if (rear && rl >= 0) {
+            o[rl] = rear[2 * i] * rear_gain;
+            o[rl + 1] = rear[2 * i + 1] * rear_gain;
+            if (rl2 >= 0) {
+                o[rl2] = rear[2 * i] * rear_gain;
+                o[rl2 + 1] = rear[2 * i + 1] * rear_gain;
+            }
+        }
+    }
+}
+
 RoomRange room_range(float mix_min, float mix_max, float db_min, float mixdrop, int soundlevel) {
     // The channel's distance multiplier (a float), as the falloff uses it.
     int level = 0;

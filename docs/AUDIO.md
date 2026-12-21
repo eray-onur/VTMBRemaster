@@ -138,6 +138,22 @@ A sound behind walls is quieter (`engine.dll` `0x2011a6a8`..`0x2011aec1`; `game:
 
 *OpenBL's:* with the Audio page's Lower Sounds Under Dialogue on (the default, saved as `snd_duck_dialogue`), the conversation's voice is the mixer's ducker (`Mixer::set_ducker`): while it plays every other sound is lowered to the engine's own 0.4, over its 0.25 s attack, and comes back over its 3 s release once the line ends, eased across each buffer (`Mixer::set_ducking`). Off, nothing is lowered, as in the original.
 
+### Surround
+
+The original can play on four speakers, though nothing in its menus says so. Its cvar `snd_surround` (archived, default 0) is set as the sound starts (`S_Init`, `0x20118d6c`) from a command-line token of the same name with no dash (`CommandLine()->ParmValue("snd_surround", 0)`), so it is off unless the game is started with `snd_surround 1` among its parameters. On, `CAudioDirectSound` makes four DirectSound buffers, front left, front right, rear left and rear right, and names its device `4 Channel Surround` (`0x20117230`).
+
+- **The split** (`SpatializeChannel`, the device's vtable slot `0x28`, `0x20117390`): with *r* the listener's right axis and *f* its forward axis each dotted with the direction to the sound, the four volumes are the stereo gain times (1 − *r*)(1 + *f*)/4, (1 + *r*)(1 + *f*)/4, (1 − *r*)(1 − *f*)/4 and (1 + *r*)(1 − *f*)/4, each held to 0..255. They always add up to the two speakers' total: a sound ahead is all front, one behind all rear, one beside half each.
+- **The DSP** runs over all four: a mono slot over the four speakers' mean, its output on every one (`0x2012fec0`); a stereo slot over the front and rear pairs' mean, its output on both pairs (`0x201307a0`). `dsp_spatial` always runs (preset 40), so every sound that is not dry came out of front and rear alike: only dry sounds were heard from behind.
+- The spatial pass sets four delays in place of two (its per-side loop at `0x2011b848` runs over four channels); not read further, and OpenBL keeps its two.
+
+*OpenBL's:* the Audio page's 3D Sound (on by default, saved as `snd_3d`; `Mixer::set_3d`):
+
+- **On four speakers or more** (the default device's layout, which SDL reports as it starts: quad, 5.1, 7.1), each sound is split as the original splits it (`audio::front_rear`, from `game::sound_front`), eased over each buffer as its gains are. The rear pair goes to the back speakers, to the sides on 6.1, to both at 0.707 on 7.1; the centre and the LFE get nothing (`audio::spread`). The room bus takes the four speakers' mean through `dsp_room` and plays on all four, as the original's mono slot does. Unlike the original, the rear pair runs through `dsp_water`, `dsp_player` and `dsp_spatial` slots of its own, given the same presets and spatial values, so sounds through the DSP keep front from back.
+- **On two speakers** a sound behind the listener loses some of its highs, as a head shadows sounds from behind: its muffle (as walls make, [above](#occlusion)) takes 0.35 × how far behind it is (`audio::rear_muffle`; the forward dot below 0), about 7 kHz straight behind, nothing beside or ahead. It stacks with the walls' (1 − (1 − walls)(1 − behind)), and works with Environmental Effects off.
+- **Off**, the two front speakers alone, as vanilla.
+
+Not built: the original's near-sound blend in `SND_Spatialize` (`0x2011ebcf`), which pulls the dots toward ahead as the listener comes within a channel's radius.
+
 ## Room effects
 
 `engine.dll`'s DSP (a 2003 Source `snd_dsp`) runs presets from `scripts/dsp_presets.txt` in slots over the mix. OpenBL ports it (`audio::dsp`, `src/audio/dsp.cpp`) routine by routine: integer samples of the 16-bit range, its Q12 fixed point (4096 = 1.0) with arithmetic shifts and truncating conversions (its `_ftol`), and its hard-coded 44100 Hz rate, at which OpenBL's mixer now runs.

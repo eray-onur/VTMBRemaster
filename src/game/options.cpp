@@ -153,6 +153,8 @@ void Bindings::run(std::string_view text, Settings* settings) {
                 s.bloom = on;
             } else if (w[0] == "snd_duck_dialogue") {
                 s.dialogue_ducking = on;
+            } else if (w[0] == "snd_3d") {
+                s.sound_3d = on;
             } else if (w[0] == "vdiscipline_allow_renewables") {
                 s.auto_renew_disciplines = on;
             } else if (w[0] == "damage_floaters") {
@@ -219,7 +221,7 @@ std::string config_text(const Bindings& bindings, const Settings& s) {
     cvar("damage_floaters", s.damage_floaters ? "1" : "0");
     // OpenBL's: the screen, the field of view, anti-aliasing, the frame rate
     // limit (the original's own cvar, which it does not save), vertical sync,
-    // sharp reflections, bloom and dialogue ducking.
+    // sharp reflections, bloom, dialogue ducking and 3D sound.
     cvar("screen_width", std::to_string(s.screen_width));
     cvar("screen_height", std::to_string(s.screen_height));
     cvar("screen_windowed", s.windowed ? "1" : "0");
@@ -230,6 +232,7 @@ std::string config_text(const Bindings& bindings, const Settings& s) {
     cvar("mat_sharp_reflections", s.sharp_reflections ? "1" : "0");
     cvar("mat_bloom", s.bloom ? "1" : "0");
     cvar("snd_duck_dialogue", s.dialogue_ducking ? "1" : "0");
+    cvar("snd_3d", s.sound_3d ? "1" : "0");
     return out;
 }
 

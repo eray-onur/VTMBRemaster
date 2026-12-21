@@ -505,6 +505,7 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     s.sharp_reflections = false;
     s.bloom = false;
     s.dialogue_ducking = false;
+    s.sound_3d = false;
     const std::string text = game::config_text(b, s);
     CHECK(text.find("unbindall") != std::string::npos);
     CHECK(text.find("bind \"w\" \"+jump\"") != std::string::npos);
@@ -540,6 +541,8 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     CHECK(text.find("snd_duck_dialogue \"0\"") != std::string::npos);
     CHECK(game::Settings{}.bloom);
     CHECK(game::Settings{}.dialogue_ducking);
+    CHECK(text.find("snd_3d \"0\"") != std::string::npos);
+    CHECK(game::Settings{}.sound_3d);
     CHECK(game::frame_interval(game::Settings{}) == doctest::Approx(1.0 / 300.0));
     back.run("fps_max \"5000\"", &read);
     CHECK(game::frame_interval(read) == doctest::Approx(0.001));

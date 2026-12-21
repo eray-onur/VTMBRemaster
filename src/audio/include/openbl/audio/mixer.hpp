@@ -50,6 +50,12 @@ public:
         // low-passes from about 11 kHz at a fifth to 1 kHz at 1
         // (muffle_cutoff); none with dsp_on off (docs/AUDIO.md#occlusion).
         float muffle = 0.0f;
+        // How far ahead of the listener it is: the listener's forward .
+        // the unit direction to it (1 ahead, -1 behind; 1 for a sound
+        // with no place). With 3D Sound on it sets the front and rear
+        // speakers' shares (audio::front_rear), or on two speakers how
+        // muffled it is behind (audio::rear_muffle).
+        float front = 1.0f;
     };
     // The low-passes' cutoff for a muffle (Hz): 20 kHz x (1 / 20)^muffle.
     static float muffle_cutoff(float muffle);
@@ -73,6 +79,8 @@ public:
     void set_room(Sound sound, float share);
     // Changes how muffled a playing sound is (Voice::muffle).
     void set_muffle(Sound sound, float muffle);
+    // Changes how far ahead of the listener a playing sound is (Voice::front).
+    void set_front(Sound sound, float front);
     // Pausable sounds hold where they are (the game stopped for a menu).
     void set_paused(bool paused);
     // Every sound's loudness, 0..1 (the options' Volume).
@@ -114,6 +122,15 @@ public:
     // `on` is the options' Lower Sounds Under Dialogue.
     void set_ducker(Sound sound) { ducker_.store(sound); }
     void set_ducking(bool on) { ducking_.store(on); }
+    // OpenBL's: the options' 3D Sound (docs/AUDIO.md#surround). On a
+    // device of four speakers or more, each sound is split between the
+    // front and rear pairs as the original's snd_surround split it (which
+    // only a command-line token turned on); on two, sounds behind lose a
+    // little of their highs. Off: the front pair alone, as vanilla.
+    void set_3d(bool on) { sound_3d_.store(on); }
+    // The speakers the mix is laid out for: the default device's (4 to
+    // 8), else 2.
+    int speakers() const { return speakers_; }
     static constexpr float kDuckVolume = 0.4f, kDuckAttack = 0.25f, kDuckRelease = 3.0f;
     // The local player's eyes under water: dsp_water's preset (14) runs.
     void set_underwater(bool under) { underwater_.store(under); }
@@ -138,10 +155,13 @@ private:
         bool wrapped = false;      // Gone round its loop at least once (what comes before the loop's start).
         bool filtering = false;    // Its low-passes run (muffle); their states, two a side.
         float low[4] = {0, 0, 0, 0};
+        float front = 1;           // Voice::front last mixed with.
         bool finished = false;
     };
-    // Mixes `frames` stereo frames into `out` (the audio thread).
-    void mix(float* out, int frames);
+    // Mixes `frames` stereo frames into `out` (the audio thread); with
+    // `rear`, the rear pair's into it; with `rear_cue`, sounds behind
+    // are muffled a little (audio::rear_muffle).
+    void mix(float* out, float* rear, int frames, bool rear_cue);
     static void callback(void* self, SDL_AudioStream* stream, int additional, int total);
 
     SDL_AudioStream* stream_ = nullptr;
@@ -163,9 +183,12 @@ private:
     std::atomic<bool> high_quality_{true};
     std::atomic<Sound> ducker_{0};
     std::atomic<bool> ducking_{true};
+    std::atomic<bool> sound_3d_{true};
+    int speakers_ = 2;
     float duck_ = 1.0f; // The other sounds' gain under the ducker (the audio thread's).
     std::vector<float> wet_;  // This buffer's sounds that are not dry, but for their room shares.
     std::vector<float> room_; // Their room shares: dsp_room's bus.
+    std::vector<float> wet_rear_, room_rear_; // The same for the rear pair.
 };
 
 } // namespace openbl::audio

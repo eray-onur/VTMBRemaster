@@ -29,6 +29,22 @@ audio::Stereo sound_gains(const sim::World& world, const sim::Sound& sound, cons
     return {2.0f * s.left, 2.0f * s.right};
 }
 
+float sound_front(const sim::World& world, const sim::Sound& sound, const Listener& listener) {
+    const sim::Player* player = world.player();
+    if ((player && sound.source == player->id()) || sound.soundlevel == 0) {
+        return 1.0f;
+    }
+    const formats::Vec3 at = world.sound_position(sound);
+    const float dx = at[0] - listener.position[0];
+    const float dy = at[1] - listener.position[1];
+    const float dz = at[2] - listener.position[2];
+    const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (distance <= 0.001f) {
+        return 1.0f;
+    }
+    return (listener.forward[0] * dx + listener.forward[1] * dy + listener.forward[2] * dz) / distance;
+}
+
 float room_share(const sim::World& world, const sim::Sound& sound, const Listener& listener,
                  std::optional<audio::RoomRange>& latched, const audio::Mixer::RoomMix& mix) {
     // A dry sound (0x800) or one whose name starts with '>' has none, and
@@ -329,6 +345,7 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
             mixer_.set_pitch(p.handle, sound.pitch);
             mixer_.set_room(p.handle, room_share(*world, sound, listener, p.room, room_mix));
             mixer_.set_muffle(p.handle, p.muffle);
+            mixer_.set_front(p.handle, sound_front(*world, sound, listener));
             continue;
         }
         bool pending = false;
@@ -346,6 +363,7 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
         v.dry = sound.dry;
         v.room = room_share(*world, sound, listener, p.room, room_mix);
         v.muffle = p.muffle;
+        v.front = sound_front(*world, sound, listener);
         p.handle = mixer_.play(std::move(c), v);
         p.failed = p.handle == 0;
     }
