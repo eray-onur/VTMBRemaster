@@ -151,7 +151,7 @@ The points of damage an NPC takes, rising over its head. `vampire.dll` queues th
 - **The colour** tells the victim's health after the hit, in hundredths *h*: (255, 200, 0) from 90 up, else (255, 2*h*, 0), down to red on a killing blow.
 - **Where.** From the victim's eyes, straight up, with no gravity. Digits are `sprites/floaters/number0`-`9`, 16 by 32, facing the view; two digits stand 0.4 of the spacing either side of the middle, three a whole spacing apart, along the view's left.
 - **By distance.** With *t* = (the view's distance at the start - 64) / 736, not clamped: the sprites' scale is 0.3 + 0.6*t*, the speed 50 + 50*t* units a second, the life 0.7 + 0.3*t* seconds (whole for the first half, fading over the second), the spacing 5 + 3*t* units.
-- **Off** while a conversation runs, and with the options' "Show Damage Floaters" unticked (`damage_floaters`, on by default, as in the original).
+- **Off** while a conversation runs, while the cinematic bars show at all ([camera_tracks.md](scripting/camera_tracks.md#the-cinematic-bars): a camera track has the view, on any window), and with the options' "Show Damage Floaters" unticked (`damage_floaters`, on by default, as in the original).
 
 Where OpenBL differs: the numbers are drawn over the picture, so nothing in the scene hides them (the original's are in the scene: a head can cover a number's foot in its first frames). A blow soaked to nothing shows no number unless it reaches the damage code, as in the original, where none was seen either.
 

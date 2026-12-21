@@ -94,6 +94,16 @@ Each fires once per play, and only while the camera still has the track in that 
 
 While blending in or out the view is between the eyes' and the tracks', by a weight `w` smoothed as `w²(3 − 2w)`: the place between the eye and the camera, the look point between 240 units ahead of the eye and the target.
 
+## The cinematic bars
+
+While a track has the view the picture is cut to 16:9 by black bars above and below, drawn by `client.dll`'s `CViewRender::DrawCinematicBars` (`0x101a03a0`):
+
+- **How much.** An amount `a` follows the track's weight `w` before smoothing: the client mode's `0x1002a200`, `(now − m_flCameraOverrideFadeStartTime) / m_flCameraOverrideFadeDuration` clamped to 0..1, counted down when the duration is negative (`0x100fcba7`). `a` moves toward it by the frame time over `cl_cinebar_time` (0.5 s) and stops on it. `cl_force_cinebar` (−1) holds it at a value when 0 or more.
+- **How big.** Each bar's room is `half = (height − width × 0.5625) / 2`. On a window 16:9 or wider that is nothing and no bar is drawn. Each bar is solid black for `(1 − cl_cinebar_fuzz) × half × a^p` (fuzz 0.1, `cl_cinebar_power` `p` 3), then shaded from opaque to clear out to `half × a^(1/p)`. OpenBL draws that fade as strips a pixel tall.
+- **The damage floaters.** The client draws none while `a` is above 0 (`0x1009a870` asks `CViewRender` slot `0xa4`, `0x10192850`). That holds on any window, whether the bars show or not. So the tutorial raid's 100 points dealt to `sabbat_redshirt_3` (`logic_shot_11`'s `TakeDamage`) float over nothing in the original. OpenBL showed them until the bars were built.
+
+Code: the viewer (`cinebars`).
+
 ## The Chang brothers' chamber
 
 `sp_giovanni_5`, from the trigger in the doorway:

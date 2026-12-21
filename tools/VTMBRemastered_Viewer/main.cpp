@@ -11691,6 +11691,7 @@ int run(const Options& options) {
         // lip-sync; and the disposition each was last given.
         std::map<sim::EntityId, game::Face> faces;
         float hud_opacity = 1.0f, box_opacity = 0.0f; // Conversations fade one for the other.
+        float cinebars = 0.0f; // The cinematic bars, 0 to 1 (docs/scripting/camera_tracks.md#the-cinematic-bars).
         float picked_at = -1e9f; // When the player last picked a reply, on the scene's clock.
         bool box_seen = false;   // The box has been up in this conversation: it comes back quicker.
         bool sneak_spotted = false;                   // The sneak HUD's "!" last frame.
@@ -14128,6 +14129,14 @@ int run(const Options& options) {
                 }
                 track_fov.reset();
             }
+            // The cinematic bars follow the track's weight (unsmoothed), a
+            // whole of the way over cl_cinebar_time (0.5 s) and not past it
+            // (client.dll's CViewRender::DrawCinematicBars, 0x101a03a0).
+            {
+                const float target = track ? std::clamp(track->weight, 0.0f, 1.0f) : 0.0f;
+                const float step = dt / 0.5f;
+                cinebars = cinebars <= target ? std::min(cinebars + step, target) : std::max(cinebars - step, target);
+            }
             // A computer in use: the view goes up to its screen, square on,
             // over half a second, and back as the player leaves it (footage
             // of the original; the screen fills about half the view's height).
@@ -14431,11 +14440,39 @@ int run(const Options& options) {
                                                       {f.x, f.y, f.z})
                                    : sim::kNoEntity;
                 ui_renderer->begin(device->frame_width(), device->frame_height(), time);
+                // The cinematic bars (docs/scripting/camera_tracks.md#the-cinematic-bars):
+                // black above and below, cutting the picture to 16:9 at most,
+                // each solid for (1 - cl_cinebar_fuzz) x half x a^3 and fading
+                // out to half x a^(1/3) (cl_cinebar_power 3). None on a
+                // window 16:9 or wider.
+                {
+                    const float fw = static_cast<float>(device->frame_width());
+                    const float fh = static_cast<float>(device->frame_height());
+                    const float half = (fh - fw * 0.5625f) * 0.5f;
+                    if (cinebars > 0.0f && half > 0.0f) {
+                        const float solid = 0.9f * half * std::pow(cinebars, 3.0f);
+                        const float outer = half * std::pow(cinebars, 1.0f / 3.0f);
+                        ui_renderer->fill({0.0f, 0.0f, fw, solid}, render::UiColor{0, 0, 0, 1});
+                        ui_renderer->fill({0.0f, fh - solid, fw, solid}, render::UiColor{0, 0, 0, 1});
+                        // The fade, a strip a pixel (OpenBL's: the original's
+                        // is a quad shaded from opaque to clear).
+                        const int strips = std::clamp(static_cast<int>(std::ceil(outer - solid)), 0, 256);
+                        const float each = strips > 0 ? (outer - solid) / static_cast<float>(strips) : 0.0f;
+                        for (int i = 0; i < strips; ++i) {
+                            const float a = 1.0f - (static_cast<float>(i) + 0.5f) / static_cast<float>(strips);
+                            const float y = solid + each * static_cast<float>(i);
+                            ui_renderer->fill({0.0f, y, fw, each}, render::UiColor{0, 0, 0, a});
+                            ui_renderer->fill({0.0f, fh - y - each, fw, each}, render::UiColor{0, 0, 0, a});
+                        }
+                    }
+                }
                 // Damage floaters (docs/UI.md#damage-floaters): each number a
                 // digit a sprite over its victim, facing the view, its digits
                 // set along the view's left. Not while talking, nor with the
-                // option off.
-                if (settings.damage_floaters && !session->dialogue() && scene) {
+                // option off, nor while the cinematic bars show at all (on
+                // any window, drawn or not: client.dll's 0x1009a870 asks
+                // CViewRender, 0x10192850).
+                if (settings.damage_floaters && !session->dialogue() && scene && cinebars <= 0.0f) {
                     const viewer::Camera drawn = drawn_camera();
                     const glm::mat4 projection = drawn.projection(aspect);
                     const glm::mat4 view_projection = projection * drawn.view();
