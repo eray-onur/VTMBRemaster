@@ -176,3 +176,18 @@ TEST_CASE("env_particle_hud: TurnOn puts the Ocean House's flash on the player's
     world.spawn(bad);
     CHECK((world.entity(bad) == nullptr || world.entity(bad)->removed()));
 }
+
+TEST_CASE("env_spark: the forklift's spark is registered and takes its inputs") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    MapRun run(*dir, "sm_warehouse_1");
+    sim::Entity* spark = run.world->entity(run.only("forky_spark"));
+    REQUIRE(spark);
+    CHECK((spark->spawnflags() & 64) == 0); // Not started: it never sparks in vanilla.
+    CHECK(spark->input(*run.world, "StartSpark", "", sim::kNoEntity, sim::kNoEntity));
+    CHECK(spark->input(*run.world, "SparkOnce", "", sim::kNoEntity, sim::kNoEntity));
+    CHECK(spark->input(*run.world, "StopSpark", "", sim::kNoEntity, sim::kNoEntity));
+}

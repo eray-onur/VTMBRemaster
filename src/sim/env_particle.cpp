@@ -227,9 +227,50 @@ std::vector<InspectionGlint> inspection_glints(const World& world) {
     return out;
 }
 
+namespace {
+
+// env_spark (CEnvSpark, Source's; vampire.dll's Spawn, 0x10103e00): sparks
+// only once started, by spawnflag 64 (start on) or StartSpark, then every
+// up to "MaxDelay" seconds, with a sparks0N.wav unless spawnflag 256
+// (silent). The one shipped, sm_warehouse_1's forky_spark on the forklift,
+// has neither the flag nor anyone sending it an input: it never sparks.
+// OpenBL keeps whether it is on (StartSpark, StopSpark, ToggleSpark) and
+// draws no sparks, as none are ever made in vanilla.
+class EnvSpark final : public Entity {
+public:
+    EnvSpark(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) { on_ = (spawnflags() & 64) != 0; }
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        if (iequals(name, "StartSpark")) {
+            on_ = true;
+        } else if (iequals(name, "StopSpark")) {
+            on_ = false;
+        } else if (iequals(name, "ToggleSpark")) {
+            on_ = !on_;
+        } else if (!iequals(name, "SparkOnce")) {
+            return Entity::input(world, name, parameter, activator, caller);
+        }
+        return true;
+    }
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        formats::add_value(out, "on", on_ ? "1" : "0");
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        on_ = formats::value_of(in, "on") == "1";
+    }
+
+private:
+    bool on_ = false;
+};
+
+} // namespace
+
 void add_particle_classes(EntityClasses& classes) {
     classes["env_particle"] = make<EnvParticle>();
     classes["env_particle_hud"] = make<EnvParticle>();
+    classes["env_spark"] = make<EnvSpark>();
     classes["env_steam"] = make<EnvSteam>();
     classes["env_steamjet"] = make<EnvSteam>();
     classes["inspection_node"] = make<InspectionNode>();
