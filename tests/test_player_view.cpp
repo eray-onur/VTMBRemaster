@@ -170,6 +170,12 @@ TEST_CASE("Third-person camera: the player's fade, as the original draws it") {
     s.fade_end = 40;
     CHECK(game::camera_body_fade(31.9f, s) == 0.0f);
     CHECK(game::camera_body_fade(32.1f, s) == 1.0f);
+    // In a conversation or a shot: whole above 0.1, else nothing.
+    game::ThirdPersonSettings d;
+    CHECK(game::camera_body_fade(25.5f, d, true) == 1.0f); // 0.56 faded
+    CHECK(game::camera_body_fade(21.0f, d, true) == 1.0f); // 0.118: under the draw's 0.15, but whole here
+    CHECK(game::camera_body_fade(20.0f, d, true) == 0.0f); // 0.055
+    CHECK(game::camera_body_fade(21.0f, d) == 0.0f);
 }
 
 TEST_CASE("Third-person camera: its spring, as client.dll's") {

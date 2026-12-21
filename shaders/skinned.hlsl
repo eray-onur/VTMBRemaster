@@ -236,7 +236,11 @@ float4 ps_colour(VSOutput input) {
     }
     if (pc.flags & kModulate) {
         // As the world's modulating decals; fog takes it to neutral (0.5).
-        const float fog_m = fog_amount(input.depth_z.x, input.depth_z.y, shader_data[kFogStart], shader_data[kFogStart + 1]);
+        // So does a fading body's fade (its alpha in the colour row's).
+        float fog_m = fog_amount(input.depth_z.x, input.depth_z.y, shader_data[kFogStart], shader_data[kFogStart + 1]);
+        if (pc.flags & kFade) {
+            fog_m = max(fog_m, 1.0 - shader_data[pc.params_row + 2].a);
+        }
         return float4(lerp(base.rgb, float3(0.5, 0.5, 0.5), fog_m), 1.0);
     }
     float3 light = input.light;

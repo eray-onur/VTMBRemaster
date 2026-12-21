@@ -80,8 +80,9 @@ struct ThirdPersonSettings {
 // eyes (0x100ff4f2..0x100ff6a9, then the draw's 0x100a195f): opaque from
 // min(cam_fadestart, cam_idealdist) out, gone at cam_fadeend (held within 0
 // and that start) or nearer, a smoothstep between; under 0.15 it is not
-// drawn at all.
-float camera_body_fade(float gap, const ThirdPersonSettings& settings);
+// drawn at all. `whole` (in a conversation, m_idxDialogNPC, or while the
+// cinematic bars show, 0x100ff6ac): wholly drawn above 0.1, else not at all.
+float camera_body_fade(float gap, const ThirdPersonSettings& settings, bool whole = false);
 
 class ThirdPersonCamera {
 public:
@@ -98,6 +99,8 @@ public:
     // this opaque (0 to 1): it fades out as the camera closes in.
     bool body_visible() const { return transition_ > 0.0f; }
     float body_alpha() const { return body_alpha_; }
+    // camera_body_fade's `whole`, for the frames from the next update.
+    void set_whole_fade(bool whole) { whole_fade_ = whole; }
     // The camera jumps to its place next frame instead of easing there.
     void snap() {
         smoothed_.reset();
@@ -121,6 +124,7 @@ private:
     ThirdPersonSettings settings_;
     float transition_ = 0.0f;
     float body_alpha_ = 1.0f;
+    bool whole_fade_ = false;
     std::optional<Smoothed> smoothed_;
     // The spring's state: the eyes as last frame left them, less the lag
     // the camera had (CInput +0x8), and the camera last frame (+0x14).

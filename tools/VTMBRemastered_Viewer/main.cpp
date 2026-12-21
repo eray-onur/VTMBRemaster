@@ -2696,6 +2696,10 @@ public:
         if (simulation_->screen_fade() > 0.0f) {
             third_person_.snap();
         }
+        // In a conversation or a camera track's shot (whose cinematic bars
+        // stand for the original's), the body is drawn whole or not at all.
+        const bool whole_fade = session_.dialogue() != nullptr || simulation_->camera_override().has_value();
+        third_person_.set_whole_fade(whole_fade);
         const game::CameraView view = third_person_.update(
             eye, camera.pitch, camera.yaw, camera_mode_.third_person(), dt,
             [&](const formats::Vec3& from, const formats::Vec3& to, float r) {
@@ -2705,6 +2709,7 @@ public:
                 return game::CameraHit{t.start_solid ? 0.0f : t.fraction, t.normal};
             });
         view_from(camera, view);
+        third_person_arm_ = {view.position[0] - eye[0], view.position[1] - eye[1], view.position[2] - eye[2]};
         // The feeding camera, circling up and away from the eyes, eased in
         // from the view and back to it over half a second.
         // (A zombie's grab is seen in the plain third-person view: the
@@ -3516,13 +3521,30 @@ public:
                 // In a scene the body is where the controller NPC has the
                 // player, seen from wherever the view is; but not from
                 // inside its own head, where sp_giovanni_5's shot ends
-                // (footage of the original shows nothing of it there). It
-                // fades within 32 units of the eyes: OpenBL's measure.
+                // (footage of the original shows nothing of it there).
                 body_->feet = staged->feet();
                 body_->yaw = staged->facing();
                 const auto eye = staged->eye();
-                const float gap = glm::length(camera.view_position() - glm::vec3(eye[0], eye[1], eye[2]));
-                body_->alpha = std::clamp((gap - 16.0f) / 16.0f, 0.0f, 1.0f);
+                const glm::vec3 e(eye[0], eye[1], eye[2]);
+                const auto track = simulation_->camera_override();
+                if (track && track->position) {
+                    // A camera track has the view: client.dll's fade
+                    // (0x100ff4f2) measures the arm's length taken towards
+                    // the track camera's distance from where the arm puts
+                    // the camera, by the track's weight unsmoothed (CInput
+                    // +0x100, m_flCameraOverrideFadeStartTime and ...Duration,
+                    // 0x100fcba7); from first person, w x its distance from the eyes.
+                    const float arm = glm::length(third_person_arm_);
+                    const glm::vec3 at((*track->position)[0], (*track->position)[1], (*track->position)[2]);
+                    const float gap = arm + track->weight * (glm::length(at - (e + third_person_arm_)) - arm);
+                    body_->alpha = game::camera_body_fade(gap, third_person_.settings(), true);
+                } else {
+                    // A controller NPC has the player (the original draws
+                    // that NPC, not the player) or a track only aims the
+                    // view: fading within 32 units of the eyes, OpenBL's measure.
+                    const float gap = glm::length(camera.view_position() - e);
+                    body_->alpha = std::clamp((gap - 16.0f) / 16.0f, 0.0f, 1.0f);
+                }
             } else if (body_ && staged && feed_blend_ > 0.0f && third_person_.body_visible()) {
                 // The feeding camera has the view: the body fades as that
                 // camera nears the eyes (cam_fadestart, cam_fadeend), not as
@@ -3532,7 +3554,7 @@ public:
                 // unseen).
                 const auto eye = staged->eye();
                 const float gap = glm::length(camera.view_position() - glm::vec3(eye[0], eye[1], eye[2]));
-                const float near = game::camera_body_fade(gap, third_person_.settings());
+                const float near = game::camera_body_fade(gap, third_person_.settings(), session_.dialogue() != nullptr);
                 body_->alpha = near * obfuscate_look_.alpha();
                 body_cover_ = near * obfuscate_look_.hidden();
             }
@@ -4558,6 +4580,8 @@ private:
     // The player's view and body (docs/CAMERA.md).
     game::CameraMode camera_mode_;
     game::ThirdPersonCamera third_person_;
+    // The camera's place less the eyes this frame (0 in first person): client.dll's arm (CInput +0x164).
+    glm::vec3 third_person_arm_{0.0f};
     game::ViewBob view_bob_;
     // How Obfuscate's cover shows now (the body, the view model and the
     // screen's overlay follow it), when it was last moved on, and how

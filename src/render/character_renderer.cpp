@@ -3468,15 +3468,19 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             data.insert(data.end(), f, f + sizeof(p) / sizeof(float));
         }
         // The body's decals (opaque pass): their material params rows too.
-        const bool decals = !translucent && !shadow_build && !overlay && !forced && !inst.decals.empty() &&
-                            inst.decals_model == inst.model;
+        // (A fading body's go with it into the translucent pass, at its alpha.)
+        const bool decals = (!translucent || fade_pass) && !shadow_build && !overlay && !forced &&
+                            !inst.decals.empty() && inst.decals_model == inst.model;
         std::vector<std::uint32_t> decal_rows;
         if (decals) {
             for (const BodyDecal& d : inst.decals) {
                 const std::uint32_t index = d.material->params_index;
-                const MaterialParams p = settings.material_params && index < settings.material_params->size()
-                                             ? (*settings.material_params)[index]
-                                             : MaterialParams{};
+                MaterialParams p = settings.material_params && index < settings.material_params->size()
+                                       ? (*settings.material_params)[index]
+                                       : MaterialParams{};
+                if (fading) {
+                    p.color[3] *= inst.alpha; // Their blend's alpha (skinned.hlsl's translucent branch).
+                }
                 decal_rows.push_back(static_cast<std::uint32_t>(data.size() / 4));
                 const auto* f = reinterpret_cast<const float*>(&p);
                 data.insert(data.end(), f, f + sizeof(p) / sizeof(float));
