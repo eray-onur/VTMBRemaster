@@ -99,6 +99,22 @@ AuraSight aura_sight(const Character& character);
 // Obfuscated, Suspicious).
 std::string aura_effect(std::string_view mood, bool kindred, bool diablerist = false);
 
+// The original's NPC states (m_NPCState, +0x5cc0; their names at
+// vampire.dll 0x1027e660), as far as Auspex reads them.
+enum class NpcState {
+    None, Idle, Combat, Alert, Script, Playdead, Prone, Dead, Fleeing, Retreating, Cowering, Hunting, Dialog,
+    Oblivious, CriminalSuspicion
+};
+
+// The mood Auspex reads off an NPC (CAI_BaseNPCTroika's vtable 0x59c,
+// 0x1029e750, the same for every NPC class): Frenzied while it frenzies
+// (+0x146c), Confused while D_MILDLY_CRAZY (0x80000 of +0x14bc), else by
+// its state: Combat and Hunting Angry; Alert and CriminalSuspicion
+// Suspicious; Playdead, Prone, Fleeing, Retreating, Cowering and Oblivious
+// Afraid; Dead none (""); the rest (Idle, Script, Dialog) Calm when it
+// hates the player (IRelationType D_HT) and Innocent when not.
+std::string_view aura_mood(NpcState state, bool hates_player, bool frenzied = false, bool confused = false);
+
 // Potence on a melee blow (CBaseCombatCharacter::OnTakeDamage and
 // CreatePotenceHitEffect): which of D_Potence_Hit-1..4_Emitter shows on
 // the victim for a blow of `points` damage from `attacker`: 0 when its
@@ -120,6 +136,14 @@ std::vector<std::string> usable_disciplines(const Character& character);
 // its last). Returns the discipline now selected, empty if there is none.
 std::string select_next_discipline(Character& character, bool previous = false);
 class World;
+class Player;
+// The acts the player's disciplines are seen as, at each update of the
+// character (CBaseCombatCharacter::UpdateDisciplineVisuals, vampire.dll
+// 0x100521e0): Celerity at level 2 or more while the player moves (speed
+// squared over 12, or a base velocity) a supernatural act of the level less
+// one for 0.5 s ("Celerity N", 0x1017e760); Protean in force one of 1, 2,
+// 2, 4, 5 by its level for the acts' least time ("Protean N", 0x1017e840).
+void discipline_acts(World& world, const Player& player);
 // The blood ring dims the discipline shown (client.dll 0x1004bff0): a
 // power whose RecoveryTime since its last use is not up (PowerReady,
 // 0x100a54c0), or, with `allow_renewables` (vdiscipline_allow_renewables,

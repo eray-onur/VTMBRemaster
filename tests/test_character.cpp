@@ -1258,3 +1258,59 @@ TEST_CASE("Character: hotkeys, as init_hotkeys sets them and saves keep them") {
         CHECK(back.hotkeys[i].level == c.hotkeys[i].level);
     }
 }
+
+TEST_CASE("Disciplines: Celerity on the move and Protean are supernatural acts") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const formats::BspFile bsp;
+    World world(bsp);
+    Player& player = world.spawn_player();
+    player.set_character(Character::from_template(rules, "Player_Brujah", 1));
+    Character& c = *player.character();
+    // Celerity 1 is never seen; Celerity 3 is, while the player moves:
+    // a supernatural act of 2 for half a second (vampire.dll 0x1017e760).
+    c.set("Active_Celerity", 1);
+    player.set_velocity({100, 0, 0});
+    discipline_acts(world, player);
+    CHECK(world.acts().supernatural == 0);
+    c.set("Active_Celerity", 3);
+    player.set_velocity({0, 0, 0});
+    discipline_acts(world, player);
+    CHECK(world.acts().supernatural == 0);
+    player.set_velocity({3, 2, 0}); // Speed squared 13, over 12.
+    discipline_acts(world, player);
+    CHECK(world.acts().supernatural == 2);
+    CHECK(world.acts().supernatural_until == doctest::Approx(world.time() + 0.5));
+    CHECK(world.acts().last_supernatural == "Celerity 3");
+    // Protean 4 is an act of 4 (0x1017e840: 1, 2, 2, 4, 5).
+    c.set("Active_Celerity", 0);
+    c.set("Active_Protean", 4);
+    discipline_acts(world, player);
+    CHECK(world.acts().supernatural == 4);
+    CHECK(world.acts().last_supernatural == "Protean 4");
+}
+
+TEST_CASE("Disciplines: Auspex reads a mood off the NPC's state, as vampire.dll's 0x1029e750") {
+    using S = sim::NpcState;
+    CHECK(sim::aura_mood(S::Combat, false) == "Angry");
+    CHECK(sim::aura_mood(S::Hunting, false) == "Angry");
+    CHECK(sim::aura_mood(S::Alert, false) == "Suspicious");
+    CHECK(sim::aura_mood(S::CriminalSuspicion, true) == "Suspicious");
+    for (const S s : {S::Playdead, S::Prone, S::Fleeing, S::Retreating, S::Cowering, S::Oblivious}) {
+        CHECK(sim::aura_mood(s, false) == "Afraid");
+    }
+    CHECK(sim::aura_mood(S::Dead, false).empty());
+    // The rest by how it feels about the player: a hater keeps calm.
+    CHECK(sim::aura_mood(S::Idle, true) == "Calm");
+    CHECK(sim::aura_mood(S::Idle, false) == "Innocent");
+    CHECK(sim::aura_mood(S::Dialog, false) == "Innocent");
+    CHECK(sim::aura_mood(S::Script, true) == "Calm");
+    // A frenzy and D_MILDLY_CRAZY come before the state.
+    CHECK(sim::aura_mood(S::Combat, false, true) == "Frenzied");
+    CHECK(sim::aura_mood(S::Combat, false, false, true) == "Confused");
+    CHECK(sim::aura_effect(sim::aura_mood(S::Idle, false), true) == "D_AuspexAura_Innocent_Kindred_Emitter");
+}

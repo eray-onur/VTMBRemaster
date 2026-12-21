@@ -5961,14 +5961,38 @@ private:
                 if (std::hypot(at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]) > sight.radius) {
                     continue;
                 }
-                // The mood: the original's comes from the NPC's AI
-                // (virtual 0x59c), which OpenBL's NPCs lack; angry when they
-                // fight the player, else calm. Divine Vision: Kindred
-                // angry, the rest innocent.
+                // The mood (sim::aura_mood): by the NPC's state, as OpenBL
+                // keeps it in pieces: its fight, its fright, suspicion or
+                // alert, its obliviousness. OpenBL's NPCs never frenzy, and
+                // no shipped hit makes one D_MILDLY_CRAZY. Divine Vision:
+                // Kindred angry, the rest innocent (0x10053834).
                 std::string definition = "D_Protean_HeatEmitter";
                 if (sight.kind == sim::AuraSight::Kind::Aura) {
-                    const std::string mood = sight.divine ? (c->kindred ? "Angry" : "Innocent")
-                                                          : npc_combat_.fighting(id) ? "Angry" : "Calm";
+                    std::string mood;
+                    if (sight.divine) {
+                        mood = c->kindred ? "Angry" : "Innocent";
+                    } else {
+                        using S = game::NpcReactions::State;
+                        sim::NpcState state = sim::NpcState::Idle;
+                        const auto* npc = dynamic_cast<const sim::Npc*>(e);
+                        if (npc_combat_.fighting(id)) {
+                            state = sim::NpcState::Combat;
+                        } else if (const S s = npc_reactions_.state(id); s == S::Fleeing) {
+                            state = sim::NpcState::Fleeing;
+                        } else if (s == S::Cowering) {
+                            state = sim::NpcState::Cowering;
+                        } else if (s == S::Suspicion) {
+                            state = sim::NpcState::CriminalSuspicion;
+                        } else if (s != S::None) {
+                            state = sim::NpcState::Alert;
+                        } else if (npc && npc->oblivious()) {
+                            state = sim::NpcState::Oblivious;
+                        }
+                        mood = sim::aura_mood(state, npc_combat_.hates_player(*simulation_, id));
+                    }
+                    if (mood.empty()) {
+                        continue;
+                    }
                     definition = sim::aura_effect(mood, c->kindred);
                 }
                 aura_seen.insert(id);
@@ -7273,8 +7297,8 @@ private:
         if (discipline == "Protean" && level >= 1) {
             static constexpr int kProtean[5] = {1, 2, 2, 4, 5};
             const int act = kProtean[std::clamp(level, 1, 5) - 1];
-            simulation_->supernatural_act(act, -1, "Protean");
-            // The transformation seen from where it happened, a static act
+            // The act while it lasts is the sim's, at each step
+            // (sim::discipline_acts). The transformation seen from where it happened, a static act
             // of the level's worth of seconds (0x101f8b81; reactions.md).
             if (const sim::Player* p = simulation_->player()) {
                 simulation_->reactions().add_static_act(

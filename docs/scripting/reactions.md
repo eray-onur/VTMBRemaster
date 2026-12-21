@@ -13,8 +13,8 @@ The player has a **criminal level** and a **supernatural level**: the worst rece
 | taking hold of someone (a feed, a stealth kill) | 1 | | `StartGrappleAttack` |
 | each pulse of a feed | 3 | 2 | `CBaseCombatCharacter::Feed`; the interrupted feed 1 |
 | picking a lock | 1 | | `0x1017e900` |
-| Protean at level 1–5 | | 1, 2, 2, 4, 5 | `0x1017e840` |
-| Celerity in force, every half second | | its level − 1 | `0x1017e760` |
+| Protean at level 1–5, at each update of the character | | 1, 2, 2, 4, 5 | `0x1017e840`; OpenBL `sim::discipline_acts` |
+| Celerity at level 2 or more while moving, at each update, for half a second | | its level − 1 | `0x1017e760`; OpenBL `sim::discipline_acts` |
 | a targeted discipline's effect | some 3 | its `SupernaturalLvl` (`disciplinetgt_*.txt`) | `CVTgt_DisciplineFXMgr_t::ActivateEffect_Trigger`; not yet, with the targeted disciplines |
 | throwing, dragging or lifting things with the physics hand | `Physics_Throw_Criminal_Value` | `Physics_Drag/Lift_Supernatural_Value` (rules_tables.txt), by the weight | the hand (`0x1014abe0`, `0x1014dd50`; [physics.md](physics.md#the-physics-hand)) |
 | standing in a `trigger_player_activity_level` | its `criminal_level` | its `supernatural_level` | while inside; `investigate_level` likewise |

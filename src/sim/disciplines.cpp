@@ -4,6 +4,7 @@
 #include "openbl/sim/creation.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/discipline_targets.hpp"
+#include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 
 #include <algorithm>
@@ -365,6 +366,51 @@ AuraSight aura_sight(const Character& character) {
 std::string aura_effect(std::string_view mood, bool kindred, bool diablerist) {
     return "D_AuspexAura_" + std::string(mood) + "_" + (diablerist ? "Diablerist_" : kindred ? "Kindred_" : "") +
            "Emitter";
+}
+
+void discipline_acts(World& world, const Player& player) {
+    const Character* c = player.character();
+    if (!c) {
+        return;
+    }
+    if (const int celerity = std::min(c->current("Active_Celerity"), 5); celerity > 1) {
+        const formats::Vec3 v = player.velocity(), b = player.base_velocity();
+        if (v[0] * v[0] + v[1] * v[1] + v[2] * v[2] > 12.0f || b[0] * b[0] + b[1] * b[1] + b[2] * b[2] > 0.0f) {
+            world.supernatural_act(celerity - 1, 0.5, "Celerity " + std::to_string(celerity));
+        }
+    }
+    static constexpr int kProtean[] = {1, 2, 2, 4, 5};
+    if (const int protean = std::min(c->current("Active_Protean"), 5); protean > 0) {
+        world.supernatural_act(kProtean[protean - 1], -1, "Protean " + std::to_string(protean));
+    }
+}
+
+std::string_view aura_mood(NpcState state, bool hates_player, bool frenzied, bool confused) {
+    if (frenzied) {
+        return "Frenzied";
+    }
+    if (confused) {
+        return "Confused";
+    }
+    switch (state) {
+    case NpcState::Combat:
+    case NpcState::Hunting:
+        return "Angry";
+    case NpcState::Alert:
+    case NpcState::CriminalSuspicion:
+        return "Suspicious";
+    case NpcState::Playdead:
+    case NpcState::Prone:
+    case NpcState::Fleeing:
+    case NpcState::Retreating:
+    case NpcState::Cowering:
+    case NpcState::Oblivious:
+        return "Afraid";
+    case NpcState::Dead:
+        return "";
+    default:
+        return hates_player ? "Calm" : "Innocent";
+    }
 }
 
 float celerity_rate(const Character& character) {

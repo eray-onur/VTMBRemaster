@@ -1062,6 +1062,7 @@ bool Session::advance(double seconds) {
         p->character()->sync_equip_effects(); // The occult items carried.
         sim::run_disciplines(*p->character(), std::max(seconds, 0.0) * sim::celerity_rate(*p->character()),
                              current_->world->allow_renewables());
+        sim::discipline_acts(*current_->world, *p);
     }
     scripts_->next_frame();
     current_->world->advance(seconds);
