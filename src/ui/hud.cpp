@@ -135,14 +135,16 @@ UiColor health_tint(float percent) {
     return UiColor::rgba8(static_cast<int>(c[0]), static_cast<int>(c[1]), static_cast<int>(c[2]));
 }
 
-// A part of the bar above the fill (the health bar's aggravated damage).
+// A part of the bar above the fill (the health bar's band between its two
+// levels, and its aggravated damage above that).
 struct BarPart {
     float fraction = 0;
     UiColor tint;
 };
 
 void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fraction, UiColor tint,
-              const sim::DisciplinePower* power = nullptr, BarPart above = {}, bool power_dimmed = false) {
+              const sim::DisciplinePower* power = nullptr, BarPart above = {}, bool power_dimmed = false,
+              BarPart band = {}) {
     const float h = ui.height();
     const float k = h * kFrameScale;
     const float x0 = right ? ui.width() - h * kTubeInset - art.tube_middle * k : h * kTubeInset - art.tube_middle * k;
@@ -159,11 +161,18 @@ void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fract
                  tint,
                  {0, top / kFillHeight, 1, 1 - top / kFillHeight});
     }
-    if (above.fraction > 0) {
-        // From the fill's level up; the fill's own bottom (below the strip) is not repeated.
-        const float bottom = fraction > 0 ? row(fraction) : kFillHeight;
-        const float top = row(std::min(1.0f, fraction + above.fraction));
-        ui.image(art.fill, {fill.x, fill.y + top * k, fill.w, (bottom - top) * k}, above.tint,
+    // The parts stacked on the fill: the band from the fill's level up, then
+    // what is above it from the band's top. The fill's own bottom (below the
+    // strip) is not repeated.
+    float level = fraction;
+    for (const BarPart& part : {band, above}) {
+        if (part.fraction <= 0) {
+            continue;
+        }
+        const float bottom = level > 0 ? row(level) : kFillHeight;
+        level = std::min(1.0f, level + part.fraction);
+        const float top = row(level);
+        ui.image(art.fill, {fill.x, fill.y + top * k, fill.w, (bottom - top) * k}, part.tint,
                  {0, top / kFillHeight, 1, (bottom - top) / kFillHeight});
     }
     // The emblem over the fill's bottom (the blood ring sits higher in its
@@ -397,14 +406,21 @@ void Hud::draw_bars(const sim::World& world, double now) {
     } else {
         shown_health_ = std::max(health, shown_health_ - step);
     }
-    // Aggravated damage shows amber right above what is left (footage of
-    // the original standing in the tutorial's fire; its tint measured against
-    // the teal's, its red past what a tint reaches); other damage is the
-    // empty tube's black above that.
+    // The paint (CHealthAnkh, client.dll 0x10051240) fills to the lower of
+    // the health and the level moving towards it, and draws what lies between
+    // them as a band in the level's colour with its green full (0x1005178c:
+    // red, 255, blue): a hit drops the fill at once and leaves the band to
+    // slide down after it; a heal slides the fill up into the band.
+    // Aggravated damage shows amber right above the higher of the two
+    // (0x10051867; footage of the original standing in the tutorial's fire,
+    // its tint measured against the teal's, its red past what a tint
+    // reaches); other damage is the empty tube's black above that.
+    const float low = std::min(health, shown_health_), high = std::max(health, shown_health_);
+    const UiColor tint = health_tint(shown_health_);
     const float aggravated =
         static_cast<float>(c->current("Health_Aggravated_Dmg")) / static_cast<float>(max_health);
-    draw_bar(ui_, kHealth, false, shown_health_ / 100.0f, health_tint(shown_health_), nullptr,
-             {aggravated, UiColor::rgba8(255, 175, 26)});
+    draw_bar(ui_, kHealth, false, low / 100.0f, tint, nullptr, {aggravated, UiColor::rgba8(255, 175, 26)}, false,
+             {(high - low) / 100.0f, UiColor{tint.r, 1.0f, tint.b, tint.a}});
     // Full at 15 (client.dll's CBloodBar, 0x1004cf7f: the blood in tenths
     // over 150, whatever the character's maximum).
     const auto power = c->shown_discipline();
