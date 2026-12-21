@@ -66,6 +66,8 @@ void Mixer::mix(float* out, int frames) {
     room_.assign(static_cast<std::size_t>(frames) * 2, 0.0f);
     std::vector<std::pair<int, float>> spatial;
     const bool high_quality = high_quality_.load();
+    const bool dsp_on = dsp_on_.load();
+    constexpr float kUnset = 1e30f; // A low-pass state not yet started.
     SincTaps taps;
     {
         std::lock_guard lock(mutex_);
@@ -88,6 +90,16 @@ void Mixer::mix(float* out, int frames) {
                 s.room = s.voice.room;
                 s.started = true;
             }
+            // Behind walls (OpenBL's): the low-passes' coefficient for this
+            // buffer; starting, they start from the sound as it is.
+            const bool muffled = dsp_on && s.voice.muffle > 0.001f;
+            if (muffled && !s.filtering) {
+                s.filtering = true;
+                std::fill(std::begin(s.low), std::end(s.low), kUnset);
+            }
+            s.filtering = muffled;
+            const float k = muffled ? 1.0f - std::exp(-2.0f * 3.14159265f * muffle_cutoff(s.voice.muffle) / kRate)
+                                    : 1.0f;
             // Gains ease from the last buffer's to the ones set now.
             const float l0 = s.left, r0 = s.right;
             const float dl = (s.voice.left - l0) / static_cast<float>(frames);
@@ -205,6 +217,18 @@ void Mixer::mix(float* out, int frames) {
                     b = samples[2 * i + 1] + (samples[2 * j + 1] - samples[2 * i + 1]) * t;
                 } else {
                     a = b = samples[i] + (samples[j] - samples[i]) * t;
+                }
+                if (muffled) {
+                    if (s.low[0] == kUnset) {
+                        s.low[0] = s.low[1] = a;
+                        s.low[2] = s.low[3] = b;
+                    }
+                    s.low[0] += k * (a - s.low[0]);
+                    s.low[1] += k * (s.low[0] - s.low[1]);
+                    s.low[2] += k * (b - s.low[2]);
+                    s.low[3] += k * (s.low[2] - s.low[3]);
+                    a = s.low[1];
+                    b = s.low[3];
                 }
                 if (shared) {
                     // MIX_ScaleChannelVolume (0x20135f80): the room bus at
@@ -380,6 +404,17 @@ void Mixer::set_room(Sound sound, float share) {
 Mixer::RoomMix Mixer::room_mix() const {
     std::lock_guard lock(room_mix_mutex_);
     return room_mix_;
+}
+
+void Mixer::set_muffle(Sound sound, float muffle) {
+    std::lock_guard lock(mutex_);
+    if (auto it = sounds_.find(sound); it != sounds_.end()) {
+        it->second.voice.muffle = std::clamp(muffle, 0.0f, 1.0f);
+    }
+}
+
+float Mixer::muffle_cutoff(float muffle) {
+    return 20000.0f * std::pow(1.0f / 20.0f, std::clamp(muffle, 0.0f, 1.0f));
 }
 
 void Mixer::set_paused(bool paused) {

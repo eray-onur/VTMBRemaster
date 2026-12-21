@@ -66,6 +66,14 @@ audio::Stereo sound_gains(const sim::World& world, const sim::Sound& sound, cons
 // snd_obscured_gain_dB, -2.7 dB. Sounds on the player and those heard
 // everywhere are never obscured.
 float obscured_target(const sim::World& world, const sim::Sound& sound, const Listener& listener);
+// How many of those traces are blocked: 0 when the straight one is clear,
+// else 1 and the offset ones blocked (up to 5); and the gain for that many.
+int obscured_traces(const sim::World& world, const sim::Sound& sound, const Listener& listener);
+float obscured_gain(int traces);
+// OpenBL's: how muffled a sound behind walls is (audio::Mixer::Voice::muffle),
+// the share of the five traces blocked: a fifth for one heard round a
+// corner, which the original does not lower at all (docs/AUDIO.md#occlusion).
+inline float obscured_muffle(int traces) { return static_cast<float>(traces) / 5.0f; }
 
 // The share of a sound painted into dsp_room's bus (SND_GetDspMix,
 // audio::room_share): 0 for a dry one; else along the range it latched when
@@ -108,6 +116,7 @@ private:
         // Its obscured gain, easing toward the last target (0x2011a460:
         // a quarter of a second); not traced yet (or not heard since).
         float obscured = 1.0f, obscured_target = 1.0f;
+        float muffle = 0.0f, muffle_target = 0.0f; // OpenBL's (obscured_muffle), eased as the gain.
         bool traced = false;
         // The room range it latched when first placed (audio::room_range).
         std::optional<audio::RoomRange> room;

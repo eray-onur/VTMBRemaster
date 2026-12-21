@@ -46,7 +46,13 @@ public:
         // room_share below); the rest goes to the bus the room's output
         // joins. 0 for sounds the world does not place (the menus').
         float room = 0.0f;
+        // OpenBL's: how muffled it is behind walls, 0..1: two one-pole
+        // low-passes from about 11 kHz at a fifth to 1 kHz at 1
+        // (muffle_cutoff); none with dsp_on off (docs/AUDIO.md#occlusion).
+        float muffle = 0.0f;
     };
+    // The low-passes' cutoff for a muffle (Hz): 20 kHz x (1 / 20)^muffle.
+    static float muffle_cutoff(float muffle);
 
     using Sound = std::uint32_t; // 0: none.
     Sound play(std::shared_ptr<const formats::AudioClip> clip, const Voice& voice);
@@ -65,6 +71,8 @@ public:
     void set_pitch(Sound sound, float pitch);
     // Changes a playing sound's room share (eased as its gains are).
     void set_room(Sound sound, float share);
+    // Changes how muffled a playing sound is (Voice::muffle).
+    void set_muffle(Sound sound, float muffle);
     // Pausable sounds hold where they are (the game stopped for a menu).
     void set_paused(bool paused);
     // Every sound's loudness, 0..1 (the options' Volume).
@@ -119,6 +127,8 @@ private:
         float room = 0;            // The room share last mixed with.
         bool started = false;      // Mixed at least once (gains start where they are set).
         bool wrapped = false;      // Gone round its loop at least once (what comes before the loop's start).
+        bool filtering = false;    // Its low-passes run (muffle); their states, two a side.
+        float low[4] = {0, 0, 0, 0};
         bool finished = false;
     };
     // Mixes `frames` stereo frames into `out` (the audio thread).

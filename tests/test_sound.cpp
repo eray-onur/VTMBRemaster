@@ -793,6 +793,7 @@ TEST_CASE("Sound occlusion: clear in the open; behind walls 2.7 dB less for each
             // In the open, a step ahead: heard whole.
             s.origin = {eye[0] + dir[0] * 40.0f, eye[1] + dir[1] * 40.0f, eye[2]};
             CHECK(game::obscured_target(w, s, listener) == doctest::Approx(1.0f));
+            CHECK(game::obscured_traces(w, s, listener) == 0);
             ++open;
             continue;
         }
@@ -801,6 +802,13 @@ TEST_CASE("Sound occlusion: clear in the open; behind walls 2.7 dB less for each
         s.origin = {eye[0] + dir[0] * d, eye[1] + dir[1] * d, eye[2]};
         const float g = game::obscured_target(w, s, listener);
         CHECK(g <= 1.0f);
+        // OpenBL's: muffled by the share of the five traces blocked, the
+        // straight one among them.
+        const int traces = game::obscured_traces(w, s, listener);
+        CHECK(g == doctest::Approx(game::obscured_gain(traces)));
+        if (traces > 0) {
+            CHECK(game::obscured_muffle(traces) >= 0.2f);
+        }
         if (g < 0.99f) {
             ++walled;
             // A whole number of 2.7 dB steps, at most four.
@@ -816,6 +824,10 @@ TEST_CASE("Sound occlusion: clear in the open; behind walls 2.7 dB less for each
     everywhere.soundlevel = 0;
     everywhere.origin = {eye[0] + 2000.0f, eye[1], eye[2]};
     CHECK(game::obscured_target(w, everywhere, listener) == 1.0f);
+    CHECK(game::obscured_muffle(game::obscured_traces(w, everywhere, listener)) == 0.0f);
+    // The low-passes: about 11 kHz for a fifth (heard round a corner), 1 kHz with every trace blocked.
+    CHECK(audio::Mixer::muffle_cutoff(0.2f) == doctest::Approx(10986.0f).epsilon(0.01));
+    CHECK(audio::Mixer::muffle_cutoff(1.0f) == doctest::Approx(1000.0f));
 }
 
 namespace {

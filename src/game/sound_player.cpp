@@ -63,9 +63,21 @@ constexpr float kHeard = 0.004f;
 } // namespace
 
 float obscured_target(const sim::World& world, const sim::Sound& sound, const Listener& listener) {
+    return obscured_gain(obscured_traces(world, sound, listener));
+}
+
+float obscured_gain(int traces) {
+    if (traces <= 1) {
+        return 1.0f;
+    }
+    constexpr float kObscuredDb = -2.7f; // snd_obscured_gain_dB.
+    return std::pow(10.0f, kObscuredDb * static_cast<float>(traces - 1) / 20.0f);
+}
+
+int obscured_traces(const sim::World& world, const sim::Sound& sound, const Listener& listener) {
     const sim::Player* player = world.player();
     if ((player && sound.source == player->id()) || sound.soundlevel == 0) {
-        return 1.0f;
+        return 0;
     }
     const formats::Vec3 at = world.sound_position(sound);
     const formats::Vec3& from = listener.position;
@@ -76,13 +88,13 @@ float obscured_target(const sim::World& world, const sim::Sound& sound, const Li
         return !t.start_solid && t.fraction < 0.99f;
     };
     if (!blocked(at)) {
-        return 1.0f;
+        return 0;
     }
     // Across the line of sight: a horizontal axis and the one above it.
     float dx = at[0] - from[0], dy = at[1] - from[1], dz = at[2] - from[2];
     const float len = std::sqrt(dx * dx + dy * dy + dz * dz);
     if (len < 1e-3f) {
-        return 1.0f;
+        return 0;
     }
     dx /= len;
     dy /= len;
@@ -105,8 +117,7 @@ float obscured_target(const sim::World& world, const sim::Sound& sound, const Li
                                at[2] + kRadius * (a * sz + b * uz)};
         count += blocked(to) ? 1 : 0;
     }
-    constexpr float kObscuredDb = -2.7f; // snd_obscured_gain_dB.
-    return std::pow(10.0f, kObscuredDb * static_cast<float>(count - 1) / 20.0f);
+    return count;
 }
 
 SoundPlayer::~SoundPlayer() {
@@ -300,19 +311,24 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
         if (!heard(gains)) {
             p.traced = false;
         } else if (dt > 0.0f && (!p.traced || id == turn[0] || id == turn[1])) {
-            p.obscured_target = obscured_target(*world, sound, listener);
+            const int traces = obscured_traces(*world, sound, listener);
+            p.obscured_target = obscured_gain(traces);
+            p.muffle_target = obscured_muffle(traces);
             if (!p.traced) {
                 p.obscured = p.obscured_target;
+                p.muffle = p.muffle_target;
                 p.traced = true;
             }
         }
         p.obscured += (p.obscured_target - p.obscured) * std::min(dt / 0.25f, 1.0f);
+        p.muffle += (p.muffle_target - p.muffle) * std::min(dt / 0.25f, 1.0f);
         gains.left *= p.obscured;
         gains.right *= p.obscured;
         if (p.handle) {
             mixer_.set_gains(p.handle, gains.left, gains.right);
             mixer_.set_pitch(p.handle, sound.pitch);
             mixer_.set_room(p.handle, room_share(*world, sound, listener, p.room, room_mix));
+            mixer_.set_muffle(p.handle, p.muffle);
             continue;
         }
         bool pending = false;
@@ -329,6 +345,7 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
         v.pausable = !sound.no_pause;
         v.dry = sound.dry;
         v.room = room_share(*world, sound, listener, p.room, room_mix);
+        v.muffle = p.muffle;
         p.handle = mixer_.play(std::move(c), v);
         p.failed = p.handle == 0;
     }
