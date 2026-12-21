@@ -7790,10 +7790,13 @@ private:
                 frenzy_closest_ = std::numeric_limits<float>::max();
                 frenzy_closer_at_ = fight_clock_;
                 frenzy_way_.clear();
+                frenzy_avoid_ = {};
+                frenzy_passed_.reset();
             }
         }
         if (player.feeding() != sim::kNoEntity || feed_animation_.active() || fighter_.current()) {
             frenzy_closer_at_ = fight_clock_;
+            frenzy_leg_at_ = fight_clock_;
             return; // Held by the embrace, or the blow under way.
         }
         cmd.forward = 0;
@@ -7876,17 +7879,46 @@ private:
         if (graph && (dist > 48.0f || !level) && !game::NavGraph::clear(*simulation_, player.id(), at, o)) {
             const bool moved = std::hypot(o[0] - frenzy_planned_[0], o[1] - frenzy_planned_[1]) > 64.0f;
             if (frenzy_way_.empty() || fight_clock_ >= frenzy_replan_ || moved) {
-                frenzy_way_ = graph->path(*simulation_, player.id(), at, o);
+                frenzy_way_ =
+                    graph->path(*simulation_, player.id(), at, o, frenzy_avoid_.empty() ? nullptr : &frenzy_avoid_);
                 frenzy_replan_ = fight_clock_ + 1.0f;
                 frenzy_planned_ = o;
+                frenzy_passed_.reset();
             }
             while (frenzy_way_.size() > 1 &&
                    (std::hypot(frenzy_way_[0][0] - at[0], frenzy_way_[0][1] - at[1]) < 16.0f ||
                     game::NavGraph::clear(*simulation_, player.id(), at, frenzy_way_[1]))) {
+                frenzy_passed_ = frenzy_way_.front();
                 frenzy_way_.erase(frenzy_way_.begin());
             }
             if (!frenzy_way_.empty()) {
                 goal = frenzy_way_.front();
+            }
+            // A node it has come no closer to in three quarters of a second
+            // is on a link the graph's human hull walks and the player's,
+            // six units wider, does not (one in sm_asylum_1): that link (or,
+            // as the way's first, the node) is kept off the ways planned
+            // after, until the next prey, as an NPC keeps off what it found
+            // it could not walk.
+            if (goal != o) {
+                const float d = std::hypot(goal[0] - at[0], goal[1] - at[1]);
+                if (goal != frenzy_leg_) {
+                    frenzy_leg_ = goal;
+                    frenzy_leg_best_ = d;
+                    frenzy_leg_at_ = fight_clock_;
+                } else if (d < frenzy_leg_best_ - 4.0f) {
+                    frenzy_leg_best_ = d;
+                    frenzy_leg_at_ = fight_clock_;
+                } else if (fight_clock_ - frenzy_leg_at_ > 0.75f) {
+                    if (frenzy_passed_) {
+                        frenzy_avoid_.links.emplace_back(*frenzy_passed_, goal);
+                    } else {
+                        frenzy_avoid_.starts.push_back(goal);
+                    }
+                    std::cout << "frenzy: kept off the way to " << goal[0] << " " << goal[1] << " " << goal[2] << "\n";
+                    frenzy_way_.clear();
+                    frenzy_leg_ = {};
+                }
             }
         } else {
             frenzy_way_.clear();
@@ -11414,6 +11446,11 @@ private:
     double frenzy_heard_ = 0;                  // The last noise turned to (its world time),
     std::optional<formats::Vec3> frenzy_noise_; // and where, while the turn lasts.
     formats::Vec3 frenzy_planned_{};        // Where it was when the way was planned.
+    game::NavGraph::Avoid frenzy_avoid_;          // Links and first nodes it stuck on, for this prey;
+    std::optional<formats::Vec3> frenzy_passed_; // the node last passed on the way;
+    formats::Vec3 frenzy_leg_{};                 // the node it heads for,
+    float frenzy_leg_best_ = 0;                  // the nearest it has come to it,
+    float frenzy_leg_at_ = 0;                    // and when, by 4 units or more.
     float frenzy_replan_ = 0;
     float fight_clock_ = 0; // Seconds walked on the world's clock (slowed by Celerity): NPCs, feeding.
     float player_clock_ = 0; // Seconds walked on the player's: their attacks.

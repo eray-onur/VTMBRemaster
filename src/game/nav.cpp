@@ -225,7 +225,19 @@ const NavGraph::Links& NavGraph::links_for(const sim::World& world, sim::EntityI
 
 bool NavGraph::clear(const sim::World& world, sim::EntityId id, const formats::Vec3& from, const formats::Vec3& to) {
     const sim::Entity* e = world.entity(id);
-    const sim::NpcHull hull = e ? sim::npc_hull(*e) : sim::npc_hull(std::string_view());
+    // *OpenBL's:* the player, whom the frenzy drives along the graph's
+    // ways, is asked with its own hull (32 units wide, not 26), stopped by
+    // player clip as well as monster clip (the original's frenzy shadow, an
+    // NPC, keeps to the monster clip, and the player copies its place):
+    // asked as an NPC, it was sent through gaps it could not fit, and stood
+    // against them.
+    const bool player = e && e->classname() == "player";
+    const sim::NpcHull hull = player ? sim::NpcHull{{-16, -16, 0}, {16, 16, 72}}
+                              : e    ? sim::npc_hull(*e)
+                                     : sim::npc_hull(std::string_view());
+    const std::int32_t clip_mask =
+        player ? sim::contents::MonsterClip | sim::contents::PlayerClip : sim::contents::MonsterClip;
+    const std::int32_t mask = kMask | clip_mask;
     constexpr float kStep = 18.0f, kEvery = 32.0f, kDrop = 128.0f;
     constexpr int kHalvings = 3; // 32 units down to 4.
     // Starting inside monster clip, the brushes that stop NPCs alone, is no
@@ -246,27 +258,27 @@ bool NavGraph::clear(const sim::World& world, sim::EntityId id, const formats::V
     const auto in_clip = [&] {
         if (!clip) {
             clip = world.trace({from[0], from[1], from[2] + 2.0f}, {from[0], from[1], from[2] + 1.0f}, {0, 0, 0},
-                               {0, 0, 0}, sim::contents::MonsterClip, id)
+                               {0, 0, 0}, clip_mask, id)
                        .start_solid;
         }
         return *clip;
     };
     const auto sweep = [&](const formats::Vec3& a, const formats::Vec3& b, const formats::Vec3& mins,
                            const formats::Vec3& maxs) {
-        sim::Trace t = world.trace(a, b, mins, maxs, kMask, id);
+        sim::Trace t = world.trace(a, b, mins, maxs, mask, id);
         if (t.start_solid && in_clip()) {
-            t = world.trace(a, b, mins, maxs, kMask & ~sim::contents::MonsterClip, id);
+            t = world.trace(a, b, mins, maxs, mask & ~clip_mask, id);
         }
         return t;
     };
     // Stopped on the way, or by starting inside something other than clip.
     const auto stopped = [&](const formats::Vec3& a, const formats::Vec3& b) {
-        const sim::Trace t = world.trace(a, b, hull.mins, hull.maxs, kMask, id);
+        const sim::Trace t = world.trace(a, b, hull.mins, hull.maxs, mask, id);
         if (t.fraction < 1.0f || !t.start_solid) {
             return t.fraction < 1.0f;
         }
         return !in_clip() ||
-               world.trace(a, b, hull.mins, hull.maxs, kMask & ~sim::contents::MonsterClip, id).start_solid;
+               world.trace(a, b, hull.mins, hull.maxs, mask & ~clip_mask, id).start_solid;
     };
     const auto floor_under = [&](float x, float y, float top, float bottom) -> std::optional<float> {
         const sim::Trace down = sweep({x, y, top}, {x, y, bottom}, {0, 0, 0}, {0, 0, 0});

@@ -1,4 +1,5 @@
 #include "openbl/game/melee.hpp"
+#include "openbl/game/nav.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/disciplines.hpp"
@@ -10,6 +11,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -404,4 +406,37 @@ TEST_CASE("Frenzy integration: the prey is where an NPC is now, in the shadow's 
     REQUIRE(c);
     c->set("Health", c->max_health()); // Health counts the damage taken.
     CHECK_FALSE(sim::frenzy_prey(w, *h.player, folk));
+}
+
+TEST_CASE("Frenzy integration: the way along the nodes is asked of the player's own hull, not an NPC's") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sm_asylum_1");
+    sim::World& w = session.world();
+    const sim::EntityId player = w.player()->id();
+    const auto graph = game::NavGraph::load(gfs, "sm_asylum_1");
+    REQUIRE(graph);
+    // Two nodes of the middle floor the graph links for a human's hull (26
+    // units across): the player's (32) does not get between them.
+    const formats::Vec3 a{-891.03f, 534.2f, -153.62f}, b{-846.68f, 456.24f, -153.62f};
+    const auto node = [&](const formats::Vec3& p) {
+        return std::any_of(graph->nodes().begin(), graph->nodes().end(), [&](const formats::Vec3& n) {
+            return std::hypot(n[0] - p[0], n[1] - p[1]) < 0.1f && std::abs(n[2] - p[2]) < 0.1f;
+        });
+    };
+    REQUIRE(node(a));
+    REQUIRE(node(b));
+    CHECK(game::NavGraph::clear(w, sim::kNoEntity, a, b));
+    CHECK_FALSE(game::NavGraph::clear(w, player, a, b));
+    // Where both fit, both go.
+    const formats::Vec3 c{-795.82f, 560.04f, -153.62f}, d{-787.1f, 466.77f, -153.62f};
+    REQUIRE(node(c));
+    REQUIRE(node(d));
+    CHECK(game::NavGraph::clear(w, sim::kNoEntity, d, c));
+    CHECK(game::NavGraph::clear(w, player, d, c));
 }
