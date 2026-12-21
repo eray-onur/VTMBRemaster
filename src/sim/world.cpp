@@ -659,6 +659,7 @@ void World::advance(double seconds) {
     time_ = end;
     frame_seconds_ = std::max(seconds, 0.0);
     ++frames_;
+    buttons_pressed_ = 0;
     touch_props();
     // Constraints that broke (docs/scripting/physics.md#constraints).
     for (const EntityId id : physics_.take_broken()) {

@@ -659,6 +659,16 @@ std::size_t Entity::output_connections(std::string_view name) const {
     return n;
 }
 
+void Entity::read_outputs(std::initializer_list<std::string_view> names) {
+    for (const auto& [key, val] : keyvalues_) {
+        if (std::any_of(names.begin(), names.end(), [&](std::string_view n) { return iequals(key, n); })) {
+            if (auto output = formats::parse_entity_output(val)) {
+                outputs_.push_back({key, std::move(*output)});
+            }
+        }
+    }
+}
+
 void Entity::fire_output(World& world, std::string_view name, EntityId activator, std::string_view parameter) {
     for (Connection& c : outputs_) {
         if (!iequals(c.output, name) || c.target.times == 0) {

@@ -154,6 +154,20 @@ An NPC put over the floor falls to it in the original, by its own physics; OpenB
 
 `StartShake` shakes the view of a player within its `radius` (anywhere with spawnflag 1) by its `amplitude`, `frequency` and `duration`, less the further off. Spawnflag 4 shakes a player in the air too. `StopShake` ends the shakes; `Amplitude` and `Frequency` set those values. The viewer plays it with `game::ScreenShake`, as Potence's blows. This is Source's `CEnvShake`; the Bloodlines handler was not read.
 
+## The ship's waves (`env_floating_camera`)
+
+1 in the maps (`CEnvFloatingCamera`): `la_dane_1`'s `Ship_Float`, which the map's `logic_auto` starts. It rocks the view on the Elizabeth Dane. Keys: `amplitude` 3, `frequency` 3, `duration` 2, angles `0 195 0`. `StartWaves` (`0x10103800`) enables it and sends the player the `ScreenShake` message with Bloodlines' command 5, its keys and its yaw (`0x10103860`). `StopWaves` (`0x10103830`) clears it and sends command 6.
+
+`client.dll`'s `CViewEffects` keeps the waves beside the shake. `SetWaves` (`0x10196d70`) stores them with the time; `CalcShake` (`0x10196540`) and the view's apply (`0x10196b90`) work out the motion. From t seconds after the start (at least 0.01), at the phase t / `duration` radians:
+- The view rises by sin(phase) × `amplitude`.
+- It rolls by cos(phase) × `frequency` degrees, times a triangle wave of the view's yaw plus the entity's: 1 at 90°, 0 at 0° and 180°, −1 at 270°.
+
+Any key at 0 or less keeps it still. Ship_Float's view rises and falls 3 units, and rolls up to 3°, over a 12.6 s swell. The viewer adds this to the shake's offset and roll (`game::floating_camera`). Two things are *OpenBL's*:
+- **The entity's yaw is kept.** The original's apply writes the roll it worked out over the stored yaw, so from the second frame on the roll follows the view's yaw plus the last roll.
+- **The waves go on after a game is loaded.** The world keeps them, and the entity saves that they run. The original's client clears them at a load, and only a level change's `OnMapLoad` starts them again.
+
+Code: `EnvFloatingCamera` in `src/sim/env_particle.cpp`, `World::floating_camera`. Test: "env_floating_camera: …" in `tests/test_map_classes.cpp`.
+
 ## Screen fades (`env_fade`)
 
 66 in 29 maps, set off 89 times (code: `EnvFade` in `src/sim/effects.cpp`, `World::screen_fade`; test: "Screen fades: env_fade out, out and back in, in; colours mixed; the activator's alone" in `tests/test_sim.cpp`).

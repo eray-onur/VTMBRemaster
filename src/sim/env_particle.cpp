@@ -10,6 +10,9 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <optional>
+#include <string>
 #include <cmath>
 #include <cstdlib>
 #include <string>
@@ -265,9 +268,61 @@ private:
     bool on_ = false;
 };
 
+// env_floating_camera (CEnvFloatingCamera, vampire.dll; la_dane_1's
+// Ship_Float, which the map's logic_auto starts): StartWaves (0x10103800)
+// sets it enabled and sends the player the ScreenShake message's command 5
+// with its "amplitude", "frequency", "duration" and yaw (0x10103860);
+// StopWaves (0x10103830) clears it and sends command 6. The view rocks as
+// game::floating_camera says. *OpenBL's:* the waves go on after a game is
+// loaded (the world keeps them, the entity saves that they run); the
+// original's client loses them at a load, and only a level change's
+// OnMapLoad starts them again.
+class EnvFloatingCamera final : public Entity {
+public:
+    using Entity::Entity;
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        if (iequals(name, "StartWaves")) {
+            start(world, world.time());
+            return true;
+        }
+        if (iequals(name, "StopWaves")) {
+            started_.reset();
+            world.set_floating_camera(std::nullopt);
+            return true;
+        }
+        return Entity::input(world, name, parameter, activator, caller);
+    }
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        if (started_) {
+            formats::add_value(out, "waves_since", std::to_string(*started_));
+        }
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        if (const std::string_view since = formats::value_of(in, "waves_since"); !since.empty()) {
+            start(world, std::atof(std::string(since).c_str()));
+        }
+    }
+
+private:
+    void start(World& world, double at) {
+        started_ = at;
+        float a[3] = {0, 0, 0};
+        std::sscanf(std::string(value("angles")).c_str(), "%f %f %f", &a[0], &a[1], &a[2]);
+        world.set_floating_camera(World::FloatingCamera{at, static_cast<float>(number("amplitude")),
+                                                        static_cast<float>(number("frequency")),
+                                                        static_cast<float>(number("duration")), a[1]});
+    }
+
+    std::optional<double> started_;
+};
+
 } // namespace
 
 void add_particle_classes(EntityClasses& classes) {
+    classes["env_floating_camera"] = make<EnvFloatingCamera>();
     classes["env_particle"] = make<EnvParticle>();
     classes["env_particle_hud"] = make<EnvParticle>();
     classes["env_spark"] = make<EnvSpark>();

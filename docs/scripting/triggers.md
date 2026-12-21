@@ -148,6 +148,19 @@ The window (`ui::InfoWindow`) is laid out as the message's case 1 lays it out (`
 
 *OpenBL's:* text wider than the box is drawn wrapped, line under line, as the box's height already allows; the original draws one line. The same window shows the computers' hacking notes in the original (the message's cases 3 to 6, `Hacking_Strings`), which OpenBL's computers do not send yet. Code: `GameText` in `src/sim/logic.cpp`, `World::info_window`, `ui::InfoWindow`. Test: "game_text: …" in `tests/test_map_classes.cpp`.
 
+## The player's buttons (`game_ui`)
+
+1 in the maps (`CGameUI`): `la_hub_1`'s `pc_control`. The player walking into `trig_nines_cutscene` sends it `Activate`. That `trigger_once` is enabled on arrival in Downtown only at story state 5, by `downtown.py`'s `SetNinesCutscene`. Its `PlayerOn` opens the `popup` sign, the placeholder for the cut cinematic of Nines saving the player from the Sabbat (`vdata/Signs/temp_la.txt`). `PressedAttack` closes the sign and deactivates it half a second later. Bloodlines' `game_ui` passes on the player's buttons as outputs, and that is all it does:
+- **`Activate`** (`0x10118cc0`), sent by the player, unless another player holds it, makes that player its player, fires `PlayerOn`, and starts its think.
+- **`Deactivate`** (`0x10118b40`), sent by its player, fires `PlayerOff` and `XAxis`, `YAxis`, `AttackAxis` and `Attack2Axis` at 0, then stops it.
+- **The think** (`0x10118db0`) runs each step while it has a player:
+  - With a `FieldOfView` above −1, it deactivates when the player looks away. That is when the cosine between the view and the line from the eyes to it falls under that value. `pc_control`'s is −1, so this never happens there.
+  - Any newly pressed button fires `PressedAny`. Use with spawnflag 128, or jump with 256, deactivates it.
+  - Newly pressed buttons fire `PressedMoveLeft`, `PressedMoveRight`, `PressedForward`, `PressedBack`, `PressedAttack`, `PressedAttack2` and `PressedFeed`.
+  - Every step it fires `XAxis` (right 1, left −1), `YAxis` (forward 1, back −1), `AttackAxis` and `Attack2Axis` (1 while held), each with its value.
+
+Source's freeze (spawnflag 32) and weapon hiding (64) are gone: no code reads them, so `pc_control`'s 96 does nothing. Its outputs are not named On..., and the entity reads their connections itself (`Entity::read_outputs`). The viewer passes the buttons to the world each frame as Source's bits (`World::set_player_buttons`). Attack2 is `+wpn_secondaryatk` and feed is `+feed` (bit `0x400000`, the one `PressedFeed` reads). Code: `GameUi` in `src/sim/logic.cpp`. Test: "game_ui: …" in `tests/test_map_classes.cpp`.
+
 ## Light patterns
 
 `SetPattern` on a `light` or `light_spot` (28 connections in 7 maps: the Ocean House's flames, the Fu Syndicate's lab) gives its switchable style a pattern: a letter of brightness every tenth of a second, `a` dark, `m` as lit, `z` just over twice as bright, round and round. A light's `pattern` key sets it from the start. Off is off whatever the pattern. Code: `World::light_pattern`, `light_style_value`.

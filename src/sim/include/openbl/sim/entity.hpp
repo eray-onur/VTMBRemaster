@@ -14,6 +14,7 @@
 #include "openbl/sim/transform.hpp"
 
 #include <array>
+#include <initializer_list>
 #include <map>
 #include <optional>
 #include <string>
@@ -296,6 +297,10 @@ public:
 
 protected:
     void set_next_think(std::optional<double> time) { next_think_ = time; }
+    // Reads the connections of outputs its class names otherwise than
+    // On... (game_ui's PlayerOn, PressedAttack...) from its keyvalues, as the
+    // constructor reads the On... ones. For a class's constructor.
+    void read_outputs(std::initializer_list<std::string_view> names);
     void set_hidden(bool hidden) { hidden_ = hidden; }
     void set_script_hidden(bool hidden) { script_hidden_ = hidden && hidden_; }
     void set_skin(World& world, std::int32_t skin);

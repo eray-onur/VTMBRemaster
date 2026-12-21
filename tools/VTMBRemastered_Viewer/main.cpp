@@ -1775,6 +1775,27 @@ public:
         cmd.yaw = camera.yaw;
         cmd.pitch = -camera.pitch; // Source's pitch, down positive (the camera's is up positive).
         cmd.jump = command_down(input, "+jump");
+        // The buttons as Source's IN_ bits, held and newly pressed, for the
+        // map's game_ui (sim::World::set_player_buttons).
+        {
+            std::uint32_t held = 0, pressed = 0;
+            const auto button = [&](const char* command, std::uint32_t bit) {
+                held |= command_down(input, command) ? bit : 0u;
+                pressed |= command_pressed(input, command) ? bit : 0u;
+            };
+            button("+attack", sim::World::kButtonAttack);
+            button("+jump", sim::World::kButtonJump);
+            button("+duck", sim::World::kButtonDuck);
+            button("+forward", sim::World::kButtonForward);
+            button("+back", sim::World::kButtonBack);
+            button("+use", sim::World::kButtonUse);
+            button("+moveleft", sim::World::kButtonMoveLeft);
+            button("+moveright", sim::World::kButtonMoveRight);
+            button("+wpn_secondaryatk", sim::World::kButtonAttack2);
+            button("+reload", sim::World::kButtonReload);
+            button("+feed", sim::World::kButtonFeed);
+            simulation_->set_player_buttons(held, pressed);
+        }
         // The sneak key as it is held: the player's move finds its press,
         // which goes into sneak mode or out of it (docs/scripting/movement.md#sneak-mode).
         // Where the player is held below (feeding, planting, a stealth
@@ -1975,14 +1996,14 @@ public:
         // 0x1011f720); the view and the shots' aim are the view's angles and
         // it, as is the turning the accuracy notes (0x10160222).
         punch_.update(dt);
-        // A scoped gun's zoom (docs/scripting/melee.md#zoom): the scope's
-        // fov, the mouse slowed by it as client.dll slows it (the fov over
-        // default_fov, times zoom_sensitivity_ratio 1, 0x100a5dc0), and the
-        // sway holding the punch at least where it has wandered to.
         // Kicks the map gives the view (trigger_impact), on top.
         for (const auto& kick : simulation_->take_view_kicks()) {
             punch_.kick(kick[0], kick[1]);
         }
+        // A scoped gun's zoom (docs/scripting/melee.md#zoom): the scope's
+        // fov, the mouse slowed by it as client.dll slows it (the fov over
+        // default_fov, times zoom_sensitivity_ratio 1, 0x100a5dc0), and the
+        // sway holding the punch at least where it has wandered to.
         if (gun_ready_ && gun_zoom_block_ != std::string_view::npos) {
             const auto& items = simulation_->rules()->item_defs;
             if (const auto item = items.find(readied_gun_); item != items.end()) {
@@ -2959,6 +2980,14 @@ public:
         const game::ShakeOffset shake = shake_.update(fight_clock_, dt);
         camera.shake = {shake.offset[0], shake.offset[1], shake.offset[2]};
         camera.shake_roll = shake.roll;
+        // The ship's waves (env_floating_camera) raise and roll it too.
+        if (const auto& waves = simulation_->floating_camera()) {
+            const game::ShakeOffset w =
+                game::floating_camera(waves->amplitude, waves->frequency, waves->duration, waves->yaw,
+                                      static_cast<float>(simulation_->time() - waves->start), camera.yaw);
+            camera.shake.z += w.offset[2];
+            camera.shake_roll += w.roll;
+        }
         // Disciplines, as the original: the mouse wheel selects the next or
         // previous power or discipline, the right button uses it (MOUSE2,
         // vdiscipline_last), F8 ends them all (vdiscipline_endall). The left

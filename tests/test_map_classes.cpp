@@ -2,6 +2,7 @@
 // (docs/scripting/unbuilt_classes.md had them before they were built).
 
 #include "openbl/formats/bsp.hpp"
+#include "openbl/game/screen_shake.hpp"
 #include "openbl/sim/env_particle.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
@@ -221,4 +222,78 @@ TEST_CASE("trigger_impact: the Malkavian teleport's blast kicks the view of a pl
     run.send(impact, "SetMagnitude", "0");
     run.send(impact, "Impact");
     CHECK(run.world->take_view_kicks().empty());
+}
+
+TEST_CASE("game_ui: the downtown placeholder's pc_control opens its sign and closes it on attack") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    MapRun run(*dir, "la_hub_1");
+    const sim::EntityId ui = run.only("pc_control");
+    const sim::EntityId player = run.world->player()->id();
+    // Only the player activates it.
+    run.send(ui, "Activate");
+    CHECK(run.take("popup.OpenWindow") == 0);
+    run.world->fire_input(ui, "Activate", "", player, sim::kNoEntity);
+    run.world->advance(0.01);
+    CHECK(run.take("popup.OpenWindow") == 1);
+    // Buttons held but none pressed: nothing.
+    run.world->set_player_buttons(sim::World::kButtonAttack, 0);
+    run.world->advance(0.05);
+    CHECK(run.take("popup.CloseWindow") == 0);
+    // Attack pressed: PressedAttack, once.
+    run.world->set_player_buttons(sim::World::kButtonAttack, sim::World::kButtonAttack);
+    run.world->advance(0.05);
+    run.world->advance(0.05);
+    CHECK(run.take("popup.CloseWindow") == 1);
+    // Deactivated half a second later: attack does nothing more.
+    run.world->advance(0.6);
+    CHECK(run.take("pc_control.Deactivate") == 1);
+    run.world->set_player_buttons(sim::World::kButtonAttack, sim::World::kButtonAttack);
+    run.world->advance(0.05);
+    CHECK(run.take("popup.CloseWindow") == 0);
+    // Deactivate from anyone but its player is ignored; Activate again works.
+    run.world->fire_input(ui, "Activate", "", player, sim::kNoEntity);
+    run.world->advance(0.01);
+    CHECK(run.take("popup.OpenWindow") == 1);
+    run.send(ui, "Deactivate");
+    run.world->set_player_buttons(0, sim::World::kButtonAttack);
+    run.world->advance(0.05);
+    CHECK(run.take("popup.CloseWindow") == 1);
+}
+
+TEST_CASE("env_floating_camera: the Elizabeth Dane's waves raise and roll the view") {
+    // Ship_Float's keys: amplitude 3, frequency 3, duration 2, yaw 195.
+    // A quarter turn in (since = pi): risen 3 units, not rolled.
+    const game::ShakeOffset top = game::floating_camera(3, 3, 2, 195, 3.14159265f, 0);
+    CHECK(top.offset[2] == doctest::Approx(3.0f));
+    CHECK(top.roll == doctest::Approx(0.0f).epsilon(0.001));
+    // At the start, looking 90 degrees past the ship's yaw: the whole roll.
+    CHECK(game::floating_camera(3, 3, 2, 195, 0, 255).roll == doctest::Approx(3.0f).epsilon(0.001));
+    // Looking along it: none; looking the other way: rolled back.
+    CHECK(game::floating_camera(3, 3, 2, 195, 0, 165).roll == doctest::Approx(0.0f).epsilon(0.001));
+    CHECK(game::floating_camera(3, 3, 2, 195, 0, 75).roll == doctest::Approx(-3.0f).epsilon(0.001));
+    // A key at 0: still.
+    CHECK(game::floating_camera(3, 0, 2, 195, 1, 255).roll == 0.0f);
+
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    MapRun run(*dir, "la_dane_1");
+    // The map's logic_auto starts them as it loads.
+    const auto& waves = run.world->floating_camera();
+    REQUIRE(waves);
+    CHECK(waves->amplitude == 3.0f);
+    CHECK(waves->frequency == 3.0f);
+    CHECK(waves->duration == 2.0f);
+    CHECK(waves->yaw == 195.0f);
+    run.send(run.only("Ship_Float"), "StopWaves");
+    CHECK_FALSE(run.world->floating_camera());
+    run.send(run.only("Ship_Float"), "StartWaves");
+    REQUIRE(run.world->floating_camera());
+    CHECK(run.world->floating_camera()->start == doctest::Approx(run.world->time()).epsilon(0.05));
 }

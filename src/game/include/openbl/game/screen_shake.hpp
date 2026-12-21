@@ -13,6 +13,8 @@
 
 #include "openbl/formats/bsp.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <random>
 #include <vector>
@@ -30,6 +32,40 @@ struct ShakeOffset {
     formats::Vec3 offset{}; // Added to the view's position.
     float roll = 0;         // Degrees, about the view's direction.
 };
+
+// The ship's waves (env_floating_camera; client.dll's CViewEffects, whose
+// ScreenShake message takes Bloodlines' commands 5, start, and 6, stop:
+// SetWaves 0x10196d70, CalcShake 0x10196540, the view's 0x10196b90). From
+// `since` seconds after the start (at least 0.01), at the phase since /
+// duration (radians): the view rises by sin(phase) x amplitude, and rolls by
+// cos(phase) x frequency degrees times a triangle wave of the view's yaw
+// plus the entity's (1 at 90 degrees, 0 at 0 and 180, -1 at 270). Any of the
+// keys 0 or less: still. *OpenBL's:* the entity's yaw is kept; the
+// original's view overwrites it with the roll it worked out, so from the
+// second frame on its rolls follow the view's yaw plus the last roll.
+inline ShakeOffset floating_camera(float amplitude, float frequency, float duration, float yaw, float since,
+                                   float view_yaw) {
+    ShakeOffset out;
+    if (amplitude <= 0 || frequency <= 0 || duration <= 0) {
+        return out;
+    }
+    const float phase = std::max(since, 0.01f) / duration;
+    float a = std::fmod(view_yaw + yaw, 360.0f);
+    if (a < 0) {
+        a += 360.0f;
+    }
+    const bool back = a > 180.0f;
+    if (back) {
+        a = 360.0f - a;
+    }
+    float r = a / 90.0f;
+    if (r > 1.0f) {
+        r = 2.0f - r;
+    }
+    out.offset[2] = std::sin(phase) * amplitude;
+    out.roll = (back ? -r : r) * std::cos(phase) * frequency;
+    return out;
+}
 
 class ScreenShake {
 public:

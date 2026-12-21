@@ -1479,6 +1479,133 @@ public:
     }
 };
 
+// game_ui (CGameUI, vampire.dll; la_hub_1's pc_control, which opens the
+// Nines cinematic's placeholder sign and closes it on attack): Activate
+// (0x10118cc0) by the player, unless another player holds it, makes them
+// its player, fires PlayerOn and starts its think; Deactivate (0x10118b40)
+// by its player fires PlayerOff and XAxis, YAxis, AttackAxis and
+// Attack2Axis at 0, and stops it. Its think (0x10118db0), each step while
+// it has a player:
+// - "FieldOfView" above -1: the player looking away from it (the cosine
+//   between the view and the line from the eyes to it under that) deactivates it;
+// - any button newly pressed: PressedAny; use with spawnflag 128, or jump
+//   with 256: deactivated;
+// - newly pressed: PressedMoveLeft, PressedMoveRight, PressedForward,
+//   PressedBack, PressedAttack, PressedAttack2, PressedFeed;
+// - XAxis (right 1, left -1), YAxis (forward 1, back -1), AttackAxis and
+//   Attack2Axis (1 held), each with its value, every step.
+// Bloodlines' game_ui does not freeze the player nor hide the weapon:
+// Source's spawnflags 32 and 64 (pc_control's 96) are read by no code.
+class GameUi final : public Entity {
+public:
+    GameUi(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
+        read_outputs({"PlayerOn", "PlayerOff", "PressedAny", "PressedMoveLeft", "PressedMoveRight", "PressedForward",
+                      "PressedBack", "PressedAttack", "PressedAttack2", "PressedFeed", "XAxis", "YAxis",
+                      "AttackAxis", "Attack2Axis"});
+    }
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        if (iequals(name, "Activate")) {
+            const Player* p = world.player();
+            if ((player_ == kNoEntity || player_ == activator) && p && activator == p->id()) {
+                player_ = activator;
+                fire_output(world, "PlayerOn", activator);
+                set_next_think(world.time());
+                frame_ = world.frames() - 1;
+            }
+            return true;
+        }
+        if (iequals(name, "Deactivate")) {
+            deactivate(world, activator);
+            return true;
+        }
+        return Entity::input(world, name, parameter, activator, caller);
+    }
+    void think(World& world) override {
+        const Player* p = world.player();
+        if (player_ == kNoEntity || !p || p->id() != player_) {
+            player_ = kNoEntity;
+            return;
+        }
+        // Each step of the world once (its thinks come 1 ms apart, so that a
+        // frame of any length is one step).
+        set_next_think(world.time() + 0.001);
+        if (frame_ == world.frames()) {
+            return;
+        }
+        frame_ = world.frames();
+        const float fov = static_cast<float>(number("FieldOfView"));
+        if (fov > -1.0f) {
+            const formats::Vec3 eye = p->eye(), at = position(), view = p->view_direction();
+            formats::Vec3 to{at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]};
+            const float len = std::sqrt(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]);
+            if (len > 0) {
+                to = {to[0] / len, to[1] / len, to[2] / len};
+            }
+            if (to[0] * view[0] + to[1] * view[1] + to[2] * view[2] < fov) {
+                deactivate(world, player_);
+                return;
+            }
+        }
+        const std::uint32_t pressed = world.player_buttons_pressed(), held = world.player_buttons_held();
+        if (pressed != 0) {
+            fire_output(world, "PressedAny", player_);
+        }
+        if (((pressed & World::kButtonUse) && (spawnflags() & 128)) ||
+            ((pressed & World::kButtonJump) && (spawnflags() & 256))) {
+            deactivate(world, player_);
+            return;
+        }
+        static constexpr std::pair<std::uint32_t, const char*> kPresses[] = {
+            {World::kButtonMoveLeft, "PressedMoveLeft"}, {World::kButtonMoveRight, "PressedMoveRight"},
+            {World::kButtonForward, "PressedForward"},   {World::kButtonBack, "PressedBack"},
+            {World::kButtonAttack, "PressedAttack"},     {World::kButtonAttack2, "PressedAttack2"},
+            {World::kButtonFeed, "PressedFeed"}};
+        for (const auto& [bit, output] : kPresses) {
+            if (pressed & bit) {
+                fire_output(world, output, player_);
+            }
+        }
+        const float x = (held & World::kButtonMoveRight) ? 1.0f : (held & World::kButtonMoveLeft) ? -1.0f : 0.0f;
+        const float y = (held & World::kButtonForward) ? 1.0f : (held & World::kButtonBack) ? -1.0f : 0.0f;
+        axes(world, player_, x, y, (held & World::kButtonAttack) ? 1.0f : 0.0f,
+             (held & World::kButtonAttack2) ? 1.0f : 0.0f);
+    }
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        formats::add_value(out, "player", std::to_string(player_ == kNoEntity ? -1 : static_cast<long long>(player_)));
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        const long long id = std::atoll(std::string(formats::value_of(in, "player")).c_str());
+        player_ = id < 0 || formats::value_of(in, "player").empty() ? kNoEntity : static_cast<EntityId>(id);
+        frame_ = world.frames() - 1;
+    }
+
+private:
+    void deactivate(World& world, EntityId activator) {
+        if (player_ == kNoEntity || activator != player_) {
+            return;
+        }
+        fire_output(world, "PlayerOff", activator);
+        axes(world, activator, 0, 0, 0, 0);
+        player_ = kNoEntity;
+        set_next_think(std::nullopt);
+    }
+    void axes(World& world, EntityId activator, float x, float y, float attack, float attack2) {
+        const std::pair<const char*, float> values[] = {
+            {"XAxis", x}, {"YAxis", y}, {"AttackAxis", attack}, {"Attack2Axis", attack2}};
+        for (const auto& [output, v] : values) {
+            char text[32];
+            std::snprintf(text, sizeof text, "%g", v);
+            fire_output(world, output, activator, text);
+        }
+    }
+
+    EntityId player_ = kNoEntity;
+    std::uint64_t frame_ = 0;
+};
+
 void add_logic_classes(EntityClasses& classes) {
     classes["npc_maker"] = make<NpcMaker>();
     classes["npc_maker_zombie"] = make<NpcMaker>();
@@ -1497,6 +1624,7 @@ void add_logic_classes(EntityClasses& classes) {
     classes["logic_squad_condition"] = make<LogicSquadCondition>();
     classes["logic_visibility_test"] = make<LogicVisibilityTest>();
     classes["game_text"] = make<GameText>();
+    classes["game_ui"] = make<GameUi>();
     classes["light"] = make<SwitchableLight>();
     classes["light_spot"] = make<SwitchableLight>();
 }

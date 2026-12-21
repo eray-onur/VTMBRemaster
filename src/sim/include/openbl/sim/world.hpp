@@ -322,6 +322,29 @@ public:
     // CBasePlayer::ViewPunch): Source's pitch (down positive) and yaw.
     void request_view_kick(float pitch, float yaw) { view_kicks_.push_back({pitch, yaw}); }
     std::vector<std::array<float, 2>> take_view_kicks() { return std::exchange(view_kicks_, {}); }
+    // The player's buttons, as Source's IN_ bits (kButton*), held now and
+    // pressed since the last step: whoever runs the world sets them each
+    // frame before advancing it (game_ui reads them). The pressed ones are
+    // cleared as each step ends.
+    static constexpr std::uint32_t kButtonAttack = 0x1, kButtonJump = 0x2, kButtonDuck = 0x4, kButtonForward = 0x8,
+                                   kButtonBack = 0x10, kButtonUse = 0x20, kButtonMoveLeft = 0x200,
+                                   kButtonMoveRight = 0x400, kButtonAttack2 = 0x800, kButtonReload = 0x2000,
+                                   kButtonFeed = 0x400000;
+    void set_player_buttons(std::uint32_t held, std::uint32_t pressed) {
+        buttons_held_ = held;
+        buttons_pressed_ |= pressed;
+    }
+    std::uint32_t player_buttons_held() const { return buttons_held_; }
+    // The ship's waves under the player's view (env_floating_camera's
+    // StartWaves; game::floating_camera gives the view's rise and roll):
+    // when they began, and the entity's keys and yaw. None: still.
+    struct FloatingCamera {
+        double start = 0;
+        float amplitude = 0, frequency = 0, duration = 0, yaw = 0;
+    };
+    void set_floating_camera(std::optional<FloatingCamera> waves) { floating_camera_ = waves; }
+    const std::optional<FloatingCamera>& floating_camera() const { return floating_camera_; }
+    std::uint32_t player_buttons_pressed() const { return buttons_pressed_; }
     // The player's info window (client.dll's CHudInfo, the server's
     // "InfoCtrl" message): a game_text's DisplayWindow opens it with its
     // text, CloseWindow fades it away (ui::InfoWindow draws it).
@@ -1323,6 +1346,8 @@ private:
     std::optional<MapScreenRequest> map_screen_request_;
     bool autosave_ = false;
     std::vector<std::array<float, 2>> view_kicks_;
+    std::uint32_t buttons_held_ = 0, buttons_pressed_ = 0;
+    std::optional<FloatingCamera> floating_camera_;
     std::vector<InfoWindowMessage> info_windows_;
     struct CameraRole {
         EntityId track = kNoEntity; // A camera_track; the target's may be an NPC.

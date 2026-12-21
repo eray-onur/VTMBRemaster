@@ -436,7 +436,7 @@ TEST_CASE("Entity I/O: every shipped map runs") {
         }
     }
     CHECK(maps == 101);
-    CHECK(outputs == 16222); // 8 of them math_counter OutValue, the rest On...
+    CHECK(outputs == 16225); // 8 of them math_counter OutValue, 3 game_ui's (PlayerOn, PressedAttack), the rest On...
     std::vector<std::pair<std::size_t, std::string>> top;
     for (const auto& [name, n] : unhandled) {
         top.emplace_back(n, name);
