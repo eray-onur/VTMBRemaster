@@ -563,11 +563,11 @@ A highlight that is an ordinary material is drawn as the original draws it: the 
 
 *OpenBL's:* the original has no bloom (Source's HDR came after Bloodlines' engine branch; its neon and lamps are bright texels and additive sprites, nothing more). With the Visual page's Bloom on (the default, saved as `mat_bloom`), the view is drawn into a target of its own, and its bright parts glow over it (`render::Bloom`, `shaders/bloom.hlsl`):
 
-- **The bright parts:** the view at half size (a 4 x 4 box through four bilinear taps), each kept by how far its brightest channel is past 0.6, eased in up to 1 (a smoothstep).
+- **The bright parts:** the view at half size (a 4 x 4 box through four bilinear taps), each only by what its brightest channel has past 0.7 (its colour kept: the colour times (max − 0.7) / max). Light-coloured surfaces, white signs and posters add little, so they do not wash out. At first it took the whole colour past 0.6, eased in by a smoothstep, at 0.8. Lit signs in `hw_hub_1` came out white, the Asp Hole's marquee unreadable.
 - **Blurred** over five ever smaller targets by the dual filter: going down, the middle and four diagonal half texels; coming back up, eight taps each level, added to the larger level.
-- **Added** over the window at 0.8, before the HUD, which does not glow. Under Celerity's, Obfuscate's or Blood Shield's screen feedback, the glow is made from the view and added after the feedback is shown.
+- **Added** over the window at 0.6, before the HUD, which does not glow. Under Celerity's, Obfuscate's or Blood Shield's screen feedback, the glow is made from the view and added after the feedback is shown.
 
-Colours stay as the frame holds them (8 bits, already encoded), so the glow comes from what is near white: lit windows, lamps, neon, sprites' glows, muzzle flashes. `la_hub_1`'s street lamp and windows gain a soft halo; the frame on average gains 8 levels of 255. Capture runs (`--screenshot`, `--shots`) draw without it unless given `--bloom on`; `--bloom off` turns it off for any run.
+Colours stay as the frame holds them (8 bits, already encoded), so the glow comes from what is near white: lit windows, lamps, neon, sprites' glows, muzzle flashes. `la_hub_1`'s street lamp and brightest windows gain a soft halo, and the frame gains 1.3 levels of 255 on average. `hw_hub_1`'s neon street gains 6 (15 before). Capture runs (`--screenshot`, `--shots`) draw without it unless given `--bloom on`; `--bloom off` turns it off for any run.
 
 ## Ambient occlusion
 

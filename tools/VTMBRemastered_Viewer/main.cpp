@@ -4386,8 +4386,8 @@ private:
         }
         return *bloom_;
     }
-    static constexpr float kBloomThreshold = 0.6f; // The brightest channel where the glow starts.
-    static constexpr float kBloomStrength = 0.8f;
+    static constexpr float kBloomThreshold = 0.7f; // What the brightest channel has past this glows.
+    static constexpr float kBloomStrength = 0.6f;
     std::map<std::string, std::unique_ptr<rhi::Texture>> overlay_masks_; // Read once each; null if unreadable.
     // A ScreenFeedback overlay's $masktexture (effects/Obfuscate_overlay,
     // effects/Bloodshield_overlay), a .tth/.ttz pair as the game ships

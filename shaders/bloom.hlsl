@@ -37,11 +37,13 @@ float4 ps_main(VSOutput input) : SV_Target {
     const float2 t = pc.texel;
     if (pc.mode == 0) {
         // Half size: a 4 x 4 box of the frame through four bilinear taps,
-        // kept by how far its brightest channel is past the threshold.
+        // only what its brightest channel has past the threshold (the
+        // colour kept), so a light-coloured surface adds little and only
+        // what is near white glows.
         const float3 c = (at(uv + float2(-t.x, -t.y)) + at(uv + float2(t.x, -t.y)) + at(uv + float2(-t.x, t.y)) +
                           at(uv + float2(t.x, t.y))) * 0.25;
         const float m = max(c.r, max(c.g, c.b));
-        return float4(c * smoothstep(pc.threshold, 1.0, m), 1.0);
+        return float4(c * (max(m - pc.threshold, 0.0) / max(m, 1e-4)), 1.0);
     }
     if (pc.mode == 1) {
         // Down (half size): the middle and four diagonal half texels.
