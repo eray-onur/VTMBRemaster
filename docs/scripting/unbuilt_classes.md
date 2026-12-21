@@ -2,23 +2,18 @@
 
 These are the entity classes the Steam maps place that no OpenBL code handles yet. The list comes from the census of 2026-12-21: each map run a second in `openbl-cli sim`, its "classes without behaviour yet" line, each class then looked for in `src/`. All of them are registered in `vampire.dll` (each name has a factory there), so each does something in the original. What is written here comes from the maps' own keys and I/O, and from the factory and the files the class names. It is a starting point for each class's work, not a reading of its code; anything marked *lead* is unconfirmed.
 
-Built since the census: `trigger_electric_bugaloo`, the dance floors ([triggers.md](triggers.md#dance-floors)); `prop_destructable`, props that break by stages ([props.md](props.md#destructable-props-prop_destructable)); `inspection_node` and `inspection_brush`, the glints on things worth a look ([inspection.md](inspection.md)); `light_dynamic`, the moving lamps ([RENDERING.md](../RENDERING.md#moving-lights)); `logic_visibility_test`, whether someone sees someone, `trigger_checkvolume`, who is inside, and `trigger_autosave` ([triggers.md](triggers.md)).
+Built since the census: `trigger_electric_bugaloo`, the dance floors ([triggers.md](triggers.md#dance-floors)); `prop_destructable`, props that break by stages ([props.md](props.md#destructable-props-prop_destructable)); `inspection_node` and `inspection_brush`, the glints on things worth a look ([inspection.md](inspection.md)); `light_dynamic`, the moving lamps ([RENDERING.md](../RENDERING.md#moving-lights)); `logic_visibility_test`, whether someone sees someone, `trigger_checkvolume`, who is inside, `trigger_autosave`, and `game_text`, the info window ([triggers.md](triggers.md)).
 
 Counts are entities in the Steam install's 101 maps. "Inputs sent" are the inputs other entities' outputs send to them, by name.
 
 | Class | Entities | Maps | Its factory (`vampire.dll`, where it names the class) |
 |---|---|---|---|
-| [`game_text`](#game_text) | 3 | 2 | `0x1020e196` |
 | [`env_particle_hud`](#env_particle_hud) | 3 | 2 | `0x100fc4b4` |
 | [`prop_physics_contested`](#prop_physics_contested) | 3 | 2 | `0x1019298a` |
 | [`env_spark`](#env_spark) | 1 | 1 | `0x10103d1c` |
 | [`trigger_impact`](#trigger_impact) | 1 | 1 | `0x101cb076` |
 | [`game_ui`](#game_ui) | 1 | 1 | `0x10118ab8` |
 | [`env_floating_camera`](#env_floating_camera) | 1 | 1 | `0x10103696` |
-
-## `game_text`
-
-3 in 2 maps: `sm_pawnshop_1`'s `answering_machine_message` ("placeholder text: sound not recorded yet") and `message_part_2` ("return to bail bondsman"), and one in `sm_warehouse_1`. Keys: Source's `game_text` (`message`, `x`, `y`, `effect`, `color`, `color2`, `fadein`, `fadeout`, `holdtime`, `fxtime`, `channel`). Inputs sent: `DisplayWindow` (1), not Source's `Display`. Developer text: whether the shipped game shows it is to be found out.
 
 ## `env_particle_hud`
 

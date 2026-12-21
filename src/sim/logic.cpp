@@ -1445,6 +1445,40 @@ private:
     std::vector<EntityId> sources_, targets_;
 };
 
+// game_text (CGameText, vampire.dll; sm_warehouse_1's explosion_event_text,
+// the lever's "This lever will set off the explosion event", and two
+// sm_pawnshop_1 ones nothing sends to): Bloodlines' inputs put its
+// "message" in the player's info window (client.dll's CHudInfo) rather than
+// Source's HUD text. DisplayWindow (0x1020e4f0) sends the activator, if it
+// is the player, the "InfoCtrl" message (1, the text), and, with a
+// "holdtime" above 0, queues CloseWindow on itself that much later;
+// CloseWindow (0x1020e3c0) sends it (0): the window fades away. Its x, y,
+// colours, fades and channel are Source's HUD text's, which DisplayWindow
+// does not use. Source's Display (0x1020e3a0) no map sends.
+class GameText final : public Entity {
+public:
+    using Entity::Entity;
+    bool input(World& world, std::string_view name, std::string_view, EntityId activator, EntityId) override {
+        const bool display = iequals(name, "DisplayWindow");
+        if (!display && !iequals(name, "CloseWindow")) {
+            return false;
+        }
+        const Player* p = world.player();
+        if (!p || activator != p->id()) {
+            return true;
+        }
+        if (!display) {
+            world.info_window(false);
+            return true;
+        }
+        world.info_window(true, std::string(value("message")));
+        if (const double hold = number("holdtime"); hold > 0) {
+            world.queue_input("!self", "CloseWindow", {}, hold, activator, id());
+        }
+        return true;
+    }
+};
+
 void add_logic_classes(EntityClasses& classes) {
     classes["npc_maker"] = make<NpcMaker>();
     classes["npc_maker_zombie"] = make<NpcMaker>();
@@ -1462,6 +1496,7 @@ void add_logic_classes(EntityClasses& classes) {
     classes["logic_npc_condition"] = make<LogicNpcCondition>();
     classes["logic_squad_condition"] = make<LogicSquadCondition>();
     classes["logic_visibility_test"] = make<LogicVisibilityTest>();
+    classes["game_text"] = make<GameText>();
     classes["light"] = make<SwitchableLight>();
     classes["light_spot"] = make<SwitchableLight>();
 }

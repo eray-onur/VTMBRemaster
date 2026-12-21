@@ -113,3 +113,36 @@ TEST_CASE("trigger_autosave: the player walking in saves the game, once") {
     run.world->advance(0.1);
     CHECK_FALSE(run.world->take_autosave());
 }
+
+TEST_CASE("game_text: DisplayWindow opens the player's info window with its message, closed after its hold") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    MapRun run(*dir, "sm_warehouse_1");
+    sim::World& world = *run.world;
+    const sim::EntityId text = run.only("explosion_event_text");
+    world.take_info_windows();
+    // Not for anyone but the player.
+    world.fire_input(text, "DisplayWindow", {}, sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.01);
+    CHECK(world.take_info_windows().empty());
+    world.fire_input(text, "DisplayWindow", {}, world.player()->id(), sim::kNoEntity);
+    world.advance(0.01);
+    auto shown = world.take_info_windows();
+    REQUIRE(shown.size() == 1);
+    CHECK(shown[0].open);
+    CHECK(shown[0].text == "This lever will set off the explosion event");
+    // Its holdtime, 6 s: then closed.
+    for (int i = 0; i < 58; ++i) {
+        world.advance(0.1);
+    }
+    CHECK(world.take_info_windows().empty());
+    for (int i = 0; i < 4; ++i) {
+        world.advance(0.1);
+    }
+    shown = world.take_info_windows();
+    REQUIRE(shown.size() == 1);
+    CHECK_FALSE(shown[0].open);
+}

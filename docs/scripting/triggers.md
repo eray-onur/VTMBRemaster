@@ -125,6 +125,20 @@ The Bloodlines handler was not read; this is Source's.
 
 2 in the maps (`CTriggerSave`): `sm_pawnshop_1`'s and `sp_tutorial_1`'s `trig_autosave`. The player touching one removes it and saves the game: its Touch (`0x101c9810`) asks only that the toucher is the player, whatever the spawnflags (neither map sets any), then sends the engine's `autosave` command. It fires no outputs. In OpenBL the world asks for the save (`World::request_autosave`), and the viewer writes it as one of OpenBL's own saves, `autosave.oblsave`, beside the quick save, titled "Autosave". Only played runs write it; test runs (screenshots, captures) leave the folder alone. Code: `TriggerAutosave` in `src/sim/triggers.cpp`. Test: "trigger_autosave: …" in `tests/test_map_classes.cpp`.
 
+## Info window (`game_text`)
+
+3 in the maps (`CGameText`): `sm_warehouse_1`'s `explosion_event_text` ("This lever will set off the explosion event"), shown by a `trigger_multiple`'s `OnStartTouch` beside the lever, and two in `sm_pawnshop_1` that nothing sends to. Bloodlines' inputs put its `message` in the player's info window (`client.dll`'s `CHudInfo`) rather than Source's HUD text:
+- `DisplayWindow` (`0x1020e4f0`) sends the activator, if it is the player, the `InfoCtrl` message (1, then the text). With a `holdtime` above 0 it queues `CloseWindow` on itself that many seconds later.
+- `CloseWindow` (`0x1020e3c0`) sends it 0, and the window fades away.
+- Its `x`, `y`, colours, fades and channel belong to Source's HUD text, which these inputs do not use. No map sends Source's `Display` (`0x1020e3a0`).
+
+The window (`ui::InfoWindow`) is laid out as the message's case 1 lays it out (`0x10055d5a`, `0x10055c10`) and painted as its paint does (`0x10055a50`):
+- **Size and place:** 0.793 of the screen wide, and as tall as the text (wrapped at the width less 70) plus 70, centred on the screen, in screen pixels.
+- **Box:** black. Its alpha rises to 210 at 280 a second when opened, and falls back to 0 when closed, when the text is cleared.
+- **Text:** the scheme's `Trebuchet` by the screen's width (`Trebuchet_1280` …), (200, 200, 200) at the box's alpha plus 32. It sits 35 down, and (width − its width − 70) / 2 in, at least 35.
+
+*OpenBL's:* text wider than the box is drawn wrapped, line under line, as the box's height already allows; the original draws one line. The same window shows the computers' hacking notes in the original (the message's cases 3 to 6, `Hacking_Strings`), which OpenBL's computers do not send yet. Code: `GameText` in `src/sim/logic.cpp`, `World::info_window`, `ui::InfoWindow`. Test: "game_text: …" in `tests/test_map_classes.cpp`.
+
 ## Light patterns
 
 `SetPattern` on a `light` or `light_spot` (28 connections in 7 maps: the Ocean House's flames, the Fu Syndicate's lab) gives its switchable style a pattern: a letter of brightness every tenth of a second, `a` dark, `m` as lit, `z` just over twice as bright, round and round. A light's `pattern` key sets it from the start. Off is off whatever the pattern. Code: `World::light_pattern`, `light_style_value`.

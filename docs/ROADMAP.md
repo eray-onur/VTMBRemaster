@@ -181,7 +181,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Sight tests: `logic_visibility_test` (the clinic guard's warning, the Glaze bodyguard finding Ricky) ([scripting/triggers.md](scripting/triggers.md))
 - [x] Volume checks: `trigger_checkvolume` (the warehouse blast whites the screen of a player inside) ([scripting/triggers.md](scripting/triggers.md#checking-who-is-inside-trigger_checkvolume))
 - [x] Autosaves: `trigger_autosave` (the tutorial's and the pawnshop's), written as OpenBL's own save ([scripting/triggers.md](scripting/triggers.md#autosaves-trigger_autosave))
-- [ ] Map classes not built yet: `game_text` and six more ([scripting/unbuilt_classes.md](scripting/unbuilt_classes.md))
+- [x] The info window: `game_text`'s `DisplayWindow` and `CloseWindow`, `client.dll`'s `CHudInfo` box ([scripting/triggers.md](scripting/triggers.md#info-window-game_text))
+- [ ] Map classes not built yet: `env_particle_hud` and five more ([scripting/unbuilt_classes.md](scripting/unbuilt_classes.md))
 - [x] Player: the jump as `rules.txt` and `vampire.dll` make it (BaseJumpVelocity 185, kept while the button is held for JumpHoldTime 0.2 s: 28 units tapped, 65 held), checked on footage
 - [x] Player: water: the level by depth (wading steps of the water's material, no fall damage), swimming from the waist (along the view, up on jump, sinking idle, Source's water move with `vampire.dll`'s accelerate and friction) ([scripting/movement.md](scripting/movement.md#water))
 - [x] Player: moving brushes carry and push the player as Source's pushers do; a player pinned by one slips through it (hw_warrens_4's fan) ([scripting/movement.md](scripting/movement.md#moving-brushes))

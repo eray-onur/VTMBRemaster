@@ -104,6 +104,7 @@
 #include "openbl/ui/loading_screen.hpp"
 #include "openbl/ui/sign.hpp"
 #include "openbl/ui/terminal_screen.hpp"
+#include "openbl/ui/info_window.hpp"
 #include "openbl/ui/travel_map.hpp"
 #include "openbl/ui/main_menu.hpp"
 #include "openbl/ui/load_dialog.hpp"
@@ -11526,6 +11527,7 @@ int run(const Options& options) {
         // and the loading screen shown as a level loads (drawn for a frame,
         // then the next map is loaded).
         std::unique_ptr<ui::TravelMap> travel_map;
+        std::unique_ptr<ui::InfoWindow> info_window; // game_text's DisplayWindow.
         // A computer in use (docs/scripting/computers.md): its terminal and
         // the entity, until the player quits it.
         std::unique_ptr<ui::TerminalScreen> terminal_screen;
@@ -12014,6 +12016,7 @@ int run(const Options& options) {
             death_sign = std::make_unique<ui::Sign>(*ui_renderer);
             sign_window = std::make_unique<ui::Sign>(*ui_renderer);
             travel_map = std::make_unique<ui::TravelMap>(*ui_renderer);
+            info_window = std::make_unique<ui::InfoWindow>(*ui_renderer);
             terminal_screen = std::make_unique<ui::TerminalScreen>(*ui_renderer);
             loading_screen = std::make_unique<ui::LoadingScreen>(*ui_renderer);
             if (const auto data = gfs->read("vdata/system/loadingtips.txt")) {
@@ -14415,6 +14418,12 @@ int run(const Options& options) {
                 }
                 if (travel_map) {
                     travel_map->draw();
+                }
+                if (info_window) {
+                    for (sim::World::InfoWindowMessage& m : world.take_info_windows()) {
+                        info_window->message(m.open, std::move(m.text));
+                    }
+                    info_window->draw(time);
                 }
                 if (hotkeys_window) {
                     hotkeys_window->draw();

@@ -318,6 +318,15 @@ public:
     // whoever runs the world writes the autosave.
     void request_autosave() { autosave_ = true; }
     bool take_autosave() { return std::exchange(autosave_, false); }
+    // The player's info window (client.dll's CHudInfo, the server's
+    // "InfoCtrl" message): a game_text's DisplayWindow opens it with its
+    // text, CloseWindow fades it away (ui::InfoWindow draws it).
+    struct InfoWindowMessage {
+        bool open = false;
+        std::string text;
+    };
+    void info_window(bool open, std::string text = {}) { info_windows_.push_back({open, std::move(text)}); }
+    std::vector<InfoWindowMessage> take_info_windows() { return std::exchange(info_windows_, {}); }
     // A destination picked on it (client.dll's "worldmap_transition
     // <landmark> <trigger> <map>"): the trigger_changelevel named `trigger`
     // takes the player to `map` at `landmark`. False without that trigger.
@@ -1282,6 +1291,7 @@ private:
     std::optional<BarterRequest> barter_request_;
     std::optional<MapScreenRequest> map_screen_request_;
     bool autosave_ = false;
+    std::vector<InfoWindowMessage> info_windows_;
     struct CameraRole {
         EntityId track = kNoEntity; // A camera_track; the target's may be an NPC.
         double since = 0; // When it took the role.
