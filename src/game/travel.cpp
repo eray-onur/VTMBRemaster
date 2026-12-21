@@ -78,7 +78,9 @@ std::optional<LoadingTip> pick_loading_tip(const std::vector<LoadingTip>& tips, 
         }
     }
     if (fit.empty()) {
-        return std::nullopt;
+        // None for this story state: client.dll asks again for state 0
+        // (0x10151c9e).
+        return story_state != 0 ? pick_loading_tip(tips, 0, template_name, rng) : std::nullopt;
     }
     return *fit[std::uniform_int_distribution<std::size_t>(0, fit.size() - 1)(rng)];
 }

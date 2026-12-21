@@ -25,6 +25,8 @@ inline const UiColor kBright = UiColor::rgba8(255, 255, 255);  // BrightBaseText
 inline const UiColor kDim = UiColor::rgba8(150, 159, 142);     // DimBaseText.
 inline const UiColor kTitle = UiColor::rgba8(168, 9, 9);       // BloodNormal.
 inline const UiColor kHighlight = UiColor::rgba8(179, 172, 111); // The active tab, a set check box (footage).
+inline const UiColor kControlBg = UiColor::rgba8(57, 47, 37);     // ControlBG: a scroll bar's thumb.
+inline const UiColor kControlDarkBg = UiColor::rgba8(40, 30, 21); // ControlDarkBG: a scroll bar's track.
 inline const UiColor kField = UiColor::rgba8(32, 32, 32);      // Combo boxes, slider tracks (footage).
 
 inline bool inside(const UiRect& r, float x, float y) {

@@ -133,6 +133,16 @@ std::vector<SaveSummary> list_saves(const std::vector<std::filesystem::path>& di
     return out;
 }
 
+int compare_saves(const SaveSummary& a, const SaveSummary& b, SaveColumn column) {
+    if (column == SaveColumn::Stamp) {
+        return a.written > b.written ? -1 : a.written < b.written ? 1 : 0;
+    }
+    const std::string& x = column == SaveColumn::Name ? a.name : column == SaveColumn::Map ? a.map : a.elapsed;
+    const std::string& y = column == SaveColumn::Name ? b.name : column == SaveColumn::Map ? b.map : b.elapsed;
+    const std::string lx = lower(x), ly = lower(y);
+    return lx < ly ? -1 : lx > ly ? 1 : 0;
+}
+
 std::string elapsed_text(double seconds) {
     const long total = static_cast<long>(std::max(seconds, 0.0));
     char text[32];

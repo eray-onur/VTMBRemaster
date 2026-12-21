@@ -11071,6 +11071,7 @@ int run(const Options& options) {
         std::vector<game::LoadingTip> loading_tips;
         std::mt19937 tip_rng(std::random_device{}());
         bool loading_shown = false;
+        int new_game_frames = 0; // New Game's loading screen: frames left before the map loads.
         bool death_shown = false;
         double wall_clock = 0.0; // Seconds, for the sign's MinShowTime.
         auto player_dead = [&]() {
@@ -11379,6 +11380,19 @@ int run(const Options& options) {
             for (const std::string& line : session->scripts().take_console_commands()) {
                 run_console(line);
             }
+        };
+        // New Game from the menu: the loading screen first. No vloadtips
+        // comes with "map sp_genesisdevice_1", so client.dll's panel picks
+        // its own tip, for story state -6 and no clan (0x101674b2): the one
+        // tip of that state, "The World of Darkness...", as footage shows.
+        auto begin_new_game = [&]() {
+            if (!loading_screen) {
+                start_creation();
+                return;
+            }
+            loading_screen->open(game::pick_loading_tip(loading_tips, -6, "", tip_rng));
+            loading_screen->set_progress(0.5f);
+            new_game_frames = 2;
         };
         // What an answer decided: a clan (the sheet then shows it, its points
         // spent as the wizard spends them), or, at the end, the sheet as it is.
@@ -11859,6 +11873,7 @@ int run(const Options& options) {
                 if (load_open && !asking) {
                     main_menu->point(-1, -1);
                     load_dialog->type(typed, input.pressed(platform::Key::Backspace));
+                    load_dialog->point(mx, my, input.down(platform::MouseButton::Left));
                     if (input.wheel() != 0) {
                         load_dialog->scroll(input.wheel() > 0 ? -1 : 1);
                     }
@@ -11950,9 +11965,9 @@ int run(const Options& options) {
                     case B::NewGame:
                         if (session) {
                             ask("GameUI_ConfirmProgress", "Are you sure?\nAll progress since last save will be lost!",
-                                [&]() { start_creation(); });
+                                [&]() { begin_new_game(); });
                         } else {
-                            start_creation();
+                            begin_new_game();
                         }
                         break;
                     case B::Reload:
@@ -12653,6 +12668,10 @@ int run(const Options& options) {
             if (!typing && input.pressed(platform::Key::V)) {
                 scene->set_walking(!scene->walking(), camera);
             }
+            if (new_game_frames > 0 && --new_game_frames == 0) {
+                loading_screen->close();
+                start_creation();
+            }
             if (scene->map_changed() && loading_screen && !loading_shown) {
                 // A level change: first a frame of the loading screen, a tip
                 // for the story so far and the player's clan.
@@ -12921,7 +12940,7 @@ int run(const Options& options) {
             // within 512 units of the player. *OpenBL's:* farther NPCs are
             // looked at as often (the original's step grows with distance).
             resting_clock += dt;
-            if (resting_clock >= 0.03f) {
+            if (session && scene && resting_clock >= 0.03f) { // No game at the start menu.
                 resting_clock = 0.0f;
                 sim::World& w = session->world();
                 const std::vector<sim::EntityId>& npcs = w.ids_of<sim::Npc>();
@@ -13496,6 +13515,9 @@ int run(const Options& options) {
                 }
                 if (confirm_dialog) {
                     confirm_dialog->draw();
+                }
+                if (loading_screen && loading_screen->is_open()) {
+                    loading_screen->draw(); // New Game's, over the menu.
                 }
                 ui_renderer->draw(*cmd);
             } else if (creating && sheet) {

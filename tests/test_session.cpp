@@ -21,6 +21,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -323,7 +324,11 @@ TEST_CASE("Travel: the loading screen's tips") {
             break;
         }
     }
-    CHECK_FALSE(game::pick_loading_tip(tips, 9999, "Player_Brujah", rng));
+    // A story state with no tips of its own gets one of state 0's
+    // (client.dll 0x10151c9e).
+    const auto fallback = game::pick_loading_tip(tips, 9999, "Player_Brujah", rng);
+    REQUIRE(fallback);
+    CHECK(fallback->story_state == 0);
 }
 
 TEST_CASE("Level changes: using the White Cloud's door") {
@@ -626,6 +631,26 @@ TEST_CASE("Saves: OpenBL's own in the lists, their play time and file names") {
     CHECK(list[0].map == "Santa Monica (Haven)");
     CHECK(list[0].elapsed == "62:05");
     std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("Session: the save list's columns sort as gameui.dll's") {
+    using game::SaveColumn;
+    game::SaveSummary old_one, new_one;
+    old_one.name = "quick Save";
+    old_one.map = "Santa Monica (Haven)";
+    old_one.elapsed = "125:00";
+    old_one.written = std::filesystem::file_time_type::clock::now() - std::chrono::hours(2);
+    new_one.name = "Auto Save";
+    new_one.map = "santa monica (haven)";
+    new_one.elapsed = "07:05";
+    new_one.written = std::filesystem::file_time_type::clock::now();
+    // The time stamp: the newer first (0x10017e10).
+    CHECK(game::compare_saves(new_one, old_one, SaveColumn::Stamp) < 0);
+    CHECK(game::compare_saves(old_one, new_one, SaveColumn::Stamp) > 0);
+    // The rest as text, case ignored (stricmp): "07:05" before "125:00".
+    CHECK(game::compare_saves(new_one, old_one, SaveColumn::Name) < 0);
+    CHECK(game::compare_saves(new_one, old_one, SaveColumn::Map) == 0);
+    CHECK(game::compare_saves(old_one, new_one, SaveColumn::Elapsed) > 0);
 }
 
 TEST_CASE("Session: loading the original's saves") {

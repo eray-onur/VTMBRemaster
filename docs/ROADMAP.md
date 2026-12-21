@@ -378,8 +378,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Dialogue: NPCs walking up to start a conversation, `PlayDialogFile` (the NPC's voice outside a conversation, its mouth moving) ([formats/dialogue.md](formats/dialogue.md#talkers-inputs-and-outputs))
 - [x] Dialogue: replies fading in at the original's rates, apart from the history ([UI.md](UI.md#replies-fading-in)). No mouse selection: the original picks replies by number only. (`DialogDiscipline` is called by nothing shipped; the discipline replies' conditions and fonts are done.)
 - [x] Dialogue: faces of NPCs not talked to: every `npc_V*` keeps its disposition's face from the level's start, or its AI state's (Anger in a fight or alert, Fear fleeing); NPCs blink only within 512 units of the player ([ANIMATION.md](ANIMATION.md#faces))
-- [ ] UI screens: inventory, character sheet, journal, menus
-- [ ] Input bindings, audio
+- [x] UI screens: inventory, character sheet, journal, menus ([UI.md](UI.md)); the last of them: the load and save lists' sorting and scroll bar thumb, the new save's row, New Game's loading screen
+- [x] Input bindings, audio: every command `client.dll` binds ([UI.md](UI.md#options)), the sound options and the mixer ([AUDIO.md](AUDIO.md))
 
 ## Phase 3: single-player parity
 

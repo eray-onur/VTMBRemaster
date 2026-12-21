@@ -47,7 +47,8 @@ struct LoadingTip {
 };
 std::vector<LoadingTip> parse_loading_tips(const formats::KvDocument& doc);
 // A tip for the story state and the player's template, picked at random
-// among those that fit; nothing if none does.
+// among those that fit; if none does, one for story state 0 (client.dll
+// 0x10151c9e); nothing if none of those fits either.
 std::optional<LoadingTip> pick_loading_tip(const std::vector<LoadingTip>& tips, int story_state,
                                            std::string_view template_name, std::mt19937& rng);
 

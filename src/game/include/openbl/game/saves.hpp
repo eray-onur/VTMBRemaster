@@ -34,6 +34,14 @@ std::vector<SaveSummary> list_saves(const std::filesystem::path& dir,
 std::vector<SaveSummary> list_saves(const std::vector<std::filesystem::path>& dirs,
                                     const std::map<std::string, std::string>& titles);
 
+// The load and save menus' columns, in their order.
+enum class SaveColumn { Name, Map, Elapsed, Stamp };
+// Two saves in a column's order, ascending (gameui.dll's list): negative
+// when `a` comes first. The time stamp is the save list's own sort function
+// (0x10017e10): the newer file first. The others are vgui's default, their
+// text without case (0x1002cf10, stricmp).
+int compare_saves(const SaveSummary& a, const SaveSummary& b, SaveColumn column);
+
 // A play time as the lists show it, minutes and seconds as Source writes a
 // save's comment: "07:05", "125:00".
 std::string elapsed_text(double seconds);
