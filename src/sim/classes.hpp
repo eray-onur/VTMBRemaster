@@ -35,6 +35,7 @@ void add_sign_classes(EntityClasses& classes);     // signs.cpp
 void add_npc_camera_classes(EntityClasses& classes); // npc_camera.cpp
 void add_security_camera_classes(EntityClasses& classes); // security_camera.cpp
 void add_breakable_surf_classes(EntityClasses& classes); // breakable_surf.cpp
+void add_light_classes(EntityClasses& classes);    // light_dynamic.cpp
 // A breakable prop broken (PropBreakableCreateAll, props.cpp): the gibs its
 // model's .phy lists, `breaker` the one that broke it.
 void spawn_prop_gibs(World& world, const Entity& prop, EntityId breaker);

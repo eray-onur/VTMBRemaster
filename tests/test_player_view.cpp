@@ -510,7 +510,30 @@ TEST_CASE("Dynamic lights: decaying, dying, the nearest four, packed") {
     CHECK(packed[2] == doctest::Approx(30));
     CHECK(packed[3] == doctest::Approx(64));
     CHECK(packed[4] == doctest::Approx(2));
-    CHECK(packed[11] == 0); // The second slot unused: radius 0.
+    CHECK(packed[7] == 0); // It lights the world and the models.
+    CHECK(packed[8] == doctest::Approx(0)); // Its direction (+x) turned too.
+    CHECK(packed[9] == doctest::Approx(-1));
+    CHECK(packed[13] == doctest::Approx(-2)); // No cone.
+    CHECK(packed[render::kDynamicLightFloats + 3] == 0); // The second slot unused: radius 0.
+
+    // A light_dynamic's spot: on the models only, within its cones.
+    render::DynamicLight spot;
+    spot.radius = 120;
+    spot.world = false;
+    spot.direction = {0, 0, -1};
+    spot.cos_inner = 0.9f;
+    spot.cos_outer = 0.8f;
+    render::DynamicLights made;
+    made.add(spot, 0.1f, 0.0f, render::kLightDynamicKey);
+    made.add(spot, 0.1f, 0.05f, render::kLightDynamicKey); // Remade: its key's place.
+    const auto lit = made.at(0.06f, {0, 0, 0});
+    REQUIRE(lit.size() == 1);
+    const auto spot_packed = render::pack_dynamic_lights(&lit, 1.0f);
+    CHECK(spot_packed[7] == 1); // Not the world.
+    CHECK(spot_packed[10] == doctest::Approx(-1));
+    CHECK(spot_packed[12] == doctest::Approx(0.9f));
+    CHECK(spot_packed[13] == doctest::Approx(0.8f));
+    CHECK(made.at(0.2f, {0, 0, 0}).empty()); // Not remade: gone.
 }
 
 TEST_CASE("Weapon stances: vampire.dll's tables, in order, then the player's translation") {

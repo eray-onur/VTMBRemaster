@@ -2,13 +2,12 @@
 
 These are the entity classes the Steam maps place that no OpenBL code handles yet. The list comes from the census of 2026-12-21: each map run a second in `openbl-cli sim`, its "classes without behaviour yet" line, each class then looked for in `src/`. All of them are registered in `vampire.dll` (each name has a factory there), so each does something in the original. What is written here comes from the maps' own keys and I/O, and from the factory and the files the class names. It is a starting point for each class's work, not a reading of its code; anything marked *lead* is unconfirmed.
 
-Built since the census: `trigger_electric_bugaloo`, the dance floors ([triggers.md](triggers.md#dance-floors)); `prop_destructable`, props that break by stages ([props.md](props.md#destructable-props-prop_destructable)); `inspection_node` and `inspection_brush`, the glints on things worth a look ([inspection.md](inspection.md)).
+Built since the census: `trigger_electric_bugaloo`, the dance floors ([triggers.md](triggers.md#dance-floors)); `prop_destructable`, props that break by stages ([props.md](props.md#destructable-props-prop_destructable)); `inspection_node` and `inspection_brush`, the glints on things worth a look ([inspection.md](inspection.md)); `light_dynamic`, the moving lamps ([RENDERING.md](../RENDERING.md#moving-lights)).
 
 Counts are entities in the Steam install's 101 maps. "Inputs sent" are the inputs other entities' outputs send to them, by name.
 
 | Class | Entities | Maps | Its factory (`vampire.dll`, where it names the class) |
 |---|---|---|---|
-| [`light_dynamic`](#light_dynamic) | 34 | 8 | `0x10056416` |
 | [`game_text`](#game_text) | 3 | 2 | `0x1020e196` |
 | [`env_particle_hud`](#env_particle_hud) | 3 | 2 | `0x100fc4b4` |
 | [`prop_physics_contested`](#prop_physics_contested) | 3 | 2 | `0x1019298a` |
@@ -19,10 +18,6 @@ Counts are entities in the Steam install's 101 maps. "Inputs sent" are the input
 | [`trigger_checkvolume`](#trigger_checkvolume) | 1 | 1 | `0x101cb785` |
 | [`game_ui`](#game_ui) | 1 | 1 | `0x10118ab8` |
 | [`env_floating_camera`](#env_floating_camera) | 1 | 1 | `0x10103696` |
-
-## `light_dynamic`
-
-34 in 8 maps: spotlights that move with what they are parented to (33 have `parentname`). Examples: the elevator lights of `ch_dragon_1` and the Ventrue tower, `sm_oceanhouse_1`, `hw_warrens_3`, `sm_warehouse_1`. Keys: `_light` (colour and brightness), `brightness`, `distance`, `_inner_cone`, `_cone`, `spotlight_radius`, `pitch`, `style` (19), `target` (2), `spawnflags` (11). No I/O. A renderer feature: a moving light the baked lighting does not hold.
 
 ## `game_text`
 

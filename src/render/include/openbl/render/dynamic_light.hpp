@@ -20,12 +20,25 @@ struct DynamicLight {
     std::array<float, 3> origin{};
     std::array<float, 3> color{}; // Linear: the colour's bytes / 255, times 2 ^ its exponent.
     float radius = 0;
+    // What it lights (the engine's DLIGHT_NO_WORLD_ILLUMINATION, 1, and
+    // DLIGHT_NO_MODEL_ILLUMINATION, 2): the world's faces, the models.
+    bool world = true;
+    bool model = true;
+    // A spot, on the models (a light_dynamic's: the engine makes a dlight
+    // with an outer cone a spot light of the models, engine.dll 0x200ab8ff):
+    // the way it points (unit) and the cosines of half its inner and outer
+    // cones; at cos_outer -2, none (all round).
+    std::array<float, 3> direction{1, 0, 0};
+    float cos_inner = -2.0f;
+    float cos_outer = -2.0f;
 };
 
 // The most a frame lights with (the nearest to the eye first).
 constexpr std::size_t kMaxDynamicLights = 4;
-// Shader data per light: 2 float4 (position and radius; colour).
-constexpr std::size_t kDynamicLightFloats = 8;
+// Shader data per light: 4 float4 (position and radius; colour and what it
+// does not light, 1 the world and 2 the models; the spot's direction; the
+// cosines of its inner and outer cones).
+constexpr std::size_t kDynamicLightFloats = 16;
 // The keys the original's client makes its lights with: te->DynamicLight's
 // one key (client.dll 0x10036163), so each takes the last one's place; a
 // muzzle flash's, its shooter's entity number plus this (0x10093421).
@@ -34,6 +47,10 @@ constexpr int kMuzzleFlashLightKey = 0x40000000;
 // OpenBL's own: a burning projectile's (the flaming crossbow's bolt), its
 // number's low bits plus this.
 constexpr int kProjectileLightKey = 0x20000000;
+// A light_dynamic's two (client.dll 0x100ae0ba: its entity index; its
+// spot's, minus that, 0x100ae232): OpenBL's, its entity id times two plus
+// this, and one more for the spot.
+constexpr int kLightDynamicKey = 0x08000000;
 
 // Packs the lights for a shader (unused slots: radius 0), positions made
 // relative to `origin` and turned by the rows of `rotation` (world to model
@@ -53,8 +70,13 @@ pack_dynamic_lights(const std::vector<DynamicLight>* lights, float scale,
         for (int k = 0; k < 3; ++k) {
             r[k] = rotation[k][0] * d[0] + rotation[k][1] * d[1] + rotation[k][2] * d[2];
             r[4 + k] = l.color[k] * scale;
+            r[8 + k] = rotation[k][0] * l.direction[0] + rotation[k][1] * l.direction[1] +
+                       rotation[k][2] * l.direction[2];
         }
         r[3] = l.radius;
+        r[7] = static_cast<float>((l.world ? 0 : 1) + (l.model ? 0 : 2));
+        r[12] = l.cos_inner;
+        r[13] = l.cos_outer;
     }
     return out;
 }
@@ -72,13 +94,32 @@ public:
             std::erase_if(lights_, [&](const Made& m) { return m.key == key; });
         }
         const float scale = std::ldexp(1.0f / 255.0f, exponent);
-        lights_.push_back({{origin, {r * scale, g * scale, b * scale}, radius}, now, now + seconds, decay, key});
+        DynamicLight light;
+        light.origin = origin;
+        light.color = {r * scale, g * scale, b * scale};
+        light.radius = radius;
+        lights_.push_back({light, now, now + seconds, decay, key});
     }
+    // A light made whole (a light_dynamic's, remade each frame while it is
+    // on): it lasts `seconds`, taking the place of the one with its key.
+    void add(const DynamicLight& light, float seconds, float now, int key) {
+        std::erase_if(lights_, [&](const Made& m) { return m.key == key; });
+        lights_.push_back({light, now, now + seconds, 0.0f, key});
+    }
+    // Which lights a list is for: all, those that light the world's faces,
+    // those that light the models. *OpenBL's:* the shaders take four, so the
+    // world and the models each take the four nearest of their own (an
+    // elevator's lamps, lighting the models where they hang, would
+    // otherwise leave out their pools on the floor).
+    enum class Lit { Any, World, Models };
     // Those alive at `now`, nearest `eye` first, their radii decayed.
-    std::vector<DynamicLight> at(float now, const std::array<float, 3>& eye) {
+    std::vector<DynamicLight> at(float now, const std::array<float, 3>& eye, Lit lit = Lit::Any) {
         std::erase_if(lights_, [&](const Made& m) { return now >= m.dies || m.light.radius - m.decay * (now - m.made) <= 0; });
         std::vector<DynamicLight> out;
         for (const Made& m : lights_) {
+            if ((lit == Lit::World && !m.light.world) || (lit == Lit::Models && !m.light.model)) {
+                continue;
+            }
             DynamicLight l = m.light;
             l.radius -= m.decay * (now - m.made);
             out.push_back(l);

@@ -487,6 +487,28 @@ How each thing takes a light, as `engine.dll` has it. Each light's minlight, the
 - On the world, a light is worked out at each luxel and blended between them as the lightmap's filtering blends its texels, so its edge is soft over a luxel as the original's is (OpenBL finds the four luxels around a pixel from its lightmap and world derivatives). It joins the luxels' light before the night vision and the lightmap's 8-bit ceiling (2^2.2), so one past the ceiling whitens the face as a bright lightmap does. (The original clamps each luxel before the filtering; OpenBL clamps the blend.)
 - **Props and characters** (`0x200ab7e0`): a point light whose quadratic attenuation is 1 / (radius² × minlight), minlight at least 20/256, lit as their local lights are: divided by the attenuation, at most 1, and by how much the normal faces it. Props take it in the world through their instance rows, characters in model space beside their two local lights; nothing beyond the radius.
 
+### Moving lights
+
+`light_dynamic` (34 in 8 maps: the lamps of the `ch_dragon_1` and Ventrue tower elevators, the Ocean House, the warrens, the warehouse) is Source's `CDynamicLight` (`vampire.dll` factory `0x10056416`; code: `openbl/sim/light_dynamic.hpp`, the viewer's `update_moving_lights`). Its keys, as the server reads them:
+- `_light`: the colour's bytes (`0x100568d7`; a fourth value is not read).
+- `brightness`: the exponent, an int the client keeps as a signed byte. The maps' 100 and 75 make the colour × 2^100 and 2^75, and `la_ventruetower_1`'s "205 219 233 5" reads 205, which is −51: dark.
+- `distance` (its radius), `_inner_cone` and `_cone` (degrees across), `spotlight_radius`, `style`.
+- `pitch`: when not 0, the angles' pitch becomes minus it (`0x1005694d`), so −90 points down.
+- `spawnflags`: 1 lights no world faces, 2 no models.
+- `target` is not read: no think aims it.
+
+It starts on (`0x10056b19`). `TurnOff` sets its flags to 3, so it lights nothing; `TurnOn` gives its spawnflags back; `Toggle` switches between the two. It goes with what it is parented to.
+
+Each think, `client.dll`'s `C_DynamicLight::ClientThink` (`0x100ae070`) makes two dlights:
+- **A light at its place**, unless it lights no models: its radius, its colour and exponent. When it is a spot (`_cone` over 0) it does not light the world. The engine then makes it a spot light of the models, along its forward, full within half its inner cone and fading out to half its outer one (`engine.dll` `0x200ab8ff`).
+- **A pool where it points**, for a spot that lights the world. Its forward is traced as far as its radius against the world (`MASK_NPCWORLDSTATIC`, `0x100ae336`). Where that meets something, it makes a light on the world only, of `spotlight_radius`, its colour × (1 − how far along)² (`0x100ae3cf`). If the trace meets nothing, there is none.
+
+At ×2^100 the elevators' pools pass the lightmap's ceiling all the way out to their radius, so the cab's floor and walls are lit full.
+
+**Where OpenBL differs** (each one is *OpenBL's*):
+- The exponent is held to 20: white all the same, and finite.
+- The world and the models each take the four lights nearest the eye that light them, rather than four in all. Otherwise a lamp's light on the models, nearer the eye, would leave out its own pool on the floor.
+
 ### Muzzle flash light
 
 A gun's shot (the player's, an NPC's, a scripted gunman's) lights what is around it for 0.05 s. The weapon's fire marks its owner `EF_MUZZLEFLASH` (`vampire.dll` `0x10238890`) unless the gun's `muzzleflash_particle` is given empty (the crossbows', the throwing star's; one not given is `MuzzleFlash_Emitter`). The owner's model then makes a light at its first attachment (`C_BaseAnimating::DoAnimationEvents`, `client.dll` `0x100933d1`): (255, 192, 64), exponent 10, radius 100 losing 2000 a second, keyed by the shooter. The player's goes to its view model in first person (`0x100a74d0`), whose first attachment is the muzzle. A character's first attachment is its mouth, so an NPC's flash (and the player's in third person) lights from the head, as the original's does. At exponent 10 the light passes the lightmap's ceiling well inside its radius: walls and bodies near a shot flash almost white, orange at its edge. None without Combat Effects (`0x100933df`, as for `te->DynamicLight`, `0x10036142`). OpenBL makes the light the frame after the shot, where the model is then posed. The original's ricochet light (`CEffectsClient::Ricochet`, `0x10044730`, gated by `muzzleflash_light` too) is not made.

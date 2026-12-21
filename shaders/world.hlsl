@@ -72,7 +72,7 @@ struct VSOutput {
 
 // Brightness of each of the 64 light styles (4 per element), the fog (2
 // elements; see color.hlsli), the eye position (its w: the night vision,
-// docs/RENDERING.md#night-vision), the dynamic lights (4 x 2
+// docs/RENDERING.md#night-vision), the dynamic lights (4 x 4
 // elements; dynamic_world_light in color.hlsli, add_bumped_dynamic_lights),
 // then the material params
 // table: 8 elements per row (MaterialParams: texture transform u and v rows,
@@ -82,7 +82,7 @@ struct VSOutput {
 static const uint kFogStart = 16;
 static const uint kEye = 18;
 static const uint kDynamicLights = 19;
-static const uint kParamsStart = 27;
+static const uint kParamsStart = 35;
 
 float style_value(uint style) {
     return style_values[style >> 2][style & 3];
@@ -194,8 +194,8 @@ void add_bumped_dynamic_lights(Luxels lux, float3 s, float3 t, float3 n, inout f
                                inout float3 direction[3]) {
     [unroll] for (uint k = 0; k < 4; ++k) {
         [unroll] for (uint d = 0; d < 4; ++d) {
-            const float4 r0 = style_values[kDynamicLights + d * 2];
-            if (r0.w <= 0.0) {
+            const float4 r0 = style_values[kDynamicLights + d * 4];
+            if (r0.w <= 0.0 || ((uint)style_values[kDynamicLights + d * 4 + 1].w & 1u) != 0u) {
                 continue;
             }
             const float3 to_light = r0.xyz - lux.at[k];
@@ -212,7 +212,7 @@ void add_bumped_dynamic_lights(Luxels lux, float3 s, float3 t, float3 n, inout f
                 continue;
             }
             const float3 lit =
-                style_values[kDynamicLights + d * 2 + 1].rgb * (2.0 * (1.0 - distance / reach) * lux.weight[k]);
+                style_values[kDynamicLights + d * 4 + 1].rgb * (2.0 * (1.0 - distance / reach) * lux.weight[k]);
             flat_light += lit;
             const float3 l = to_light * rsqrt(max(dot(to_light, to_light), 1e-6));
             const float3 facing = float3(dot(l, s), dot(l, t), dot(l, n));
@@ -316,8 +316,8 @@ float4 ps_main(VSOutput input) : SV_Target {
                 const Luxels lux = luxels_around(input.world, lm, lm_dx, lm_dy, world_dx, world_dy);
                 [unroll] for (uint k = 0; k < 4; ++k) {
                     [unroll] for (uint d = 0; d < 4; ++d) {
-                        light += lux.weight[k] * dynamic_world_light(style_values[kDynamicLights + d * 2],
-                                                                     style_values[kDynamicLights + d * 2 + 1], lux.at[k]);
+                        light += lux.weight[k] * dynamic_world_light(style_values[kDynamicLights + d * 4],
+                                                                     style_values[kDynamicLights + d * 4 + 1], lux.at[k]);
                     }
                 }
             }

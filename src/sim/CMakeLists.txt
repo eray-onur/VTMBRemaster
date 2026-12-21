@@ -15,6 +15,7 @@ add_library(openbl_sim
     effects.cpp
     entity.cpp
     env_particle.cpp
+    light_dynamic.cpp
     feeding.cpp
     filters.cpp
     logic.cpp

@@ -898,7 +898,7 @@ std::size_t PropRenderer::build_shader_data(const PropDrawSettings& settings) {
     static const std::vector<MaterialParams> kDefaults{MaterialParams{}};
     const std::vector<MaterialParams>& params = settings.material_params ? *settings.material_params : kDefaults;
     // Shader data: the fog (2 float4), the eye (w: where the instance blocks
-    // start), the dynamic lights (8 float4), the material params table, then a block per instance drawn in
+    // start), the dynamic lights (16 float4), the material params table, then a block per instance drawn in
     // this pass while room is left: its local lights (8 float4) and its
     // model-to-world rows (3 float4).
     constexpr std::size_t kHeadFloats = 12 + kMaxDynamicLights * kDynamicLightFloats;

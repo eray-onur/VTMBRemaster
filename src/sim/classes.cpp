@@ -25,6 +25,7 @@ const EntityClasses& entity_classes() {
         add_npc_camera_classes(c);
         add_security_camera_classes(c);
         add_breakable_surf_classes(c);
+        add_light_classes(c);
         return c;
     }();
     return classes;

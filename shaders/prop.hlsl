@@ -44,7 +44,7 @@ static const uint kFadeShift = 24;      // 8 bits: 255 - the static prop fade's 
 [[vk::binding(0, 1)]] StructuredBuffer<float4> material_params;
 static const uint kEye = 2;
 static const uint kDynamicLights = 3;
-static const uint kParamsStart = 11;
+static const uint kParamsStart = 19;
 static const uint kBlockSize = 11;
 
 float4 material_param(uint k) {
@@ -113,8 +113,10 @@ float3 model_light(float3 position, float3 n) {
         const float3 world = mul(m, float4(position, 1.0));
         const float3 world_n = normalize(mul(m, float4(n, 0.0)));
         [unroll] for (uint d = 0; d < 4; ++d) {
-            light += dynamic_model_light(material_params[kDynamicLights + d * 2],
-                                         material_params[kDynamicLights + d * 2 + 1], world, world_n);
+            light += dynamic_model_light(material_params[kDynamicLights + d * 4],
+                                         material_params[kDynamicLights + d * 4 + 1],
+                                         material_params[kDynamicLights + d * 4 + 2],
+                                         material_params[kDynamicLights + d * 4 + 3], world, world_n);
         }
     }
     return light;

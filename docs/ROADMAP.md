@@ -177,7 +177,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Dance floors: `trigger_electric_bugaloo` (the Asylum, the Asp Hole, Confession): use dances, five minutes give a point of Humanity once ([scripting/triggers.md](scripting/triggers.md#dance-floors))
 - [x] Props that break by stages: `prop_destructable` (the cemetery's gates, Zhao's crates, the Fu lab's coils, panels and tanks) ([scripting/props.md](scripting/props.md#destructable-props-prop_destructable))
 - [x] Inspection glints: `inspection_node`, `inspection_brush` and the items' own, by the player's Inspection and distance, a Malkavian's Insight stars ([scripting/inspection.md](scripting/inspection.md))
-- [ ] Map classes not built yet: `light_dynamic` and eleven more ([scripting/unbuilt_classes.md](scripting/unbuilt_classes.md))
+- [x] Moving lights: `light_dynamic`, a light at the lamp and its pool where it points, spots on the models ([RENDERING.md](RENDERING.md#moving-lights))
+- [ ] Map classes not built yet: `game_text` and ten more ([scripting/unbuilt_classes.md](scripting/unbuilt_classes.md))
 - [x] Player: the jump as `rules.txt` and `vampire.dll` make it (BaseJumpVelocity 185, kept while the button is held for JumpHoldTime 0.2 s: 28 units tapped, 65 held), checked on footage
 - [x] Player: water: the level by depth (wading steps of the water's material, no fall damage), swimming from the waist (along the view, up on jump, sinking idle, Source's water move with `vampire.dll`'s accelerate and friction) ([scripting/movement.md](scripting/movement.md#water))
 - [x] Player: moving brushes carry and push the player as Source's pushers do; a player pinned by one slips through it (hw_warrens_4's fan) ([scripting/movement.md](scripting/movement.md#moving-brushes))

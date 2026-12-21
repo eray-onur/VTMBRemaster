@@ -128,7 +128,7 @@ float3 local_light(float4 r0, float4 r1, float4 r2, float4 r3, float3 position, 
 // colour x min(2, minlight x radius^2 / d^2), its minlight 1/256 (the least
 // it takes; the game's lights set none), and the colour where d is 0.
 float3 dynamic_world_light(float4 r0, float4 r1, float3 position) {
-    if (r0.w <= 0.0) {
+    if (r0.w <= 0.0 || ((uint)r1.w & 1u) != 0u) { // None, or not on the world (r1.w: 1).
         return float3(0, 0, 0);
     }
     const float3 to_light = r0.xyz - position;
@@ -145,9 +145,11 @@ float3 dynamic_world_light(float4 r0, float4 r1, float3 position) {
 // quadratic attenuation is 1 / (radius^2 x minlight), its minlight 20/256
 // (the least it takes), lit as a local light is (local_light: divided by the
 // attenuation, at most 1; by how much the normal faces it), nothing beyond
-// the radius (the light's range).
-float3 dynamic_model_light(float4 r0, float4 r1, float3 position, float3 n) {
-    if (r0.w <= 0.0) {
+// the radius (the light's range). A spot (cone.y, the cosine of half its
+// outer cone, over -2; a light_dynamic's) lights only within its cone along
+// spot.xyz, fully within the inner one (cone.x), fading between the two.
+float3 dynamic_model_light(float4 r0, float4 r1, float4 spot, float4 cone, float3 position, float3 n) {
+    if (r0.w <= 0.0 || ((uint)r1.w & 2u) != 0u) { // None, or not on the models (r1.w: 2).
         return float3(0, 0, 0);
     }
     float3 to_light = r0.xyz - position;
@@ -157,7 +159,10 @@ float3 dynamic_model_light(float4 r0, float4 r1, float3 position, float3 n) {
         return float3(0, 0, 0);
     }
     to_light /= max(sqrt(d2), 1e-3);
-    const float scale = 1.0 / max(max(d2, 1.0) / (r2 * (20.0 / 256.0)), 1.0);
+    float scale = 1.0 / max(max(d2, 1.0) / (r2 * (20.0 / 256.0)), 1.0);
+    if (cone.y > -1.5) {
+        scale *= saturate((dot(spot.xyz, -to_light) - cone.y) / max(cone.x - cone.y, 1e-4));
+    }
     return r1.rgb * scale * max(dot(n, to_light), 0.0);
 }
 

@@ -60,6 +60,7 @@
 #include "openbl/sim/breakable_surf.hpp"
 #include "openbl/sim/beam.hpp"
 #include "openbl/sim/env_particle.hpp"
+#include "openbl/sim/light_dynamic.hpp"
 #include "openbl/game/choreo_scenes.hpp"
 #include "openbl/game/npc_patrols.hpp"
 #include "openbl/game/scripted_sequences.hpp"
@@ -3481,7 +3482,10 @@ public:
         }
         particles_->update(time, {viewpoint.x, viewpoint.y, viewpoint.z});
         update_glass(time, {viewpoint.x, viewpoint.y, viewpoint.z});
-        frame_lights_ = dynamic_lights_.at(time, {viewpoint.x, viewpoint.y, viewpoint.z});
+        update_moving_lights(time);
+        frame_lights_ = dynamic_lights_.at(time, {viewpoint.x, viewpoint.y, viewpoint.z}, render::DynamicLights::Lit::World);
+        frame_model_lights_ =
+            dynamic_lights_.at(time, {viewpoint.x, viewpoint.y, viewpoint.z}, render::DynamicLights::Lit::Models);
         // The static props' fade follows the main camera in every view, as in the original.
         if (props_ && prop_fade_) {
             props_->update_fades({viewpoint.x, viewpoint.y, viewpoint.z});
@@ -3948,11 +3952,11 @@ private:
         settings_.visibility = view_visibility({pvs_eye.x, pvs_eye.y, pvs_eye.z}, m);
         prop_settings.visibility = settings_.visibility;
         settings_.dynamic_lights = &frame_lights_;
-        prop_settings.dynamic_lights = &frame_lights_;
+        prop_settings.dynamic_lights = &frame_model_lights_;
         render::CharacterDrawSettings character_settings{settings_.light_scale, settings_.fullbright,
                                                          &materials_->params()};
         character_settings.visibility = settings_.visibility;
-        character_settings.dynamic_lights = &frame_lights_;
+        character_settings.dynamic_lights = &frame_model_lights_;
         character_settings.fog = fog;
         character_settings.eye = {eye.x, eye.y, eye.z};
         character_settings.envmaps = settings_.envmaps;
@@ -5085,7 +5089,8 @@ private:
         std::string item;
     };
     std::vector<MuzzleShot> muzzle_shots_;
-    std::vector<render::DynamicLight> frame_lights_; // Alive this frame.
+    std::vector<render::DynamicLight> frame_lights_;       // Alive this frame, lighting the world.
+    std::vector<render::DynamicLight> frame_model_lights_; // And lighting the models.
     // The characters' animation events this frame (docs/formats/models.md#events):
     // particle emitters at their bones, ornaments in their hands, sounds.
     void handle_anim_events(float time) {
@@ -5495,6 +5500,67 @@ private:
                 place_effect(*sp.fx);
             } else if (removed) {
                 scripted_particles_.erase(found);
+            }
+        }
+    }
+    // The light_dynamics (docs/RENDERING.md#moving-lights), as client.dll's
+    // C_DynamicLight::ClientThink (0x100ae070) makes its dlights each think:
+    // unless it lights no models (flags 2), one at its place of its radius,
+    // on the models only when it is a spot (an outer cone: then within its
+    // cones along its forward); and a spot that lights the world (not flags
+    // 1) another where its forward, traced as far as its radius against the
+    // world (MASK_NPCWORLDSTATIC, 0x100ae336), meets something: of its
+    // spotlight_radius, on the world only, its colour times (1 - how far
+    // along) squared (0x100ae3cf). *OpenBL's:* the colour's exponent held
+    // to 20 (the maps' brightness 75 and 100 would be 2^75 and 2^100: white
+    // all the same, and finite).
+    void update_moving_lights(float time) {
+        if (!simulation_) {
+            return;
+        }
+        const std::vector<sim::EntityId>& lights = simulation_->ids_of<sim::LightDynamic>();
+        for (std::size_t i = 0; i < lights.size(); ++i) {
+            const auto* l = static_cast<const sim::LightDynamic*>(simulation_->entity(lights[i]));
+            if (l->removed() || l->hidden() || !l->on()) {
+                continue; // Its lights die as their time runs out.
+            }
+            const int flags = l->flags();
+            const float scale = std::ldexp(1.0f / 255.0f, std::min(l->exponent(), 20));
+            const std::array<float, 3> colour{l->colour()[0] * scale, l->colour()[1] * scale, l->colour()[2] * scale};
+            const auto [at, forward] = l->beam(*simulation_, true);
+            const bool spot = l->outer_cone() > 0.0f;
+            const int key = render::kLightDynamicKey + static_cast<int>(l->id()) * 2;
+            constexpr float kLasts = 0.1f; // Remade every frame while it is on.
+            if ((flags & 2) == 0) {
+                render::DynamicLight d;
+                d.origin = {at[0], at[1], at[2]};
+                d.color = colour;
+                d.radius = l->radius();
+                d.world = (flags & 1) == 0 && !spot;
+                d.direction = {forward[0], forward[1], forward[2]};
+                if (spot) {
+                    constexpr float kHalf = 3.14159265f / 360.0f;
+                    d.cos_inner = std::cos(l->inner_cone() * kHalf);
+                    d.cos_outer = std::cos(l->outer_cone() * kHalf);
+                }
+                dynamic_lights_.add(d, kLasts, time, key);
+            }
+            if (spot && (flags & 1) == 0) {
+                const formats::Vec3 end{at[0] + forward[0] * l->radius(), at[1] + forward[1] * l->radius(),
+                                        at[2] + forward[2] * l->radius()};
+                const sim::Trace t = simulation_->trace(at, end, {0, 0, 0}, {0, 0, 0},
+                                                        sim::contents::Solid | sim::contents::Window |
+                                                            sim::contents::Grate | sim::contents::MonsterClip |
+                                                            sim::contents::SkipProps);
+                if (t.fraction < 1.0f) {
+                    const float f = (1.0f - t.fraction) * (1.0f - t.fraction);
+                    render::DynamicLight d;
+                    d.origin = {t.end[0], t.end[1], t.end[2]};
+                    d.color = {colour[0] * f, colour[1] * f, colour[2] * f};
+                    d.radius = l->spot_radius();
+                    d.model = false;
+                    dynamic_lights_.add(d, kLasts, time, key + 1);
+                }
             }
         }
     }
