@@ -77,16 +77,19 @@ constexpr float kBottomMargin = 11.0f / 720.0f;
 constexpr float kTubeInset = 28.0f / 720.0f;
 
 // In frame pixels: the health frame's top ring (its hole's middle at
-// (27, 246); footage puts the icon 3 lower), where the area icon sits, 50
-// across; the discipline orb, 85 across, its
-// circle's middle at (64, 54) of its 128x128 texture (the paw lines up with
-// the footage's there); the power's name under
-// the orb, baselines 42.4 below the ring's middle and 15.2 apart. Footage puts the icon, the orb and
-// the name 3 pixels right of the rings' middles.
-constexpr float kTopRingX = 27, kTopRingY = 249, kAreaIcon = 50;
+// (27, 246)), where the area icon sits, 50 across; the discipline orb, 85
+// across, its circle's middle at (64, 54) of its 128x128 texture; the
+// power's name under the orb, baselines 40.2 below the ring's middle and
+// 15.2 apart. The icon, the orb and the name are centred on their rings:
+// the original (vanilla 1.2, GOG, 1280x720) puts the orb's circle and
+// Blood Strike's name both at x 1220.0, the ring's middle, and the area
+// icon's masks in the middle of the top ring. Until 2026-12-21 all three
+// were 3.3 frame pixels right of the middles, the icon 3 lower and the
+// name 2 screen pixels lower, as footage (likely with the Unofficial
+// Patch's HUD) had them.
+constexpr float kTopRingX = 27, kTopRingY = 246, kAreaIcon = 50;
 constexpr float kOrb = 85, kOrbCircleX = 64, kOrbCircleY = 54;
-constexpr float kNudge = 3.3f;
-constexpr float kNameBaseline = 42.4f, kNameStep = 15.2f, kNameWidth = 90;
+constexpr float kNameBaseline = 40.2f, kNameStep = 15.2f, kNameWidth = 90;
 
 // worldspawn's "safearea": 0 (or none) combat, 1 the Masquerade's (the
 // masks), 2 Elysium; the client picks the icon from this table.
@@ -186,7 +189,7 @@ void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fract
         // Not to be used now (its power recovering, or the discipline on
         // and renewable): tinted (0, 170, 200) at 125 of 255
         // (CHUDSprite::drawColorTint, client.dll 0x1004c0b7).
-        const float cx = rx + kNudge * k, orb = kOrb * k;
+        const float cx = rx, orb = kOrb * k;
         ui.image(orb_material(power->discipline),
                  {cx - kOrbCircleX / 128.0f * orb, ry - kOrbCircleY / 128.0f * orb, orb, orb},
                  power_dimmed ? UiColor::rgba8(0, 170, 200, 125) : UiColor{});
@@ -200,7 +203,7 @@ void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fract
             float y = ry + kNameBaseline * k;
             for (const std::string& line : ui.wrap(*font, power->name, kNameWidth * k)) {
                 const float w = ui.text_width(*font, line);
-                ui.text(*font, std::round(rx + kNudge * k - w * 0.5f), std::round(y), line,
+                ui.text(*font, std::round(rx - w * 0.5f), std::round(y), line,
                         UiColor::rgba8(250, 248, 245));
                 y += kNameStep * k;
             }
@@ -283,7 +286,7 @@ void draw_area_icon(render::UiRenderer& ui, int area) {
     const float x0 = h * kTubeInset - kHealth.tube_middle * k;
     const float y0 = h - h * kBottomMargin - kFrameArtBottom * k;
     const float size = kAreaIcon * k;
-    const float cx = x0 + (kTopRingX + kNudge) * k, cy = y0 + kTopRingY * k;
+    const float cx = x0 + kTopRingX * k, cy = y0 + kTopRingY * k;
     ui.image(kAreaIcons[std::clamp(area, 0, 2)], {cx - size * 0.5f, cy - size * 0.5f, size, size});
 }
 
