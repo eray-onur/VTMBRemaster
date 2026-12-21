@@ -372,3 +372,36 @@ TEST_CASE("Frenzy: the shadow's attacks and run on the player's body") {
     }
     CHECK(moves.reaction("ACT_KNOCKBACK_NORMAL_HIGH_BACK") != nullptr); // Its reactions too.
 }
+
+TEST_CASE("Frenzy integration: the prey is where an NPC is now, in the shadow's box, alive and shown") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Hub h(*dir);
+    sim::World& w = *h.w;
+    const sim::EntityId folk = w.find("pedestrian_male").front();
+    sim::Entity* e = w.entity(folk);
+    const formats::Vec3 at = h.player->feet();
+    CHECK(sim::frenzy_prey(w, *h.player, folk)); // 100 units ahead (Hub).
+    // Its place now, not its map origin: walked off out of the box, it is
+    // no prey wherever the map put it.
+    e->place(w, {at[0] + 1100.0f, at[1], at[2]}, 180.0f);
+    CHECK_FALSE(sim::frenzy_prey(w, *h.player, folk));
+    // 128 units up and down (0x10376d46).
+    e->place(w, {at[0] + 100.0f, at[1], at[2] + 120.0f}, 180.0f);
+    CHECK(sim::frenzy_prey(w, *h.player, folk));
+    e->place(w, {at[0] + 100.0f, at[1], at[2] - 129.0f}, 180.0f);
+    CHECK_FALSE(sim::frenzy_prey(w, *h.player, folk));
+    e->place(w, {at[0] + 100.0f, at[1], at[2]}, 180.0f);
+    // Hidden, or dead, it is left out.
+    w.call_input(folk, "ScriptHide", "", sim::kNoEntity, sim::kNoEntity);
+    CHECK_FALSE(sim::frenzy_prey(w, *h.player, folk));
+    w.call_input(folk, "ScriptUnhide", "", sim::kNoEntity, sim::kNoEntity);
+    CHECK(sim::frenzy_prey(w, *h.player, folk));
+    sim::Character* c = w.character(folk);
+    REQUIRE(c);
+    c->set("Health", c->max_health()); // Health counts the damage taken.
+    CHECK_FALSE(sim::frenzy_prey(w, *h.player, folk));
+}

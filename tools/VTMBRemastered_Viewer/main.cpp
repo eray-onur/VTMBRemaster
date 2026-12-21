@@ -143,6 +143,7 @@
 #include <initializer_list>
 #include <span>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <set>
@@ -1888,6 +1889,7 @@ public:
                 }
                 frenzy_target_ = sim::kNoEntity;
                 frenzy_tried_ = -10;
+                frenzy_unreachable_.clear();
             } else {
                 std::cout << "frenzy: ends\n";
                 fighter_.stop();
@@ -7061,7 +7063,9 @@ private:
     }
     // The Beast at the controls (the original's npc_VFrenzyShadow and its
     // SCHED_VFRENZYSHADOW_FEED; docs/scripting/frenzy.md): the nearest NPC
-    // alive within 1024 units is run at, the view swung onto it; in reach it
+    // alive within the shadow's box (sim::frenzy_prey: 1024 units each way
+    // across, 128 up and down, where the NPC is now) is run at, the view
+    // swung onto it; in reach it
     // is fed on or, when it cannot be (a vampire, one that fights the player
     // off), struck, the feed tried again each second. With no one near the
     // player stands (the shadow's hunt is not built).
@@ -7073,21 +7077,24 @@ private:
                    !sim::dead(*c);
         };
         const formats::Vec3 at = player.feet();
-        constexpr float kReach = static_cast<float>(sim::Frenzy::kReach);
         if (frenzy_target_ != sim::kNoEntity && !alive(frenzy_target_)) {
             frenzy_target_ = sim::kNoEntity;
         }
         if (frenzy_target_ == sim::kNoEntity) {
-            float best = 3 * kReach * kReach + 1;
+            float best = std::numeric_limits<float>::max();
             for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
-                if (!alive(id)) {
+                if (!sim::frenzy_prey(*simulation_, player, id)) {
                     continue;
                 }
-                const formats::Vec3 o = simulation_->entity(id)->origin();
+                if (const auto it = frenzy_unreachable_.find(id);
+                    it != frenzy_unreachable_.end() && it->second > fight_clock_) {
+                    continue;
+                }
+                // Where it is now: until 2026-12-21 its map origin, so the
+                // Beast ran at the spots NPCs had walked away from and
+                // clawed the furniture and walls in the way.
+                const formats::Vec3 o = simulation_->entity(id)->position();
                 const float dx = o[0] - at[0], dy = o[1] - at[1], dz = o[2] - at[2];
-                if (std::abs(dx) > kReach || std::abs(dy) > kReach || std::abs(dz) > kReach) {
-                    continue;
-                }
                 if (const float d2 = dx * dx + dy * dy + dz * dz; d2 < best) {
                     best = d2;
                     frenzy_target_ = id;
@@ -7098,9 +7105,13 @@ private:
                 std::cout << "frenzy: at " << (e->targetname().empty() ? e->classname() : e->targetname()) << "\n";
                 frenzy_strikes_ = false;
                 frenzy_near_since_ = fight_clock_;
+                frenzy_closest_ = std::numeric_limits<float>::max();
+                frenzy_closer_at_ = fight_clock_;
+                frenzy_way_.clear();
             }
         }
         if (player.feeding() != sim::kNoEntity || feed_animation_.active() || fighter_.current()) {
+            frenzy_closer_at_ = fight_clock_;
             return; // Held by the embrace, or the blow under way.
         }
         cmd.forward = 0;
@@ -7111,16 +7122,36 @@ private:
         if (frenzy_target_ == sim::kNoEntity) {
             return;
         }
-        const formats::Vec3 o = simulation_->entity(frenzy_target_)->origin();
-        const float dx = o[0] - at[0], dy = o[1] - at[1];
+        const formats::Vec3 o = simulation_->entity(frenzy_target_)->position();
+        const float dx = o[0] - at[0], dy = o[1] - at[1], dz = o[2] - at[2];
         const float dist = std::sqrt(dx * dx + dy * dy);
+        // In reach only on its own level: one 128 units up on a balcony,
+        // over the player's head, was clawed at through the ceiling.
+        constexpr float kLevel = 48.0f;
+        const bool level = std::abs(dz) <= kLevel;
+        // *OpenBL's:* one the player has come no closer to in two seconds,
+        // short of striking it, is let be for three and the next nearest
+        // taken, as the shadow's AI passes over the enemies it found no way
+        // to (BestEnemy's reachable first); with none other the player
+        // stands. Until 2026-12-21 the player ground on into the furniture.
+        if (const float d3 = std::hypot(dist, dz); d3 < frenzy_closest_ - 16.0f) {
+            frenzy_closest_ = d3;
+            frenzy_closer_at_ = fight_clock_;
+        } else if (!(dist <= 90.0f && level) && fight_clock_ - frenzy_closer_at_ > 2.0f) {
+            const sim::Entity* e = simulation_->entity(frenzy_target_);
+            std::cout << "frenzy: no way to " << (e->targetname().empty() ? e->classname() : e->targetname()) << "\n";
+            frenzy_unreachable_[frenzy_target_] = fight_clock_ + 3.0f;
+            frenzy_target_ = sim::kNoEntity;
+            frenzy_way_.clear();
+            return;
+        }
         // The way there: straight when clear, else an NPC's through the
         // nav graph's nodes (docs/formats/ai_graphs.md), planned again each
         // second or as the prey moves; nodes passed once reached or once
         // the one after is in a straight line.
         formats::Vec3 goal = o;
         const game::NavGraph* graph = npc_combat_.graph();
-        if (graph && dist > 48.0f && !game::NavGraph::clear(*simulation_, player.id(), at, o)) {
+        if (graph && (dist > 48.0f || !level) && !game::NavGraph::clear(*simulation_, player.id(), at, o)) {
             const bool moved = std::hypot(o[0] - frenzy_planned_[0], o[1] - frenzy_planned_[1]) > 64.0f;
             if (frenzy_way_.empty() || fight_clock_ >= frenzy_replan_ || moved) {
                 frenzy_way_ = graph->path(*simulation_, player.id(), at, o);
@@ -7143,14 +7174,16 @@ private:
         const float turn = std::clamp(std::remainder(yaw - camera.yaw, 360.0f), -540.0f * dt, 540.0f * dt);
         camera.yaw = std::remainder(camera.yaw + turn, 360.0f);
         cmd.yaw = yaw;
-        cmd.forward = dist > 40.0f ? 1.0f : 0.0f;
+        // On the way it always runs: by the prey's distance alone, the
+        // player stood under one on the floor above.
+        cmd.forward = goal != o || dist > 40.0f ? 1.0f : 0.0f;
         if (cmd.forward > 0.0f) {
             // The shadow runs at its run's own pace (frenzy_aggressive_run,
             // 193 units a second), and the player copies its place.
             const float r = yaw / 57.29577951308232f;
             cmd.driven = std::array<float, 2>{std::cos(r) * kFrenzyRun, std::sin(r) * kFrenzyRun};
         }
-        if (dist > 90.0f || goal != o) {
+        if (dist > 90.0f || goal != o || !level) {
             frenzy_near_since_ = fight_clock_;
             return;
         }
@@ -10571,6 +10604,9 @@ private:
     bool frenzy_strikes_ = false;
     float frenzy_near_since_ = 0; // Since when it has been within 90 units, in a straight line.
     std::vector<formats::Vec3> frenzy_way_; // The nodes still to pass on the way to it.
+    float frenzy_closest_ = 0;   // The nearest it has come to the prey,
+    float frenzy_closer_at_ = 0; // and when, by 16 units or more.
+    std::map<sim::EntityId, float> frenzy_unreachable_; // Prey let be, until when.
     formats::Vec3 frenzy_planned_{};        // Where it was when the way was planned.
     float frenzy_replan_ = 0;
     float fight_clock_ = 0; // Seconds walked on the world's clock (slowed by Celerity): NPCs, feeding.

@@ -21,7 +21,15 @@
 
 namespace openbl::sim {
 
+class Player;
 class World;
+
+// One the frenzy may turn on (the frenzy shadow's enemy list, 0x10376d00:
+// UTIL_EntitiesInBox for NPCs, the dead and the hidden left out): an NPC
+// alive and shown whose place now (not its map origin) is within the box
+// about the player's feet, Frenzy::kReach each way across and kReachUp up
+// and down.
+bool frenzy_prey(World& world, const Player& player, EntityId id);
 
 class Frenzy {
 public:
