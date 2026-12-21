@@ -14,6 +14,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
+#include <random>
 #include <string>
 
 namespace openbl::sim {
@@ -903,6 +905,88 @@ public:
     }
 };
 
+// trigger_impact (CTriggerImpact, vtable 0x1048178c; la_malkavian_4's
+// teleport_explosion_impact, the blast at the Malkavian's teleport): disabled
+// from its Spawn (0x101cb210) on, whatever StartDisabled says. Impact
+// (0x101cb250; its parameter unused) fires ImpactForce, its angles' forward
+// times "Magnitude" (output +0x5bc), and enables it for 0.1 s. Its StartTouch
+// (vtable 0x2b8, 0x101cb340, in place of the trigger's: no filters, no
+// OnStartTouch), for each thing it then touches:
+// - a physics object: its angles' forward, each axis moved by a random
+//   amount within "noise", times the magnitude, as a force at its mass
+//   centre (ApplyForceCenter: an impulse);
+// - the player, if the magnitude is not 0: a view punch of (forward.y,
+//   0, forward.x) x -"viewkick" x magnitude x 0.1 (pitch, yaw, roll).
+// SetMagnitude sets the magnitude. *OpenBL's:* what is inside as Impact
+// comes is hit at once, not what comes in over the next 0.1 s; the punch's
+// roll is dropped (the view punch has none; the one map's is 0).
+class TriggerImpact final : public Trigger {
+public:
+    TriggerImpact(EntityId id, formats::BspEntityPairs kv) : Trigger(id, std::move(kv)) {
+        float a[3] = {0, 0, 0};
+        std::sscanf(std::string(value("angles")).c_str(), "%f %f %f", &a[0], &a[1], &a[2]);
+        const float pitch = a[0] * 3.14159265f / 180.0f, yaw = a[1] * 3.14159265f / 180.0f;
+        forward_ = {std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), -std::sin(pitch)};
+        magnitude_ = number("Magnitude");
+        noise_ = number("noise");
+        viewkick_ = number("viewkick");
+    }
+    bool active() const override { return false; }
+    bool active_for_npcs() const override { return false; }
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        if (iequals(name, "SetMagnitude")) {
+            magnitude_ = static_cast<float>(std::atof(std::string(parameter).c_str()));
+            return true;
+        }
+        if (!iequals(name, "Impact")) {
+            return Trigger::input(world, name, parameter, activator, caller);
+        }
+        char force[96];
+        std::snprintf(force, sizeof force, "%g %g %g", forward_[0] * magnitude_, forward_[1] * magnitude_,
+                      forward_[2] * magnitude_);
+        fire_output(world, "ImpactForce", activator, force);
+        const auto box = world.entity_box(id());
+        if (hidden() || removed() || !box) {
+            return true;
+        }
+        const auto overlaps = [&](const formats::Vec3& lo, const formats::Vec3& hi) {
+            for (int i = 0; i < 3; ++i) {
+                if (hi[i] < box->first[i] || lo[i] > box->second[i]) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        auto& physics = world.physics();
+        for (std::size_t i = 0; i < world.entity_count(); ++i) {
+            const auto prop = static_cast<EntityId>(i);
+            const Entity* e = world.entity(prop);
+            const auto pb = e && !e->removed() && physics.has(prop) ? world.entity_box(prop) : std::nullopt;
+            if (!pb || !overlaps(pb->first, pb->second)) {
+                continue;
+            }
+            formats::Vec3 dir = forward_;
+            for (float& d : dir) {
+                d += noise_ > 0 ? std::uniform_real_distribution<float>(-noise_, noise_)(world.sound_rng()) : 0.0f;
+            }
+            physics.push(prop, physics.body(prop)->x, {dir[0] * magnitude_, dir[1] * magnitude_, dir[2] * magnitude_});
+        }
+        if (const Player* p = world.player(); p && std::fabs(magnitude_) > 0) {
+            const formats::Vec3 f = p->feet(), lo = p->mins(), hi = p->maxs();
+            if (overlaps({f[0] + lo[0], f[1] + lo[1], f[2] + lo[2]}, {f[0] + hi[0], f[1] + hi[1], f[2] + hi[2]})) {
+                const float k = -viewkick_ * magnitude_ * 0.1f;
+                world.request_view_kick(forward_[1] * k, 0.0f);
+            }
+        }
+        return true;
+    }
+
+private:
+    formats::Vec3 forward_{1, 0, 0};
+    float magnitude_ = 0, noise_ = 0, viewkick_ = 0;
+};
+
 } // namespace
 
 void add_trigger_classes(EntityClasses& classes) {
@@ -913,6 +997,7 @@ void add_trigger_classes(EntityClasses& classes) {
     classes["trigger_changelevel"] = make<TriggerChangeLevel>();
     classes["trigger_checkvolume"] = make<TriggerCheckVolume>();
     classes["trigger_hurt"] = make<TriggerHurt>();
+    classes["trigger_impact"] = make<TriggerImpact>();
     classes["trigger_inventory_check"] = make<TriggerInventoryCheck>();
     classes["trigger_look"] = make<TriggerLook>();
     classes["trigger_multiple"] = make<TriggerMultiple>();

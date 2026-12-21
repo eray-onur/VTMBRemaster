@@ -318,6 +318,10 @@ public:
     // whoever runs the world writes the autosave.
     void request_autosave() { autosave_ = true; }
     bool take_autosave() { return std::exchange(autosave_, false); }
+    // A kick to the player's view the map gave (trigger_impact's
+    // CBasePlayer::ViewPunch): Source's pitch (down positive) and yaw.
+    void request_view_kick(float pitch, float yaw) { view_kicks_.push_back({pitch, yaw}); }
+    std::vector<std::array<float, 2>> take_view_kicks() { return std::exchange(view_kicks_, {}); }
     // The player's info window (client.dll's CHudInfo, the server's
     // "InfoCtrl" message): a game_text's DisplayWindow opens it with its
     // text, CloseWindow fades it away (ui::InfoWindow draws it).
@@ -1291,6 +1295,7 @@ private:
     std::optional<BarterRequest> barter_request_;
     std::optional<MapScreenRequest> map_screen_request_;
     bool autosave_ = false;
+    std::vector<std::array<float, 2>> view_kicks_;
     std::vector<InfoWindowMessage> info_windows_;
     struct CameraRole {
         EntityId track = kNoEntity; // A camera_track; the target's may be an NPC.

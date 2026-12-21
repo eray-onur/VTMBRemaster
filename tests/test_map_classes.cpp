@@ -191,3 +191,34 @@ TEST_CASE("env_spark: the forklift's spark is registered and takes its inputs") 
     CHECK(spark->input(*run.world, "SparkOnce", "", sim::kNoEntity, sim::kNoEntity));
     CHECK(spark->input(*run.world, "StopSpark", "", sim::kNoEntity, sim::kNoEntity));
 }
+
+TEST_CASE("trigger_impact: the Malkavian teleport's blast kicks the view of a player inside") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    MapRun run(*dir, "la_malkavian_4");
+    const sim::EntityId impact = run.only("teleport_explosion_impact");
+    const auto box = run.world->entity_box(impact);
+    REQUIRE(box);
+    sim::Player& player = *run.world->player();
+    // Outside it (where the player starts): no kick.
+    run.send(impact, "Impact");
+    CHECK(run.world->take_view_kicks().empty());
+    // Inside (where burningroomteleportb sends the player): angles 0 270 0
+    // (forward -Y), magnitude 500, viewkick 0.05: 2.5 degrees down.
+    const float x = (box->first[0] + box->second[0]) / 2, y = (box->first[1] + box->second[1]) / 2;
+    const sim::Trace down = run.world->trace({x, y, box->second[2] - 1}, {x, y, box->first[2] - 512}, {-16, -16, 0},
+                                             {16, 16, 72}, sim::contents::PlayerSolid);
+    REQUIRE(player.teleport(*run.world, {x, y, down.end[2] + 1}));
+    run.send(impact, "Impact");
+    const auto kicks = run.world->take_view_kicks();
+    REQUIRE(kicks.size() == 1);
+    CHECK(kicks[0][0] == doctest::Approx(2.5f));
+    CHECK(kicks[0][1] == 0.0f);
+    // No magnitude: none.
+    run.send(impact, "SetMagnitude", "0");
+    run.send(impact, "Impact");
+    CHECK(run.world->take_view_kicks().empty());
+}

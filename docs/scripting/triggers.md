@@ -125,6 +125,15 @@ The Bloodlines handler was not read; this is Source's.
 
 2 in the maps (`CTriggerSave`): `sm_pawnshop_1`'s and `sp_tutorial_1`'s `trig_autosave`. The player touching one removes it and saves the game: its Touch (`0x101c9810`) asks only that the toucher is the player, whatever the spawnflags (neither map sets any), then sends the engine's `autosave` command. It fires no outputs. In OpenBL the world asks for the save (`World::request_autosave`), and the viewer writes it as one of OpenBL's own saves, `autosave.oblsave`, beside the quick save, titled "Autosave". Only played runs write it; test runs (screenshots, captures) leave the folder alone. Code: `TriggerAutosave` in `src/sim/triggers.cpp`. Test: "trigger_autosave: …" in `tests/test_map_classes.cpp`.
 
+## Impacts (`trigger_impact`)
+
+1 in the maps (`CTriggerImpact`, vtable `0x1048178c`): `la_malkavian_4`'s `teleport_explosion_impact`, the blast at the burning room's teleport, which sends the player standing in it a kick of the view. It is disabled from its Spawn (`0x101cb210`) on, whatever `StartDisabled` says. `Impact` (`0x101cb250`; the parameter is not used) fires `ImpactForce` with its angles' forward times `Magnitude`, and enables it for 0.1 s. Its StartTouch (vtable `0x2b8`, `0x101cb340`) takes the place of the trigger's, so there are no filters and no `OnStartTouch`. For each thing it then touches:
+
+- **A physics object** gets a force at its mass centre (`ApplyForceCenter`, an impulse) of its angles' forward times the magnitude, with each axis of the forward moved by a random amount within `noise`.
+- **The player**, if the magnitude is not 0, gets a view punch of (forward.y, 0, forward.x) × −`viewkick` × magnitude × 0.1, as pitch, yaw and roll. The one map's (angles `0 270 0`, magnitude 500, viewkick 0.05) is 2.5° down.
+
+`SetMagnitude` sets the magnitude. In OpenBL the world queues the kick (`World::request_view_kick`) and the viewer adds it to the player's view punch, which springs back as a gun's kick does. *OpenBL's:* whatever is inside when `Impact` comes is hit at once, not what comes in over the next 0.1 s. The punch's roll is dropped, because OpenBL's view punch has none (the one map's is 0). Code: `TriggerImpact` in `src/sim/triggers.cpp`. Test: "trigger_impact: …" in `tests/test_map_classes.cpp`.
+
 ## Info window (`game_text`)
 
 3 in the maps (`CGameText`): `sm_warehouse_1`'s `explosion_event_text` ("This lever will set off the explosion event"), shown by a `trigger_multiple`'s `OnStartTouch` beside the lever, and two in `sm_pawnshop_1` that nothing sends to. Bloodlines' inputs put its `message` in the player's info window (`client.dll`'s `CHudInfo`) rather than Source's HUD text:

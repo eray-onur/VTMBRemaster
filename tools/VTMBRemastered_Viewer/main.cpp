@@ -1968,6 +1968,10 @@ public:
         // fov, the mouse slowed by it as client.dll slows it (the fov over
         // default_fov, times zoom_sensitivity_ratio 1, 0x100a5dc0), and the
         // sway holding the punch at least where it has wandered to.
+        // Kicks the map gives the view (trigger_impact), on top.
+        for (const auto& kick : simulation_->take_view_kicks()) {
+            punch_.kick(kick[0], kick[1]);
+        }
         if (gun_ready_ && gun_zoom_block_ != std::string_view::npos) {
             const auto& items = simulation_->rules()->item_defs;
             if (const auto item = items.find(readied_gun_); item != items.end()) {
