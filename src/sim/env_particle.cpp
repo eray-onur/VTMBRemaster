@@ -33,6 +33,16 @@ EnvParticle::EnvParticle(EntityId id, formats::BspEntityPairs kv) : Entity(id, s
     if (const std::string_view ramp = value("ramp_scale"); !ramp.empty()) {
         rate_scale_ = static_cast<float>(std::atof(std::string(ramp).c_str()));
     }
+    ramp_time_ = static_cast<float>(number("ramp_time"));
+    ramp_from_ = rate_scale_;
+}
+
+float EnvParticle::rate_scale_at(double now) const {
+    if (ramp_from_ == rate_scale_ || !(ramp_time_ > 0.0f)) {
+        return rate_scale_;
+    }
+    const float step = ramp_rate_ * static_cast<float>(std::max(now - ramp_since_, 0.0));
+    return ramp_from_ < rate_scale_ ? std::min(ramp_from_ + step, rate_scale_) : std::max(ramp_from_ - step, rate_scale_);
 }
 
 bool EnvParticle::on_screen() const {
@@ -72,10 +82,14 @@ bool EnvParticle::input(World& world, std::string_view name, std::string_view pa
         }
     } else if (iequals(name, "SetAttachType")) {
         attach_type_ = std::atoi(std::string(parameter).c_str());
-    } else if (iequals(name, "SetRateScale")) {
-        rate_scale_ = static_cast<float>(std::atof(std::string(parameter).c_str()));
-    } else if (iequals(name, "SetRampTime")) {
-        // The ramp to the rate scale's target (m_fRampTime): not run.
+    } else if (iequals(name, "SetRateScale") || iequals(name, "SetRampTime")) {
+        // Below 0: 0 ("SetRateScale: Invalid rate scale %f"). Either marks
+        // a new ramp, from where it is now.
+        const float v = std::max(static_cast<float>(std::atof(std::string(parameter).c_str())), 0.0f);
+        ramp_from_ = rate_scale_at(world.time());
+        ramp_since_ = world.time();
+        (iequals(name, "SetRateScale") ? rate_scale_ : ramp_time_) = v;
+        ramp_rate_ = ramp_time_ > 0.0f ? 1.0f / ramp_time_ : 1.0f;
     } else {
         return false;
     }
@@ -90,6 +104,10 @@ void EnvParticle::save_state(formats::KvNode& out) const {
     formats::add_number(out, "attached", attached_);
     formats::add_number(out, "attach_type", attach_type_);
     formats::add_number(out, "rate_scale", rate_scale_);
+    formats::add_number(out, "ramp_time", ramp_time_);
+    formats::add_number(out, "ramp_from", ramp_from_);
+    formats::add_number(out, "ramp_since", ramp_since_);
+    formats::add_number(out, "ramp_rate", ramp_rate_);
 }
 
 void EnvParticle::load_state(World& world, const formats::KvNode& in) {
@@ -99,6 +117,10 @@ void EnvParticle::load_state(World& world, const formats::KvNode& in) {
     attached_ = in.find("attached") ? static_cast<EntityId>(formats::number_of(in, "attached")) : attached_;
     attach_type_ = static_cast<int>(formats::number_of(in, "attach_type", attach_type_));
     rate_scale_ = static_cast<float>(formats::number_of(in, "rate_scale", rate_scale_));
+    ramp_time_ = static_cast<float>(formats::number_of(in, "ramp_time", ramp_time_));
+    ramp_from_ = static_cast<float>(formats::number_of(in, "ramp_from", rate_scale_));
+    ramp_since_ = formats::number_of(in, "ramp_since", ramp_since_);
+    ramp_rate_ = static_cast<float>(formats::number_of(in, "ramp_rate", ramp_rate_));
 }
 
 EnvSteam::EnvSteam(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {

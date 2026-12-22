@@ -1233,6 +1233,17 @@ public:
     // HideCutsceneInterferingEntities): the makers make nothing meanwhile.
     void set_cutscene_hiding(bool hiding) { cutscene_hiding_ = hiding; }
     bool cutscene_hiding() const { return cutscene_hiding_; }
+    // How wet the world is, 0 (dry) to 1, now: the materials' GlobalWetness
+    // (docs/scripting/reactions.md#wetness). CWorld's m_flWetnessFadeTarget
+    // (worldspawn's "wetness_fadetarget"; events_world's FadeGlobalWetness,
+    // vampire.dll 0x1023e1c0, through 0x1023b5b0) and client.dll's C_World
+    // step (0x100ca750): it goes toward the target by the seconds passed over
+    // "wetness_fadein" (5 by default) while rising, over "wetness_fadeout"
+    // (10) while falling; none: there at once. Dry as the map starts.
+    float wetness() const;
+    float wetness_target() const { return wetness_.target; }
+    // FadeGlobalWetness: a new target (clamped to 0..1), from where it is now.
+    void fade_wetness(float target);
     // The server cvar vdiscipline_allow_renewables, the options' Auto Renew
     // Disciplines (0 by default): renewable disciplines restart as they run
     // out and are turned off when used while on (docs/scripting/disciplines.md#using-one).
@@ -1350,6 +1361,12 @@ private:
     std::uint64_t shot_serial_ = 0;
     std::optional<DialogueRequest> dialogue_request_;
     bool cutscene_hiding_ = false;
+    struct Wetness {
+        float from = 0.0f, target = 0.0f; // From `from` at `since`, toward `target`.
+        double since = 0.0;
+        float fade_in = 5.0f, fade_out = 10.0f; // Seconds for the whole way up, down.
+    };
+    Wetness wetness_;
     bool allow_renewables_ = false;
     std::vector<ScheduleRequest> schedule_requests_;
     std::optional<BarterRequest> barter_request_;

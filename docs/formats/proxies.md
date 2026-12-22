@@ -21,7 +21,7 @@ What the renderer shows from the variables (world, props and characters; no sky 
 
 Static values of these variables apply too, not only animated ones. In the shipped maps `UnlitTwoTexture` only appears on the camera-fed TVs (`dev/dev_tvmonitor1a`: a camera picture times rolling scanlines), whose picture needs render-to-texture monitors; the `danetv8inch` screens use it too but no map places that model.
 
-Not shown yet, because the features they drive do not exist: `GlobalWetness` (no rain yet, so wetness stays 0), and frames of texture layers other than the base and the water normal map. Sprites evaluate their materials per entity, with the camera's distance (`PlayerProximity`) and direction (`LampBeam`, `LampHalo`); elsewhere the engine inputs (player distance, speed and position; wetness) stay 0 until the game simulation provides them.
+Not shown yet, because the features they drive do not exist: frames of texture layers other than the base and the water normal map. `GlobalWetness` takes the world's wetness ([scripting/reactions.md](../scripting/reactions.md#wetness)), which the maps' rain timers fade in and out. Sprites evaluate their materials per entity, with the camera's distance (`PlayerProximity`) and direction (`LampBeam`, `LampHalo`); elsewhere the engine inputs (player distance, speed and position) stay 0 until the game simulation provides them.
 
 `VTMBRemastered_Viewer --time T` fixes the clock, and `--sequence N --fps F` captures N frames at fixed steps, so animated materials can be compared with the original at given moments and measured over time.
 

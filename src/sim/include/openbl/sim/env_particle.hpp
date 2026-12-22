@@ -20,7 +20,7 @@ public:
     void activate(World& world) override;
     // TurnOn (InputTurnOn 0x100fb7a0: on, and turned on now), TurnOff
     // (0x100fb7d0), SetParent (whom it follows: a name or !player; empty
-    // none), SetAttachType, SetRateScale.
+    // none), SetAttachType, SetRateScale, SetRampTime.
     bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
                EntityId caller) override;
     void save_state(formats::KvNode& out) const override;
@@ -41,7 +41,21 @@ public:
     // 6 Attachment, 17 ModelAttachmentNoFollow...; the table at 0x10483bf0,
     // docs/scripting/disciplines.md#particles).
     int attach_type() const { return attach_type_; }
+    // m_fRateScaleTarget: what its emission rates are scaled to ("ramp_scale",
+    // 1 by default; SetRateScale, InputSetRateScale 0x100fb980, below 0
+    // taken as 0).
     float rate_scale() const { return rate_scale_; }
+    // m_fRampTime ("ramp_time", 0 by default; SetRampTime, 0x100fba40).
+    float ramp_time() const { return ramp_time_; }
+    // The scale its effect emits at, at `now` (client.dll's C_EnvParticle,
+    // 0x100af259): it moves toward rate_scale() by ramp_rate a second, or is
+    // there at once with no ramp time. The rate is 1 at first and |1 /
+    // ramp_time| from the first SetRateScale or SetRampTime on (both mark
+    // m_nRampFrame, which the client's OnDataChanged, 0x100aee51, reads).
+    // *OpenBL's:* it starts at its target; the original's client starts at
+    // 1 and ramps down, so sm_hub_1's rain (ramp_scale 0, ramp_time 10)
+    // falls for a second as the map comes in.
+    float rate_scale_at(double now) const;
     // On the screen (ScreenBorder 5, ScreenBottomAndSides 7, ScreenCenter
     // 14, ScreenRandom 16).
     bool on_screen() const;
@@ -61,6 +75,11 @@ private:
     EntityId attached_ = kNoEntity;
     int attach_type_ = 0;
     float rate_scale_ = 1.0f;
+    float ramp_time_ = 0.0f;
+    // The ramp under way: from `ramp_from_` at `ramp_since_`, `ramp_rate_` a second.
+    float ramp_from_ = 1.0f;
+    double ramp_since_ = 0.0;
+    float ramp_rate_ = 1.0f;
 };
 
 // env_steam (vampire.dll's CSteamJet, Source's: its keys Rate, Speed,

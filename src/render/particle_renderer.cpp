@@ -99,7 +99,8 @@ ParticleRenderer::ParticleRenderer(rhi::Device& device, const AssetSource& asset
     world_.outdoors = [&bsp](const particles::Vec3& p) {
         return bsp.leafs.empty() || (bsp.leafs[bsp.leaf_at({p[0], p[1], p[2]})].contents & 0x800) != 0;
     };
-    for (const auto& e : bsp.entities) {
+    for (std::size_t index = 0; index < bsp.entities.size(); ++index) {
+        const auto& e = bsp.entities[index];
         const std::string cls = value(e, "classname");
         if (cls != "env_particle" && cls != "func_particle") {
             continue;
@@ -113,6 +114,7 @@ ParticleRenderer::ParticleRenderer(rhi::Device& device, const AssetSource& asset
             continue; // Following its parent: the scripts' path's (sim::EnvParticle::from_start).
         }
         Emitter em;
+        em.entity = index;
         em.definition = value(e, "particle_definition");
         std::istringstream(value(e, "origin")) >> em.origin[0] >> em.origin[1] >> em.origin[2];
         std::istringstream(value(e, "angles")) >> em.angles[0] >> em.angles[1] >> em.angles[2];
@@ -273,6 +275,23 @@ void ParticleRenderer::set_hidden(std::size_t index, bool hidden) {
     Emitter& em = emitters_.at(index);
     em.hidden = hidden;
     em.made_ready = false;
+}
+
+std::optional<std::size_t> ParticleRenderer::map_effect(std::size_t entity) const {
+    for (std::size_t i = 0; i < emitters_.size(); ++i) {
+        if (emitters_[i].entity == entity && !emitters_[i].removed) {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
+
+void ParticleRenderer::set_rate_scale(std::size_t index, float scale) {
+    Emitter& em = emitters_.at(index);
+    if (em.placement.rate_scale != scale) {
+        em.placement.rate_scale = scale;
+        em.system->set_placement(em.placement, &world_);
+    }
 }
 
 void ParticleRenderer::place(std::size_t index, const particles::Vec3& origin,

@@ -46,6 +46,12 @@ public:
                                    const particles::Vec3& angles = {});
     // A definition made while running, for add() (ParticleLibrary::define).
     void define(std::string_view name, std::string text) { library_.define(name, std::move(text)); }
+    // The map's own effect made from its entity `entity` (its place in
+    // BspFile::entities, a sim::EntityId), if the constructor made one.
+    std::optional<std::size_t> map_effect(std::size_t entity) const;
+    // Sets how fast an effect's particles come (SystemPlacement::rate_scale:
+    // the env_particle's ramp, sim::EnvParticle::rate_scale_at).
+    void set_rate_scale(std::size_t index, float scale);
     // Moves an effect and sets where its particles start and how fast they come.
     void place(std::size_t index, const particles::Vec3& origin, const particles::SystemPlacement& placement);
     // Ends an effect added with add() at once (its particles gone); its index
@@ -119,6 +125,7 @@ private:
         particles::Vec3 origin{};
         particles::Vec3 angles{};
         std::uint32_t seed = 1;
+        std::optional<std::size_t> entity; // The map's entity it was made from.
         particles::SystemPlacement placement;
         bool skybox = false; // In the 3D skybox's area.
         bool removed = false; // Ended (remove()); its slot free.

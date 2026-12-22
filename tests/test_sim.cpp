@@ -4,6 +4,7 @@
 #include "openbl/game/weapon_stances.hpp"
 #include "openbl/sim/beam.hpp"
 #include "openbl/sim/character.hpp"
+#include "openbl/sim/env_particle.hpp"
 #include "openbl/sim/filters.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
@@ -227,6 +228,104 @@ TEST_CASE("Entity I/O: a play-once sprite turns itself off after its frames") {
         storm.advance(2.0);
         CHECK(storm.entity(lightning)->hidden());
     }
+}
+
+TEST_CASE("Entity I/O: FadeGlobalWetness fades the world's wetness; SetRateScale ramps an emitter") {
+    const auto bsp = map_from(R"(
+{ "classname" "worldspawn" "wetness_fadein" "10.0" "wetness_fadeout" "20.0" "wetness_fadetarget" "0.0" }
+{ "classname" "events_world" "targetname" "world" }
+{ "classname" "env_particle" "targetname" "rain" "active" "1" "attach_type" "11" "ramp_scale" "0" "ramp_time" "10" }
+{ "classname" "env_particle" "targetname" "flash" "active" "1" }
+)");
+    World world(bsp);
+    world.start();
+    const auto* rain = dynamic_cast<const EnvParticle*>(world.entity(named(world, "rain")));
+    const auto* flash = dynamic_cast<const EnvParticle*>(world.entity(named(world, "flash")));
+    REQUIRE(rain);
+    REQUIRE(flash);
+    CHECK(world.wetness() == 0.0f);
+    CHECK(rain->rate_scale_at(world.time()) == 0.0f); // As its key, from the start.
+    CHECK(flash->rate_scale_at(world.time()) == 1.0f);
+
+    const double t0 = world.time();
+    world.queue_input("world", "FadeGlobalWetness", "1", 0, kNoEntity, kNoEntity);
+    world.queue_input("rain", "SetRateScale", "1", 0, kNoEntity, kNoEntity);
+    world.queue_input("flash", "SetRateScale", "-3", 0, kNoEntity, kNoEntity);
+    world.advance(5.0);
+    // Up a tenth a second (wetness_fadein 10, ramp_time 10).
+    CHECK(world.wetness() == doctest::Approx((world.time() - t0) / 10.0).epsilon(0.02));
+    CHECK(rain->rate_scale_at(world.time()) == doctest::Approx((world.time() - t0) / 10.0).epsilon(0.02));
+    CHECK(flash->rate_scale_at(world.time()) == 0.0f); // Below 0: 0, at once (no ramp time).
+    world.advance(6.0);
+    CHECK(world.wetness() == 1.0f);
+    CHECK(rain->rate_scale_at(world.time()) == 1.0f);
+
+    // Clamped to 1; then down a twentieth a second (wetness_fadeout 20).
+    world.queue_input("world", "FadeGlobalWetness", "7", 0, kNoEntity, kNoEntity);
+    world.advance(1.0);
+    CHECK(world.wetness_target() == 1.0f);
+    const double t1 = world.time();
+    world.queue_input("world", "FadeGlobalWetness", "0", 0, kNoEntity, kNoEntity);
+    world.queue_input("rain", "SetRateScale", "0", 0, kNoEntity, kNoEntity);
+    world.advance(10.0);
+    CHECK(world.wetness() == doctest::Approx(1.0 - (world.time() - t1) / 20.0).epsilon(0.02));
+    CHECK(rain->rate_scale_at(world.time()) == doctest::Approx(0.0).epsilon(0.02));
+
+    // Saved and loaded halfway down: it goes on from there.
+    formats::KvNode saved;
+    saved.is_block = true;
+    world.save_state(saved);
+    World again(bsp);
+    again.start();
+    again.load_state(saved);
+    CHECK(again.wetness() == doctest::Approx(world.wetness()));
+    again.advance(5.0);
+    world.advance(5.0);
+    CHECK(again.wetness() == doctest::Approx(world.wetness()));
+    CHECK(again.wetness() < 0.5f);
+    world.advance(10.0);
+    CHECK(world.wetness() == 0.0f);
+}
+
+TEST_CASE("Entity I/O: sm_hub_1's rain timer brings the rain and the wet streets in") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_hub_1.bsp"));
+    World world(bsp);
+    world.set_files(&fs);
+    world.start();
+    std::vector<const EnvParticle*> rain;
+    for (const EntityId id : world.find("rain_emitter")) {
+        if (const auto* e = dynamic_cast<const EnvParticle*>(world.entity(id))) {
+            rain.push_back(e);
+        }
+    }
+    REQUIRE(rain.size() == 2); // The two that follow the player (the sewers' boxes are func_particles).
+    CHECK(rain[0]->rate_scale_at(world.time()) == 0.0f);
+    CHECK(world.wetness() == 0.0f);
+    // rain_on_timer: 180 to 300 s in.
+    double fired = -1;
+    while (world.time() < 310.0 && fired < 0) {
+        world.advance(1.0);
+        if (rain[0]->rate_scale() == 1.0f) {
+            fired = world.time();
+        }
+    }
+    REQUIRE(fired >= 179.0);
+    CHECK(fired <= 302.0);
+    CHECK(world.wetness_target() == 0.0f); // FadeGlobalWetness comes 10 s later.
+    world.advance(5.0);
+    CHECK(rain[0]->rate_scale_at(world.time()) > 0.3f);
+    CHECK(rain[0]->rate_scale_at(world.time()) < 0.7f);
+    world.advance(10.0);
+    CHECK(rain[1]->rate_scale_at(world.time()) == 1.0f);
+    CHECK(world.wetness_target() == 1.0f);
+    CHECK(world.wetness() > 0.3f);
+    world.advance(10.0);
+    CHECK(world.wetness() == 1.0f);
 }
 
 TEST_CASE("Movers: a swinging door, its portal, a linked door and a knob it carries") {

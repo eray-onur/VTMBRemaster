@@ -88,9 +88,37 @@ World::World(const formats::BspFile& bsp, ScriptHost* scripts)
     for (std::size_t s = 0; s < kLightStyleCount; ++s) {
         style_on_[s] = !seen[s] || any_on[s];
     }
+
+    // The wetness's keys (CWorld's datadesc: wetness_fadetarget, and the
+    // fades, 5 and 10 seconds unless given).
+    for (const auto& e : entities_) {
+        if (e->classname() == "worldspawn") {
+            wetness_.target = std::clamp(e->number("wetness_fadetarget"), 0.0f, 1.0f);
+            wetness_.fade_in = e->number("wetness_fadein", wetness_.fade_in);
+            wetness_.fade_out = e->number("wetness_fadeout", wetness_.fade_out);
+            break;
+        }
+    }
 }
 
 World::~World() = default;
+
+float World::wetness() const {
+    const Wetness& w = wetness_;
+    const bool rising = w.from < w.target;
+    const float seconds = rising ? w.fade_in : w.fade_out;
+    if (w.from == w.target || !(seconds > 0.0f)) {
+        return w.target;
+    }
+    const float step = static_cast<float>(std::max(time_ - w.since, 0.0)) / seconds;
+    return rising ? std::min(w.from + step, w.target) : std::max(w.from - step, w.target);
+}
+
+void World::fade_wetness(float target) {
+    wetness_.from = wetness();
+    wetness_.since = time_;
+    wetness_.target = std::clamp(target, 0.0f, 1.0f);
+}
 
 std::unique_ptr<Entity> World::make_entity(EntityId id, formats::BspEntityPairs pairs) {
     std::string classname;
@@ -216,6 +244,10 @@ void World::save_state(formats::KvNode& out) const {
     formats::add_number(out, "time", time_);
     formats::add_number(out, "next_order", static_cast<double>(next_order_));
     formats::add_value(out, "new_game", new_game_ ? "1" : "0");
+    formats::KvNode& wet = formats::add_block(out, "wetness");
+    formats::add_number(wet, "from", wetness_.from);
+    formats::add_number(wet, "target", wetness_.target);
+    formats::add_number(wet, "since", wetness_.since);
     std::string styles;
     for (const bool on : style_on_) {
         styles += on ? '1' : '0';
@@ -372,6 +404,11 @@ void World::load_state(const formats::KvNode& in) {
     time_ = formats::number_of(in, "time", time_);
     next_order_ = static_cast<std::uint64_t>(formats::number_of(in, "next_order", static_cast<double>(next_order_)));
     new_game_ = formats::value_of(in, "new_game") == "1";
+    if (const formats::KvNode* wet = formats::block_of(in, "wetness")) {
+        wetness_.from = static_cast<float>(formats::number_of(*wet, "from", wetness_.from));
+        wetness_.target = static_cast<float>(formats::number_of(*wet, "target", wetness_.target));
+        wetness_.since = formats::number_of(*wet, "since", wetness_.since);
+    }
     for (std::string& pattern : style_patterns_) {
         pattern.clear();
     }

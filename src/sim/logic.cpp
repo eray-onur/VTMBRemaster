@@ -445,9 +445,10 @@ private:
 // nofrenzyarea, the wetness fades. Inputs: SetSafeArea (0 combat, 1 safe, 2
 // elysium; the original keeps it here, OpenBL on worldspawn's safearea,
 // which the reactions and the HUD read), SetCopWaitArea, SetCopGrace,
-// SetNosferatuTolerant (worldspawn's nosferatu_tolerrant), SetNoFrenzyArea.
-// Taken and left: AIEnable, FadeGlobalWetness, HideCutsceneInterferingEntities,
-// UnhideCutsceneInterferingEntities, PlayEndCredits.
+// SetNosferatuTolerant (worldspawn's nosferatu_tolerrant), SetNoFrenzyArea,
+// FadeGlobalWetness (World::fade_wetness). Taken and left: AIEnable,
+// HideCutsceneInterferingEntities, UnhideCutsceneInterferingEntities,
+// PlayEndCredits.
 class EventsWorld final : public Entity {
 public:
     using Entity::Entity;
@@ -482,7 +483,11 @@ public:
             set_value("nofrenzyarea", std::atoi(std::string(parameter).c_str()) != 0 ? "1" : "0");
             return true;
         }
-        if (iequals(name, "AIEnable") || iequals(name, "FadeGlobalWetness") ||
+        if (iequals(name, "FadeGlobalWetness")) {
+            world.fade_wetness(static_cast<float>(std::atof(std::string(parameter).c_str())));
+            return true;
+        }
+        if (iequals(name, "AIEnable") ||
             iequals(name, "HideCutsceneInterferingEntities") || iequals(name, "UnhideCutsceneInterferingEntities") ||
             iequals(name, "PlayEndCredits")) {
             // Of the cutscene's hiding only this is kept: the makers make

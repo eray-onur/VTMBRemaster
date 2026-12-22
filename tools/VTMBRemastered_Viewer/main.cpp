@@ -3496,7 +3496,8 @@ public:
         }
         lap("draw: entity states");
         settings_.time = time;
-        materials_->update({.time = time});
+        // The world's wetness (sim::World::wetness) drives GlobalWetness.
+        materials_->update({.time = time, .wetness = simulation_ ? simulation_->wetness() : 0.0f});
         settings_.material_params = &materials_->params();
         const glm::vec3 viewpoint = camera.view_position();
         if (main_visibility_) {
@@ -6149,6 +6150,11 @@ private:
             const sim::EntityId id = emitters[k++];
             const auto* e = static_cast<const sim::EnvParticle*>(simulation_->entity(id));
             if (e->from_start()) {
+                // The map's own: only its rate (SetRateScale and its ramp:
+                // Santa Monica's rain, ramped in and out by its timers).
+                if (const auto fx = particles_->map_effect(static_cast<std::size_t>(id))) {
+                    particles_->set_rate_scale(*fx, e->rate_scale_at(simulation_->time()));
+                }
                 continue;
             }
             const bool removed = e->removed();
@@ -6178,7 +6184,7 @@ private:
             if (sp.fx) {
                 // SetRateScale as it changes (a ghoul croucher's fire, by
                 // the player's distance), and ScriptHide.
-                sp.fx->rate = e->rate_scale();
+                sp.fx->rate = e->rate_scale_at(simulation_->time());
                 // A screen effect only in first person, unless hud_draw_third
                 // (CViewRender::DrawViewModel, 0x10198fa0).
                 const bool hide = e->hidden() || (sp.fx->screen != CharacterEffect::Screen::No &&
@@ -6474,7 +6480,7 @@ private:
                                             : CharacterEffect::Screen::Center;
             auto fx = start_effect(definition, render::CharacterRenderer::kPlayerBody, {}, false, {}, -1.0f, screen);
             if (fx) {
-                fx->rate = e.rate_scale();
+                fx->rate = e.rate_scale_at(simulation_->time());
             }
             std::cout << "particle: " << e.targetname() << " (" << definition << ") on the screen"
                       << (fx ? "" : ": missing") << " at " << time << "\n";
@@ -6529,7 +6535,7 @@ private:
             }
         }
         if (fx) {
-            fx->rate = e.rate_scale();
+            fx->rate = e.rate_scale_at(simulation_->time());
             if (!fx->fixed) {
                 place_effect(*fx);
             }
