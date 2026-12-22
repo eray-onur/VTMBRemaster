@@ -145,8 +145,10 @@ public:
     // A model drawn for an entity made while the map runs (a dropped
     // weapon), posed by its first sequence, lit where it lies; it follows
     // the entity's state as map entities do. False if the model does not load.
+    // `body`: its body value (Source's m_nBody: a broken func_breakable's
+    // pieces), picking each body part's model.
     bool add_entity_model(std::int32_t entity, const std::string& path, const formats::Vec3& origin,
-                          const formats::Vec3& angles);
+                          const formats::Vec3& angles, std::int32_t body = 0);
     // An entity's model swapped (a script's SetModel), posed by its first
     // sequence, lit as it was; false if it has none drawn or the model does
     // not load.

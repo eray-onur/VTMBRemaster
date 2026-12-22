@@ -1040,7 +1040,25 @@ void Player::move(World& world, const UserCommand& given, float dt) {
             }
         }
     }
+    // Each thing it ran into is touched, at the velocity it struck with
+    // (ProcessImpacts' Touch, each move; touching_velocity_), and what it
+    // stands on (Source's CategorizePosition adds its ground entity to the
+    // touched; *OpenBL's reading*, not read in vampire.dll).
+    std::vector<std::pair<EntityId, Vec3>> touches;
+    for (std::size_t i = 0; i < touching_.size() && i < touching_velocity_.size(); ++i) {
+        touches.emplace_back(touching_[i], touching_velocity_[i]);
+    }
+    if (on_ground_ && ground_entity_ != kNoEntity &&
+        std::find(touching_.begin(), touching_.end(), ground_entity_) == touching_.end()) {
+        touches.emplace_back(ground_entity_, velocity_);
+    }
     touched_ = std::exchange(touching_, {});
+    touching_velocity_.clear();
+    for (const auto& [e, v] : touches) {
+        if (Entity* other = world.entity(e); other && !other->removed()) {
+            other->player_touch(world, id(), v);
+        }
+    }
     world.update_touches();
 }
 
@@ -1378,6 +1396,7 @@ void Player::slide(World& world, float dt) {
         if (t.entity >= 0 && std::find(touching_.begin(), touching_.end(), static_cast<EntityId>(t.entity)) ==
                                  touching_.end()) {
             touching_.push_back(static_cast<EntityId>(t.entity));
+            touching_velocity_.push_back(velocity_); // (AddToTouched's: before ClipVelocity.)
         }
         time -= time * t.fraction;
         if (count >= static_cast<int>(planes.size())) {

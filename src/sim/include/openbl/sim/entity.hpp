@@ -270,6 +270,10 @@ public:
     // Its body struck something this tick (VPhysicsCollision): `other`'s
     // body (kNoEntity: the world), closing at `speed` units a second.
     virtual void struck(World&, EntityId /*other*/, float /*speed*/) {}
+    // The player's move ran into it, at `velocity` as it struck (before the
+    // move slid off it), or the player stands on it: Source's Touch from
+    // ProcessImpacts, each move (Player::move). A func_breakable's BreakTouch.
+    virtual void player_touch(World&, EntityId /*player*/, const formats::Vec3& /*velocity*/) {}
     // How opaque it is drawn (a gib fading out): 1 solid, 0 gone.
     virtual float alpha(double /*time*/) const { return 1.0f; }
     // Characters' sheets (stats, money, quests, inventory); null for the rest.

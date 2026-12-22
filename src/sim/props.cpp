@@ -1441,15 +1441,24 @@ private:
 // means it, 0 takes the blow without loss of health, so the observatory's
 // stairs are damageable only while the player is on them, as the map's
 // zones intend (docs/scripting/werewolf.md#the-stairs).
-// Its explosion, flight of shards (the client's BreakModel) and sound (the
-// debris/bust files are not in the game) are not drawn or played; touching
-// (spawnflag 2) and standing on it (4) do not break it yet.
+// Breaking also throws its material's pieces (te->BreakModel:
+// World::BreakModel, thrown by game::BreakShards); its sound (the
+// debris/bust files) is not in the game. Touched by the player (its
+// BreakTouch, 0x1010d990, set by Spawn unless spawnflag 1): spawnflag 2
+// breaks it if the player's speed × 0.01 is at least its health, the player
+// taking a quarter of that; spawnflag 4 breaks it PressureDelay seconds
+// after the player stands on it, whatever its health.
 class FuncBreakable final : public Entity {
 public:
     FuncBreakable(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
         const int material = static_cast<int>(number("material", 0.0f));
         material_ = material >= 0 && material <= 9 ? material : 1;
         health_ = static_cast<int>(number("health", 0.0f));
+    }
+    void spawn(World& world) override {
+        Entity::spawn(world);
+        // SetTouch(BreakTouch), none with spawnflag 1 (Spawn, 0x1010d7bc).
+        touchable_ = !(spawnflags() & 1);
     }
     bool breakable() const override { return !broken_ && material_ != 7 && !(spawnflags() & 1); }
     bool receives_impact_damage() const override { return !broken_ && material_ != 7; }
@@ -1491,6 +1500,14 @@ public:
     void think(World& world) override {
         if (broken_) {
             world.remove(id());
+            return;
+        }
+        if (break_at_ >= 0 && world.time() >= break_at_) {
+            // Stood on: Die, its think (0x1010daea).
+            break_at_ = -1;
+            break_apart(world, breaker_);
+        } else if (break_at_ >= 0) {
+            set_next_think(break_at_);
         }
     }
     void save_state(formats::KvNode& out) const override {
@@ -1498,14 +1515,63 @@ public:
         formats::add_number(out, "health", health_);
         formats::add_value(out, "broken", broken_ ? "1" : "0");
         formats::add_value(out, "damageable", damageable_ ? "1" : "0");
+        formats::add_value(out, "touchable", touchable_ ? "1" : "0");
+        if (break_at_ >= 0) {
+            formats::add_number(out, "break_at", break_at_);
+            formats::add_number(out, "breaker", breaker_);
+        }
     }
     void load_state(World& world, const formats::KvNode& in) override {
         Entity::load_state(world, in);
         health_ = static_cast<int>(formats::number_of(in, "health", health_));
         broken_ = formats::value_of(in, "broken") == "1";
         damageable_ = formats::value_of(in, "damageable") != "0";
+        if (const std::string_view touch = formats::value_of(in, "touchable"); !touch.empty()) {
+            touchable_ = touch == "1";
+        }
+        break_at_ = formats::number_of(in, "break_at", -1.0);
+        breaker_ = static_cast<EntityId>(formats::number_of(in, "breaker", static_cast<double>(kNoEntity)));
         if (broken_) {
             world.remove(id());
+        } else if (break_at_ >= 0) {
+            set_next_think(break_at_);
+        }
+    }
+    // BreakTouch (0x1010d990), for the player alone: its +0xa8, tested
+    // first, is set only by CBasePlayer's constructor, to itself.
+    void player_touch(World& world, EntityId by, const formats::Vec3& velocity) override {
+        Player* player = world.player();
+        if (!touchable_ || broken_ || material_ == 7 || !player || player->id() != by) {
+            return;
+        }
+        if (spawnflags() & 2) {
+            // Run into: its speed (m_vecVelocity, as it struck) × 0.01 at
+            // least its health.
+            const float points =
+                std::sqrt(velocity[0] * velocity[0] + velocity[1] * velocity[1] + velocity[2] * velocity[2]) * 0.01f;
+            if (points >= static_cast<float>(health_)) {
+                touchable_ = false; // SetTouch(NULL).
+                // OnTakeDamage, a crush, called straight: no filter.
+                health_ -= static_cast<int>(points);
+                fire_output(world, "OnHealthChanged", by, std::to_string(health_));
+                if (health_ <= 0) {
+                    break_apart(world, by);
+                }
+                // A quarter of it on the player, a slash (0x1010da64).
+                player->hurt(world, points * 0.25f, damage_bits::Slash, by);
+            }
+        }
+        // Stood on: the player's feet no lower than 2 under its top (its
+        // box's). Die PressureDelay seconds on, the player its breaker; no
+        // more touches.
+        if ((spawnflags() & 4) && !broken_) {
+            const auto box = bounds(world);
+            if (box && player->feet()[2] >= box->second[2] - 2.0f) {
+                touchable_ = false;
+                breaker_ = by;
+                break_at_ = world.time() + std::max(0.0f, number("PressureDelay"));
+                set_next_think(break_at_);
+            }
         }
     }
     bool broken() const { return broken_; }
@@ -1516,6 +1582,9 @@ private:
             return;
         }
         broken_ = true;
+        touchable_ = false;
+        break_at_ = -1;
+        throw_pieces(world);
         fire_output(world, "OnBreak", breaker);
         if (const std::string_view params = value("explosion_params"); !params.empty()) {
             world.explode(params, middle(world), id());
@@ -1523,23 +1592,65 @@ private:
         set_next_think(world.time() + 0.1);
         world.touch();
     }
+    // Die's te->BreakModel (0x1010eb03 to 0x1010eb8e), unless its material
+    // is none (9): from its middle (WorldSpaceCenter) over its box
+    // (WorldAlignSize), the count left to the client (0), scattered by 100,
+    // living 2.5 s. The model is "gibmodel" (m_iszGibModel), else its
+    // material's (Precache, 0x1010d8c0); the flags its material's break
+    // type (Die's switch). Its velocity is a vector Die never sets (Troika
+    // cut m_Explosion's directed throw and kept the variable): *OpenBL's:*
+    // none, so the pieces have only the client's scatter.
+    void throw_pieces(World& world) const {
+        if (material_ == 9) {
+            return;
+        }
+        static constexpr const char* kModels[9] = {
+            "models/gibs/glass_shard.mdl", "models/gibs/woodgibs.mdl",   "models/gibs/metalgibs.mdl",
+            "models/gibs/fleshgibs.mdl",   "models/gibs/concgibs.mdl",   "models/gibs/ceilinggibs.mdl",
+            "models/computergibs.mdl",     "models/gibs/glass_shard.mdl", "models/gibs/rockgibs.mdl"};
+        // Glass 1, wood 8, metal and computer 2, flesh 4, cinder block and
+        // rocks 0x40 (concrete), ceiling tile and unbreakable glass none.
+        static constexpr int kFlags[9] = {1, 8, 2, 4, 0x40, 0, 2, 0, 0x40};
+        World::BreakModel b;
+        b.origin = middle(world);
+        if (const auto box = bounds(world)) {
+            for (int k = 0; k < 3; ++k) {
+                b.size[k] = box->second[k] - box->first[k];
+            }
+        }
+        const std::string_view gib = value("gibmodel");
+        b.model = gib.empty() ? kModels[material_] : std::string(gib);
+        b.flags = kFlags[material_];
+        world.note_break_model(std::move(b));
+    }
     formats::Vec3 middle(const World& world) const {
+        if (const auto box = bounds(world)) {
+            return {(box->first[0] + box->second[0]) * 0.5f, (box->first[1] + box->second[1]) * 0.5f,
+                    (box->first[2] + box->second[2]) * 0.5f};
+        }
+        return position();
+    }
+    // Its brush model's bounds where it stands.
+    std::optional<std::pair<formats::Vec3, formats::Vec3>> bounds(const World& world) const {
         const std::string_view model = value("model");
         if (model.size() > 1 && model[0] == '*') {
             const auto index = static_cast<std::size_t>(std::strtoul(std::string(model.substr(1)).c_str(), nullptr, 10));
             if (index < world.bsp().models.size()) {
                 const auto& m = world.bsp().models[index];
                 const formats::Vec3 at = position();
-                return {(m.mins[0] + m.maxs[0]) * 0.5f + at[0], (m.mins[1] + m.maxs[1]) * 0.5f + at[1],
-                        (m.mins[2] + m.maxs[2]) * 0.5f + at[2]};
+                return std::pair{formats::Vec3{m.mins[0] + at[0], m.mins[1] + at[1], m.mins[2] + at[2]},
+                                 formats::Vec3{m.maxs[0] + at[0], m.maxs[1] + at[1], m.maxs[2] + at[2]}};
             }
         }
-        return position();
+        return std::nullopt;
     }
     int material_ = 1;
     int health_ = 0;
     bool broken_ = false;
     bool damageable_ = true; // SetDamageable (OpenBL's reading; above).
+    bool touchable_ = false; // Its BreakTouch set.
+    double break_at_ = -1;   // Stood on: when it breaks.
+    EntityId breaker_ = kNoEntity;
 };
 
 // point_explosion (CPointExplosion, 0x10104650): Explode sets off the

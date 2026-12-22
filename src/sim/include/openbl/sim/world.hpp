@@ -684,6 +684,28 @@ public:
         shatters_.push_back(shatter);
     }
     std::vector<Shatter> take_shatters() { return std::exchange(shatters_, {}); }
+    // Pieces for the client to throw as a func_breakable breaks (the
+    // server's te->BreakModel in CBreakable::Die, vampire.dll 0x1010eb8e,
+    // which the client's CTempEnts::BreakModel, client.dll 0x1003bca0, makes
+    // into temporary models: game::BreakShards): `model`'s pieces from a box
+    // `size` across about `origin`, at `velocity` scattered by
+    // `randomization`, living `life` seconds and up to 2 more; `count` 0 for
+    // one each 432 square units of the box's faces, at most 100. `flags`
+    // are the break's material: 1 glass, 2 metal, 4 flesh, 8 wood, 0x40
+    // concrete. The latest 64 are kept until taken.
+    struct BreakModel {
+        formats::Vec3 origin{}, size{}, velocity{};
+        std::string model;
+        float randomization = 100.0f, life = 2.5f;
+        int count = 0, flags = 0;
+    };
+    void note_break_model(BreakModel b) {
+        if (break_models_.size() >= 64) {
+            break_models_.erase(break_models_.begin());
+        }
+        break_models_.push_back(std::move(b));
+    }
+    std::vector<BreakModel> take_break_models() { return std::exchange(break_models_, {}); }
     // `id` has just died: if it burns to ash, "vampire burning death.wav"
     // plays on it (volume 1, attenuation 0.8, pitch 100) and the client is
     // told; an NPC's body is removed 10 seconds later (the corpse's
@@ -1577,6 +1599,7 @@ private:
     std::set<EntityId> burnt_; // Burnt away alive (burn_model).
     std::vector<EntityId> deaths_;
     std::vector<Shatter> shatters_;
+    std::vector<BreakModel> break_models_;
     std::map<EntityId, std::pair<double, StruckFlash>> struck_; // When, and how (note_struck).
     mutable std::optional<formats::SurfaceProperties> surface_properties_;
     mutable std::optional<formats::ParticleImpactTable> particle_impact_table_;

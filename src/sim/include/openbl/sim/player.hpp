@@ -499,6 +499,7 @@ private:
     // order met, and those the last move did: a touch starts with the move
     // that first meets it (ProcessImpacts, PhysicsMarkEntitiesAsTouching).
     std::vector<EntityId> touching_, touched_;
+    std::vector<formats::Vec3> touching_velocity_; // touching_'s: the velocity each was first struck at.
     EntityId pass_through_ = kNoEntity;
     int water_level_ = 0;              // 0 dry, 1 the feet, 2 the waist, 3 the eyes.
     std::int32_t water_texinfo_ = -1;  // The water's surface material, for the steps.

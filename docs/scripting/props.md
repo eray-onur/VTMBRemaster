@@ -214,13 +214,36 @@ Not built: the gibs' bounce sounds (`shootsounds`, the material), as with the ph
 - **`dmg_filter_name`:** a filter that refuses the attacker leaves it untouched.
 - **Spawnflag 1:** only `Break` and the health inputs break it.
 - **Inputs:** `Break` breaks it whatever its health. `SetHealth`, `AddHealth` and `RemoveHealth` change its health and break it at 0 or less. `SetDamageable` sets a value nothing reads (OpenBL takes it and does nothing).
-- **Breaking** (`Die`, `0x1010e750`): `OnBreak` fires, with the breaker as the activator; its `explosion_params` explosion goes off at its middle; it stops being solid, and is gone 0.1 s later.
+- **Breaking** (`Die`, `0x1010e750`): `OnBreak` fires, with the breaker as the activator; its `explosion_params` explosion goes off at its middle; it stops being solid, and is gone 0.1 s later. It throws its pieces ([below](#its-pieces)).
+- **Touched by the player** (`BreakTouch`, `0x1010d990`, set by `Spawn` unless spawnflag 1; only the player, whose `+0xa8` `CBasePlayer`'s constructor sets to itself):
+  - spawnflag 2: if the player's speed (`m_vecVelocity`) × 0.01 is at least its health, that much is taken off it as a crush, and a quarter of it hurts the player (a slash). `sm_oceanhouse_2`'s `vent_door` (health 1, metal) breaks when the player runs into it at 100 units a second.
+  - spawnflag 4: if the player's feet are no lower than 2 under its top, it breaks `PressureDelay` seconds later (0 when not given), whatever its health, the player its breaker. `sm_warehouse_1`'s `truckyard_crush_boxes` (health 10000) are the tower's trap: stepped on, they break, the tower's `explosion_params` going off, and break the second boxes.
+  - either way it is touched no more.
+  - A touch is each move of the player's that runs into it, at the velocity it struck with, before the move slides off (`TryPlayerMove`'s touch list, `ProcessImpacts`: `Entity::player_touch`, from `Player::move`), and each move while the player stands on it. *OpenBL's reading:* the standing touch is Source's `CategorizePosition` noting the ground entity as touched, not read in `vampire.dll`.
+  - Tests: "sm_warehouse_1's crush boxes break when stood on, throwing their wood" and "sm_oceanhouse_2's vent cover breaks when the player runs into it at 100 units a second" in `tests/test_props.cpp`.
+
+#### Its pieces
+
+Unless its material is none (9), `Die` sends `te->BreakModel` (`0x1010eb8e`): its middle and box (`WorldAlignSize`), a velocity, its gib model, a scatter of 100, no count, 2.5 s, and its material's break type. The client's `CTempEnts::BreakModel` (`client.dll` `0x1003bca0`) makes temporary models of it. Code: `World::BreakModel`, `game::BreakShards` (`src/game/break_shards.cpp`); the viewer draws them as prop models. Test: "func_breakable: its pieces …" in `tests/test_props.cpp`.
+- **The model:** `gibmodel` if given, else its material's (`Precache`, `0x1010d8c0`): glass and unbreakable glass `models/gibs/glass_shard.mdl`, wood `woodgibs`, metal `metalgibs`, flesh `fleshgibs`, cinder block `concgibs`, ceiling tile `ceilinggibs`, computer `models/computergibs.mdl`, rocks `rockgibs`. The flesh, ceiling and computer ones are not in the game, so those throw nothing ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)). Each has three pieces in its one body part.
+- **The break type:** glass 1, wood 8, metal and computer 2, flesh 4, cinder block and rocks `0x40`, ceiling tile none.
+- **How many:** (x·y + y·z + z·x) of its box over 432, at most 100.
+- **Each piece:**
+  - somewhere in the box;
+  - the first 33 are the model's first piece, the next 33 its second, the rest its third;
+  - it falls at half gravity (400), hits the world, fades out;
+  - it turns (200 times in 256) at −256 to 255 degrees a second about each axis;
+  - glass is drawn half transparent (128);
+  - it flies at the break's velocity plus 0 to 100 up and −100 to 100 across. Die never sets that velocity (Troika cut `m_Explosion`'s directed throw and kept the variable), so it is what lay on the stack. *OpenBL's:* none;
+  - it lives 2.5 s plus 0 to 2, then fades over 2 s.
+- **Moving** (`C_LocalTempEntity::Frame`, `0x1003ab80`):
+  - a point trace from where it was to where it goes (solid brushes, windows, grates, moveables, characters);
+  - struck, it is set where the trace stopped and its velocity is mirrored off what it struck and halved, its yaw turned about and its angles × 0.9;
+  - on a floor (normal z over 0.9), falling no faster than three frames of half gravity, it stops for good: no more turning, falling or striking, its pitch and roll 0.
+- **Silent:** the client's strike sound (`CTempEnts::PlaySound`, `0x1003cfe0`) has none for any break type, and the break sounds are not in the game.
 - **Keys that do nothing in Bloodlines:** `explosion`, `spawnobject`, `explodemagnitude`, `ExplodeDamage`, `ExplodeRadius`, `collideable_gibs`, `fragility` and `surfacetype` (on a `func_breakable`; `func_breakable_surf` reads the last two), and `minhealthdmg`. Troika cut those features.
 
-*Not built:*
-- the flight of shards, the client's `BreakModel`: a box of the material's gibs (`models/gibs/glass.mdl` and the like), (area / 432) of them up to 100, 2.5 to 4.5 s, half gravity;
-- the break sound (`debris/bust*.wav` by material, files the game does not ship);
-- breaking by a player's touch (spawnflag 2: the toucher's speed times 0.01 at least its health) and by standing on it (spawnflag 4: after `PressureDelay`, whatever its health; `sm_warehouse_1`'s crush boxes).
+*Not built:* the break sound (`debris/bust*.wav` by material, files the game does not ship).
 
 ## func_breakable_surf
 

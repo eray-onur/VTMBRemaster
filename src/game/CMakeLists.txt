@@ -4,6 +4,7 @@ add_library(openbl_game
     item_figures.cpp
     boss_bars.cpp
     broken_glass.cpp
+    break_shards.cpp
     damage_floaters.cpp
     camera.cpp
     conversation_body.cpp

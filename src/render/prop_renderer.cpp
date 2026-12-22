@@ -71,6 +71,9 @@ constexpr std::uint32_t kFadeShift = 24; // 8 bits: 255 - the fade's opacity.
 // The pose of a model skinned in the shader: the mesh as stored, each
 // vertex's tangent w (its binormal's sign) times 1 + the bone it follows.
 const std::string kSkinnedPose = "#skinned";
+// A pose ending "~bN": its model's body N (Source's m_nBody) in place of
+// the first of each body part (add_entity_model's body).
+constexpr char kBodyMark[] = "~b";
 
 // Source angles: pitch (down positive) about Y, yaw about Z, roll about X;
 // applied roll, then pitch, then yaw.
@@ -485,14 +488,15 @@ void PropRenderer::trace_light(Instance& inst, const PropLighting& lighting) con
 PropRenderer::~PropRenderer() = default;
 
 bool PropRenderer::add_entity_model(std::int32_t entity, const std::string& path, const formats::Vec3& origin,
-                                    const formats::Vec3& angles) {
+                                    const formats::Vec3& angles, std::int32_t body) {
     if (!lighting_) {
         lighting_ = std::make_unique<PropLighting>(bsp_);
     }
     // Lit from a little above it: lying on the floor, its centre is at the
     // floor's surface.
     const formats::Vec3 above{origin[0], origin[1], origin[2] + 16.0f};
-    if (!add_instance(bsp_, *lighting_, formats::normalize_game_path(path), origin, angles, 0, above, nullptr, "#0")) {
+    const std::string pose = body > 0 ? "#0" + std::string(kBodyMark) + std::to_string(body) : "#0";
+    if (!add_instance(bsp_, *lighting_, formats::normalize_game_path(path), origin, angles, 0, above, nullptr, pose)) {
         return false;
     }
     instances_.back().entity = entity;
@@ -590,9 +594,15 @@ std::shared_ptr<const PropRenderer::ParsedModel> PropRenderer::parsed(const std:
     return parsed_.emplace(path, read_files(assets_, path)).first->second;
 }
 
-void PropRenderer::build_geometry(Geometry& g, const std::string& pose) {
+void PropRenderer::build_geometry(Geometry& g, const std::string& asked) {
     if (!g.files) {
         return;
+    }
+    std::string pose = asked;
+    std::int32_t body = 0;
+    if (const std::size_t mark = asked.rfind(kBodyMark); mark != std::string::npos) {
+        body = std::max(0, std::atoi(asked.c_str() + mark + 2));
+        pose = asked.substr(0, mark);
     }
     const formats::MdlFile& mdl = *g.files->mdl;
     const formats::VtxFile& vtx = g.files->vtx;
@@ -673,11 +683,15 @@ void PropRenderer::build_geometry(Geometry& g, const std::string& pose) {
     bool needs_normals = false;
     for (std::size_t b = 0; b < mdl.body_parts.size(); ++b) {
         const auto& part = mdl.body_parts[b];
-        if (part.models.empty() || vtx.body_parts[b].models.empty() || vtx.body_parts[b].models[0].lods.empty()) {
+        // The body's model of this part: (body / base) % its models (Source's
+        // R_StudioSetupModel); the first with no body given.
+        const std::size_t pick =
+            part.models.empty() ? 0 : static_cast<std::size_t>(body / std::max(part.base, 1)) % part.models.size();
+        if (part.models.empty() || vtx.body_parts[b].models.size() <= pick || vtx.body_parts[b].models[pick].lods.empty()) {
             continue;
         }
-        const auto& mo = part.models[0]; // Default body group.
-        const auto& lods = vtx.body_parts[b].models[0].lods;
+        const auto& mo = part.models[pick];
+        const auto& lods = vtx.body_parts[b].models[pick].lods;
         const auto& lod = lods[0];
         if (lod_switch.empty()) {
             for (const auto& l : lods) {

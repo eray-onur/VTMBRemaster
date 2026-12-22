@@ -336,7 +336,6 @@ The diary (`item_g_oh_diary`) sets the kitchen off from its `OnPlayerPickup` (`l
 
 ## Not built
 
-- Impact damage on characters (above).
 - The original's first-frame rule (damage in the frame a prop was made only fires its events).
-- `func_breakable`'s flight of shards, sounds, and breaking by touch or by standing on it ([props.md](props.md#func_breakable)).
+- `func_breakable`'s break sounds (not in the game: [props.md](props.md#func_breakable)).
 - Ipion's own drag (an air density and each object's drag coefficient) and its contact solver.

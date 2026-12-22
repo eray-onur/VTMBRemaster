@@ -1,5 +1,7 @@
 #include "openbl/formats/keyvalues.hpp"
+#include "openbl/game/break_shards.hpp"
 #include "openbl/game/session.hpp"
+#include "openbl/sim/damage.hpp"
 #include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/sound.hpp"
@@ -10,6 +12,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstring>
@@ -1131,4 +1134,140 @@ TEST_CASE("Props integration: an original save's prop sequence, by the model's i
     world.advance(0.3);
     CHECK(sent["done"] == 1);
     CHECK(sent["begun"] == 0);
+}
+
+TEST_CASE("func_breakable: its pieces are the client's temp entities: their count, scatter, bounces, rest and fade") {
+    // The box's faces over 432, at most 100.
+    CHECK(game::BreakShards::count_for({48.0f, 48.0f, 48.0f}) == 16);
+    CHECK(game::BreakShards::count_for({1000.0f, 1000.0f, 1000.0f}) == 100);
+    CHECK(game::BreakShards::count_for({4.0f, 4.0f, 4.0f}) == 0);
+    sim::World::BreakModel b;
+    b.origin = {0.0f, 0.0f, 100.0f};
+    b.size = {48.0f, 48.0f, 48.0f};
+    b.model = "models/gibs/glass_shard.mdl";
+    b.flags = 1; // Glass: half transparent.
+    game::BreakShards shards(7);
+    shards.add(b, 10.0);
+    std::vector<game::BreakShards::Piece> pieces = shards.pieces();
+    REQUIRE(pieces.size() == 16);
+    for (const game::BreakShards::Piece& p : pieces) {
+        CHECK(*p.model == b.model);
+        CHECK(p.body == 0); // (The first 33.)
+        CHECK(p.alpha == doctest::Approx(128.0f / 255.0f));
+        for (int k = 0; k < 3; ++k) {
+            CHECK(std::abs(p.at[k] - b.origin[k]) <= 24.0f);
+        }
+    }
+    // A floor at z 0: they bounce, halved each time, and come to rest on it
+    // level (pitch and roll 0), within 4 s; all still there (2.5 to 4.5 s,
+    // then a 2 s fade).
+    const auto floor = [](const formats::Vec3& from, const formats::Vec3& to) {
+        if (from[2] < 0.0f || to[2] >= 0.0f) {
+            return game::BreakShards::Hit{};
+        }
+        return game::BreakShards::Hit{from[2] / (from[2] - to[2]), {0.0f, 0.0f, 1.0f}};
+    };
+    double t = 10.0;
+    float highest = 0.0f;
+    for (int i = 0; i < 400; ++i) {
+        t += 0.01;
+        shards.step(0.01f, t, 800.0f, floor);
+        for (const game::BreakShards::Piece& p : shards.pieces()) {
+            highest = std::max(highest, p.at[2]);
+        }
+    }
+    CHECK(highest > 100.0f); // (Thrown up by 0 to 100 at the start.)
+    pieces = shards.pieces();
+    REQUIRE(pieces.size() == 16);
+    for (const game::BreakShards::Piece& p : pieces) {
+        CHECK(std::abs(p.at[2]) < 0.01f);
+        CHECK(p.angles[0] == 0.0f);
+        CHECK(p.angles[2] == 0.0f);
+    }
+    // Faded out and gone 2 s after their life, 6.5 s at the latest.
+    while (t < 16.6) {
+        t += 0.05;
+        shards.step(0.05f, t, 800.0f, floor);
+    }
+    CHECK(shards.size() == 0);
+}
+
+TEST_CASE("Props integration: sm_warehouse_1's crush boxes break when stood on, throwing their wood") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Brujah", false, [](std::string_view) {}, {}});
+    session.start("sm_warehouse_1");
+    sim::World& world = session.world();
+    sim::Player& player = world.spawn_player();
+    session.advance(0.2);
+    // truckyard_crush_boxes: *216, 1718 to 1754, 610 to 646, -320 to -284
+    // (the model's bounds), health 10000, spawnflags 6; its OnBreak breaks
+    // truckyard_crush_boxes2 and sets off the tower's explosion.
+    const auto first = world.find_by_name("truckyard_crush_boxes");
+    const auto second = world.find_by_name("truckyard_crush_boxes2");
+    REQUIRE(first.size() == 1);
+    REQUIRE(second.size() == 1);
+    const sim::EntityId boxes = first.front();
+    world.take_break_models();
+    // Blows do not get through 10000.
+    CHECK(world.damage(boxes, {50.0f, sim::damage_bits::Club, player.position(), player.id()}));
+    CHECK_FALSE(world.entity(boxes)->removed());
+    // Stood on: it breaks at once (PressureDelay 0), whatever its health.
+    REQUIRE(player.teleport(world, {1736.0f, 628.0f, -283.0f}));
+    sim::UserCommand still;
+    for (int i = 0; i < 30; ++i) {
+        player.move(world, still, 1.0f / 60.0f);
+        world.advance(1.0 / 60.0);
+    }
+    CHECK(world.entity(boxes)->removed());
+    CHECK(world.entity(second.front())->removed());
+    // Each threw its material's pieces (wood: woodgibs, break type 8) from
+    // its middle over its box.
+    const std::vector<sim::World::BreakModel> thrown = world.take_break_models();
+    REQUIRE(thrown.size() == 2);
+    CHECK(thrown[0].model == "models/gibs/woodgibs.mdl");
+    CHECK(thrown[0].flags == 8);
+    CHECK(thrown[0].origin[0] == doctest::Approx(1736.0f));
+    CHECK(thrown[0].origin[2] == doctest::Approx(-302.0f));
+    CHECK(thrown[0].size[2] == doctest::Approx(36.0f));
+    CHECK(game::BreakShards::count_for(thrown[0].size) == 9);
+}
+
+TEST_CASE("Props integration: sm_oceanhouse_2's vent cover breaks when the player runs into it at 100 units a second") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Brujah", false, [](std::string_view) {}, {}});
+    session.start("sm_oceanhouse_2");
+    sim::World& world = session.world();
+    sim::Player& player = world.spawn_player();
+    session.advance(0.2);
+    // vent_door: *45, health 1, metal, spawnflags 258 (touch).
+    const auto found = world.find_by_name("vent_door");
+    REQUIRE(found.size() == 1);
+    const sim::EntityId vent = found.front();
+    sim::Entity& e = *world.entity(vent);
+    world.take_break_models();
+    // Under 100 units a second: nothing (× 0.01 short of its health).
+    e.player_touch(world, player.id(), {0.0f, 99.0f, 0.0f});
+    CHECK_FALSE(e.removed());
+    // Only the player touches it so.
+    e.player_touch(world, sim::kNoEntity, {0.0f, 300.0f, 0.0f});
+    session.advance(0.2);
+    CHECK_FALSE(e.removed());
+    const int health = sim::hit_points(*player.character());
+    e.player_touch(world, player.id(), {0.0f, 400.0f, 0.0f});
+    session.advance(0.2);
+    CHECK(e.removed());
+    // A quarter of the 4 on the player.
+    CHECK(sim::hit_points(*player.character()) == health - 1);
+    const std::vector<sim::World::BreakModel> thrown = world.take_break_models();
+    REQUIRE(thrown.size() == 1);
+    CHECK(thrown[0].model == "models/gibs/metalgibs.mdl");
+    CHECK(thrown[0].flags == 2);
 }

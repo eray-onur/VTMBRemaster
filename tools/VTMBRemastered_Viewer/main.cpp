@@ -64,6 +64,7 @@
 #include "openbl/game/chang_brothers.hpp"
 #include "openbl/render/beam_renderer.hpp"
 #include "openbl/render/shard_renderer.hpp"
+#include "openbl/game/break_shards.hpp"
 #include "openbl/game/broken_glass.hpp"
 #include "openbl/sim/breakable_surf.hpp"
 #include "openbl/sim/beam.hpp"
@@ -1209,6 +1210,9 @@ public:
         // behind, they end on their own.)
         slow_effects_.clear();
         projectile_models_.clear(); // (The prop renderer is the new map's.)
+        piece_models_.clear();
+        break_shards_.clear();
+        break_clock_ = -1.0f;
         copy_bodies_.clear(); // (And the character renderer.)
         flight_bodies_.clear();
         obfuscate_was_on_ = false;
@@ -7557,6 +7561,69 @@ private:
                 }
             }
         }
+        // Broken func_breakables' pieces (World::BreakModel, thrown and
+        // moved as the client's temp entities: game::BreakShards), each
+        // model and body's instances kept under numbers of their own below
+        // -1 and hidden when not in use.
+        {
+            for (const sim::World::BreakModel& b : simulation_->take_break_models()) {
+                break_shards_.add(b, time);
+            }
+            const float dt = break_clock_ >= 0.0f && time >= break_clock_ ? time - break_clock_ : 0.0f;
+            break_clock_ = time;
+            // The temp entities' point trace (mask 0x200400b).
+            break_shards_.step(dt, time, 800.0f /* sv_gravity */, [&](const formats::Vec3& a, const formats::Vec3& b) {
+                const sim::Trace t = simulation_->trace(a, b, {0, 0, 0}, {0, 0, 0},
+                                                        sim::contents::Solid | sim::contents::Window |
+                                                            sim::contents::Grate | sim::contents::Moveable |
+                                                            sim::contents::Monster);
+                return game::BreakShards::Hit{t.start_solid ? 1.0f : t.fraction, t.normal};
+            });
+            if (props_ && (break_shards_.size() > 0 || !piece_models_.empty())) {
+                std::map<std::pair<std::string, int>, std::vector<const game::BreakShards::Piece*>> shown;
+                const std::vector<game::BreakShards::Piece> pieces = break_shards_.pieces();
+                for (const game::BreakShards::Piece& p : pieces) {
+                    if (!unloadable_projectiles_.contains(*p.model)) {
+                        shown[{*p.model, p.body}].push_back(&p);
+                    }
+                }
+                for (auto& [key, ids] : piece_models_) {
+                    const auto it = shown.find(key);
+                    for (std::size_t i = it == shown.end() ? 0 : it->second.size(); i < ids.size(); ++i) {
+                        render::EntityState hide;
+                        hide.hidden = true;
+                        props_->set_entity_state(ids[i], hide);
+                    }
+                }
+                for (const auto& [key, list] : shown) {
+                    std::vector<std::int32_t>& ids = piece_models_[key];
+                    while (ids.size() < list.size()) {
+                        const std::int32_t id = next_projectile_model_--;
+                        if (!props_->add_entity_model(id, key.first, {0, 0, 0}, {0, 0, 0}, key.second)) {
+                            // (The flesh and ceiling gibs and the computer's are not in the game.)
+                            unloadable_projectiles_.insert(key.first);
+                            break;
+                        }
+                        ids.push_back(id);
+                    }
+                    for (std::size_t i = 0; i < ids.size() && i < list.size(); ++i) {
+                        // Source's AngleMatrix of its angles, its place the fourth column.
+                        const game::BreakShards::Piece& p = *list[i];
+                        constexpr float kRad = 3.14159265f / 180.0f;
+                        const float sp = std::sin(p.angles[0] * kRad), cp = std::cos(p.angles[0] * kRad);
+                        const float sy = std::sin(p.angles[1] * kRad), cy = std::cos(p.angles[1] * kRad);
+                        const float sr = std::sin(p.angles[2] * kRad), cr = std::cos(p.angles[2] * kRad);
+                        render::EntityState state;
+                        state.transform = std::array<float, 12>{
+                            cp * cy, sr * sp * cy - cr * sy, cr * sp * cy + sr * sy, p.at[0],
+                            cp * sy, sr * sp * sy + cr * cy, cr * sp * sy - sr * cy, p.at[1],
+                            -sp,     sr * cp,                cr * cp,                p.at[2]};
+                        state.alpha = p.alpha;
+                        props_->set_entity_state(ids[i], state);
+                    }
+                }
+            }
+        }
         // Its slow on the player (OnProjectileImpact, 0x103c1d80): each
         // creature's Tzim2_player_emitter along the player's spine (attach
         // type 1, the bone's tree) and HUD_Tzim2_emitter in the middle of
@@ -11153,6 +11220,11 @@ private:
     std::map<std::string, std::vector<std::int32_t>> projectile_models_;
     std::set<std::string> unloadable_projectiles_;
     std::int32_t next_projectile_model_ = -2;
+    // Broken func_breakables' pieces in flight (update_character_effects),
+    // and the prop renderer's numbers for each model and body drawn.
+    game::BreakShards break_shards_{4321};
+    float break_clock_ = -1.0f;
+    std::map<std::pair<std::string, int>, std::vector<std::int32_t>> piece_models_;
     std::map<sim::EntityId, std::vector<std::size_t>> slow_effects_;
     bool grab_view_held_ = false, grabbed_in_third_person_ = false;
     bool grab_pressed_ = false; // A key that shortens the hold, newly pressed since the hold's last tick.
