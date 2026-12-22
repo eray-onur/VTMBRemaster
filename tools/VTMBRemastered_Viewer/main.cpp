@@ -170,7 +170,7 @@ using namespace openbl;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off]\n"
+    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]";
 
@@ -303,6 +303,7 @@ struct Options {
     std::optional<bool> shafts;    // --shafts on|off: light shafts, over the options' for this run.
     std::optional<bool> enhanced_water; // --enhanced-water on|off: enhanced water, likewise.
     std::optional<bool> enhanced_rain;  // --enhanced-rain on|off: enhanced rain, likewise.
+    std::optional<bool> tone_mapping;   // --tone-mapping on|off: tone mapping, likewise.
     bool hud = true; // false: --no-hud.
     bool dialogue_npc_lines = false; // --dialogue-npc-lines: always show the NPC's line (the original's option).
     std::optional<std::string> sheet; // --sheet [sheet|info|quests]: open the character screen at that tab.
@@ -576,6 +577,8 @@ Options parse_args(int argc, char** argv) {
             o.shafts = next() != "off";
         } else if (a == "--enhanced-rain") {
             o.enhanced_rain = next() != "off";
+        } else if (a == "--tone-mapping") {
+            o.tone_mapping = next() != "off";
         } else if (a == "--enhanced-water") {
             o.enhanced_water = next() != "off";
         } else {
@@ -3237,6 +3240,7 @@ public:
         record_.shafts = options_ && options_->light_shafts;
         record_.enhanced_water = options_ && options_->enhanced_water;
         record_.enhanced_rain = options_ && options_->enhanced_rain;
+        record_.tone_mapping = options_ && options_->tone_mapping;
         // Bach's holy light: while it blinds the player, the cone of rays
         // moves on by the world's clock (stopping with it), once per drawn
         // frame (CGodLight::Update; docs/scripting/bach.md#on-the-players-screen).
@@ -3906,7 +3910,7 @@ public:
                 feedback_ = std::make_unique<render::ScreenFeedback>(device_);
             }
             const float black[4] = {0, 0, 0, 1};
-            const rhi::RenderTarget& scene = feedback_->scene(r.occlusion || main.shafts);
+            const rhi::RenderTarget& scene = feedback_->scene(r.occlusion || main.shafts, r.tone_mapping);
             main.depth_target = r.occlusion || main.shafts ? &scene : nullptr;
             cmd.begin_render_target(scene, black);
             draw_view(cmd, main);
@@ -3979,8 +3983,10 @@ public:
             }
             // The red after them all (client.dll 0x1019e000-0x1019e069:
             // the first overlay that draws, then DrawRedVision).
-            feedback_->present(cmd, r.red);
-            if (r.bloom) {
+            // Tone mapped, the glow goes in before the curve (OpenBL's).
+            feedback_->present(cmd, r.red, r.bloom && r.tone_mapping ? bloom().glow() : nullptr,
+                               kBloomStrengthToneMapped);
+            if (r.bloom && !r.tone_mapping) {
                 bloom().add_glow(cmd, kBloomStrength);
             }
             return;
@@ -3988,11 +3994,12 @@ public:
         if (feedback_) {
             feedback_->reset();
         }
-        if (r.bloom || r.occlusion || main.shafts) {
+        if (r.bloom || r.occlusion || main.shafts || r.tone_mapping) {
             // The view into a target (whose depth ambient occlusion and the
-            // light shafts read), its glow made from it, then both onto the window.
+            // light shafts read; a float one for tone mapping), its glow made
+            // from it, then both onto the window, the view tone mapped.
             const float black[4] = {0, 0, 0, 1};
-            const rhi::RenderTarget& scene = bloom().scene(r.occlusion || main.shafts);
+            const rhi::RenderTarget& scene = bloom().scene(r.occlusion || main.shafts, r.tone_mapping);
             main.depth_target = r.occlusion || main.shafts ? &scene : nullptr;
             cmd.begin_render_target(scene, black);
             draw_view(cmd, main);
@@ -4001,8 +4008,8 @@ public:
             if (r.bloom) {
                 bloom().prepare(cmd, scene.texture(), kBloomThreshold);
             }
-            bloom().present_scene(cmd);
-            if (r.bloom) {
+            bloom().present_scene(cmd, r.tone_mapping, r.bloom ? kBloomStrengthToneMapped : 0.0f);
+            if (r.bloom && !r.tone_mapping) {
                 bloom().add_glow(cmd, kBloomStrength);
             }
             lap("draw: main view");
@@ -4577,6 +4584,7 @@ private:
         bool shafts = false;    // The options' Light Shafts (OpenBL's).
         bool enhanced_water = false; // The options' Enhanced Water (OpenBL's).
         bool enhanced_rain = false;  // The options' Enhanced Rain (OpenBL's).
+        bool tone_mapping = false;   // The options' Tone Mapping (OpenBL's).
         // Enhanced rain's (update_rain).
         struct Rain {
             float intensity = 0, flash = 0, time = 0;
@@ -4849,6 +4857,9 @@ private:
     }
     static constexpr float kBloomThreshold = 0.7f; // What the brightest channel has past this glows.
     static constexpr float kBloomStrength = 0.6f;
+    // Tone mapped (OpenBL's), the glow is added before the curve, so none of
+    // it is lost to clipping over bright parts: less of it gives as much glow.
+    static constexpr float kBloomStrengthToneMapped = 0.4f;
     std::map<std::string, std::unique_ptr<rhi::Texture>> overlay_masks_; // Read once each; null if unreadable.
     // A ScreenFeedback overlay's $masktexture (effects/Obfuscate_overlay,
     // effects/Bloodshield_overlay), a .tth/.ttz pair as the game ships
@@ -12746,6 +12757,11 @@ int run(const Options& options) {
             device->set_msaa(options.msaa                         ? *options.msaa
                              : options.screenshot || options.shots ? 1u
                                                                    : game::msaa_samples(settings));
+            // Tone mapping's float views: their pipelines' variants made with
+            // the pipelines (the next map's, at its load).
+            device->prepare_float_targets(options.tone_mapping ? *options.tone_mapping
+                                                               : !(options.screenshot || options.shots) &&
+                                                                     settings.tone_mapping);
         };
         apply_msaa();
         // The screen (OpenBL's): the Resolution list is the display's
@@ -15267,6 +15283,9 @@ int run(const Options& options) {
                     drawn.enhanced_rain = options.enhanced_rain ? *options.enhanced_rain
                                                                 : !(options.screenshot || options.shots) &&
                                                                       settings.enhanced_rain;
+                    drawn.tone_mapping = options.tone_mapping ? *options.tone_mapping
+                                                              : !(options.screenshot || options.shots) &&
+                                                                    settings.tone_mapping;
                     scene->set_options(drawn);
                 }
                 if (map_frame) {

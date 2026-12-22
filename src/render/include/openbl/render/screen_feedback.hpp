@@ -23,8 +23,10 @@ public:
 
     // The target to draw this frame's view into (the window's size, its
     // depth sampled for ambient occlusion if asked); made again when the
-    // window's size changes, or that.
-    const rhi::RenderTarget& scene(bool sampled_depth = false);
+    // window's size changes, or that. `float_target`: it and the combined
+    // frames are float targets, the frame tone mapped as it is presented
+    // (OpenBL's: docs/RENDERING.md#tone-mapping).
+    const rhi::RenderTarget& scene(bool sampled_depth = false, bool float_target = false);
     // Combines the view with the last combined frame (zoomed in by `inset`
     // of the screen at each edge, blurred by `blur` of it, through `mask`'s
     // colour, at `alpha` times its alpha) into the next target. Before the
@@ -41,13 +43,16 @@ public:
     // Draws the combined frame onto the window, before anything over it;
     // `red`: through the RedVision shader's colours (CViewRender::DrawRedVision,
     // after the other overlays; docs/RENDERING.md#red-vision).
-    void present(rhi::CommandList& cmd, bool red = false);
+    // A float frame (scene(…, true)) is tone mapped as it is drawn, `glow`
+    // (the bloom's, at `glow_strength`) added first.
+    void present(rhi::CommandList& cmd, bool red = false, const rhi::Texture* glow = nullptr,
+                 float glow_strength = 0.0f);
     // Forgets the trails (the effect stopped): the next frame starts clean.
     void reset() { fresh_ = true; }
 
 private:
     void draw(rhi::CommandList& cmd, const rhi::Texture& frame, const rhi::Texture& previous, const rhi::Texture& mask,
-              float inset, float alpha, float blur, bool red = false);
+              float inset, float alpha, float blur, bool red = false, bool tone = false, float glow = 0.0f);
 
     rhi::Device& device_;
     std::unique_ptr<rhi::Pipeline> pipeline_;
@@ -59,6 +64,7 @@ private:
     std::size_t current_ = 0; // The target combined into last.
     std::uint32_t scene_samples_ = 1; // scene_'s, the window's anti-aliasing.
     bool scene_sampled_depth_ = false;
+    bool scene_float_ = false;
     bool fresh_ = true;
     std::map<std::array<const rhi::Texture*, 3>, std::unique_ptr<rhi::BindGroup>> groups_;
 };

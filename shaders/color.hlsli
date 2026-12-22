@@ -27,8 +27,14 @@ float fog_amount(float view_depth, float world_z, float4 fog_color, float4 fog_r
     return 1.0 - (1.0 - f) * (1.0 - f);
 }
 
+// Drawn into a float target (OpenBL's tone mapping: rhi::Device::
+// create_render_target, docs/RENDERING.md#tone-mapping): what is written may
+// be brighter than white, so it is not clamped; the tone mapping pass brings
+// it into the window's range.
+[[vk::constant_id(1)]] const bool kFloatTarget = false;
+
 float3 to_gamma(float3 c) {
-    return pow(saturate(c), 1.0 / 2.2);
+    return pow(kFloatTarget ? max(c, 0.0) : saturate(c), 1.0 / 2.2);
 }
 
 float3 to_linear(float3 encoded) {

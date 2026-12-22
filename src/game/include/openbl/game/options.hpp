@@ -87,6 +87,11 @@ struct Settings {
     // follows the player (saved as mat_enhanced_rain;
     // docs/RENDERING.md#enhanced-rain).
     bool enhanced_rain = true;
+    // OpenBL's: the view drawn past white and brought into the screen's
+    // range by a curve, so lights and glows roll off with their colour kept
+    // instead of being clipped (saved as mat_tone_mapping;
+    // docs/RENDERING.md#tone-mapping).
+    bool tone_mapping = true;
     float gamma = 1.5f;            // 1..3.
     float particles = 1.0f;        // 0.2..1: Min..Normal (particle_scale).
     // Gameplay.

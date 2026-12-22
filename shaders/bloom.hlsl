@@ -3,6 +3,11 @@
 // dual filter (four taps and the middle going down, eight going up), added
 // over the view. Colours stay encoded as the frame holds them.
 
+// The most a pixel's brightest channel gives the glow past the threshold:
+// a float view (tone mapping) holds lights far past white, whose glow would
+// otherwise swamp the view; an 8-bit one gives at most 1 - threshold.
+static const float kBloomCap = 0.6;
+
 struct PushConstants {
     float2 texel;    // One texel of the texture read, in its uv.
     float threshold; // Mode 0: where the soft knee starts (the brightest channel, 0..1).
@@ -43,7 +48,7 @@ float4 ps_main(VSOutput input) : SV_Target {
         const float3 c = (at(uv + float2(-t.x, -t.y)) + at(uv + float2(t.x, -t.y)) + at(uv + float2(-t.x, t.y)) +
                           at(uv + float2(t.x, t.y))) * 0.25;
         const float m = max(c.r, max(c.g, c.b));
-        return float4(c * (max(m - pc.threshold, 0.0) / max(m, 1e-4)), 1.0);
+        return float4(c * (clamp(m - pc.threshold, 0.0, kBloomCap) / max(m, 1e-4)), 1.0);
     }
     if (pc.mode == 1) {
         // Down (half size): the middle and four diagonal half texels.

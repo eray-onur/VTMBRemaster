@@ -7,13 +7,20 @@
 // original's ScreenFeedback shader). Drawn back each frame, the trails build
 // up. Alpha 0 copies the frame. `red`: the frame through the RedVision
 // shader's colours (redvision_ps20, CViewRender::DrawRedVision; drawn over
-// the frame with its alpha 1, so in its place).
+// the frame with its alpha 1, so in its place). `tone`: the frame is a float
+// view, tone mapped as it is shown, with `glow` of the bloom's glow (passed
+// as `previous`, unused then) added before the curve (OpenBL's:
+// docs/RENDERING.md#tone-mapping).
+
+#include "tone.hlsli"
 
 struct PushConstants {
     float inset;
     float alpha;
     float blur; // Radius of the last frame's blur, a fraction of the screen; 0: none.
     float red;
+    float tone;
+    float glow;
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
@@ -50,6 +57,9 @@ float4 ps_main(VSOutput input) : SV_Target {
     }
     const float4 m = mask.Sample(texture_sampler, input.uv);
     float3 c = lerp(now, before * m.rgb, pc.alpha * m.a);
+    if (pc.tone > 0.0) {
+        c = tone_map(c + previous.Sample(texture_sampler, input.uv).rgb * pc.glow);
+    }
     if (pc.red > 0.0) {
         // redvision_ps20: s = c^2 (3 - 2c) for each channel (smoothstep);
         // red s (2 - r^3), green and blue s^2. Greys go red, black and

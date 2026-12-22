@@ -22,14 +22,19 @@ public:
 
     // The target to draw the view into when nothing else takes it (the
     // window's size and samples, its depth sampled for ambient occlusion if
-    // asked); made again when those change.
-    const rhi::RenderTarget& scene(bool sampled_depth = false);
+    // asked; a float target for tone mapping if `float_target`); made again
+    // when those change.
+    const rhi::RenderTarget& scene(bool sampled_depth = false, bool float_target = false);
     // The glow of `frame` (the view as drawn, the window's size): its
     // brightest channel past `threshold` (0..1, with a soft knee to 1)
     // blurred down and up the chain. Before the window's pass.
     void prepare(rhi::CommandList& cmd, const rhi::Texture& frame, float threshold);
-    // Onto the window: scene() as drawn, before anything over it.
-    void present_scene(rhi::CommandList& cmd);
+    // Onto the window: scene() as drawn, before anything over it. If `tone`
+    // (OpenBL's: docs/RENDERING.md#tone-mapping), tone mapped, the glow
+    // prepare() made added first at `glow` (add_glow is not used then).
+    void present_scene(rhi::CommandList& cmd, bool tone = false, float glow = 0.0f);
+    // The glow prepare() made (half the window's size), if it was.
+    const rhi::Texture* glow() const { return levels_[0] ? &levels_[0]->texture() : nullptr; }
     // Onto the window: the glow prepare() made, added at `strength`.
     void add_glow(rhi::CommandList& cmd, float strength);
 
@@ -41,11 +46,14 @@ private:
 
     rhi::Device& device_;
     std::unique_ptr<rhi::Pipeline> opaque_, additive_;
+    std::unique_ptr<rhi::Pipeline> tone_; // shaders/tone_map.hlsl: the scene and the glow.
+    std::map<std::pair<const rhi::Texture*, const rhi::Texture*>, std::unique_ptr<rhi::BindGroup>> tone_groups_;
     std::unique_ptr<rhi::Sampler> sampler_;
     std::unique_ptr<rhi::Buffer> corners_, indices_;
     std::unique_ptr<rhi::RenderTarget> scene_;
     std::uint32_t scene_samples_ = 0;
     bool scene_sampled_depth_ = false;
+    bool scene_float_ = false;
     std::array<std::unique_ptr<rhi::RenderTarget>, kLevels> levels_;
     std::map<std::pair<const rhi::Pipeline*, const rhi::Texture*>, std::unique_ptr<rhi::BindGroup>> groups_;
 };

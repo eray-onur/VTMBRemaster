@@ -175,6 +175,7 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
                 check(340, 124, "", "Light Shafts", s.light_shafts),            // OpenBL's.
                 check(340, 184, "", "Enhanced Water", s.enhanced_water),        // OpenBL's, below Combat Effects.
                 check(40, 112, "", "Enhanced Rain", s.enhanced_rain),           // OpenBL's, under Shadows.
+                check(600, 76, "", "Tone Mapping", s.tone_mapping),             // OpenBL's, a third column.
                 slider(40, 216, 180, "GameUI_Gamma", "Gamma", s.gamma, 1, 3, "1.00", "3.00"),
                 slider(340, 216, 180, "GameUI_Particles", "Particles", s.particles, 0.2f, 1,
                        text("GameUI_ParticlesMin", "Min"), text("GameUI_ParticlesMax", "Normal"))};

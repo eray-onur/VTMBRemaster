@@ -34,6 +34,8 @@ namespace {
 
 constexpr std::uint32_t kFramesInFlight = 2;
 constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
+// Float render targets (create_render_target: RGBA16_Float), for OpenBL's tone mapping.
+constexpr VkFormat kFloatTargetFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 
 void check(VkResult result, const char* what) {
     if (result != VK_SUCCESS) {
@@ -72,6 +74,7 @@ Format from_vk(VkFormat f) {
     case VK_FORMAT_B8G8R8A8_UNORM: return Format::BGRA8_UNorm;
     case VK_FORMAT_R8G8B8A8_SRGB: return Format::RGBA8_sRGB;
     case VK_FORMAT_R8G8B8A8_UNORM: return Format::RGBA8_UNorm;
+    case VK_FORMAT_R16G16B16A16_SFLOAT: return Format::RGBA16_Float;
     default: return Format::Undefined;
     }
 }
@@ -130,10 +133,11 @@ public:
     VulkanRenderTarget(VulkanDevice& device, std::unique_ptr<VulkanTexture> color, VkImageView attachment_view,
                        VkImage depth, VkImageView depth_view, VmaAllocation depth_allocation,
                        VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, MsaaImage msaa = {},
-                       std::unique_ptr<VulkanTexture> depth_copy = nullptr)
+                       std::unique_ptr<VulkanTexture> depth_copy = nullptr, VkFormat format = VK_FORMAT_UNDEFINED)
         : device_(device), color_(std::move(color)), attachment_view_(attachment_view), depth_(depth),
           depth_view_(depth_view), depth_allocation_(depth_allocation), samples_(samples), msaa_(msaa),
-          depth_copy_(std::move(depth_copy)) {}
+          depth_copy_(std::move(depth_copy)), format_(format) {}
+    VkFormat format() const { return format_; }
     ~VulkanRenderTarget() override;
     // Multisampled: drawn into msaa() and its depth at samples(), resolved
     // into the texture as each pass on it ends.
@@ -161,6 +165,7 @@ private:
     VkSampleCountFlagBits samples_;
     MsaaImage msaa_;
     std::unique_ptr<VulkanTexture> depth_copy_;
+    VkFormat format_;
 };
 
 class VulkanSampler final : public Sampler {
@@ -186,10 +191,11 @@ public:
     VulkanPipeline(VulkanDevice& device, Build build, VkDescriptorSetLayout set_layout)
         : device_(device), build_(std::move(build)), set_layout_(set_layout) {}
     ~VulkanPipeline() override;
-    // The pipeline for a pass of `samples` (1, 2, 4 or 8): each made the
-    // first time a pass of that count binds it (the window's when created),
-    // on whichever thread binds it first.
-    VkPipeline handle(VkSampleCountFlagBits samples) const;
+    // The pipeline for a pass of `samples` (1, 2, 4 or 8) into the window's
+    // format or a float target (`float_target`): each made the first time a
+    // pass of that kind binds it (the window's when created), on whichever
+    // thread binds it first.
+    VkPipeline handle(VkSampleCountFlagBits samples, bool float_target = false) const;
     Build& build() { return build_; }
     VkPipelineLayout layout() const { return build_.layout; }
     VkDescriptorSetLayout set_layout() const { return set_layout_; }
@@ -201,7 +207,8 @@ private:
     VulkanDevice& device_;
     Build build_;
     VkDescriptorSetLayout set_layout_;
-    mutable std::array<std::atomic<VkPipeline>, 4> variants_{}; // 1, 2, 4 and 8 samples.
+    // 1, 2, 4 and 8 samples, into the window's format, then into a float target.
+    mutable std::array<std::atomic<VkPipeline>, 8> variants_{};
 };
 
 class VulkanBindGroup final : public BindGroup {
@@ -297,7 +304,8 @@ public:
     void set_pipeline(const Pipeline& p) override {
         ensure_pass();
         pipeline = static_cast<const VulkanPipeline*>(&p);
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->handle(samples));
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                          pipeline->handle(samples, color_format == kFloatTargetFormat));
     }
     void set_bind_group(const BindGroup& group) override {
         const VkDescriptorSet set = static_cast<const VulkanBindGroup&>(group).handle();
@@ -372,6 +380,7 @@ public:
         }
         target = static_cast<const VulkanRenderTarget*>(&rt);
         samples = target->samples();
+        color_format = target->format();
         image_barrier_fn(primary, target->color().image(), VK_IMAGE_ASPECT_COLOR_BIT, 1,
                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                          VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
@@ -491,6 +500,7 @@ public:
         }
         target = nullptr;
         pipeline = nullptr;
+        color_format = window_format;
     }
 
     void clear_depth() override {
@@ -603,7 +613,8 @@ public:
     void (*image_barrier_fn)(VkCommandBuffer, VkImage, VkImageAspectFlags, std::uint32_t, VkImageLayout, VkImageLayout,
                              VkPipelineStageFlags2, VkAccessFlags2, VkPipelineStageFlags2, VkAccessFlags2) = nullptr;
     VulkanDevice* device = nullptr;
-    VkFormat color_format = VK_FORMAT_UNDEFINED; // Every pass's (the window's and the targets').
+    VkFormat color_format = VK_FORMAT_UNDEFINED;  // The pass's: the window's or its target's.
+    VkFormat window_format = VK_FORMAT_UNDEFINED; // The window's.
     ShaderDataRing* ring = nullptr;              // Set up by begin_frame().
 
 private:
@@ -887,18 +898,23 @@ public:
     }
 
     std::unique_ptr<RenderTarget> create_render_target(std::uint32_t width, std::uint32_t height,
-                                                       std::uint32_t sample_count, bool sampled_depth) override {
+                                                       std::uint32_t sample_count, bool sampled_depth,
+                                                       Format color_format) override {
         const std::lock_guard lock(mutex_);
         if (width == 0 || height == 0) {
             throw std::invalid_argument("bad render target size");
         }
+        if (color_format != Format::Undefined && color_format != Format::RGBA16_Float) {
+            throw std::invalid_argument("render targets are in the window's format or RGBA16_Float");
+        }
+        const VkFormat format = color_format == Format::RGBA16_Float ? kFloatTargetFormat : swapchain_format_;
         const VkSampleCountFlagBits samples = supported_samples(sample_count);
         VmaAllocationCreateInfo alloc{};
         alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
 
         VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         info.imageType = VK_IMAGE_TYPE_2D;
-        info.format = swapchain_format_;
+        info.format = format;
         info.extent = {width, height, 1};
         info.mipLevels = 1;
         info.arrayLayers = 1;
@@ -909,9 +925,9 @@ public:
         VkImage image = VK_NULL_HANDLE;
         VmaAllocation allocation = nullptr;
         check(vmaCreateImage(allocator_, &info, &alloc, &image, &allocation, nullptr), "render target image");
-        const VkImageView attachment_view = create_view(image, swapchain_format_, VK_IMAGE_ASPECT_COLOR_BIT);
-        const VkImageView view = create_view(image, swapchain_format_, VK_IMAGE_ASPECT_COLOR_BIT);
-        TextureDesc desc{width, height, 1, from_vk(swapchain_format_)};
+        const VkImageView attachment_view = create_view(image, format, VK_IMAGE_ASPECT_COLOR_BIT);
+        const VkImageView view = create_view(image, format, VK_IMAGE_ASPECT_COLOR_BIT);
+        TextureDesc desc{width, height, 1, from_vk(format)};
         auto color = std::make_unique<VulkanTexture>(*this, desc, image, view, allocation);
 
         // Multisampled: drawn at that count, resolved into the image above.
@@ -921,7 +937,7 @@ public:
             info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
             check(vmaCreateImage(allocator_, &info, &alloc, &msaa.image, &msaa.allocation, nullptr),
                   "render target multisampled image");
-            msaa.view = create_view(msaa.image, swapchain_format_, VK_IMAGE_ASPECT_COLOR_BIT);
+            msaa.view = create_view(msaa.image, format, VK_IMAGE_ASPECT_COLOR_BIT);
         }
 
         info.format = kDepthFormat;
@@ -976,7 +992,7 @@ public:
             }
         });
         return std::make_unique<VulkanRenderTarget>(*this, std::move(color), attachment_view, depth, depth_view,
-                                                    depth_allocation, samples, msaa, std::move(depth_copy));
+                                                    depth_allocation, samples, msaa, std::move(depth_copy), format);
     }
 
     std::unique_ptr<Pipeline> create_pipeline(const PipelineDesc& desc) override {
@@ -1014,25 +1030,31 @@ public:
         b.vs = create_shader(desc.vertex);
         b.ps = create_shader(desc.pixel);
         pipeline->handle(wanted_samples_); // The window's variant, now.
+        if (float_targets_) {
+            pipeline->handle(wanted_samples_, true); // And the float targets', if they are drawn into.
+        }
         return pipeline;
     }
 
-    // A pipeline's variant for passes of `samples` (VulkanPipeline::handle).
-    VkPipeline build_pipeline(const VulkanPipeline::Build& b, VkSampleCountFlagBits samples) {
+    // A pipeline's variant for passes of `samples` into the window's format or
+    // a float target (VulkanPipeline::handle).
+    VkPipeline build_pipeline(const VulkanPipeline::Build& b, VkSampleCountFlagBits samples, bool float_target) {
         const PipelineDesc& desc = b.desc;
         VkPipelineShaderStageCreateInfo stages[2]{};
         stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, b.vs,
                      desc.vertex_entry.c_str(), nullptr};
         stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, b.ps,
                      desc.pixel_entry.c_str(), nullptr};
-        // Alpha to coverage, and the pixel shader told so (constant 0).
-        const VkBool32 a2c =
-            desc.alpha_to_coverage && desc.blend == BlendMode::Opaque && samples != VK_SAMPLE_COUNT_1_BIT;
-        const VkSpecializationMapEntry a2c_entry{0, 0, sizeof(VkBool32)};
-        const VkSpecializationInfo a2c_info{1, &a2c_entry, sizeof(VkBool32), &a2c};
-        if (desc.alpha_to_coverage) {
-            stages[1].pSpecializationInfo = &a2c_info;
-        }
+        // Alpha to coverage, and the pixel shader told so (constant 0); a
+        // float target, and the pixel shader told so (constant 1). A shader
+        // without one of them ignores it.
+        const VkBool32 constants[2] = {
+            desc.alpha_to_coverage && desc.blend == BlendMode::Opaque && samples != VK_SAMPLE_COUNT_1_BIT,
+            float_target ? VK_TRUE : VK_FALSE};
+        const VkBool32 a2c = constants[0];
+        const VkSpecializationMapEntry entries[2] = {{0, 0, sizeof(VkBool32)}, {1, sizeof(VkBool32), sizeof(VkBool32)}};
+        const VkSpecializationInfo specialization{2, entries, sizeof(constants), constants};
+        stages[1].pSpecializationInfo = &specialization;
 
         const VkVertexInputBindingDescription vertex_binding{0, desc.vertex_stride, VK_VERTEX_INPUT_RATE_VERTEX};
         std::vector<VkVertexInputAttributeDescription> attributes;
@@ -1105,7 +1127,8 @@ public:
 
         VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
         rendering.colorAttachmentCount = 1;
-        rendering.pColorAttachmentFormats = &swapchain_format_;
+        const VkFormat color_format = float_target ? kFloatTargetFormat : swapchain_format_;
+        rendering.pColorAttachmentFormats = &color_format;
         rendering.depthAttachmentFormat = kDepthFormat;
 
         VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
@@ -1172,6 +1195,7 @@ public:
         }
     }
     std::uint32_t msaa() const override { return static_cast<std::uint32_t>(window_samples_); }
+    void prepare_float_targets(bool wanted) override { float_targets_ = wanted; }
 
     void set_vsync(bool on) override {
         // The present mode is the swapchain's: made again at the next frame's start.
@@ -1245,6 +1269,7 @@ public:
         command_list_.ring = &ring_;
         command_list_.device = this;
         command_list_.color_format = swapchain_format_;
+        command_list_.window_format = swapchain_format_;
         command_list_.target = nullptr;
         command_list_.main_begun = false;
         command_list_.window_extent = extent_;
@@ -1468,7 +1493,7 @@ private:
         if (!gamma_source_ || gamma_source_->texture().desc().width != extent_.width ||
             gamma_source_->texture().desc().height != extent_.height) {
             gamma_group_.reset();
-            gamma_source_ = create_render_target(extent_.width, extent_.height, 1, false);
+            gamma_source_ = create_render_target(extent_.width, extent_.height, 1, false, Format::Undefined);
             const Texture* textures[] = {&gamma_source_->texture()};
             gamma_group_ = create_bind_group(*gamma_pipeline_, *gamma_sampler_, textures);
         }
@@ -2151,6 +2176,7 @@ private:
     // resolves into the swapchain image (or the gamma's copy).
     VkSampleCountFlagBits window_samples_ = VK_SAMPLE_COUNT_1_BIT;
     VkSampleCountFlagBits wanted_samples_ = VK_SAMPLE_COUNT_1_BIT; // set_msaa's, from the next frame.
+    std::atomic<bool> float_targets_{false}; // prepare_float_targets'.
     MsaaImage window_msaa_;
     MsaaImage window_msaa_depth_;
     bool swapchain_dirty_ = false;
@@ -2240,6 +2266,7 @@ void VulkanCommandList::record_parallel(std::size_t count,
             list.window_extent = window_extent;
             list.pass_extent = pass_extent;
             list.color_format = color_format;
+            list.window_format = window_format;
             list.ring = ring;
             list.device = device;
             list.begin_secondary(buffers[i]);
@@ -2315,17 +2342,18 @@ VulkanSampler::~VulkanSampler() {
     device_.defer([d, s] { vkDestroySampler(d, s, nullptr); });
 }
 
-VkPipeline VulkanPipeline::handle(VkSampleCountFlagBits samples) const {
-    const std::size_t i = samples == VK_SAMPLE_COUNT_8_BIT   ? 3
-                          : samples == VK_SAMPLE_COUNT_4_BIT ? 2
-                          : samples == VK_SAMPLE_COUNT_2_BIT ? 1
-                                                             : 0;
+VkPipeline VulkanPipeline::handle(VkSampleCountFlagBits samples, bool float_target) const {
+    const std::size_t i = (samples == VK_SAMPLE_COUNT_8_BIT   ? 3
+                           : samples == VK_SAMPLE_COUNT_4_BIT ? 2
+                           : samples == VK_SAMPLE_COUNT_2_BIT ? 1
+                                                              : 0) +
+                          (float_target ? 4 : 0);
     VkPipeline p = variants_[i].load(std::memory_order_acquire);
     if (!p) {
         const std::lock_guard lock(device_.mutex());
         p = variants_[i].load(std::memory_order_relaxed);
         if (!p) {
-            p = device_.build_pipeline(build_, samples);
+            p = device_.build_pipeline(build_, samples, float_target);
             variants_[i].store(p, std::memory_order_release);
         }
     }
@@ -2334,7 +2362,7 @@ VkPipeline VulkanPipeline::handle(VkSampleCountFlagBits samples) const {
 
 VulkanPipeline::~VulkanPipeline() {
     VkDevice d = device_.handle();
-    std::array<VkPipeline, 4> v{};
+    std::array<VkPipeline, 8> v{};
     for (std::size_t i = 0; i < v.size(); ++i) {
         v[i] = variants_[i].load();
     }

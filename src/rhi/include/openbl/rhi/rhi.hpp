@@ -77,9 +77,12 @@ public:
 // Colour output: the window and render targets use plain (UNORM) 8-bit
 // formats, and pixel shaders write gamma-encoded colour themselves, so
 // blending happens on encoded values (gamma space), as in the original game.
+// A float render target (Device::create_render_target, RGBA16_Float) holds
+// the same encoded values, past 1 too (OpenBL's tone mapping).
 
 // An off-screen colour target with its own depth buffer, in the window's
-// colour and depth formats, so every pipeline can draw into it. Its texture
+// colour and depth formats (or a float colour format: below), so every
+// pipeline can draw into it. Its texture
 // can be bound like any other (shaders read the encoded values); it starts
 // out black.
 class RenderTarget {
@@ -263,9 +266,15 @@ public:
     // `samples` above 1 (as many as the device takes, up to 8): drawn
     // multisampled, and resolved into texture() as each pass on it ends.
     // `sampled_depth`: its depth copied out too (RenderTarget::depth_texture).
+    // `format`: Undefined for the window's; RGBA16_Float for a float target
+    // (OpenBL's tone mapping), which holds encoded values past 1. Pipelines
+    // drawing into one use a variant of their own, its pixel shader told so
+    // by specialization constant 1 (shaders/color.hlsli: kFloatTarget), so
+    // what they write is not clamped.
     virtual std::unique_ptr<RenderTarget> create_render_target(std::uint32_t width, std::uint32_t height,
                                                                std::uint32_t samples = 1,
-                                                               bool sampled_depth = false) = 0;
+                                                               bool sampled_depth = false,
+                                                               Format format = Format::Undefined) = 0;
     virtual std::unique_ptr<Pipeline> create_pipeline(const PipelineDesc& desc) = 0;
     // `textures.size()` must equal the pipeline's texture_count.
     virtual std::unique_ptr<BindGroup> create_bind_group(const Pipeline& pipeline, const Sampler& sampler,
@@ -293,6 +302,10 @@ public:
     // window (rhi::CommandList::begin_render_target).
     virtual void set_msaa(std::uint32_t samples) { (void)samples; }
     virtual std::uint32_t msaa() const { return 1; }
+    // Views drawn into float targets (OpenBL's tone mapping): pipelines made
+    // from now on build their float variant for the window's samples as they
+    // are made, not when first drawn, so the first frames do not stall.
+    virtual void prepare_float_targets(bool wanted) { (void)wanted; }
 
     // Vertical sync (OpenBL's option): frames are shown at the display's
     // refresh, else as soon as they are done; from the next frame.

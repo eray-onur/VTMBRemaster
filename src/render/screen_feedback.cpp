@@ -12,7 +12,9 @@ struct PushConstants {
     float inset = 0;
     float alpha = 0;
     float blur = 0;
-    float red = 0; // 1: the RedVision shader's colours.
+    float red = 0;  // 1: the RedVision shader's colours.
+    float tone = 0; // 1: tone mapped (a float frame shown).
+    float glow = 0; // The glow's strength (`previous` is the glow then).
 };
 
 } // namespace
@@ -43,19 +45,21 @@ ScreenFeedback::ScreenFeedback(rhi::Device& device) : device_(device) {
 
 ScreenFeedback::~ScreenFeedback() = default;
 
-const rhi::RenderTarget& ScreenFeedback::scene(bool sampled_depth) {
+const rhi::RenderTarget& ScreenFeedback::scene(bool sampled_depth, bool float_target) {
     const std::uint32_t w = device_.frame_width(), h = device_.frame_height();
     // The view drawn as the window is (anti-aliased as it is).
     const std::uint32_t samples = device_.msaa();
     if (!scene_ || scene_->texture().desc().width != w || scene_->texture().desc().height != h ||
-        scene_samples_ != samples || scene_sampled_depth_ != sampled_depth) {
+        scene_samples_ != samples || scene_sampled_depth_ != sampled_depth || scene_float_ != float_target) {
         groups_.clear();
-        scene_ = device_.create_render_target(w, h, samples, sampled_depth);
+        const rhi::Format format = float_target ? rhi::Format::RGBA16_Float : rhi::Format::Undefined;
+        scene_ = device_.create_render_target(w, h, samples, sampled_depth, format);
         scene_samples_ = samples;
         scene_sampled_depth_ = sampled_depth;
-        refracted_ = device_.create_render_target(w, h);
+        scene_float_ = float_target;
+        refracted_ = device_.create_render_target(w, h, 1, false, format);
         for (auto& c : combined_) {
-            c = device_.create_render_target(w, h);
+            c = device_.create_render_target(w, h, 1, false, format);
         }
         fresh_ = true;
     }
@@ -63,7 +67,7 @@ const rhi::RenderTarget& ScreenFeedback::scene(bool sampled_depth) {
 }
 
 void ScreenFeedback::draw(rhi::CommandList& cmd, const rhi::Texture& frame, const rhi::Texture& previous,
-                          const rhi::Texture& mask, float inset, float alpha, float blur, bool red) {
+                          const rhi::Texture& mask, float inset, float alpha, float blur, bool red, bool tone, float glow) {
     auto& group = groups_[{&frame, &previous, &mask}];
     if (!group) {
         const rhi::Texture* textures[] = {&frame, &previous, &mask};
@@ -71,7 +75,7 @@ void ScreenFeedback::draw(rhi::CommandList& cmd, const rhi::Texture& frame, cons
     }
     cmd.set_pipeline(*pipeline_);
     cmd.set_bind_group(*group);
-    const PushConstants pc{inset, alpha, blur, red ? 1.0f : 0.0f};
+    const PushConstants pc{inset, alpha, blur, red ? 1.0f : 0.0f, tone ? 1.0f : 0.0f, glow};
     cmd.push_constants(&pc, sizeof(pc));
     cmd.set_vertex_buffer(*corners_);
     cmd.set_index_buffer(*indices_);
@@ -98,9 +102,10 @@ void ScreenFeedback::combine(rhi::CommandList& cmd, float inset, float alpha, fl
     fresh_ = false;
 }
 
-void ScreenFeedback::present(rhi::CommandList& cmd, bool red) {
+void ScreenFeedback::present(rhi::CommandList& cmd, bool red, const rhi::Texture* glow, float glow_strength) {
     const rhi::Texture& t = combined_[current_]->texture();
-    draw(cmd, t, t, *white_, 0.0f, 0.0f, 0.0f, red);
+    const bool glowing = scene_float_ && glow && glow_strength > 0.0f;
+    draw(cmd, t, glowing ? *glow : t, *white_, 0.0f, 0.0f, 0.0f, red, scene_float_, glowing ? glow_strength : 0.0f);
 }
 
 } // namespace openbl::render
