@@ -77,6 +77,10 @@ struct Settings {
     // brushes in the way (saved as mat_light_shafts;
     // docs/RENDERING.md#light-shafts).
     bool light_shafts = true;
+    // OpenBL's: water with two layers of waves, soft shores, the lamps' glints,
+    // and a sea under the Santa Monica pier (saved as mat_enhanced_water;
+    // docs/RENDERING.md#enhanced-water).
+    bool enhanced_water = true;
     float gamma = 1.5f;            // 1..3.
     float particles = 1.0f;        // 0.2..1: Min..Normal (particle_scale).
     // Gameplay.

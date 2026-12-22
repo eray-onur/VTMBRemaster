@@ -78,6 +78,13 @@ constexpr std::uint32_t kWaterRefract = 2;
 constexpr std::uint32_t kWaterCheap = 4;
 constexpr std::uint32_t kWaterForceCheap = 8;
 constexpr std::uint32_t kWaterUnderside = 16;
+constexpr std::uint32_t kWaterEnhanced = 32;
+constexpr std::uint32_t kWaterShore = 64;
+// OpenBL's sea (WaterPlane::enhanced): its material, how far past the map it
+// reaches, and the world units one repeat of its waves spans.
+constexpr const char* kSeaMaterial = "dev/dev_water2";
+constexpr float kSeaMargin = 16384.0f;
+constexpr float kSeaTile = 384.0f;
 
 constexpr std::uint32_t kAlphaTest = 1;
 constexpr std::uint32_t kBlendLayers = 2;
@@ -877,6 +884,62 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
             decals_.push_back(std::move(batch));
         }
     }
+    // OpenBL's sea (docs/RENDERING.md#enhanced-water): a map whose water
+    // volume's material is not water (the Santa Monica pier's
+    // water/invisible_water: nodraw, only fog for an eye in it) gets a
+    // surface at its height across the whole map and well past it, drawn
+    // with dev/dev_water2 (the same fog) when enhanced water is on. What the
+    // map draws stands in front of it; it shows where only the sky did.
+    {
+        std::optional<float> sea;
+        for (const formats::BspLeafWater& w : bsp.leaf_water) {
+            if (w.texinfo < 0 || static_cast<std::size_t>(w.texinfo) >= bsp.texinfos.size()) {
+                continue;
+            }
+            const std::int32_t td = bsp.texinfos[static_cast<std::size_t>(w.texinfo)].texdata;
+            if (td < 0 || static_cast<std::size_t>(td) >= bsp.texdatas.size()) {
+                continue;
+            }
+            if (!materials.material(bsp.texdatas[static_cast<std::size_t>(td)].material).water) {
+                sea = sea ? std::max(*sea, w.surface_z) : w.surface_z;
+            }
+        }
+        const RenderMaterial& sea_material = materials.material(kSeaMaterial);
+        if (sea && sea_material.water && !bsp.models.empty()) {
+            const auto& world = bsp.models[0];
+            const float x0 = world.mins[0] - kSeaMargin, x1 = world.maxs[0] + kSeaMargin;
+            const float y0 = world.mins[1] - kSeaMargin, y1 = world.maxs[1] + kSeaMargin;
+            Batch batch;
+            batch.material = &sea_material;
+            batch.enhanced = true;
+            batch.first_index = static_cast<std::uint32_t>(indices.size());
+            const auto base = static_cast<std::uint32_t>(vertices.size());
+            for (const auto& [x, y] : {std::pair{x0, y0}, std::pair{x1, y0}, std::pair{x1, y1}, std::pair{x0, y1}}) {
+                Vertex v{};
+                v.position[0] = x;
+                v.position[1] = y;
+                v.position[2] = *sea;
+                v.uv[0] = x / kSeaTile;
+                v.uv[1] = -y / kSeaTile;
+                v.normal[2] = 1.0f;
+                vertices.push_back(v);
+            }
+            indices.insert(indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+            batch.index_count = 6;
+            batch.center = {(x0 + x1) * 0.5f, (y0 + y1) * 0.5f, *sea};
+            batch.mins = {x0, y0, *sea};
+            batch.maxs = {x1, y1, *sea};
+            water_.push_back(std::move(batch));
+            WaterPlane plane;
+            plane.z = *sea;
+            plane.mins = {x0, y0, *sea};
+            plane.maxs = {x1, y1, *sea};
+            plane.fog_material = &sea_material;
+            plane.everywhere = true;
+            plane.enhanced = true;
+            water_planes_.push_back(plane);
+        }
+    }
     stats_.batches = opaque_.size() + translucent_.size() + water_.size() + decals_.size();
     stats_.water_planes = water_planes_.size();
 
@@ -928,7 +991,7 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
     wd.pixel.spirv = openbl_water_ps;
     wd.vertex_stride = sizeof(Vertex);
     wd.attributes = {{0, rhi::Format::RGB32_Float, 0}, {1, rhi::Format::RG32_Float, 12}};
-    wd.texture_count = 5; // dudv, normal map, reflection, refraction, envmap (cheap water).
+    wd.texture_count = 6; // dudv, normal map, reflection, refraction, envmap (cheap water), refraction depth.
     wd.push_constant_size = sizeof(WaterPushConstants);
     wd.shader_data = true;
     wd.cull = rhi::CullMode::None;
@@ -1392,19 +1455,22 @@ void WorldRenderer::create_water_targets(std::uint32_t width, std::uint32_t heig
     const bool targets = width > 0 && height > 0 &&
                          std::any_of(water_planes_.begin(), water_planes_.end(), [](const WaterPlane& p) { return !p.skybox; });
     water_reflection_ = targets ? device_.create_render_target(width, height) : nullptr;
-    water_refraction_ = targets ? device_.create_render_target(width, height) : nullptr;
+    // With its depth: enhanced water's shores (docs/RENDERING.md#enhanced-water).
+    water_refraction_ = targets ? device_.create_render_target(width, height, 1, true) : nullptr;
     for (Batch& batch : water_) {
         // Water in the 3D skybox is not drawn into the targets' view, so it does not sample them.
         const bool sampled = water_reflection_ && !batch.skybox;
         const rhi::Texture* reflection = sampled ? &water_reflection_->texture() : black_.get();
         const rhi::Texture* refraction = sampled ? &water_refraction_->texture() : black_.get();
+        const rhi::Texture* refraction_depth =
+            sampled && water_refraction_->depth_texture() ? water_refraction_->depth_texture() : black_.get();
         // The material's bind group and one per frame (the dudv and normal maps
         // step through their frames together).
         auto groups = [&](const RenderMaterial& m, std::unique_ptr<rhi::BindGroup>& first,
                           std::vector<std::unique_ptr<rhi::BindGroup>>& frames) {
             const rhi::Texture* envmap = m.envmap ? m.envmap : black_cube_;
             auto group = [&](const rhi::Texture* dudv, const rhi::Texture* normal) {
-                const rhi::Texture* textures[] = {dudv, normal, reflection, refraction, envmap};
+                const rhi::Texture* textures[] = {dudv, normal, reflection, refraction, envmap, refraction_depth};
                 return device_.create_bind_group(*water_pipeline_, *sampler_, textures);
             };
             first = group(m.dudv, m.normal_map);
@@ -1831,10 +1897,25 @@ void WorldRenderer::draw_water(rhi::CommandList& cmd, const std::array<float, 16
                         settings.time});
     water_data_.insert(water_data_.end(), fog.begin(), fog.end());
     water_data_.insert(water_data_.end(), vp.begin(), vp.end());
+    // Enhanced water's: the lamps' count, the refraction's depth row and
+    // scale, and the lamps (OpenBL's; docs/RENDERING.md#enhanced-water).
+    // (None in the 3D skybox: the lamps are the world's, at its scale.)
+    const std::size_t lamps = settings.enhanced_water && settings.water_lamps && !settings.skybox
+                                  ? std::min(settings.water_lamps->size(), kMaxWaterLamps)
+                                  : 0;
+    const auto& rd = settings.refraction_depth;
+    const bool shore = settings.enhanced_water && rd[3] != 0.0f && rd[4] != 0.0f && rd[5] != 0.0f;
+    water_data_.insert(water_data_.end(), {static_cast<float>(lamps), 0.0f, 0.0f, 0.0f});
+    water_data_.insert(water_data_.end(), {rd[0], rd[1], rd[2], rd[3], rd[4], rd[5], 0.0f, 0.0f});
+    for (std::size_t i = 0; i < lamps; ++i) {
+        const WaterLamp& l = (*settings.water_lamps)[i];
+        water_data_.insert(water_data_.end(), {l.origin[0], l.origin[1], l.origin[2], l.reach, l.color[0], l.color[1],
+                                               l.color[2], 0.0f});
+    }
     cmd.set_shader_data(water_data_.data(), water_data_.size() * sizeof(float));
     WaterPushConstants pc{};
     for (const Batch& batch : water_) {
-        if (batch.skybox != settings.skybox || hidden(batch)) {
+        if (batch.skybox != settings.skybox || hidden(batch) || (batch.enhanced && !settings.enhanced_water)) {
             continue;
         }
         // From below the surface (the faces face up), with the $bottommaterial.
@@ -1857,7 +1938,9 @@ void WorldRenderer::draw_water(rhi::CommandList& cmd, const std::array<float, 16
         const bool cheap = m.envmap && (m.force_cheap || m.cheap_end > m.cheap_start);
         pc.bump_u[3] = static_cast<float>((targets && m.reflect ? kWaterReflect : 0) | (refract ? kWaterRefract : 0) |
                                           (cheap ? kWaterCheap : 0) | (cheap && m.force_cheap ? kWaterForceCheap : 0) |
-                                          (below ? kWaterUnderside : 0));
+                                          (below ? kWaterUnderside : 0) |
+                                          (settings.enhanced_water ? kWaterEnhanced : 0) |
+                                          (shore && refract ? kWaterShore : 0));
         for (std::size_t k = 0; k < 3; ++k) {
             pc.cheap[k] = m.fog_color[k];
         }

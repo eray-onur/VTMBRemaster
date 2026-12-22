@@ -166,7 +166,7 @@ using namespace openbl;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off]\n"
+    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]";
 
@@ -297,6 +297,7 @@ struct Options {
     std::optional<bool> bloom; // --bloom on|off: over the options' for this run.
     std::optional<bool> occlusion; // --ao on|off: ambient occlusion, over the options' for this run.
     std::optional<bool> shafts;    // --shafts on|off: light shafts, over the options' for this run.
+    std::optional<bool> enhanced_water; // --enhanced-water on|off: enhanced water, likewise.
     bool hud = true; // false: --no-hud.
     bool dialogue_npc_lines = false; // --dialogue-npc-lines: always show the NPC's line (the original's option).
     std::optional<std::string> sheet; // --sheet [sheet|info|quests]: open the character screen at that tab.
@@ -568,6 +569,8 @@ Options parse_args(int argc, char** argv) {
             o.occlusion = next() != "off";
         } else if (a == "--shafts") {
             o.shafts = next() != "off";
+        } else if (a == "--enhanced-water") {
+            o.enhanced_water = next() != "off";
         } else {
             throw std::runtime_error("unknown argument " + a + "\n" + kUsage);
         }
@@ -3215,6 +3218,7 @@ public:
         record_.bloom = options_ && options_->bloom;
         record_.occlusion = options_ && options_->ambient_occlusion;
         record_.shafts = options_ && options_->light_shafts;
+        record_.enhanced_water = options_ && options_->enhanced_water;
         // Bach's holy light: while it blinds the player, the cone of rays
         // moves on by the world's clock (stopping with it), once per drawn
         // frame (CGodLight::Update; docs/scripting/bach.md#on-the-players-screen).
@@ -3848,7 +3852,9 @@ public:
         }
         lap("draw: monitors");
         draw_panel(cmd, r.time); // A UI panel's model (the inventory's, the character screen's).
-        settings_.water_targets = water_targets_ && draw_water_targets(cmd, r.projection, r.view, r.viewpoint);
+        settings_.enhanced_water = r.enhanced_water;
+        settings_.water_targets =
+            water_targets_ && draw_water_targets(cmd, r.projection, r.view, r.viewpoint, r.time);
         lap("draw: panel, water");
         View main{r.projection, r.projection, r.view, r.viewpoint};
         main.holy_light = r.holy_light ? &*r.holy_light : nullptr;
@@ -4099,7 +4105,9 @@ private:
     }
 
     bool draw_water_targets(rhi::CommandList& cmd, const glm::mat4& projection, const glm::mat4& view,
-                            const glm::vec3& eye) {
+                            const glm::vec3& eye, float time) {
+        settings_.refraction_depth = {};
+        settings_.water_lamps = nullptr;
         world_->create_water_targets(device_.frame_width(), device_.frame_height());
         if (!world_->water_reflection()) {
             return false;
@@ -4118,7 +4126,8 @@ private:
         const render::WaterPlane* nearest = nullptr;
         float nearest_distance = 0.0f;
         for (const render::WaterPlane& plane : world_->water_planes()) {
-            if (plane.skybox || !box_visible(view_projection, plane.mins, plane.maxs) || !in_pvs(plane)) {
+            if (plane.skybox || (plane.enhanced && !settings_.enhanced_water) ||
+                !box_visible(view_projection, plane.mins, plane.maxs) || !in_pvs(plane)) {
                 continue;
             }
             float d2 = 0.0f;
@@ -4167,7 +4176,8 @@ private:
         // What lies past the surface: below it from above, above it from below.
         // A unit of overlap keeps the shore line closed.
         const glm::vec4 keep = above ? glm::vec4(0, 0, -1, plane.z + 1.0f) : glm::vec4(0, 0, 1, 1.0f - plane.z);
-        View v{projection, oblique_projection(projection, plane_in_view(view, keep)), view, eye};
+        const glm::mat4 refraction_projection = oblique_projection(projection, plane_in_view(view, keep));
+        View v{projection, refraction_projection, view, eye};
         v.monitors = v.water = false;
         v.sky = !above;
         if (above && plane.fog_material) {
@@ -4176,7 +4186,52 @@ private:
         }
         draw_view(cmd, v);
         cmd.end_render_target();
+        if (settings_.enhanced_water) {
+            // Enhanced water (OpenBL's; docs/RENDERING.md#enhanced-water):
+            // the refraction's depth row, so the water knows how deep it is,
+            // and the lamps over this plane that glint off it.
+            const glm::mat4& p = refraction_projection;
+            settings_.refraction_depth = {p[0][2], p[1][2], p[2][2], p[3][2], p[0][0], p[1][1]};
+            if (above) {
+                update_water_lamps(view_projection, eye, plane.z, time);
+                settings_.water_lamps = &water_lamps_;
+            }
+        }
         return true;
+    }
+
+    // The lamps that glint off enhanced water at height `z` (OpenBL's;
+    // docs/RENDERING.md#enhanced-water): those game::ShaftLights picks over
+    // the water whose mirror images are in view, near the eye and in its
+    // PVS, faded in and out as they come and go. Their strength without their style, as for the light shafts.
+    void update_water_lamps(const glm::mat4& view_projection, const glm::vec3& eye, float z, float time) {
+        const formats::ViewVisibility* seen = view_visibility({eye.x, eye.y, eye.z}, to_array(view_projection));
+        // A lamp glints where its mirror image is: those whose image about
+        // the surface is on the screen (or near its edge), over the water,
+        // in the eye's PVS.
+        const auto glints = [&](const formats::BspWorldLight& l) {
+            if (l.origin[2] <= z + 8.0f || l.origin[2] >= z + kWaterLampHeight || (seen && !seen->cluster(l.cluster))) {
+                return false;
+            }
+            const glm::vec4 clip = view_projection * glm::vec4(l.origin[0], l.origin[1], 2.0f * z - l.origin[2], 1.0f);
+            return clip.w > 8.0f && std::abs(clip.x / clip.w) < 1.3f && std::abs(clip.y / clip.w) < 1.3f;
+        };
+        const std::span<const float> styles =
+            settings_.style_values ? std::span<const float>(*settings_.style_values) : std::span<const float>{};
+        water_lamp_picks_.update(bsp_.world_lights, {eye.x, eye.y, eye.z}, styles, glints,
+                                 water_lamp_clock_ >= 0.0f ? std::clamp(time - water_lamp_clock_, 0.0f, 0.25f) : 0.0f);
+        water_lamp_clock_ = time;
+        water_lamps_.clear();
+        for (const game::ShaftLight& s : water_lamp_picks_.lights()) {
+            const formats::BspWorldLight& w = bsp_.world_lights[s.light];
+            const float brightest = std::max({w.intensity[0], w.intensity[1], w.intensity[2], 1e-6f});
+            const float k = game::shaft_strength(w.intensity) / brightest * s.weight;
+            render::WaterLamp l;
+            l.origin = {s.origin[0], s.origin[1], s.origin[2]};
+            l.color = {w.intensity[0] * k, w.intensity[1] * k, w.intensity[2] * k};
+            l.reach = kWaterLampReach;
+            water_lamps_.push_back(l);
+        }
     }
 
     void draw_view(rhi::CommandList& cmd, const View& v) {
@@ -4476,6 +4531,7 @@ private:
         bool bloom = false;  // The options' Bloom (OpenBL's).
         bool occlusion = false; // The options' Ambient Occlusion (OpenBL's).
         bool shafts = false;    // The options' Light Shafts (OpenBL's).
+        bool enhanced_water = false; // The options' Enhanced Water (OpenBL's).
         // Bach's holy light blinds the player: its rays as they stand, drawn
         // with the holylight sky box in place of the map.
         std::optional<std::vector<game::GodLightRay>> holy_light;
@@ -4513,6 +4569,12 @@ private:
     game::ShaftLights shaft_lights_;                       // Which lamps send rays (the render thread's).
     std::vector<render::LightShafts::Light> shaft_draw_;   // And as drawn this frame.
     float shaft_clock_ = -1.0f;
+    // Enhanced water's glinting lamps (OpenBL's; the render thread's).
+    static constexpr float kWaterLampHeight = 1200.0f; // Lamps up to this far above the water.
+    static constexpr float kWaterLampReach = 1500.0f;  // Water this far from a lamp shows none of it.
+    game::ShaftLights water_lamp_picks_;
+    std::vector<render::WaterLamp> water_lamps_;
+    float water_lamp_clock_ = -1.0f;
     // The light shafts' lights for the main view from `eye` (`view_projection`):
     // those game::ShaftLights picks, faded; false if none.
     bool update_shafts(const glm::mat4& view_projection, const glm::vec3& eye, float time) {
@@ -14763,9 +14825,10 @@ int run(const Options& options) {
                 }
                 scene->set_panel(panel);
                 {
-                    // Bloom, ambient occlusion and light shafts (OpenBL's):
-                    // capture runs draw without them, as their shots were
-                    // made, unless given --bloom, --ao or --shafts.
+                    // Bloom, ambient occlusion, light shafts and enhanced
+                    // water (OpenBL's): capture runs draw without them, as
+                    // their shots were made, unless given --bloom, --ao,
+                    // --shafts or --enhanced-water.
                     game::Settings drawn = settings;
                     drawn.bloom = options.bloom ? *options.bloom
                                                 : !(options.screenshot || options.shots) && settings.bloom;
@@ -14774,6 +14837,9 @@ int run(const Options& options) {
                                                                       settings.ambient_occlusion;
                     drawn.light_shafts = options.shafts ? *options.shafts
                                                         : !(options.screenshot || options.shots) && settings.light_shafts;
+                    drawn.enhanced_water = options.enhanced_water ? *options.enhanced_water
+                                                                  : !(options.screenshot || options.shots) &&
+                                                                        settings.enhanced_water;
                     scene->set_options(drawn);
                 }
                 if (map_frame) {

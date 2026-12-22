@@ -43,6 +43,13 @@ struct WorldStats {
     std::uint32_t lightmap_height = 0;
 };
 
+// A lamp glinting off enhanced water (OpenBL's; docs/RENDERING.md#enhanced-water).
+struct WaterLamp {
+    std::array<float, 3> origin{};
+    std::array<float, 3> color{}; // Hue times strength times how far it has faded in.
+    float reach = 1500.0f;        // Water this far from it shows none.
+};
+
 struct WorldDrawSettings {
     // Lightmap scale in linear space. The original pixel shaders compute
     // base * texel * 2 in gamma space, and texel = luxel^(1/2.2) / 2, so the
@@ -70,6 +77,16 @@ struct WorldDrawSettings {
     // The water targets hold this frame's reflection and refraction; if not,
     // water shows its fog colour.
     bool water_targets = false;
+    // OpenBL's enhanced water (docs/RENDERING.md#enhanced-water): two layers
+    // of waves, soft shores, the lamps' glints, and the sea under a map whose
+    // only water is invisible (the Santa Monica pier).
+    bool enhanced_water = false;
+    // The lamps that glint off it (at most kMaxWaterLamps); null: none.
+    const std::vector<WaterLamp>* water_lamps = nullptr;
+    // The refraction's projection (oblique: clipped at the water): its depth
+    // row (a, b, c, d) and its [0][0] and [1][1], so the water can tell from
+    // the refraction's depth how deep it is. All zero: unknown (no soft shores).
+    std::array<float, 6> refraction_depth{};
     bool envmaps = true; // Environment-map reflections ($envmap).
     bool bumpmaps = true; // Normal maps lit by the directional lightmaps ($bumpmap).
     // What this view can see (docs/RENDERING.md#visibility); null: everything.
@@ -96,7 +113,12 @@ struct WaterPlane {
     // leaf lists (a brush entity's) leaves it never ruled out.
     std::vector<std::int32_t> clusters;
     bool everywhere = false;
+    // OpenBL's: the sea made for a map whose only water is invisible (drawn
+    // only with enhanced water; docs/RENDERING.md#enhanced-water).
+    bool enhanced = false;
 };
+
+inline constexpr std::size_t kMaxWaterLamps = 8;
 
 // The 3D skybox: a miniature scene in a sealed area of the map, seen from
 // `origin` plus the player's position divided by `scale`.
@@ -219,6 +241,7 @@ private:
         std::unique_ptr<rhi::BindGroup> bottom_bind_group;
         std::vector<std::unique_ptr<rhi::BindGroup>> bottom_frame_bind_groups;
         int monitor = -1; // Screen faces of monitors_[monitor], showing its render target.
+        bool enhanced = false; // OpenBL's sea (WaterPlane::enhanced): drawn only with enhanced water.
         // Translucent batches: the BSP node the faces lie on (-1: none; then
         // the leaves their bounds touch), whether they belong to a brush
         // entity, and the centre of their bounds.

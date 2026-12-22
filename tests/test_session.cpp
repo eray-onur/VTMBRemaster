@@ -506,6 +506,7 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     s.bloom = false;
     s.ambient_occlusion = false;
     s.light_shafts = false;
+    s.enhanced_water = false;
     s.dialogue_ducking = false;
     s.sound_3d = false;
     const std::string text = game::config_text(b, s);
@@ -549,6 +550,9 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     // Light shafts (OpenBL's): on by default.
     CHECK(text.find("mat_light_shafts \"0\"") != std::string::npos);
     CHECK(game::Settings{}.light_shafts);
+    // Enhanced water (OpenBL's): on by default.
+    CHECK(text.find("mat_enhanced_water \"0\"") != std::string::npos);
+    CHECK(game::Settings{}.enhanced_water);
     CHECK(text.find("snd_3d \"0\"") != std::string::npos);
     CHECK(game::Settings{}.sound_3d);
     CHECK(game::frame_interval(game::Settings{}) == doctest::Approx(1.0 / 300.0));

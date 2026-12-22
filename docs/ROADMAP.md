@@ -446,6 +446,7 @@ Beyond the original, for frame rate, picture and controls; listed 2026-12-13, al
 - [x] Bloom: the view's bright parts blurred down a chain of smaller targets and added back, an option on the Visual page ([RENDERING.md](RENDERING.md#bloom))
 - [x] Ambient occlusion: corners, creases and the ground under people and props darkened from the view's depth (scalable ambient obscurance, blurred by depth), over the opaque pass, an option on the Visual page ([RENDERING.md](RENDERING.md#ambient-occlusion))
 - [x] Light shafts: screen-space god rays from the fixtures (lanterns, bulbs) of up to eight lamps in view, cut by what stands in front of them, at half size, an option on the Visual page ([RENDERING.md](RENDERING.md#light-shafts))
+- [x] Enhanced water: a sea at the Santa Monica pier (the original draws none), lamps glinting off the waves, soft shores from the refraction's depth, and a second layer of waves against the tiling, an option on the Visual page ([RENDERING.md](RENDERING.md#enhanced-water))
 - [x] Sounds lowered under a conversation's lines, at the engine's own ducking values, an option on the Audio page ([AUDIO.md](AUDIO.md#occlusion))
 - [x] 3D sound: the original's four-speaker split (its hidden `snd_surround`) on quad, 5.1 and 7.1 devices, the rear pair kept apart through the DSP, and on two speakers sounds behind muffled a little, an option on the Audio page ([AUDIO.md](AUDIO.md#surround))
 
