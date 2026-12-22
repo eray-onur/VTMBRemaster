@@ -22,82 +22,73 @@ formats::BspWorldLight light(float x, float intensity, formats::BspLightType typ
     return l;
 }
 
+std::vector<std::size_t> picked_lights(const game::ShaftLights& s) {
+    std::vector<std::size_t> out;
+    for (const game::ShaftLight& l : s.lights()) {
+        out.push_back(l.light);
+    }
+    return out;
+}
+
 } // namespace
 
-TEST_CASE("Light shafts: the lights picked, as OpenBL's game::ShaftLights picks them") {
-    // Reach: where the brightest channel over the attenuation falls to the
-    // cutoff, no farther than the radius or the most.
-    formats::BspWorldLight l = light(0, 4000);
-    l.radius = 0;
-    CHECK(game::shaft_reach(l) == doctest::Approx(std::sqrt(4000.0f / game::kShaftCutoff)));
-    l.radius = 256;
-    CHECK(game::shaft_reach(l) == doctest::Approx(256.0f));
-    l.radius = 0;
-    l.intensity = {1e7f, 0, 0};
-    CHECK(game::shaft_reach(l) == doctest::Approx(game::kMaxShaftReach));
+TEST_CASE("Light shafts: the lamps picked, as OpenBL's game::ShaftLights picks them") {
+    // Strength: the square root of the luminance over 4000, at most 1.
+    CHECK(game::shaft_strength({4000, 4000, 4000}) == doctest::Approx(1.0f));
+    CHECK(game::shaft_strength({122617, 122617, 122617}) == doctest::Approx(1.0f));
+    CHECK(game::shaft_strength({1000, 1000, 1000}) == doctest::Approx(0.5f));
 
-    // Six bright spots in a row, one switched off (style 32 at 0), one too
-    // dim, one out of view, a sky light: the four nearest of the rest.
+    // Ten spots in a row 200 apart and a bulb at 300; then one switched off
+    // (style 32 at 0), one too dim, one out of view, a sky light, and two
+    // fill lights (a point with no radius, one past 384).
     std::vector<formats::BspWorldLight> lights;
-    for (int i = 0; i < 6; ++i) {
-        lights.push_back(light(100.0f * static_cast<float>(i), 4000));
+    for (int i = 0; i < 10; ++i) {
+        lights.push_back(light(200.0f * static_cast<float>(i), 4000));
     }
-    lights.push_back(light(50, 4000));
+    lights.push_back(light(300, 4000, formats::BspLightType::Point)); // 10
+    lights.push_back(light(50, 4000));                                // 11: off
     lights.back().style = 32;
-    lights.push_back(light(60, 10)); // 10 / 64^2: far under kMinBrightness.
-    lights.push_back(light(70, 4000));
-    lights.push_back(light(80, 4000, formats::BspLightType::Sky));
-    lights.push_back(light(90, 4000, formats::BspLightType::Point));
+    lights.push_back(light(60, 200));                                // 12: too dim
+    lights.push_back(light(70, 4000));                               // 13: out of view
+    lights.push_back(light(80, 4000, formats::BspLightType::Sky));   // 14
+    lights.push_back(light(90, 4000, formats::BspLightType::Point)); // 15: fill, no radius
+    lights.back().radius = 0;
+    lights.push_back(light(95, 4000, formats::BspLightType::Point)); // 16: fill, too wide
+    lights.back().radius = 512;
     std::vector<float> styles(64, 1.0f);
     styles[32] = 0.0f;
-    const auto seen = [](const formats::BspWorldLight& l, float) { return l.origin[0] != 70.0f; };
+    const auto seen = [](const formats::BspWorldLight& l) { return l.origin[0] != 70.0f; };
     game::ShaftLights picked;
     picked.update(lights, {0, 0, 0}, styles, seen, 0.0f);
-    REQUIRE(picked.lights().size() == game::ShaftLights::kSlots);
-    std::vector<std::size_t> which;
+    // Nearest first (within 128 by strength alone), eight of them.
+    CHECK(picked_lights(picked) == std::vector<std::size_t>{0, 1, 10, 2, 3, 4, 5, 6});
     for (const game::ShaftLight& s : picked.lights()) {
-        which.push_back(s.light);
         CHECK(s.weight == 1.0f); // The first update after reset: whole.
     }
-    // Nearest first, ties to the lower index: 0 (at 0), 10 (90, a point), 1, 2.
-    CHECK(which == std::vector<std::size_t>{0, 10, 1, 2});
     CHECK(picked.lights()[0].spot);
     CHECK(picked.lights()[0].cos_outer == doctest::Approx(0.5f));
-    CHECK(picked.lights()[0].cos_inner == doctest::Approx(0.866f));
-    CHECK(picked.lights()[0].color[0] == doctest::Approx(4000.0f));
-    CHECK(!picked.lights()[1].spot);
+    CHECK(picked.lights()[0].color[0] == doctest::Approx(1.0f));
+    CHECK(!picked.lights()[2].spot);
 
-    // The eye moves on: the lights behind fade out over half a second while
-    // the new ones wait for their slots, then fade in.
-    picked.update(lights, {500, 0, 0}, styles, seen, 0.25f);
-    REQUIRE(picked.lights().size() == 4);
+    // The eye moves to the far end: the lamps behind fade out over half a
+    // second while the new ones wait for their slots, then fade in.
+    picked.update(lights, {1800, 0, 0}, styles, seen, 0.25f);
     for (const game::ShaftLight& s : picked.lights()) {
-        const bool kept = s.light == 2;
-        CHECK(s.weight == doctest::Approx(kept ? 1.0f : 0.5f));
+        const bool dropped = s.light == 0 || s.light == 1 || s.light == 10;
+        CHECK(s.weight == doctest::Approx(dropped ? 0.5f : 1.0f));
     }
-    picked.update(lights, {500, 0, 0}, styles, seen, 0.25f);
-    which.clear();
-    for (const game::ShaftLight& s : picked.lights()) {
-        which.push_back(s.light);
-    }
-    // 0, 10 and 1 gone; 2 kept; 5, 4 and 3 in at their first step.
-    CHECK(which == std::vector<std::size_t>{2, 5, 4, 3});
-    CHECK(picked.lights()[1].weight == doctest::Approx(0.5f));
+    picked.update(lights, {1800, 0, 0}, styles, seen, 0.25f);
+    CHECK(picked_lights(picked) == std::vector<std::size_t>{2, 3, 4, 5, 6, 9, 8, 7});
+    CHECK(picked.lights()[5].weight == doctest::Approx(0.5f));
 
-    // A style dimmed: its colour follows.
+    // A style dimmed: its colour follows. A coloured, dimmer lamp: its hue
+    // (brightest channel 1) times its strength.
     styles[0] = 0.5f;
-    picked.update(lights, {500, 0, 0}, styles, seen, 0.25f);
-    CHECK(picked.lights()[0].color[0] == doctest::Approx(2000.0f));
-
-    // A wide fill light (a point with no radius, or one past
-    // kMaxPointRadius) lights no air, however near.
-    std::vector<formats::BspWorldLight> fills{light(0, 4000, formats::BspLightType::Point),
-                                              light(10, 4000, formats::BspLightType::Point)};
-    fills[0].radius = 0;
-    fills[1].radius = 512;
-    game::ShaftLights none;
-    none.update(fills, {0, 0, 0}, styles, seen, 0.0f);
-    CHECK(none.lights().empty());
+    lights[2].intensity = {1500, 1000, 500};
+    picked.update(lights, {1800, 0, 0}, styles, seen, 0.25f);
+    const float strength = std::sqrt((0.299f * 1500 + 0.587f * 1000 + 0.114f * 500) / 4000.0f);
+    CHECK(picked.lights()[0].color[0] == doctest::Approx(strength * 0.5f));
+    CHECK(picked.lights()[0].color[2] == doctest::Approx(strength * 0.5f / 3.0f));
 
     picked.reset();
     CHECK(picked.lights().empty());

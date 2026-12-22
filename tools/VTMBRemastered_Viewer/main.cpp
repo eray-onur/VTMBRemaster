@@ -4346,8 +4346,8 @@ private:
                 if (!light_shafts_) {
                     light_shafts_ = std::make_unique<render::LightShafts>(device_);
                 }
-                light_shafts_->prepare(cmd, *world_, *v.depth_target->depth_texture(), v.clip_projection * view, eye,
-                                       shaft_draw_, fog);
+                light_shafts_->prepare(cmd, *v.depth_target->depth_texture(), v.clip_projection, view, eye, shaft_draw_,
+                                       fog);
             }
             cmd.resume_render_target(*v.depth_target);
             if (v.occlusion) {
@@ -4509,17 +4509,23 @@ private:
     std::unique_ptr<render::Bloom> bloom_;
     std::unique_ptr<render::AmbientOcclusion> occlusion_; // Likewise (docs/RENDERING.md#ambient-occlusion).
     std::unique_ptr<render::LightShafts> light_shafts_;  // Likewise (docs/RENDERING.md#light-shafts).
-    game::ShaftLights shaft_lights_;                       // Which lights have shafts (the render thread's).
+    game::ShaftLights shaft_lights_;                       // Which lamps send rays (the render thread's).
     std::vector<render::LightShafts::Light> shaft_draw_;   // And as drawn this frame.
     float shaft_clock_ = -1.0f;
     // The light shafts' lights for the main view from `eye` (`view_projection`):
     // those game::ShaftLights picks, faded; false if none.
     bool update_shafts(const glm::mat4& view_projection, const glm::vec3& eye, float time) {
         const formats::ViewVisibility* seen = view_visibility({eye.x, eye.y, eye.z}, to_array(view_projection));
-        const auto in_view = [&](const formats::BspWorldLight& l, float reach) {
-            const std::array<float, 3> lo{l.origin[0] - reach, l.origin[1] - reach, l.origin[2] - reach};
-            const std::array<float, 3> hi{l.origin[0] + reach, l.origin[1] + reach, l.origin[2] + reach};
-            return box_visible(view_projection, lo, hi) && (!seen || seen->cluster(l.cluster));
+        // On the screen or near its edge (render::LightShafts fades those
+        // past it), in front of the eye, in its PVS.
+        const auto in_view = [&](const formats::BspWorldLight& l) {
+            const glm::vec4 clip = view_projection * glm::vec4(l.origin[0], l.origin[1], l.origin[2], 1.0f);
+            if (clip.w < 8.0f) {
+                return false;
+            }
+            const float margin = 1.0f + 2.0f * render::LightShafts::kOffScreen;
+            return std::abs(clip.x / clip.w) < margin && std::abs(clip.y / clip.w) < margin &&
+                   (!seen || seen->cluster(l.cluster));
         };
         const std::span<const float> styles =
             settings_.style_values ? std::span<const float>(*settings_.style_values) : std::span<const float>{};
@@ -4529,18 +4535,12 @@ private:
         shaft_draw_.clear();
         for (const game::ShaftLight& s : shaft_lights_.lights()) {
             render::LightShafts::Light l;
-            l.key = s.light;
             l.origin = {s.origin[0], s.origin[1], s.origin[2]};
-            const float k = settings_.light_scale;
-            l.color = {s.color[0] * k, s.color[1] * k, s.color[2] * k};
+            l.color = {s.color[0], s.color[1], s.color[2]};
             l.weight = s.weight;
             l.direction = {s.direction[0], s.direction[1], s.direction[2]};
             l.spot = s.spot;
             l.cos_outer = s.cos_outer;
-            l.cos_inner = s.cos_inner;
-            l.exponent = s.exponent;
-            l.attenuation = {s.attenuation[0], s.attenuation[1], s.attenuation[2]};
-            l.reach = s.reach;
             shaft_draw_.push_back(l);
         }
         return !shaft_draw_.empty();

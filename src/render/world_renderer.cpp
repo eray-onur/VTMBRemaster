@@ -1736,51 +1736,6 @@ void WorldRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<float, 1
     draw_dynamic_decals(cmd, view_projection, settings, rows, data);
 }
 
-static_assert(WorldRenderer::kVertexStride == sizeof(Vertex));
-
-void WorldRenderer::draw_static_geometry(rhi::CommandList& cmd, const formats::Vec3& mins,
-                                         const formats::Vec3& maxs) const {
-    if (!vertices_) {
-        return;
-    }
-    cmd.set_vertex_buffer(*vertices_);
-    cmd.set_index_buffer(*indices_);
-    const auto meets = [&](const formats::Vec3& lo, const formats::Vec3& hi) {
-        return lo[0] <= maxs[0] && hi[0] >= mins[0] && lo[1] <= maxs[1] && hi[1] >= mins[1] && lo[2] <= maxs[2] &&
-               hi[2] >= mins[2];
-    };
-    for (const Batch& batch : opaque_) {
-        if (batch.skybox || batch.entity_index >= 0 || batch.monitor >= 0 || !batch.material ||
-            batch.material->alpha_test) {
-            continue;
-        }
-        if (batch.runs.empty()) {
-            if (meets(batch.mins, batch.maxs)) {
-                cmd.draw_indexed(batch.index_count, batch.first_index);
-            }
-            continue;
-        }
-        std::uint32_t first = 0, count = 0;
-        for (const Batch::Run& run : batch.runs) {
-            if (!meets(run.mins, run.maxs)) {
-                continue;
-            }
-            if (count > 0 && first + count == run.first_index) {
-                count += run.index_count;
-                continue;
-            }
-            if (count > 0) {
-                cmd.draw_indexed(count, first);
-            }
-            first = run.first_index;
-            count = run.index_count;
-        }
-        if (count > 0) {
-            cmd.draw_indexed(count, first);
-        }
-    }
-}
-
 void WorldRenderer::draw_water_surfaces(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                                         const WorldDrawSettings& settings) {
     if (!vertices_) {

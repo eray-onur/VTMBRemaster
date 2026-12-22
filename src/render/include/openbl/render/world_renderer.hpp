@@ -136,14 +136,6 @@ public:
     // geometry draw all opaque passes before the translucent pass.
     void draw_opaque(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                      const WorldDrawSettings& settings);
-    // The world's faces that stay put, for a light's shadow (LightShafts,
-    // OpenBL's): the opaque faces of the world model and its unnamed brush
-    // entities outside the 3D skybox, not alpha-tested, in the runs whose
-    // bounds meet the box `mins`..`maxs`, drawn with the pipeline the caller
-    // bound (its vertices kVertexStride bytes apart, each starting with its
-    // position as three floats) and its push constants.
-    void draw_static_geometry(rhi::CommandList& cmd, const formats::Vec3& mins, const formats::Vec3& maxs) const;
-    static constexpr std::uint32_t kVertexStride = 80;
 
     // The translucent pass, in the original's order and mixed with other
     // renderers' items (render/translucent.hpp): water first, then each

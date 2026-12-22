@@ -58,8 +58,6 @@ openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/feedback.hlsl frag
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/ambient_occlusion.hlsl vert vs_main openbl_ambient_occlusion_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/ambient_occlusion.hlsl frag ps_main openbl_ambient_occlusion_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/bloom.hlsl vert vs_main openbl_bloom_vs)
-openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/light_shafts.hlsl vert vs_depth openbl_light_shafts_depth_vs)
-openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/light_shafts.hlsl frag ps_depth openbl_light_shafts_depth_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/light_shafts.hlsl vert vs_main openbl_light_shafts_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/light_shafts.hlsl frag ps_march openbl_light_shafts_march_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/light_shafts.hlsl frag ps_blur openbl_light_shafts_blur_ps)
