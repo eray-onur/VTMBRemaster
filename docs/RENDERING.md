@@ -245,7 +245,9 @@ Doubling the distance instead fits worse (it overshoots the far values). Whether
 | `c1` | −1999.87 −2099.87 40, 14.04 / 182.88 | skyline light cones (3D skybox) and a lamp-globe glow | 1.03 1.04 1.06 (cones alone 0.87) |
 | `lamp` | −1839.87 −2179.87 −39.94, 13.35 / 58.92 | a lamp-globe glow from below | 1.39 1.43 1.91 (about 2 levels brighter across a wide, faint ring) |
 
-Not done: scripts switching sprites on and off (the traffic lights cycle every 40 s through `logic_relay` skins and sprites), and scale animations. `VTMBRemastered_Viewer --no-sprites` hides all sprites.
+**Play once** (spawnflag 2). Turned on, the sprite runs through its frames once at its `framerate`, then turns itself off: `vampire.dll`'s `CSprite::Animate` (`0x1042ee50`) adds the frames passed and, past the last (frame count − 1) with spawnflag 2, calls `TurnOff`; without it the frame wraps. `TurnOn` starts the frames over. The frame count is that of the material's `$basetexture` (what Source's server asks `modelinfo->GetModelFrameCount` for); `sim::EnvSprite` reads it from the texture's header. `sm_pier_1`'s lightning bolts (`sprites/lightning`, 4 frames, `framerate` 10) are such sprites, turned on every 1 to 10 s by `logic_timer`s that light their glows for 0.35 s: each bolt shows for 0.3 s. Until 2026-12-22 OpenBL ignored the flag, so after its first strike each bolt stayed on and the storm never let up.
+
+Not done: scale animations. `VTMBRemastered_Viewer --no-sprites` hides all sprites.
 
 ## Ropes and cables
 

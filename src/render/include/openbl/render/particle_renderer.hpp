@@ -79,7 +79,8 @@ public:
     void set_view_frame(std::size_t index, const std::optional<ViewFrame>& frame);
 
     // Advances every effect to `time` (seconds); going back in time restarts
-    // them. `eye`: the viewer, whom rain and other attached effects follow.
+    // them. `eye`: the player's eyes, whom rain and other attached effects
+    // follow (attach type 11 is the player, not a third-person camera).
     void update(float time, const std::array<float, 3>& eye);
     // One item per effect in the translucent queue (render/translucent.hpp),
     // placed by the leaves its particles reach; its particles are drawn back

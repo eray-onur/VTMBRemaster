@@ -187,6 +187,48 @@ TEST_CASE("Entity I/O: sprites and model skins") {
     CHECK(world.revision() > before);
 }
 
+TEST_CASE("Entity I/O: a play-once sprite turns itself off after its frames") {
+    // Without the game's files a sprite has one frame: off at once.
+    World world(map_from(R"(
+{ "classname" "env_sprite" "targetname" "bolt" "spawnflags" "2" "framerate" "10" }
+{ "classname" "env_sprite" "targetname" "lamp" "spawnflags" "0" "framerate" "10" }
+)"));
+    world.start();
+    const EntityId bolt = named(world, "bolt"), lamp = named(world, "lamp");
+    world.queue_input("bolt", "TurnOn", "", 0, kNoEntity, kNoEntity);
+    world.queue_input("lamp", "TurnOn", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.05);
+    world.advance(0.05);
+    CHECK(world.entity(bolt)->hidden());
+    CHECK_FALSE(world.entity(lamp)->hidden()); // Loops for good.
+
+    // sm_pier_1's lightning: 4 frames at 10 a second, off after 0.3 s;
+    // turned on again by its timer, it plays again.
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    World storm(map_from(R"(
+{ "classname" "env_sprite" "targetname" "lightning1" "spawnflags" "2" "framerate" "10.0" "model" "materials/sprites/lightning.vmt" }
+)"));
+    storm.set_files(&fs);
+    storm.start();
+    const EntityId lightning = named(storm, "lightning1");
+    CHECK(storm.entity(lightning)->hidden());
+    for (int round = 0; round < 2; ++round) {
+        storm.queue_input("lightning1", "TurnOn", "", 0, kNoEntity, kNoEntity);
+        storm.advance(0.1);
+        CHECK_FALSE(storm.entity(lightning)->hidden());
+        storm.advance(0.15);
+        CHECK_FALSE(storm.entity(lightning)->hidden());
+        storm.advance(0.1);
+        CHECK(storm.entity(lightning)->hidden());
+        storm.advance(2.0);
+        CHECK(storm.entity(lightning)->hidden());
+    }
+}
+
 TEST_CASE("Movers: a swinging door, its portal, a linked door and a knob it carries") {
     RecordingScriptHost scripts;
     World world(map_from(R"(

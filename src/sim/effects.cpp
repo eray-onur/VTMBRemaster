@@ -1,10 +1,14 @@
 // Entity classes that only change what is drawn, or where something is.
 
 #include "classes.hpp"
+#include "openbl/formats/path.hpp"
+#include "openbl/formats/tth.hpp"
+#include "openbl/formats/vmt.hpp"
 #include "openbl/sim/collision.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/transform.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -17,21 +21,79 @@ namespace openbl::sim {
 
 namespace {
 
+// The frames of a sprite's picture (what Source's server asks
+// modelinfo->GetModelFrameCount for): its material's $basetexture's frame
+// count, read from the texture's header. 1 when it cannot be read.
+int sprite_frame_count(const vfs::GameFileSystem* files, std::string_view model) {
+    if (!files) {
+        return 1;
+    }
+    std::string path = formats::normalize_game_path(model);
+    if (!path.starts_with("materials/")) {
+        path = "materials/" + path;
+    }
+    if (const auto dot = path.rfind('.'); dot != std::string::npos && path.find('/', dot) == std::string::npos) {
+        path = path.substr(0, dot);
+    }
+    const auto vmt = files->read(path + ".vmt");
+    if (!vmt) {
+        return 1;
+    }
+    try {
+        const formats::Material m =
+            formats::parse_vmt(std::string_view(reinterpret_cast<const char*>(vmt->data()), vmt->size()));
+        const auto texture = m.texture_path("$basetexture");
+        if (!texture) {
+            return 1;
+        }
+        // A VTF's frame count is the 16 bits at byte 24 (after the
+        // signature, version, header size, width, height and flags).
+        const auto frames_at = [](std::span<const std::byte> vtf) {
+            return vtf.size() >= 26 ? static_cast<int>(std::to_integer<unsigned>(vtf[24]) |
+                                                       (std::to_integer<unsigned>(vtf[25]) << 8))
+                                    : 1;
+        };
+        if (const auto data = files->read(*texture + ".vtf")) {
+            return std::max(frames_at(*data), 1);
+        }
+        if (const auto data = files->read(*texture + ".tth")) {
+            const formats::TthHeader header = formats::parse_tth_header(*data);
+            return std::max(frames_at(std::span(*data).subspan(std::min(header.vtf_offset, data->size()))), 1);
+        }
+    } catch (const std::exception&) {
+    }
+    return 1;
+}
+
 // env_sprite: drawn while on. Spawnflag 1 ("Start on") starts it on;
-// StartHidden starts it off either way.
+// StartHidden starts it off either way. Spawnflag 2 ("Play once"):
+// turned on, it runs through its frames once at its framerate, then turns
+// itself off (vampire.dll's CSprite::Animate, 0x1042ee50: past its last
+// frame, with spawnflag 2, TurnOff; else it wraps). Source's TurnOn starts
+// the frames over. sm_pier_1's lightning bolts are such sprites, turned on
+// every 1 to 10 s by logic_timers; drawn on for good, the storm never let up.
 class EnvSprite final : public Entity {
 public:
     EnvSprite(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
         set_hidden(!(spawnflags() & 1) || value("StartHidden") == "1");
     }
+    void activate(World& world) override {
+        Entity::activate(world);
+        if (!hidden()) {
+            play_once(world);
+        }
+    }
     bool input(World& world, std::string_view name, std::string_view, EntityId, EntityId) override {
         bool hide = hidden();
+        bool on = false;
         if (iequals(name, "ShowSprite") || iequals(name, "TurnOn")) {
             hide = false;
+            on = true;
         } else if (iequals(name, "HideSprite") || iequals(name, "TurnOff")) {
             hide = true;
         } else if (iequals(name, "ToggleSprite") || iequals(name, "Toggle")) {
             hide = !hide;
+            on = !hide;
         } else {
             return false;
         }
@@ -39,8 +101,42 @@ public:
             set_hidden(hide);
             world.touch();
         }
+        if (on) {
+            play_once(world);
+        } else if (hide && (spawnflags() & 2)) {
+            set_next_think(std::nullopt);
+        }
         return true;
     }
+    void think(World& world) override {
+        Entity::think(world);
+        if ((spawnflags() & 2) && !hidden()) {
+            set_hidden(true); // Past its last frame.
+            world.touch();
+        }
+    }
+
+private:
+    // Play once: off when its frame passes the last (frames - 1, counted
+    // at `framerate` a second from 0). Without a framerate the frame never
+    // moves and it stays on.
+    void play_once(World& world) {
+        if (!(spawnflags() & 2)) {
+            return;
+        }
+        const std::string_view rate = value("framerate");
+        const double framerate = rate.empty() ? 10.0 : std::atof(std::string(rate).c_str());
+        if (framerate <= 0.0) {
+            set_next_think(std::nullopt);
+            return;
+        }
+        if (frames_ == 0) {
+            frames_ = sprite_frame_count(world.files(), value("model"));
+        }
+        set_next_think(world.time() + static_cast<double>(frames_ - 1) / framerate);
+    }
+
+    int frames_ = 0;
 };
 
 // env_shake: StartShake shakes the view of a player within its "radius"

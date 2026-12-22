@@ -55,13 +55,16 @@ VSOutput vs_main(VSInput input) {
         along_u = t * c + b * s;
         along_v = t * s - b * c;
     } else if (d1.z > 0.5 && dot(d3.xyz, d3.xyz) > 1e-6) {
-        // movealign: the quad's height runs along the motion, its width across the view.
+        // movealign: the quad's height runs along the motion, its width
+        // across the view, the texture's bottom leading (the airplane
+        // sprite's nose is at its bottom; top first, the planes flew tail
+        // first).
         const float3 axis = normalize(d3.xyz);
         float3 side = cross(axis, normalize(pc.eye.xyz - center));
         side = dot(side, side) > 1e-8 ? normalize(side) : pc.right.xyz;
-        world = center + side * (input.corner.x * half_w) + axis * (input.corner.y * half_h);
+        world = center + side * (input.corner.x * half_w) - axis * (input.corner.y * half_h);
         along_u = side;
-        along_v = -axis;
+        along_v = axis;
     } else {
         world = center + pc.right.xyz * r.x + pc.up.xyz * r.y;
         along_u = pc.right.xyz * c + pc.up.xyz * s;

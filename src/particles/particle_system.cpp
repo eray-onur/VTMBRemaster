@@ -246,6 +246,9 @@ ParticleSystem::Particle* ParticleSystem::spawn(const Definition& def, const Par
             if (world_ && world_->open_sky && !world_->open_sky(*start)) {
                 return nullptr;
             }
+            if (world_ && world_->outdoors && !world_->outdoors(*start)) {
+                return nullptr;
+            }
             // It falls until the first surface below.
             if (world_ && world_->trace) {
                 if (const auto hit = world_->trace(*start, {(*start)[0], (*start)[1], (*start)[2] - 4096.0f})) {
@@ -404,6 +407,7 @@ void ParticleSystem::step(float dt) {
         // given: the engine's key table, engine.dll 0x201a849c, read into
         // each new node at 0x200ce2c1); a child of the root on the segments
         // follows its own point on them instead, whether the root lives or not.
+        const Vec3 anchor_before = p.anchor;
         if (p.along && !placement_.segments.empty()) {
             const Vec3 now = along_segments(*p.along);
             const float follow = value(p, Key::ParentSpeed, 1.0f);
@@ -436,6 +440,21 @@ void ParticleSystem::step(float dt) {
         for (std::size_t k = 0; k < 3; ++k) {
             next[k] = p.anchor[k] + p.offset[k] + p.radius * dir[k];
             p.velocity[k] = (next[k] - p.position[k]) / dt;
+        }
+        if (p.def->precipitation && p.parent_id) {
+            // Rain carried along with the viewer it follows (parent_speed)
+            // lines up with its own fall, not with how the viewer moves:
+            // OpenBL's (the original's movealign was not read). Following
+            // a third-person camera as it swung laid the streaks flat.
+            for (std::size_t k = 0; k < 3; ++k) {
+                p.velocity[k] -= (p.anchor[k] - anchor_before[k]) / dt;
+            }
+            // Out of the leaves where precipitation may be (indoors, in
+            // solid), it ends, as engine.dll 0x200d3f10 kills it there.
+            if (world_ && world_->outdoors && !world_->outdoors(next)) {
+                p.alive = false;
+                continue;
+            }
         }
         if (next[2] < p.floor_z) {
             p.alive = false;

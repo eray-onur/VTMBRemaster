@@ -93,6 +93,12 @@ ParticleRenderer::ParticleRenderer(rhi::Device& device, const AssetSource& asset
         bool sky = false;
         return !bsp.trace_lightmap(p, {p[0], p[1], p[2] + 16384.0f}, &sky) && sky;
     };
+    // Precipitation lives only in leaves the map compiler marked with
+    // contents bit 0x800 (engine.dll 0x200d3f10: 289 of sm_pier_1's 1655
+    // leaves); indoors and in solid it ends.
+    world_.outdoors = [&bsp](const particles::Vec3& p) {
+        return bsp.leafs.empty() || (bsp.leafs[bsp.leaf_at({p[0], p[1], p[2]})].contents & 0x800) != 0;
+    };
     for (const auto& e : bsp.entities) {
         const std::string cls = value(e, "classname");
         if (cls != "env_particle" && cls != "func_particle") {

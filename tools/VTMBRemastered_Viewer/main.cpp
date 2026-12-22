@@ -3636,7 +3636,9 @@ public:
         if (characters_) {
             characters_->update_lighting(styles);
         }
-        particles_->update(time, {viewpoint.x, viewpoint.y, viewpoint.z});
+        // Rain follows the player (attach type 11), not the third-person
+        // camera: swinging round the player dragged the drops sideways.
+        particles_->update(time, {camera.position.x, camera.position.y, camera.position.z});
         update_glass(time, {viewpoint.x, viewpoint.y, viewpoint.z});
         update_moving_lights(time);
         frame_lights_ = dynamic_lights_.at(time, {viewpoint.x, viewpoint.y, viewpoint.z}, render::DynamicLights::Lit::World);

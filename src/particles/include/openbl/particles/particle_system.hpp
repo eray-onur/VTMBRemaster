@@ -132,6 +132,10 @@ struct ParticleWorld {
     std::function<std::optional<ParticleHit>(const Vec3& from, const Vec3& to)> trace;
     // True if open sky lies straight above `point`.
     std::function<bool(const Vec3& point)> open_sky;
+    // True if `point` is in a leaf where precipitation may be: the map
+    // compiler's contents bit 0x800 (engine.dll 0x200d3f10 kills a
+    // precipitation particle in any other leaf). Unset: everywhere.
+    std::function<bool(const Vec3& point)> outdoors;
     // Puts the decal `material` on the surface at `point` facing `normal`
     // (a colliding particle's vdecal); unset: none.
     std::function<void(const std::string& material, const Vec3& point, const Vec3& normal)> decal;
