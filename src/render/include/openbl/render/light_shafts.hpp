@@ -60,8 +60,8 @@ public:
     static constexpr float kStrength = 0.45f;
     static constexpr float kThreshold = 0.7f;  // Drawn brightness (0..1, encoded) below which nothing shines.
     static constexpr float kOffScreen = 0.25f; // A lamp this far past the screen's edge (of its size) has faded out.
-    static constexpr float kBehind = 24.0f;    // What is drawn this much nearer than a lamp is still its fixture,
-    static constexpr float kBeyond = 96.0f;    // and this much farther.
+    static constexpr float kBehind = 96.0f;    // What is drawn up to this much nearer than a lamp is its fixture
+    static constexpr float kBeyond = 128.0f;   // and this much farther (fading over the last half of each).
 
 private:
     struct PushConstants {

@@ -4537,7 +4537,12 @@ private:
         for (const game::ShaftLight& s : shaft_lights_.lights()) {
             render::LightShafts::Light l;
             l.origin = {s.origin[0], s.origin[1], s.origin[2]};
-            l.color = {s.color[0], s.color[1], s.color[2]};
+            // Without its style: the rays come from its fixture as drawn,
+            // which does not flicker, so neither do they.
+            const formats::BspWorldLight& w = bsp_.world_lights[s.light];
+            const float brightest = std::max({w.intensity[0], w.intensity[1], w.intensity[2], 1e-6f});
+            const float k = game::shaft_strength(w.intensity) / brightest;
+            l.color = {w.intensity[0] * k, w.intensity[1] * k, w.intensity[2] * k};
             l.weight = s.weight;
             l.direction = {s.direction[0], s.direction[1], s.direction[2]};
             l.spot = s.spot;

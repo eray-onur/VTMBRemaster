@@ -53,7 +53,7 @@ LightShafts::LightShafts(rhi::Device& device) : device_(device) {
     const std::uint8_t black[4] = {0, 0, 0, 255}; // The third texture of the passes that take two.
     const std::span<const std::byte> mip = std::as_bytes(std::span(black));
     black_ = device_.create_texture({1, 1, 1, rhi::Format::RGBA8_UNorm}, std::span(&mip, 1));
-    centres_ = device_.create_render_target(static_cast<std::uint32_t>(kMaxLights), 1);
+    centres_ = device_.create_render_target(static_cast<std::uint32_t>(2 * kMaxLights), 1); // Two pixels a lamp.
 }
 
 LightShafts::~LightShafts() = default;
