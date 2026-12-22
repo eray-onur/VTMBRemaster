@@ -505,6 +505,7 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     s.sharp_reflections = false;
     s.bloom = false;
     s.ambient_occlusion = false;
+    s.light_shafts = false;
     s.dialogue_ducking = false;
     s.sound_3d = false;
     const std::string text = game::config_text(b, s);
@@ -545,6 +546,9 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     // Ambient occlusion (OpenBL's): on by default.
     CHECK(text.find("mat_ambient_occlusion \"0\"") != std::string::npos);
     CHECK(game::Settings{}.ambient_occlusion);
+    // Light shafts (OpenBL's): on by default.
+    CHECK(text.find("mat_light_shafts \"0\"") != std::string::npos);
+    CHECK(game::Settings{}.light_shafts);
     CHECK(text.find("snd_3d \"0\"") != std::string::npos);
     CHECK(game::Settings{}.sound_3d);
     CHECK(game::frame_interval(game::Settings{}) == doctest::Approx(1.0 / 300.0));

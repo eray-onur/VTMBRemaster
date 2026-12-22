@@ -73,6 +73,10 @@ struct Settings {
     // the geometry near them (saved as mat_ambient_occlusion;
     // docs/RENDERING.md#ambient-occlusion).
     bool ambient_occlusion = true;
+    // OpenBL's: the air round the lamps near the view lit, shadowed by the
+    // brushes in the way (saved as mat_light_shafts;
+    // docs/RENDERING.md#light-shafts).
+    bool light_shafts = true;
     float gamma = 1.5f;            // 1..3.
     float particles = 1.0f;        // 0.2..1: Min..Normal (particle_scale).
     // Gameplay.

@@ -153,6 +153,8 @@ void Bindings::run(std::string_view text, Settings* settings) {
                 s.bloom = on;
             } else if (w[0] == "mat_ambient_occlusion") {
                 s.ambient_occlusion = on;
+            } else if (w[0] == "mat_light_shafts") {
+                s.light_shafts = on;
             } else if (w[0] == "snd_duck_dialogue") {
                 s.dialogue_ducking = on;
             } else if (w[0] == "snd_3d") {
@@ -235,6 +237,7 @@ std::string config_text(const Bindings& bindings, const Settings& s) {
     cvar("mat_sharp_reflections", s.sharp_reflections ? "1" : "0");
     cvar("mat_bloom", s.bloom ? "1" : "0");
     cvar("mat_ambient_occlusion", s.ambient_occlusion ? "1" : "0");
+    cvar("mat_light_shafts", s.light_shafts ? "1" : "0");
     cvar("snd_duck_dialogue", s.dialogue_ducking ? "1" : "0");
     cvar("snd_3d", s.sound_3d ? "1" : "0");
     return out;

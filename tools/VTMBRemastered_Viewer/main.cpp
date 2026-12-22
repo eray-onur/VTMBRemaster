@@ -28,6 +28,7 @@
 #include "openbl/render/detail_prop_renderer.hpp"
 #include "openbl/render/rope_renderer.hpp"
 #include "openbl/render/ambient_occlusion.hpp"
+#include "openbl/render/light_shafts.hpp"
 #include "openbl/render/bloom.hpp"
 #include "openbl/render/screen_feedback.hpp"
 #include "openbl/render/sprite_renderer.hpp"
@@ -36,6 +37,7 @@
 #include "openbl/formats/mp3.hpp"
 #include "openbl/formats/vcd.hpp"
 #include "openbl/game/god_light.hpp"
+#include "openbl/game/shaft_lights.hpp"
 #include "openbl/game/conversation_body.hpp"
 #include "openbl/game/eye_gaze.hpp"
 #include "openbl/game/face.hpp"
@@ -164,7 +166,7 @@ using namespace openbl;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off]\n"
+    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]";
 
@@ -294,6 +296,7 @@ struct Options {
     std::optional<std::uint32_t> cubemaps;
     std::optional<bool> bloom; // --bloom on|off: over the options' for this run.
     std::optional<bool> occlusion; // --ao on|off: ambient occlusion, over the options' for this run.
+    std::optional<bool> shafts;    // --shafts on|off: light shafts, over the options' for this run.
     bool hud = true; // false: --no-hud.
     bool dialogue_npc_lines = false; // --dialogue-npc-lines: always show the NPC's line (the original's option).
     std::optional<std::string> sheet; // --sheet [sheet|info|quests]: open the character screen at that tab.
@@ -563,6 +566,8 @@ Options parse_args(int argc, char** argv) {
             o.bloom = next() != "off";
         } else if (a == "--ao") {
             o.occlusion = next() != "off";
+        } else if (a == "--shafts") {
+            o.shafts = next() != "off";
         } else {
             throw std::runtime_error("unknown argument " + a + "\n" + kUsage);
         }
@@ -3209,6 +3214,7 @@ public:
         }
         record_.bloom = options_ && options_->bloom;
         record_.occlusion = options_ && options_->ambient_occlusion;
+        record_.shafts = options_ && options_->light_shafts;
         // Bach's holy light: while it blinds the player, the cone of rays
         // moves on by the world's clock (stopping with it), once per drawn
         // frame (CGodLight::Update; docs/scripting/bach.md#on-the-players-screen).
@@ -3846,6 +3852,8 @@ public:
         lap("draw: panel, water");
         View main{r.projection, r.projection, r.view, r.viewpoint};
         main.holy_light = r.holy_light ? &*r.holy_light : nullptr;
+        main.occlusion = r.occlusion;
+        main.shafts = r.shafts && !main.holy_light && world_ && update_shafts(r.projection * r.view, r.viewpoint, r.time);
         // An eye under water sees everything through the water's fog.
         if (const auto water = underwater(r.viewpoint)) {
             const render::RenderMaterial& m = *water->material;
@@ -3860,8 +3868,8 @@ public:
                 feedback_ = std::make_unique<render::ScreenFeedback>(device_);
             }
             const float black[4] = {0, 0, 0, 1};
-            const rhi::RenderTarget& scene = feedback_->scene(r.occlusion);
-            main.occlusion_target = r.occlusion ? &scene : nullptr;
+            const rhi::RenderTarget& scene = feedback_->scene(r.occlusion || main.shafts);
+            main.depth_target = r.occlusion || main.shafts ? &scene : nullptr;
             cmd.begin_render_target(scene, black);
             draw_view(cmd, main);
             cmd.end_render_target();
@@ -3942,12 +3950,12 @@ public:
         if (feedback_) {
             feedback_->reset();
         }
-        if (r.bloom || r.occlusion) {
-            // The view into a target (whose depth ambient occlusion reads),
-            // its glow made from it, then both onto the window.
+        if (r.bloom || r.occlusion || main.shafts) {
+            // The view into a target (whose depth ambient occlusion and the
+            // light shafts read), its glow made from it, then both onto the window.
             const float black[4] = {0, 0, 0, 1};
-            const rhi::RenderTarget& scene = bloom().scene(r.occlusion);
-            main.occlusion_target = r.occlusion ? &scene : nullptr;
+            const rhi::RenderTarget& scene = bloom().scene(r.occlusion || main.shafts);
+            main.depth_target = r.occlusion || main.shafts ? &scene : nullptr;
             cmd.begin_render_target(scene, black);
             draw_view(cmd, main);
             cmd.end_render_target();
@@ -3983,8 +3991,11 @@ private:
         // characters, particles, beams or breaking glass.
         bool cubemap = false;
         // The render target being drawn into, made with sampled depth:
-        // ambient occlusion goes over the opaque pass (OpenBL's).
-        const rhi::RenderTarget* occlusion_target = nullptr;
+        // ambient occlusion goes over the opaque pass, and the light shafts
+        // over the view (OpenBL's), as these say.
+        const rhi::RenderTarget* depth_target = nullptr;
+        bool occlusion = false;
+        bool shafts = false; // shaft_draw_'s lights.
         // Bach's holy light's rays: the holylight sky box and these in place of the scene.
         const std::vector<game::GodLightRay>* holy_light = nullptr;
     };
@@ -4319,15 +4330,29 @@ private:
                                   }
                               }});
         // Ambient occlusion (OpenBL's; docs/RENDERING.md#ambient-occlusion):
-        // from the depth so far, over what is opaque, under the rest.
-        if (v.occlusion_target && v.occlusion_target->depth_texture()) {
+        // from the depth so far, over what is opaque, under the rest. The
+        // light shafts (OpenBL's; docs/RENDERING.md#light-shafts): the air
+        // summed from it, added once the rest is drawn.
+        const bool shafts = v.shafts && v.depth_target && v.depth_target->depth_texture();
+        if (v.depth_target && v.depth_target->depth_texture() && (v.occlusion || shafts)) {
             cmd.end_render_target();
-            if (!occlusion_) {
-                occlusion_ = std::make_unique<render::AmbientOcclusion>(device_);
+            if (v.occlusion) {
+                if (!occlusion_) {
+                    occlusion_ = std::make_unique<render::AmbientOcclusion>(device_);
+                }
+                occlusion_->prepare(cmd, *v.depth_target->depth_texture(), v.clip_projection, fog);
             }
-            occlusion_->prepare(cmd, *v.occlusion_target->depth_texture(), v.clip_projection, fog);
-            cmd.resume_render_target(*v.occlusion_target);
-            occlusion_->apply(cmd);
+            if (shafts) {
+                if (!light_shafts_) {
+                    light_shafts_ = std::make_unique<render::LightShafts>(device_);
+                }
+                light_shafts_->prepare(cmd, *world_, *v.depth_target->depth_texture(), v.clip_projection * view, eye,
+                                       shaft_draw_, fog);
+            }
+            cmd.resume_render_target(*v.depth_target);
+            if (v.occlusion) {
+                occlusion_->apply(cmd);
+            }
         }
         // The beams shown now: added to what is behind, so drawn before the
         // translucent pass in any order (OpenBL's: the original sorts them
@@ -4343,6 +4368,9 @@ private:
         }
         draw_translucent(cmd, m, to_array(view), eye, fog, false, 1.0f, prop_settings,
                          v.cubemap ? nullptr : &character_settings);
+        if (shafts && light_shafts_) {
+            light_shafts_->apply(cmd);
+        }
     }
 
     // Draws that share nothing they change, recorded on the job pool's
@@ -4446,6 +4474,7 @@ private:
         render::LodView lod; // The main camera's choice of the models' levels of detail.
         bool bloom = false;  // The options' Bloom (OpenBL's).
         bool occlusion = false; // The options' Ambient Occlusion (OpenBL's).
+        bool shafts = false;    // The options' Light Shafts (OpenBL's).
         // Bach's holy light blinds the player: its rays as they stand, drawn
         // with the holylight sky box in place of the map.
         std::optional<std::vector<game::GodLightRay>> holy_light;
@@ -4479,6 +4508,43 @@ private:
     // Bloom (OpenBL's; docs/RENDERING.md#bloom): made when first drawn.
     std::unique_ptr<render::Bloom> bloom_;
     std::unique_ptr<render::AmbientOcclusion> occlusion_; // Likewise (docs/RENDERING.md#ambient-occlusion).
+    std::unique_ptr<render::LightShafts> light_shafts_;  // Likewise (docs/RENDERING.md#light-shafts).
+    game::ShaftLights shaft_lights_;                       // Which lights have shafts (the render thread's).
+    std::vector<render::LightShafts::Light> shaft_draw_;   // And as drawn this frame.
+    float shaft_clock_ = -1.0f;
+    // The light shafts' lights for the main view from `eye` (`view_projection`):
+    // those game::ShaftLights picks, faded; false if none.
+    bool update_shafts(const glm::mat4& view_projection, const glm::vec3& eye, float time) {
+        const formats::ViewVisibility* seen = view_visibility({eye.x, eye.y, eye.z}, to_array(view_projection));
+        const auto in_view = [&](const formats::BspWorldLight& l, float reach) {
+            const std::array<float, 3> lo{l.origin[0] - reach, l.origin[1] - reach, l.origin[2] - reach};
+            const std::array<float, 3> hi{l.origin[0] + reach, l.origin[1] + reach, l.origin[2] + reach};
+            return box_visible(view_projection, lo, hi) && (!seen || seen->cluster(l.cluster));
+        };
+        const std::span<const float> styles =
+            settings_.style_values ? std::span<const float>(*settings_.style_values) : std::span<const float>{};
+        shaft_lights_.update(bsp_.world_lights, {eye.x, eye.y, eye.z}, styles, in_view,
+                             shaft_clock_ >= 0.0f ? std::clamp(time - shaft_clock_, 0.0f, 0.25f) : 0.0f);
+        shaft_clock_ = time;
+        shaft_draw_.clear();
+        for (const game::ShaftLight& s : shaft_lights_.lights()) {
+            render::LightShafts::Light l;
+            l.key = s.light;
+            l.origin = {s.origin[0], s.origin[1], s.origin[2]};
+            const float k = settings_.light_scale;
+            l.color = {s.color[0] * k, s.color[1] * k, s.color[2] * k};
+            l.weight = s.weight;
+            l.direction = {s.direction[0], s.direction[1], s.direction[2]};
+            l.spot = s.spot;
+            l.cos_outer = s.cos_outer;
+            l.cos_inner = s.cos_inner;
+            l.exponent = s.exponent;
+            l.attenuation = {s.attenuation[0], s.attenuation[1], s.attenuation[2]};
+            l.reach = s.reach;
+            shaft_draw_.push_back(l);
+        }
+        return !shaft_draw_.empty();
+    }
     render::Bloom& bloom() {
         if (!bloom_) {
             bloom_ = std::make_unique<render::Bloom>(device_);
@@ -14691,15 +14757,17 @@ int run(const Options& options) {
                 }
                 scene->set_panel(panel);
                 {
-                    // Bloom and ambient occlusion (OpenBL's): capture runs
-                    // draw without them, as their shots were made, unless
-                    // given --bloom or --ao.
+                    // Bloom, ambient occlusion and light shafts (OpenBL's):
+                    // capture runs draw without them, as their shots were
+                    // made, unless given --bloom, --ao or --shafts.
                     game::Settings drawn = settings;
                     drawn.bloom = options.bloom ? *options.bloom
                                                 : !(options.screenshot || options.shots) && settings.bloom;
                     drawn.ambient_occlusion = options.occlusion ? *options.occlusion
                                                                 : !(options.screenshot || options.shots) &&
                                                                       settings.ambient_occlusion;
+                    drawn.light_shafts = options.shafts ? *options.shafts
+                                                        : !(options.screenshot || options.shots) && settings.light_shafts;
                     scene->set_options(drawn);
                 }
                 if (map_frame) {

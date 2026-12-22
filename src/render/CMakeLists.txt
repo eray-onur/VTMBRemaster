@@ -2,6 +2,7 @@ add_library(openbl_render
     character_renderer.cpp
     detail_prop_renderer.cpp
     god_light.cpp
+    light_shafts.cpp
     light_styles.cpp
     map_materials.cpp
     material_system.cpp
@@ -57,6 +58,12 @@ openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/feedback.hlsl frag
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/ambient_occlusion.hlsl vert vs_main openbl_ambient_occlusion_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/ambient_occlusion.hlsl frag ps_main openbl_ambient_occlusion_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/bloom.hlsl vert vs_main openbl_bloom_vs)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/light_shafts.hlsl vert vs_depth openbl_light_shafts_depth_vs)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/light_shafts.hlsl frag ps_depth openbl_light_shafts_depth_ps)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/light_shafts.hlsl vert vs_main openbl_light_shafts_vs)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/light_shafts.hlsl frag ps_march openbl_light_shafts_march_ps)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/light_shafts.hlsl frag ps_blur openbl_light_shafts_blur_ps)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/light_shafts.hlsl frag ps_composite openbl_light_shafts_composite_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/god_light.hlsl vert vs_main openbl_god_light_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/god_light.hlsl frag ps_main openbl_god_light_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/bloom.hlsl frag ps_main openbl_bloom_ps)
