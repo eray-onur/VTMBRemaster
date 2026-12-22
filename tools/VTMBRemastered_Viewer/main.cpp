@@ -4346,7 +4346,8 @@ private:
                 if (!light_shafts_) {
                     light_shafts_ = std::make_unique<render::LightShafts>(device_);
                 }
-                light_shafts_->prepare(cmd, *v.depth_target->depth_texture(), v.clip_projection, view, eye, shaft_draw_,
+                light_shafts_->prepare(cmd, v.depth_target->texture(), *v.depth_target->depth_texture(), v.clip_projection,
+                                       view, eye, shaft_draw_,
                                        fog);
             }
             cmd.resume_render_target(*v.depth_target);
