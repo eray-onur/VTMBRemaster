@@ -53,6 +53,7 @@ add_library(openbl_game
     saves.cpp
     screen_shake.cpp
     shaft_lights.cpp
+    rain_cover.cpp
     session.cpp
     sound_player.cpp
     terminal.cpp

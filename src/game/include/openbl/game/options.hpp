@@ -81,6 +81,12 @@ struct Settings {
     // and a sea under the Santa Monica pier (saved as mat_enhanced_water;
     // docs/RENDERING.md#enhanced-water).
     bool enhanced_water = true;
+    // OpenBL's: rain drawn as streaks lined up with their motion, lit by the
+    // lamps, with splashes and curtains, kept off roofs and out of doors,
+    // and lightning flashing in the sky, in place of the maps' rain that
+    // follows the player (saved as mat_enhanced_rain;
+    // docs/RENDERING.md#enhanced-rain).
+    bool enhanced_rain = true;
     float gamma = 1.5f;            // 1..3.
     float particles = 1.0f;        // 0.2..1: Min..Normal (particle_scale).
     // Gameplay.

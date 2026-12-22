@@ -54,6 +54,7 @@ add_executable(openbl_tests
     test_sav.cpp
     test_session.cpp
     test_shaft_lights.cpp
+    test_rain_cover.cpp
     test_signs.cpp
     test_squads.cpp
     test_script.cpp

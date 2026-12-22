@@ -22,6 +22,7 @@
 #include "openbl/render/map_materials.hpp"
 #include "openbl/render/material_system.hpp"
 #include "openbl/render/particle_renderer.hpp"
+#include "openbl/render/rain_renderer.hpp"
 #include "openbl/render/texture_upload.hpp"
 #include "openbl/render/prop_renderer.hpp"
 #include "openbl/render/sky_renderer.hpp"
@@ -38,6 +39,7 @@
 #include "openbl/formats/vcd.hpp"
 #include "openbl/game/god_light.hpp"
 #include "openbl/game/shaft_lights.hpp"
+#include "openbl/game/rain_cover.hpp"
 #include "openbl/game/conversation_body.hpp"
 #include "openbl/game/eye_gaze.hpp"
 #include "openbl/game/face.hpp"
@@ -168,7 +170,7 @@ using namespace openbl;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off]\n"
+    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]";
 
@@ -300,6 +302,7 @@ struct Options {
     std::optional<bool> occlusion; // --ao on|off: ambient occlusion, over the options' for this run.
     std::optional<bool> shafts;    // --shafts on|off: light shafts, over the options' for this run.
     std::optional<bool> enhanced_water; // --enhanced-water on|off: enhanced water, likewise.
+    std::optional<bool> enhanced_rain;  // --enhanced-rain on|off: enhanced rain, likewise.
     bool hud = true; // false: --no-hud.
     bool dialogue_npc_lines = false; // --dialogue-npc-lines: always show the NPC's line (the original's option).
     std::optional<std::string> sheet; // --sheet [sheet|info|quests]: open the character screen at that tab.
@@ -571,6 +574,8 @@ Options parse_args(int argc, char** argv) {
             o.occlusion = next() != "off";
         } else if (a == "--shafts") {
             o.shafts = next() != "off";
+        } else if (a == "--enhanced-rain") {
+            o.enhanced_rain = next() != "off";
         } else if (a == "--enhanced-water") {
             o.enhanced_water = next() != "off";
         } else {
@@ -3231,6 +3236,7 @@ public:
         record_.occlusion = options_ && options_->ambient_occlusion;
         record_.shafts = options_ && options_->light_shafts;
         record_.enhanced_water = options_ && options_->enhanced_water;
+        record_.enhanced_rain = options_ && options_->enhanced_rain;
         // Bach's holy light: while it blinds the player, the cone of rays
         // moves on by the world's clock (stopping with it), once per drawn
         // frame (CGodLight::Update; docs/scripting/bach.md#on-the-players-screen).
@@ -3660,6 +3666,7 @@ public:
         // Rain follows the player (attach type 11), not the third-person
         // camera: swinging round the player dragged the drops sideways.
         particles_->update(time, {camera.position.x, camera.position.y, camera.position.z});
+        update_rain(camera.position, time);
         update_glass(time, {viewpoint.x, viewpoint.y, viewpoint.z});
         update_moving_lights(time);
         frame_lights_ = dynamic_lights_.at(time, {viewpoint.x, viewpoint.y, viewpoint.z}, render::DynamicLights::Lit::World);
@@ -3883,6 +3890,8 @@ public:
         main.holy_light = r.holy_light ? &*r.holy_light : nullptr;
         main.occlusion = r.occlusion;
         main.shafts = r.shafts && !main.holy_light && world_ && update_shafts(r.projection * r.view, r.viewpoint, r.time);
+        main.rain = r.enhanced_rain && r.rain.intensity > 0.0f && r.rain.grid != nullptr && !main.holy_light;
+        main.flash = r.enhanced_rain ? r.rain.flash : 0.0f;
         // An eye under water sees everything through the water's fog.
         if (const auto water = underwater(r.viewpoint)) {
             const render::RenderMaterial& m = *water->material;
@@ -4025,6 +4034,10 @@ private:
         const rhi::RenderTarget* depth_target = nullptr;
         bool occlusion = false;
         bool shafts = false; // shaft_draw_'s lights.
+        // Enhanced rain (OpenBL's): record_.rain over the view, and the sky's
+        // lightning flash this strong.
+        bool rain = false;
+        float flash = 0.0f;
         // Bach's holy light's rays: the holylight sky box and these in place of the scene.
         const std::vector<game::GodLightRay>* holy_light = nullptr;
     };
@@ -4356,6 +4369,11 @@ private:
             settings_.skybox = false;
             prop_settings.skybox = false;
         }
+        // Lightning (enhanced rain's, OpenBL's): the sky as drawn so far
+        // lit up; what is drawn on it from here on covers it.
+        if (v.flash > 0.0f && sky_seen) {
+            rain_renderer().draw_flash(cmd, v.flash);
+        }
         const render::Fog fog = v.fog.value_or(world_fog_);
         settings_.camera_position = {eye.x, eye.y, eye.z};
         settings_.fog = fog;
@@ -4447,6 +4465,9 @@ private:
         }
         draw_translucent(cmd, m, to_array(view), eye, fog, false, 1.0f, prop_settings,
                          v.cubemap ? nullptr : &character_settings);
+        if (v.rain) {
+            draw_rain(cmd, v, m, fog);
+        }
         if (shafts && light_shafts_) {
             light_shafts_->apply(cmd);
         }
@@ -4555,6 +4576,14 @@ private:
         bool occlusion = false; // The options' Ambient Occlusion (OpenBL's).
         bool shafts = false;    // The options' Light Shafts (OpenBL's).
         bool enhanced_water = false; // The options' Enhanced Water (OpenBL's).
+        bool enhanced_rain = false;  // The options' Enhanced Rain (OpenBL's).
+        // Enhanced rain's (update_rain).
+        struct Rain {
+            float intensity = 0, flash = 0, time = 0;
+            glm::vec3 velocity{0.0f}; // The camera's.
+            std::array<float, 2> wind{};
+            std::shared_ptr<const game::RainCover::Grid> grid;
+        } rain;
         // Bach's holy light blinds the player: its rays as they stand, drawn
         // with the holylight sky box in place of the map.
         std::optional<std::vector<game::GodLightRay>> holy_light;
@@ -4598,6 +4627,182 @@ private:
     game::ShaftLights water_lamp_picks_;
     std::vector<render::WaterLamp> water_lamps_;
     float water_lamp_clock_ = -1.0f;
+    // Enhanced rain (OpenBL's; docs/RENDERING.md#enhanced-rain). The
+    // update's: where rain stops (its worker traces a copy of the world's
+    // collision, made once the map has rain), the camera's motion, the
+    // lightning's glow sprites. The render thread's: the renderer and the
+    // lamps lighting the rain.
+    std::unique_ptr<sim::Collision> rain_collision_;
+    std::unique_ptr<game::RainCover> rain_cover_;
+    game::RainCover::Grid rain_grid_;
+    std::shared_ptr<const game::RainCover::Grid> rain_grid_shared_;
+    glm::vec3 rain_eye_{0.0f}, rain_velocity_{0.0f};
+    float rain_clock_ = -1.0f;
+    std::optional<std::vector<sim::EntityId>> lightning_;
+    bool lightning_lit_ = false;
+    float lightning_since_ = -1.0f;
+    std::unique_ptr<render::RainRenderer> rain_;
+    static constexpr float kRainLampReach = 900.0f; // Rain this far from a lamp shows none of it.
+    game::ShaftLights rain_lamp_picks_;
+    float rain_lamp_clock_ = -1.0f;
+    render::RainRenderer& rain_renderer() {
+        if (!rain_) {
+            rain_ = std::make_unique<render::RainRenderer>(device_);
+        }
+        return *rain_;
+    }
+    // Whether enhanced rain stands in for an env_particle's: one that
+    // follows the player (attach type 11), with the option on.
+    bool rain_replaced(const sim::EnvParticle& e) const {
+        return options_ && options_->enhanced_rain && e.attach_type() == 11;
+    }
+    // How strongly lightning lights the sky `since` seconds after it
+    // struck: two flickers, then fading (OpenBL's).
+    static float lightning_flash(float since) {
+        if (since < 0.0f) {
+            return 0.0f;
+        }
+        if (since < 0.06f) {
+            return 1.0f;
+        }
+        if (since < 0.11f) {
+            return 0.3f;
+        }
+        if (since < 0.18f) {
+            return 0.85f;
+        }
+        return 0.85f * std::exp(-(since - 0.18f) * 7.0f);
+    }
+    // Enhanced rain's frame (OpenBL's; docs/RENDERING.md#enhanced-rain),
+    // from the player's eye `eye`: how much falls (the strongest rate of
+    // the env_particles it stands in for), where it stops, the camera's
+    // motion, the wind, and lightning (the maps' glow sprites, on for the
+    // strike's 0.35 s).
+    void update_rain(const glm::vec3& eye, float time) {
+        record_.rain = {};
+        if (!record_.enhanced_rain || !simulation_) {
+            rain_clock_ = -1.0f;
+            return;
+        }
+        float intensity = 0.0f;
+        for (const sim::EntityId id : simulation_->ids_of<sim::EnvParticle>()) {
+            const auto* e = static_cast<const sim::EnvParticle*>(simulation_->entity(id));
+            if (e && !e->removed() && !e->hidden() && e->on() && e->attach_type() == 11) {
+                intensity = std::max(intensity, e->rate_scale_at(simulation_->time()));
+            }
+        }
+        if (!lightning_) {
+            lightning_.emplace();
+            for (const sim::EntityId id : simulation_->find_by_class("env_sprite")) {
+                const sim::Entity* e = simulation_->entity(id);
+                std::string model(e->value("model"));
+                std::transform(model.begin(), model.end(), model.begin(),
+                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                if (model.find("lightningglow") != std::string::npos) {
+                    lightning_->push_back(id);
+                }
+            }
+        }
+        bool lit = false;
+        for (const sim::EntityId id : *lightning_) {
+            const sim::Entity* e = simulation_->entity(id);
+            lit = lit || (e && !e->removed() && !e->hidden());
+        }
+        if (lit && !lightning_lit_) {
+            lightning_since_ = time;
+        }
+        lightning_lit_ = lit;
+        record_.rain.flash = lightning_since_ >= 0.0f ? lightning_flash(time - lightning_since_) : 0.0f;
+        if (intensity > 0.0f) {
+            if (!rain_cover_) {
+                rain_collision_ = std::make_unique<sim::Collision>(simulation_->collision());
+                const sim::Collision* c = rain_collision_.get();
+                const formats::BspFile* bsp = &bsp_;
+                game::RainCover::World w;
+                w.outdoors = [bsp](const std::array<float, 3>& p) {
+                    return bsp->leafs.empty() || (bsp->leafs[bsp->leaf_at({p[0], p[1], p[2]})].contents & 0x800) != 0;
+                };
+                w.open_sky = [c, bsp](const std::array<float, 3>& p) {
+                    const sim::Trace t = c->trace(0, {p[0], p[1], p[2]}, {p[0], p[1], p[2] + 16384.0f}, {0, 0, 0},
+                                                  {0, 0, 0}, sim::contents::Solid | sim::contents::Window |
+                                                                 sim::contents::Grate | sim::contents::Moveable);
+                    if (t.start_solid) {
+                        return false;
+                    }
+                    if (t.fraction >= 1.0f) {
+                        return true;
+                    }
+                    return t.texinfo >= 0 && static_cast<std::size_t>(t.texinfo) < bsp->texinfos.size() &&
+                           (bsp->texinfos[static_cast<std::size_t>(t.texinfo)].flags &
+                            (formats::surf_flags::Sky | formats::surf_flags::Sky2D)) != 0;
+                };
+                w.floor = [c](const std::array<float, 3>& from, float bottom) {
+                    const sim::Trace t = c->trace(0, {from[0], from[1], from[2]}, {from[0], from[1], bottom}, {0, 0, 0},
+                                                  {0, 0, 0}, sim::contents::Solid | sim::contents::Window |
+                                                                 sim::contents::Grate | sim::contents::Water |
+                                                                 sim::contents::Moveable);
+                    return t.start_solid ? from[2] : t.end[2];
+                };
+                rain_cover_ = std::make_unique<game::RainCover>(std::move(w));
+            }
+            rain_cover_->follow({eye.x, eye.y, eye.z});
+            if (rain_cover_->take(rain_grid_)) {
+                rain_grid_shared_ = std::make_shared<const game::RainCover::Grid>(rain_grid_);
+            }
+        }
+        // The camera's motion, for the streaks (a jump, as a teleport, is none).
+        if (rain_clock_ >= 0.0f && time > rain_clock_) {
+            glm::vec3 v = (eye - rain_eye_) / (time - rain_clock_);
+            if (glm::length(v) > 1500.0f) {
+                v = glm::vec3(0.0f);
+            }
+            rain_velocity_ = glm::mix(rain_velocity_, v, 0.35f);
+        }
+        rain_eye_ = eye;
+        rain_clock_ = time;
+        record_.rain.intensity = intensity;
+        record_.rain.time = time;
+        record_.rain.velocity = rain_velocity_;
+        // A light wind, gusting slowly (OpenBL's).
+        record_.rain.wind = {45.0f + 30.0f * std::sin(time * 0.13f), 25.0f + 20.0f * std::sin(time * 0.07f + 1.0f)};
+        record_.rain.grid = rain_grid_shared_;
+    }
+    // Enhanced rain over view `v` (OpenBL's): lit by the lamps near the eye
+    // in its PVS, as game::ShaftLights picks and fades them.
+    void draw_rain(rhi::CommandList& cmd, const View& v, const std::array<float, 16>& m, const render::Fog& fog) {
+        const FrameRecord::Rain& r = record_.rain;
+        const glm::vec3& eye = v.eye;
+        const formats::ViewVisibility* seen = settings_.visibility;
+        const auto near = [&](const formats::BspWorldLight& l) {
+            const float dx = l.origin[0] - eye.x, dy = l.origin[1] - eye.y, dz = l.origin[2] - eye.z;
+            return dx * dx + dy * dy + dz * dz < (kRainLampReach + 400.0f) * (kRainLampReach + 400.0f) &&
+                   (!seen || seen->cluster(l.cluster));
+        };
+        const std::span<const float> styles =
+            settings_.style_values ? std::span<const float>(*settings_.style_values) : std::span<const float>{};
+        rain_lamp_picks_.update(bsp_.world_lights, {eye.x, eye.y, eye.z}, styles, near,
+                                rain_lamp_clock_ >= 0.0f ? std::clamp(r.time - rain_lamp_clock_, 0.0f, 0.25f) : 0.0f);
+        rain_lamp_clock_ = r.time;
+        render::RainFrame f;
+        f.intensity = r.intensity;
+        f.flash = r.flash;
+        f.time = r.time;
+        f.camera_velocity = {r.velocity.x, r.velocity.y, r.velocity.z};
+        f.wind = r.wind;
+        for (const game::ShaftLight& s : rain_lamp_picks_.lights()) {
+            const formats::BspWorldLight& w = bsp_.world_lights[s.light];
+            const float brightest = std::max({w.intensity[0], w.intensity[1], w.intensity[2], 1e-6f});
+            const float k = game::shaft_strength(w.intensity) / brightest * s.weight;
+            f.lights.push_back({{s.origin[0], s.origin[1], s.origin[2]},
+                                kRainLampReach,
+                                {w.intensity[0] * k, w.intensity[1] * k, w.intensity[2] * k}});
+        }
+        f.corner = r.grid->corner;
+        f.halves = r.grid->halves;
+        f.surfaces = r.grid->surfaces;
+        const float pixel_scale = 2.0f / (std::abs(v.clip_projection[1][1]) * static_cast<float>(device_.frame_height()));
+        rain_renderer().draw(cmd, m, {eye.x, eye.y, eye.z}, pixel_scale, fog, f);
+    }
     // The light shafts' lights for the main view from `eye` (`view_projection`):
     // those game::ShaftLights picks, faded; false if none.
     bool update_shafts(const glm::mat4& view_projection, const glm::vec3& eye, float time) {
@@ -6157,7 +6362,10 @@ private:
                 // The map's own: only its rate (SetRateScale and its ramp:
                 // Santa Monica's rain, ramped in and out by its timers).
                 if (const auto fx = particles_->map_effect(static_cast<std::size_t>(id))) {
-                    particles_->set_rate_scale(*fx, e->rate_scale_at(simulation_->time()));
+                    // Enhanced rain stands in for the rain that follows the player.
+                    const bool replaced = rain_replaced(*e);
+                    particles_->set_rate_scale(*fx, replaced ? 0.0f : e->rate_scale_at(simulation_->time()));
+                    particles_->set_hidden(*fx, replaced);
                 }
                 continue;
             }
@@ -6188,10 +6396,11 @@ private:
             if (sp.fx) {
                 // SetRateScale as it changes (a ghoul croucher's fire, by
                 // the player's distance), and ScriptHide.
-                sp.fx->rate = e->rate_scale_at(simulation_->time());
+                sp.fx->rate = rain_replaced(*e) ? 0.0f : e->rate_scale_at(simulation_->time());
                 // A screen effect only in first person, unless hud_draw_third
-                // (CViewRender::DrawViewModel, 0x10198fa0).
-                const bool hide = e->hidden() || (sp.fx->screen != CharacterEffect::Screen::No &&
+                // (CViewRender::DrawViewModel, 0x10198fa0). Rain that
+                // enhanced rain stands in for: not at all.
+                const bool hide = e->hidden() || rain_replaced(*e) || (sp.fx->screen != CharacterEffect::Screen::No &&
                                                   third_person_.body_visible() && !e->hud_draw_third());
                 if (sp.hidden != hide) {
                     sp.hidden = hide;
@@ -15055,6 +15264,9 @@ int run(const Options& options) {
                     drawn.enhanced_water = options.enhanced_water ? *options.enhanced_water
                                                                   : !(options.screenshot || options.shots) &&
                                                                         settings.enhanced_water;
+                    drawn.enhanced_rain = options.enhanced_rain ? *options.enhanced_rain
+                                                                : !(options.screenshot || options.shots) &&
+                                                                      settings.enhanced_rain;
                     scene->set_options(drawn);
                 }
                 if (map_frame) {

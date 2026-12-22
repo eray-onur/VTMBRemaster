@@ -3,6 +3,7 @@ add_library(openbl_render
     detail_prop_renderer.cpp
     god_light.cpp
     light_shafts.cpp
+    rain_renderer.cpp
     light_styles.cpp
     map_materials.cpp
     material_system.cpp
@@ -63,6 +64,14 @@ openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/light_shafts.hlsl 
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/light_shafts.hlsl frag ps_centre openbl_light_shafts_centre_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/light_shafts.hlsl frag ps_march openbl_light_shafts_march_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/light_shafts.hlsl frag ps_composite openbl_light_shafts_composite_ps)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/rain.hlsl vert vs_drop openbl_rain_drop_vs)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/rain.hlsl frag ps_drop openbl_rain_drop_ps)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/rain.hlsl vert vs_splash openbl_rain_splash_vs)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/rain.hlsl frag ps_splash openbl_rain_splash_ps)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/rain.hlsl vert vs_curtain openbl_rain_curtain_vs)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/rain.hlsl frag ps_curtain openbl_rain_curtain_ps)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/rain.hlsl vert vs_flash openbl_rain_flash_vs)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/rain.hlsl frag ps_flash openbl_rain_flash_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/god_light.hlsl vert vs_main openbl_god_light_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/god_light.hlsl frag ps_main openbl_god_light_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/bloom.hlsl frag ps_main openbl_bloom_ps)
