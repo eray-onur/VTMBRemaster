@@ -9,6 +9,7 @@
 #include "openbl/formats/vdata.hpp"
 #include "openbl/sim/entity.hpp"
 
+#include <cstdint>
 #include <map>
 #include <random>
 #include <set>
@@ -41,12 +42,27 @@ TargetKind target_kind(World& world, EntityId id);
 // DisciplineStrata. NonCombatant and Combatant pass (not modelled).
 bool affects(const formats::VdataFields& filters, const TargetKind& kind, bool self, bool friendly, bool primary);
 
+// What one cast's picks share (pick_hit): how many targets each Mapping
+// with a Count has taken in the cast now (`stamp`; a Mapping's tally starts
+// again with a new stamp, 0x101db463), and the dice for nested tables.
+struct HitPicks {
+    std::uint32_t stamp = 0;
+    std::map<const void*, std::pair<std::uint32_t, int>> used;
+    std::mt19937* rng = nullptr;
+};
+
 // The hit table `power` deals `kind`: nothing when its Affects_Filters
-// refuse it; else the first Affects_Table whose filters it meets decides,
-// `roll` (0 to 100) laid over its Mappings' chances in order and the
-// Default_Mapping's table for the rest; empty: no hit (0x101db430).
+// refuse it; else the first Affects_Table whose filters it meets decides
+// (0x101db430): `roll` (0 to 100) laid over its Mappings' chances in order,
+// a Mapping whose Count is spent this cast passed over (its chance still
+// taken off the roll); then, with nested tables, a new roll for the first
+// of them whose filters pass, its "Chance" filter passing at or under the
+// roll and else taking its chance off it (0x101dacd4), and its own pick;
+// else the Default_Mapping's table, or with none the first Mapping's.
+// Empty: no hit. Without `picks`, no Count is kept and nested tables roll
+// `roll` again.
 std::string pick_hit(const formats::DisciplineTarget& power, const TargetKind& kind, int roll, bool self = false,
-                     bool friendly = false, bool primary = true);
+                     bool friendly = false, bool primary = true, HitPicks* picks = nullptr);
 
 // The character the player aims a power at: the first hit by a ray from
 // the eyes along the view, within `range`; kNoEntity when none.
@@ -109,6 +125,23 @@ struct DisciplineFlight {
     // for a block without it (vampire.dll 0x101dd573).
     bool particle_dies_on_hit = false;
     bool primary = true;
+    std::uint32_t serial = 0; // Its own number, from 1, for the game to follow it by.
+    // Syncs "DisciplineCastCounter" (the blood shot's return): its
+    // target's cast count at launch (m_iTrackingSyncVal); -1 for none.
+    int sync = -1;
+    // Past the power's Range from where it left (0x101da7b0), at this
+    // time it goes without landing; below 0, never.
+    double out_of_range = -1;
+    formats::Vec3 last{}; // Where it was at the last advance.
+    // Gone without landing (take_broken): why, and where.
+    enum class Broken {
+        No,
+        Blocked,     // It struck the world or a brush entity (its Touch, 0x101da020).
+        OutOfRange,  // Past its power's Range.
+        Interrupted, // Its target cast again (InterruptProjectile, 0x101e39b0).
+    };
+    Broken broken = Broken::No;
+    formats::Vec3 at{};
 };
 
 // The hits of the player's powers on others.
@@ -172,6 +205,21 @@ public:
     void update_presence(World& world);
     const std::vector<DisciplineFlight>& flights() const { return flights_; }
     std::vector<DisciplineFlight> take_flights() { return std::exchange(flights_begun_, {}); }
+    // The flights gone without landing since the last call
+    // (DisciplineFlight::broken), for the game to end their particle and
+    // model and play an interrupted one's Effect_Src_Proj_Interrupt.
+    std::vector<DisciplineFlight> take_broken() { return std::exchange(broken_, {}); }
+    // Where a flight is at `now`: on the straight line from where it left
+    // to its target's chest (the player's eyes), as far as its time has
+    // gone.
+    static formats::Vec3 flight_point(const World& world, const DisciplineFlight& f, double now);
+    // How many aimed powers `caster` has cast that reached someone
+    // (m_iDisciplineCastCounter, raised by ActivateEffect_Trigger at
+    // 0x101e3011).
+    int cast_count(EntityId caster) const {
+        const auto it = cast_counts_.find(caster);
+        return it == cast_counts_.end() ? 0 : it->second;
+    }
     // ShouldRemove_OnTakeDamage and _OnWasBumped: the hits on `victim` so marked end.
     void on_damage(World& world, EntityId victim);
     void on_bump(World& world, EntityId victim);
@@ -202,7 +250,10 @@ private:
     void cast_back(World& world, const formats::DisciplineBlock& casting, EntityId caster, EntityId from);
     void end(World& world, std::size_t index, bool interrupted);
     std::vector<DisciplineHit> hits_, begun_, ended_;
-    std::vector<DisciplineFlight> flights_, flights_begun_;
+    std::vector<DisciplineFlight> flights_, flights_begun_, broken_;
+    std::map<EntityId, int> cast_counts_;
+    HitPicks picks_; // The Counts of the cast now (its stamp raised by each cast).
+    std::uint32_t next_serial_ = 1;
     std::map<std::string, double> ready_;
     // A power's spread (Affects Radius or Cone) from `from`: everyone
     // within its Range (else MaxRadius) and not nearer than MinRadius.

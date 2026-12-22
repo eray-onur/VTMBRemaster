@@ -352,7 +352,8 @@ public:
     // A character for an entity made while the map runs (an npc_maker's
     // NPC), from its keys as a map entity's ("model", "origin", "angles",
     // "skin", "StartHidden"...), as the map's characters are made. Also
-    // "activity_copy_prop" (game::CopyProps), under its own number.
+    // "activity_copy_prop" (game::CopyProps) and "vdisciplineprojectile"
+    // (a power's projectile), under their own numbers.
     void add_character(std::int32_t entity, const formats::BspEntity& keys);
     // A character's model swapped (a script's SetModel): what comes from
     // the model made again (its pose, idle, faces, cloth, the weapon in its

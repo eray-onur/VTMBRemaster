@@ -211,3 +211,65 @@ TEST_CASE("Copy props integration: the Ravens' five come with the hit and fade b
     w.advance(0.1);
     CHECK(w.take_burnings().empty());
 }
+
+TEST_CASE("Discipline victims: a hit's Expression on the face for its time, its end's gesture, and the "
+          "Communion's bats cleared as it ends") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    vfs::GameFileSystem gfs(*dir);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    const auto folk = w.find("pedestrian_male");
+    REQUIRE_FALSE(folk.empty());
+    const sim::EntityId victim = folk.front();
+    const formats::Vec3 at = player.feet();
+    w.entity(victim)->place(w, {at[0] + 100.0f, at[1], at[2]}, 180.0f);
+    w.advance(0.1);
+    game::NpcActions actions(gfs);
+    game::NpcCombat combat(gfs);
+    game::NpcReactions reactions;
+    game::DisciplineVictims victims;
+    const auto hit_of = [&](const char* power, const char* table, const char* schedule, double seconds) {
+        sim::DisciplineHit h;
+        h.power = power;
+        h.name = power;
+        h.table = table;
+        h.target = victim;
+        h.caster = player.id();
+        h.schedule = schedule;
+        h.until = w.time() + seconds;
+        return h;
+    };
+    // Hysteria's Smile, for the hit's time.
+    const sim::DisciplineHit laugh = hit_of("Dementation_Hysteria", "Hit_Human", "SCHED_TROIKA_D_HYSTERIA", 10.0);
+    victims.begin(w, actions, combat, reactions, laugh, 1.0f);
+    CHECK(victims.expression(victim, w.time()) == "Smile");
+    CHECK(victims.expression(victim, w.time() + 11.0).empty());
+    victims.end(w, actions, combat, laugh, 2.0f);
+    // Blood Strike's end: the victim flinches (ACT_FLINCH_CHEST for 0.6 s).
+    const sim::DisciplineHit strike =
+        hit_of("Thaumaturgy_BloodShot", "Hit_Human", "SCHED_TROIKA_D_BLOODSHOT_KNOCKBACK", 2.0);
+    victims.begin(w, actions, combat, reactions, strike, 3.0f);
+    victims.end(w, actions, combat, strike, 5.0f);
+    REQUIRE(victims.gestures().size() == 1);
+    CHECK(victims.gestures()[0].id == victim);
+    CHECK(victims.gestures()[0].activity == "ACT_FLINCH_CHEST");
+    CHECK(victims.gestures()[0].seconds == doctest::Approx(0.6f));
+    w.advance(1.0);
+    victims.update(w, actions, combat, 6.0f);
+    CHECK(victims.gestures().empty());
+    // The Communion on a stratum-1 vampire: its bats on the victim until
+    // the hit ends (Clear_Copy_Prop in the table's OnEnd), not through the
+    // disoriented end. (A human's table has none: they stay to its end.)
+    const sim::DisciplineHit bats = hit_of("Animalism_Bloodsuckers_Communion", "Hit_Strata_1",
+                                           "SCHED_TROIKA_D_BLOODSUCKERS_COMMUNION", 5.0);
+    victims.begin(w, actions, combat, reactions, bats, 7.0f);
+    CHECK(victims.copies().copies().size() == 1);
+    victims.end(w, actions, combat, bats, 12.0f);
+    CHECK(victims.copies().copies().empty());
+}

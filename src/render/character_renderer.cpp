@@ -1482,8 +1482,10 @@ void CharacterRenderer::add_character(std::int32_t entity, const formats::BspEnt
     // set_ragdoll, once it is made).
     const bool ragdoll_prop = cls != e.end() && cls->second == "prop_ragdoll";
     // The summoned creatures of the targeted disciplines (vampire.dll's
-    // activity_copy_prop; the viewer adds and poses them, game::CopyProps).
-    const bool copy_prop = cls != e.end() && cls->second == "activity_copy_prop";
+    // activity_copy_prop; the viewer adds and poses them, game::CopyProps),
+    // and their projectiles' models (vdisciplineprojectile: the bolt, the
+    // beetle, the bats' return).
+    const bool copy_prop = cls != e.end() && (cls->second == "activity_copy_prop" || cls->second == "vdisciplineprojectile");
     if (cls == e.end() || model_key == e.end() ||
         (!cls->second.starts_with("npc_") && !ragdoll_prop && !copy_prop) ||
         cls->second.starts_with("npc_maker")) {

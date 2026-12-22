@@ -1031,3 +1031,149 @@ TEST_CASE("Auspex's focus: the insight amount eases as client.dll's GetInsightAm
     low.update(3u, game::insight_intensity(1), 2.0f);
     CHECK(low.amount() == doctest::Approx(0.16f));
 }
+
+TEST_CASE("Discipline targets: nested tables, a Mapping's Count within one cast, and a Mapping's Chance of 100 "
+          "when it names none") {
+    // A table of two nested ones: the first by a 50% Chance filter (passing
+    // at or under the roll), its Mapping taking one target a cast; the
+    // second for the rest of the roll.
+    formats::DisciplineTarget power;
+    formats::DisciplineTarget::Table outer;
+    formats::DisciplineTarget::Table first;
+    first.filters = {{"Chance", "50%"}};
+    first.chances = {{100, "Dead"}};
+    first.counts = {1};
+    first.default_hit = "Alive";
+    formats::DisciplineTarget::Table second;
+    second.chances = {{100, "Dead2"}};
+    second.counts = {0};
+    outer.nested = {first, second};
+    power.tables = {outer};
+    sim::TargetKind human;
+    human.critter = true;
+    sim::HitPicks picks; // No dice: the nested tables roll the roll again.
+    picks.stamp = 1;
+    CHECK(sim::pick_hit(power, human, 30, false, false, true, &picks) == "Dead");
+    CHECK(sim::pick_hit(power, human, 30, false, false, true, &picks) == "Alive"); // Its Count spent.
+    CHECK(sim::pick_hit(power, human, 50, false, false, true, &picks) == "Alive");
+    CHECK(sim::pick_hit(power, human, 80, false, false, true, &picks) == "Dead2");
+    picks.stamp = 2; // The next cast.
+    CHECK(sim::pick_hit(power, human, 30, false, false, true, &picks) == "Dead");
+    // Without picks no Count is kept.
+    CHECK(sim::pick_hit(power, human, 30) == "Dead");
+    CHECK(sim::pick_hit(power, human, 30) == "Dead");
+
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const std::vector<formats::DisciplineTarget> all = sim::Rules::load(fs).discipline_targets;
+    const auto by_internal = [&](std::string_view name) -> const formats::DisciplineTarget* {
+        for (const formats::DisciplineTarget& t : all) {
+            if (t.internal_name == name) {
+                return &t;
+            }
+        }
+        return nullptr;
+    };
+    // The Ravens' Mapping for supernaturals has its Chance commented out:
+    // 100, so they take the hit (OpenBL read 0 until 2026-12-22 and gave
+    // them Hit_Supernatural_NoEffect).
+    const formats::DisciplineTarget* ravens = by_internal("Animalism_Nightwisp_Ravens");
+    REQUIRE(ravens);
+    sim::TargetKind vampire = human;
+    vampire.supernatural = true;
+    vampire.strata = 9;
+    CHECK(sim::pick_hit(*ravens, vampire, 99) == "Hit_Supernatural");
+    // Pestilence: each stratum's table holds five nested ones by chance;
+    // a stratum-0 human dies (Hit_Human_Dead) or is laid low
+    // (Hit_Human_Incapacitated). Until 2026-12-22 OpenBL read no nested
+    // table and gave humans no hit at all.
+    const formats::DisciplineTarget* pestilence = by_internal("Animalism_Pestilence");
+    REQUIRE(pestilence);
+    std::mt19937 rng{11};
+    sim::HitPicks cast;
+    cast.stamp = 1;
+    cast.rng = &rng;
+    int dead = 0, low = 0;
+    for (int i = 0; i < 12; ++i) {
+        const std::string hit = sim::pick_hit(*pestilence, human, 50, false, false, true, &cast);
+        dead += hit == "Hit_Human_Dead";
+        low += hit == "Hit_Human_Incapacitated";
+    }
+    CHECK(dead + low == 12);
+    CHECK(dead >= 1);
+    CHECK(low >= 1); // Twelve in one cast: the Counts (1 to 4, or 99999 one time in twenty) leave some alive.
+}
+
+TEST_CASE("Discipline targets integration: a projectile stopped by the world lands nothing; the blood shot's return "
+          "breaks when its target casts again") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    vfs::GameFileSystem gfs(*dir);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    sim::Character& me = *player.character();
+    const auto folk = w.find("pedestrian_male");
+    REQUIRE(folk.size() >= 2);
+    const sim::EntityId victim = folk.front(), other = folk[1];
+    const formats::Vec3 at = player.feet();
+    const formats::DisciplineTarget* strike = power(w.rules()->discipline_targets, "Blood Strike");
+    const formats::DisciplineTarget* trance = power(w.rules()->discipline_targets, "Trance");
+    REQUIRE(strike);
+    REQUIRE(trance);
+    sim::DisciplineHits& hits = w.discipline_hits();
+    std::mt19937 rng{5};
+    me.set("BloodPool", 10);
+
+    // The return flies back; a Trance cast meanwhile breaks it: no blood
+    // comes back, and it is reported broken where it was.
+    w.entity(victim)->place(w, {at[0] + 300.0f, at[1], at[2]}, 180.0f);
+    w.entity(other)->place(w, {at[0] + 100.0f, at[1] + 60.0f, at[2]}, 180.0f);
+    w.advance(0.1);
+    REQUIRE(hits.use(w, player, *strike, victim, rng) == sim::UseOutcome::Used);
+    for (int k = 0; k < 40 && (hits.flights().empty() || hits.flights()[0].power != "Thaumaturgy_BloodShot_Return");
+         ++k) {
+        w.advance(0.1);
+    }
+    REQUIRE(hits.flights().size() == 1);
+    REQUIRE(hits.flights()[0].power == "Thaumaturgy_BloodShot_Return");
+    CHECK(hits.flights()[0].sync == hits.cast_count(player.id()));
+    hits.take_broken();
+    const int blood = me.current("BloodPool");
+    REQUIRE(hits.use(w, player, *trance, other, rng) == sim::UseOutcome::Used);
+    w.advance(0.05);
+    CHECK(hits.flights().empty());
+    const auto broken = hits.take_broken();
+    REQUIRE(broken.size() == 1);
+    CHECK(broken[0].broken == sim::DisciplineFlight::Broken::Interrupted);
+    w.advance(2.0);
+    CHECK(me.current("BloodPool") == blood - 1); // Trance's one; the return's two never came.
+
+    // A bolt whose target drops under the street as it flies follows it
+    // into the ground and lands nothing.
+    w.advance(5.0);
+    me.set("BloodPool", 10);
+    hits.take_broken();
+    w.entity(other)->place(w, {at[0] + 300.0f, at[1], at[2]}, 180.0f);
+    w.advance(0.1);
+    const int health = sim::hit_points(*w.character(other));
+    REQUIRE(hits.use(w, player, *strike, other, rng) == sim::UseOutcome::Used);
+    REQUIRE(hits.flights().size() == 1);
+    w.entity(other)->place(w, {at[0] + 300.0f, at[1], at[2] - 400.0f}, 180.0f);
+    for (int k = 0; k < 20 && !hits.flights().empty(); ++k) {
+        w.advance(0.05);
+    }
+    const auto stopped = hits.take_broken();
+    REQUIRE(stopped.size() == 1);
+    CHECK(stopped[0].broken == sim::DisciplineFlight::Broken::Blocked);
+    CHECK(stopped[0].at[2] < at[2] + 64.0f);
+    CHECK(sim::hit_points(*w.character(other)) == health);
+}

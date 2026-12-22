@@ -1074,6 +1074,34 @@ void resolve_hit(DisciplineTarget& t, std::size_t index, int depth) {
 
 } // namespace
 
+namespace {
+
+// An Affects_Table block, its nested ones too.
+DisciplineTarget::Table affects_table(const KvNode& a) {
+    DisciplineTarget::Table table;
+    for (const KvNode& m : a.children) {
+        if (!m.is_block) {
+            continue;
+        }
+        if (iequals(m.key, "Affects_Filters")) {
+            table.filters = fields(&m);
+        } else if (iequals(m.key, "Mapping")) {
+            const VdataFields f = fields(&m);
+            const std::string_view chance = vdata_field(f, "Chance");
+            table.chances.emplace_back(chance.empty() ? 100 : std::atoi(std::string(chance).c_str()),
+                                       std::string(vdata_field(f, "HitTable")));
+            table.counts.push_back(std::atoi(std::string(vdata_field(f, "Count")).c_str()));
+        } else if (iequals(m.key, "Default_Mapping")) {
+            table.default_hit = vdata_field(fields(&m), "HitTable");
+        } else if (iequals(m.key, "Affects_Table")) {
+            table.nested.push_back(affects_table(m));
+        }
+    }
+    return table;
+}
+
+} // namespace
+
 std::vector<DisciplineTarget> parse_discipline_targets(const KvDocument& doc) {
     std::vector<DisciplineTarget> out;
     each_root(doc, "DisciplineTgtList", [&](const KvNode& root) {
@@ -1092,22 +1120,7 @@ std::vector<DisciplineTarget> parse_discipline_targets(const KvDocument& doc) {
                         } else if (iequals(a.key, "Affects_Filters")) {
                             t.filters = fields(&a);
                         } else if (iequals(a.key, "Affects_Table")) {
-                            DisciplineTarget::Table table;
-                            for (const KvNode& m : a.children) {
-                                if (!m.is_block) {
-                                    continue;
-                                }
-                                if (iequals(m.key, "Affects_Filters")) {
-                                    table.filters = fields(&m);
-                                } else if (iequals(m.key, "Mapping")) {
-                                    const VdataFields f = fields(&m);
-                                    table.chances.emplace_back(std::atoi(std::string(vdata_field(f, "Chance")).c_str()),
-                                                               std::string(vdata_field(f, "HitTable")));
-                                } else if (iequals(m.key, "Default_Mapping")) {
-                                    table.default_hit = vdata_field(fields(&m), "HitTable");
-                                }
-                            }
-                            t.tables.push_back(std::move(table));
+                            t.tables.push_back(affects_table(a));
                         }
                     }
                 } else if (iequals(child.key, "Effect_Src_Instant")) {

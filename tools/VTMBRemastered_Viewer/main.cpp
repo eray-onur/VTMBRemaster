@@ -159,6 +159,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace openbl;
@@ -709,6 +710,9 @@ public:
     virtual bool scene_face(sim::EntityId) const { return false; }
     // The AI state an NPC's face shows (game::state_face).
     virtual game::NpcFaceState face_state(sim::EntityId) const { return game::NpcFaceState::Idle; }
+    // An expression a power put on its face (DisciplineVictims::expression),
+    // over its disposition's and state's; empty for none.
+    virtual std::string face_expression(sim::EntityId) const { return {}; }
     // The conversation now (before draw()): the NPC talked to moves as its
     // disposition and the line's choreography have it.
     virtual void converse(const Conversation&) {}
@@ -1206,6 +1210,7 @@ public:
         slow_effects_.clear();
         projectile_models_.clear(); // (The prop renderer is the new map's.)
         copy_bodies_.clear(); // (And the character renderer.)
+        flight_bodies_.clear();
         obfuscate_was_on_ = false;
         insight_ = {};
         insight_body_.reset();
@@ -1494,6 +1499,9 @@ public:
     // ALERT for a noise turned to, looked into or looked about. *OpenBL's:*
     // a zone's act looked into (COND_INVESTIGATE_LEVEL) counts as ALERT;
     // its state was not traced.
+    std::string face_expression(sim::EntityId id) const override {
+        return std::string(discipline_victims_.expression(id, simulation_->time()));
+    }
     game::NpcFaceState face_state(sim::EntityId id) const override {
         if (npc_combat_.hunting(id)) {
             return game::NpcFaceState::Hunting;
@@ -3378,6 +3386,13 @@ public:
                         }
                     }
                 }
+                // The gestures a power's end played over its victim
+                // (DisciplineVictims::gestures: Blood Strike's flinch).
+                for (const game::DisciplineVictims::Gesture& g : discipline_victims_.gestures()) {
+                    if (g.id == static_cast<sim::EntityId>(i)) {
+                        states[i].layers.push_back({g.activity, g.start, static_cast<float>(simulation_->time() - g.start)});
+                    }
+                }
                 if (auto it = sequence_stamps_.find(i); it == sequence_stamps_.end()) {
                     if (key != 0) {
                         states[i].sequence_number = sequence_stamps_.emplace(i, std::pair(key, ++sequence_stamp_)).first->second.second;
@@ -3441,6 +3456,7 @@ public:
             if (characters_) {
                 characters_->set_entity_states(states);
                 draw_copy_props(time);
+                draw_flight_models();
             }
             // Area portals open and close with their doors.
             if (visibility_ && area_portals_) {
@@ -5507,6 +5523,7 @@ private:
             sim::EntityId target = sim::kNoEntity;
             float start = 0, end = 0;
             bool dies_on_hit = false; // DisciplineFlight::particle_dies_on_hit.
+            std::uint32_t serial = 0; // DisciplineFlight::serial.
         };
         std::optional<Flight> flight;
         // With a bone, how it is placed: at the bone (OpenBL's, for
@@ -5676,6 +5693,68 @@ private:
                                                                    {colour[0] / 255.0f, colour[1] / 255.0f,
                                                                     colour[2] / 255.0f}}));
             }
+        }
+    }
+
+    // The powers' projectiles' models (CDisciplineProjectile's
+    // m_sProjectileModel, set as it spawns, 0x101ee51d, and drawn: Blood
+    // Strike's and Blood Salvo's bolt, the beetle, the bats' return), each
+    // where its flight is (DisciplineHits::flight_point), playing its first
+    // sequence (StudioFrameAdvance each think, 0x101ee5bb). Its nose along
+    // its way (OpenBL's: the original's angles are its first course's,
+    // 0x101efa98, while it steers). Hidden once its flight is over; kept
+    // for the next of its model.
+    void draw_flight_models() {
+        const auto& flights = simulation_->discipline_hits().flights();
+        for (FlightBody& b : flight_bodies_) {
+            if (b.serial != 0 && std::none_of(flights.begin(), flights.end(), [&](const sim::DisciplineFlight& f) {
+                    return f.serial == b.serial;
+                })) {
+                b.serial = 0;
+                render::EntityState hidden;
+                hidden.hidden = true;
+                characters_->set_entity_state(b.id, hidden);
+            }
+        }
+        for (const sim::DisciplineFlight& f : flights) {
+            if (f.model.empty() || unloadable_projectiles_.contains(f.model)) {
+                continue;
+            }
+            const std::string model = formats::normalize_game_path(f.model);
+            auto body = std::find_if(flight_bodies_.begin(), flight_bodies_.end(),
+                                     [&](const FlightBody& b) { return b.serial == f.serial; });
+            if (body == flight_bodies_.end()) {
+                body = std::find_if(flight_bodies_.begin(), flight_bodies_.end(),
+                                    [&](const FlightBody& b) { return b.serial == 0 && b.model == model; });
+            }
+            if (body == flight_bodies_.end()) {
+                const std::int32_t id = kFlightModels - static_cast<std::int32_t>(flight_bodies_.size());
+                formats::BspEntity keys;
+                keys["classname"] = "vdisciplineprojectile";
+                keys["model"] = model;
+                keys["origin"] = "0 0 0";
+                keys["angles"] = "0 0 0";
+                characters_->add_character(id, keys);
+                if (!characters_->posed(id)) { // (Not made: its model does not load.)
+                    unloadable_projectiles_.insert(f.model);
+                    continue;
+                }
+                flight_bodies_.push_back({id, model});
+                body = std::prev(flight_bodies_.end());
+            }
+            body->serial = f.serial;
+            const double now = simulation_->time();
+            const formats::Vec3 at = sim::DisciplineHits::flight_point(*simulation_, f, now);
+            const formats::Vec3 ahead = sim::DisciplineHits::flight_point(*simulation_, f, f.arrives);
+            glm::vec3 fwd(ahead[0] - f.from[0], ahead[1] - f.from[1], ahead[2] - f.from[2]);
+            fwd = glm::length(fwd) > 1e-3f ? glm::normalize(fwd) : glm::vec3(1, 0, 0);
+            glm::vec3 left = glm::cross(glm::vec3(0, 0, 1), fwd);
+            left = glm::length(left) > 1e-3f ? glm::normalize(left) : glm::vec3(0, 1, 0);
+            const glm::vec3 up = glm::cross(fwd, left);
+            render::EntityState state;
+            state.transform = std::array<float, 12>{fwd.x, left.x, up.x, at[0], fwd.y, left.y, up.y, at[1],
+                                                    fwd.z, left.z, up.z, at[2]};
+            characters_->set_entity_state(body->id, state);
         }
     }
 
@@ -7085,13 +7164,13 @@ private:
             cast_fx_ = nullptr;
         }
         // Projectiles sent: their particle flies from where they left to
-        // the target until they land (the bolt's model is not drawn).
+        // the target until they land, their model with it (draw_flight_models).
         for (const sim::DisciplineFlight& f : simulation_->discipline_hits().take_flights()) {
             const float end = time + static_cast<float>(std::max(0.0, f.arrives - simulation_->time()));
             if (!f.particle.empty()) {
                 if (auto fx = start_effect(f.particle, render::CharacterRenderer::kPlayerBody, "", false, {}, end)) {
                     fx->fixed = {f.from[0], f.from[1], f.from[2]};
-                    fx->flight = CharacterEffect::Flight{f.from, f.target, time, end, f.particle_dies_on_hit};
+                    fx->flight = CharacterEffect::Flight{f.from, f.target, time, end, f.particle_dies_on_hit, f.serial};
                     timed_effects_.push_back(std::move(*fx));
                 }
             }
@@ -7099,6 +7178,36 @@ private:
                 simulation_->play_sound(f.caster, f.sound);
             }
             std::cout << "discipline: " << f.name << " flies\n";
+        }
+        // Gone without landing: the particle ends where the flight stopped
+        // (at once when it dies on its hit, else what it gave off finishing,
+        // the projectile's UTIL_Remove, 0x101ee7d0); an interrupted one
+        // plays its Effect_Src_Proj_Interrupt on its caster (0x101dd090).
+        for (const sim::DisciplineFlight& f : simulation_->discipline_hits().take_broken()) {
+            for (CharacterEffect& fx : timed_effects_) {
+                if (fx.flight && fx.flight->serial == f.serial) {
+                    fx.fixed = {f.at[0], f.at[1], f.at[2]};
+                    particles_->place(fx.index, *fx.fixed, particles::SystemPlacement{});
+                    fx.flight->from = f.at;
+                    fx.flight->target = sim::kNoEntity;
+                    fx.until = std::min(fx.until, time);
+                }
+            }
+            const char* why = f.broken == sim::DisciplineFlight::Broken::Blocked      ? "stopped by the world"
+                              : f.broken == sim::DisciplineFlight::Broken::OutOfRange ? "out of range"
+                                                                                      : "broken off";
+            std::cout << "discipline: " << f.name << " " << why << "\n";
+            if (f.broken != sim::DisciplineFlight::Broken::Interrupted) {
+                continue;
+            }
+            for (const formats::DisciplineTarget& t : simulation_->rules()->discipline_targets) {
+                if (formats::iequals(t.internal_name, f.power) && t.projectile) {
+                    if (const formats::DisciplineBlock* fx = t.projectile->block("Effect_Src_Proj_Interrupt")) {
+                        play_discipline_fx(*fx, f.caster, -1.0, time);
+                    }
+                    break;
+                }
+            }
         }
         for (const sim::DisciplineHit& h : simulation_->discipline_hits().take_begun()) {
             discipline_victims_.begin(*simulation_, npc_actions_, npc_combat_, npc_reactions_, h, fight_clock_);
@@ -11060,6 +11169,15 @@ private:
         std::array<float, 3> colour{255, 255, 255};
     };
     std::vector<CopyBody> copy_bodies_;
+    // The projectiles' models (draw_flight_models), numbered from
+    // kFlightModels down: each showing one flight (its serial, 0 none).
+    static constexpr std::int32_t kFlightModels = -2000;
+    struct FlightBody {
+        std::int32_t id = 0;
+        std::string model;
+        std::uint32_t serial = 0;
+    };
+    std::vector<FlightBody> flight_bodies_;
     // The fires NPCs caught (World::take_ignitions): each one's particle
     // and when it ends by itself, to put out early (World::take_fires_out).
     std::map<sim::EntityId, std::vector<std::pair<std::size_t, float>>> fire_effects_;
@@ -11856,6 +11974,18 @@ std::optional<formats::ExpressionSet> read_vfe(const vfs::GameFileSystem& gfs, c
     return cache.emplace(std::pair{&gfs, path}, std::move(set)).first->second;
 }
 
+// A face with a power's expression on it (a hit's Expression): resting
+// and talking, at full weight (SetExpression's 1). *OpenBL's:* it comes and
+// goes at once; the original fades it over 0.15 s.
+game::DispositionFace power_face(game::DispositionFace d, const std::string& expression) {
+    if (!expression.empty()) {
+        d.expression = expression;
+        d.talking_expression = expression;
+        d.intensity = 1.0f;
+    }
+    return d;
+}
+
 // An NPC's face: its expressions (expressions/<model name>_expressions.vfe,
 // then the shared expressions/expressions.vfe for names it lacks), the
 // default phoneme set by its gender (phonemes_male for men) and its own
@@ -12115,9 +12245,9 @@ int run(const Options& options) {
         bool box_seen = false;   // The box has been up in this conversation: it comes back quicker.
         bool sneak_spotted = false;                   // The sneak HUD's "!" last frame.
         // The disposition and AI state each face was last given.
-        std::map<sim::EntityId, std::pair<std::pair<std::string, int>, game::NpcFaceState>> face_dispositions;
+        std::map<sim::EntityId, std::tuple<std::pair<std::string, int>, game::NpcFaceState, std::string>> face_dispositions;
         // The same for the NPCs not in `faces`, whose faces are set once.
-        std::map<sim::EntityId, std::pair<std::pair<std::string, int>, game::NpcFaceState>> resting_faces;
+        std::map<sim::EntityId, std::tuple<std::pair<std::string, int>, game::NpcFaceState, std::string>> resting_faces;
         float resting_clock = 1.0f;
         std::map<sim::EntityId, sim::SoundId> world_voiced; // The PlayDialogFile line each face was given.
         // The dialogue camera: the NPC's shot while talking, then back to the
@@ -14092,13 +14222,15 @@ int run(const Options& options) {
             // expressions and moves its mouth in step with how far the voice
             // has played.
             for (auto& [id, face] : faces) {
-                const auto disposition = std::pair{session->disposition_of(id), scene->face_state(id)};
+                const auto disposition =
+                    std::tuple{session->disposition_of(id), scene->face_state(id), scene->face_expression(id)};
                 if (face_dispositions[id] != disposition) {
                     face_dispositions[id] = disposition;
-                    face.set_disposition(game::state_face(
-                        game::disposition_face(session->dispositions(), disposition.first.first,
-                                               disposition.first.second),
-                        disposition.second));
+                    face.set_disposition(power_face(
+                        game::state_face(game::disposition_face(session->dispositions(), std::get<0>(disposition).first,
+                                                                std::get<0>(disposition).second),
+                                         std::get<1>(disposition)),
+                        std::get<2>(disposition)));
                 }
                 // The one whose voice plays moves its mouth: in the
                 // conversation, or saying its last line after it.
@@ -14130,15 +14262,18 @@ int run(const Options& options) {
                     if (!e || e->removed() || faces.contains(id) || !game::animated_face_class(e->classname())) {
                         continue;
                     }
-                    const auto want = std::pair{session->disposition_of(id), scene->face_state(id)};
+                    const auto want =
+                        std::tuple{session->disposition_of(id), scene->face_state(id), scene->face_expression(id)};
                     if (const auto was = resting_faces.find(id); was != resting_faces.end() && was->second == want) {
                         continue;
                     }
                     resting_faces[id] = want;
                     game::Face face = load_face(*gfs, *e);
-                    face.set_disposition(game::state_face(
-                        game::disposition_face(session->dispositions(), want.first.first, want.first.second),
-                        want.second));
+                    face.set_disposition(power_face(
+                        game::state_face(game::disposition_face(session->dispositions(), std::get<0>(want).first,
+                                                                std::get<0>(want).second),
+                                         std::get<1>(want)),
+                        std::get<2>(want)));
                     scene->set_face(id, face.controllers(std::chrono::duration<float>(now - start_time).count(),
                                                          std::nullopt));
                 }

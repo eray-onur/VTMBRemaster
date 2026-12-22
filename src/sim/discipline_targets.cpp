@@ -175,8 +175,57 @@ bool affects(const formats::VdataFields& filters, const TargetKind& kind, bool s
     return true;
 }
 
+namespace {
+
+// One Affects_Table's pick (0x101db430), its filters passed.
+std::string pick_in(const formats::DisciplineTarget::Table& table, const TargetKind& kind, int roll, bool self,
+                    bool friendly, bool primary, HitPicks* picks) {
+    int r = roll;
+    for (std::size_t i = 0; i < table.chances.size(); ++i) {
+        const auto& [chance, hit] = table.chances[i];
+        if (r < chance) {
+            const int count = i < table.counts.size() ? table.counts[i] : 0;
+            if (count == 0 || !picks) {
+                return hit;
+            }
+            auto& [stamp, used] = picks->used[&table.chances[i]];
+            if (stamp != picks->stamp) {
+                stamp = picks->stamp;
+                used = 0;
+            }
+            if (used < count) {
+                ++used;
+                return hit;
+            }
+        }
+        r -= chance;
+    }
+    if (!table.nested.empty()) {
+        int r2 = picks && picks->rng ? std::uniform_int_distribution<int>(0, 100)(*picks->rng) : roll;
+        for (const formats::DisciplineTarget::Table& n : table.nested) {
+            if (!affects(n.filters, kind, self, friendly, primary)) {
+                continue;
+            }
+            const std::string_view c = formats::vdata_field(n.filters, "Chance");
+            const int chance = c.empty() ? 100 : std::atoi(std::string(c).c_str());
+            if (chance != 100 && r2 > chance) {
+                r2 -= chance;
+                continue;
+            }
+            const int again = picks && picks->rng ? std::uniform_int_distribution<int>(0, 100)(*picks->rng) : roll;
+            return pick_in(n, kind, again, self, friendly, primary, picks);
+        }
+    }
+    if (table.default_hit.empty() && !table.chances.empty()) {
+        return table.chances.front().second;
+    }
+    return table.default_hit;
+}
+
+} // namespace
+
 std::string pick_hit(const formats::DisciplineTarget& power, const TargetKind& kind, int roll, bool self, bool friendly,
-                     bool primary) {
+                     bool primary, HitPicks* picks) {
     if (!affects(power.filters, kind, self, friendly, primary)) {
         return {};
     }
@@ -184,14 +233,7 @@ std::string pick_hit(const formats::DisciplineTarget& power, const TargetKind& k
         if (!affects(table.filters, kind, self, friendly, primary)) {
             continue;
         }
-        int r = roll;
-        for (const auto& [chance, hit] : table.chances) {
-            if (r < chance) {
-                return hit;
-            }
-            r -= chance;
-        }
-        return table.default_hit;
+        return pick_in(table, kind, roll, self, friendly, primary, picks);
     }
     return {};
 }
@@ -315,8 +357,12 @@ UseOutcome DisciplineHits::use(World& world, Player& player, const formats::Disc
     // (the caster's misc flag 0x200000, vampire.dll 0x101e35d0).
     if (!affected.empty()) {
         world.perception().note_player_action(kObfuscateAttacking | kObfuscateAttackingNotStealth);
+        // And a cast counted: a blood shot's return flying back to the
+        // caster breaks on it (Syncs).
+        ++cast_counts_[player.id()];
     }
     rng_.seed(rng());
+    ++picks_.stamp; // A new cast: the Mappings' Counts start again (inferred: the stamp's writer was not read).
     for (const EntityId id : affected) {
         if (power.projectile) {
             launch(world, power, player.id(), id, player.eye(), id == target);
@@ -354,6 +400,19 @@ void DisciplineHits::launch(World& world, const formats::DisciplineTarget& power
     f.particle_dies_on_hit = std::atoi(std::string(power.projectile->field("ParticleDiesOnHit")).c_str()) != 0;
     f.sound = power.projectile->sounds.empty() ? std::string() : power.projectile->sounds.front();
     f.primary = primary;
+    // "Syncs" "DisciplineCastCounter": it tracks its target's cast count
+    // and breaks when that changes (m_bTrackingSyncsToVal, 0x101eea57).
+    if (formats::iequals(power.projectile->field("Syncs"), "DisciplineCastCounter")) {
+        f.sync = cast_count(id);
+    }
+    // Removed once it is further than the power's Range from where it
+    // left (0x101da7b0; 0 for no limit). Its way is straight here, so that
+    // is a time.
+    if (power.range > 0 && distance > power.range) {
+        f.out_of_range = f.started + power.range / speed;
+    }
+    f.last = from;
+    f.serial = next_serial_++;
     flights_.push_back(f);
     flights_begun_.push_back(f);
 }
@@ -364,7 +423,11 @@ void DisciplineHits::land(World& world, const formats::DisciplineTarget& power, 
     const double now = world.time();
     const TargetKind kind = target_kind(world, id);
     const int roll = std::uniform_int_distribution<int>(0, 100)(rng_);
-    const std::string table = pick_hit(power, kind, roll, id == caster, false, primary);
+    picks_.rng = &rng_;
+    // No_Friends: not on the caster's followers nor its squad (CanAffect,
+    // 0x101e1b9e). Until 2026-12-22 OpenBL counted no one a friend here.
+    const bool friendly = id != caster && friend_of(world, id, caster);
+    const std::string table = pick_hit(power, kind, roll, id == caster, friendly, primary, &picks_);
     const formats::DisciplineBlock* hit = table.empty() ? nullptr : power.hit(table);
     if (!hit) {
         return;
@@ -731,15 +794,59 @@ void DisciplineHits::update_presence(World& world) {
     }
 }
 
+formats::Vec3 DisciplineHits::flight_point(const World& world, const DisciplineFlight& f, double now) {
+    formats::Vec3 to = f.from;
+    if (const Player* p = world.player(); p && f.target == p->id()) {
+        to = p->eye();
+    } else if (const Entity* e = world.entity(f.target)) {
+        to = e->position();
+        to[2] += 48.0f;
+    }
+    const double span = f.arrives - f.started;
+    const float t = span > 0 ? static_cast<float>(std::clamp((now - f.started) / span, 0.0, 1.0)) : 1.0f;
+    return {f.from[0] + (to[0] - f.from[0]) * t, f.from[1] + (to[1] - f.from[1]) * t,
+            f.from[2] + (to[2] - f.from[2]) * t};
+}
+
 void DisciplineHits::advance(World& world) {
     update_presence(world);
     const double now = world.time();
     for (std::size_t i = 0; i < flights_.size();) {
-        if (now < flights_[i].arrives) {
+        DisciplineFlight& g = flights_[i];
+        // On its way (CDisciplineProjectile, every 0.03 s): its target
+        // casting again breaks a syncing one, its Range ends it, and the
+        // world or a solid brush entity in its way stops it (its Touch:
+        // the world and brush models, triggers aside; characters other than
+        // its target and props do not). None of them lands its hit.
+        const formats::Vec3 at = flight_point(world, g, std::min(now, g.arrives));
+        DisciplineFlight::Broken broken = DisciplineFlight::Broken::No;
+        formats::Vec3 where = at;
+        if (g.sync >= 0 && cast_count(g.target) != g.sync) {
+            broken = DisciplineFlight::Broken::Interrupted;
+        } else if (g.out_of_range >= 0 && now >= g.out_of_range) {
+            broken = DisciplineFlight::Broken::OutOfRange;
+        } else {
+            const Trace tr = world.trace(g.last, at, {0, 0, 0}, {0, 0, 0},
+                                         contents::Solid | contents::Window | contents::Moveable | contents::SkipProps,
+                                         g.caster, g.target);
+            if (tr.fraction < 1.0f && !tr.start_solid) {
+                broken = DisciplineFlight::Broken::Blocked;
+                where = tr.end;
+            }
+        }
+        g.last = at;
+        if (broken != DisciplineFlight::Broken::No) {
+            g.broken = broken;
+            g.at = where;
+            broken_.push_back(g);
+            flights_.erase(flights_.begin() + static_cast<std::ptrdiff_t>(i));
+            continue;
+        }
+        if (now < g.arrives) {
             ++i;
             continue;
         }
-        const DisciplineFlight f = flights_[i];
+        const DisciplineFlight f = g;
         flights_.erase(flights_.begin() + static_cast<std::ptrdiff_t>(i));
         const Character* c = character_of(world, f.target);
         if (c && !dead(*c) && world.rules()) {

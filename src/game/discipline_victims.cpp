@@ -9,6 +9,8 @@
 #include "openbl/sim/reactions.hpp"
 #include "openbl/sim/world.hpp"
 
+#include <cstdlib>
+
 namespace openbl::game {
 namespace {
 
@@ -84,6 +86,19 @@ constexpr Copies kCopies[] = {
      4, 0},
 };
 
+// The hit table a hit was given, from its power (nullptr if gone).
+const formats::DisciplineBlock* hit_block(const sim::World& world, const sim::DisciplineHit& hit) {
+    if (!world.rules()) {
+        return nullptr;
+    }
+    for (const formats::DisciplineTarget& p : world.rules()->discipline_targets) {
+        if (formats::iequals(p.internal_name, hit.power)) {
+            return p.hit(hit.table);
+        }
+    }
+    return nullptr;
+}
+
 const Copies* copies_of(std::string_view schedule) {
     for (const Copies& c : kCopies) {
         if (formats::iequals(schedule, c.schedule)) {
@@ -136,6 +151,19 @@ void DisciplineVictims::begin(sim::World& world, NpcActions& actions, NpcCombat&
     const sim::Entity* e = world.entity(hit.target);
     if (formats::iequals(hit.npc_flag, "D_CALM") && e) {
         calm_.insert(hit.target);
+    }
+    // The hit table's Clear_Copy_Prop and Expression (applied with the hit,
+    // 0x101de6a5 and 0x101de9e8): its creatures gone; the expression on its
+    // face for the hit's rolled duration (SetExpression 0x10106580, fading
+    // in and out over 0.15 s at full weight; Hysteria's Smile, Vision of
+    // Death's Scared, its duration -1 for good).
+    if (const formats::DisciplineBlock* table = e ? hit_block(world, hit) : nullptr) {
+        if (std::atoi(std::string(table->field("Clear_Copy_Prop")).c_str()) != 0) {
+            copies_.clear(hit.target);
+        }
+        if (const std::string_view x = table->field("Expression"); !x.empty()) {
+            expressions_[hit.target] = {std::string(x), hit.until};
+        }
     }
     if (s.empty() || !e) {
         return;
@@ -311,6 +339,26 @@ void DisciplineVictims::end(sim::World& world, NpcActions& actions, NpcCombat& c
     if (cut_off_.erase(hit.target) != 0) {
         world.squads().reconnect(hit.target);
     }
+    // The end's block (OnEnd, or OnInterrupt when broken) applied as a hit
+    // is (0x101dfe37, 0x101dfe67): Clear_Copy_Prop takes the creatures
+    // away at once (the Communion's bats: they fly back as its return), and
+    // Gesture_Anim plays over the victim for Gesture_Duration (AddGesture,
+    // 0x1001212a, when its model has the activity: Blood Strike's victim
+    // flinches, ACT_FLINCH_CHEST for 0.6 s, as the hit ends).
+    if (const formats::DisciplineBlock* table = hit_block(world, hit)) {
+        if (const formats::DisciplineBlock* after = table->block(hit.interrupted ? "OnInterrupt" : "OnEnd")) {
+            if (std::atoi(std::string(after->field("Clear_Copy_Prop")).c_str()) != 0) {
+                copies_.clear(hit.target);
+            }
+            if (const std::string_view g = after->field("Gesture_Anim"); !g.empty()) {
+                const sim::Character* alive = world.character(hit.target);
+                if (alive && !sim::dead(*alive)) {
+                    gestures_.push_back({hit.target, std::string(g), world.time(),
+                                         static_cast<float>(std::atof(std::string(after->field("Gesture_Duration")).c_str()))});
+                }
+            }
+        }
+    }
     const bool was_possessed = possessed_.erase(hit.target) != 0;
     const sim::Character* c = world.character(hit.target);
     if (!c || sim::dead(*c)) {
@@ -474,6 +522,7 @@ void DisciplineVictims::update(sim::World& world, NpcActions& actions, NpcCombat
         it = next;
     }
     copies_.update(world, actions, time);
+    std::erase_if(gestures_, [&](const Gesture& g) { return world.time() > g.start + g.seconds; });
     // The holds whose schedule has changed, let go (OnScheduleChange,
     // 0x102a0a45): a chain over or on to the disoriented end, a knockback
     // played out.

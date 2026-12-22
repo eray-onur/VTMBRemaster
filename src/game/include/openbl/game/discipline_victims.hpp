@@ -19,6 +19,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -70,6 +71,24 @@ public:
     // Victims that dropped their weapon as their chain went on (Pestilence's
     // TASK_DROP_ALL_WEAPONS), for the client to take it from their hand.
     std::vector<sim::EntityId> take_disarmed() { return std::exchange(disarmed_, {}); }
+    // The expression a hit put on `id`'s face (its table's Expression), at
+    // world time `now`; empty when none is on.
+    std::string_view expression(sim::EntityId id, double now) const {
+        const auto it = expressions_.find(id);
+        return it == expressions_.end() || (it->second.until >= 0 && now >= it->second.until)
+                   ? std::string_view()
+                   : std::string_view(it->second.name);
+    }
+    // Gestures the hits' ends played over their victims (Gesture_Anim): an
+    // activity begun at a world time, for its seconds. Over ones go at
+    // the next update.
+    struct Gesture {
+        sim::EntityId id = sim::kNoEntity;
+        std::string activity;
+        double start = 0;
+        float seconds = 0;
+    };
+    const std::vector<Gesture>& gestures() const { return gestures_; }
 
 private:
     // What follows the chain: nothing, the disoriented end, or death as the
@@ -111,6 +130,12 @@ private:
     std::vector<std::string> log_;
     CopyProps copies_;
     std::vector<sim::EntityId> disarmed_;
+    struct Expression {
+        std::string name;
+        double until = -1; // World time; below 0, for good.
+    };
+    std::map<sim::EntityId, Expression> expressions_;
+    std::vector<Gesture> gestures_;
 };
 
 } // namespace openbl::game

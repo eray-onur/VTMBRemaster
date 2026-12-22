@@ -565,11 +565,19 @@ struct DisciplineTarget {
     VdataFields filters; // Affects_Filters: who may be affected at all (Critter 1, No_Self 1).
     // Affects_Table, in order: the first whose filters the target meets
     // decides its hit table, by chance (Mapping: Chance%, HitTable) and
-    // else the Default_Mapping's.
+    // else its nested tables' or the Default_Mapping's.
     struct Table {
         VdataFields filters;
-        std::vector<std::pair<int, std::string>> chances; // Percent, hit table.
+        // Percent (100 without a Chance: the original's GetInt default,
+        // vampire.dll 0x101daf06), hit table.
+        std::vector<std::pair<int, std::string>> chances;
+        // Each Mapping's Count: how many in one cast may get its table (0:
+        // any; Pestilence's deaths, 0x101daf19).
+        std::vector<int> counts;
         std::string default_hit;
+        // Its own Affects_Tables (Pestilence's, by chance within a stratum):
+        // looked at when no Mapping took the target (0x101db4a0).
+        std::vector<Table> nested;
     };
     std::vector<Table> tables;
     DisciplineBlock source_instant; // Effect_Src_Instant: on the caster as it is used.
