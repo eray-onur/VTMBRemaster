@@ -83,6 +83,9 @@ struct Settings {
     // OpenBL's: blood pools spread under the dead and stay (saved as
     // mat_lasting_blood; docs/RENDERING.md#lasting-blood).
     bool lasting_blood = true;
+    // OpenBL's: dust drifts in the light of the lamps indoors (saved as
+    // mat_dust_in_light; docs/RENDERING.md#dust-in-the-light).
+    bool dust_in_light = true;
     // Visual. Defaults and ranges are client.dll's cvars' and gameui.dll's
     // sliders' (docs/UI.md#options).
     int shadows = 3;               // None, Simple, Complex, Soft (cl_v_shadows "3").

@@ -572,6 +572,18 @@ Capture runs (`--screenshot`, `--shots`) leave pools out unless given `--lasting
 
 **Checked:** `sm_hub_1`'s `prostitute_1` killed by `--input prostitute_1,TakeDamage,999,2`, seen from above (`--pos -1795 -1860 -40 --angles -40 270`). At 9 s the pool is small and mostly under her. At 30 s it is whole under her torso, running over the kerb onto the street, about (54, 16, 11) on stone of (140, 128, 90). The first try put it where she had stood (the entity's origin, not her ragdoll's), and at (58, 3, 4) deep with a sheen of 0.45 it read as paint. A feed on her (`--walk --third-person --pos -1795 -1912 -48 --angles 0 270 --hold f@1.5-5`) places the mouth's mark on the player's face (the log's `lasting blood: mouth of ..., 1 placed`). The camera behind him does not show it, and the marks a blow leaves have not been seen.
 
+## Dust in the light
+
+*OpenBL's:* the original has none. With the Video page's Dust in the light on (the default, saved as `mat_dust_in_light`), motes of dust drift in the light of the lamps indoors near the eye. Code: `game::dust_motes`, and the viewer's `draw_dust` (drawn by `render::FootstepRenderer`'s soft round quads, after the translucent pass).
+
+- **The lamps:** those [light shafts](#light-shafts)' `game::ShaftLights` would pick (spots, and bulbs of a radius up to 384; luminance at least 300), up to eight, each fading in and out over half a second. They must lie within 590 units of the eye, in its PVS, and indoors: straight above the lamp the world has a lit face before any sky (`BspFile::trace_lightmap`, found once a lamp). So the street lamps under the open sky have none.
+- **The motes:** 110 a lamp. A spot's lie down its cone, up to 170 units (more near the lamp, its cone at most 1.2 wide a unit down). A bulb's lie in a ball of 72 units about it, but not at the bulb. Each wanders a few units about a place of its own, and that place creeps slowly through the light and comes round again. Each place is a function of the time alone, so nothing is kept.
+- **Their light:** by where they are in it: down a spot's cone as (1 − u)^1.5, faded at its rim; about a bulb as (1 − r)². Times the lamp's strength (`shaft_strength`) and how far it has faded in. Each glints as it turns (0.35 to 1). Its colour is the lamp's hue paled by a quarter towards white. They fade out from 210 units from the eye to none at 420. Each is about a third of a unit across, and never under about a pixel far off. They are drawn up to 3 × that light as opaque.
+
+**Checked:** `la_ventruetower_1`'s lobby by the spot lights at its side (`--pos 250 300 -7330 --angles -15 300`): fine specks drift in front of the dark marble there. At 1.6 × the light and a fifth of a unit they changed 147 pixels of the view and could hardly be seen.
+
+Capture runs (`--screenshot`, `--shots`) draw without it unless given `--dust on`; `--dust off` turns it off for any run. Not in cubemap views.
+
 ## Lamp shadows
 
 *OpenBL's:* with the Visual page's Lamp Shadows on (the default, saved as `mat_lamp_shadows`), the lamps nearest the player have the props cast shadows from them onto the world. The original's lightmaps were baked with the world's brushes blocking light but not its props, so a table, a barstool, a railing or a crate stands in its lamp's light with none under it. Code: `openbl/render/lamp_shadows.hpp` (`LampShadows`), `PropRenderer::draw_shadow_casters`, `shaders/lamp_shadow.hlsl` and `lamp_blocked` in `shaders/world.hlsl`; the viewer's `pick_shadow_lamps`.

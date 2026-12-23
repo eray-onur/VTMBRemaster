@@ -77,6 +77,7 @@
 #include "openbl/game/glass_fracture.hpp"
 #include "openbl/game/glass_sounds.hpp"
 #include "openbl/game/lasting_blood.hpp"
+#include "openbl/game/dust_motes.hpp"
 #include "openbl/sim/breakable_surf.hpp"
 #include "openbl/sim/beam.hpp"
 #include "openbl/sim/env_particle.hpp"
@@ -182,7 +183,7 @@ using namespace openbl;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off]\n"
+    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -334,6 +335,7 @@ struct Options {
     std::optional<bool> wet_characters;  // --wet-characters on|off: characters wet in the rain, likewise.
     std::optional<bool> floor_reflections; // --floor-reflections on|off: polished floors mirroring, likewise.
     std::optional<bool> lasting_blood;     // --lasting-blood on|off: pools under the dead, likewise.
+    std::optional<bool> dust;              // --dust on|off: dust in the lamps' light indoors, likewise.
     std::optional<bool> smooth_lighting; // --smooth-lighting on|off: smooth lighting, likewise.
     std::optional<bool> soft_particles;  // --soft-particles on|off: soft particles, likewise.
     std::optional<bool> wind;            // --wind on|off: wind, likewise.
@@ -639,6 +641,8 @@ Options parse_args(int argc, char** argv) {
             o.floor_reflections = next() != "off";
         } else if (a == "--lasting-blood") {
             o.lasting_blood = next() != "off";
+        } else if (a == "--dust") {
+            o.dust = next() != "off";
         } else if (a == "--smooth-lighting") {
             o.smooth_lighting = next() != "off";
         } else if (a == "--soft-particles") {
@@ -3348,6 +3352,7 @@ public:
         record_.skin = options_ && options_->skin_shading;
         record_.wet_characters = options_ && options_->wet_characters;
         record_.floor_reflections = options_ && options_->floor_reflections;
+        record_.dust = options_ && options_->dust_in_light;
         record_.smooth_lighting = options_ && options_->smooth_lighting;
         record_.soft_particles = options_ && options_->soft_particles;
         record_.glass = options_ && options_->realistic_glass;
@@ -4043,6 +4048,7 @@ public:
                        ? r.wet
                        : 0.0f;
         main.floors = r.floor_reflections && !main.holy_light && world_ && world_->has_floor_gloss();
+        main.dust = r.dust && !main.holy_light && world_;
         // An eye under water sees everything through the water's fog.
         if (const auto water = underwater(r.viewpoint)) {
             const render::RenderMaterial& m = *water->material;
@@ -4205,6 +4211,7 @@ private:
         // Floor reflections (OpenBL's): polished floors mirror what is over
         // them (WorldRenderer::draw_floor_gloss's mask), wet or not.
         bool floors = false;
+        bool dust = false; // Dust in the light (OpenBL's; draw_dust).
         // Bach's holy light's rays: the holylight sky box and these in place of the scene.
         const std::vector<game::GodLightRay>* holy_light = nullptr;
     };
@@ -4681,6 +4688,9 @@ private:
         if (!v.cubemap && !record_.splashes.empty()) {
             footstep_renderer().draw(cmd, m, fog, record_.splashes);
         }
+        if (v.dust && !v.cubemap) {
+            draw_dust(cmd, v, m, fog);
+        }
         if (v.rain) {
             draw_rain(cmd, v, m, fog);
         }
@@ -4828,6 +4838,7 @@ private:
         bool skin = false;            // The options' Skin and Eyes (OpenBL's).
         bool wet_characters = false;  // The options' Wet Characters (OpenBL's).
         bool floor_reflections = false; // The options' Floor reflections (OpenBL's).
+        bool dust = false;              // The options' Dust in the light (OpenBL's).
         bool smooth_lighting = false; // The options' Smooth Lighting (OpenBL's).
         bool soft_particles = false;  // The options' Soft Particles (OpenBL's).
         bool glass = false;           // The options' Realistic Glass (OpenBL's).
@@ -4992,6 +5003,9 @@ private:
     std::unique_ptr<render::RainRenderer> rain_;
     static constexpr float kRainLampReach = 900.0f; // Rain this far from a lamp shows none of it.
     game::ShaftLights rain_lamp_picks_;
+    game::ShaftLights dust_lamp_picks_; // Dust in the light's (draw_dust).
+    float dust_clock_ = -1.0f;
+    std::vector<std::int8_t> lamp_indoors_; // Each world light's: 1 indoors, 0 not, -1 not known yet.
     float rain_lamp_clock_ = -1.0f;
     render::RainRenderer& rain_renderer() {
         if (!rain_) {
@@ -5457,6 +5471,61 @@ private:
         f.surfaces = r.grid->surfaces;
         const float pixel_scale = 2.0f / (std::abs(v.clip_projection[1][1]) * static_cast<float>(device_.frame_height()));
         rain_renderer().draw(cmd, m, {eye.x, eye.y, eye.z}, pixel_scale, fog, f);
+    }
+    // Dust in the light (OpenBL's; docs/RENDERING.md#dust-in-the-light)
+    // over view `v`: motes in the light of the lamps indoors near the eye
+    // in its PVS, as game::ShaftLights picks and fades them. A lamp is
+    // indoors when straight above it the world has a ceiling before any sky.
+    void draw_dust(rhi::CommandList& cmd, const View& v, const std::array<float, 16>& m, const render::Fog& fog) {
+        const glm::vec3& eye = v.eye;
+        if (lamp_indoors_.size() != bsp_.world_lights.size()) {
+            lamp_indoors_.assign(bsp_.world_lights.size(), -1);
+        }
+        const formats::ViewVisibility* seen = settings_.visibility;
+        const auto near = [&](const formats::BspWorldLight& l) {
+            const float dx = l.origin[0] - eye.x, dy = l.origin[1] - eye.y, dz = l.origin[2] - eye.z;
+            constexpr float kReach = game::kDustSeen + game::kDustSpotReach;
+            if (dx * dx + dy * dy + dz * dz > kReach * kReach || (seen && !seen->cluster(l.cluster))) {
+                return false;
+            }
+            std::int8_t& indoors = lamp_indoors_[static_cast<std::size_t>(&l - bsp_.world_lights.data())];
+            if (indoors < 0) {
+                bool sky = false;
+                const auto ceiling = bsp_.trace_lightmap(l.origin, {l.origin[0], l.origin[1], l.origin[2] + 4096.0f}, &sky);
+                indoors = ceiling && !sky ? 1 : 0;
+            }
+            return indoors == 1;
+        };
+        const std::span<const float> styles =
+            settings_.style_values ? std::span<const float>(*settings_.style_values) : std::span<const float>{};
+        const float time = record_.time;
+        dust_lamp_picks_.update(bsp_.world_lights, {eye.x, eye.y, eye.z}, styles, near,
+                                dust_clock_ >= 0.0f ? std::clamp(time - dust_clock_, 0.0f, 0.25f) : 0.0f);
+        dust_clock_ = time;
+        std::vector<game::DustMote> motes;
+        for (const game::ShaftLight& s : dust_lamp_picks_.lights()) {
+            game::DustLamp lamp;
+            lamp.origin = s.origin;
+            const formats::BspWorldLight& w = bsp_.world_lights[s.light];
+            const float brightest = std::max({w.intensity[0], w.intensity[1], w.intensity[2], 1e-6f});
+            lamp.color = {w.intensity[0] / brightest, w.intensity[1] / brightest, w.intensity[2] / brightest};
+            lamp.weight = s.weight * game::shaft_strength(w.intensity);
+            lamp.spot = s.spot;
+            lamp.direction = s.direction;
+            lamp.cos_outer = s.cos_outer;
+            lamp.seed = static_cast<std::uint32_t>(s.light);
+            game::dust_motes(lamp, time, {eye.x, eye.y, eye.z}, motes);
+        }
+        if (motes.empty()) {
+            return;
+        }
+        std::vector<render::FootstepQuad> quads;
+        quads.reserve(motes.size());
+        for (const game::DustMote& d : motes) {
+            quads.push_back({d.at, d.right, d.up, {d.color[0], d.color[1], d.color[2], d.opacity},
+                             render::FootstepQuad::Shape::Drop});
+        }
+        footstep_renderer().draw(cmd, m, fog, quads);
     }
     // The light shafts' lights for the main view from `eye` (`view_projection`):
     // those game::ShaftLights picks, faded; false if none.
@@ -16981,6 +17050,8 @@ int run(const Options& options) {
                     drawn.lasting_blood = options.lasting_blood ? *options.lasting_blood
                                                                 : !(options.screenshot || options.shots) &&
                                                                       settings.lasting_blood;
+                    drawn.dust_in_light = options.dust ? *options.dust
+                                                       : !(options.screenshot || options.shots) && settings.dust_in_light;
                     drawn.wet_characters = options.wet_characters ? *options.wet_characters
                                                                   : !(options.screenshot || options.shots) &&
                                                                         settings.wet_characters;

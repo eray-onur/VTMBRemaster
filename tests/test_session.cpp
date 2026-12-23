@@ -505,6 +505,7 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     s.sharp_reflections = false;
     s.floor_reflections = false;
     s.lasting_blood = false;
+    s.dust_in_light = false;
     s.bloom = false;
     s.ambient_occlusion = false;
     s.light_shafts = false;
@@ -564,6 +565,8 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     CHECK(game::Settings{}.floor_reflections);
     CHECK(text.find("mat_lasting_blood \"0\"") != std::string::npos);
     CHECK(game::Settings{}.lasting_blood);
+    CHECK(text.find("mat_dust_in_light \"0\"") != std::string::npos);
+    CHECK(game::Settings{}.dust_in_light);
     // Bloom and lowering sounds under dialogue (OpenBL's): on by default.
     CHECK(text.find("mat_bloom \"0\"") != std::string::npos);
     CHECK(text.find("snd_duck_dialogue \"0\"") != std::string::npos);

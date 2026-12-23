@@ -167,7 +167,8 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
                 combo(40, 204, "", "Frame rate limit", fps_choice_, std::move(limits)),
                 check(340, 228, "", "Sharp reflections", s.sharp_reflections),
                 check(340, 252, "", "Floor reflections", s.floor_reflections), // OpenBL's.
-                check(600, 76, "", "Lasting blood", s.lasting_blood)};          // OpenBL's, a third column.
+                check(600, 76, "", "Lasting blood", s.lasting_blood),           // OpenBL's, a third column.
+                check(600, 100, "", "Dust in the light", s.dust_in_light)};    // OpenBL's.
     }
     case Tab::Visual:
         return {note("GameUI_NotifyVisual", "Changes to visual settings will take\neffect immediately."),

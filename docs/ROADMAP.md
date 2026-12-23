@@ -445,6 +445,7 @@ Beyond the original, for frame rate, picture and controls; listed 2026-12-13, al
 - [x] Sharp reflections: each map's cubemaps drawn again from the map as it starts, at 256 a side in place of the stored 32, an option on the Video page ([RENDERING.md](RENDERING.md#cubemaps-drawn-from-the-map))
 - [x] Floor reflections: polished floors (environment-mapped world faces looking up) mirror what is over them by screen-space reflections, characters included; an option on the Video page ([RENDERING.md](RENDERING.md#floor-reflections))
 - [x] Lasting blood: a pool spreads on the floor under each NPC that dies bleeding (not the drained, the burnt or the blown apart) and stays for the map, and blood on whoever fed (the mouth) or killed with a blow (the hands, the chest), fading after two minutes or washed off by rain, an option on the Video page ([RENDERING.md](RENDERING.md#lasting-blood))
+- [x] Dust in the light: motes drift in the light of the lamps indoors near the eye, down a spot's cone or about a bulb, an option on the Video page ([RENDERING.md](RENDERING.md#dust-in-the-light))
 - [x] High Quality Audio resamples each sound through a windowed sinc in place of linear interpolation (the original's `hisound` changes nothing) ([AUDIO.md](AUDIO.md#the-mixer))
 - [x] Sounds behind walls muffled as well as lowered: low-passes by the share of the occlusion's traces blocked ([AUDIO.md](AUDIO.md#occlusion))
 - [x] Bloom: the view's bright parts blurred down a chain of smaller targets and added back, an option on the Visual page ([RENDERING.md](RENDERING.md#bloom))
