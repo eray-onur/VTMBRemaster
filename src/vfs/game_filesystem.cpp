@@ -75,25 +75,6 @@ void add_files(std::vector<std::filesystem::path>& out, const std::filesystem::p
     out.insert(out.end(), found.begin(), found.end());
 }
 
-// The 32-bit libraries a mod folder brings in place of the game's.
-std::vector<std::filesystem::path> mod_native_code(const std::filesystem::path& dir) {
-    std::vector<std::filesystem::path> out;
-    add_files(out, dir / "dlls", {".dll"});
-    add_files(out, dir / "cl_dlls", {".dll"});
-    return out;
-}
-
-bool has_mod_content(const std::filesystem::path& dir) {
-    std::error_code ec;
-    for (const char* folder : {"cfg", "dlg", "maps", "materials", "media", "models", "particles", "python", "resource",
-                               "scripts", "sound", "vdata"}) {
-        if (std::filesystem::is_directory(dir / folder, ec)) {
-            return true;
-        }
-    }
-    return std::filesystem::exists(dir / "pack000.vpk", ec) || std::filesystem::exists(dir / "pack100.vpk", ec);
-}
-
 void add_parent_directories(std::unordered_set<std::string>& dirs, const std::string& file) {
     for (size_t slash = file.rfind('/'); slash != std::string::npos && slash > 0;
          slash = file.rfind('/', slash - 1)) {
@@ -115,22 +96,6 @@ std::optional<std::filesystem::path> GameFileSystem::find_content_dir(const std:
     return std::nullopt;
 }
 
-std::vector<GameFileSystem::ModFolder> GameFileSystem::find_mods(const std::filesystem::path& game_dir) {
-    std::vector<ModFolder> out;
-    const auto content = find_content_dir(game_dir);
-    if (!content) {
-        return out;
-    }
-    std::error_code ec;
-    for (const auto& item : std::filesystem::directory_iterator(content->parent_path(), ec)) {
-        if (item.is_directory(ec) && !same_folder(item.path(), *content) && has_mod_content(item.path())) {
-            out.push_back({item.path().filename().string(), item.path(), mod_native_code(item.path())});
-        }
-    }
-    std::sort(out.begin(), out.end(), [](const ModFolder& a, const ModFolder& b) { return a.name < b.name; });
-    return out;
-}
-
 GameFileSystem::GameFileSystem(const std::filesystem::path& game_dir, const std::vector<std::string>& mods) {
     auto content = find_content_dir(game_dir);
     if (!content) {
@@ -144,36 +109,49 @@ GameFileSystem::GameFileSystem(const std::filesystem::path& game_dir, const std:
         std::error_code ec;
         if (!std::filesystem::is_directory(dir, ec)) {
             std::string found;
-            for (const ModFolder& m : find_mods(game_dir)) {
-                found += (found.empty() ? " (found: " : ", ") + m.name;
+            for (const ModInfo& m : find_mods(game_dir)) {
+                found += (found.empty() ? " (found: " : ", ") + m.id;
             }
             throw formats::FormatError("mod folder not found: " + dir.string() + (found.empty() ? "" : found + ")"));
         }
         // The game's own folder is no mod (-game Vampire plays the game), and
         // a folder is on the original's search list once.
-        const auto same = [&](const std::filesystem::path& other) { return same_folder(dir, other); };
-        if (same(content_dir_) || std::any_of(mod_dirs_.begin(), mod_dirs_.end(), same)) {
+        const auto same = [&](const ModInfo& other) { return same_folder(dir, other.dir); };
+        if (same_folder(dir, content_dir_) || std::any_of(mods_.begin(), mods_.end(), same)) {
             continue;
         }
-        mod_dirs_.push_back(dir);
+        mods_.push_back(read_mod(dir));
     }
     // The saves and settings are those of the folder played, the last one:
     // the others' are hidden, as the mod loader hides Vampire's ("Fix
     // Cfg-Saves").
-    mount(content_dir_, !mod_dirs_.empty());
-    for (std::size_t i = 0; i < mod_dirs_.size(); ++i) {
-        mount(mod_dirs_[i], i + 1 < mod_dirs_.size());
-        const auto native = mod_native_code(mod_dirs_[i]);
-        native_code_.insert(native_code_.end(), native.begin(), native.end());
+    mount(content_dir_, kGame, !mods_.empty());
+    for (std::size_t i = 0; i < mods_.size(); ++i) {
+        mount(mods_[i].dir, i, i + 1 < mods_.size());
+        native_code_.insert(native_code_.end(), mods_[i].native_code.begin(), mods_[i].native_code.end());
     }
-    if (!mod_dirs_.empty()) {
+    if (!mods_.empty()) {
         add_files(native_code_, install_root / "Bin" / "loader", {".vtm", ".asi"});
     }
 }
 
 // Adds a folder's archives and loose files on top of everything mounted so
-// far, without its saves and config.cfg if `hide_user_files`.
-void GameFileSystem::mount(const std::filesystem::path& root, bool hide_user_files) {
+// far, without its saves and config.cfg if `hide_user_files`. `mod` is its
+// index in mods_, or kGame.
+void GameFileSystem::mount(const std::filesystem::path& root, std::size_t mod, bool hide_user_files) {
+    const auto place = [&](const std::string& path, Resolved file) {
+        file.mod = mod;
+        const auto [it, inserted] = files_.try_emplace(path, file);
+        if (!inserted) {
+            ++shadowed_count_;
+            // Two mods' file; one mod's own (loose over packed) is no matter.
+            if (it->second.mod != kGame && it->second.mod != mod) {
+                contested_[path].push_back(it->second);
+            }
+            it->second = std::move(file);
+        }
+        add_parent_directories(directories_, path);
+    };
     std::vector<std::pair<int, std::filesystem::path>> packs;
     std::vector<std::filesystem::path> loose;
     for (const auto& item : std::filesystem::recursive_directory_iterator(root)) {
@@ -212,9 +190,7 @@ void GameFileSystem::mount(const std::filesystem::path& root, bool hide_user_fil
         } else {
             const auto entries = archive->entries();
             for (std::size_t i = 0; i < entries.size(); ++i) {
-                auto [it, inserted] = files_.insert_or_assign(entries[i].path, Resolved{archive_index, i, {}});
-                shadowed_count_ += inserted ? 0 : 1;
-                add_parent_directories(directories_, entries[i].path);
+                place(entries[i].path, Resolved{archive_index, i, {}});
             }
         }
         archives_.push_back(std::move(archive));
@@ -225,9 +201,10 @@ void GameFileSystem::mount(const std::filesystem::path& root, bool hide_user_fil
         if (hide_user_files && (path.starts_with("save/") || path == "cfg/config.cfg")) {
             continue;
         }
-        auto [it, inserted] = files_.insert_or_assign(path, Resolved{npos, 0, file});
-        shadowed_count_ += inserted ? 0 : 1;
-        add_parent_directories(directories_, path);
+        if (mod != kGame && path == kModManifest) {
+            continue;
+        }
+        place(path, Resolved{npos, 0, file});
     }
 }
 
@@ -253,14 +230,15 @@ std::optional<GameFileSystem::Source> GameFileSystem::source_of(std::string_view
 
 std::optional<std::vector<std::byte>> GameFileSystem::read(std::string_view path) const {
     const Resolved* r = resolve(path);
-    if (!r) {
-        return std::nullopt;
+    return r ? read(*r) : std::nullopt;
+}
+
+std::optional<std::vector<std::byte>> GameFileSystem::read(const Resolved& r) const {
+    if (r.archive != npos) {
+        const auto& archive = *archives_[r.archive];
+        return archive.read(archive.entries()[r.entry]);
     }
-    if (r->archive != npos) {
-        const auto& archive = *archives_[r->archive];
-        return archive.read(archive.entries()[r->entry]);
-    }
-    std::ifstream in(r->loose_file, std::ios::binary | std::ios::ate);
+    std::ifstream in(r.loose_file, std::ios::binary | std::ios::ate);
     if (!in) {
         return std::nullopt;
     }
@@ -271,6 +249,28 @@ std::optional<std::vector<std::byte>> GameFileSystem::read(std::string_view path
         return std::nullopt;
     }
     return data;
+}
+
+std::vector<GameFileSystem::Conflict> GameFileSystem::conflicts() const {
+    std::vector<Conflict> out;
+    for (const auto& [path, hidden] : contested_) {
+        if (path.find('/') == std::string::npos) {
+            continue; // A readme or the like beside the content folders.
+        }
+        const Resolved& winner = *resolve(path);
+        const auto data = read(winner);
+        Conflict c{path, winner.mod, {}};
+        for (const Resolved& r : hidden) {
+            if (read(r) != data) {
+                c.losers.push_back(r.mod);
+            }
+        }
+        if (!c.losers.empty()) {
+            out.push_back(std::move(c));
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const Conflict& a, const Conflict& b) { return a.path < b.path; });
+    return out;
 }
 
 std::shared_ptr<const formats::MdlFile> GameFileSystem::model(std::string_view path) const {

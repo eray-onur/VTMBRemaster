@@ -15,6 +15,7 @@ A tree of KeyValues text, `.oblsave`. Keys and values are always quoted, and `%`
 	"pitch" "-10"           // The player's view.
 	"yaw" "33"
 	"play_time" "754.2"     // Seconds played, for the lists.
+	"mods" { "unofficial_patch" "" ... }   // The mods played, in load order, with their versions; absent before 2026-12-24.
 	"G" { "Story_State" "7" ... "morgue" "{}" }
 	"maps" { "<map>" { <world> } ... }   // Every map visited, in the order first visited.
 }

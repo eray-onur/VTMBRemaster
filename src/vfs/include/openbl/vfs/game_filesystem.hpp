@@ -2,6 +2,7 @@
 
 #include "openbl/formats/mdl.hpp"
 #include "openbl/formats/vpk.hpp"
+#include "openbl/vfs/mods.hpp"
 
 #include <cstddef>
 #include <filesystem>
@@ -44,13 +45,12 @@ public:
     };
 
     const std::filesystem::path& content_dir() const { return content_dir_; }
-    // Mounted mod folders, lowest priority first.
-    const std::vector<std::filesystem::path>& mod_dirs() const { return mod_dirs_; }
-    // The folder played, by name: the last mod's, or "Vampire" (sys.moddir,
-    // which the mod loader sets for the scripts).
-    std::string played_folder() const {
-        return (mod_dirs_.empty() ? content_dir_ : mod_dirs_.back()).filename().string();
-    }
+    // The mods mounted, lowest priority first.
+    const std::vector<ModInfo>& mods() const { return mods_; }
+    // The folder played: the last mod's, or the game's.
+    const std::filesystem::path& played_dir() const { return mods_.empty() ? content_dir_ : mods_.back().dir; }
+    // Its name (sys.moddir, which the mod loader sets for the scripts).
+    std::string played_folder() const { return played_dir().filename().string(); }
     const std::vector<std::unique_ptr<formats::VpkArchive>>& archives() const { return archives_; }
     // Archives in the folders that the original would not open either, past a
     // gap in the numbers.
@@ -79,36 +79,41 @@ public:
     // Number of (path, lower-priority source) pairs hidden by a higher-priority source.
     std::size_t shadowed_count() const { return shadowed_count_; }
 
-    // A folder beside "Vampire" that holds game content (python/, vdata/,
-    // maps/, packs...): what -game takes.
-    struct ModFolder {
-        std::string name;
-        std::filesystem::path dir;
-        std::vector<std::filesystem::path> native_code; // Its own dlls, which OpenBL cannot run.
+    // A file more than one mod brings, differently: one mod's is used, and
+    // what the others changed in it is lost.
+    struct Conflict {
+        std::string path;
+        std::size_t winner = 0;          // Index into mods().
+        std::vector<std::size_t> losers; // Those whose file differs, lowest priority first.
     };
-    // The install's mod folders, by name.
-    static std::vector<ModFolder> find_mods(const std::filesystem::path& game_dir);
+    // By path. Reads every file in question.
+    std::vector<Conflict> conflicts() const;
 
     // Resolves the content directory for an install root or content dir, or nullopt.
     static std::optional<std::filesystem::path> find_content_dir(const std::filesystem::path& game_dir);
 
 private:
+    static constexpr std::size_t kGame = static_cast<std::size_t>(-1);
     struct Resolved {
         std::size_t archive = 0; // Index into archives_, or npos for a loose file.
         std::size_t entry = 0;
         std::filesystem::path loose_file;
+        std::size_t mod = kGame; // Index into mods_, or kGame.
     };
     static constexpr std::size_t npos = static_cast<std::size_t>(-1);
 
     const Resolved* resolve(std::string_view path) const;
-    void mount(const std::filesystem::path& root, bool hide_user_files);
+    void mount(const std::filesystem::path& root, std::size_t mod, bool hide_user_files);
+    std::optional<std::vector<std::byte>> read(const Resolved& file) const;
 
     std::filesystem::path content_dir_;
-    std::vector<std::filesystem::path> mod_dirs_;
+    std::vector<ModInfo> mods_;
     std::vector<std::filesystem::path> skipped_packs_;
     std::vector<std::filesystem::path> native_code_;
     std::vector<std::unique_ptr<formats::VpkArchive>> archives_;
     std::unordered_map<std::string, Resolved> files_;
+    // The files of lower mods that a higher one's hides, by path.
+    std::unordered_map<std::string, std::vector<Resolved>> contested_;
     std::unordered_set<std::string> directories_;
     std::size_t shadowed_count_ = 0;
     mutable std::mutex models_mutex_;

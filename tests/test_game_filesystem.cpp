@@ -79,7 +79,7 @@ TEST_CASE("GameFileSystem mounts mod folders over the game") {
     write_raw(root / "Mod2" / "new.txt", bytes("added later"));
 
     const vfs::GameFileSystem gfs(root, {"Mod", "Mod2"});
-    REQUIRE(gfs.mod_dirs().size() == 2);
+    REQUIRE(gfs.mods().size() == 2);
     auto text = [&](std::string_view path) {
         const auto d = gfs.read(path);
         return d ? std::string(reinterpret_cast<const char*>(d->data()), d->size()) : std::string("<missing>");
@@ -90,8 +90,8 @@ TEST_CASE("GameFileSystem mounts mod folders over the game") {
     CHECK(text("new.txt") == "added later");
     CHECK_THROWS_AS(vfs::GameFileSystem(root, {"Missing"}), formats::FormatError);
     // The game's own folder is no mod, and a folder mounts once.
-    CHECK(vfs::GameFileSystem(root, {"Vampire"}).mod_dirs().empty());
-    CHECK(vfs::GameFileSystem(root, {"Mod", "Mod2", "Mod"}).mod_dirs().size() == 2);
+    CHECK(vfs::GameFileSystem(root, {"Vampire"}).mods().empty());
+    CHECK(vfs::GameFileSystem(root, {"Mod", "Mod2", "Mod"}).mods().size() == 2);
     CHECK(vfs::GameFileSystem(root).played_folder() == "Vampire");
     CHECK(gfs.played_folder() == "Mod2");
 }
@@ -155,10 +155,4 @@ TEST_CASE("GameFileSystem: a mod's saves, settings and native code") {
     REQUIRE(gfs.native_code().size() == 2);
     CHECK(gfs.native_code()[0].filename() == "vampire.dll");
     CHECK(gfs.native_code()[1].filename() == "fix.VTM");
-
-    const auto mods = vfs::GameFileSystem::find_mods(root);
-    REQUIRE(mods.size() == 2);
-    CHECK(mods[0].name == "Mod");
-    CHECK(mods[0].native_code.size() == 1);
-    CHECK(mods[1].name == "Mod2");
 }

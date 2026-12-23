@@ -80,7 +80,7 @@ The Unofficial Patch and other mods come as a folder beside `Vampire`, started w
 | `.vtm` and `.asi` plugins in `Bin/loader`, and a mod's own `dlls/` and `cl_dlls/` | **Not run**: they are 32-bit code patching the original's program. They are listed when a mod is mounted (`native_code`) |
 | `loader.ini` and `localization.ini`, the game's or a mod's `cfg/` | Not read |
 
-The viewer takes `--mod NAME`, and `openbl-cli` the `OPENBL_MODS` variable. Both take several, the last on top, which the original cannot do. `openbl-cli fs mods` lists an install's mod folders.
+OpenBL also mounts several mods at once, the last on top, which the original cannot do: [MODS.md](../MODS.md).
 
 ## Writer
 

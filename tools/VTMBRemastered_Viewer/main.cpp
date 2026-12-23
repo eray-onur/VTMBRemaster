@@ -183,7 +183,7 @@ using namespace openbl;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off]\n"
+    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--mod-set NAME] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -222,7 +222,10 @@ struct Profile {
 
 struct Options {
     std::optional<std::filesystem::path> game_dir;
-    std::vector<std::string> mods; // Mod folders mounted over the game, e.g. Unofficial_Patch.
+    std::vector<std::string> mods; // Mods over the game, by id, folder name or path (docs/MODS.md).
+    // --mod-set NAME: play this set of mods; with --mod, make it (or make it
+    // anew) of those.
+    std::optional<std::string> mod_set;
     std::vector<std::string> shown; // Targetnames of StartHidden brush entities to draw anyway.
     std::vector<std::string> inputs; // "target,Input,param,delay" sent to the map's entities at the start.
     std::vector<std::string> gives;  // Items put in the player's inventory at the start.
@@ -371,6 +374,11 @@ Options parse_args(int argc, char** argv) {
             o.game_dir = next();
         } else if (a == "--mod") {
             o.mods.push_back(next());
+        } else if (a == "--mod-set") {
+            o.mod_set = next();
+            if (!vfs::valid_set_name(*o.mod_set)) {
+                throw std::runtime_error("--mod-set: a name of letters, digits, spaces, '-', '_' and '.'");
+            }
         } else if (a == "--show") {
             o.shown.push_back(next());
             o.characters_options.shown.push_back(o.shown.back());
@@ -13706,10 +13714,36 @@ int run(const Options& options) {
 
     {
         std::unique_ptr<vfs::GameFileSystem> gfs;
+        // OpenBL's own files: the settings and saves are in `play_dir`, the
+        // user folder itself, or with mods their set's folder.
+        const std::filesystem::path user_dir = options.user_dir ? *options.user_dir : platform::user_data_dir();
+        std::filesystem::path play_dir = user_dir;
         if (options.game_dir) {
-            gfs = std::make_unique<vfs::GameFileSystem>(*options.game_dir, options.mods);
-            for (const auto& dir : gfs->mod_dirs()) {
-                std::cout << "mod: " << dir.string() << "\n";
+            std::vector<std::string> wanted = options.mods;
+            if (options.mod_set) {
+                play_dir = user_dir / "modsets" / *options.mod_set;
+                if (wanted.empty()) {
+                    wanted = vfs::read_mod_set(play_dir);
+                }
+            }
+            const vfs::ModOrder order = vfs::resolve_mods(*options.game_dir, user_dir / "mods", wanted);
+            if (options.mod_set && !options.mods.empty() && !vfs::write_mod_set(play_dir, order.mods)) {
+                std::cout << "mod set: cannot write to " << play_dir.string() << "\n";
+            }
+            if (!options.mod_set && !order.mods.empty()) {
+                play_dir = user_dir / "modsets" / vfs::unnamed_set(order.mods);
+            }
+            std::vector<std::string> folders;
+            for (const vfs::ModInfo& mod : order.mods) {
+                folders.push_back(mod.dir.string());
+            }
+            gfs = std::make_unique<vfs::GameFileSystem>(*options.game_dir, folders);
+            for (const vfs::ModInfo& mod : gfs->mods()) {
+                std::cout << "mod: " << mod.name << (mod.version.empty() ? "" : " " + mod.version) << " ("
+                          << mod.dir.string() << ")\n";
+            }
+            for (const std::string& note : order.notes) {
+                std::cout << "mods: " << note << "\n";
             }
             for (const auto& file : gfs->skipped_packs()) {
                 std::cout << "not mounted (a pack number before it is missing): " << file.string() << "\n";
@@ -14008,16 +14042,18 @@ int run(const Options& options) {
         std::string panel_model;
         // The key bindings and options (docs/UI.md#options): cfg/default.cfg's,
         // then the user's cfg/config.cfg (OpenBL keeps it in its user folder,
-        // not the game's), written again by the options' OK.
+        // not the game's), written again by the options' OK. A mod set starts
+        // with the settings of the game without mods.
         game::Bindings bindings;
-        const std::filesystem::path config_path =
-            (options.user_dir ? *options.user_dir : platform::user_data_dir()) / "cfg" / "config.cfg";
+        const std::filesystem::path config_path = play_dir / "cfg" / "config.cfg";
         if (gfs) {
             bindings = game::Bindings::defaults(*gfs);
-            if (std::ifstream in{config_path}) {
+            const std::filesystem::path from =
+                std::filesystem::exists(config_path) ? config_path : user_dir / "cfg" / "config.cfg";
+            if (std::ifstream in{from}) {
                 const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
                 bindings.run(text, &settings);
-                std::cout << "options: " << config_path.string() << "\n";
+                std::cout << "options: " << from.string() << "\n";
             }
         }
         g_bindings = &bindings;
@@ -14146,9 +14182,11 @@ int run(const Options& options) {
             }
         };
         std::map<std::string, std::string> map_titles;
-        // OpenBL's own saves: the user folder's save/ (never the game's).
-        const std::filesystem::path user_saves =
-            (options.user_dir ? *options.user_dir : platform::user_data_dir()) / "save";
+        // OpenBL's own saves: the user folder's save/, or the mod set's
+        // (never the game's). Those from before the sets are all in the
+        // user folder's.
+        const std::filesystem::path user_saves = play_dir / "save";
+        const std::filesystem::path shared_saves = user_dir / "save";
         auto last_click = std::chrono::steady_clock::now() - std::chrono::seconds(10);
         std::filesystem::path save_dir;
         if (options.save_dir) {
@@ -14156,7 +14194,7 @@ int run(const Options& options) {
         } else if (const char* env = std::getenv("OPENBL_SAVE_DIR")) {
             save_dir = env;
         } else if (gfs) {
-            save_dir = (gfs->mod_dirs().empty() ? gfs->content_dir() : gfs->mod_dirs().back()) / "save";
+            save_dir = gfs->played_dir() / "save";
         }
         bool first_map = true; // --show and --input apply to the first map only.
         // The game ends: its scene and session gone.
@@ -14230,6 +14268,9 @@ int run(const Options& options) {
             camera.yaw = view[1];
             last_save = path;
             std::cout << "loaded " << path.filename().string() << ": " << session->map() << "\n";
+            for (const std::string& change : session->mod_changes()) {
+                std::cout << "save: made with other mods; now " << change << "\n";
+            }
             if (!own) {
                 const game::LoadedEntities& e = session->loaded_entities();
                 std::cout << "save: " << e.restored << " entities restored, " << e.removed << " removed, "
@@ -14874,7 +14915,7 @@ int run(const Options& options) {
         if (gfs && options.load_menu) {
             menu_open = true;
             load_open = true;
-            load_dialog->open(game::list_saves(std::vector<std::filesystem::path>{save_dir, user_saves}, map_titles));
+            load_dialog->open(game::list_saves({save_dir, user_saves}, shared_saves, map_titles));
         }
         if (gfs && options.save_menu && session) {
             menu_open = true;
@@ -15319,7 +15360,7 @@ int run(const Options& options) {
                                 std::filesystem::remove(path, ec);
                                 const bool saving = load_dialog->mode() == ui::LoadDialog::Mode::Save;
                                 load_dialog->open(saving ? game::list_saves(user_saves, map_titles)
-                                                         : game::list_saves(std::vector<std::filesystem::path>{save_dir, user_saves}, map_titles),
+                                                         : game::list_saves({save_dir, user_saves}, shared_saves, map_titles),
                                                   load_dialog->mode());
                             });
                             break;
@@ -15385,7 +15426,7 @@ int run(const Options& options) {
                         options_open = true;
                         break;
                     case B::LoadGame:
-                        load_dialog->open(game::list_saves(std::vector<std::filesystem::path>{save_dir, user_saves}, map_titles));
+                        load_dialog->open(game::list_saves({save_dir, user_saves}, shared_saves, map_titles));
                         load_open = true;
                         std::cout << "load menu: " << load_dialog->saves().size() << " saves in " << save_dir.string() << "\n";
                         break;
@@ -17451,7 +17492,7 @@ int run(const Options& options) {
             if (snapshot) {
                 snapshot_pending = false;
                 if (const auto image = device->take_capture()) {
-                    const std::filesystem::path dir = user_saves.parent_path() / "screenshots";
+                    const std::filesystem::path dir = user_dir / "screenshots";
                     std::error_code ec;
                     std::filesystem::create_directories(dir, ec);
                     const std::string base = session ? session->map() : std::string("Snapshot");

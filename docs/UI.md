@@ -384,7 +384,7 @@ Text blocks use the scheme's fonts at the screen's size: `ParagraphText` is `Vam
 
 ## Load game
 
-The main menu's Load Game opens `gameui.dll`'s `CLoadGameDialog` over it (the title stays, the buttons go); Escape or Cancel closes it. Code: the list in `openbl/game/saves.hpp`, the dialog in `openbl/ui/load_dialog.hpp`. The viewer looks in `--save-dir`, else `OPENBL_SAVE_DIR`, else `<game>/<last --mod, or Vampire>/save`; `--load-menu` opens it at start. Saves made with a mod load over that mod (`--mod Unofficial_Patch` for the Unofficial Patch's).
+The main menu's Load Game opens `gameui.dll`'s `CLoadGameDialog` over it (the title stays, the buttons go); Escape or Cancel closes it. Code: the list in `openbl/game/saves.hpp`, the dialog in `openbl/ui/load_dialog.hpp`. The viewer looks in `--save-dir`, else `OPENBL_SAVE_DIR`, else `<game>/<last --mod, or Vampire>/save`, and in OpenBL's own save folder ([MODS.md](MODS.md#playing)); `--load-menu` opens it at start. Saves made with a mod load over that mod (`--mod Unofficial_Patch` for the Unofficial Patch's).
 
 **The list.** Every readable `*.sav` in the folder, and OpenBL's own saves (`*.oblsave`, [formats/openbl_saves.md](formats/openbl_saves.md)) from its user folder, the newest file first (empty or damaged ones are left out), in four columns from the save's header ([formats/saves.md](formats/saves.md)):
 

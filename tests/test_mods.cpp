@@ -1,0 +1,222 @@
+#include "openbl/formats/error.hpp"
+#include "openbl/formats/state_tree.hpp"
+#include "openbl/game/saves.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+#include "openbl/vfs/mods.hpp"
+#include "test_support.hpp"
+
+#include <doctest/doctest.h>
+
+using namespace openbl;
+using namespace openbl::test;
+
+namespace {
+
+// An install with nothing in it, and a user folder's mods.
+struct Install {
+    TempDir tmp;
+    std::filesystem::path root = tmp.path() / "game", user = tmp.path() / "user" / "mods";
+    Install() {
+        std::filesystem::create_directories(root / "Vampire");
+        std::filesystem::create_directories(user);
+        formats::write_vpk(root / "Vampire" / "pack000.vpk", {});
+    }
+    // A mod of OpenBL's with this in its manifest's block.
+    void add(const std::string& folder, const std::string& manifest) {
+        write_raw(user / folder / vfs::kModManifest, bytes("\"Mod\"\n{\n" + manifest + "\n}\n"));
+    }
+    std::string order(const std::vector<std::string>& wanted) {
+        std::string out;
+        for (const auto& mod : vfs::resolve_mods(root, user, wanted).mods) {
+            out += (out.empty() ? "" : " ") + mod.id;
+        }
+        return out;
+    }
+    std::string error(const std::vector<std::string>& wanted) {
+        try {
+            vfs::resolve_mods(root, user, wanted);
+        } catch (const formats::FormatError& e) {
+            return e.what();
+        }
+        return "";
+    }
+};
+
+bool has(const std::string& text, std::string_view part) {
+    return text.find(part) != std::string::npos;
+}
+
+} // namespace
+
+TEST_CASE("Mods: found beside the game and in the user folder") {
+    Install in;
+    write_raw(in.root / "Old_Patch" / "python" / "vamputil.py", bytes("x"));
+    write_raw(in.root / "Old_Patch" / "dlls" / "vampire.dll", bytes("x"));
+    write_raw(in.root / "Docs" / "Help" / "Readme", bytes("x"));
+    in.add("clan-folder", "\"id\" \"Example.Clan\" \"name\" \"A Clan\" \"version\" \"1.2\" // Its comment.\n"
+                          "\"needs\" { \"old_patch\" \"\" } \"after\" \"b\" \"after\" \"c\" \"conflicts\" \"d\"");
+    in.add("bad", "\"name\" \"No id\"");
+
+    const auto mods = vfs::find_mods(in.root, in.user);
+    REQUIRE(mods.size() == 3);
+    CHECK(mods[0].id == "bad");
+    CHECK(has(mods[0].problem, "id"));
+    CHECK(mods[1].id == "example.clan");
+    CHECK(mods[1].name == "A Clan");
+    CHECK(mods[1].version == "1.2");
+    CHECK(mods[1].problem.empty());
+    REQUIRE(mods[1].needs.size() == 1);
+    CHECK(mods[1].needs[0].id == "old_patch");
+    CHECK(mods[1].after == std::vector<std::string>{"b", "c"});
+    CHECK(mods[1].conflicts == std::vector<std::string>{"d"});
+    // One without a manifest goes by its folder.
+    CHECK(mods[2].id == "old_patch");
+    CHECK(mods[2].name == "Old_Patch");
+    CHECK_FALSE(mods[2].manifest);
+    CHECK(mods[2].native_code.size() == 1);
+    CHECK(has(in.error({"bad"}), "no \"id\""));
+}
+
+TEST_CASE("Mods: the load order") {
+    Install in;
+    in.add("a", "\"id\" \"a\"");
+    in.add("b", "\"id\" \"b\" \"version\" \"1.9\"");
+    in.add("c", "\"id\" \"c\" \"needs\" { \"b\" \"1.5\" }");
+    in.add("d", "\"id\" \"d\" \"after\" \"a\"");
+    in.add("e", "\"id\" \"e\" \"needs\" { \"b\" \"1.10\" }");
+    in.add("f", "\"id\" \"f\" \"needs\" { \"nowhere\" \"\" }");
+    in.add("g", "\"id\" \"g\" \"conflicts\" \"a\"");
+    in.add("h", "\"id\" \"h\" \"after\" \"i\"");
+    in.add("i", "\"id\" \"i\" \"needs\" { \"h\" \"\" }");
+    in.add("j", "\"id\" \"j\" \"needs\" { \"a\" \"2\" }");
+    in.add("Folder Name", "\"id\" \"other\"");
+    in.add("twin1", "\"id\" \"twin\"");
+    in.add("twin2", "\"id\" \"twin\"");
+
+    CHECK(in.order({}) == "");
+    CHECK(in.order({"Vampire"}) == "");
+    CHECK(in.order({"b", "a"}) == "b a"); // As asked.
+    CHECK(in.order({"A", "a"}) == "a");
+    CHECK(in.order({"folder name"}) == "other");
+    CHECK(in.order({(in.user / "a").string()}) == "a");
+    // What a mod needs is added, before it.
+    CHECK(in.order({"a", "c"}) == "a b c");
+    CHECK(in.order({"c", "b"}) == "b c");
+    CHECK(vfs::resolve_mods(in.root, in.user, {"c"}).notes.size() == 1);
+    // "after" orders the mods played, and adds none.
+    CHECK(in.order({"d", "b", "a"}) == "a d b");
+    CHECK(in.order({"d"}) == "d");
+    // A version that is not told is let through, with a note.
+    CHECK(in.order({"j"}) == "a j");
+    CHECK(vfs::resolve_mods(in.root, in.user, {"j"}).notes.size() == 2);
+
+    CHECK(has(in.error({"e"}), "1.10 or later, not 1.9"));
+    CHECK(has(in.error({"f"}), "nowhere, which is not installed"));
+    CHECK(has(in.error({"a", "g"}), "cannot be played with"));
+    CHECK(in.error({"g"}).empty());
+    CHECK(has(in.error({"i"}), "circle"));
+    CHECK(has(in.error({"twin"}), "two mods are called twin"));
+    CHECK(in.order({(in.user / "twin2").string()}) == "twin");
+    CHECK(has(in.error({"zz"}), "found: a, b"));
+
+    CHECK(vfs::compare_versions("1.10", "1.9") > 0);
+    CHECK(vfs::compare_versions("1", "1.0.0") == 0);
+    CHECK(vfs::compare_versions("0.9", "1") < 0);
+}
+
+TEST_CASE("Mods: the files in conflict") {
+    Install in;
+    write_raw(in.root / "Vampire" / "vdata" / "x.txt", bytes("game"));
+    for (const char* id : {"a", "b", "c"}) {
+        in.add(id, "\"id\" \"" + std::string(id) + "\"");
+        write_raw(in.user / id / "vdata" / "x.txt", bytes(id));
+        write_raw(in.user / id / "vdata" / "same.txt", bytes("same"));
+        write_raw(in.user / id / "readme.txt", bytes(id));
+    }
+    write_raw(in.user / "a" / "vdata" / "only.txt", bytes("a"));
+    // One mod's own loose file over its packed one is none.
+    formats::write_vpk(in.user / "c" / "pack000.vpk",
+                       std::vector<formats::VpkWriteEntry>{{"vdata/x.txt", bytes("packed")}});
+    std::vector<std::string> folders;
+    for (const char* id : {"a", "b", "c"}) {
+        folders.push_back((in.user / id).string());
+    }
+    const vfs::GameFileSystem gfs(in.root, folders);
+    CHECK_FALSE(gfs.exists(vfs::kModManifest));
+    CHECK(*gfs.read("vdata/x.txt") == bytes("c"));
+    const auto conflicts = gfs.conflicts();
+    REQUIRE(conflicts.size() == 1);
+    CHECK(conflicts[0].path == "vdata/x.txt");
+    CHECK(gfs.mods()[conflicts[0].winner].id == "c");
+    CHECK(conflicts[0].losers == std::vector<std::size_t>{0, 1});
+}
+
+TEST_CASE("Mods: sets") {
+    Install in;
+    in.add("a", "\"id\" \"a\"");
+    in.add("b", "\"id\" \"b\"");
+    write_raw(in.tmp.path() / "far off" / "vdata" / "x.txt", bytes("x"));
+    const std::string far_off = (in.tmp.path() / "far off").string();
+
+    const auto mods = vfs::resolve_mods(in.root, in.user, {"b", far_off, "a"}).mods;
+    CHECK(vfs::unnamed_set(mods) == "+b+far off+a");
+    const auto dir = in.tmp.path() / "modsets" / "Mine";
+    REQUIRE(vfs::write_mod_set(dir, mods));
+    // Those installed by id, the other by its path.
+    const auto back = vfs::read_mod_set(dir);
+    REQUIRE(back.size() == 3);
+    CHECK(back[0] == "b");
+    CHECK(in.order(back) == "b far off a");
+    CHECK_THROWS_WITH_AS(vfs::read_mod_set(in.tmp.path() / "modsets" / "None"),
+                         doctest::Contains("found: Mine"), formats::FormatError);
+
+    CHECK(vfs::valid_set_name("My set-1.0"));
+    for (const char* bad : {"", "+a", "..", "a/b", "a\\b", " a", "a ", "a:b"}) {
+        CHECK_FALSE(vfs::valid_set_name(bad));
+    }
+    // Long names are cut, and stay apart.
+    std::vector<vfs::ModInfo> many(30);
+    for (std::size_t i = 0; i < many.size(); ++i) {
+        many[i].id = "some_long_id_" + std::to_string(i);
+    }
+    const std::string one = vfs::unnamed_set(many);
+    many.back().id = "another";
+    CHECK(one.size() < 100);
+    CHECK(one != vfs::unnamed_set(many));
+}
+
+TEST_CASE("Mods: saves say their mods, and which a set's list shows") {
+    std::vector<vfs::ModInfo> now(2);
+    now[0].id = "a";
+    now[0].version = "2";
+    now[1].id = "b";
+    const auto changes = [&](std::string_view mods) {
+        std::string out;
+        const auto save = formats::read_state_tree("\"OpenBLSave\"\n{\n" + std::string(mods) + "\n}\n");
+        REQUIRE(save);
+        for (const std::string& line : game::saved_mod_changes(*save, now)) {
+            out += (out.empty() ? "" : "; ") + line;
+        }
+        return out;
+    };
+    CHECK(changes("") == "");
+    CHECK(changes("\"mods\" { \"a\" \"2\" \"b\" \"\" }") == "");
+    CHECK(changes("\"mods\" { \"b\" \"\" \"a\" \"1\" }") == "a 2 in place of 1; in another load order");
+    CHECK(changes("\"mods\" { \"c\" \"3\" \"b\" \"\" }") == "without c 3; with a 2 added");
+    CHECK(changes("\"mods\" { }") == "with a 2 added; with b added");
+
+    TempDir tmp;
+    const auto save = [&](const char* file, const char* mods) {
+        write_raw(tmp.path() / file, bytes("\"OpenBLSave\"\n{\n\"version\" \"1\"\n\"title\" \"" +
+                                           std::string(file) + "\"\n" + mods + "\n}\n"));
+    };
+    save("shared/old.oblsave", "");
+    save("shared/new.oblsave", "\"mods\" { }");
+    save("set/own.oblsave", "\"mods\" { \"a\" \"2\" }");
+    const auto shared = tmp.path() / "shared", set = tmp.path() / "set";
+    CHECK(game::list_saves({shared}, shared, {}).size() == 2);
+    const auto list = game::list_saves({set}, shared, {});
+    REQUIRE(list.size() == 2); // Its own, and the one from before the sets.
+    CHECK(list[0].name != "shared/new.oblsave");
+    CHECK(list[1].name != "shared/new.oblsave");
+}

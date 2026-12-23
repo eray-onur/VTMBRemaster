@@ -89,6 +89,9 @@ public:
     // save it cannot use.
     std::array<float, 2> load_save(std::span<const std::byte> sav);
     const LoadedEntities& loaded_entities() const { return loaded_; }
+    // After load_game: how the mods now played differ from the save's
+    // (saved_mod_changes); none if they are the same.
+    const std::vector<std::string>& mod_changes() const { return mod_changes_; }
     // OpenBL's own saves (docs/formats/openbl_saves.md): every visited map's
     // world as it is, which one the player is in, the player's view (pitch,
     // yaw) and the scripts' global variables (G). `title` is what a load
@@ -232,6 +235,7 @@ private:
     std::size_t level_changes_ = 0;
     double play_time_ = 0;
     LoadedEntities loaded_;
+    std::vector<std::string> mod_changes_;
     // The original save's state for every map it holds (<map>.HL1), by map
     // name, for the maps not yet entered since it was loaded.
     std::map<std::string, std::vector<std::byte>> saved_maps_;

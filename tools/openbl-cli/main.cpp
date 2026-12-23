@@ -43,6 +43,7 @@
 #include "openbl/game/npc_patrols.hpp"
 #include "openbl/game/scripted_sequences.hpp"
 #include "openbl/game/session.hpp"
+#include "openbl/platform/window.hpp"
 #include "openbl/script/python_host.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
@@ -73,7 +74,9 @@ void usage() {
                  "  openbl-cli vpk info <archive.vpk>\n"
                  "  openbl-cli vpk list <archive.vpk>\n"
                  "  openbl-cli vpk extract <archive.vpk> <out-dir> [path-prefix]\n"
-                 "  openbl-cli fs mods [game-dir]   the mod folders beside Vampire\n"
+                 "  openbl-cli mods list [game-dir]        the mods installed\n"
+                 "  openbl-cli mods order [game-dir]       the load order of OPENBL_MODS, what they need included\n"
+                 "  openbl-cli mods conflicts [game-dir]   the files several of OPENBL_MODS bring, and whose is used\n"
                  "  openbl-cli fs stat [game-dir]\n"
                  "  openbl-cli fs list [game-dir] [path-prefix]\n"
                  "  openbl-cli fs coverage [game-dir]\n"
@@ -107,12 +110,29 @@ void usage() {
                  "materials/brick/bradwllb; the materials/ prefix is optional for <material>.\n"
                  "\n"
                  "game-dir defaults to the OPENBL_GAME_DIR environment variable.\n"
-                 "OPENBL_MODS mounts mod folders over the game (several separated by ';', the last on top).\n";
+                 "OPENBL_MODS mounts mods over the game (ids, folder names or paths separated by ';', the last on top).\n";
 }
 
-// Mod folders to mount over the game, from OPENBL_MODS ("Unofficial_Patch",
-// several separated by ';').
-std::vector<std::string> game_mods() {
+fs::path game_dir_arg(const std::vector<std::string_view>& args, std::size_t index) {
+    if (index < args.size() && !args[index].empty()) {
+        return fs::path(args[index]);
+    }
+    if (const char* env = std::getenv("OPENBL_GAME_DIR")) {
+        return fs::path(env);
+    }
+    throw std::runtime_error("no game directory given and OPENBL_GAME_DIR is not set");
+}
+
+// OpenBL's own mods: the user folder's (OPENBL_USER_DIR's in place of the
+// system's).
+fs::path user_mods() {
+    const char* env = std::getenv("OPENBL_USER_DIR");
+    return (env ? fs::path(env) : platform::user_data_dir()) / "mods";
+}
+
+// The mods to mount over the game, from OPENBL_MODS ("Unofficial_Patch",
+// several separated by ';'), in their load order.
+vfs::ModOrder game_mods(const fs::path& game_dir) {
     std::vector<std::string> mods;
     if (const char* env = std::getenv("OPENBL_MODS")) {
         std::string_view list(env);
@@ -124,17 +144,15 @@ std::vector<std::string> game_mods() {
             list = sep == std::string_view::npos ? std::string_view() : list.substr(sep + 1);
         }
     }
-    return mods;
+    return mods.empty() ? vfs::ModOrder{} : vfs::resolve_mods(game_dir, user_mods(), mods);
 }
 
-fs::path game_dir_arg(const std::vector<std::string_view>& args, std::size_t index) {
-    if (index < args.size() && !args[index].empty()) {
-        return fs::path(args[index]);
+vfs::GameFileSystem open_game(const fs::path& game_dir) {
+    std::vector<std::string> folders;
+    for (const auto& mod : game_mods(game_dir).mods) {
+        folders.push_back(mod.dir.string());
     }
-    if (const char* env = std::getenv("OPENBL_GAME_DIR")) {
-        return fs::path(env);
-    }
-    throw std::runtime_error("no game directory given and OPENBL_GAME_DIR is not set");
+    return vfs::GameFileSystem(game_dir, folders);
 }
 
 bool write_file(const fs::path& file, const std::vector<std::byte>& data) {
@@ -201,7 +219,7 @@ const char* damage_name(formats::TextureDamage damage) {
 
 int cmd_tex(const std::vector<std::string_view>& args) {
     if (args.size() >= 3 && args[1] == "info") {
-        const vfs::GameFileSystem gfs(game_dir_arg(args, 3), game_mods());
+        const vfs::GameFileSystem gfs = open_game(game_dir_arg(args, 3));
         const auto tex = load_texture(gfs, args[2]);
         const auto& h = tex.vtf.header();
         std::cout << "vtf version: " << h.version_major << "." << h.version_minor << "\n"
@@ -218,7 +236,7 @@ int cmd_tex(const std::vector<std::string_view>& args) {
         return 0;
     }
     if (args.size() >= 4 && args[1] == "export") {
-        const vfs::GameFileSystem gfs(game_dir_arg(args, 4), game_mods());
+        const vfs::GameFileSystem gfs = open_game(game_dir_arg(args, 4));
         const auto tex = load_texture(gfs, args[2]);
         const std::uint32_t mip = tex.vtf.largest_available_mip();
         if (!tex.vtf.has_mip(mip)) {
@@ -505,7 +523,7 @@ int cmd_mat_catalogue(const vfs::GameFileSystem& gfs, std::ostream& out) {
 
 int cmd_mat(const std::vector<std::string_view>& args) {
     if (args.size() >= 2 && args[1] == "catalogue") {
-        const vfs::GameFileSystem gfs(game_dir_arg(args, 3), game_mods());
+        const vfs::GameFileSystem gfs = open_game(game_dir_arg(args, 3));
         if (args.size() >= 3 && args[2] != "-") {
             std::ofstream out(fs::path(args[2]), std::ios::binary);
             return cmd_mat_catalogue(gfs, out);
@@ -516,7 +534,7 @@ int cmd_mat(const std::vector<std::string_view>& args) {
         usage();
         return 2;
     }
-    const vfs::GameFileSystem gfs(game_dir_arg(args, 3), game_mods());
+    const vfs::GameFileSystem gfs = open_game(game_dir_arg(args, 3));
     std::string path = formats::normalize_game_path(args[2]);
     if (!path.ends_with(".vmt")) {
         path += ".vmt";
@@ -801,18 +819,18 @@ int cmd_mdl_normal_samples(const vfs::GameFileSystem& gfs, const fs::path& out_p
 
 int cmd_mdl(const std::vector<std::string_view>& args) {
     if (args.size() >= 3 && args[1] == "normal-samples") {
-        const vfs::GameFileSystem gfs(game_dir_arg(args, 3), game_mods());
+        const vfs::GameFileSystem gfs = open_game(game_dir_arg(args, 3));
         return cmd_mdl_normal_samples(gfs, fs::path(args[2]));
     }
     if (args.size() >= 3 && args[1] == "sequences") {
-        const vfs::GameFileSystem gfs(game_dir_arg(args, 3), game_mods());
+        const vfs::GameFileSystem gfs = open_game(game_dir_arg(args, 3));
         list_sequences(gfs, model_path(args[2]));
         return 0;
     }
     if (args.size() >= 2 && args[1] == "events") {
         // Every animation event in the models under a prefix (default all):
         // by id, how many, the options seen, and where.
-        const vfs::GameFileSystem gfs(game_dir_arg(args, 3), game_mods());
+        const vfs::GameFileSystem gfs = open_game(game_dir_arg(args, 3));
         const std::string prefix = args.size() >= 3 ? std::string(args[2]) : "models/";
         struct Use {
             std::string model, sequence, options;
@@ -859,7 +877,7 @@ int cmd_mdl(const std::vector<std::string_view>& args) {
     }
     if (args.size() >= 4 && args[1] == "movement") {
         // A sequence's root motion, piece by piece (docs/formats/models.md).
-        const vfs::GameFileSystem gfs(game_dir_arg(args, 4), game_mods());
+        const vfs::GameFileSystem gfs = open_game(game_dir_arg(args, 4));
         const auto found = find_sequence(gfs, model_path(args[2]), args[3]);
         if (!found || found->sequence.animation < 0) {
             std::cerr << "sequence not found: " << args[3] << "\n";
@@ -890,7 +908,7 @@ int cmd_mdl(const std::vector<std::string_view>& args) {
         return 0;
     }
     if (args.size() >= 6 && args[1] == "pose") {
-        const vfs::GameFileSystem gfs(game_dir_arg(args, 6), game_mods());
+        const vfs::GameFileSystem gfs = open_game(game_dir_arg(args, 6));
         const auto model = load_model(gfs, args[2]);
         const auto found = find_sequence(gfs, model_path(args[2]), args[3]);
         if (!found) {
@@ -953,7 +971,7 @@ int cmd_mdl(const std::vector<std::string_view>& args) {
         return 0;
     }
     if (args.size() >= 3 && args[1] == "info") {
-        const vfs::GameFileSystem gfs(game_dir_arg(args, 3), game_mods());
+        const vfs::GameFileSystem gfs = open_game(game_dir_arg(args, 3));
         const auto model = load_model(gfs, args[2]);
         const auto& mdl = model.mdl;
         std::cout << "name:      " << mdl.name << "\n"
@@ -1049,7 +1067,7 @@ int cmd_mdl(const std::vector<std::string_view>& args) {
                 rest.push_back(args[i]);
             }
         }
-        const vfs::GameFileSystem gfs(game_dir_arg(rest, 4), game_mods());
+        const vfs::GameFileSystem gfs = open_game(game_dir_arg(rest, 4));
         const auto model = load_model(gfs, args[2]);
         std::ofstream out{fs::path(args[3])};
         out << "# Exported by openbl-cli from " << model.mdl.name << " (first model of each body part, LOD 0)\n";
@@ -1150,7 +1168,7 @@ int cmd_bsp(const std::vector<std::string_view>& args) {
         // standing or in sneak mode.
         const bool sneaking = args.size() >= 10 && args[9] == "sneaking";
         const bool player = sneaking || (args.size() >= 10 && args[9] == "player");
-        const vfs::GameFileSystem gfs(game_dir_arg(args, player ? 10 : 9), game_mods());
+        const vfs::GameFileSystem gfs = open_game(game_dir_arg(args, player ? 10 : 9));
         const auto bsp = load_map(gfs, args[2]);
         sim::World world(bsp);
         world.start();
@@ -1175,7 +1193,7 @@ int cmd_bsp(const std::vector<std::string_view>& args) {
             usage();
             return 2;
         }
-        const vfs::GameFileSystem gfs(game_dir_arg(args, cat ? 4 : 3), game_mods());
+        const vfs::GameFileSystem gfs = open_game(game_dir_arg(args, cat ? 4 : 3));
         const auto bsp = load_map(gfs, args[2]);
         const formats::ZipArchive pak(bsp.pakfile);
         if (cat) {
@@ -1194,7 +1212,7 @@ int cmd_bsp(const std::vector<std::string_view>& args) {
         return 0;
     }
     if (args.size() >= 3 && args[1] == "info") {
-        const vfs::GameFileSystem gfs(game_dir_arg(args, 3), game_mods());
+        const vfs::GameFileSystem gfs = open_game(game_dir_arg(args, 3));
         const auto bsp = load_map(gfs, args[2]);
         const formats::ZipArchive pak(bsp.pakfile);
         std::size_t in_game = 0, in_pak = 0, missing = 0;
@@ -1239,7 +1257,7 @@ int cmd_bsp(const std::vector<std::string_view>& args) {
         return 0;
     }
     if (args.size() >= 4 && args[1] == "export") {
-        const vfs::GameFileSystem gfs(game_dir_arg(args, 4), game_mods());
+        const vfs::GameFileSystem gfs = open_game(game_dir_arg(args, 4));
         const auto bsp = load_map(gfs, args[2]);
         std::ofstream out{fs::path(args[3])};
         out << "# World geometry exported by openbl-cli\n";
@@ -1286,7 +1304,7 @@ int cmd_video(const std::vector<std::string_view>& args) {
         return 2;
     }
 #ifdef OPENBL_WITH_FFMPEG
-    const vfs::GameFileSystem gfs(game_dir_arg(args, 5), game_mods());
+    const vfs::GameFileSystem gfs = open_game(game_dir_arg(args, 5));
     const std::string path = formats::normalize_game_path(args[2]);
     const auto data = gfs.read(path);
     if (!data) {
@@ -1519,7 +1537,7 @@ int cmd_audio(const std::vector<std::string_view>& args) {
         usage();
         return 2;
     }
-    const vfs::GameFileSystem gfs(game_dir_arg(args, 4), game_mods());
+    const vfs::GameFileSystem gfs = open_game(game_dir_arg(args, 4));
     std::string path = formats::normalize_game_path(args[2]);
     if (!path.starts_with("sound/")) {
         path.insert(0, "sound/");
@@ -1705,6 +1723,71 @@ constexpr FormatStatus kFormats[] = {
     {".vbsp", "reference", "detail.vbsp: detail prop types for the map compiler"},
 };
 
+std::string mod_label(const vfs::ModInfo& mod) {
+    return mod.id + (mod.version.empty() ? "" : " " + mod.version);
+}
+
+int cmd_mods(const std::vector<std::string_view>& args) {
+    const std::string_view sub = args.size() >= 2 ? args[1] : std::string_view();
+    if (sub == "list") {
+        for (const auto& mod : vfs::find_mods(game_dir_arg(args, 2), user_mods())) {
+            std::cout << mod_label(mod) << (mod.manifest ? "  " + mod.name : std::string()) << "\n  "
+                      << mod.dir.string() << "\n";
+            if (!mod.problem.empty()) {
+                std::cout << "  cannot be used: " << vfs::kModManifest << ": " << mod.problem << "\n";
+            }
+            for (const auto& need : mod.needs) {
+                std::cout << "  needs " << need.id << (need.version.empty() ? "" : " " + need.version) << "\n";
+            }
+            for (const auto& file : mod.native_code) {
+                std::cout << "  not run (32-bit code for the original's program): " << file.string() << "\n";
+            }
+        }
+        return 0;
+    }
+    if (sub == "order") {
+        const vfs::ModOrder order = game_mods(game_dir_arg(args, 2));
+        for (const auto& mod : order.mods) {
+            std::cout << mod_label(mod) << "\n";
+        }
+        for (const auto& note : order.notes) {
+            std::cout << "note: " << note << "\n";
+        }
+        return 0;
+    }
+    if (sub == "conflicts") {
+        const vfs::GameFileSystem gfs = open_game(game_dir_arg(args, 2));
+        const auto& mods = gfs.mods();
+        std::size_t meant = 0, clashes = 0;
+        for (const auto& c : gfs.conflicts()) {
+            const vfs::ModInfo& winner = mods[c.winner];
+            std::string lost;
+            for (const std::size_t i : c.losers) {
+                // A mod that needs or follows another replaces its files on purpose.
+                const std::string& id = mods[i].id;
+                if (std::any_of(winner.needs.begin(), winner.needs.end(), [&](const auto& n) { return n.id == id; }) ||
+                    std::find(winner.after.begin(), winner.after.end(), id) != winner.after.end()) {
+                    ++meant;
+                    continue;
+                }
+                lost += (lost.empty() ? "" : ", ") + id;
+            }
+            if (!lost.empty()) {
+                ++clashes;
+                std::cout << c.path << ": " << winner.id << "'s is used, not " << lost << "'s\n";
+            }
+        }
+        std::cout << clashes << " files in conflict";
+        if (meant) {
+            std::cout << "; " << meant << " replaced by a mod that needs or follows the other";
+        }
+        std::cout << "\n";
+        return 0;
+    }
+    usage();
+    return 2;
+}
+
 int cmd_fs(const std::vector<std::string_view>& args) {
     if (args.size() < 2) {
         usage();
@@ -1712,17 +1795,8 @@ int cmd_fs(const std::vector<std::string_view>& args) {
     }
     const std::string_view sub = args[1];
 
-    if (sub == "mods") {
-        for (const auto& mod : vfs::GameFileSystem::find_mods(game_dir_arg(args, 2))) {
-            std::cout << mod.name << "\n";
-            for (const auto& file : mod.native_code) {
-                std::cout << "  not run (32-bit code for the original's program): " << file.string() << "\n";
-            }
-        }
-        return 0;
-    }
     if (sub == "stat" || sub == "list") {
-        const vfs::GameFileSystem gfs(game_dir_arg(args, 2), game_mods());
+        const vfs::GameFileSystem gfs = open_game(game_dir_arg(args, 2));
         if (sub == "stat") {
             std::cout << "content dir: " << gfs.content_dir().string() << "\n"
                       << "archives:    " << gfs.archives().size() << "\n"
@@ -1749,7 +1823,7 @@ int cmd_fs(const std::vector<std::string_view>& args) {
         return 0;
     }
     if (sub == "extract" && args.size() >= 3) {
-        const vfs::GameFileSystem gfs(game_dir_arg(args, 4), game_mods());
+        const vfs::GameFileSystem gfs = open_game(game_dir_arg(args, 4));
         const fs::path out_dir(args[2]);
         // "materials/*.vmt": a prefix and an optional suffix around one '*'.
         std::string prefix = args.size() >= 4 ? std::string(args[3]) : std::string();
@@ -1775,7 +1849,7 @@ int cmd_fs(const std::vector<std::string_view>& args) {
         return 0;
     }
     if (sub == "coverage") {
-        const vfs::GameFileSystem gfs(game_dir_arg(args, 2), game_mods());
+        const vfs::GameFileSystem gfs = open_game(game_dir_arg(args, 2));
         std::map<std::string, std::size_t> counts;
         for (const auto& path : gfs.list_files()) {
             const auto ext = fs::path(path).extension().string();
@@ -1802,7 +1876,7 @@ int cmd_fs(const std::vector<std::string_view>& args) {
         return 0;
     }
     if ((sub == "which" || sub == "cat") && args.size() >= 3) {
-        const vfs::GameFileSystem gfs(game_dir_arg(args, 3), game_mods());
+        const vfs::GameFileSystem gfs = open_game(game_dir_arg(args, 3));
         if (sub == "which") {
             auto source = gfs.source_of(args[2]);
             if (!source) {
@@ -1865,7 +1939,7 @@ int cmd_sim(const std::vector<std::string_view>& all_args) {
             dir_arg = 3;
         }
     }
-    const vfs::GameFileSystem gfs(game_dir_arg(args, dir_arg), game_mods());
+    const vfs::GameFileSystem gfs = open_game(game_dir_arg(args, dir_arg));
     game::SessionOptions options;
     options.clan = clan;
     options.female = female;
@@ -1994,6 +2068,9 @@ int main(int argc, char** argv) {
         }
         if (args[0] == "fs") {
             return cmd_fs(args);
+        }
+        if (args[0] == "mods") {
+            return cmd_mods(args);
         }
         if (args[0] == "tex") {
             return cmd_tex(args);

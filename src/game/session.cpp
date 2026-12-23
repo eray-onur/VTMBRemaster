@@ -1,4 +1,5 @@
 #include "openbl/game/map_fixes.hpp"
+#include "openbl/game/saves.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/sim/npc.hpp"
 
@@ -798,6 +799,10 @@ std::string Session::save_game(std::array<float, 2> view, std::string_view title
     formats::add_number(root, "pitch", view[0]);
     formats::add_number(root, "yaw", view[1]);
     formats::add_number(root, "play_time", play_time_);
+    formats::KvNode& mods = formats::add_block(root, "mods");
+    for (const vfs::ModInfo& mod : files_.mods()) {
+        formats::add_value(mods, mod.id, mod.version);
+    }
     formats::KvNode& g = formats::add_block(root, "G");
     for (auto& [name, literal] : scripts_->saved_globals()) {
         formats::add_value(g, name, literal);
@@ -819,6 +824,7 @@ std::array<float, 2> Session::load_game(std::string_view text) {
         throw std::runtime_error("OpenBL save version " + std::to_string(version) + " (this build reads " +
                                  std::to_string(kSaveVersion) + ")");
     }
+    mod_changes_ = saved_mod_changes(*root, files_.mods());
     const formats::KvNode* maps = formats::block_of(*root, "maps");
     const std::string current = map_name(formats::value_of(*root, "map"));
     if (!maps || current.empty()) {

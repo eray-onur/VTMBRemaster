@@ -82,6 +82,7 @@ std::vector<SaveSummary> list_saves(const std::filesystem::path& dir,
                 continue;
             }
             s.openbl = true;
+            s.mods_known = formats::block_of(*root, "mods") != nullptr;
             s.name = std::string(formats::value_of(*root, "title"));
             const std::string map(formats::value_of(*root, "map"));
             const auto title = titles.find(lower(map));
@@ -130,6 +131,54 @@ std::vector<SaveSummary> list_saves(const std::vector<std::filesystem::path>& di
         out.insert(out.end(), std::make_move_iterator(some.begin()), std::make_move_iterator(some.end()));
     }
     std::stable_sort(out.begin(), out.end(), [](const SaveSummary& a, const SaveSummary& b) { return a.written > b.written; });
+    return out;
+}
+
+std::vector<SaveSummary> list_saves(const std::vector<std::filesystem::path>& dirs, const std::filesystem::path& shared,
+                                    const std::map<std::string, std::string>& titles) {
+    std::vector<SaveSummary> out = list_saves(dirs, titles);
+    if (std::find(dirs.begin(), dirs.end(), shared) != dirs.end()) {
+        return out;
+    }
+    for (SaveSummary& s : list_saves(shared, titles)) {
+        if (s.openbl && !s.mods_known) {
+            out.push_back(std::move(s));
+        }
+    }
+    std::stable_sort(out.begin(), out.end(), [](const SaveSummary& a, const SaveSummary& b) { return a.written > b.written; });
+    return out;
+}
+
+std::vector<std::string> saved_mod_changes(const formats::KvNode& save, const std::vector<vfs::ModInfo>& now) {
+    std::vector<std::string> out;
+    const formats::KvNode* saved = formats::block_of(save, "mods");
+    if (!saved) {
+        return out;
+    }
+    const auto version = [](const std::string& v) { return v.empty() ? std::string() : " " + v; };
+    std::vector<std::string> before, after; // Those in both, in each one's order.
+    for (const formats::KvNode& was : saved->children) {
+        const auto it = std::find_if(now.begin(), now.end(), [&](const vfs::ModInfo& m) { return m.id == was.key; });
+        if (it == now.end()) {
+            out.push_back("without " + was.key + version(was.value));
+            continue;
+        }
+        before.push_back(was.key);
+        if (it->version != was.value) {
+            out.push_back(was.key + version(it->version) + " in place of" +
+                          (was.value.empty() ? " an unknown version" : version(was.value)));
+        }
+    }
+    for (const vfs::ModInfo& mod : now) {
+        if (std::find(before.begin(), before.end(), mod.id) != before.end()) {
+            after.push_back(mod.id);
+        } else {
+            out.push_back("with " + mod.id + version(mod.version) + " added");
+        }
+    }
+    if (before != after) {
+        out.push_back("in another load order");
+    }
     return out;
 }
 
