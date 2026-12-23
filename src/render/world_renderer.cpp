@@ -4,6 +4,7 @@
 
 #include "half.hpp"
 #include "openbl/core/jobs.hpp"
+#include "openbl/formats/lightmap_ring.hpp"
 
 #include "openbl_water_ps.h"
 #include "openbl_water_vs.h"
@@ -98,6 +99,7 @@ constexpr std::uint32_t kMultiplyLayers = 64;
 constexpr std::uint32_t kAdditive = 128;
 constexpr std::uint32_t kEnvmap = 256;
 constexpr std::uint32_t kEnvmapMaskShift = 9; // 2 bits: RenderMaterial::EnvmapMask.
+constexpr std::uint32_t kSmoothLight = 65536;  // The lightmap filtered by a cubic B-spline (OpenBL's).
 constexpr std::uint32_t kBump = 2048;         // A normal map lit by the directional lightmaps.
 constexpr std::uint32_t kDetail = 8192;       // $detail.
 constexpr std::uint32_t kOpacityOnly = 16384; // Alpha is the opacity alone (an opaque material fading).
@@ -128,6 +130,41 @@ bool face_has_lightmap(const BspFile& bsp, const BspFace& face) {
 
 std::size_t face_styles(const BspFace& face) {
     return std::min(face.style_count(), kMaxFaceStyles);
+}
+
+// A ring luxel's light in one style, from the face that holds it; `kind`: 0
+// the flat lightmap, 1 to 3 the directions. Black in a style that face does
+// not have (its light does not reach there); nothing for a direction it
+// cannot give.
+std::optional<std::array<float, 3>> ring_luxel(const BspFile& bsp, const formats::LightmapRingSource& r,
+                                               std::uint8_t style, std::size_t kind) {
+    const BspFace& face = bsp.faces[r.face];
+    const bool bump = (bsp.texinfos[face.texinfo].flags & kSurfBumpLight) != 0;
+    if (!face_has_lightmap(bsp, face) || (kind != 0 && !(bump && r.same_frame))) {
+        return std::nullopt;
+    }
+    const std::size_t styles = face_styles(face);
+    const auto slot = static_cast<std::size_t>(
+        std::find(face.styles.begin(), face.styles.begin() + static_cast<std::ptrdiff_t>(styles), style) -
+        face.styles.begin());
+    std::array<float, 3> out{};
+    if (slot == styles) {
+        return out;
+    }
+    const auto w = static_cast<std::size_t>(face.lightmap_size[0] + 1);
+    const auto h = static_cast<std::size_t>(face.lightmap_size[1] + 1);
+    const std::byte* src = bsp.lighting.data() + face.light_offset + (slot * (bump ? 4 : 1) + kind) * w * h * 4;
+    const auto x = std::min(static_cast<std::size_t>(r.s), w - 1), y = std::min(static_cast<std::size_t>(r.t), h - 1);
+    const float fx = r.s - static_cast<float>(x), fy = r.t - static_cast<float>(y);
+    for (std::size_t c = 0; c < 4; ++c) {
+        const float weight = ((c & 1) ? fx : 1.0f - fx) * ((c >> 1) ? fy : 1.0f - fy);
+        const auto rgb = formats::decode_rgbe(
+            src + (std::min(y + (c >> 1), h - 1) * w + std::min(x + (c & 1), w - 1)) * 4);
+        for (std::size_t k = 0; k < 3; ++k) {
+            out[k] += rgb[k] * weight;
+        }
+    }
+    return out;
 }
 
 // Per-vertex normals of a face mesh: its triangles' normals summed and
@@ -598,7 +635,7 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
                 out.styles[k] = face.styles[k];
             }
             // Bump-lit faces store four lightmaps per style: flat, then the three directions.
-            const float block = static_cast<float>(face.lightmap_size[0] + 2) * inv_w;
+            const float block = static_cast<float>(face.lightmap_size[0] + 3) * inv_w;
             const bool bump = (bsp.texinfos[face.texinfo].flags & kSurfBumpLight) != 0;
             out.style_step = bump ? 4.0f * block : block;
             out.bump_step = bump ? block : 0.0f;
@@ -1248,6 +1285,7 @@ void WorldRenderer::draw_broken_glass(rhi::CommandList& cmd, BrokenGlass& glass)
         std::memcpy(pc.mvp, pass_.view_projection.data(), sizeof(pc.mvp));
         pc.light_scale = settings.light_scale;
         pc.flags = kTranslucent | kShattered | (settings.fullbright ? kUnlit : 0) |
+                   (settings.smooth_lightmaps ? kSmoothLight : 0) |
                    (envmap && settings.envmaps
                         ? kEnvmap | (static_cast<std::uint32_t>(RenderMaterial::EnvmapMask::Texture) << kEnvmapMaskShift)
                         : 0);
@@ -1536,26 +1574,30 @@ void WorldRenderer::build_lightmap_atlas(const BspFile& bsp, std::vector<std::ar
         // Bump-lit faces: four blocks per style (flat, then the three directions).
         const bool bump = (bsp.texinfos[face.texinfo].flags & kSurfBumpLight) != 0;
         const auto blocks = static_cast<std::uint32_t>(face_styles(face)) * (bump ? 4 : 1);
-        const auto w = static_cast<std::uint32_t>(face.lightmap_size[0] + 1) * blocks + (blocks - 1);
-        const auto h = static_cast<std::uint32_t>(face.lightmap_size[1] + 1);
+        // Each block has a ring of one luxel round it, which keeps it apart
+        // from its neighbours and gives the smooth lighting's filter what
+        // lies past its edges (docs/RENDERING.md#smooth-lighting).
+        const auto w = static_cast<std::uint32_t>(face.lightmap_size[0] + 3) * blocks;
+        const auto h = static_cast<std::uint32_t>(face.lightmap_size[1] + 3);
         rects.push_back({f, w, h});
-        area += std::uint64_t{w + 1} * (h + 1);
+        area += std::uint64_t{w} * h;
     }
     std::sort(rects.begin(), rects.end(), [](const Rect& a, const Rect& b) { return a.h > b.h; });
 
     const std::uint32_t width = area > 1500u * 1500u ? 4096 : 2048;
-    // Shelf packing with a 1-luxel gap; a 2x2 white block for faces that
-    // take no light comes first, then a 2x2 black one for those given none.
-    std::uint32_t x = 6, y = 0, shelf = 2;
+    // Shelf packing; a 4x4 white block for faces that take no light comes
+    // first, then a 4x4 black one for those given none, read at their middles
+    // (the smooth lighting's filter spans four luxels).
+    std::uint32_t x = 8, y = 0, shelf = 4;
     std::vector<std::array<std::uint32_t, 2>> placed(rects.size());
     for (std::size_t i = 0; i < rects.size(); ++i) {
         if (x + rects[i].w > width) {
             x = 0;
-            y += shelf + 1;
+            y += shelf;
             shelf = 0;
         }
         placed[i] = {x, y};
-        x += rects[i].w + 1;
+        x += rects[i].w;
         shelf = std::max(shelf, rects[i].h);
     }
     const std::uint32_t height = std::max<std::uint32_t>(4, (y + shelf + 4) & ~3u);
@@ -1564,42 +1606,60 @@ void WorldRenderer::build_lightmap_atlas(const BspFile& bsp, std::vector<std::ar
 
     std::vector<std::uint16_t> pixels(std::size_t{width} * height * 4, 0);
     const std::uint16_t one = to_half(1.0f);
-    for (std::uint32_t py = 0; py < 2; ++py) {
-        for (std::uint32_t px = 0; px < 2; ++px) {
+    for (std::uint32_t py = 0; py < 4; ++py) {
+        for (std::uint32_t px = 0; px < 4; ++px) {
             const std::size_t o = (std::size_t{py} * width + px) * 4;
             pixels[o] = pixels[o + 1] = pixels[o + 2] = pixels[o + 3] = one;
         }
     }
-    white_luxel_ = {1.0f, 1.0f};
-    for (std::uint32_t py = 0; py < 2; ++py) {
-        for (std::uint32_t px = 3; px < 5; ++px) {
+    white_luxel_ = {2.0f, 2.0f};
+    for (std::uint32_t py = 0; py < 4; ++py) {
+        for (std::uint32_t px = 4; px < 8; ++px) {
             pixels[(std::size_t{py} * width + px) * 4 + 3] = one; // Black, opaque.
         }
     }
-    black_luxel_ = {4.0f, 1.0f};
+    black_luxel_ = {6.0f, 2.0f};
 
-    for (std::size_t i = 0; i < rects.size(); ++i) {
+    // Each face's blocks and their rings, every face writing only its own rect.
+    const auto rings = formats::lightmap_ring_sources(bsp);
+    core::JobPool::shared().parallel_for(rects.size(), [&](std::size_t i) {
         const BspFace& face = bsp.faces[rects[i].face];
-        offsets[rects[i].face] = {static_cast<float>(placed[i][0]), static_cast<float>(placed[i][1])};
-        const auto lw = static_cast<std::uint32_t>(face.lightmap_size[0] + 1);
-        const std::size_t luxels = std::size_t{lw} * rects[i].h;
+        offsets[rects[i].face] = {static_cast<float>(placed[i][0] + 1), static_cast<float>(placed[i][1] + 1)};
+        const auto lw = static_cast<std::size_t>(face.lightmap_size[0] + 1);
+        const auto lh = static_cast<std::size_t>(face.lightmap_size[1] + 1);
+        const std::size_t stride = lw + 2;
         const bool bump = (bsp.texinfos[face.texinfo].flags & kSurfBumpLight) != 0;
+        const std::size_t kinds = bump ? 4 : 1;
+        std::vector<std::array<float, 3>> block(stride * (lh + 2));
+        std::vector<std::uint8_t> known(block.size());
         // The file holds the blocks in the same order: per style, flat then the three directions.
-        for (std::size_t k = 0; k < face_styles(face) * (bump ? 4 : 1); ++k) {
-            const std::byte* src = bsp.lighting.data() + face.light_offset + k * luxels * 4;
-            const std::uint32_t x0 = placed[i][0] + static_cast<std::uint32_t>(k) * (lw + 1);
-            for (std::uint32_t ly = 0; ly < rects[i].h; ++ly) {
-                for (std::uint32_t lx = 0; lx < lw; ++lx) {
-                    const auto rgb = formats::decode_rgbe(src + (std::size_t{ly} * lw + lx) * 4);
-                    const std::size_t o = ((std::size_t{placed[i][1]} + ly) * width + x0 + lx) * 4;
-                    pixels[o] = to_half(rgb[0]);
-                    pixels[o + 1] = to_half(rgb[1]);
-                    pixels[o + 2] = to_half(rgb[2]);
+        for (std::size_t k = 0; k < face_styles(face) * kinds; ++k) {
+            const std::byte* src = bsp.lighting.data() + face.light_offset + k * lw * lh * 4;
+            std::fill(known.begin(), known.end(), std::uint8_t{0});
+            for (std::size_t ly = 0; ly < lh; ++ly) {
+                for (std::size_t lx = 0; lx < lw; ++lx) {
+                    block[(ly + 1) * stride + lx + 1] = formats::decode_rgbe(src + (ly * lw + lx) * 4);
+                }
+            }
+            for (const auto& r : rings[rects[i].face]) {
+                if (const auto luxel = ring_luxel(bsp, r, face.styles[k / kinds], k % kinds)) {
+                    const std::size_t at = static_cast<std::size_t>(r.y + 1) * stride + static_cast<std::size_t>(r.x + 1);
+                    block[at] = *luxel;
+                    known[at] = 1;
+                }
+            }
+            formats::extend_lightmap_ring(block, known, lw, lh);
+            for (std::size_t y = 0; y < lh + 2; ++y) {
+                std::size_t o = ((placed[i][1] + y) * width + placed[i][0] + k * stride) * 4;
+                for (std::size_t x = 0; x < stride; ++x, o += 4) {
+                    for (std::size_t c = 0; c < 3; ++c) {
+                        pixels[o + c] = to_half(block[y * stride + x][c]);
+                    }
                     pixels[o + 3] = one;
                 }
             }
         }
-    }
+    });
     const std::span<const std::byte> mip = std::as_bytes(std::span(pixels));
     lightmap_ = device_.create_texture({width, height, 1, rhi::Format::RGBA16_Float}, std::span(&mip, 1));
 }
@@ -1715,6 +1775,7 @@ void WorldRenderer::draw_batch(rhi::CommandList& cmd, const Batch& batch, const 
     pc.light_scale = settings.light_scale;
     pc.alpha_ref = m.alpha_ref;
     pc.flags = (m.alpha_test ? kAlphaTest : 0) | (m.blend_layers ? kBlendLayers : 0) |
+               (settings.smooth_lightmaps ? kSmoothLight : 0) |
                ((m.unlit || settings.fullbright) ? kUnlit : 0) | (m.self_illum ? kSelfIllum : 0) |
                ((m.translucent || batch.decal) ? kTranslucent : 0) | ((batch.decal && m.modulate) ? kModulate : 0) |
                (m.multiply_layers ? kMultiplyLayers : 0) | ((m.additive && !batch.decal) ? kAdditive : 0) |

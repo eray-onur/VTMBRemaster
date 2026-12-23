@@ -175,7 +175,7 @@ using namespace openbl;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off]\n"
+    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--smooth-lighting on|off]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -323,6 +323,7 @@ struct Options {
     std::optional<bool> puddles;         // --puddles on|off: puddles, likewise.
     std::optional<bool> lamp_shadows;    // --lamp-shadows on|off: lamp shadows, likewise.
     std::optional<bool> skin;            // --skin on|off: skin and eyes shading, likewise.
+    std::optional<bool> smooth_lighting; // --smooth-lighting on|off: smooth lighting, likewise.
     bool hud = true; // false: --no-hud.
     bool dialogue_npc_lines = false; // --dialogue-npc-lines: always show the NPC's line (the original's option).
     std::optional<std::string> sheet; // --sheet [sheet|info|quests]: open the character screen at that tab.
@@ -615,6 +616,8 @@ Options parse_args(int argc, char** argv) {
             o.lamp_shadows = next() != "off";
         } else if (a == "--skin") {
             o.skin = next() != "off";
+        } else if (a == "--smooth-lighting") {
+            o.smooth_lighting = next() != "off";
         } else if (a == "--enhanced-water") {
             o.enhanced_water = next() != "off";
         } else {
@@ -3281,6 +3284,7 @@ public:
         record_.puddles = options_ && options_->puddles;
         record_.lamp_shadows = options_ && options_->lamp_shadows;
         record_.skin = options_ && options_->skin_shading;
+        record_.smooth_lighting = options_ && options_->smooth_lighting;
         // Bach's holy light: while it blinds the player, the cone of rays
         // moves on by the world's clock (stopping with it), once per drawn
         // frame (CGodLight::Update; docs/scripting/bach.md#on-the-players-screen).
@@ -3881,6 +3885,7 @@ public:
             characters_->draw_shadow_textures(cmd, shadow_settings);
         }
         lap("draw: shadow textures");
+        settings_.smooth_lightmaps = r.smooth_lighting;
         // Monitor pictures first: each camera's view into its monitor's render
         // target, without monitor screens (a target is never drawn while sampled).
         // Each picks its models' levels of detail from its own camera, as the
@@ -4678,6 +4683,7 @@ private:
         bool puddles = false;         // The options' Puddles (OpenBL's).
         bool lamp_shadows = false;    // The options' Lamp Shadows (OpenBL's).
         bool skin = false;            // The options' Skin and Eyes (OpenBL's).
+        bool smooth_lighting = false; // The options' Smooth Lighting (OpenBL's).
         float wet = 0;                // How wet the ground is, 0..1 (update_rain).
         // Enhanced rain's (update_rain).
         struct Rain {
@@ -16020,6 +16026,9 @@ int run(const Options& options) {
                                                                     settings.lamp_shadows;
                     drawn.skin_shading = options.skin ? *options.skin
                                                       : !(options.screenshot || options.shots) && settings.skin_shading;
+                    drawn.smooth_lighting = options.smooth_lighting ? *options.smooth_lighting
+                                                                    : !(options.screenshot || options.shots) &&
+                                                                          settings.smooth_lighting;
                     scene->set_options(drawn);
                 }
                 if (map_frame) {

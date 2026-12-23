@@ -108,6 +108,10 @@ struct Settings {
     // and eyes that catch the light (saved as mat_skin_shading;
     // docs/RENDERING.md#skin-and-eyes).
     bool skin_shading = true;
+    // OpenBL's: the light baked into the maps' surfaces filtered by a
+    // smoother curve, so shadows' edges lose their steps (saved as
+    // mat_smooth_lightmaps; docs/RENDERING.md#smooth-lighting).
+    bool smooth_lighting = true;
     float gamma = 1.5f;            // 1..3.
     float particles = 1.0f;        // 0.2..1: Min..Normal (particle_scale).
     // Gameplay.

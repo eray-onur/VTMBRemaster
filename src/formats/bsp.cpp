@@ -803,7 +803,13 @@ bool marked_luxel(const std::byte* luxel) {
                b = std::to_integer<unsigned>(luxel[2]);
     const int exponent = static_cast<std::int8_t>(luxel[3]);
     // 159/0/0 at exponent 4 is 2544, at 5 5088; nothing lit is so red or so bright.
-    return exponent >= 3 && r >= 100 && g <= 2 && b <= 2;
+    if (exponent >= 3 && r >= 100 && g <= 2 && b <= 2) {
+        return true;
+    }
+    // The first with more light added to it: over the maps, the red's excess
+    // piles up from 2480 to 2660, warm and cool light either side of 2544.
+    const float excess = std::ldexp(static_cast<float>(r) - static_cast<float>(std::max(g, b)), exponent);
+    return excess >= 2460.0f && excess <= 2680.0f;
 }
 
 std::size_t repair_marked_luxels(BspFile& bsp) {

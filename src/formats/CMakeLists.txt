@@ -13,6 +13,7 @@ add_library(openbl_formats
     image_read.cpp
     image_write.cpp
     keyvalues.cpp
+    lightmap_ring.cpp
     lip.cpp
     localization.cpp
     mdl.cpp

@@ -99,6 +99,9 @@ struct WorldDrawSettings {
     // OpenBL's lamp shadows (render/lamp_shadows.hpp): LampShadows::rows()
     // for the lamps casting now; null: none.
     const std::array<float, 4 * 9 * 4>* lamp_shadows = nullptr;
+    // OpenBL's: the lightmaps filtered by a cubic B-spline in place of
+    // bilinear (docs/RENDERING.md#smooth-lighting).
+    bool smooth_lightmaps = false;
 };
 
 // A horizontal water surface: the water faces at one height. As in the

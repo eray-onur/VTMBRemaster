@@ -425,6 +425,9 @@ TEST_CASE("BSP: luxels the compiler marked take their neighbours' light") {
     const std::byte bright[4] = {std::byte{30}, std::byte{120}, std::byte{147}, std::byte{1}};
     CHECK_FALSE(marked_luxel(red_light));
     CHECK_FALSE(marked_luxel(bright));
+    // One with real light added: 2544 over (96, 80, 64).
+    const std::byte lit_marker[4] = {std::byte{165}, std::byte{5}, std::byte{4}, std::byte{4}};
+    CHECK(marked_luxel(lit_marker));
 
     CHECK(repair_marked_luxels(bsp) == 3);
     CHECK(marked_luxel(bsp.lighting.data() + 0)); // Outside every face.

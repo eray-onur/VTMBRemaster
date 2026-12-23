@@ -39,6 +39,7 @@ static const uint kDetail = 8192; // $detail, at the untransformed coordinates t
 // and 0.3 of full light ($unlitfactor's default, 0.3), on encoded values;
 // its alpha times the crack's.
 static const uint kShattered = 32768;
+static const uint kSmoothLight = 65536; // OpenBL's: the lightmap filtered by a cubic B-spline.
 
 struct VSInput {
     [[vk::location(0)]] float3 position : POSITION;
@@ -250,6 +251,38 @@ float3 lamp_shadowed(float3 world, float3 n, float3 light) {
     return lerp(light * (1.0 - share), max(light - blocked, light * 0.1), 0.5);
 }
 
+// Where to read the lightmap for a pixel at `lm` (texels, a luxel's centre
+// at a whole number) and how much each read counts: once, there, as the
+// original; or OpenBL's smooth lighting (docs/RENDERING.md#smooth-lighting):
+// a cubic B-spline over the 4 x 4 luxels round it, as four reads placed
+// between luxels so that the bilinear filtering does the rest. Offsets from
+// `lm`, in texels.
+struct LightmapReads {
+    float2 at[4];
+    float weight[4];
+};
+LightmapReads lightmap_reads(float2 lm, bool cubic) {
+    LightmapReads r;
+    const float2 base = floor(lm);
+    const float2 f = lm - base;
+    const float2 g = 1.0 - f;
+    const float2 w0 = g * g * g / 6.0;
+    const float2 w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0;
+    const float2 w3 = f * f * f / 6.0;
+    const float2 w2 = 1.0 - w0 - w1 - w3;
+    const float2 low = w0 + w1, high = w2 + w3;
+    const float2 at_low = w1 / low - 1.0 - f, at_high = w3 / high + 1.0 - f;
+    r.at[0] = cubic ? at_low : float2(0, 0);
+    r.at[1] = float2(at_high.x, at_low.y);
+    r.at[2] = float2(at_low.x, at_high.y);
+    r.at[3] = at_high;
+    r.weight[0] = cubic ? low.x * low.y : 1.0;
+    r.weight[1] = cubic ? high.x * low.y : 0.0;
+    r.weight[2] = cubic ? low.x * high.y : 0.0;
+    r.weight[3] = cubic ? high.x * high.y : 0.0;
+    return r;
+}
+
 // The original's bump basis (lightmappedgeneric_ps20): three directions in
 // tangent space, one per directional lightmap.
 static const float3 kBumpBasis[3] = {
@@ -365,6 +398,12 @@ float4 ps_colour(VSOutput input) {
         lightmap.GetDimensions(lightmap_size.x, lightmap_size.y);
         const float2 lm = input.lightmap_uv * lightmap_size - 0.5;
         const float2 lm_dx = ddx(lm), lm_dy = ddy(lm);
+        // The reads step from luxel to luxel, so the filtering is given the
+        // coordinates' own derivatives.
+        const float2 uv_dx = lm_dx / lightmap_size, uv_dy = lm_dy / lightmap_size;
+        const bool cubic = (pc.flags & kSmoothLight) != 0;
+        const LightmapReads reads = lightmap_reads(lm, cubic);
+        const uint read_count = cubic ? 4 : 1;
         const float3 world_dx = ddx(input.world), world_dy = ddy(input.world);
         const bool dynamic_lights = style_values[kDynamicLights].w > 0.0;
         if ((pc.flags & kBump) && input.bump_step > 0.0) {
@@ -385,9 +424,14 @@ float4 ps_colour(VSOutput input) {
                 if (style < 64) {
                     const float value = style_value(style);
                     const float2 uv = input.lightmap_uv + float2(input.style_step * k, 0);
-                    flat_light += lightmap.Sample(texture_sampler, uv).rgb * value;
-                    [unroll] for (uint b = 0; b < 3; ++b) {
-                        direction[b] += lightmap.Sample(texture_sampler, uv + float2(input.bump_step * (b + 1), 0)).rgb * value;
+                    for (uint q = 0; q < read_count; ++q) {
+                        const float2 at = uv + reads.at[q] / lightmap_size;
+                        const float share = value * reads.weight[q];
+                        flat_light += lightmap.SampleGrad(texture_sampler, at, uv_dx, uv_dy).rgb * share;
+                        [unroll] for (uint b = 0; b < 3; ++b) {
+                            direction[b] += lightmap.SampleGrad(texture_sampler, at + float2(input.bump_step * (b + 1), 0),
+                                                                uv_dx, uv_dy).rgb * share;
+                        }
                     }
                 }
             }
@@ -424,7 +468,11 @@ float4 ps_colour(VSOutput input) {
                 const uint style = input.styles[k];
                 if (style < 64) {
                     const float2 uv = input.lightmap_uv + float2(input.style_step * k, 0);
-                    light += lightmap.Sample(texture_sampler, uv).rgb * style_value(style);
+                    const float value = style_value(style);
+                    for (uint q = 0; q < read_count; ++q) {
+                        light += lightmap.SampleGrad(texture_sampler, uv + reads.at[q] / lightmap_size, uv_dx, uv_dy).rgb *
+                                 (value * reads.weight[q]);
+                    }
                 }
             }
             // The dynamic lights, on the luxels before the night vision and

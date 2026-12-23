@@ -455,6 +455,7 @@ Beyond the original, for frame rate, picture and controls; listed 2026-12-13, al
 - [x] Puddles: on flat, hard wet ground, from a noise fixed in the world that spreads as it gets wetter, mirroring sharply and darker, the rain's drops' rings bending what they mirror; an option on the Visual page ([RENDERING.md](RENDERING.md#puddles))
 - [x] Lamp shadows: the four lamps nearest the player have props cast shadows onto the world where the bake left them unshadowed (it blocked light with brushes only); an option on the Visual page ([RENDERING.md](RENDERING.md#lamp-shadows))
 - [x] Skin and eyes: characters' skin lit at each pixel, reddened round its shadows' edge, with a sheen; eyes with highlights and a catchlight; an option on the Visual page ([RENDERING.md](RENDERING.md#skin-and-eyes))
+- [x] Smooth lighting: the world's lightmaps filtered by a cubic B-spline in place of bilinear, across the faces a floor or wall is split into, so shadows' edges lose their steps; an option on the Visual page ([RENDERING.md](RENDERING.md#smooth-lighting))
 - [x] Sounds lowered under a conversation's lines, at the engine's own ducking values, an option on the Audio page ([AUDIO.md](AUDIO.md#occlusion))
 - [x] 3D sound: the original's four-speaker split (its hidden `snd_surround`) on quad, 5.1 and 7.1 devices, the rear pair kept apart through the DSP, and on two speakers sounds behind muffled a little, an option on the Audio page ([AUDIO.md](AUDIO.md#surround))
 

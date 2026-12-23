@@ -39,7 +39,7 @@ The original works in **gamma space**: colours from textures are used as stored,
 
 ### Marked luxels
 
-The maps' lightmaps hold luxels that are no light at all: pure red, ten or twenty times full brightness (255 × 10 or × 20 in the lump's units: `159 0 0` at exponent 4 or 5, a few with a little light added). `sp_tutorial_1` has about 4,600 of them in 491 faces. They sit where the compiler had no place to take a sample, mostly a face's corner that runs into another brush: the end of a window sill, the foot of a pilaster.
+The maps' lightmaps hold luxels that are no light at all: pure red, ten or twenty times full brightness (255 × 10 or × 20 in the lump's units: `159 0 0` at exponent 4 or 5; about 2,500 over all the maps have some real light added, so their red stands about 2,544 over the other colours). `sp_tutorial_1` has about 4,600 of them in 491 faces. They sit where the compiler had no place to take a sample, mostly a face's corner that runs into another brush: the end of a window sill, the foot of a pilaster.
 
 - **What they looked like.** Drawn as light, each is a patch of saturated red a luxel wide, fading into the face: red corners under every window of the tutorial's alley.
 - **The original shows none.** Footage of the same building (`1_Prologue part 1.mp4`, 336 s) has the sills dark like the wall about them. How its engine comes to that was not found: `engine.dll` holds no such constant, and the lightmap builder was not read to the end.
@@ -570,6 +570,22 @@ Capture runs (`--screenshot`, `--shots`) draw without them unless given `--lamp-
 Capture runs (`--screenshot`, `--shots`) draw without it unless given `--skin on`; `--skin off` turns it off for any run.
 
 **Checked:** Doris in `sm_diner_1` and Mercurio in `sm_apartment_1`, in conversation (`--walk --talk NAME`): faces a little warmer, with a soft sheen on the forehead and nose; Mercurio's open eye holds a catchlight. With the red edge and the sheen at nothing, Doris's face matched the vertex lighting (mean red 104 against 105). A first version wrapped each light past the edge (red 0.55, green 0.25, blue 0.18), lighting the whole face: it came out orange and too bright where the diner's lights fall across faces at grazing angles. The patrons' brown top took some of the body shading (hence the body's 60%).
+
+## Smooth lighting
+
+*OpenBL's:* with the Visual page's Smooth Lighting on (the default, saved as `mat_smooth_lightmaps`), the world's lightmaps are filtered by a cubic B-spline over the 4 × 4 luxels round each pixel. The original's are filtered bilinearly over 2 × 2, so a shadow's edge or a lamp's pool shows its luxels (16 units each on most faces) as steps and creases. Code: `lightmap_reads` in `shaders/world.hlsl`, `formats/lightmap_ring.hpp` and `WorldRenderer::build_lightmap_atlas`.
+
+- **The filter.** Four bilinear reads placed between luxels, in place of one, for each style's lightmap and each of a bump-lit face's three directions. A B-spline softens as well as smooths: a light or dark spot one luxel wide keeps 4/9 of its strength at its middle.
+- **Past a lightmap's edge.** The map's compiler splits floors and walls into many faces, each with its own lightmap, and the filter reads one luxel past the edge. So each lightmap in the atlas has a ring of one luxel round it:
+  - From the face that goes on there, if one does: in the same plane, of the same brush model, its outline touching this one's. Its lightmap is read at the ring luxel's place, between luxels where the two grids do not line up. A style it does not have is black; its directions are taken only where the two textures lie the same way.
+  - Else in a straight line from the two luxels inside it, so that the filter passes through the edge luxels, as bilinear filtering does. Displacements have only this.
+- **What it leaves alone.** Props and characters (lit from samples, not lightmaps) and the [dynamic lights](#dynamic-lights), which are still blended from luxel to luxel.
+
+Off, the ring is never read and the picture is the original's filtering. Capture runs (`--screenshot`, `--shots`) draw without it unless given `--smooth-lighting on`; `--smooth-lighting off` turns it off for any run.
+
+**Checked:** `la_museum_1` (`--pos -500 -568 -224 --angles 0 180`): the crease where a cupboard lamp's light ends on the wall comes out as a soft falloff, and the lamp's pool round. `sp_tutorial_1` (`--pos -828 -122 50 --angles -60 0`): a post's shadow on the ground loses its diamonds. The amplified differences in `hw_hub_1`, `sm_pier_1`, `ch_temple_2` (bump-lit) and `sm_oceanhouse_1` run on across the faces' splits without a seam. Lamps' small bright pools come out a little dimmer at their middles. With the option off, `sm_diner_1`, `sm_warehouse_1` and `sm_pier_1` match the atlas without rings (at most 5 of 255 apart). The filter first turned a tutorial window sill all red: that found the [marked luxels](#marked-luxels) with light added to them, which had shown there faintly before.
+
+Test: `tests/test_lightmap_ring.cpp`.
 
 ## Dynamic lights
 
