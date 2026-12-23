@@ -175,6 +175,14 @@ void Bindings::run(std::string_view text, Settings* settings) {
                 s.dialogue_ducking = on;
             } else if (w[0] == "snd_3d") {
                 s.sound_3d = on;
+            } else if (w[0] == "snd_room_reverb") {
+                s.room_reverb = on;
+            } else if (w[0] == "snd_distance_effects") {
+                s.distance_effects = on;
+            } else if (w[0] == "snd_even_voices") {
+                s.even_voices = on;
+            } else if (w[0] == "snd_headphones") {
+                s.headphones = on;
             } else if (w[0] == "vdiscipline_allow_renewables") {
                 s.auto_renew_disciplines = on;
             } else if (w[0] == "damage_floaters") {
@@ -264,6 +272,10 @@ std::string config_text(const Bindings& bindings, const Settings& s) {
     cvar("mat_smooth_lightmaps", s.smooth_lighting ? "1" : "0");
     cvar("snd_duck_dialogue", s.dialogue_ducking ? "1" : "0");
     cvar("snd_3d", s.sound_3d ? "1" : "0");
+    cvar("snd_room_reverb", s.room_reverb ? "1" : "0");
+    cvar("snd_distance_effects", s.distance_effects ? "1" : "0");
+    cvar("snd_even_voices", s.even_voices ? "1" : "0");
+    cvar("snd_headphones", s.headphones ? "1" : "0");
     return out;
 }
 

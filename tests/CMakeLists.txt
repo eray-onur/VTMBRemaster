@@ -63,6 +63,7 @@ add_executable(openbl_tests
     test_sim.cpp
     test_sound.cpp
     test_dsp.cpp
+    test_room_audio.cpp
     test_vpk.cpp
     test_rats.cpp
     test_followers.cpp

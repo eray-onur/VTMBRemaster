@@ -176,7 +176,7 @@ namespace {
 
 constexpr const char* kUsage =
     "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--smooth-lighting on|off]\n"
-    "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
+    "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
 
@@ -298,6 +298,7 @@ struct Options {
     bool prop_fade = true; // --no-prop-fade: static props never fade with distance.
     bool characters = true;
     std::optional<std::filesystem::path> screenshot;
+    std::optional<std::filesystem::path> record_audio; // The mix, as raw 32-bit floats, 44.1 kHz stereo.
     std::optional<std::filesystem::path> shots;     // Shot list: "name x y z pitch yaw" per line.
     std::filesystem::path shots_dir = ".";
     int frames = 0; // With --screenshot: frames to render before capturing.
@@ -545,6 +546,8 @@ Options parse_args(int argc, char** argv) {
             o.characters = false;
         } else if (a == "--screenshot") {
             o.screenshot = next();
+        } else if (a == "--record-audio") {
+            o.record_audio = next();
         } else if (a == "--shots") {
             o.shots = next();
         } else if (a == "--out") {
@@ -12715,6 +12718,21 @@ int run(const Options& options) {
         std::unique_ptr<ui::Inventory> inventory; // I.
         bool inventory_open = options.inventory;
         audio::Mixer mixer;
+        // --record-audio: the whole run's mix, written as it ends.
+        struct Recording {
+            audio::Mixer& mixer;
+            const std::optional<std::filesystem::path>& to;
+            ~Recording() {
+                if (to) {
+                    const std::vector<float> mix = mixer.take_recording();
+                    std::ofstream(*to, std::ios::binary)
+                        .write(reinterpret_cast<const char*>(mix.data()), static_cast<std::streamsize>(mix.size() * sizeof(float)));
+                }
+            }
+        } recording{mixer, options.record_audio};
+        if (options.record_audio) {
+            mixer.record();
+        }
         std::cout << "audio: " << (mixer.has_device() ? "playing on the default device" : "no device, silent") << "\n";
         // The interface's sounds: flat, at full volume (the character
         // screen's, client.dll 0x1017c680: volume 1, no falloff).
@@ -12761,7 +12779,7 @@ int run(const Options& options) {
             // Read and decoded as the line is given, so that nothing stalls
             // when it starts: the sound (none: the line has no voice), its
             // file, its lip-sync and choreography.
-            std::optional<formats::AudioClip> clip;
+            std::shared_future<std::shared_ptr<const formats::AudioClip>> clip; // Decoded on a thread: it is said once that is done.
             std::string path;
             VoiceLine line;
             sim::EntityId npc = sim::kNoEntity;
@@ -13093,6 +13111,12 @@ int run(const Options& options) {
             mixer.set_high_quality(settings.high_quality_audio);   // OpenBL's: the sinc resampling.
             mixer.set_ducking(settings.dialogue_ducking);          // OpenBL's: ducking under conversations.
             mixer.set_3d(settings.sound_3d);                       // OpenBL's: surround, rear cue.
+            mixer.set_headphones(settings.headphones);             // OpenBL's: two ears.
+            if (world_sounds) {
+                world_sounds->set_room_reverb(settings.room_reverb); // OpenBL's, these three.
+                world_sounds->set_distance_effects(settings.distance_effects);
+                world_sounds->set_even_voices(settings.even_voices);
+            }
             if (dialogue_box) {
                 dialogue_box->show_npc_line = options.dialogue_npc_lines || settings.subtitles;
             }
@@ -15105,7 +15129,16 @@ int run(const Options& options) {
                 for (const std::string& path : talk->voice_files()) {
                     if (const auto data = gfs->read(path)) {
                         try {
-                            next.clip = formats::decode_mp3(*data);
+                            next.clip = std::async(std::launch::async,
+                                                   [bytes = *data, path, sounds = world_sounds.get()]()
+                                                       -> std::shared_ptr<const formats::AudioClip> {
+                                                       formats::AudioClip clip = formats::decode_mp3(bytes);
+                                                       if (sounds) {
+                                                           clip = sounds->evened(std::move(clip), path);
+                                                       }
+                                                       return std::make_shared<const formats::AudioClip>(std::move(clip));
+                                                   })
+                                            .share();
                         } catch (const std::exception& e) {
                             std::cout << path << ": " << e.what() << std::endl;
                         }
@@ -15145,13 +15178,23 @@ int run(const Options& options) {
                 mixer.stop(voice);
                 voice = 0;
             }
-            if (pending_voice && static_cast<float>(scene_clock) >= pending_voice->at && session) {
+            if (pending_voice && static_cast<float>(scene_clock) >= pending_voice->at && session &&
+                (!pending_voice->clip.valid() ||
+                 pending_voice->clip.wait_for(std::chrono::seconds(0)) == std::future_status::ready)) {
                 // Its time has come, whether or not the conversation still runs.
                 PendingVoice due = std::move(*pending_voice);
                 pending_voice.reset();
                 if (!due.path.empty()) {
-                    if (due.clip) {
-                        voice = mixer.play(*due.clip);
+                    std::shared_ptr<const formats::AudioClip> clip;
+                    try {
+                        clip = due.clip.valid() ? due.clip.get() : nullptr;
+                    } catch (const std::exception& e) {
+                        std::cout << due.path << ": " << e.what() << std::endl;
+                    }
+                    if (clip) {
+                        audio::Mixer::Voice said;
+                        said.echo = settings.room_reverb ? 0.5f : 0.0f; // As near as a talk is (OpenBL's).
+                        voice = mixer.play(std::move(clip), said);
                         mixer.set_ducker(voice); // The other sounds lowered under it (OpenBL's).
                     }
                     std::cout << "voice " << due.path << (voice ? "" : " (not played)") << std::endl;

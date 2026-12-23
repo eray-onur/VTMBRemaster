@@ -516,6 +516,10 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     s.smooth_lighting = false;
     s.dialogue_ducking = false;
     s.sound_3d = false;
+    s.room_reverb = false;
+    s.distance_effects = false;
+    s.even_voices = false;
+    s.headphones = true;
     const std::string text = game::config_text(b, s);
     CHECK(text.find("unbindall") != std::string::npos);
     CHECK(text.find("bind \"w\" \"+jump\"") != std::string::npos);
@@ -583,6 +587,20 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     CHECK(game::Settings{}.smooth_lighting);
     CHECK(text.find("snd_3d \"0\"") != std::string::npos);
     CHECK(game::Settings{}.sound_3d);
+    // Room reverb, distance effects and even voices (OpenBL's): on by
+    // default; headphones, off.
+    CHECK(text.find("snd_room_reverb \"0\"") != std::string::npos);
+    CHECK(text.find("snd_distance_effects \"0\"") != std::string::npos);
+    CHECK(text.find("snd_even_voices \"0\"") != std::string::npos);
+    CHECK(text.find("snd_headphones \"1\"") != std::string::npos);
+    CHECK_FALSE(read.room_reverb);
+    CHECK_FALSE(read.distance_effects);
+    CHECK_FALSE(read.even_voices);
+    CHECK(read.headphones);
+    CHECK(game::Settings{}.room_reverb);
+    CHECK(game::Settings{}.distance_effects);
+    CHECK(game::Settings{}.even_voices);
+    CHECK_FALSE(game::Settings{}.headphones);
     CHECK(game::frame_interval(game::Settings{}) == doctest::Approx(1.0 / 300.0));
     back.run("fps_max \"5000\"", &read);
     CHECK(game::frame_interval(read) == doctest::Approx(0.001));

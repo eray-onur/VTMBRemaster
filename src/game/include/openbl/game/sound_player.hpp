@@ -6,10 +6,13 @@
 
 #include "openbl/audio/mixer.hpp"
 #include "openbl/audio/spatial.hpp"
+#include "openbl/game/room_probe.hpp"
+#include "openbl/game/voice_levels.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 
 #include <array>
+#include <atomic>
 #include <future>
 #include <map>
 #include <memory>
@@ -88,6 +91,31 @@ inline float obscured_muffle(int traces) { return static_cast<float>(traces) / 5
 float room_share(const sim::World& world, const sim::Sound& sound, const Listener& listener,
                  std::optional<audio::RoomRange>& latched, const audio::Mixer::RoomMix& mix);
 
+// OpenBL's: how much the way to a sound `distance` units off muffles it
+// (Voice::muffle's scale; docs/AUDIO.md#distance): none within 256 units,
+// about 11 kHz's worth at 1,000, 0.7 at most.
+float distance_muffle(float distance);
+// OpenBL's: the share of a sound the room reverb is fed: more of a far one,
+// whose own way to the listener is weaker beside the room's. None for one
+// heard everywhere (music), marked dry, or music marked NoPause.
+float echo_share(const sim::World& world, const sim::Sound& sound, const Listener& listener);
+
+// OpenBL's: the pitch a sound's own movement gives it (docs/AUDIO.md#distance).
+// The listener's movement gives none: the camera's cuts and turns are no
+// travel through the air.
+class Doppler {
+public:
+    // Units a second: 343 m/s.
+    static constexpr float kSound = 13504.0f;
+    // A step of `dt` seconds with the sound at `at`: its pitch.
+    float update(const formats::Vec3& at, const formats::Vec3& listener, float dt);
+
+private:
+    bool known_ = false;
+    formats::Vec3 last_{};
+    float since_ = 0, target_ = 0, now_ = 0; // Speeds toward the listener, of sound's.
+};
+
 class SoundPlayer {
 public:
     SoundPlayer(audio::Mixer& mixer, const vfs::GameFileSystem& files) : mixer_(mixer), files_(files) {}
@@ -102,6 +130,17 @@ public:
     // plays.
     void update(const sim::World* world, const Listener& listener, bool paused, float dt = 0.0f);
     void stop_all();
+    // OpenBL's options: the room's reverb (Room Reverb), a sound's distance
+    // and movement (Distance Effects), the characters' voices brought to one
+    // level (Even Voice Levels; also for the conversation's own voice).
+    void set_room_reverb(bool on) { room_reverb_ = on; }
+    void set_distance_effects(bool on) { distance_effects_ = on; }
+    void set_even_voices(bool on);
+    // A character's line at `path` as Even Voice Levels has it (as it is,
+    // with that off). Safe from any thread.
+    formats::AudioClip evened(formats::AudioClip clip, const std::string& path);
+    // The room last measured.
+    const audio::RoomAcoustics& room() const { return room_; }
     // Sounds playing now.
     std::size_t playing() const { return playing_.size(); }
     // How far into the world's sound `id` its file has played (seconds);
@@ -126,8 +165,14 @@ private:
         bool traced = false;
         // The room range it latched when first placed (audio::room_range).
         std::optional<audio::RoomRange> room;
+        Doppler doppler;
     };
     double clock_ = 0.0; // Seconds of updates.
+    bool room_reverb_ = true, distance_effects_ = true;
+    std::atomic<bool> even_voices_{false};
+    RoomProbe probe_;
+    audio::RoomAcoustics room_;
+    VoiceLevels levels_{files_}; // Outlives clips_, whose threads ask it.
     sim::SoundId trace_turn_ = 0; // The last sound traced in its turn.
     SpatialPass spatial_;
     std::map<sim::SoundId, Playing> playing_;

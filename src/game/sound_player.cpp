@@ -1,5 +1,6 @@
 #include "openbl/game/sound_player.hpp"
 
+#include "openbl/audio/loudness.hpp"
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/mp3.hpp"
 #include "openbl/formats/path.hpp"
@@ -67,6 +68,65 @@ float room_share(const sim::World& world, const sim::Sound& sound, const Listene
         distance = std::sqrt(dx * dx + dy * dy + dz * dz);
     }
     return audio::room_share(*latched, distance);
+}
+
+namespace {
+
+// A sound with a place away from the listener: its distance.
+std::optional<float> placed_distance(const sim::World& world, const sim::Sound& sound, const Listener& listener) {
+    const sim::Player* player = world.player();
+    if ((player && sound.source == player->id()) || sound.soundlevel == 0) {
+        return std::nullopt;
+    }
+    const formats::Vec3 at = world.sound_position(sound);
+    return std::hypot(at[0] - listener.position[0], at[1] - listener.position[1], at[2] - listener.position[2]);
+}
+
+} // namespace
+
+float distance_muffle(float distance) {
+    constexpr float kNear = 256.0f, kFall = 2200.0f, kMost = 0.7f;
+    return distance <= kNear ? 0.0f : kMost * (1.0f - std::exp((kNear - distance) / kFall));
+}
+
+float echo_share(const sim::World& world, const sim::Sound& sound, const Listener& listener) {
+    if (sound.dry || sound.no_pause || sound.soundlevel == 0 || sound.path.starts_with('>')) {
+        return 0.0f;
+    }
+    // The player's own: as at arm's length.
+    const float distance = placed_distance(world, sound, listener).value_or(0.0f);
+    return 0.5f + 0.5f * std::min(distance / 800.0f, 1.0f);
+}
+
+float Doppler::update(const formats::Vec3& at, const formats::Vec3& listener, float dt) {
+    if (!known_) {
+        known_ = true;
+        last_ = at;
+        since_ = 0;
+        return 1.0f;
+    }
+    if (dt <= 0.0f) {
+        return 1.0f / (1.0f - now_);
+    }
+    // Over a twentieth of a second at least: the world moves in steps.
+    constexpr float kSpan = 0.05f, kEase = 0.1f;
+    constexpr float kFastest = 3000.0f; // Past it, it was put there.
+    constexpr float kLeast = 0.005f;    // Of sound's speed: nothing below it.
+    since_ += dt;
+    if (since_ >= kSpan) {
+        const formats::Vec3 v{(at[0] - last_[0]) / since_, (at[1] - last_[1]) / since_, (at[2] - last_[2]) / since_};
+        const formats::Vec3 d{listener[0] - at[0], listener[1] - at[1], listener[2] - at[2]};
+        const float far = std::hypot(d[0], d[1], d[2]);
+        target_ = 0.0f;
+        if (far > 1.0f && std::hypot(v[0], v[1], v[2]) < kFastest) {
+            const float toward = (v[0] * d[0] + v[1] * d[1] + v[2] * d[2]) / far / kSound;
+            target_ = std::fabs(toward) <= kLeast ? 0.0f : toward - std::copysign(kLeast, toward);
+        }
+        last_ = at;
+        since_ = 0.0f;
+    }
+    now_ += (target_ - now_) * (1.0f - std::exp(-dt / kEase));
+    return 1.0f / (1.0f - now_);
 }
 
 namespace {
@@ -148,6 +208,23 @@ void SoundPlayer::stop_all() {
     world_ = nullptr;
 }
 
+void SoundPlayer::set_even_voices(bool on) {
+    if (on == even_voices_) {
+        return;
+    }
+    even_voices_ = on;
+    // The lines decoded are decoded again as they are next asked for.
+    std::erase_if(clips_, [](const auto& entry) {
+        return VoiceLevels::is_line(entry.first) &&
+               entry.second.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    });
+}
+
+formats::AudioClip SoundPlayer::evened(formats::AudioClip clip, const std::string& path) {
+    const float db = even_voices_ ? levels_.decibels(path) : 0.0f;
+    return db == 0.0f ? std::move(clip) : audio::louder(clip, db);
+}
+
 SoundPlayer::Clip SoundPlayer::clip(const std::string& path, bool& pending) {
     const std::string key = formats::normalize_game_path(path);
     auto it = clips_.find(key);
@@ -156,10 +233,13 @@ SoundPlayer::Clip SoundPlayer::clip(const std::string& path, bool& pending) {
         std::shared_future<Clip> future;
         if (auto data = files_.read("sound/" + key)) {
             const bool mp3 = key.ends_with(".mp3");
-            future = std::async(std::launch::async, [data = std::move(*data), mp3, key]() -> Clip {
+            future = std::async(std::launch::async, [data = std::move(*data), mp3, key, levels = even_voices_ && VoiceLevels::is_line(key) ? &levels_ : nullptr]() -> Clip {
                          try {
-                             return std::make_shared<const formats::AudioClip>(mp3 ? formats::decode_mp3(data)
-                                                                                    : formats::decode_wav(data));
+                             formats::AudioClip c = mp3 ? formats::decode_mp3(data) : formats::decode_wav(data);
+                             if (const float db = levels ? levels->decibels(key) : 0.0f; db != 0.0f) {
+                                 c = audio::louder(c, db);
+                             }
+                             return std::make_shared<const formats::AudioClip>(std::move(c));
                          } catch (const formats::FormatError&) {
                              return nullptr;
                          }
@@ -277,8 +357,16 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
     }
     mixer_.set_paused(paused);
     if (!world) {
+        mixer_.set_room_reverb({});
         return;
     }
+    // The room round the listener (OpenBL's); it stays as it was while paused.
+    if (!room_reverb_) {
+        room_ = {};
+    } else if (dt > 0.0f) {
+        room_ = probe_.update(*world, listener.position);
+    }
+    mixer_.set_room_reverb(room_);
     // The spatial pass runs with the game (the client active).
     if (dt > 0.0f) {
         for (const SpatialPass::Change& c : spatial_.update(*world, listener, clock_)) {
@@ -340,11 +428,19 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
         p.muffle += (p.muffle_target - p.muffle) * std::min(dt / 0.25f, 1.0f);
         gains.left *= p.obscured;
         gains.right *= p.obscured;
+        const std::optional<float> distance = placed_distance(*world, sound, listener);
+        float pitch = sound.pitch, muffle = p.muffle;
+        if (distance && distance_effects_) {
+            muffle = 1.0f - (1.0f - muffle) * (1.0f - distance_muffle(*distance));
+            pitch *= p.doppler.update(world->sound_position(sound), listener.position, dt);
+        }
+        const float echo = room_reverb_ ? echo_share(*world, sound, listener) : 0.0f;
         if (p.handle) {
             mixer_.set_gains(p.handle, gains.left, gains.right);
-            mixer_.set_pitch(p.handle, sound.pitch);
+            mixer_.set_pitch(p.handle, pitch);
+            mixer_.set_echo(p.handle, echo);
             mixer_.set_room(p.handle, room_share(*world, sound, listener, p.room, room_mix));
-            mixer_.set_muffle(p.handle, p.muffle);
+            mixer_.set_muffle(p.handle, muffle);
             mixer_.set_front(p.handle, sound_front(*world, sound, listener));
             continue;
         }
@@ -357,12 +453,14 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
         audio::Mixer::Voice v;
         v.left = gains.left;
         v.right = gains.right;
-        v.pitch = sound.pitch;
+        v.pitch = pitch;
         v.loop = sound.loop;
         v.pausable = !sound.no_pause;
         v.dry = sound.dry;
         v.room = room_share(*world, sound, listener, p.room, room_mix);
-        v.muffle = p.muffle;
+        v.muffle = muffle;
+        v.echo = echo;
+        v.placed = distance.has_value();
         v.front = sound_front(*world, sound, listener);
         p.handle = mixer_.play(std::move(c), v);
         p.failed = p.handle == 0;

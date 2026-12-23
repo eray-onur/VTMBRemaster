@@ -36,7 +36,17 @@ struct Mixer::Dsp {
           rear_spatial(presets, 40, 300.0f, 2, random) {}
 };
 
-Mixer::Mixer() {
+namespace {
+// Headphones: how much more a sound behind is muffled than on two speakers,
+// where it is also heard from the room's own walls.
+constexpr float kEarsRearMuffle = 1.4f;
+} // namespace
+
+Mixer::Mixer(bool device_wanted) {
+    if (!device_wanted) {
+        silent_device_ = true;
+        return;
+    }
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         std::fprintf(stderr, "audio: %s\n", SDL_GetError());
         return;
@@ -59,6 +69,9 @@ Mixer::Mixer() {
 }
 
 Mixer::~Mixer() {
+    if (silent_device_) {
+        return;
+    }
     if (stream_) {
         SDL_DestroyAudioStream(stream_); // Stops the callback first.
     }
@@ -75,26 +88,46 @@ void Mixer::callback(void* self, SDL_AudioStream* stream, int additional, int) {
     if (frames <= 0) {
         return;
     }
-    const bool on = m.sound_3d_.load();
+    const bool ears = m.headphones_.load();
+    const bool on = m.sound_3d_.load() && !ears; // Headphones: the front pair alone.
     thread_local std::vector<float> front, rear, buffer;
     front.assign(static_cast<std::size_t>(frames) * 2, 0.0f);
     if (channels == 2) {
-        m.mix(front.data(), nullptr, frames, on);
+        m.mix(front.data(), nullptr, frames, on, ears);
         SDL_PutAudioStreamData(stream, front.data(), frames * static_cast<int>(2 * sizeof(float)));
         return;
     }
     if (on) {
         rear.assign(front.size(), 0.0f);
     }
-    m.mix(front.data(), on ? rear.data() : nullptr, frames, false);
+    m.mix(front.data(), on ? rear.data() : nullptr, frames, false, ears);
     buffer.assign(static_cast<std::size_t>(frames) * static_cast<std::size_t>(channels), 0.0f);
     spread(front.data(), on ? rear.data() : nullptr, frames, channels, buffer.data());
     SDL_PutAudioStreamData(stream, buffer.data(), frames * channels * static_cast<int>(sizeof(float)));
 }
 
-void Mixer::mix(float* out, float* rear, int frames, bool rear_cue) {
+void Mixer::render(float* out, int frames) {
+    std::fill(out, out + static_cast<std::size_t>(frames) * 2, 0.0f);
+    const bool ears = headphones_.load();
+    mix(out, nullptr, frames, sound_3d_.load() && !ears, ears);
+}
+
+std::vector<float> Mixer::take_recording() {
+    recording_.store(false);
+    std::lock_guard lock(mutex_);
+    return std::move(recorded_);
+}
+
+void Mixer::set_room_reverb(const RoomAcoustics& room) {
+    std::lock_guard lock(mutex_);
+    room_acoustics_ = room;
+}
+
+void Mixer::mix(float* out, float* rear, int frames, bool rear_cue, bool ears) {
     wet_.assign(static_cast<std::size_t>(frames) * 2, 0.0f);
     room_.assign(static_cast<std::size_t>(frames) * 2, 0.0f);
+    echo_.assign(static_cast<std::size_t>(frames) * 2, 0.0f);
+    RoomAcoustics acoustics;
     const bool quad = rear != nullptr;
     if (quad) {
         wet_rear_.assign(wet_.size(), 0.0f);
@@ -113,6 +146,7 @@ void Mixer::mix(float* out, float* rear, int frames, bool rear_cue) {
     {
         std::lock_guard lock(mutex_);
         spatial.swap(spatial_);
+        acoustics = room_acoustics_;
         {
             const auto d = ducker ? sounds_.find(ducker) : sounds_.end();
             const bool under = ducking_.load() && d != sounds_.end() && !d->second.finished &&
@@ -140,13 +174,17 @@ void Mixer::mix(float* out, float* rear, int frames, bool rear_cue) {
                 s.right = s.voice.right;
                 s.room = s.voice.room;
                 s.front = s.voice.front;
+                s.echo = s.voice.echo;
                 s.started = true;
             }
             // Behind walls, and on two speakers behind the listener
             // (OpenBL's): the low-passes' coefficient for this buffer;
             // starting, they start from the sound as it is.
             const float muffle = 1.0f - (1.0f - (dsp_on ? s.voice.muffle : 0.0f)) *
-                                            (1.0f - (rear_cue ? rear_muffle(s.voice.front) : 0.0f));
+                                            (1.0f - (rear_cue ? rear_muffle(s.voice.front)
+                                                     : ears && s.voice.placed
+                                                         ? kEarsRearMuffle * rear_muffle(s.voice.front)
+                                                         : 0.0f));
             const bool muffled = muffle > 0.001f;
             if (muffled && !s.filtering) {
                 s.filtering = true;
@@ -159,9 +197,23 @@ void Mixer::mix(float* out, float* rear, int frames, bool rear_cue) {
             // ducking's, but for the ducker).
             const bool ducked = id != ducker && (duck0 < 1.0f || duck1 < 1.0f);
             const float k0 = ducked ? duck0 : 1.0f, k1 = ducked ? duck1 : 1.0f;
-            const float l0 = s.left * k0, r0 = s.right * k0;
-            const float dl = (s.voice.left * k1 - l0) / static_cast<float>(frames);
-            const float dr = (s.voice.right * k1 - r0) / static_cast<float>(frames);
+            // Headphones: a placed sound at both sides' mean gain, its place
+            // in what each ear gets.
+            const bool placed = ears && s.voice.placed;
+            float left0 = s.left, right0 = s.right, left1 = s.voice.left, right1 = s.voice.right;
+            if (placed) {
+                const float both = left1 + right1;
+                s.ears.start(both > 1e-6f ? (right1 - left1) / both : 0.0f, frames);
+                left0 = right0 = (left0 + right0) * 0.5f;
+                left1 = right1 = both * 0.5f;
+            }
+            const float l0 = left0 * k0, r0 = right0 * k0;
+            const float dl = (left1 * k1 - l0) / static_cast<float>(frames);
+            const float dr = (right1 * k1 - r0) / static_cast<float>(frames);
+            // What feeds the room reverb.
+            const float e0 = s.voice.dry ? 0.0f : s.echo;
+            const float de = s.voice.dry ? 0.0f : (s.voice.echo - e0) / static_cast<float>(frames);
+            const bool echoes = e0 > 0.0f || de != 0.0f;
             // The room share too; a sound with none paints one bus.
             const float m0 = s.voice.dry ? 0.0f : s.room;
             const float dm = s.voice.dry ? 0.0f : (s.voice.room - m0) / static_cast<float>(frames);
@@ -292,7 +344,15 @@ void Mixer::mix(float* out, float* rear, int frames, bool rear_cue) {
                     a = s.low[1];
                     b = s.low[3];
                 }
+                if (placed) {
+                    s.ears.next((a + b) * 0.5f, a, b);
+                }
                 const float pa = a * gl, pb = b * gr;
+                if (echoes) {
+                    const float e = e0 + de * static_cast<float>(f);
+                    echo_[2 * f] += pa * e;
+                    echo_[2 * f + 1] += pb * e;
+                }
                 if (quad) {
                     // Split as the original's SpatializeChannel splits it.
                     const float c = c0 + dc * static_cast<float>(f);
@@ -325,6 +385,25 @@ void Mixer::mix(float* out, float* rear, int frames, bool rear_cue) {
             s.right = s.voice.right;
             s.room = s.voice.room;
             s.front = s.voice.front;
+            s.echo = s.voice.echo;
+        }
+    }
+    // The room reverb (OpenBL's), joining the sounds that are not dry where
+    // dsp_room's output does.
+    if (!dsp_on || underwater_.load() || room_dsp_.load() != 0) {
+        acoustics.level = 0.0f;
+    }
+    reverb_.set_room(acoustics);
+    if (!reverb_.silent()) {
+        echoed_.assign(echo_.size(), 0.0f);
+        reverb_.process(echo_.data(), echoed_.data(), frames);
+        // Four speakers or more: from all round, as loud in all.
+        const float share = quad ? 0.70710678f : 1.0f;
+        for (std::size_t i = 0; i < echoed_.size(); ++i) {
+            wet_[i] += echoed_[i] * share;
+            if (quad) {
+                wet_rear_[i] += echoed_[i] * share;
+            }
         }
     }
     std::unique_lock dsp_lock(mutex_); // set_dsp_presets replaces it under the lock.
@@ -406,7 +485,9 @@ void Mixer::mix(float* out, float* rear, int frames, bool rear_cue) {
                 }
             }
             d->player.process(d->pairs.data(), frames);
-            d->spatial.process(d->pairs.data(), frames);
+            if (!ears) {
+                d->spatial.process(d->pairs.data(), frames);
+            }
             if (quad) {
                 d->rear_player.process(d->rear_pairs.data(), frames);
                 d->rear_spatial.process(d->rear_pairs.data(), frames);
@@ -433,6 +514,13 @@ void Mixer::mix(float* out, float* rear, int frames, bool rear_cue) {
     // Samples are 16-bit integers: clipped to them (MIX_ClipPaintBuffer), to
     // -1..1 with the master volume.
     const float scale = volume_.load() / 32768.0f;
+    if (recording_.load()) {
+        const std::size_t at = recorded_.size();
+        recorded_.resize(at + static_cast<std::size_t>(frames) * 2);
+        for (std::size_t i = 0; i < static_cast<std::size_t>(frames) * 2; ++i) {
+            recorded_[at + i] = std::clamp(out[i], -32767.0f, 32767.0f) / 32768.0f;
+        }
+    }
     for (int i = 0; i < frames * 2; ++i) {
         out[i] = std::clamp(out[i], -32767.0f, 32767.0f) * scale;
     }
@@ -455,7 +543,7 @@ void Mixer::set_spatial(int channel, float value) {
 }
 
 Mixer::Sound Mixer::play(std::shared_ptr<const formats::AudioClip> clip, const Voice& voice) {
-    if (!stream_ || !clip || clip->samples.empty() || clip->channels == 0 || clip->channels > 2 ||
+    if ((!stream_ && !silent_device_) || !clip || clip->samples.empty() || clip->channels == 0 || clip->channels > 2 ||
         clip->sample_rate == 0) {
         return 0;
     }
@@ -543,6 +631,13 @@ void Mixer::set_front(Sound sound, float front) {
     std::lock_guard lock(mutex_);
     if (auto it = sounds_.find(sound); it != sounds_.end()) {
         it->second.voice.front = std::clamp(front, -1.0f, 1.0f);
+    }
+}
+
+void Mixer::set_echo(Sound sound, float echo) {
+    std::lock_guard lock(mutex_);
+    if (auto it = sounds_.find(sound); it != sounds_.end()) {
+        it->second.voice.echo = std::clamp(echo, 0.0f, 1.0f);
     }
 }
 

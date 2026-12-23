@@ -33,6 +33,18 @@ struct Settings {
     // OpenBL's: surround on four speakers or more, sounds behind muffled a
     // little on two (audio::Mixer::set_3d; saved as snd_3d).
     bool sound_3d = true;
+    // OpenBL's: the reverb of the room the player is in, where the map names
+    // none (game::RoomProbe; saved as snd_room_reverb).
+    bool room_reverb = true;
+    // OpenBL's: far sounds duller, and a moving one's pitch
+    // (game::distance_muffle, Doppler; saved as snd_distance_effects).
+    bool distance_effects = true;
+    // OpenBL's: the characters' voices at one level (game::VoiceLevels;
+    // saved as snd_even_voices).
+    bool even_voices = true;
+    // OpenBL's: sounds placed round the head, for headphones only
+    // (audio::Mixer::set_headphones; saved as snd_headphones).
+    bool headphones = false;
     // Video.
     int resolution = 0; // Into the menu's list of screen sizes (not saved: screen_width and screen_height are).
     bool bump_mapping = true;

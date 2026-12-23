@@ -56,7 +56,9 @@ add_library(openbl_game
     shaft_lights.cpp
     rain_cover.cpp
     session.cpp
+    room_probe.cpp
     sound_player.cpp
+    voice_levels.cpp
     terminal.cpp
     terminal_display.cpp
     travel.cpp

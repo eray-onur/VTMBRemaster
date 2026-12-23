@@ -5,7 +5,9 @@
 // not) into one stream on the default audio device. Without an audio device
 // it plays nothing and every sound has ended at once. See docs/AUDIO.md.
 
+#include "openbl/audio/binaural.hpp"
 #include "openbl/audio/dsp.hpp"
+#include "openbl/audio/reverb.hpp"
 #include "openbl/formats/wav.hpp"
 
 #include <atomic>
@@ -22,7 +24,9 @@ namespace openbl::audio {
 
 class Mixer {
 public:
-    Mixer();
+    Mixer() : Mixer(true) {}
+    // `device` false: no device is opened, and the mix is made by render().
+    explicit Mixer(bool device);
     ~Mixer();
     Mixer(const Mixer&) = delete;
     Mixer& operator=(const Mixer&) = delete;
@@ -56,6 +60,12 @@ public:
         // speakers' shares (audio::front_rear), or on two speakers how
         // muffled it is behind (audio::rear_muffle).
         float front = 1.0f;
+        // OpenBL's: the share of it the room reverb is fed (set_room_reverb),
+        // 0..1, beside the sound itself; none for a dry one.
+        float echo = 0.0f;
+        // It has a place in the world, that its gains tell left from right:
+        // what Headphones places round the head.
+        bool placed = false;
     };
     // The low-passes' cutoff for a muffle (Hz): 20 kHz x (1 / 20)^muffle.
     static float muffle_cutoff(float muffle);
@@ -81,6 +91,8 @@ public:
     void set_muffle(Sound sound, float muffle);
     // Changes how far ahead of the listener a playing sound is (Voice::front).
     void set_front(Sound sound, float front);
+    // Changes a playing sound's share for the room reverb (Voice::echo).
+    void set_echo(Sound sound, float echo);
     // Pausable sounds hold where they are (the game stopped for a menu).
     void set_paused(bool paused);
     // Every sound's loudness, 0..1 (the options' Volume).
@@ -128,6 +140,21 @@ public:
     // only a command-line token turned on); on two, sounds behind lose a
     // little of their highs. Off: the front pair alone, as vanilla.
     void set_3d(bool on) { sound_3d_.store(on); }
+    // OpenBL's: the reverb of the room the listener is in, as measured
+    // (game::RoomProbe; docs/AUDIO.md#room-reverb): level 0, none. Silent
+    // with dsp_on off and while dsp_room runs a preset, the map's own.
+    void set_room_reverb(const RoomAcoustics& room);
+    // OpenBL's: the options' Headphones (docs/AUDIO.md#headphones): placed
+    // sounds are heard as two ears hear them, on two channels, and
+    // dsp_spatial, whose delays a side would undo that, does not run.
+    void set_headphones(bool on) { headphones_.store(on); }
+    // Mixes the next `frames` stereo pairs, -1..1 (for a mixer without a
+    // device).
+    void render(float* out, int frames);
+    // Keeps what is mixed from now on, before the master volume (stereo;
+    // the front pair of more speakers), until take_recording.
+    void record() { recording_.store(true); }
+    std::vector<float> take_recording();
     // The speakers the mix is laid out for: the default device's (4 to
     // 8), else 2.
     int speakers() const { return speakers_; }
@@ -156,12 +183,15 @@ private:
         bool filtering = false;    // Its low-passes run (muffle); their states, two a side.
         float low[4] = {0, 0, 0, 0};
         float front = 1;           // Voice::front last mixed with.
+        float echo = 0;            // Voice::echo last mixed with.
+        Binaural ears;             // Headphones: the sound on its way to each ear.
         bool finished = false;
     };
     // Mixes `frames` stereo frames into `out` (the audio thread); with
     // `rear`, the rear pair's into it; with `rear_cue`, sounds behind
-    // are muffled a little (audio::rear_muffle).
-    void mix(float* out, float* rear, int frames, bool rear_cue);
+    // are muffled a little (audio::rear_muffle); with `ears`, placed sounds
+    // are heard by two ears (audio::Binaural).
+    void mix(float* out, float* rear, int frames, bool rear_cue, bool ears);
     static void callback(void* self, SDL_AudioStream* stream, int additional, int total);
 
     SDL_AudioStream* stream_ = nullptr;
@@ -169,6 +199,7 @@ private:
     std::map<Sound, Playing> sounds_;
     Sound next_ = 1;
     bool paused_ = false;
+    bool silent_device_ = false; // Made without a device: render() mixes.
     std::atomic<float> volume_{1.0f};
     // The DSP (the audio thread's, but for the queue of spatial values).
     struct Dsp;
@@ -184,10 +215,16 @@ private:
     std::atomic<Sound> ducker_{0};
     std::atomic<bool> ducking_{true};
     std::atomic<bool> sound_3d_{true};
+    std::atomic<bool> headphones_{false};
+    std::atomic<bool> recording_{false};
+    std::vector<float> recorded_; // Under mutex_.
+    RoomAcoustics room_acoustics_; // Under mutex_.
+    RoomReverb reverb_;            // The audio thread's.
     int speakers_ = 2;
     float duck_ = 1.0f; // The other sounds' gain under the ducker (the audio thread's).
     std::vector<float> wet_;  // This buffer's sounds that are not dry, but for their room shares.
     std::vector<float> room_; // Their room shares: dsp_room's bus.
+    std::vector<float> echo_, echoed_; // What feeds the room reverb, and what it gives back.
     std::vector<float> wet_rear_, room_rear_; // The same for the rear pair.
 };
 

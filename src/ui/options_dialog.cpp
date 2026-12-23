@@ -138,7 +138,11 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
                 check(40, 128, "GameUI_DSP", "Environmental Effects", s.environmental_effects),
                 check(40, 160, "GameUI_HiSound", "High Quality Audio", s.high_quality_audio),
                 check(40, 184, "", "Lower Sounds Under Dialogue", s.dialogue_ducking), // OpenBL's.
-                check(40, 208, "", "3D Sound", s.sound_3d)};                             // OpenBL's.
+                check(40, 208, "", "3D Sound", s.sound_3d),                              // OpenBL's.
+                check(420, 104, "", "Room Reverb", s.room_reverb),                       // OpenBL's, a second column.
+                check(420, 128, "", "Distance Effects", s.distance_effects),             // OpenBL's.
+                check(420, 160, "", "Even Voice Levels", s.even_voices),                 // OpenBL's.
+                check(420, 184, "", "Headphones", s.headphones)};                        // OpenBL's.
     case Tab::Video: {
         // OpenBL's: the whole screen or a window (ticked: not windowed),
         // vertical sync and the field of view, under Bump Mapping;

@@ -154,6 +154,29 @@ The original can play on four speakers, though nothing in its menus says so. Its
 
 Not built: the original's near-sound blend in `SND_Spatialize` (`0x2011ebcf`), which pulls the dots toward ahead as the listener comes within a channel's radius.
 
+### Distance
+
+*OpenBL's:* the Audio page's Distance Effects (on by default, saved as `snd_distance_effects`). The original only lowers a far sound.
+
+- **Duller:** past 256 units a sound is muffled as walls muffle it ([above](#occlusion)), by 0.7 × (1 − e^((256 − distance) / 2200)) (`game::distance_muffle`): a cutoff of about 11 kHz at 1,000 units, 2.5 kHz at the most. It joins the walls' as 1 − (1 − walls)(1 − distance), and is off with Environmental Effects off. The amount is chosen, not measured: air alone takes much less over these distances.
+- **Doppler** (`game::Doppler`): a sound's pitch follows its source's speed toward the listener, 1 / (1 − v / 13,504 units a second). The speed is taken over a twentieth of a second and eased over a tenth. Under 0.5% of sound's speed (68 units a second) there is none, and past 3,000 units a second the source was put there rather than moved. The listener's own movement counts for nothing, as the camera cuts.
+
+Neither touches the player's own sounds or those heard everywhere.
+
+### Headphones
+
+*OpenBL's:* the Audio page's Headphones (off by default, saved as `snd_headphones`; `Mixer::set_headphones`). A sound with a place in the world is heard as two ears hear it (`audio::Binaural`), with the head as a ball 8.75 cm in radius (Brown and Duda's model): the far ear hears it up to 0.66 ms later and without its highs, the near ear with more of them, both the low notes alike. One behind is muffled 1.4 times as much as 3D Sound does on two speakers. A sound straight ahead, music, the interface's sounds and a conversation's voice are as they were.
+
+It is for headphones only: speakers let each ear hear both sides. `dsp_spatial` does not run with it, as its delays, up to 50 ms and different on each side, would hide the head's. On a device of four speakers or more, the front pair alone plays.
+
+It does not tell above from below, which takes the shape of the listener's own ears.
+
+### Even voices
+
+*OpenBL's:* the Audio page's Even Voice Levels (on by default, saved as `snd_even_voices`; `game::VoiceLevels`). The characters were recorded at different levels: over 104 folders of `sound/character/dlg/`, the middle line of each runs from −25.3 to −14.8 LUFS. Each character's lines are played louder or quieter by one amount, which brings its middle line to −20.5 LUFS (at most 6 dB either way), so a whisper stays quieter than the same character's shout. The amount comes from 12 of its lines, measured by ITU-R BS.1770 (`audio::loudness`) the first time the character speaks.
+
+A line that would pass full scale is lowered round its peaks (`audio::louder`) and not cut off. It applies to conversations and to the lines characters say in the world.
+
 ## Room effects
 
 `engine.dll`'s DSP (a 2003 Source `snd_dsp`) runs presets from `scripts/dsp_presets.txt` in slots over the mix. OpenBL ports it (`audio::dsp`, `src/audio/dsp.cpp`) routine by routine: integer samples of the 16-bit range, its Q12 fixed point (4096 = 1.0) with arithmetic shifts and truncating conversions (its `_ftol`), and its hard-coded 44100 Hz rate, at which OpenBL's mixer now runs.
@@ -231,6 +254,16 @@ The room effect follows the player through the map's `trigger_environmental_audi
 Presets 0 to 29 are Source's old room types (3 "METALIC M", 5 to 7 tunnels, 8 to 10 chambers, 13 "BRITE L", 15 and 16 water, 17 to 19 concrete, 22 "OUTSIDE L", 23 to 25 caverns); 104 to 123 are Troika's rooms, ducts, halls and alleys ("ROOM DIFFUSE SMALL BRIGHT", "DUCT DIFFUSE SMALL BRIGHT", "HALL EMPTY SMALL BRIGHT", "ALLEY EMPTY HUGE DULL" and so on). All 17 of `sp_tutorial_1`'s start disabled (`StartDisabled 1`), and they have no name, so nothing enables them: the tutorial plays without room effects, in the original too. `la_museum_1`'s great hall is one "CAVERN L" volume round the start.
 
 **OpenBL:** `sim::Player::set_room_type`, `room_dsp` and `player_dsp`; the trigger is `TriggerEnvAudio` (`src/sim/triggers.cpp`); `World::frames` counts the advances, the frame count the room type is timed by; `SoundSchemes::set_room_scheme` keeps the last scheme faded in. The viewer hands `room_dsp` and `player_dsp` to the mixer each frame (`Mixer::set_room_dsp`, `set_player_dsp`). Not built: the bat screech's 16 (the Sheriff's bat form is not built). Tests: "Rooms: la_museum_1's trigger_environmental_audio gives the player its room..." in `tests/test_sim.cpp`; "DSP: a sound's share of the room bus..." and "DSP: every room the maps' trigger_environmental_audio name is a preset" in `tests/test_dsp.cpp`. Until 2026-12-21 OpenBL ignored the triggers, never ran `dsp_room`, and set `dsp_player` only for the frenzy.
+
+### Room reverb
+
+*OpenBL's:* the Audio page's Room Reverb (on by default, saved as `snd_room_reverb`). The original has a room effect only where a map names one (above). Everywhere else a sewer sounds as a bedroom does. There, OpenBL measures the room:
+
+- **The room** (`game::RoomProbe`): 64 rays spread evenly round the listener, one traced again each frame, four a frame when the listener has jumped until all are new. They stop at the world's walls, doors and windows, not at props, and reach 60 m. Their lengths give the room's volume and surfaces, and each surface's material (`scripts/surfaceproperties.txt`) how much sound it takes in; Sabine's formula then gives how long a sound lasts. The sky, and what lies past the reach, takes in all of it, so a street has next to none.
+- **The sound** (`audio::RoomReverb`): eight delay lines feeding each other, their lengths from the room's size. A change of room eases over about a tenth of a second; when the size changes by a quarter or more, a second set of lines takes over and the first rings out.
+- **Its level** is chosen, not measured: at most 0.32 of what feeds it, less by the square of how much of the view is open, and less where sound dies soon. A sound feeds it half of itself when near and all of itself from 800 units; a conversation's voice half. Music, sounds heard everywhere and those marked dry feed it nothing.
+
+It joins the mix where `dsp_room`'s output does. It is silent with Environmental Effects off, under water, and wherever the map names a room of its own.
 
 ## The frenzy's filter
 
