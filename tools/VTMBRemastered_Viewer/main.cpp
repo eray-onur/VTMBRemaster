@@ -13606,9 +13606,10 @@ int run(const Options& options) {
                 p->kill(session->world());
             }
         });
-        // giftxp N: the experience set to N (CVStatList_t::SetBase of
-        // Experience, 0x100d3dac), not added to it. OpenBL's: without N it
-        // says how, where the original sets it to 0.
+        // giftxp N: OpenBL's: N added to the experience (clamped to the
+        // stat's range), where the original sets it to N (CVStatList_t::SetBase
+        // of Experience, 0x100d3dac); without N it says how, where the
+        // original sets it to 0.
         console.add_command("giftxp", "Free XP for all!", [&](const game::Console::Args& args) {
             sim::Player* p = cheat_player();
             sim::Character* c = p ? p->character() : nullptr;
@@ -13619,7 +13620,7 @@ int run(const Options& options) {
                 std::cout << "Usage:  giftxp <experience>\n";
                 return;
             }
-            c->set("Experience", std::atoi(args[1].c_str()));
+            c->add("Experience", std::atoi(args[1].c_str()));
         });
         console.add_command("fov", "Change players FOV", [&](const game::Console::Args& args) {
             if (!cheats() || !cheat_player()) {

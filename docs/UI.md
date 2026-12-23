@@ -482,7 +482,7 @@ The original's are vampire.dll's commands (registered from `0x100d2810` to `0x10
 
 - **`buddha`** (`0x100d2880`) prints `Buddha Mode on...` or `Buddha Mode off...`. A blow that would leave the player at no health (health less damage at 0 or under, `0x10163164`) leaves 1 point and does nothing more. The original compares the blow's amount before the dice of its damage are rolled; OpenBL compares the points rolled. The original's red cross drawn at the player's eye at 1 point is a debug overlay, and OpenBL leaves it out.
 - **`kill`** (`CommitSuicide`, `0x10170d60`): health is gone and the player is killed at once, without `OnTakeDamage`. So god, buddha and `MakePlayerUnkillable` don't stop it. It works once every 5 seconds.
-- **`giftxp N`** (`0x100d3d20`) sets the experience to N (`CVStatList_t::SetBase` of Experience). It does not add N. Without N the original sets it to 0; OpenBL prints how to use it instead.
+- **`giftxp N`** (`0x100d3d20`) adds N to the experience in OpenBL, kept within the stat's range, so a negative N takes it away. This is OpenBL's: the original sets the experience to N (`CVStatList_t::SetBase` of Experience), which can take experience away when the player has more than N. Without N the original sets it to 0; OpenBL prints how to use it instead.
 
 god, buddha, notarget and noclip are kept in saves and through level changes, as the original keeps the player's flags and move type.
 
