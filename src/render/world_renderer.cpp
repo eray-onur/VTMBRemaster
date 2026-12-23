@@ -302,9 +302,18 @@ struct WorldRenderer::DynamicDecals {
         const RenderMaterial* material = nullptr;
         std::int32_t entity = -1; // On a moving brush entity's faces: drawn with it.
         bool combat = false;      // Combat Effects' (add_decal).
+        // OpenBL's lasting blood (set_pool): its key (0: add_decal's), how
+        // opaque it is drawn, and the cube map it reflects.
+        std::uint64_t pool = 0;
+        float opacity = 1.0f;
+        const rhi::Texture* envmap = nullptr;
         std::vector<Vertex> vertices;
         std::vector<std::uint32_t> indices; // Into its own vertices.
     };
+    // `decal`'s triangles and vertices from the pieces projected, those on
+    // the faces it may lie on: the brush entity's (`entity`), else those that never move.
+    void find_fixed_faces(); // fixed_faces and face_entity, the first time.
+    void fill(Decal& decal, const std::vector<formats::BspDecalPiece>& pieces, std::int32_t entity) const;
     std::deque<Decal> decals;
     bool dirty = false;
     std::unique_ptr<rhi::Buffer> vertices_buffer, indices_buffer;
@@ -1575,6 +1584,52 @@ bool WorldRenderer::add_decal(const std::string& material, const formats::Vec3& 
     if (mat.missing || mat.skip || !mat.base) {
         return false;
     }
+    d.find_fixed_faces();
+    const BspFile& bsp = *d.bsp;
+    // A moving brush entity struck: its faces, where they were in the map
+    // (the point and the facing taken back by how far it has moved).
+    const bool moving = entity >= 0 &&
+                        std::find(d.face_entity.begin(), d.face_entity.end(), entity) != d.face_entity.end();
+    formats::Vec3 at = origin;
+    std::optional<formats::Vec3> towards = facing;
+    if (moving && static_cast<std::size_t>(entity) < entity_transforms_.size() &&
+        entity_transforms_[static_cast<std::size_t>(entity)]) {
+        const std::array<float, 12>& t = *entity_transforms_[static_cast<std::size_t>(entity)];
+        const formats::Vec3 p{origin[0] - t[3], origin[1] - t[7], origin[2] - t[11]};
+        for (int k = 0; k < 3; ++k) {
+            at[k] = t[k] * p[0] + t[4 + k] * p[1] + t[8 + k] * p[2];
+        }
+        if (facing) {
+            for (int k = 0; k < 3; ++k) {
+                (*towards)[k] = t[k] * (*facing)[0] + t[4 + k] * (*facing)[1] + t[8 + k] * (*facing)[2];
+            }
+        }
+    }
+    const auto& size = mat.base->desc();
+    const auto pieces = formats::project_decal(bsp, at, static_cast<float>(size.width) * mat.decal_scale,
+                                               static_cast<float>(size.height) * mat.decal_scale, reach,
+                                               towards ? &*towards : nullptr);
+    DynamicDecals::Decal decal;
+    decal.material = &mat;
+    decal.entity = moving ? entity : -1;
+    d.fill(decal, pieces, moving ? entity : -1);
+    if (decal.indices.empty()) {
+        return false;
+    }
+    if (combat && !combat_decals_) {
+        return true;
+    }
+    decal.combat = combat;
+    d.decals.push_back(std::move(decal));
+    if (d.decals.size() > kMaxDynamicDecals) {
+        d.decals.pop_front();
+    }
+    d.dirty = true;
+    return true;
+}
+
+void WorldRenderer::DynamicDecals::find_fixed_faces() {
+    DynamicDecals& d = *this;
     const BspFile& bsp = *d.bsp;
     if (d.fixed_faces.empty()) {
         // Every face but those of brush entities that move or go.
@@ -1599,36 +1654,15 @@ bool WorldRenderer::add_decal(const std::string& material, const formats::Vec3& 
             }
         }
     }
-    // A moving brush entity struck: its faces, where they were in the map
-    // (the point and the facing taken back by how far it has moved).
-    const bool moving = entity >= 0 &&
-                        std::find(d.face_entity.begin(), d.face_entity.end(), entity) != d.face_entity.end();
-    formats::Vec3 at = origin;
-    std::optional<formats::Vec3> towards = facing;
-    if (moving && static_cast<std::size_t>(entity) < entity_transforms_.size() &&
-        entity_transforms_[static_cast<std::size_t>(entity)]) {
-        const std::array<float, 12>& t = *entity_transforms_[static_cast<std::size_t>(entity)];
-        const formats::Vec3 p{origin[0] - t[3], origin[1] - t[7], origin[2] - t[11]};
-        for (int k = 0; k < 3; ++k) {
-            at[k] = t[k] * p[0] + t[4 + k] * p[1] + t[8 + k] * p[2];
-        }
-        if (facing) {
-            for (int k = 0; k < 3; ++k) {
-                (*towards)[k] = t[k] * (*facing)[0] + t[4 + k] * (*facing)[1] + t[8 + k] * (*facing)[2];
-            }
-        }
-    }
-    const auto& size = mat.base->desc();
-    const auto pieces = formats::project_decal(bsp, at, static_cast<float>(size.width) * mat.decal_scale,
-                                               static_cast<float>(size.height) * mat.decal_scale, reach,
-                                               towards ? &*towards : nullptr);
+}
+
+void WorldRenderer::DynamicDecals::fill(Decal& decal, const std::vector<formats::BspDecalPiece>& pieces,
+                                         std::int32_t entity) const {
+    const DynamicDecals& d = *this;
     constexpr float kLift = 0.1f; // As the infodecals.
-    DynamicDecals::Decal decal;
-    decal.material = &mat;
-    decal.entity = moving ? entity : -1;
     for (const auto& piece : pieces) {
         if (piece.face >= d.fixed_faces.size() ||
-            (moving ? d.face_entity[piece.face] != entity : !d.fixed_faces[piece.face])) {
+            (entity >= 0 ? d.face_entity[piece.face] != entity : !d.fixed_faces[piece.face])) {
             continue;
         }
         const auto base = static_cast<std::uint32_t>(decal.vertices.size());
@@ -1647,19 +1681,70 @@ bool WorldRenderer::add_decal(const std::string& material, const formats::Vec3& 
             decal.indices.insert(decal.indices.end(), {base, base + k - 1, base + k});
         }
     }
+}
+
+bool WorldRenderer::set_pool(std::uint64_t key, const RenderMaterial& material, const formats::Vec3& origin,
+                             float size, float opacity, const rhi::Texture* envmap) {
+    DynamicDecals& d = *dynamic_;
+    if (key == 0 || !d.bsp || !d.light || material.missing || !material.base) {
+        return false;
+    }
+    d.find_fixed_faces();
+    const auto old = std::find_if(d.decals.begin(), d.decals.end(), [&](const auto& x) { return x.pool == key; });
+    if (!combat_decals_) {
+        if (old != d.decals.end()) {
+            d.decals.erase(old);
+            d.dirty = true;
+        }
+        return true; // A combat decal: none while Combat Effects are off.
+    }
+    constexpr float kReach = 6.0f; // Over the seams and small steps of the floor it lies on.
+    const formats::Vec3 up{0.0f, 0.0f, 1.0f};
+    const auto pieces = formats::project_decal(*d.bsp, origin, size, size, kReach, &up);
+    DynamicDecals::Decal decal;
+    decal.material = &material;
+    decal.combat = true;
+    decal.pool = key;
+    decal.opacity = std::clamp(opacity, 0.0f, 1.0f);
+    decal.envmap = envmap;
+    d.fill(decal, pieces, -1);
     if (decal.indices.empty()) {
         return false;
     }
-    if (combat && !combat_decals_) {
-        return true;
-    }
-    decal.combat = combat;
-    d.decals.push_back(std::move(decal));
-    if (d.decals.size() > kMaxDynamicDecals) {
-        d.decals.pop_front();
+    if (old != d.decals.end()) {
+        *old = std::move(decal);
+    } else {
+        d.decals.push_back(std::move(decal));
+        if (d.decals.size() > kMaxDynamicDecals) {
+            d.decals.pop_front();
+        }
     }
     d.dirty = true;
     return true;
+}
+
+void WorldRenderer::set_pool_opacity(std::uint64_t key, float opacity) {
+    DynamicDecals& d = *dynamic_;
+    opacity = std::clamp(opacity, 0.0f, 1.0f);
+    for (auto& decal : d.decals) {
+        if (decal.pool == key) {
+            decal.opacity = opacity;
+        }
+    }
+    for (Batch& b : d.batches) {
+        if (b.pool == key) {
+            b.opacity = opacity; // Drawn so from now, without the buffers made again.
+        }
+    }
+}
+
+void WorldRenderer::remove_pool(std::uint64_t key) {
+    auto& decals = dynamic_->decals;
+    const auto kept = std::remove_if(decals.begin(), decals.end(), [&](const auto& d) { return d.pool == key; });
+    if (kept != decals.end()) {
+        decals.erase(kept, decals.end());
+        dynamic_->dirty = true;
+    }
 }
 
 std::size_t WorldRenderer::decal_count() const {
@@ -1696,23 +1781,28 @@ void WorldRenderer::draw_dynamic_decals(rhi::CommandList& cmd, const std::array<
         std::vector<std::uint32_t> indices;
         // Grouped by material (and the brush entity they ride on), each its
         // own draw, in the order first made.
-        std::vector<std::pair<const RenderMaterial*, std::int32_t>> order;
+        // Each pool its own draw (set_pool), faded by itself.
+        std::vector<std::tuple<const RenderMaterial*, std::int32_t, std::uint64_t>> order;
         for (const auto& decal : d.decals) {
-            const std::pair key{decal.material, decal.entity};
+            const std::tuple key{decal.material, decal.entity, decal.pool};
             if (std::find(order.begin(), order.end(), key) == order.end()) {
                 order.push_back(key);
             }
         }
-        for (const auto& [m, entity] : order) {
+        for (const auto& [m, entity, pool] : order) {
             Batch batch;
             batch.material = m;
             batch.decal = true;
             batch.entity_index = entity;
+            batch.pool = pool;
             batch.first_index = static_cast<std::uint32_t>(indices.size());
+            const rhi::Texture* pool_envmap = nullptr;
             for (const auto& decal : d.decals) {
-                if (decal.material != m || decal.entity != entity) {
+                if (decal.material != m || decal.entity != entity || decal.pool != pool) {
                     continue;
                 }
+                batch.opacity = decal.opacity;
+                pool_envmap = decal.envmap;
                 const auto base = static_cast<std::uint32_t>(vertices.size());
                 vertices.insert(vertices.end(), decal.vertices.begin(), decal.vertices.end());
                 for (const std::uint32_t i : decal.indices) {
@@ -1722,7 +1812,7 @@ void WorldRenderer::draw_dynamic_decals(rhi::CommandList& cmd, const std::array<
             batch.index_count = static_cast<std::uint32_t>(indices.size()) - batch.first_index;
             MaterialSystem& ms = *materials_;
             const auto textures = with_lamp_maps({m->base, m->base2, lightmap_.get(),
-                                                  m->envmap ? m->envmap : ms.black_cube(),
+                                                  pool_envmap ? pool_envmap : m->envmap ? m->envmap : ms.black_cube(),
                                                   m->envmap_mask ? m->envmap_mask : ms.white(),
                                                   m->bumpmap ? m->bumpmap : ms.white(),
                                                   m->detail ? m->detail : ms.white()});
@@ -2068,7 +2158,7 @@ void WorldRenderer::draw_batch(rhi::CommandList& cmd, const Batch& batch, const 
         pc.flags |= kOpacityOnly;
     }
     pc.params_index = m.params_index < rows ? m.params_index : 0;
-    pc.opacity = opacity;
+    pc.opacity = opacity * batch.opacity;
     if (batch.portal_fade) {
         pc.flags |= kTranslucent | (m.translucent ? 0u : kOpacityOnly);
     }

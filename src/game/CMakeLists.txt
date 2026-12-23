@@ -6,6 +6,7 @@ add_library(openbl_game
     broken_glass.cpp
     glass_fracture.cpp
     glass_sounds.cpp
+    lasting_blood.cpp
     break_shards.cpp
     damage_floaters.cpp
     camera.cpp

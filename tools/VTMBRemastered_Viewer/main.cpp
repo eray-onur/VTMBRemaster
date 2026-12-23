@@ -76,6 +76,7 @@
 #include "openbl/game/broken_glass.hpp"
 #include "openbl/game/glass_fracture.hpp"
 #include "openbl/game/glass_sounds.hpp"
+#include "openbl/game/lasting_blood.hpp"
 #include "openbl/sim/breakable_surf.hpp"
 #include "openbl/sim/beam.hpp"
 #include "openbl/sim/env_particle.hpp"
@@ -181,7 +182,7 @@ using namespace openbl;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off]\n"
+    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -332,6 +333,7 @@ struct Options {
     std::optional<bool> skin;            // --skin on|off: skin and eyes shading, likewise.
     std::optional<bool> wet_characters;  // --wet-characters on|off: characters wet in the rain, likewise.
     std::optional<bool> floor_reflections; // --floor-reflections on|off: polished floors mirroring, likewise.
+    std::optional<bool> lasting_blood;     // --lasting-blood on|off: pools under the dead, likewise.
     std::optional<bool> smooth_lighting; // --smooth-lighting on|off: smooth lighting, likewise.
     std::optional<bool> soft_particles;  // --soft-particles on|off: soft particles, likewise.
     std::optional<bool> wind;            // --wind on|off: wind, likewise.
@@ -635,6 +637,8 @@ Options parse_args(int argc, char** argv) {
             o.wet_characters = next() != "off";
         } else if (a == "--floor-reflections") {
             o.floor_reflections = next() != "off";
+        } else if (a == "--lasting-blood") {
+            o.lasting_blood = next() != "off";
         } else if (a == "--smooth-lighting") {
             o.smooth_lighting = next() != "off";
         } else if (a == "--soft-particles") {
@@ -1430,6 +1434,8 @@ public:
         dying_.clear();
         burnings_waiting_.clear();
         ragdolls_.clear();
+        blood_pools_.clear(); // The map's world, and its decals, made anew.
+        bleeders_.clear();
         shape_changes_.clear();
         items_drawn_ = 0;
         // The maps' ragdolls (prop_ragdoll), falling limp from where the map
@@ -1452,6 +1458,7 @@ public:
             if (characters_ && e->number("cantdropweapons") == 0) {
                 characters_->set_weapon(static_cast<std::int32_t>(id), {});
             }
+            note_bleeding(id, 0.0f, true); // Its pool spread already.
         }
         if (first && options.third_person) {
             camera_mode_.set_third_person(true);
@@ -3736,6 +3743,7 @@ public:
             update_gaze(time);
             handle_anim_events(time);
             update_ragdolls(time);
+            update_blood_pools(time);
             set_view_frame(camera, projection);
             update_character_effects(time);
             update_scripted_particles(time);
@@ -6556,6 +6564,7 @@ private:
         // player's hand, which falls once the release lets it go
         // (FeedAnimation::take_drained).
         for (const sim::EntityId id : simulation_->take_deaths()) {
+            note_bleeding(id, time, false);
             const sim::Entity* e = simulation_->entity(id);
             const auto* fading = dynamic_cast<const sim::Npc*>(e);
             if (!e || e->removed() || dying_.contains(id) || ragdolls_.contains(id) ||
@@ -6628,6 +6637,137 @@ private:
             characters_->set_ragdoll(drawn(id), ragdoll.pose());
             if (sim::Entity* e = player && id == player->id() ? nullptr : simulation_->entity(id)) {
                 e->place(*simulation_, ragdoll.centre(), e->yaw()); // Where it is drawn and seen from.
+            }
+        }
+    }
+    // OpenBL's lasting blood (docs/RENDERING.md#lasting-blood): the dead
+    // who bleed, waiting to lie still; then the pools spreading under them.
+    struct Bleeder {
+        float died = 0;
+        float size = 0;
+        bool whole = false; // A loaded game's dead: their pools spread already.
+    };
+    // `id` has died: a pool to come under it if it bleeds. Not the drained
+    // (their blood is gone: the pool shrinks with what is left), the burnt
+    // to ash or burning, the blown apart, the player, nor those whose own
+    // code plays their deaths (zombies crumble, the werewolf, Ming Xiao and
+    // her tentacles, a gargoyle of stone).
+    void note_bleeding(sim::EntityId id, float time, bool whole) {
+        const sim::Entity* e = simulation_ ? simulation_->entity(id) : nullptr;
+        const sim::Player* player = simulation_ ? simulation_->player() : nullptr;
+        const sim::Character* c = e ? simulation_->character(id) : nullptr;
+        if (!e || !c || e->removed() || (player && id == player->id()) || c->burning_death ||
+            simulation_->npc_on_fire(id) || sim::zombie_class(e->classname()) ||
+            sim::werewolf_class(e->classname()) || sim::ming_xiao_class(e->classname()) ||
+            sim::ming_xiao_tentacle_class(e->classname()) || formats::iequals(e->classname(), "npc_VGargoyle")) {
+            return;
+        }
+        if (const auto* npc = dynamic_cast<const sim::Npc*>(e); npc && npc->corpse_fade_start() >= 0) {
+            return; // Blown apart.
+        }
+        const int most = c->current("BloodPool_Max");
+        const float size =
+            most > 0 ? game::blood_pool_size(e->classname(), static_cast<float>(c->current("BloodPool")) / most) : 0.0f;
+        if (size > 0.0f) {
+            bleeders_[id] = {time, size, whole};
+        }
+    }
+    // Pool `variant`'s material (game::blood_pool_texels), made the first
+    // time: lit by the lightmap, translucent, with a faint wet sheen of the
+    // cube map nearest each pool (WorldRenderer::set_pool).
+    const render::RenderMaterial& blood_pool_material(int variant) {
+        constexpr std::uint32_t kTexels = 256;
+        const int v = ((variant % game::kBloodPoolVariants) + game::kBloodPoolVariants) % game::kBloodPoolVariants;
+        if (blood_materials_of_ != materials_.get()) {
+            blood_materials_of_ = materials_.get(); // Another map's.
+            blood_materials_.fill(nullptr);
+        }
+        if (const render::RenderMaterial* made = blood_materials_[static_cast<std::size_t>(v)]) {
+            return *made;
+        }
+        render::RenderMaterial m;
+        m.shader = "lightmappedgeneric";
+        m.translucent = true;
+        m.decal = true;
+        m.envmap = materials_->black_cube();
+        render::MaterialParams params;
+        params.envmap_tint = {0.32f, 0.27f, 0.27f, 0.0f}; // Encoded, as a .vmt's.
+        const render::RenderMaterial& made = materials_->add_own_material(
+            "openbl/blood_pool_" + std::to_string(v), std::move(m), kTexels, kTexels,
+            game::blood_pool_texels(kTexels, static_cast<std::uint32_t>(v)), params);
+        blood_materials_[static_cast<std::size_t>(v)] = &made;
+        return made;
+    }
+    void update_blood_pools(float time) {
+        const bool on = options_ && options_->lasting_blood && options_->combat_effects && world_ && materials_;
+        if (!on) {
+            for (const std::uint64_t key : blood_pools_.clear()) {
+                if (world_) {
+                    world_->remove_pool(key);
+                }
+            }
+            bleeders_.clear();
+            return;
+        }
+        // A pool starts once its body lies still (its ragdoll asleep, or
+        // none to come), on the floor under it.
+        for (auto it = bleeders_.begin(); it != bleeders_.end();) {
+            const sim::EntityId id = it->first;
+            Bleeder& b = it->second;
+            if (b.whole && b.died <= 0.0f) {
+                b.died = time; // Counted from the first frame of the game loaded.
+            }
+            const sim::Entity* e = simulation_->entity(id);
+            if (!e || e->removed() || b.died > time) {
+                it = bleeders_.erase(it);
+                continue;
+            }
+            const auto r = ragdolls_.find(id);
+            const bool still = (r != ragdolls_.end() && r->second.asleep()) ||
+                               (r == ragdolls_.end() && !dying_.contains(id) && time - b.died > 1.5f) ||
+                               time - b.died > 6.0f;
+            if (!still) {
+                ++it;
+                continue;
+            }
+            // Under its torso (between pelvis and chest) as it is drawn, else where it stands.
+            formats::Vec3 o = e->origin();
+            if (characters_) {
+                const auto pelvis = characters_->bone_position(static_cast<std::int32_t>(id), "Bip01 Pelvis");
+                const auto chest = characters_->bone_position(static_cast<std::int32_t>(id), "Bip01 Spine2");
+                if (pelvis && chest) {
+                    for (int k = 0; k < 3; ++k) {
+                        o[k] = ((*pelvis)[k] + (*chest)[k]) * 0.5f;
+                    }
+                }
+            }
+            const sim::Trace t = simulation_->trace({o[0], o[1], o[2] + 8.0f}, {o[0], o[1], o[2] - 72.0f}, {0, 0, 0},
+                                                    {0, 0, 0}, sim::contents::Solid, id);
+            if (!t.start_solid && t.fraction < 1.0f && t.entity <= 0 && t.normal[2] > 0.7f) {
+                if (b.whole) {
+                    blood_pools_.bleed_whole(static_cast<std::int32_t>(id), t.end, b.size, time);
+                } else {
+                    blood_pools_.bleed(static_cast<std::int32_t>(id), t.end, b.size, time);
+                }
+            }
+            it = bleeders_.erase(it);
+        }
+        const auto present = [this](std::int32_t body) {
+            const sim::Entity* e = simulation_->entity(static_cast<sim::EntityId>(body));
+            return e && !e->removed() && !e->hidden();
+        };
+        for (const game::BloodPools::Change& c : blood_pools_.update(time, present)) {
+            switch (c.kind) {
+            case game::BloodPools::Change::Kind::Place:
+                world_->set_pool(c.key, blood_pool_material(c.variant), c.at, c.size, c.opacity,
+                                 materials_->nearest_cubemap(c.at));
+                break;
+            case game::BloodPools::Change::Kind::Fade:
+                world_->set_pool_opacity(c.key, c.opacity);
+                break;
+            case game::BloodPools::Change::Kind::Remove:
+                world_->remove_pool(c.key);
+                break;
             }
         }
     }
@@ -9124,6 +9264,10 @@ private:
     // when they began.
     std::vector<std::pair<sim::World::Burning, float>> burnings_waiting_;
     std::map<sim::EntityId, game::Ragdoll> ragdolls_;
+    std::map<sim::EntityId, Bleeder> bleeders_; // OpenBL's lasting blood.
+    game::BloodPools blood_pools_;
+    const render::MaterialSystem* blood_materials_of_ = nullptr;
+    std::array<const render::RenderMaterial*, game::kBloodPoolVariants> blood_materials_{};
     std::map<std::string, std::shared_ptr<const formats::MdlFile>> hitbox_models_;
     std::optional<float> ragdoll_clock_;
     // The player's melee weapon (docs/scripting/melee.md#the-players-weapons):
@@ -16746,6 +16890,9 @@ int run(const Options& options) {
                     drawn.floor_reflections = options.floor_reflections ? *options.floor_reflections
                                                                         : !(options.screenshot || options.shots) &&
                                                                               settings.floor_reflections;
+                    drawn.lasting_blood = options.lasting_blood ? *options.lasting_blood
+                                                                : !(options.screenshot || options.shots) &&
+                                                                      settings.lasting_blood;
                     drawn.wet_characters = options.wet_characters ? *options.wet_characters
                                                                   : !(options.screenshot || options.shots) &&
                                                                         settings.wet_characters;

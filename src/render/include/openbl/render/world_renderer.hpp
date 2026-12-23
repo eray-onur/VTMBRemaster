@@ -226,6 +226,18 @@ public:
                    const std::optional<formats::Vec3>& facing = std::nullopt, std::int32_t entity = -1,
                    bool combat = false);
     std::size_t decal_count() const;
+    // OpenBL's lasting blood (docs/RENDERING.md#lasting-blood): a pool of
+    // `material` (blood_pool_material) on the floor at `origin`, a square
+    // `size` units across, on the faces looking up (within 60 degrees)
+    // within 6 units of it, as add_decal places a decal on the world's
+    // faces; placed again under the same `key` (not 0), the one before
+    // goes, so it grows. `opacity` fades it; `envmap` the cube map it
+    // reflects (null: its material's). A combat decal: none while Combat
+    // Effects are off. False if it lies on none.
+    bool set_pool(std::uint64_t key, const RenderMaterial& material, const formats::Vec3& origin, float size,
+                  float opacity, const rhi::Texture* envmap);
+    void set_pool_opacity(std::uint64_t key, float opacity);
+    void remove_pool(std::uint64_t key);
     // A func_breakable_surf broken (`entity`: its map entity's index;
     // docs/scripting/props.md#func_breakable_surf): its brush and the decals
     // on it are drawn no more, but `pieces` in its place in the translucent
@@ -305,6 +317,9 @@ private:
         // A named brush entity's own batch: its map entity, whose visibility
         // scripts can change (-1: world faces and unnamed entities).
         std::int32_t entity_index = -1;
+        // OpenBL's lasting blood: a pool's decal (its key), drawn so opaque.
+        std::uint64_t pool = 0;
+        float opacity = 1.0f;
         // Opaque batches and decals: their faces grouped by the clusters they lie in,
         // each group with its bounds, so a view draws only the groups in its
         // PVS and frustum (docs/RENDERING.md#visibility).

@@ -151,6 +151,8 @@ void Bindings::run(std::string_view text, Settings* settings) {
                 s.sharp_reflections = on;
             } else if (w[0] == "mat_floor_reflections") {
                 s.floor_reflections = on;
+            } else if (w[0] == "mat_lasting_blood") {
+                s.lasting_blood = on;
             } else if (w[0] == "mat_bloom") {
                 s.bloom = on;
             } else if (w[0] == "mat_ambient_occlusion") {
@@ -276,6 +278,7 @@ std::string config_text(const Bindings& bindings, const Settings& s) {
     cvar("mat_vsync", s.vsync ? "1" : "0");
     cvar("mat_sharp_reflections", s.sharp_reflections ? "1" : "0");
     cvar("mat_floor_reflections", s.floor_reflections ? "1" : "0");
+    cvar("mat_lasting_blood", s.lasting_blood ? "1" : "0");
     cvar("mat_bloom", s.bloom ? "1" : "0");
     cvar("mat_ambient_occlusion", s.ambient_occlusion ? "1" : "0");
     cvar("mat_light_shafts", s.light_shafts ? "1" : "0");

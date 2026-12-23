@@ -80,6 +80,9 @@ struct Settings {
     // by screen-space reflections (saved as mat_floor_reflections;
     // docs/RENDERING.md#floor-reflections).
     bool floor_reflections = true;
+    // OpenBL's: blood pools spread under the dead and stay (saved as
+    // mat_lasting_blood; docs/RENDERING.md#lasting-blood).
+    bool lasting_blood = true;
     // Visual. Defaults and ranges are client.dll's cvars' and gameui.dll's
     // sliders' (docs/UI.md#options).
     int shadows = 3;               // None, Simple, Complex, Soft (cl_v_shadows "3").

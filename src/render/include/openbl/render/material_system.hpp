@@ -11,6 +11,7 @@
 #include <array>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -161,6 +162,14 @@ public:
     const RenderMaterial& material(std::string_view name);
     // `path` is a texture game path without extension, e.g. materials/brick/wall. Null if missing.
     const rhi::Texture* texture(const std::string& path);
+    // OpenBL's own material, made here rather than read from the game
+    // (lasting blood's pools, docs/RENDERING.md#lasting-blood): kept under
+    // `name` (as material() takes it), its base texture `width` x `height`
+    // RGBA8 texels encoded as the game's are, mipped by halving, and
+    // `params` its row. Made once: a name made already is returned as it is.
+    const RenderMaterial& add_own_material(const std::string& name, RenderMaterial material, std::uint32_t width,
+                                           std::uint32_t height, std::span<const std::uint8_t> rgba,
+                                           const MaterialParams& params = {});
 
     // Every frame of an animated texture (one entry if not animated; empty if missing).
     std::vector<const rhi::Texture*> texture_frames(const std::string& path);

@@ -509,6 +509,56 @@ void MaterialSystem::register_dynamic(RenderMaterial& material, const formats::M
     }
 }
 
+const RenderMaterial& MaterialSystem::add_own_material(const std::string& name, RenderMaterial material,
+                                                       std::uint32_t width, std::uint32_t height,
+                                                       std::span<const std::uint8_t> rgba, const MaterialParams& params) {
+    const std::string key = formats::normalize_game_path(name);
+    if (const auto it = materials_.find(key); it != materials_.end()) {
+        return it->second;
+    }
+    // Its mips, each texel the mean of the four under it.
+    std::vector<std::vector<std::uint8_t>> levels{std::vector<std::uint8_t>(rgba.begin(), rgba.end())};
+    std::uint32_t w = width, h = height;
+    while (w > 1 || h > 1) {
+        const std::uint32_t nw = std::max(w / 2, 1u), nh = std::max(h / 2, 1u);
+        const std::vector<std::uint8_t>& from = levels.back();
+        std::vector<std::uint8_t> to(static_cast<std::size_t>(nw) * nh * 4);
+        for (std::uint32_t y = 0; y < nh; ++y) {
+            for (std::uint32_t x = 0; x < nw; ++x) {
+                for (std::uint32_t c = 0; c < 4; ++c) {
+                    unsigned sum = 0;
+                    for (std::uint32_t dy = 0; dy < 2; ++dy) {
+                        for (std::uint32_t dx = 0; dx < 2; ++dx) {
+                            const std::uint32_t sx = std::min(x * 2 + dx, w - 1), sy = std::min(y * 2 + dy, h - 1);
+                            sum += from[(static_cast<std::size_t>(sy) * w + sx) * 4 + c];
+                        }
+                    }
+                    to[(static_cast<std::size_t>(y) * nw + x) * 4 + c] = static_cast<std::uint8_t>((sum + 2) / 4);
+                }
+            }
+        }
+        levels.push_back(std::move(to));
+        w = nw;
+        h = nh;
+    }
+    std::vector<std::span<const std::byte>> mips;
+    for (const auto& level : levels) {
+        mips.push_back(std::as_bytes(std::span(level)));
+    }
+    const std::string path = "materials/" + key;
+    auto& texture = textures_[path];
+    texture = device_.create_texture({width, height, static_cast<std::uint32_t>(mips.size()), rhi::Format::RGBA8_UNorm},
+                                     mips);
+    texture_alpha_[path] = true;
+    material.name = key;
+    material.base = material.base2 = texture.get();
+    if (!is_default(params)) {
+        material.params_index = static_cast<std::uint32_t>(params_.size());
+        params_.push_back(params);
+    }
+    return materials_.emplace(key, std::move(material)).first->second;
+}
+
 float MaterialSystem::entity_alpha(const RenderMaterial& material, const formats::ProxyContext& context) {
     for (Dynamic& d : dynamic_) {
         if (d.material == &material) {
