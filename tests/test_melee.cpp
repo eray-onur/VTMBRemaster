@@ -2315,12 +2315,6 @@ TEST_CASE("Melee integration: under Celerity, bullets fly slowly enough to step 
     CHECK(rules.item_defs.at("item_w_thirtyeight").projectile_velocity == 1000.0f); // vampire.dll's default.
     CHECK(rules.item_defs.at("item_w_crossbow").fires_projectile);
     CHECK(rules.item_defs.at("item_w_crossbow").projectile_velocity == 850.0f);
-    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
-    for (const bool dodge : {false, true}) {
-        sim::World world(bsp);
-        world.set_rules(&rules);
-        world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
-        world.start();
     // The projectile's keys as KeyValues::GetString reads them: the
     // default for a key not given, and an empty one as given (0x1025a4bf).
     CHECK(rules.item_defs.at("item_w_thirtyeight").projectile_particles == "BulletTrail_Emitter");
@@ -2332,6 +2326,12 @@ TEST_CASE("Melee integration: under Celerity, bullets fly slowly enough to step 
     CHECK(rules.item_defs.at("item_w_mingxiao_spit").projectile_sticks);
     CHECK_FALSE(rules.item_defs.at("item_w_crossbow").projectile_sticks);
     CHECK_FALSE(rules.item_defs.at("item_w_thirtyeight").projectile_sticks);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    for (const bool dodge : {false, true}) {
+        sim::World world(bsp);
+        world.set_rules(&rules);
+        world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+        world.start();
         sim::Player& player = world.spawn_player();
         world.advance(0.1);
         const sim::EntityId gun = world.find_by_name("thug_3").at(0);

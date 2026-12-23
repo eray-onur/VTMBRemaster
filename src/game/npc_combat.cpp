@@ -527,8 +527,8 @@ void NpcCombat::reset(std::optional<NavGraph> graph) {
     fighters_.clear();
     unarmed_.clear();
     bullets_.clear();
-    balls_.clear();
     landed_.clear();
+    balls_.clear();
     bursts_.clear();
     tracers_.clear();
     shooters_.clear();
@@ -1161,12 +1161,12 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         if (wall.fraction < 1.0f || b.left <= 0) {
             if (wall.fraction < 1.0f && !wall.start_solid) {
                 world_hits_.push_back({b.attacker, wall});
-                // A pellet's share, as each projectile carries.
                 if (b.weapon_projectile) {
                     landed_.push_back({b.number, b.attacker,
                                        wall.entity > 0 ? static_cast<sim::EntityId>(wall.entity) : sim::kNoEntity,
                                        wall.end, b.direction, b.model, b.particles});
                 }
+                // A pellet's share, as each projectile carries.
                 shoot_thing(world, b.attacker, static_cast<sim::EntityId>(std::max(wall.entity, 0)), b.share,
                             {b.position, wall.end});
             }
