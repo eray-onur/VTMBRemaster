@@ -256,7 +256,8 @@ private:
         std::vector<std::uint32_t> leaves;  // World leaves its bounds touch.
         formats::Vec3 mins{}, maxs{};       // Its world-space box.
         float alpha = 1.0f;                 // This frame's fade: 0 hidden, 1 solid.
-        std::uint8_t lod = 0;               // This frame's level of detail.
+        std::uint8_t lod = 0;               // This frame's level of detail,
+        float lod_next = 0.0f;              // and the share of the next one drawn over it (LodBlend).
     };
 
     // A decal projected onto `inst` (in its model space), drawn with `mat`'s

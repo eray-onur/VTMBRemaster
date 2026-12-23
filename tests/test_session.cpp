@@ -688,6 +688,44 @@ TEST_CASE("Geometric detail: StudioRender's level of detail") {
     CHECK(render::box_distance(view.eye, {-1.0f, -1.0f, -1.0f}, {1.0f, 1.0f, 1.0f}) == 0.0f);
 }
 
+TEST_CASE("Geometric detail: the next LOD blends in before each switch point (OpenBL's)") {
+    // tree_mid.mdl's switch points.
+    const std::vector<float> tree = {0.0f, 25.0f, 50.0f, 70.0f, 177.0f};
+    const auto blend = [&](float metric, float factor) { return render::studio_lod_blend(tree, metric, factor); };
+    // Before the band (a third of the switch point, 25 / 3): LOD 0 alone.
+    CHECK(blend(10.0f, 1.0f).lod == 0);
+    CHECK(blend(10.0f, 1.0f).next == 0.0f);
+    // Halfway through it, half the samples are LOD 1's; whole at the
+    // switch point, where LOD 1 is chosen as the original chooses it.
+    CHECK(blend(25.0f - 25.0f / 6.0f, 1.0f).lod == 0);
+    CHECK(blend(25.0f - 25.0f / 6.0f, 1.0f).next == doctest::Approx(0.5f));
+    CHECK(blend(24.999f, 1.0f).next == doctest::Approx(1.0f).epsilon(0.001));
+    CHECK(blend(25.0f, 1.0f).lod == 1);
+    CHECK(blend(25.0f, 1.0f).next == 0.0f);
+    // At most half the LOD's range: 50 / 3 is more than half of 25.
+    CHECK(blend(37.4f, 1.0f).next == 0.0f);
+    CHECK(blend(43.75f, 1.0f).next == doctest::Approx(0.5f));
+    // The last LOD has nothing to turn into.
+    CHECK(blend(500.0f, 1.0f).lod == 4);
+    CHECK(blend(500.0f, 1.0f).next == 0.0f);
+    // The factor stretches the metric first: at Low, 31 is 37 past LOD 1.
+    CHECK(blend(31.0f, 2.0f).lod == 1);
+    CHECK(blend(31.0f, 2.0f).next == 0.0f);
+    CHECK(blend(34.0f, 2.0f).next == doctest::Approx(0.44f)); // 43: (43 - 37.5) / 12.5.
+    // A shadow's LOD is never blended into.
+    const std::vector<float> shadow = {0.0f, 10.0f, -1.0f};
+    CHECK(render::studio_lod_blend(shadow, 9.0f, 1.0f).next > 0.0f); // LOD 1 is drawn.
+    CHECK(render::studio_lod_blend(shadow, 20.0f, 1.0f).lod == 1);
+    CHECK(render::studio_lod_blend(shadow, 20.0f, 1.0f).next == 0.0f);
+    CHECK(render::studio_lod_blend(std::vector<float>{0.0f, -1.0f}, 100.0f, 1.0f).next == 0.0f);
+    // Off (High): LOD 0 alone.
+    render::LodView view;
+    view.metric_scale = 0.1f;
+    CHECK(render::studio_lod_blend(view, tree, {240.0f, 0.0f, 0.0f}, {250.0f, 1.0f, 1.0f}).next == 0.0f);
+    view.enabled = true;
+    CHECK(render::studio_lod_blend(view, tree, {240.0f, 0.0f, 0.0f}, {250.0f, 1.0f, 1.0f}).next > 0.0f); // Metric 24.
+}
+
 TEST_CASE("Saves as the load menu lists them") {
     const auto dir = test::game_dir();
     if (!dir) {

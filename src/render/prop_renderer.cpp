@@ -70,6 +70,11 @@ constexpr std::uint32_t kWind = 32768; // Moved by the wind, as the instance's b
 constexpr std::uint32_t kRefract = 65536; // A Refract material over a copy of the view (prop.hlsl; OpenBL's).
 constexpr std::uint32_t kSkinned = 16384; // Moved by the bones after the instance's block (Instance::palette).
 constexpr std::uint32_t kFadeShift = 24; // 8 bits: 255 - the fade's opacity.
+// The LOD blend (OpenBL's; render/model_lod.hpp's LodBlend): 6 bits, the
+// next LOD's share of the samples in 64ths (0: no blend), and which of the
+// two this draw is.
+constexpr std::uint32_t kLodBlendShift = 17;
+constexpr std::uint32_t kLodNext = 1u << 23;
 
 // The pose of a model skinned in the shader: the mesh as stored, each
 // vertex's tangent w (its binormal's sign) times 1 + the bone it follows.
@@ -1025,87 +1030,98 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
     const std::uint32_t light_bits = block != UINT32_MAX ? kLights : 0u;
     const std::uint32_t fade_bits =
         fading ? (255u - static_cast<std::uint32_t>(inst.alpha * 255.0f)) << kFadeShift : 0u;
-    for (const Mesh& mesh : inst.model->skins[inst.skin]) {
-        const RenderMaterial& m = *mesh.material;
-        if (m.translucent != translucent && !fading) {
-            continue;
-        }
-        const GlassView* glass = m.refract && settings.glass && settings.glass->scene ? settings.glass : nullptr;
-        if (m.glass_only && !glass) {
-            continue;
-        }
-        // A fading prop's opaque meshes blend by the fade, without writing depth.
-        bind(!glass && (m.translucent || !fading) ? pipeline_for(m) : *pipelines_[1][m.no_cull ? 1 : 0]);
-        if (inst.model != bound.model) {
-            cmd.set_vertex_buffer(*inst.model->vertices);
-            cmd.set_index_buffer(*inst.model->indices);
-            bound.model = inst.model;
-        }
-        pc.alpha_ref = m.alpha_ref;
-        // An additive, self-illuminated model (sp_giovanni_5's shafts of
-        // light, beam.mdl) shows its texture's own colour, added by its
-        // alpha: fitted to footage of the original, where the shafts are
-        // about three times as bright as the little light that reaches them
-        // would make them (docs/RENDERING.md#additive-surfaces).
-        const bool glows = m.additive && m.self_illum;
-        pc.flags = (m.alpha_test ? kAlphaTest : 0) | ((m.unlit || glows || settings.fullbright) ? kUnlit : 0) |
-                   (m.self_illum ? kSelfIllum : 0) | (m.translucent ? kTranslucent : 0) |
-                   (m.multiply_layers ? kMultiplyLayers : 0) | (m.additive ? kAdditive : 0) |
-                   (m.bumpmap && settings.bumpmaps ? kBump : 0) | (m.detail ? kDetail : 0) | light_bits | fade_bits |
-                   skin_bits;
-        pc.params_index = (m.params_index < rows ? m.params_index : 0) | block_bits;
-        const rhi::BindGroup* group = mesh.frame_bind_groups.empty()
-                                          ? mesh.bind_group.get()
-                                          : mesh.frame_bind_groups[m.base_frame % mesh.frame_bind_groups.size()].get();
-        if (m.envmap && settings.envmaps && block != UINT32_MAX) {
-            pc.flags |= kEnvmap | (static_cast<std::uint32_t>(m.envmap_mask_mode) << kEnvmapMaskShift);
-            if (m.envmap_nearest && inst.cubemap && inst.cubemap != m.envmap) {
-                auto& g = mesh.cubemap_groups[inst.cubemap];
+    // Turning into its next LOD (not while fading: it is drawn whole then):
+    // both drawn, each over the samples the other leaves.
+    const std::uint32_t share =
+        fading || inst.lod_next <= 0.0f ? 0u
+                                        : std::clamp(static_cast<std::uint32_t>(inst.lod_next * 64.0f + 0.5f), 1u, 63u);
+    const auto draw_lod = [&](std::size_t lod, std::uint32_t lod_bits) {
+        for (const Mesh& mesh : inst.model->skins[inst.skin]) {
+            const RenderMaterial& m = *mesh.material;
+            if (m.translucent != translucent && !fading) {
+                continue;
+            }
+            const GlassView* glass = m.refract && settings.glass && settings.glass->scene ? settings.glass : nullptr;
+            if (m.glass_only && !glass) {
+                continue;
+            }
+            // A fading prop's opaque meshes blend by the fade, without writing depth.
+            bind(!glass && (m.translucent || !fading) ? pipeline_for(m) : *pipelines_[1][m.no_cull ? 1 : 0]);
+            if (inst.model != bound.model) {
+                cmd.set_vertex_buffer(*inst.model->vertices);
+                cmd.set_index_buffer(*inst.model->indices);
+                bound.model = inst.model;
+            }
+            pc.alpha_ref = m.alpha_ref;
+            // An additive, self-illuminated model (sp_giovanni_5's shafts of
+            // light, beam.mdl) shows its texture's own colour, added by its
+            // alpha: fitted to footage of the original, where the shafts are
+            // about three times as bright as the little light that reaches them
+            // would make them (docs/RENDERING.md#additive-surfaces).
+            const bool glows = m.additive && m.self_illum;
+            pc.flags = (m.alpha_test ? kAlphaTest : 0) | ((m.unlit || glows || settings.fullbright) ? kUnlit : 0) |
+                       (m.self_illum ? kSelfIllum : 0) | (m.translucent ? kTranslucent : 0) |
+                       (m.multiply_layers ? kMultiplyLayers : 0) | (m.additive ? kAdditive : 0) |
+                       (m.bumpmap && settings.bumpmaps ? kBump : 0) | (m.detail ? kDetail : 0) | light_bits | fade_bits |
+                       skin_bits | lod_bits;
+            pc.params_index = (m.params_index < rows ? m.params_index : 0) | block_bits;
+            const rhi::BindGroup* group = mesh.frame_bind_groups.empty()
+                                              ? mesh.bind_group.get()
+                                              : mesh.frame_bind_groups[m.base_frame % mesh.frame_bind_groups.size()].get();
+            if (m.envmap && settings.envmaps && block != UINT32_MAX) {
+                pc.flags |= kEnvmap | (static_cast<std::uint32_t>(m.envmap_mask_mode) << kEnvmapMaskShift);
+                if (m.envmap_nearest && inst.cubemap && inst.cubemap != m.envmap) {
+                    auto& g = mesh.cubemap_groups[inst.cubemap];
+                    if (!g) {
+                        const rhi::Texture* textures[] = {m.base, m.base2, inst.cubemap, m.envmap_mask,
+                                                          m.bumpmap ? m.bumpmap : materials_.white(),
+                                                          m.detail ? m.detail : materials_.white()};
+                        g = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
+                    }
+                    group = g.get();
+                }
+            }
+            if (m.text_console) {
+                // A terminal's screen: its own picture, if it has one yet.
+                if (const auto screen = screens_.find(inst.entity); screen != screens_.end()) {
+                    group = screen->second.group.get();
+                }
+            }
+            PushConstants own = pc;
+            if (glass) {
+                // Bending what is behind it (the amount as the original's
+                // Refract_DX80 takes it: docs/RENDERING.md#refract-glass).
+                own.flags = kRefract | (pc.flags & (kEnvmap | kLights | kSkinned | kWind | 0xFFFE0000u));
+                own.alpha_ref = m.refract_amount > 0.1f ? m.refract_amount * 0.015f : m.refract_amount;
+                for (std::size_t k = 0; k < 3; ++k) {
+                    own.cube[k] = std::bit_cast<std::uint32_t>(m.refract_tint[k]);
+                }
+                if (refract_version_ != glass->version) {
+                    refract_groups_.clear();
+                    refract_version_ = glass->version;
+                }
+                const rhi::Texture* cube = !m.envmap                                ? materials_.black_cube()
+                                           : m.envmap_nearest && inst.cubemap ? inst.cubemap
+                                                                              : m.envmap;
+                auto& g = refract_groups_[{m.dudv, cube}];
                 if (!g) {
-                    const rhi::Texture* textures[] = {m.base, m.base2, inst.cubemap, m.envmap_mask,
-                                                      m.bumpmap ? m.bumpmap : materials_.white(),
-                                                      m.detail ? m.detail : materials_.white()};
+                    const rhi::Texture* textures[] = {m.dudv ? m.dudv : materials_.white(), glass->scene, cube,
+                                                      materials_.white(), materials_.white(), materials_.white()};
                     g = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
                 }
                 group = g.get();
             }
-        }
-        if (m.text_console) {
-            // A terminal's screen: its own picture, if it has one yet.
-            if (const auto screen = screens_.find(inst.entity); screen != screens_.end()) {
-                group = screen->second.group.get();
+            cmd.set_bind_group(*group);
+            cmd.push_constants(&own, sizeof(own));
+            const auto [first, count] = mesh.range(lod);
+            if (count) {
+                cmd.draw_indexed(count, first);
             }
         }
-        PushConstants own = pc;
-        if (glass) {
-            // Bending what is behind it (the amount as the original's
-            // Refract_DX80 takes it: docs/RENDERING.md#refract-glass).
-            own.flags = kRefract | (pc.flags & (kEnvmap | kLights | kSkinned | kWind | 0xFF000000u));
-            own.alpha_ref = m.refract_amount > 0.1f ? m.refract_amount * 0.015f : m.refract_amount;
-            for (std::size_t k = 0; k < 3; ++k) {
-                own.cube[k] = std::bit_cast<std::uint32_t>(m.refract_tint[k]);
-            }
-            if (refract_version_ != glass->version) {
-                refract_groups_.clear();
-                refract_version_ = glass->version;
-            }
-            const rhi::Texture* cube = !m.envmap                                ? materials_.black_cube()
-                                       : m.envmap_nearest && inst.cubemap ? inst.cubemap
-                                                                          : m.envmap;
-            auto& g = refract_groups_[{m.dudv, cube}];
-            if (!g) {
-                const rhi::Texture* textures[] = {m.dudv ? m.dudv : materials_.white(), glass->scene, cube,
-                                                  materials_.white(), materials_.white(), materials_.white()};
-                g = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
-            }
-            group = g.get();
-        }
-        cmd.set_bind_group(*group);
-        cmd.push_constants(&own, sizeof(own));
-        const auto [first, count] = mesh.range(inst.lod);
-        if (count) {
-            cmd.draw_indexed(count, first);
-        }
+    };
+    draw_lod(inst.lod, share << kLodBlendShift);
+    if (share) {
+        draw_lod(inst.lod + 1u, (share << kLodBlendShift) | kLodNext);
     }
     if (!translucent) {
         return;
@@ -1165,8 +1181,10 @@ void PropRenderer::update_fades(const std::array<float, 3>& eye) {
 
 void PropRenderer::update_lods(const LodView& view) {
     for (Instance& inst : instances_) {
-        inst.lod = inst.model ? static_cast<std::uint8_t>(studio_lod(view, inst.model->lod_switch, inst.mins, inst.maxs))
-                              : 0;
+        const LodBlend blend = inst.model ? studio_lod_blend(view, inst.model->lod_switch, inst.mins, inst.maxs)
+                                          : LodBlend{};
+        inst.lod = static_cast<std::uint8_t>(blend.lod);
+        inst.lod_next = blend.next;
     }
 }
 

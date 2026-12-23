@@ -39,6 +39,11 @@ static const uint kWind = 32768;        // Moved by the wind (OpenBL's), as the 
 // the tint.
 static const uint kRefract = 65536;
 static const uint kFadeShift = 24;      // 8 bits: 255 - the static prop fade's opacity.
+// The LOD blend (OpenBL's; render/model_lod.hpp's LodBlend): 6 bits, the
+// next LOD's share of the samples in 64ths (0: no blend); kLodNext: this
+// draw is the next LOD, else the one it turns from.
+static const uint kLodBlendShift = 17;
+static const uint kLodNext = 1u << 23;
 
 // The fog (2 elements; see color.hlsli), the eye (xyz; w: element where the
 // instance blocks start), the dynamic lights (4 x 2 elements, world space,
@@ -251,9 +256,46 @@ float4 ps_refract(VSOutput input) {
     return float4(seen, 1.0 - (float)(pc.flags >> kFadeShift) / 255.0);
 }
 
-float4 ps_main(VSOutput input) : SV_Target {
-    if (pc.flags & kRefract) {
-        return ps_refract(input);
+// The samples this draw covers in a LOD blend: each pixel's noise
+// (interleaved gradient noise, steady from frame to frame), offset for each
+// sample by bit-reversed eighths, so the first two, four or eight samples
+// spread evenly whatever the anti-aliasing. The next LOD takes the samples
+// whose value is under its share, the other the rest: never both, never
+// neither. Single-sampled, the pixel as a whole.
+uint lod_blend_mask(float2 position) {
+    const uint share = (pc.flags >> kLodBlendShift) & 63u;
+    if (share == 0) {
+        return 0xFFFFFFFFu;
     }
-    return with_coverage(ps_colour(input));
+    const float t = (float)share / 64.0;
+    const float2 pixel = floor(position);
+    const float noise = frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
+    const bool next = (pc.flags & kLodNext) != 0;
+    static const float kOrder[8] = {0.0, 0.5, 0.25, 0.75, 0.125, 0.625, 0.375, 0.875};
+    uint mask = 0;
+    for (uint k = 0; k < 8; ++k) {
+        if ((frac(noise + kOrder[k]) < t) == next) {
+            mask |= 1u << k;
+        }
+    }
+    return mask;
+}
+
+struct PSOutput {
+    float4 colour : SV_Target;
+    uint coverage : SV_Coverage;
+};
+
+PSOutput ps_main(VSOutput input) {
+    PSOutput output;
+    output.coverage = lod_blend_mask(input.position.xy);
+    if (output.coverage == 0) {
+        discard;
+    }
+    if (pc.flags & kRefract) {
+        output.colour = ps_refract(input);
+        return output;
+    }
+    output.colour = with_coverage(ps_colour(input));
+    return output;
 }
