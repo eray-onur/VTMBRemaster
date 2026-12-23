@@ -181,7 +181,7 @@ using namespace openbl;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--wet-characters on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off]\n"
+    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -331,6 +331,7 @@ struct Options {
     std::optional<bool> lamp_shadows;    // --lamp-shadows on|off: lamp shadows, likewise.
     std::optional<bool> skin;            // --skin on|off: skin and eyes shading, likewise.
     std::optional<bool> wet_characters;  // --wet-characters on|off: characters wet in the rain, likewise.
+    std::optional<bool> floor_reflections; // --floor-reflections on|off: polished floors mirroring, likewise.
     std::optional<bool> smooth_lighting; // --smooth-lighting on|off: smooth lighting, likewise.
     std::optional<bool> soft_particles;  // --soft-particles on|off: soft particles, likewise.
     std::optional<bool> wind;            // --wind on|off: wind, likewise.
@@ -632,6 +633,8 @@ Options parse_args(int argc, char** argv) {
             o.skin = next() != "off";
         } else if (a == "--wet-characters") {
             o.wet_characters = next() != "off";
+        } else if (a == "--floor-reflections") {
+            o.floor_reflections = next() != "off";
         } else if (a == "--smooth-lighting") {
             o.smooth_lighting = next() != "off";
         } else if (a == "--soft-particles") {
@@ -3324,6 +3327,7 @@ public:
         record_.lamp_shadows = options_ && options_->lamp_shadows;
         record_.skin = options_ && options_->skin_shading;
         record_.wet_characters = options_ && options_->wet_characters;
+        record_.floor_reflections = options_ && options_->floor_reflections;
         record_.smooth_lighting = options_ && options_->smooth_lighting;
         record_.soft_particles = options_ && options_->soft_particles;
         record_.glass = options_ && options_->realistic_glass;
@@ -4017,6 +4021,7 @@ public:
         main.wet = (r.wet_reflections || r.puddles) && r.wet > 0.0f && r.rain.grid != nullptr && !main.holy_light
                        ? r.wet
                        : 0.0f;
+        main.floors = r.floor_reflections && !main.holy_light && world_ && world_->has_floor_gloss();
         // An eye under water sees everything through the water's fog.
         if (const auto water = underwater(r.viewpoint)) {
             const render::RenderMaterial& m = *water->material;
@@ -4031,7 +4036,7 @@ public:
                 feedback_ = std::make_unique<render::ScreenFeedback>(device_);
             }
             const float black[4] = {0, 0, 0, 1};
-            const bool sampled = r.occlusion || main.shafts || main.wet > 0.0f || main.soft || main.glass;
+            const bool sampled = r.occlusion || main.shafts || main.wet > 0.0f || main.floors || main.soft || main.glass;
             const rhi::RenderTarget& scene = feedback_->scene(sampled, r.tone_mapping);
             main.depth_target = sampled ? &scene : nullptr;
             cmd.begin_render_target(scene, black);
@@ -4116,13 +4121,14 @@ public:
         if (feedback_) {
             feedback_->reset();
         }
-        if (r.bloom || r.occlusion || main.shafts || r.tone_mapping || main.wet > 0.0f || main.soft || main.glass) {
+        if (r.bloom || r.occlusion || main.shafts || r.tone_mapping || main.wet > 0.0f || main.floors || main.soft ||
+            main.glass) {
             // The view into a target (whose depth ambient occlusion, the
             // light shafts and the wet reflections read; a float one for
             // tone mapping), its glow made from it, then both onto the
             // window, the view tone mapped.
             const float black[4] = {0, 0, 0, 1};
-            const bool sampled = r.occlusion || main.shafts || main.wet > 0.0f || main.soft || main.glass;
+            const bool sampled = r.occlusion || main.shafts || main.wet > 0.0f || main.floors || main.soft || main.glass;
             const rhi::RenderTarget& scene = bloom().scene(sampled, r.tone_mapping);
             main.depth_target = sampled ? &scene : nullptr;
             cmd.begin_render_target(scene, black);
@@ -4175,6 +4181,9 @@ private:
         // (0..1) mirrors what is over it, where record_.rain.grid says rain
         // falls (as record_ has them).
         float wet = 0.0f;
+        // Floor reflections (OpenBL's): polished floors mirror what is over
+        // them (WorldRenderer::draw_floor_gloss's mask), wet or not.
+        bool floors = false;
         // Bach's holy light's rays: the holylight sky box and these in place of the scene.
         const std::vector<game::GodLightRay>* holy_light = nullptr;
     };
@@ -4624,17 +4633,27 @@ private:
         // Wet reflections and puddles (OpenBL's;
         // docs/RENDERING.md#wet-reflections): marched from all of the view
         // drawn so far (the lamps' glows and the signs in it), under the rain.
-        if (v.wet > 0.0f && v.depth_target && v.depth_target->depth_texture() && record_.rain.grid) {
+        // Polished floors too (floor reflections, OpenBL's;
+        // docs/RENDERING.md#floor-reflections), wet or not.
+        const bool wet_view = v.wet > 0.0f && record_.rain.grid;
+        if ((wet_view || v.floors) && v.depth_target && v.depth_target->depth_texture()) {
             if (!wet_reflections_) {
                 wet_reflections_ = std::make_unique<render::WetReflections>(device_);
             }
-            const game::RainCover::Grid& g = *record_.rain.grid;
-            const render::WetReflections::Cover cover{g.corner, g.halves, g.surfaces, g.gloss};
+            render::WetReflections::Cover cover;
+            if (wet_view) {
+                const game::RainCover::Grid& g = *record_.rain.grid;
+                cover = {g.corner, g.halves, g.surfaces, g.gloss};
+            }
             cmd.end_render_target();
+            const rhi::Texture* floors =
+                v.floors ? world_->draw_floor_gloss(cmd, m, *v.depth_target->depth_texture(),
+                                                    {v.clip_projection[2][2], v.clip_projection[3][2]})
+                         : nullptr;
             wet_reflections_->prepare(cmd, v.depth_target->texture(), *v.depth_target->depth_texture(),
                                       v.clip_projection, view, eye, fog, cover,
-                                      {v.wet, record_.rain.intensity, record_.rain.time, record_.wet_reflections,
-                                       record_.puddles, record_.puddle_steps});
+                                      {wet_view ? v.wet : 0.0f, record_.rain.intensity, record_.rain.time,
+                                       record_.wet_reflections, record_.puddles, record_.puddle_steps, floors});
             cmd.resume_render_target(*v.depth_target);
             wet_reflections_->apply(cmd);
         }
@@ -4787,6 +4806,7 @@ private:
         bool lamp_shadows = false;    // The options' Lamp Shadows (OpenBL's).
         bool skin = false;            // The options' Skin and Eyes (OpenBL's).
         bool wet_characters = false;  // The options' Wet Characters (OpenBL's).
+        bool floor_reflections = false; // The options' Floor reflections (OpenBL's).
         bool smooth_lighting = false; // The options' Smooth Lighting (OpenBL's).
         bool soft_particles = false;  // The options' Soft Particles (OpenBL's).
         bool glass = false;           // The options' Realistic Glass (OpenBL's).
@@ -16647,6 +16667,9 @@ int run(const Options& options) {
                                                                     settings.lamp_shadows;
                     drawn.skin_shading = options.skin ? *options.skin
                                                       : !(options.screenshot || options.shots) && settings.skin_shading;
+                    drawn.floor_reflections = options.floor_reflections ? *options.floor_reflections
+                                                                        : !(options.screenshot || options.shots) &&
+                                                                              settings.floor_reflections;
                     drawn.wet_characters = options.wet_characters ? *options.wet_characters
                                                                   : !(options.screenshot || options.shots) &&
                                                                         settings.wet_characters;

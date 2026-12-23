@@ -49,6 +49,10 @@ public:
         // Rings spreading in the puddles where feet stepped (Wet Footsteps):
         // x, y, seconds since, strength 0..1; the last kSteps of them.
         std::span<const std::array<float, 4>> steps{};
+        // Floor reflections (OpenBL's; docs/RENDERING.md#floor-reflections):
+        // how much each pixel of a polished floor mirrors, wet or not
+        // (WorldRenderer::draw_floor_gloss); null: none.
+        const rhi::Texture* floors = nullptr;
     };
 
     explicit WetReflections(rhi::Device& device);
@@ -83,8 +87,10 @@ private:
     std::unique_ptr<rhi::Sampler> sampler_;
     std::unique_ptr<rhi::Buffer> corners_, indices_;
     std::unique_ptr<rhi::RenderTarget> mirrored_;
-    std::map<std::pair<const rhi::Pipeline*, std::array<const rhi::Texture*, 2>>, std::unique_ptr<rhi::BindGroup>>
+    std::map<std::pair<const rhi::Pipeline*, std::array<const rhi::Texture*, 3>>, std::unique_ptr<rhi::BindGroup>>
         groups_;
+    std::unique_ptr<rhi::Texture> black_; // Stands in for the floors' gloss without floors.
+    const rhi::Texture* floors_ = nullptr; // This frame's (Settings::floors).
     const rhi::Texture* depth_texture_ = nullptr;
     std::uint32_t samples_ = 0;
     std::vector<std::uint32_t> data_;

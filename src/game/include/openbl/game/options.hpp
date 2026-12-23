@@ -76,6 +76,10 @@ struct Settings {
     // 256 texels a side, in place of the stored 32 (saved as
     // mat_sharp_reflections; docs/RENDERING.md#cubemaps-drawn-from-the-map).
     bool sharp_reflections = true;
+    // OpenBL's: polished floors mirror what stands on them and over them,
+    // by screen-space reflections (saved as mat_floor_reflections;
+    // docs/RENDERING.md#floor-reflections).
+    bool floor_reflections = true;
     // Visual. Defaults and ranges are client.dll's cvars' and gameui.dll's
     // sliders' (docs/UI.md#options).
     int shadows = 3;               // None, Simple, Complex, Soft (cl_v_shadows "3").

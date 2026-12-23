@@ -6,6 +6,8 @@
 #include "openbl/core/jobs.hpp"
 #include "openbl/formats/lightmap_ring.hpp"
 
+#include "openbl_floor_gloss_ps.h"
+#include "openbl_floor_gloss_vs.h"
 #include "openbl_glass_ps.h"
 #include "openbl_water_ps.h"
 #include "openbl_water_vs.h"
@@ -1105,6 +1107,34 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
             }
         }
     }
+    // Floor reflections (OpenBL's): the environment-mapped opaque batches.
+    for (std::size_t i = 0; i < opaque_.size(); ++i) {
+        const Batch& batch = opaque_[i];
+        const RenderMaterial& m = *batch.material;
+        if (!m.envmap || batch.decal || batch.skybox || batch.monitor >= 0 || m.alpha_test || m.water || m.glass ||
+            m.unlit || m.params_index >= materials.params().size()) {
+            continue;
+        }
+        const auto& tint = materials.params()[m.params_index].envmap_tint;
+        const float bright = 0.299f * tint[0] + 0.587f * tint[1] + 0.114f * tint[2];
+        if (bright > 0.02f) {
+            gloss_batches_.push_back({i, bright, static_cast<std::uint32_t>(m.envmap_mask_mode)});
+        }
+    }
+    if (!gloss_batches_.empty()) {
+        rhi::PipelineDesc gd;
+        gd.vertex.spirv = openbl_floor_gloss_vs;
+        gd.pixel.spirv = openbl_floor_gloss_ps;
+        gd.vertex_stride = sizeof(Vertex);
+        gd.attributes = {{0, rhi::Format::RGB32_Float, 0}, {1, rhi::Format::RG32_Float, 12}, {2, rhi::Format::RGB32_Float, 40}};
+        gd.texture_count = 3; // Base, envmap mask, the view's depth.
+        gd.push_constant_size = 80;
+        gd.cull = rhi::CullMode::Back;
+        gd.front_counter_clockwise = kFrontCounterClockwise;
+        gd.depth_test = false;
+        gd.depth_write = false;
+        gloss_pipeline_ = device.create_pipeline(gd);
+    }
     create_water_targets(0, 0); // Bind groups with stand-ins until the viewer sizes the targets.
     rhi::SamplerDesc clamped;
     clamped.address = rhi::AddressMode::Clamp;
@@ -2150,6 +2180,60 @@ void WorldRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<float, 1
     draw_batches(cmd, opaque_, view_projection, settings, rows, data);
     draw_batches(cmd, decals_, view_projection, settings, rows, data);
     draw_dynamic_decals(cmd, view_projection, settings, rows, data);
+}
+
+const rhi::Texture* WorldRenderer::draw_floor_gloss(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
+                                                    const rhi::Texture& depth, const std::array<float, 2>& depth_to_z) {
+    if (!vertices_ || !gloss_pipeline_ || gloss_batches_.empty()) {
+        return nullptr;
+    }
+    const std::uint32_t w = depth.desc().width, h = depth.desc().height;
+    if (!gloss_target_ || gloss_target_->texture().desc().width != w || gloss_target_->texture().desc().height != h) {
+        gloss_target_ = device_.create_render_target(w, h, 1, false);
+        gloss_groups_.clear();
+    }
+    if (gloss_depth_ != &depth) {
+        gloss_groups_.clear(); // Another view target, or one made again.
+        gloss_depth_ = &depth;
+    }
+    struct GlossPush {
+        float mvp[16];
+        float depth_to_z[2];
+        float tint;
+        std::uint32_t mask_mode;
+    };
+    static_assert(sizeof(GlossPush) == 80);
+    const float clear[4] = {0, 0, 0, 0};
+    cmd.begin_render_target(*gloss_target_, clear);
+    cmd.set_pipeline(*gloss_pipeline_);
+    cmd.set_vertex_buffer(*vertices_);
+    cmd.set_index_buffer(*indices_);
+    const MaterialSystem& ms = *materials_;
+    for (const GlossBatch& g : gloss_batches_) {
+        const Batch& batch = opaque_[g.batch];
+        // A moved brush entity (a door) is drawn where it was built: left out.
+        if (hidden(batch) || (batch.entity_index >= 0 &&
+                              entity_transforms_[static_cast<std::size_t>(batch.entity_index)].has_value())) {
+            continue;
+        }
+        auto& group = gloss_groups_[g.batch];
+        if (!group) {
+            const RenderMaterial& m = *batch.material;
+            const std::array<const rhi::Texture*, 3> textures{m.base, m.envmap_mask ? m.envmap_mask : ms.white(), &depth};
+            group = device_.create_bind_group(*gloss_pipeline_, *sampler_, textures);
+        }
+        cmd.set_bind_group(*group);
+        GlossPush pc{};
+        std::copy(view_projection.begin(), view_projection.end(), pc.mvp);
+        pc.depth_to_z[0] = depth_to_z[0];
+        pc.depth_to_z[1] = depth_to_z[1];
+        pc.tint = g.tint;
+        pc.mask_mode = g.mask_mode;
+        cmd.push_constants(&pc, sizeof(pc));
+        cmd.draw_indexed(batch.index_count, batch.first_index);
+    }
+    cmd.end_render_target();
+    return &gloss_target_->texture();
 }
 
 void WorldRenderer::draw_water_surfaces(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,

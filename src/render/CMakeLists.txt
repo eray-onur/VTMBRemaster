@@ -89,6 +89,8 @@ openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/wet_reflections.hl
                   ${PROJECT_SOURCE_DIR}/shaders/rain_cover.hlsli)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/wet_reflections.hlsl frag ps_apply openbl_wet_reflections_apply_ps
                   ${PROJECT_SOURCE_DIR}/shaders/rain_cover.hlsli)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/floor_gloss.hlsl vert vs_main openbl_floor_gloss_vs)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/floor_gloss.hlsl frag ps_main openbl_floor_gloss_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/lamp_shadow.hlsl vert vs_main openbl_lamp_shadow_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/lamp_shadow.hlsl frag ps_main openbl_lamp_shadow_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/god_light.hlsl vert vs_main openbl_god_light_vs)

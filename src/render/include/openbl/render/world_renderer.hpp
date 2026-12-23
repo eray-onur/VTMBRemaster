@@ -184,6 +184,18 @@ public:
     void draw_opaque(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                      const WorldDrawSettings& settings);
 
+    // OpenBL's floor reflections (docs/RENDERING.md#floor-reflections):
+    // outside any pass, once the view is drawn into a target with sampled
+    // depth (`depth`, its depth_texture(); `depth_to_z`, its projection's
+    // [2][2] and [3][2]), how much each pixel of a polished floor mirrors (an
+    // environment-mapped world face looking up: its $envmaptint's
+    // brightness times its mask), in .r of a target of its own the depth's
+    // size; null when the map has no such faces.
+    const rhi::Texture* draw_floor_gloss(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
+                                         const rhi::Texture& depth, const std::array<float, 2>& depth_to_z);
+    // Whether the map has any such faces.
+    bool has_floor_gloss() const { return gloss_pipeline_ != nullptr; }
+
     // The translucent pass, in the original's order and mixed with other
     // renderers' items (render/translucent.hpp): water first, then each
     // collected item. Translucent faces of the world are grouped by the BSP
@@ -376,6 +388,19 @@ private:
     std::uint64_t translucent_passes_ = 0; // begin_translucent's, for retiring broken glass's old buffers.
     bool combat_decals_ = true;
     MaterialSystem* materials_ = nullptr;
+    // Floor reflections' (draw_floor_gloss): the opaque batches with an
+    // environment map, each with its tint's brightness and mask mode; their
+    // pipeline, target, and bind groups (by batch, made with gloss_depth_).
+    struct GlossBatch {
+        std::size_t batch = 0;
+        float tint = 0;
+        std::uint32_t mask_mode = 0;
+    };
+    std::vector<GlossBatch> gloss_batches_;
+    std::unique_ptr<rhi::Pipeline> gloss_pipeline_;
+    std::unique_ptr<rhi::RenderTarget> gloss_target_;
+    std::map<std::size_t, std::unique_ptr<rhi::BindGroup>> gloss_groups_;
+    const rhi::Texture* gloss_depth_ = nullptr;
     void draw_dynamic_decals(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                              const WorldDrawSettings& settings, std::size_t rows, rhi::ShaderDataRef data);
     std::unique_ptr<rhi::Sampler> decal_sampler_;                    // Clamped, so edges do not wrap.

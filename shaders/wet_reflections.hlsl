@@ -11,6 +11,9 @@
 // ground, patches from a noise fixed in the world that spread as it gets
 // wetter, mirroring sharply, darker, broken by the rings of the drops
 // landing in them (the streets' reflections by fainter ones).
+// Floor reflections (docs/RENDERING.md#floor-reflections): polished floors
+// (gloss_texture, WorldRenderer::draw_floor_gloss's) mirror too, wet or not,
+// sharply and without the water's darkening.
 //
 // Shader data (uint4s): a header of kHeader rows, then where rain stops
 // (rain_cover.hlsli).
@@ -21,7 +24,7 @@
 //   6: eye xyz, the grid's reach about it (horizontally)
 //   7: fog colour rgb, fog mode   8: fog start, end, water z, eye z
 //   9: the blur's reach in uv (x), the rain's strength, time, puddles (0 or 1)
-//   10: the streets mirror (0 or 1), how many steps follow, unused...
+//   10: the streets mirror (0 or 1), how many steps follow, floors mirror (0 or 1), the cover is given (0 or 1)
 //   11-18: where feet stepped in puddles: x, y, seconds since, strength
 
 #include "color.hlsli"
@@ -45,6 +48,8 @@ struct PushConstants {
 [[vk::binding(1, 0)]] Texture2D<float> depth_texture;
 // ps_march's: the scene drawn so far; ps_apply's: ps_march's.
 [[vk::binding(2, 0)]] Texture2D input_texture;
+// How much each pixel of a polished floor mirrors (.r; black without floors).
+[[vk::binding(3, 0)]] Texture2D gloss_texture;
 
 struct VSInput {
     [[vk::location(0)]] float2 corner : POSITION; // 0..1.
@@ -68,6 +73,13 @@ static const float kGrowth = 1.26;
 static const uint kRefine = 5;       // Halvings between the last step missed and the one hit.
 static const float kMaxLength = 3000.0; // How far a ray goes, in world units.
 static const float kPuddleDarkening = 0.4;
+// Polished floors: their blur's narrowing (of the wet street's), strength
+// (times the material's), the share of it looking straight down (Fresnel's
+// rise past it along the floor), and how much of what is under it it dims.
+static const float kFloorSharpness = 1.0;
+static const float kFloorStrength = 2.5;
+static const float kFloorFacing = 0.5;
+static const float kFloorCover = 0.3;
 
 float2 depth_to_z() { return asfloat(data[1].xy); }
 float2 focal() { return asfloat(data[1].zw); }
@@ -80,6 +92,8 @@ float rain() { return asfloat(data[9].y); }
 float now() { return asfloat(data[9].z); }
 bool puddles() { return asfloat(data[9].w) > 0.5; }
 bool streets() { return asfloat(data[10].x) > 0.5; }
+bool floors() { return asfloat(data[10].z) > 0.5; }
+bool has_cover() { return asfloat(data[10].w) > 0.5; }
 
 float depth_at(int2 p) {
     uint w, h;
@@ -192,6 +206,7 @@ float2 step_slope(float2 xy) {
 struct Wet {
     float street; // How much of it mirrors as a wet street (its gloss, faded on slopes and at the grid's edge).
     float puddle; // How much of it is under a puddle.
+    float floor;  // How much of it mirrors as a polished floor.
     float3 c;     // Its view-space point,
     float3 n;     // normal (towards the eye),
     float3 w;     // and place in the world.
@@ -203,6 +218,7 @@ Wet wet_at(int2 p) {
     Wet o;
     o.street = 0.0;
     o.puddle = 0.0;
+    o.floor = 0.0;
     o.c = 0.0;
     o.n = float3(0.0, 0.0, -1.0);
     o.w = 0.0;
@@ -226,6 +242,12 @@ Wet wet_at(int2 p) {
         return o;
     }
     o.w = to_world(c);
+    if (floors()) {
+        o.floor = gloss_texture.Load(int3(p, 0)).r;
+    }
+    if (!has_cover() || strength() <= 0.0) {
+        return o;
+    }
     const float floor_z = cover_floor(o.w.xy);
     // At the height where the column's rain stops: not under a roof, an
     // awning or a car. Depth's precision falls with distance.
@@ -251,7 +273,7 @@ float4 ps_march(VSOutput input) : SV_Target {
     const int2 half_p = int2(input.position.xy);
     const int2 p = half_p * 2;
     const Wet o = wet_at(p);
-    if (max(o.street, o.puddle) <= 0.0) {
+    if (max(max(o.street, o.puddle), o.floor) <= 0.0) {
         return 0.0;
     }
     const float3 c = o.c, n = o.n;
@@ -312,16 +334,18 @@ float4 ps_apply(VSOutput input) : SV_Target {
     const int2 p = int2(input.position.xy);
     const Wet o = wet_at(p);
     const float amount = max(o.street, o.puddle) * strength();
-    if (amount <= 0.0) {
+    if (max(amount, o.floor) <= 0.0) {
         discard;
     }
+    // How much of what it mirrors is a polished floor's, not the rain's.
+    const float polished = o.floor / max(o.floor + amount, 1e-4);
     // The rings of the drops, full in puddles and fainter on the streets,
     // bend what is mirrored: the slope turned into the view, as a shift
     // on the screen, less with distance.
     float2 shift = 0.0;
     float2 slope = 0.0;
-    if (rain() > 0.0) {
-        slope = ripple_slope(o.w.xy, now()) * rain() * lerp(0.25, 1.0, o.puddle);
+    if (rain() > 0.0 && amount > 0.0) {
+        slope = ripple_slope(o.w.xy, now()) * rain() * lerp(0.25, 1.0, o.puddle) * (1.0 - polished);
     }
     if (o.puddle > 0.0) {
         slope += step_slope(o.w.xy) * o.puddle;
@@ -336,7 +360,7 @@ float4 ps_apply(VSOutput input) : SV_Target {
     // Down the screen: the streaks of a rough wet street; a puddle mirrors
     // sharply.
     static const float kWeights[7] = {0.1995, 0.1760, 0.1210, 0.0648, 0.0270, 0.0088, 0.0022};
-    const float spread = asfloat(data[9].x) * (1.0 - 0.85 * o.puddle);
+    const float spread = asfloat(data[9].x) * (1.0 - 0.85 * max(o.puddle, polished * kFloorSharpness));
     const float2 at = input.uv + shift;
     float4 sum = input_texture.SampleLevel(linear_sampler, at, 0) * kWeights[0];
     float total = kWeights[0];
@@ -359,5 +383,11 @@ float4 ps_apply(VSOutput input) : SV_Target {
     const float dark = lerp(darkening(), kPuddleDarkening, o.puddle);
     // Premultiplied: the reflection added, what is under it dimmed by it and
     // by the water's darkening.
-    return float4(mirrored.rgb * fresnel * k, saturate(k * (dark + shown)));
+    const float4 wet = float4(mirrored.rgb * fresnel * k, saturate(k * (dark + shown)));
+    // A polished floor: as much as its material mirrors its cubemap, more
+    // along it; what is under it (its cubemap's glint too) dimmed by part
+    // of that, as the reflection takes the cubemap's place.
+    const float f = o.floor * (1.0 - fog) * lerp(kFloorFacing, 1.0, pow(1.0 - facing, 5.0)) * kFloorStrength;
+    const float4 polish = float4(mirrored.rgb * f, saturate(mirrored.a * f * kFloorCover));
+    return lerp(wet, polish, polished);
 }

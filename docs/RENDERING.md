@@ -545,6 +545,18 @@ Wet Reflections off with Puddles on: only the puddles mirror. Capture runs (`--s
 
 **Checked:** `sm_pier_1`'s road at eye height (as above): darker patches across both lanes, the cop, the lamp post and the lamps sharp in them where the wet road streaks them. The `sm_hub_1` alley by the haven has none: it falls in a gap of the noise (4% of it past the threshold at full wetness, from the noise worked out on the CPU). A first threshold (0.72 to 0.62) left puddles rare on the pier road (painting the mask showed the noise low there); a looser one (0.68 to 0.58) covered half the deck.
 
+## Floor reflections
+
+*OpenBL's:* the original's polished floors reflect only their cubemap, a still picture of the room from somewhere else in it, without the characters or anything that moves, and in the wrong place. With the Video page's Floor reflections on (the default, saved as `mat_floor_reflections`), they mirror what is over them by the [wet reflections](#wet-reflections)' screen-space march, wet or not. Code: `WorldRenderer::draw_floor_gloss`, `shaders/floor_gloss.hlsl`, and `WetReflections::Settings::floors` (`shaders/wet_reflections.hlsl`).
+
+- **Which floors.** The map's opaque faces with an environment map (not decals, the 3D skybox, monitors, alpha-tested, water, glass or unlit ones) whose `$envmaptint` is brighter than 0.02. Once the view is drawn they are drawn again into a mask the view's size, where they look up (past 0.75, fully past 0.92) and are what the view shows there (within 2 units and 1% of the view's own depth, so nothing stands before them): how much each pixel mirrors is its tint's brightness times its mask (`$envmapmask`, 1 − the base's alpha, or the bump map's alpha, as the material masks its cubemap). A moved brush entity's (a door) are left out, as are static props.
+- **The march** is the wet reflections' (28 steps, refined, faded at the screen's edges), from the mask's pixels as well as the wet ground's, so it runs indoors and in dry weather too.
+- **Over the view.** Blurred down the screen over 0.15 of the wet street's reach (3.5% × 0.15 of its height), without the rain's rings or the water's darkening; as strong as the mask × 2.5, half of that looking straight down and all of it along the floor (Schlick's curve); what is under it (its cubemap's glint too) dimmed by 0.3 of that, as the reflection takes the cubemap's place. Where a floor is also wet ground, the two are mixed by their shares.
+
+Capture runs (`--screenshot`, `--shots`) draw without it unless given `--floor-reflections on`; `--floor-reflections off` turns it off for any run. Not under water, nor in cubemap or water views.
+
+**Checked:** the lobby of `la_ventruetower_1` from the player start (12° down, yaw 180): the marble mirrors the pillars, the wall lamps and the desk sign's cyan glow, its pattern still showing. Strength 1.5 with a blur of 0.2 of the wet street's and half the floor dimmed read as a haze over the marble. `sm_asylum_1`'s bar floor, through the door from the start: the bar's green lights and the stools' legs. `sp_giovanni_1`'s driveway (asphalt, no environment map): unchanged.
+
 ## Lamp shadows
 
 *OpenBL's:* with the Visual page's Lamp Shadows on (the default, saved as `mat_lamp_shadows`), the lamps nearest the player have the props cast shadows from them onto the world. The original's lightmaps were baked with the world's brushes blocking light but not its props, so a table, a barstool, a railing or a crate stands in its lamp's light with none under it. Code: `openbl/render/lamp_shadows.hpp` (`LampShadows`), `PropRenderer::draw_shadow_casters`, `shaders/lamp_shadow.hlsl` and `lamp_blocked` in `shaders/world.hlsl`; the viewer's `pick_shadow_lamps`.

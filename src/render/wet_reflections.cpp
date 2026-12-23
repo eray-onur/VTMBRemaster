@@ -31,7 +31,7 @@ WetReflections::WetReflections(rhi::Device& device) : device_(device) {
     fd.pixel_entry = "ps_march";
     fd.vertex_stride = 2 * sizeof(float);
     fd.attributes = {{0, rhi::Format::RG32_Float, 0}};
-    fd.texture_count = 2;
+    fd.texture_count = 3;
     fd.push_constant_size = sizeof(PushConstants);
     fd.shader_data = true;
     fd.cull = rhi::CullMode::None;
@@ -52,12 +52,15 @@ WetReflections::WetReflections(rhi::Device& device) : device_(device) {
     const std::uint32_t indices[] = {0, 1, 2, 0, 2, 3};
     corners_ = device_.create_buffer({sizeof(corners), rhi::BufferUsage::Vertex}, std::as_bytes(std::span(corners)));
     indices_ = device_.create_buffer({sizeof(indices), rhi::BufferUsage::Index}, std::as_bytes(std::span(indices)));
+    const std::array<std::uint8_t, 4> black{0, 0, 0, 255};
+    const std::span<const std::byte> mip = std::as_bytes(std::span(black));
+    black_ = device_.create_texture({1, 1, 1, rhi::Format::RGBA8_UNorm}, std::span(&mip, 1));
 }
 
 WetReflections::~WetReflections() = default;
 
 const rhi::BindGroup& WetReflections::group(const rhi::Pipeline& pipeline, const rhi::Texture& input) {
-    const std::array<const rhi::Texture*, 2> textures{depth_texture_, &input};
+    const std::array<const rhi::Texture*, 3> textures{depth_texture_, &input, floors_ ? floors_ : black_.get()};
     auto& g = groups_[{&pipeline, textures}];
     if (!g) {
         g = device_.create_bind_group(pipeline, *sampler_, textures);
@@ -81,10 +84,11 @@ void WetReflections::prepare(rhi::CommandList& cmd, const rhi::Texture& color, c
                              const Fog& fog, const Cover& cover, const Settings& settings) {
     ready_ = false;
     const float wetness = std::clamp(settings.wetness, 0.0f, 1.0f);
-    if (wetness <= 0.0f || !(settings.streets || settings.puddles) || cover.halves.empty() ||
-        (fog.enabled && fog.water)) {
-        return; // Dry, nothing known of where rain stops, or under water.
+    const bool wet = wetness > 0.0f && (settings.streets || settings.puddles) && !cover.halves.empty();
+    if (!(wet || settings.floors) || (fog.enabled && fog.water)) {
+        return; // Dry (or nothing known of where rain stops) with no polished floors, or under water.
     }
+    floors_ = settings.floors;
     const auto cells = static_cast<std::int32_t>(std::lround(std::sqrt(static_cast<double>(cover.halves.size() * 2))));
     data_.assign(kHeader * 4 + cover.halves.size() + cover.surfaces.size() + cover.gloss.size(), 0);
     const auto set = [&](std::size_t row, std::size_t k, float v) { data_[row * 4 + k] = bits(v); };
@@ -124,6 +128,8 @@ void WetReflections::prepare(rhi::CommandList& cmd, const rhi::Texture& color, c
     set(10, 0, settings.streets ? 1.0f : 0.0f);
     const auto steps = settings.steps.last(std::min(settings.steps.size(), kSteps));
     set(10, 1, static_cast<float>(steps.size()));
+    set(10, 2, settings.floors ? 1.0f : 0.0f);
+    set(10, 3, wet ? 1.0f : 0.0f);
     for (std::size_t i = 0; i < steps.size(); ++i) {
         for (std::size_t k = 0; k < 4; ++k) {
             set(11 + i, k, steps[i][k]);

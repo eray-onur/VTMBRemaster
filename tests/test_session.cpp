@@ -503,6 +503,7 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     s.fps_max = 144.0f;
     s.vsync = false;
     s.sharp_reflections = false;
+    s.floor_reflections = false;
     s.bloom = false;
     s.ambient_occlusion = false;
     s.light_shafts = false;
@@ -557,6 +558,9 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     CHECK(text.find("mat_sharp_reflections \"0\"") != std::string::npos);
     CHECK(game::cubemap_size(read) == 0);
     CHECK(game::cubemap_size(game::Settings{}) == 256);
+    // Floor reflections (OpenBL's): on by default.
+    CHECK(text.find("mat_floor_reflections \"0\"") != std::string::npos);
+    CHECK(game::Settings{}.floor_reflections);
     // Bloom and lowering sounds under dialogue (OpenBL's): on by default.
     CHECK(text.find("mat_bloom \"0\"") != std::string::npos);
     CHECK(text.find("snd_duck_dialogue \"0\"") != std::string::npos);

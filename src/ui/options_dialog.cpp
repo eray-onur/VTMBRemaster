@@ -165,7 +165,8 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
                        std::to_string(static_cast<int>(game::kMinFov)), std::to_string(static_cast<int>(game::kMaxFov))),
                 combo(40, 140, "", "Anti-aliasing", s.antialias, {"Off", "2x", "4x", "8x"}),
                 combo(40, 204, "", "Frame rate limit", fps_choice_, std::move(limits)),
-                check(340, 228, "", "Sharp reflections", s.sharp_reflections)};
+                check(340, 228, "", "Sharp reflections", s.sharp_reflections),
+                check(340, 252, "", "Floor reflections", s.floor_reflections)}; // OpenBL's.
     }
     case Tab::Visual:
         return {note("GameUI_NotifyVisual", "Changes to visual settings will take\neffect immediately."),
