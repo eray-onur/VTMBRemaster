@@ -612,6 +612,20 @@ Capture runs (`--screenshot`, `--shots`) draw without it unless given `--wind on
 
 **Checked:** `ch_hub_1` (0 2000 0, 5° down, yaw 90), `hw_cemetery_1` (1300 −2300 60, 8° down, yaw −40) and `hw_hub_1` (1850 −900 100, 5° down, yaw 20), off and at 20 and 22 s: trees, grass and cables shift, trunks' feet, posts and walls do not. The main view costs the same with it on (1.30 ms a frame in the cemetery at 1600×900).
 
+## Wet footsteps
+
+*OpenBL's:* the original leaves no footprints and feet raise no splash. With the Visual page's Wet Footsteps on (the default, saved as `mat_wet_footsteps`), feet get wet, leave prints and splash: the player's and those of people within 900 units of the eye (not rats). Code: `openbl/game/wet_footsteps.hpp` (the rules), `openbl/render/footstep_renderer.hpp` and `shaders/footstep.hlsl` (the shapes), `update_footsteps` in the viewer.
+
+- **Getting wet:** by stepping in water or a puddle (fully), or on ground the rain falls on (as wet as it is, 0.85 at most). Where it rains is where [wet reflections](#wet-reflections) have it; where the puddles are, `game::puddle_at`, the same noise as the shader's (change both together). With Puddles off, no foot finds one.
+- **Prints:** on dry, hard ground of the map itself (not dirt, sand, grass or carpet, nor movers and props), each step leaves a print and 0.86 of the wet on the foot, down to 0.12: some 14 steps. A print dries away in 25 s, feet on their own in 60 s. None is left where heel or toe would hang over an edge. At most 256 are kept.
+- **Splashes:** in puddles and in water up to the waist, a ring and up to 16 drops, more the faster the step, as bright as the light there (`sim::light_at`). In puddles the ring bends the mirrored picture too (`WetReflections::Settings::steps`). Running on wet ground throws a few drops.
+- **Whose steps:** the player's are those heard (`Player::steps_taken`). People's come by the way they go: a step every 20 units and 0.28 s of their speed.
+- **Sound:** the player's step in a puddle also plays the `water` surface's step, quietly. Nobody in the game hears more of it, and nothing else in the game reads any of this.
+
+Capture runs (`--screenshot`, `--shots`) draw without it unless given `--wet-footsteps on`; `--wet-footsteps off` turns it off for any run. A run's report counts the player's steps by what they landed on.
+
+**Checked:** `sm_pier_1`: from the spawn tunnel (2304 −1128 −504) out into the rain and backwards in again, five prints down the tunnel, left and right in turn; on the road (4200 −750 −235, yaw 180), rings and drops where the puddles are drawn. `la_plaguebearer_sewer_1` (100 2099 −150): rings on the water at each step. People's prints are checked by the tests only (`tests/test_wet_footsteps.cpp`).
+
 ## Dynamic lights
 
 Short-lived points of light: those the game makes with `te->DynamicLight` (a filter, a delay, the origin, colour bytes and an exponent, a radius, how long it lasts and the radius it loses a second; a Potence hit's flash is (200, 200, 255), exponent 0, radius 500, half a second, decay 100: [scripting/disciplines.md](scripting/disciplines.md#potence)), and guns' muzzle flashes (below). Code: `openbl/render/dynamic_light.hpp` (`DynamicLights` keeps them; each frame the four nearest the eye are drawn). As the engine's `CL_AllocDlight` does, a light made with the key of one still there takes its place: every `te->DynamicLight` has the one key (`client.dll` `0x10036163`), a muzzle flash its shooter's. A light's colour is in the lightmaps' terms, byte × 2^exponent / 255 (times its light style's value over 264; the game's lights are style 0), as lightmap luxels decode. Nothing blocks a light (the original's shine through walls too); the 3D skybox gets none.

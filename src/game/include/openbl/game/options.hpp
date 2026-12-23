@@ -133,6 +133,10 @@ struct Settings {
     // OpenBL's: trees, weeds, hanging lanterns and cables move in the wind
     // outdoors (saved as mat_wind; docs/RENDERING.md#wind).
     bool wind = true;
+    // OpenBL's: wet feet leave prints on dry floors, and splash in puddles
+    // and shallow water (saved as mat_wet_footsteps;
+    // docs/RENDERING.md#wet-footsteps).
+    bool wet_footsteps = true;
     // OpenBL's: the sky and the rain flash with the maps' lightning (part of
     // the enhanced rain; saved as mat_sky_flashes).
     bool sky_flashes = true;

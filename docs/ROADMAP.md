@@ -463,6 +463,7 @@ Beyond the original, for frame rate, picture and controls; listed 2026-12-13, al
 - [x] Soft particles: smoke, steam and mist fade out where they meet walls, floors and water ([RENDERING.md](RENDERING.md#soft-particles))
 - [x] Wind: trees, grass, hanging lanterns and cables move outdoors ([RENDERING.md](RENDERING.md#wind))
 - [x] Storm sounds: rain heard from where it lands, thunder after the flashes ([AUDIO.md](AUDIO.md#storm-sounds))
+- [x] Wet footsteps: wet feet leave prints on dry floors and splash in puddles and shallow water ([RENDERING.md](RENDERING.md#wet-footsteps))
 - [x] Sounds lowered under a conversation's lines, at the engine's own ducking values, an option on the Audio page ([AUDIO.md](AUDIO.md#occlusion))
 - [x] 3D sound: the original's four-speaker split (its hidden `snd_surround`) on quad, 5.1 and 7.1 devices, the rear pair kept apart through the DSP, and on two speakers sounds behind muffled a little, an option on the Audio page ([AUDIO.md](AUDIO.md#surround))
 

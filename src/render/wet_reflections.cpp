@@ -14,7 +14,7 @@ namespace openbl::render {
 
 namespace {
 
-constexpr std::size_t kHeader = 11; // shaders/wet_reflections.hlsl's rows before the cover's.
+constexpr std::size_t kHeader = 11 + WetReflections::kSteps; // shaders/wet_reflections.hlsl's rows before the cover's.
 
 std::uint32_t bits(float v) {
     std::uint32_t u;
@@ -122,6 +122,13 @@ void WetReflections::prepare(rhi::CommandList& cmd, const rhi::Texture& color, c
     set(9, 2, static_cast<float>(std::fmod(static_cast<double>(settings.time), 3600.0)));
     set(9, 3, settings.puddles ? 1.0f : 0.0f);
     set(10, 0, settings.streets ? 1.0f : 0.0f);
+    const auto steps = settings.steps.last(std::min(settings.steps.size(), kSteps));
+    set(10, 1, static_cast<float>(steps.size()));
+    for (std::size_t i = 0; i < steps.size(); ++i) {
+        for (std::size_t k = 0; k < 4; ++k) {
+            set(11 + i, k, steps[i][k]);
+        }
+    }
     auto out = data_.begin() + static_cast<std::ptrdiff_t>(kHeader * 4);
     out = std::copy(cover.halves.begin(), cover.halves.end(), out);
     out = std::copy(cover.surfaces.begin(), cover.surfaces.end(), out);

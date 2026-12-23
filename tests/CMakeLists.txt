@@ -66,6 +66,7 @@ add_executable(openbl_tests
     test_room_audio.cpp
     test_storm_sounds.cpp
     test_wind.cpp
+    test_wet_footsteps.cpp
     test_vpk.cpp
     test_rats.cpp
     test_followers.cpp

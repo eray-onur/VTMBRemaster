@@ -565,6 +565,7 @@ void Player::play_step(World& world, const formats::SurfaceProperty& surface, fl
     // PlayStepSound (0x1011e430): a left step, then a right one, one of the
     // surface's files at random, at pitch 95 to 105.
     step_left_ = !step_left_;
+    ++steps_taken_;
     Sound s;
     s.path = world.pick_sound(surface.all(step_left_ ? "stepleft" : "stepright"));
     if (s.path.empty()) {

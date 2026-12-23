@@ -58,6 +58,7 @@ add_library(openbl_game
     session.cpp
     room_probe.cpp
     storm_sounds.cpp
+    wet_footsteps.cpp
     sound_player.cpp
     voice_levels.cpp
     terminal.cpp

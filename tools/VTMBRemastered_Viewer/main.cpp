@@ -69,6 +69,7 @@
 #include "openbl/game/bach.hpp"
 #include "openbl/game/chang_brothers.hpp"
 #include "openbl/render/beam_renderer.hpp"
+#include "openbl/render/footstep_renderer.hpp"
 #include "openbl/render/shard_renderer.hpp"
 #include "openbl/game/break_shards.hpp"
 #include "openbl/game/broken_glass.hpp"
@@ -132,6 +133,7 @@
 #include "openbl/ui/options_dialog.hpp"
 #include "openbl/game/options.hpp"
 #include "openbl/game/saves.hpp"
+#include "openbl/game/wet_footsteps.hpp"
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/localization.hpp"
 #include "openbl/formats/wav.hpp"
@@ -176,7 +178,7 @@ using namespace openbl;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off]\n"
+    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -328,6 +330,7 @@ struct Options {
     std::optional<bool> smooth_lighting; // --smooth-lighting on|off: smooth lighting, likewise.
     std::optional<bool> soft_particles;  // --soft-particles on|off: soft particles, likewise.
     std::optional<bool> wind;            // --wind on|off: wind, likewise.
+    std::optional<bool> wet_footsteps;   // --wet-footsteps on|off: wet footprints and splashes, likewise.
     bool hud = true; // false: --no-hud.
     bool dialogue_npc_lines = false; // --dialogue-npc-lines: always show the NPC's line (the original's option).
     std::optional<std::string> sheet; // --sheet [sheet|info|quests]: open the character screen at that tab.
@@ -628,6 +631,8 @@ Options parse_args(int argc, char** argv) {
             o.soft_particles = next() != "off";
         } else if (a == "--wind") {
             o.wind = next() != "off";
+        } else if (a == "--wet-footsteps") {
+            o.wet_footsteps = next() != "off";
         } else if (a == "--enhanced-water") {
             o.enhanced_water = next() != "off";
         } else {
@@ -740,6 +745,7 @@ struct PanelRequest {
 
 class Scene {
 public:
+    virtual std::string footsteps_report() const { return {}; }
     virtual ~Scene() = default;
     virtual void draw(rhi::CommandList& cmd, const glm::mat4& projection, const glm::mat4& view,
                       const viewer::Camera& camera, float time) = 0;
@@ -1270,6 +1276,8 @@ public:
         piece_models_.clear();
         break_shards_.clear();
         break_clock_ = -1.0f;
+        footsteps_.clear();
+        player_steps_.reset();
         copy_bodies_.clear(); // (And the character renderer.)
         flight_bodies_.clear();
         obfuscate_was_on_ = false;
@@ -3726,6 +3734,7 @@ public:
         // camera: swinging round the player dragged the drops sideways.
         particles_->update(time, {camera.position.x, camera.position.y, camera.position.z});
         update_rain(camera.position, time);
+        update_footsteps(camera.position, time);
         update_glass(time, {viewpoint.x, viewpoint.y, viewpoint.z});
         update_moving_lights(time);
         frame_lights_ = dynamic_lights_.at(time, {viewpoint.x, viewpoint.y, viewpoint.z}, render::DynamicLights::Lit::World);
@@ -4560,6 +4569,10 @@ private:
         // Breaking glass's shards: small and mostly beyond the glass, so
         // drawn before the translucent pass too (OpenBL's: the original sorts
         // them with the translucent entities).
+        // Wet footprints (OpenBL's; docs/RENDERING.md#wet-footsteps).
+        if (!v.cubemap && !record_.prints.empty()) {
+            footstep_renderer().draw(cmd, m, fog, record_.prints);
+        }
         if (shards_ && !v.cubemap) {
             shards_->draw(cmd, m, {eye.x, eye.y, eye.z}, fog, record_.shards);
         }
@@ -4578,9 +4591,12 @@ private:
             wet_reflections_->prepare(cmd, v.depth_target->texture(), *v.depth_target->depth_texture(),
                                       v.clip_projection, view, eye, fog, cover,
                                       {v.wet, record_.rain.intensity, record_.rain.time, record_.wet_reflections,
-                                       record_.puddles});
+                                       record_.puddles, record_.puddle_steps});
             cmd.resume_render_target(*v.depth_target);
             wet_reflections_->apply(cmd);
+        }
+        if (!v.cubemap && !record_.splashes.empty()) {
+            footstep_renderer().draw(cmd, m, fog, record_.splashes);
         }
         if (v.rain) {
             draw_rain(cmd, v, m, fog);
@@ -4703,6 +4719,10 @@ private:
         bool smooth_lighting = false; // The options' Smooth Lighting (OpenBL's).
         bool soft_particles = false;  // The options' Soft Particles (OpenBL's).
         float wet = 0;                // How wet the ground is, 0..1 (update_rain).
+        // Wet footsteps' (update_footsteps): the prints, the splashes, and
+        // the rings in the puddles (WetReflections::Settings::steps).
+        std::vector<render::FootstepQuad> prints, splashes;
+        std::vector<std::array<float, 4>> puddle_steps;
         // Enhanced rain's (update_rain).
         std::array<float, 3> wind{}; // The wind and the time (render/wind.hpp; OpenBL's); zero: none.
         struct Rain {
@@ -4863,6 +4883,21 @@ private:
         }
         return *rain_;
     }
+public:
+    // The wet footsteps so far, for a capture's report (empty: none).
+    std::string footsteps_report() const override {
+        const auto& l = player_landings_;
+        if (!options_ || !options_->wet_footsteps) {
+            return {};
+        }
+        const sim::Player* player = simulation_ ? simulation_->player() : nullptr;
+        return "wet footsteps: the player's " + std::to_string(l[0]) + " unknown, " + std::to_string(l[1]) + " dry, " +
+               std::to_string(l[2]) + " wet, " + std::to_string(l[3]) + " in puddles, " + std::to_string(l[4]) +
+               " in water, feet " + std::to_string(player ? footsteps_.soak(static_cast<std::uint32_t>(player->id())) : 0.0f) +
+               " wet; " + std::to_string(footsteps_.prints().size()) + " prints";
+    }
+
+private:
     // Whether enhanced rain stands in for an env_particle's: one that
     // follows the player (attach type 11), with the option on.
     bool rain_replaced(const sim::EnvParticle& e) const {
@@ -4920,6 +4955,169 @@ private:
         }
         return table;
     }
+    std::shared_ptr<const std::vector<float>> wet_gloss_;
+    const std::shared_ptr<const std::vector<float>>& wet_gloss() {
+        if (!wet_gloss_) {
+            wet_gloss_ = wet_gloss_table();
+        }
+        return wet_gloss_;
+    }
+    // Wet footprints and splashes (OpenBL's; docs/RENDERING.md#wet-footsteps):
+    // the player's steps as they are heard, those of the people near the
+    // eye by the way they go.
+    game::WetFootsteps footsteps_;
+    float footstep_clock_ = -1.0f;
+    std::array<int, 5> player_landings_{}; // By game::WetFootsteps::Landed, for the report.
+    float ground_wet_ = 0.0f; // How wet the ground is, 0..1 (update_rain).
+    std::optional<std::uint32_t> player_steps_;
+    std::unique_ptr<render::FootstepRenderer> footstep_renderer_;
+    static constexpr float kFootstepReach = 900.0f; // People further from the eye leave none.
+    render::FootstepRenderer& footstep_renderer() {
+        if (!footstep_renderer_) {
+            footstep_renderer_ = std::make_unique<render::FootstepRenderer>(device_);
+        }
+        return *footstep_renderer_;
+    }
+    std::optional<game::WetFootsteps::Ground> ground_underfoot(const formats::Vec3& at, sim::EntityId walker) {
+        // From the knees: the water's surface, ankle-deep and more, is above the feet.
+        const sim::Trace t = simulation_->trace({at[0], at[1], at[2] + 34.0f}, {at[0], at[1], at[2] - 24.0f}, {0, 0, 0},
+                                                {0, 0, 0}, sim::contents::Solid | sim::contents::Window |
+                                                               sim::contents::Grate | sim::contents::Water |
+                                                               sim::contents::Moveable, walker);
+        if (t.start_solid || t.fraction >= 1.0f || t.normal[2] < 0.7f) {
+            return std::nullopt;
+        }
+        game::WetFootsteps::Ground g;
+        g.point = t.end;
+        g.normal = t.normal;
+        if ((t.contents & sim::contents::Water) != 0) {
+            g.water = true;
+            return g;
+        }
+        const std::vector<float>& table = *wet_gloss();
+        const bool known = t.texinfo >= 0 && static_cast<std::size_t>(t.texinfo) < table.size();
+        const float gloss = known ? table[static_cast<std::size_t>(t.texinfo)] : 0.7f;
+        // Prints: on the map's own hard floors (not what may move away).
+        g.takes_prints = known && t.entity < 0 && gloss >= 0.4f;
+        if (ground_wet_ > 0.0f && rain_cover_) {
+            const std::optional<float> floor = rain_cover_->floor_at(t.end[0], t.end[1]);
+            if (!floor) {
+                return std::nullopt; // Not known yet whether it rains here.
+            }
+            if (*floor < game::RainCover::kNone && std::abs(*floor - t.end[2]) < 14.0f &&
+                rain_cover_->surface_at(t.end[0], t.end[1]).value_or(false)) {
+                g.wet = ground_wet_;
+                if (record_.puddles && gloss > 0.6f && t.normal[2] > 0.96f) {
+                    g.puddle = game::puddle_at(t.end[0], t.end[1], ground_wet_);
+                }
+            }
+        }
+        return g;
+    }
+    void update_footsteps(const glm::vec3& eye, float time) {
+        record_.prints.clear();
+        record_.splashes.clear();
+        record_.puddle_steps.clear();
+        if (!simulation_ || !options_ || !options_->wet_footsteps) {
+            footstep_clock_ = -1.0f;
+            player_steps_.reset();
+            footsteps_.clear();
+            return;
+        }
+        const Profile::Scope profile("draw: footsteps");
+        const float dt = footstep_clock_ >= 0.0f ? std::clamp(time - footstep_clock_, 0.0f, 0.25f) : 0.0f;
+        footstep_clock_ = time;
+        footsteps_.update(dt);
+        sim::EntityId walker = sim::kNoEntity;
+        game::WetFootsteps::World world;
+        world.ground = [&](const formats::Vec3& at) { return ground_underfoot(at, walker); };
+        world.light = [&](const formats::Vec3& at) {
+            return std::pow(std::clamp(sim::light_at(*simulation_, at, frame_styles_), 0.0f, 1.0f), 1.0f / 2.2f);
+        };
+        const sim::Player* player = simulation_->player();
+        if (player) {
+            const std::uint32_t steps = player->steps_taken();
+            if (player_steps_ && *player_steps_ != steps && (player->on_ground() || player->water_level() > 0) &&
+                player->water_level() < 3) {
+                walker = player->id();
+                const formats::Vec3 v = player->velocity();
+                const float speed = std::sqrt(v[0] * v[0] + v[1] * v[1]);
+                const float force = std::clamp(speed / 220.0f, 0.3f, 1.0f);
+                const auto landed = footsteps_.step(static_cast<std::uint32_t>(walker), player->feet(), player->body_yaw(),
+                                                    player->stepped_left(), force, world);
+                ++player_landings_[static_cast<std::size_t>(landed)];
+                // In a puddle the step sounds of water too (in water it
+                // already does), for the ear alone: no one hears more of it.
+                if (landed == game::WetFootsteps::Landed::Puddle) {
+                    const formats::SurfaceProperty& water = simulation_->surface_properties().find("water");
+                    sim::Sound s;
+                    s.path = simulation_->pick_sound(water.all(player->stepped_left() ? "stepleft" : "stepright"));
+                    if (!s.path.empty()) {
+                        s.source = walker;
+                        s.volume = 0.3f * force * (player->crouched() ? 0.5f : 1.0f);
+                        s.soundlevel = 75;
+                        simulation_->start_sound(std::move(s));
+                    }
+                }
+            }
+            player_steps_ = steps;
+        }
+        for (const sim::EntityId id : simulation_->ids_of<sim::Npc>()) {
+            const sim::Entity* e = simulation_->entity(id);
+            if (!e || e->removed() || e->hidden() || (player && id == player->id()) ||
+                formats::iequals(e->classname(), "npc_VRat") || formats::iequals(e->classname(), "npc_VScurrying")) {
+                continue;
+            }
+            const formats::Vec3 at = e->position();
+            const float dx = at[0] - eye.x, dy = at[1] - eye.y, dz = at[2] - eye.z;
+            if (dx * dx + dy * dy + dz * dz > kFootstepReach * kFootstepReach) {
+                continue;
+            }
+            const sim::Character* c = simulation_->character(id);
+            if (!c || sim::dead(*c)) {
+                continue;
+            }
+            walker = id;
+            footsteps_.walk(static_cast<std::uint32_t>(id), at, dt, world);
+        }
+        // What is drawn of them: each lifted off its ground a little, more
+        // of it further away, where the depth is coarser.
+        const auto lift = [&](const formats::Vec3& p) {
+            return 0.12f + 0.0012f * glm::length(glm::vec3(p[0], p[1], p[2]) - eye);
+        };
+        for (const game::WetFootsteps::Print& p : footsteps_.prints()) {
+            const glm::vec3 n(p.normal[0], p.normal[1], p.normal[2]), f(p.forward[0], p.forward[1], p.forward[2]);
+            const glm::vec3 r = glm::cross(f, n) * (p.left ? -1.0f : 1.0f) * game::WetFootsteps::kFootHalfWidth;
+            const glm::vec3 u = f * game::WetFootsteps::kFootHalfLength;
+            const glm::vec3 c = glm::vec3(p.point[0], p.point[1], p.point[2]) + n * lift(p.point);
+            record_.prints.push_back({{c.x, c.y, c.z}, {r.x, r.y, r.z}, {u.x, u.y, u.z}, {0, 0, 0, 0.8f * std::pow(p.shown(), 0.6f)},
+                                      render::FootstepQuad::Shape::Print});
+        }
+        for (const game::WetFootsteps::Ring& r : footsteps_.rings()) {
+            const float t = r.age / game::WetFootsteps::kRingSeconds;
+            if (r.puddle) {
+                record_.puddle_steps.push_back({r.point[0], r.point[1], r.age, r.strength});
+            }
+            const float radius = (4.0f + 26.0f * t) * (0.6f + 0.4f * r.strength);
+            const float shade = 0.2f + 0.65f * r.light;
+            record_.splashes.push_back({{r.point[0], r.point[1], r.point[2] + lift(r.point)}, {radius, 0, 0},
+                                        {0, radius, 0}, {shade * 0.92f, shade * 0.97f, shade, 0.5f * r.strength * (1.0f - t) * (1.0f - t)},
+                                        render::FootstepQuad::Shape::Ring});
+        }
+        for (const game::WetFootsteps::Drop& d : footsteps_.drops()) {
+            // A streak along its way, facing the eye.
+            const glm::vec3 p(d.position[0], d.position[1], d.position[2]), v(d.velocity[0], d.velocity[1], d.velocity[2]);
+            const float speed = glm::length(v);
+            const glm::vec3 along = speed > 1.0f ? v / speed : glm::vec3(0, 0, 1);
+            glm::vec3 across = glm::cross(along, eye - p);
+            const float w = glm::length(across);
+            across = w > 1e-3f ? across / w : glm::vec3(1, 0, 0);
+            const glm::vec3 u = along * (d.size + speed * 0.008f), r = across * d.size;
+            const float shade = 0.2f + 0.7f * d.light;
+            record_.splashes.push_back({{p.x, p.y, p.z}, {r.x, r.y, r.z}, {u.x, u.y, u.z},
+                                        {shade * 0.94f, shade * 0.98f, shade, 0.6f}, render::FootstepQuad::Shape::Drop});
+        }
+    }
     // Enhanced rain's frame (OpenBL's; docs/RENDERING.md#enhanced-rain),
     // from the player's eye `eye`: how much falls (the strongest rate of
     // the env_particles it stands in for), where it stops, the camera's
@@ -4944,7 +5142,9 @@ private:
             const std::array<float, 2> w = render::wind_at(time, intensity);
             record_.wind = {w[0], w[1], time};
         }
-        if (!(record_.enhanced_rain || record_.wet_reflections || record_.puddles)) {
+        ground_wet_ = 0.0f;
+        const bool wet_footsteps = options_ && options_->wet_footsteps;
+        if (!(record_.enhanced_rain || record_.wet_reflections || record_.puddles || wet_footsteps)) {
             rain_clock_ = -1.0f;
             return;
         }
@@ -4973,7 +5173,7 @@ private:
         // The ground's wetness (wet reflections, OpenBL's): the world's
         // (FadeGlobalWetness), or as strong as the rain falling (the maps
         // that rain from the start leave it dry).
-        const float wet = record_.wet_reflections || record_.puddles
+        const float wet = record_.wet_reflections || record_.puddles || wet_footsteps
                               ? std::clamp(std::max(simulation_->wetness(), intensity), 0.0f, 1.0f)
                               : 0.0f;
         if ((record_.enhanced_rain && intensity > 0.0f) || wet > 0.0f) {
@@ -4999,7 +5199,7 @@ private:
                            (bsp->texinfos[static_cast<std::size_t>(t.texinfo)].flags &
                             (formats::surf_flags::Sky | formats::surf_flags::Sky2D)) != 0;
                 };
-                std::shared_ptr<const std::vector<float>> gloss = wet_gloss_table();
+                std::shared_ptr<const std::vector<float>> gloss = wet_gloss();
                 w.floor = [c, gloss](const std::array<float, 3>& from, float bottom) -> game::RainCover::Hit {
                     const sim::Trace t = c->trace(0, {from[0], from[1], from[2]}, {from[0], from[1], bottom}, {0, 0, 0},
                                                   {0, 0, 0}, sim::contents::Solid | sim::contents::Window |
@@ -5034,7 +5234,8 @@ private:
         rain_eye_ = eye;
         rain_clock_ = time;
         record_.rain.intensity = intensity;
-        record_.wet = wet;
+        record_.wet = record_.wet_reflections || record_.puddles ? wet : 0.0f;
+        ground_wet_ = wet;
         record_.rain.time = time;
         record_.rain.velocity = rain_velocity_;
         // A light wind, gusting slowly (OpenBL's).
@@ -16101,6 +16302,9 @@ int run(const Options& options) {
                     drawn.soft_particles = options.soft_particles ? *options.soft_particles
                                                                   : !(options.screenshot || options.shots) &&
                                                                         settings.soft_particles;
+                    drawn.wet_footsteps = options.wet_footsteps ? *options.wet_footsteps
+                                                                : !(options.screenshot || options.shots) &&
+                                                                      settings.wet_footsteps;
                     drawn.wind = options.wind ? *options.wind : !(options.screenshot || options.shots) && settings.wind;
                     scene->set_options(drawn);
                 }
@@ -16474,6 +16678,11 @@ int run(const Options& options) {
                 std::cout << "frames: " << frame << " in " << run_time << " s\n";
                 for (const auto& [name, seconds] : Profile::snapshot()) {
                     std::cout << "  " << name << ": " << 1000.0 * seconds / std::max(frame, 1) << " ms a frame\n";
+                }
+                if (scene) {
+                    if (const std::string feet = scene->footsteps_report(); !feet.empty()) {
+                        std::cout << feet << "\n";
+                    }
                 }
                 if (world_sounds && session) {
                     if (const game::StormSounds::State& storm = world_sounds->storm(); storm.rain > 0.0f || storm.thunders) {

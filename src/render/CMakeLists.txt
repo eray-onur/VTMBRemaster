@@ -18,6 +18,7 @@ add_library(openbl_render
     ambient_occlusion.cpp
     bloom.cpp
     shard_renderer.cpp
+    footstep_renderer.cpp
     sky_renderer.cpp
     sprite_renderer.cpp
     texture_upload.cpp
@@ -54,6 +55,8 @@ openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/beam.hlsl vert vs_
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/beam.hlsl frag ps_main openbl_beam_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/shard.hlsl vert vs_main openbl_shard_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/shard.hlsl frag ps_main openbl_shard_ps)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/footstep.hlsl vert vs_main openbl_footstep_vs)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/footstep.hlsl frag ps_main openbl_footstep_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/rope.hlsl vert vs_main openbl_rope_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/rope.hlsl frag ps_main openbl_rope_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/sprite.hlsl vert vs_main openbl_sprite_vs)

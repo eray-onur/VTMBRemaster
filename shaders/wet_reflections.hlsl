@@ -21,11 +21,13 @@
 //   6: eye xyz, the grid's reach about it (horizontally)
 //   7: fog colour rgb, fog mode   8: fog start, end, water z, eye z
 //   9: the blur's reach in uv (x), the rain's strength, time, puddles (0 or 1)
-//   10: the streets mirror (0 or 1), unused...
+//   10: the streets mirror (0 or 1), how many steps follow, unused...
+//   11-18: where feet stepped in puddles: x, y, seconds since, strength
 
 #include "color.hlsli"
 
-static const uint kHeader = 11;
+static const uint kFootsteps = 8;
+static const uint kHeader = 11 + kFootsteps;
 
 [[vk::binding(0, 1)]] StructuredBuffer<uint4> data;
 static const uint kCoverRow = 0;
@@ -171,6 +173,22 @@ float2 ripple_slope(float2 xy, float t) {
     return slope;
 }
 
+// The same of the rings feet make in the puddles (Wet Footsteps).
+static const float kStepSeconds = 0.8; // game::WetFootsteps::kRingSeconds.
+float2 step_slope(float2 xy) {
+    float2 slope = 0.0;
+    const uint count = min((uint)asfloat(data[10].y), kFootsteps);
+    for (uint i = 0; i < count; ++i) {
+        const float4 s = asfloat(data[11 + i]);
+        const float2 d = xy - s.xy;
+        const float dist = length(d);
+        const float x = dist - 3.0 - s.z * 32.0;
+        const float fade = saturate(1.0 - s.z / kStepSeconds);
+        slope += d / max(dist, 1e-3) * cos(x * 0.9) * saturate(1.0 - abs(x) / 8.0) * fade * s.w * 2.0;
+    }
+    return slope;
+}
+
 struct Wet {
     float street; // How much of it mirrors as a wet street (its gloss, faded on slopes and at the grid's edge).
     float puddle; // How much of it is under a puddle.
@@ -301,8 +319,14 @@ float4 ps_apply(VSOutput input) : SV_Target {
     // bend what is mirrored: the slope turned into the view, as a shift
     // on the screen, less with distance.
     float2 shift = 0.0;
+    float2 slope = 0.0;
     if (rain() > 0.0) {
-        const float2 slope = ripple_slope(o.w.xy, now()) * rain() * lerp(0.25, 1.0, o.puddle);
+        slope = ripple_slope(o.w.xy, now()) * rain() * lerp(0.25, 1.0, o.puddle);
+    }
+    if (o.puddle > 0.0) {
+        slope += step_slope(o.w.xy) * o.puddle;
+    }
+    if (any(slope != 0.0)) {
         // The world's slope as a view-space direction (the view's rotation
         // is the inverse's transposed), its y down as the screen's.
         const float3 tilt = float3(asfloat(data[3]).x * slope.x + asfloat(data[4]).x * slope.y,

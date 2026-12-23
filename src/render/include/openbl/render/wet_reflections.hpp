@@ -46,6 +46,9 @@ public:
         float time = 0;    // Seconds, for the rings.
         bool streets = true; // Wet ground mirrors (Wet Reflections).
         bool puddles = true; // Puddles on it (Puddles).
+        // Rings spreading in the puddles where feet stepped (Wet Footsteps):
+        // x, y, seconds since, strength 0..1; the last kSteps of them.
+        std::span<const std::array<float, 4>> steps{};
     };
 
     explicit WetReflections(rhi::Device& device);
@@ -62,6 +65,7 @@ public:
     // Into the resumed target: the reflections over it (nothing if prepare had none).
     void apply(rhi::CommandList& cmd);
 
+    static constexpr std::size_t kSteps = 8;   // wet_reflections.hlsl's kFootsteps.
     static constexpr float kCellSize = 16.0f;  // game::RainCover::kCellSize.
     static constexpr float kDarkening = 0.22f; // How much darker wet ground gets, fully wet.
     static constexpr float kStreak = 0.035f;   // How far down the screen the blur reaches (of its height).

@@ -189,6 +189,7 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
                 check(600, 220, "", "Soft Particles", s.soft_particles),        // OpenBL's.
                 check(600, 244, "", "Wind", s.wind),                            // OpenBL's.
                 check(600, 268, "", "Sky Flashes", s.sky_flashes),              // OpenBL's.
+                check(340, 274, "", "Wet Footsteps", s.wet_footsteps),          // OpenBL's, below Particles.
                 slider(40, 216, 180, "GameUI_Gamma", "Gamma", s.gamma, 1, 3, "1.00", "3.00"),
                 slider(340, 216, 180, "GameUI_Particles", "Particles", s.particles, 0.2f, 1,
                        text("GameUI_ParticlesMin", "Min"), text("GameUI_ParticlesMax", "Normal"))};

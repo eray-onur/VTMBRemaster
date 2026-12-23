@@ -524,6 +524,7 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     s.headphones = true;
     s.storm_sounds = false;
     s.sky_flashes = false;
+    s.wet_footsteps = false;
     const std::string text = game::config_text(b, s);
     CHECK(text.find("unbindall") != std::string::npos);
     CHECK(text.find("bind \"w\" \"+jump\"") != std::string::npos);
@@ -609,12 +610,15 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     CHECK(read.headphones);
     CHECK_FALSE(read.storm_sounds);
     CHECK_FALSE(read.sky_flashes);
+    CHECK_FALSE(read.wet_footsteps);
     CHECK(game::Settings{}.room_reverb);
     CHECK(game::Settings{}.distance_effects);
     CHECK(game::Settings{}.even_voices);
     CHECK_FALSE(game::Settings{}.headphones);
     CHECK(game::Settings{}.storm_sounds);
     CHECK(game::Settings{}.sky_flashes);
+    CHECK(text.find("mat_wet_footsteps \"0\"") != std::string::npos);
+    CHECK(game::Settings{}.wet_footsteps);
     CHECK(game::frame_interval(game::Settings{}) == doctest::Approx(1.0 / 300.0));
     back.run("fps_max \"5000\"", &read);
     CHECK(game::frame_interval(read) == doctest::Approx(0.001));
