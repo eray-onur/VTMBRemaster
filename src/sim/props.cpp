@@ -1476,6 +1476,15 @@ public:
         health_ -= static_cast<int>(d.points);
         fire_output(world, "OnHealthChanged", d.attacker, std::to_string(health_));
         if (health_ <= 0) {
+            // For its pieces: flung along the blow at 500, by a blast at
+            // 3000 from where it went off (func_breakable_surf's).
+            const formats::Vec3 at = d.line ? (*d.line)[1] : middle(world);
+            const formats::Vec3 from = d.line ? (*d.line)[0] : d.from;
+            formats::Vec3 way{at[0] - from[0], at[1] - from[1], at[2] - from[2]};
+            const float length = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+            const float speed = length > 1e-3f ? ((d.bits & damage_bits::Blast) ? 3000.0f : 500.0f) / length : 0.0f;
+            struck_ = at;
+            force_ = {way[0] * speed, way[1] * speed, way[2] * speed};
             break_apart(world, d.attacker);
         }
         return true;
@@ -1621,6 +1630,9 @@ private:
         const std::string_view gib = value("gibmodel");
         b.model = gib.empty() ? kModels[material_] : std::string(gib);
         b.flags = kFlags[material_];
+        b.source = id();
+        b.struck = struck_;
+        b.force = force_;
         world.note_break_model(std::move(b));
     }
     formats::Vec3 middle(const World& world) const {
@@ -1649,6 +1661,8 @@ private:
     bool broken_ = false;
     bool damageable_ = true; // SetDamageable (OpenBL's reading; above).
     bool touchable_ = false; // Its BreakTouch set.
+    std::optional<formats::Vec3> struck_; // The blow that broke it (World::BreakModel).
+    formats::Vec3 force_{};
     double break_at_ = -1;   // Stood on: when it breaks.
     EntityId breaker_ = kNoEntity;
 };

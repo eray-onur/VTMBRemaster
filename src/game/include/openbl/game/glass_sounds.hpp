@@ -6,7 +6,9 @@
 
 #include "openbl/game/glass_fracture.hpp"
 
+#include <optional>
 #include <random>
+#include <utility>
 #include <vector>
 
 namespace openbl::game {
@@ -15,6 +17,7 @@ class GlassSounds {
 public:
     struct Cue {
         const char* path = "";
+        std::optional<std::pair<float, float>> part; // sim::Sound::part.
         formats::Vec3 at{};
         float volume = 1, pitch = 1;
         int soundlevel = 75;

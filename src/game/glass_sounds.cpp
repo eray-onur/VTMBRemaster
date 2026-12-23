@@ -55,14 +55,25 @@ std::vector<GlassSounds::Cue> GlassSounds::update(float dt, const std::vector<Gl
     if (volume < 0.02f) {
         return out;
     }
-    static constexpr const char* kKnocks[] = {"surfaces/bottle/impact1.wav", "surfaces/bottle/impact2.wav",
-                                              "surfaces/bottle/impact3.wav", "surfaces/bottle/impact4.wav"};
+    // The last shards falling, at the ends of the game's recordings of glass
+    // breaking. (Its bottle knocks, sped up, sound like dropped cartridges:
+    // a hard knock and even bounces.)
+    static constexpr struct {
+        const char* path;
+        float from, until;
+    } kShards[] = {{"environmental/city/glass breaks.wav", 1.27f, 1.54f},
+                   {"environmental/city/glass breaks.wav", 1.66f, 1.88f},
+                   {"environmental/city/glass breaks.wav", 1.43f, 1.66f},
+                   {"area/downtown/malkavian/glass breaking.wav", 1.64f, 1.92f},
+                   {"area/santa_monica/ocean_house/chandelier_shatter.wav", 0.76f, 0.92f},
+                   {"area/santa_monica/ocean_house/chandelier_shatter.wav", 0.84f, 0.97f}};
+    const auto& shard = kShards[std::min(static_cast<std::size_t>(random(0.0f, 6.0f)), std::size(kShards) - 1)];
     Cue cue;
-    cue.path = kKnocks[std::min(static_cast<std::size_t>(random(0.0f, 4.0f)), std::size(kKnocks) - 1)];
+    cue.path = shard.path;
+    cue.part = {shard.from, shard.until};
     cue.at = hardest->at;
     cue.volume = volume;
-    // Small glass rings higher than the bottles these were made with.
-    cue.pitch = std::clamp(2.3f - std::sqrt(hardest->area) * 0.1f, 1.35f, 2.3f) * random(0.9f, 1.1f);
+    cue.pitch = std::clamp(1.3f - std::sqrt(hardest->area) * 0.05f, 0.85f, 1.3f) * random(0.92f, 1.08f);
     cue.soundlevel = 75;
     out.push_back(cue);
     since_tinkle_ = 0.0f;

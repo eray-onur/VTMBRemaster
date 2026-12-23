@@ -17,6 +17,7 @@
 #include <optional>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace openbl::sim {
@@ -37,6 +38,9 @@ struct Sound {
     float volume = 1.0f; // 0..1.
     int soundlevel = 0;  // dB; 0: heard everywhere, at full volume, from no direction.
     float pitch = 1.0f;  // Playback rate.
+    // OpenBL's: only this much of the file, from and to (seconds into it),
+    // eased in and out and brought to half of full scale.
+    std::optional<std::pair<float, float>> part;
     bool loop = false;   // Loops all of it (files that mark a loop loop anyway).
     bool dry = false;      // No room effects.
     bool no_pause = false; // Goes on while the game is paused (music).

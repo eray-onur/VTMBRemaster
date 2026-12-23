@@ -410,7 +410,8 @@ SoundId World::start_sound(Sound sound) {
         // cannot be read); a file marking a loop plays until stopped.
         const std::optional<SoundFile> file = sound_file(sound.path);
         if (!file || !file->loops) {
-            sound.end = time_ + (file ? file->seconds / std::max(sound.pitch, 0.01f) : 0.0);
+            const float seconds = !file ? 0.0f : sound.part ? sound.part->second - sound.part->first : file->seconds;
+            sound.end = time_ + seconds / std::max(sound.pitch, 0.01f);
         }
     }
     sounds_.emplace(id, std::move(sound));

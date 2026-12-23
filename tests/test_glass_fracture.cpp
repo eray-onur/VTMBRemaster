@@ -1,6 +1,12 @@
 // OpenBL's realistic glass, breaking (docs/RENDERING.md#breaking-glass).
 
+#include "openbl/formats/bsp.hpp"
 #include "openbl/game/glass_fracture.hpp"
+#include "openbl/game/session.hpp"
+#include "openbl/sim/damage.hpp"
+#include "openbl/sim/world.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+#include "test_support.hpp"
 
 #include <doctest/doctest.h>
 
@@ -128,6 +134,90 @@ TEST_CASE("Glass fracture: a piece splits into smaller ones that fill it") {
         }
         CHECK(area == doctest::Approx(piece.area()).epsilon(0.02));
     }
+}
+
+TEST_CASE("Glass debris: a piece that starts inside something goes on through it") {
+    const sim::GlassPanes whole = window();
+    sim::GlassPanes none = whole;
+    none.solid.reset();
+    const game::BrokenWindow broken(whole, {60, 40}, 3);
+    game::GlassDebris debris;
+    debris.throw_out(broken, broken.gone(&whole, none), none, blow(whole));
+    const auto lowest = [&] {
+        float low = 1e9f;
+        for (const auto& d : debris.drawn()) {
+            for (const auto& p : d.poses) {
+                low = std::min(low, p.rows[11]);
+            }
+        }
+        return low;
+    };
+    const float before = lowest();
+    for (int i = 0; i < 20; ++i) {
+        debris.step(0.05f, [](const formats::Vec3&, const formats::Vec3&) { return game::GlassDebris::Hit{0.0f, {}, true}; });
+    }
+    CHECK(lowest() < before - 200.0f);
+}
+
+TEST_CASE("Glass brush integration: a cabinet's pane is found, and tells what struck it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto data = fs.read("maps/hw_609_1.bsp");
+    REQUIRE(data);
+    const formats::BspFile bsp = formats::parse_bsp(*data);
+    const auto glass = [&](std::int32_t texinfo) {
+        const auto& t = bsp.texinfos[static_cast<std::size_t>(texinfo)];
+        return bsp.texdatas[static_cast<std::size_t>(t.texdata)].material.find("glass/glass01") != std::string::npos;
+    };
+    // *6: a leaf of a cabinet's front, 1 by 18 by 57.
+    const auto pane = game::glass_brush(bsp, 6, {0, 0, 0}, glass);
+    REQUIRE(pane);
+    CHECK(std::abs(pane->normal[0]) == doctest::Approx(1.0f));
+    CHECK(pane->panel_width > 16.0f);
+    CHECK(pane->panel_width < 20.0f);
+    CHECK(pane->panel_height > 55.0f);
+    CHECK(pane->panel_height < 59.0f);
+    CHECK(pane->corner[2] == doctest::Approx(96.0f).epsilon(0.02));
+    CHECK_FALSE(game::glass_brush(bsp, 6, {0, 0, 0}, [](std::int32_t) { return false; }));
+    CHECK_FALSE(game::glass_brush(bsp, bsp.models.size(), {0, 0, 0}, glass));
+
+    game::Session session(fs, {"Brujah", false, [](std::string_view) {}, {}});
+    session.start("hw_609_1");
+    sim::World& world = session.world();
+    session.advance(0.2);
+    sim::EntityId cabinet = sim::kNoEntity, other = sim::kNoEntity;
+    for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+        const sim::Entity* e = world.entity(id);
+        if (e && e->value("classname") == "func_breakable") {
+            if (e->value("model") == "*6") {
+                cabinet = id;
+            } else if (e->value("model") == "*7") {
+                other = id;
+            }
+        }
+    }
+    REQUIRE(cabinet != sim::kNoEntity);
+    REQUIRE(other != sim::kNoEntity);
+    world.take_break_models();
+    // Shot along -x: where, and which way.
+    sim::Entity::Damage shot{10.0f, sim::damage_bits::Bullet, {0, -189, 130}, sim::kNoEntity};
+    shot.line = {formats::Vec3{0, -189, 130}, formats::Vec3{-72, -189, 130}};
+    CHECK(world.damage(cabinet, shot));
+    auto thrown = world.take_break_models();
+    REQUIRE(thrown.size() == 1);
+    CHECK(thrown[0].source == cabinet);
+    REQUIRE(thrown[0].struck);
+    CHECK((*thrown[0].struck)[0] == doctest::Approx(-72.0f));
+    CHECK(thrown[0].force[0] == doctest::Approx(-500.0f));
+    // Broken by the map: nothing struck it.
+    world.fire_input(other, "Break", "", sim::kNoEntity, sim::kNoEntity);
+    thrown = world.take_break_models();
+    REQUIRE(thrown.size() == 1);
+    CHECK(thrown[0].source == other);
+    CHECK_FALSE(thrown[0].struck);
 }
 
 TEST_CASE("Glass debris: the pieces fly with the blow, land, lie flat and fade") {

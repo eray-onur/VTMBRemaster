@@ -156,6 +156,8 @@ private:
     using Clip = std::shared_ptr<const formats::AudioClip>;
     // The decoded file, empty while it is decoding or if it cannot be.
     Clip clip(const std::string& path, bool& pending);
+    // Part of it (sim::Sound::part).
+    Clip clip(const sim::Sound& sound, bool& pending);
 
     // The storm's sounds, a step of `dt` on.
     void update_storm(const sim::World& world, const Listener& listener, float dt);
@@ -186,6 +188,7 @@ private:
     SpatialPass spatial_;
     std::map<sim::SoundId, Playing> playing_;
     std::map<std::string, std::shared_future<Clip>> clips_; // By normalised path.
+    std::map<std::pair<std::string, std::pair<float, float>>, Clip> parts_;
     bool storm_sounds_ = false;
     StormSounds storm_;
     StormSounds::State storm_state_;

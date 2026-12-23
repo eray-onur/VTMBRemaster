@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -71,11 +72,19 @@ private:
 };
 
 // The pieces broken out, flying, landing and lying where they land.
+// The glass of brush model `model` (a func_breakable's: a cabinet's pane, a
+// mirror) moved by `offset`, as one whole pane: its largest face of those
+// `glass` is true for (by texinfo) and those in the same plane. None: it
+// has no glass.
+std::optional<sim::GlassPanes> glass_brush(const formats::BspFile& bsp, std::size_t model, const formats::Vec3& offset,
+                                           const std::function<bool(std::int32_t)>& glass);
+
 class GlassDebris {
 public:
     struct Hit {
         float fraction = 1.0f;
         formats::Vec3 normal{};
+        bool inside = false; // It started inside something: a piece goes on through.
     };
     using Trace = std::function<Hit(const formats::Vec3& start, const formats::Vec3& end)>;
 

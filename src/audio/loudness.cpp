@@ -132,4 +132,29 @@ formats::AudioClip louder(const formats::AudioClip& clip, float decibels) {
     return out;
 }
 
+formats::AudioClip part(const formats::AudioClip& clip, float from, float until) {
+    formats::AudioClip out;
+    out.sample_rate = clip.sample_rate;
+    out.channels = clip.channels;
+    const auto frame = [&](float s) {
+        return std::min(static_cast<std::size_t>(std::max(s, 0.0f) * static_cast<float>(clip.sample_rate)), clip.frames());
+    };
+    const std::size_t a = frame(from), b = std::max(frame(until), a), n = b - a;
+    const std::size_t channels = clip.channels;
+    float peak = 1.0f;
+    for (std::size_t i = a * channels; i < b * channels; ++i) {
+        peak = std::max(peak, std::abs(static_cast<float>(clip.samples[i])));
+    }
+    const float in = 0.003f * static_cast<float>(clip.sample_rate), tail = 0.4f * static_cast<float>(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const float ease = std::min(static_cast<float>(i) / std::max(in, 1.0f), 1.0f) *
+                           std::min(static_cast<float>(n - i) / std::max(tail, 1.0f), 1.0f);
+        for (std::size_t c = 0; c < channels; ++c) {
+            const float s = static_cast<float>(clip.samples[(a + i) * channels + c]) * ease * 16384.0f / peak;
+            out.samples.push_back(static_cast<std::int16_t>(s));
+        }
+    }
+    return out;
+}
+
 } // namespace openbl::audio

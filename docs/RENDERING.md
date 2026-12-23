@@ -695,7 +695,14 @@ Capture runs (`--screenshot`, `--shots`) draw without it unless given `--realist
 
 A pane that the original drops whole (`window_pane`) is not drawn: its pieces fall instead.
 
-**Checked** (2026-12-23), in captures: `la_museum_1`'s lab window shot and walked through, `la_ventruetower_2`'s windows shot, and the lab window with the option off, drawn as the original's. Blasts: `hw_netcafe_1`'s `window_blow` and `ch_fulab_1`'s `boom_2`. Not checked: a load with glass broken, switching the option with glass broken. Cost of the whole option with the lab window walked through and its pieces over the floor, on against off in turns with `--no-vsync`: about 0.1 ms a frame at 1920 x 1080 (four pairs), about 0.6 at 3840 x 2160 (five pairs, the machine not idle). The view is not copied for pieces out of sight.
+**`func_breakable`s of glass** break the same way, in place of [their gibs](scripting/props.md#its-pieces): those of material 0 with glass painted on them, 51 of the 83. They are 44 panes of the `chinacab` display cabinets, `la_museum_1`'s three mirrors, `la_ventruetower_3`'s three tall windows and a window of `la_malkavian_5`. The other 32 (wood, vents, unseen triggers) keep the original's. Code: `game::glass_brush`, the viewer's `break_glass_brush`.
+- The largest glass face is the pane, cracked from where the shot or blow struck; a blast throws the pieces from where it went off. `World::BreakModel` carries both (`source`, `struck`, `force`).
+- The whole brush goes, as in the original, so nothing is left in the frame.
+- Glass inside something solid (a cabinet's hull has no hollow) falls out of its open side. A piece that starts inside a prop, a grille or its own brush passes through it, but not through the world's solid brushes.
+- A mirror's pieces are clear glass, not silvered.
+- The cabinets' panes stand about 1.5 units inside the cabinet's own collision hull (its `.phy`, one convex piece), so shots stop at the hull. Measured on `hw_609_1`'s eight, the option on or off; not compared with the running original.
+
+**Checked** (2026-12-23), in captures: `la_museum_1`'s lab window shot and walked through, `la_ventruetower_2`'s windows shot, and the lab window with the option off, drawn as the original's. Blasts: `hw_netcafe_1`'s `window_blow` and `ch_fulab_1`'s `boom_2`. `func_breakable`s: a `la_museum_1` mirror shot, `la_ventruetower_3`'s `window1_glass` and `hw_609_1`'s cabinets broken by their input. Not checked: a load with glass broken, switching the option with glass broken. Cost of the whole option with the lab window walked through and its pieces over the floor, on against off in turns with `--no-vsync`: about 0.1 ms a frame at 1920 x 1080 (four pairs), about 0.6 at 3840 x 2160 (five pairs, the machine not idle). The view is not copied for pieces out of sight.
 
 ## Dynamic lights
 

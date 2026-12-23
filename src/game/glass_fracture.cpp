@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <map>
 #include <utility>
 
@@ -308,6 +309,73 @@ BrokenWindow::BrokenWindow(const sim::GlassPanes& panes, const GlassPoint& hit, 
     }
 }
 
+std::optional<sim::GlassPanes> glass_brush(const formats::BspFile& bsp, std::size_t model, const Vec3& offset,
+                                           const std::function<bool(std::int32_t)>& glass) {
+    if (model >= bsp.models.size()) {
+        return std::nullopt;
+    }
+    const formats::BspModel& m = bsp.models[model];
+    struct Face {
+        Vec3 normal{};
+        std::vector<Vec3> corners;
+        float area = 0;
+    };
+    std::vector<Face> faces;
+    for (std::int32_t i = m.first_face; i < m.first_face + m.num_faces; ++i) {
+        const formats::BspFace& f = bsp.faces[static_cast<std::size_t>(i)];
+        if (!glass(f.texinfo)) {
+            continue;
+        }
+        Face face;
+        face.normal = bsp.planes[f.plane].normal;
+        if (f.side != 0) {
+            face.normal = scale(face.normal, -1.0f);
+        }
+        for (std::size_t k = 0; k < f.num_edges; ++k) {
+            const std::int32_t e = bsp.surf_edges[static_cast<std::size_t>(f.first_edge) + k];
+            const auto& edge = bsp.edges[static_cast<std::size_t>(std::abs(e))];
+            face.corners.push_back(add(bsp.vertices[edge[e >= 0 ? 0 : 1]], offset));
+        }
+        Vec3 twice{};
+        for (std::size_t k = 1; k + 1 < face.corners.size(); ++k) {
+            twice = add(twice, cross(sub(face.corners[k], face.corners[0]), sub(face.corners[k + 1], face.corners[0])));
+        }
+        face.area = length(twice) * 0.5f;
+        faces.push_back(std::move(face));
+    }
+    const auto largest = std::max_element(faces.begin(), faces.end(), [](const Face& a, const Face& b) { return a.area < b.area; });
+    if (largest == faces.end() || largest->area < 1.0f) {
+        return std::nullopt;
+    }
+    sim::GlassPanes out;
+    out.broken = true;
+    out.wide = out.high = 1;
+    out.normal = largest->normal;
+    // Up the pane, or along the world's x where it lies flat.
+    const Vec3 up = std::abs(out.normal[2]) < 0.9f ? Vec3{0, 0, 1} : Vec3{1, 0, 0};
+    out.right = unit(cross(up, out.normal), {0, 1, 0});
+    out.up = cross(out.normal, out.right);
+    const Vec3 at = largest->corners.front();
+    float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
+    for (const Face& f : faces) {
+        if (dot(f.normal, out.normal) < 0.99f || std::abs(dot(sub(f.corners.front(), at), out.normal)) > 0.5f) {
+            continue;
+        }
+        for (const Vec3& c : f.corners) {
+            const float p[2] = {dot(sub(c, at), out.right), dot(sub(c, at), out.up)};
+            for (int k = 0; k < 2; ++k) {
+                lo[k] = std::min(lo[k], p[k]);
+                hi[k] = std::max(hi[k], p[k]);
+            }
+        }
+    }
+    out.corner = add(at, add(scale(out.right, lo[0]), scale(out.up, lo[1])));
+    out.panel_width = hi[0] - lo[0];
+    out.panel_height = hi[1] - lo[1];
+    out.solid[0] = true;
+    return out;
+}
+
 bool BrokenWindow::there(const sim::GlassPanes& panes, std::size_t piece) const {
     return panes.pane(pane_[piece][0], pane_[piece][1]);
 }
@@ -603,7 +671,8 @@ void GlassDebris::step(float dt, const Trace& trace) {
             }
             const Vec3 to = add(p.at, scale(p.velocity, dt));
             const Hit hit = trace(p.at, to);
-            if (hit.fraction >= 1.0f) {
+            // (Glass may stand inside its grille, or its brush not be gone yet.)
+            if (hit.fraction >= 1.0f || hit.inside) {
                 p.at = to;
                 continue;
             }

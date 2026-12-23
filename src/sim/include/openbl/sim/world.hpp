@@ -698,6 +698,12 @@ public:
         std::string model;
         float randomization = 100.0f, life = 2.5f;
         int count = 0, flags = 0;
+        // What broke, and the blow, shot or blast that broke it, if one did:
+        // where it struck and its push, as a func_breakable_surf's (for
+        // OpenBL's realistic glass; the original sends neither).
+        EntityId source = kNoEntity;
+        std::optional<formats::Vec3> struck;
+        formats::Vec3 force{};
     };
     void note_break_model(BreakModel b) {
         if (break_models_.size() >= 64) {

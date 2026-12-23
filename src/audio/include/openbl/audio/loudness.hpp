@@ -19,4 +19,8 @@ std::optional<float> loudness(const formats::AudioClip& clip);
 // cutting them off.
 formats::AudioClip louder(const formats::AudioClip& clip, float decibels);
 
+// `clip` from `from` to `until` (seconds), eased in over 3 ms and out over
+// its last 40%, its peak brought to half of full scale.
+formats::AudioClip part(const formats::AudioClip& clip, float from, float until);
+
 } // namespace openbl::audio

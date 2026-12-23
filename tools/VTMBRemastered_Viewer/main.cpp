@@ -5594,6 +5594,71 @@ private:
         glass_hits_.push_back(hit);
         return true;
     }
+    // A func_breakable of glass broken (a cabinet's pane, a mirror): its
+    // glass in pieces of realistic glass, and its sound; false: it has none,
+    // or the option is off (docs/RENDERING.md#breaking-glass).
+    bool break_glass_brush(const sim::World::BreakModel& b) {
+        const sim::Entity* e = simulation_->entity(b.source);
+        if (!glass_pieces_ || !world_ || !e || !(b.flags & 1)) {
+            return false;
+        }
+        const std::string model(e->value("model"));
+        if (model.size() < 2 || model[0] != '*') {
+            return false;
+        }
+        const auto painted = [&](std::int32_t texinfo) {
+            if (world_->glass_surface(texinfo)) {
+                return true;
+            }
+            // Opaque glass: a mirror.
+            const std::int32_t texdata = bsp_.texinfos[static_cast<std::size_t>(texinfo)].texdata;
+            return texdata >= 0 && formats::normalize_game_path(bsp_.texdatas[static_cast<std::size_t>(texdata)].material)
+                                           .find("glass/mirror") != std::string::npos;
+        };
+        const auto whole = game::glass_brush(bsp_, static_cast<std::size_t>(std::atoi(model.c_str() + 1)), e->position(), painted);
+        if (!whole) {
+            return false;
+        }
+        const float width = whole->panel_width, height = whole->panel_height;
+        formats::Vec3 middle{};
+        for (std::size_t k = 0; k < 3; ++k) {
+            middle[k] = whole->corner[k] + whole->right[k] * width * 0.5f + whole->up[k] * height * 0.5f;
+        }
+        sim::World::Shatter s;
+        s.origin = whole->corner;
+        s.width = width;
+        s.height = height;
+        s.force = b.force;
+        s.force_origin = b.struck.value_or(middle);
+        // Set in something solid (a cabinet's hull has no hollow): what goes
+        // in comes back out of its open side.
+        const auto buried = [&](float out) {
+            const formats::Vec3 p{middle[0] + whole->normal[0] * out, middle[1] + whole->normal[1] * out,
+                                  middle[2] + whole->normal[2] * out};
+            return simulation_->trace(p, p, {0, 0, 0}, {0, 0, 0}, sim::contents::Solid).start_solid;
+        };
+        const bool front = buried(8.0f), back = buried(-8.0f);
+        if (front != back) {
+            const float side = front ? -1.0f : 1.0f;
+            const float into = (s.force[0] * whole->normal[0] + s.force[1] * whole->normal[1] + s.force[2] * whole->normal[2]) * side;
+            const float turn = std::max(std::abs(into) * 0.3f, 150.0f) - into;
+            for (std::size_t k = 0; k < 3; ++k) {
+                s.force[k] += whole->normal[k] * side * turn;
+            }
+        }
+        const auto along = [&](const formats::Vec3& a) {
+            return (s.force_origin[0] - whole->corner[0]) * a[0] + (s.force_origin[1] - whole->corner[1]) * a[1] +
+                   (s.force_origin[2] - whole->corner[2]) * a[2];
+        };
+        const game::GlassPoint hit{std::clamp(along(whole->right), 0.0f, width), std::clamp(along(whole->up), 0.0f, height)};
+        const game::BrokenWindow window(*whole, hit, 7919u + static_cast<std::uint32_t>(b.source));
+        sim::GlassPanes none = *whole;
+        none.solid.reset();
+        glass_debris_.throw_out(window, window.gone(&*whole, none), none, s);
+        glass_sounds_.broke(middle, width * height, true, e->output_sends("OnBreak", "PlaySound"));
+        std::erase_if(glass_hits_, [&](const render::GlassHit& h) { return h.entity == static_cast<std::int32_t>(b.source); });
+        return true;
+    }
     // A window broken, or broken further, in pieces of realistic glass
     // (OpenBL's; docs/RENDERING.md#breaking-glass): those its panes no
     // longer hold are thrown by the breaks that took them. `before`: as it
@@ -5740,10 +5805,13 @@ private:
             world_->set_broken_glass(static_cast<std::int32_t>(id), pieces);
         }
         // What the shards bounce off: MASK_SOLID_BRUSHONLY (0x400b).
+        const auto solid = [&](const formats::Vec3& a, const formats::Vec3& b) {
+            return simulation_->trace(a, b, {0, 0, 0}, {0, 0, 0},
+                                      sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
+                                          sim::contents::Moveable);
+        };
         const auto trace = [&](const formats::Vec3& a, const formats::Vec3& b) {
-            const sim::Trace t = simulation_->trace(a, b, {0, 0, 0}, {0, 0, 0},
-                                                    sim::contents::Solid | sim::contents::Window |
-                                                        sim::contents::Grate | sim::contents::Moveable);
+            const sim::Trace t = solid(a, b);
             return game::GlassShards::Hit{t.fraction, t.normal};
         };
         if (!realistic) {
@@ -5756,13 +5824,19 @@ private:
         std::vector<game::ShardQuad> quads;
         glass_shards_.step(dt, eye, trace, quads);
         glass_debris_.step(dt, [&](const formats::Vec3& a, const formats::Vec3& b) {
-            const game::GlassShards::Hit hit = trace(a, b);
-            return game::GlassDebris::Hit{hit.fraction, hit.normal};
+            sim::Trace t = solid(a, b);
+            if (t.start_solid) {
+                // Out of a cabinet's hull, a grille or its own brush, but
+                // not through the floor under them.
+                t = simulation_->trace(a, b, {0, 0, 0}, {0, 0, 0}, sim::contents::Solid | sim::contents::SkipProps);
+            }
+            return game::GlassDebris::Hit{t.fraction, t.normal, t.start_solid};
         });
         if (realistic) {
             for (const game::GlassSounds::Cue& cue : glass_sounds_.update(dt, glass_debris_.landings())) {
                 sim::Sound sound;
                 sound.path = cue.path;
+                sound.part = cue.part;
                 sound.origin = cue.at;
                 sound.volume = cue.volume;
                 sound.pitch = cue.pitch;
@@ -8621,7 +8695,9 @@ private:
         // -1 and hidden when not in use.
         {
             for (const sim::World::BreakModel& b : simulation_->take_break_models()) {
-                break_shards_.add(b, time);
+                if (!break_glass_brush(b)) {
+                    break_shards_.add(b, time);
+                }
             }
             const float dt = break_clock_ >= 0.0f && time >= break_clock_ ? time - break_clock_ : 0.0f;
             break_clock_ = time;

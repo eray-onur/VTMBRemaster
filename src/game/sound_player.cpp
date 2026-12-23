@@ -344,6 +344,18 @@ SoundPlayer::Clip SoundPlayer::clip(const std::string& path, bool& pending) {
     return pending ? nullptr : it->second.get();
 }
 
+SoundPlayer::Clip SoundPlayer::clip(const sim::Sound& sound, bool& pending) {
+    Clip whole = clip(sound.path, pending);
+    if (!whole || !sound.part) {
+        return whole;
+    }
+    Clip& made = parts_[{sound.path, *sound.part}];
+    if (!made) {
+        made = std::make_shared<const formats::AudioClip>(audio::part(*whole, sound.part->first, sound.part->second));
+    }
+    return made;
+}
+
 std::optional<float> SoundPlayer::position(sim::SoundId id) const {
     const auto it = playing_.find(id);
     if (it == playing_.end() || !it->second.handle || !mixer_.playing(it->second.handle)) {
@@ -540,7 +552,7 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
             continue;
         }
         bool pending = false;
-        Clip c = clip(sound.path, pending);
+        Clip c = clip(sound, pending);
         if (!c) {
             p.failed = !pending;
             continue;

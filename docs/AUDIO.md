@@ -285,8 +285,9 @@ While the player frenzies, `dsp_player` is 140, `scripts/dsp_presets.txt`'s "Fre
 *OpenBL's:* in the original a breakable window makes a sound only where the map plays one as it breaks: 11 of the 49 (`la_museum_1`'s seven, `hw_netcafe_1`'s four). With the Visual page's [Realistic Glass](RENDERING.md#breaking-glass) on, the rest are heard too. Every sound is one the game ships. They are for the ear alone: no NPC hears them, as the original's silent windows alert nobody. Code: `openbl/game/glass_sounds.hpp`. Tests: `tests/test_glass_sounds.cpp`.
 
 - **The first glass out of a window** plays `environmental/city/glass breaks.wav`, what the maps' own windows play, louder the more glass goes. A window whose `OnBreak` sends a `PlaySound` is left to it.
+- **A `func_breakable` of glass** is heard as a window is; the original gives it no sound of its own.
 - **More of the same window going** plays `chandelier_shatter.wav`, shorter and quieter, at most every 0.2 s.
-- **Pieces landing** tinkle: one of the four bottle knocks (`surfaces/bottle/impact1` to `4.wav`), 1.2 to 2.5 times as fast, higher for small pieces, at up to 38% volume by the piece's size and speed. At most one every 0.045 s, the hardest landing of that moment.
+- **Pieces landing** tinkle: a moment (0.13 to 0.28 s) of the last shards falling at the end of one of the game's recordings (`glass breaks.wav`, `glass breaking.wav`, `chandelier_shatter.wav`; `sim::Sound::part`), a little higher for small pieces, at up to 38% volume by the piece's size and speed. At most one every 0.045 s, the hardest landing of that moment.
 
 ## The mixer
 
