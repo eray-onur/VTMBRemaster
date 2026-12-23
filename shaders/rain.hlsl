@@ -13,7 +13,8 @@
 //   3: camera velocity xyz, lamp count
 //   4: ambient light rgb, curtains' strength
 //   5: fog colour rgb, fog mode   6: fog start, end, water z, eye z
-//   7: pixel scale (a pixel's width at view depth 1), unused...
+//   7: pixel scale (a pixel's width at view depth 1), the wind's drift x, y
+//      (how far it has carried the rain since the hour; RainFrame::drift), unused
 //   8..23: lamps, two each: origin xyz and reach; colour rgb.
 // All values are floats but the grid's corner and cell count.
 
@@ -65,6 +66,7 @@ float now() { return asfloat(data[1].z); }
 float exposure() { return asfloat(data[1].w); }
 float2 wind() { return asfloat(data[2].xy); }
 float fall_speed() { return asfloat(data[2].z); }
+float2 drift() { return asfloat(data[7].yz); }
 
 #include "rain_cover.hlsli"
 
@@ -118,11 +120,15 @@ VSOutput vs_drop(VSInput input) {
     const float3 eye = pc.eye.xyz;
     const float3 h = float3(hash_f(id * 3u), hash_f(id * 3u + 1u), hash_f(id * 3u + 2u));
     const float speed = fall_speed() * (0.8 + 0.4 * hash_f(id + 0x9e3779b9u));
-    const float3 velocity = float3(wind() * (0.85 + 0.3 * h.z), -speed);
-    // Each drop in a box anchored to the world, wrapped about the eye.
+    const float carried = 0.85 + 0.3 * h.z; // How much of the wind it takes.
+    const float3 velocity = float3(wind() * carried, -speed);
+    // Each drop in a box anchored to the world, wrapped about the eye:
+    // down by its speed over the time, across by the wind's drift (the
+    // wind gusts, and the wind now times the time would sweep every drop
+    // sideways as it changed).
     const float3 box = float3(2.0 * kReach, 2.0 * kReach, kHeight);
     const float3 base = eye - float3(kReach, kReach, kBelow);
-    float3 p = h * box + velocity * fmod(now(), 3600.0);
+    float3 p = h * box + float3(drift() * carried, -speed * fmod(now(), 3600.0));
     p = base + (p - base) - box * floor((p - base) / box);
     const float floor_z = cover_floor(p.xy);
     if (floor_z >= kNone || p.z < floor_z) {

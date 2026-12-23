@@ -131,6 +131,8 @@ void RainRenderer::draw(rhi::CommandList& cmd, const std::array<float, 16>& view
     set(6, 2, fog.water_z);
     set(6, 3, fog.eye_z);
     set(7, 0, pixel_scale);
+    set(7, 1, frame.drift[0]);
+    set(7, 2, frame.drift[1]);
     for (std::size_t i = 0; i < lights; ++i) {
         const RainLight& l = frame.lights[i];
         for (std::size_t k = 0; k < 3; ++k) {

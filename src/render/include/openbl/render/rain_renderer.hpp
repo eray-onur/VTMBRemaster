@@ -32,6 +32,10 @@ struct RainFrame {
     float time = 0;      // Seconds.
     std::array<float, 3> camera_velocity{}; // Units a second.
     std::array<float, 2> wind{};            // Units a second.
+    // How far the wind has carried the rain since `time`'s last whole hour
+    // (units): where the drops are across. The wind gusts, so this is its
+    // sum over the time, not the wind now times the time.
+    std::array<float, 2> drift{};
     std::vector<RainLight> lights;          // At most kMaxLights.
     // game::RainCover::Grid's: the columns' corner cell and their halves.
     std::array<std::int32_t, 2> corner{};

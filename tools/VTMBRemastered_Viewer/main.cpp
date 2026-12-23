@@ -4729,6 +4729,7 @@ private:
             float intensity = 0, flash = 0, time = 0;
             glm::vec3 velocity{0.0f}; // The camera's.
             std::array<float, 2> wind{};
+            std::array<float, 2> drift{}; // render::RainFrame::drift.
             std::shared_ptr<const game::RainCover::Grid> grid;
         } rain;
         // Bach's holy light blinds the player: its rays as they stand, drawn
@@ -5265,8 +5266,19 @@ private:
         ground_wet_ = wet;
         record_.rain.time = time;
         record_.rain.velocity = rain_velocity_;
-        // A light wind, gusting slowly (OpenBL's).
+        // A light wind, gusting slowly (OpenBL's): 45 + 30 sin(0.13 t)
+        // across x, 25 + 20 sin(0.07 t + 1) across y; and how far it has
+        // carried the rain since the hour, its integral.
         record_.rain.wind = {45.0f + 30.0f * std::sin(time * 0.13f), 25.0f + 20.0f * std::sin(time * 0.07f + 1.0f)};
+        {
+            const auto carried = [](double t) {
+                return std::array<double, 2>{45.0 * t - 30.0 / 0.13 * std::cos(0.13 * t),
+                                             25.0 * t - 20.0 / 0.07 * std::cos(0.07 * t + 1.0)};
+            };
+            const double now = time, hour = 3600.0 * std::floor(now / 3600.0);
+            const auto a = carried(now), b = carried(hour);
+            record_.rain.drift = {static_cast<float>(a[0] - b[0]), static_cast<float>(a[1] - b[1])};
+        }
         record_.rain.grid = rain_grid_shared_;
     }
     // Enhanced rain over view `v` (OpenBL's): lit by the lamps near the eye
@@ -5291,6 +5303,7 @@ private:
         f.time = r.time;
         f.camera_velocity = {r.velocity.x, r.velocity.y, r.velocity.z};
         f.wind = r.wind;
+        f.drift = r.drift;
         for (const game::ShaftLight& s : rain_lamp_picks_.lights()) {
             const formats::BspWorldLight& w = bsp_.world_lights[s.light];
             const float brightest = std::max({w.intensity[0], w.intensity[1], w.intensity[2], 1e-6f});
