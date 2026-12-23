@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -89,6 +90,26 @@ public:
     // By path. Reads every file in question.
     std::vector<Conflict> conflicts() const;
 
+    // Patches (docs/MODS.md#patches): a mod's patches/vdata/... changes
+    // entries of the table vdata/..., which read() then gives with the
+    // mods' changes in it, made in load order. A mod's patch is lost if a
+    // later mod brings the whole file.
+    struct PatchNote {
+        std::string path; // The table's.
+        std::size_t mod = 0;
+        std::string message;
+    };
+    // What patches could not do.
+    const std::vector<PatchNote>& patch_problems() const { return patch_problems_; }
+    struct PatchConflict {
+        std::string path;
+        std::size_t winner = 0, loser = 0; // Mods.
+        std::string entry; // The entry both change; empty where the whole file is the winner's.
+    };
+    const std::vector<PatchConflict>& patch_conflicts() const { return patch_conflicts_; }
+    // The tables patched, sorted.
+    std::vector<std::string> patched_files() const;
+
     // Resolves the content directory for an install root or content dir, or nullopt.
     static std::optional<std::filesystem::path> find_content_dir(const std::filesystem::path& game_dir);
 
@@ -105,6 +126,7 @@ private:
     const Resolved* resolve(std::string_view path) const;
     void mount(const std::filesystem::path& root, std::size_t mod, bool hide_user_files);
     std::optional<std::vector<std::byte>> read(const Resolved& file) const;
+    void apply_patches();
 
     std::filesystem::path content_dir_;
     std::vector<ModInfo> mods_;
@@ -114,6 +136,10 @@ private:
     std::unordered_map<std::string, Resolved> files_;
     // The files of lower mods that a higher one's hides, by path.
     std::unordered_map<std::string, std::vector<Resolved>> contested_;
+    std::map<std::string, std::vector<Resolved>> patches_; // By table; lowest mod first.
+    std::unordered_map<std::string, std::vector<std::byte>> patched_;
+    std::vector<PatchNote> patch_problems_;
+    std::vector<PatchConflict> patch_conflicts_;
     std::unordered_set<std::string> directories_;
     std::size_t shadowed_count_ = 0;
     mutable std::mutex models_mutex_;

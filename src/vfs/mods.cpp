@@ -65,7 +65,7 @@ std::optional<std::string> read_text(const fs::path& file) {
 
 bool has_content(const fs::path& dir) {
     std::error_code ec;
-    for (const char* folder : {"cfg", "dlg", "maps", "materials", "media", "models", "particles", "python", "resource",
+    for (const char* folder : {"cfg", "dlg", "maps", "materials", "media", "models", "particles", "patches", "python", "resource",
                                "scripts", "sound", "vdata"}) {
         if (fs::is_directory(dir / folder, ec)) {
             return true;

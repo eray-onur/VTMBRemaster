@@ -76,7 +76,7 @@ void usage() {
                  "  openbl-cli vpk extract <archive.vpk> <out-dir> [path-prefix]\n"
                  "  openbl-cli mods list [game-dir]        the mods installed\n"
                  "  openbl-cli mods order [game-dir]       the load order of OPENBL_MODS, what they need included\n"
-                 "  openbl-cli mods conflicts [game-dir]   the files several of OPENBL_MODS bring, and whose is used\n"
+                 "  openbl-cli mods conflicts [game-dir]   what several of OPENBL_MODS change, whose is used, and patches that fail\n"
                  "  openbl-cli fs stat [game-dir]\n"
                  "  openbl-cli fs list [game-dir] [path-prefix]\n"
                  "  openbl-cli fs coverage [game-dir]\n"
@@ -1777,7 +1777,29 @@ int cmd_mods(const std::vector<std::string_view>& args) {
                 std::cout << c.path << ": " << winner.id << "'s is used, not " << lost << "'s\n";
             }
         }
-        std::cout << clashes << " files in conflict";
+        for (const auto& p : gfs.patch_problems()) {
+            std::cout << p.path << ": " << mods[p.mod].id << "'s patch: " << p.message << "\n";
+        }
+        for (const auto& c : gfs.patch_conflicts()) {
+            const vfs::ModInfo& winner = mods[c.winner];
+            const std::string& id = mods[c.loser].id;
+            // Only over single entries is a patch's change meant, never where
+            // the whole file goes over it.
+            if (!c.entry.empty() &&
+                (std::any_of(winner.needs.begin(), winner.needs.end(), [&](const auto& n) { return n.id == id; }) ||
+                 std::find(winner.after.begin(), winner.after.end(), id) != winner.after.end())) {
+                ++meant;
+                continue;
+            }
+            ++clashes;
+            std::cout << c.path << ": "
+                      << (c.entry.empty() ? winner.id + "'s whole file is used, without " + id + "'s patch"
+                                          : c.entry + ": " + winner.id + "'s is used, not " + id + "'s")
+                      << "\n";
+        }
+        std::cout << gfs.patched_files().size() << " tables patched, " << gfs.patch_problems().size()
+                  << " problems in patches\n";
+        std::cout << clashes << " conflicts";
         if (meant) {
             std::cout << "; " << meant << " replaced by a mod that needs or follows the other";
         }

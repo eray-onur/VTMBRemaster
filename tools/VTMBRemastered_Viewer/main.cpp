@@ -13753,6 +13753,12 @@ int run(const Options& options) {
             for (const std::string& note : order.notes) {
                 std::cout << "mods: " << note << "\n";
             }
+            if (const auto patched = gfs->patched_files(); !patched.empty()) {
+                std::cout << "mods: " << patched.size() << " tables patched\n";
+            }
+            for (const auto& p : gfs->patch_problems()) {
+                std::cout << "mods: " << gfs->mods()[p.mod].id << "'s patch of " << p.path << ": " << p.message << "\n";
+            }
             for (const auto& file : gfs->skipped_packs()) {
                 std::cout << "not mounted (a pack number before it is missing): " << file.string() << "\n";
             }

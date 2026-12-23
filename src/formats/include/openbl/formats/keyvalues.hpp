@@ -18,6 +18,11 @@ struct KvNode {
     std::vector<KvNode> children; // Block nodes only.
     bool is_block = false;
     std::size_t line = 0; // 1-based line of the key.
+    // Where it is in the text, for changing it in place: the whole entry, and
+    // its value with its quotes, or what is between a block's braces. A key
+    // without a value has an empty body at its end.
+    std::size_t begin = 0, end = 0;
+    std::size_t body_begin = 0, body_end = 0;
 
     // Case-insensitive lookup among direct children; first match.
     const KvNode* find(std::string_view child_key) const;

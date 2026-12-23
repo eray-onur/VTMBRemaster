@@ -1,6 +1,7 @@
 #include "openbl/vfs/game_filesystem.hpp"
 
 #include "openbl/formats/error.hpp"
+#include "openbl/formats/kv_patch.hpp"
 #include "openbl/formats/path.hpp"
 
 #include <algorithm>
@@ -133,6 +134,7 @@ GameFileSystem::GameFileSystem(const std::filesystem::path& game_dir, const std:
     if (!mods_.empty()) {
         add_files(native_code_, install_root / "Bin" / "loader", {".vtm", ".asi"});
     }
+    apply_patches();
 }
 
 // Adds a folder's archives and loose files on top of everything mounted so
@@ -141,6 +143,15 @@ GameFileSystem::GameFileSystem(const std::filesystem::path& game_dir, const std:
 void GameFileSystem::mount(const std::filesystem::path& root, std::size_t mod, bool hide_user_files) {
     const auto place = [&](const std::string& path, Resolved file) {
         file.mod = mod;
+        if (mod != kGame && path.starts_with("patches/")) {
+            auto& patches = patches_[path.substr(8)];
+            if (!patches.empty() && patches.back().mod == mod) {
+                patches.back() = std::move(file); // Its loose file over its packed one.
+            } else {
+                patches.push_back(std::move(file));
+            }
+            return;
+        }
         const auto [it, inserted] = files_.try_emplace(path, file);
         if (!inserted) {
             ++shadowed_count_;
@@ -229,6 +240,11 @@ std::optional<GameFileSystem::Source> GameFileSystem::source_of(std::string_view
 }
 
 std::optional<std::vector<std::byte>> GameFileSystem::read(std::string_view path) const {
+    if (!patched_.empty()) {
+        if (const auto it = patched_.find(formats::normalize_game_path(path)); it != patched_.end()) {
+            return it->second;
+        }
+    }
     const Resolved* r = resolve(path);
     return r ? read(*r) : std::nullopt;
 }
@@ -249,6 +265,51 @@ std::optional<std::vector<std::byte>> GameFileSystem::read(const Resolved& r) co
         return std::nullopt;
     }
     return data;
+}
+
+void GameFileSystem::apply_patches() {
+    for (const auto& [path, patches] : patches_) {
+        const auto fail = [&](std::size_t mod, std::string why) { patch_problems_.push_back({path, mod, std::move(why)}); };
+        const Resolved* file = resolve(path);
+        const auto data = file ? read(*file) : std::nullopt;
+        // The experience table is no KeyValues.
+        const bool table = path.starts_with("vdata/") && path.ends_with(".txt") && path != "vdata/system/experience_table.txt";
+        if (!table || !data) {
+            for (const Resolved& p : patches) {
+                fail(p.mod, table ? "there is no such file" : "only the KeyValues tables in vdata/ can be patched");
+            }
+            continue;
+        }
+        formats::KvPatchedText text(std::string(reinterpret_cast<const char*>(data->data()), data->size()));
+        for (const Resolved& p : patches) {
+            if (file->mod != kGame && file->mod > p.mod) {
+                patch_conflicts_.push_back({path, file->mod, p.mod, {}});
+                continue;
+            }
+            if (const auto patch = read(p)) {
+                text.apply({reinterpret_cast<const char*>(patch->data()), patch->size()}, p.mod);
+            } else {
+                fail(p.mod, "the patch cannot be read");
+            }
+        }
+        for (const auto& p : text.problems()) {
+            fail(p.owner, "line " + std::to_string(p.line) + ": " + p.message);
+        }
+        for (const auto& o : text.overrides()) {
+            patch_conflicts_.push_back({path, o.owner, o.loser, o.entry});
+        }
+        const auto* bytes = reinterpret_cast<const std::byte*>(text.text().data());
+        patched_.emplace(path, std::vector<std::byte>(bytes, bytes + text.text().size()));
+    }
+}
+
+std::vector<std::string> GameFileSystem::patched_files() const {
+    std::vector<std::string> out;
+    for (const auto& [path, _] : patched_) {
+        out.push_back(path);
+    }
+    std::sort(out.begin(), out.end());
+    return out;
 }
 
 std::vector<GameFileSystem::Conflict> GameFileSystem::conflicts() const {

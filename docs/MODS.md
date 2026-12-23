@@ -36,10 +36,53 @@ A mod that is missing, too old, in conflict with another, or in a circle stops t
 ```sh
 openbl-cli mods list                                  # the mods installed
 OPENBL_MODS="a;b" openbl-cli mods order               # the order they load in
-OPENBL_MODS="a;b" openbl-cli mods conflicts           # files both bring, and whose is used
+OPENBL_MODS="a;b" openbl-cli mods conflicts           # what both change, whose is used, and patches that fail
 ```
 
-Mods replace whole files. Where two bring different versions of one, what the lower one changed in it is lost, even if they changed different entries; `mods conflicts` lists these. A file replaced by a mod that needs or follows the other is only counted, as it is meant.
+Files replace whole files. Where two mods bring different versions of one, what the lower one changed in it is lost, even if they changed different entries; `mods conflicts` lists these. A file replaced by a mod that needs or follows the other is only counted, as it is meant. For the game's tables, a [patch](#patches) avoids this.
+
+## Patches
+
+A mod can change single entries of a table in `vdata/` instead of bringing its own copy, so mods that change different entries of one table work together. The patch for `vdata/system/quests_hollywood.txt` is `patches/vdata/system/quests_hollywood.txt` in the mod's folder. It is laid out as the table, and its keys say what to do:
+
+```
+"Quest[Title=Courier]"                  // The quest whose Title is Courier:
+{
+	"DisplayName" "A New Name"          //   set a value (added if there is none),
+	"CompletionState[ID=1]"             //   go into a block,
+	{
+		"AwardXP" "2"
+	}
+	"-CompletionState[ID=3]" ""         //   remove an entry,
+	"+CompletionState"                  //   add another,
+	{
+		"ID" "4"
+	}
+	"=CompletionState[ID=2]"            //   put these contents in place of a block's own.
+	{
+		"ID" "2"
+	}
+}
+```
+
+Where a block has several entries of one key, say which:
+
+| | |
+| --- | --- |
+| `Key[Child=Value]` | the one whose `Child` has this value; a path goes deeper: `ClanData[Text/TemplateName=Player_Brujah]` |
+| `Key[=Value]` | the value `Value` itself, for keys such as `Item` that repeat |
+| `Key[#2]` | the second of those left by the other selectors |
+| `Key[*]` | all of them |
+
+Selectors can be combined (`Key[A=1][B=2]`), and case does not matter. Use `[#2]` only where nothing else tells entries apart: a mod below may add or remove some.
+
+- An entry that is not found, or that fits several without `[*]`, is left out and reported, in the console and by `mods conflicts`. The rest of the patch still applies. A patch that is not proper KeyValues is left out whole.
+- All entries of one patch are looked up in the table as it was before that patch.
+- Patches apply in load order to the table of the highest mod that brings it whole, or the game's. A patch of a mod below that one is lost, and reported.
+- Where two mods set the same entry differently, the later one's is used, and `mods conflicts` lists it.
+- Only the text a patch names changes. `vdata/system/experience_table.txt` is not KeyValues and cannot be patched, nor can files outside `vdata/`.
+
+Patches are OpenBL's: the original ignores the `patches/` folder.
 
 ## The manifest
 

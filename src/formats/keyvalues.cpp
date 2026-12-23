@@ -24,6 +24,7 @@ struct Token {
     enum class Kind { String, Open, Close, End } kind = Kind::End;
     std::string text;
     std::size_t line = 0;
+    std::size_t begin = 0, end = 0; // With its quotes.
 };
 
 class Tokenizer {
@@ -33,6 +34,15 @@ public:
 
     Token next() {
         skip_space_and_comments();
+        const std::size_t begin = pos_;
+        Token tok = read();
+        tok.begin = begin;
+        tok.end = pos_;
+        return tok;
+    }
+
+private:
+    Token read() {
         Token tok;
         tok.line = line_;
         if (pos_ >= text_.size()) {
@@ -100,7 +110,6 @@ public:
         return tok;
     }
 
-private:
     std::string body_unescaped(std::size_t begin, std::size_t end) const {
         std::string out(text_.substr(begin, end - begin));
         if (options_.escaped_quotes) {
@@ -165,18 +174,23 @@ private:
                 if (owner) {
                     diag(owner->line, "block '" + owner->key + "' is not closed");
                 }
+                closed_begin_ = closed_end_ = tok.begin;
                 return false;
             case Token::Kind::Close:
                 if (depth == 0) {
                     diag(tok.line, "unmatched '}'");
                     continue;
                 }
+                closed_begin_ = tok.begin;
+                closed_end_ = tok.end;
                 return true;
             case Token::Kind::Open: {
                 diag(tok.line, "block without a key");
                 KvNode node;
                 node.is_block = true;
                 node.line = tok.line;
+                node.begin = tok.begin;
+                node.body_begin = tok.end;
                 if (!open_block(out, std::move(node), depth)) {
                     return false;
                 }
@@ -189,14 +203,19 @@ private:
             KvNode node;
             node.key = std::move(tok.text);
             node.line = tok.line;
+            node.begin = tok.begin;
+            node.end = node.body_begin = node.body_end = tok.end;
             Token value = tokens_.next();
             switch (value.kind) {
             case Token::Kind::String:
                 node.value = std::move(value.text);
+                node.body_begin = value.begin;
+                node.end = node.body_end = value.end;
                 out.push_back(std::move(node));
                 break;
             case Token::Kind::Open:
                 node.is_block = true;
+                node.body_begin = value.end;
                 if (!open_block(out, std::move(node), depth)) {
                     return false;
                 }
@@ -205,6 +224,8 @@ private:
                 diag(node.line, "key '" + node.key + "' has no value");
                 out.push_back(std::move(node));
                 if (depth > 0) {
+                    closed_begin_ = value.begin;
+                    closed_end_ = value.end;
                     return true;
                 }
                 break;
@@ -214,6 +235,7 @@ private:
                 if (owner) {
                     diag(owner->line, "block '" + owner->key + "' is not closed");
                 }
+                closed_begin_ = closed_end_ = value.begin;
                 return false;
             }
         }
@@ -227,14 +249,19 @@ private:
         out.push_back(std::move(node));
         // Children are parsed into a local vector: `out` may reallocate while we recurse.
         std::vector<KvNode> children;
-        const KvNode owner_info{out.back().key, {}, {}, true, out.back().line};
+        KvNode owner_info;
+        owner_info.key = out.back().key;
+        owner_info.line = out.back().line;
         const bool keep_going = parse_block(children, depth + 1, &owner_info);
         out.back().children = std::move(children);
+        out.back().body_end = closed_begin_;
+        out.back().end = closed_end_;
         return keep_going;
     }
 
     Tokenizer tokens_;
     KvDocument& doc_;
+    std::size_t closed_begin_ = 0, closed_end_ = 0; // The brace the last block closed with, or the text's end.
 };
 
 } // namespace
