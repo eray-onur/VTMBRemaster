@@ -35,7 +35,11 @@ Each attack faces where the view looks as it starts (`cl_meleefaceattack` 1; a c
 
 ## Combos
 
-`0x10160dc0` tells whether the attack under way is in its combo window: its cycle between the window's first and second values (0.5 to 0.9 on most fist attacks, 0.65 on the jab). An attack pressed then chains the sequence's next attack; OpenBL starts it when the cycle reaches the window's third value (0.91). Outside the window the press is lost. The fists' chains: jab, long right, roundhouse kick; right jab, left jab, roundhouse; W1, W2 (whose next, `Fists_attack_W3`, does not exist); jump attack, roundhouse. A new attack waits for the item's `Attack_Rate` (0.5 s for the fists) from the last one's start.
+`0x10160dc0` tells whether the attack under way is in its combo window: its cycle between the window's first and second values (0.5 to 0.9 on most fist attacks, 0.65 on the jab). An attack pressed then chains the sequence's next attack; OpenBL starts it when the cycle reaches the window's third value (0.91). Outside the window the original loses the press. The fists' chains: jab, long right, roundhouse kick; right jab, left jab, roundhouse; W1, W2 (whose next, `Fists_attack_W3`, does not exist); jump attack, roundhouse.
+
+**The next attack** may start as the last one's sequence ends. `CWeaponMelee`'s swing (`0x103e9e00`) sets the weapon's and the character's next attack times to now + the sequence's length / the playback rate. Only for an attacker who is not the player (`0x103ea2af`) is that length at least the item's `Attack_Rate`. Until 2026-12-23 OpenBL held the player to `Attack_Rate` too, counted from the swing's start: the sledgehammer's 0.74 s swing was followed by 1.26 s in which every click was lost (2.0 s), the katana's 0.27 s running attack by 0.73 s (1.0 s).
+
+*OpenBL's:* a press that comes too early (before the combo window opens, after it closes, or in an attack that chains nothing) is kept for 0.25 s and taken as soon as the window opens or the attack ends; the original loses it. Being struck, or putting the weapon away, forgets it. Code: `game::MeleeFighter::press`. Test: "Melee integration: slow weapons swing again as the last swing ends, and an early click is kept" in `tests/test_melee.cpp`.
 
 ## Hits
 

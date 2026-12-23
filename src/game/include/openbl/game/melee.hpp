@@ -141,10 +141,19 @@ bool strike_overlaps(const MeleeStrike& strike, const formats::Vec3& mins, const
 
 class MeleeFighter {
 public:
-    // The attack button (`time` in seconds): a new attack when none is under
-    // way and the weapon's attack rate allows, or the current attack's next
-    // in its combo window (it starts at the window's end).
-    void attack(const MeleeMoves& moves, std::uint32_t held, bool airborne, float time);
+    // An attack asked for at `time` (seconds): a new one when none is under
+    // way (a player's next may start as the last ends: the original leaves
+    // Attack_Rate to NPCs, vampire.dll 0x103ea2af), or the current attack's
+    // next in its combo window (it starts at the window's end). Whether it
+    // was taken.
+    bool attack(const MeleeMoves& moves, std::uint32_t held, bool airborne, float time);
+    // The player's attack button: attack(), and one that comes too early is
+    // kept for kPressKept seconds, for update() to take once the combo
+    // window opens or the attack under way is over (OpenBL's: the original
+    // drops it).
+    void press(const MeleeMoves& moves, std::uint32_t held, bool airborne, float time);
+    void forget_press() { pressed_.reset(); }
+    static constexpr float kPressKept = 0.25f;
     // Cuts the attack under way short for `recoil` (a blocked reaction),
     // which then plays as an attack would: the controls wait for it.
     void recoil(const MeleeAttack& recoil, float time);
@@ -157,6 +166,7 @@ public:
     void stop() {
         current_ = nullptr;
         queued_ = nullptr;
+        pressed_.reset();
     }
     // Moves on to `time`: a chained attack starts when the current one
     // reaches it, and an attack is over at its end. Returns the strikes
@@ -186,14 +196,22 @@ public:
     // (`all`: what was struck by the box alone).
     void mark_struck(const MeleeStrike& strike, std::uint32_t victim, bool all = false);
 
-    float attack_rate = 0.5f; // The item's Attack_Rate: seconds between attacks.
+    // The item's Attack_Rate: the least seconds between an NPC's attacks (a
+    // frenzied player's shadow is one). attack() does not wait for it.
+    float attack_rate = 0.5f;
 
 private:
     const MeleeAttack* current_ = nullptr;
     const MeleeAttack* queued_ = nullptr;
     float started_ = 0.0f;
     float rate_ = 1.0f; // The attack under way's playback rate.
-    float last_start_ = -1e9f;
+    // A press that came too early, and the buttons held with it.
+    struct Press {
+        std::uint32_t held = 0;
+        bool airborne = false;
+        float time = 0;
+    };
+    std::optional<Press> pressed_;
     // Seconds the attack under way takes at its rate.
     float pass() const { return current_->duration / rate_; }
     std::uint32_t count_ = 0;

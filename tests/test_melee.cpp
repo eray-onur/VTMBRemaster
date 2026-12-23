@@ -197,6 +197,71 @@ TEST_CASE("Melee integration: the fists' attacks, as the movement keys pick them
     CHECK(quick.count() == (w1->duration + 0.02f >= 0.5f ? 2u : 1u));
 }
 
+TEST_CASE("Melee integration: slow weapons swing again as the last swing ends, and an early click is kept") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const formats::Vec3 feet{0, 0, 0};
+    for (const auto& [weapon, rate] : {std::pair{"SLEDGEHAMMER", 2.0f}, std::pair{"KATANA", 1.0f}}) {
+        CAPTURE(weapon);
+        const game::MeleeMoves moves =
+            game::MeleeMoves::load(fs, "models/character/pc/male/brujah/armor0/brujah_male_armor_0.mdl", weapon);
+        const game::MeleeAttack* swing = moves.choose(0, false);
+        REQUIRE(swing);
+        const float length = swing->duration;
+        REQUIRE(length < rate); // Attack_Rate would hold the next back.
+        REQUIRE_FALSE(swing->next.empty());
+
+        // Over, the next click swings at once, whatever the item's Attack_Rate.
+        game::MeleeFighter f;
+        f.attack_rate = rate;
+        f.press(moves, 0, false, 10.0f);
+        REQUIRE(f.current() == swing);
+        f.update(moves, 10.0f + length * 1.01f, feet, 0);
+        REQUIRE(f.current() == nullptr);
+        f.press(moves, 0, false, 10.0f + length * 1.02f);
+        CHECK(f.current() == swing);
+        CHECK(f.count() == 2);
+
+        // Clicked just before the combo window: the combo goes on.
+        const float t = 20.0f;
+        game::MeleeFighter early;
+        early.press(moves, 0, false, t);
+        early.press(moves, 0, false, t + length * swing->window[0] - 0.1f);
+        early.update(moves, t + length * swing->window[0] + 0.01f, feet, 0);
+        CHECK(early.current() == swing);
+        early.update(moves, t + length * (swing->window[2] + 0.01f), feet, 0);
+        CHECK(early.current() == moves.find(swing->next));
+        CHECK(early.count() == 2);
+
+        // Clicked after it: a new attack once this one is over.
+        game::MeleeFighter late;
+        late.press(moves, 0, false, t);
+        late.press(moves, 0, false, t + length * 0.95f);
+        late.update(moves, t + length * 1.01f, feet, 0);
+        late.update(moves, t + length * 1.02f, feet, 0);
+        CHECK(late.current() == swing);
+        CHECK(late.count() == 2);
+
+        // Clicked long before: forgotten. Struck out of it: forgotten too.
+        game::MeleeFighter lost;
+        lost.press(moves, 0, false, t);
+        lost.press(moves, 0, false, t + 0.01f);
+        lost.update(moves, t + 0.01f + game::MeleeFighter::kPressKept + 0.01f, feet, 0);
+        lost.update(moves, t + length * 1.01f, feet, 0);
+        lost.update(moves, t + length * 1.02f, feet, 0);
+        CHECK(lost.current() == nullptr);
+        lost.press(moves, 0, false, t + 5.0f);
+        lost.press(moves, 0, false, t + 5.0f + length * 0.95f);
+        lost.stop();
+        lost.update(moves, t + 5.0f + length * 0.96f, feet, 0);
+        CHECK(lost.current() == nullptr);
+    }
+}
+
 TEST_CASE("Melee integration: the claws' attacks, and how far an attack's motion carries a player") {
     const auto dir = test::game_dir();
     if (!dir) {

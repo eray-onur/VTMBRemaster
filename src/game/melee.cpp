@@ -214,35 +214,42 @@ void MeleeFighter::start(const MeleeAttack& attack, float time, float rate) {
     queued_ = nullptr;
     started_ = time;
     rate_ = rate > 0.0f ? rate : 1.0f;
-    last_start_ = time;
     ++count_;
 }
 
 void MeleeFighter::recoil(const MeleeAttack& recoil, float time) {
     current_ = &recoil;
     queued_ = nullptr;
+    pressed_.reset();
     started_ = time;
     rate_ = 1.0f;
     ++count_;
 }
 
-void MeleeFighter::attack(const MeleeMoves& moves, std::uint32_t held, bool airborne, float time) {
+bool MeleeFighter::attack(const MeleeMoves& moves, std::uint32_t held, bool airborne, float time) {
     if (current_) {
         const float cycle = current_->duration > 0 ? (time - started_) / pass() : 1.0f;
         if (!queued_ && !current_->next.empty() && cycle >= current_->window[0] && cycle <= current_->window[1]) {
             queued_ = moves.find(current_->next);
+            return queued_ != nullptr;
         }
-        return;
-    }
-    if (time - last_start_ < attack_rate) {
-        return;
+        return false;
     }
     if (const MeleeAttack* a = moves.choose(held, airborne)) {
         current_ = a;
         started_ = time;
         rate_ = 1.0f;
-        last_start_ = time;
         ++count_;
+        return true;
+    }
+    return false;
+}
+
+void MeleeFighter::press(const MeleeMoves& moves, std::uint32_t held, bool airborne, float time) {
+    pressed_.reset();
+    // One already waiting to follow on is all a press can ask for.
+    if (!attack(moves, held, airborne, time) && current_ && !queued_) {
+        pressed_ = Press{held, airborne, time};
     }
 }
 
@@ -332,8 +339,12 @@ formats::Vec3 lerp(const formats::Vec3& a, const formats::Vec3& b, float t) {
 
 } // namespace
 
-std::vector<MeleeStrike> MeleeFighter::update(const MeleeMoves&, float time, const formats::Vec3& feet, float yaw) {
+std::vector<MeleeStrike> MeleeFighter::update(const MeleeMoves& moves, float time, const formats::Vec3& feet, float yaw) {
     std::vector<MeleeStrike> out;
+    if (pressed_ && (time - pressed_->time > kPressKept ||
+                     attack(moves, pressed_->held, pressed_->airborne, time))) {
+        pressed_.reset();
+    }
     if (!current_) {
         swing_ = nullptr;
         return out;
@@ -344,7 +355,6 @@ std::vector<MeleeStrike> MeleeFighter::update(const MeleeMoves&, float time, con
         current_ = queued_;
         queued_ = nullptr;
         started_ = time;
-        last_start_ = time;
         ++count_;
         cycle = 0.0f;
     }

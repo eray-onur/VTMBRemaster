@@ -2402,7 +2402,7 @@ public:
             held |= command_down(input, "+moveleft") ? game::buttons::MoveLeft : 0;
             held |= command_down(input, "+moveright") ? game::buttons::MoveRight : 0;
             held |= command_down(input, "+jump") ? game::buttons::Jump : 0;
-            fighter_.attack(melee_moves_, held, !player.on_ground(), player_clock_);
+            fighter_.press(melee_moves_, held, !player.on_ground(), player_clock_);
             last_attack_ = fight_clock_; // Readied for 5 s (0x1015fdf0).
             simulation_->perception().note_player_action(sim::kObfuscateAttacking);
         }
@@ -2607,6 +2607,11 @@ public:
         }
         if (!retired_moves_.empty() && !fighter_.current() && !knockdown_) {
             retired_moves_.clear();
+        }
+        // An early press waits only while the player could still swing.
+        if (!fists_ || gun_ready_ || knockdown_ || player.dead() || stealth_kill_.active() ||
+            player.feeding() != sim::kNoEntity || feed_animation_.active()) {
+            fighter_.forget_press();
         }
         // TAB (+wpn_secondaryatk) with a melee weapon readied: the guard,
         // which blocks or dodges blows it faces (docs/scripting/melee.md).
@@ -9807,8 +9812,11 @@ private:
             // SelectWeightedSequence), at the fists' rate.
             const auto attacks = melee_moves_.of_activity("ACT_ATTACK_FRENZY");
             if (attacks.empty()) {
-                fighter_.attack(melee_moves_, dist > 48.0f ? game::buttons::Forward : 0u, !player.on_ground(),
-                                player_clock_);
+                if ((fighter_.current() || player_clock_ - frenzy_attacked_ >= fighter_.attack_rate) &&
+                    fighter_.attack(melee_moves_, dist > 48.0f ? game::buttons::Forward : 0u, !player.on_ground(),
+                                    player_clock_)) {
+                    frenzy_attacked_ = player_clock_;
+                }
             } else if (!fighter_.current() && player_clock_ - frenzy_attacked_ >= fighter_.attack_rate) {
                 const game::MeleeAttack* a =
                     attacks[std::uniform_int_distribution<std::size_t>(0, attacks.size() - 1)(melee_rng_)];
