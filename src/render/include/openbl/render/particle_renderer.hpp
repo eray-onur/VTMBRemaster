@@ -98,8 +98,16 @@ public:
     // Without a map: one item per effect, by its distance from `eye`.
     void collect_translucent(const std::array<float, 3>& eye, std::uint32_t source, std::vector<TranslucentItem>& out);
     // `right`/`up`: camera axes in world space; `eye`: camera position.
+    // `depth`: what is opaque in the view, for soft particles (OpenBL's;
+    // docs/RENDERING.md#soft-particles); null: they end where they meet it.
     void begin_translucent(const std::array<float, 16>& view_projection, const std::array<float, 3>& right,
-                           const std::array<float, 3>& up, const std::array<float, 3>& eye, const Fog& fog = {});
+                           const std::array<float, 3>& up, const std::array<float, 3>& eye, const Fog& fog = {},
+                           const rhi::Texture* depth = nullptr);
+    // The height of the water a particle at `at` hangs over or in, `reach`
+    // units down at most; far below everything if none.
+    float water_under(const particles::Vec3& at, float reach) const;
+    // How far before a surface a particle this wide and high starts to fade.
+    static float soft_stretch(float width, float height);
     void draw_translucent_item(rhi::CommandList& cmd, std::uint32_t index);
     // Refracting particles (a definition with `normal`:
     // docs/PARTICLES.md#refracting) are left out of the translucent pass,
@@ -164,6 +172,10 @@ private:
     std::unique_ptr<rhi::Pipeline> pipeline_;
     std::unique_ptr<rhi::Pipeline> view_pipeline_; // For effects drawn in the view: no depth test.
     std::unique_ptr<rhi::Pipeline> refract_pipeline_; // Refracting particles.
+    std::unique_ptr<rhi::Pipeline> soft_pipeline_;    // Soft particles.
+    std::map<const rhi::Texture*, std::unique_ptr<rhi::BindGroup>> soft_groups_;
+    const rhi::Texture* soft_depth_ = nullptr; // The depth those were made for.
+    const rhi::Texture* pass_depth_ = nullptr; // begin_translucent's.
     std::map<std::array<const rhi::Texture*, 3>, std::unique_ptr<rhi::BindGroup>> refract_groups_;
     const rhi::Texture* refract_behind_ = nullptr; // The copy those were made for.
     std::unique_ptr<rhi::Sampler> sampler_;

@@ -514,12 +514,16 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     s.lamp_shadows = false;
     s.skin_shading = false;
     s.smooth_lighting = false;
+    s.soft_particles = false;
+    s.wind = false;
     s.dialogue_ducking = false;
     s.sound_3d = false;
     s.room_reverb = false;
     s.distance_effects = false;
     s.even_voices = false;
     s.headphones = true;
+    s.storm_sounds = false;
+    s.sky_flashes = false;
     const std::string text = game::config_text(b, s);
     CHECK(text.find("unbindall") != std::string::npos);
     CHECK(text.find("bind \"w\" \"+jump\"") != std::string::npos);
@@ -585,6 +589,12 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     // Smooth lighting (OpenBL's): on by default.
     CHECK(text.find("mat_smooth_lightmaps \"0\"") != std::string::npos);
     CHECK(game::Settings{}.smooth_lighting);
+    // Soft particles (OpenBL's): on by default.
+    CHECK(text.find("mat_soft_particles \"0\"") != std::string::npos);
+    CHECK(game::Settings{}.soft_particles);
+    // Wind (OpenBL's): on by default.
+    CHECK(text.find("mat_wind \"0\"") != std::string::npos);
+    CHECK(game::Settings{}.wind);
     CHECK(text.find("snd_3d \"0\"") != std::string::npos);
     CHECK(game::Settings{}.sound_3d);
     // Room reverb, distance effects and even voices (OpenBL's): on by
@@ -597,10 +607,14 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     CHECK_FALSE(read.distance_effects);
     CHECK_FALSE(read.even_voices);
     CHECK(read.headphones);
+    CHECK_FALSE(read.storm_sounds);
+    CHECK_FALSE(read.sky_flashes);
     CHECK(game::Settings{}.room_reverb);
     CHECK(game::Settings{}.distance_effects);
     CHECK(game::Settings{}.even_voices);
     CHECK_FALSE(game::Settings{}.headphones);
+    CHECK(game::Settings{}.storm_sounds);
+    CHECK(game::Settings{}.sky_flashes);
     CHECK(game::frame_interval(game::Settings{}) == doctest::Approx(1.0 / 300.0));
     back.run("fps_max \"5000\"", &read);
     CHECK(game::frame_interval(read) == doctest::Approx(0.001));

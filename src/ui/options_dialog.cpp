@@ -142,7 +142,8 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
                 check(420, 104, "", "Room Reverb", s.room_reverb),                       // OpenBL's, a second column.
                 check(420, 128, "", "Distance Effects", s.distance_effects),             // OpenBL's.
                 check(420, 160, "", "Even Voice Levels", s.even_voices),                 // OpenBL's.
-                check(420, 184, "", "Headphones", s.headphones)};                        // OpenBL's.
+                check(420, 184, "", "Headphones", s.headphones),                         // OpenBL's.
+                check(420, 208, "", "Storm Sounds", s.storm_sounds)};                    // OpenBL's.
     case Tab::Video: {
         // OpenBL's: the whole screen or a window (ticked: not windowed),
         // vertical sync and the field of view, under Bump Mapping;
@@ -185,6 +186,9 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
                 check(600, 148, "", "Lamp Shadows", s.lamp_shadows),            // OpenBL's.
                 check(600, 172, "", "Skin and Eyes", s.skin_shading),           // OpenBL's.
                 check(600, 196, "", "Smooth Lighting", s.smooth_lighting),      // OpenBL's.
+                check(600, 220, "", "Soft Particles", s.soft_particles),        // OpenBL's.
+                check(600, 244, "", "Wind", s.wind),                            // OpenBL's.
+                check(600, 268, "", "Sky Flashes", s.sky_flashes),              // OpenBL's.
                 slider(40, 216, 180, "GameUI_Gamma", "Gamma", s.gamma, 1, 3, "1.00", "3.00"),
                 slider(340, 216, 180, "GameUI_Particles", "Particles", s.particles, 0.2f, 1,
                        text("GameUI_ParticlesMin", "Min"), text("GameUI_ParticlesMax", "Normal"))};

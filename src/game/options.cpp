@@ -171,6 +171,10 @@ void Bindings::run(std::string_view text, Settings* settings) {
                 s.skin_shading = on;
             } else if (w[0] == "mat_smooth_lightmaps") {
                 s.smooth_lighting = on;
+            } else if (w[0] == "mat_soft_particles") {
+                s.soft_particles = on;
+            } else if (w[0] == "mat_wind") {
+                s.wind = on;
             } else if (w[0] == "snd_duck_dialogue") {
                 s.dialogue_ducking = on;
             } else if (w[0] == "snd_3d") {
@@ -183,6 +187,10 @@ void Bindings::run(std::string_view text, Settings* settings) {
                 s.even_voices = on;
             } else if (w[0] == "snd_headphones") {
                 s.headphones = on;
+            } else if (w[0] == "snd_storm_sounds") {
+                s.storm_sounds = on;
+            } else if (w[0] == "mat_sky_flashes") {
+                s.sky_flashes = on;
             } else if (w[0] == "vdiscipline_allow_renewables") {
                 s.auto_renew_disciplines = on;
             } else if (w[0] == "damage_floaters") {
@@ -270,12 +278,16 @@ std::string config_text(const Bindings& bindings, const Settings& s) {
     cvar("mat_lamp_shadows", s.lamp_shadows ? "1" : "0");
     cvar("mat_skin_shading", s.skin_shading ? "1" : "0");
     cvar("mat_smooth_lightmaps", s.smooth_lighting ? "1" : "0");
+    cvar("mat_soft_particles", s.soft_particles ? "1" : "0");
+    cvar("mat_wind", s.wind ? "1" : "0");
     cvar("snd_duck_dialogue", s.dialogue_ducking ? "1" : "0");
     cvar("snd_3d", s.sound_3d ? "1" : "0");
     cvar("snd_room_reverb", s.room_reverb ? "1" : "0");
     cvar("snd_distance_effects", s.distance_effects ? "1" : "0");
     cvar("snd_even_voices", s.even_voices ? "1" : "0");
     cvar("snd_headphones", s.headphones ? "1" : "0");
+    cvar("snd_storm_sounds", s.storm_sounds ? "1" : "0");
+    cvar("mat_sky_flashes", s.sky_flashes ? "1" : "0");
     return out;
 }
 

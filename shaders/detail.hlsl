@@ -3,11 +3,14 @@
 // whether the material is lit or unlit (docs/RENDERING.md#detail-props).
 
 #include "color.hlsli"
+#include "wind.hlsli"
 
 struct PushConstants {
     float4x4 view_projection;
     uint flags;
     float alpha_ref;
+    float2 wind; // wind.hlsli's; 0: none (OpenBL's).
+    float time;
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
@@ -21,6 +24,7 @@ struct VSInput {
     [[vk::location(0)]] float3 position : POSITION;
     [[vk::location(1)]] float2 uv : TEXCOORD0;
     [[vk::location(2)]] float3 light : COLOR0;
+    [[vk::location(3)]] float swing : TEXCOORD1; // How far it goes in a light wind, units.
 };
 
 struct VSOutput {
@@ -32,6 +36,7 @@ struct VSOutput {
 
 VSOutput vs_main(VSInput input) {
     VSOutput output;
+    input.position.xy += wind_push(input.position.xy, float3(pc.wind, pc.time)) * input.swing;
     output.position = mul(pc.view_projection, float4(input.position, 1.0));
     output.uv = input.uv;
     output.light = input.light;

@@ -17,6 +17,7 @@
 #include "openbl/render/prop_lighting.hpp"
 #include "openbl/render/shadow_receiver.hpp"
 #include "openbl/render/translucent.hpp"
+#include "openbl/render/wind.hpp"
 #include "openbl/rhi/rhi.hpp"
 
 #include <array>
@@ -63,6 +64,8 @@ struct PropDrawSettings {
     bool bumpmaps = true; // Light and reflect $bumpmap materials about the bumped normal.
     // What this view can see (docs/RENDERING.md#visibility); null: everything.
     const formats::ViewVisibility* visibility = nullptr;
+    // The wind and the time (render/wind.hpp; OpenBL's); zero: none.
+    std::array<float, 3> wind{};
 };
 
 class PropRenderer {
@@ -239,6 +242,7 @@ private:
         bool hidden = false;
         std::vector<Decal> decals;
         bool skybox = false;               // In the 3D skybox's area.
+        WindBend wind;                     // How the wind moves it (outdoors only; OpenBL's).
         bool envmapped = false;            // Some mesh of its skin has an environment map.
         bool has_translucent = false;      // Some mesh of its skin is translucent.
         const rhi::Texture* cubemap = nullptr; // Nearest cubemap, for "env_cubemap" materials.

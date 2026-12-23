@@ -45,6 +45,9 @@ struct Settings {
     // OpenBL's: sounds placed round the head, for headphones only
     // (audio::Mixer::set_headphones; saved as snd_headphones).
     bool headphones = false;
+    // OpenBL's: rain heard from where it lands and thunder after the flashes
+    // (SoundPlayer::set_storm_sounds; saved as snd_storm_sounds).
+    bool storm_sounds = true;
     // Video.
     int resolution = 0; // Into the menu's list of screen sizes (not saved: screen_width and screen_height are).
     bool bump_mapping = true;
@@ -124,6 +127,15 @@ struct Settings {
     // smoother curve, so shadows' edges lose their steps (saved as
     // mat_smooth_lightmaps; docs/RENDERING.md#smooth-lighting).
     bool smooth_lighting = true;
+    // OpenBL's: smoke, steam and flames fade out where they meet walls and
+    // floors (saved as mat_soft_particles; docs/RENDERING.md#soft-particles).
+    bool soft_particles = true;
+    // OpenBL's: trees, weeds, hanging lanterns and cables move in the wind
+    // outdoors (saved as mat_wind; docs/RENDERING.md#wind).
+    bool wind = true;
+    // OpenBL's: the sky and the rain flash with the maps' lightning (part of
+    // the enhanced rain; saved as mat_sky_flashes).
+    bool sky_flashes = true;
     float gamma = 1.5f;            // 1..3.
     float particles = 1.0f;        // 0.2..1: Min..Normal (particle_scale).
     // Gameplay.

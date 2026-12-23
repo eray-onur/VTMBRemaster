@@ -65,6 +65,7 @@ constexpr std::uint32_t kEnvmapMaskShift = 9;
 constexpr std::uint32_t kBump = 2048;
 constexpr std::uint32_t kLights = 4096; // The instance's block holds its local lights.
 constexpr std::uint32_t kDetail = 8192; // $detail.
+constexpr std::uint32_t kWind = 32768; // Moved by the wind, as the instance's block says (OpenBL's).
 constexpr std::uint32_t kSkinned = 16384; // Moved by the bones after the instance's block (Instance::palette).
 constexpr std::uint32_t kFadeShift = 24; // 8 bits: 255 - the fade's opacity.
 
@@ -417,6 +418,16 @@ bool PropRenderer::add_instance(const formats::BspFile& bsp, const PropLighting&
     inst.maxs = {hi.x, hi.y, hi.z};
     if (inst.envmapped) {
         inst.cubemap = materials_.nearest_cubemap({c.x, c.y, c.z});
+    }
+    // The wind (OpenBL's) blows outdoors (leaf contents 0x800), as rain falls
+    // there, and over the 3D skybox.
+    if (inst.model) {
+        const formats::Vec3 centre{(inst.mins[0] + inst.maxs[0]) * 0.5f, (inst.mins[1] + inst.maxs[1]) * 0.5f,
+                                   (inst.mins[2] + inst.maxs[2]) * 0.5f};
+        if (inst.skybox || (bsp.leafs[bsp.leaf_at(centre)].contents & 0x800) != 0) {
+            inst.wind = wind_bend(inst.path, inst.model->center[2] - inst.model->half_extent[2],
+                                  inst.model->center[2] + inst.model->half_extent[2]);
+        }
     }
     instances_.push_back(std::move(inst));
     return true;
@@ -913,11 +924,11 @@ std::size_t PropRenderer::build_shader_data(const PropDrawSettings& settings) {
     static const std::vector<MaterialParams> kDefaults{MaterialParams{}};
     const std::vector<MaterialParams>& params = settings.material_params ? *settings.material_params : kDefaults;
     // Shader data: the fog (2 float4), the eye (w: where the instance blocks
-    // start), the dynamic lights (16 float4), the material params table, then a block per instance drawn in
+    // start), the dynamic lights (16 float4), the wind, the material params table, then a block per instance drawn in
     // this pass while room is left: its local lights (8 float4) and its
-    // model-to-world rows (3 float4).
-    constexpr std::size_t kHeadFloats = 12 + kMaxDynamicLights * kDynamicLightFloats;
-    constexpr std::size_t kBlockFloats = kLocalLightFloats + 12;
+    // model-to-world rows (3 float4) and its bend in the wind.
+    constexpr std::size_t kHeadFloats = 12 + kMaxDynamicLights * kDynamicLightFloats + 4;
+    constexpr std::size_t kBlockFloats = kLocalLightFloats + 12 + 4;
     constexpr std::size_t kRowFloats = sizeof(MaterialParams) / sizeof(float);
     const std::size_t capacity = rhi::kMaxShaderDataSize / sizeof(float) - kHeadFloats;
     const std::size_t rows = std::min({params.size(), capacity / kRowFloats, std::size_t{0xFFFF}});
@@ -928,6 +939,7 @@ std::size_t PropRenderer::build_shader_data(const PropDrawSettings& settings) {
                         {settings.eye[0], settings.eye[1], settings.eye[2], static_cast<float>(blocks_start)});
     const auto lights = pack_dynamic_lights(settings.dynamic_lights, settings.light_scale);
     shader_data_.insert(shader_data_.end(), lights.begin(), lights.end());
+    shader_data_.insert(shader_data_.end(), {settings.wind[0], settings.wind[1], settings.wind[2], 0.0f});
     const auto* first = reinterpret_cast<const float*>(params.data());
     shader_data_.insert(shader_data_.end(), first, first + rows * kRowFloats);
 
@@ -956,6 +968,8 @@ std::size_t PropRenderer::build_shader_data(const PropDrawSettings& settings) {
                     shader_data_.push_back(inst.transform[c * 4 + r]); // Column-major.
                 }
             }
+            shader_data_.insert(shader_data_.end(),
+                                {inst.wind.pivot, inst.wind.per_height, inst.wind.bend, inst.wind.flutter});
             shader_data_.insert(shader_data_.end(), inst.palette.begin(), inst.palette.end());
             shader_data_.resize(shader_data_.size() + bone_blocks * kBlockFloats - inst.palette.size(), 0.0f);
         }
@@ -979,7 +993,9 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
     if (!inst.palette.empty() && block == UINT32_MAX) {
         return; // Its bones did not fit (build_shader_data).
     }
-    const std::uint32_t skin_bits = inst.palette.empty() ? 0u : kSkinned;
+    const bool blown = inst.wind.moves() && inst.palette.empty() && block != UINT32_MAX &&
+                       (settings.wind[0] != 0.0f || settings.wind[1] != 0.0f);
+    const std::uint32_t skin_bits = !inst.palette.empty() ? kSkinned : blown ? kWind : 0u;
     auto bind = [&](const rhi::Pipeline& pipeline) {
         if (&pipeline != bound.pipeline) {
             cmd.set_pipeline(pipeline);
@@ -1097,7 +1113,7 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
         pc.alpha_ref = m.alpha_ref;
         pc.flags = (m.alpha_test ? kAlphaTest : 0) | ((m.unlit || settings.fullbright) ? kUnlit : 0) |
                    (m.self_illum ? kSelfIllum : 0) | kTranslucent | (m.modulate ? kModulate : 0) | light_bits |
-                   fade_bits;
+                   fade_bits | (blown ? kWind : 0u);
         pc.params_index = (m.params_index < rows ? m.params_index : 0) | block_bits;
         cmd.set_bind_group(*decal.bind_group);
         cmd.push_constants(&pc, sizeof(pc));

@@ -1,6 +1,7 @@
-// Particles: quads built from per-particle shader data (4 float4 per particle:
+// Particles: quads built from per-particle shader data (kStride float4 per particle:
 // position and width; height, roll, orientation and refract; additive colour and mask;
-// velocity, or the surface normal of a collision decal). Orientation 0 faces
+// velocity, or the surface normal of a collision decal, and what soft
+// particles take: particle_soft.hlsl). Orientation 0 faces
 // the camera, 1 stretches along the motion (movealign), 2 lies flat. Drawn with premultiplied blending, so a particle
 // both adds light (colour) and darkens what is behind it (mask).
 
@@ -16,6 +17,8 @@ struct PushConstants {
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
 [[vk::binding(0, 1)]] StructuredBuffer<float4> particles;
+
+static const uint kStride = 5;
 
 struct VSInput {
     [[vk::location(0)]] float3 corner : POSITION; // x, y in -1..1; z = particle index in this draw.
@@ -33,7 +36,7 @@ struct VSOutput {
 };
 
 VSOutput vs_main(VSInput input) {
-    const uint i = (uint)input.corner.z * 4;
+    const uint i = (uint)input.corner.z * kStride;
     const float4 d0 = particles[i], d1 = particles[i + 1], d2 = particles[i + 2], d3 = particles[i + 3];
     const float3 center = d0.xyz;
     const float half_w = d0.w * 0.5, half_h = d1.x * 0.5;

@@ -6,6 +6,7 @@
 #include "openbl/formats/path.hpp"
 #include "openbl/formats/vtx.hpp"
 #include "openbl/render/light_styles.hpp"
+#include "openbl/render/wind.hpp"
 
 #include "openbl_detail_ps.h"
 #include "openbl_detail_vs.h"
@@ -27,6 +28,7 @@ struct PushConstants {
     float view_projection[16];
     std::uint32_t flags;
     float alpha_ref;
+    float wind[3]; // And the time.
 };
 
 constexpr std::uint32_t kAlphaTest = 1;
@@ -36,8 +38,9 @@ struct Vertex {
     float position[3];
     float uv[2];
     float light[3];
+    float swing; // The wind's (OpenBL's): how far it goes in a light one.
 };
-static_assert(sizeof(Vertex) == 32);
+static_assert(sizeof(Vertex) == 36);
 
 // A detail model's default body and LOD 0: positions, texture coordinates
 // and, per mesh, its material's texture index and triangle list.
@@ -50,6 +53,7 @@ struct ModelData {
     std::vector<std::array<float, 2>> uvs;
     std::vector<ModelMesh> meshes;
     std::vector<std::string> materials; // Per mesh.
+    WindBend wind;
 };
 
 std::optional<ModelData> load(const AssetSource& assets, const std::string& path) {
@@ -88,6 +92,12 @@ std::optional<ModelData> load(const AssetSource& assets, const std::string& path
             }
         }
     }
+    float bottom = 1e30f, top = -1e30f;
+    for (const auto& p : out.positions) {
+        bottom = std::min(bottom, p[2]);
+        top = std::max(top, p[2]);
+    }
+    out.wind = wind_bend(path, bottom, top);
     return out;
 }
 
@@ -154,6 +164,8 @@ DetailPropRenderer::DetailPropRenderer(rhi::Device& device, MaterialSystem& mate
         }
         const auto r = rotation(prop.angles);
         const std::int32_t cluster = prop.leaf < bsp.leafs.size() ? bsp.leafs[prop.leaf].cluster : -1;
+        // The wind blows outdoors (leaf contents 0x800), as rain falls there.
+        const bool outdoors = prop.leaf < bsp.leafs.size() && (bsp.leafs[prop.leaf].contents & 0x800) != 0;
         for (std::size_t m = 0; m < model.meshes.size(); ++m) {
             Group& g = groups[model.materials[m]][cluster];
             const auto base = static_cast<std::uint32_t>(g.vertices.size());
@@ -169,6 +181,8 @@ DetailPropRenderer::DetailPropRenderer(rhi::Device& device, MaterialSystem& mate
                         g.maxs[k] = std::max(g.maxs[k], v.position[k]);
                         v.light[k] = light[k];
                     }
+                    const float h = (p[2] - model.wind.pivot) * model.wind.per_height;
+                    v.swing = outdoors ? h * h * model.wind.bend : 0.0f;
                     v.uv[0] = model.uvs[index][0];
                     v.uv[1] = model.uvs[index][1];
                     g.vertices.push_back(v);
@@ -185,7 +199,8 @@ DetailPropRenderer::DetailPropRenderer(rhi::Device& device, MaterialSystem& mate
     pd.vertex.spirv = openbl_detail_vs;
     pd.pixel.spirv = openbl_detail_ps;
     pd.vertex_stride = sizeof(Vertex);
-    pd.attributes = {{0, rhi::Format::RGB32_Float, 0}, {1, rhi::Format::RG32_Float, 12}, {2, rhi::Format::RGB32_Float, 20}};
+    pd.attributes = {{0, rhi::Format::RGB32_Float, 0}, {1, rhi::Format::RG32_Float, 12}, {2, rhi::Format::RGB32_Float, 20},
+                     {3, rhi::Format::R32_Float, 32}};
     pd.texture_count = 1;
     pd.push_constant_size = sizeof(PushConstants);
     pd.shader_data = true;
@@ -240,7 +255,7 @@ DetailPropRenderer::~DetailPropRenderer() = default;
 
 void DetailPropRenderer::draw(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                               const std::array<float, 3>& eye, const Fog& fog,
-                              const formats::ViewVisibility* visibility) {
+                              const formats::ViewVisibility* visibility, const std::array<float, 3>& wind) {
     if (!vertices_) {
         return;
     }
@@ -278,6 +293,7 @@ void DetailPropRenderer::draw(rhi::CommandList& cmd, const std::array<float, 16>
         std::memcpy(pc.view_projection, view_projection.data(), sizeof(pc.view_projection));
         pc.flags = (m.alpha_test ? kAlphaTest : 0) | (m.translucent ? kTranslucent : 0);
         pc.alpha_ref = m.alpha_ref;
+        std::copy(wind.begin(), wind.end(), pc.wind);
         cmd.set_bind_group(*batch.bind_group);
         cmd.push_constants(&pc, sizeof(pc));
         for (const auto& [d2, run] : sorted_) {

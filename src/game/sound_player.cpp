@@ -205,7 +205,97 @@ void SoundPlayer::stop_all() {
         mixer_.stop(p.handle);
     }
     playing_.clear();
+    stop_storm();
     world_ = nullptr;
+}
+
+void SoundPlayer::stop_storm() {
+    for (audio::Mixer::Sound& s : rain_) {
+        mixer_.stop(s);
+        s = 0;
+    }
+    for (const audio::Mixer::Sound s : thunder_) {
+        mixer_.stop(s);
+    }
+    thunder_.clear();
+    claps_.clear();
+    storm_ = {};
+    storm_state_ = {};
+    own_rain_ = 0;
+}
+
+void SoundPlayer::update_storm(const sim::World& world, const Listener& l, float dt) {
+    if (!storm_sounds_) {
+        if (storm_state_.rain > 0.0f || own_rain_ > 0.0f || !thunder_.empty() || !claps_.empty()) {
+            stop_storm();
+        }
+        return;
+    }
+    if (dt <= 0.0f) {
+        return; // Paused: they hold.
+    }
+    storm_state_ = storm_.update(world, l, dt);
+    const float rain = storm_state_.rain;
+    // As loud in the open as sm_hub_1's own loop (its volume, 4 of 10); the
+    // four sides, at their own speeds, add up as unlike sounds do.
+    constexpr float kLoud = 0.4f;
+    constexpr float kPitch[4] = {0.94f, 1.0f, 1.05f, 1.11f};
+    constexpr float kHalf = 0.70710678f;
+    constexpr float kWay[4][2] = {{kHalf, kHalf}, {-kHalf, kHalf}, {-kHalf, -kHalf}, {kHalf, -kHalf}};
+    bool all = true;
+    for (std::size_t i = 0; i < rain_.size(); ++i) {
+        const bool roof = i == 4;
+        const RainVoice& v = roof ? storm_state_.heard.roof : storm_state_.heard.sides[i];
+        audio::Mixer::Voice voice;
+        float right = 0, front = 1;
+        if (!roof) {
+            // A whole side of the street, not a point: panned part way.
+            right = 0.7f * (kWay[i][0] * l.right[0] + kWay[i][1] * l.right[1]);
+            front = kWay[i][0] * l.forward[0] + kWay[i][1] * l.forward[1];
+        }
+        const audio::Stereo g = audio::pan(kLoud * rain * v.gain * (roof ? 1.0f : 0.5f), right);
+        voice.left = 2.0f * g.left;
+        voice.right = 2.0f * g.right;
+        voice.muffle = v.muffle;
+        voice.front = front;
+        voice.pitch = !roof ? kPitch[i] : storm_state_.heard.hard_roof ? 1.25f : 0.8f;
+        voice.loop = voice.pausable = true;
+        voice.echo = roof && room_reverb_ ? 0.5f : 0.0f;
+        if (rain_[i]) {
+            mixer_.set_gains(rain_[i], voice.left, voice.right);
+            mixer_.set_muffle(rain_[i], voice.muffle);
+            mixer_.set_front(rain_[i], voice.front);
+            mixer_.set_pitch(rain_[i], voice.pitch);
+            mixer_.set_echo(rain_[i], voice.echo);
+        } else if (rain > 0.0f) {
+            bool pending = false;
+            if (Clip c = clip(roof ? "area/santa_monica/rain_moderate_loop.wav" : "area/santa_monica/rain_light_loop.wav",
+                              pending)) {
+                rain_[i] = mixer_.play(std::move(c), voice);
+            }
+        }
+        all = all && rain_[i] != 0;
+    }
+    // The map's own loop goes once these play.
+    own_rain_ = std::clamp(own_rain_ + (all && rain > 0.0f ? dt : -dt) / 0.5f, 0.0f, 1.0f);
+    claps_.insert(claps_.end(), storm_state_.claps.begin(), storm_state_.claps.end());
+    std::erase_if(thunder_, [&](audio::Mixer::Sound s) { return !mixer_.playing(s); });
+    std::erase_if(claps_, [&](const StormSounds::Clap& t) {
+        bool pending = false;
+        Clip c = clip(t.path, pending);
+        if (c) {
+            audio::Mixer::Voice v;
+            v.left = t.left;
+            v.right = t.right;
+            v.front = t.front;
+            v.pitch = t.pitch;
+            v.muffle = t.muffle;
+            v.pausable = true;
+            v.echo = room_reverb_ ? 0.3f : 0.0f;
+            thunder_.push_back(mixer_.play(std::move(c), v));
+        }
+        return !pending;
+    });
 }
 
 void SoundPlayer::set_even_voices(bool on) {
@@ -373,6 +463,7 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
             mixer_.set_spatial(c.channel, c.value);
         }
     }
+    update_storm(*world, listener, dt);
     const auto& sounds = world->sounds();
     const audio::Mixer::RoomMix room_mix = mixer_.room_mix();
     for (auto it = playing_.begin(); it != playing_.end();) {
@@ -428,6 +519,10 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
         p.muffle += (p.muffle_target - p.muffle) * std::min(dt / 0.25f, 1.0f);
         gains.left *= p.obscured;
         gains.right *= p.obscured;
+        if (own_rain_ > 0.0f && !placed_distance(*world, sound, listener) && StormSounds::replaces(sound.path)) {
+            gains.left *= 1.0f - own_rain_;
+            gains.right *= 1.0f - own_rain_;
+        }
         const std::optional<float> distance = placed_distance(*world, sound, listener);
         float pitch = sound.pitch, muffle = p.muffle;
         if (distance && distance_effects_) {

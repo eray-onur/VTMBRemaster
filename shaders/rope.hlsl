@@ -5,12 +5,14 @@
 // as the original's cable shader does (docs/RENDERING.md#ropes-and-cables).
 
 #include "color.hlsli"
+#include "wind.hlsli"
 
 struct PushConstants {
     float4x4 view_projection;
-    float4 eye;     // xyz: camera position.
+    float4 eye;     // xyz: camera position; w: time, for the wind.
     uint flags;
     float alpha_ref;
+    float2 wind;    // wind.hlsli's; 0: none (OpenBL's).
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
@@ -26,6 +28,7 @@ struct VSInput {
     [[vk::location(2)]] float2 uv : TEXCOORD0;      // u: 0 or 1 across the rope; v: along it.
     [[vk::location(3)]] float3 light : COLOR0;      // Encoded light, already clamped.
     [[vk::location(4)]] float width : TEXCOORD1;
+    [[vk::location(5)]] float swing : TEXCOORD2; // How far this point swings in a light wind, units.
 };
 
 struct VSOutput {
@@ -37,6 +40,10 @@ struct VSOutput {
 
 VSOutput vs_main(VSInput input) {
     const float3 t = normalize(input.tangent);
+    // Swung across itself, its ends held; a little up as it goes.
+    const float2 push = wind_push(input.position.xy, float3(pc.wind, pc.eye.w)) * input.swing;
+    const float2 across = push - t.xy * dot(push, t.xy);
+    input.position += float3(across, dot(across, across) * 0.02);
     float3 side = cross(t, pc.eye.xyz - input.position);
     if (dot(side, side) < 1e-6) { // Looking straight along the rope.
         side = cross(t, abs(t.z) < 0.9 ? float3(0, 0, 1) : float3(1, 0, 0));

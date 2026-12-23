@@ -5,6 +5,7 @@
 // with the bumped normal instead.
 
 #include "color.hlsli"
+#include "wind.hlsli"
 
 struct PushConstants {
     float4x4 mvp;
@@ -31,6 +32,7 @@ static const uint kBump = 2048;         // $bumpmap: light and reflect about the
 static const uint kDetail = 8192;       // $detail, at the untransformed coordinates times $detailscale.
 static const uint kLights = 4096;       // The instance's block holds its local lights.
 static const uint kSkinned = 16384;     // Moved by its bones, after the instance's block (see below).
+static const uint kWind = 32768;        // Moved by the wind (OpenBL's), as the instance's block says.
 static const uint kFadeShift = 24;      // 8 bits: 255 - the static prop fade's opacity.
 
 // The fog (2 elements; see color.hlsli), the eye (xyz; w: element where the
@@ -44,8 +46,9 @@ static const uint kFadeShift = 24;      // 8 bits: 255 - the static prop fade's 
 [[vk::binding(0, 1)]] StructuredBuffer<float4> material_params;
 static const uint kEye = 2;
 static const uint kDynamicLights = 3;
-static const uint kParamsStart = 19;
-static const uint kBlockSize = 11;
+static const uint kWindNow = 19;    // The wind (wind.hlsli).
+static const uint kParamsStart = 20;
+static const uint kBlockSize = 12;  // The last: its bend (render/wind.hpp's WindBend).
 
 float4 material_param(uint k) {
     return material_params[kParamsStart + (pc.params_index & 0xFFFF) * 8 + k];
@@ -130,6 +133,23 @@ VSOutput vs_main(VSInput input) {
         input.position = mul(s, float4(input.position, 1.0));
         input.normal = mul(s, float4(input.normal, 0.0));
         input.tangent = float4(mul(s, float4(input.tangent.xyz, 0.0)), sign(input.tangent.w));
+    }
+    if (pc.flags & kWind) {
+        const float3x4 m = model_to_world();
+        const float4 bend = material_params[instance_block() + 11]; // Pivot, per height, bend, flutter.
+        const float3 now = material_params[kWindNow].xyz;
+        const float h = saturate((input.position.z - bend.x) * bend.y);
+        const float2 push = wind_push(float2(m[0].w, m[1].w), now);
+        float3 by = float3(push * bend.z * (bend.y > 0.0 ? h * h : h), 0.0);
+        if (pc.flags & (kAlphaTest | kTranslucent)) {
+            // Leaves, each shaking in its own time.
+            const float3 at = input.position / max(bend.w, 1e-3) * 0.06;
+            const float t = now.z * 5.0;
+            by += float3(sin(t + at.x + at.z), sin(t * 1.17 + at.y + at.z), 0.6 * sin(t * 0.83 + at.x + at.y)) *
+                  bend.w * h * length(now.xy);
+        }
+        // The world's offset in the model's space (its own turn undone).
+        input.position += mul(by, (float3x3)m) / max(dot(m[2].xyz, m[2].xyz), 1e-6);
     }
     output.position = mul(pc.mvp, float4(input.position, 1.0));
     output.depth_z = float2(output.position.w, dot(pc.model_z, float4(input.position, 1.0)));

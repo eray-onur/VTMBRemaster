@@ -32,9 +32,10 @@ public:
 
     // Opaque materials first, then translucent ones (blended, without depth
     // writes, their cluster groups back to front from `eye`). `visibility`:
-    // skips groups this view cannot see (null: none).
+    // skips groups this view cannot see (null: none). `wind`: x, y and the time
+    // (render/wind.hpp; OpenBL's), zero for none.
     void draw(rhi::CommandList& cmd, const std::array<float, 16>& view_projection, const std::array<float, 3>& eye,
-              const Fog& fog, const formats::ViewVisibility* visibility);
+              const Fog& fog, const formats::ViewVisibility* visibility, const std::array<float, 3>& wind = {});
 
     const DetailPropStats& stats() const { return stats_; }
 

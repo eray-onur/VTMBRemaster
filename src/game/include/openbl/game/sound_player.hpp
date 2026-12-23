@@ -7,6 +7,7 @@
 #include "openbl/audio/mixer.hpp"
 #include "openbl/audio/spatial.hpp"
 #include "openbl/game/room_probe.hpp"
+#include "openbl/game/storm_sounds.hpp"
 #include "openbl/game/voice_levels.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -136,6 +137,10 @@ public:
     void set_room_reverb(bool on) { room_reverb_ = on; }
     void set_distance_effects(bool on) { distance_effects_ = on; }
     void set_even_voices(bool on);
+    // Rain from where it lands, and thunder (Storm Sounds; docs/AUDIO.md#storm-sounds).
+    void set_storm_sounds(bool on) { storm_sounds_ = on; }
+    // The storm as last heard.
+    const StormSounds::State& storm() const { return storm_state_; }
     // A character's line at `path` as Even Voice Levels has it (as it is,
     // with that off). Safe from any thread.
     formats::AudioClip evened(formats::AudioClip clip, const std::string& path);
@@ -151,6 +156,10 @@ private:
     using Clip = std::shared_ptr<const formats::AudioClip>;
     // The decoded file, empty while it is decoding or if it cannot be.
     Clip clip(const std::string& path, bool& pending);
+
+    // The storm's sounds, a step of `dt` on.
+    void update_storm(const sim::World& world, const Listener& listener, float dt);
+    void stop_storm();
 
     audio::Mixer& mixer_;
     const vfs::GameFileSystem& files_;
@@ -177,6 +186,14 @@ private:
     SpatialPass spatial_;
     std::map<sim::SoundId, Playing> playing_;
     std::map<std::string, std::shared_future<Clip>> clips_; // By normalised path.
+    bool storm_sounds_ = false;
+    StormSounds storm_;
+    StormSounds::State storm_state_;
+    std::array<audio::Mixer::Sound, 5> rain_{}; // Four sides, roof.
+    // Claps waiting for their files, and those playing.
+    std::vector<StormSounds::Clap> claps_;
+    std::vector<audio::Mixer::Sound> thunder_;
+    float own_rain_ = 0; // How far these have taken over from the map's own loop, 0..1.
 };
 
 } // namespace openbl::game

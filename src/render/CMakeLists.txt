@@ -46,6 +46,8 @@ openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/shadow.hlsl vert v
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/shadow.hlsl frag ps_main openbl_shadow_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/particle.hlsl vert vs_main openbl_particle_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/particle.hlsl frag ps_main openbl_particle_ps)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/particle_soft.hlsl vert vs_soft openbl_particle_soft_vs)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/particle_soft.hlsl frag ps_soft openbl_particle_soft_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/particle_refract.hlsl frag ps_refract openbl_particle_refract_ps
                   ${PROJECT_SOURCE_DIR}/shaders/particle.hlsl)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/beam.hlsl vert vs_main openbl_beam_vs)

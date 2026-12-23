@@ -1,5 +1,7 @@
 #include "openbl/render/rope_renderer.hpp"
 
+#include "openbl/render/wind.hpp"
+
 #include "openbl/anim/rope.hpp"
 #include "openbl/core/jobs.hpp"
 #include "openbl/formats/path.hpp"
@@ -26,6 +28,7 @@ struct PushConstants {
     float eye[4];
     std::uint32_t flags;
     float alpha_ref;
+    float wind[2];
 };
 
 constexpr std::uint32_t kAlphaTest = 1;
@@ -37,8 +40,9 @@ struct Vertex {
     float uv[2];
     float light[3];
     float width;
+    float swing; // The wind's (OpenBL's): how far this point goes in a light one.
 };
-static_assert(sizeof(Vertex) == 48);
+static_assert(sizeof(Vertex) == 52);
 
 // Texels of the base texture per unit of rope at TextureScale 1; larger
 // scales stretch the texture (the move_rope documentation on the Valve
@@ -165,6 +169,10 @@ RopeRenderer::RopeRenderer(rhi::Device& device, MaterialSystem& materials, const
         const bool skybox = sky_area && bsp.leafs[bsp.leaf_at({a[0], a[1], a[2]})].area == *sky_area;
         auto& [vertices, indices] = groups[{&m, skybox}];
         float v = 0.0f;
+        // The wind blows outdoors (leaf contents 0x800), as rain falls there.
+        const V3 middle = curve[curve.size() / 2];
+        const bool outdoors = (bsp.leafs[bsp.leaf_at({middle[0], middle[1], middle[2]})].contents & 0x800) != 0;
+        const float swing = outdoors ? rope_swing(distance(curve.front(), curve.back())) : 0.0f;
         for (std::size_t i = 0; i < curve.size(); ++i) {
             if (i > 0) {
                 v += distance(curve[i - 1], curve[i]) * kTexelsPerUnit / (texture_scale * texture_height);
@@ -187,6 +195,7 @@ RopeRenderer::RopeRenderer(rhi::Device& device, MaterialSystem& materials, const
                 vx.uv[0] = static_cast<float>(side);
                 vx.uv[1] = v;
                 vx.width = width;
+                vx.swing = swing * std::sin(3.14159265f * static_cast<float>(i) / static_cast<float>(curve.size() - 1));
                 vertices.push_back(vx);
             }
             if (i > 0) {
@@ -205,7 +214,8 @@ RopeRenderer::RopeRenderer(rhi::Device& device, MaterialSystem& materials, const
                      {1, rhi::Format::RGB32_Float, 12},
                      {2, rhi::Format::RG32_Float, 24},
                      {3, rhi::Format::RGB32_Float, 32},
-                     {4, rhi::Format::R32_Float, 44}};
+                     {4, rhi::Format::R32_Float, 44},
+                     {5, rhi::Format::R32_Float, 48}};
     pd.texture_count = 2; // Base, bump map.
     pd.push_constant_size = sizeof(PushConstants);
     pd.shader_data = true;
@@ -241,7 +251,8 @@ RopeRenderer::RopeRenderer(rhi::Device& device, MaterialSystem& materials, const
 RopeRenderer::~RopeRenderer() = default;
 
 void RopeRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
-                               const std::array<float, 3>& eye, const Fog& fog, bool skybox) {
+                               const std::array<float, 3>& eye, const Fog& fog, bool skybox,
+                               const std::array<float, 3>& wind) {
     if (!vertices_) {
         return;
     }
@@ -263,6 +274,9 @@ void RopeRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<float, 16
         pc.eye[0] = eye[0];
         pc.eye[1] = eye[1];
         pc.eye[2] = eye[2];
+        pc.eye[3] = wind[2];
+        pc.wind[0] = wind[0];
+        pc.wind[1] = wind[1];
         const RenderMaterial& m = *batch.material;
         pc.flags = (m.alpha_test ? kAlphaTest : 0) | (m.unlit ? kUnlit : 0);
         pc.alpha_ref = m.alpha_ref;

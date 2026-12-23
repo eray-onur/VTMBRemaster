@@ -513,7 +513,7 @@ Not under water (the underside has no glints or shores), not in the 3D skybox (i
 - **Splashes.** 2500 ripples at once within 450 units of the eye, each at a new random place every 0.35 to 0.85 s, on columns that end on a surface (not where rain leaves the outdoor leaves: a canopy the collision does not hold): a ring 3 to 6 units across spreading flat over 0.35 s, with a short glint where the drop struck.
 - **The distance.** Three cylinders about the eye (600, 1000 and 1400 units) carry streaks of rain too far for drops, from 600 below the eye to 1200 above, cut where their column has no rain.
 - **Light.** Rain is lit by the night (a dim, cold ambient), by up to eight lamps near the eye (`game::ShaftLights`, within 900 units: (1 − d / reach)², brighter seen toward the lamp, a Henyey-Greenstein phase with g 0.6, at most 6), and by the lightning; fogged as the world is.
-- **Lightning.** When the maps' lightning comes on (an `env_sprite` of `lightningglow`, lit by their `logic_timer`s for 0.35 s), the sky, the rain and the frame flash: a quick double flicker that dies away over about a second.
+- **Lightning.** When the maps' lightning comes on (an `env_sprite` of `lightningglow`, lit by their `logic_timer`s for 0.35 s), the sky, the rain and the frame flash: a quick double flicker that dies away over about a second. The Visual page's Sky Flashes (saved as `mat_sky_flashes`) turns this off; the maps' own lightning sprites stay. Its thunder: [AUDIO.md](AUDIO.md#storm-sounds).
 
 Capture runs (`--screenshot`, `--shots`) draw without it unless given `--enhanced-rain on`; `--enhanced-rain off` turns it off for any run.
 
@@ -586,6 +586,31 @@ Off, the ring is never read and the picture is the original's filtering. Capture
 **Checked:** `la_museum_1` (`--pos -500 -568 -224 --angles 0 180`): the crease where a cupboard lamp's light ends on the wall comes out as a soft falloff, and the lamp's pool round. `sp_tutorial_1` (`--pos -828 -122 50 --angles -60 0`): a post's shadow on the ground loses its diamonds. The amplified differences in `hw_hub_1`, `sm_pier_1`, `ch_temple_2` (bump-lit) and `sm_oceanhouse_1` run on across the faces' splits without a seam. Lamps' small bright pools come out a little dimmer at their middles. With the option off, `sm_diner_1`, `sm_warehouse_1` and `sm_pier_1` match the atlas without rings (at most 5 of 255 apart). The filter first turned a tutorial window sill all red: that found the [marked luxels](#marked-luxels) with light added to them, which had shown there faintly before.
 
 Test: `tests/test_lightmap_ring.cpp`.
+
+## Soft particles
+
+*OpenBL's:* a particle is a flat picture, and the original draws it whole up to where the depth test cuts it, so smoke, steam and mist end on walls, floors and water in a hard line. With the Visual page's Soft Particles on (the default, saved as `mat_soft_particles`), it fades out just before them (`shaders/particle_soft.hlsl`, `render::ParticleRenderer`).
+
+- **The stretch:** a quarter of the particle's larger side, 32 units at most (`ParticleRenderer::soft_stretch`), so that a flame near a wall keeps nearly all of itself. Eased at both ends; light and masking fade together.
+- **What it fades against:** the depth of everything opaque, copied before the translucent pass (the copy [ambient occlusion](#ambient-occlusion) reads). Water is drawn after that copy, so the height of the water under each particle is looked up in the map (`water_under`), and the fade over it takes half the stretch.
+- **Not faded:** particles lying on a surface, effects drawn in the view, falling rain and refracting particles; nor anything in the 3D skybox or the water's reflection.
+
+Capture runs (`--screenshot`, `--shots`) draw without it unless given `--soft-particles on`; `--soft-particles off` turns it off for any run.
+
+**Checked:** `hw_warrens_5`'s mist (−3250 1036 170, 3° down, yaw 0): off, each cloud ends on the water in a line; on, it thins out just above it.
+
+## Wind
+
+*OpenBL's:* in the original only the palm trees sway (their own idle animation). With the Visual page's Wind on (the default, saved as `mat_wind`), the other trees, grass, weeds, hanging lanterns and cables move too, outdoors. Code: `openbl/render/wind.hpp` (what moves, how strongly it blows), `shaders/wind.hlsli` (the movement).
+
+- **What moves**, by the model's path (`wind_bend`), at the top, in a light wind: trees and pines 1.4% of their height, cypresses (`populus`) 2.5%, grass and weeds 8%, squared by height so that the foot stays put; lanterns and banners hang from their top and swing by 5% at the bottom. Trees' cut-out leaves shake a little besides. A rope's middle swings by a fiftieth of its span, 10 units at most (`rope_swing`), its ends held. Grass and weeds are mostly [detail props](#detail-props); their swing is baked per vertex.
+- **Where:** outdoors (a leaf with contents 0x800, as for the rain) and in the 3D skybox. The palms are left to their animation.
+- **How strongly:** a slow drift of strength and direction, up to 2.5 times as strong in full rain (`wind_at`). Gusts travel downwind, so neighbours move one after the other.
+- **Not moved:** collision, baked light and lamp shadows.
+
+Capture runs (`--screenshot`, `--shots`) draw without it unless given `--wind on`; `--wind off` turns it off for any run.
+
+**Checked:** `ch_hub_1` (0 2000 0, 5° down, yaw 90), `hw_cemetery_1` (1300 −2300 60, 8° down, yaw −40) and `hw_hub_1` (1850 −900 100, 5° down, yaw 20), off and at 20 and 22 s: trees, grass and cables shift, trunks' feet, posts and walls do not. The main view costs the same with it on (1.30 ms a frame in the cemetery at 1600×900).
 
 ## Dynamic lights
 

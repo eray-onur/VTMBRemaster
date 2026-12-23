@@ -6,6 +6,8 @@
 
 #include "openbl_particle_ps.h"
 #include "openbl_particle_refract_ps.h"
+#include "openbl_particle_soft_ps.h"
+#include "openbl_particle_soft_vs.h"
 #include "openbl_particle_vs.h"
 
 #include <algorithm>
@@ -34,7 +36,7 @@ struct DecalsOf {
 };
 
 // Particles per draw: 4 float4 each, within the shader-data limit.
-constexpr std::size_t kFloatsPerParticle = 16;
+constexpr std::size_t kFloatsPerParticle = 20; // particle.hlsl's kStride x 4.
 constexpr std::size_t kMaxPerDraw = rhi::kMaxShaderDataSize / (kFloatsPerParticle * sizeof(float));
 
 struct PushConstants {
@@ -326,6 +328,13 @@ void ParticleRenderer::create_pipeline() {
     pd.pixel_entry = "ps_refract";
     pd.texture_count = 3;
     refract_pipeline_ = device_.create_pipeline(pd);
+    // Soft ones: the sprite and the view's depth.
+    pd.vertex.spirv = openbl_particle_soft_vs;
+    pd.vertex_entry = "vs_soft";
+    pd.pixel.spirv = openbl_particle_soft_ps;
+    pd.pixel_entry = "ps_soft";
+    pd.texture_count = 2;
+    soft_pipeline_ = device_.create_pipeline(pd);
     rhi::SamplerDesc sd;
     sd.address = rhi::AddressMode::Clamp;
     sampler_ = device_.create_sampler(sd);
@@ -547,12 +556,40 @@ void ParticleRenderer::collect_translucent(const std::array<float, 3>& eye, std:
 
 void ParticleRenderer::begin_translucent(const std::array<float, 16>& view_projection,
                                          const std::array<float, 3>& right, const std::array<float, 3>& up,
-                                         const std::array<float, 3>& eye, const Fog& fog) {
+                                         const std::array<float, 3>& eye, const Fog& fog, const rhi::Texture* depth) {
+    pass_depth_ = depth;
+    if (depth && depth != soft_depth_) {
+        // Another target (the window's size changed): the groups made for the last are of no use.
+        soft_groups_.clear();
+        soft_depth_ = depth;
+    }
     pass_view_projection_ = view_projection;
     pass_right_ = right;
     pass_up_ = up;
     pass_eye_ = eye;
     pass_fog_ = fog;
+}
+
+float ParticleRenderer::water_under(const particles::Vec3& at, float reach) const {
+    constexpr float kNone = -1e9f;
+    if (!bsp_ || bsp_->leafs.empty() || bsp_->nodes.empty() || bsp_->leaf_water.empty()) {
+        return kNone;
+    }
+    for (const float down : {0.0f, 0.5f, 1.0f}) {
+        const formats::BspLeaf& leaf = bsp_->leafs[bsp_->leaf_at({at[0], at[1], at[2] - down * reach})];
+        if (leaf.water_data >= 0 && static_cast<std::size_t>(leaf.water_data) < bsp_->leaf_water.size()) {
+            const float z = bsp_->leaf_water[static_cast<std::size_t>(leaf.water_data)].surface_z;
+            // From under the water its surface is no floor.
+            return pass_eye_[2] > z ? z : kNone;
+        }
+    }
+    return kNone;
+}
+
+float ParticleRenderer::soft_stretch(float width, float height) {
+    // A quarter of its size: a flame near a wall keeps nearly all of itself,
+    // a cloud of steam sinks in over a foot or two.
+    return std::min(0.25f * std::max(std::fabs(width), std::fabs(height)), 32.0f);
 }
 
 void ParticleRenderer::draw_translucent_item(rhi::CommandList& cmd, std::uint32_t index) {
@@ -608,7 +645,13 @@ void ParticleRenderer::draw_quads(rhi::CommandList& cmd, std::uint32_t index, co
     std::copy(pass_fog_.color.begin(), pass_fog_.color.end(), pc.fog);
     pc.fog[3] = pass_fog_.mode();
     pc.eye[3] = pass_fog_.water_z;
-    cmd.set_pipeline(behind ? *refract_pipeline_ : emitters_[index].frame ? *view_pipeline_ : *pipeline_);
+    // Neither those drawn in the view nor falling rain fade (OpenBL's soft particles).
+    const bool soft = !behind && pass_depth_ && !emitters_[index].frame &&
+                      emitters_[index].placement.precipitation_bounds <= 0;
+    cmd.set_pipeline(behind ? *refract_pipeline_
+                     : emitters_[index].frame ? *view_pipeline_
+                     : soft                   ? *soft_pipeline_
+                                              : *pipeline_);
     cmd.set_vertex_buffer(*corners_);
     cmd.set_index_buffer(*indices_);
     cmd.push_constants(&pc, sizeof(pc));
@@ -634,10 +677,16 @@ void ParticleRenderer::draw_quads(rhi::CommandList& cmd, std::uint32_t index, co
             // Orientation: 0 facing the camera, 1 along the motion, 2 flat on a surface.
             const bool flat = q.normal[0] != 0 || q.normal[1] != 0 || q.normal[2] != 0;
             const auto& axis = flat ? q.normal : q.velocity;
-            data_.insert(data_.end(), {q.position[0], q.position[1], q.position[2], q.width * aspect_w,
+            // One lying on a surface does not fade into it.
+            const float stretch = soft && !flat ? soft_stretch(q.width, q.height) : 0.0f;
+            const std::array<float, kFloatsPerParticle> record{q.position[0], q.position[1], q.position[2], q.width * aspect_w,
                                        q.height * aspect_h, q.rotation,
                                        flat ? 2.0f : q.align ? 1.0f : 0.0f, q.refract, q.color[0], q.color[1], q.color[2],
-                                       q.mask, axis[0], axis[1], axis[2], 0.0f});
+                                       q.mask, axis[0], axis[1], axis[2],
+                                       stretch,
+                                       stretch > 2.0f ? water_under(q.position, stretch * 3.0f) : -1e9f, 0.0f, 0.0f,
+                                       0.0f};
+            data_.insert(data_.end(), record.begin(), record.end());
             ++end;
         }
         if (behind) {
@@ -645,6 +694,13 @@ void ParticleRenderer::draw_quads(rhi::CommandList& cmd, std::uint32_t index, co
             if (!group) {
                 const rhi::Texture* textures[] = {tex, bumps, behind};
                 group = device_.create_bind_group(*refract_pipeline_, *sampler_, textures);
+            }
+            cmd.set_bind_group(*group);
+        } else if (soft) {
+            auto& group = soft_groups_[tex];
+            if (!group) {
+                const rhi::Texture* textures[] = {tex, pass_depth_};
+                group = device_.create_bind_group(*soft_pipeline_, *sampler_, textures);
             }
             cmd.set_bind_group(*group);
         } else {

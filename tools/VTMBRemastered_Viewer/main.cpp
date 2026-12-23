@@ -32,6 +32,7 @@
 #include "openbl/render/lamp_shadows.hpp"
 #include "openbl/render/light_shafts.hpp"
 #include "openbl/render/wet_reflections.hpp"
+#include "openbl/render/wind.hpp"
 #include "openbl/render/bloom.hpp"
 #include "openbl/render/screen_feedback.hpp"
 #include "openbl/render/sprite_renderer.hpp"
@@ -175,7 +176,7 @@ using namespace openbl;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--smooth-lighting on|off]\n"
+    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -325,6 +326,8 @@ struct Options {
     std::optional<bool> lamp_shadows;    // --lamp-shadows on|off: lamp shadows, likewise.
     std::optional<bool> skin;            // --skin on|off: skin and eyes shading, likewise.
     std::optional<bool> smooth_lighting; // --smooth-lighting on|off: smooth lighting, likewise.
+    std::optional<bool> soft_particles;  // --soft-particles on|off: soft particles, likewise.
+    std::optional<bool> wind;            // --wind on|off: wind, likewise.
     bool hud = true; // false: --no-hud.
     bool dialogue_npc_lines = false; // --dialogue-npc-lines: always show the NPC's line (the original's option).
     std::optional<std::string> sheet; // --sheet [sheet|info|quests]: open the character screen at that tab.
@@ -621,6 +624,10 @@ Options parse_args(int argc, char** argv) {
             o.skin = next() != "off";
         } else if (a == "--smooth-lighting") {
             o.smooth_lighting = next() != "off";
+        } else if (a == "--soft-particles") {
+            o.soft_particles = next() != "off";
+        } else if (a == "--wind") {
+            o.wind = next() != "off";
         } else if (a == "--enhanced-water") {
             o.enhanced_water = next() != "off";
         } else {
@@ -3288,6 +3295,7 @@ public:
         record_.lamp_shadows = options_ && options_->lamp_shadows;
         record_.skin = options_ && options_->skin_shading;
         record_.smooth_lighting = options_ && options_->smooth_lighting;
+        record_.soft_particles = options_ && options_->soft_particles;
         // Bach's holy light: while it blinds the player, the cone of rays
         // moves on by the world's clock (stopping with it), once per drawn
         // frame (CGodLight::Update; docs/scripting/bach.md#on-the-players-screen).
@@ -3965,6 +3973,7 @@ public:
         main.shafts = r.shafts && !main.holy_light && world_ && update_shafts(r.projection * r.view, r.viewpoint, r.time);
         main.rain = r.enhanced_rain && r.rain.intensity > 0.0f && r.rain.grid != nullptr && !main.holy_light;
         main.flash = r.enhanced_rain ? r.rain.flash : 0.0f;
+        main.soft = r.soft_particles;
         main.wet = (r.wet_reflections || r.puddles) && r.wet > 0.0f && r.rain.grid != nullptr && !main.holy_light
                        ? r.wet
                        : 0.0f;
@@ -3982,7 +3991,7 @@ public:
                 feedback_ = std::make_unique<render::ScreenFeedback>(device_);
             }
             const float black[4] = {0, 0, 0, 1};
-            const bool sampled = r.occlusion || main.shafts || main.wet > 0.0f;
+            const bool sampled = r.occlusion || main.shafts || main.wet > 0.0f || main.soft;
             const rhi::RenderTarget& scene = feedback_->scene(sampled, r.tone_mapping);
             main.depth_target = sampled ? &scene : nullptr;
             cmd.begin_render_target(scene, black);
@@ -4067,13 +4076,13 @@ public:
         if (feedback_) {
             feedback_->reset();
         }
-        if (r.bloom || r.occlusion || main.shafts || r.tone_mapping || main.wet > 0.0f) {
+        if (r.bloom || r.occlusion || main.shafts || r.tone_mapping || main.wet > 0.0f || main.soft) {
             // The view into a target (whose depth ambient occlusion, the
             // light shafts and the wet reflections read; a float one for
             // tone mapping), its glow made from it, then both onto the
             // window, the view tone mapped.
             const float black[4] = {0, 0, 0, 1};
-            const bool sampled = r.occlusion || main.shafts || main.wet > 0.0f;
+            const bool sampled = r.occlusion || main.shafts || main.wet > 0.0f || main.soft;
             const rhi::RenderTarget& scene = bloom().scene(sampled, r.tone_mapping);
             main.depth_target = sampled ? &scene : nullptr;
             cmd.begin_render_target(scene, black);
@@ -4115,6 +4124,7 @@ private:
         // over the view (OpenBL's), as these say.
         const rhi::RenderTarget* depth_target = nullptr;
         bool occlusion = false;
+        bool soft = false; // Soft particles (OpenBL's), from the depth of depth_target.
         bool shafts = false; // shaft_draw_'s lights.
         // Enhanced rain (OpenBL's): record_.rain over the view, and the sky's
         // lightning flash this strong.
@@ -4406,6 +4416,7 @@ private:
             sky_->draw(cmd, to_array(projection * glm::mat4(glm::mat3(view))));
         }
         render::PropDrawSettings prop_settings{settings_.light_scale, settings_.fullbright, &materials_->params()};
+        prop_settings.wind = record_.wind;
         // The 3D skybox: its area seen from the sky camera plus the eye / scale,
         // same orientation, with its own fog. As client.dll's
         // CViewRender::Draw3dSkyboxworld (0x1019d600) has it, its near and far
@@ -4446,7 +4457,7 @@ private:
                 props_->draw_opaque(cmd, sm, prop_settings);
             }
             if (ropes_) {
-                ropes_->draw_opaque(cmd, sm, {sky_eye.x, sky_eye.y, sky_eye.z}, sky_fog, true);
+                ropes_->draw_opaque(cmd, sm, {sky_eye.x, sky_eye.y, sky_eye.z}, sky_fog, true, record_.wind);
             }
             draw_translucent(cmd, sm, to_array(view), sky_eye, sky_fog, true, sky->scale, prop_settings, nullptr);
             if (v.clip_projection != v.projection) {
@@ -4506,10 +4517,11 @@ private:
                               },
                               [&](rhi::CommandList& c) {
                                   if (ropes_) {
-                                      ropes_->draw_opaque(c, m, {eye.x, eye.y, eye.z}, fog, false);
+                                      ropes_->draw_opaque(c, m, {eye.x, eye.y, eye.z}, fog, false, record_.wind);
                                   }
                                   if (detail_props_) {
-                                      detail_props_->draw(c, m, {eye.x, eye.y, eye.z}, fog, settings_.visibility);
+                                      detail_props_->draw(c, m, {eye.x, eye.y, eye.z}, fog, settings_.visibility,
+                                                          record_.wind);
                                   }
                               }});
         // Ambient occlusion (OpenBL's; docs/RENDERING.md#ambient-occlusion):
@@ -4517,7 +4529,8 @@ private:
         // light shafts (OpenBL's; docs/RENDERING.md#light-shafts): the air
         // summed from it, added once the rest is drawn.
         const bool shafts = v.shafts && v.depth_target && v.depth_target->depth_texture();
-        if (v.depth_target && v.depth_target->depth_texture() && (v.occlusion || shafts)) {
+        const bool soft = v.soft && v.depth_target && v.depth_target->depth_texture();
+        if (v.depth_target && v.depth_target->depth_texture() && (v.occlusion || shafts || soft)) {
             cmd.end_render_target();
             if (v.occlusion) {
                 if (!occlusion_) {
@@ -4551,7 +4564,7 @@ private:
             shards_->draw(cmd, m, {eye.x, eye.y, eye.z}, fog, record_.shards);
         }
         draw_translucent(cmd, m, to_array(view), eye, fog, false, 1.0f, prop_settings,
-                         v.cubemap ? nullptr : &character_settings);
+                         v.cubemap ? nullptr : &character_settings, soft ? v.depth_target->depth_texture() : nullptr);
         // Wet reflections and puddles (OpenBL's;
         // docs/RENDERING.md#wet-reflections): marched from all of the view
         // drawn so far (the lamps' glows and the signs in it), under the rain.
@@ -4590,7 +4603,8 @@ private:
     void draw_translucent(rhi::CommandList& cmd, const std::array<float, 16>& m, const std::array<float, 16>& view,
                           const glm::vec3& eye, const render::Fog& fog, bool skybox, float world_scale,
                           const render::PropDrawSettings& prop_settings,
-                          const render::CharacterDrawSettings* character_settings) {
+                          const render::CharacterDrawSettings* character_settings,
+                          const rhi::Texture* depth = nullptr) { // For soft particles; null: none.
         enum Source : std::uint32_t { kWorld, kProps, kCharacters, kSprites, kParticles };
         world_->draw_water_surfaces(cmd, m, settings_);
         // The 3-D skybox has an order of its own, and the water's reflection
@@ -4629,7 +4643,7 @@ private:
         }
         // Camera axes in world space are the rows of the view rotation.
         particles_->begin_translucent(m, {view[0], view[4], view[8]}, {view[1], view[5], view[9]}, {eye.x, eye.y, eye.z},
-                                      fog);
+                                      fog, depth);
         std::uint32_t last = UINT32_MAX;
         for (const render::TranslucentItem& item : translucent_) {
             const bool rebind = item.source != last;
@@ -4687,8 +4701,10 @@ private:
         bool lamp_shadows = false;    // The options' Lamp Shadows (OpenBL's).
         bool skin = false;            // The options' Skin and Eyes (OpenBL's).
         bool smooth_lighting = false; // The options' Smooth Lighting (OpenBL's).
+        bool soft_particles = false;  // The options' Soft Particles (OpenBL's).
         float wet = 0;                // How wet the ground is, 0..1 (update_rain).
         // Enhanced rain's (update_rain).
+        std::array<float, 3> wind{}; // The wind and the time (render/wind.hpp; OpenBL's); zero: none.
         struct Rain {
             float intensity = 0, flash = 0, time = 0;
             glm::vec3 velocity{0.0f}; // The camera's.
@@ -4912,7 +4928,8 @@ private:
     void update_rain(const glm::vec3& eye, float time) {
         record_.rain = {};
         record_.wet = 0.0f;
-        if (!(record_.enhanced_rain || record_.wet_reflections || record_.puddles) || !simulation_) {
+        record_.wind = {};
+        if (!simulation_) {
             rain_clock_ = -1.0f;
             return;
         }
@@ -4922,6 +4939,14 @@ private:
             if (e && !e->removed() && !e->hidden() && e->on() && e->attach_type() == 11) {
                 intensity = std::max(intensity, e->rate_scale_at(simulation_->time()));
             }
+        }
+        if (options_ && options_->wind) {
+            const std::array<float, 2> w = render::wind_at(time, intensity);
+            record_.wind = {w[0], w[1], time};
+        }
+        if (!(record_.enhanced_rain || record_.wet_reflections || record_.puddles)) {
+            rain_clock_ = -1.0f;
+            return;
         }
         if (!lightning_) {
             lightning_.emplace();
@@ -4944,7 +4969,7 @@ private:
             lightning_since_ = time;
         }
         lightning_lit_ = lit;
-        record_.rain.flash = lightning_since_ >= 0.0f ? lightning_flash(time - lightning_since_) : 0.0f;
+        record_.rain.flash = lightning_since_ >= 0.0f && (!options_ || options_->sky_flashes) ? lightning_flash(time - lightning_since_) : 0.0f;
         // The ground's wetness (wet reflections, OpenBL's): the world's
         // (FadeGlobalWetness), or as strong as the rain falling (the maps
         // that rain from the start leave it dry).
@@ -13116,6 +13141,7 @@ int run(const Options& options) {
                 world_sounds->set_room_reverb(settings.room_reverb); // OpenBL's, these three.
                 world_sounds->set_distance_effects(settings.distance_effects);
                 world_sounds->set_even_voices(settings.even_voices);
+                world_sounds->set_storm_sounds(settings.storm_sounds);
             }
             if (dialogue_box) {
                 dialogue_box->show_npc_line = options.dialogue_npc_lines || settings.subtitles;
@@ -16072,6 +16098,10 @@ int run(const Options& options) {
                     drawn.smooth_lighting = options.smooth_lighting ? *options.smooth_lighting
                                                                     : !(options.screenshot || options.shots) &&
                                                                           settings.smooth_lighting;
+                    drawn.soft_particles = options.soft_particles ? *options.soft_particles
+                                                                  : !(options.screenshot || options.shots) &&
+                                                                        settings.soft_particles;
+                    drawn.wind = options.wind ? *options.wind : !(options.screenshot || options.shots) && settings.wind;
                     scene->set_options(drawn);
                 }
                 if (map_frame) {
@@ -16446,6 +16476,14 @@ int run(const Options& options) {
                     std::cout << "  " << name << ": " << 1000.0 * seconds / std::max(frame, 1) << " ms a frame\n";
                 }
                 if (world_sounds && session) {
+                    if (const game::StormSounds::State& storm = world_sounds->storm(); storm.rain > 0.0f || storm.thunders) {
+                        std::cout << "storm sounds: rain " << storm.rain << ", in the open " << storm.heard.open << ", sides";
+                        for (const game::RainVoice& v : storm.heard.sides) {
+                            std::cout << " " << v.gain << "/" << v.muffle;
+                        }
+                        std::cout << ", roof " << storm.heard.roof.gain << "/" << storm.heard.roof.muffle << ", "
+                                  << storm.thunders << " thunders\n";
+                    }
                     std::cout << "sounds: " << world_sounds->playing() << " playing of "
                               << session->world().sounds().size() << " the map has\n";
                 }
