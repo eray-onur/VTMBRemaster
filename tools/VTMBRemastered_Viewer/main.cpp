@@ -2168,10 +2168,8 @@ public:
         target_iff_ = 0;
         gun_target_ = sim::kNoEntity;
         if (gun_ready_) {
-            const float ty = glm::radians(camera.yaw + camera.punch_yaw);
-            const float tp = glm::radians(camera.pitch + camera.punch_pitch);
             const formats::Vec3 eye = player.eye();
-            const formats::Vec3 aim{std::cos(tp) * std::cos(ty), std::cos(tp) * std::sin(ty), std::sin(tp)};
+            const formats::Vec3 aim = gun_aim(player, camera); // The shot's own line.
             constexpr float kLook = 4000.0f;
             const formats::Vec3 end{eye[0] + aim[0] * kLook, eye[1] + aim[1] * kLook, eye[2] + aim[2] * kLook};
             gun_target_ = sim::gun_target(*simulation_, player.id(), eye, aim);
@@ -2382,10 +2380,8 @@ public:
             // The physics hand: attack throws what it holds (docs/scripting/physics.md#the-physics-hand).
             simulation_->physics().throw_carried(*simulation_);
         } else if (gun_ready_ && (click || (autofire && !simulation_->physics().carried()))) {
-            // Along the view and its punch (0x10176520).
-            const float y = glm::radians(camera.yaw + camera.punch_yaw);
-            const float p = glm::radians(camera.pitch + camera.punch_pitch);
-            fire(player, {std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), std::sin(p)}, click);
+            // Along the view and its punch (0x10176520), or at the crosshair in third person.
+            fire(player, gun_aim(player, camera), click);
         } else if (click && try_stealth_kill()) {
             // Killed instead of swinging (CWeaponMelee's attack, 0x103eaca0).
         } else if (click) {
@@ -10647,6 +10643,42 @@ private:
         struck->push(at, {dir[0] / len * 4000.0f, dir[1] / len * 4000.0f, dir[2] / len * 4000.0f});
         std::cout << "(a ragdoll pushed) ";
     }
+    // Which way a gun's shot leaves the eyes: along the view and its punch
+    // (0x10176520). *OpenBL's* (Aim at the Crosshair in Third Person,
+    // docs/CAMERA.md#aiming-in-third-person): in third person, toward what
+    // the crosshair covers. The original fires along the eyes' own line,
+    // which from the camera behind and above them passes over the crosshair
+    // beyond some 80 units (30 units over it at 300, over 120 at 1000).
+    // The crosshair's line (the view last drawn, turned by the punch) is
+    // traced as a shot from where it passes the eyes, so nothing between
+    // the camera and the player is aimed at.
+    formats::Vec3 gun_aim(const sim::Player& player, const viewer::Camera& camera) const {
+        const float y = glm::radians(camera.yaw + camera.punch_yaw);
+        const float p = glm::radians(camera.pitch + camera.punch_pitch);
+        const formats::Vec3 along{std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), std::sin(p)};
+        if ((options_ && !options_->third_person_crosshair_aim) || !camera_mode_.third_person() || !player_view_ ||
+            third_person_.transition() < 1.0f || feed_blend_ > 0.0f || simulation_->camera_override()) {
+            return along;
+        }
+        const float vy = glm::radians(player_view_->yaw + camera.punch_yaw);
+        const float vp = glm::radians(player_view_->pitch + camera.punch_pitch);
+        const formats::Vec3 f{std::cos(vp) * std::cos(vy), std::cos(vp) * std::sin(vy), std::sin(vp)};
+        const formats::Vec3 eye = player.eye();
+        const formats::Vec3& c = player_view_->position;
+        const float in = std::max((eye[0] - c[0]) * f[0] + (eye[1] - c[1]) * f[1] + (eye[2] - c[2]) * f[2], 0.0f);
+        const formats::Vec3 from{c[0] + f[0] * in, c[1] + f[1] * in, c[2] + f[2] * in};
+        constexpr float kReach = 8192.0f;
+        const sim::Trace t = simulation_->trace(
+            from, {from[0] + f[0] * kReach, from[1] + f[1] * kReach, from[2] + f[2] * kReach}, {0, 0, 0}, {0, 0, 0},
+            sim::contents::Shot, player.id());
+        const formats::Vec3 d{t.end[0] - eye[0], t.end[1] - eye[1], t.end[2] - eye[2]};
+        const float len = std::hypot(d[0], d[1], d[2]);
+        if (len < 1.0f || d[0] * f[0] + d[1] * f[1] + d[2] * f[2] < 0.5f * len) {
+            return along; // Up against something, or turned more than 60 degrees from the crosshair's line.
+        }
+        return {d[0] / len, d[1] / len, d[2] / len};
+    }
+
     // A shot along `aim` from the eyes: its pellets scattered by the ranged
     // accuracy; each thing they meet is struck once, by the share of them
     // that met it (docs/scripting/melee.md#a-shots-damage).

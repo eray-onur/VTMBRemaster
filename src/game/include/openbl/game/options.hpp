@@ -163,6 +163,9 @@ struct Settings {
     // Gameplay.
     bool auto_renew_disciplines = false;
     bool damage_floaters = true; // The original's damage_floaters, "1" by default.
+    // OpenBL's: in third person a gun aims at what the crosshair covers, not
+    // along the eyes' own line (cl_tp_crosshair_aim; docs/CAMERA.md#aiming-in-third-person).
+    bool third_person_crosshair_aim = true;
 
     bool operator==(const Settings&) const = default;
 };

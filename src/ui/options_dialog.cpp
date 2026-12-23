@@ -200,7 +200,8 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
                        text("GameUI_ParticlesMin", "Min"), text("GameUI_ParticlesMax", "Normal"))};
     case Tab::Gameplay:
         return {check(40, 32, "GameUI_AutoDisc", "Auto Renew Disciplines", s.auto_renew_disciplines),
-                check(40, 60, "GameUI_DamageFloaters", "Show Damage Floaters", s.damage_floaters)};
+                check(40, 60, "GameUI_DamageFloaters", "Show Damage Floaters", s.damage_floaters),
+                check(40, 88, "", "Aim at the Crosshair in Third Person", s.third_person_crosshair_aim)}; // OpenBL's.
     }
     return {};
 }

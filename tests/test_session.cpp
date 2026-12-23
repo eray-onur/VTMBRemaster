@@ -490,6 +490,7 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     s.shadows = 2;
     s.gamma = 2.0f;
     s.damage_floaters = false;
+    s.third_person_crosshair_aim = false; // OpenBL's, on by default.
     s.auto_renew_disciplines = true;
     s.bump_mapping = false;
     s.geometric_detail = 2.5f;
@@ -535,6 +536,7 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     CHECK(text.find("bind \"w\" \"+jump\"") != std::string::npos);
     CHECK(text.find("m_pitch \"-0.022\"") != std::string::npos);
     CHECK(text.find("damage_floaters \"0\"") != std::string::npos);
+    CHECK(text.find("cl_tp_crosshair_aim \"0\"") != std::string::npos);
     CHECK(text.find("mat_antialias \"8\"") != std::string::npos);
     game::Bindings back = game::Bindings::defaults(fs);
     game::Settings read;

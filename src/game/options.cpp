@@ -207,6 +207,8 @@ void Bindings::run(std::string_view text, Settings* settings) {
                 s.auto_renew_disciplines = on;
             } else if (w[0] == "damage_floaters") {
                 s.damage_floaters = on;
+            } else if (w[0] == "cl_tp_crosshair_aim") {
+                s.third_person_crosshair_aim = on;
             }
         }
     }
@@ -267,6 +269,7 @@ std::string config_text(const Bindings& bindings, const Settings& s) {
     cvar("particle_scale", number(s.particles));
     cvar("vdiscipline_allow_renewables", s.auto_renew_disciplines ? "1" : "0");
     cvar("damage_floaters", s.damage_floaters ? "1" : "0");
+    cvar("cl_tp_crosshair_aim", s.third_person_crosshair_aim ? "1" : "0"); // OpenBL's.
     // OpenBL's: the screen, the field of view, anti-aliasing, the frame rate
     // limit (the original's own cvar, which it does not save), vertical sync,
     // sharp reflections, bloom, ambient occlusion, dialogue ducking and 3D
