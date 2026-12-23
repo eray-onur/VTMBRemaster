@@ -510,6 +510,7 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     s.enhanced_rain = false;
     s.tone_mapping = false;
     s.wet_reflections = false;
+    s.puddles = false;
     s.dialogue_ducking = false;
     s.sound_3d = false;
     const std::string text = game::config_text(b, s);
@@ -565,6 +566,9 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     // Wet reflections (OpenBL's): on by default.
     CHECK(text.find("mat_wet_reflections \"0\"") != std::string::npos);
     CHECK(game::Settings{}.wet_reflections);
+    // Puddles (OpenBL's): on by default.
+    CHECK(text.find("mat_puddles \"0\"") != std::string::npos);
+    CHECK(game::Settings{}.puddles);
     CHECK(text.find("snd_3d \"0\"") != std::string::npos);
     CHECK(game::Settings{}.sound_3d);
     CHECK(game::frame_interval(game::Settings{}) == doctest::Approx(1.0 / 300.0));

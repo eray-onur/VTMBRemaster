@@ -96,6 +96,10 @@ struct Settings {
     // buildings over them (saved as mat_wet_reflections;
     // docs/RENDERING.md#wet-reflections).
     bool wet_reflections = true;
+    // OpenBL's: puddles on flat ground once it is wet, mirroring sharply,
+    // the rain's drops ringing them (saved as mat_puddles;
+    // docs/RENDERING.md#puddles).
+    bool puddles = true;
     float gamma = 1.5f;            // 1..3.
     float particles = 1.0f;        // 0.2..1: Min..Normal (particle_scale).
     // Gameplay.

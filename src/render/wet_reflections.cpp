@@ -14,7 +14,7 @@ namespace openbl::render {
 
 namespace {
 
-constexpr std::size_t kHeader = 10; // shaders/wet_reflections.hlsl's rows before the cover's.
+constexpr std::size_t kHeader = 11; // shaders/wet_reflections.hlsl's rows before the cover's.
 
 std::uint32_t bits(float v) {
     std::uint32_t u;
@@ -78,10 +78,11 @@ void WetReflections::fullscreen(rhi::CommandList& cmd, const rhi::Pipeline& pipe
 
 void WetReflections::prepare(rhi::CommandList& cmd, const rhi::Texture& color, const rhi::Texture& depth,
                              const glm::mat4& projection, const glm::mat4& view, const glm::vec3& eye,
-                             const Fog& fog, const Cover& cover, float wetness) {
+                             const Fog& fog, const Cover& cover, const Settings& settings) {
     ready_ = false;
-    wetness = std::clamp(wetness, 0.0f, 1.0f);
-    if (wetness <= 0.0f || cover.halves.empty() || (fog.enabled && fog.water)) {
+    const float wetness = std::clamp(settings.wetness, 0.0f, 1.0f);
+    if (wetness <= 0.0f || !(settings.streets || settings.puddles) || cover.halves.empty() ||
+        (fog.enabled && fog.water)) {
         return; // Dry, nothing known of where rain stops, or under water.
     }
     const auto cells = static_cast<std::int32_t>(std::lround(std::sqrt(static_cast<double>(cover.halves.size() * 2))));
@@ -116,6 +117,11 @@ void WetReflections::prepare(rhi::CommandList& cmd, const rhi::Texture& color, c
         set(7 + k / 4, k % 4, rows[k]);
     }
     set(9, 0, kStreak);
+    set(9, 1, std::clamp(settings.rain, 0.0f, 1.0f));
+    // The rings' clock, kept small enough for a float's precision.
+    set(9, 2, static_cast<float>(std::fmod(static_cast<double>(settings.time), 3600.0)));
+    set(9, 3, settings.puddles ? 1.0f : 0.0f);
+    set(10, 0, settings.streets ? 1.0f : 0.0f);
     auto out = data_.begin() + static_cast<std::ptrdiff_t>(kHeader * 4);
     out = std::copy(cover.halves.begin(), cover.halves.end(), out);
     out = std::copy(cover.surfaces.begin(), cover.surfaces.end(), out);

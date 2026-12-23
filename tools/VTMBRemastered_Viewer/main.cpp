@@ -174,7 +174,7 @@ using namespace openbl;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off]\n"
+    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -319,6 +319,7 @@ struct Options {
     std::optional<bool> enhanced_rain;  // --enhanced-rain on|off: enhanced rain, likewise.
     std::optional<bool> tone_mapping;   // --tone-mapping on|off: tone mapping, likewise.
     std::optional<bool> wet_reflections; // --wet-reflections on|off: wet reflections, likewise.
+    std::optional<bool> puddles;         // --puddles on|off: puddles, likewise.
     bool hud = true; // false: --no-hud.
     bool dialogue_npc_lines = false; // --dialogue-npc-lines: always show the NPC's line (the original's option).
     std::optional<std::string> sheet; // --sheet [sheet|info|quests]: open the character screen at that tab.
@@ -605,6 +606,8 @@ Options parse_args(int argc, char** argv) {
             o.tone_mapping = next() != "off";
         } else if (a == "--wet-reflections") {
             o.wet_reflections = next() != "off";
+        } else if (a == "--puddles") {
+            o.puddles = next() != "off";
         } else if (a == "--enhanced-water") {
             o.enhanced_water = next() != "off";
         } else {
@@ -3268,6 +3271,7 @@ public:
         record_.enhanced_rain = options_ && options_->enhanced_rain;
         record_.tone_mapping = options_ && options_->tone_mapping;
         record_.wet_reflections = options_ && options_->wet_reflections;
+        record_.puddles = options_ && options_->puddles;
         // Bach's holy light: while it blinds the player, the cone of rays
         // moves on by the world's clock (stopping with it), once per drawn
         // frame (CGodLight::Update; docs/scripting/bach.md#on-the-players-screen).
@@ -3923,7 +3927,9 @@ public:
         main.shafts = r.shafts && !main.holy_light && world_ && update_shafts(r.projection * r.view, r.viewpoint, r.time);
         main.rain = r.enhanced_rain && r.rain.intensity > 0.0f && r.rain.grid != nullptr && !main.holy_light;
         main.flash = r.enhanced_rain ? r.rain.flash : 0.0f;
-        main.wet = r.wet_reflections && r.wet > 0.0f && r.rain.grid != nullptr && !main.holy_light ? r.wet : 0.0f;
+        main.wet = (r.wet_reflections || r.puddles) && r.wet > 0.0f && r.rain.grid != nullptr && !main.holy_light
+                       ? r.wet
+                       : 0.0f;
         // An eye under water sees everything through the water's fog.
         if (const auto water = underwater(r.viewpoint)) {
             const render::RenderMaterial& m = *water->material;
@@ -4076,8 +4082,9 @@ private:
         // lightning flash this strong.
         bool rain = false;
         float flash = 0.0f;
-        // Wet reflections (OpenBL's): the ground this wet (0..1) mirrors
-        // what is over it, where record_.rain.grid says rain falls.
+        // Wet reflections and puddles (OpenBL's): the ground this wet
+        // (0..1) mirrors what is over it, where record_.rain.grid says rain
+        // falls (as record_ has them).
         float wet = 0.0f;
         // Bach's holy light's rays: the holylight sky box and these in place of the scene.
         const std::vector<game::GodLightRay>* holy_light = nullptr;
@@ -4506,9 +4513,9 @@ private:
         }
         draw_translucent(cmd, m, to_array(view), eye, fog, false, 1.0f, prop_settings,
                          v.cubemap ? nullptr : &character_settings);
-        // Wet reflections (OpenBL's; docs/RENDERING.md#wet-reflections):
-        // marched from all of the view drawn so far (the lamps' glows and the
-        // signs in it), under the rain.
+        // Wet reflections and puddles (OpenBL's;
+        // docs/RENDERING.md#wet-reflections): marched from all of the view
+        // drawn so far (the lamps' glows and the signs in it), under the rain.
         if (v.wet > 0.0f && v.depth_target && v.depth_target->depth_texture() && record_.rain.grid) {
             if (!wet_reflections_) {
                 wet_reflections_ = std::make_unique<render::WetReflections>(device_);
@@ -4517,7 +4524,9 @@ private:
             const render::WetReflections::Cover cover{g.corner, g.halves, g.surfaces, g.gloss};
             cmd.end_render_target();
             wet_reflections_->prepare(cmd, v.depth_target->texture(), *v.depth_target->depth_texture(),
-                                      v.clip_projection, view, eye, fog, cover, v.wet);
+                                      v.clip_projection, view, eye, fog, cover,
+                                      {v.wet, record_.rain.intensity, record_.rain.time, record_.wet_reflections,
+                                       record_.puddles});
             cmd.resume_render_target(*v.depth_target);
             wet_reflections_->apply(cmd);
         }
@@ -4635,6 +4644,7 @@ private:
         bool enhanced_rain = false;  // The options' Enhanced Rain (OpenBL's).
         bool tone_mapping = false;   // The options' Tone Mapping (OpenBL's).
         bool wet_reflections = false; // The options' Wet Reflections (OpenBL's).
+        bool puddles = false;         // The options' Puddles (OpenBL's).
         float wet = 0;                // How wet the ground is, 0..1 (update_rain).
         // Enhanced rain's (update_rain).
         struct Rain {
@@ -4776,7 +4786,7 @@ private:
     void update_rain(const glm::vec3& eye, float time) {
         record_.rain = {};
         record_.wet = 0.0f;
-        if (!(record_.enhanced_rain || record_.wet_reflections) || !simulation_) {
+        if (!(record_.enhanced_rain || record_.wet_reflections || record_.puddles) || !simulation_) {
             rain_clock_ = -1.0f;
             return;
         }
@@ -4812,8 +4822,9 @@ private:
         // The ground's wetness (wet reflections, OpenBL's): the world's
         // (FadeGlobalWetness), or as strong as the rain falling (the maps
         // that rain from the start leave it dry).
-        const float wet = record_.wet_reflections ? std::clamp(std::max(simulation_->wetness(), intensity), 0.0f, 1.0f)
-                                                  : 0.0f;
+        const float wet = record_.wet_reflections || record_.puddles
+                              ? std::clamp(std::max(simulation_->wetness(), intensity), 0.0f, 1.0f)
+                              : 0.0f;
         if ((record_.enhanced_rain && intensity > 0.0f) || wet > 0.0f) {
             if (!rain_cover_) {
                 rain_collision_ = std::make_unique<sim::Collision>(simulation_->collision());
@@ -15884,6 +15895,8 @@ int run(const Options& options) {
                     drawn.wet_reflections = options.wet_reflections ? *options.wet_reflections
                                                                     : !(options.screenshot || options.shots) &&
                                                                           settings.wet_reflections;
+                    drawn.puddles = options.puddles ? *options.puddles
+                                                    : !(options.screenshot || options.shots) && settings.puddles;
                     scene->set_options(drawn);
                 }
                 if (map_frame) {

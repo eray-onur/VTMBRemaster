@@ -7,7 +7,10 @@
 // the scene's colour where it hits. ps_apply: over the view, that blurred
 // down the screen (wet asphalt and paving are rough: the lamps and signs in
 // them stretch into streaks), weighted by Fresnel's law and the ground's
-// gloss, and the wet ground darkened a little.
+// gloss, and the wet ground darkened a little. Puddles: on flat, hard
+// ground, patches from a noise fixed in the world that spread as it gets
+// wetter, mirroring sharply, darker, broken by the rings of the drops
+// landing in them (the streets' reflections by fainter ones).
 //
 // Shader data (uint4s): a header of kHeader rows, then where rain stops
 // (rain_cover.hlsli).
@@ -17,11 +20,12 @@
 //   3-5: the inverse view's rows (view space to the world)
 //   6: eye xyz, the grid's reach about it (horizontally)
 //   7: fog colour rgb, fog mode   8: fog start, end, water z, eye z
-//   9: the blur's reach in uv (x), unused...
+//   9: the blur's reach in uv (x), the rain's strength, time, puddles (0 or 1)
+//   10: the streets mirror (0 or 1), unused...
 
 #include "color.hlsli"
 
-static const uint kHeader = 10;
+static const uint kHeader = 11;
 
 [[vk::binding(0, 1)]] StructuredBuffer<uint4> data;
 static const uint kCoverRow = 0;
@@ -61,6 +65,7 @@ static const float kFirstStep = 3.0;
 static const float kGrowth = 1.26;
 static const uint kRefine = 5;       // Halvings between the last step missed and the one hit.
 static const float kMaxLength = 3000.0; // How far a ray goes, in world units.
+static const float kPuddleDarkening = 0.4;
 
 float2 depth_to_z() { return asfloat(data[1].xy); }
 float2 focal() { return asfloat(data[1].zw); }
@@ -69,6 +74,10 @@ float strength() { return asfloat(data[2].z); }
 float darkening() { return asfloat(data[2].w); }
 float3 eye() { return asfloat(data[6].xyz); }
 float reach() { return asfloat(data[6].w); }
+float rain() { return asfloat(data[9].y); }
+float now() { return asfloat(data[9].z); }
+bool puddles() { return asfloat(data[9].w) > 0.5; }
+bool streets() { return asfloat(data[10].x) > 0.5; }
 
 float depth_at(int2 p) {
     uint w, h;
@@ -102,39 +111,118 @@ float3 to_world_dir(float3 d) {
     return float3(dot(asfloat(data[3]), v), dot(asfloat(data[4]), v), dot(asfloat(data[5]), v));
 }
 
-// How much of full-size pixel p is wet ground that mirrors (its gloss, faded
-// on slopes and towards the grid's edge), its view-space point `c` and
-// normal `n` (towards the eye); 0 for anything else.
-float wet_at(int2 p, out float3 c, out float3 n) {
-    c = 0.0;
-    n = float3(0.0, 0.0, -1.0);
+uint hash_u(uint x) {
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return x;
+}
+float hash_f(uint x) { return (float)(hash_u(x) & 0xffffffu) / 16777216.0; }
+uint hash_cell(int2 c) { return hash_u(asuint(c.x) * 73856093u ^ asuint(c.y) * 19349663u); }
+
+float value_noise(float2 p) {
+    const int2 i = (int2)floor(p);
+    float2 f = frac(p);
+    f = f * f * (3.0 - 2.0 * f);
+    const float a = hash_f(hash_cell(i)), b = hash_f(hash_cell(i + int2(1, 0)));
+    const float c = hash_f(hash_cell(i + int2(0, 1))), d = hash_f(hash_cell(i + int2(1, 1)));
+    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+
+static const float kPuddleScale = 150.0; // World units across the noise's broad patches,
+static const float kPuddleDetail = 45.0; // and its ragged edges.
+
+// How much of the ground at world `xy` is under a puddle, `wet` (0..1) wet:
+// the noise's highest places, more of them the wetter.
+float puddle_at(float2 xy, float wet) {
+    const float n = 0.7 * value_noise(xy / kPuddleScale) + 0.3 * value_noise(xy / kPuddleDetail + 31.7);
+    const float threshold = 0.73 - 0.08 * wet;
+    return smoothstep(threshold, threshold + 0.03, n);
+}
+
+// The slope (d height / d x, d y) of the rain's rings on water at world
+// `xy`: a drop a cell of kRippleCell units, each landing again every 0.6
+// to 1.1 s at a place of its own, its ring spreading at kRippleSpeed.
+static const float kRippleCell = 22.0;
+static const float kRippleSpeed = 28.0;
+float2 ripple_slope(float2 xy, float t) {
+    const int2 base = (int2)floor(xy / kRippleCell);
+    float2 slope = 0.0;
+    [unroll] for (int dy = -1; dy <= 1; ++dy) {
+        [unroll] for (int dx = -1; dx <= 1; ++dx) {
+            const int2 c = base + int2(dx, dy);
+            const uint h = hash_cell(c);
+            const float period = 0.6 + 0.5 * hash_f(h ^ 0x9e3779b9u);
+            const float phase = t / period + hash_f(h ^ 0x85ebca6bu);
+            // A new place each landing.
+            const uint drop = hash_u(h ^ (uint)floor(phase));
+            const float2 centre = (float2(c) + float2(hash_f(drop), hash_f(drop ^ 0xc2b2ae35u))) * kRippleCell;
+            const float age = frac(phase) * period;
+            const float2 d = xy - centre;
+            const float dist = length(d);
+            const float x = dist - age * kRippleSpeed;
+            const float fade = 1.0 - frac(phase);
+            const float envelope = fade * fade * saturate(1.0 - abs(x) / 5.0);
+            slope += d / max(dist, 1e-3) * cos(x * 1.3) * envelope;
+        }
+    }
+    return slope;
+}
+
+struct Wet {
+    float street; // How much of it mirrors as a wet street (its gloss, faded on slopes and at the grid's edge).
+    float puddle; // How much of it is under a puddle.
+    float3 c;     // Its view-space point,
+    float3 n;     // normal (towards the eye),
+    float3 w;     // and place in the world.
+};
+
+// Full-size pixel p, if it is ground the rain falls on: nothing for
+// anything else.
+Wet wet_at(int2 p) {
+    Wet o;
+    o.street = 0.0;
+    o.puddle = 0.0;
+    o.c = 0.0;
+    o.n = float3(0.0, 0.0, -1.0);
+    o.w = 0.0;
     const float depth = depth_at(p);
     if (depth <= 0.1 || sky(depth)) {
-        return 0.0; // The view model, or the sky.
+        return o; // The view model, or the sky.
     }
-    c = point_at(p);
+    o.c = point_at(p);
     // The normal from the nearer neighbour on each axis, so edges do not bend it.
+    const float3 c = o.c;
     const float3 l = point_at(p - int2(1, 0)), r = point_at(p + int2(1, 0));
     const float3 u = point_at(p - int2(0, 1)), d = point_at(p + int2(0, 1));
     const float3 dx = abs(r.z - c.z) < abs(c.z - l.z) ? r - c : c - l;
     const float3 dy = abs(d.z - c.z) < abs(c.z - u.z) ? d - c : c - u;
-    n = normalize(cross(dx, dy));
-    if (dot(n, c) > 0.0) {
-        n = -n;
+    o.n = normalize(cross(dx, dy));
+    if (dot(o.n, c) > 0.0) {
+        o.n = -o.n;
     }
-    const float up = to_world_dir(n).z;
+    const float up = to_world_dir(o.n).z;
     if (up < 0.75) {
-        return 0.0;
+        return o;
     }
-    const float3 w = to_world(c);
-    const float floor_z = cover_floor(w.xy);
+    o.w = to_world(c);
+    const float floor_z = cover_floor(o.w.xy);
     // At the height where the column's rain stops: not under a roof, an
     // awning or a car. Depth's precision falls with distance.
-    if (floor_z >= kNone || abs(w.z - floor_z) > 14.0 + c.z * 0.004 || !cover_surface(w.xy)) {
-        return 0.0;
+    if (floor_z >= kNone || abs(o.w.z - floor_z) > 14.0 + c.z * 0.004 || !cover_surface(o.w.xy)) {
+        return o;
     }
-    const float from_eye = length(w.xy - eye().xy);
-    return cover_gloss(w.xy) * smoothstep(0.75, 0.92, up) * (1.0 - smoothstep(reach() * 0.7, reach(), from_eye));
+    const float from_eye = length(o.w.xy - eye().xy);
+    const float k = 1.0 - smoothstep(reach() * 0.7, reach(), from_eye);
+    const float gloss = cover_gloss(o.w.xy);
+    o.street = streets() ? gloss * smoothstep(0.75, 0.92, up) * k : 0.0;
+    // Puddles lie on flat ground that holds water (not grass, dirt or wood).
+    if (puddles()) {
+        o.puddle = puddle_at(o.w.xy, strength()) * smoothstep(0.96, 0.99, up) * smoothstep(0.6, 0.9, gloss) * k;
+    }
+    return o;
 }
 
 // A pixel's offset into the march's first step, so its banding turns into
@@ -144,10 +232,11 @@ float noise(int2 p) { return frac(52.9829189 * frac(dot(float2(p), float2(0.0671
 float4 ps_march(VSOutput input) : SV_Target {
     const int2 half_p = int2(input.position.xy);
     const int2 p = half_p * 2;
-    float3 c, n;
-    if (wet_at(p, c, n) <= 0.0) {
+    const Wet o = wet_at(p);
+    if (max(o.street, o.puddle) <= 0.0) {
         return 0.0;
     }
+    const float3 c = o.c, n = o.n;
     const float3 v = normalize(c);
     const float3 r = reflect(v, n);
     // A bias off the ground, so the ray does not hit the ground it leaves.
@@ -203,19 +292,33 @@ float4 ps_march(VSOutput input) : SV_Target {
 
 float4 ps_apply(VSOutput input) : SV_Target {
     const int2 p = int2(input.position.xy);
-    float3 c, n;
-    const float wet = wet_at(p, c, n) * strength();
-    if (wet <= 0.0) {
+    const Wet o = wet_at(p);
+    const float amount = max(o.street, o.puddle) * strength();
+    if (amount <= 0.0) {
         discard;
     }
-    // Down the screen only: the streaks of a rough wet street.
+    // The rings of the drops, full in puddles and fainter on the streets,
+    // bend what is mirrored: the slope turned into the view, as a shift
+    // on the screen, less with distance.
+    float2 shift = 0.0;
+    if (rain() > 0.0) {
+        const float2 slope = ripple_slope(o.w.xy, now()) * rain() * lerp(0.25, 1.0, o.puddle);
+        // The world's slope as a view-space direction (the view's rotation
+        // is the inverse's transposed), its y down as the screen's.
+        const float3 tilt = float3(asfloat(data[3]).x * slope.x + asfloat(data[4]).x * slope.y,
+                                   asfloat(data[3]).y * slope.x + asfloat(data[4]).y * slope.y, 0.0);
+        shift = tilt.xy * float2(1.0, -1.0) * (0.018 * 400.0 / max(o.c.z, 400.0));
+    }
+    // Down the screen: the streaks of a rough wet street; a puddle mirrors
+    // sharply.
     static const float kWeights[7] = {0.1995, 0.1760, 0.1210, 0.0648, 0.0270, 0.0088, 0.0022};
-    const float spread = asfloat(data[9].x);
-    float4 sum = input_texture.SampleLevel(linear_sampler, input.uv, 0) * kWeights[0];
+    const float spread = asfloat(data[9].x) * (1.0 - 0.85 * o.puddle);
+    const float2 at = input.uv + shift;
+    float4 sum = input_texture.SampleLevel(linear_sampler, at, 0) * kWeights[0];
     float total = kWeights[0];
     [unroll] for (int i = 1; i < 7; ++i) {
         [unroll] for (int s = -1; s <= 1; s += 2) {
-            const float2 uv = input.uv + float2(0.0, spread * (float)(i * s) / 6.0);
+            const float2 uv = at + float2(0.0, spread * (float)(i * s) / 6.0);
             sum += input_texture.SampleLevel(linear_sampler, uv, 0) * kWeights[i];
             total += kWeights[i];
         }
@@ -223,13 +326,14 @@ float4 ps_apply(VSOutput input) : SV_Target {
     const float4 mirrored = sum / total;
     // Schlick's Fresnel for water (F0 0.02): little looking down, most
     // looking along the street.
-    const float facing = saturate(dot(-normalize(c), n));
+    const float facing = saturate(dot(-normalize(o.c), o.n));
     const float fresnel = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
-    const float3 w = to_world(c);
-    const float fog = fog_amount(c.z, w.z, asfloat(data[7]), asfloat(data[8]));
-    const float k = wet * (1.0 - fog);
+    const float fog = fog_amount(o.c.z, o.w.z, asfloat(data[7]), asfloat(data[8]));
+    const float k = amount * (1.0 - fog);
     const float shown = fresnel * mirrored.a;
+    // A puddle darkens what is under it more than a wet street does.
+    const float dark = lerp(darkening(), kPuddleDarkening, o.puddle);
     // Premultiplied: the reflection added, what is under it dimmed by it and
     // by the water's darkening.
-    return float4(mirrored.rgb * fresnel * k, saturate(k * (darkening() + shown)));
+    return float4(mirrored.rgb * fresnel * k, saturate(k * (dark + shown)));
 }

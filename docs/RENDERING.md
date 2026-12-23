@@ -532,6 +532,18 @@ Capture runs (`--screenshot`, `--shots`) draw without it unless given `--wet-ref
 
 **Checked:** `sm_pier_1`'s road at eye height (4150 −780 −235, 3° down, yaw 200): the wet road and paving mirror the railings, the lamp post, the lit windows, the street lamp's glow and the pier sign's blue, in streaks; with Enhanced Rain off (the original's rain) the same. From the deck above (64 units up, 8° down) little shows but the darkening, as Fresnel has it. Under the colonnade (4400 −510 −235, 35° down, yaw 270) the floor is unchanged. `sm_hub_1`'s alley by the haven (−1700 −3100 −45, yaw 90, the rain and wetness fired with `--input rain_emitter,SetRateScale,1 --input world,FadeGlobalWetness,1`): the pillars and the lit end of the alley in the asphalt, over the original's own wet sheen; the strip under the eaves stays as it was.
 
+## Puddles
+
+*OpenBL's:* with the Visual page's Puddles on (the default, saved as `mat_puddles`), wet ground ([wet reflections](#wet-reflections)) gathers puddles, drawn by the same pass:
+
+- **Where.** Ground the wet reflections take that is flat (upright past 0.96, fully past 0.99) and holds water (gloss past 0.6, fully past 0.9: not grass, dirt or wood), under the highest places of a noise fixed in the world (value noise, 70% at 150 units across and 30% at 45 for ragged edges): past 0.73 just wet, spreading to past 0.65 fully wet, about a fifth of such ground over a map. They stay put as the camera moves.
+- **How.** A puddle mirrors sharply (the blur down the screen at 15% of the wet street's), and darkens what is under it by 40% (a wet street by 22%).
+- **The rain's rings.** While it rains, a drop lands in each 22-unit cell every 0.6 to 1.1 s, each time at a new place, its ring spreading at 28 units a second and fading over its life. The rings' slopes, turned into the view, shift what the puddle mirrors (up to 1.8% of the screen near the eye, less with distance); on a wet street outside puddles the shift is a quarter of that.
+
+Wet Reflections off with Puddles on: only the puddles mirror. Capture runs (`--screenshot`, `--shots`) draw without them unless given `--puddles on`; `--puddles off` turns them off for any run.
+
+**Checked:** `sm_pier_1`'s road at eye height (as above): darker patches across both lanes, the cop, the lamp post and the lamps sharp in them where the wet road streaks them. The `sm_hub_1` alley by the haven has none: it falls in a gap of the noise (4% of it past the threshold at full wetness, from the noise worked out on the CPU). A first threshold (0.72 to 0.62) left puddles rare on the pier road (painting the mask showed the noise low there); a looser one (0.68 to 0.58) covered half the deck.
+
 ## Dynamic lights
 
 Short-lived points of light: those the game makes with `te->DynamicLight` (a filter, a delay, the origin, colour bytes and an exponent, a radius, how long it lasts and the radius it loses a second; a Potence hit's flash is (200, 200, 255), exponent 0, radius 500, half a second, decay 100: [scripting/disciplines.md](scripting/disciplines.md#potence)), and guns' muzzle flashes (below). Code: `openbl/render/dynamic_light.hpp` (`DynamicLights` keeps them; each frame the four nearest the eye are drawn). As the engine's `CL_AllocDlight` does, a light made with the key of one still there takes its place: every `te->DynamicLight` has the one key (`client.dll` `0x10036163`), a muzzle flash its shooter's. A light's colour is in the lightmaps' terms, byte × 2^exponent / 255 (times its light style's value over 264; the game's lights are style 0), as lightmap luxels decode. Nothing blocks a light (the original's shine through walls too); the 3D skybox gets none.

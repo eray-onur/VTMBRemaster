@@ -10,7 +10,10 @@
 // view's size from its colour and depth once its translucent pass is drawn
 // (so the lamps' glows and the signs are in it), then over the view blurred
 // down the screen into the streaks of a rough wet street, by Fresnel's law,
-// the wet ground darkened a little.
+// the wet ground darkened a little. Puddles (the Visual page's Puddles):
+// on flat ground that holds water, patches from a noise fixed in the world
+// that spread as it gets wetter, mirroring sharply and darker, broken by
+// the rings of the rain's drops landing in them.
 
 #include "openbl/render/fog.hpp"
 #include "openbl/rhi/rhi.hpp"
@@ -37,6 +40,13 @@ public:
         std::span<const std::uint32_t> surfaces;
         std::span<const std::uint32_t> gloss;
     };
+    struct Settings {
+        float wetness = 0; // 0..1.
+        float rain = 0;    // How hard it rains, 0..1: the drops' rings.
+        float time = 0;    // Seconds, for the rings.
+        bool streets = true; // Wet ground mirrors (Wet Reflections).
+        bool puddles = true; // Puddles on it (Puddles).
+    };
 
     explicit WetReflections(rhi::Device& device);
     ~WetReflections();
@@ -44,11 +54,11 @@ public:
     // Outside any pass, once the view's translucent pass is drawn into a
     // target made with sampled depth (`color`, its texture(); `depth`, its
     // depth_texture()) with `projection` and `view` from `eye`: the
-    // reflections of ground `wetness` (0..1) wet marched into a target of
-    // their own.
+    // reflections of the wet ground and its puddles, as `settings` has
+    // them, marched into a target of their own.
     void prepare(rhi::CommandList& cmd, const rhi::Texture& color, const rhi::Texture& depth,
                  const glm::mat4& projection, const glm::mat4& view, const glm::vec3& eye, const Fog& fog,
-                 const Cover& cover, float wetness);
+                 const Cover& cover, const Settings& settings);
     // Into the resumed target: the reflections over it (nothing if prepare had none).
     void apply(rhi::CommandList& cmd);
 
