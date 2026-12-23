@@ -38,6 +38,7 @@
 #include "openbl/audio/mixer.hpp"
 #include "openbl/formats/mp3.hpp"
 #include "openbl/formats/vcd.hpp"
+#include "openbl/game/console.hpp"
 #include "openbl/game/god_light.hpp"
 #include "openbl/game/shaft_lights.hpp"
 #include "openbl/game/rain_cover.hpp"
@@ -109,6 +110,7 @@
 #include "openbl/rhi/vulkan.hpp"
 #include "openbl/ui/character_sheet.hpp"
 #include "openbl/ui/confirm_dialog.hpp"
+#include "openbl/ui/console_dialog.hpp"
 #include "openbl/ui/hotkeys_window.hpp"
 #include "openbl/ui/inventory.hpp"
 #include "openbl/ui/dialogue_box.hpp"
@@ -174,7 +176,8 @@ namespace {
 constexpr const char* kUsage =
     "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
-    "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]";
+    "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
+    "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
 
 // A rough profile of the frame: the time each named part of it took,
 // summed over the run and printed with a capture ("frames: ..."), for
@@ -225,6 +228,15 @@ struct Options {
     // ground is put before the player and grabs them (screenshot runs).
     float zombie_grab = -1.0f;
     std::vector<std::string> python; // --python STATEMENT: run in __main__ at the start, as the console's "python".
+    // The developer console (docs/UI.md#console), as the original's: -console
+    // (and -toconsole) open it at the start, -dev only lets toggleconsole
+    // open it (and sets developer 1); without any, it does not open.
+    int console = 0; // 0: none; 1: -dev; 2: -console, -toconsole.
+    bool developer = false;
+    // --console-line LINE: submitted to it at the start, as if typed;
+    // --console-entry TEXT: left typed in its entry (screenshot runs).
+    std::vector<std::string> console_lines;
+    std::optional<std::string> console_entry;
     bool walk = false; // Start walking at the player start instead of flying.
     bool third_person = false; // --third-person: start in the third-person view.
     // --hold W,Shift,Space@1.5,...: keys held down all along, or from a time on (screenshot runs).
@@ -411,6 +423,15 @@ Options parse_args(int argc, char** argv) {
             o.zombie_grab = static_cast<float>(std::atof(next().c_str()));
         } else if (a == "--python") {
             o.python.push_back(next());
+        } else if (a == "-console" || a == "--console" || a == "-toconsole") {
+            o.console = 2;
+        } else if (a == "-dev") {
+            o.console = std::max(o.console, 1);
+            o.developer = true;
+        } else if (a == "--console-line") {
+            o.console_lines.push_back(next());
+        } else if (a == "--console-entry") {
+            o.console_entry = next();
         } else if (a == "--flex") {
             const std::string spec = next();
             const auto eq = spec.find('=');
@@ -12519,6 +12540,14 @@ private:
 };
 
 int run(const Options& options) {
+    // The developer console (docs/UI.md#console): what the viewer writes
+    // to standard output shows in it too, as the engine's messages show in
+    // the original's.
+    game::Console console;
+    const auto console_capture = console.capture(std::cout);
+    if (options.developer) {
+        console.set_cvar("developer", "1");
+    }
     platform::Window window({"VTMBRemastered Viewer", options.width, options.height});
     auto device = rhi::create_vulkan_device(window, {options.validation, options.vsync});
     const auto info = device->info();
@@ -12670,6 +12699,9 @@ int run(const Options& options) {
         // then the next map is loaded).
         std::unique_ptr<ui::TravelMap> travel_map;
         std::unique_ptr<ui::InfoWindow> info_window; // game_text's DisplayWindow.
+        // The console's window, and whether opening it paused the game.
+        std::unique_ptr<ui::ConsoleDialog> console_dialog;
+        bool console_paused = false;
         // A computer in use (docs/scripting/computers.md): its terminal and
         // the entity, until the player quits it.
         std::unique_ptr<ui::TerminalScreen> terminal_screen;
@@ -12893,6 +12925,7 @@ int run(const Options& options) {
             apply_screen();
         }
         // What the viewer does with them: the mouse, the volume, subtitles.
+        int fov_cheat = 0; // The fov cheat's (m_iFOV; docs/UI.md#cheats); 0: the options'.
         auto apply_settings = [&]() {
             camera.degrees_per_pixel = game::degrees_per_pixel(settings);
             camera.reverse = settings.reverse_mouse;
@@ -12907,9 +12940,10 @@ int run(const Options& options) {
             // The field of view (OpenBL's), horizontal at 4:3 as --fov's;
             // --fov and capture runs keep theirs. A shot's and a track's
             // lenses are their own: the view they give back gets it.
-            if (!options.fov_given && !options.screenshot && !options.shots) {
+            if (fov_cheat > 0 || (!options.fov_given && !options.screenshot && !options.shots)) {
+                const float horizontal = fov_cheat > 0 ? static_cast<float>(fov_cheat) : settings.fov;
                 const float fov =
-                    glm::degrees(2.0f * std::atan(std::tan(glm::radians(settings.fov) * 0.5f) * 0.75f));
+                    glm::degrees(2.0f * std::atan(std::tan(glm::radians(horizontal) * 0.5f) * 0.75f));
                 if (track_fov) {
                     *track_fov = fov;
                 } else if (!shot_camera) {
@@ -12964,7 +12998,9 @@ int run(const Options& options) {
             game::SessionOptions session_options{options.clan, options.female, {}, {}};
             // Script output (print statements): the console alone, as the
             // original's goes to its console and not onto the screen.
-            session_options.output = [](std::string_view text) { std::fwrite(text.data(), 1, text.size(), stdout); };
+            session_options.output = [](std::string_view text) {
+                std::cout.write(text.data(), static_cast<std::streamsize>(text.size()));
+            };
             // The physics stepped a frame at a time, as the original's.
             session_options.on_new_world = [](sim::World& w) { w.physics().set_frame_limited(true); };
             session = std::make_unique<game::Session>(*gfs, session_options);
@@ -13056,8 +13092,9 @@ int run(const Options& options) {
         // A console line the scripts ran (`ccmd`): createplayer opens
         // creation; OpenBL carries out no other yet.
         auto run_console = [&](const std::string& line) {
-            if (formats::iequals(line, "createplayer")) {
-                open_creation();
+            const game::Console::Args args = game::Console::tokenize(line);
+            if (!args.empty() && console.has(args[0])) {
+                console.execute(line, game::Console::Source::Script);
             } else {
                 std::cout << "console: " << line << "\n";
             }
@@ -13183,6 +13220,7 @@ int run(const Options& options) {
             load_dialog = std::make_unique<ui::LoadDialog>(*ui_renderer, ui_strings);
             confirm_dialog = std::make_unique<ui::ConfirmDialog>(*ui_renderer, ui_strings);
             hotkeys_window = std::make_unique<ui::HotkeysWindow>(*ui_renderer);
+            console_dialog = std::make_unique<ui::ConsoleDialog>(*ui_renderer, console);
             std::vector<std::string> resolutions;
             for (const auto& [w, h] : sizes) {
                 resolutions.push_back(std::to_string(w) + " x " + std::to_string(h));
@@ -13203,6 +13241,397 @@ int run(const Options& options) {
                                                           : ui::CharacterSheet::Tab::Sheet;
             }
             dialogue_box->show_npc_line = options.dialogue_npc_lines;
+        }
+        // The console's commands (docs/UI.md#console): the engine's that
+        // OpenBL has the means for; what it does not know, typed, is run as
+        // Python in __main__, as the original's (engine.dll 0x2002e9f0).
+        if (gfs) {
+            console.set_reader([&](std::string_view path) -> std::optional<std::string> {
+                const auto data = gfs->read(path);
+                if (!data) {
+                    return std::nullopt;
+                }
+                return std::string(reinterpret_cast<const char*>(data->data()), data->size());
+            });
+        }
+        console.set_fallback([&](std::string_view text) {
+            if (session) {
+                session->scripts().exec_console(text);
+            } else {
+                // OpenBL's: no game, so no Python to run it in.
+                const game::Console::Args args = game::Console::tokenize(text);
+                std::cout << "Unknown command \"" << (args.empty() ? std::string(text) : args.front()) << "\"\n";
+            }
+        });
+        auto close_console = [&]() {
+            if (console_dialog) {
+                console_dialog->close();
+            }
+        };
+        console.add_command("toggleconsole", "Show/hide the console.", [&](const game::Console::Args&) {
+            if (!console_dialog || options.console == 0) {
+                return; // As the original's: only with -console, -toconsole or -dev.
+            }
+            if (console_dialog->is_open()) {
+                console_dialog->close();
+            } else {
+                console_dialog->open(session && !menu_open);
+            }
+        });
+        // A game ended for another started from the console: creation's
+        // screens given up first (as its cancel gives them up).
+        auto leave_creation = [&]() {
+            if (!creating) {
+                return;
+            }
+            creating = false;
+            creation.reset();
+            creation_scene.reset();
+            wizard.reset();
+            if (sheet) {
+                sheet->creation = nullptr;
+            }
+        };
+        console.add_command("map", "Start playing on specified map.", [&](const game::Console::Args& args) {
+            if (args.size() < 2) {
+                std::cout << "Usage:  map <map>\n";
+                return;
+            }
+            const std::string name = args[1];
+            if (!gfs || !gfs->exists("maps/" + name + ".bsp")) {
+                std::cout << "map load failed: " << name << " not found or invalid\n";
+                return;
+            }
+            close_console(); // As the original's map closes it.
+            leave_creation();
+            try {
+                start_map(name);
+                menu_open = load_open = options_open = false;
+            } catch (const std::exception& e) {
+                std::cout << "map load failed: " << e.what() << "\n";
+                end_game();
+                scene = std::make_unique<EmptyScene>();
+                menu_open = true;
+            }
+        });
+        console.add_command("maps", "Displays list of maps.", [&](const game::Console::Args& args) {
+            if (!gfs) {
+                return;
+            }
+            auto lower = [](std::string t) {
+                std::transform(t.begin(), t.end(), t.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                return t;
+            };
+            const std::string filter = args.size() > 1 && args[1] != "*" ? lower(args[1]) : "";
+            std::vector<std::string> names;
+            for (const std::string& f : gfs->list_files()) {
+                const std::string lowered = lower(f);
+                if (lowered.starts_with("maps/") && lowered.ends_with(".bsp") && lowered.find('/', 5) == std::string::npos) {
+                    std::string name = f.substr(5, f.size() - 9);
+                    if (filter.empty() || lower(name).starts_with(filter)) {
+                        names.push_back(std::move(name));
+                    }
+                }
+            }
+            std::sort(names.begin(), names.end());
+            names.erase(std::unique(names.begin(), names.end()), names.end());
+            for (const std::string& n : names) {
+                std::cout << n << "\n"; // OpenBL's list: the names map takes.
+            }
+        });
+        // save and load: OpenBL's own saves in the user folder (F9's "save
+        // quick" among them); load takes the game's .sav files too.
+        console.add_command("save", "Saves current game.", [&](const game::Console::Args& args) {
+            if (args.size() < 2) {
+                std::cout << "Usage:  save <savename>\n";
+                return;
+            }
+            if (!session || creating || menu_open || player_dead()) {
+                std::cout << "Not playing a local game.\n";
+                return;
+            }
+            std::string title = args[1];
+            if (formats::iequals(args[1], "quick")) {
+                const auto it = ui_strings.tokens.find("GameUI_QuickSave");
+                title = it != ui_strings.tokens.end() ? it->second : "Quick Save";
+            }
+            write_save(user_saves / (args[1] + ".oblsave"), title);
+        });
+        console.add_command("load", "Load a saved game.", [&](const game::Console::Args& args) {
+            if (args.size() < 2) {
+                std::cout << "Usage:  load <filename>\n";
+                return;
+            }
+            std::filesystem::path path = user_saves / (args[1] + ".oblsave");
+            if (!std::filesystem::exists(path) && !save_dir.empty()) {
+                path = save_dir / (args[1] + ".sav");
+            }
+            if (!std::filesystem::exists(path)) {
+                std::cout << "Can't load " << args[1] << ".\n";
+                return;
+            }
+            close_console();
+            leave_creation();
+            try {
+                load_game(path);
+                menu_open = load_open = options_open = false;
+            } catch (const std::exception& e) {
+                std::cout << "Can't load " << args[1] << ": " << e.what() << "\n";
+                end_game();
+                scene = std::make_unique<EmptyScene>();
+                menu_open = true;
+            }
+        });
+        console.add_command("disconnect", "Disconnect game from server.", [&](const game::Console::Args&) {
+            if (!session) {
+                return;
+            }
+            leave_creation();
+            end_game();
+            scene = std::make_unique<EmptyScene>();
+            last_save.reset();
+            window.set_title("VTMBRemastered Viewer - " + info.adapter);
+            menu_open = true;
+        });
+        console.add_command("quit", "Exit the engine.", [&](const game::Console::Args&) { quit_requested = true; });
+        console.add_command("exit", "Exit the engine.", [&](const game::Console::Args&) { quit_requested = true; });
+        // Key bindings, kept in the user's config.cfg as the options' are.
+        console.add_command("bind", "Bind a key.", [&](const game::Console::Args& args) {
+            if (args.size() < 2) {
+                std::cout << "bind <key> [command] : attach a command to a key\n";
+                return;
+            }
+            if (args.size() == 2) {
+                const std::string command = bindings.command(args[1]);
+                if (command.empty()) {
+                    std::cout << "\"" << args[1] << "\" is not bound\n";
+                } else {
+                    std::cout << "\"" << args[1] << "\" = \"" << command << "\"\n";
+                }
+                return;
+            }
+            std::string command = args[2];
+            for (std::size_t i = 3; i < args.size(); ++i) {
+                command += " " + args[i];
+            }
+            bindings.bind(args[1], command);
+            save_config();
+        });
+        console.add_command("unbind", "Unbind a key.", [&](const game::Console::Args& args) {
+            if (args.size() < 2) {
+                std::cout << "unbind <key> : remove commands from a key\n";
+                return;
+            }
+            bindings.unbind(args[1]);
+            save_config();
+        });
+        console.add_command("unbindall", "Unbind all keys.", [&](const game::Console::Args&) {
+            bindings.unbind_all();
+            save_config();
+        });
+        // The cheats (docs/UI.md#cheats; vampire.dll 0x100d27b0 to
+        // 0x100d3e30): sv_cheats (the engine's, 0) lets noclip, god,
+        // notarget, give, fov and impulse work; without it they do nothing
+        // and say nothing, as the original's. kill, buddha and giftxp need
+        // it not. Each is the player's, in a game.
+        console.add_cvar("sv_cheats", "0", "Allow cheats such as impulse 101");
+        auto cheats = [&]() {
+            const auto v = console.cvar("sv_cheats");
+            return v && std::atof(v->c_str()) != 0.0;
+        };
+        auto cheat_player = [&]() -> sim::Player* {
+            return session && !creating ? session->world().player() : nullptr;
+        };
+        console.add_command("noclip", "Toggle. Player becomes non-solid and flies.", [&](const game::Console::Args&) {
+            sim::Player* p = cheat_player();
+            if (!cheats() || !p) {
+                return;
+            }
+            const bool on = !p->noclip();
+            const bool found = p->set_noclip(session->world(), on);
+            std::cout << (on ? "noclip ON\n" : "noclip OFF\n");
+            if (!found) {
+                std::cout << "Can't find the world\n";
+            }
+        });
+        console.add_command("god", "Toggle. Player becomes invulnerable.", [&](const game::Console::Args&) {
+            if (sim::Player* p = cheat_player(); cheats() && p) {
+                p->god = !p->god;
+                std::cout << (p->god ? "godmode ON\n" : "godmode OFF\n");
+            }
+        });
+        console.add_command("notarget", "Toggle. Player becomes hidden to NPCs.", [&](const game::Console::Args&) {
+            if (sim::Player* p = cheat_player(); cheats() && p) {
+                p->notarget = !p->notarget;
+                std::cout << (p->notarget ? "notarget ON\n" : "notarget OFF\n");
+            }
+        });
+        console.add_command("buddha", "Toggle.  Player takes damage but won't die. (Shows red cross when health is zero)",
+                            [&](const game::Console::Args&) {
+                                if (sim::Player* p = cheat_player()) {
+                                    p->buddha = !p->buddha;
+                                    std::cout << (p->buddha ? "Buddha Mode on...\n" : "Buddha Mode off...\n");
+                                }
+                            });
+        console.add_command("kill", "kills the player", [&](const game::Console::Args&) {
+            if (sim::Player* p = cheat_player()) {
+                p->kill(session->world());
+            }
+        });
+        // giftxp N: the experience set to N (CVStatList_t::SetBase of
+        // Experience, 0x100d3dac), not added to it. OpenBL's: without N it
+        // says how, where the original sets it to 0.
+        console.add_command("giftxp", "Free XP for all!", [&](const game::Console::Args& args) {
+            sim::Player* p = cheat_player();
+            sim::Character* c = p ? p->character() : nullptr;
+            if (!c) {
+                return;
+            }
+            if (args.size() < 2) {
+                std::cout << "Usage:  giftxp <experience>\n";
+                return;
+            }
+            c->set("Experience", std::atoi(args[1].c_str()));
+        });
+        console.add_command("fov", "Change players FOV", [&](const game::Console::Args& args) {
+            if (!cheats() || !cheat_player()) {
+                return;
+            }
+            if (args.size() < 2) {
+                std::cout << "\"fov\" is \"" << fov_cheat << "\"\n";
+                return;
+            }
+            fov_cheat = std::atoi(args[1].c_str());
+            apply_settings();
+        });
+        // impulse: the cheats' impulses (CheatImpulseCommands, 0x10172e60).
+        // 101 (0x101731f8): 999 rounds of every ammunition, the guns, melee
+        // weapons and armour, a lockpick, the blood packs, $1000; quietly
+        // (gEvilImpulse101: no pickup sounds or notices).
+        console.add_command("impulse", "", [&](const game::Console::Args& args) {
+            sim::Player* p = cheat_player();
+            sim::Character* c = p ? p->character() : nullptr;
+            if (!cheats() || !c || args.size() < 2) {
+                return;
+            }
+            const int impulse = std::atoi(args[1].c_str());
+            if (impulse != 101) {
+                // Valve's own (76 a grunt, 106 and on the AI's node
+                // viewers...): OpenBL's message.
+                std::cout << "impulse " << impulse << ": not in OpenBL\n";
+                return;
+            }
+            const sim::Rules& rules = c->rules();
+            auto give_rounds = [&](std::string_view type, int rounds) {
+                // OpenBL keeps rounds by gun: each gun firing them.
+                for (const auto& [gun, def] : rules.item_defs) {
+                    if (formats::iequals(def.ammo_type, type)) {
+                        c->give_ammo(gun, rounds);
+                    }
+                }
+            };
+            for (const char* type : {"MediumRound", "AnacondaRound", "CrossbowBolt", "DesertEagle_Round",
+                                     "Glock_17cRound", "Ithica_M37Round", "Mac_10Round", "Remington_M_700Round",
+                                     "Steyr_AugRound", "Super_ShotgunRound", "UziRound", "FlameThrowerRound",
+                                     "ThirtyeightRound"}) {
+                give_rounds(type, 999);
+            }
+            for (const char* item : {"item_g_lockpick", "item_w_colt_anaconda", "item_w_deserteagle",
+                                     "item_w_ithaca_m_37", "item_w_mac_10", "item_w_supershotgun", "item_w_uzi",
+                                     "item_w_katana", "item_w_bush_hook", "item_w_tire_iron", "item_w_knife",
+                                     "item_w_baseball_bat", "item_w_sledgehammer", "item_a_hvy_cloth",
+                                     "item_a_lt_leather", "item_a_hvy_leather", "item_a_body_armor",
+                                     "item_g_bluebloodpack", "item_g_bloodpack", "item_g_eldervitaepack"}) {
+                if (rules.item_defs.count(item) && c->can_carry_one_more(item)) {
+                    ++c->items[item];
+                }
+            }
+            give_rounds("BloodRound", 2);
+            give_rounds("BlueBloodRound", 1);
+            p->input(session->world(), "MoneyAdd", "1000", p->id(), p->id());
+        });
+        // The player's items, by the scripts' GiveItem (OpenBL's: the
+        // original's give makes the entity at the player).
+        console.add_command("give", "Give item to player.", [&](const game::Console::Args& args) {
+            if (!cheats()) {
+                return; // As the original's (0x100d2b45).
+            }
+            if (args.size() < 2) {
+                std::cout << "Usage:  give <item>\n";
+                return;
+            }
+            if (!session || !session->world().player()) {
+                std::cout << "give: not in a game\n";
+                return;
+            }
+            std::string name;
+            for (const char c : args[1]) {
+                if (c != '"' && c != '\\') {
+                    name += c;
+                }
+            }
+            session->scripts().exec_console("__import__('vampire').FindPlayer().GiveItem(\"" + name + "\")");
+        });
+        console.add_command("createplayer", "Character creation.", [&](const game::Console::Args&) {
+            close_console();
+            open_creation();
+        });
+        console.add_command("thirdperson", "Switch to thirdperson camera.", [&](const game::Console::Args&) {
+            if (scene) {
+                scene->set_third_person(true);
+            }
+        });
+        console.add_command("firstperson", "Switch to firstperson camera.", [&](const game::Console::Args&) {
+            if (scene) {
+                scene->set_third_person(false);
+            }
+        });
+        // The options' cvars (config_text's names, the original's and
+        // OpenBL's own): read from the options and set through them, then
+        // applied and kept in config.cfg as the options menu's OK keeps them.
+        {
+            auto option_value = [&](const std::string& name) -> std::string {
+                std::istringstream text(game::config_text(bindings, settings));
+                std::string line;
+                while (std::getline(text, line)) {
+                    const game::Console::Args t = game::Console::tokenize(line);
+                    if (t.size() >= 2 && formats::iequals(t[0], name)) {
+                        return t[1];
+                    }
+                }
+                return {};
+            };
+            std::istringstream text(game::config_text(bindings, settings));
+            std::string line;
+            while (std::getline(text, line)) {
+                const game::Console::Args t = game::Console::tokenize(line);
+                if (t.size() < 2 || formats::iequals(t[0], "bind") || formats::iequals(t[0], "unbindall") ||
+                    console.has(t[0])) {
+                    continue;
+                }
+                const std::string name = t[0];
+                const bool screen = name.starts_with("screen_");
+                console.add_cvar(
+                    name, "", [option_value, name]() { return option_value(name); },
+                    [&, name, screen](const std::string& value) {
+                        const game::Settings before = settings;
+                        bindings.run(name + " \"" + value + "\"", &settings);
+                        if (screen) {
+                            const std::pair wanted{settings.screen_width, settings.screen_height};
+                            const auto it = std::find(sizes.begin(), sizes.end(), wanted);
+                            if (it == sizes.end()) {
+                                std::cout << name << ": " << wanted.first << " x " << wanted.second
+                                          << " is not one of the screen's sizes\n";
+                                settings = before;
+                                return;
+                            }
+                            settings.resolution = static_cast<int>(it - sizes.begin());
+                            apply_screen();
+                        }
+                        apply_settings();
+                        save_config();
+                    });
+            }
         }
         if (options.map || options.load) {
             if (options.load) {
@@ -13337,6 +13766,10 @@ int run(const Options& options) {
         float scene_clock = 0.0f; // Wall-clock seconds, stopped while paused.
         bool paused = false;
         bool looking = false;
+        // The console's start (-console, --console-line, --console-entry)
+        // done, and whether it was open the frame before.
+        bool console_started = false, console_was_open = false;
+        bool console_entry_typed = !options.console_entry || options.console_entry->empty();
         int frame = 0;
         // Sequence captures step the game by a frame of the sequence each
         // frame, so that movement and animation keep time with each other.
@@ -13421,6 +13854,78 @@ int run(const Options& options) {
             for (const float t : options.uses) {
                 if (run_time >= t && run_time - dt < t) {
                     held_input.press(platform::MouseButton::Right);
+                }
+            }
+
+            // The developer console (docs/UI.md#console): toggleconsole (`)
+            // opens it only with -console, -toconsole or -dev, as the
+            // original's, and -console opens it at the start. Open, it takes
+            // the keyboard; in the game the mouse too, and the game waits
+            // (no main menu behind it, as in the original); over the menu,
+            // the mouse works the menu outside it.
+            if (console_dialog && !console_started) {
+                console_started = true;
+                for (const std::string& line : options.console_lines) {
+                    console.submit(line);
+                }
+                if (options.console == 2) {
+                    console_dialog->open(session && !menu_open && !creating);
+                }
+            }
+            if (console_dialog && console_dialog->is_open()) {
+                const auto [ww, wh] = window.size();
+                ui::ConsoleDialog::Input ci;
+                ci.text = held_input.text();
+                if (!console_entry_typed) {
+                    ci.text = *options.console_entry + ci.text; // Until the window takes it (it waits for a drawn frame).
+                }
+                ci.keys = held_input.typed_names();
+                ci.shift = held_input.down("SHIFT");
+                ci.ctrl = held_input.down("CTRL");
+                ci.alt = held_input.down("ALT");
+                ci.x = held_input.mouse_x() * static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));
+                ci.y = held_input.mouse_y() * static_cast<float>(device->frame_height()) / static_cast<float>(std::max(wh, 1));
+                ci.pressed = held_input.pressed(platform::MouseButton::Left);
+                ci.down = held_input.down(platform::MouseButton::Left);
+                ci.wheel = held_input.wheel();
+                ci.clipboard = [&window] { return window.clipboard_text(); };
+                const bool over = console_dialog->contains(ci.x, ci.y) || console_dialog->dragging();
+                const ui::ConsoleDialog::Result result = console_dialog->update(ci, wall_clock);
+                console_entry_typed = console_entry_typed || !console_dialog->entry().empty();
+                for (const std::string& line : result.submitted) {
+                    console.submit(line);
+                }
+                // F1...F12 run their bindings while it is open (gameui.dll 0x10012d00).
+                for (const std::string& key : result.function_keys) {
+                    if (const std::string command = bindings.command(key); !command.empty()) {
+                        console.execute(command, game::Console::Source::Script);
+                    }
+                }
+                held_input = menu_open && !over ? held_input.without_keyboard() : platform::Input{};
+            } else if (console_dialog && options.console != 0 && command_pressed(held_input, "toggleconsole")) {
+                console_dialog->open(session && !menu_open && !creating);
+                held_input = {};
+            }
+            {
+                const bool open = console_dialog && console_dialog->is_open();
+                if (open && !console_was_open) {
+                    // Opening it closes the game's own windows (client.dll's
+                    // vconsole_notify 1).
+                    sheet_open = inventory_open = false;
+                    if (hotkeys_window && hotkeys_window->is_open()) {
+                        hotkeys_window->close();
+                        paused = false;
+                    }
+                }
+                if (open != console_was_open) {
+                    window.hold_text_input(open);
+                }
+                console_was_open = open;
+                // It pauses the game it opens over, until it closes.
+                if (open && session && !menu_open && !creating && !paused) {
+                    paused = console_paused = true;
+                } else if (!open && console_paused) {
+                    paused = console_paused = false;
                 }
             }
 
@@ -14336,7 +14841,8 @@ int run(const Options& options) {
             // the right button turns it.
             const bool travelling = (travel_map && travel_map->is_open()) || terminal;
             const bool screen_up = menu_open || creating || sheet_open || inventory_open || travelling ||
-                                   (hotkeys_window && hotkeys_window->is_open());
+                                   (hotkeys_window && hotkeys_window->is_open()) ||
+                                   (console_dialog && console_dialog->is_open());
             const bool hide_pointer = interactive && !screen_up && (scene->walking() || input.down(platform::MouseButton::Right));
             if (hide_pointer != looking) {
                 looking = hide_pointer;
@@ -15240,6 +15746,9 @@ int run(const Options& options) {
                 if (loading_screen && loading_screen->is_open()) {
                     loading_screen->draw(); // New Game's, over the menu.
                 }
+                if (console_dialog && console_dialog->is_open()) {
+                    console_dialog->draw(wall_clock); // Over the menu (docs/UI.md#console).
+                }
                 ui_renderer->draw(*cmd);
             } else if (creating && sheet) {
                 // Black, then the sheet once there is a character, then the
@@ -15296,6 +15805,9 @@ int run(const Options& options) {
                 }
                 if (wizard) {
                     wizard_screen->draw(*wizard);
+                }
+                if (console_dialog && console_dialog->is_open()) {
+                    console_dialog->draw(wall_clock);
                 }
                 ui_renderer->draw(*cmd);
             } else {
@@ -15672,6 +16184,14 @@ int run(const Options& options) {
                 }
                 dialogue_box->draw(box_opacity);
                 ui_later = true;
+            }
+            // The console over the game (and over no HUD, as under a shot).
+            if (console_dialog && console_dialog->is_open() && !(menu_open && menu_scene) && !(creating && sheet)) {
+                if (!ui_later) {
+                    ui_renderer->begin(device->frame_width(), device->frame_height(), menu_clock);
+                    ui_later = true;
+                }
+                console_dialog->draw(wall_clock);
             }
             {
                 // The rest of the frame, on the render thread.

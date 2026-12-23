@@ -206,6 +206,7 @@ bool Window::poll_events() {
     input_.wheel_ = 0;
     input_.text_.clear();
     input_.pressed_names_.clear();
+    input_.typed_names_.clear();
     fullscreen_toggled_ = false;
     bool keep_running = true;
     SDL_Event event;
@@ -226,6 +227,7 @@ bool Window::poll_events() {
             if (const char* name = key_name(event.key.scancode)) {
                 if (event.type == SDL_EVENT_KEY_DOWN) {
                     input_.name_down(name, !event.key.repeat);
+                    input_.typed_names_.emplace_back(name);
                 } else {
                     input_.name_up(name);
                 }
@@ -377,11 +379,31 @@ void Window::set_relative_mouse(bool enabled) {
 }
 
 void Window::set_text_input(bool enabled) {
+    enabled = enabled || text_input_held_;
+    if (enabled == text_input_ && enabled == SDL_TextInputActive(window_)) {
+        return;
+    }
+    text_input_ = enabled;
     if (enabled) {
         SDL_StartTextInput(window_);
     } else {
         SDL_StopTextInput(window_);
     }
+}
+
+void Window::hold_text_input(bool held) {
+    text_input_held_ = held;
+    set_text_input(held || text_input_);
+}
+
+std::string Window::clipboard_text() const {
+    char* text = SDL_GetClipboardText();
+    if (!text) {
+        return {};
+    }
+    std::string out(text);
+    SDL_free(text);
+    return out;
 }
 
 bool Window::set_clipboard_text(const std::string& text) {

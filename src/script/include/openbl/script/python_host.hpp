@@ -73,6 +73,10 @@ public:
     // Runs one statement as an interactive line (Py_single_input), as the
     // original runs a piece of a dialogue cell; false if it raised.
     bool exec_single(std::string_view source);
+    // A line typed into the console (engine.dll 0x200dab20): run as
+    // exec_single runs it, its traceback alone printed when it raises (no
+    // "Python error in" before it). False if it raised.
+    bool exec_console(std::string_view source);
     // Evaluates an expression in __main__: its str(), or nullopt if it raised.
     std::optional<std::string> eval(std::string_view expression);
     // Evaluates an expression for its truth (Python's), or nullopt if it raised.

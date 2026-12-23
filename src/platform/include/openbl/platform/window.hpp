@@ -51,6 +51,32 @@ public:
     bool down(std::string_view name) const;
     bool pressed(std::string_view name) const;
     const std::vector<std::string>& pressed_names() const { return pressed_names_; }
+    // Keys gone down since the previous poll and keys repeating as they are
+    // held, by name, in order: a text field's editing keys (Backspace, the
+    // arrows) repeat as typing does.
+    const std::vector<std::string>& typed_names() const { return typed_names_; }
+    // This input without its keyboard (keys, names, text); the mouse kept.
+    Input without_keyboard() const {
+        Input out;
+        out.buttons_ = buttons_;
+        out.buttons_pressed_ = buttons_pressed_;
+        out.mouse_dx_ = mouse_dx_;
+        out.mouse_dy_ = mouse_dy_;
+        out.wheel_ = wheel_;
+        out.mouse_x_ = mouse_x_;
+        out.mouse_y_ = mouse_y_;
+        for (const std::string& n : pressed_names_) {
+            if (n.rfind("MOUSE", 0) == 0 || n.rfind("MWHEEL", 0) == 0) {
+                out.pressed_names_.push_back(n);
+            }
+        }
+        for (const std::string& n : down_names_) {
+            if (n.rfind("MOUSE", 0) == 0) {
+                out.down_names_.push_back(n);
+            }
+        }
+        return out;
+    }
     static std::string_view name_of(Key k);
     static std::string_view name_of(MouseButton b);
     // Holds a key down as if it were (scripted runs).
@@ -86,7 +112,7 @@ private:
     friend class Window;
     void name_down(std::string_view name, bool pressed);
     void name_up(std::string_view name);
-    std::vector<std::string> down_names_, pressed_names_;
+    std::vector<std::string> down_names_, pressed_names_, typed_names_;
     std::array<bool, static_cast<std::size_t>(Key::Count)> keys_{};
     std::array<bool, static_cast<std::size_t>(Key::Count)> pressed_{};
     std::array<bool, static_cast<std::size_t>(MouseButton::Count)> buttons_{};
@@ -143,6 +169,11 @@ public:
     void set_relative_mouse(bool enabled);
     // Typing into a field: Input::text() gets what is typed.
     void set_text_input(bool enabled);
+    // While held, text input stays on whatever set_text_input asks (the
+    // console, over screens that turn it off each frame).
+    void hold_text_input(bool held);
+    // The system clipboard's text (UTF-8); empty if none.
+    std::string clipboard_text() const;
     // Puts UTF-8 text on the system clipboard. Returns false on failure.
     bool set_clipboard_text(const std::string& text);
 
@@ -155,6 +186,7 @@ private:
     SDL_Window* window_ = nullptr;
     Input input_;
     bool fullscreen_toggled_ = false;
+    bool text_input_ = false, text_input_held_ = false;
 };
 
 } // namespace openbl::platform

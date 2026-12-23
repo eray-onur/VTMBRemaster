@@ -282,6 +282,35 @@ public:
     bool dead() const;
     // MakePlayerUnkillable (the tutorial): damage stops short of death.
     bool unkillable = false;
+
+    // The console's cheats (docs/UI.md#cheats). They are kept in saves and
+    // through level changes, as the original keeps the player's flags and
+    // move type.
+    //
+    // god (FL_GODMODE): CBasePlayer::OnTakeDamage (vampire.dll 0x1016307e)
+    // takes nothing, before anything else of the blow (no fade, no feed broken).
+    bool god = false;
+    // buddha (m_debugOverlays' OVERLAY_BUDDHA_MODE; 0x10163164): a blow that
+    // would leave no health leaves one point and does nothing more.
+    bool buddha = false;
+    // notarget (FL_NOTARGET): NPCs do not see the player (CBaseEntity::FVisible,
+    // 0x100a7017; the senses' check, 0x1030fa27) nor hear its footsteps (0x1016b4b8).
+    bool notarget = false;
+    // noclip (MOVETYPE_NOCLIP): the player flies through everything, still
+    // touching triggers (CGameMovement::FullNoClipMove, 0x10122190).
+    // Turning it off moves it out of anything solid it is in (the noclip
+    // command, 0x100d36db): along the view's forward, right, -right, up,
+    // -up and -forward in turn, a unit at a time for up to 100, each try
+    // going on from where the last stopped; where none finds room, it goes
+    // back where it was and this returns false ("Can't find the world").
+    bool noclip() const { return noclip_; }
+    bool set_noclip(World& world, bool on);
+    static constexpr float kNoclipSpeed = 2000.0f;     // sv_noclipspeed.
+    static constexpr float kNoclipAccelerate = 15.0f;  // sv_noclipaccelerate.
+    // kill (CBasePlayer::CommitSuicide, 0x10170d60): health gone and
+    // Event_Killed at once, god or buddha or not; false (nothing done)
+    // within 5 seconds of the last.
+    bool kill(World& world);
     // Disciplines' sounds (stats.txt's Snd_ActivateUI, Snd_MaintainUI,
     // Snd_DeactivateUI): played as powers start, last and end (the world calls it each tick).
     void discipline_sounds(World& world);
@@ -430,6 +459,7 @@ private:
     void categorize_moving(World& world);
     void check_water(World& world);                                // The water level and its material.
     void swim(World& world, const UserCommand& cmd, float dt);     // Waist-deep or more.
+    void noclip_move(const UserCommand& cmd, float dt);            // noclip's flight.
     bool ladder_move(World& world, const UserCommand& cmd, float dt); // True while a ladder has the controls.
     void check_water_jump(World& world, const UserCommand& cmd);      // Waist-deep against an edge: out it goes.
     void slide(World& world, float dt); // TryPlayerMove: move, clipping velocity against what it hits.
@@ -444,6 +474,7 @@ private:
     void damage_fade(World& world);
     // A blow landed: a feed under way, not on a rat, ends (OnTakeDamage).
     void struck_while_feeding(World& world);
+    bool buddha_spares(float amount); // buddha: true if the blow is to leave one point instead.
     // Footsteps, as vampire.dll's step sound update times and voices them.
     void step_sounds(World& world, const UserCommand& cmd, float dt);
     // One step on a surface: the other foot's file, at that volume.
@@ -492,6 +523,8 @@ private:
     // m_flFallVelocity (+0x1ee8): the downward speed at the start of each
     // move off the ground, which a landing is reckoned by; 0 on the ground.
     float fall_speed_ = 0;
+    bool noclip_ = false;
+    double next_suicide_ = 0; // m_fNextSuicideTime.
     bool popped_ = false; // Off the ground rising, not by a jump.
     std::int32_t ground_texinfo_ = -1; // What the player stands on.
     EntityId ground_entity_ = kNoEntity;

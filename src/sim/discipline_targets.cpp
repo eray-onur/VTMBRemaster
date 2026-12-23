@@ -109,7 +109,7 @@ TargetKind target_kind(World& world, EntityId id) {
         kind.critter = true;
         kind.player = true;
         kind.supernatural = true; // Kindred.
-        kind.invulnerable = player->unkillable;
+        kind.invulnerable = player->unkillable || player->god; // FL_GODMODE (0x101dabfb); OpenBL's: MakePlayerUnkillable too.
         return kind;
     }
     const Entity* e = world.entity(id);

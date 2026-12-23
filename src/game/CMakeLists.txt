@@ -7,6 +7,7 @@ add_library(openbl_game
     break_shards.cpp
     damage_floaters.cpp
     camera.cpp
+    console.cpp
     conversation_body.cpp
     dialogue.cpp
     eye_gaze.cpp

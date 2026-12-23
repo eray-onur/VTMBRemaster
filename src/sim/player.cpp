@@ -93,6 +93,13 @@ void Player::save_state(formats::KvNode& out) const {
         formats::add_value(out, "stance_time", std::to_string(duck_time_));
     }
     formats::add_value(out, "unkillable", unkillable ? "1" : "0");
+    // The cheats (only those on, so saves without them read the same).
+    for (const auto& [name, on] : {std::pair{"god", god}, std::pair{"buddha", buddha},
+                                   std::pair{"notarget", notarget}, std::pair{"noclip", noclip_}}) {
+        if (on) {
+            formats::add_value(out, name, "1");
+        }
+    }
     if (immobile) {
         formats::add_value(out, "immobile", "1"); // (m_bIsImmobilized is saved.)
     }
@@ -114,6 +121,10 @@ void Player::load_state(World& world, const formats::KvNode& in) {
                                  : spline(std::min(duck_time_ / kTimeToDuck, 1.0f));
     duck_held_ = false;
     unkillable = formats::value_of(in, "unkillable") == "1";
+    god = formats::value_of(in, "god") == "1";
+    buddha = formats::value_of(in, "buddha") == "1";
+    notarget = formats::value_of(in, "notarget") == "1";
+    noclip_ = formats::value_of(in, "noclip") == "1";
     immobile = formats::value_of(in, "immobile") == "1";
     if (const formats::KvNode* c = formats::block_of(in, "character"); c && character_) {
         character_->load_state(*c);
@@ -837,6 +848,17 @@ void Player::move(World& world, const UserCommand& given, float dt) {
     dt = std::min(dt, 0.1f);
     facing_ = cmd.yaw;
     view_pitch_ = cmd.pitch;
+    if (noclip_) {
+        // Flying (PlayerMove: MOVETYPE_NOCLIP takes FullNoClipMove alone),
+        // touching what it passes through (PhysicsTouchTriggers).
+        noclip_move(cmd, dt);
+        on_ground_ = jumping_ = jump_sustain_ = false;
+        fall_speed_ = 0;
+        ground_entity_ = kNoEntity;
+        ground_texinfo_ = -1;
+        world.update_touches();
+        return;
+    }
     update_paces(world);
     const MoveSettings& s = settings;
 
@@ -1141,13 +1163,16 @@ bool Player::dead() const {
 
 int Player::hurt(World& world, float amount, int bits, EntityId attacker) {
     Character* c = character();
-    if (!c || dead()) {
-        return 0;
+    if (!c || dead() || god) {
+        return 0; // god: OnTakeDamage returns first (0x1016307e).
     }
     if (amount > 0) {
         world.note_struck(id());
         world.note_damage({id(), amount, bits, attacker});
         struck_while_feeding(world);
+    }
+    if (buddha_spares(amount)) {
+        return 0;
     }
     const int taken = sim::take_damage(*c, amount, bits, unkillable);
     if (amount > 0) {
@@ -1160,7 +1185,7 @@ int Player::hurt(World& world, float amount, int bits, EntityId attacker) {
 
 int Player::hurt(World& world, const DiceDamage& damage, EntityId attacker) {
     Character* c = character();
-    if (!c || dead()) {
+    if (!c || dead() || god) {
         return 0;
     }
     // The dice's points go on as plain damage (OnTakeDamage_Alive), with the
@@ -1174,6 +1199,11 @@ int Player::hurt(World& world, const DiceDamage& damage, EntityId attacker) {
     if (points > 0) {
         world.note_damage({id(), static_cast<float>(points), damage.bits, attacker});
     }
+    // buddha after the dice (OpenBL's: the original compares the blow's
+    // amount as OnTakeDamage has it, before OnTakeDamage_Alive rolls).
+    if (buddha_spares(static_cast<float>(points))) {
+        return 0;
+    }
     const int taken = points > 0 ? sim::take_damage(*c, static_cast<float>(points), damage.bits, unkillable) : 0;
     if (points > 0) {
         damage_fade(world);
@@ -1181,6 +1211,123 @@ int Player::hurt(World& world, const DiceDamage& damage, EntityId attacker) {
     hurt_events(world, taken);
     world.frenzy().on_damage(world, taken, damage.bits);
     return taken;
+}
+
+bool Player::buddha_spares(float amount) {
+    // OnTakeDamage (0x10163164): health less the blow at 0 or under leaves
+    // one point (m_iHealth 1) and returns, nothing taken.
+    Character* c = character();
+    if (!buddha || !c || !(amount > 0) || static_cast<float>(hit_points(*c)) - amount > 0.0f) {
+        return false;
+    }
+    const int max = c->current("Max_Health");
+    if (c->current("Health") < max - 1) {
+        c->set("Health", max - 1);
+        c->set("Health_Aggravated_Dmg", std::min(c->current("Health_Aggravated_Dmg"), max - 1));
+    }
+    return true;
+}
+
+void Player::noclip_move(const UserCommand& cmd, float dt) {
+    // FullNoClipMove (0x10122190) with sv_noclipspeed and
+    // sv_noclipaccelerate: the command's moves as the client makes them
+    // (cl_forwardspeed, cl_backspeed and cl_sidespeed 400, cl_upspeed 320),
+    // which CheckParameters leaves whole for noclip (0x1011f168), along the
+    // view, forward by its pitch too.
+    const float yaw = cmd.yaw * 3.14159265f / 180.0f, pitch = cmd.pitch * 3.14159265f / 180.0f;
+    const Vec3 forward{std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), -std::sin(pitch)};
+    const Vec3 right{std::sin(yaw), -std::cos(yaw), 0};
+    const float fmove = cmd.forward * 400.0f, smove = cmd.side * 400.0f;
+    Vec3 wish{forward[0] * fmove + right[0] * smove, forward[1] * fmove + right[1] * smove,
+              forward[2] * fmove + cmd.up * 320.0f};
+    float wish_speed = std::sqrt(dot(wish, wish));
+    const Vec3 dir = wish_speed > 0 ? Vec3{wish[0] / wish_speed, wish[1] / wish_speed, wish[2] / wish_speed} : Vec3{};
+    wish_speed = std::min(wish_speed, kNoclipSpeed);
+    // Accelerate, then a friction that bleeds at least a quarter of the
+    // top speed's worth; under a unit a second it stops where it is.
+    const float add = wish_speed - dot(velocity_, dir);
+    if (add > 0) {
+        const float gain = std::min(kNoclipAccelerate * dt * wish_speed, add);
+        for (int k = 0; k < 3; ++k) {
+            velocity_[k] += gain * dir[k];
+        }
+    }
+    const float speed = std::sqrt(dot(velocity_, velocity_));
+    if (speed < 1.0f) {
+        velocity_ = {};
+        return;
+    }
+    const float control = std::max(speed, kNoclipSpeed * 0.25f);
+    const float scale = std::max(speed - control * settings.friction * dt, 0.0f) / speed;
+    for (int k = 0; k < 3; ++k) {
+        velocity_[k] *= scale;
+        feet_[k] += velocity_[k] * dt;
+    }
+}
+
+bool Player::set_noclip(World& world, bool on) {
+    if (on == noclip_) {
+        return true;
+    }
+    noclip_ = on;
+    velocity_ = {};
+    if (on) {
+        crouched_ = ducking_ = false; // OpenBL's: it flies standing.
+        duck_fraction_ = 0;
+        return true;
+    }
+    const auto room_here = [&] {
+        return !world.trace(feet_, feet_, mins(), maxs(), contents::PlayerSolid, id(), carried(world)).start_solid;
+    };
+    bool found = room_here();
+    if (!found) {
+        const float yaw = facing_ * 3.14159265f / 180.0f, pitch = view_pitch_ * 3.14159265f / 180.0f;
+        const Vec3 forward{std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), -std::sin(pitch)};
+        const Vec3 right{std::sin(yaw), -std::cos(yaw), 0};
+        const Vec3 up{std::sin(pitch) * std::cos(yaw), std::sin(pitch) * std::sin(yaw), std::cos(pitch)};
+        const Vec3 start = feet_;
+        Vec3 place = start;
+        const std::pair<const Vec3*, float> tries[] = {{&forward, 1.0f}, {&right, 1.0f}, {&right, -1.0f},
+                                                       {&up, 1.0f},      {&up, -1.0f},   {&forward, -1.0f}};
+        for (const auto& [dir, step] : tries) {
+            for (int i = 0; i < 100 && !found; ++i) {
+                for (int k = 0; k < 3; ++k) {
+                    feet_[k] += step * (*dir)[k];
+                }
+                if (room_here()) {
+                    found = true;
+                    place = feet_;
+                }
+            }
+            if (found) {
+                break;
+            }
+        }
+        feet_ = place;
+    }
+    categorize(world);
+    return found;
+}
+
+bool Player::kill(World& world) {
+    Character* c = character();
+    if (!c || dead() || world.time() < next_suicide_) {
+        return false;
+    }
+    next_suicide_ = world.time() + 5.0;
+    // m_iHealth 0 and Event_Killed (10 points of DMG_NEVERGIB from the
+    // player itself), with no OnTakeDamage between: god, buddha and
+    // MakePlayerUnkillable do not stop it.
+    c->set("Health", c->current("Max_Health"));
+    for (const EntityId e : world.find_by_class("events_player")) {
+        world.entity(e)->fire_output(world, "OnPlayerKilled", id());
+    }
+    if (wolf_morph_start_ >= 0) {
+        wolf_morph_start_ = -1;
+        wolf_body_ = wolf_ = wolf_want_;
+    }
+    world.burn_body(id(), *c);
+    return true;
 }
 
 void Player::struck_while_feeding(World& world) {

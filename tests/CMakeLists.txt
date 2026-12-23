@@ -32,6 +32,7 @@ add_executable(openbl_tests
     test_glass.cpp
     test_bach.cpp
     test_chang.cpp
+    test_cheats.cpp
     test_scripted.cpp
     test_eye_gaze.cpp
     test_discipline_targets.cpp
@@ -68,6 +69,7 @@ add_executable(openbl_tests
     test_npc_fires.cpp
     test_npc_comfort.cpp
     test_copy_props.cpp
+    test_console.cpp
     test_zombies.cpp
     test_ghoul_crouchers.cpp
     test_ming_xiao.cpp

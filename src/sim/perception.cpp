@@ -472,7 +472,9 @@ void Perception::update_player(World& world, double seconds) {
     const formats::Vec3& v = p->velocity();
     const float speed = length(v);
     const bool airborne = !p->on_ground();
-    if (airborne && p->jumping()) {
+    if (p->notarget) {
+        // notarget: none of its movement's noise (0x1016b4b8 returns first).
+    } else if (airborne && p->jumping()) {
         type = NoiseType::PlayerJump;
     } else if (!airborne && was_airborne_) {
         type = NoiseType::PlayerLandSoft;
@@ -813,8 +815,8 @@ const NpcSenses& Perception::senses_of(World& world, EntityId npc) {
 
 bool Perception::sees_player(World& world, EntityId npc, bool line_of_sight) {
     Player* p = world.player();
-    if (!p || p->dead() || !world.rules() || (!alive_npc(world, npc) && !looking_camera(world, npc))) {
-        return false;
+    if (!p || p->dead() || p->notarget || !world.rules() || (!alive_npc(world, npc) && !looking_camera(world, npc))) {
+        return false; // notarget: FVisible (0x100a7017) and the senses (0x1030fa27) pass the player by.
     }
     const Entity& e = *world.entity(npc);
     const NpcSenses& s = senses_of(world, npc);

@@ -1849,6 +1849,24 @@ bool PythonHost::exec_single(std::string_view source) {
     return true;
 }
 
+bool PythonHost::exec_console(std::string_view source) {
+    ++impl_->stats.statements;
+    PyObject* result =
+        PyRun_String(cs(unix_lines(source).c_str()), Py_single_input, impl_->main_dict, impl_->main_dict);
+    if (!result) {
+        ++impl_->stats.errors;
+        if (PyErr_ExceptionMatches(PyExc_SystemExit)) {
+            PyErr_Clear(); // PyErr_Print would end the process.
+            impl_->write("SystemExit ignored\n");
+        } else {
+            PyErr_Print();
+        }
+        return false;
+    }
+    Py_DECREF(result);
+    return true;
+}
+
 std::optional<std::string> PythonHost::eval(std::string_view expression) {
     ++impl_->stats.statements;
     const std::string code(expression);

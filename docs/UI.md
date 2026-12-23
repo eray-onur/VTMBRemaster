@@ -411,6 +411,82 @@ The in-game menu's Save Game opens `gameui.dll`'s `CSaveGameDialog`, laid out by
 
 **The scroll bar.** vgui's `ScrollBarSlider`: the track between the arrows in `ControlDarkBG` (40 30 21), and a thumb in `ControlBG` (57 47 37) with the sunken box's edges. Its length is the track's times the rows shown over all the rows, never less than the bar's width, and its place follows the first row shown; there is none while every row is shown. Footage of the original shows 10 of 12 rows with a thumb filling 0.82 of its track; the rule gives 0.83. A click on the track above or below the thumb scrolls a page of rows. Dragging the thumb scrolls to the row nearest it. (The loading screen: [scripting/travel.md](scripting/travel.md#the-loading-screen).)
 
+## Console
+
+The developer console (code: `openbl/game/console.hpp` for the commands and cvars, `openbl/ui/console_dialog.hpp` for the window). The original's is `CGameConsoleDialog` in gameui.dll, a VGUI frame in TrackerScheme's colours. The layout and colours below come from the disassembly and from captures of the GOG original at 1280×720.
+
+**Opening it.** `toggleconsole` (bound to `` ` `` in `cfg/default.cfg`) works only when the game was started with `-console`, `-toconsole` or `-dev`, as in the original (engine.dll sets the flag at `0x2008ec20`). `-console` and `-toconsole` also open it at the start. `-dev` sets `developer 1`. Typing `` ` `` or `~` in the entry, or pressing Escape, closes it. Opened in a game, it pauses the game until it closes, and the main menu does not show behind it (`ShowConsole`; captured). It also closes the character sheet, the inventory and the hotkeys window (client.dll's `vconsole_notify 1`). Over the main menu, the mouse still works the menu outside the console. The viewer's `--console-line LINE` submits a line at the start, as if typed, and `--console-entry TEXT` leaves text typed in the entry.
+
+**Layout** (`CGameConsole::Initialize` `0x10003c40`, `PerformLayout` `0x10012e40`; W×H is the screen):
+
+- **Frame:** off = W/1024·40, at (off, off). Its size is min(560·W/1024, W−2·off) × min(400·H/768, H−2·off), so 700×375 at (50, 50) at 1280×720.
+- **History:** inset = W/1024·8 and topH = H/768·28. The history sits at (inset, inset+topH). It is the frame's width less 2·inset wide, and the frame's height less 2·(W/1024·4 + inset), topH and the entry's height high.
+- **Entry and Submit:** the entry is H/768·24 high, with W/1024·4 inside the frame's bottom. Submit (`#GameUI_Submit`) is W/1024·64 wide, at the right.
+- **Completion list:** under the entry, at (frame x + inset, frame y + entry y + H/768·32).
+- **Chrome:** the frame is sunken (`BorderDark` 40 30 21 above and left, `BorderBright` 145 128 128 below and right) on 57 47 37. The history and the entry are sunken on 32 32 32. The icon (`hud/Vamp_Icon1`) is at (8, 7), with the title "Console" in white beside it. The close button (Marlett) is 18×18 and raised. The minimize button shows only over the menu.
+- **Scroll bar:** 17 wide, with raised arrow buttons.
+- **Text:** the history is in `DefaultVerySmall` (Tahoma 12 at 720). The title, entry, Submit and list are in `Default` (Tahoma 16, weight 500). Printed text is the frame's foreground (216 222 211). Developer messages are `BrightControlText` (177 167 98) and show only while `developer` is set.
+- **Completion rows:** 22 high, `DimBaseText` (150 159 142) on `ControlBG`, at most 7. The 7th reads `...` when there are more.
+
+OpenBL measured these parts at 720 lines and scales them with the screen's height (OpenBL's).
+
+**Typing** (`0x10012c40` and on):
+
+- **Enter** prints `] line`, runs it, clears the entry and keeps the line in the history. The history holds the last 100 lines, and a line typed again moves to the end.
+- **Tab, Shift+Tab and the up and down arrows** step through the completion list: commands and cvars starting with what is typed, sorted by name. Cvars show as `name "value"`. With the entry empty, the list is the history.
+- **A space after a partial name** completes it to the first match, as in the original (`0x100129cd`). OpenBL's change: not when the word typed is already a whole name, so `print ` stays `print ` instead of becoming `print_client_viewmodel_info`.
+- **F1 to F12** run their bindings while the console is open.
+- **Page Up and Page Down** scroll the history (OpenBL's). So does the wheel, three rows at a time.
+
+**Running a line** (`Cmd_ExecuteString`, engine.dll `0x2002e9f0`):
+
+- **Splitting:** the line splits at `;` outside quotes. Each part is tried as an alias, then a command, then a cvar.
+- **Cvars:** a cvar with an argument is set. Without one it prints `"name" = "value"`.
+- **Python:** anything else typed is run as Python in `__main__` (`PyRun_ConsoleString`, single-input mode, `0x200dab20`), so `1+2` prints `3`. A failing line prints its traceback (`File "<string>", line 1, in ?`), and the console never says "Unknown command" (captured).
+- **Script lines:** a line a script runs (`ccmd`) that names nothing OpenBL has is only reported, not run as Python (OpenBL's).
+- **Output:** what the viewer and the scripts write to standard output also shows in the console.
+
+**Commands:**
+
+- **The console's own:** `echo`, `clear`, `help`, `find` (`find showpos` prints the matches with their help, as captured), `cmdlist`, `cvarlist`, `alias`, `exec` (`cfg/NAME.cfg`), `incrementvar` and `developer`.
+- **The game's:** `map NAME` (it closes the console; a missing map prints `map load failed: NAME not found or invalid`), `maps [PREFIX]` (OpenBL's list), `save NAME` and `load NAME`, `disconnect`, `quit` and `exit`, `bind`, `unbind` and `unbindall` (kept in the user's `config.cfg`), `createplayer`, and `thirdperson` and `firstperson`. `save` and `load` use OpenBL's own saves in the user folder (`save quick` is F9's), and `load` also takes the game's `.sav` files from the save folder.
+- **`give ITEM`:** a cheat (below). It runs the scripts' `GiveItem` on the player (OpenBL's). The original's `give` makes the entity at the player (`GiveNamedItem`) and selects it.
+- **Option cvars:** the options' cvars as `config.cfg` names them (`sensitivity`, `volume`, `fov`, `screen_width`...), the original's and OpenBL's own. Setting one applies it and keeps it in `config.cfg`, as the options menu's OK does.
+
+Not yet: the engine's other cvars and commands (`cl_showpos`, `fps_max`...). Output written with `printf` and not through the C++ streams does not reach the console.
+
+### Cheats
+
+The original's are vampire.dll's commands (registered from `0x100d2810` to `0x100d3e20`; code: `sim::Player`'s `god`, `buddha`, `notarget`, `set_noclip` and `kill`). `sv_cheats` is the engine's cvar, 0 by default ("Allow cheats such as impulse 101"). While it is 0, the cheats below that need it do nothing and print nothing. The engine has no message for them, and each command checks the cvar itself (`noclip`, `god` and `notarget` are also registered with the cheat flag, 0x4000). Each works on the player, in a game.
+
+**Needing `sv_cheats 1`:**
+
+- **`noclip`** (`0x100d35f0`) prints `noclip ON` or `noclip OFF`. The player flies through everything and still touches triggers. The flight is `CGameMovement::FullNoClipMove` (`0x10122190`):
+  - The keys give the client's moves: 400 units a second forward, back and to the side (`cl_forwardspeed`, `cl_backspeed`, `cl_sidespeed`), 320 up (`cl_upspeed`). `CheckParameters` does not hold them to the player's pace (`0x1011f168`).
+  - The player goes where the view points, up to `sv_noclipspeed` 2000. It accelerates at `sv_noclipaccelerate` 15. The friction (`sv_friction` 4) bleeds at least a quarter of 2000's worth a second, and the player stops under a unit a second. At 60 frames a second a held key gives 366.7 units a second.
+  - Turning it off in something solid moves the player out. It tries the view's forward, right, left, up, down and back in turn, a unit at a time for up to 100. Each try goes on from where the last one stopped. Where none finds room, the player goes back to where it was and the console prints `Can't find the world`.
+  - The view is black outside the map (OpenBL's).
+- **`god`** (`0x100d3a50`) prints `godmode ON` or `godmode OFF`. The player's `OnTakeDamage` returns before anything else (`0x1016307e`), so there is no damage, no fade, and no feed broken. Disciplines count the player as `Invulnerable` (`0x101dabfb`).
+- **`notarget`** (`0x100d3bc0`) prints `notarget ON` or `notarget OFF`. NPCs don't see the player (`FVisible`, `0x100a7017`; the senses' check, `0x1030fa27`), and its movement makes no noise for them (`0x1016b4b8`). They still hear its gunshots.
+- **`give ITEM`** (`0x100d2b30`): see above.
+- **`fov N`** (`0x100d2d80`) sets the player's field of view (`m_iFOV`; 0 means the options'). Without N it prints `"fov" is "N"`.
+- **`impulse 101`** (`CheatImpulseCommands`, `0x101731f8`) gives, quietly:
+  - 999 rounds of each of the 13 ammunition types, to what each gun can carry (OpenBL keeps rounds by gun, so each gun firing a type gets them);
+  - the lockpick, the Anaconda, the Desert Eagle, the Ithaca, the Mac-10, the super shotgun and the Uzi;
+  - the katana, the bush hook, the tire iron, the knife, the baseball bat and the sledgehammer;
+  - the four armours, and a blood pack, a blue blood pack and an elder vitae pack;
+  - $1000.
+- **Other impulses:** the original's are Valve's debugging tools (76 makes a test grunt, 106 and on are the AI's node viewers). OpenBL prints `impulse N: not in OpenBL` for them.
+
+**Working without `sv_cheats`:**
+
+- **`buddha`** (`0x100d2880`) prints `Buddha Mode on...` or `Buddha Mode off...`. A blow that would leave the player at no health (health less damage at 0 or under, `0x10163164`) leaves 1 point and does nothing more. The original compares the blow's amount before the dice of its damage are rolled; OpenBL compares the points rolled. The original's red cross drawn at the player's eye at 1 point is a debug overlay, and OpenBL leaves it out.
+- **`kill`** (`CommitSuicide`, `0x10170d60`): health is gone and the player is killed at once, without `OnTakeDamage`. So god, buddha and `MakePlayerUnkillable` don't stop it. It works once every 5 seconds.
+- **`giftxp N`** (`0x100d3d20`) sets the experience to N (`CVStatList_t::SetBase` of Experience). It does not add N. Without N the original sets it to 0; OpenBL prints how to use it instead.
+
+god, buddha, notarget and noclip are kept in saves and through level changes, as the original keeps the player's flags and move type.
+
+
 ## Options
 
 The main menu's Options opens `gameui.dll`'s `COptionsDialog` over it: a tab per page, each laid out by its `resource/OptionsSub*.res`, and OK (keep what was changed) and Cancel (or Escape: drop it). Code: `openbl/ui/options_dialog.hpp`, the settings in `openbl/game/options.hpp` with the original's defaults (`cfg/default.cfg`). `--options PAGE` opens it at start (`keyboard`, `mouse`, `audio`, `video`, `visual`, `gameplay`).
