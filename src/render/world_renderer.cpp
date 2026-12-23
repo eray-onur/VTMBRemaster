@@ -1,5 +1,7 @@
 #include "openbl/render/world_renderer.hpp"
 
+#include "openbl/render/lamp_shadows.hpp"
+
 #include "half.hpp"
 #include "openbl/core/jobs.hpp"
 
@@ -965,7 +967,9 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
                      {7, rhi::Format::R32_Float, 52},
                      {8, rhi::Format::RGB32_Float, 56},
                      {9, rhi::Format::RGB32_Float, 68}};
-    pd.texture_count = 7; // Base, second base, lightmap, envmap (cube), envmap mask, bump map, detail.
+    // Base, second base, lightmap, envmap (cube), envmap mask, bump map,
+    // detail, then the lamp shadows' depth maps (OpenBL's).
+    pd.texture_count = 7 + kLampShadowMaps;
     pd.push_constant_size = sizeof(PushConstants);
     pd.shader_data = true;
     pd.front_counter_clockwise = kFrontCounterClockwise;
@@ -1003,6 +1007,9 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
     const std::span<const std::byte> black_mip = std::as_bytes(std::span(black));
     black_ = device.create_texture({1, 1, 1, rhi::Format::RGBA8_UNorm}, std::span(&black_mip, 1));
     black_cube_ = materials.black_cube();
+    for (auto& map : lamp_shadow_maps_) {
+        map = device.create_render_target(LampShadows::kSize, LampShadows::kSize, 1, true);
+    }
 
     // Materials without an environment map bind stand-ins (the shader skips them).
     auto envmap_or = [&](const RenderMaterial& m) { return m.envmap ? m.envmap : materials.black_cube(); };
@@ -1015,16 +1022,16 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
             const RenderMaterial& m = *batch.material;
             const rhi::Texture* base =
                 batch.monitor >= 0 ? &monitors_[static_cast<std::size_t>(batch.monitor)].target->texture() : m.base;
-            const rhi::Texture* textures[] = {base,         m.base2,    lightmap_.get(), envmap_or(m),
-                                              mask_or(m),   bump_or(m), detail_or(m)};
+            const auto textures = with_lamp_maps({base, m.base2, lightmap_.get(), envmap_or(m), mask_or(m),
+                                                  bump_or(m), detail_or(m)});
             batch.bind_group = device.create_bind_group(*pipelines_[0][0], *sampler_, textures);
             if (batch.monitor >= 0) {
                 continue; // The picture is the render target, not texture frames.
             }
             for (const rhi::Texture* frame : m.base_frames) {
-                const rhi::Texture* frame_textures[] = {frame, (m.blend_layers || m.multiply_layers) ? m.base2 : frame,
-                                                        lightmap_.get(), envmap_or(m), mask_or(m), bump_or(m),
-                                                        detail_or(m)};
+                const auto frame_textures =
+                    with_lamp_maps({frame, (m.blend_layers || m.multiply_layers) ? m.base2 : frame, lightmap_.get(),
+                                    envmap_or(m), mask_or(m), bump_or(m), detail_or(m)});
                 batch.frame_bind_groups.push_back(device.create_bind_group(*pipelines_[0][0], *sampler_, frame_textures));
             }
         }
@@ -1034,9 +1041,9 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
     clamped.address = rhi::AddressMode::Clamp;
     decal_sampler_ = device.create_sampler(clamped);
     for (Batch& batch : decals_) {
-        const rhi::Texture* textures[] = {batch.material->base, batch.material->base2, lightmap_.get(),
-                                          envmap_or(*batch.material), mask_or(*batch.material),
-                                          bump_or(*batch.material), detail_or(*batch.material)};
+        const auto textures = with_lamp_maps({batch.material->base, batch.material->base2, lightmap_.get(),
+                                              envmap_or(*batch.material), mask_or(*batch.material),
+                                              bump_or(*batch.material), detail_or(*batch.material)});
         batch.bind_group = device.create_bind_group(*decal_pipelines_[0], *decal_sampler_, textures);
     }
 
@@ -1232,13 +1239,9 @@ void WorldRenderer::draw_broken_glass(rhi::CommandList& cmd, BrokenGlass& glass)
         if (!group) {
             // The piece's texture is the base and the envmap's mask (the
             // shader's t0 in both); the crack texture is the detail.
-            const rhi::Texture* textures[] = {draw.piece->base,
-                                              draw.piece->base,
-                                              lightmap_.get(),
-                                              envmap ? envmap : ms.black_cube(),
-                                              draw.piece->base,
-                                              ms.white(),
-                                              crack.detail ? crack.detail : ms.white()};
+            const auto textures = with_lamp_maps({draw.piece->base, draw.piece->base, lightmap_.get(),
+                                                  envmap ? envmap : ms.black_cube(), draw.piece->base, ms.white(),
+                                                  crack.detail ? crack.detail : ms.white()});
             group = device_.create_bind_group(pipeline, *sampler_, textures);
         }
         PushConstants pc{};
@@ -1258,6 +1261,25 @@ void WorldRenderer::draw_broken_glass(rhi::CommandList& cmd, BrokenGlass& glass)
 }
 
 WorldRenderer::~WorldRenderer() = default;
+
+std::array<rhi::RenderTarget*, WorldRenderer::kLampShadowMaps> WorldRenderer::lamp_shadow_targets() {
+    std::array<rhi::RenderTarget*, kLampShadowMaps> out{};
+    for (std::size_t i = 0; i < kLampShadowMaps; ++i) {
+        out[i] = lamp_shadow_maps_[i].get();
+    }
+    return out;
+}
+
+std::array<const rhi::Texture*, 7 + WorldRenderer::kLampShadowMaps>
+WorldRenderer::with_lamp_maps(const std::array<const rhi::Texture*, 7>& textures) const {
+    std::array<const rhi::Texture*, 7 + kLampShadowMaps> out{};
+    std::copy(textures.begin(), textures.end(), out.begin());
+    for (std::size_t i = 0; i < kLampShadowMaps; ++i) {
+        const rhi::Texture* depth = lamp_shadow_maps_[i]->depth_texture();
+        out[7 + i] = depth ? depth : black_.get(); // A device without sampled depth: never read.
+    }
+    return out;
+}
 
 namespace {
 constexpr std::size_t kMaxDynamicDecals = 4096; // r_decals.
@@ -1420,9 +1442,11 @@ void WorldRenderer::draw_dynamic_decals(rhi::CommandList& cmd, const std::array<
             }
             batch.index_count = static_cast<std::uint32_t>(indices.size()) - batch.first_index;
             MaterialSystem& ms = *materials_;
-            const rhi::Texture* textures[] = {m->base, m->base2, lightmap_.get(), m->envmap ? m->envmap : ms.black_cube(),
-                                              m->envmap_mask ? m->envmap_mask : ms.white(),
-                                              m->bumpmap ? m->bumpmap : ms.white(), m->detail ? m->detail : ms.white()};
+            const auto textures = with_lamp_maps({m->base, m->base2, lightmap_.get(),
+                                                  m->envmap ? m->envmap : ms.black_cube(),
+                                                  m->envmap_mask ? m->envmap_mask : ms.white(),
+                                                  m->bumpmap ? m->bumpmap : ms.white(),
+                                                  m->detail ? m->detail : ms.white()});
             batch.bind_group = device_.create_bind_group(*decal_pipelines_[0], *decal_sampler_, textures);
             d.batches.push_back(std::move(batch));
         }
@@ -1595,7 +1619,8 @@ std::size_t WorldRenderer::build_shader_data(const WorldDrawSettings& settings) 
     constexpr std::size_t kFogFloats = 8;
     constexpr std::size_t kEyeFloats = 4;
     constexpr std::size_t kLightFloats = kMaxDynamicLights * kDynamicLightFloats;
-    constexpr std::size_t kHeadFloats = kStyleFloats + kFogFloats + kEyeFloats + kLightFloats;
+    constexpr std::size_t kLampFloats = kLampShadowMaps * LampShadows::kRows * 4;
+    constexpr std::size_t kHeadFloats = kStyleFloats + kFogFloats + kEyeFloats + kLightFloats + kLampFloats;
     constexpr std::size_t kRowFloats = sizeof(MaterialParams) / sizeof(float);
     // Moved brush entities' transforms go after the params rows, 3 float4 each.
     std::size_t moved = 0;
@@ -1625,6 +1650,11 @@ std::size_t WorldRenderer::build_shader_data(const WorldDrawSettings& settings) 
     // The dynamic lights, in the lightmaps' terms (the shader scales them).
     const auto lights = pack_dynamic_lights(settings.dynamic_lights, 1.0f);
     std::copy(lights.begin(), lights.end(), shader_data_.begin() + kStyleFloats + kFogFloats + kEyeFloats);
+    // The lamp shadows (OpenBL's): none unless given.
+    if (settings.lamp_shadows) {
+        std::copy(settings.lamp_shadows->begin(), settings.lamp_shadows->end(),
+                  shader_data_.begin() + kStyleFloats + kFogFloats + kEyeFloats + kLightFloats);
+    }
     for (std::size_t r = 0; r < std::max<std::size_t>(rows, 1); ++r) {
         const MaterialParams p = settings.material_params && r < rows ? (*settings.material_params)[r] : MaterialParams{};
         std::memcpy(shader_data_.data() + kHeadFloats + r * kRowFloats, &p, sizeof(p));

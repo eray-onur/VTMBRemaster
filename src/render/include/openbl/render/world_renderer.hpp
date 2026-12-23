@@ -96,6 +96,9 @@ struct WorldDrawSettings {
     // Night vision (docs/RENDERING.md#night-vision; game::night_vision): each
     // lightmap colour c is drawn as c + (c - its mean) * n / 30 + n / 500.
     float night_vision = 0.0f;
+    // OpenBL's lamp shadows (render/lamp_shadows.hpp): LampShadows::rows()
+    // for the lamps casting now; null: none.
+    const std::array<float, 4 * 9 * 4>* lamp_shadows = nullptr;
 };
 
 // A horizontal water surface: the water faces at one height. As in the
@@ -153,6 +156,12 @@ public:
     WorldRenderer(rhi::Device& device, MaterialSystem& materials, const formats::BspFile& bsp,
                   const std::vector<std::string>& shown = {});
     ~WorldRenderer();
+
+    // OpenBL's lamp shadows (render/lamp_shadows.hpp): the lamps' depth
+    // maps the world's shader reads, made with it (sampled depth) since
+    // every bind group binds them.
+    static constexpr std::size_t kLampShadowMaps = 4;
+    std::array<rhi::RenderTarget*, kLampShadowMaps> lamp_shadow_targets();
 
     // `view_projection` is a column-major 4x4 matrix. Callers mixing in other
     // geometry draw all opaque passes before the translucent pass.
@@ -315,6 +324,10 @@ private:
     std::unique_ptr<rhi::RenderTarget> water_reflection_, water_refraction_;
     std::array<std::uint32_t, 2> water_target_size_{};
     std::unique_ptr<rhi::Texture> black_;  // Stands in for water targets not drawn.
+    std::array<std::unique_ptr<rhi::RenderTarget>, kLampShadowMaps> lamp_shadow_maps_;
+    // A bind group's seven textures and the lamp shadows' depth maps after them.
+    std::array<const rhi::Texture*, 7 + kLampShadowMaps>
+    with_lamp_maps(const std::array<const rhi::Texture*, 7>& textures) const;
     const rhi::Texture* black_cube_ = nullptr; // Stands in for a missing water envmap (MaterialSystem's).
     std::unique_ptr<rhi::Pipeline> water_pipeline_;
     std::vector<float> water_data_; // Water shader data: camera and time, world fog.

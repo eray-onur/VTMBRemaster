@@ -1596,6 +1596,54 @@ std::vector<ShadowReceiverProp> PropRenderer::shadow_receivers() const {
     return out;
 }
 
+void PropRenderer::draw_shadow_casters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
+                                       const formats::Vec3& origin, float reach) const {
+    constexpr float kFixture = 16.0f; // A prop this near the lamp is taken as its fixture.
+    const glm::mat4 vp = glm::make_mat4(view_projection.data());
+    const rhi::Buffer* bound = nullptr;
+    for (const Instance& inst : instances_) {
+        if (inst.hidden || !inst.model || inst.skybox || inst.alpha < 0.5f || !inst.palette.empty() ||
+            inst.skin >= inst.model->skins.size()) {
+            continue;
+        }
+        // Its box's distance from the lamp.
+        float d2 = 0.0f;
+        for (std::size_t k = 0; k < 3; ++k) {
+            const float d = std::max({inst.mins[k] - origin[k], 0.0f, origin[k] - inst.maxs[k]});
+            d2 += d * d;
+        }
+        if (d2 > reach * reach || d2 < kFixture * kFixture) {
+            continue;
+        }
+        bool any = false;
+        for (const Mesh& mesh : inst.model->skins[inst.skin]) {
+            const RenderMaterial* m = mesh.material;
+            if (!m || m->translucent || m->alpha_test || m->self_illum || m->unlit) {
+                continue;
+            }
+            const auto range = mesh.range(inst.lod);
+            if (range[1] == 0) {
+                continue;
+            }
+            if (!any) {
+                glm::mat4 model = glm::make_mat4(inst.transform.data());
+                if (inst.rigid_pose) {
+                    model = model * glm::make_mat4(inst.rigid_pose->data());
+                }
+                const glm::mat4 mvp = vp * model;
+                cmd.push_constants(glm::value_ptr(mvp), sizeof(mvp));
+                if (bound != inst.model->vertices.get()) {
+                    cmd.set_vertex_buffer(*inst.model->vertices);
+                    cmd.set_index_buffer(*inst.model->indices);
+                    bound = inst.model->vertices.get();
+                }
+                any = true;
+            }
+            cmd.draw_indexed(range[1], range[0]);
+        }
+    }
+}
+
 std::vector<MovingShadowReceiver> PropRenderer::moving_shadow_receivers() const {
     std::vector<MovingShadowReceiver> out;
     for (const Instance& inst : instances_) {

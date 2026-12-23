@@ -163,6 +163,14 @@ public:
     // on (docs/RENDERING.md#character-shadows). Those posed bone by bone
     // in the shader, translucent, fading or in the 3D skybox are left out.
     std::vector<MovingShadowReceiver> moving_shadow_receivers() const;
+    // OpenBL's lamp shadows (render/lamp_shadows.hpp): the props a lamp at
+    // `origin` casts shadows of within `reach`, drawn with the bound
+    // pipeline (the position at 0; push constants: the 64-byte mvp from
+    // `view_projection`). Their opaque, lit, solid meshes; not those posed
+    // bone by bone in the shader, in the 3D skybox, fading out, or holding
+    // the lamp (its fixture), nor glowing meshes.
+    void draw_shadow_casters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
+                             const formats::Vec3& origin, float reach) const;
 
 private:
     struct Mesh {

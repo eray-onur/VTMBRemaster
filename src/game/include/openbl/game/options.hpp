@@ -100,6 +100,10 @@ struct Settings {
     // the rain's drops ringing them (saved as mat_puddles;
     // docs/RENDERING.md#puddles).
     bool puddles = true;
+    // OpenBL's: the lamps near the eye cast the shadows of props (railings,
+    // benches, cars) onto the world (saved as mat_lamp_shadows;
+    // docs/RENDERING.md#lamp-shadows).
+    bool lamp_shadows = true;
     float gamma = 1.5f;            // 1..3.
     float particles = 1.0f;        // 0.2..1: Min..Normal (particle_scale).
     // Gameplay.

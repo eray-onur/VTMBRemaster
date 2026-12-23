@@ -29,6 +29,7 @@
 #include "openbl/render/detail_prop_renderer.hpp"
 #include "openbl/render/rope_renderer.hpp"
 #include "openbl/render/ambient_occlusion.hpp"
+#include "openbl/render/lamp_shadows.hpp"
 #include "openbl/render/light_shafts.hpp"
 #include "openbl/render/wet_reflections.hpp"
 #include "openbl/render/bloom.hpp"
@@ -174,7 +175,7 @@ using namespace openbl;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off]\n"
+    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -320,6 +321,7 @@ struct Options {
     std::optional<bool> tone_mapping;   // --tone-mapping on|off: tone mapping, likewise.
     std::optional<bool> wet_reflections; // --wet-reflections on|off: wet reflections, likewise.
     std::optional<bool> puddles;         // --puddles on|off: puddles, likewise.
+    std::optional<bool> lamp_shadows;    // --lamp-shadows on|off: lamp shadows, likewise.
     bool hud = true; // false: --no-hud.
     bool dialogue_npc_lines = false; // --dialogue-npc-lines: always show the NPC's line (the original's option).
     std::optional<std::string> sheet; // --sheet [sheet|info|quests]: open the character screen at that tab.
@@ -608,6 +610,8 @@ Options parse_args(int argc, char** argv) {
             o.wet_reflections = next() != "off";
         } else if (a == "--puddles") {
             o.puddles = next() != "off";
+        } else if (a == "--lamp-shadows") {
+            o.lamp_shadows = next() != "off";
         } else if (a == "--enhanced-water") {
             o.enhanced_water = next() != "off";
         } else {
@@ -3272,6 +3276,7 @@ public:
         record_.tone_mapping = options_ && options_->tone_mapping;
         record_.wet_reflections = options_ && options_->wet_reflections;
         record_.puddles = options_ && options_->puddles;
+        record_.lamp_shadows = options_ && options_->lamp_shadows;
         // Bach's holy light: while it blinds the player, the cone of rays
         // moves on by the world's clock (stopping with it), once per drawn
         // frame (CGodLight::Update; docs/scripting/bach.md#on-the-players-screen).
@@ -3916,6 +3921,27 @@ public:
             }
         }
         lap("draw: monitors");
+        // Lamp shadows (OpenBL's; docs/RENDERING.md#lamp-shadows): the
+        // lamps' depth maps of the props, before anything reads them (each
+        // map drawn once even with the option off, so every bind group's
+        // holds a depth).
+        settings_.lamp_shadows = nullptr;
+        if (world_ && props_) {
+            if (!lamp_shadows_) {
+                lamp_shadows_ = std::make_unique<render::LampShadows>(device_, world_->lamp_shadow_targets());
+            }
+            std::vector<render::LampShadows::Lamp> lamps;
+            if (r.lamp_shadows && !r.holy_light) {
+                lamps = pick_shadow_lamps(r.viewpoint, r.time);
+            }
+            lamp_shadows_->draw(cmd, lamps,
+                                [&](rhi::CommandList& c, const std::array<float, 16>& vp, const formats::Vec3& origin,
+                                    float reach) { props_->draw_shadow_casters(c, vp, origin, reach); });
+            if (!lamps.empty()) {
+                settings_.lamp_shadows = &lamp_shadows_->rows();
+            }
+        }
+        lap("draw: lamp shadows");
         draw_panel(cmd, r.time); // A UI panel's model (the inventory's, the character screen's).
         settings_.enhanced_water = r.enhanced_water;
         settings_.water_targets =
@@ -4645,6 +4671,7 @@ private:
         bool tone_mapping = false;   // The options' Tone Mapping (OpenBL's).
         bool wet_reflections = false; // The options' Wet Reflections (OpenBL's).
         bool puddles = false;         // The options' Puddles (OpenBL's).
+        bool lamp_shadows = false;    // The options' Lamp Shadows (OpenBL's).
         float wet = 0;                // How wet the ground is, 0..1 (update_rain).
         // Enhanced rain's (update_rain).
         struct Rain {
@@ -4687,6 +4714,90 @@ private:
     std::unique_ptr<render::Bloom> bloom_;
     std::unique_ptr<render::AmbientOcclusion> occlusion_; // Likewise (docs/RENDERING.md#ambient-occlusion).
     std::unique_ptr<render::WetReflections> wet_reflections_; // docs/RENDERING.md#wet-reflections.
+    // Lamp shadows (OpenBL's; docs/RENDERING.md#lamp-shadows): which lamps
+    // cast, each fading in and out, and their depth maps.
+    std::unique_ptr<render::LampShadows> lamp_shadows_;
+    struct ShadowLamp {
+        std::size_t light = 0; // Its index in BspFile::world_lights.
+        float weight = 0.0f;
+        bool wanted = false;
+        float score = 0.0f;
+    };
+    std::vector<ShadowLamp> shadow_lamps_;
+    float shadow_lamp_clock_ = -1.0f;
+    static constexpr float kShadowLampFade = 0.5f;  // Seconds to fade in or out.
+    static constexpr float kShadowLampMin = 0.12f;  // Lightmap units at the eye a lamp must bring.
+    // The lamps casting shadows from `eye`: the point and spot lights (the
+    // maps' lamps and the lights hung by them) that bring the most light
+    // where the player is, in its PVS, at most LampShadows::kMaps; one
+    // dropped fades out while a slot is free.
+    std::vector<render::LampShadows::Lamp> pick_shadow_lamps(const glm::vec3& eye, float time) {
+        const formats::ViewVisibility* seen = settings_.visibility;
+        const std::span<const float> styles =
+            settings_.style_values ? std::span<const float>(*settings_.style_values) : std::span<const float>{};
+        const auto style_of = [&](const formats::BspWorldLight& w) {
+            return w.style >= 0 && static_cast<std::size_t>(w.style) < styles.size()
+                       ? styles[static_cast<std::size_t>(w.style)]
+                       : 1.0f;
+        };
+        // What each brings at the eye, as the lightmaps reckon it (no cone, no n.l).
+        std::vector<std::pair<float, std::size_t>> scored;
+        for (std::size_t i = 0; i < bsp_.world_lights.size(); ++i) {
+            const formats::BspWorldLight& w = bsp_.world_lights[i];
+            if (w.type != formats::BspLightType::Point && w.type != formats::BspLightType::Spot) {
+                continue;
+            }
+            const float dx = w.origin[0] - eye.x, dy = w.origin[1] - eye.y, dz = w.origin[2] - eye.z;
+            const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (d > render::LampShadows::reach(w) || (seen && !seen->cluster(w.cluster))) {
+                continue;
+            }
+            const float lum = 0.3f * w.intensity[0] + 0.59f * w.intensity[1] + 0.11f * w.intensity[2];
+            const float e = lum * style_of(w) /
+                            std::max(w.constant_attn + w.linear_attn * d + w.quadratic_attn * d * d, 1.0f);
+            if (e >= kShadowLampMin) {
+                scored.emplace_back(e, i);
+            }
+        }
+        std::sort(scored.begin(), scored.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        if (scored.size() > render::LampShadows::kMaps) {
+            scored.resize(render::LampShadows::kMaps);
+        }
+        for (ShadowLamp& l : shadow_lamps_) {
+            l.wanted = false;
+        }
+        for (const auto& [e, i] : scored) {
+            auto it = std::find_if(shadow_lamps_.begin(), shadow_lamps_.end(),
+                                   [&](const ShadowLamp& l) { return l.light == i; });
+            if (it == shadow_lamps_.end()) {
+                // A fresh start (the first frame, a jump) shows the lamps at once.
+                shadow_lamps_.push_back({i, shadow_lamp_clock_ < 0.0f ? 1.0f : 0.0f, true, e});
+            } else {
+                it->wanted = true;
+                it->score = e;
+            }
+        }
+        const float step = shadow_lamp_clock_ >= 0.0f ? std::clamp(time - shadow_lamp_clock_, 0.0f, 0.25f) / kShadowLampFade
+                                                      : 1.0f;
+        shadow_lamp_clock_ = time;
+        for (ShadowLamp& l : shadow_lamps_) {
+            l.weight = std::clamp(l.weight + (l.wanted ? step : -step), 0.0f, 1.0f);
+        }
+        std::erase_if(shadow_lamps_, [](const ShadowLamp& l) { return !l.wanted && l.weight <= 0.0f; });
+        // The wanted first, strongest first; those fading out as slots allow.
+        std::stable_sort(shadow_lamps_.begin(), shadow_lamps_.end(), [](const ShadowLamp& a, const ShadowLamp& b) {
+            return a.wanted != b.wanted ? a.wanted : a.score > b.score;
+        });
+        if (shadow_lamps_.size() > render::LampShadows::kMaps) {
+            shadow_lamps_.resize(render::LampShadows::kMaps);
+        }
+        std::vector<render::LampShadows::Lamp> out;
+        for (const ShadowLamp& l : shadow_lamps_) {
+            const formats::BspWorldLight& w = bsp_.world_lights[l.light];
+            out.push_back({&w, style_of(w), l.weight});
+        }
+        return out;
+    }
     std::unique_ptr<render::LightShafts> light_shafts_;  // Likewise (docs/RENDERING.md#light-shafts).
     game::ShaftLights shaft_lights_;                       // Which lamps send rays (the render thread's).
     std::vector<render::LightShafts::Light> shaft_draw_;   // And as drawn this frame.
@@ -15897,6 +16008,9 @@ int run(const Options& options) {
                                                                           settings.wet_reflections;
                     drawn.puddles = options.puddles ? *options.puddles
                                                     : !(options.screenshot || options.shots) && settings.puddles;
+                    drawn.lamp_shadows = options.lamp_shadows ? *options.lamp_shadows
+                                                              : !(options.screenshot || options.shots) &&
+                                                                    settings.lamp_shadows;
                     scene->set_options(drawn);
                 }
                 if (map_frame) {

@@ -5,6 +5,7 @@ add_library(openbl_render
     light_shafts.cpp
     rain_renderer.cpp
     wet_reflections.cpp
+    lamp_shadows.cpp
     light_styles.cpp
     map_materials.cpp
     material_system.cpp
@@ -78,6 +79,8 @@ openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/wet_reflections.hl
                   ${PROJECT_SOURCE_DIR}/shaders/rain_cover.hlsli)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/wet_reflections.hlsl frag ps_apply openbl_wet_reflections_apply_ps
                   ${PROJECT_SOURCE_DIR}/shaders/rain_cover.hlsli)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/lamp_shadow.hlsl vert vs_main openbl_lamp_shadow_vs)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/lamp_shadow.hlsl frag ps_main openbl_lamp_shadow_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/god_light.hlsl vert vs_main openbl_god_light_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/god_light.hlsl frag ps_main openbl_god_light_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/bloom.hlsl frag ps_main openbl_bloom_ps)

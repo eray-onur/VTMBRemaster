@@ -74,7 +74,7 @@ struct VSOutput {
 // elements; see color.hlsli), the eye position (its w: the night vision,
 // docs/RENDERING.md#night-vision), the dynamic lights (4 x 4
 // elements; dynamic_world_light in color.hlsli, add_bumped_dynamic_lights),
-// then the material params
+// the lamp shadows (4 x 9 elements; lamp_blocked), then the material params
 // table: 8 elements per row (MaterialParams: texture transform u and v rows,
 // colour and alpha, self-illumination tint, second-texture transform u and v
 // rows, envmap tint and contrast, envmap saturation and detail scale).
@@ -82,7 +82,8 @@ struct VSOutput {
 static const uint kFogStart = 16;
 static const uint kEye = 18;
 static const uint kDynamicLights = 19;
-static const uint kParamsStart = 35;
+static const uint kLampShadows = 35;
+static const uint kParamsStart = 71;
 
 float style_value(uint style) {
     return style_values[style >> 2][style & 3];
@@ -144,6 +145,110 @@ VSOutput vs_main(VSInput input) {
 [[vk::binding(5, 0)]] Texture2D envmap_mask; // Raw values.
 [[vk::binding(6, 0)]] Texture2D bumpmap;     // Tangent-space normal map, raw values.
 [[vk::binding(7, 0)]] Texture2D detail;      // Raw values.
+// OpenBL's lamp shadows (render/lamp_shadows.hpp): each casting lamp's
+// depth map of the props, as it sees them.
+[[vk::binding(8, 0)]] Texture2D<float> lamp_map0;
+[[vk::binding(9, 0)]] Texture2D<float> lamp_map1;
+[[vk::binding(10, 0)]] Texture2D<float> lamp_map2;
+[[vk::binding(11, 0)]] Texture2D<float> lamp_map3;
+
+static const float kLampMapSize = 1024.0; // LampShadows::kSize.
+
+// The light lamp `i` brings to `world` (normal `n`) that props keep from
+// it, in the lightmaps' terms, if the lightmap's `light` there shows the
+// lamp reaches it (OpenBL's: docs/RENDERING.md#lamp-shadows). Each lamp's
+// nine rows: its view and projection (4), origin and reach, intensity
+// times its style and its fade, attenuation and inner cone (2 for a bulb),
+// direction and outer cone, the projection's [2][2] and [3][2].
+float3 lamp_blocked(uint i, Texture2D<float> map, float3 world, float3 n, float3 light) {
+    const uint r = kLampShadows + i * 9;
+    const float4 color = style_values[r + 5];
+    if (color.w <= 0.0) {
+        return 0.0;
+    }
+    const float4 origin = style_values[r + 4];
+    float3 to = origin.xyz - world;
+    const float d = length(to);
+    if (d > origin.w || d < 1.0) {
+        return 0.0;
+    }
+    to /= d;
+    const float facing = dot(n, to);
+    if (facing <= 0.0) {
+        return 0.0;
+    }
+    const float4 attenuation = style_values[r + 6];
+    const float4 spot = style_values[r + 7];
+    float cone = 1.0;
+    if (attenuation.w < 1.5) {
+        cone = saturate((dot(-to, spot.xyz) - spot.w) / max(attenuation.w - spot.w, 1e-3));
+        if (cone <= 0.0) {
+            return 0.0;
+        }
+    }
+    const float4 p = float4(world, 1.0);
+    const float4 clip = float4(dot(style_values[r], p), dot(style_values[r + 1], p), dot(style_values[r + 2], p),
+                               dot(style_values[r + 3], p));
+    if (clip.w <= 4.0) {
+        return 0.0;
+    }
+    const float2 uv = clip.xy / clip.w * 0.5 + 0.5;
+    if (any(uv <= 0.0) || any(uv >= 1.0)) {
+        return 0.0;
+    }
+    // What the lamp brings unblocked; a lightmap well short of it means the
+    // lamp does not reach here (the world's own shadow), so no prop can
+    // block it.
+    const float3 full = color.rgb * (facing * cone / max(attenuation.x + attenuation.y * d + attenuation.z * d * d, 1.0));
+    const float reached = smoothstep(0.5, 0.85, dot(light, float3(0.3, 0.59, 0.11)) /
+                                                    max(dot(full, float3(0.3, 0.59, 0.11)), 1e-5));
+    if (reached <= 0.0) {
+        return 0.0;
+    }
+    // Percentage-closer filtering over 4 x 4 texels, tent-weighted: what of
+    // the area round the point the props are nearer the lamp than.
+    const float2 depth_to_z = style_values[r + 8].xy;
+    const float bias = 1.0 + clip.w * 0.006;
+    const float2 t = uv * kLampMapSize - 0.5;
+    const int2 base = (int2)floor(t);
+    const float2 f = t - (float2)base;
+    const float wx[4] = {1.0 - f.x, 1.0, 1.0, f.x};
+    const float wy[4] = {1.0 - f.y, 1.0, 1.0, f.y};
+    float shadow = 0.0;
+    [unroll] for (int y = 0; y < 4; ++y) {
+        [unroll] for (int x = 0; x < 4; ++x) {
+            const int2 q = clamp(base + int2(x - 1, y - 1), int2(0, 0), int2(1023, 1023));
+            const float depth = map.Load(int3(q, 0));
+            const float caster = depth >= 1.0 ? 1e9 : depth_to_z.y / (depth + depth_to_z.x);
+            shadow += (caster < clip.w - bias ? 1.0 : 0.0) * wx[x] * wy[y];
+        }
+    }
+    shadow /= 9.0;
+    const float fade = 1.0 - smoothstep(origin.w * 0.75, origin.w, d);
+    return full * (shadow * reached * fade * color.w);
+}
+
+// What the casting lamps' props keep from a surface's `light` (lightmap
+// terms), left with at least a tenth of it (the light it gathers from
+// everywhere else).
+float3 lamp_shadowed(float3 world, float3 n, float3 light) {
+    if (style_values[kLampShadows + 5].w <= 0.0 && style_values[kLampShadows + 14].w <= 0.0 &&
+        style_values[kLampShadows + 23].w <= 0.0 && style_values[kLampShadows + 32].w <= 0.0) {
+        return light;
+    }
+    // Written out: glslang drops calls made in an [unroll] loop (as shadow.hlsl found).
+    float3 blocked = lamp_blocked(0, lamp_map0, world, n, light);
+    blocked += lamp_blocked(1, lamp_map1, world, n, light);
+    blocked += lamp_blocked(2, lamp_map2, world, n, light);
+    blocked += lamp_blocked(3, lamp_map3, world, n, light);
+    // Half taking the lamps' own colour out (a warm lamp's shadow left in
+    // the cool light), half darkening what is there by the same share: the
+    // lamps' light is an estimate of the bake's, and where it runs over in
+    // one channel the colour alone would swing to that channel's opposite.
+    const float3 kLum = float3(0.3, 0.59, 0.11);
+    const float share = min(dot(blocked, kLum) / max(dot(light, kLum), 1e-5), 0.9);
+    return lerp(light * (1.0 - share), max(light - blocked, light * 0.1), 0.5);
+}
 
 // The original's bump basis (lightmappedgeneric_ps20): three directions in
 // tangent space, one per directional lightmap.
@@ -291,6 +396,18 @@ float4 ps_colour(VSOutput input) {
                                           normalize(input.tangent_s), normalize(input.tangent_t),
                                           normalize(input.normal), flat_light, direction);
             }
+            // The lamps' prop shadows (OpenBL's), on the flat lightmap, the
+            // directions scaled with it.
+            {
+                const float3 shadowed = lamp_shadowed(input.world, normalize(input.normal), flat_light);
+                const float3 k = float3(flat_light.x > 0.0 ? shadowed.x / flat_light.x : 1.0,
+                                        flat_light.y > 0.0 ? shadowed.y / flat_light.y : 1.0,
+                                        flat_light.z > 0.0 ? shadowed.z / flat_light.z : 1.0);
+                flat_light = shadowed;
+                direction[0] *= k;
+                direction[1] *= k;
+                direction[2] *= k;
+            }
             const float3 goal = pow(min(night_vision(flat_light), 4.5948), 1.0 / 2.2);
             const float3 mean = (direction[0] + direction[1] + direction[2]) / 3.0;
             // A channel none of the three has is left dark, as the original leaves it.
@@ -321,6 +438,7 @@ float4 ps_colour(VSOutput input) {
                     }
                 }
             }
+            light = lamp_shadowed(input.world, normalize(input.normal), light); // OpenBL's.
             light = min(night_vision(light), 4.5948) * pc.light_scale;
         }
         light = max(light, 0.0);

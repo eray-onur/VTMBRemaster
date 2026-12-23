@@ -165,6 +165,8 @@ void Bindings::run(std::string_view text, Settings* settings) {
                 s.wet_reflections = on;
             } else if (w[0] == "mat_puddles") {
                 s.puddles = on;
+            } else if (w[0] == "mat_lamp_shadows") {
+                s.lamp_shadows = on;
             } else if (w[0] == "snd_duck_dialogue") {
                 s.dialogue_ducking = on;
             } else if (w[0] == "snd_3d") {
@@ -253,6 +255,7 @@ std::string config_text(const Bindings& bindings, const Settings& s) {
     cvar("mat_tone_mapping", s.tone_mapping ? "1" : "0");
     cvar("mat_wet_reflections", s.wet_reflections ? "1" : "0");
     cvar("mat_puddles", s.puddles ? "1" : "0");
+    cvar("mat_lamp_shadows", s.lamp_shadows ? "1" : "0");
     cvar("snd_duck_dialogue", s.dialogue_ducking ? "1" : "0");
     cvar("snd_3d", s.sound_3d ? "1" : "0");
     return out;
