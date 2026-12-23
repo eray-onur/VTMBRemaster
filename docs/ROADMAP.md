@@ -72,7 +72,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [ ] Prop lighting: confirm in more rooms and outdoors, and beside a flickering light; the shader's range term w
 - [ ] Model lighting: compare near strong lights with the running game (`sm_hub_1`: the NPCs at the burning barrel, lamp posts, the 3D skybox's parking structure)
 - [x] Light styles: all lightmap styles drawn, weighted per style (animated Quake patterns at 10 letters/s; switchable styles 32+ on unless all their lights start dark); props include styled world lights
-- [ ] Light styles: toggling switchable lights at runtime (needs entity I/O, Phase 2)
+- [x] Light styles: toggling switchable lights at runtime (f1d454f)
 - [x] 2D skybox
 - [x] 3D skybox (`sky_camera` area drawn at 1/scale behind the world) and distance fog from `worldspawn`; skybox fog confirmed against the original
 - [x] Fog strength measured on `ch_hub_1` and `sm_hub_1`: 1 − (1 − f)² of the linear fog (within 0.05 of the original)
@@ -89,11 +89,13 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Sprites (`env_sprite`): render modes, colour and amount, orientation modes, depth-tested glows hidden only when the world blocks their centre (lamp-globe glows drawn, as the original does); viewer `--no-sprites`
 - [x] Sprites: world glows (`rendermode` 9), the fast pulse (`renderfx` 2), and the `PlayerProximity`, `LampBeam` and `LampHalo` fades (formulas read from `client.dll`); glows keep their world size (confirmed in the client code)
 - [x] Sprites checked against the original on `sm_hub_1` with `r_drawsprites` on/off captures: colour mode, additive, lamp-globe glows and the skyline light cones, within about 7% except a faint glow excess close to a lamp and cones at 0.87 ([RENDERING.md](RENDERING.md#sprites-env_sprite))
-- [ ] Sprites: scripts switching sprites on and off (traffic lights; needs entity I/O, Phase 2); scale animations
+- [x] Sprites: scripts switching sprites on and off (traffic lights; f1d454f)
+- [ ] Sprites: scale animations
 - [x] Visibility culling: PVS and frustum per view for world batches (faces grouped by cluster), props, characters, sprites and particles; characters out of the main PVS not animated; 4–5× faster frames on `sm_hub_1` ([RENDERING.md](RENDERING.md#visibility)); viewer `--no-cull`
 - [x] Visibility: area portals (`func_areaportal` with `StartOpen` 0, mostly behind doors, closed; windows open), translucent world faces and decals culled; viewer `--no-area-portals` ([RENDERING.md](RENDERING.md#visibility))
 - [x] Area portal windows: the `func_areaportalwindow`'s target brush fades with the viewer's distance (`FadeStartDist`, `FadeDist`, `TranslucencyLimit`), as in Source; `sm_pier_1`'s arcade doorway checked against a capture ([RENDERING.md](RENDERING.md#visibility))
-- [ ] Visibility: portals opening and closing with doors (Phase 2), window portals closing beyond `FadeDist`; a faint culled/unculled difference on one `sm_warehouse_1` view
+- [x] Visibility: portals opening and closing with doors and `func_areaportal`'s own inputs
+- [ ] Visibility: window portals closing beyond `FadeDist` (today only the window's brush fades); a faint culled/unculled difference on one `sm_warehouse_1` view
 - [x] Bump-mapped world surfaces: `$bumpmap` faces lit from their three directional lightmaps with the original's basis and weighted average ([RENDERING.md](RENDERING.md#bump-mapped-lightmaps)); viewer `--no-bump`
 - [x] Bump-mapped envmap reflections (tangent frame from the texture axes, normal-map alpha mask) and bump-mapped `WorldVertexTransition` blends ([RENDERING.md](RENDERING.md#bump-mapped-lightmaps))
 - [x] Normal maps on models: the ambient cube per pixel about the bumped normal, bumped envmap reflections; MDL tangents ([RENDERING.md](RENDERING.md#normal-maps-on-models))
