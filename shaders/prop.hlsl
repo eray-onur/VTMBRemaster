@@ -33,6 +33,11 @@ static const uint kDetail = 8192;       // $detail, at the untransformed coordin
 static const uint kLights = 4096;       // The instance's block holds its local lights.
 static const uint kSkinned = 16384;     // Moved by its bones, after the instance's block (see below).
 static const uint kWind = 32768;        // Moved by the wind (OpenBL's), as the instance's block says.
+// OpenBL's realistic glass (docs/RENDERING.md#refract-glass): a Refract
+// material: the dudv map in the base slot, a copy of what is behind in the
+// second; alpha_ref the amount (a share of the view), the cube's first three
+// the tint.
+static const uint kRefract = 65536;
 static const uint kFadeShift = 24;      // 8 bits: 255 - the static prop fade's opacity.
 
 // The fog (2 elements; see color.hlsli), the eye (xyz; w: element where the
@@ -230,6 +235,25 @@ float4 ps_colour(VSOutput input) {
     return float4(result, ((pc.flags & kTranslucent) ? base.a * tint.a : 1.0) * fade);
 }
 
+float4 ps_refract(VSOutput input) {
+    const float2 dudv = base_texture.Sample(texture_sampler, input.uv).rg * 2.0 - 1.0;
+    float2 size;
+    base_texture2.GetDimensions(size.x, size.y);
+    const float2 at = clamp(input.position.xy / size + dudv * pc.alpha_ref, 0.001, 0.999);
+    float3 seen = base_texture2.SampleLevel(texture_sampler, at, 0).rgb * asfloat(pc.cube_a.xyz);
+    if (pc.flags & kEnvmap) {
+        const float3 to_eye = material_params[kEye].xyz - input.world;
+        const float fog = fog_amount(input.depth_z.x, input.depth_z.y, material_params[0], material_params[1]);
+        // At full strength, as the original adds it.
+        const float3 env = envmap_reflection(input.world_normal, to_eye, envmap, texture_sampler);
+        seen = saturate(seen + envmap_term(env, material_param(6), material_param(7).x) * (1.0 - fog));
+    }
+    return float4(seen, 1.0 - (float)(pc.flags >> kFadeShift) / 255.0);
+}
+
 float4 ps_main(VSOutput input) : SV_Target {
+    if (pc.flags & kRefract) {
+        return ps_refract(input);
+    }
     return with_coverage(ps_colour(input));
 }

@@ -178,7 +178,7 @@ using namespace openbl;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off]\n"
+    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -331,6 +331,7 @@ struct Options {
     std::optional<bool> soft_particles;  // --soft-particles on|off: soft particles, likewise.
     std::optional<bool> wind;            // --wind on|off: wind, likewise.
     std::optional<bool> wet_footsteps;   // --wet-footsteps on|off: wet footprints and splashes, likewise.
+    std::optional<bool> realistic_glass; // --realistic-glass on|off: realistic glass, likewise.
     bool hud = true; // false: --no-hud.
     bool dialogue_npc_lines = false; // --dialogue-npc-lines: always show the NPC's line (the original's option).
     std::optional<std::string> sheet; // --sheet [sheet|info|quests]: open the character screen at that tab.
@@ -633,6 +634,8 @@ Options parse_args(int argc, char** argv) {
             o.wind = next() != "off";
         } else if (a == "--wet-footsteps") {
             o.wet_footsteps = next() != "off";
+        } else if (a == "--realistic-glass") {
+            o.realistic_glass = next() != "off";
         } else if (a == "--enhanced-water") {
             o.enhanced_water = next() != "off";
         } else {
@@ -1276,6 +1279,7 @@ public:
         piece_models_.clear();
         break_shards_.clear();
         break_clock_ = -1.0f;
+        glass_hits_.clear();
         footsteps_.clear();
         player_steps_.reset();
         copy_bodies_.clear(); // (And the character renderer.)
@@ -2761,6 +2765,7 @@ public:
                     if (wall_impact_attack_ != fighter_.count()) {
                         wall_impact_attack_ = fighter_.count();
                         show_impact(surface_hit(tr), wielded_, sim::ImpactOutcome::Norm);
+                        crack_glass_by_blow(tr, true); // OpenBL's.
                     }
                 }
             }
@@ -3304,6 +3309,8 @@ public:
         record_.skin = options_ && options_->skin_shading;
         record_.smooth_lighting = options_ && options_->smooth_lighting;
         record_.soft_particles = options_ && options_->soft_particles;
+        record_.glass = options_ && options_->realistic_glass;
+        record_.glass_hits = glass_hits_;
         // Bach's holy light: while it blinds the player, the cone of rays
         // moves on by the world's clock (stopping with it), once per drawn
         // frame (CGodLight::Update; docs/scripting/bach.md#on-the-players-screen).
@@ -3983,6 +3990,10 @@ public:
         main.rain = r.enhanced_rain && r.rain.intensity > 0.0f && r.rain.grid != nullptr && !main.holy_light;
         main.flash = r.enhanced_rain ? r.rain.flash : 0.0f;
         main.soft = r.soft_particles;
+        main.glass = r.glass;
+        if (!r.glass) {
+            glass_scene_.reset();
+        }
         main.wet = (r.wet_reflections || r.puddles) && r.wet > 0.0f && r.rain.grid != nullptr && !main.holy_light
                        ? r.wet
                        : 0.0f;
@@ -4000,7 +4011,7 @@ public:
                 feedback_ = std::make_unique<render::ScreenFeedback>(device_);
             }
             const float black[4] = {0, 0, 0, 1};
-            const bool sampled = r.occlusion || main.shafts || main.wet > 0.0f || main.soft;
+            const bool sampled = r.occlusion || main.shafts || main.wet > 0.0f || main.soft || main.glass;
             const rhi::RenderTarget& scene = feedback_->scene(sampled, r.tone_mapping);
             main.depth_target = sampled ? &scene : nullptr;
             cmd.begin_render_target(scene, black);
@@ -4085,13 +4096,13 @@ public:
         if (feedback_) {
             feedback_->reset();
         }
-        if (r.bloom || r.occlusion || main.shafts || r.tone_mapping || main.wet > 0.0f || main.soft) {
+        if (r.bloom || r.occlusion || main.shafts || r.tone_mapping || main.wet > 0.0f || main.soft || main.glass) {
             // The view into a target (whose depth ambient occlusion, the
             // light shafts and the wet reflections read; a float one for
             // tone mapping), its glow made from it, then both onto the
             // window, the view tone mapped.
             const float black[4] = {0, 0, 0, 1};
-            const bool sampled = r.occlusion || main.shafts || main.wet > 0.0f || main.soft;
+            const bool sampled = r.occlusion || main.shafts || main.wet > 0.0f || main.soft || main.glass;
             const rhi::RenderTarget& scene = bloom().scene(sampled, r.tone_mapping);
             main.depth_target = sampled ? &scene : nullptr;
             cmd.begin_render_target(scene, black);
@@ -4134,6 +4145,7 @@ private:
         const rhi::RenderTarget* depth_target = nullptr;
         bool occlusion = false;
         bool soft = false; // Soft particles (OpenBL's), from the depth of depth_target.
+        bool glass = false; // Realistic glass (OpenBL's), from depth_target's view and depth.
         bool shafts = false; // shaft_draw_'s lights.
         // Enhanced rain (OpenBL's): record_.rain over the view, and the sky's
         // lightning flash this strong.
@@ -4576,8 +4588,18 @@ private:
         if (shards_ && !v.cubemap) {
             shards_->draw(cmd, m, {eye.x, eye.y, eye.z}, fog, record_.shards);
         }
+        // Realistic glass (OpenBL's; docs/RENDERING.md#realistic-glass).
+        const bool glass = v.glass && v.depth_target && v.depth_target->depth_texture();
+        if (glass) {
+            glass_view_ = {};
+            glass_view_.depth_terms = {v.clip_projection[2][2], v.clip_projection[3][2]};
+            glass_view_.hits = &record_.glass_hits;
+            settings_.glass = prop_settings.glass = &glass_view_;
+        }
         draw_translucent(cmd, m, to_array(view), eye, fog, false, 1.0f, prop_settings,
-                         v.cubemap ? nullptr : &character_settings, soft ? v.depth_target->depth_texture() : nullptr);
+                         v.cubemap ? nullptr : &character_settings, soft ? v.depth_target->depth_texture() : nullptr,
+                         glass ? v.depth_target : nullptr);
+        settings_.glass = nullptr;
         // Wet reflections and puddles (OpenBL's;
         // docs/RENDERING.md#wet-reflections): marched from all of the view
         // drawn so far (the lamps' glows and the signs in it), under the rain.
@@ -4620,7 +4642,8 @@ private:
                           const glm::vec3& eye, const render::Fog& fog, bool skybox, float world_scale,
                           const render::PropDrawSettings& prop_settings,
                           const render::CharacterDrawSettings* character_settings,
-                          const rhi::Texture* depth = nullptr) { // For soft particles; null: none.
+                          const rhi::Texture* depth = nullptr, // For soft particles; null: none.
+                          const rhi::RenderTarget* glass = nullptr) { // What glass_view_ is copied from; null: none.
         enum Source : std::uint32_t { kWorld, kProps, kCharacters, kSprites, kParticles };
         world_->draw_water_surfaces(cmd, m, settings_);
         // The 3-D skybox has an order of its own, and the water's reflection
@@ -4662,6 +4685,19 @@ private:
                                       fog, depth);
         std::uint32_t last = UINT32_MAX;
         for (const render::TranslucentItem& item : translucent_) {
+            // The first pane of realistic glass: what is drawn so far is
+            // copied for it and those after.
+            if (glass && !glass_view_.scene &&
+                ((item.source == kWorld && world_->glass_item(item.index)) ||
+                 (item.source == kProps && props_->refract_item(item.index)))) {
+                if (!glass_scene_) {
+                    glass_scene_ = std::make_unique<render::GlassScene>(device_);
+                }
+                cmd.end_render_target();
+                glass_scene_->copy(cmd, glass->texture(), *glass->depth_texture(), glass_view_);
+                cmd.resume_render_target(*glass);
+                last = UINT32_MAX;
+            }
             const bool rebind = item.source != last;
             last = item.source;
             switch (item.source) {
@@ -4718,6 +4754,8 @@ private:
         bool skin = false;            // The options' Skin and Eyes (OpenBL's).
         bool smooth_lighting = false; // The options' Smooth Lighting (OpenBL's).
         bool soft_particles = false;  // The options' Soft Particles (OpenBL's).
+        bool glass = false;           // The options' Realistic Glass (OpenBL's).
+        std::vector<render::GlassHit> glass_hits;
         float wet = 0;                // How wet the ground is, 0..1 (update_rain).
         // Wet footsteps' (update_footsteps): the prints, the splashes, and
         // the rings in the puddles (WetReflections::Settings::steps).
@@ -5420,6 +5458,49 @@ private:
     std::map<sim::EntityId, sim::GlassPanes> glass_shown_;
     game::GlassShards glass_shards_{1234};
     float shard_clock_ = -1.0f;
+    // Realistic glass (OpenBL's; docs/RENDERING.md#realistic-glass): the
+    // view's copy as it is drawn, and the hits the map's panes have taken.
+    std::unique_ptr<render::GlassScene> glass_scene_;
+    render::GlassView glass_view_;
+    std::vector<render::GlassHit> glass_hits_;
+    std::minstd_rand glass_rng_{77}; // Its own: the game's dice are not to change by it.
+    std::uint32_t glass_blow_ = 0; // The attack whose swing last cracked a pane.
+    // Cracks where the player's swing met a pane: once a swing, where the
+    // fist or the weapon met it (`exact`) rather than where the blow at a
+    // breakable is worked out.
+    void crack_glass_by_blow(const sim::Trace& t, bool exact) {
+        const bool again = glass_blow_ == fighter_.count() && !glass_hits_.empty();
+        if (again && !exact) {
+            return;
+        }
+        if (crack_glass(t, false)) {
+            if (again) {
+                glass_hits_.erase(glass_hits_.end() - 2);
+            }
+            glass_blow_ = fighter_.count();
+        }
+    }
+    // Cracks where `t` struck a pane, a bullet's or a blow's; false: not
+    // glass, or the option is off.
+    bool crack_glass(const sim::Trace& t, bool bullet) {
+        if (!options_ || !options_->realistic_glass || !world_ || t.fraction >= 1.0f || !world_->glass_surface(t.texinfo)) {
+            return false;
+        }
+        const auto between = [&](float a, float b) { return std::uniform_real_distribution<float>(a, b)(glass_rng_); };
+        render::GlassHit hit;
+        hit.entity = t.entity > 0 ? t.entity : -1;
+        hit.at = world_->map_point(hit.entity, t.end);
+        hit.seed = between(1.0f, 99.0f);
+        hit.radius = bullet ? between(7.0f, 11.0f) : between(12.0f, 17.0f);
+        hit.cracks = std::floor(bullet ? between(11.0f, 16.0f) : between(8.0f, 12.0f));
+        hit.hole = bullet ? between(0.35f, 0.5f) : 0.0f;
+        constexpr std::size_t kKept = 64;
+        if (glass_hits_.size() >= kKept) {
+            glass_hits_.erase(glass_hits_.begin());
+        }
+        glass_hits_.push_back(hit);
+        return true;
+    }
     // Breakable glass (docs/scripting/props.md#func_breakable_surf): each
     // one's pieces handed to the world's drawing whenever its panes change,
     // and the shards of the breaks thrown and moved on the world's clock as
@@ -5794,6 +5875,7 @@ private:
         ImpactHit hit;
         if (t.entity == static_cast<std::int32_t>(id) && t.fraction < 1.0f) {
             hit = surface_hit(t);
+            crack_glass_by_blow(t, false); // OpenBL's.
         } else {
             sim::Trace at;
             at.end = centre;
@@ -12349,6 +12431,10 @@ private:
         if (decal.empty()) {
             decal = sim::bullet_decal(simulation_->surface(t.texinfo).game_material, false, melee_rng_);
         }
+        // OpenBL's: a pane cracks instead, with realistic glass.
+        if (crack_glass(t, true)) {
+            return;
+        }
         // A combat decal (the server's te->Decal passes it so, vampire.dll
         // 0x10356c30); on props it stays (no cvar there in the original).
         if (!world_->add_decal(decal, t.end, 4.0f, t.normal, brush ? t.entity : -1, true) && !brush && props_) {
@@ -16345,6 +16431,9 @@ int run(const Options& options) {
                     drawn.wet_footsteps = options.wet_footsteps ? *options.wet_footsteps
                                                                 : !(options.screenshot || options.shots) &&
                                                                       settings.wet_footsteps;
+                    drawn.realistic_glass = options.realistic_glass ? *options.realistic_glass
+                                                                    : !(options.screenshot || options.shots) &&
+                                                                          settings.realistic_glass;
                     drawn.wind = options.wind ? *options.wind : !(options.screenshot || options.shots) && settings.wind;
                     scene->set_options(drawn);
                 }

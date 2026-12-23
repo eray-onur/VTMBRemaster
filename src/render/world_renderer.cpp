@@ -6,6 +6,7 @@
 #include "openbl/core/jobs.hpp"
 #include "openbl/formats/lightmap_ring.hpp"
 
+#include "openbl_glass_ps.h"
 #include "openbl_water_ps.h"
 #include "openbl_water_vs.h"
 #include "openbl_world_ps.h"
@@ -107,6 +108,9 @@ constexpr std::uint32_t kOpacityOnly = 16384; // Alpha is the opacity alone (an 
 // lightmap and 0.3 of full light, times the crack texture (the detail) at
 // the brush's texture coordinates (the vertices' tangent_s).
 constexpr std::uint32_t kShattered = 32768;
+// Realistic glass's share of the shader data (glass.hlsl): the view's
+// projection, the depth's terms and the hits' count, then the hits.
+constexpr std::size_t kGlassFloats = (5 + kMaxGlassHits * 2) * 4;
 // begin_translucent calls (several a frame) before broken glass's old buffers go.
 constexpr std::uint64_t kGlassRetireAfter = 64;
 
@@ -1028,6 +1032,21 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
         }
     }
 
+    // Realistic glass (OpenBL's): with the view behind it, sharp and blurred
+    // twice, and its depth.
+    pd.pixel.spirv = openbl_glass_ps;
+    pd.pixel_entry = "ps_glass";
+    pd.texture_count = 7 + kLampShadowMaps + 4;
+    pd.blend = rhi::BlendMode::Premultiplied;
+    pd.depth_write = false;
+    for (std::size_t c = 0; c < 2; ++c) {
+        pd.cull = c == 0 ? rhi::CullMode::Back : rhi::CullMode::None;
+        pane_pipelines_[c] = device.create_pipeline(pd);
+    }
+    pd.pixel.spirv = openbl_world_ps;
+    pd.pixel_entry = "ps_main";
+    pd.texture_count = 7 + kLampShadowMaps;
+
     pd.cull = rhi::CullMode::Back;
     pd.depth_write = false;
     pd.blend = rhi::BlendMode::Alpha;
@@ -1272,7 +1291,8 @@ void WorldRenderer::draw_broken_glass(rhi::CommandList& cmd, BrokenGlass& glass)
     }
     const WorldDrawSettings& settings = pass_.settings;
     MaterialSystem& ms = *materials_;
-    const rhi::Pipeline& pipeline = *pipelines_[1][1]; // Alpha-blended, both sides ($nocull).
+    const GlassView* view = settings.glass && settings.glass->scene ? settings.glass : nullptr;
+    const rhi::Pipeline& pipeline = view ? *pane_pipelines_[1] : *pipelines_[1][1]; // Alpha-blended, both sides ($nocull).
     cmd.set_pipeline(pipeline);
     cmd.bind_shader_data(pass_.data);
     cmd.set_vertex_buffer(*glass.vertices_buffer);
@@ -1280,14 +1300,21 @@ void WorldRenderer::draw_broken_glass(rhi::CommandList& cmd, BrokenGlass& glass)
     for (const BrokenGlass::Draw& draw : glass.draws) {
         const RenderMaterial& crack = *draw.crack;
         const rhi::Texture* envmap = crack.envmap_nearest && glass.envmap ? glass.envmap : crack.envmap;
-        auto& group = glass_groups_[{draw.piece, draw.crack, envmap}];
-        if (!group) {
-            // The piece's texture is the base and the envmap's mask (the
-            // shader's t0 in both); the crack texture is the detail.
-            const auto textures = with_lamp_maps({draw.piece->base, draw.piece->base, lightmap_.get(),
-                                                  envmap ? envmap : ms.black_cube(), draw.piece->base, ms.white(),
-                                                  crack.detail ? crack.detail : ms.white()});
-            group = device_.create_bind_group(pipeline, *sampler_, textures);
+        const std::array<const void*, 3> key{draw.piece, draw.crack, envmap};
+        // The piece's texture is the base and the envmap's mask (the
+        // shader's t0 in both); the crack texture is the detail.
+        const std::array<const rhi::Texture*, 7> textures{draw.piece->base, draw.piece->base, lightmap_.get(),
+                                                          envmap ? envmap : ms.black_cube(), draw.piece->base, ms.white(),
+                                                          crack.detail ? crack.detail : ms.white()};
+        const rhi::BindGroup* group = nullptr;
+        if (view) {
+            group = &pane_group(*view, key, textures);
+        } else {
+            auto& made = glass_groups_[key];
+            if (!made) {
+                made = device_.create_bind_group(pipeline, *sampler_, with_lamp_maps(textures));
+            }
+            group = made.get();
         }
         PushConstants pc{};
         std::memcpy(pc.mvp, pass_.view_projection.data(), sizeof(pc.mvp));
@@ -1304,6 +1331,57 @@ void WorldRenderer::draw_broken_glass(rhi::CommandList& cmd, BrokenGlass& glass)
         cmd.draw_indexed(draw.index_count, draw.first_index);
     }
     pass_.bound = nullptr; // The next item binds its own pipeline and the world's buffers again.
+}
+
+bool WorldRenderer::pane(const Batch& batch) {
+    return batch.material->glass && !batch.portal_fade && batch.monitor < 0 && !batch.decal;
+}
+
+bool WorldRenderer::glass_item(std::uint32_t index) const {
+    if (index >= translucent_.size()) {
+        return false;
+    }
+    const Batch& batch = translucent_[index];
+    return pane(batch) || (batch.entity_index >= 0 && broken_glass(batch.entity_index));
+}
+
+bool WorldRenderer::glass_surface(std::int32_t texinfo) const {
+    const BspFile* bsp = dynamic_ ? dynamic_->bsp : nullptr;
+    if (!bsp || !materials_ || texinfo < 0 || static_cast<std::size_t>(texinfo) >= bsp->texinfos.size()) {
+        return false;
+    }
+    const std::int32_t texdata = bsp->texinfos[static_cast<std::size_t>(texinfo)].texdata;
+    return texdata >= 0 && static_cast<std::size_t>(texdata) < bsp->texdatas.size() &&
+           materials_->material(bsp->texdatas[static_cast<std::size_t>(texdata)].material).glass;
+}
+
+formats::Vec3 WorldRenderer::map_point(std::int32_t entity, const formats::Vec3& at) const {
+    if (entity < 0 || static_cast<std::size_t>(entity) >= entity_transforms_.size() ||
+        !entity_transforms_[static_cast<std::size_t>(entity)]) {
+        return at;
+    }
+    const auto& t = *entity_transforms_[static_cast<std::size_t>(entity)]; // A turn and a move: undone by its transpose.
+    const formats::Vec3 d{at[0] - t[3], at[1] - t[7], at[2] - t[11]};
+    return {t[0] * d[0] + t[4] * d[1] + t[8] * d[2], t[1] * d[0] + t[5] * d[1] + t[9] * d[2],
+            t[2] * d[0] + t[6] * d[1] + t[10] * d[2]};
+}
+
+const rhi::BindGroup& WorldRenderer::pane_group(const GlassView& glass, const std::array<const void*, 3>& key,
+                                                const std::array<const rhi::Texture*, 7>& textures) {
+    if (pane_version_ != glass.version) {
+        pane_groups_.clear();
+        pane_version_ = glass.version;
+    }
+    auto& group = pane_groups_[key];
+    if (!group) {
+        const auto with_maps = with_lamp_maps(textures);
+        std::array<const rhi::Texture*, 7 + kLampShadowMaps + 4> all{};
+        std::copy(with_maps.begin(), with_maps.end(), all.begin());
+        const std::array<const rhi::Texture*, 4> view{glass.scene, glass.soft, glass.softer, glass.depth};
+        std::copy(view.begin(), view.end(), all.begin() + with_maps.size());
+        group = device_.create_bind_group(*pane_pipelines_[0], *sampler_, all);
+    }
+    return *group;
 }
 
 WorldRenderer::~WorldRenderer() = default;
@@ -1688,7 +1766,7 @@ std::size_t WorldRenderer::build_shader_data(const WorldDrawSettings& settings) 
     constexpr std::size_t kEyeFloats = 4;
     constexpr std::size_t kLightFloats = kMaxDynamicLights * kDynamicLightFloats;
     constexpr std::size_t kLampFloats = kLampShadowMaps * LampShadows::kRows * 4;
-    constexpr std::size_t kHeadFloats = kStyleFloats + kFogFloats + kEyeFloats + kLightFloats + kLampFloats;
+    constexpr std::size_t kHeadFloats = kStyleFloats + kFogFloats + kEyeFloats + kLightFloats + kLampFloats + kGlassFloats;
     constexpr std::size_t kRowFloats = sizeof(MaterialParams) / sizeof(float);
     // Moved brush entities' transforms go after the params rows, 3 float4 each.
     std::size_t moved = 0;
@@ -1722,6 +1800,42 @@ std::size_t WorldRenderer::build_shader_data(const WorldDrawSettings& settings) 
     if (settings.lamp_shadows) {
         std::copy(settings.lamp_shadows->begin(), settings.lamp_shadows->end(),
                   shader_data_.begin() + kStyleFloats + kFogFloats + kEyeFloats + kLightFloats);
+    }
+    if (settings.glass) {
+        float* g = shader_data_.data() + kHeadFloats - kGlassFloats;
+        const auto& vp = pass_.view_projection; // (Glass is drawn in the translucent pass alone.)
+        for (std::size_t r = 0; r < 4; ++r) {
+            for (std::size_t c = 0; c < 4; ++c) {
+                g[r * 4 + c] = vp[c * 4 + r];
+            }
+        }
+        g[16] = settings.glass->depth_terms[0];
+        g[17] = settings.glass->depth_terms[1];
+        // The nearest hits, each where its brush entity is now.
+        std::vector<std::pair<float, std::array<float, 8>>> hits;
+        if (settings.glass->hits) {
+            for (const GlassHit& h : *settings.glass->hits) {
+                std::array<float, 3> at = h.at;
+                if (h.entity >= 0 && static_cast<std::size_t>(h.entity) < entity_transforms_.size()) {
+                    if (const auto& t = entity_transforms_[static_cast<std::size_t>(h.entity)]) {
+                        for (std::size_t k = 0; k < 3; ++k) {
+                            at[k] = (*t)[k * 4] * h.at[0] + (*t)[k * 4 + 1] * h.at[1] + (*t)[k * 4 + 2] * h.at[2] + (*t)[k * 4 + 3];
+                        }
+                    }
+                }
+                const float dx = at[0] - settings.camera_position[0], dy = at[1] - settings.camera_position[1],
+                            dz = at[2] - settings.camera_position[2];
+                hits.push_back({dx * dx + dy * dy + dz * dz,
+                                {at[0], at[1], at[2], h.seed, h.radius, h.cracks, h.hole, 0.0f}});
+            }
+        }
+        const std::size_t shown = std::min(hits.size(), kMaxGlassHits);
+        std::partial_sort(hits.begin(), hits.begin() + static_cast<std::ptrdiff_t>(shown), hits.end(),
+                          [](const auto& a, const auto& b) { return a.first < b.first; });
+        g[18] = static_cast<float>(shown);
+        for (std::size_t i = 0; i < shown; ++i) {
+            std::copy(hits[i].second.begin(), hits[i].second.end(), g + 20 + i * 8);
+        }
     }
     for (std::size_t r = 0; r < std::max<std::size_t>(rows, 1); ++r) {
         const MaterialParams p = settings.material_params && r < rows ? (*settings.material_params)[r] : MaterialParams{};
@@ -1758,7 +1872,9 @@ void WorldRenderer::draw_batch(rhi::CommandList& cmd, const Batch& batch, const 
             return;
         }
     }
-    const rhi::Pipeline& pipeline = batch.decal                ? *decal_pipelines_[m.modulate ? 1 : 0]
+    const GlassView* view = settings.glass && settings.glass->scene && pane(batch) ? settings.glass : nullptr;
+    const rhi::Pipeline& pipeline = view                         ? *pane_pipelines_[m.no_cull ? 1 : 0]
+                                    : batch.decal                ? *decal_pipelines_[m.modulate ? 1 : 0]
                                     : batch.portal_fade && !m.translucent ? *pipelines_[1][m.no_cull ? 1 : 0]
                                                                          : pipeline_for(m);
     if (&pipeline != bound) {
@@ -1801,7 +1917,17 @@ void WorldRenderer::draw_batch(rhi::CommandList& cmd, const Batch& batch, const 
     if (batch.portal_fade) {
         pc.flags |= kTranslucent | (m.translucent ? 0u : kOpacityOnly);
     }
-    cmd.set_bind_group(batch.current_bind_group());
+    if (view) {
+        MaterialSystem& ms = *materials_;
+        const bool layers = m.blend_layers || m.multiply_layers;
+        const rhi::Texture* base = m.base_frames.empty() ? m.base : m.base_frames[m.base_frame % m.base_frames.size()];
+        cmd.set_bind_group(pane_group(*view, {&batch, base, nullptr},
+                                      {base, layers ? m.base2 : base, lightmap_.get(), m.envmap ? m.envmap : ms.black_cube(),
+                                       m.envmap_mask ? m.envmap_mask : ms.white(), m.bumpmap ? m.bumpmap : ms.white(),
+                                       m.detail ? m.detail : ms.white()}));
+    } else {
+        cmd.set_bind_group(batch.current_bind_group());
+    }
     cmd.push_constants(&pc, sizeof(pc));
     const formats::ViewVisibility* vis = settings.visibility;
     if (!vis || batch.runs.empty()) {

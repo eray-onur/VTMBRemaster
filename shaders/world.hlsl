@@ -75,7 +75,8 @@ struct VSOutput {
 // elements; see color.hlsli), the eye position (its w: the night vision,
 // docs/RENDERING.md#night-vision), the dynamic lights (4 x 4
 // elements; dynamic_world_light in color.hlsli, add_bumped_dynamic_lights),
-// the lamp shadows (4 x 9 elements; lamp_blocked), then the material params
+// the lamp shadows (4 x 9 elements; lamp_blocked), what the glass is drawn
+// with (29 elements; glass.hlsl), then the material params
 // table: 8 elements per row (MaterialParams: texture transform u and v rows,
 // colour and alpha, self-illumination tint, second-texture transform u and v
 // rows, envmap tint and contrast, envmap saturation and detail scale).
@@ -84,7 +85,8 @@ static const uint kFogStart = 16;
 static const uint kEye = 18;
 static const uint kDynamicLights = 19;
 static const uint kLampShadows = 35;
-static const uint kParamsStart = 71;
+static const uint kGlass = 71; // OpenBL's realistic glass: glass.hlsl.
+static const uint kParamsStart = 100;
 
 float style_value(uint style) {
     return style_values[style >> 2][style & 3];
@@ -362,20 +364,21 @@ void add_bumped_dynamic_lights(Luxels lux, float3 s, float3 t, float3 n, inout f
     }
 }
 
-float4 ps_colour(VSOutput input) {
+// `flags`: pc.flags (glass.hlsl leaves some out).
+float4 ps_colour(VSOutput input, uint flags) {
     float4 base = base_texture.Sample(texture_sampler, input.uv);
-    if (pc.flags & kBlendLayers) {
+    if (flags & kBlendLayers) {
         base = lerp(base, base_texture2.Sample(texture_sampler, input.uv), input.blend);
     }
-    if (pc.flags & kMultiplyLayers) {
+    if (flags & kMultiplyLayers) {
         base *= base_texture2.Sample(texture_sampler, input.uv2);
     }
-    if (pc.flags & kAlphaTest) {
+    if (flags & kAlphaTest) {
         alpha_test(base.a, pc.alpha_ref);
     }
     const float4 fog_color = style_values[kFogStart];
     const float fog = fog_amount(input.depth_z.x, input.depth_z.y, fog_color, style_values[kFogStart + 1]);
-    if (pc.flags & kModulate) {
+    if (flags & kModulate) {
         // The blend computes 2 * src * dst on encoded values: the original's
         // "2 x texture" in gamma space, exactly. Fog fades it to neutral (0.5).
         return float4(lerp(base.rgb, float3(0.5, 0.5, 0.5), fog), 1.0);
@@ -383,12 +386,12 @@ float4 ps_colour(VSOutput input) {
     // The normal map's texel × 2 − 1, not renormalised; its alpha masks the
     // envmap. Two-layer blends use the one normal map for both layers.
     float4 bump = float4(0.0, 0.0, 1.0, 1.0);
-    if (pc.flags & kBump) {
+    if (flags & kBump) {
         bump = bumpmap.Sample(texture_sampler, input.bump_uv);
         bump.xyz = bump.xyz * 2.0 - 1.0;
     }
     float3 light = float3(1.0, 1.0, 1.0);
-    if (!(pc.flags & kUnlit)) {
+    if (!(flags & kUnlit)) {
         // The original stores the combined lightmap in an 8-bit texture as
         // luxel^(1/2.2) / 2 and doubles it in the shader, so anything above
         // 2^2.2 saturates (docs/RENDERING.md).
@@ -401,12 +404,12 @@ float4 ps_colour(VSOutput input) {
         // The reads step from luxel to luxel, so the filtering is given the
         // coordinates' own derivatives.
         const float2 uv_dx = lm_dx / lightmap_size, uv_dy = lm_dy / lightmap_size;
-        const bool cubic = (pc.flags & kSmoothLight) != 0;
+        const bool cubic = (flags & kSmoothLight) != 0;
         const LightmapReads reads = lightmap_reads(lm, cubic);
         const uint read_count = cubic ? 4 : 1;
         const float3 world_dx = ddx(input.world), world_dy = ddy(input.world);
         const bool dynamic_lights = style_values[kDynamicLights].w > 0.0;
-        if ((pc.flags & kBump) && input.bump_step > 0.0) {
+        if ((flags & kBump) && input.bump_step > 0.0) {
             // The flat lightmap and each direction's, combined over the
             // styles. The original's lightmap textures hold the directions
             // scaled so that the three average the flat one's encoded value
@@ -494,41 +497,41 @@ float4 ps_colour(VSOutput input) {
     const float4 tint = material_param(2); // $color, $alpha.
     const float3 albedo = to_linear(base.rgb);
     float3 color = albedo * tint.rgb * light;
-    if (pc.flags & kSelfIllum) {
+    if (flags & kSelfIllum) {
         color = lerp(color, albedo * material_param(3).rgb, base.a);
     }
     float3 encoded = to_gamma(color);
     float crack_alpha = 1.0;
-    if (pc.flags & kShattered) {
+    if (flags & kShattered) {
         // lrp r1, c3 (0.3), c1 (0.5), t1 on the lightmap stored at half, then x2.
         const float4 crack = detail.Sample(texture_sampler, input.bump_uv);
         const float3 lit = pow(max(light, 0.0), 1.0 / 2.2) * 0.7 + 0.3;
         encoded = saturate(to_gamma(albedo * tint.rgb) * crack.rgb * lit);
         crack_alpha = crack.a;
-    } else if (pc.flags & kDetail) {
+    } else if (flags & kDetail) {
         encoded = apply_detail(encoded, detail.Sample(texture_sampler, input.bump_uv * material_param(7).y).rgb);
     }
     // The environment map is added after lighting (so dark rooms still shine),
     // reflected about the surface normal.
-    if ((pc.flags & kEnvmap) && (pc.flags & kBump)) {
+    if ((flags & kEnvmap) && (flags & kBump)) {
         // About the bumped normal, in the face's tangent frame (texture u, v,
         // normal). The normal map's alpha is the mask, whatever the material
         // names, applied before the tint and contrast (lightmappedgeneric_ps20).
         const float3 normal = bump.x * input.tangent_s + bump.y * input.tangent_t + bump.z * normalize(input.normal);
         const float3 env = envmap_reflection(normal, style_values[kEye].xyz - input.world, envmap, texture_sampler);
         encoded = saturate(encoded + envmap_term(env * bump.a, material_param(6), material_param(7).x));
-    } else if (pc.flags & kEnvmap) {
+    } else if (flags & kEnvmap) {
         encoded = add_envmap(encoded, input.normal, style_values[kEye].xyz - input.world, envmap, envmap_mask,
-                             texture_sampler, input.uv, base.a, (pc.flags >> kEnvmapMaskShift) & 3, material_param(6),
+                             texture_sampler, input.uv, base.a, (flags >> kEnvmapMaskShift) & 3, material_param(6),
                              material_param(7).x);
     }
     // Additive surfaces fade out in fog; the rest blend towards its colour.
-    const float3 result = (pc.flags & kAdditive) ? encoded * (1.0 - fog) : fogged(encoded, fog_color, fog);
+    const float3 result = (flags & kAdditive) ? encoded * (1.0 - fog) : fogged(encoded, fog_color, fog);
     // Opaque materials drawn translucent (area portal windows) fade by opacity alone.
-    const float alpha = (pc.flags & kOpacityOnly) ? 1.0 : base.a * tint.a * crack_alpha;
-    return float4(result, (pc.flags & kTranslucent) ? alpha * pc.opacity : 1.0);
+    const float alpha = (flags & kOpacityOnly) ? 1.0 : base.a * tint.a * crack_alpha;
+    return float4(result, (flags & kTranslucent) ? alpha * pc.opacity : 1.0);
 }
 
 float4 ps_main(VSOutput input) : SV_Target {
-    return with_coverage(ps_colour(input));
+    return with_coverage(ps_colour(input, pc.flags));
 }

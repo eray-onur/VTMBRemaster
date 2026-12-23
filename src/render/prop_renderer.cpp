@@ -23,6 +23,7 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -66,6 +67,7 @@ constexpr std::uint32_t kBump = 2048;
 constexpr std::uint32_t kLights = 4096; // The instance's block holds its local lights.
 constexpr std::uint32_t kDetail = 8192; // $detail.
 constexpr std::uint32_t kWind = 32768; // Moved by the wind, as the instance's block says (OpenBL's).
+constexpr std::uint32_t kRefract = 65536; // A Refract material over a copy of the view (prop.hlsl; OpenBL's).
 constexpr std::uint32_t kSkinned = 16384; // Moved by the bones after the instance's block (Instance::palette).
 constexpr std::uint32_t kFadeShift = 24; // 8 bits: 255 - the fade's opacity.
 
@@ -884,7 +886,7 @@ const PropRenderer::Model* PropRenderer::load_model(const std::string& path, con
                         mesh.lods.push_back({lod_base + first, count});
                     }
                     mesh.material = &materials_.material(detail::model_material_name(assets_, mdl, mdl.texture_for(r.material, f)));
-                    if (mesh.material->skip) {
+                    if (mesh.material->skip && !mesh.material->glass_only) {
                         continue;
                     }
                     const RenderMaterial& mm = *mesh.material;
@@ -1028,8 +1030,12 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
         if (m.translucent != translucent && !fading) {
             continue;
         }
+        const GlassView* glass = m.refract && settings.glass && settings.glass->scene ? settings.glass : nullptr;
+        if (m.glass_only && !glass) {
+            continue;
+        }
         // A fading prop's opaque meshes blend by the fade, without writing depth.
-        bind(m.translucent || !fading ? pipeline_for(m) : *pipelines_[1][m.no_cull ? 1 : 0]);
+        bind(!glass && (m.translucent || !fading) ? pipeline_for(m) : *pipelines_[1][m.no_cull ? 1 : 0]);
         if (inst.model != bound.model) {
             cmd.set_vertex_buffer(*inst.model->vertices);
             cmd.set_index_buffer(*inst.model->indices);
@@ -1070,8 +1076,32 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
                 group = screen->second.group.get();
             }
         }
+        PushConstants own = pc;
+        if (glass) {
+            // Bending what is behind it (the amount as the original's
+            // Refract_DX80 takes it: docs/RENDERING.md#refract-glass).
+            own.flags = kRefract | (pc.flags & (kEnvmap | kLights | kSkinned | kWind | 0xFF000000u));
+            own.alpha_ref = m.refract_amount > 0.1f ? m.refract_amount * 0.015f : m.refract_amount;
+            for (std::size_t k = 0; k < 3; ++k) {
+                own.cube[k] = std::bit_cast<std::uint32_t>(m.refract_tint[k]);
+            }
+            if (refract_version_ != glass->version) {
+                refract_groups_.clear();
+                refract_version_ = glass->version;
+            }
+            const rhi::Texture* cube = !m.envmap                                ? materials_.black_cube()
+                                       : m.envmap_nearest && inst.cubemap ? inst.cubemap
+                                                                          : m.envmap;
+            auto& g = refract_groups_[{m.dudv, cube}];
+            if (!g) {
+                const rhi::Texture* textures[] = {m.dudv ? m.dudv : materials_.white(), glass->scene, cube,
+                                                  materials_.white(), materials_.white(), materials_.white()};
+                g = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
+            }
+            group = g.get();
+        }
         cmd.set_bind_group(*group);
-        cmd.push_constants(&pc, sizeof(pc));
+        cmd.push_constants(&own, sizeof(own));
         const auto [first, count] = mesh.range(inst.lod);
         if (count) {
             cmd.draw_indexed(count, first);
@@ -1589,6 +1619,14 @@ void PropRenderer::draw_translucent_item(rhi::CommandList& cmd, std::uint32_t in
         pass_.bound = {};
     }
     draw_instance(cmd, pass_.view_projection, pass_.settings, pass_.rows, index, true, pass_.bound, &pass_.data);
+}
+
+bool PropRenderer::refract_item(std::uint32_t index) const {
+    if (index >= instances_.size() || !instances_[index].model) {
+        return false;
+    }
+    const auto& meshes = instances_[index].model->skins[instances_[index].skin];
+    return std::any_of(meshes.begin(), meshes.end(), [](const Mesh& m) { return m.material->refract; });
 }
 
 std::vector<ShadowReceiverProp> PropRenderer::shadow_receivers() const {

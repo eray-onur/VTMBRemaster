@@ -40,6 +40,11 @@ struct RenderMaterial {
     bool unlit = false;      // Ignores lightmaps (UnlitGeneric and friends).
     bool no_cull = false;
     bool skip = false;       // Never drawn (tool materials).
+    // OpenBL's (docs/RENDERING.md#realistic-glass): a pane of glass, by its
+    // name or its $surfaceprop; and one drawn by the realistic glass alone,
+    // though `skip` (a Refract material with no reflection).
+    bool glass = false;
+    bool glass_only = false;
     // $decal: drawn over the surface it lies on. Source gives such a
     // material a depth offset wherever it is drawn, so a brush face of it
     // laid in the plane of the ground shows (the leaves of ch_temple_1's

@@ -11,6 +11,7 @@
 #include "openbl/formats/draw_order.hpp"
 #include "openbl/formats/visibility.hpp"
 #include "openbl/render/fog.hpp"
+#include "openbl/render/glass_scene.hpp"
 #include "openbl/render/light_styles.hpp"
 #include "openbl/render/material_system.hpp"
 #include "openbl/render/translucent.hpp"
@@ -102,6 +103,9 @@ struct WorldDrawSettings {
     // OpenBL's: the lightmaps filtered by a cubic B-spline in place of
     // bilinear (docs/RENDERING.md#smooth-lighting).
     bool smooth_lightmaps = false;
+    // OpenBL's realistic glass (docs/RENDERING.md#realistic-glass); null:
+    // the original's.
+    const GlassView* glass = nullptr;
 };
 
 // A horizontal water surface: the water faces at one height. As in the
@@ -225,6 +229,12 @@ public:
                            const WorldDrawSettings& settings);
     // `rebind`: another renderer drew since this one last did.
     void draw_translucent_item(rhi::CommandList& cmd, std::uint32_t index, bool rebind);
+    // Whether the item is drawn as realistic glass (WorldDrawSettings::glass), which needs the view copied first.
+    bool glass_item(std::uint32_t index) const;
+    // Whether the surface (a trace's texinfo) is a pane of glass (RenderMaterial::glass).
+    bool glass_surface(std::int32_t texinfo) const;
+    // A point on a brush entity, where the map places it (GlassHit::at).
+    formats::Vec3 map_point(std::int32_t entity, const formats::Vec3& at) const;
 
     const WorldStats& stats() const { return stats_; }
     // Visible monitors; draw each camera's view into its target before the frame's main view.
@@ -343,6 +353,15 @@ private:
     bool broken_glass(std::int32_t entity) const;
     void draw_broken_glass(rhi::CommandList& cmd, BrokenGlass& glass);
     std::map<std::array<const void*, 3>, std::unique_ptr<rhi::BindGroup>> glass_groups_; // Piece, crack, envmap.
+    // Realistic glass (OpenBL's): its pipelines (cull: back, none), and the
+    // groups made with the view's textures (a batch and its picture, or a
+    // broken pane's three), until those change.
+    static bool pane(const Batch& batch);
+    const rhi::BindGroup& pane_group(const GlassView& glass, const std::array<const void*, 3>& key,
+                                     const std::array<const rhi::Texture*, 7>& textures);
+    std::array<std::unique_ptr<rhi::Pipeline>, 2> pane_pipelines_;
+    std::map<std::array<const void*, 3>, std::unique_ptr<rhi::BindGroup>> pane_groups_;
+    std::uint64_t pane_version_ = 0;
     std::uint64_t translucent_passes_ = 0; // begin_translucent's, for retiring broken glass's old buffers.
     bool combat_decals_ = true;
     MaterialSystem* materials_ = nullptr;

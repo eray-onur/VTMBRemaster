@@ -137,6 +137,10 @@ struct Settings {
     // and shallow water (saved as mat_wet_footsteps;
     // docs/RENDERING.md#wet-footsteps).
     bool wet_footsteps = true;
+    // OpenBL's: glass with reflections of the view, frosted panes that blur,
+    // and cracks where it is hit (saved as mat_realistic_glass;
+    // docs/RENDERING.md#realistic-glass).
+    bool realistic_glass = true;
     // OpenBL's: the sky and the rain flash with the maps' lightning (part of
     // the enhanced rain; saved as mat_sky_flashes).
     bool sky_flashes = true;

@@ -1,6 +1,7 @@
 add_library(openbl_render
     character_renderer.cpp
     detail_prop_renderer.cpp
+    glass_scene.cpp
     god_light.cpp
     light_shafts.cpp
     rain_renderer.cpp
@@ -31,6 +32,7 @@ target_link_libraries(openbl_render PUBLIC openbl::formats openbl::vfs openbl::a
 
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/world.hlsl vert vs_main openbl_world_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/world.hlsl frag ps_main openbl_world_ps)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/glass.hlsl frag ps_glass openbl_glass_ps ${PROJECT_SOURCE_DIR}/shaders/world.hlsl)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/detail.hlsl vert vs_main openbl_detail_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/detail.hlsl frag ps_main openbl_detail_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/prop.hlsl vert vs_main openbl_prop_vs)

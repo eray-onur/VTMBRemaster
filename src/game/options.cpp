@@ -191,6 +191,8 @@ void Bindings::run(std::string_view text, Settings* settings) {
                 s.storm_sounds = on;
             } else if (w[0] == "mat_wet_footsteps") {
                 s.wet_footsteps = on;
+            } else if (w[0] == "mat_realistic_glass") {
+                s.realistic_glass = on;
             } else if (w[0] == "mat_sky_flashes") {
                 s.sky_flashes = on;
             } else if (w[0] == "vdiscipline_allow_renewables") {
@@ -290,6 +292,7 @@ std::string config_text(const Bindings& bindings, const Settings& s) {
     cvar("snd_headphones", s.headphones ? "1" : "0");
     cvar("snd_storm_sounds", s.storm_sounds ? "1" : "0");
     cvar("mat_wet_footsteps", s.wet_footsteps ? "1" : "0");
+    cvar("mat_realistic_glass", s.realistic_glass ? "1" : "0");
     cvar("mat_sky_flashes", s.sky_flashes ? "1" : "0");
     return out;
 }

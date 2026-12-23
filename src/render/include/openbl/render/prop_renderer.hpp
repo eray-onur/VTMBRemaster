@@ -11,6 +11,7 @@
 #include "openbl/formats/visibility.hpp"
 #include "openbl/formats/draw_order.hpp"
 #include "openbl/render/fog.hpp"
+#include "openbl/render/glass_scene.hpp"
 #include "openbl/render/asset_source.hpp"
 #include "openbl/render/material_system.hpp"
 #include "openbl/render/model_lod.hpp"
@@ -66,6 +67,9 @@ struct PropDrawSettings {
     const formats::ViewVisibility* visibility = nullptr;
     // The wind and the time (render/wind.hpp; OpenBL's); zero: none.
     std::array<float, 3> wind{};
+    // OpenBL's realistic glass: the Refract materials bend what is behind
+    // them (docs/RENDERING.md#refract-glass); null: their reflection alone.
+    const GlassView* glass = nullptr;
 };
 
 class PropRenderer {
@@ -134,6 +138,8 @@ public:
                            const PropDrawSettings& settings);
     // `rebind`: another renderer drew since this one last did.
     void draw_translucent_item(rhi::CommandList& cmd, std::uint32_t index, bool rebind);
+    // Whether the item has a Refract material (PropDrawSettings::glass), which needs the view copied first.
+    bool refract_item(std::uint32_t index) const;
 
     // A decal made in play on a prop (a bullet's hole;
     // docs/scripting/damage.md#impact-effects): on the model of map or
@@ -345,6 +351,9 @@ private:
     std::unordered_map<std::int32_t, Screen> screens_;
     const RenderMaterial* highlight_material_ = nullptr;
     std::unique_ptr<rhi::BindGroup> highlight_group_;
+    // Refract materials', with the view's copy (PropDrawSettings::glass): the dudv map and the cubemap.
+    std::map<std::array<const void*, 2>, std::unique_ptr<rhi::BindGroup>> refract_groups_;
+    std::uint64_t refract_version_ = 0;
     std::string highlight_name_;
     struct TranslucentPass {
         std::array<float, 16> view_projection{};

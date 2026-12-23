@@ -771,6 +771,7 @@ RenderMaterial MaterialSystem::load(const std::string& name, std::optional<forma
         // Monica's windows) is clear, and not drawn.
         out.base = out.base2 = black_.get();
         out.translucent = out.additive = true;
+        out.glass_only = !out.skip && !out.envmap;
         out.skip = out.skip || !out.envmap;
         // What a real refraction needs (the characters' Blood Shield draws
         // one: CharacterRenderer::draw_refraction): its $dudvmap (biased
@@ -792,6 +793,21 @@ RenderMaterial MaterialSystem::load(const std::string& name, std::optional<forma
         // No $basetexture named at all: lit, and otherwise plain. (The
         // checkerboard is for a texture that is named and not there.)
         out.base = out.base2 = white_.get();
+    }
+    // OpenBL's: which are panes of glass. The .vmt's $surfaceprop says so for
+    // some, the folder for most.
+    if (out.translucent && !out.additive && !out.water && !out.refract && !out.modulate && !out.decal) {
+        std::string lower = name;
+        std::transform(lower.begin(), lower.end(), lower.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        std::replace(lower.begin(), lower.end(), '\\', '/');
+        // (The map compiler's own copies are maps/<map>/<name>_<x>_<y>_<z>.)
+        if (lower.rfind("maps/", 0) == 0) {
+            lower.erase(0, std::min(lower.find('/', 5), lower.size() - 1) + 1);
+        }
+        const auto surface = mat->param("$surfaceprop");
+        out.glass = lower.rfind("dev/", 0) != 0 && lower.rfind("decals/", 0) != 0 &&
+                    (lower.rfind("glass/", 0) == 0 || (surface && formats::iequals(*surface, "glass")));
     }
     // OpenBL's: which character materials are skin, by name (the .vmt
     // says nothing of it). Heads and faces are textures of their own;
