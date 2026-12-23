@@ -160,6 +160,10 @@ struct PlayerBody {
     // plays the new one.
     std::string layer;
     float layer_start = 0.0f, layer_seconds = 0.0f;
+    // OpenBL's (docs/RENDERING.md#character-shadows): at alpha 0, posed all
+    // the same and casting its shadow, unseen (first person), its
+    // animation's events left unfired.
+    bool shadow_only = false;
 };
 
 // The weapon in first person (its item's viewmodel), drawn at the eyes
@@ -673,6 +677,7 @@ private:
         std::vector<std::uint32_t> leaves;     // World leaves around it.
         formats::Vec3 mins{}, maxs{};          // A box around it, for culling.
         std::uint8_t lod = 0;                  // This frame's level of detail.
+        bool shadow_only = false;              // Not drawn, but casting its shadow (PlayerBody::shadow_only).
         // OpenBL's wet characters (update_wetness): how wet, when last moved
         // on, and the top of it and its height (model z) for the water to run down.
         Wetness wet;
@@ -910,6 +915,8 @@ private:
     // posed hitboxes: client.dll 0x10094350. The bones' with a margin are
     // OpenBL's.)
     void fit_to_pose(Instance& inst);
+    // Whether instance `index` casts a shadow (not the first-person weapon or its hands).
+    bool casts_shadow(std::size_t index) const;
     struct ViewState {
         std::size_t instance = 0;
         std::string model, activity, hands;

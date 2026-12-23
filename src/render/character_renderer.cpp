@@ -2003,7 +2003,8 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
     }
     PlayerState& state = *player_;
     Instance& inst = instances_[state.instance];
-    inst.hidden = body->alpha <= 0.0f;
+    inst.shadow_only = body->alpha <= 0.0f && body->shadow_only;
+    inst.hidden = body->alpha <= 0.0f && !inst.shadow_only;
     inst.alpha = body->alpha;
     const formats::Vec3& feet = body->feet;
     glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(feet[0], feet[1], feet[2]));
@@ -2353,7 +2354,8 @@ void CharacterRenderer::draw_shadow_textures(rhi::CommandList& cmd, const Charac
     silhouette.bumpmaps = false;
     silhouette.visibility = nullptr;
     const float clear[4] = {1, 1, 1, 0}; // The farthest depth: nothing in the way.
-    for (Instance& inst : instances_) {
+    for (std::size_t i = 0; i < instances_.size(); ++i) {
+        Instance& inst = instances_[i];
         if (!inst.shadow) {
             continue;
         }
@@ -2363,7 +2365,7 @@ void CharacterRenderer::draw_shadow_textures(rhi::CommandList& cmd, const Charac
             l.drawn = false;
         }
         // Updated this frame (seen), shown, with something to fall on.
-        if (inst.hidden || !inst.in_view || !s.receivers || !s.bind_group) {
+        if (inst.hidden || !inst.in_view || !s.receivers || !s.bind_group || !casts_shadow(i)) {
             continue;
         }
         s.ready = !settings.visibility ||
@@ -3033,6 +3035,7 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
             const Instance& owner = instances_[*inst.owner];
             inst.transform = owner.transform;
             inst.hidden = owner.hidden;
+            inst.shadow_only = owner.shadow_only;
             inst.alpha = owner.alpha; // Seen through as its holder is.
             inst.lighting = owner.lighting;
             inst.leaves = owner.leaves;
@@ -3116,7 +3119,12 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
                 if (player_ && player_->morphing && player_->twin == index && inst.posed) {
                     morph(instances_[player_->instance], inst, player_->morph);
                 } else {
+                    // A body drawn only as a shadow moves on past its events unfired.
+                    const std::size_t fired = anim_events_.size();
                     collect_events(inst, body ? kPlayerBody : view ? kViewModel : inst.entity, time);
+                    if (inst.shadow_only) {
+                        anim_events_.resize(fired);
+                    }
                 }
                 // A boss and its double (set_shape_change) likewise, as the
                 // later of the two is posed. Both play, so each frame starts
@@ -3208,8 +3216,9 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
     // own as they were; seen again, it picks up from there.
     stats_.with_shadow = 0;
     if (shadows_on()) {
-        for (Instance& inst : instances_) {
-            if (inst.in_view && !inst.hidden) {
+        for (std::size_t i = 0; i < instances_.size(); ++i) {
+            Instance& inst = instances_[i];
+            if (inst.in_view && !inst.hidden && casts_shadow(i)) {
                 update_shadow(inst, time);
             }
         }
@@ -3439,10 +3448,18 @@ void CharacterRenderer::update_cloth(Instance& inst, float dt) {
     }
 }
 
+bool CharacterRenderer::casts_shadow(std::size_t index) const {
+    // The first-person weapon and its hands cast none (OpenBL's: their
+    // shadow floated before the player); the body, drawn only as a shadow
+    // in first person, casts the player's.
+    const Instance& inst = instances_[index];
+    return !view_ || (index != view_->instance && (!inst.owner || *inst.owner != view_->instance));
+}
+
 void CharacterRenderer::draw_pass(rhi::CommandList& cmd, const std::array<float, 16>& vp,
                                   const CharacterDrawSettings& settings, bool translucent) {
     for (const Instance& inst : instances_) {
-        if (!inst.hidden && (!settings.visibility || settings.visibility->object(inst.leaves, inst.mins, inst.maxs))) {
+        if (!inst.hidden && !inst.shadow_only && (!settings.visibility || settings.visibility->object(inst.leaves, inst.mins, inst.maxs))) {
             draw_instance(cmd, vp, settings, inst, translucent);
         }
     }
@@ -3952,7 +3969,7 @@ void CharacterRenderer::collect_translucent(const formats::BspDrawOrder& order, 
                                             std::uint32_t source, std::vector<TranslucentItem>& out) const {
     for (std::size_t i = 0; i < instances_.size(); ++i) {
         const Instance& inst = instances_[i];
-        if (inst.hidden || !(inst.has_translucent || inst.overlay || inst.forced || inst.alpha < 1.0f) ||
+        if (inst.hidden || inst.shadow_only || !(inst.has_translucent || inst.overlay || inst.forced || inst.alpha < 1.0f) ||
             (settings.visibility && !settings.visibility->object(inst.leaves, inst.mins, inst.maxs))) {
             continue;
         }

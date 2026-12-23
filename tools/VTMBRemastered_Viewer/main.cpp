@@ -3047,7 +3047,13 @@ public:
         // the cover holds (docs/scripting/disciplines.md#obfuscate).
         const float seen = obfuscate_look_.alpha();
         body_cover_ = 0.0f;
-        if (shot_body_ != false && (third_person_.body_visible() || glowing || staged_) && !body_model_.empty()) {
+        // In first person, posed unseen for its shadow (OpenBL's: the
+        // original casts none there; docs/RENDERING.md#character-shadows),
+        // with shadows on and the player not flying through walls.
+        const bool shadow_body = !third_person_.body_visible() && !staged_ && options_ && options_->shadows > 0 &&
+                                 !player.noclip();
+        if (shot_body_ != false && (third_person_.body_visible() || glowing || staged_ || shadow_body) &&
+            !body_model_.empty()) {
             body_cover_ = third_person_.body_visible() ? third_person_.body_alpha() * obfuscate_look_.hidden() : 0.0f;
             const float celerity = player.character() ? sim::celerity_rate(*player.character()) : 1.0f;
             body_ = render::PlayerBody{moves_model(),
@@ -3061,6 +3067,7 @@ public:
                                        celerity * animation.rate,
                                        // Source's pitch, held within -180..180 (0x10164a71).
                                        -camera.pitch};
+            body_->shadow_only = shadow_body;
             // A cinematic's animation models while it has the controller
             // (sp_ninesintro's entire_scene is in them, not the body's model).
             if (const game::ChoreoScenes::Extra* extra = puppet != sim::kNoEntity ? choreo_.extra(puppet) : nullptr) {
