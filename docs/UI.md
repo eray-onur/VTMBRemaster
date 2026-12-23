@@ -443,7 +443,7 @@ OpenBL measured these parts at 720 lines and scales them with the screen's heigh
 - **Splitting:** the line splits at `;` outside quotes. Each part is tried as an alias, then a command, then a cvar.
 - **Cvars:** a cvar with an argument is set. Without one it prints `"name" = "value"`.
 - **Python:** anything else typed is run as Python in `__main__` (`PyRun_ConsoleString`, single-input mode, `0x200dab20`), so `1+2` prints `3`. A failing line prints its traceback (`File "<string>", line 1, in ?`), and the console never says "Unknown command" (captured).
-- **Script lines:** a line a script runs (`ccmd`) that names nothing OpenBL has is only reported, not run as Python (OpenBL's).
+- **Script lines:** a line a script runs (`ccmd`) that names nothing OpenBL has runs as Python only if it holds a call (a mod's `alias autospeed "toggleSpeed()"`); otherwise it is only reported (OpenBL's). Aliases and `exec`'d files run as whoever ran them.
 - **Output:** what the viewer and the scripts write to standard output also shows in the console.
 
 **Commands:**
@@ -453,7 +453,28 @@ OpenBL measured these parts at 720 lines and scales them with the screen's heigh
 - **`give ITEM`:** a cheat (below). It runs the scripts' `GiveItem` on the player (OpenBL's). The original's `give` makes the entity at the player (`GiveNamedItem`) and selects it.
 - **Option cvars:** the options' cvars as `config.cfg` names them (`sensitivity`, `volume`, `fov`, `screen_width`...), the original's and OpenBL's own. Setting one applies it and keeps it in `config.cfg`, as the options menu's OK does.
 
+- **The game's on the player**, for scripts and mods: [below](#the-games-commands).
+
 Not yet: the engine's other cvars and commands (`cl_showpos`, `fps_max`...). Output written with `printf` and not through the C++ streams does not reach the console.
+
+### The game's commands
+
+The shipped scripts run one console command, `createplayer`. The mods run many, through `ccmd` and the aliases of their `cfg/autoexec.cfg` and `cfg/user.cfg`. The viewer runs those two files at the start (`autoexec.cfg` from the original's `valve.rc`; `user.cfg` is OpenBL's). In them, a `bind` is not kept in the player's `config.cfg` and an option's cvar is left alone. None of the commands below asks for `sv_cheats`. Code: `openbl/game/player_commands.hpp` and the viewer; tests: `tests/test_player_commands.cpp`.
+
+- **The controls**, as if by their keys: `+forward` … `-forward`, `+back`, `+moveleft`, `+moveright`, `+jump`, `+duck`, `+speed`, `+use`, `+attack`, `+wpn_secondaryatk`, `+reload`, `+feed`; `holster`, `togglecamera`, `invnext`, `invprev`, `slot2`, `slot3`, `slot5`, `slot6`, `vhotkey #N`, `vdiscipline_endall`, `chareditor`, `+questlog`. A key bound to a mod's alias runs it when pressed, and its `-` when let go.
+- **`blood N`**, **`faith N`** (`0x100d51b0`, `0x100d5360`) set the pool, 12 without N. Either fills a vampire's blood or a hunter's faith.
+- **`vstats`** lists the traits; `vstats Buy|Get|Sell TRAIT [TIMES]` changes one. `Get` adds one a time at no cost, so a discipline the clan lacks, held at -1, takes two for its first dot. `Buy` and `Sell` use the experience cost.
+- **`vclan TEMPLATE`** changes the clan: attributes, abilities and disciplines move by the difference between the two templates, and the history goes. **`vgender_int 0|1`** changes the sex.
+- **`vhistory NAME|N|none`** changes the history: the old one's trait effect goes and the new one's comes. A history the character may not have is refused with a message (OpenBL's). Saves keep it.
+- **`vdmg N`** damages the player; `vdmg 0` only breaks off a feed.
+- **`vdiscipline_last`** uses the discipline shown; **`vdiscipline_int WHICH [BLOOD]`** (`0x100d8490`) one by name, number or hotkey (`#1`).
+- **`use ITEM`** takes a carried weapon in hand or uses an item.
+- **`infobar_message TYPE [STRING]`** shows an infobar message by the numbers of its type and text.
+- **`npc_ignore_player`** toggles whether NPCs see or hear the player, whatever it is given. **`remove_entities_by_class CLASS`** removes entities.
+- **`player_sequence NAME`** plays a sequence on the player's body once, until the player moves (when it ends is OpenBL's). **`cloth_reset`** starts all cloth over.
+- **`sv_walkscale`**, **`sv_runscale`** and **`sv_sneakscale`** (1, 1 and 2.3) scale the player's paces.
+
+These are known but change nothing in OpenBL: the commands `vskip_intro` and `vdebug_wpn_anims_cycle_add`, `_clear` and `_list`, and the cvars listed as "Kept for scripts" by `cvarlist` (`rope_shake`, `vamplight_*`, `torchlight_*`, `feedvision`, `skill`, `mat_fullbright` and others), which keep the value a script gives them.
 
 ### Cheats
 

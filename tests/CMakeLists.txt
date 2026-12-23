@@ -64,6 +64,8 @@ add_executable(openbl_tests
     test_signs.cpp
     test_squads.cpp
     test_script.cpp
+    test_script_files.cpp
+    test_player_commands.cpp
     test_sim.cpp
     test_sound.cpp
     test_dsp.cpp

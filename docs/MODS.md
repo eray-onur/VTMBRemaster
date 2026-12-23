@@ -22,6 +22,8 @@ VTMBRemastered_Viewer --mod-set "My game"                             # plays it
 
 **Sets.** Each set of mods has saves and settings of its own, in `modsets/<name>/` in the user folder, with its list of mods in `set.txt`. Without `--mod-set`, the same mods in the same order share a folder named after them (`+a+b`). A set starts with the settings of the game without mods. To add a mod to a game under way, name the set: its saves stay with it. Screenshots all go to the user folder's `screenshots/`.
 
+**Files scripts write** also go to the set's folder, in `files/`; the game's and the mods' own files are never changed. What a script can see is in [scripting/README.md](scripting/README.md#files). The console commands and aliases mods use are in [UI.md](UI.md#the-games-commands).
+
 **Saves** record the mods they were made with ([formats/openbl_saves.md](formats/openbl_saves.md)). Loading one with other mods works as far as it can, and the console says what differs. Saves from before the sets do not say, and are all in the user folder's `save/`, so every set's load menu shows them too.
 
 ## Load order

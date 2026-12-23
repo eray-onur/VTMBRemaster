@@ -8,6 +8,7 @@
 #include <charconv>
 #include <cstdio>
 #include <fstream>
+#include <mutex>
 #include <set>
 
 namespace openbl::vfs {
@@ -225,10 +226,13 @@ const GameFileSystem::Resolved* GameFileSystem::resolve(std::string_view path) c
 }
 
 bool GameFileSystem::exists(std::string_view path) const {
-    return resolve(path) != nullptr;
+    return resolve(path) != nullptr || written(path);
 }
 
 std::optional<GameFileSystem::Source> GameFileSystem::source_of(std::string_view path) const {
+    if (auto file = written(path)) {
+        return Source{Source::Kind::Loose, std::move(*file)};
+    }
     const Resolved* r = resolve(path);
     if (!r) {
         return std::nullopt;
@@ -239,7 +243,32 @@ std::optional<GameFileSystem::Source> GameFileSystem::source_of(std::string_view
     return Source{Source::Kind::Archive, archives_[r->archive]->file_path()};
 }
 
+void GameFileSystem::set_written(std::string_view path, const std::filesystem::path& file) {
+    std::unique_lock lock(written_mutex_);
+    if (file.empty()) {
+        written_.erase(formats::normalize_game_path(path));
+    } else {
+        written_[formats::normalize_game_path(path)] = file;
+    }
+    any_written_ = !written_.empty();
+}
+
+std::optional<std::filesystem::path> GameFileSystem::written(std::string_view path) const {
+    if (!any_written_) {
+        return std::nullopt;
+    }
+    std::shared_lock lock(written_mutex_);
+    const auto it = written_.find(formats::normalize_game_path(path));
+    return it == written_.end() ? std::nullopt : std::optional(it->second);
+}
+
 std::optional<std::vector<std::byte>> GameFileSystem::read(std::string_view path) const {
+    if (auto file = written(path)) {
+        Resolved loose;
+        loose.archive = npos;
+        loose.loose_file = std::move(*file);
+        return read(loose);
+    }
     if (!patched_.empty()) {
         if (const auto it = patched_.find(formats::normalize_game_path(path)); it != patched_.end()) {
             return it->second;
@@ -366,6 +395,14 @@ std::vector<std::string> GameFileSystem::list_files() const {
     out.reserve(files_.size());
     for (const auto& [path, _] : files_) {
         out.push_back(path);
+    }
+    {
+        std::shared_lock lock(written_mutex_);
+        for (const auto& [path, _] : written_) {
+            if (!files_.contains(path)) {
+                out.push_back(path);
+            }
+        }
     }
     std::sort(out.begin(), out.end());
     return out;

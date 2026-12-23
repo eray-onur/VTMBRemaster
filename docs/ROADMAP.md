@@ -410,7 +410,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Load original saves: classes' own state (counters, case toggles, buttons, switches), the dead laid dead with their loot, the journal's order ([formats/saves.md](formats/saves.md#loading-a-save))
 - [x] Load original saves: props' sequences (`m_nSequence` by the model's own index order, `m_flCycle`), spare rounds checked on the unpatched `autosave01`; NPCs' sequences left to what they do (OpenBL's; [formats/saves.md](formats/saves.md#loading-a-save))
 - [x] Load original saves: quests at their saved states (`idxState`), the guns' magazines, the entities made while playing made again (loose items, makers' NPCs, physics props), the event queue, and the other maps the save holds as level changes enter them ([formats/saves.md](formats/saves.md#loading-a-save))
-- [x] Mods: the Unofficial Patch's re-encoded textures (the range table trusted only at its end, the cubemaps' resident count clamped; [formats/textures.md](formats/textures.md#tth-layout)), its Python (`import nt` finds a module that refuses the file system; packages and their relative imports for `zvtool`; [scripting/README.md](scripting/README.md#modules)); its character creation and the tutorial run over it
+- [x] Mods: the Unofficial Patch's re-encoded textures (the range table trusted only at its end, the cubemaps' resident count clamped; [formats/textures.md](formats/textures.md#tth-layout)), its Python (`import nt` finds a module that works on the set's own files; packages and their relative imports for `zvtool`; [scripting/README.md](scripting/README.md#modules)); its character creation and the tutorial run over it
 - [x] The developer console: only with `-console`, `-toconsole` or `-dev`; its window, completion and history as the original's; commands, cvars, aliases, binds, map, save, load and give; anything else typed runs as Python ([UI.md](UI.md#console)); the cheats (`sv_cheats`, noclip, god, notarget, buddha, kill, giftxp, fov, impulse 101; [UI.md](UI.md#cheats))
 - [ ] Parity test suite passes for every map
 
@@ -421,6 +421,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Mod sets: a manifest (id, version, dependencies, load order), saves and settings per set, conflict reporting ([MODS.md](MODS.md))
 - [ ] A menu for choosing mods
 - [x] Mods that change single entries of the tables instead of whole files ([MODS.md](MODS.md#patches))
+- [x] Mods' scripts: files read and written in a folder of the set's own ([scripting/README.md](scripting/README.md#files)), and the console commands, cvars and aliases they use ([UI.md](UI.md#the-games-commands))
 - [ ] Example mod that adds a new clan without overriding an existing one
 
 ## Phase 5: multiplayer

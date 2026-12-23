@@ -250,6 +250,12 @@ TEST_CASE("Python host: the console's ccmd and cvar") {
     CHECK(host.eval("__main__.cvar.name") == "Smiling Jack");
     CHECK(host.exec("cvar.sv_runscale = 1.5"));
     CHECK(host.cvar("sv_runscale") == "1.5");
+    CHECK(host.take_console_commands() == std::vector<std::string>{"sv_runscale \"1.5\""}); // And the console's.
+    // Numbers are numbers (Prelude II's "cvar.developer == 1").
+    host.set_cvar("developer", "1");
+    CHECK(host.eval("cvar.Developer == 1, cvar.sv_runscale + 1, repr(cvar.name)") == "(1, 2.5, \"'Smiling Jack'\")");
+    host.set_cvar("name", "3rd");
+    CHECK(host.eval("repr(cvar.name)") == "'3rd'");
     CHECK_FALSE(host.exec("cvar.sv_nosuch"));
     CHECK(out.find("AttributeError") != std::string::npos);
     CHECK_FALSE(host.cvar("sv_nosuch"));

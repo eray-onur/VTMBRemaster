@@ -137,6 +137,8 @@ struct Rules {
     std::vector<formats::Vendor> vendors;
     // levelingtemplate_000.txt: how AutoLevel and the creation wizard spend points.
     std::vector<formats::LevelingTemplate> leveling;
+    // histories000.txt: the backgrounds, in order (Character::history).
+    std::vector<formats::HistoryDef> histories;
     // rules.txt's Physics_Hand: what the player can lift and how.
     PhysicsHandRules hand;
     // rules.txt's Zombie_Grapple_Info: the zombies' lunge and hold.
@@ -288,6 +290,22 @@ public:
     // (Session::advance), as items change hands in many places; a group too
     // many goes, one missing comes.
     void sync_equip_effects();
+
+    // The character's history, its place in Rules::histories; -1: none
+    // (vampire.dll +0x13a0, the scripts' `vhistory`). Setting it takes the old
+    // one's trait effect off and puts the new one's on (SetVHistory,
+    // 0x10337980).
+    int history() const { return history_; }
+    void set_history(int index);
+    // Whether the character may have it (0x101e9f90): its Genders_Disallowed,
+    // and its CritterScope, "ALL()" or the clans of "Kindred(...)".
+    bool history_allowed(int index) const;
+    // Another clan's template taken on ("Player_Ventrue"), as vclan does
+    // (vampire.dll 0x100d6210, 0x10206aa0): each attribute, ability and
+    // discipline moves by what the new template has over the old one's, so
+    // what was bought stays; the clan's trait effects change; the history
+    // goes. Throws std::invalid_argument if there is no such template.
+    void change_clan(std::string_view template_name);
 
     // Fields by the original's keyvalue names, as scripts read and write
     // them: "stealth" is the current value, "base_stealth" the base one; a
@@ -570,6 +588,7 @@ private:
     std::vector<Value> values_;
     std::unordered_map<std::string, Value, IHash, IEqual> extra_stats_;
     std::vector<std::string> effects_;
+    int history_ = -1;
     std::string armor_;
     std::set<std::string, ILess> effect_stats_; // Stats effects have changed.
     std::map<std::string, int, ILess> feat_mods_, fx_;

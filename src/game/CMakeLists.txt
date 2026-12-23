@@ -18,6 +18,7 @@ add_library(openbl_game
     face.cpp
     feed_animation.cpp
     payphone_call.cpp
+    player_commands.cpp
     stealth_kill.cpp
     map_fixes.cpp
     ming_xiao.cpp

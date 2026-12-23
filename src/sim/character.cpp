@@ -288,6 +288,7 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
     r.sound_volumes = formats::parse_sound_volume_table(doc("vdata/system/sound_volume_table.txt"));
     r.stealth_kill = formats::parse_stealth_kill_rules(doc("vdata/system/stealthkillrules.txt"));
     r.leveling = formats::parse_leveling_templates(doc("vdata/system/levelingtemplate_000.txt"));
+    r.histories = formats::parse_histories(doc("vdata/system/histories000.txt"));
     r.trait_effects = formats::parse_trait_effects(doc("vdata/system/traiteffects000.txt"));
     r.infobar_types = formats::parse_infobar_types(doc("vdata/system/infobartypes.txt"));
     // The targeted disciplines' files, numbered from 000 (the original loads
@@ -607,6 +608,9 @@ void Character::save_state(formats::KvNode& out) const {
         formats::add_value(stats, std::string(name), std::to_string(v.base) + " " + std::to_string(v.current));
     }
     formats::add_value(out, "name", player_name);
+    if (history_ >= 0) {
+        formats::add_number(out, "history", history_);
+    }
     formats::add_number(out, "money", money);
     formats::add_number(out, "experience_hundredths", experience_hundredths);
     // With the world's record of the volumes it stands in, so a load inside
@@ -688,6 +692,7 @@ void Character::load_state(const formats::KvNode& in) {
         }
     }
     player_name = std::string(formats::value_of(in, "name"));
+    history_ = formats::value_of(in, "history").empty() ? -1 : static_cast<int>(formats::number_of(in, "history"));
     money = static_cast<int>(formats::number_of(in, "money"));
     experience_hundredths = static_cast<int>(formats::number_of(in, "experience_hundredths"));
     stealth_bonus = static_cast<int>(formats::number_of(in, "stealth_bonus"));
@@ -1204,6 +1209,110 @@ int Character::effect_value(std::string_view kind, std::string_view trait, int s
     return value;
 }
 
+void Character::set_history(int index) {
+    const auto effect = [&](int i) -> const std::string* {
+        const auto& all = rules_->histories;
+        return i >= 0 && i < static_cast<int>(all.size()) && !all[static_cast<std::size_t>(i)].effect.empty()
+                   ? &all[static_cast<std::size_t>(i)].effect
+                   : nullptr;
+    };
+    if (const std::string* old = effect(history_)) {
+        remove_effect(*old);
+    }
+    history_ = index >= 0 && index < static_cast<int>(rules_->histories.size()) ? index : -1;
+    if (const std::string* now = effect(history_)) {
+        add_effect(*now);
+    }
+}
+
+bool Character::history_allowed(int index) const {
+    if (index < 0 || index >= static_cast<int>(rules_->histories.size())) {
+        return false;
+    }
+    const formats::HistoryDef& h = rules_->histories[static_cast<std::size_t>(index)];
+    if (iequals(h.genders_disallowed, male() ? "Male" : "Female")) {
+        return false;
+    }
+    // "ALL()", or "Kindred(Brujah, Gangrel)": those clans; "Kindred()": none.
+    const std::string_view scope = h.critter_scope;
+    const auto open = scope.find('('), close = scope.rfind(')');
+    if (open == std::string_view::npos || close == std::string_view::npos || close < open) {
+        return false;
+    }
+    if (iequals(scope.substr(0, 3), "ALL")) {
+        return true;
+    }
+    if (!kindred || !iequals(scope.substr(0, 7), "Kindred")) {
+        return false;
+    }
+    const std::string_view clan = clan_name(current("Clan"));
+    std::string_view list = scope.substr(open + 1, close - open - 1);
+    while (!list.empty()) {
+        const auto comma = std::min(list.find(','), list.size());
+        std::string_view one = list.substr(0, comma);
+        while (!one.empty() && one.front() == ' ') {
+            one.remove_prefix(1);
+        }
+        while (!one.empty() && one.back() == ' ') {
+            one.remove_suffix(1);
+        }
+        if (!clan.empty() && iequals(one, clan)) {
+            return true;
+        }
+        list.remove_prefix(std::min(comma + 1, list.size()));
+    }
+    return false;
+}
+
+void Character::change_clan(std::string_view template_name) {
+    const int gender = current("Gender");
+    const Character next = from_template(*rules_, template_name, gender);
+    std::optional<Character> last;
+    try {
+        last = from_template(*rules_, "Player_" + std::string(clan_name(current("Clan"))), gender);
+    } catch (const std::invalid_argument&) {
+        // No template of the clan it is of: nothing of one to take off.
+    }
+    set_history(-1);
+    const auto clan_group = [](int clan) { return "Clan (" + std::string(clan_name(clan)) + ")"; };
+    remove_effect(clan_group(current("Clan")));
+    for (const auto& category : rules_->stats) {
+        const bool disciplines = iequals(category.key, "Disciplines");
+        if (!disciplines && !iequals(category.key, "Attributes") && !iequals(category.key, "Abilities")) {
+            continue;
+        }
+        for (const auto& s : category.stats) {
+            const auto to = next.stat(s.internal_name);
+            const auto from = last ? last->stat(s.internal_name) : to;
+            if (!to || !from || to->base == from->base || iequals(s.internal_name, "Clan") ||
+                iequals(s.internal_name, "Gender")) {
+                continue;
+            }
+            // (A discipline neither had nor given is -1.)
+            const int delta = to->base - from->base, least = disciplines ? -1 : s.min;
+            Value& v = stat_entry(s.internal_name);
+            const auto moved = [&](int value) {
+                return s.max > s.min ? std::clamp(value + delta, least, s.max) : value + delta;
+            };
+            v = {moved(v.base), moved(v.current)};
+        }
+    }
+    set("Clan", next.current("Clan"));
+    if (const std::string group = clan_group(next.current("Clan")); rules_->trait_effect(group)) {
+        add_effect(group);
+    }
+    kindred = next.kindred;
+    burning_death = next.burning_death;
+    supernatural = next.supernatural;
+    firearms_to_bashing = next.firearms_to_bashing;
+    knockbacks = next.knockbacks;
+    knockback_ranged_player = next.knockback_ranged_player;
+    damage_filter = next.damage_filter;
+    // The first power it has is the one shown.
+    selected_discipline.clear();
+    selected_level = 0;
+}
+
 void Character::sync_equip_effects() {
     // Wanted: each carried item's group, once for each one carried.
     std::map<std::string, int, ILess> wanted;
@@ -1320,6 +1429,9 @@ std::optional<int> Character::shown_trait(std::string_view name) const {
 }
 
 std::optional<int> Character::field(std::string_view name) const {
+    if (iequals(name, "vhistory")) {
+        return history_;
+    }
     const bool base = name.size() > 5 && iequals(name.substr(0, 5), "base_");
     if (base) {
         name.remove_prefix(5);
@@ -1337,6 +1449,10 @@ std::optional<int> Character::field(std::string_view name) const {
 }
 
 bool Character::set_field(std::string_view name, int value) {
+    if (iequals(name, "vhistory")) {
+        set_history(value);
+        return true;
+    }
     const bool base = name.size() > 5 && iequals(name.substr(0, 5), "base_");
     if (base) {
         name.remove_prefix(5);

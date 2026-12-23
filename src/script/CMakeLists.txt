@@ -1,4 +1,5 @@
 add_library(openbl_script
+    python_files.cpp
     python_host.cpp)
 add_library(openbl::script ALIAS openbl_script)
 

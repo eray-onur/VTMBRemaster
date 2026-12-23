@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 
 namespace openbl::game {
 
@@ -123,6 +124,18 @@ bool Console::is_cvar(std::string_view name) const {
     return e && e->is_cvar;
 }
 
+bool Console::takes(std::string_view name) const {
+    return has(name) || aliases_.contains(lower(name)) || name.find('(') != std::string_view::npos;
+}
+
+void Console::each_cvar(const std::function<void(const std::string&, const std::string&)>& see) const {
+    for (const auto& [_, e] : entries_) {
+        if (e.is_cvar) {
+            see(e.name, e.get ? e.get() : e.value);
+        }
+    }
+}
+
 std::optional<std::string> Console::cvar(std::string_view name) const {
     const Entry* e = find(name);
     if (!e || !e->is_cvar) {
@@ -142,6 +155,9 @@ bool Console::set_cvar(std::string_view name, std::string_view value) {
     }
     if (e->set) {
         e->set(v);
+    }
+    if (heard_) {
+        heard_(e->name, e->get ? e->get() : e->value);
     }
     return true;
 }
@@ -231,7 +247,11 @@ void Console::run_command(std::string_view command, Source source, int depth) {
             // The handler may add or remove commands: keep it alive meanwhile.
             const Handler run = e->run;
             if (run) {
+                const Source from = std::exchange(source_, source);
+                const int in = std::exchange(depth_, depth);
                 run(args);
+                source_ = from;
+                depth_ = in;
             }
         } else if (args.size() >= 2) {
             set_cvar(args[0], args[1]);
@@ -240,7 +260,7 @@ void Console::run_command(std::string_view command, Source source, int depth) {
         }
         return;
     }
-    if (source == Source::Typed && fallback_) {
+    if (fallback_ && (source == Source::Typed || command.find('(') != std::string_view::npos)) {
         fallback_(trim_left(command));
     } else if (source == Source::Typed) {
         print("Unknown command \"" + args[0] + "\"\n");
@@ -445,7 +465,7 @@ void Console::add_builtins() {
             return;
         }
         for (const std::string& c : split(*text)) {
-            run_command(c, Source::Typed, 1);
+            run_command(c, source_, depth_ + 1);
         }
     });
     add_command("incrementvar", "Increment specified convar value.", [this](const Args& a) {

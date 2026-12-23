@@ -5,6 +5,8 @@
 
 #include "openbl/script/python_host.hpp"
 
+#include "python_files.hpp"
+
 #include "openbl/sim/feeding.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/npc_camera.hpp"
@@ -27,6 +29,7 @@ namespace openbl::script {
 struct PythonHost::Impl {
     FileReader read;
     OutputSink output;
+    std::unique_ptr<vfs::ScriptFiles> files;
     sim::World* world = nullptr;
     // Changes with every bind(): entity objects made for an earlier world
     // report their entity as deleted.
@@ -1124,9 +1127,8 @@ void output_dealloc(PyObject* self) {
 // command NAME with those arguments (`__main__.ccmd.holster = ""`, the
 // Unofficial Patch's `c.Lost = ""` for its aliases), and `cvar.NAME` is a
 // console variable, read and set (`cvar.sv_runscale = 1.2`,
-// `__main__.cvar.name` for the player's). OpenBL has no console: the
-// commands queue for the game to take, the variables are a table the game
-// and the scripts fill, read back as strings.
+// `__main__.cvar.name` for the player's). The commands queue for the game to
+// take; the variables are a table the game and the scripts fill.
 
 struct ConsoleObject {
     PyObject_HEAD
@@ -1134,6 +1136,14 @@ struct ConsoleObject {
 };
 
 PyTypeObject ConsoleType;
+
+std::string lower(std::string_view s) {
+    std::string out(s);
+    for (char& c : out) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return out;
+}
 
 std::string text_of(PyObject* value) {
     PyObject* s = PyObject_Str(value);
@@ -1153,8 +1163,20 @@ PyObject* console_getattr(PyObject* self, char* name) {
         g_host->console_commands.push_back(name);
         return none();
     }
-    if (const auto it = g_host->cvars.find(name); it != g_host->cvars.end()) {
-        return PyString_FromString(it->second.c_str());
+    // A number as a number, whole ones as int (engine.dll's getattr,
+    // 0x200da690; a value that only starts with one stays text here).
+    if (const auto it = g_host->cvars.find(lower(name)); it != g_host->cvars.end()) {
+        const std::string& text = it->second;
+        if (!text.empty() && text.find_first_not_of("0123456789+-.eE") == std::string::npos) {
+            char* end = nullptr;
+            const double value = std::strtod(text.c_str(), &end);
+            if (end == text.c_str() + text.size() && std::isfinite(value)) {
+                return std::abs(value) < 2147483648.0 && value == std::trunc(value)
+                           ? PyInt_FromLong(static_cast<long>(value))
+                           : PyFloat_FromDouble(value);
+            }
+        }
+        return PyString_FromString(text.c_str());
     }
     PyErr_SetString(PyExc_AttributeError, name);
     return nullptr;
@@ -1169,7 +1191,9 @@ int console_setattr(PyObject* self, char* name, PyObject* value) {
     if (reinterpret_cast<ConsoleObject*>(self)->commands) {
         g_host->console_commands.push_back(text.empty() ? std::string(name) : std::string(name) + " " + text);
     } else {
-        g_host->cvars[name] = text;
+        g_host->cvars[lower(name)] = text;
+        // The console's own of that name takes it too.
+        g_host->console_commands.push_back(std::string(name) + " \"" + text + "\"");
     }
     return 0;
 }
@@ -1403,58 +1427,6 @@ PyMethodDef vampire_functions[] = {
 };
 
 // ---------------------------------------------------------------------------
-// nt: Windows Python's file system module (the os module's back end). The
-// Unofficial Patch's vamputil.py and fileutil.py import it at the top, so
-// without it none of the patch's scripts load; its functions are only called
-// by a few of the patch's own actions (copying kb_act.lst for the hunter
-// mode, rewriting the haven computer's text). OpenBL's scripts have no
-// access to the operating system (docs/scripting/README.md), so the module
-// is there to be imported: every function raises nt.error (OSError, as the
-// real one's), which fileutil.py catches and reports.
-
-PyObject* nt_refused(PyObject*, PyObject*) {
-    PyErr_SetString(PyExc_OSError, "OpenBL's scripts have no access to the file system");
-    return nullptr;
-}
-
-// In place of the built-ins that open files (open, execfile), which go to the
-// disk past the nt module. IOError, as the real ones'.
-PyObject* files_refused(PyObject*, PyObject*) {
-    PyErr_SetString(PyExc_IOError, "OpenBL's scripts have no access to the file system");
-    return nullptr;
-}
-
-PyMethodDef refused_builtins[] = {
-    {cs("open"), files_refused, METH_VARARGS, nullptr},
-    {cs("execfile"), files_refused, METH_VARARGS, nullptr},
-};
-
-PyMethodDef nt_functions[] = {
-    {cs("getcwd"), nt_refused, METH_VARARGS, nullptr}, {cs("chdir"), nt_refused, METH_VARARGS, nullptr},
-    {cs("stat"), nt_refused, METH_VARARGS, nullptr},   {cs("listdir"), nt_refused, METH_VARARGS, nullptr},
-    {cs("access"), nt_refused, METH_VARARGS, nullptr}, {cs("mkdir"), nt_refused, METH_VARARGS, nullptr},
-    {cs("rmdir"), nt_refused, METH_VARARGS, nullptr},  {cs("unlink"), nt_refused, METH_VARARGS, nullptr},
-    {cs("remove"), nt_refused, METH_VARARGS, nullptr}, {cs("rename"), nt_refused, METH_VARARGS, nullptr},
-    {cs("chmod"), nt_refused, METH_VARARGS, nullptr},  {cs("system"), nt_refused, METH_VARARGS, nullptr},
-    {nullptr, nullptr, 0, nullptr},
-};
-
-void init_nt_module() {
-    PyObject* nt = Py_InitModule4(cs("nt"), nt_functions,
-                                  cs("The file system, refused: OpenBL's scripts have no access to it."), nullptr,
-                                  PYTHON_API_VERSION);
-    if (!nt) {
-        return;
-    }
-    Py_INCREF(PyExc_OSError);
-    PyModule_AddObject(nt, cs("error"), PyExc_OSError);
-    PyModule_AddIntConstant(nt, cs("F_OK"), 0);
-    PyModule_AddIntConstant(nt, cs("X_OK"), 1);
-    PyModule_AddIntConstant(nt, cs("W_OK"), 2);
-    PyModule_AddIntConstant(nt, cs("R_OK"), 4);
-}
-
-// ---------------------------------------------------------------------------
 // Imports: __import__ is wrapped so that modules not yet loaded are looked
 // for in the game's file system (each search directory's NAME.py, else
 // NAME.pyc) before Python's own import runs; sys.path stays empty, so Python
@@ -1554,26 +1526,6 @@ PyObject* host_import(PyObject*, PyObject* args) {
 }
 
 PyMethodDef host_import_def = {cs("__import__"), host_import, METH_VARARGS, nullptr};
-
-// Python 2.1 compiles source with \n line ends only, ending in a newline.
-std::string unix_lines(std::string_view text) {
-    std::string out;
-    out.reserve(text.size() + 1);
-    for (std::size_t i = 0; i < text.size(); ++i) {
-        if (text[i] == '\r') {
-            out += '\n';
-            if (i + 1 < text.size() && text[i + 1] == '\n') {
-                ++i;
-            }
-        } else {
-            out += text[i];
-        }
-    }
-    if (out.empty() || out.back() != '\n') {
-        out += '\n';
-    }
-    return out;
-}
 
 bool is_identifier(std::string_view name) {
     if (name.empty() || std::isdigit(static_cast<unsigned char>(name[0]))) {
@@ -1718,11 +1670,14 @@ void PythonHost::Impl::clear_entities() {
     entities.clear();
 }
 
-PythonHost::PythonHost(FileReader read, OutputSink output, const std::string& mod_dir) : impl_(std::make_unique<Impl>()) {
+PythonHost::PythonHost(FileReader read, OutputSink output, const std::string& mod_dir,
+                       std::unique_ptr<vfs::ScriptFiles> files)
+    : impl_(std::make_unique<Impl>()) {
     if (g_host) {
         throw std::logic_error("only one Python host may exist at a time");
     }
     impl_->read = std::move(read);
+    impl_->files = std::move(files);
     impl_->output = output ? std::move(output) : [](std::string_view text) {
         std::fwrite(text.data(), 1, text.size(), stdout);
     };
@@ -1770,11 +1725,6 @@ PythonHost::PythonHost(FileReader read, OutputSink output, const std::string& mo
     PyObject* hook = PyCFunction_New(&host_import_def, nullptr);
     PyDict_SetItemString(builtins_dict, cs("__import__"), hook);
     Py_DECREF(hook);
-    for (PyMethodDef& def : refused_builtins) {
-        PyObject* function = PyCFunction_New(&def, nullptr);
-        PyDict_SetItemString(builtins_dict, def.ml_name, function);
-        Py_DECREF(function);
-    }
     Py_DECREF(builtins);
 
     PyObject* vampire = Py_InitModule4(cs("vampire"), vampire_functions,
@@ -1793,7 +1743,7 @@ PythonHost::PythonHost(FileReader read, OutputSink output, const std::string& mo
         Py_INCREF(impl_->character_class);
         PyModule_AddObject(vampire, cs("Character"), impl_->character_class);
     }
-    init_nt_module();
+    install_files(impl_->files.get());
 
     impl_->main_dict = PyModule_GetDict(PyImport_AddModule(cs("__main__")));
     auto* g = PyObject_NEW(GlobalsObject, &GlobalsType);
@@ -2003,11 +1953,11 @@ std::vector<std::string> PythonHost::take_console_commands() {
 }
 
 void PythonHost::set_cvar(std::string_view name, std::string value) {
-    impl_->cvars[std::string(name)] = std::move(value);
+    impl_->cvars[lower(name)] = std::move(value);
 }
 
 std::optional<std::string> PythonHost::cvar(std::string_view name) const {
-    const auto it = impl_->cvars.find(name);
+    const auto it = impl_->cvars.find(lower(name));
     return it == impl_->cvars.end() ? std::nullopt : std::optional(it->second);
 }
 

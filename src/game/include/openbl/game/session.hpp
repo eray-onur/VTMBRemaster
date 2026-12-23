@@ -49,6 +49,8 @@ struct SessionOptions {
     std::string clan = "Brujah";
     bool female = false;
     script::OutputSink output; // Script output; standard output if empty.
+    // The files the scripts may open; none if empty.
+    std::function<std::unique_ptr<vfs::ScriptFiles>()> script_files;
     // Called for each map's world when it is first created, before it
     // starts (to trace its I/O, for example).
     std::function<void(sim::World&)> on_new_world;

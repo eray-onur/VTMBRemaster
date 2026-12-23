@@ -89,6 +89,7 @@
 #include "openbl/game/anim_events.hpp"
 #include "openbl/game/feed_animation.hpp"
 #include "openbl/game/payphone_call.hpp"
+#include "openbl/game/player_commands.hpp"
 #include "openbl/game/rats.hpp"
 #include "openbl/game/tzimisce.hpp"
 #include "openbl/game/tzimisce_headclaw.hpp"
@@ -148,6 +149,7 @@
 #include "openbl/sim/reactions.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
+#include "openbl/vfs/script_files.hpp"
 
 #include "openbl_textured_ps.h"
 #include "openbl_textured_vs.h"
@@ -735,7 +737,13 @@ struct Conversation {
 // pressed through any key bound to them (cfg/default.cfg's binds, then the
 // user's config.cfg's). Set by main.
 const game::Bindings* g_bindings = nullptr;
+// A control the console holds or presses (a script's `+forward`): main puts
+// it in the frame's input under this name, which no key has.
+std::string console_key(std::string_view command) { return "console:" + std::string(command); }
 bool command_down(const platform::Input& input, std::string_view command) {
+    if (input.down(console_key(command))) {
+        return true;
+    }
     if (g_bindings) {
         for (const std::string& k : g_bindings->keys(command)) {
             if (input.down(k)) {
@@ -746,6 +754,9 @@ bool command_down(const platform::Input& input, std::string_view command) {
     return false;
 }
 bool command_pressed(const platform::Input& input, std::string_view command) {
+    if (input.pressed(console_key(command))) {
+        return true;
+    }
     if (g_bindings) {
         for (const std::string& k : g_bindings->keys(command)) {
             if (input.pressed(k)) {
@@ -845,6 +856,14 @@ public:
     // body (m_bDrawPlayer; client.dll 0x100a7a50 draws the player under a
     // camera only so); nullopt with none.
     virtual void set_shot_body(std::optional<bool>) {}
+    // The console's, on the player (docs/UI.md#the-games-commands): the
+    // discipline shown used (vdiscipline_last), an item taken in hand or
+    // used (use), a sequence of the body's played (player_sequence; false if
+    // it has none so named), the cloth started over (cloth_reset).
+    virtual void use_discipline(const viewer::Camera&) {}
+    virtual void use_item(const std::string&) {}
+    virtual bool play_sequence(const std::string&) { return false; }
+    virtual void reset_cloth() {}
     // First or third person; kept over level changes.
     virtual bool third_person() const { return false; }
     virtual void set_third_person(bool) {}
@@ -3053,6 +3072,21 @@ public:
             // The shadow's run, copied (ACT_RUN_FRENZY; the first of its three).
             animation.sequence = "frenzy_aggressive_run";
             animation.move_yaw = 0.0f;
+        } else if (console_sequence_) {
+            // player_sequence's (0x10348560), until it has played once or the
+            // player does something else: *OpenBL's* reading of the
+            // original's, which sets the sequence and leaves it to the next
+            // change of activity.
+            const formats::Vec3 v = player.velocity();
+            if (fight_clock_ < console_sequence_->until && std::hypot(v[0], v[1]) < 1.0f && player.on_ground() &&
+                !player.crouched()) {
+                animation.sequence = console_sequence_->sequence;
+                animation.restart = console_sequence_->restart;
+                animation.move_yaw = 0.0f;
+                animation.speed = 0.0f;
+            } else {
+                console_sequence_.reset();
+            }
         }
         // A scene (docs/scripting/camera_tracks.md): a controller NPC stands
         // in for the player, or a camera track has the view. The body is
@@ -3164,24 +3198,7 @@ public:
                 std::cout << "discipline: " << (picked ? picked->discipline + " (" + picked->name + ")" : "none") << "\n";
             }
             if (command_pressed(input, "vdiscipline_last") && !beast) {
-                const auto shown = c->shown_discipline();
-                const sim::Activation a = sim::activate_selected_discipline(*c, simulation_->allow_renewables());
-                // Raised, not renewed: a renewal changes no level and runs no action.
-                if (a == sim::Activation::Activated && shown) {
-                    discipline_act(shown->discipline, c->current("Active_" + shown->discipline));
-                }
-                if (a == sim::Activation::Conditions) {
-                    simulation_->infobar("Need_More_Blood"); // 0x100d8d61.
-                }
-                if (a == sim::Activation::Targeted && shown) {
-                    cast_targeted(player, camera, shown->discipline, shown->level);
-                } else {
-                    const std::string_view said = !sim::activation_message(a).empty() ? sim::activation_message(a)
-                                                  : a == sim::Activation::TurnedOff  ? std::string_view("off")
-                                                  : a == sim::Activation::Renewed    ? std::string_view("renewed")
-                                                                                     : std::string_view("on");
-                    std::cout << (shown ? shown->discipline : std::string("no discipline")) << ": " << said << "\n";
-                }
+                use_discipline(camera);
             }
             // A power aimed at others shown: whom it is aimed at, for its
             // highlight (docs/scripting/disciplines.md#powers-aimed-at-others).
@@ -10178,6 +10195,60 @@ public:
             break;
         }
     }
+    void use_discipline(const viewer::Camera& camera) override {
+        sim::Player* who = simulation_ ? simulation_->player() : nullptr;
+        sim::Character* c = who ? who->character() : nullptr;
+        if (!c || who->dead() || simulation_->frenzy().frenzying()) {
+            return;
+        }
+        sim::Player& player = *who;
+        const auto shown = c->shown_discipline();
+        const sim::Activation a = sim::activate_selected_discipline(*c, simulation_->allow_renewables());
+        // Raised, not renewed: a renewal changes no level and runs no action.
+        if (a == sim::Activation::Activated && shown) {
+            discipline_act(shown->discipline, c->current("Active_" + shown->discipline));
+        }
+        if (a == sim::Activation::Conditions) {
+            simulation_->infobar("Need_More_Blood"); // 0x100d8d61.
+        }
+        if (a == sim::Activation::Targeted && shown) {
+            cast_targeted(player, camera, shown->discipline, shown->level);
+        } else {
+            const std::string_view said = !sim::activation_message(a).empty() ? sim::activation_message(a)
+                                          : a == sim::Activation::TurnedOff  ? std::string_view("off")
+                                          : a == sim::Activation::Renewed    ? std::string_view("renewed")
+                                                                             : std::string_view("on");
+            std::cout << (shown ? shown->discipline : std::string("no discipline")) << ": " << said << "\n";
+        }
+    }
+    // CBasePlayer::SelectItem, of what the player carries.
+    void use_item(const std::string& name) override {
+        const sim::Player* player = simulation_ ? simulation_->player() : nullptr;
+        const sim::Character* c = player ? player->character() : nullptr;
+        const auto had = c ? c->items.find(name) : std::map<std::string, int, sim::ILess>::const_iterator{};
+        if (!c || had == c->items.end() || had->second <= 0) {
+            return;
+        }
+        const auto& defs = simulation_->rules()->item_defs;
+        const auto def = defs.find(name);
+        const bool held = def != defs.end() && (sim::melee_item(def->second) || sim::ranged_item(def->second));
+        inventory_action(held ? ui::Inventory::Request::Equip : ui::Inventory::Request::Use, had->first);
+    }
+    bool play_sequence(const std::string& name) override {
+        const float seconds = game::sequence_seconds(gfs_, moves_model(), name);
+        if (!(seconds > 0.0f)) {
+            return false;
+        }
+        const std::uint32_t number = console_sequence_ ? console_sequence_->restart + 1 : 1;
+        console_sequence_ = ConsoleSequence{name, number, fight_clock_ + seconds};
+        return true;
+    }
+    void reset_cloth() override {
+        if (characters_) {
+            characters_->reset_cloth();
+        }
+    }
+
     void inventory_action(ui::Inventory::Request request, const std::string& item) override {
         sim::Player* player = simulation_ ? simulation_->player() : nullptr;
         sim::Character* c = player ? player->character() : nullptr;
@@ -12751,6 +12822,12 @@ private:
     // conversation stopping the walk), and the view held in third person.
     game::PayphoneCall payphone_{npc_actions_};
     std::optional<game::PayphoneCall::Body> call_body_;
+    struct ConsoleSequence {
+        std::string sequence;
+        std::uint32_t restart = 0;
+        float until = 0;
+    };
+    std::optional<ConsoleSequence> console_sequence_; // player_sequence's.
     bool call_in_third_person_ = false;
     // A stealth kill under way (docs/scripting/stealth_kills.md), and the NPC
     // the player could kill now (the HUD's stealth_succeed icon).
@@ -13766,6 +13843,33 @@ int run(const Options& options) {
                 std::cout << "not run (32-bit code for the original's program): " << file.string() << "\n";
             }
         }
+        // The scripts' files (docs/scripting/README.md#files): what they
+        // write is kept in the set's folder. What they wrote before is seen
+        // from here on.
+        auto script_file_options = [&]() {
+            vfs::ScriptFiles::Options files;
+            files.install_root = gfs->content_dir().parent_path();
+            files.mods = gfs->mods();
+            for (vfs::ModInfo& mod : vfs::find_mods(files.install_root, user_dir / "mods")) {
+                files.mods.push_back(std::move(mod));
+            }
+            files.written = play_dir / "files";
+            std::error_code ec;
+            if (play_dir != user_dir) {
+                files.others.push_back(user_dir / "files");
+            }
+            for (const auto& set : std::filesystem::directory_iterator(user_dir / "modsets", ec)) {
+                if (set.path() != play_dir) {
+                    files.others.push_back(set.path() / "files");
+                }
+            }
+            files.played = gfs->played_folder();
+            files.config = play_dir / "cfg" / "config.cfg";
+            return files;
+        };
+        if (gfs) {
+            const vfs::ScriptFiles seen(script_file_options(), gfs.get());
+        }
         viewer::Camera camera;
         // --fov follows the game's convention (default_fov 75): horizontal at a
         // 4:3 aspect, whatever the window shape. The camera takes the vertical
@@ -14211,6 +14315,13 @@ int run(const Options& options) {
             save_dir = gfs->played_dir() / "save";
         }
         bool first_map = true; // --show and --input apply to the first map only.
+        // The controls the console holds (`+forward`, until `-forward`) and
+        // those it pressed since the last frame; and what the keys bound to
+        // lines starting with + run when they are let go.
+        std::set<std::string> held_commands;
+        std::vector<std::string> pressed_commands;
+        std::map<std::string, std::string> key_releases;
+        std::set<std::string> polled_commands; // Those the game reads from its keys itself.
         // The game ends: its scene and session gone.
         auto end_game = [&]() {
             render_thread.join();
@@ -14235,9 +14346,17 @@ int run(const Options& options) {
             session_options.output = [](std::string_view text) {
                 std::cout.write(text.data(), static_cast<std::streamsize>(text.size()));
             };
+            session_options.script_files = [&]() {
+                return std::make_unique<vfs::ScriptFiles>(script_file_options(), gfs.get());
+            };
             // The physics stepped a frame at a time, as the original's.
             session_options.on_new_world = [](sim::World& w) { w.physics().set_frame_limited(true); };
             session = std::make_unique<game::Session>(*gfs, session_options);
+            console.each_cvar([&](const std::string& name, const std::string& value) {
+                session->scripts().set_cvar(name, value);
+            });
+            held_commands.clear();
+            pressed_commands.clear();
         };
         auto begin_map = [&](bool from_save) {
             // The player's name, as scripts read it (`cvar.name`): a save's
@@ -14326,11 +14445,10 @@ int run(const Options& options) {
             menu_open = false;
             open_wizard("Help_Popup0");
         };
-        // A console line the scripts ran (`ccmd`): createplayer opens
-        // creation; OpenBL carries out no other yet.
+        // A console line the scripts ran (`ccmd`).
         auto run_console = [&](const std::string& line) {
             const game::Console::Args args = game::Console::tokenize(line);
-            if (!args.empty() && console.has(args[0])) {
+            if (!args.empty() && console.takes(args[0])) {
                 console.execute(line, game::Console::Source::Script);
             } else {
                 std::cout << "console: " << line << "\n";
@@ -14484,6 +14602,13 @@ int run(const Options& options) {
         // Python in __main__, as the original's (engine.dll 0x2002e9f0).
         if (gfs) {
             console.set_reader([&](std::string_view path) -> std::optional<std::string> {
+                if (formats::normalize_game_path(path) == "cfg/config.cfg") {
+                    // The settings, as the scripts see them.
+                    const vfs::ScriptFiles files(script_file_options());
+                    std::string text;
+                    const auto error = files.read(gfs->played_folder() + "/cfg/config.cfg", text);
+                    return error == vfs::ScriptFiles::Error::None ? std::optional(std::move(text)) : std::nullopt;
+                }
                 const auto data = gfs->read(path);
                 if (!data) {
                     return std::nullopt;
@@ -14632,6 +14757,8 @@ int run(const Options& options) {
         });
         console.add_command("quit", "Exit the engine.", [&](const game::Console::Args&) { quit_requested = true; });
         console.add_command("exit", "Exit the engine.", [&](const game::Console::Args&) { quit_requested = true; });
+        // While the cfgs run at the start are being run (below).
+        bool starting_cfgs = false;
         // Key bindings, kept in the user's config.cfg as the options' are.
         console.add_command("bind", "Bind a key.", [&](const game::Console::Args& args) {
             if (args.size() < 2) {
@@ -14652,7 +14779,9 @@ int run(const Options& options) {
                 command += " " + args[i];
             }
             bindings.bind(args[1], command);
-            save_config();
+            if (!starting_cfgs) {
+                save_config();
+            }
         });
         console.add_command("unbind", "Unbind a key.", [&](const game::Console::Args& args) {
             if (args.size() < 2) {
@@ -14824,6 +14953,110 @@ int run(const Options& options) {
                 scene->set_third_person(false);
             }
         });
+        // The controls as commands, for scripts and aliases (`ccmd.go`, an
+        // alias of `+forward;`): held or pressed as if by their keys, which
+        // the game reads by these names.
+        for (const char* name : {"forward", "back", "moveleft", "moveright", "left", "right", "strafe", "moveup",
+                                 "movedown", "jump", "duck", "speed", "use", "attack", "wpn_secondaryatk", "reload",
+                                 "feed", "mlook"}) {
+            const std::string down = std::string("+") + name;
+            polled_commands.insert(down);
+            console.add_command(down, "", [&, down](const game::Console::Args&) {
+                if (held_commands.insert(down).second) {
+                    pressed_commands.push_back(down);
+                }
+            });
+            console.add_command(std::string("-") + name, "",
+                                [&, down](const game::Console::Args&) { held_commands.erase(down); });
+        }
+        for (const char* name : {"holster", "dropitem", "lastinv", "togglecamera", "invnext", "invprev",
+                                 "vdiscipline_endall", "slot2", "slot3", "slot5", "slot6", "showhotkeys", "dlghist",
+                                 "dlgscrlup", "dlgscrldn", "+chareditor", "+questlog"}) {
+            polled_commands.insert(name);
+            console.add_command(name, "", [&, command = std::string(name)](const game::Console::Args&) {
+                pressed_commands.push_back(command);
+            });
+        }
+        for (const char* name : {"-chareditor", "-questlog"}) {
+            console.add_command(name, "", [](const game::Console::Args&) {});
+        }
+        console.add_command("chareditor", "Shows the character sheet.",
+                            [&](const game::Console::Args&) { pressed_commands.push_back("+chareditor"); });
+        console.add_command("vhotkey", "Uses a hotkey (#1 to #10).", [&](const game::Console::Args& args) {
+            if (args.size() >= 2) {
+                pressed_commands.push_back("vhotkey " + args[1]);
+            }
+        });
+        for (int n = 1; n <= 10; ++n) {
+            polled_commands.insert("vhotkey #" + std::to_string(n));
+        }
+        polled_commands.insert({"vdiscipline_last", "toggleconsole", "save quick", "load quick"});
+        // The game's commands on the player (docs/UI.md#the-games-commands).
+        for (const game::PlayerCommand& command : game::player_commands()) {
+            console.add_command(command.name, command.help, [&](const game::Console::Args& args) {
+                if (sim::Player* p = cheat_player()) {
+                    std::cout << game::run_player_command(session->world(), *p, args);
+                }
+            });
+        }
+        console.add_command("vdiscipline_last", "Uses the discipline selected.", [&](const game::Console::Args&) {
+            if (scene && cheat_player()) {
+                scene->use_discipline(camera);
+            }
+        });
+        console.add_command("vdiscipline_int", "Uses a discipline: its name, number or hotkey (#1); then blood it costs besides.",
+                            [&](const game::Console::Args& args) {
+                                sim::Player* p = cheat_player();
+                                sim::Character* c = p ? p->character() : nullptr;
+                                if (!c || !scene || (args.size() >= 2 && !game::select_discipline(*c, args[1]))) {
+                                    return;
+                                }
+                                scene->use_discipline(camera);
+                                if (args.size() >= 3) {
+                                    c->add("BloodPool", -std::max(std::atoi(args[2].c_str()), 0));
+                                }
+                            });
+        console.add_command("use", "Use a particular weapon.", [&](const game::Console::Args& args) {
+            if (scene && cheat_player() && args.size() >= 2) {
+                scene->use_item(args[1]);
+            }
+        });
+        console.add_command("player_sequence", "Plays a sequence on the player's body.", [&](const game::Console::Args& args) {
+            if (!scene || !cheat_player() || args.size() < 2) {
+                return;
+            }
+            if (!scene->play_sequence(args[1])) {
+                std::cout << "Unknown sequence \"" << args[1] << "\"\n";
+            }
+        });
+        console.add_command("cloth_reset", "Resets all cloth in the world.", [&](const game::Console::Args&) {
+            if (scene) {
+                render_thread.join();
+                scene->reset_cloth();
+            }
+        });
+        // Those with nothing to do in OpenBL, so that what runs them goes on.
+        for (const char* name : {"vskip_intro", "vdebug_wpn_anims_cycle_add", "vdebug_wpn_anims_cycle_clear",
+                                 "vdebug_wpn_anims_cycle_list"}) {
+            console.add_command(name, "Does nothing in OpenBL.", [](const game::Console::Args&) {});
+        }
+        // The game's cvars the mods read and set, by the original's defaults.
+        for (const auto& [name, value] : {std::pair{"sv_walkscale", "1.0"}, std::pair{"sv_runscale", "1.0"},
+                                          std::pair{"sv_sneakscale", "2.3"}}) {
+            console.add_cvar(name, value, "The pace of the player's walk, run or sneak.");
+        }
+        for (const auto& [name, value] :
+             {std::pair{"sv_rollangle", "2"}, std::pair{"scarednpc_count", "3"}, std::pair{"scarednpc_time", "180"},
+              std::pair{"default_clan", "player_brujah"}, std::pair{"default_gender", "1"},
+              std::pair{"rope_shake", "0"}, std::pair{"feedvision", "0"}, std::pair{"vamplight_enabled", "0"},
+              std::pair{"vamplight_exponent", "0"}, std::pair{"vamplight_radius", "200"},
+              std::pair{"torchlight_enable", "0"}, std::pair{"torchlight_exponent", "1"},
+              std::pair{"vchar_edit_histories", "0"}, std::pair{"vchar_skip_intro", "0"},
+              std::pair{"cl_detaildist", "600"}, std::pair{"cl_detailfade", "300"}, std::pair{"mat_fullbright", "0"},
+              std::pair{"cl_obfuscate_daylight", "-100"}, std::pair{"mat_clipz", "1"}, std::pair{"cl_smooth", "1"},
+              std::pair{"r_decaltarget", "1500"}, std::pair{"skill", "1"}}) {
+            console.add_cvar(name, value, "Kept for scripts; changes nothing in OpenBL.");
+        }
         // The options' cvars (config_text's names, the original's and
         // OpenBL's own): read from the options and set through them, then
         // applied and kept in config.cfg as the options menu's OK keeps them.
@@ -14852,6 +15085,9 @@ int run(const Options& options) {
                 console.add_cvar(
                     name, "", [option_value, name]() { return option_value(name); },
                     [&, name, screen](const std::string& value) {
+                        if (starting_cfgs) {
+                            return; // The player's own options stand over a mod's autoexec.cfg.
+                        }
                         const game::Settings before = settings;
                         bindings.run(name + " \"" + value + "\"", &settings);
                         if (screen) {
@@ -14870,6 +15106,24 @@ int run(const Options& options) {
                         save_config();
                     });
             }
+        }
+        // What the scripts read of the console's cvars, kept as they change.
+        console.on_cvar([&](const std::string& name, const std::string& value) {
+            if (session) {
+                session->scripts().set_cvar(name, value);
+            }
+        });
+        // The cfgs the original runs as it starts (valve.rc), where mods
+        // define the aliases their scripts run. The settings' and the
+        // bindings' are read above.
+        if (gfs) {
+            starting_cfgs = true;
+            for (const char* cfg : {"autoexec", "user"}) {
+                if (gfs->exists("cfg/" + std::string(cfg) + ".cfg")) {
+                    console.execute("exec " + std::string(cfg), game::Console::Source::Script);
+                }
+            }
+            starting_cfgs = false;
         }
         if (options.map || options.load) {
             if (options.load) {
@@ -15164,6 +15418,46 @@ int run(const Options& options) {
                     paused = console_paused = true;
                 } else if (!open && console_paused) {
                     paused = console_paused = false;
+                }
+            }
+
+            // A key bound to a line that is not one of the game's controls (a
+            // mod's alias, "vm_discipline") runs it on the console, while the
+            // game has the keys; one starting with + runs its - when the key
+            // is let go, whatever is up by then.
+            for (auto it = key_releases.begin(); it != key_releases.end();) {
+                if (held_input.down(it->first)) {
+                    ++it;
+                } else {
+                    const std::string line = std::move(it->second);
+                    it = key_releases.erase(it);
+                    console.execute(line, game::Console::Source::Script);
+                }
+            }
+            const bool in_play = session && scene && !menu_open && !creating && !paused && !sheet_open &&
+                                 !inventory_open && !session->dialogue() && !terminal && !player_dead() &&
+                                 !(travel_map && travel_map->is_open()) && !(hotkeys_window && hotkeys_window->is_open());
+            if (in_play) {
+                const std::vector<std::string> keys = held_input.pressed_names();
+                for (const std::string& key : keys) {
+                    const std::string command = bindings.command(key);
+                    const game::Console::Args args = game::Console::tokenize(command);
+                    if (args.empty() || polled_commands.contains(command) || !console.takes(args[0])) {
+                        continue;
+                    }
+                    if (command.front() == '+') {
+                        key_releases[key] = "-" + command.substr(1);
+                    }
+                    console.execute(command, game::Console::Source::Script);
+                }
+            }
+            // The controls the console holds and has pressed, as keys.
+            if (!menu_open && !creating) {
+                for (const std::string& command : held_commands) {
+                    held_input.hold(console_key(command));
+                }
+                for (const std::string& command : std::exchange(pressed_commands, {})) {
+                    held_input.press(console_key(command));
                 }
             }
 
@@ -16581,6 +16875,12 @@ int run(const Options& options) {
                 for (const std::string& line : scene->take_console()) {
                     run_console(line);
                 }
+            }
+            if (sim::Player* p = session ? session->world().player() : nullptr) {
+                const auto scale = [&](const char* name) {
+                    return static_cast<float>(std::atof(console.cvar(name).value_or("1").c_str()));
+                };
+                p->pace_scales = {scale("sv_walkscale"), scale("sv_runscale"), scale("sv_sneakscale")};
             }
             // Whoever still has a line to say once the conversation is over
             // (it may have ended just now, by the keys above).

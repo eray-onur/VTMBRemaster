@@ -138,8 +138,14 @@ struct MoveSettings {
 // The paces of a body model (and the models it includes): its ACT_WALK,
 // ACT_RUN and ACT_SNEAK sequences with move blends of nine columns. Nothing
 // if it has none of them so.
+// sv_walkscale, sv_runscale and sv_sneakscale (vampire.dll 0x103508b0) are
+// what the sequences' own paces are taken times.
+struct PaceScales {
+    float walk = 1.0f, run = 1.0f, sneak = 2.3f;
+    bool operator==(const PaceScales&) const = default;
+};
 std::optional<PlayerPaces> read_paces(const World& world, std::string_view model,
-                                      const PaceActivities& activities = {});
+                                      const PaceActivities& activities = {}, const PaceScales& scales = {});
 
 class Player final : public Entity {
 public:
@@ -301,6 +307,11 @@ public:
     // notarget (FL_NOTARGET): NPCs do not see the player (CBaseEntity::FVisible,
     // 0x100a7017; the senses' check, 0x1030fa27) nor hear its footsteps (0x1016b4b8).
     bool notarget = false;
+    // npc_ignore_player (vampire.dll 0x10088be0), a script's or the
+    // console's: the same to NPCs, apart from the cheat. Not saved.
+    bool npcs_ignore = false;
+    bool unnoticed() const { return notarget || npcs_ignore; }
+    PaceScales pace_scales;
     // noclip (MOVETYPE_NOCLIP): the player flies through everything, still
     // touching triggers (CGameMovement::FullNoClipMove, 0x10122190).
     // Turning it off moves it out of anything solid it is in (the noclip
@@ -498,6 +509,7 @@ private:
     double whisper_at_ = 0;
     std::string paces_model_;
     PaceActivities pace_activities_, paces_read_for_;
+    PaceScales paces_scaled_by_;
 
     formats::Vec3 feet_;
     formats::Vec3 velocity_{};

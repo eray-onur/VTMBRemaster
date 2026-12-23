@@ -1765,6 +1765,14 @@ formats::Vec3 CharacterRenderer::posed_center(const Instance& inst) {
     return {(lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f};
 }
 
+void CharacterRenderer::reset_cloth() {
+    for (Instance& inst : instances_) {
+        if (inst.model) {
+            start_cloth(inst);
+        }
+    }
+}
+
 void CharacterRenderer::start_cloth(Instance& inst) const {
     inst.cloth.clear();
     inst.cloth_data.clear();

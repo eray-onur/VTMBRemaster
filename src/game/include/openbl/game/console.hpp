@@ -35,9 +35,11 @@ public:
 
     // Where a line comes from. Typed: the console's own entry (and what it
     // runs: aliases, exec'd files). Script: the game's (`ccmd`, a key's
-    // binding); one no command takes is reported, not run as Python
-    // (OpenBL's: the original runs it as Python too, but its commands are
-    // the engine's whole set, while OpenBL's names many it has not built).
+    // binding, a mod's cfg at the start); one no command takes is reported,
+    // not run as Python, unless it is a call ("toggleSpeed()", as the mods'
+    // aliases have them). OpenBL's: the original runs it as Python too, but
+    // its commands are the engine's whole set, while OpenBL's names many it
+    // has not built. An alias and an exec'd file run as what ran them.
     enum class Source { Typed, Script };
     // The dialog's two colours (CGameConsoleDialog::Print and DPrint,
     // 0x100120a0 and 0x100120c0): its foreground, and the scheme's
@@ -71,6 +73,13 @@ public:
     // A command or cvar by that name (without case).
     bool has(std::string_view name) const;
     bool is_cvar(std::string_view name) const;
+    // Whether a line starting with `name` does something: an alias, a
+    // command, a cvar, or a call.
+    bool takes(std::string_view name) const;
+    // Every cvar and its value.
+    void each_cvar(const std::function<void(const std::string& name, const std::string& value)>& see) const;
+    // Hears every cvar set, after it is.
+    void on_cvar(std::function<void(const std::string& name, const std::string& value)> hear) { heard_ = std::move(hear); }
     std::optional<std::string> cvar(std::string_view name) const;
     bool set_cvar(std::string_view name, std::string_view value);
 
@@ -139,6 +148,9 @@ private:
     std::map<std::string, std::string, std::less<>> aliases_; // By lower-case name.
     std::function<void(std::string_view)> fallback_;
     std::function<std::optional<std::string>(std::string_view)> reader_;
+    std::function<void(const std::string&, const std::string&)> heard_;
+    Source source_ = Source::Typed; // The command running came from here.
+    int depth_ = 0;                 // Aliases and exec'd files it is in.
     std::vector<std::string> history_;
 
     mutable std::mutex output_mutex_;

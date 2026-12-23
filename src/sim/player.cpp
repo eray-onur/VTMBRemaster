@@ -681,15 +681,15 @@ std::optional<Pace> read_pace(const World& world, const std::string& model, cons
 
 } // namespace
 
-std::optional<PlayerPaces> read_paces(const World& world, std::string_view model, const PaceActivities& activities) {
+std::optional<PlayerPaces> read_paces(const World& world, std::string_view model, const PaceActivities& activities,
+                                      const PaceScales& scales) {
     const std::string path = formats::normalize_game_path(model);
     if (path.empty()) {
         return std::nullopt;
     }
-    // sv_walkscale 1, sv_runscale 1, sv_sneakscale 2.3 (0x103508b0).
-    const auto walk = read_pace(world, path, activities.walk, 1.0f);
-    const auto run = read_pace(world, path, activities.run, 1.0f);
-    const auto sneak = read_pace(world, path, activities.sneak, 2.3f);
+    const auto walk = read_pace(world, path, activities.walk, scales.walk);
+    const auto run = read_pace(world, path, activities.run, scales.run);
+    const auto sneak = read_pace(world, path, activities.sneak, scales.sneak);
     if (!walk || !run || !sneak) {
         return std::nullopt;
     }
@@ -775,12 +775,13 @@ void Player::update_stance(World& world, bool key, float dt) {
 
 void Player::update_paces(World& world) {
     const std::string model(value("model"));
-    if (model == paces_model_ && pace_activities_ == paces_read_for_) {
+    if (model == paces_model_ && pace_activities_ == paces_read_for_ && pace_scales == paces_scaled_by_) {
         return;
     }
     paces_model_ = model;
     paces_read_for_ = pace_activities_;
-    settings.paces = read_paces(world, model, pace_activities_);
+    paces_scaled_by_ = pace_scales;
+    settings.paces = read_paces(world, model, pace_activities_, pace_scales);
     if (settings.paces) {
         constexpr std::size_t kForward = 4;
         settings.walk_speed = settings.paces->walk.forward[kForward];

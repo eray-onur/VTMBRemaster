@@ -12,6 +12,7 @@
 #include "openbl/sim/script_host.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
+#include "openbl/vfs/script_files.hpp"
 
 #include <cstddef>
 #include <functional>
@@ -50,7 +51,10 @@ public:
     // std::logic_error). `output` defaults to standard output. `mod_dir` is
     // sys.moddir, the name of the folder played, which the community's mod
     // loader sets and mods' scripts import (`from sys import moddir`).
-    explicit PythonHost(FileReader read, OutputSink output = {}, const std::string& mod_dir = "Vampire");
+    // `files` are those the scripts may open (docs/scripting/README.md#files);
+    // null: none.
+    explicit PythonHost(FileReader read, OutputSink output = {}, const std::string& mod_dir = "Vampire",
+                        std::unique_ptr<vfs::ScriptFiles> files = {});
     ~PythonHost() override;
     PythonHost(const PythonHost&) = delete;
     PythonHost& operator=(const PythonHost&) = delete;
@@ -96,8 +100,10 @@ public:
 
     // The console as scripts reach it (docs/scripting/README.md): `ccmd.NAME
     // = "ARGS"` queues the console line "NAME ARGS", which the game takes
-    // here; `cvar.NAME` reads a console variable, as a string, that the game
-    // set here or a script set (`cvar.NAME = VALUE`); unknown ones raise.
+    // here; `cvar.NAME` reads a console variable (an int, a float or a
+    // string) that the game set here or a script set; setting one also queues
+    // the line that sets the console's. Unknown ones raise. Names are without
+    // case.
     std::vector<std::string> take_console_commands();
     void set_cvar(std::string_view name, std::string value);
     std::optional<std::string> cvar(std::string_view name) const;

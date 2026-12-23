@@ -1,6 +1,7 @@
 add_library(openbl_vfs
     game_filesystem.cpp
-    mods.cpp)
+    mods.cpp
+    script_files.cpp)
 add_library(openbl::vfs ALIAS openbl_vfs)
 
 target_include_directories(openbl_vfs PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

@@ -221,6 +221,8 @@ public:
     // `monitors`: what the monitors' cameras see (func_monitor screens), whose
     // characters are animated too: a haven's newscaster, out of the main
     // view's sight in his hidden studio, is seen on its TV.
+    // Every character's cloth starts over from its pose (cloth_reset).
+    void reset_cloth();
     void update(float time, const formats::ViewVisibility* visible = nullptr,
                 std::span<const formats::ViewVisibility* const> monitors = {});
     // This frame's light styles (LightStyles::values): characters lit by

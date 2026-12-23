@@ -4,12 +4,14 @@
 #include "openbl/formats/vpk.hpp"
 #include "openbl/vfs/mods.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <shared_mutex>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -110,6 +112,12 @@ public:
     // The tables patched, sorted.
     std::vector<std::string> patched_files() const;
 
+    // A file the scripts wrote in the folder played (vfs::ScriptFiles): kept
+    // at `file`, it is seen over everything mounted, patches too; an empty
+    // `file` ends that. Thread-safe, as reading is. A model already parsed
+    // stays as it was.
+    void set_written(std::string_view path, const std::filesystem::path& file);
+
     // Resolves the content directory for an install root or content dir, or nullopt.
     static std::optional<std::filesystem::path> find_content_dir(const std::filesystem::path& game_dir);
 
@@ -127,6 +135,7 @@ private:
     void mount(const std::filesystem::path& root, std::size_t mod, bool hide_user_files);
     std::optional<std::vector<std::byte>> read(const Resolved& file) const;
     void apply_patches();
+    std::optional<std::filesystem::path> written(std::string_view path) const;
 
     std::filesystem::path content_dir_;
     std::vector<ModInfo> mods_;
@@ -142,6 +151,9 @@ private:
     std::vector<PatchConflict> patch_conflicts_;
     std::unordered_set<std::string> directories_;
     std::size_t shadowed_count_ = 0;
+    std::map<std::string, std::filesystem::path, std::less<>> written_;
+    mutable std::shared_mutex written_mutex_;
+    std::atomic<bool> any_written_ = false;
     mutable std::mutex models_mutex_;
     mutable std::unordered_map<std::string, std::shared_ptr<const formats::MdlFile>> models_;
 };
