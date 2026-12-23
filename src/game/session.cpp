@@ -42,7 +42,8 @@ Session::Session(const vfs::GameFileSystem& files, SessionOptions options)
     : files_(files), options_(std::move(options)), rules_(sim::Rules::load(files)) {
     // Checks the clan now rather than at the first map.
     (void)sim::Character::from_template(rules_, "Player_" + options_.clan, options_.female ? 0 : 1);
-    scripts_ = std::make_unique<script::PythonHost>(script::read_from(files_), options_.output);
+    scripts_ = std::make_unique<script::PythonHost>(script::read_from(files_), options_.output,
+                                                    files_.played_folder());
 }
 
 Session::~Session() {

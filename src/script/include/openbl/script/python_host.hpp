@@ -47,8 +47,10 @@ public:
     // global variables object `G`, then `from vampire import *` and
     // `from vamputil import *` in __main__. Python 2.1 keeps its state in
     // process globals, so one host may exist at a time (a second throws
-    // std::logic_error). `output` defaults to standard output.
-    explicit PythonHost(FileReader read, OutputSink output = {});
+    // std::logic_error). `output` defaults to standard output. `mod_dir` is
+    // sys.moddir, the name of the folder played, which the community's mod
+    // loader sets and mods' scripts import (`from sys import moddir`).
+    explicit PythonHost(FileReader read, OutputSink output = {}, const std::string& mod_dir = "Vampire");
     ~PythonHost() override;
     PythonHost(const PythonHost&) = delete;
     PythonHost& operator=(const PythonHost&) = delete;

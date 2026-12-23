@@ -37,12 +37,20 @@ formats::BspFile map_from(std::string_view entities) {
 
 } // namespace
 
+TEST_CASE("Python host: sys.moddir is the folder played, before the scripts load") {
+    Files files;
+    files.files["python/vamputil.py"] = "import sys\nfrom sys import moddir\nwhere = moddir + '/cfg'\n";
+    PythonHost host(files.reader(), [](std::string_view) {}, "Some_Mod");
+    CHECK(host.eval("where") == "Some_Mod/cfg");
+}
+
 TEST_CASE("Python host: the interpreter is Python 2.1") {
     Files files;
     std::string out;
     PythonHost host(files.reader(), [&](std::string_view text) { out += text; });
     REQUIRE(host.exec("import sys"));
     CHECK(host.eval("sys.version[:5]") == "2.1.3");
+    CHECK(host.eval("sys.moddir") == "Vampire");
     // Integer division, and ints of 32 bits as in the 32-bit original.
     CHECK(host.eval("7/2") == "3");
     CHECK(host.eval("-7/2") == "-4");

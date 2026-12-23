@@ -73,6 +73,7 @@ void usage() {
                  "  openbl-cli vpk info <archive.vpk>\n"
                  "  openbl-cli vpk list <archive.vpk>\n"
                  "  openbl-cli vpk extract <archive.vpk> <out-dir> [path-prefix]\n"
+                 "  openbl-cli fs mods [game-dir]   the mod folders beside Vampire\n"
                  "  openbl-cli fs stat [game-dir]\n"
                  "  openbl-cli fs list [game-dir] [path-prefix]\n"
                  "  openbl-cli fs coverage [game-dir]\n"
@@ -105,7 +106,8 @@ void usage() {
                  "<texture> and <material> are game paths with or without extension, e.g.\n"
                  "materials/brick/bradwllb; the materials/ prefix is optional for <material>.\n"
                  "\n"
-                 "game-dir defaults to the OPENBL_GAME_DIR environment variable.\n";
+                 "game-dir defaults to the OPENBL_GAME_DIR environment variable.\n"
+                 "OPENBL_MODS mounts mod folders over the game (several separated by ';', the last on top).\n";
 }
 
 // Mod folders to mount over the game, from OPENBL_MODS ("Unofficial_Patch",
@@ -1710,6 +1712,15 @@ int cmd_fs(const std::vector<std::string_view>& args) {
     }
     const std::string_view sub = args[1];
 
+    if (sub == "mods") {
+        for (const auto& mod : vfs::GameFileSystem::find_mods(game_dir_arg(args, 2))) {
+            std::cout << mod.name << "\n";
+            for (const auto& file : mod.native_code) {
+                std::cout << "  not run (32-bit code for the original's program): " << file.string() << "\n";
+            }
+        }
+        return 0;
+    }
     if (sub == "stat" || sub == "list") {
         const vfs::GameFileSystem gfs(game_dir_arg(args, 2), game_mods());
         if (sub == "stat") {
@@ -1720,6 +1731,12 @@ int cmd_fs(const std::vector<std::string_view>& args) {
             for (const auto& a : gfs.archives()) {
                 std::cout << "  " << a->file_path().filename().string() << "  " << a->entries().size()
                           << (a->kind() == formats::VpkKind::DirectoryIndex ? "  (directory index)" : "") << "\n";
+            }
+            for (const auto& file : gfs.skipped_packs()) {
+                std::cout << "not mounted (a pack number before it is missing): " << file.string() << "\n";
+            }
+            for (const auto& file : gfs.native_code()) {
+                std::cout << "not run (32-bit code for the original's program): " << file.string() << "\n";
             }
             return 0;
         }

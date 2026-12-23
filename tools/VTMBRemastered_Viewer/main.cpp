@@ -13708,6 +13708,15 @@ int run(const Options& options) {
         std::unique_ptr<vfs::GameFileSystem> gfs;
         if (options.game_dir) {
             gfs = std::make_unique<vfs::GameFileSystem>(*options.game_dir, options.mods);
+            for (const auto& dir : gfs->mod_dirs()) {
+                std::cout << "mod: " << dir.string() << "\n";
+            }
+            for (const auto& file : gfs->skipped_packs()) {
+                std::cout << "not mounted (a pack number before it is missing): " << file.string() << "\n";
+            }
+            for (const auto& file : gfs->native_code()) {
+                std::cout << "not run (32-bit code for the original's program): " << file.string() << "\n";
+            }
         }
         viewer::Camera camera;
         // --fov follows the game's convention (default_fov 75): horizontal at a
@@ -14146,8 +14155,8 @@ int run(const Options& options) {
             save_dir = *options.save_dir;
         } else if (const char* env = std::getenv("OPENBL_SAVE_DIR")) {
             save_dir = env;
-        } else if (options.game_dir) {
-            save_dir = *options.game_dir / (options.mods.empty() ? std::string("Vampire") : options.mods.back()) / "save";
+        } else if (gfs) {
+            save_dir = (gfs->mod_dirs().empty() ? gfs->content_dir() : gfs->mod_dirs().back()) / "save";
         }
         bool first_map = true; // --show and --input apply to the first map only.
         // The game ends: its scene and session gone.

@@ -64,7 +64,7 @@ All game paths are normalized: lowercase, `/` separators (`formats::normalize_ga
 
 ### 6. File priority
 
-From highest priority to lowest: mods (Phase 4), then loose files in `Vampire/`, then `packNNN.vpk` archives with higher numbers first. See [formats/vpk.md](formats/vpk.md) for the evidence.
+From highest priority to lowest: mod folders (the last one given first), then `Vampire/`; within each folder, loose files, then its `packNNN.vpk` archives: 000 and up, the highest first, then 100 and up likewise. See [formats/vpk.md](formats/vpk.md) for the evidence.
 
 ### 7. Threading
 

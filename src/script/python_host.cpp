@@ -1706,7 +1706,7 @@ void PythonHost::Impl::clear_entities() {
     entities.clear();
 }
 
-PythonHost::PythonHost(FileReader read, OutputSink output) : impl_(std::make_unique<Impl>()) {
+PythonHost::PythonHost(FileReader read, OutputSink output, const std::string& mod_dir) : impl_(std::make_unique<Impl>()) {
     if (g_host) {
         throw std::logic_error("only one Python host may exist at a time");
     }
@@ -1747,6 +1747,9 @@ PythonHost::PythonHost(FileReader read, OutputSink output) : impl_(std::make_uni
     PyObject* argv = Py_BuildValue(cs("[s]"), "");
     PySys_SetObject(cs("argv"), argv);
     Py_DECREF(argv);
+    PyObject* moddir = PyString_FromString(mod_dir.c_str());
+    PySys_SetObject(cs("moddir"), moddir);
+    Py_DECREF(moddir);
 
     PyObject* builtins = PyImport_ImportModule(cs("__builtin__"));
     PyObject* builtins_dict = PyModule_GetDict(builtins);

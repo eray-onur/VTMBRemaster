@@ -417,7 +417,9 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 ## Phase 4: modding API
 
 - [ ] Registries become stable, documented and versioned
-- [ ] Mod loading: mounting, load order, conflict reporting
+- [x] Legacy mod folders as the original and the community's mod loader mount them: pack order, hidden saves and settings, `sys.moddir`, plugins reported as not run ([formats/vpk.md](formats/vpk.md#mod-folders))
+- [ ] Mod sets: a manifest (id, version, dependencies, load order), saves and settings per set, conflict reporting
+- [ ] Mods that change single entries instead of whole files
 - [ ] Example mod that adds a new clan without overriding an existing one
 
 ## Phase 5: multiplayer
