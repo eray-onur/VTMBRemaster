@@ -513,6 +513,7 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     s.puddles = false;
     s.lamp_shadows = false;
     s.skin_shading = false;
+    s.wet_characters = false;
     s.smooth_lighting = false;
     s.soft_particles = false;
     s.wind = false;
@@ -588,6 +589,9 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     // Skin and eyes (OpenBL's): on by default.
     CHECK(text.find("mat_skin_shading \"0\"") != std::string::npos);
     CHECK(game::Settings{}.skin_shading);
+    // Wet characters (OpenBL's): on by default.
+    CHECK(text.find("mat_wet_characters \"0\"") != std::string::npos);
+    CHECK(game::Settings{}.wet_characters);
     // Smooth lighting (OpenBL's): on by default.
     CHECK(text.find("mat_smooth_lightmaps \"0\"") != std::string::npos);
     CHECK(game::Settings{}.smooth_lighting);

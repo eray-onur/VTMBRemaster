@@ -455,6 +455,7 @@ Beyond the original, for frame rate, picture and controls; listed 2026-12-13, al
 - [x] Puddles: on flat, hard wet ground, from a noise fixed in the world that spreads as it gets wetter, mirroring sharply and darker, the rain's drops' rings bending what they mirror; an option on the Visual page ([RENDERING.md](RENDERING.md#puddles))
 - [x] Lamp shadows: the four lamps nearest the player have props cast shadows onto the world where the bake left them unshadowed (it blocked light with brushes only); an option on the Visual page ([RENDERING.md](RENDERING.md#lamp-shadows))
 - [x] Skin and eyes: characters' skin lit at each pixel, reddened round its shadows' edge, with a sheen; eyes with highlights and a catchlight; an option on the Visual page ([RENDERING.md](RENDERING.md#skin-and-eyes))
+- [x] Wet characters: characters out in the rain wet from the head down, skin with a film of water, clothes and hair soaking dark, skin drying in a minute and cloth in five; an option on the Visual page ([RENDERING.md](RENDERING.md#wet-characters))
 - [x] Smooth lighting: the world's lightmaps filtered by a cubic B-spline in place of bilinear, across the faces a floor or wall is split into, so shadows' edges lose their steps; an option on the Visual page ([RENDERING.md](RENDERING.md#smooth-lighting))
 - [x] Room reverb: rooms the maps name no effect for ring by their measured size and surfaces ([AUDIO.md](AUDIO.md#room-reverb))
 - [x] Distance effects: far sounds duller, moving ones' pitch by their speed ([AUDIO.md](AUDIO.md#distance))

@@ -55,6 +55,8 @@ static const uint kBurn = 1048576;
 // each pixel, the eye in model space after the dynamic lights.
 static const uint kSkin = 2097152;
 static const uint kSkinHead = 4194304; // A head or face: skin all over.
+static const uint kWet = 8388608;      // OpenBL's wet characters: a character's skin, clothes or hair.
+static const uint kHair = 16777216;    // With kWet: hair.
 
 // Iris size as a fraction of the eye mesh's UV square, measured on the
 // original (the iris spans about 0.58 of the eye opening; docs/RENDERING.md).
@@ -222,6 +224,45 @@ float3 eye_shine(float3 position, float3 n, float3 v, float depth) {
     return shine * (1.0 - smoothstep(kEyeFade.x, kEyeFade.y, depth)) + cube_light(reflect(-v, n)) * (schlick(0.02, n, v) * kEyeAround);
 }
 
+// OpenBL's wet characters (docs/RENDERING.md#wet-characters). Wet, cloth
+// and hair take water into their weave and darken (their colour, linear,
+// times these at soaked), and deepen in colour; skin hardly darkens.
+static const float kWetCloth = 0.5;
+static const float kWetHair = 0.6;
+static const float kWetSkin = 0.92;
+static const float kWetDeepen = 0.3; // Cloth's saturation, up by this much soaked.
+// The water on them: its highlight's sharpness, strength, and the
+// surroundings it mirrors (times water's Fresnel); a film on skin, a
+// gloss on hair, a faint sheen on cloth.
+static const float3 kWetSkinFilm = float3(96.0, 2.0, 1.5);
+static const float3 kWetHairFilm = float3(90.0, 0.8, 0.3);
+static const float3 kWetClothFilm = float3(10.0, 0.25, 0.2);
+// The highlights fade out with distance (view depth), from here to there.
+static const float2 kWetFade = float2(400.0, 1200.0);
+
+// How wet a point is for a wetness `w`, `down` from the top (0) to the
+// bottom (1): the water starts on the head and shoulders and runs down.
+float wet_reach(float w, float down) {
+    return saturate((w * 1.25 - down) * 4.0) * saturate(w * 4.0);
+}
+
+// One local light's highlight on water, `gloss` sharp.
+float3 wet_local(uint row, float3 position, float3 n, float3 v, float gloss) {
+    float3 l;
+    const float3 c = local_radiance(shader_data[row], shader_data[row + 1], shader_data[row + 2], shader_data[row + 3],
+                                    position, l);
+    return c * (saturate(dot(n, l)) * pow(saturate(dot(n, normalize(l + v))), gloss));
+}
+
+// What the water on a character gives back (film: sharpness, strength, surroundings).
+float3 wet_shine(float3 position, float3 n, float3 v, float3 film, float depth) {
+    const float fresnel = schlick(0.02, n, v);
+    const float3 shine = (wet_local(pc.lights_block, position, n, v, film.x) +
+                          wet_local(pc.lights_block + 4, position, n, v, film.x)) *
+                         (film.y * (0.1 + fresnel));
+    return shine * (1.0 - smoothstep(kWetFade.x, kWetFade.y, depth)) + cube_light(reflect(-v, n)) * (fresnel * film.z);
+}
+
 // Model-space direction to world space (envmapped instances only).
 float3 direction_to_world(float3 d) {
     return float3(dot(shader_data[pc.envmap_block + 1].xyz, d), dot(shader_data[pc.envmap_block + 2].xyz, d),
@@ -385,8 +426,29 @@ float4 ps_colour(VSOutput input) {
             }
         }
     }
+    float3 albedo = to_linear(base.rgb);
+    // OpenBL's wet characters (docs/RENDERING.md#wet-characters).
+    if ((pc.flags & kWet) && !(pc.flags & kUnlit) && pc.lights_block != 0) {
+        const float4 w = shader_data[pc.lights_block + 25]; // Skin, cloth; top and height (model z).
+        const float down = w.w > 0.0 ? saturate((w.z - input.model_position.z) / w.w) : 0.0;
+        const float skin_wet = wet_reach(w.x, down), cloth_wet = wet_reach(w.y, down);
+        if (skin_wet + cloth_wet > 0.0) {
+            const float3 n = (pc.flags & kBump) ? bumped : normalize(input.model_normal);
+            const float3 v = normalize(model_eye() - input.model_position);
+            const bool hair = (pc.flags & kHair) != 0;
+            // How much skin: by its colour (a body's texture holds the
+            // clothes too; brown cloth and leather pass for some).
+            const float likeness = skin_likeness(base.rgb);
+            const float s = hair ? 0.0 : (pc.flags & kSkinHead) ? lerp(0.6, 1.0, likeness) : likeness * 0.7;
+            const float k = s * skin_wet, c = (1.0 - s) * cloth_wet;
+            albedo *= lerp(1.0, kWetSkin, k) * lerp(1.0, hair ? kWetHair : kWetCloth, c);
+            const float luma = dot(albedo, float3(0.2126, 0.7152, 0.0722));
+            albedo = max(lerp(float3(luma, luma, luma), albedo, 1.0 + kWetDeepen * c), 0.0);
+            const float3 film = lerp(hair ? kWetHairFilm : kWetClothFilm, kWetSkinFilm, s);
+            shine += wet_shine(input.model_position, n, v, film, input.depth_z.x) * (k + c);
+        }
+    }
     const float4 tint = shader_data[pc.params_row + 2]; // $color, $alpha.
-    const float3 albedo = to_linear(base.rgb);
     float3 color = albedo * tint.rgb * ((pc.flags & kUnlit) ? float3(1, 1, 1) : light) + shine;
     if (pc.flags & kSelfIllum) {
         color = lerp(color, albedo * shader_data[pc.params_row + 3].rgb, base.a);

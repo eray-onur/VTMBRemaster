@@ -20,6 +20,7 @@
 #include "openbl/render/shadow_receiver.hpp"
 #include "openbl/formats/draw_order.hpp"
 #include "openbl/render/translucent.hpp"
+#include "openbl/render/wetness.hpp"
 #include "openbl/rhi/rhi.hpp"
 
 #include "openbl/render/burn_peel.hpp"
@@ -27,6 +28,7 @@
 #include <algorithm>
 #include <array>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -100,6 +102,9 @@ struct CharacterDrawSettings {
     // OpenBL's: skin lit through its edge with a sheen, eyes catching the
     // light (docs/RENDERING.md#skin-and-eyes).
     bool skin = false;
+    // OpenBL's: skin, clothes and hair wet from the rain (update_wetness;
+    // docs/RENDERING.md#wet-characters).
+    bool wet = false;
     // OpenBL's: the prop entities shown now, for the shadows to fall on
     // too (PropRenderer::moving_shadow_receivers); null: none.
     const std::vector<MovingShadowReceiver>* moving_receivers = nullptr;
@@ -217,6 +222,12 @@ public:
     // This frame's light styles (LightStyles::values): characters lit by
     // styled lights choose their lights again when one changes.
     void update_lighting(const std::array<float, LightStyles::kCount>& styles);
+    // OpenBL's wet characters (docs/RENDERING.md#wet-characters): each
+    // character's wetness (render::Wetness) moved on to `time`. `rain`: how
+    // hard rain falls on a point (the top of a head), 0..1, 0 under cover;
+    // nothing where that is not known yet, which holds them as they are.
+    // Weapons and ornaments take their holder's.
+    void update_wetness(float time, const std::function<std::optional<float>(const std::array<float, 3>&)>& rain);
     // The characters' levels of detail for this frame (the options'
     // Geometric Detail), chosen from the main camera. The model panel's is
     // always LOD 0.
@@ -662,6 +673,11 @@ private:
         std::vector<std::uint32_t> leaves;     // World leaves around it.
         formats::Vec3 mins{}, maxs{};          // A box around it, for culling.
         std::uint8_t lod = 0;                  // This frame's level of detail.
+        // OpenBL's wet characters (update_wetness): how wet, when last moved
+        // on, and the top of it and its height (model z) for the water to run down.
+        Wetness wet;
+        float wet_time = -1.0f;
+        float wet_top = 0.0f, wet_height = 0.0f;
         std::unique_ptr<Shadow> shadow;        // Null: none yet.
         // NPCs: their model's path, their idle, and the sequence the
         // simulation asks for (EntityState::sequence) and the one playing.

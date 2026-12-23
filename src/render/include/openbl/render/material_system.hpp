@@ -32,6 +32,9 @@ struct RenderMaterial {
     // material, 2 its head or face, 1 another part (skin where its colour
     // is skin's); 0 not a character's, or not skin (hair, teeth, lenses).
     std::uint8_t skin = 0;
+    // OpenBL's (docs/RENDERING.md#wet-characters): a character's hair or
+    // beard, not see-through, wet darker and glossier than cloth.
+    bool hair = false;
     bool alpha_test = false;
     float alpha_ref = 0.5f;
     bool translucent = false;

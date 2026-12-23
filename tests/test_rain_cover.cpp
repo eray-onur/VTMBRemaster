@@ -1,4 +1,5 @@
 #include "openbl/game/rain_cover.hpp"
+#include "openbl/render/wetness.hpp"
 
 #include <doctest/doctest.h>
 
@@ -105,4 +106,28 @@ TEST_CASE("Rain cover: the worker fills the columns nearest the player first") {
     }
     REQUIRE(roof);
     CHECK(*roof == 300.0f);
+}
+
+TEST_CASE("Rain cover: wet characters, skin wet and dry fast, cloth slowly") {
+    using openbl::render::Wetness;
+    Wetness w;
+    w.step(4.0f, 1.0f); // Four seconds in full rain: skin half wet, cloth a tenth.
+    CHECK(w.skin == doctest::Approx(0.5f));
+    CHECK(w.cloth == doctest::Approx(0.1f));
+    w.step(4.0f, 0.5f); // Half as hard, half as fast.
+    CHECK(w.skin == doctest::Approx(0.75f));
+    CHECK(w.cloth == doctest::Approx(0.15f));
+    for (int i = 0; i < 100; ++i) {
+        w.step(1.0f, 1.0f);
+    }
+    CHECK(w.skin == 1.0f); // Soaked, no more.
+    CHECK(w.cloth == 1.0f);
+    w.step(30.0f, 0.0f); // Under cover: skin half dry, cloth hardly.
+    CHECK(w.skin == doctest::Approx(0.5f));
+    CHECK(w.cloth == doctest::Approx(0.9f));
+    w.step(60.0f, 0.0f);
+    CHECK(w.skin == 0.0f);
+    CHECK(w.cloth == doctest::Approx(0.7f));
+    w.step(-1.0f, 1.0f); // Time going back: nothing.
+    CHECK(w.cloth == doctest::Approx(0.7f));
 }

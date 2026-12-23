@@ -180,6 +180,7 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
                 check(340, 124, "", "Light Shafts", s.light_shafts),            // OpenBL's.
                 check(340, 184, "", "Enhanced Water", s.enhanced_water),        // OpenBL's, below Combat Effects.
                 check(40, 112, "", "Enhanced Rain", s.enhanced_rain),           // OpenBL's, under Shadows.
+                check(600, 52, "", "Wet Characters", s.wet_characters),         // OpenBL's, atop the third column.
                 check(600, 76, "", "Tone Mapping", s.tone_mapping),             // OpenBL's, a third column.
                 check(600, 100, "", "Wet Reflections", s.wet_reflections),      // OpenBL's.
                 check(600, 124, "", "Puddles", s.puddles),                      // OpenBL's.

@@ -180,7 +180,7 @@ using namespace openbl;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off]\n"
+    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--wet-characters on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -329,6 +329,7 @@ struct Options {
     std::optional<bool> puddles;         // --puddles on|off: puddles, likewise.
     std::optional<bool> lamp_shadows;    // --lamp-shadows on|off: lamp shadows, likewise.
     std::optional<bool> skin;            // --skin on|off: skin and eyes shading, likewise.
+    std::optional<bool> wet_characters;  // --wet-characters on|off: characters wet in the rain, likewise.
     std::optional<bool> smooth_lighting; // --smooth-lighting on|off: smooth lighting, likewise.
     std::optional<bool> soft_particles;  // --soft-particles on|off: soft particles, likewise.
     std::optional<bool> wind;            // --wind on|off: wind, likewise.
@@ -628,6 +629,8 @@ Options parse_args(int argc, char** argv) {
             o.lamp_shadows = next() != "off";
         } else if (a == "--skin") {
             o.skin = next() != "off";
+        } else if (a == "--wet-characters") {
+            o.wet_characters = next() != "off";
         } else if (a == "--smooth-lighting") {
             o.smooth_lighting = next() != "off";
         } else if (a == "--soft-particles") {
@@ -3311,6 +3314,7 @@ public:
         record_.puddles = options_ && options_->puddles;
         record_.lamp_shadows = options_ && options_->lamp_shadows;
         record_.skin = options_ && options_->skin_shading;
+        record_.wet_characters = options_ && options_->wet_characters;
         record_.smooth_lighting = options_ && options_->smooth_lighting;
         record_.soft_particles = options_ && options_->soft_particles;
         record_.glass = options_ && options_->realistic_glass;
@@ -3748,6 +3752,7 @@ public:
         particles_->update(time, {camera.position.x, camera.position.y, camera.position.z});
         update_rain(camera.position, time);
         update_footsteps(camera.position, time);
+        update_wet_characters(time);
         update_glass(time, {viewpoint.x, viewpoint.y, viewpoint.z});
         update_moving_lights(time);
         frame_lights_ = dynamic_lights_.at(time, {viewpoint.x, viewpoint.y, viewpoint.z}, render::DynamicLights::Lit::World);
@@ -4524,6 +4529,7 @@ private:
         character_settings.envmaps = settings_.envmaps;
         character_settings.bumpmaps = settings_.bumpmaps;
         character_settings.skin = record_.skin;
+        character_settings.wet = record_.wet_characters;
         // The opaque renderers, each recorded on a thread of its own, run in
         // this order. The shadows go on the world and the static props, under characters.
         record_parallel(cmd, {[&](rhi::CommandList& c) { world_->draw_opaque(c, m, settings_); },
@@ -4770,6 +4776,7 @@ private:
         bool puddles = false;         // The options' Puddles (OpenBL's).
         bool lamp_shadows = false;    // The options' Lamp Shadows (OpenBL's).
         bool skin = false;            // The options' Skin and Eyes (OpenBL's).
+        bool wet_characters = false;  // The options' Wet Characters (OpenBL's).
         bool smooth_lighting = false; // The options' Smooth Lighting (OpenBL's).
         bool soft_particles = false;  // The options' Soft Particles (OpenBL's).
         bool glass = false;           // The options' Realistic Glass (OpenBL's).
@@ -5027,6 +5034,7 @@ private:
     float footstep_clock_ = -1.0f;
     std::array<int, 5> player_landings_{}; // By game::WetFootsteps::Landed, for the report.
     float ground_wet_ = 0.0f; // How wet the ground is, 0..1 (update_rain).
+    float rain_falling_ = 0.0f; // How hard the rain falls, 0..1 (update_rain).
     std::optional<std::uint32_t> player_steps_;
     std::unique_ptr<render::FootstepRenderer> footstep_renderer_;
     static constexpr float kFootstepReach = 900.0f; // People further from the eye leave none.
@@ -5181,10 +5189,32 @@ private:
     // the env_particles it stands in for), where it stops, the camera's
     // motion, the wind, and lightning (the maps' glow sprites, on for the
     // strike's 0.35 s).
+    // OpenBL's wet characters (docs/RENDERING.md#wet-characters): the rain
+    // falling on each character's head, if nothing above it stops the rain
+    // first (the rain cover's column there).
+    void update_wet_characters(float time) {
+        if (!characters_ || !record_.wet_characters) {
+            return;
+        }
+        characters_->update_wetness(time, [this](const std::array<float, 3>& top) -> std::optional<float> {
+            if (rain_falling_ <= 0.0f) {
+                return 0.0f;
+            }
+            if (!rain_cover_) {
+                return std::nullopt;
+            }
+            const std::optional<float> floor = rain_cover_->floor_at(top[0], top[1]);
+            if (!floor) {
+                return std::nullopt; // Not known yet.
+            }
+            return *floor < game::RainCover::kNone && *floor <= top[2] + 4.0f ? rain_falling_ : 0.0f;
+        });
+    }
     void update_rain(const glm::vec3& eye, float time) {
         record_.rain = {};
         record_.wet = 0.0f;
         record_.wind = {};
+        rain_falling_ = 0.0f;
         if (!simulation_) {
             rain_clock_ = -1.0f;
             return;
@@ -5196,13 +5226,15 @@ private:
                 intensity = std::max(intensity, e->rate_scale_at(simulation_->time()));
             }
         }
+        rain_falling_ = std::clamp(intensity, 0.0f, 1.0f);
         if (options_ && options_->wind) {
             const std::array<float, 2> w = render::wind_at(time, intensity);
             record_.wind = {w[0], w[1], time};
         }
         ground_wet_ = 0.0f;
         const bool wet_footsteps = options_ && options_->wet_footsteps;
-        if (!(record_.enhanced_rain || record_.wet_reflections || record_.puddles || wet_footsteps)) {
+        const bool wet_characters = record_.wet_characters;
+        if (!(record_.enhanced_rain || record_.wet_reflections || record_.puddles || wet_footsteps || wet_characters)) {
             rain_clock_ = -1.0f;
             return;
         }
@@ -5234,7 +5266,7 @@ private:
         const float wet = record_.wet_reflections || record_.puddles || wet_footsteps
                               ? std::clamp(std::max(simulation_->wetness(), intensity), 0.0f, 1.0f)
                               : 0.0f;
-        if ((record_.enhanced_rain && intensity > 0.0f) || wet > 0.0f) {
+        if (((record_.enhanced_rain || wet_characters) && intensity > 0.0f) || wet > 0.0f) {
             if (!rain_cover_) {
                 rain_collision_ = std::make_unique<sim::Collision>(simulation_->collision());
                 const sim::Collision* c = rain_collision_.get();
@@ -16571,6 +16603,9 @@ int run(const Options& options) {
                                                                     settings.lamp_shadows;
                     drawn.skin_shading = options.skin ? *options.skin
                                                       : !(options.screenshot || options.shots) && settings.skin_shading;
+                    drawn.wet_characters = options.wet_characters ? *options.wet_characters
+                                                                  : !(options.screenshot || options.shots) &&
+                                                                        settings.wet_characters;
                     drawn.smooth_lighting = options.smooth_lighting ? *options.smooth_lighting
                                                                     : !(options.screenshot || options.shots) &&
                                                                           settings.smooth_lighting;

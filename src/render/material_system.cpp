@@ -811,7 +811,8 @@ RenderMaterial MaterialSystem::load(const std::string& name, std::optional<forma
     }
     // OpenBL's: which character materials are skin, by name (the .vmt
     // says nothing of it). Heads and faces are textures of their own;
-    // bodies share theirs with the clothes.
+    // bodies share theirs with the clothes, as the first-person hands
+    // (models/hands/..., *hand*: not their rings and bracelets) with the sleeves.
     if (!out.eyes && !out.translucent && !out.additive && !out.unlit && !out.self_illum && !out.alpha_test) {
         std::string lower = name;
         std::transform(lower.begin(), lower.end(), lower.begin(),
@@ -823,7 +824,18 @@ RenderMaterial MaterialSystem::load(const std::string& name, std::optional<forma
             !has("/gibs/") && !has("wolfform") && !has("werewolf")) {
             const std::string file = lower.substr(lower.find_last_of('/') + 1);
             out.skin = file.find("head") != std::string::npos || file.find("face") != std::string::npos ? 2 : 1;
+        } else if (lower.rfind("models/hands/", 0) == 0 &&
+                   lower.substr(lower.find_last_of('/') + 1).find("hand") != std::string::npos) {
+            out.skin = 1;
         }
+    }
+    if (!out.translucent && !out.additive && !out.unlit && !out.self_illum) {
+        std::string lower = name;
+        std::transform(lower.begin(), lower.end(), lower.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        std::replace(lower.begin(), lower.end(), '\\', '/');
+        out.hair = lower.rfind("models/character/", 0) == 0 &&
+                   (lower.find("hair") != std::string::npos || lower.find("beard") != std::string::npos);
     }
     return out;
 }

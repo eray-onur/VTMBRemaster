@@ -1058,7 +1058,9 @@ constexpr std::uint32_t kModulate = 262144;     // A DecalModulate decal (skinne
 constexpr std::uint32_t kRefract = 524288;      // A Refract material over the body (skinned.hlsl; draw_refraction).
 constexpr std::uint32_t kBurn = 1048576;        // Burning to ash (skinned.hlsl; set_burn): overlay.x the fade.
 constexpr std::uint32_t kSkin = 2097152;        // OpenBL's skin or eyes shading (skinned.hlsl; RenderMaterial::skin).
-constexpr std::uint32_t kSkinHead = 4194304;    // With kSkin: a head or face, skin all over.
+constexpr std::uint32_t kSkinHead = 4194304;    // With kSkin or kWet: a head or face, skin all over.
+constexpr std::uint32_t kWet = 8388608;         // OpenBL's wet characters (skinned.hlsl; update_wetness).
+constexpr std::uint32_t kHair = 16777216;       // With kWet: hair (RenderMaterial::hair).
 
 // Height above an NPC's origin at which its lighting is sampled (roughly chest height).
 constexpr float kLightingHeight = 40.0f;
@@ -3214,6 +3216,58 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
     }
 }
 
+void CharacterRenderer::update_wetness(
+    float time, const std::function<std::optional<float>(const std::array<float, 3>&)>& rain) {
+    // How far the head's top is above its highest bone, and the feet's
+    // soles below their lowest.
+    constexpr float kCrown = 8.0f, kSoles = 4.0f;
+    for (Instance& inst : instances_) {
+        if (inst.owner || !inst.model || !inst.model->mdl) {
+            continue;
+        }
+        const float dt = inst.wet_time >= 0.0f ? std::clamp(time - inst.wet_time, 0.0f, 1.0f) : 0.0f;
+        inst.wet_time = time;
+        // Where its top is: its highest bone posed; the first-person arms
+        // wet all over (no height).
+        std::array<float, 3> top{inst.transform[12], inst.transform[13], inst.transform[14] + 72.0f};
+        float bottom = inst.transform[14];
+        const auto& bones = inst.model->mdl->bones;
+        if (inst.entity == kViewModel) {
+            top = {inst.transform[12], inst.transform[13], inst.transform[14]};
+            bottom = top[2];
+        } else if (inst.posed && !bones.empty() && inst.skinning.size() >= bones.size()) {
+            top[2] = -1e30f;
+            bottom = 1e30f;
+            for (std::size_t b = 0; b < bones.size(); ++b) {
+                const auto p = bone_at(inst, b);
+                if (p[2] > top[2]) {
+                    top = p;
+                }
+                bottom = std::min(bottom, p[2]);
+            }
+            top[2] += kCrown;
+            bottom -= kSoles;
+        }
+        // In its model's space, which the shader has.
+        const glm::mat4 to_model = glm::inverse(glm::make_mat4(inst.transform.data()));
+        const glm::vec4 high = to_model * glm::vec4(top[0], top[1], top[2], 1.0f);
+        const glm::vec4 low = to_model * glm::vec4(top[0], top[1], bottom, 1.0f);
+        inst.wet_top = high.z;
+        inst.wet_height = std::max(high.z - low.z, 0.0f);
+        if (const std::optional<float> r = rain(top)) {
+            inst.wet.step(dt, *r);
+        }
+    }
+    for (Instance& inst : instances_) {
+        if (inst.owner && *inst.owner < instances_.size()) {
+            const Instance& holder = instances_[*inst.owner];
+            inst.wet = holder.wet;
+            inst.wet_top = 0.0f;
+            inst.wet_height = 0.0f; // Wet all over, as its holder's top.
+        }
+    }
+}
+
 void CharacterRenderer::fit_to_pose(Instance& inst) {
     const auto& bones = inst.model->mdl->bones;
     if (bones.empty() || inst.skinning.size() < bones.size()) {
@@ -3499,7 +3553,7 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
         PushConstants pc{};
         pc.flex_base = flex_base;
         constexpr std::size_t kDynamicFloats = kMaxDynamicLights * kDynamicLightFloats;
-        if ((data.size() + kLocalLightFloats + kDynamicFloats + 4) * sizeof(float) <= rhi::kMaxShaderDataSize) {
+        if ((data.size() + kLocalLightFloats + kDynamicFloats + 8) * sizeof(float) <= rhi::kMaxShaderDataSize) {
             pc.lights_block = static_cast<std::uint32_t>(data.size() / 4);
             const auto lights = pack_local_lights(inst.lighting, inst.transform, settings.light_scale);
             data.insert(data.end(), lights.begin(), lights.end());
@@ -3513,6 +3567,9 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             const glm::vec4 eye = glm::inverse(glm::make_mat4(m.data())) *
                                   glm::vec4(settings.eye[0], settings.eye[1], settings.eye[2], 1.0f);
             data.insert(data.end(), {eye.x, eye.y, eye.z, 0.0f});
+            // Then how wet (OpenBL's wet characters): skin, cloth, and the top
+            // and height (model z) the water runs down from.
+            data.insert(data.end(), {inst.wet.skin, inst.wet.cloth, inst.wet_top, inst.wet_height});
         } else {
             for (std::size_t f = 0; f < 6; ++f) {
                 for (std::size_t c = 0; c < 3; ++c) {
@@ -3598,6 +3655,10 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
                        (m.detail ? kDetail : 0) | (fading ? kFade : 0) | (m.eyes && projected ? kIrisProjected : 0);
             if (settings.skin && pc.lights_block != 0 && !m.translucent && (m.skin != 0 || m.eyes)) {
                 pc.flags |= kSkin | (m.skin == 2 ? kSkinHead : 0);
+            }
+            if (settings.wet && pc.lights_block != 0 && !m.translucent && !m.eyes && (m.skin != 0 || m.hair) &&
+                (inst.wet.skin > 0.0f || inst.wet.cloth > 0.0f)) {
+                pc.flags |= kWet | (m.hair ? kHair : 0) | (m.skin == 2 ? kSkinHead : 0);
             }
             if (shadow_build) {
                 pc.flags = (m.alpha_test ? kAlphaTest : 0) | kShadowBuild;

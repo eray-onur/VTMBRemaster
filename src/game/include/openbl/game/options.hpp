@@ -123,6 +123,10 @@ struct Settings {
     // and eyes that catch the light (saved as mat_skin_shading;
     // docs/RENDERING.md#skin-and-eyes).
     bool skin_shading = true;
+    // OpenBL's: characters out in the rain get wet, their skin glistening
+    // and their clothes and hair soaking dark, then dry under cover (saved
+    // as mat_wet_characters; docs/RENDERING.md#wet-characters).
+    bool wet_characters = true;
     // OpenBL's: the light baked into the maps' surfaces filtered by a
     // smoother curve, so shadows' edges lose their steps (saved as
     // mat_smooth_lightmaps; docs/RENDERING.md#smooth-lighting).
