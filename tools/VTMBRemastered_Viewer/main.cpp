@@ -16,6 +16,7 @@
 #include "openbl/formats/vtf.hpp"
 #include "openbl/formats/zip.hpp"
 #include "openbl/platform/window.hpp"
+#include "openbl/render/glass_debris_renderer.hpp"
 #include "openbl/render/asset_source.hpp"
 #include "openbl/render/character_renderer.hpp"
 #include "openbl/render/god_light.hpp"
@@ -73,6 +74,7 @@
 #include "openbl/render/shard_renderer.hpp"
 #include "openbl/game/break_shards.hpp"
 #include "openbl/game/broken_glass.hpp"
+#include "openbl/game/glass_fracture.hpp"
 #include "openbl/sim/breakable_surf.hpp"
 #include "openbl/sim/beam.hpp"
 #include "openbl/sim/env_particle.hpp"
@@ -1280,6 +1282,8 @@ public:
         break_shards_.clear();
         break_clock_ = -1.0f;
         glass_hits_.clear();
+        glass_debris_.clear();
+        broken_windows_.clear();
         footsteps_.clear();
         player_steps_.reset();
         copy_bodies_.clear(); // (And the character renderer.)
@@ -3419,7 +3423,9 @@ public:
             std::map<sim::EntityId, std::string> worn;
             for (std::size_t i = 0; i < states.size(); ++i) {
                 const sim::Entity* e = simulation_->entity(static_cast<sim::EntityId>(i));
-                states[i].hidden = e->hidden() || e->removed() || zombies_.buried(e->id());
+                states[i].hidden = e->hidden() || e->removed() || zombies_.buried(e->id()) ||
+                                   // A pane falling out whole: its pieces fall instead (OpenBL's).
+                                   (options_ && options_->realistic_glass && e->classname() == "window_pane");
                 states[i].skin = e->skin();
                 states[i].body = e->body();
                 states[i].alpha = e->alpha(simulation_->time());
@@ -4684,19 +4690,31 @@ private:
         particles_->begin_translucent(m, {view[0], view[4], view[8]}, {view[1], view[5], view[9]}, {eye.x, eye.y, eye.z},
                                       fog, depth);
         std::uint32_t last = UINT32_MAX;
+        const auto copy_for_glass = [&] {
+            if (!glass_scene_) {
+                glass_scene_ = std::make_unique<render::GlassScene>(device_);
+            }
+            cmd.end_render_target();
+            glass_scene_->copy(cmd, glass->texture(), *glass->depth_texture(), glass_view_);
+            cmd.resume_render_target(*glass);
+            last = UINT32_MAX;
+        };
+        // Broken glass's pieces, before the rest as the original's shards
+        // are (the panes after them read the same copy).
+        if (glass && !record_.glass_debris.empty()) {
+            copy_for_glass();
+            if (!debris_renderer_) {
+                debris_renderer_ = std::make_unique<render::GlassDebrisRenderer>(device_, *materials_);
+            }
+            debris_renderer_->draw(cmd, m, {eye.x, eye.y, eye.z}, fog, glass_view_, record_.glass_debris);
+        }
         for (const render::TranslucentItem& item : translucent_) {
             // The first pane of realistic glass: what is drawn so far is
             // copied for it and those after.
             if (glass && !glass_view_.scene &&
                 ((item.source == kWorld && world_->glass_item(item.index)) ||
                  (item.source == kProps && props_->refract_item(item.index)))) {
-                if (!glass_scene_) {
-                    glass_scene_ = std::make_unique<render::GlassScene>(device_);
-                }
-                cmd.end_render_target();
-                glass_scene_->copy(cmd, glass->texture(), *glass->depth_texture(), glass_view_);
-                cmd.resume_render_target(*glass);
-                last = UINT32_MAX;
+                copy_for_glass();
             }
             const bool rebind = item.source != last;
             last = item.source;
@@ -4756,6 +4774,7 @@ private:
         bool soft_particles = false;  // The options' Soft Particles (OpenBL's).
         bool glass = false;           // The options' Realistic Glass (OpenBL's).
         std::vector<render::GlassHit> glass_hits;
+        std::vector<render::GlassDebrisDraw> glass_debris; // Its broken pieces (update_glass).
         float wet = 0;                // How wet the ground is, 0..1 (update_rain).
         // Wet footsteps' (update_footsteps): the prints, the splashes, and
         // the rings in the puddles (WetReflections::Settings::steps).
@@ -5462,6 +5481,12 @@ private:
     // view's copy as it is drawn, and the hits the map's panes have taken.
     std::unique_ptr<render::GlassScene> glass_scene_;
     render::GlassView glass_view_;
+    std::unique_ptr<render::GlassDebrisRenderer> debris_renderer_;
+    // Its windows broken (docs/RENDERING.md#breaking-glass): each cut into
+    // pieces as it breaks, and the pieces broken out.
+    std::map<sim::EntityId, game::BrokenWindow> broken_windows_;
+    game::GlassDebris glass_debris_{4321};
+    bool glass_pieces_ = false; // How the broken windows are drawn now: so, or as the original's.
     std::vector<render::GlassHit> glass_hits_;
     std::minstd_rand glass_rng_{77}; // Its own: the game's dice are not to change by it.
     std::uint32_t glass_blow_ = 0; // The attack whose swing last cracked a pane.
@@ -5486,6 +5511,11 @@ private:
         if (!options_ || !options_->realistic_glass || !world_ || t.fraction >= 1.0f || !world_->glass_surface(t.texinfo)) {
             return false;
         }
+        if (t.entity > 0) {
+            if (const auto panes = sim::glass_panes(*simulation_, static_cast<sim::EntityId>(t.entity)); panes && panes->broken) {
+                return true; // Broken already: its pieces show it.
+            }
+        }
         const auto between = [&](float a, float b) { return std::uniform_real_distribution<float>(a, b)(glass_rng_); };
         render::GlassHit hit;
         hit.entity = t.entity > 0 ? t.entity : -1;
@@ -5501,11 +5531,98 @@ private:
         glass_hits_.push_back(hit);
         return true;
     }
+    // A window broken, or broken further, in pieces of realistic glass
+    // (OpenBL's; docs/RENDERING.md#breaking-glass): those its panes no
+    // longer hold are thrown by the breaks that took them. `before`: as it
+    // was last shown (none: a game just loaded, or the option turned on,
+    // which throws nothing).
+    void show_broken_window(sim::EntityId id, const std::optional<sim::GlassPanes>& before, const sim::GlassPanes& now,
+                            const std::vector<sim::World::Shatter>& shatters) {
+        const auto on_glass = [&](const formats::Vec3& p) {
+            const formats::Vec3 d{p[0] - now.corner[0], p[1] - now.corner[1], p[2] - now.corner[2]};
+            return std::array<float, 3>{d[0] * now.right[0] + d[1] * now.right[1] + d[2] * now.right[2],
+                                        d[0] * now.up[0] + d[1] * now.up[1] + d[2] * now.up[2],
+                                        d[0] * now.normal[0] + d[1] * now.normal[1] + d[2] * now.normal[2]};
+        };
+        const float width = static_cast<float>(now.wide) * now.panel_width, height = static_cast<float>(now.high) * now.panel_height;
+        // The breaks on this glass.
+        std::vector<const sim::World::Shatter*> mine;
+        for (const sim::World::Shatter& s : shatters) {
+            const auto at = on_glass(s.origin);
+            if (std::abs(at[2]) < 2.0f && at[0] > -2.0f && at[1] > -2.0f && at[0] < width + 2.0f && at[1] < height + 2.0f) {
+                mine.push_back(&s);
+            }
+        }
+        auto window = broken_windows_.find(id);
+        if (window == broken_windows_.end()) {
+            // Cut round where it was struck: the break's, else (a fist's,
+            // which shatters nothing) the last crack on it, else the
+            // middle of what is gone.
+            game::GlassPoint hit{width * 0.5f, height * 0.5f};
+            float x = 0, y = 0, n = 0;
+            for (int w = 0; w < now.wide; ++w) {
+                for (int h = 0; h < now.high; ++h) {
+                    if (!now.pane(w, h)) {
+                        x += static_cast<float>(w) + 0.5f;
+                        y += static_cast<float>(h) + 0.5f;
+                        n += 1.0f;
+                    }
+                }
+            }
+            if (n > 0) {
+                hit = {x / n * now.panel_width, y / n * now.panel_height};
+            }
+            const auto crack = std::find_if(glass_hits_.rbegin(), glass_hits_.rend(), [&](const render::GlassHit& h) {
+                return h.entity == static_cast<std::int32_t>(id);
+            });
+            if (!mine.empty() || crack != glass_hits_.rend()) {
+                const auto at = on_glass(!mine.empty() ? mine.front()->force_origin : crack->at);
+                hit = {std::clamp(at[0], 0.0f, width), std::clamp(at[1], 0.0f, height)};
+            }
+            window = broken_windows_.emplace(id, game::BrokenWindow(now, hit, 7919u + static_cast<std::uint32_t>(id))).first;
+            // The cracks where it was struck are the pieces' now.
+            std::erase_if(glass_hits_, [&](const render::GlassHit& h) { return h.entity == static_cast<std::int32_t>(id); });
+        }
+        if (!mine.empty()) {
+            // Each piece gone, to the break over it (or the first).
+            std::vector<std::vector<std::size_t>> thrown(mine.size());
+            for (const std::size_t piece : window->second.gone(before ? &*before : nullptr, now)) {
+                const game::GlassPoint c = window->second.pieces()[piece].centre();
+                std::size_t by = 0;
+                for (std::size_t i = 0; i < mine.size(); ++i) {
+                    const auto at = on_glass(mine[i]->origin);
+                    if (c[0] >= at[0] - 0.1f && c[1] >= at[1] - 0.1f && c[0] <= at[0] + mine[i]->width + 0.1f &&
+                        c[1] <= at[1] + mine[i]->height + 0.1f) {
+                        by = i;
+                        break;
+                    }
+                }
+                thrown[by].push_back(piece);
+            }
+            for (std::size_t i = 0; i < mine.size(); ++i) {
+                glass_debris_.throw_out(window->second, thrown[i], now, *mine[i]);
+            }
+        }
+        std::vector<render::GlassCell> cells;
+        for (game::FramedGlass& f : window->second.framed(now)) {
+            cells.push_back({std::move(f.corners), std::move(f.sides), f.lean});
+        }
+        world_->set_broken_glass(static_cast<std::int32_t>(id), cells);
+    }
     // Breakable glass (docs/scripting/props.md#func_breakable_surf): each
     // one's pieces handed to the world's drawing whenever its panes change,
     // and the shards of the breaks thrown and moved on the world's clock as
     // seen from `eye` (the original's client moves them as it draws them).
     void update_glass(float time, const formats::Vec3& eye) {
+        const bool realistic = options_ && options_->realistic_glass;
+        if (realistic != glass_pieces_) {
+            glass_pieces_ = realistic;
+            glass_shown_.clear(); // Drawn again the other way.
+            broken_windows_.clear();
+            glass_debris_.clear();
+            glass_shards_.clear();
+        }
+        const std::vector<sim::World::Shatter> shatters = simulation_->take_shatters();
         for (const sim::EntityId id : glass_ids_) {
             const auto panes = sim::glass_panes(*simulation_, id);
             if (!panes) {
@@ -5517,9 +5634,18 @@ private:
                 shown->second.high == panes->high) {
                 continue;
             }
+            std::optional<sim::GlassPanes> before;
+            if (shown != glass_shown_.end()) {
+                before = shown->second;
+            }
             glass_shown_[id] = *panes;
             if (!panes->broken) {
                 world_->clear_broken_glass(static_cast<std::int32_t>(id));
+                broken_windows_.erase(id);
+                continue;
+            }
+            if (realistic) {
+                show_broken_window(id, before, *panes, shatters);
                 continue;
             }
             std::vector<render::GlassPiece> pieces;
@@ -5535,13 +5661,30 @@ private:
                                                         sim::contents::Grate | sim::contents::Moveable);
             return game::GlassShards::Hit{t.fraction, t.normal};
         };
-        for (const sim::World::Shatter& s : simulation_->take_shatters()) {
-            glass_shards_.add(s, trace);
+        if (!realistic) {
+            for (const sim::World::Shatter& s : shatters) {
+                glass_shards_.add(s, trace);
+            }
         }
         const float dt = shard_clock_ >= 0.0f && time >= shard_clock_ ? time - shard_clock_ : 0.0f;
         shard_clock_ = time;
         std::vector<game::ShardQuad> quads;
         glass_shards_.step(dt, eye, trace, quads);
+        glass_debris_.step(dt, [&](const formats::Vec3& a, const formats::Vec3& b) {
+            const game::GlassShards::Hit hit = trace(a, b);
+            return game::GlassDebris::Hit{hit.fraction, hit.normal};
+        });
+        record_.glass_debris.clear();
+        for (game::GlassDebris::Drawn& d : glass_debris_.drawn()) {
+            render::GlassDebrisDraw out;
+            out.id = d.id;
+            out.mesh = std::move(d.mesh);
+            out.origin = d.origin;
+            for (const game::GlassDebris::Pose& p : d.poses) {
+                out.poses.push_back({p.rows, p.fade});
+            }
+            record_.glass_debris.push_back(std::move(out));
+        }
         record_.shards.clear();
         for (const game::ShardQuad& q : quads) {
             record_.shards.push_back({q.corner, q.right, q.up, q.color, game::glass_shard_material(q.material)});
@@ -5689,6 +5832,12 @@ private:
         const char material = sim::impact_material(hit.material, kind, victim);
         const std::string effect = sim::impact_particle(*simulation_, material, item);
         if (effect.empty()) {
+            return;
+        }
+        // Realistic glass (OpenBL's): crumbs of it, for the flat white
+        // flecks of the effect (docs/RENDERING.md#breaking-glass).
+        if (material == 'Y' && hit.body == -1 && glass_pieces_) {
+            glass_debris_.chip(hit.point, hit.normal, 14);
             return;
         }
         const formats::Vec3& n = hit.normal;

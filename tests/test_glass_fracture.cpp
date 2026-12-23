@@ -1,0 +1,181 @@
+// OpenBL's realistic glass, breaking (docs/RENDERING.md#breaking-glass).
+
+#include "openbl/game/glass_fracture.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cmath>
+
+using namespace openbl;
+
+namespace {
+
+// The museum's lab window's size: 16 panes by 6, facing along x.
+sim::GlassPanes window() {
+    sim::GlassPanes p;
+    p.broken = true;
+    p.wide = 16;
+    p.high = 6;
+    p.right = {0, 1, 0};
+    p.up = {0, 0, 1};
+    p.normal = {1, 0, 0};
+    p.panel_width = 12.0f;
+    p.panel_height = 12.5f;
+    p.corner = {-400, -600, 40};
+    for (int w = 0; w < p.wide; ++w) {
+        for (int h = 0; h < p.high; ++h) {
+            p.solid[static_cast<std::size_t>(w * 16 + h)] = true;
+        }
+    }
+    return p;
+}
+
+sim::World::Shatter blow(const sim::GlassPanes& p) {
+    sim::World::Shatter s;
+    s.origin = p.corner;
+    s.force = {500, 0, 0};
+    s.force_origin = {p.corner[0], p.corner[1] + 60, p.corner[2] + 40};
+    s.width = 192;
+    s.height = 75;
+    return s;
+}
+
+} // namespace
+
+TEST_CASE("Glass fracture: the pieces fill the glass, convex, each side shared, the same every time") {
+    for (const game::GlassPoint hit : {game::GlassPoint{60, 40}, game::GlassPoint{0, 0}, game::GlassPoint{192, 30}}) {
+        const auto pieces = game::fracture_glass(192, 75, hit, 7);
+        REQUIRE(pieces.size() > 60);
+        CHECK(pieces.size() < 1500);
+        float total = 0, near_area = 0, far_area = 0;
+        int near = 0, far = 0;
+        for (std::size_t i = 0; i < pieces.size(); ++i) {
+            const game::GlassPolygon& p = pieces[i];
+            REQUIRE(p.corners.size() >= 3);
+            REQUIRE(p.corners.size() == p.sides.size());
+            const float area = p.area();
+            CHECK(area > 0);
+            total += area;
+            const game::GlassPoint c = p.centre();
+            const float d = std::hypot(c[0] - hit[0], c[1] - hit[1]);
+            (d < 14 ? near_area : far_area) += area;
+            ++(d < 14 ? near : far);
+            for (std::size_t k = 0; k < p.corners.size(); ++k) {
+                const auto& a = p.corners[k];
+                const auto& b = p.corners[(k + 1) % p.corners.size()];
+                const auto& e = p.corners[(k + 2) % p.corners.size()];
+                CHECK((b[0] - a[0]) * (e[1] - b[1]) - (b[1] - a[1]) * (e[0] - b[0]) > -1e-2f);
+                if (p.sides[k] >= 0 && std::hypot(b[0] - a[0], b[1] - a[1]) > 0.05f) {
+                    const auto& other = pieces[static_cast<std::size_t>(p.sides[k])].sides;
+                    CHECK(std::find(other.begin(), other.end(), static_cast<int>(i)) != other.end());
+                }
+            }
+        }
+        CHECK(total == doctest::Approx(192.0f * 75.0f).epsilon(0.001));
+        CHECK(near_area / static_cast<float>(near) < far_area / static_cast<float>(far)); // Smaller round the hit.
+        const auto again = game::fracture_glass(192, 75, hit, 7);
+        REQUIRE(again.size() == pieces.size());
+        CHECK(again.back().corners == pieces.back().corners);
+    }
+    CHECK(game::fracture_glass(0, 10, {0, 0}, 1).empty());
+}
+
+TEST_CASE("Glass fracture: the pieces go with their panes, and leave splinters in the frame") {
+    sim::GlassPanes whole = window();
+    const game::BrokenWindow broken(whole, {60, 40}, 3);
+    CHECK(broken.framed(whole).size() == broken.pieces().size());
+    CHECK(broken.gone(nullptr, whole).empty());
+    sim::GlassPanes some = whole;
+    some.solid[5 * 16 + 3] = false; // The pane struck, in the middle.
+    const auto first = broken.gone(&whole, some);
+    REQUIRE_FALSE(first.empty());
+    for (const std::size_t i : first) {
+        const auto c = broken.pieces()[i].centre();
+        CHECK(static_cast<int>(c[0] / 12.0f) == 5);
+        CHECK(static_cast<int>(c[1] / 12.5f) == 3);
+    }
+    const auto framed = broken.framed(some);
+    CHECK(framed.size() == broken.pieces().size() - first.size()); // No splinters: it did not meet the frame.
+    CHECK(std::any_of(framed.begin(), framed.end(), [](const game::FramedGlass& f) {
+        return std::find(f.sides.begin(), f.sides.end(), game::FramedGlass::kOpen) != f.sides.end();
+    }));
+    CHECK(broken.gone(&some, some).empty());
+    // All gone: only splinters, small ones, along the frame.
+    sim::GlassPanes none = some;
+    none.solid.reset();
+    CHECK(broken.gone(&some, none).size() + first.size() == broken.pieces().size());
+    const auto splinters = broken.framed(none);
+    CHECK(splinters.size() > 5);
+    for (const game::FramedGlass& f : splinters) {
+        for (const auto& c : f.corners) {
+            const float x = c[1] + 600, y = c[2] - 40;
+            CHECK(std::min({x, y, 192 - x, 75 - y}) < 3.1f);
+        }
+    }
+}
+
+TEST_CASE("Glass debris: the pieces fly with the blow, land, lie flat and fade") {
+    const sim::GlassPanes whole = window();
+    sim::GlassPanes none = whole;
+    none.solid.reset();
+    const game::BrokenWindow broken(whole, {60, 40}, 3);
+    game::GlassDebris debris;
+    const auto all = broken.gone(&whole, none);
+    debris.throw_out(broken, all, none, blow(whole));
+    REQUIRE(debris.size() == all.size());
+    // A floor at z 0.
+    const auto floor = [](const formats::Vec3& a, const formats::Vec3& b) {
+        game::GlassDebris::Hit hit;
+        if (a[2] >= 0 && b[2] < 0) {
+            hit.fraction = a[2] / (a[2] - b[2]);
+            hit.normal = {0, 0, 1};
+        }
+        return hit;
+    };
+    for (int i = 0; i < 60 * 6; ++i) {
+        debris.step(1.0f / 60.0f, floor);
+    }
+    const auto drawn = debris.drawn();
+    REQUIRE(drawn.size() == 1);
+    REQUIRE(drawn[0].poses.size() == all.size());
+    CHECK(drawn[0].mesh->size() % (game::GlassDebris::kVertexFloats * 9) == 0);
+    int past = 0;
+    for (const auto& p : drawn[0].poses) {
+        CHECK(p.rows[11] >= 0.0f);
+        CHECK(p.rows[11] < 1.0f);
+        CHECK(std::abs(p.rows[10]) > 0.98f); // Flat: its own z upright.
+        CHECK(p.fade == 1.0f);
+        past += p.rows[3] > whole.corner[0] ? 1 : 0;
+    }
+    CHECK(past > static_cast<int>(all.size()) * 6 / 10); // Most went the blow's way.
+    // On a sill 8 units wide: no large piece stays with its middle at the brink.
+    game::GlassDebris sill;
+    sill.throw_out(broken, all, none, [&] {
+        sim::World::Shatter soft = blow(whole);
+        soft.force = {1, 0, 0};
+        return soft;
+    }());
+    const auto ledge = [&](const formats::Vec3& a, const formats::Vec3& b) {
+        const float top = std::abs(a[0] - whole.corner[0]) < 4.0f ? 30.0f : 0.0f;
+        game::GlassDebris::Hit hit;
+        if (a[2] >= top && b[2] < top) {
+            hit.fraction = (a[2] - top) / (a[2] - b[2]);
+            hit.normal = {0, 0, 1};
+        }
+        return hit;
+    };
+    for (int i = 0; i < 60 * 8; ++i) {
+        sill.step(1.0f / 60.0f, ledge);
+    }
+    int fell = 0;
+    const auto on_sill = sill.drawn();
+    for (const auto& p : on_sill[0].poses) {
+        fell += p.rows[11] < 1.0f ? 1 : 0;
+    }
+    CHECK(fell > static_cast<int>(all.size()) / 4);
+    for (int i = 0; i < 60 * 30; ++i) {
+        debris.step(1.0f / 60.0f, floor);
+    }
+    CHECK(debris.size() == 0);
+}

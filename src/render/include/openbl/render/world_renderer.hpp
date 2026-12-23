@@ -148,6 +148,15 @@ struct GlassPiece {
     std::string material;
 };
 
+// A piece of realistic glass left in a broken func_breakable_surf
+// (game::FramedGlass): a convex polygon; a side, how much the crack along it
+// shows (0 to 1), or 2 where nothing is beyond it; and how it leans.
+struct GlassCell {
+    std::vector<formats::Vec3> corners;
+    std::vector<float> sides;
+    formats::Vec3 lean{};
+};
+
 // A func_monitor screen showing its point_camera's view.
 struct MonitorView {
     std::array<float, 3> origin{};  // Camera position.
@@ -216,6 +225,8 @@ public:
     // and its envmap masked by the piece's texture. An empty list draws
     // nothing. Not one of the map's func_breakable_surf: ignored.
     void set_broken_glass(std::int32_t entity, const std::vector<GlassPiece>& pieces);
+    // The same, in pieces of realistic glass (OpenBL's).
+    void set_broken_glass(std::int32_t entity, const std::vector<GlassCell>& cells);
     // Drawn whole again (a game loaded from before it broke).
     void clear_broken_glass(std::int32_t entity);
     // cl_v_combat_effects for decals (engine.dll's R_DecalShoot, 0x20085350,

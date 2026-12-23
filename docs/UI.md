@@ -536,7 +536,7 @@ The `.res` files also place controls the footage does not show (Video's Lighting
 - **Wind** (*OpenBL's*): on (the default), trees, grass, hanging lanterns and cables move in the wind outdoors ([RENDERING.md](RENDERING.md#wind)).
 - **Sky Flashes** (*OpenBL's*): on (the default), the sky and the rain flash with the maps' lightning, as part of Enhanced Rain; off, only the original's lightning sprites show ([RENDERING.md](RENDERING.md#enhanced-rain)).
 - **Wet Footsteps** (*OpenBL's*): on (the default), wet feet leave prints on dry floors and splash in puddles and shallow water ([RENDERING.md](RENDERING.md#wet-footsteps)). From the next frame.
-- **Realistic Glass** (*OpenBL's*): on (the default), the maps' glass is clear, reflects the view and cracks where it is hit ([RENDERING.md](RENDERING.md#realistic-glass)). From the next frame.
+- **Realistic Glass** (*OpenBL's*): on (the default), the maps' glass is clear, reflects the view, cracks where it is hit and breaks into real pieces ([RENDERING.md](RENDERING.md#realistic-glass)). From the next frame.
 - **Particles** (0.2 to 1): the rate of the disciplines' particle effects that `vampire.dll` marks for it (`0x100fb980`, the mark set at `0x10050e70`).
 - **Gameplay:** Auto Renew Disciplines and Show Damage Floaters (already used before the rest).
 - **Field of View** (*OpenBL's*): the view's, horizontal at 4:3 as the game's `default_fov` (75, the original's fixed view), so wider screens see more at the sides. A zoom lets go back to it; conversations' and scripted cameras' lenses are their own. `--fov` and capture runs keep theirs.

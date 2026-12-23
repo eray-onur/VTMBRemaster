@@ -31,6 +31,7 @@ add_executable(openbl_tests
     test_patrols.cpp
     test_props.cpp
     test_glass.cpp
+    test_glass_fracture.cpp
     test_bach.cpp
     test_chang.cpp
     test_cheats.cpp

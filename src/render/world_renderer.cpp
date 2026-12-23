@@ -111,6 +111,10 @@ constexpr std::uint32_t kShattered = 32768;
 // Realistic glass's share of the shader data (glass.hlsl): the view's
 // projection, the depth's terms and the hits' count, then the hits.
 constexpr std::size_t kGlassFloats = (5 + kMaxGlassHits * 2) * 4;
+// Pieces of realistic glass left in a broken window (GlassCell; glass.hlsl):
+// the vertices' blend is the distance from their side, their tangent_s.z how
+// the side shows, their tangent_t the piece's lean.
+constexpr std::uint32_t kPieces = 131072;
 // begin_translucent calls (several a frame) before broken glass's old buffers go.
 constexpr std::uint64_t kGlassRetireAfter = 64;
 
@@ -333,6 +337,7 @@ struct WorldRenderer::BrokenGlass {
         std::uint32_t first_index = 0, index_count = 0;
         const RenderMaterial* piece = nullptr;
         const RenderMaterial* crack = nullptr;
+        const RenderMaterial* whole = nullptr; // Realistic glass's pieces: the glass's own material.
     };
     std::vector<Draw> draws;
     bool dirty = false;
@@ -1260,6 +1265,93 @@ void WorldRenderer::set_broken_glass(std::int32_t entity, const std::vector<Glas
     }
 }
 
+void WorldRenderer::set_broken_glass(std::int32_t entity, const std::vector<GlassCell>& cells) {
+    BrokenGlass* glass = find_glass(entity);
+    if (!glass) {
+        return;
+    }
+    const BspFile& bsp = *dynamic_->bsp;
+    glass->broken = true;
+    glass->dirty = true;
+    glass->vertices.clear();
+    glass->indices.clear();
+    glass->draws.clear();
+    if (glass->faces.empty() || cells.empty()) {
+        return;
+    }
+    glass->envmap = materials_->nearest_cubemap(cells.front().corners.front());
+    // (Over the first face: the glass's brush has one drawn.)
+    const std::size_t face = glass->faces.front().face;
+    const BspFace& f = bsp.faces[face];
+    const formats::BspTexInfo& ti = bsp.texinfos[f.texinfo];
+    if (ti.texdata < 0 || static_cast<std::size_t>(ti.texdata) >= bsp.texdatas.size()) {
+        return;
+    }
+    const auto& td = bsp.texdatas[static_cast<std::size_t>(ti.texdata)];
+    const float width = td.width > 0 ? static_cast<float>(td.width) : 1.0f;
+    const float height = td.height > 0 ? static_cast<float>(td.height) : 1.0f;
+    formats::Vec3 normal = bsp.planes[f.plane].normal;
+    if (f.side != 0) {
+        normal = {-normal[0], -normal[1], -normal[2]};
+    }
+    const auto vertex = [&](const formats::Vec3& at, const formats::Vec3& n, float inside, float side, const formats::Vec3& lean) {
+        Vertex v{};
+        const formats::Vec3 local{at[0] - glass->origin[0], at[1] - glass->origin[1], at[2] - glass->origin[2]};
+        std::copy(at.begin(), at.end(), v.position);
+        const auto along = [&](const auto& a) { return local[0] * a[0] + local[1] * a[1] + local[2] * a[2] + a[3]; };
+        v.uv[0] = along(ti.texture_vecs[0]) / width;
+        v.uv[1] = along(ti.texture_vecs[1]) / height;
+        dynamic_->light(v, face, {along(ti.lightmap_vecs[0]) - static_cast<float>(f.lightmap_mins[0]),
+                                  along(ti.lightmap_vecs[1]) - static_cast<float>(f.lightmap_mins[1])});
+        v.blend = inside;
+        std::copy(n.begin(), n.end(), v.normal);
+        v.tangent_s[2] = side;
+        std::copy(lean.begin(), lean.end(), v.tangent_t);
+        glass->indices.push_back(static_cast<std::uint32_t>(glass->vertices.size()));
+        glass->vertices.push_back(v);
+    };
+    constexpr float kHalf = 0.15f; // Half its thickness (game::GlassDebris::kThickness).
+    for (const GlassCell& cell : cells) {
+        const std::size_t n = cell.corners.size();
+        formats::Vec3 middle{};
+        for (const auto& c : cell.corners) {
+            for (std::size_t k = 0; k < 3; ++k) {
+                middle[k] += c[k] / static_cast<float>(n);
+            }
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            const formats::Vec3 &p = cell.corners[i], &q = cell.corners[(i + 1) % n];
+            const formats::Vec3 e{q[0] - p[0], q[1] - p[1], q[2] - p[2]};
+            const float l = std::max(std::sqrt(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]), 1e-4f);
+            formats::Vec3 out{(e[1] * normal[2] - e[2] * normal[1]) / l, (e[2] * normal[0] - e[0] * normal[2]) / l,
+                              (e[0] * normal[1] - e[1] * normal[0]) / l};
+            float inside = out[0] * (p[0] - middle[0]) + out[1] * (p[1] - middle[1]) + out[2] * (p[2] - middle[2]);
+            if (inside < 0.0f) {
+                inside = -inside;
+                out = {-out[0], -out[1], -out[2]};
+            }
+            const float side = i < cell.sides.size() ? cell.sides[i] : 0.0f;
+            vertex(middle, normal, inside, side, cell.lean);
+            vertex(p, normal, 0.0f, side, cell.lean);
+            vertex(q, normal, 0.0f, side, cell.lean);
+            if (side > 1.5f) {
+                // Its cut edge, as thick as the glass.
+                const auto off = [&](const formats::Vec3& at, float s) {
+                    return formats::Vec3{at[0] + normal[0] * s, at[1] + normal[1] * s, at[2] + normal[2] * s};
+                };
+                const formats::Vec3 a = off(p, -kHalf), b = off(q, -kHalf), c = off(q, kHalf), d = off(p, kHalf);
+                for (const formats::Vec3& at : {a, b, c, a, c, d}) {
+                    vertex(at, out, 0.0f, 3.0f, {});
+                }
+            }
+        }
+    }
+    BrokenGlass::Draw draw;
+    draw.index_count = static_cast<std::uint32_t>(glass->indices.size());
+    draw.whole = &materials_->material(td.material);
+    glass->draws.push_back(draw);
+}
+
 void WorldRenderer::clear_broken_glass(std::int32_t entity) {
     if (BrokenGlass* glass = find_glass(entity)) {
         glass->broken = false;
@@ -1298,6 +1390,39 @@ void WorldRenderer::draw_broken_glass(rhi::CommandList& cmd, BrokenGlass& glass)
     cmd.set_vertex_buffer(*glass.vertices_buffer);
     cmd.set_index_buffer(*glass.indices_buffer);
     for (const BrokenGlass::Draw& draw : glass.draws) {
+        if (draw.whole) {
+            // Realistic glass's: as its brush is, but for a view without
+            // it (a monitor's), which shows the pieces plain.
+            const RenderMaterial& m = *draw.whole;
+            const rhi::Texture* envmap = m.envmap_nearest && glass.envmap ? glass.envmap : m.envmap;
+            const std::array<const rhi::Texture*, 7> textures{m.base, m.base2, lightmap_.get(),
+                                                              envmap ? envmap : ms.black_cube(),
+                                                              m.envmap_mask ? m.envmap_mask : ms.white(), ms.white(),
+                                                              m.detail ? m.detail : ms.white()};
+            const std::array<const void*, 3> key{draw.whole, envmap, &glass};
+            PushConstants pc{};
+            std::memcpy(pc.mvp, pass_.view_projection.data(), sizeof(pc.mvp));
+            pc.light_scale = settings.light_scale;
+            pc.flags = kTranslucent | (view ? kPieces : 0u) | ((m.unlit || settings.fullbright) ? kUnlit : 0u) |
+                       (settings.smooth_lightmaps ? kSmoothLight : 0u) |
+                       (envmap && settings.envmaps
+                            ? kEnvmap | (static_cast<std::uint32_t>(m.envmap_mask_mode) << kEnvmapMaskShift)
+                            : 0u);
+            pc.params_index = m.params_index < pass_.rows ? m.params_index : 0;
+            pc.opacity = 1.0f;
+            if (view) {
+                cmd.set_bind_group(pane_group(*view, key, textures));
+            } else {
+                auto& made = glass_groups_[key];
+                if (!made) {
+                    made = device_.create_bind_group(pipeline, *sampler_, with_lamp_maps(textures));
+                }
+                cmd.set_bind_group(*made);
+            }
+            cmd.push_constants(&pc, sizeof(pc));
+            cmd.draw_indexed(draw.index_count, draw.first_index);
+            continue;
+        }
         const RenderMaterial& crack = *draw.crack;
         const rhi::Texture* envmap = crack.envmap_nearest && glass.envmap ? glass.envmap : crack.envmap;
         const std::array<const void*, 3> key{draw.piece, draw.crack, envmap};

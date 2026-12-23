@@ -25,6 +25,11 @@ static const uint kGlassView = kGlass;
 static const uint kGlassHits = kGlass + 5;
 static const uint kMaxGlassHits = 12;
 
+// A piece left in a broken window (WorldRenderer's kPieces): the input's
+// blend is the distance from its side, tangent_s.z how the side shows (0 to
+// 1 a crack; 2 open; 3 this is its cut edge), tangent_t its lean.
+static const uint kPieces = 131072;
+
 static const float kTau = 6.2831853;
 
 float glass_hash(float2 p) {
@@ -207,6 +212,31 @@ float4 ps_glass(VSOutput input) : SV_Target {
         }
     }
 
+    float open_edge = 0.0;
+    float cut = 0.0;
+    if (pc.flags & kPieces) {
+        const float side = input.tangent_s.z;
+        cut = side > 2.5 ? 1.0 : 0.0;
+        const float2 leans = float2(dot(input.tangent_t, s), dot(input.tangent_t, t));
+        cracks.tilt += leans;
+        cracks.web = max(cracks.web, saturate(length(leans) * 20.0));
+        if (side > 1.5 && side < 2.5) {
+            // The cut face, seen through the glass: brighter as it lies to
+            // the light, and unevenly along it.
+            const float2 off = float2(ddx(input.blend), ddy(input.blend));
+            const float2 facing = off / max(length(off), 1e-5);
+            const float facet = 0.4 + 0.6 * abs(dot(facing, float2(0.47, 0.88)));
+            const float along = glass_noise(dot(input.world, s) * 0.8 + dot(input.world, t) * 1.1, 5.0) + 0.5;
+            open_edge = saturate(1.0 - (input.blend - 0.12) / max(pixel, 0.02)) * saturate(0.45 / max(pixel, 0.02) + 0.3) *
+                        facet * lerp(0.45, 1.0, along);
+            cracks.web = 1.0;
+        } else if (side > 0.01 && side < 1.5) {
+            const float shown = saturate(1.0 - (input.blend - 0.02) / max(pixel, 0.01)) * saturate(0.09 / max(pixel, 0.02) + 0.3);
+            cracks.ridge = max(cracks.ridge, shown * side);
+            cracks.web = max(cracks.web, side * shown);
+        }
+    }
+
     // The reflection's normal: panes are never quite flat, and cracked
     // pieces lean.
     const float2 wave = float2(sin(dot(input.world, s) * 0.11 + input.world.z * 0.05), sin(dot(input.world, t) * 0.13 + 1.7)) * 0.0035;
@@ -304,13 +334,19 @@ float4 ps_glass(VSOutput input) : SV_Target {
     // Cracks and crushed glass scatter the light round them.
     if (cracks.web > 0.0) {
         const float3 round = scene_softer.SampleLevel(texture_sampler, here, 0).rgb;
-        const float3 glint = saturate(max(round, mirrored * 0.8) * 1.35 + 0.05);
+        const float3 glint = saturate(max(round, mirrored * 0.8) * (1.35 + open_edge * 0.4) + 0.05 + open_edge * 0.07) *
+                             lerp(1.0, float3(0.86, 1.0, 0.95), open_edge);
         const float spark = 0.55 + 0.45 * glass_noise(dot(input.world, s) * 0.9 + dot(input.world, t) * 0.7, 3.0) * 2.0;
-        const float line_share = saturate(cracks.ridge * 0.75 * spark);
+        const float line_share = saturate(max(cracks.ridge * 0.75 * spark, open_edge));
         rgb = lerp(rgb, glint, line_share);
         alpha = lerp(alpha, 1.0, line_share);
         rgb = lerp(rgb, saturate(glint * 1.1 + 0.03), saturate(cracks.crush));
         alpha = lerp(alpha, 1.0, saturate(cracks.crush));
+    }
+    if (cut > 0.0) {
+        const float3 round = scene_softer.SampleLevel(texture_sampler, here, 0).rgb;
+        rgb = saturate(max(round, mirrored * 0.7) * 1.7 + 0.1) * float3(0.86, 1.0, 0.95);
+        alpha = 1.0;
     }
     const float whole = shape * (1.0 - cracks.hole) * pc.opacity;
     return float4(rgb, alpha) * whole;

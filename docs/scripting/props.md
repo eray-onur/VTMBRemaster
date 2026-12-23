@@ -286,7 +286,7 @@ Tests: `tests/test_glass.cpp`.
 
 **A save** keeps its health, its panes and their support. Panes falling as it is saved fall on after loading.
 
-**Drawn broken** (the client's `C_BreakableSurface`):
+**Drawn broken** (the client's `C_BreakableSurface`; with Realistic Glass on, the default, OpenBL draws [its own pieces](../RENDERING.md#breaking-glass) instead):
 - **The pieces:** the face's `$crackmaterial` (`glass/breaksurf/break_glass_a_cracked`, `ShatteredGlass`) is drawn in pieces. Each run of panes left up a column is one quad of the solid texture. Around each missing pane, a jagged edge comes from the edge textures: the type follows which neighbours are there, the style is one of three.
 - **The shader:** `ShatteredGlass` (`stdshader_dx8.dll` `0x1000e020`, `0x1000e270`) draws piece × crack × (0.7 × lightmap + 0.3) + reflection × piece × tint. The piece texture is also the reflection's mask.
 - **The shards** (the shatter effect, `client.dll` `0x10037d60`) are 4-unit squares over the area shattered, `effects/fleck_glass1` or `2`:
