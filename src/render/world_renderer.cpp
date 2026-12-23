@@ -836,18 +836,26 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
         d.pieces = formats::project_decal(bsp, d.at, static_cast<float>(size.width) * d.material->decal_scale,
                                           static_cast<float>(size.height) * d.material->decal_scale);
     });
-    std::map<std::tuple<const RenderMaterial*, bool, std::int32_t>, std::vector<formats::BspDecalPiece>> decal_pieces;
+    // In the order the map first uses each material, so that overlapping
+    // posters lie the same way over each other every run.
+    std::map<const RenderMaterial*, std::size_t> decal_order;
+    std::map<std::tuple<std::size_t, bool, std::int32_t>, std::vector<formats::BspDecalPiece>> decal_pieces;
+    std::vector<const RenderMaterial*> decal_materials;
     for (Decal& d : decals) {
         (d.pieces.empty() ? stats_.unplaced_decals : stats_.decals) += 1;
+        const auto [order, first] = decal_order.try_emplace(d.material, decal_materials.size());
+        if (first) {
+            decal_materials.push_back(d.material);
+        }
         const bool decal_in_skybox = sky_camera_ && bsp.leafs[bsp.leaf_at(d.at)].area == sky_camera_->area;
         for (formats::BspDecalPiece& piece : d.pieces) {
             const std::int32_t on = piece.face < decal_face_entity.size() ? decal_face_entity[piece.face] : -1;
-            decal_pieces[{d.material, decal_in_skybox, on}].push_back(std::move(piece));
+            decal_pieces[{order->second, decal_in_skybox, on}].push_back(std::move(piece));
         }
     }
     for (const auto& [key, pieces] : decal_pieces) {
         Batch batch;
-        batch.material = std::get<0>(key);
+        batch.material = decal_materials[std::get<0>(key)];
         batch.skybox = std::get<1>(key);
         batch.entity_index = std::get<2>(key);
         batch.entity = batch.entity_index >= 0;
