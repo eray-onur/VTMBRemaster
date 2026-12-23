@@ -314,7 +314,14 @@ public:
     // moves with the body; the material's $modelmaterial variant when it has
     // one. At most 50 on a body, the oldest going (r_maxmodeldecal). False
     // if there is no such body, it is not posed, or no triangle is within 8 units.
-    bool add_decal(std::int32_t entity, const std::string& material, const formats::Vec3& origin);
+    // OpenBL's lasting blood (docs/RENDERING.md#lasting-blood): `scale`
+    // times the material's size, and `key` (not 0) to fade it by.
+    bool add_decal(std::int32_t entity, const std::string& material, const formats::Vec3& origin, float scale = 1.0f,
+                   std::uint64_t key = 0);
+    // The decals placed under `key`, drawn this opaque (0..1); at 0 they go.
+    void set_decal_opacity(std::uint64_t key, float opacity);
+    // How wet a character's skin is (update_wetness), 0..1; 0 for none.
+    float skin_wetness(std::int32_t entity) const;
     // A model shown in a UI panel (client.dll's model panel, 0x1018b600:
     // the inventory's infomodel, the character screen's body;
     // docs/UI.md#model-panels): kept apart from the map's characters,
@@ -583,6 +590,8 @@ private:
             std::uint32_t first = 0, count = 0;
         };
         std::vector<Piece> pieces;
+        std::uint64_t key = 0;  // add_decal's (OpenBL's lasting blood).
+        float opacity = 1.0f;
     };
     // A character's shadows (docs/RENDERING.md#character-shadows): the
     // world and static-prop triangles around it they fall on, and the

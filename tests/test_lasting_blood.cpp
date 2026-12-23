@@ -72,6 +72,37 @@ TEST_CASE("Lasting blood: a loaded game's pools whole, the oldest fading past th
     CHECK(pools.clear().size() == BloodPools::kMaxPools);
 }
 
+TEST_CASE("Lasting blood: marks on the living stay, then fade; rain washes them sooner") {
+    game::BloodMarks marks;
+    float wet = 0.0f;
+    const auto wetness = [&](std::int32_t) { return wet; };
+    const std::uint64_t a = marks.mark(1, 0.0f);
+    const std::uint64_t b = marks.mark(2, 0.0f);
+    CHECK(a != b);
+    for (float t = 1.0f; t <= game::BloodMarks::kStay; t += 1.0f) {
+        CHECK(marks.update(t, wetness).empty()); // Whole while it stays.
+    }
+    auto changes = marks.update(game::BloodMarks::kStay + game::BloodMarks::kFadeOff * 0.5f, wetness);
+    REQUIRE(changes.size() == 2);
+    CHECK(changes[0].opacity == doctest::Approx(0.5f));
+    changes = marks.update(game::BloodMarks::kStay + game::BloodMarks::kFadeOff, wetness);
+    REQUIRE(changes.size() == 2);
+    CHECK(changes[0].opacity == 0.0f);
+    CHECK(marks.count() == 0);
+
+    // A soaking washes it off in kWash seconds.
+    const std::uint64_t c = marks.mark(1, 0.0f);
+    wet = 1.0f;
+    changes = marks.update(game::BloodMarks::kWash * 0.5f, wetness);
+    REQUIRE(changes.size() == 1);
+    CHECK(changes[0].key == c);
+    CHECK(changes[0].opacity == doctest::Approx(0.5f));
+    changes = marks.update(game::BloodMarks::kWash, wetness);
+    REQUIRE(changes.size() == 1);
+    CHECK(changes[0].opacity == 0.0f);
+    CHECK(marks.count() == 0);
+}
+
 TEST_CASE("Lasting blood: a pool's size by the body and its blood left") {
     CHECK(game::blood_pool_size("npc_VHuman", 0.0f) == 0.0f); // Drained dry.
     const float whole = game::blood_pool_size("npc_VHuman", 1.0f);

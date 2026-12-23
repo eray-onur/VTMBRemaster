@@ -399,7 +399,8 @@ std::optional<std::array<float, 3>> CharacterRenderer::attachment_position(std::
     return std::nullopt;
 }
 
-bool CharacterRenderer::add_decal(std::int32_t entity, const std::string& material, const formats::Vec3& origin) {
+bool CharacterRenderer::add_decal(std::int32_t entity, const std::string& material, const formats::Vec3& origin,
+                                  float scale, std::uint64_t key) {
     auto* inst = const_cast<Instance*>(instance_of(entity));
     if (!inst || !inst->posed || inst->model->cpu_vertices.empty() || inst->model->decal_indices.empty()) {
         return false;
@@ -458,8 +459,8 @@ bool CharacterRenderer::add_decal(std::int32_t entity, const std::string& materi
     const glm::vec3 y = glm::normalize(glm::vec3(inv * glm::vec4(0, 1, 0, 0)));
     const auto& size = mat.base->desc();
     const auto projected = formats::project_mesh_decal(
-        posed, shown, {local.x, local.y, local.z}, static_cast<float>(size.width) * mat.decal_scale,
-        static_cast<float>(size.height) * mat.decal_scale, {z.x, z.y, z.z}, {y.x, y.y, y.z}, 8.0f);
+        posed, shown, {local.x, local.y, local.z}, static_cast<float>(size.width) * mat.decal_scale * scale,
+        static_cast<float>(size.height) * mat.decal_scale * scale, {z.x, z.y, z.z}, {y.x, y.y, y.z}, 8.0f);
     if (!projected || projected->indices.empty()) {
         return false;
     }
@@ -535,6 +536,7 @@ bool CharacterRenderer::add_decal(std::int32_t entity, const std::string& materi
                                       materials_.black_cube(), materials_.white(),
                                       materials_.white(), materials_.white()};
     decal.bind_group = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
+    decal.key = key;
     inst->decals.push_back(std::move(decal));
     if (inst->decals.size() > kMaxModelDecals) {
         retired_decals_.emplace_back(std::move(inst->decals.front()), draws_);
@@ -641,6 +643,34 @@ void CharacterRenderer::draw_panel(rhi::CommandList& cmd, const std::array<float
     panel_->inst.lighting = lighting;
     draw_instance(cmd, view_projection, settings, panel_->inst, false);
     draw_instance(cmd, view_projection, settings, panel_->inst, true);
+}
+
+void CharacterRenderer::set_decal_opacity(std::uint64_t key, float opacity) {
+    if (key == 0) {
+        return;
+    }
+    opacity = std::clamp(opacity, 0.0f, 1.0f);
+    const auto apply = [&](Instance& inst) {
+        for (auto it = inst.decals.begin(); it != inst.decals.end();) {
+            if (it->key != key) {
+                ++it;
+            } else if (opacity <= 0.0f) {
+                retired_decals_.emplace_back(std::move(*it), draws_);
+                it = inst.decals.erase(it);
+            } else {
+                it->opacity = opacity;
+                ++it;
+            }
+        }
+    };
+    for (Instance& inst : instances_) {
+        apply(inst);
+    }
+}
+
+float CharacterRenderer::skin_wetness(std::int32_t entity) const {
+    const Instance* inst = instance_of(entity);
+    return inst ? inst->wet.skin : 0.0f;
 }
 
 std::size_t CharacterRenderer::decal_count(std::int32_t entity) const {
@@ -3556,6 +3586,7 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
                 if (fading) {
                     p.color[3] *= inst.alpha; // Their blend's alpha (skinned.hlsl's translucent branch).
                 }
+                p.color[3] *= d.opacity;
                 decal_rows.push_back(static_cast<std::uint32_t>(data.size() / 4));
                 const auto* f = reinterpret_cast<const float*>(&p);
                 data.insert(data.end(), f, f + sizeof(p) / sizeof(float));

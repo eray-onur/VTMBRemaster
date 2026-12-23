@@ -1436,6 +1436,12 @@ public:
         ragdolls_.clear();
         blood_pools_.clear(); // The map's world, and its decals, made anew.
         bleeders_.clear();
+        for (const std::uint64_t key : blood_marks_.clear()) {
+            if (characters_) {
+                characters_->set_decal_opacity(key, 0.0f);
+            }
+        }
+        fed_on_ = sim::kNoEntity;
         shape_changes_.clear();
         items_drawn_ = 0;
         // The maps' ragdolls (prop_ragdoll), falling limp from where the map
@@ -2473,6 +2479,13 @@ public:
              command_pressed(input, "+moveleft") || command_pressed(input, "+moveright"))) {
             std::cout << "feed: let go after " << fight_clock_ - feed_started_ << " s\n";
             player.stop_feeding(*simulation_);
+        }
+        // OpenBL's lasting blood: a feed of a second or more over, blood about the mouth.
+        if (const sim::EntityId feeding = player.feeding(); feeding != fed_on_) {
+            if (fed_on_ != sim::kNoEntity && fight_clock_ - feed_started_ >= 1.0f) {
+                blood_on(player.id(), fed_on_, BloodOn::Mouth, false);
+            }
+            fed_on_ = feeding;
         }
         // Held by a zombie (docs/scripting/zombies.md#the-grab): each new
         // press of attack, jump, a movement key or feed shortens the hold.
@@ -6322,8 +6335,13 @@ private:
         }
         // (Dice from a melee weapon, its swing's trace meeting the box, no
         // hitbox: hit group 0.)
+        const bool bleeds = bleeding_size(id) > 0.0f;
         const bool killed = simulation_->hurt_npc(id, points, melee_weapon_.damage.bits, player.id(),
                                                   {true, true, 0, blow_hit.point});
+        if (killed && bleeds && points >= 1.0f) {
+            blood_on(player.id(), id, BloodOn::Blow,
+                     wielded_.find("fists") != std::string::npos || wielded_.find("claws") != std::string::npos);
+        }
         criminal_attack(wielded_);
         if (!killed && !zombie && !headclaw && !npc_combat_.armed(*simulation_, id)) {
             npc_reactions_.struck(*simulation_, npc_actions_, id, fight_clock_);
@@ -6653,6 +6671,12 @@ private:
     // code plays their deaths (zombies crumble, the werewolf, Ming Xiao and
     // her tentacles, a gargoyle of stone).
     void note_bleeding(sim::EntityId id, float time, bool whole) {
+        if (const float size = bleeding_size(id); size > 0.0f) {
+            bleeders_[id] = {time, size, whole};
+        }
+    }
+    // The pool `id` leaves dead (game::blood_pool_size); 0 if it does not bleed.
+    float bleeding_size(sim::EntityId id) const {
         const sim::Entity* e = simulation_ ? simulation_->entity(id) : nullptr;
         const sim::Player* player = simulation_ ? simulation_->player() : nullptr;
         const sim::Character* c = e ? simulation_->character(id) : nullptr;
@@ -6660,17 +6684,61 @@ private:
             simulation_->npc_on_fire(id) || sim::zombie_class(e->classname()) ||
             sim::werewolf_class(e->classname()) || sim::ming_xiao_class(e->classname()) ||
             sim::ming_xiao_tentacle_class(e->classname()) || formats::iequals(e->classname(), "npc_VGargoyle")) {
-            return;
+            return 0.0f;
         }
         if (const auto* npc = dynamic_cast<const sim::Npc*>(e); npc && npc->corpse_fade_start() >= 0) {
-            return; // Blown apart.
+            return 0.0f; // Blown apart.
         }
         const int most = c->current("BloodPool_Max");
-        const float size =
-            most > 0 ? game::blood_pool_size(e->classname(), static_cast<float>(c->current("BloodPool")) / most) : 0.0f;
-        if (size > 0.0f) {
-            bleeders_[id] = {time, size, whole};
+        return most > 0 ? game::blood_pool_size(e->classname(), static_cast<float>(c->current("BloodPool")) / most)
+                        : 0.0f;
+    }
+    bool lasting_blood_on() const {
+        return options_ && options_->lasting_blood && options_->combat_effects;
+    }
+    // OpenBL's lasting blood on the living (docs/RENDERING.md#lasting-blood):
+    // `attacker`, who has fed on `victim` (its blood about the mouth,
+    // running down the chin) or killed it with a blow (on the hand that
+    // struck, both bare fists, and spattered on the chest): the game's own
+    // blood decals for models, made smaller, under one mark (game::BloodMarks).
+    enum class BloodOn { Mouth, Blow };
+    void blood_on(sim::EntityId attacker, sim::EntityId victim, BloodOn on, bool fists) {
+        const sim::Entity* a = simulation_ ? simulation_->entity(attacker) : nullptr;
+        const sim::Entity* v = simulation_ ? simulation_->entity(victim) : nullptr;
+        if (!characters_ || !lasting_blood_on() || !a || !v) {
+            return;
         }
+        const sim::Player* player = simulation_->player();
+        const std::int32_t drawn = player && attacker == player->id() ? render::CharacterRenderer::kPlayerBody
+                                                                       : static_cast<std::int32_t>(attacker);
+        // Facing the victim.
+        formats::Vec3 f{v->position()[0] - a->position()[0], v->position()[1] - a->position()[1], 0.0f};
+        const float d = std::hypot(f[0], f[1]);
+        if (d < 1.0f) {
+            f = {std::cos(glm::radians(a->yaw())), std::sin(glm::radians(a->yaw())), 0.0f};
+        } else {
+            f = {f[0] / d, f[1] / d, 0.0f};
+        }
+        const std::uint64_t key = blood_marks_.mark(drawn, fight_clock_);
+        int placed = 0;
+        // From a point before the bone (outside the body), onto the surface nearest it.
+        const auto put = [&](std::string_view bone, float ahead, float up, const char* material, float scale) {
+            if (const auto b = characters_->bone_position(drawn, bone)) {
+                const formats::Vec3 at{(*b)[0] + f[0] * ahead, (*b)[1] + f[1] * ahead, (*b)[2] + up};
+                placed += characters_->add_decal(drawn, material, at, scale, key) ? 1 : 0;
+            }
+        };
+        if (on == BloodOn::Mouth) {
+            put("Bip01 Head", 6.0f, 1.0f, "decals/stains/blooddripa_model", 0.22f);
+        } else {
+            put("Bip01 R Hand", 4.0f, 1.0f, "decals/stains/bloodc_model", 0.2f);
+            if (fists) {
+                put("Bip01 L Hand", 4.0f, 1.0f, "decals/stains/bloodd_model", 0.2f);
+            }
+            put("Bip01 Spine2", 9.0f, 0.0f, "decals/stains/blooda_model", 0.35f);
+        }
+        std::cout << "lasting blood: " << (on == BloodOn::Mouth ? "mouth" : "blow") << " of " << attacker << ", "
+                  << placed << " placed\n";
     }
     // Pool `variant`'s material (game::blood_pool_texels), made the first
     // time: lit by the lightmap, translucent, with a faint wet sheen of the
@@ -6699,7 +6767,20 @@ private:
         return made;
     }
     void update_blood_pools(float time) {
-        const bool on = options_ && options_->lasting_blood && options_->combat_effects && world_ && materials_;
+        if (characters_) {
+            for (const game::BloodMarks::Change& c :
+                 lasting_blood_on() ? blood_marks_.update(fight_clock_,
+                                                          [this](std::int32_t e) { return characters_->skin_wetness(e); })
+                                    : std::vector<game::BloodMarks::Change>{}) {
+                characters_->set_decal_opacity(c.key, c.opacity);
+            }
+            if (!lasting_blood_on()) {
+                for (const std::uint64_t key : blood_marks_.clear()) {
+                    characters_->set_decal_opacity(key, 0.0f);
+                }
+            }
+        }
+        const bool on = lasting_blood_on() && world_ && materials_;
         if (!on) {
             for (const std::uint64_t key : blood_pools_.clear()) {
                 if (world_) {
@@ -9266,6 +9347,8 @@ private:
     std::map<sim::EntityId, game::Ragdoll> ragdolls_;
     std::map<sim::EntityId, Bleeder> bleeders_; // OpenBL's lasting blood.
     game::BloodPools blood_pools_;
+    game::BloodMarks blood_marks_;
+    sim::EntityId fed_on_ = sim::kNoEntity; // Who the player feeds on (lasting blood's mouth).
     const render::MaterialSystem* blood_materials_of_ = nullptr;
     std::array<const render::RenderMaterial*, game::kBloodPoolVariants> blood_materials_{};
     std::map<std::string, std::shared_ptr<const formats::MdlFile>> hitbox_models_;
@@ -12782,8 +12865,13 @@ private:
         }
         const float points = shot_hit ? shot_hit->damage : sim::melee_damage(*victim, roll, weapon->damage);
         // (Dice; a blow's or a shot's through the hull: hit group 0.)
+        const bool bleeds = !blow.shot && bleeding_size(blow.victim) > 0.0f;
         const bool killed = simulation_->hurt_npc(blow.victim, points, weapon->damage.bits, blow.attacker,
                                                   {true, !blow.shot, 0, point});
+        if (killed && bleeds && points >= 1.0f) {
+            blood_on(blow.attacker, blow.victim, BloodOn::Blow,
+                     item.empty() || item.find("fists") != std::string::npos || item.find("claws") != std::string::npos);
+        }
         show_impact(hit, item,
                     points <= 0 ? sim::ImpactOutcome::Soak : blow.attack ? sim::ImpactOutcome::Crit : sim::ImpactOutcome::Norm);
         if (blow.shot) {

@@ -153,6 +153,43 @@ std::vector<std::uint64_t> BloodPools::clear() {
     return keys;
 }
 
+std::uint64_t BloodMarks::mark(std::int32_t entity, float time) {
+    Mark m;
+    m.key = next_key_++;
+    m.entity = entity;
+    m.placed = m.last = time;
+    marks_.push_back(m);
+    return m.key;
+}
+
+std::vector<BloodMarks::Change> BloodMarks::update(float time, const std::function<float(std::int32_t)>& wet) {
+    std::vector<Change> out;
+    for (Mark& m : marks_) {
+        const float dt = std::max(time - m.last, 0.0f);
+        m.last = time;
+        const float soaked = wet ? std::clamp(wet(m.entity), 0.0f, 1.0f) : 0.0f;
+        m.washed = std::min(1.0f, m.washed + dt * soaked / kWash);
+        const float aged = std::clamp(1.0f - (time - m.placed - kStay) / kFadeOff, 0.0f, 1.0f);
+        const float opacity = std::min(aged, 1.0f - m.washed);
+        // Drawn again only as it changes by enough to see, and once gone.
+        if (opacity <= 0.0f || std::abs(opacity - m.opacity) >= 0.02f) {
+            m.opacity = std::max(opacity, 0.0f);
+            out.push_back({m.key, m.opacity});
+        }
+    }
+    std::erase_if(marks_, [](const Mark& m) { return m.opacity <= 0.0f; });
+    return out;
+}
+
+std::vector<std::uint64_t> BloodMarks::clear() {
+    std::vector<std::uint64_t> keys;
+    for (const Mark& m : marks_) {
+        keys.push_back(m.key);
+    }
+    marks_.clear();
+    return keys;
+}
+
 float blood_pool_size(std::string_view classname, float blood_share) {
     if (!(blood_share > 0.0f)) {
         return 0.0f;
