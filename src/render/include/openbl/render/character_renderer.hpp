@@ -97,6 +97,9 @@ struct CharacterDrawSettings {
     std::array<float, 3> eye{}; // Camera position, for environment maps.
     bool envmaps = true;
     bool bumpmaps = true; // Light and reflect $bumpmap materials about the bumped normal.
+    // OpenBL's: skin lit through its edge with a sheen, eyes catching the
+    // light (docs/RENDERING.md#skin-and-eyes).
+    bool skin = false;
     // OpenBL's: the prop entities shown now, for the shadows to fall on
     // too (PropRenderer::moving_shadow_receivers); null: none.
     const std::vector<MovingShadowReceiver>* moving_receivers = nullptr;

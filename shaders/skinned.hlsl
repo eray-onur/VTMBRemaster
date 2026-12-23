@@ -17,7 +17,8 @@ struct PushConstants {
     uint cloth_count; // Particles; their normals follow the positions.
     uint envmap_block; // Element of the eye (xyz), then the model-to-world rows (3); 0: none.
     uint lights_block; // Element of the two local lights (8 float4; local_light in color.hlsli), then the
-                       // dynamic lights (4 x 4 float4, model space; dynamic_model_light); 0: none.
+                       // dynamic lights (4 x 4 float4, model space; dynamic_model_light), then the eye
+                       // in model space (1); 0: none.
     float4 overlay;    // kOverlay: with a 1, the colour drawn, whatever the material; with a 0, the
                        // material's own lit colour times it.
 };
@@ -50,6 +51,10 @@ static const uint kRefract = 524288;
 // noise alpha; over 0.5 the skin, else the noise's charred colour; at 0.35
 // or less nothing (the shader's alpha test, greater than 0.35).
 static const uint kBurn = 1048576;
+// OpenBL's skin and eyes shading (docs/RENDERING.md#skin-and-eyes): lit at
+// each pixel, the eye in model space after the dynamic lights.
+static const uint kSkin = 2097152;
+static const uint kSkinHead = 4194304; // A head or face: skin all over.
 
 // Iris size as a fraction of the eye mesh's UV square, measured on the
 // original (the iris spans about 0.58 of the eye opening; docs/RENDERING.md).
@@ -104,6 +109,117 @@ float3 model_light(float3 position, float3 n) {
         }
     }
     return light;
+}
+
+// OpenBL's skin and eyes (docs/RENDERING.md#skin-and-eyes).
+// Light scattered under the skin comes out round its shadow's edge, red:
+// that much of a light's colour, by channel, at the edge itself, gone by
+// kSkinBand either side of it (in n.l).
+static const float3 kSkinScatter = float3(0.12, 0.03, 0.015);
+static const float kSkinBand = 0.3;
+static const float kSkinSheen = 1.0;  // The local lights' highlight on skin, times its Fresnel.
+static const float kSkinGloss = 24.0; // Its sharpness.
+static const float kSkinAround = 0.1; // The surroundings' (the ambient cube's) sheen, times its Fresnel.
+static const float kEyeGloss = 400.0;  // An eye's highlight: small and sharp,
+static const float kEyeShine = 8.0;    // and bright.
+static const float kEyeAround = 0.5;   // The surroundings mirrored in the eye, times its Fresnel.
+// A catchlight as film lights an eye: a light from just above the viewer,
+// as bright as the surroundings there times this, so every eye turned to
+// the camera has its glint.
+static const float kEyeCatch = 3.0;
+static const float kEyeCatchRise = 0.35; // How far above the view it comes from (model z, characters stand upright).
+// The highlights fade out with distance, from here to there (view depth),
+// before an eye is too small to hold one without flickering.
+static const float2 kEyeFade = float2(150.0, 400.0);
+
+float3 model_eye() {
+    return shader_data[pc.lights_block + 24].xyz;
+}
+
+// A local light's colour at a point before its angle to the surface, and
+// the direction to it (local_light's terms).
+float3 local_radiance(float4 r0, float4 r1, float4 r2, float4 r3, float3 position, out float3 to_light) {
+    to_light = float3(0, 0, 1);
+    if (r1.w < 0.5) {
+        return float3(0, 0, 0);
+    }
+    if (r1.w < 1.5) {
+        to_light = r0.xyz;
+        return r1.rgb;
+    }
+    to_light = r0.xyz - position;
+    const float d2 = dot(to_light, to_light);
+    if (r0.w > 0.0 && d2 > r0.w) {
+        return float3(0, 0, 0);
+    }
+    to_light /= max(sqrt(d2), 1e-3);
+    const float d = max(sqrt(d2), 1.0);
+    float scale = 1.0 / max(dot(r2.xyz, float3(1.0, d, d * d)), 1.0);
+    if (r1.w > 2.5) {
+        scale *= pow(saturate(dot(r3.xyz, -to_light) + r3.w), r2.w);
+    }
+    return r1.rgb * scale;
+}
+
+// How much a base colour (gamma) looks like skin, 0 to 1: its chroma in
+// skin's range (YCbCr), not too dark.
+float skin_likeness(float3 c) {
+    const float y = dot(c, float3(0.299, 0.587, 0.114));
+    const float cb = 0.5 + dot(c, float3(-0.169, -0.331, 0.5));
+    const float cr = 0.5 + dot(c, float3(0.5, -0.419, -0.081));
+    return smoothstep(0.06, 0.14, y) * smoothstep(0.505, 0.525, cr) * (1.0 - smoothstep(0.66, 0.70, cr)) *
+           smoothstep(0.26, 0.30, cb) * (1.0 - smoothstep(0.50, 0.52, cb));
+}
+
+float schlick(float f0, float3 n, float3 v) {
+    return f0 + (1.0 - f0) * pow(1.0 - saturate(dot(n, v)), 5.0);
+}
+
+// One local light on skin: its light and the red at its edge into `diffuse`, its highlight into `sheen`.
+void skin_local(uint row, float3 position, float3 n, float3 v, float3 scatter, float fresnel, inout float3 diffuse,
+                inout float3 sheen) {
+    float3 l;
+    const float3 c = local_radiance(shader_data[row], shader_data[row + 1], shader_data[row + 2], shader_data[row + 3],
+                                    position, l);
+    const float ndl = dot(n, l);
+    diffuse += c * (saturate(ndl) + scatter * saturate(1.0 - abs(ndl) / kSkinBand));
+    sheen += c * (saturate(ndl) * pow(saturate(dot(n, normalize(l + v))), kSkinGloss) * kSkinSheen * fresnel);
+}
+
+// Skin's light at a point (model space, unit normal, unit direction to the
+// eye), `amount` how much it is skin: the ambient cube, the local lights
+// reddened round their shadows' edge, the dynamic lights as ever; and its sheen.
+float3 skin_light(float3 position, float3 n, float3 v, float amount, out float3 sheen) {
+    float3 diffuse = cube_light(n);
+    sheen = float3(0, 0, 0);
+    const uint b = pc.lights_block;
+    const float3 scatter = kSkinScatter * amount;
+    const float fresnel = schlick(0.04, n, v);
+    skin_local(b, position, n, v, scatter, fresnel, diffuse, sheen);
+    skin_local(b + 4, position, n, v, scatter, fresnel, diffuse, sheen);
+    [unroll] for (uint d = 0; d < 4; ++d) {
+        diffuse += dynamic_model_light(shader_data[b + 8 + d * 4], shader_data[b + 8 + d * 4 + 1],
+                                       shader_data[b + 8 + d * 4 + 2], shader_data[b + 8 + d * 4 + 3], position, n);
+    }
+    sheen += cube_light(reflect(-v, n)) * (fresnel * kSkinAround);
+    return diffuse;
+}
+
+// One local light's highlight on an eye.
+float3 eye_local(uint row, float3 position, float3 n, float3 v) {
+    float3 l;
+    const float3 c = local_radiance(shader_data[row], shader_data[row + 1], shader_data[row + 2], shader_data[row + 3],
+                                    position, l);
+    return dot(n, l) > 0.0 ? c * (pow(saturate(dot(n, normalize(l + v))), kEyeGloss) * kEyeShine) : float3(0, 0, 0);
+}
+
+// What a wet eye gives back: the local lights' small highlights, a
+// catchlight, and its surroundings mirrored, more at its edge.
+float3 eye_shine(float3 position, float3 n, float3 v, float depth) {
+    float3 shine = eye_local(pc.lights_block, position, n, v) + eye_local(pc.lights_block + 4, position, n, v);
+    const float3 l = normalize(v + float3(0.0, 0.0, kEyeCatchRise));
+    shine += cube_light(l) * (pow(saturate(dot(n, normalize(l + v))), kEyeGloss) * kEyeCatch);
+    return shine * (1.0 - smoothstep(kEyeFade.x, kEyeFade.y, depth)) + cube_light(reflect(-v, n)) * (schlick(0.02, n, v) * kEyeAround);
 }
 
 // Model-space direction to world space (envmapped instances only).
@@ -251,9 +367,27 @@ float4 ps_colour(VSOutput input) {
         bumped = bumped_normal(bump.xyz * 2.0 - 1.0, input.model_normal, input.model_tangent);
         light = model_light(input.model_position, bumped);
     }
+    // OpenBL's skin and eyes (docs/RENDERING.md#skin-and-eyes).
+    float3 shine = float3(0, 0, 0);
+    if ((pc.flags & kSkin) && !(pc.flags & kUnlit) && pc.lights_block != 0) {
+        const float3 n = (pc.flags & kBump) ? bumped : normalize(input.model_normal);
+        const float3 v = normalize(model_eye() - input.model_position);
+        if (pc.flags & kEyes) {
+            shine = eye_shine(input.model_position, n, v, input.depth_z.x);
+        } else {
+            const float likeness = skin_likeness(base.rgb);
+            // A body's colour test also takes brown cloth and leather: less there.
+            const float amount = (pc.flags & kSkinHead) ? lerp(0.6, 1.0, likeness) : likeness * 0.6;
+            if (amount > 0.0) {
+                float3 sheen;
+                light = lerp(light, skin_light(input.model_position, n, v, amount, sheen), amount);
+                shine = sheen * amount;
+            }
+        }
+    }
     const float4 tint = shader_data[pc.params_row + 2]; // $color, $alpha.
     const float3 albedo = to_linear(base.rgb);
-    float3 color = albedo * tint.rgb * ((pc.flags & kUnlit) ? float3(1, 1, 1) : light);
+    float3 color = albedo * tint.rgb * ((pc.flags & kUnlit) ? float3(1, 1, 1) : light) + shine;
     if (pc.flags & kSelfIllum) {
         color = lerp(color, albedo * shader_data[pc.params_row + 3].rgb, base.a);
     }

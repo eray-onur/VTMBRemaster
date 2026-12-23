@@ -179,6 +179,7 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
                 check(600, 100, "", "Wet Reflections", s.wet_reflections),      // OpenBL's.
                 check(600, 124, "", "Puddles", s.puddles),                      // OpenBL's.
                 check(600, 148, "", "Lamp Shadows", s.lamp_shadows),            // OpenBL's.
+                check(600, 172, "", "Skin and Eyes", s.skin_shading),           // OpenBL's.
                 slider(40, 216, 180, "GameUI_Gamma", "Gamma", s.gamma, 1, 3, "1.00", "3.00"),
                 slider(340, 216, 180, "GameUI_Particles", "Particles", s.particles, 0.2f, 1,
                        text("GameUI_ParticlesMin", "Min"), text("GameUI_ParticlesMax", "Normal"))};

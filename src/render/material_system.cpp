@@ -10,6 +10,7 @@
 #include "openbl/render/texture_upload.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -791,6 +792,22 @@ RenderMaterial MaterialSystem::load(const std::string& name, std::optional<forma
         // No $basetexture named at all: lit, and otherwise plain. (The
         // checkerboard is for a texture that is named and not there.)
         out.base = out.base2 = white_.get();
+    }
+    // OpenBL's: which character materials are skin, by name (the .vmt
+    // says nothing of it). Heads and faces are textures of their own;
+    // bodies share theirs with the clothes.
+    if (!out.eyes && !out.translucent && !out.additive && !out.unlit && !out.self_illum && !out.alpha_test) {
+        std::string lower = name;
+        std::transform(lower.begin(), lower.end(), lower.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        std::replace(lower.begin(), lower.end(), '\\', '/');
+        const auto has = [&](const char* s) { return lower.find(s) != std::string::npos; };
+        if (lower.rfind("models/character/", 0) == 0 && !has("hair") && !has("teeth") && !has("tooth") &&
+            !has("lens") && !has("eye") && !has("beard") && !has("mouth") && !has("tongue") &&
+            !has("/gibs/") && !has("wolfform") && !has("werewolf")) {
+            const std::string file = lower.substr(lower.find_last_of('/') + 1);
+            out.skin = file.find("head") != std::string::npos || file.find("face") != std::string::npos ? 2 : 1;
+        }
     }
     return out;
 }

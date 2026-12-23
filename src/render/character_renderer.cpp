@@ -1057,6 +1057,8 @@ constexpr std::uint32_t kOverlay = 131072;      // One colour, whatever the mate
 constexpr std::uint32_t kModulate = 262144;     // A DecalModulate decal (skinned.hlsl).
 constexpr std::uint32_t kRefract = 524288;      // A Refract material over the body (skinned.hlsl; draw_refraction).
 constexpr std::uint32_t kBurn = 1048576;        // Burning to ash (skinned.hlsl; set_burn): overlay.x the fade.
+constexpr std::uint32_t kSkin = 2097152;        // OpenBL's skin or eyes shading (skinned.hlsl; RenderMaterial::skin).
+constexpr std::uint32_t kSkinHead = 4194304;    // With kSkin: a head or face, skin all over.
 
 // Height above an NPC's origin at which its lighting is sampled (roughly chest height).
 constexpr float kLightingHeight = 40.0f;
@@ -3497,7 +3499,7 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
         PushConstants pc{};
         pc.flex_base = flex_base;
         constexpr std::size_t kDynamicFloats = kMaxDynamicLights * kDynamicLightFloats;
-        if ((data.size() + kLocalLightFloats + kDynamicFloats) * sizeof(float) <= rhi::kMaxShaderDataSize) {
+        if ((data.size() + kLocalLightFloats + kDynamicFloats + 4) * sizeof(float) <= rhi::kMaxShaderDataSize) {
             pc.lights_block = static_cast<std::uint32_t>(data.size() / 4);
             const auto lights = pack_local_lights(inst.lighting, inst.transform, settings.light_scale);
             data.insert(data.end(), lights.begin(), lights.end());
@@ -3507,6 +3509,10 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             const auto dynamic = pack_dynamic_lights(settings.dynamic_lights, settings.light_scale, {m[12], m[13], m[14]},
                                                      {{{m[0], m[1], m[2]}, {m[4], m[5], m[6]}, {m[8], m[9], m[10]}}});
             data.insert(data.end(), dynamic.begin(), dynamic.end());
+            // Then the eye in model space (OpenBL's skin and eyes shading).
+            const glm::vec4 eye = glm::inverse(glm::make_mat4(m.data())) *
+                                  glm::vec4(settings.eye[0], settings.eye[1], settings.eye[2], 1.0f);
+            data.insert(data.end(), {eye.x, eye.y, eye.z, 0.0f});
         } else {
             for (std::size_t f = 0; f < 6; ++f) {
                 for (std::size_t c = 0; c < 3; ++c) {
@@ -3590,6 +3596,9 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
                        (m.self_illum ? kSelfIllum : 0) | (m.translucent ? kTranslucent : 0) | (m.eyes ? kEyes : 0) |
                        (m.additive ? kAdditive : 0) | (m.bumpmap && settings.bumpmaps ? kBump : 0) |
                        (m.detail ? kDetail : 0) | (fading ? kFade : 0) | (m.eyes && projected ? kIrisProjected : 0);
+            if (settings.skin && pc.lights_block != 0 && !m.translucent && (m.skin != 0 || m.eyes)) {
+                pc.flags |= kSkin | (m.skin == 2 ? kSkinHead : 0);
+            }
             if (shadow_build) {
                 pc.flags = (m.alpha_test ? kAlphaTest : 0) | kShadowBuild;
             }

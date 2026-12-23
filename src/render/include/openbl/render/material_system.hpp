@@ -28,6 +28,10 @@ struct RenderMaterial {
     bool blend_layers = false;           // WorldVertexTransition: blend base -> base2 by vertex alpha.
     bool multiply_layers = false;        // UnlitTwoTexture: base x base2, each with its own transform.
     bool eyes = false;                   // Eyes: base2 is the $iris, drawn over the eyeball (docs/RENDERING.md).
+    // OpenBL's (docs/RENDERING.md#skin-and-eyes): a character's opaque
+    // material, 2 its head or face, 1 another part (skin where its colour
+    // is skin's); 0 not a character's, or not skin (hair, teeth, lenses).
+    std::uint8_t skin = 0;
     bool alpha_test = false;
     float alpha_ref = 0.5f;
     bool translucent = false;

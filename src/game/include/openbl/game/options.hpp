@@ -104,6 +104,10 @@ struct Settings {
     // benches, cars) onto the world (saved as mat_lamp_shadows;
     // docs/RENDERING.md#lamp-shadows).
     bool lamp_shadows = true;
+    // OpenBL's: skin lit through its edge, reddened, with a faint sheen,
+    // and eyes that catch the light (saved as mat_skin_shading;
+    // docs/RENDERING.md#skin-and-eyes).
+    bool skin_shading = true;
     float gamma = 1.5f;            // 1..3.
     float particles = 1.0f;        // 0.2..1: Min..Normal (particle_scale).
     // Gameplay.
