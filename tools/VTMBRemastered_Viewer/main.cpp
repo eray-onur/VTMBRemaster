@@ -3959,8 +3959,7 @@ public:
         const FrameRecord& r = record_;
         Profile::Lap lap;
         if (cubemaps_pending_) {
-            cubemaps_pending_ = false;
-            draw_cubemaps(cmd, r.lod);
+            cubemaps_pending_ = draw_cubemaps(cmd, r.lod);
             lap("draw: cubemaps");
         }
         // Character shadows' silhouettes, for the shadows the main view can see.
@@ -4228,12 +4227,15 @@ private:
     // Sharp reflections (OpenBL's; docs/RENDERING.md#cubemaps-drawn-from-the-map):
     // each of the map's cubemaps drawn again from where the map compiler drew
     // it, six 90-degree views into its faces and its mips made from them,
-    // before anything else in the map's first frame. Each view picks its
+    // before anything else in the map's first frame, or first few: kCubemapsPerFrame
+    // at a time, as a frame's shader data has an end (43 at once ran past it in
+    // Bloodlines Prelude II's hospital). True while some are left; they show
+    // the stored ones until then. Each view picks its
     // models' levels of detail from its own eye, as a monitor's does.
     // Reflective surfaces in these views show the stored cubemaps scaled up.
-    void draw_cubemaps(rhi::CommandList& cmd, const render::LodView& main_lod) {
+    bool draw_cubemaps(rhi::CommandList& cmd, const render::LodView& main_lod) {
         if (!cubemap_target_) {
-            return;
+            return false;
         }
         const std::vector<render::MaterialSystem::MapCubemap> cubes = materials_->map_cubemaps();
         // Each face looks along its axis, its up the opposite of the axis its
@@ -4248,7 +4250,10 @@ private:
         projection[1][1] *= -1.0f; // Vulkan clip space has +Y down.
         const bool lods = main_lod.enabled;
         const auto start = std::chrono::steady_clock::now();
-        for (const render::MaterialSystem::MapCubemap& cube : cubes) {
+        const std::size_t first = cubemaps_drawn_;
+        cubemaps_drawn_ = std::min(first + kCubemapsPerFrame, cubes.size());
+        for (std::size_t i = first; i < cubemaps_drawn_; ++i) {
+            const render::MaterialSystem::MapCubemap& cube = cubes[i];
             const glm::vec3 eye(cube.origin[0], cube.origin[1], cube.origin[2]);
             if (lods) {
                 render::LodView lod = main_lod;
@@ -4282,9 +4287,10 @@ private:
                 characters_->update_lods(main_lod);
             }
         }
-        std::cout << "cubemaps: " << cubes.size() << " drawn at " << cubemap_target_->texture().desc().width << " ("
+        std::cout << "cubemaps: " << cubemaps_drawn_ - first << " of " << cubes.size() << " drawn at " << cubemap_target_->texture().desc().width << " ("
                   << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()
                   << " ms to record)\n";
+        return cubemaps_drawn_ < cubes.size();
     }
 
     // The water's reflection (the scene mirrored about the surface, only what
@@ -5972,6 +5978,8 @@ private:
     static constexpr std::uint32_t kCubemapSamples = 4;
     std::unique_ptr<rhi::RenderTarget> cubemap_target_;
     bool cubemaps_pending_ = false;
+    static constexpr std::size_t kCubemapsPerFrame = 24;
+    std::size_t cubemaps_drawn_ = 0;
     std::optional<render::LightStyles> light_styles_; // Set once the map is parsed.
     std::array<float, render::LightStyles::kCount> frame_styles_{};
     // The stealth's light samples, one a frame in turn (set_player_light).

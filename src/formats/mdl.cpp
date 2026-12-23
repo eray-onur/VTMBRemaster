@@ -333,7 +333,12 @@ private:
             s.fade_out = f32(at + 616);
             s.third_fade = f32(at + 620);
 
-            const std::uint32_t layers = count(at + 660, "sequence layer");
+            // The community's model tools write the offset of an empty table
+            // as its count too (Bloodlines Prelude II's confessional.mdl).
+            auto table_count = [&](std::size_t field, const char* what) {
+                return i32(at + field) == i32(at + field + 4) ? 0u : count(at + field, what);
+            };
+            const std::uint32_t layers = table_count(660, "sequence layer");
             const std::size_t layer_base = layers ? rel(at, i32(at + 664)) : 0;
             need(layer_base, std::uint64_t{layers} * 4);
             for (std::uint32_t k = 0; k < layers; ++k) {
@@ -367,7 +372,7 @@ private:
                 s.events.push_back({f32(ev), i32(ev + 4), i32(ev + 8), fixed_string(ev + 12, 64)});
             }
 
-            const std::uint32_t sweep = count(at + 700, "melee sweep point");
+            const std::uint32_t sweep = table_count(700, "melee sweep point");
             const std::size_t sweep_base = rel(at, i32(at + 704));
             need(sweep_base, std::uint64_t{sweep} * kMeleeSweepSize);
             for (std::uint32_t k = 0; k < sweep; ++k) {

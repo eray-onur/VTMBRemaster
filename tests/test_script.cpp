@@ -72,6 +72,11 @@ TEST_CASE("Python host: the interpreter is Python 2.1") {
     CHECK(out.find("NameError") != std::string::npos);
     CHECK_FALSE(host.exec("raise SystemExit"));
     CHECK(host.stats().errors == 2);
+    // The built-ins do not open files either.
+    CHECK(host.exec("try: open('openbl_test_file.txt', 'w')\nexcept IOError: refused = 1\n"));
+    CHECK(host.eval("refused") == "1");
+    CHECK_FALSE(host.exec("execfile('openbl_test_file.txt')"));
+    CHECK_FALSE(std::filesystem::exists("openbl_test_file.txt"));
     // Nothing reaches the disk or the operating system: nt is there for the
     // Unofficial Patch's scripts to import, and refuses.
     CHECK_FALSE(host.exec("import os"));

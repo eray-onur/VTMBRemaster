@@ -1417,6 +1417,18 @@ PyObject* nt_refused(PyObject*, PyObject*) {
     return nullptr;
 }
 
+// In place of the built-ins that open files (open, execfile), which go to the
+// disk past the nt module. IOError, as the real ones'.
+PyObject* files_refused(PyObject*, PyObject*) {
+    PyErr_SetString(PyExc_IOError, "OpenBL's scripts have no access to the file system");
+    return nullptr;
+}
+
+PyMethodDef refused_builtins[] = {
+    {cs("open"), files_refused, METH_VARARGS, nullptr},
+    {cs("execfile"), files_refused, METH_VARARGS, nullptr},
+};
+
 PyMethodDef nt_functions[] = {
     {cs("getcwd"), nt_refused, METH_VARARGS, nullptr}, {cs("chdir"), nt_refused, METH_VARARGS, nullptr},
     {cs("stat"), nt_refused, METH_VARARGS, nullptr},   {cs("listdir"), nt_refused, METH_VARARGS, nullptr},
@@ -1758,6 +1770,11 @@ PythonHost::PythonHost(FileReader read, OutputSink output, const std::string& mo
     PyObject* hook = PyCFunction_New(&host_import_def, nullptr);
     PyDict_SetItemString(builtins_dict, cs("__import__"), hook);
     Py_DECREF(hook);
+    for (PyMethodDef& def : refused_builtins) {
+        PyObject* function = PyCFunction_New(&def, nullptr);
+        PyDict_SetItemString(builtins_dict, def.ml_name, function);
+        Py_DECREF(function);
+    }
     Py_DECREF(builtins);
 
     PyObject* vampire = Py_InitModule4(cs("vampire"), vampire_functions,
