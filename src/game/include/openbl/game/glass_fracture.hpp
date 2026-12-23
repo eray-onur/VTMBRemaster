@@ -94,6 +94,13 @@ public:
         formats::Vec3 origin{};
     };
 
+    // Pieces that struck something in the last step(), at over 40 units a second.
+    struct Landing {
+        formats::Vec3 at{};
+        float area = 0, speed = 0; // Square units; units a second into it.
+    };
+    const std::vector<Landing>& landings() const { return landings_; }
+
     explicit GlassDebris(std::uint32_t seed = 1) : rng_(seed) {}
     // `which` of the window's pieces, thrown by `shatter`'s force.
     void throw_out(const BrokenWindow& window, const std::vector<std::size_t>& which, const sim::GlassPanes& panes,
@@ -103,7 +110,10 @@ public:
     void step(float dt, const Trace& trace);
     std::vector<Drawn> drawn() const;
     std::size_t size() const;
-    void clear() { throws_.clear(); }
+    void clear() {
+        throws_.clear();
+        landings_.clear();
+    }
 
     static constexpr float kGravity = 800.0f;    // sv_gravity.
     static constexpr float kThickness = 0.3f;    // Units.
@@ -142,6 +152,7 @@ private:
     void smash(Piece& p, const formats::Vec3& normal, Throw& into, std::vector<float>& mesh);
     void keep(Throw t, std::shared_ptr<std::vector<float>> mesh);
     std::vector<Throw> throws_;
+    std::vector<Landing> landings_;
     std::uint32_t next_ = 1;
     std::mt19937 rng_;
 };

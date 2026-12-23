@@ -5,6 +5,7 @@ add_library(openbl_game
     boss_bars.cpp
     broken_glass.cpp
     glass_fracture.cpp
+    glass_sounds.cpp
     break_shards.cpp
     damage_floaters.cpp
     camera.cpp

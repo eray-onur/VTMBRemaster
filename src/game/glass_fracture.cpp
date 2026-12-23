@@ -503,6 +503,7 @@ void GlassDebris::chip(const Vec3& at, const Vec3& normal, int count) {
         b.axis = unit({random(-1.0f, 1.0f), random(-1.0f, 1.0f), random(-1.0f, 1.0f)}, {1, 0, 0});
         b.spin = random(-12.0f, 12.0f);
         b.life = kCrumbsLie * random(0.8f, 1.2f);
+        b.reach = size;
         t.pieces.push_back(b);
     }
     keep(std::move(t), std::move(mesh));
@@ -567,6 +568,7 @@ Vec3 GlassDebris::overhang(const Piece& p, const Trace& trace) {
 
 void GlassDebris::step(float dt, const Trace& trace) {
     dt = std::min(dt, 0.1f);
+    landings_.clear();
     Throw smashed; // This step's, together.
     auto mesh = std::make_shared<std::vector<float>>();
     for (Throw& t : throws_) {
@@ -612,6 +614,9 @@ void GlassDebris::step(float dt, const Trace& trace) {
             p.velocity = add(scale(along, random(0.45f, 0.7f)), scale(hit.normal, -into * random(0.12f, 0.3f)));
             p.axis = unit({random(-1.0f, 1.0f), random(-1.0f, 1.0f), random(-1.0f, 1.0f)}, {1, 0, 0});
             p.spin *= 0.6f;
+            if (-into > 40.0f) {
+                landings_.push_back({p.at, p.reach * p.reach * 2.18f, -into}); // (reach is 1.2 its circle's.)
+            }
             if (!p.shape.corners.empty() && -into > random(kHolds, kBreaks)) {
                 smash(p, hit.normal, smashed, *mesh);
                 continue;

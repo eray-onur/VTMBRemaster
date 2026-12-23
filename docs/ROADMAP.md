@@ -467,7 +467,8 @@ Beyond the original, for frame rate, picture and controls; listed 2026-12-13, al
 - [x] Wet footsteps: wet feet leave prints on dry floors and splash in puddles and shallow water ([RENDERING.md](RENDERING.md#wet-footsteps))
 - [x] Realistic glass: clear and milky panes, reflections of the view, cracks where they are hit ([RENDERING.md](RENDERING.md#realistic-glass))
 - [x] Realistic glass, breaking: pieces along the cracks that fly, break again as they land and lie, jagged remains in the frame ([RENDERING.md](RENDERING.md#breaking-glass))
-- [ ] Realistic glass, the rest: sounds for the windows without one, `func_breakable` glass
+- [x] Realistic glass, heard: windows without a sound of their own, pieces landing ([AUDIO.md](AUDIO.md#breaking-glass))
+- [ ] Realistic glass, the rest: `func_breakable` glass
 - [x] Sounds lowered under a conversation's lines, at the engine's own ducking values, an option on the Audio page ([AUDIO.md](AUDIO.md#occlusion))
 - [x] 3D sound: the original's four-speaker split (its hidden `snd_surround`) on quad, 5.1 and 7.1 devices, the rear pair kept apart through the DSP, and on two speakers sounds behind muffled a little, an option on the Audio page ([AUDIO.md](AUDIO.md#surround))
 

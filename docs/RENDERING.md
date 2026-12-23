@@ -679,6 +679,8 @@ Capture runs (`--screenshot`, `--shots`) draw without it unless given `--realist
 
 **Hits on any glass** throw 14 crumbs, in place of the impact effect's flat white flecks.
 
+**It is heard** breaking and landing: [AUDIO.md](AUDIO.md#breaking-glass).
+
 A pane that the original drops whole (`window_pane`) is not drawn: its pieces fall instead.
 
 **Checked** (2026-12-23), in captures: `la_museum_1`'s lab window shot and walked through, `la_ventruetower_2`'s windows shot, and the lab window with the option off, drawn as the original's. Blasts: `hw_netcafe_1`'s `window_blow` and `ch_fulab_1`'s `boom_2`. Not checked: a load with glass broken, switching the option with glass broken. Cost of the whole option with the lab window walked through and its pieces over the floor, on against off in turns with `--no-vsync`: about 0.1 ms a frame at 1920 x 1080 (four pairs), about 0.6 at 3840 x 2160 (five pairs, the machine not idle). The view is not copied for pieces out of sight.

@@ -295,6 +295,8 @@ public:
     std::size_t output_count() const { return outputs_.size(); }
     // Connections of output `name` that can still fire.
     std::size_t output_connections(std::string_view name) const;
+    // Whether one of those sends `input` ("PlaySound") to something.
+    bool output_sends(std::string_view name, std::string_view input) const;
     // The sequence it is posed by (a payphone's receiver in a call,
     // game::PayphoneCall, as well as its own inputs).
     void set_animation(World& world, Animation animation);

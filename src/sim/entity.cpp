@@ -659,6 +659,12 @@ std::size_t Entity::output_connections(std::string_view name) const {
     return n;
 }
 
+bool Entity::output_sends(std::string_view name, std::string_view input) const {
+    return std::any_of(outputs_.begin(), outputs_.end(), [&](const Connection& c) {
+        return iequals(c.output, name) && c.target.times != 0 && iequals(c.target.input, input);
+    });
+}
+
 void Entity::read_outputs(std::initializer_list<std::string_view> names) {
     for (const auto& [key, val] : keyvalues_) {
         if (std::any_of(names.begin(), names.end(), [&](std::string_view n) { return iequals(key, n); })) {

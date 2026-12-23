@@ -279,6 +279,15 @@ While the player frenzies, `dsp_player` is 140, `scripts/dsp_presets.txt`'s "Fre
 
 **Checked:** `sm_pier_1` in the open and in its spawn tunnel, with it on and off; `sm_junkyard_1`, `sm_oceanhouse_1` and `la_dane_1` (lightning, their rain off): thunder alone. Tests: `tests/test_storm_sounds.cpp`.
 
+<a id="breaking-glass"></a>
+## Breaking glass
+
+*OpenBL's:* in the original a breakable window makes a sound only where the map plays one as it breaks: 11 of the 49 (`la_museum_1`'s seven, `hw_netcafe_1`'s four). With the Visual page's [Realistic Glass](RENDERING.md#breaking-glass) on, the rest are heard too. Every sound is one the game ships. They are for the ear alone: no NPC hears them, as the original's silent windows alert nobody. Code: `openbl/game/glass_sounds.hpp`. Tests: `tests/test_glass_sounds.cpp`.
+
+- **The first glass out of a window** plays `environmental/city/glass breaks.wav`, what the maps' own windows play, louder the more glass goes. A window whose `OnBreak` sends a `PlaySound` is left to it.
+- **More of the same window going** plays `chandelier_shatter.wav`, shorter and quieter, at most every 0.2 s.
+- **Pieces landing** tinkle: one of the four bottle knocks (`surfaces/bottle/impact1` to `4.wav`), 1.2 to 2.5 times as fast, higher for small pieces, at up to 38% volume by the piece's size and speed. At most one every 0.045 s, the hardest landing of that moment.
+
 ## The mixer
 
 `audio::Mixer` mixes every sound in software into one 44.1 kHz stereo float stream (the rate the DSP is written for) on the default device (SDL3), resampling each at its pitch (below). Each sound has left and right gains, eased over a buffer when they change. A clip whose file marks a loop loops over it; one told to loop and marking none loops whole. Pausing holds the game's sounds; music marked `NoPause`, the menus' sounds and conversation voices play on. The options' volume scales the whole mix. Files are decoded off the main thread (a scheme's music is minutes of MP3); decoded files no sound uses are dropped once they take more than 256 MB.

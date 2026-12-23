@@ -75,6 +75,7 @@
 #include "openbl/game/break_shards.hpp"
 #include "openbl/game/broken_glass.hpp"
 #include "openbl/game/glass_fracture.hpp"
+#include "openbl/game/glass_sounds.hpp"
 #include "openbl/sim/breakable_surf.hpp"
 #include "openbl/sim/beam.hpp"
 #include "openbl/sim/env_particle.hpp"
@@ -1286,6 +1287,7 @@ public:
         break_clock_ = -1.0f;
         glass_hits_.clear();
         glass_debris_.clear();
+        glass_sounds_.clear();
         broken_windows_.clear();
         footsteps_.clear();
         player_steps_.reset();
@@ -5526,6 +5528,7 @@ private:
     // pieces as it breaks, and the pieces broken out.
     std::map<sim::EntityId, game::BrokenWindow> broken_windows_;
     game::GlassDebris glass_debris_{4321};
+    game::GlassSounds glass_sounds_{4321};
     bool glass_pieces_ = false; // How the broken windows are drawn now: so, or as the original's.
     std::vector<render::GlassHit> glass_hits_;
     std::minstd_rand glass_rng_{77}; // Its own: the game's dice are not to change by it.
@@ -5639,8 +5642,30 @@ private:
                 }
                 thrown[by].push_back(piece);
             }
+            float area = 0, x = 0, y = 0; // Of what goes, for its sound.
             for (std::size_t i = 0; i < mine.size(); ++i) {
                 glass_debris_.throw_out(window->second, thrown[i], now, *mine[i]);
+                for (const std::size_t piece : thrown[i]) {
+                    const game::GlassPolygon& p = window->second.pieces()[piece];
+                    const game::GlassPoint c = p.centre();
+                    const float a = p.area();
+                    area += a;
+                    x += c[0] * a;
+                    y += c[1] * a;
+                }
+            }
+            if (area > 0) {
+                x /= area;
+                y /= area;
+                formats::Vec3 at{};
+                for (std::size_t k = 0; k < 3; ++k) {
+                    at[k] = now.corner[k] + now.right[k] * x + now.up[k] * y;
+                }
+                const bool first = !before || before->solid.count() >= static_cast<std::size_t>(before->wide * before->high);
+                const sim::Entity* e = simulation_->entity(id);
+                // (Its OnBreak has fired with this very break, or a fist's before.)
+                const bool scripted = e && e->output_sends("OnBreak", "PlaySound") && (!before || !before->broken);
+                glass_sounds_.broke(at, area, first, scripted);
             }
         }
         std::vector<render::GlassCell> cells;
@@ -5714,6 +5739,17 @@ private:
             const game::GlassShards::Hit hit = trace(a, b);
             return game::GlassDebris::Hit{hit.fraction, hit.normal};
         });
+        if (realistic) {
+            for (const game::GlassSounds::Cue& cue : glass_sounds_.update(dt, glass_debris_.landings())) {
+                sim::Sound sound;
+                sound.path = cue.path;
+                sound.origin = cue.at;
+                sound.volume = cue.volume;
+                sound.pitch = cue.pitch;
+                sound.soundlevel = cue.soundlevel;
+                simulation_->start_sound(std::move(sound));
+            }
+        }
         record_.glass_debris.clear();
         for (game::GlassDebris::Drawn& d : glass_debris_.drawn()) {
             render::GlassDebrisDraw out;
