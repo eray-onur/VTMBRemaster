@@ -74,6 +74,9 @@ float4 marched(float3 p, float3 r) {
     for (uint i = 0; i < 24; ++i) {
         before = t;
         t += stride;
+        if (t > 1400.0) {
+            break; // Nothing shows from there (below).
+        }
         const float3 q = project_glass(p + r * t);
         if (q.z < 4.0 || any(q.xy <= 0.0) || any(q.xy >= 1.0)) {
             break;

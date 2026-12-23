@@ -30,6 +30,10 @@ struct GlassDebrisDraw {
     std::array<float, 3> origin{}; // Whose nearest cubemap they reflect.
 };
 
+// Whether any of its pieces is in a view, near enough to be seen: without
+// one the view need not be copied for them.
+bool glass_debris_in_view(const GlassDebrisDraw& debris, const std::array<float, 16>& view_projection);
+
 class GlassDebrisRenderer {
 public:
     GlassDebrisRenderer(rhi::Device& device, MaterialSystem& materials);

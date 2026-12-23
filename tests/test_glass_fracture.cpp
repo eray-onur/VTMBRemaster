@@ -115,6 +115,21 @@ TEST_CASE("Glass fracture: the pieces go with their panes, and leave splinters i
     }
 }
 
+TEST_CASE("Glass fracture: a piece splits into smaller ones that fill it") {
+    std::mt19937 rng(5);
+    for (const game::GlassPolygon& piece : game::fracture_glass(192, 75, {60, 40}, 7)) {
+        const auto parts = game::split_glass(piece, 5, rng);
+        CHECK(parts.size() >= 2);
+        CHECK(parts.size() <= 5);
+        float area = 0;
+        for (const game::GlassPolygon& p : parts) {
+            CHECK(p.area() > 0);
+            area += p.area();
+        }
+        CHECK(area == doctest::Approx(piece.area()).epsilon(0.02));
+    }
+}
+
 TEST_CASE("Glass debris: the pieces fly with the blow, land, lie flat and fade") {
     const sim::GlassPanes whole = window();
     sim::GlassPanes none = whole;
@@ -136,19 +151,26 @@ TEST_CASE("Glass debris: the pieces fly with the blow, land, lie flat and fade")
     for (int i = 0; i < 60 * 6; ++i) {
         debris.step(1.0f / 60.0f, floor);
     }
-    const auto drawn = debris.drawn();
-    REQUIRE(drawn.size() == 1);
-    REQUIRE(drawn[0].poses.size() == all.size());
-    CHECK(drawn[0].mesh->size() % (game::GlassDebris::kVertexFloats * 9) == 0);
-    int past = 0;
-    for (const auto& p : drawn[0].poses) {
-        CHECK(p.rows[11] >= 0.0f);
-        CHECK(p.rows[11] < 1.0f);
-        CHECK(std::abs(p.rows[10]) > 0.98f); // Flat: its own z upright.
-        CHECK(p.fade == 1.0f);
-        past += p.rows[3] > whole.corner[0] ? 1 : 0;
+    // Most of the large ones have broken again as they landed.
+    CHECK(debris.size() > all.size() * 3 / 2);
+    CHECK(debris.size() <= game::GlassDebris::kMost);
+    int past = 0, there = 0;
+    for (const auto& d : debris.drawn()) {
+        CHECK(d.mesh->size() % (game::GlassDebris::kVertexFloats * 9) == 0);
+        for (const auto& p : d.poses) {
+            if (p.fade <= 0.0f) {
+                continue; // Broken into others.
+            }
+            ++there;
+            CHECK(p.rows[11] >= 0.0f);
+            CHECK(p.rows[11] < 1.0f);
+            CHECK(std::abs(p.rows[10]) > 0.98f); // Flat: its own z upright.
+            CHECK(p.fade == 1.0f);
+            past += p.rows[3] > whole.corner[0] ? 1 : 0;
+        }
     }
-    CHECK(past > static_cast<int>(all.size()) * 6 / 10); // Most went the blow's way.
+    CHECK(there == static_cast<int>(debris.size()));
+    CHECK(past > there * 6 / 10); // Most went the blow's way.
     // On a sill 8 units wide: no large piece stays with its middle at the brink.
     game::GlassDebris sill;
     sill.throw_out(broken, all, none, [&] {
@@ -168,13 +190,14 @@ TEST_CASE("Glass debris: the pieces fly with the blow, land, lie flat and fade")
     for (int i = 0; i < 60 * 8; ++i) {
         sill.step(1.0f / 60.0f, ledge);
     }
-    int fell = 0;
-    const auto on_sill = sill.drawn();
-    for (const auto& p : on_sill[0].poses) {
-        fell += p.rows[11] < 1.0f ? 1 : 0;
+    int stayed = 0;
+    for (const auto& d : sill.drawn()) {
+        for (const auto& p : d.poses) {
+            stayed += p.fade > 0.0f && p.rows[11] > 1.0f ? 1 : 0;
+        }
     }
-    CHECK(fell > static_cast<int>(all.size()) / 4);
-    for (int i = 0; i < 60 * 30; ++i) {
+    CHECK(static_cast<int>(sill.size()) - stayed > static_cast<int>(sill.size()) / 4);
+    for (int i = 0; i < 60 * 75; ++i) {
         debris.step(1.0f / 60.0f, floor);
     }
     CHECK(debris.size() == 0);

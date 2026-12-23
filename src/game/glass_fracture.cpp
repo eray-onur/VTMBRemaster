@@ -262,6 +262,37 @@ std::vector<GlassPolygon> fracture_glass(float width, float height, const GlassP
     return out;
 }
 
+std::vector<GlassPolygon> split_glass(const GlassPolygon& piece, int count, std::mt19937& rng) {
+    const auto random = [&](float a, float b) { return std::uniform_real_distribution<float>(a, b)(rng); };
+    std::vector<GlassPolygon> out{piece};
+    for (int tries = 0; static_cast<int>(out.size()) < count && tries < count * 2; ++tries) {
+        const auto largest = std::max_element(out.begin(), out.end(),
+                                              [](const GlassPolygon& a, const GlassPolygon& b) { return a.area() < b.area(); });
+        const GlassPoint c = largest->centre();
+        GlassPoint far = c;
+        float reach = 0;
+        for (const GlassPoint& p : largest->corners) {
+            if (const float d = std::hypot(p[0] - c[0], p[1] - c[1]); d > reach) {
+                reach = d;
+                far = p;
+            }
+        }
+        // Across the way to its farthest corner, more or less, not quite
+        // through its middle.
+        const float a = std::atan2(far[1] - c[1], far[0] - c[0]) + random(-0.7f, 0.7f);
+        const float nx = std::cos(a), ny = std::sin(a);
+        const float at = nx * c[0] + ny * c[1] + random(-0.3f, 0.3f) * reach;
+        GlassPolygon one = *largest, two = *largest;
+        one.clip(nx, ny, at, GlassPolygon::kCut);
+        two.clip(-nx, -ny, -at, GlassPolygon::kCut);
+        if (one.corners.size() >= 3 && two.corners.size() >= 3) {
+            *largest = std::move(one);
+            out.push_back(std::move(two));
+        }
+    }
+    return out;
+}
+
 BrokenWindow::BrokenWindow(const sim::GlassPanes& panes, const GlassPoint& hit, std::uint32_t seed)
     : hit_(hit), seed_(seed) {
     if (panes.wide <= 0 || panes.high <= 0) {
@@ -436,6 +467,12 @@ void GlassDebris::throw_out(const BrokenWindow& window, const std::vector<std::s
         b.spin = random(-9.0f, 9.0f) / std::max(std::sqrt(piece.area()) * 0.35f, 0.7f);
         b.life = kLies * random(0.8f, 1.2f);
         b.reach = std::sqrt(piece.area() / 3.14159265f) * 1.2f;
+        if (b.reach > 1.5f) {
+            b.shape = piece;
+            for (GlassPoint& p : b.shape.corners) {
+                p = {p[0] - c[0], p[1] - c[1]};
+            }
+        }
         t.pieces.push_back(b);
     }
     keep(std::move(t), std::move(mesh));
@@ -484,6 +521,30 @@ void GlassDebris::keep(Throw t, std::shared_ptr<std::vector<float>> mesh) {
     }
 }
 
+void GlassDebris::smash(Piece& p, const Vec3& normal, Throw& into, std::vector<float>& mesh) {
+    const int count = std::clamp(static_cast<int>(p.shape.area() / 9.0f) + 2, 3, 9);
+    for (const GlassPolygon& part : split_glass(p.shape, count, rng_)) {
+        const GlassPoint c = part.centre();
+        const Vec3 off = add(scale(p.basis[0], c[0]), scale(p.basis[1], c[1]));
+        cut_mesh(mesh, part, kThickness, into.pieces.size());
+        Piece b;
+        b.at = p.at;
+        b.basis = p.basis;
+        // Apart from the others, and up off what it struck. (Its middle
+        // starts on this side of that.)
+        const float below = std::min(dot(off, normal), 0.0f);
+        b.at = add(b.at, sub(off, scale(normal, below)));
+        b.velocity = add(add(scale(p.velocity, random(0.5f, 1.0f)), scale(unit(off, normal), random(15.0f, 70.0f))),
+                         scale(normal, random(15.0f, 75.0f)));
+        b.axis = unit({random(-1.0f, 1.0f), random(-1.0f, 1.0f), random(-1.0f, 1.0f)}, {1, 0, 0});
+        b.spin = random(-10.0f, 10.0f);
+        b.life = kLies * random(0.8f, 1.2f);
+        b.reach = std::sqrt(part.area() / 3.14159265f) * 1.2f;
+        into.pieces.push_back(b);
+    }
+    p.age = p.life + kFades; // It is those now.
+}
+
 Vec3 GlassDebris::overhang(const Piece& p, const Trace& trace) {
     Vec3 off{}, one{};
     int hangs = 0;
@@ -506,6 +567,8 @@ Vec3 GlassDebris::overhang(const Piece& p, const Trace& trace) {
 
 void GlassDebris::step(float dt, const Trace& trace) {
     dt = std::min(dt, 0.1f);
+    Throw smashed; // This step's, together.
+    auto mesh = std::make_shared<std::vector<float>>();
     for (Throw& t : throws_) {
         for (Piece& p : t.pieces) {
             p.age += dt;
@@ -549,6 +612,10 @@ void GlassDebris::step(float dt, const Trace& trace) {
             p.velocity = add(scale(along, random(0.45f, 0.7f)), scale(hit.normal, -into * random(0.12f, 0.3f)));
             p.axis = unit({random(-1.0f, 1.0f), random(-1.0f, 1.0f), random(-1.0f, 1.0f)}, {1, 0, 0});
             p.spin *= 0.6f;
+            if (!p.shape.corners.empty() && -into > random(kHolds, kBreaks)) {
+                smash(p, hit.normal, smashed, *mesh);
+                continue;
+            }
             if (hit.normal[2] > 0.6f && length(p.velocity) < 60.0f) {
                 p.lies = true;
                 p.ground = hit.normal;
@@ -565,6 +632,7 @@ void GlassDebris::step(float dt, const Trace& trace) {
             }
         }
     }
+    keep(std::move(smashed), std::move(mesh));
     std::erase_if(throws_, [](const Throw& t) {
         return std::all_of(t.pieces.begin(), t.pieces.end(), [](const Piece& p) { return p.age >= p.life + kFades; });
     });
@@ -594,7 +662,8 @@ std::vector<GlassDebris::Drawn> GlassDebris::drawn() const {
 std::size_t GlassDebris::size() const {
     std::size_t n = 0;
     for (const Throw& t : throws_) {
-        n += t.pieces.size();
+        n += static_cast<std::size_t>(
+            std::count_if(t.pieces.begin(), t.pieces.end(), [](const Piece& p) { return p.age < p.life + kFades; }));
     }
     return n;
 }

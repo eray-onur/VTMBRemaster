@@ -658,7 +658,7 @@ Capture runs (`--screenshot`, `--shots`) draw without it unless given `--wet-foo
 
 Capture runs (`--screenshot`, `--shots`) draw without it unless given `--realistic-glass on`; `--realistic-glass off` turns it off for any run.
 
-**Checked** (2026-12-23): `la_museum_1`'s lab window (cracked by a punch; shot, it breaks), its skylights, `la_ventruetower_2`'s office windows, `sm_pawnshop_1`'s haven windows (the rain, a bullet's hole) and `ch_fishmarket_1`'s ice. The Malkavian mansion's life tube and the tower's plastic wall were not looked at. Cost, with the lab window over most of the view: at 1920 x 1080 not measurable (232 frames a second with and without), at 3840 x 2160 with 4x anti-aliasing about 0.5 ms (two runs each, 0.3 and 0.8).
+**Checked** (2026-12-23): `la_museum_1`'s lab window (cracked by a punch; shot, it breaks), its skylights, `la_ventruetower_2`'s office windows, `sm_pawnshop_1`'s haven windows (the rain, a bullet's hole) and `ch_fishmarket_1`'s ice. The Malkavian mansion's life tube and the tower's plastic wall were not looked at. Cost, with the lab window over much of the view at 3840 x 2160: about 0.4 ms a frame (`--no-vsync`; measure with it, or vertical sync hides the cost).
 
 <a id="breaking-glass"></a>
 ### Breaking
@@ -672,14 +672,15 @@ Capture runs (`--screenshot`, `--shots`) draw without it unless given `--realist
 **What goes** (`GlassDebris`) flies as those same pieces, 0.3 units thick:
 - The blow flings them as it does the original's shards, at up to 600 units a second.
 - They fall at `sv_gravity`, bounce off the world, and come to rest flat. One that lands over an edge slides off it.
-- They lie for 20 to 30 seconds, then fade over 2. At most 1,500 are kept, the oldest break going first.
+- A large piece breaks once more into 3 to 9 (`split_glass`) when it strikes something at over 160 to 320 units a second, by chance between the two: a fall of 16 to 64 units, or a wall. Dropped onto a sill, most stay whole.
+- They lie for about a minute (crumbs half that), then fade over 2 seconds. At most 3,000 are kept, the oldest break going first.
 - They do not touch characters, and move nothing.
 
 **Hits on any glass** throw 14 crumbs, in place of the impact effect's flat white flecks.
 
 A pane that the original drops whole (`window_pane`) is not drawn: its pieces fall instead.
 
-**Checked** (2026-12-23), in captures: `la_museum_1`'s lab window shot and walked through, `la_ventruetower_2`'s windows shot, and the lab window with the option off, drawn as the original's. Not checked: a blast, a load with glass broken, switching the option with glass broken. Cost at 3840 x 2160 of the lab window broken, over it whole: about 0.2 ms a frame (two runs each, 0.1 and 0.4), near the noise.
+**Checked** (2026-12-23), in captures: `la_museum_1`'s lab window shot and walked through, `la_ventruetower_2`'s windows shot, and the lab window with the option off, drawn as the original's. Blasts: `hw_netcafe_1`'s `window_blow` and `ch_fulab_1`'s `boom_2`. Not checked: a load with glass broken, switching the option with glass broken. Cost of the whole option with the lab window walked through and its pieces over the floor, on against off in turns with `--no-vsync`: about 0.1 ms a frame at 1920 x 1080 (four pairs), about 0.6 at 3840 x 2160 (five pairs, the machine not idle). The view is not copied for pieces out of sight.
 
 ## Dynamic lights
 

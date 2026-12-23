@@ -4,6 +4,7 @@
 #include "openbl_glass_debris_vs.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <numeric>
 #include <span>
@@ -22,6 +23,24 @@ struct PushConstants {
 };
 
 } // namespace
+
+bool glass_debris_in_view(const GlassDebrisDraw& debris, const std::array<float, 16>& view_projection) {
+    constexpr float kReach = 24.0f;    // Units: more than a piece goes from its middle.
+    constexpr float kFarthest = 3000.0f; // Where one is less than a pixel or so.
+    return std::any_of(debris.poses.begin(), debris.poses.end(), [&](const GlassDebrisDraw::Pose& p) {
+        const float x = p.rows[3], y = p.rows[7], z = p.rows[11];
+        const auto row = [&](std::size_t r) {
+            return view_projection[r] * x + view_projection[4 + r] * y + view_projection[8 + r] * z + view_projection[12 + r];
+        };
+        const auto grows = [&](std::size_t r) { // How fast that row changes, a unit.
+            return std::sqrt(view_projection[r] * view_projection[r] + view_projection[4 + r] * view_projection[4 + r] +
+                             view_projection[8 + r] * view_projection[8 + r]);
+        };
+        const float w = row(3);
+        return p.fade > 0.0f && w > -kReach && w < kFarthest && std::abs(row(0)) <= w + kReach * (1.0f + grows(0)) &&
+               std::abs(row(1)) <= w + kReach * (1.0f + grows(1));
+    });
+}
 
 GlassDebrisRenderer::GlassDebrisRenderer(rhi::Device& device, MaterialSystem& materials)
     : device_(device), materials_(materials) {
@@ -95,7 +114,7 @@ void GlassDebrisRenderer::draw(rhi::CommandList& cmd, const std::array<float, 16
         cmd.set_index_buffer(*mesh.indices);
         cmd.draw_indexed(mesh.count);
     }
-    static_assert(kPoseFloats * 1500 + 8 <= rhi::kMaxShaderDataSize / sizeof(float));
+    static_assert(kPoseFloats * 3000 + 8 <= rhi::kMaxShaderDataSize / sizeof(float));
 }
 
 } // namespace openbl::render

@@ -37,6 +37,9 @@ struct GlassPolygon {
 // The pieces of a glass `width` by `height` struck at `hit`.
 std::vector<GlassPolygon> fracture_glass(float width, float height, const GlassPoint& hit, std::uint32_t seed);
 
+// A piece broken into about `count`, each across its longer way.
+std::vector<GlassPolygon> split_glass(const GlassPolygon& piece, int count, std::mt19937& rng);
+
 // A piece as it is drawn in the frame: its corners in the world and, a side,
 // how much the crack along it shows (0 to 1), or kOpen where nothing is
 // beyond it; and how it leans (small, in the glass's plane).
@@ -104,10 +107,13 @@ public:
 
     static constexpr float kGravity = 800.0f;    // sv_gravity.
     static constexpr float kThickness = 0.3f;    // Units.
-    static constexpr float kCrumbsLie = 12.0f;   // Seconds a crumb stays,
-    static constexpr float kLies = 25.0f;        // Seconds a piece stays,
+    static constexpr float kCrumbsLie = 30.0f;   // Seconds a crumb stays,
+    static constexpr float kLies = 60.0f;        // Seconds a piece stays,
+    // Striking something this fast (units a second, by chance between the
+    // two; falls of 16 and 64 units), a large piece breaks, once.
+    static constexpr float kHolds = 160.0f, kBreaks = 320.0f;
     static constexpr float kFades = 2.0f;        // and then fades for.
-    static constexpr std::size_t kMost = 1500;   // Pieces; the oldest go first.
+    static constexpr std::size_t kMost = 3000;   // Pieces; the oldest go first.
 
 private:
     struct Piece {
@@ -117,6 +123,7 @@ private:
         formats::Vec3 ground{};                 // Lying: the ground's normal.
         bool lies = false;
         float reach = 0;                        // About how far it goes from its middle.
+        GlassPolygon shape;                     // About its middle; none: it breaks no more.
         int slips = 0;                          // Times it has slid off an edge.
         float age = 0;
         float life = kLies;
@@ -131,6 +138,8 @@ private:
     // Where most of a piece landed on an edge has nothing under it: the way
     // it slides off (none: it lies).
     formats::Vec3 overhang(const Piece& p, const Trace& trace);
+    // `p`, struck, into smaller ones (`into`, `mesh`), flung off `normal`.
+    void smash(Piece& p, const formats::Vec3& normal, Throw& into, std::vector<float>& mesh);
     void keep(Throw t, std::shared_ptr<std::vector<float>> mesh);
     std::vector<Throw> throws_;
     std::uint32_t next_ = 1;

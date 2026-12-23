@@ -41,6 +41,9 @@ VSOutput vs_main(VSInput input) {
     output.normal = float3(dot(pieces[i].xyz, input.normal), dot(pieces[i + 1].xyz, input.normal), dot(pieces[i + 2].xyz, input.normal));
     output.position = mul(pc.view_projection, float4(output.world, 1.0));
     output.inside = float2(input.inside.x, pieces[i + 3].x);
+    if (output.inside.y <= 0.0) {
+        output.position = 0.0; // Gone, or broken into others.
+    }
     return output;
 }
 

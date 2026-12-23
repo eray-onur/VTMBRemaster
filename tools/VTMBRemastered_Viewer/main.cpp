@@ -4707,7 +4707,8 @@ private:
         };
         // Broken glass's pieces, before the rest as the original's shards
         // are (the panes after them read the same copy).
-        if (glass && !record_.glass_debris.empty()) {
+        if (glass && std::any_of(record_.glass_debris.begin(), record_.glass_debris.end(),
+                                 [&](const render::GlassDebrisDraw& d) { return render::glass_debris_in_view(d, m); })) {
             copy_for_glass();
             if (!debris_renderer_) {
                 debris_renderer_ = std::make_unique<render::GlassDebrisRenderer>(device_, *materials_);
