@@ -5200,21 +5200,48 @@ private:
                             (formats::surf_flags::Sky | formats::surf_flags::Sky2D)) != 0;
                 };
                 std::shared_ptr<const std::vector<float>> gloss = wet_gloss();
-                w.floor = [c, gloss](const std::array<float, 3>& from, float bottom) -> game::RainCover::Hit {
-                    const sim::Trace t = c->trace(0, {from[0], from[1], from[2]}, {from[0], from[1], bottom}, {0, 0, 0},
-                                                  {0, 0, 0}, sim::contents::Solid | sim::contents::Window |
-                                                                 sim::contents::Grate | sim::contents::Water |
-                                                                 sim::contents::Moveable);
+                // What the rain falls on below (x, y, top), and whether that is
+                // a prop's hull (a static prop's: no texinfo).
+                const auto cast = [c, gloss](float x, float y, float top, float bottom, bool& prop) -> game::RainCover::Hit {
+                    const sim::Trace t = c->trace(0, {x, y, top}, {x, y, bottom}, {0, 0, 0}, {0, 0, 0},
+                                                  sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
+                                                      sim::contents::Water | sim::contents::Moveable);
+                    prop = false;
                     if (t.start_solid) {
-                        return from[2];
+                        return top;
                     }
+                    const bool water = (t.contents & sim::contents::Water) != 0;
+                    const bool hull = t.texinfo < 0 || static_cast<std::size_t>(t.texinfo) >= gloss->size();
+                    prop = t.fraction < 1.0f && !water && hull;
                     // Water mirrors on its own (Enhanced Water); a prop's
-                    // hull (no texinfo) as painted metal or plastic.
-                    const float g = (t.contents & sim::contents::Water) != 0 ? 0.0f
-                                    : t.texinfo >= 0 && static_cast<std::size_t>(t.texinfo) < gloss->size()
-                                        ? (*gloss)[static_cast<std::size_t>(t.texinfo)]
-                                        : 0.7f;
+                    // hull as painted metal or plastic.
+                    const float g = water ? 0.0f : hull ? 0.7f : (*gloss)[static_cast<std::size_t>(t.texinfo)];
                     return {t.end[2], g};
+                };
+                w.floor = [cast](const std::array<float, 3>& from, float bottom) -> game::RainCover::Hit {
+                    bool prop = false;
+                    const game::RainCover::Hit h = cast(from[0], from[1], from[2], bottom, prop);
+                    if (!prop) {
+                        return h;
+                    }
+                    // OpenBL's: a thin prop (a lamp post, a hydrant, a sign, a
+                    // railing) shelters nothing, rain falling all round it.
+                    // Where the ground kThin to both sides of the column, on
+                    // either axis, is reached well below the hull, the column
+                    // takes that ground (the higher side's: a post at the kerb
+                    // stands on the pavement). A car or an awning, wider, still
+                    // keeps the ground under it dry.
+                    constexpr float kThin = 32.0f;
+                    constexpr float kBelowHull = 24.0f;
+                    for (const auto& [dx, dy] : {std::pair{kThin, 0.0f}, std::pair{0.0f, kThin}}) {
+                        bool prop_a = false, prop_b = false;
+                        const game::RainCover::Hit a = cast(from[0] + dx, from[1] + dy, from[2], bottom, prop_a);
+                        const game::RainCover::Hit b = cast(from[0] - dx, from[1] - dy, from[2], bottom, prop_b);
+                        if (!prop_a && !prop_b && a.z < h.z - kBelowHull && b.z < h.z - kBelowHull) {
+                            return a.z >= b.z ? a : b;
+                        }
+                    }
+                    return h;
                 };
                 rain_cover_ = std::make_unique<game::RainCover>(std::move(w));
             }
