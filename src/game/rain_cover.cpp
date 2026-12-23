@@ -63,6 +63,7 @@ RainCover::RainCover(World world, bool threaded) : world_(std::move(world)) {
     slots_.resize(kSlotCount);
     published_.halves.assign(kSlotCount / 2, (static_cast<std::uint32_t>(to_half(kNone)) << 16) | to_half(kNone));
     published_.surfaces.assign(kSlotCount / 32, 0);
+    published_.gloss.assign(kSlotCount / 4, 0);
     if (threaded) {
         worker_ = std::thread([this] { run(); });
     }
@@ -142,6 +143,15 @@ std::optional<bool> RainCover::surface_at(float x, float y) const {
     return ((published_.surfaces[*s / 32] >> (*s % 32)) & 1u) != 0;
 }
 
+std::optional<float> RainCover::gloss_at(float x, float y) const {
+    std::lock_guard lock(mutex_);
+    const auto s = slot_in_reach(x, y);
+    if (!s) {
+        return std::nullopt;
+    }
+    return static_cast<float>((published_.gloss[*s / 4] >> (8 * (*s % 4))) & 0xffu) / 255.0f;
+}
+
 RainCover::Column RainCover::column(std::int32_t x, std::int32_t y, float level) const {
     const float wx = (static_cast<float>(x) + 0.5f) * kCellSize, wy = (static_cast<float>(y) + 0.5f) * kCellSize;
     for (float top = level + kAbove; top >= level - kBelow; top -= kStep) {
@@ -151,7 +161,8 @@ RainCover::Column RainCover::column(std::int32_t x, std::int32_t y, float level)
         if (world_.open_sky && !world_.open_sky({wx, wy, top})) {
             return {};
         }
-        const float hit = world_.floor({wx, wy, top}, level - kBelow - kAbove);
+        const Hit h = world_.floor({wx, wy, top}, level - kBelow - kAbove);
+        const float hit = h.z;
         // Down to the surface, unless it leaves the outdoor leaves first:
         // found in steps, then to within a unit or so.
         constexpr float kWalk = 32.0f;
@@ -165,7 +176,7 @@ RainCover::Column RainCover::column(std::int32_t x, std::int32_t y, float level)
                 return {in, false};
             }
         }
-        return {hit, true};
+        return {hit, true, static_cast<std::uint8_t>(std::lround(std::clamp(h.gloss, 0.0f, 1.0f) * 255.0f))};
     }
     return {};
 }
@@ -183,6 +194,7 @@ std::size_t RainCover::fill_some(std::size_t budget) {
             const Column c = column(x, y, filling_.level);
             slot.floor = c.floor;
             slot.surface = c.surface;
+            slot.gloss = c.gloss;
             ++done;
         }
         ++cursor_;
@@ -195,6 +207,7 @@ void RainCover::publish() {
     g.corner = {filling_.x - kCells / 2, filling_.y - kCells / 2};
     g.halves.resize(kSlotCount / 2);
     g.surfaces.assign(kSlotCount / 32, 0);
+    g.gloss.assign(kSlotCount / 4, 0);
     const std::uint16_t none = to_half(kNone);
     for (std::size_t s = 0; s < kSlotCount; s += 2) {
         std::uint16_t h[2];
@@ -205,6 +218,7 @@ void RainCover::publish() {
             h[k] = in ? to_half(slot.floor) : none;
             if (in && slot.surface) {
                 g.surfaces[(s + k) / 32] |= 1u << ((s + k) % 32);
+                g.gloss[(s + k) / 4] |= static_cast<std::uint32_t>(slot.gloss) << (8 * ((s + k) % 4));
             }
         }
         g.halves[s / 2] = static_cast<std::uint32_t>(h[0]) | (static_cast<std::uint32_t>(h[1]) << 16);

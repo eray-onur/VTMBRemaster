@@ -92,6 +92,10 @@ struct Settings {
     // instead of being clipped (saved as mat_tone_mapping;
     // docs/RENDERING.md#tone-mapping).
     bool tone_mapping = true;
+    // OpenBL's: rain-wet streets and paving mirror the lamps, signs and
+    // buildings over them (saved as mat_wet_reflections;
+    // docs/RENDERING.md#wet-reflections).
+    bool wet_reflections = true;
     float gamma = 1.5f;            // 1..3.
     float particles = 1.0f;        // 0.2..1: Min..Normal (particle_scale).
     // Gameplay.

@@ -30,6 +30,7 @@
 #include "openbl/render/rope_renderer.hpp"
 #include "openbl/render/ambient_occlusion.hpp"
 #include "openbl/render/light_shafts.hpp"
+#include "openbl/render/wet_reflections.hpp"
 #include "openbl/render/bloom.hpp"
 #include "openbl/render/screen_feedback.hpp"
 #include "openbl/render/sprite_renderer.hpp"
@@ -163,6 +164,7 @@
 #include <sstream>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <vector>
 
 using namespace openbl;
@@ -170,7 +172,7 @@ using namespace openbl;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off]\n"
+    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]";
 
@@ -304,6 +306,7 @@ struct Options {
     std::optional<bool> enhanced_water; // --enhanced-water on|off: enhanced water, likewise.
     std::optional<bool> enhanced_rain;  // --enhanced-rain on|off: enhanced rain, likewise.
     std::optional<bool> tone_mapping;   // --tone-mapping on|off: tone mapping, likewise.
+    std::optional<bool> wet_reflections; // --wet-reflections on|off: wet reflections, likewise.
     bool hud = true; // false: --no-hud.
     bool dialogue_npc_lines = false; // --dialogue-npc-lines: always show the NPC's line (the original's option).
     std::optional<std::string> sheet; // --sheet [sheet|info|quests]: open the character screen at that tab.
@@ -579,6 +582,8 @@ Options parse_args(int argc, char** argv) {
             o.enhanced_rain = next() != "off";
         } else if (a == "--tone-mapping") {
             o.tone_mapping = next() != "off";
+        } else if (a == "--wet-reflections") {
+            o.wet_reflections = next() != "off";
         } else if (a == "--enhanced-water") {
             o.enhanced_water = next() != "off";
         } else {
@@ -3241,6 +3246,7 @@ public:
         record_.enhanced_water = options_ && options_->enhanced_water;
         record_.enhanced_rain = options_ && options_->enhanced_rain;
         record_.tone_mapping = options_ && options_->tone_mapping;
+        record_.wet_reflections = options_ && options_->wet_reflections;
         // Bach's holy light: while it blinds the player, the cone of rays
         // moves on by the world's clock (stopping with it), once per drawn
         // frame (CGodLight::Update; docs/scripting/bach.md#on-the-players-screen).
@@ -3896,6 +3902,7 @@ public:
         main.shafts = r.shafts && !main.holy_light && world_ && update_shafts(r.projection * r.view, r.viewpoint, r.time);
         main.rain = r.enhanced_rain && r.rain.intensity > 0.0f && r.rain.grid != nullptr && !main.holy_light;
         main.flash = r.enhanced_rain ? r.rain.flash : 0.0f;
+        main.wet = r.wet_reflections && r.wet > 0.0f && r.rain.grid != nullptr && !main.holy_light ? r.wet : 0.0f;
         // An eye under water sees everything through the water's fog.
         if (const auto water = underwater(r.viewpoint)) {
             const render::RenderMaterial& m = *water->material;
@@ -3910,8 +3917,9 @@ public:
                 feedback_ = std::make_unique<render::ScreenFeedback>(device_);
             }
             const float black[4] = {0, 0, 0, 1};
-            const rhi::RenderTarget& scene = feedback_->scene(r.occlusion || main.shafts, r.tone_mapping);
-            main.depth_target = r.occlusion || main.shafts ? &scene : nullptr;
+            const bool sampled = r.occlusion || main.shafts || main.wet > 0.0f;
+            const rhi::RenderTarget& scene = feedback_->scene(sampled, r.tone_mapping);
+            main.depth_target = sampled ? &scene : nullptr;
             cmd.begin_render_target(scene, black);
             draw_view(cmd, main);
             cmd.end_render_target();
@@ -3994,13 +4002,15 @@ public:
         if (feedback_) {
             feedback_->reset();
         }
-        if (r.bloom || r.occlusion || main.shafts || r.tone_mapping) {
-            // The view into a target (whose depth ambient occlusion and the
-            // light shafts read; a float one for tone mapping), its glow made
-            // from it, then both onto the window, the view tone mapped.
+        if (r.bloom || r.occlusion || main.shafts || r.tone_mapping || main.wet > 0.0f) {
+            // The view into a target (whose depth ambient occlusion, the
+            // light shafts and the wet reflections read; a float one for
+            // tone mapping), its glow made from it, then both onto the
+            // window, the view tone mapped.
             const float black[4] = {0, 0, 0, 1};
-            const rhi::RenderTarget& scene = bloom().scene(r.occlusion || main.shafts, r.tone_mapping);
-            main.depth_target = r.occlusion || main.shafts ? &scene : nullptr;
+            const bool sampled = r.occlusion || main.shafts || main.wet > 0.0f;
+            const rhi::RenderTarget& scene = bloom().scene(sampled, r.tone_mapping);
+            main.depth_target = sampled ? &scene : nullptr;
             cmd.begin_render_target(scene, black);
             draw_view(cmd, main);
             cmd.end_render_target();
@@ -4045,6 +4055,9 @@ private:
         // lightning flash this strong.
         bool rain = false;
         float flash = 0.0f;
+        // Wet reflections (OpenBL's): the ground this wet (0..1) mirrors
+        // what is over it, where record_.rain.grid says rain falls.
+        float wet = 0.0f;
         // Bach's holy light's rays: the holylight sky box and these in place of the scene.
         const std::vector<game::GodLightRay>* holy_light = nullptr;
     };
@@ -4472,6 +4485,21 @@ private:
         }
         draw_translucent(cmd, m, to_array(view), eye, fog, false, 1.0f, prop_settings,
                          v.cubemap ? nullptr : &character_settings);
+        // Wet reflections (OpenBL's; docs/RENDERING.md#wet-reflections):
+        // marched from all of the view drawn so far (the lamps' glows and the
+        // signs in it), under the rain.
+        if (v.wet > 0.0f && v.depth_target && v.depth_target->depth_texture() && record_.rain.grid) {
+            if (!wet_reflections_) {
+                wet_reflections_ = std::make_unique<render::WetReflections>(device_);
+            }
+            const game::RainCover::Grid& g = *record_.rain.grid;
+            const render::WetReflections::Cover cover{g.corner, g.halves, g.surfaces, g.gloss};
+            cmd.end_render_target();
+            wet_reflections_->prepare(cmd, v.depth_target->texture(), *v.depth_target->depth_texture(),
+                                      v.clip_projection, view, eye, fog, cover, v.wet);
+            cmd.resume_render_target(*v.depth_target);
+            wet_reflections_->apply(cmd);
+        }
         if (v.rain) {
             draw_rain(cmd, v, m, fog);
         }
@@ -4585,6 +4613,8 @@ private:
         bool enhanced_water = false; // The options' Enhanced Water (OpenBL's).
         bool enhanced_rain = false;  // The options' Enhanced Rain (OpenBL's).
         bool tone_mapping = false;   // The options' Tone Mapping (OpenBL's).
+        bool wet_reflections = false; // The options' Wet Reflections (OpenBL's).
+        float wet = 0;                // How wet the ground is, 0..1 (update_rain).
         // Enhanced rain's (update_rain).
         struct Rain {
             float intensity = 0, flash = 0, time = 0;
@@ -4625,6 +4655,7 @@ private:
     // Bloom (OpenBL's; docs/RENDERING.md#bloom): made when first drawn.
     std::unique_ptr<render::Bloom> bloom_;
     std::unique_ptr<render::AmbientOcclusion> occlusion_; // Likewise (docs/RENDERING.md#ambient-occlusion).
+    std::unique_ptr<render::WetReflections> wet_reflections_; // docs/RENDERING.md#wet-reflections.
     std::unique_ptr<render::LightShafts> light_shafts_;  // Likewise (docs/RENDERING.md#light-shafts).
     game::ShaftLights shaft_lights_;                       // Which lamps send rays (the render thread's).
     std::vector<render::LightShafts::Light> shaft_draw_;   // And as drawn this frame.
@@ -4681,6 +4712,41 @@ private:
         }
         return 0.85f * std::exp(-(since - 0.18f) * 7.0f);
     }
+    // How glossy each of the map's surfaces (by texinfo) gets wet, for the
+    // wet reflections (OpenBL's; docs/RENDERING.md#wet-reflections): by its
+    // material's $surfaceprop, read once a texture (texdata). Water and
+    // slime: none (they have their own); grass, dirt, sand, gravel, mud,
+    // foliage, carpet and cloth: little; wood: some; the rest (concrete,
+    // asphalt, tile, brick, rock, metal, glass): fully.
+    std::shared_ptr<const std::vector<float>> wet_gloss_table() const {
+        auto table = std::make_shared<std::vector<float>>(bsp_.texinfos.size(), 1.0f);
+        std::unordered_map<std::int32_t, float> by_texdata;
+        for (std::size_t i = 0; i < bsp_.texinfos.size(); ++i) {
+            const std::int32_t data = bsp_.texinfos[i].texdata;
+            auto it = by_texdata.find(data);
+            if (it == by_texdata.end()) {
+                std::string name = simulation_->surface(static_cast<std::int32_t>(i)).name;
+                std::transform(name.begin(), name.end(), name.begin(),
+                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                const auto has = [&](std::initializer_list<std::string_view> words) {
+                    return std::any_of(words.begin(), words.end(),
+                                       [&](std::string_view w) { return name.find(w) != std::string::npos; });
+                };
+                float g = 1.0f;
+                if (has({"water", "slime", "wade"})) {
+                    g = 0.0f;
+                } else if (has({"grass", "dirt", "sand", "gravel", "mud", "foliage", "carpet", "cloth", "fabric",
+                                "snow", "flesh", "paper", "cardboard"})) {
+                    g = 0.15f;
+                } else if (has({"wood"})) {
+                    g = 0.5f;
+                }
+                it = by_texdata.emplace(data, g).first;
+            }
+            (*table)[i] = it->second;
+        }
+        return table;
+    }
     // Enhanced rain's frame (OpenBL's; docs/RENDERING.md#enhanced-rain),
     // from the player's eye `eye`: how much falls (the strongest rate of
     // the env_particles it stands in for), where it stops, the camera's
@@ -4688,7 +4754,8 @@ private:
     // strike's 0.35 s).
     void update_rain(const glm::vec3& eye, float time) {
         record_.rain = {};
-        if (!record_.enhanced_rain || !simulation_) {
+        record_.wet = 0.0f;
+        if (!(record_.enhanced_rain || record_.wet_reflections) || !simulation_) {
             rain_clock_ = -1.0f;
             return;
         }
@@ -4721,7 +4788,12 @@ private:
         }
         lightning_lit_ = lit;
         record_.rain.flash = lightning_since_ >= 0.0f ? lightning_flash(time - lightning_since_) : 0.0f;
-        if (intensity > 0.0f) {
+        // The ground's wetness (wet reflections, OpenBL's): the world's
+        // (FadeGlobalWetness), or as strong as the rain falling (the maps
+        // that rain from the start leave it dry).
+        const float wet = record_.wet_reflections ? std::clamp(std::max(simulation_->wetness(), intensity), 0.0f, 1.0f)
+                                                  : 0.0f;
+        if ((record_.enhanced_rain && intensity > 0.0f) || wet > 0.0f) {
             if (!rain_cover_) {
                 rain_collision_ = std::make_unique<sim::Collision>(simulation_->collision());
                 const sim::Collision* c = rain_collision_.get();
@@ -4744,12 +4816,22 @@ private:
                            (bsp->texinfos[static_cast<std::size_t>(t.texinfo)].flags &
                             (formats::surf_flags::Sky | formats::surf_flags::Sky2D)) != 0;
                 };
-                w.floor = [c](const std::array<float, 3>& from, float bottom) {
+                std::shared_ptr<const std::vector<float>> gloss = wet_gloss_table();
+                w.floor = [c, gloss](const std::array<float, 3>& from, float bottom) -> game::RainCover::Hit {
                     const sim::Trace t = c->trace(0, {from[0], from[1], from[2]}, {from[0], from[1], bottom}, {0, 0, 0},
                                                   {0, 0, 0}, sim::contents::Solid | sim::contents::Window |
                                                                  sim::contents::Grate | sim::contents::Water |
                                                                  sim::contents::Moveable);
-                    return t.start_solid ? from[2] : t.end[2];
+                    if (t.start_solid) {
+                        return from[2];
+                    }
+                    // Water mirrors on its own (Enhanced Water); a prop's
+                    // hull (no texinfo) as painted metal or plastic.
+                    const float g = (t.contents & sim::contents::Water) != 0 ? 0.0f
+                                    : t.texinfo >= 0 && static_cast<std::size_t>(t.texinfo) < gloss->size()
+                                        ? (*gloss)[static_cast<std::size_t>(t.texinfo)]
+                                        : 0.7f;
+                    return {t.end[2], g};
                 };
                 rain_cover_ = std::make_unique<game::RainCover>(std::move(w));
             }
@@ -4769,6 +4851,7 @@ private:
         rain_eye_ = eye;
         rain_clock_ = time;
         record_.rain.intensity = intensity;
+        record_.wet = wet;
         record_.rain.time = time;
         record_.rain.velocity = rain_velocity_;
         // A light wind, gusting slowly (OpenBL's).
@@ -15286,6 +15369,9 @@ int run(const Options& options) {
                     drawn.tone_mapping = options.tone_mapping ? *options.tone_mapping
                                                               : !(options.screenshot || options.shots) &&
                                                                     settings.tone_mapping;
+                    drawn.wet_reflections = options.wet_reflections ? *options.wet_reflections
+                                                                    : !(options.screenshot || options.shots) &&
+                                                                          settings.wet_reflections;
                     scene->set_options(drawn);
                 }
                 if (map_frame) {

@@ -40,12 +40,11 @@ RainCover::World made_up_world() {
         return true;
     };
     w.open_sky = [](const std::array<float, 3>& p) { return !(arcade(p) && p[2] < 2000); };
-    w.floor = [](const std::array<float, 3>& from, float bottom) {
-        float z = 0.0f;
+    w.floor = [](const std::array<float, 3>& from, float bottom) -> RainCover::Hit {
         if (house(from) && from[2] > 300) {
-            z = 300.0f;
+            return {std::max(300.0f, bottom), 0.5f}; // A tarred roof: half as glossy wet.
         }
-        return std::max(z, bottom);
+        return std::max(0.0f, bottom);
     };
     return w;
 }
@@ -69,6 +68,12 @@ TEST_CASE("Rain cover: rain stops on roofs, not under them, nor in an arcade und
     CHECK(cover.surface_at(650, 100) == std::optional<bool>(false));
     CHECK(cover.surface_at(-300, -300) == std::optional<bool>(true));
     CHECK(cover.surface_at(100, 100) == std::optional<bool>(true));
+    // How glossy each gets wet: the street fully, the roof half, the
+    // colonnade's leaves' end (no surface) not at all.
+    REQUIRE(cover.gloss_at(-300, -300));
+    CHECK(*cover.gloss_at(-300, -300) == 1.0f);
+    CHECK(*cover.gloss_at(100, 100) == doctest::Approx(0.5f).epsilon(0.01));
+    CHECK(*cover.gloss_at(650, 100) == 0.0f);
     // Out of reach: the square is kCells x kCellSize about the eye.
     CHECK_FALSE(cover.floor_at(-100 + RainCover::kCells * RainCover::kCellSize, -100));
 

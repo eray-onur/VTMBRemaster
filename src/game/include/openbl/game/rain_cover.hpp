@@ -13,7 +13,8 @@
 // such point in its reach has no rain at all (an arcade under a building,
 // which the compiler may mark outdoor, has the building over it). A worker thread fills the columns, nearest the player
 // first, while the game runs; the grid is a ring, so moving on only asks for
-// the columns newly in reach.
+// the columns newly in reach. Each column also keeps how glossy its ground
+// gets wet (wet reflections, OpenBL's: docs/RENDERING.md#wet-reflections).
 
 #include <array>
 #include <climits>
@@ -37,6 +38,16 @@ public:
     static constexpr float kLevel = 256.0f;      // The player's level, in steps of this.
     static constexpr float kNone = 60000.0f;     // A column without rain (fits a half float).
 
+    // Where a drop stops: the height, and how glossy that ground gets wet
+    // (0 none, as water, which has reflections of its own; 1 the most, as
+    // concrete or tile).
+    struct Hit {
+        float z = 0;
+        float gloss = 1.0f;
+        Hit() = default;
+        Hit(float z_, float gloss_ = 1.0f) : z(z_), gloss(gloss_) {} // NOLINT: a height alone is a hit.
+    };
+
     struct World {
         // A point in an outdoor leaf.
         std::function<bool(const std::array<float, 3>&)> outdoors;
@@ -44,7 +55,7 @@ public:
         std::function<bool(const std::array<float, 3>&)> open_sky;
         // Where a drop falling from `from` stops, as z, going no lower than
         // `bottom`; from inside something solid, `from`'s z.
-        std::function<float(const std::array<float, 3>& from, float bottom)> floor;
+        std::function<Hit(const std::array<float, 3>& from, float bottom)> floor;
     };
 
     // The columns as the GPU reads them: a ring of kCells x kCells, the
@@ -59,6 +70,9 @@ public:
         // A bit a column, in the same order (bit s % 32 of word s / 32): it
         // ends on a surface (where drops splash), not at a leaf's edge.
         std::vector<std::uint32_t> surfaces;
+        // A byte a column, in the same order (byte s % 4 of word s / 4, the
+        // lowest first): its ground's gloss wet, 0..255 (0 off a surface).
+        std::vector<std::uint32_t> gloss;
         std::uint64_t version = 0;
     };
 
@@ -80,6 +94,8 @@ public:
     std::optional<float> floor_at(float x, float y) const;
     // Whether rain in that column ends on a surface (known, in reach).
     std::optional<bool> surface_at(float x, float y) const;
+    // That column's ground's gloss wet, 0..1 (known, in reach; 0 off a surface).
+    std::optional<float> gloss_at(float x, float y) const;
 
 private:
     struct Target {
@@ -93,10 +109,12 @@ private:
         float level = 0;
         float floor = kNone;
         bool surface = false;
+        std::uint8_t gloss = 0;
     };
     struct Column {
         float floor = kNone;
         bool surface = false;
+        std::uint8_t gloss = 0;
     };
     static std::size_t slot_of(std::int32_t x, std::int32_t y);
     Column column(std::int32_t x, std::int32_t y, float level) const;

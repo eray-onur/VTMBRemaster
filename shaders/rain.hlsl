@@ -4,8 +4,9 @@
 // is made here from each quad's index: the CPU hands over only the frame's
 // settings, the lamps and where rain stops (game::RainCover's columns).
 //
-// Shader data (uint4s): a header of kHeader, then the columns' half floats,
-// then a bit a column: it ends on a surface (where drops splash).
+// Shader data (uint4s): a header of kHeader, then where rain stops
+// (rain_cover.hlsli: the columns' half floats, a bit a column for a surface,
+// where drops splash, and a byte a column for its gloss, unread here).
 //   0: grid corner x, y (cells, as int), cells on a side, cell size (float)
 //   1: intensity, flash, time, exposure (seconds of motion a streak shows)
 //   2: wind x, y, fall speed, unused
@@ -20,7 +21,6 @@
 
 static const uint kHeader = 24;
 static const uint kMaxLights = 8;
-static const float kNone = 59000.0;   // Columns at or past this have no rain.
 
 // The drops' box about the eye: kReach to each side, kBelow under it, kHeight in all.
 static const float kReach = 700.0;
@@ -43,6 +43,8 @@ struct PushConstants {
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
 [[vk::binding(0, 1)]] StructuredBuffer<uint4> data;
+static const uint kCoverRow = 0;
+static const uint kCoverStart = kHeader;
 
 uint hash_u(uint x) {
     x ^= x >> 16;
@@ -64,37 +66,7 @@ float exposure() { return asfloat(data[1].w); }
 float2 wind() { return asfloat(data[2].xy); }
 float fall_speed() { return asfloat(data[2].z); }
 
-// Where rain stops in the column at `xy`; kNone and over: none falls there.
-// The ring slot of cell `c` (game::RainCover::slot_of): its place mod the
-// grid's size, by floor, since `%` on a negative int compiles as unsigned.
-int2 ring_cell(int2 c, int cells) {
-    return c - cells * (int2)floor((float2)c / (float)cells);
-}
-
-float cover_floor(float2 xy) {
-    const int2 corner = asint(data[0].xy);
-    const int cells = asint(data[0].z);
-    const float cell = asfloat(data[0].w);
-    const int2 c = (int2)floor(xy / cell);
-    const int2 rel = c - corner;
-    if (any(rel < 0) || any(rel >= cells)) {
-        return kNone + 1.0;
-    }
-    const int2 m = ring_cell(c, cells);
-    const uint s = (uint)(m.x + m.y * cells);
-    const uint w = data[kHeader + s / 8][(s / 2) % 4];
-    return f16tof32((s & 1u) != 0 ? (w >> 16) : (w & 0xffffu));
-}
-
-// Whether rain in the column at `xy` ends on a surface (the cell in reach).
-bool cover_surface(float2 xy) {
-    const int cells = asint(data[0].z);
-    const int2 c = (int2)floor(xy / asfloat(data[0].w));
-    const int2 m = ring_cell(c, cells);
-    const uint s = (uint)(m.x + m.y * cells);
-    const uint word = kHeader * 4 + (uint)(cells * cells) / 2 + s / 32;
-    return ((data[word / 4][word % 4] >> (s % 32)) & 1u) != 0;
-}
+#include "rain_cover.hlsli"
 
 // The light on falling water at `p`, seen from `eye`: the sky's, the lamps'
 // (scattered forward: brightest with the lamp behind the drop), lightning's.

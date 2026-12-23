@@ -1,0 +1,81 @@
+#pragma once
+
+// OpenBL's wet reflections (docs/RENDERING.md#wet-reflections; the Visual
+// page's Wet Reflections): ground the rain falls on, once wet, mirrors what
+// is drawn above it, by screen-space reflections. Which ground is where
+// game::RainCover's columns say the rain stops on a surface, facing up, at
+// that height (not under a roof, an awning or a colonnade), as glossy as its
+// material gets wet (none on water, which has reflections of its own; little
+// on grass or dirt; most on concrete, tile or asphalt). Marched at half the
+// view's size from its colour and depth once its translucent pass is drawn
+// (so the lamps' glows and the signs are in it), then over the view blurred
+// down the screen into the streaks of a rough wet street, by Fresnel's law,
+// the wet ground darkened a little.
+
+#include "openbl/render/fog.hpp"
+#include "openbl/rhi/rhi.hpp"
+
+#include <glm/mat4x4.hpp>
+#include <glm/vec3.hpp>
+
+#include <array>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <span>
+#include <utility>
+#include <vector>
+
+namespace openbl::render {
+
+class WetReflections {
+public:
+    // Where rain stops: game::RainCover::Grid's.
+    struct Cover {
+        std::array<std::int32_t, 2> corner{};
+        std::span<const std::uint32_t> halves;
+        std::span<const std::uint32_t> surfaces;
+        std::span<const std::uint32_t> gloss;
+    };
+
+    explicit WetReflections(rhi::Device& device);
+    ~WetReflections();
+
+    // Outside any pass, once the view's translucent pass is drawn into a
+    // target made with sampled depth (`color`, its texture(); `depth`, its
+    // depth_texture()) with `projection` and `view` from `eye`: the
+    // reflections of ground `wetness` (0..1) wet marched into a target of
+    // their own.
+    void prepare(rhi::CommandList& cmd, const rhi::Texture& color, const rhi::Texture& depth,
+                 const glm::mat4& projection, const glm::mat4& view, const glm::vec3& eye, const Fog& fog,
+                 const Cover& cover, float wetness);
+    // Into the resumed target: the reflections over it (nothing if prepare had none).
+    void apply(rhi::CommandList& cmd);
+
+    static constexpr float kCellSize = 16.0f;  // game::RainCover::kCellSize.
+    static constexpr float kDarkening = 0.22f; // How much darker wet ground gets, fully wet.
+    static constexpr float kStreak = 0.035f;   // How far down the screen the blur reaches (of its height).
+
+private:
+    struct PushConstants {
+        std::uint32_t mode = 0;
+        float pad[3] = {};
+    };
+    const rhi::BindGroup& group(const rhi::Pipeline& pipeline, const rhi::Texture& input);
+    void fullscreen(rhi::CommandList& cmd, const rhi::Pipeline& pipeline, const rhi::BindGroup& group);
+
+    rhi::Device& device_;
+    std::unique_ptr<rhi::Pipeline> march_, apply_;
+    std::unique_ptr<rhi::Sampler> sampler_;
+    std::unique_ptr<rhi::Buffer> corners_, indices_;
+    std::unique_ptr<rhi::RenderTarget> mirrored_;
+    std::map<std::pair<const rhi::Pipeline*, std::array<const rhi::Texture*, 2>>, std::unique_ptr<rhi::BindGroup>>
+        groups_;
+    const rhi::Texture* depth_texture_ = nullptr;
+    std::uint32_t samples_ = 0;
+    std::vector<std::uint32_t> data_;
+    rhi::ShaderDataRef data_ref_;
+    bool ready_ = false; // prepare marched some.
+};
+
+} // namespace openbl::render
