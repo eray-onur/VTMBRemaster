@@ -17,6 +17,9 @@
 
 namespace openbl::sim {
 
+class World;
+class Player;
+
 enum class Activation {
     Activated,  // Now active at the level asked.
     Renewed,    // Already active at it: its time extended.
@@ -43,9 +46,20 @@ void end_discipline(Character& character, std::string_view discipline);
 // and particles with it; no blood, no rating needed, no end but another
 // level. The input knows auspex, celerity, corpus_vampirus, fortitude,
 // obfuscate, potence, presence, shield_of_faith, divine_vision and
-// mind_shield; false (nothing done) for another name or level.
+// mind_shield; false (nothing done) for another name or level. *OpenBL's:*
+// a mod's own discipline too, by its internal name, if it is an instant one.
 bool set_scripted_discipline(Character& character, std::string_view discipline, int level);
 void end_all_disciplines(Character& character);
+
+// One of the disciplines the original's program knows by name (stats.txt's),
+// as against one a mod adds (docs/MODS.md#a-new-discipline).
+bool original_discipline(std::string_view discipline);
+// What using an added discipline does beyond the tables (OpenBL's):
+// events_player's OnActivate<InternalName>, and the statement of the stat's
+// "OnActivate" key; as it ends, OnDeactivate<InternalName> and
+// "OnDeactivate". "{level}" in a statement is the level. Nothing for one of
+// the original's, which has its own outputs.
+void added_discipline_event(World& world, const Player& player, std::string_view discipline, int level, bool ended);
 // Runs their durations `seconds` on, ending those that run out; with
 // `allow_renewables`, a renewable one restarts instead while there is
 // blood (AutoRenew, 0x100d94a0).

@@ -12,6 +12,11 @@ namespace openbl::vfs {
 
 inline constexpr std::string_view kModManifest = "openbl_mod.txt";
 
+// The mod format this OpenBL reads (docs/MODS.md#the-format): the second
+// number goes up as mods can do more, the first when a mod of before would
+// be read otherwise.
+inline constexpr std::string_view kModFormat = "1.1";
+
 struct ModInfo {
     struct Need {
         std::string id;
@@ -23,6 +28,9 @@ struct ModInfo {
     std::string id;
     std::string name;
     std::string version; // Dotted numbers; empty if it does not say.
+    // The mod format it is made for; 1.0 if it does not say. A later one than
+    // kModFormat is a `problem`.
+    std::string format = "1.0";
     std::string author;
     std::string description;
     std::vector<Need> needs;            // Load before it, and are added with it.

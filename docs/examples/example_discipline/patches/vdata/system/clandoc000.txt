@@ -1,0 +1,12 @@
+// Who has them: a clan's rating at the start, 0 to buy the first dot.
+"ClanDataTables"
+{
+	"ClanData[Text/TemplateName=Player_Brujah]"
+	{
+		"Disciplines"
+		{
+			"Example_Warding"	"1"
+			"Example_Hexes"		"1"
+		}
+	}
+}

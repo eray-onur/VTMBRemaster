@@ -1413,3 +1413,81 @@ TEST_CASE("The example mod's clan, over the game's own tables") {
     CHECK(creation.character().current("Dexterity") == 2);
     CHECK(creation.character().current("Stealth") == 2);
 }
+
+TEST_CASE("The example mod's disciplines and feat, over the game's own tables") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const std::filesystem::path mod = std::filesystem::path(OPENBL_EXAMPLES_DIR) / "example_discipline";
+    const vfs::GameFileSystem fs(*dir, {mod.string()});
+    CHECK(fs.patch_problems().empty());
+    CHECK(fs.patched_files().size() == 5);
+    const Rules rules = Rules::load(fs);
+    const vfs::GameFileSystem vanilla(*dir);
+    const Rules before = Rules::load(vanilla);
+    CHECK(original_discipline("celerity"));
+    CHECK_FALSE(original_discipline("Example_Warding"));
+
+    Character c = Character::from_template(rules, "Player_Brujah", 1);
+    const Character plain = Character::from_template(before, "Player_Brujah", 1);
+    CHECK(c.current("Example_Warding") == 1);
+    CHECK(c.current("Example_Hexes") == 1);
+    CHECK(c.current("Celerity") == plain.current("Celerity"));
+    CHECK(Character::from_template(rules, "Player_Toreador", 1).current("Example_Warding") == -1);
+
+    // On oneself: its cost, its effect while it lasts, its end.
+    c.set("Example_Warding", 2);
+    c.set("BloodPool", 5);
+    REQUIRE(c.trait("Automatic_Soak_Successes"));
+    const int soak = *c.trait("Automatic_Soak_Successes");
+    REQUIRE(activate_discipline(c, "Example_Warding") == Activation::Activated);
+    CHECK(c.current("Active_Example_Warding") == 2);
+    CHECK(c.current("BloodPool") == 4);
+    CHECK(*c.trait("Automatic_Soak_Successes") == soak + 2);
+    CHECK_FALSE(discipline_particles(c).empty());
+    run_disciplines(c, 19.0);
+    CHECK(c.current("Active_Example_Warding") == 2);
+    run_disciplines(c, 2.0);
+    CHECK(c.current("Active_Example_Warding") == 0);
+    CHECK(*c.trait("Automatic_Soak_Successes") == soak);
+    // Scripts' own way, and an aimed one is not for it.
+    CHECK(set_scripted_discipline(c, "example_warding", 3));
+    CHECK(*c.trait("Automatic_Soak_Successes") == soak + 3);
+    CHECK_FALSE(set_scripted_discipline(c, "example_hexes", 1));
+    CHECK(activate_discipline(c, "Example_Hexes") == Activation::Targeted);
+
+    // Aimed at others: its powers from the mod's own file, the game's as before.
+    CHECK(rules.discipline_targets.size() == before.discipline_targets.size() + 2);
+    const auto* falter = rules.discipline_power("Example_Hexes", 1);
+    const auto* wither = rules.discipline_power("Example_Hexes", 2);
+    REQUIRE(falter);
+    REQUIRE(wither);
+    CHECK(falter->internal_name == "Example_Hexes_Falter");
+    CHECK(wither->internal_name == "Example_Hexes_Wither");
+    const auto usable = usable_disciplines(c);
+    CHECK(std::find(usable.begin(), usable.end(), "Example_Warding") != usable.end());
+    CHECK(std::find(usable.begin(), usable.end(), "Example_Hexes") != usable.end());
+
+    // The feat: both its stats, and its place on the sheet.
+    REQUIRE(c.trait("Example_Athletics"));
+    CHECK(*c.trait("Example_Athletics") == *c.trait("Dexterity") + *c.trait("Stamina"));
+    CHECK_FALSE(plain.trait("Example_Athletics"));
+    const auto feat = std::find_if(rules.feats.begin(), rules.feats.end(),
+                                   [](const auto& f) { return f.internal_name == "Example_Athletics"; });
+    REQUIRE(feat != rules.feats.end());
+    CHECK(feat->sheet_group == "Covert");
+
+    // Saved, loaded with the mod, and without it.
+    formats::KvNode saved;
+    c.save_state(saved);
+    Character with = Character::from_template(rules, "Player_Brujah", 1);
+    with.load_state(saved);
+    CHECK(with.current("Example_Warding") == 2);
+    CHECK(with.current("Active_Example_Warding") == 3);
+    Character without = Character::from_template(before, "Player_Brujah", 1);
+    without.load_state(saved);
+    CHECK(without.current("Celerity") == c.current("Celerity"));
+    run_disciplines(without, 1.0);
+}

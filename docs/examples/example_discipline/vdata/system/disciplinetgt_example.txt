@@ -1,0 +1,133 @@
+// The powers of Hexes, one a level from 1 up, in order. A file of the mod's own
+// name (disciplinetgt_<name>.txt) is read after the game's numbered ones.
+"DisciplineTgtList"
+{
+	"DisciplineTgt"
+	{
+		"Name"			"Falter"
+		"InternalName"		"Example_Hexes_Falter"
+		"Discipline"		"Example_Hexes"
+		"Level"			"1"
+		"TgtHightlightParticle"	"D_Target_Aura_Emitter"
+		"BloodCost"		"1"
+		"Overt"			"0"
+		"SupernaturalLvl"	"0"
+		"RecoveryTime"		"4.0"
+		"AoE"
+		{
+			"Range"		"600"
+			"Source"	"Self"
+			"Affects"	"Target"
+			"Affects_Filters"
+			{
+				"Critter"	"1"
+				"No_Self"	"1"
+			}
+			// The first of these that fits says which Hit_ block below applies.
+			"Affects_Table"
+			{
+				"Affects_Filters"	{ "Invulnerable" "1" }
+				"Default_Mapping"	{ "HitTable" "Hit_Nothing" }
+			}
+			"Affects_Table"
+			{
+				"Affects_Filters"	{ "Boss" "1" }
+				"Default_Mapping"	{ "HitTable" "Hit_Nothing" }
+			}
+			"Affects_Table"
+			{
+				"Affects_Filters"	{ "Critter" "1" }
+				"Default_Mapping"	{ "HitTable" "Hit_Critter" }
+			}
+		}
+		"Effect_Src_Instant"
+		{
+			"Particle_ThirdPerson"
+			{
+				"Entity"	"disc_particle"
+				"RateMin"	"1.0"
+				"OpacityMin"	"1.0"
+				"SizeMin"	"1.0"
+				"ParticleName"	"D_Dominate_Cast_Emitter1"
+				"AttachType"	"BoneSinglePoint"
+				"AttachName"	"Bip01 Head"
+			}
+		}
+		"Effect_Src_Hit"
+		{
+			"SoundFX" { "Sound" "Disciplines/Dominate/Dominate_Mesmerize.wav" }
+		}
+		"Hit_Nothing"
+		{
+		}
+		"Hit_Critter"
+		{
+			"AI_Schedule"	"SCHED_TROIKA_D_TRANCE"
+			"Duration"	"6-8"
+			"OnEnd"		{ "AI_Schedule" "SCHED_TROIKA_DISORIENTED" }
+		}
+	}
+	"DisciplineTgt"
+	{
+		"Name"			"Wither"
+		"InternalName"		"Example_Hexes_Wither"
+		"Discipline"		"Example_Hexes"
+		"Level"			"2"
+		"TgtHightlightParticle"	"D_Target_Aura_Emitter"
+		"BloodCost"		"2"
+		"Overt"			"0"
+		"SupernaturalLvl"	"0"
+		"RecoveryTime"		"4.0"
+		"AoE"
+		{
+			"Range"		"600"
+			"Source"	"Self"
+			"Affects"	"Target"
+			"Affects_Filters"
+			{
+				"Critter"	"1"
+				"No_Self"	"1"
+			}
+			// The first of these that fits says which Hit_ block below applies.
+			"Affects_Table"
+			{
+				"Affects_Filters"	{ "Invulnerable" "1" }
+				"Default_Mapping"	{ "HitTable" "Hit_Nothing" }
+			}
+			"Affects_Table"
+			{
+				"Affects_Filters"	{ "Boss" "1" }
+				"Default_Mapping"	{ "HitTable" "Hit_Nothing" }
+			}
+			"Affects_Table"
+			{
+				"Affects_Filters"	{ "Critter" "1" }
+				"Default_Mapping"	{ "HitTable" "Hit_Critter" }
+			}
+		}
+		"Effect_Src_Instant"
+		{
+			"Particle_ThirdPerson"
+			{
+				"Entity"	"disc_particle"
+				"RateMin"	"1.0"
+				"OpacityMin"	"1.0"
+				"SizeMin"	"1.0"
+				"ParticleName"	"D_Dominate_Cast_Emitter1"
+				"AttachType"	"BoneSinglePoint"
+				"AttachName"	"Bip01 Head"
+			}
+		}
+		"Effect_Src_Hit"
+		{
+			"SoundFX" { "Sound" "Disciplines/Thaumaturgy/Purge/Activate.wav" }
+		}
+		"Hit_Nothing"
+		{
+		}
+		"Hit_Critter"
+		{
+			"Dmg_Health"	"33%"
+		}
+	}
+}

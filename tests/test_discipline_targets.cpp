@@ -1274,3 +1274,72 @@ TEST_CASE("Discipline targets integration: a hit's own Trigger_Casting is cast b
     REQUIRE(hits.flights().size() == 1);
     CHECK(hits.flights()[0].power == "Thaumaturgy_BloodShot_Return");
 }
+
+TEST_CASE("The example mod's disciplines in a map: scripts, outputs, a hex on someone, a save") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const std::filesystem::path mod = std::filesystem::path(OPENBL_EXAMPLES_DIR) / "example_discipline";
+    vfs::GameFileSystem gfs(*dir, {mod.string()});
+    std::string text;
+    // What is queued runs in the step after.
+    const auto settle = [](sim::World& w) {
+        w.advance(0.1);
+        w.advance(0.1);
+    };
+    const auto level = [](game::Session& s) { return s.scripts().eval("G.Example_Warding").value_or("<none>"); };
+    {
+        game::Session session(gfs, {});
+        session.start("sp_tutorial_1");
+        sim::World& w = session.world();
+        sim::Player& player = *w.player();
+        sim::Character& c = *player.character();
+        c.set("Example_Warding", 2);
+        c.set("Example_Hexes", 2);
+        c.set("BloodPool", 10);
+        w.advance(0.1);
+        REQUIRE(sim::activate_discipline(c, "Example_Warding", 1) == sim::Activation::Activated);
+        settle(w);
+        CHECK(level(session) == "1");
+        sim::end_discipline(c, "Example_Warding");
+        settle(w);
+        CHECK(level(session) == "0");
+
+        if (w.find("blueblood").empty()) {
+            w.fire_input(w.find("blueblood_maker").front(), "Spawn", "", sim::kNoEntity, sim::kNoEntity);
+            w.advance(0.1);
+        }
+        REQUIRE_FALSE(w.find("blueblood").empty());
+        const sim::EntityId victim = w.find("blueblood").front();
+        const formats::Vec3 at = player.feet();
+        w.entity(victim)->place(w, {at[0] + 100.0f, at[1], at[2]}, 180.0f);
+        w.advance(0.1);
+        const formats::DisciplineTarget* wither = w.rules()->discipline_power("Example_Hexes", 2);
+        REQUIRE(wither);
+        const int blood = c.current("BloodPool");
+        std::mt19937 rng{3};
+        const sim::Character& them = *w.character(victim);
+        const int full = sim::hit_points(them);
+        CHECK(w.discipline_hits().use(w, player, *wither, victim, rng) == sim::UseOutcome::Used);
+        CHECK(full - sim::hit_points(them) == static_cast<int>(std::round(them.current("Max_Health") * 0.33f)));
+        w.advance(0.1);
+        CHECK(c.current("BloodPool") == blood - 2);
+
+        REQUIRE(sim::activate_discipline(c, "Example_Warding", 2) == sim::Activation::Activated);
+        settle(w);
+        CHECK(level(session) == "2");
+        text = session.save_game({0.0f, 0.0f}, "Warded");
+    }
+    // Loaded while it lasts: it goes on, and its end is still told.
+    game::Session session(gfs, {});
+    session.load_game(text);
+    sim::World& w = session.world();
+    CHECK(w.player()->character()->current("Active_Example_Warding") == 2);
+    settle(w);
+    CHECK(level(session) == "2");
+    sim::end_discipline(*w.player()->character(), "Example_Warding");
+    settle(w);
+    CHECK(level(session) == "0");
+}

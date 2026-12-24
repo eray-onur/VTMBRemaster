@@ -104,6 +104,10 @@ struct FeatDef {
     std::string pc_weighting, npc_weighting; // Dice-roll tables.
     int max_value = 0;
     bool disabled = false;
+    // *OpenBL's* "SheetGroup": the group of the character sheet's feats a
+    // mod's own feat is listed in (Combat, Covert, Mental or Soak); empty
+    // for the game's, which the sheet lists by itself.
+    std::string sheet_group;
     // Its Table blocks (Inspection's Inspection_Vision_Distances, ...), as
     // rules_tables.txt's.
     std::vector<RuleTable> tables;

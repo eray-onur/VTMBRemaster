@@ -1731,7 +1731,7 @@ int cmd_mods(const std::vector<std::string_view>& args) {
     const std::string_view sub = args.size() >= 2 ? args[1] : std::string_view();
     if (sub == "list") {
         for (const auto& mod : vfs::find_mods(game_dir_arg(args, 2), user_mods())) {
-            std::cout << mod_label(mod) << (mod.manifest ? "  " + mod.name : std::string()) << "\n  "
+            std::cout << mod_label(mod) << (mod.manifest ? "  " + mod.name + " (format " + mod.format + ")" : std::string()) << "\n  "
                       << mod.dir.string() << "\n";
             if (!mod.problem.empty()) {
                 std::cout << "  cannot be used: " << vfs::kModManifest << ": " << mod.problem << "\n";

@@ -1,6 +1,7 @@
 "Mod"
 {
 	"id"          "openbl.example_clan"
+	"format"      "1.0"
 	"name"        "Example: a new clan"
 	"version"     "1.0"
 	"author"      "OpenBL"

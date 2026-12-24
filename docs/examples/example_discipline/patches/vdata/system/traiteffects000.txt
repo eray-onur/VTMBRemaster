@@ -1,0 +1,34 @@
+// What Warding does at each level.
+"TraitEffectsData"
+{
+	"TraitEffectCategory[InternalName=Discipline]"
+	{
+		"+TraitEffectGroup"
+		{
+			"InternalName"	"Discipline (Example_Warding1)"
+			"TraitEffect"
+			{
+				"Trait"		"Automatic_Soak_Successes"
+				"Modifier"	"+1"
+			}
+		}
+		"+TraitEffectGroup"
+		{
+			"InternalName"	"Discipline (Example_Warding2)"
+			"TraitEffect"
+			{
+				"Trait"		"Automatic_Soak_Successes"
+				"Modifier"	"+2"
+			}
+		}
+		"+TraitEffectGroup"
+		{
+			"InternalName"	"Discipline (Example_Warding3)"
+			"TraitEffect"
+			{
+				"Trait"		"Automatic_Soak_Successes"
+				"Modifier"	"+3"
+			}
+		}
+	}
+}

@@ -1,0 +1,109 @@
+// Two disciplines after the game's own, and what is in force of the first.
+// Their internal names must be no other mod's.
+"StatData"
+{
+	"Disciplines"
+	{
+		// Used on oneself: instant, so it needs an Active_ stat (below).
+		"+Stat"
+		{
+			"Name"			"Warding"
+			"InternalName"		"Example_Warding"
+			"HelpText"		"The blood hardens against harm for a while. Nobody sees it."
+			"HelpTextH1"		"Level 1:"
+			"HelpTextH2"		"Level 2:"
+			"HelpTextH3"		"Level 3:"
+			"HelpTextL1"		"One more success on every soak for 20 seconds. Costs 1 blood."
+			"HelpTextL2"		"Two more successes on every soak for 20 seconds. Costs 1 blood."
+			"HelpTextL3"		"Three more successes on every soak for 20 seconds. Costs 1 blood."
+			"ShownInFeedback"	"1"
+			"Min"			"-1"		// -1: the character has it not, and it is not on the sheet.
+			"Max"			"3"
+			"Default"		"-1"
+			"NameMapping"		"DisciplineLevel"
+			"Snd_ActivateUI"	"Disciplines/Fortitude/Activate.wav"
+			"Snd_MaintainUI"	"Disciplines/Fortitude/Maintain.wav"
+			"Snd_DeactivateUI"	"Disciplines/Fortitude/Deactivate.wav"
+			"Is_Instant"		"1"
+			"Is_Passive"		"1"
+			"Is_Renewable"		"1"
+			// OpenBL's keys:
+			"Gfx_Orb"		"hud/disciplines/fortitude_hud"	// Without it, hud/disciplines/example_warding_hud.
+			"OnActivate"		"ExampleWarding({level})"	// Run as it is used: patches/python/vamputil.py.
+			"OnDeactivate"		"ExampleWarding(0)"		// And as it ends.
+		}
+		// Aimed at others: its powers are in disciplinetgt_example.txt.
+		"+Stat"
+		{
+			"Name"			"Hexes"
+			"InternalName"		"Example_Hexes"
+			"HelpText"		"A word that takes hold of another's mind, or of their flesh."
+			"HelpTextH1"		"Level 1: Falter"
+			"HelpTextH2"		"Level 2: Wither"
+			"HelpTextL1"		"Activation Cost: 1 Blood. The victim stands dazed for a few seconds."
+			"HelpTextL2"		"Activation Cost: 2 Blood. The victim loses a third of its health."
+			"ShownInFeedback"	"1"
+			"Min"			"-1"
+			"Max"			"2"
+			"Default"		"-1"
+			"NameMapping"		"DisciplineLevel"
+			"Snd_ActivateUI"	"Disciplines/Dominate/dominate_command_default.wav"
+			"Is_Instant"		"0"
+			"Is_Aggressive"		"1"
+			"Gfx_Orb"		"hud/disciplines/dominate_hud"
+		}
+	}
+	"ActiveDisciplines"
+	{
+		"+Stat"
+		{
+			"Name"			"Active Warding"
+			"InternalName"		"Active_Example_Warding"	// Active_ and the discipline's.
+			"Min"			"0"
+			"Max"			"Example_Warding"
+			"Default"		"0"
+			"NameMapping"		"DisciplineLevel"
+			"Durations"
+			{
+				"Initial_1"	"20"
+				"Add_1"		"20"
+				"Initial_2"	"20"
+				"Add_2"		"20"
+				"Initial_3"	"20"
+				"Add_3"		"20"
+			}
+			"IncPredependency"	"BloodPool > 0"
+			"Action"
+			{
+				"Triggers"	"Inc"
+				"Value"		">0"
+				"Stat"		"BloodPool -1"
+			}
+			"Action"
+			{
+				"Value"		"1"
+				"Effect"	"Discipline (Example_Warding1)"
+			}
+			"Action"
+			{
+				"Value"		"2"
+				"Effect"	"Discipline (Example_Warding2)"
+			}
+			"Action"
+			{
+				"Value"		"3"
+				"Effect"	"Discipline (Example_Warding3)"
+			}
+			"Action"
+			{
+				"Value"		">0"
+				"Particle"
+				{
+					"Definition"	"D_Fortitude_Aura_Emitter"
+					"Bone"		""
+					"AttachType"	"BoneTree"
+				}
+			}
+		}
+	}
+}

@@ -1735,16 +1735,26 @@ void Player::discipline_sounds(World& world) {
             }
         }
     };
+    // A mod's own discipline: its output and its script.
+    const auto added = [&](std::string_view power, bool ended) {
+        added_discipline_event(world, *this, power.starts_with("Active_") ? power.substr(7) : power, c->current(power), ended);
+    };
     for (const std::string& power : std::exchange(c->discipline_restarts, {})) {
         on_activate(power);
+        added(power, false);
     }
     // Turned on: its output, the message line's "Celerity ( 3 )"
     // (Discipline_Activated, 0x100d8cd7), its activation sound, then its
     // loop while it lasts.
     for (const std::string& power : std::exchange(c->discipline_activations, {})) {
         on_activate(power);
+        added(power, false);
         world.infobar("Discipline_Activated", discipline_feedback(*c, power, c->current(power), false));
         world.play_sound(id(), sound(power, "Snd_ActivateUI"), 1.0f, 0);
+    }
+    // Every one in force has its loop, one a save was made under too: its
+    // end is told by it.
+    for (const auto& [power, time] : c->discipline_time) {
         if (!maintain_sounds_.contains(power)) {
             Sound s;
             s.path = sound(power, "Snd_MaintainUI");
@@ -1761,6 +1771,7 @@ void Player::discipline_sounds(World& world) {
         }
         world.stop_sound(it->second);
         world.play_sound(id(), sound(it->first, "Snd_DeactivateUI"), 1.0f, 0);
+        added(it->first, true);
         // "-Celerity ( 0 )" (Discipline_Deactivated: run out, turned off or
         // ended, 0x10230910).
         world.infobar("Discipline_Deactivated", discipline_feedback(*c, it->first, c->current(it->first), true));

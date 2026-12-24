@@ -122,7 +122,7 @@ constexpr Group kAbilities[] = {{"Talents", {"Brawl", "Dodge", "Intimidation", "
 // The feats window's groups: name and the feats (internal names).
 struct FeatGroup {
     const char* title;
-    std::vector<std::pair<const char*, const char*>> feats; // Shown name, internal name.
+    std::vector<std::pair<std::string, std::string>> feats; // Shown name, internal name.
 };
 const FeatGroup kFeats[] = {
     {"Combat",
@@ -136,6 +136,7 @@ const FeatGroup kFeats[] = {
 };
 constexpr float kFeatTitles[] = {148, 251, 378, 481};
 constexpr float kFeatStep = 19.7f;
+constexpr float kFeatsBottom = 600; // The last baseline with feats of a mod's.
 
 std::string lower(std::string_view s) {
     std::string out(s);
@@ -703,8 +704,13 @@ void CharacterSheet::draw_sheet(const sim::Character& character) {
         }
     }
     current_group = 6;
+    // Two rows as the original's; a mod's disciplines can make more, closer
+    // together, above the description.
+    const std::size_t discipline_rows = (disciplines.size() + 2) / 3;
+    const float first_row = discipline_rows > 2 ? 436.0f : 441.0f;
+    const float row_step = discipline_rows > 2 ? 36.0f / static_cast<float>(discipline_rows - 1) : 27.0f;
     for (std::size_t i = 0; i < disciplines.size(); ++i) {
-        row(kColumns[i % 3], 441 + 27.0f * static_cast<float>(i / 3), disciplines[i]);
+        row(kColumns[i % 3], first_row + row_step * static_cast<float>(i / 3), disciplines[i]);
     }
 
     // The description box (empty until a stat is pointed at).
@@ -717,14 +723,37 @@ void CharacterSheet::draw_sheet(const sim::Character& character) {
     if (big) {
         ui_.text(*big, std::round(X(1117) - ui_.text_width(*big, "Feats") * 0.5f), Y(118), "Feats", kTitle);
     }
-    for (std::size_t g = 0; g < std::size(kFeats); ++g) {
-        const float ty = kFeatTitles[g];
-        ui_.text(*column, std::round(X(1117) - ui_.text_width(*column, kFeats[g].title) * 0.5f), Y(ty), kFeats[g].title,
+    // The original's places; with feats of a mod's (their "SheetGroup") the
+    // groups follow one another, closer if they must be to fit.
+    std::vector<FeatGroup> groups(std::begin(kFeats), std::end(kFeats));
+    std::size_t feat_count = 0, added_feats = 0;
+    for (FeatGroup& g : groups) {
+        for (const formats::FeatDef& f : rules.feats) {
+            if (formats::iequals(f.sheet_group, g.title) &&
+                std::none_of(g.feats.begin(), g.feats.end(),
+                             [&](const auto& has) { return formats::iequals(has.second, f.internal_name); })) {
+                g.feats.emplace_back(f.name.empty() ? f.internal_name : f.name, f.internal_name);
+                ++added_feats;
+            }
+        }
+        feat_count += g.feats.size();
+    }
+    // A group's title to its first feat is 20, and 24 from its last one to
+    // the next title.
+    const float feat_step =
+        added_feats == 0 ? kFeatStep
+                         : std::min(kFeatStep, (kFeatsBottom - kFeatTitles[0] - 20.0f * 4 - 24.0f * 3) /
+                                                   static_cast<float>(feat_count - groups.size()));
+    float next_title = kFeatTitles[0];
+    for (std::size_t g = 0; g < groups.size(); ++g) {
+        const float ty = added_feats == 0 ? kFeatTitles[g] : next_title;
+        next_title = ty + 20 + feat_step * static_cast<float>(groups[g].feats.size() - 1) + 24;
+        ui_.text(*column, std::round(X(1117) - ui_.text_width(*column, groups[g].title) * 0.5f), Y(ty), groups[g].title,
                  kTitle);
-        for (std::size_t i = 0; i < kFeats[g].feats.size(); ++i) {
-            const auto& [shown, internal] = kFeats[g].feats[i];
-            const std::string text = std::string(shown) + " ~ " + std::to_string(character.shown_trait(internal).value_or(0));
-            const float w = ui_.text_width(*label, text), baseline = ty + 20 + kFeatStep * static_cast<float>(i);
+        for (std::size_t i = 0; i < groups[g].feats.size(); ++i) {
+            const auto& [shown, internal] = groups[g].feats[i];
+            const std::string text = shown + " ~ " + std::to_string(character.shown_trait(internal).value_or(0));
+            const float w = ui_.text_width(*label, text), baseline = ty + 20 + feat_step * static_cast<float>(i);
             // Lit while a stat it is made of is pointed at (0x1017cc04).
             const bool lit = hovered_ && hovered_->kind == Described::Kind::Stat && feeds(character, internal, hovered_->name);
             ui_.text(*label, std::round(X(1117) - w * 0.5f), Y(baseline), text, lit ? kReferenced : kLabel);

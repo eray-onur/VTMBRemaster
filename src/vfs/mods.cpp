@@ -99,6 +99,21 @@ void read_manifest(ModInfo& mod, std::string_view text) {
         mod.problem = "no \"Mod\" block";
         return;
     }
+    // Its format first: what follows may be written in a later one.
+    if (const formats::KvNode* format = root->find("format"); format && !format->is_block) {
+        const std::string& f = format->value;
+        const bool numbers = !f.empty() && f.front() != '.' && f.back() != '.' && f.find("..") == std::string::npos &&
+                             std::all_of(f.begin(), f.end(), [](char c) { return (c >= '0' && c <= '9') || c == '.'; });
+        if (!numbers) {
+            mod.problem = "\"format\" \"" + f + "\" is not a version (\"" + std::string(kModFormat) + "\")";
+        } else {
+            mod.format = f;
+            if (compare_versions(f, kModFormat) > 0) {
+                mod.problem = "made for mod format " + f + ", and this OpenBL reads up to " + std::string(kModFormat) +
+                              ": it needs a newer OpenBL";
+            }
+        }
+    }
     std::string id;
     const auto known = [&](const std::string& other) {
         if (!valid_id(other) && mod.problem.empty()) {
@@ -131,7 +146,9 @@ void read_manifest(ModInfo& mod, std::string_view text) {
         }
     }
     if (id.empty()) {
-        mod.problem = "no \"id\"";
+        if (mod.problem.empty()) {
+            mod.problem = "no \"id\"";
+        }
         return;
     }
     mod.id = known(id);

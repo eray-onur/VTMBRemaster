@@ -147,7 +147,9 @@ Activation activate_discipline(Character& character, std::string_view discipline
     const formats::StatDef* def = discipline_def(rules, discipline);
     const std::string name = active_name(def ? std::string_view(def->internal_name) : discipline);
     const formats::StatDef* active = rules.stat(name);
-    if (!def || !active) {
+    // An aimed one asks nothing of an active stat: a mod's may have none.
+    const bool aimed = def && formats::vdata_field(def->fields, "Is_Instant") == "0";
+    if (!def || (!active && !aimed)) {
         return Activation::Unknown;
     }
     const int rating = character.current(def->internal_name);
@@ -157,7 +159,7 @@ Activation activate_discipline(Character& character, std::string_view discipline
     if (rating < 1 || level > rating) {
         return Activation::NotHad;
     }
-    if (formats::vdata_field(def->fields, "Is_Instant") == "0") {
+    if (aimed) {
         return Activation::Targeted;
     }
     const int now = character.current(name);
@@ -255,6 +257,12 @@ bool set_scripted_discipline(Character& character, std::string_view discipline, 
         return false;
     }
     std::string_view internal;
+    if (!original_discipline(discipline)) {
+        const formats::StatDef* added = discipline_def(character.rules(), discipline);
+        if (added && formats::vdata_field(added->fields, "Is_Instant") != "0") {
+            internal = added->internal_name;
+        }
+    }
     for (const auto& [key, stat] : kNames) {
         if (formats::iequals(key, discipline)) {
             internal = stat;
@@ -277,6 +285,38 @@ bool set_scripted_discipline(Character& character, std::string_view discipline, 
     }
     character.discipline_time.erase(name); // No end of its own.
     return true;
+}
+
+bool original_discipline(std::string_view discipline) {
+    static constexpr std::string_view kNames[] = {
+        "Animalism", "Auspex", "Blood_Healing", "Celerity", "Corpus_Vampirus", "Dementation", "Dominate",
+        "Fortitude", "Obfuscate", "Potence", "Presence", "Protean", "Thaumaturgy", "Shield_of_Faith",
+        "Divine_Vision", "Holy_Light", "Mind_Shield",
+    };
+    return std::any_of(std::begin(kNames), std::end(kNames),
+                       [&](std::string_view n) { return formats::iequals(n, discipline); });
+}
+
+void added_discipline_event(World& world, const Player& player, std::string_view discipline, int level, bool ended) {
+    const Character* c = player.character();
+    const formats::StatDef* def = c && !original_discipline(discipline) ? discipline_def(c->rules(), discipline) : nullptr;
+    if (!def) {
+        return;
+    }
+    const std::string key = ended ? "OnDeactivate" : "OnActivate";
+    for (const EntityId e : world.find_by_class("events_player")) {
+        world.entity(e)->fire_output(world, key + def->internal_name, player.id(), std::to_string(level));
+    }
+    std::string statement(formats::vdata_field(def->fields, key));
+    constexpr std::string_view kLevel = "{level}";
+    for (std::size_t at = 0; (at = statement.find(kLevel, at)) != std::string::npos;) {
+        const std::string n = std::to_string(level);
+        statement.replace(at, kLevel.size(), n);
+        at += n.size();
+    }
+    if (!statement.empty()) {
+        world.queue_script(statement, 0, {player.id(), player.id()});
+    }
 }
 
 void end_all_disciplines(Character& character) {

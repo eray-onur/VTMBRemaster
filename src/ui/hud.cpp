@@ -99,7 +99,13 @@ constexpr const char* kAreaIcons[] = {"hud/area_icons/area_icon_combat", "hud/ar
 // A discipline's orb: hud/disciplines/<name>_hud, the art of the HUD
 // script's discipline_N sprite (scripts/640_hud.txt): Blood Buff's
 // (discipline_4, Corpus Vampirus) is blood_strength, the fist and blood.
-std::string orb_material(std::string_view discipline) {
+// A mod's own may name another's art: "Gfx_Orb" (OpenBL's), a material.
+std::string orb_material(const sim::Rules& rules, std::string_view discipline) {
+    if (const formats::StatDef* d = rules.stat(discipline)) {
+        if (const auto own = formats::vdata_field(d->fields, "Gfx_Orb"); !own.empty()) {
+            return std::string(own);
+        }
+    }
     static constexpr std::pair<std::string_view, std::string_view> art[] = {
         {"Blood_Healing", "bloodheal"}, {"Corpus_Vampirus", "blood_strength"}, {"Shield_of_Faith", "shieldoffaith"},
         {"Divine_Vision", "holysight"}, {"Holy_Light", "divinelight"},          {"Mind_Shield", "mindshield"},
@@ -147,7 +153,7 @@ struct BarPart {
 
 void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fraction, UiColor tint,
               const sim::DisciplinePower* power = nullptr, BarPart above = {}, bool power_dimmed = false,
-              BarPart band = {}) {
+              BarPart band = {}, const sim::Rules* rules = nullptr) {
     const float h = ui.height();
     const float k = h * kFrameScale;
     const float x0 = right ? ui.width() - h * kTubeInset - art.tube_middle * k : h * kTubeInset - art.tube_middle * k;
@@ -183,14 +189,14 @@ void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fract
     const float emblem = 128.0f * k * kRingInside / kEmblemCircle;
     const float rx = x0 + art.ring_x * k, ry = y0 + art.ring_y * k;
     ui.image(art.emblem, {rx - emblem * 0.5f, ry - emblem * 0.5f, emblem, emblem});
-    if (power) {
+    if (power && rules) {
         // The shown discipline's orb over the emblem (additive: the
         // emblem's dark disc is its backing).
         // Not to be used now (its power recovering, or the discipline on
         // and renewable): tinted (0, 170, 200) at 125 of 255
         // (CHUDSprite::drawColorTint, client.dll 0x1004c0b7).
         const float cx = rx, orb = kOrb * k;
-        ui.image(orb_material(power->discipline),
+        ui.image(orb_material(*rules, power->discipline),
                  {cx - kOrbCircleX / 128.0f * orb, ry - kOrbCircleY / 128.0f * orb, orb, orb},
                  power_dimmed ? UiColor::rgba8(0, 170, 200, 125) : UiColor{});
     }
@@ -428,7 +434,7 @@ void Hud::draw_bars(const sim::World& world, double now) {
     // over 150, whatever the character's maximum).
     const auto power = c->shown_discipline();
     draw_bar(ui_, kBlood, true, static_cast<float>(c->current("BloodPool")) / 15.0f, tint_of(kBlood),
-             power ? &*power : nullptr, {}, power && sim::discipline_unready(world, *c, *power, allow_renewables_));
+             power ? &*power : nullptr, {}, power && sim::discipline_unready(world, *c, *power, allow_renewables_), {}, &c->rules());
     draw_time_bars(ui_, *c);
     // The area the player is in, from the map's worldspawn.
     const auto world_spawn = world.find_by_class("worldspawn");

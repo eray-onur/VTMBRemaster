@@ -1,0 +1,9 @@
+"Mod"
+{
+	"id"          "openbl.example_discipline"
+	"format"      "1.1"		// Disciplines and feats of a mod's own came with 1.1.
+	"name"        "Example: new disciplines and a feat"
+	"version"     "1.0"
+	"author"      "OpenBL"
+	"description" "Warding, a discipline used on oneself; Hexes, one aimed at others; and the Athletics feat. The Brujah have them. To copy from; see docs/MODS.md#a-new-discipline."
+}

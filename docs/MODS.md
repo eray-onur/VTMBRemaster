@@ -132,6 +132,7 @@ Whichever the file, a patch of a mod below one that brings the whole file is los
 "Mod"
 {
 	"id"          "example.clan"      // Letters, digits, '.', '_' and '-'. Never change it: saves and other mods use it.
+	"format"      "1.1"               // The mod format it is made for (below). 1.0 if not said.
 	"name"        "An Example Clan"
 	"version"     "1.2"               // Dotted numbers: 1.10 is later than 1.9.
 	"author"      "..."
@@ -148,6 +149,22 @@ Whichever the file, a patch of a mod below one that brings the whole file is los
 
 A mod without one, as those made for the original, goes by its folder's name in lower case. It has no version, so a mod that needs a certain one of it loads with a note.
 
+### The format
+
+`"format"` says which version of the mod format a mod is made for: what the manifest, the patches and OpenBL's own keys in the tables may hold. This OpenBL reads up to **1.1**.
+
+| | |
+| --- | --- |
+| 1.0 | the manifest, patches, new clans and ammunition; what a mod without the key is taken for |
+| 1.1 | `format` itself, [new disciplines](#a-new-discipline), `disciplinetgt_<name>.txt`, [new feats](#a-new-feat) |
+
+- Name the lowest version that has all the mod uses, so that it loads in as many versions of OpenBL as it can.
+- A mod made for a later format than the program reads is not loaded: the mod menu, `mods list` and the console say it needs a newer OpenBL. A program from before 1.1 does not know the key and loads the mod without what it cannot read.
+- The second number goes up when mods can do more, and older mods stay as they are. The first goes up only if something would be read differently from before; such an OpenBL is to go on reading mods of the older format in the old way.
+- It is not the mod's own `version`, and mods made for the original have none.
+
+Code: `vfs::kModFormat`.
+
 ## A new clan
 
 A clan can be added without touching the game's: [examples/example_clan](examples/example_clan) is a whole mod that does it. Copy the folder to `mods/` to play it.
@@ -159,6 +176,33 @@ A clan can be added without touching the game's: [examples/example_clan](example
 - **The sheet's help** takes its second lines from `<Clan>StatCategoryLine2` in `strings.txt`, if there is one.
 
 Scripts see the clan's number in `pc.clan`: its template's place among all of them, from 9 on for added ones. It depends on the mods played, so do not write it down in a script. The game's own dialogue has lines for its seven clans only.
+
+## A new discipline
+
+[examples/example_discipline](examples/example_discipline) adds two and gives them to the Brujah: Warding, used on oneself, and Hexes, aimed at others. Copy the folder to `mods/` to play it. How the tables' entries work is in [scripting/disciplines.md](scripting/disciplines.md).
+
+- **The discipline** is a `Stat` added by a [patch](#patches) to the `Disciplines` block of `stats.txt`, with its name, help, sounds and highest level. Its `InternalName` must be no other mod's: saves, scripts and the other tables use it. `"Default" "-1"` keeps it from everybody not given it.
+- **Used on oneself** (`"Is_Instant" "1"`): what it does is a second stat, `Active_<InternalName>`, in `ActiveDisciplines`: how long it lasts (`Durations`), what it needs and costs (`IncPredependency`, an `Action` with the trigger `Inc`), and by level its effects and particles. The effects are trait effect groups added to the `Discipline` category of `traiteffects000.txt`.
+- **Aimed at others** (`"Is_Instant" "0"`): its powers are `DisciplineTgt` blocks in a file of the mod's own, `vdata/system/disciplinetgt_<name>.txt` (OpenBL's: the original reads numbered files only). One power a level from 1 up, one after the other. Such a discipline needs no `Active_` stat.
+- **Who has it**: the `Disciplines` block of a clan's template, by a patch of its `clandoc` file or in a new clan's own. 0 lets the player buy the first dot, 1 starts with it.
+
+It is then on the character sheet, can be bought with experience up to its `Max`, and is in the HUD's list, on hotkeys and in saves like the game's own. A save loaded without the mod loses it and keeps the rest.
+
+Three keys of the discipline's stat are OpenBL's:
+
+| | |
+| --- | --- |
+| `Gfx_Orb` | the picture in the HUD's orb, a material; without it `hud/disciplines/<InternalName>_hud` |
+| `OnActivate` | a Python statement run as it is used: put on, raised or renewed by itself, or when an aimed power reaches somebody. `{level}` in it is the level |
+| `OnDeactivate` | one run as it ends |
+
+A map's `events_player` also fires `OnActivate<InternalName>` and `OnDeactivate<InternalName>`, with the level as parameter (0 at the end). Functions for the statements go in a [patch](#scripts) of `vamputil.py`, which every map's scripts import; there the game's globals are `__main__.G`. The disciplines that do something no table can say (Celerity's time, Obfuscate's cover, Protean's war form) do it in the program, so a new one gets such things only through its script.
+
+Code: `sim::added_discipline_event`, `sim::original_discipline`, `sim::Rules::load`.
+
+## A new feat
+
+A `Feat` added by a patch to `feats.txt` is worked out from the stats its `Base0`, `Base1`, ... name, and changed by trait effects. Conditions in dialogue test it by its `InternalName` (`Example_Athletics 5`), scripts with `pc.CalcFeat("Example_Athletics")`. `"SheetGroup"` (OpenBL's: `Combat`, `Covert`, `Mental` or `Soak`) lists it on the character sheet; without it the feat works but is not shown. The same example mod has one, Athletics.
 
 ## New ammunition
 

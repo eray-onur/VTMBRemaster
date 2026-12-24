@@ -409,6 +409,13 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
                 }
             }
             r.templates.insert(r.templates.end(), t.begin(), t.end());
+        } else if (file.starts_with("disciplinetgt_") &&
+                   !std::all_of(file.begin() + 14, file.end() - 4, [](char ch) { return ch >= '0' && ch <= '9'; })) {
+            // *OpenBL's:* a mod's powers in a file of its own name
+            // (disciplinetgt_<name>.txt), so that no two mods want one number.
+            std::vector<formats::DisciplineTarget> powers = formats::parse_discipline_targets(doc(path));
+            r.discipline_targets.insert(r.discipline_targets.end(), std::make_move_iterator(powers.begin()),
+                                        std::make_move_iterator(powers.end()));
         } else if (file.starts_with("quests_")) {
             auto q = formats::parse_quests(doc(path));
             for (auto& quest : q) {

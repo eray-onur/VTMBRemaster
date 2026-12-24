@@ -1,4 +1,5 @@
 #include "openbl/sim/discipline_targets.hpp"
+#include "openbl/sim/disciplines.hpp"
 
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/sim/damage.hpp"
@@ -352,6 +353,9 @@ UseOutcome DisciplineHits::use(World& world, Player& player, const formats::Disc
                 }
             }
         }
+    }
+    if (!affected.empty()) {
+        added_discipline_event(world, player, power.discipline, power.level, false); // A mod's own.
     }
     // A power cast at someone is an attack to Obfuscate's cover, at any level
     // (the caster's misc flag 0x200000, vampire.dll 0x101e35d0).

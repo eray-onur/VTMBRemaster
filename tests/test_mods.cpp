@@ -302,3 +302,28 @@ TEST_CASE("Mods: the set the menu started last") {
     vfs::write_last_set(user, "");
     CHECK_FALSE(vfs::take_last_set(user));
 }
+
+TEST_CASE("Mods: the format they are made for") {
+    Install in;
+    in.add("silent", "\"id\" \"silent\"");
+    in.add("first", "\"id\" \"first\" \"format\" \"1.0\"");
+    in.add("now", "\"id\" \"now\" \"format\" \"" + std::string(vfs::kModFormat) + "\"");
+    in.add("later", "\"format\" \"999.0\" \"id\" \"later\"");
+    in.add("later-no-id", "\"format\" \"999.0\" \"name\" \"x\"");
+    in.add("words", "\"id\" \"words\" \"format\" \"newest\"");
+    in.add("dots", "\"id\" \"dots\" \"format\" \"1..1\"");
+    CHECK(in.order({"silent", "first", "now"}) == "silent first now");
+    CHECK(has(in.error({"later"}), "999.0"));
+    CHECK(has(in.error({"later"}), "newer OpenBL"));
+    CHECK(has(in.error({"words"}), "not a version"));
+    CHECK(has(in.error({"dots"}), "not a version"));
+    for (const auto& mod : vfs::find_mods(in.root, in.user)) {
+        if (mod.id == "silent" || mod.id == "first") {
+            CHECK(mod.format == "1.0");
+            CHECK(mod.problem.empty());
+        }
+        if (mod.id == "later-no-id") { // What is wrong first of all, not the id.
+            CHECK(has(mod.problem, "newer OpenBL"));
+        }
+    }
+}

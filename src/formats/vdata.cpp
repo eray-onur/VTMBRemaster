@@ -473,6 +473,7 @@ std::vector<FeatDef> parse_feats(const KvDocument& doc) {
                 d.npc_weighting = text(f, "NPCWeighting");
                 d.max_value = number(f, "MaxValue");
                 d.disabled = flag(f, "Disabled");
+                d.sheet_group = text(f, "SheetGroup");
                 each_block(f, "Table", [&](const KvNode& t) {
                     d.tables.push_back({text(t, "Name"), text(t, "InternalName"), flag(t, "Clamping"), vdata_series(t)});
                 });

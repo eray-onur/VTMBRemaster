@@ -1,0 +1,20 @@
+// A feat of two stats, for conditions in dialogue ("Example_Athletics 5") and
+// scripts (pc.CalcFeat("Example_Athletics")). Trait effects can change it.
+"FeatData"
+{
+	"Feats"
+	{
+		"+Feat"
+		{
+			"Name"		"Athletics"
+			"InternalName"	"Example_Athletics"
+			"HelpText"	"Measures how well your character climbs, leaps and keeps going. The Dexterity and Stamina attributes both contribute to the Athletics Feat."
+			"MaxValue"	"10"
+			"Base0"		"Dexterity"
+			"Base1"		"Stamina"
+			"PCWeighting"	"Normal"
+			"NPCWeighting"	"Normal"
+			"SheetGroup"	"Covert"	// OpenBL's: where the character sheet lists it (Combat, Covert, Mental or Soak).
+		}
+	}
+}
