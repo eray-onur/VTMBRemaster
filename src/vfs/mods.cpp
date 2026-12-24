@@ -373,7 +373,8 @@ std::vector<std::string> read_mod_set(const fs::path& set_dir) {
         std::string found;
         std::error_code ec;
         for (const auto& item : fs::directory_iterator(set_dir.parent_path(), ec)) {
-            if (std::error_code each; fs::exists(item.path() / "set.txt", each)) {
+            // The named ones: "+a+b" is not to be asked for by name.
+            if (std::error_code each; valid_set_name(utf8(item.path().filename())) && fs::exists(item.path() / "set.txt", each)) {
                 found += (found.empty() ? " (found: " : ", ") + utf8(item.path().filename());
             }
         }

@@ -34,6 +34,8 @@ Bloom::Bloom(rhi::Device& device) : device_(device) {
     opaque_ = device_.create_pipeline(pd);
     pd.blend = rhi::BlendMode::Additive;
     additive_ = device_.create_pipeline(pd);
+    pd.blend = rhi::BlendMode::Premultiplied;
+    premultiplied_ = device_.create_pipeline(pd);
     rhi::PipelineDesc td = pd;
     td.vertex.spirv = openbl_tone_map_vs;
     td.pixel.spirv = openbl_tone_map_ps;
@@ -143,6 +145,21 @@ void Bloom::add_glow(rhi::CommandList& cmd, float strength) {
     if (levels_[0]) {
         pass(cmd, *additive_, levels_[0]->texture(), 4u, 0.0f, strength);
     }
+}
+
+const rhi::RenderTarget& Bloom::feeding_view() {
+    const std::uint32_t w = device_.frame_width(), h = device_.frame_height(), samples = device_.msaa();
+    if (!feeding_ || feeding_->texture().desc().width != w || feeding_->texture().desc().height != h ||
+        feeding_samples_ != samples) {
+        groups_.clear();
+        feeding_ = device_.create_render_target(w, h, samples);
+        feeding_samples_ = samples;
+    }
+    return *feeding_;
+}
+
+void Bloom::present_feeding_view(rhi::CommandList& cmd, float amount) {
+    pass(cmd, *premultiplied_, feeding_->texture(), 5u, 0.0f, std::clamp(amount, 0.0f, 1.0f));
 }
 
 } // namespace openbl::render

@@ -5,6 +5,7 @@ add_library(openbl_ui
     hotkeys_window.cpp
     main_menu.cpp
     load_dialog.cpp
+    mods_dialog.cpp
     wizard_screen.cpp
     options_dialog.cpp
     inventory.cpp

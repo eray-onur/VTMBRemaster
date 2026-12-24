@@ -28,10 +28,12 @@ public:
 
     // `skybox`: only the ropes in the 3D skybox's area, or only the rest;
     // `eye`: camera position (the strips turn to face it); `wind`: x, y and
-    // the time (render/wind.hpp; OpenBL's), zero for none.
+    // the time (render/wind.hpp; OpenBL's), zero for none. `shake`: the
+    // time while the cvar rope_shake is on (docs/RENDERING.md#ropes-and-cables),
+    // negative for none.
     void draw_opaque(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                      const std::array<float, 3>& eye, const Fog& fog, bool skybox,
-                     const std::array<float, 3>& wind = {});
+                     const std::array<float, 3>& wind = {}, float shake = -1.0f);
 
     const RopeStats& stats() const { return stats_; }
 

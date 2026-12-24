@@ -198,6 +198,10 @@ public:
     std::pair<std::string, int> disposition_of(sim::EntityId npc);
     std::size_t maps_visited() const { return maps_.size(); }
     std::size_t level_changes() const { return level_changes_; }
+    // The console's vskip_intro (vampire.dll 0x10081e00): the next level
+    // change goes to the tutorial, G.Story_State -3, in place of where it
+    // would (from character creation: the theatre, the Embrace).
+    void skip_intro() { skip_intro_ = true; }
     // Seconds played since the game started (advance()'s), kept in OpenBL's saves.
     double play_time() const { return play_time_; }
 
@@ -235,6 +239,7 @@ private:
     bool shots_loaded_ = false;
     std::optional<std::vector<formats::Disposition>> dispositions_;
     std::size_t level_changes_ = 0;
+    bool skip_intro_ = false;
     double play_time_ = 0;
     LoadedEntities loaded_;
     std::vector<std::string> mod_changes_;

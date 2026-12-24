@@ -1,0 +1,40 @@
+// What Autolevel buys, in this order: at creation, and later. It stops at
+// the first it has no point for, so creation's spends each group's own
+// (2, 1 and 0 for attributes, 3, 2 and 1 for abilities, in the clan's order).
+"LevelingTemplateList"
+{
+	"+LevelingTemplate"
+	{
+		"Name"			"Wanderer CharGen"
+		"InternalName"		"Example_Wanderer_CharGen"
+		"ClanDependency"	"Player_Example_Wanderer"
+		"Level" { "Dexterity"	"2" }
+		"Level" { "Stealth"	"1" }
+		"Level" { "Wits"	"2" }
+		"Level" { "Computer"	"1" }
+		"Level" { "Dodge"	"2" }
+		"Level" { "Stealth"	"2" }
+		"Level" { "Strength"	"2" }
+		"Level" { "Dodge"	"3" }
+	}
+	"+LevelingTemplate"
+	{
+		"Name"			"Wanderer Default"
+		"InternalName"		"Example_Wanderer_Default"
+		"ClanDependency"	"Player_Example_Wanderer"
+		"Level" { "Dexterity"	"2" }
+		"Level" { "Stealth"	"2" }
+		"Level" { "Obfuscate"	"2" }
+		"Level" { "Dodge"	"2" }
+		"Level" { "Celerity"	"2" }
+		"Level" { "Security"	"2" }
+		"Level" { "Dexterity"	"3" }
+		"Level" { "Stealth"	"3" }
+		"Level" { "Auspex"	"2" }
+		"Level" { "Wits"	"3" }
+		"Level" { "Obfuscate"	"3" }
+		"Level" { "Celerity"	"3" }
+		"Level" { "Dexterity"	"4" }
+		"Level" { "Stealth"	"4" }
+	}
+}

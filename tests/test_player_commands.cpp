@@ -2,6 +2,7 @@
 #include "openbl/formats/state_tree.hpp"
 #include "openbl/game/console.hpp"
 #include "openbl/game/player_commands.hpp"
+#include "openbl/game/view_model_cycle.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 
@@ -200,4 +201,43 @@ TEST_CASE("Console: a mod's aliases, calls in them, and cvars heard") {
     CHECK(heard == std::map<std::string, std::string>{{"sv_runscale", "1.5"}});
     c.each_cvar([&](const std::string& name, const std::string& value) { heard[name] = value; });
     CHECK(heard["developer"] == "0");
+}
+
+TEST_CASE("The weapon's animations in a list: the first passed over, twenty at most") {
+    game::ViewModelCycle cycle;
+    CHECK(cycle.list().size() == 20);
+    CHECK(cycle.next() == "ACT_VM_IDLE");
+    cycle.clear();
+    CHECK(cycle.next().empty());
+    cycle.add("ACT_VM_LOWER");
+    cycle.add("ACT_VM_PRIMARYATTACK");
+    cycle.add("ACT_VM_DRAW");
+    CHECK(cycle.next() == "ACT_VM_PRIMARYATTACK");
+    CHECK(cycle.next() == "ACT_VM_DRAW");
+    CHECK(cycle.next() == "ACT_VM_LOWER");
+    for (int i = 0; i < 30; ++i) {
+        cycle.add("ACT_VM_IDLE");
+    }
+    CHECK(cycle.list().size() == 20);
+    cycle.reset();
+    CHECK(cycle.list().front() == "ACT_VM_DRAW");
+}
+
+TEST_CASE("The player's view models: four, made when a script asks, kept in a save") {
+    const formats::BspFile bsp = map_from("{\n\"classname\" \"worldspawn\"\n}\n");
+    sim::World world(bsp);
+    world.start(true);
+    CHECK(world.view_models().empty());
+    world.make_view_models();
+    world.make_view_models();
+    REQUIRE(world.view_models().size() == 4);
+    CHECK(world.find_by_class("viewmodel") == world.view_models());
+    CHECK(world.set_model(world.view_models()[2], "models/v_hands.mdl"));
+    formats::KvNode saved;
+    world.save_state(saved);
+    sim::World back(bsp);
+    back.start(false);
+    back.load_state(saved);
+    REQUIRE(back.view_models().size() == 4);
+    CHECK(back.entity(back.view_models()[2])->value("model") == "models/v_hands.mdl");
 }

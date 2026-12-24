@@ -2,6 +2,7 @@
 #include "openbl/formats/state_tree.hpp"
 #include "openbl/game/saves.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
+#include "openbl/vfs/mod_list.hpp"
 #include "openbl/vfs/mods.hpp"
 #include "test_support.hpp"
 
@@ -219,4 +220,67 @@ TEST_CASE("Mods: saves say their mods, and which a set's list shows") {
     REQUIRE(list.size() == 2); // Its own, and the one from before the sets.
     CHECK(list[0].name != "shared/new.oblsave");
     CHECK(list[1].name != "shared/new.oblsave");
+}
+
+TEST_CASE("Mods: the menu's list") {
+    Install in;
+    in.add("a", "\"id\" \"a\" \"name\" \"A\"");
+    in.add("b", "\"id\" \"b\" \"name\" \"B\" \"needs\" { \"c\" \"\" }");
+    in.add("c", "\"id\" \"c\" \"name\" \"C\"");
+    in.add("d", "\"id\" \"d\" \"name\" \"D\" \"conflicts\" \"a\"");
+    in.add("bad", "\"name\" \"No id\"");
+    using Strings = std::vector<std::string>;
+
+    const auto playing = vfs::resolve_mods(in.root, in.user, {"c", "a"}).mods;
+    vfs::ModList list(in.root, in.user, playing);
+    REQUIRE(list.entries().size() == 5);
+    // Those played first, in their order; the rest by name.
+    CHECK(list.entries()[0].mod.id == "c");
+    CHECK(list.entries()[1].mod.id == "a");
+    CHECK(list.entries()[2].mod.id == "b");
+    CHECK(list.wanted() == Strings{"c", "a"});
+
+    // The order is the player's.
+    CHECK(list.move(1, -1) == 0);
+    CHECK(list.move(0, -1) == 0);
+    CHECK(list.wanted() == Strings{"a", "c"});
+    // What another needs is added, and said.
+    list.toggle(1);
+    list.toggle(2);
+    CHECK(list.wanted() == Strings{"a", "b"});
+    REQUIRE(list.order().mods.size() == 3);
+    CHECK(list.order().mods[1].id == "c");
+    CHECK(list.order().notes.size() == 1);
+    // Mods that cannot be played together: why not, until one is unticked.
+    std::size_t d = 0, bad = 0;
+    for (std::size_t i = 0; i < 5; ++i) {
+        if (list.entries()[i].mod.id == "d") {
+            d = i;
+        }
+        if (!list.entries()[i].mod.problem.empty()) {
+            bad = i;
+        }
+    }
+    REQUIRE(d != 0);
+    REQUIRE(bad != 0);
+    list.toggle(d);
+    CHECK(has(list.problem(), "cannot be played with"));
+    list.toggle(0);
+    CHECK(list.problem().empty());
+    list.toggle(bad);
+    CHECK_FALSE(list.entries()[bad].on);
+}
+
+TEST_CASE("Mods: the set the menu started last") {
+    TempDir tmp;
+    const auto user = tmp.path() / "user";
+    CHECK_FALSE(vfs::take_last_set(user));
+    vfs::write_last_set(user, "+a+b");
+    CHECK(vfs::take_last_set(user) == std::string("+a+b"));
+    CHECK_FALSE(vfs::take_last_set(user)); // Taken: a start that fails is not tried again.
+    vfs::write_last_set(user, "../elsewhere");
+    CHECK_FALSE(vfs::take_last_set(user));
+    vfs::write_last_set(user, "Clans");
+    vfs::write_last_set(user, "");
+    CHECK_FALSE(vfs::take_last_set(user));
 }

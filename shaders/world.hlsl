@@ -383,6 +383,10 @@ float4 ps_colour(VSOutput input, uint flags) {
         // "2 x texture" in gamma space, exactly. Fog fades it to neutral (0.5).
         return float4(lerp(base.rgb, float3(0.5, 0.5, 0.5), fog), 1.0);
     }
+    if (feeding_view(fog_color)) {
+        return float4(feeding_light(base.rgb, fog_color, fog_color.xyz - input.world, input.normal, float3(0, 0, 1)),
+                      (flags & kTranslucent) ? base.a * material_param(2).a : 1.0);
+    }
     // The normal map's texel × 2 − 1, not renormalised; its alpha masks the
     // envmap. Two-layer blends use the one normal map for both layers.
     float4 bump = float4(0.0, 0.0, 1.0, 1.0);

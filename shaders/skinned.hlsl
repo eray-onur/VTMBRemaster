@@ -346,6 +346,11 @@ float4 ps_colour(VSOutput input) {
         if (pc.flags & kShadowBuild) {
             return encode_shadow_depth(input.depth_z.x);
         }
+        if (feeding_view(shader_data[kFogStart])) {
+            return float4(feeding_light(a > 0.5 ? base.rgb : burn.rgb, shader_data[kFogStart],
+                                        shader_data[kFogStart].xyz - input.model_position, input.model_normal,
+                                        pc.model_z.xyz), 1.0);
+        }
         const float3 burnt = to_linear(a > 0.5 ? base.rgb : burn.rgb) * ((pc.flags & kUnlit) ? float3(1, 1, 1) : input.light);
         const float4 burn_fog_color = shader_data[kFogStart];
         const float burn_fog = fog_amount(input.depth_z.x, input.depth_z.y, burn_fog_color, shader_data[kFogStart + 1]);
@@ -399,6 +404,13 @@ float4 ps_colour(VSOutput input) {
             fog_m = max(fog_m, 1.0 - shader_data[pc.params_row + 2].a);
         }
         return float4(lerp(base.rgb, float3(0.5, 0.5, 0.5), fog_m), 1.0);
+    }
+    if (feeding_view(shader_data[kFogStart])) {
+        // The light's origin in the model's space here (character_renderer.cpp).
+        const float opacity = shader_data[pc.params_row + 2].a;
+        return float4(feeding_light(base.rgb, shader_data[kFogStart], shader_data[kFogStart].xyz - input.model_position,
+                                    input.model_normal, pc.model_z.xyz),
+                      (pc.flags & kTranslucent) ? base.a * opacity : ((pc.flags & kFade) ? opacity : 1.0));
     }
     float3 light = input.light;
     float4 bump = float4(0.0, 0.0, 1.0, 1.0);

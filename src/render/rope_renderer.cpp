@@ -33,6 +33,7 @@ struct PushConstants {
 
 constexpr std::uint32_t kAlphaTest = 1;
 constexpr std::uint32_t kUnlit = 2;
+constexpr std::uint32_t kShake = 4;
 
 struct Vertex {
     float position[3];
@@ -41,8 +42,10 @@ struct Vertex {
     float light[3];
     float width;
     float swing; // The wind's (OpenBL's): how far this point goes in a light one.
+    float node[2]; // Its place in nodes, plus kNodesPerRope for each rope before; the last node's.
 };
-static_assert(sizeof(Vertex) == 52);
+static_assert(sizeof(Vertex) == 60);
+constexpr std::size_t kNodesPerRope = 16; // Over the most a rope has (Subdiv 8: 10).
 
 // Texels of the base texture per unit of rope at TextureScale 1; larger
 // scales stretch the texture (the move_rope documentation on the Valve
@@ -196,6 +199,9 @@ RopeRenderer::RopeRenderer(rhi::Device& device, MaterialSystem& materials, const
                 vx.uv[1] = v;
                 vx.width = width;
                 vx.swing = swing * std::sin(3.14159265f * static_cast<float>(i) / static_cast<float>(curve.size() - 1));
+                const auto first = static_cast<float>(stats_.ropes * kNodesPerRope);
+                vx.node[0] = first + along;
+                vx.node[1] = first + static_cast<float>(nodes.size() - 1);
                 vertices.push_back(vx);
             }
             if (i > 0) {
@@ -215,7 +221,8 @@ RopeRenderer::RopeRenderer(rhi::Device& device, MaterialSystem& materials, const
                      {2, rhi::Format::RG32_Float, 24},
                      {3, rhi::Format::RGB32_Float, 32},
                      {4, rhi::Format::R32_Float, 44},
-                     {5, rhi::Format::R32_Float, 48}};
+                     {5, rhi::Format::R32_Float, 48},
+                     {6, rhi::Format::RG32_Float, 52}};
     pd.texture_count = 2; // Base, bump map.
     pd.push_constant_size = sizeof(PushConstants);
     pd.shader_data = true;
@@ -252,7 +259,7 @@ RopeRenderer::~RopeRenderer() = default;
 
 void RopeRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                                const std::array<float, 3>& eye, const Fog& fog, bool skybox,
-                               const std::array<float, 3>& wind) {
+                               const std::array<float, 3>& wind, float shake) {
     if (!vertices_) {
         return;
     }
@@ -274,11 +281,11 @@ void RopeRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<float, 16
         pc.eye[0] = eye[0];
         pc.eye[1] = eye[1];
         pc.eye[2] = eye[2];
-        pc.eye[3] = wind[2];
+        pc.eye[3] = shake >= 0.0f ? shake : wind[2];
         pc.wind[0] = wind[0];
         pc.wind[1] = wind[1];
         const RenderMaterial& m = *batch.material;
-        pc.flags = (m.alpha_test ? kAlphaTest : 0) | (m.unlit ? kUnlit : 0);
+        pc.flags = (m.alpha_test ? kAlphaTest : 0) | (m.unlit ? kUnlit : 0) | (shake >= 0.0f ? kShake : 0);
         pc.alpha_ref = m.alpha_ref;
         cmd.set_bind_group(*batch.bind_group);
         cmd.push_constants(&pc, sizeof(pc));

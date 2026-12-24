@@ -566,8 +566,16 @@ void DisciplineHits::land(World& world, const formats::DisciplineTarget& power, 
     if (!h.effect.empty() && victim && !dead(*victim)) {
         victim->add_effect(h.effect);
     }
+    // Its own Trigger_Casting: another power cast back as it lands (the
+    // block's loader reads one in any effect block, 0x101de1e9; the shipped
+    // files have them in OnEnd alone, the Unofficial Patch's "Use_Spell"
+    // plays the caster's hands).
+    const formats::DisciplineBlock* at_once = hit->block("Trigger_Casting");
     if (seconds == 0.0f || (victim && dead(*victim))) {
         begun_.push_back(h);
+        if (at_once) {
+            cast_back(world, *at_once, caster, id);
+        }
         // Over as it lands: what its end casts back goes at once.
         if (const formats::DisciplineBlock* on_end = hit->block("OnEnd")) {
             if (const formats::DisciplineBlock* casting = on_end->block("Trigger_Casting")) {
@@ -578,6 +586,9 @@ void DisciplineHits::land(World& world, const formats::DisciplineTarget& power, 
     }
     hits_.push_back(h);
     begun_.push_back(h);
+    if (at_once) {
+        cast_back(world, *at_once, caster, id);
+    }
 }
 
 void DisciplineHits::cast_back(World& world, const formats::DisciplineBlock& casting, EntityId caster, EntityId from) {

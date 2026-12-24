@@ -249,6 +249,63 @@ std::string_view clan_name(int number) {
 
 // --- Rules ------------------------------------------------------------------
 
+std::optional<int> Rules::clan_number(std::string_view clan) const {
+    if (const auto n = sim::clan_number(clan)) {
+        return n;
+    }
+    for (std::size_t i = 0; i < added_clans.size(); ++i) {
+        if (iequals(added_clans[i].name, clan)) {
+            return kFirstAddedClan + static_cast<int>(i);
+        }
+    }
+    return std::nullopt;
+}
+
+std::string_view Rules::clan_name(int number) const {
+    const int added = number - kFirstAddedClan;
+    return added >= 0 && added < static_cast<int>(added_clans.size())
+               ? std::string_view(added_clans[static_cast<std::size_t>(added)].name)
+               : sim::clan_name(number);
+}
+
+std::string Rules::clan_template(int number) const {
+    const int added = number - kFirstAddedClan;
+    return added >= 0 && added < static_cast<int>(added_clans.size())
+               ? added_clans[static_cast<std::size_t>(added)].template_name
+               : "Player_" + std::string(sim::clan_name(number));
+}
+
+std::optional<int> Rules::clan_of_template(std::string_view template_name) const {
+    for (std::size_t i = 0; i < added_clans.size(); ++i) {
+        if (iequals(added_clans[i].template_name, template_name)) {
+            return kFirstAddedClan + static_cast<int>(i);
+        }
+    }
+    return template_name.size() > 7 && iequals(template_name.substr(0, 7), "Player_")
+               ? sim::clan_number(template_name.substr(7))
+               : std::nullopt;
+}
+
+std::string Rules::clan_effect(int number) const {
+    const int added = number - kFirstAddedClan;
+    return added >= 0 && added < static_cast<int>(added_clans.size())
+               ? added_clans[static_cast<std::size_t>(added)].effect
+               : "Clan (" + std::string(sim::clan_name(number)) + ")";
+}
+
+std::vector<int> Rules::playable_clans() const {
+    std::vector<int> out;
+    for (int n = 2; n < kFirstAddedClan; ++n) { // Player_Brujah to Player_Ventrue (client.dll 0x10176ab9).
+        out.push_back(n);
+    }
+    for (std::size_t i = 0; i < added_clans.size(); ++i) {
+        if (added_clans[i].playable) {
+            out.push_back(kFirstAddedClan + static_cast<int>(i));
+        }
+    }
+    return out;
+}
+
 Rules Rules::load(const vfs::GameFileSystem& files) {
     auto text = [&](const std::string& path) {
         const auto data = files.read(path);
@@ -304,6 +361,7 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
         r.discipline_targets.insert(r.discipline_targets.end(), std::make_move_iterator(powers.begin()),
                                     std::make_move_iterator(powers.end()));
     }
+    int clan_templates = 0; // Read so far.
     for (const std::string& path : files.list_files()) {
         if (path.starts_with("vdata/items/") && path.ends_with(".txt")) {
             r.item_names.insert(path.substr(12, path.size() - 16));
@@ -340,6 +398,16 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
         const std::string_view file = std::string_view(path).substr(13);
         if (file.starts_with("clandoc") || file.starts_with("npctemplate")) {
             auto t = formats::parse_char_templates(doc(path));
+            if (file.starts_with("clandoc")) {
+                // (list_files is sorted: clandoc000.txt, then any others.)
+                for (const formats::CharTemplate& c : t) {
+                    if (clan_templates++ >= Rules::kFirstAddedClan) {
+                        r.added_clans.push_back({c.template_name, std::string(formats::vdata_field(c.general, "Clan")),
+                                                 std::string(formats::vdata_field(c.general, "ClanEffect")),
+                                                 formats::vdata_field(c.general, "Playable") == "1"});
+                    }
+                }
+            }
             r.templates.insert(r.templates.end(), t.begin(), t.end());
         } else if (file.starts_with("quests_")) {
             auto q = formats::parse_quests(doc(path));
@@ -432,6 +500,15 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
         for (const auto& [type, cvar] : kAmmo) {
             const auto it = cvars.find(cvar);
             r.ammo_caps[std::string(type)] = it == cvars.end() ? 0 : it->second;
+        }
+        // A mod's ammunition (an Ammo_Type the original has not): capped by
+        // the cvar sk_max_ and its name.
+        for (const auto& [name, def] : r.item_defs) {
+            if (!def.ammo_type.empty() && !r.ammo_caps.contains(def.ammo_type)) {
+                if (const auto it = cvars.find("sk_max_" + def.ammo_type); it != cvars.end()) {
+                    r.ammo_caps[def.ammo_type] = it->second;
+                }
+            }
         }
     }
     return r;
@@ -608,6 +685,9 @@ void Character::save_state(formats::KvNode& out) const {
         formats::add_value(stats, std::string(name), std::to_string(v.base) + " " + std::to_string(v.current));
     }
     formats::add_value(out, "name", player_name);
+    if (current("Clan") >= Rules::kFirstAddedClan) {
+        formats::add_value(out, "clan", clan_template()); // Its number is by the mods played.
+    }
     if (history_ >= 0) {
         formats::add_number(out, "history", history_);
     }
@@ -692,6 +772,9 @@ void Character::load_state(const formats::KvNode& in) {
         }
     }
     player_name = std::string(formats::value_of(in, "name"));
+    if (const std::string_view clan = formats::value_of(in, "clan"); !clan.empty()) {
+        set("Clan", rules_->clan_of_template(clan).value_or(0)); // None, without its mod.
+    }
     history_ = formats::value_of(in, "history").empty() ? -1 : static_cast<int>(formats::number_of(in, "history"));
     money = static_cast<int>(formats::number_of(in, "money"));
     experience_hundredths = static_cast<int>(formats::number_of(in, "experience_hundredths"));
@@ -898,12 +981,13 @@ Character Character::from_template(const Rules& rules, std::string_view template
             }
         }
     }
-    if (const auto clan = clan_number(formats::vdata_field(t.general, "Clan"))) {
+    const auto own = rules.clan_of_template(template_name);
+    if (const auto clan = own ? own : rules.clan_number(formats::vdata_field(t.general, "Clan"))) {
         c.set("Clan", *clan);
         // The clan's trait effects ("Clan (Nosferatu)": Appearance capped,
         // more blood from rats; "Clan (Ventrue)": none from rats; the
         // Tremere's physical caps, the Malkavian's Inspection).
-        const std::string group = "Clan (" + std::string(clan_name(*clan)) + ")";
+        const std::string group = rules.clan_effect(*clan);
         if (rules.trait_effect(group)) {
             c.add_effect(group);
         }
@@ -1245,7 +1329,7 @@ bool Character::history_allowed(int index) const {
     if (!kindred || !iequals(scope.substr(0, 7), "Kindred")) {
         return false;
     }
-    const std::string_view clan = clan_name(current("Clan"));
+    const std::string_view clan = rules_->clan_name(current("Clan"));
     std::string_view list = scope.substr(open + 1, close - open - 1);
     while (!list.empty()) {
         const auto comma = std::min(list.find(','), list.size());
@@ -1269,12 +1353,12 @@ void Character::change_clan(std::string_view template_name) {
     const Character next = from_template(*rules_, template_name, gender);
     std::optional<Character> last;
     try {
-        last = from_template(*rules_, "Player_" + std::string(clan_name(current("Clan"))), gender);
+        last = from_template(*rules_, clan_template(), gender);
     } catch (const std::invalid_argument&) {
         // No template of the clan it is of: nothing of one to take off.
     }
     set_history(-1);
-    const auto clan_group = [](int clan) { return "Clan (" + std::string(clan_name(clan)) + ")"; };
+    const auto clan_group = [&](int clan) { return rules_->clan_effect(clan); };
     remove_effect(clan_group(current("Clan")));
     for (const auto& category : rules_->stats) {
         const bool disciplines = iequals(category.key, "Disciplines");

@@ -71,6 +71,11 @@ public:
     // Another clan or gender, from the start.
     void set_template(std::string template_name, int gender);
 
+    // A history (its place in Rules::histories; -1: none), from the start:
+    // some change what the points are (their Attrib_Order). Another clan or
+    // gender forgets it.
+    void set_history(int index);
+
     // The sheet's Turn AutoLevel On and Off in creation (client.dll
     // 0x10181b80, 0x10181bf0): only noted while creating (the dialog's
     // +0xed0), the clan's Default_AutoLevel_Template as it is then, or -1;

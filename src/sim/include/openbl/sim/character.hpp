@@ -185,6 +185,28 @@ struct Rules {
     // A gun's (its Ammo_Type's); 0 for one whose ammunition is not known.
     int ammo_cap(std::string_view gun) const;
 
+    // The clans past the original's nine: a clan's number is its template's
+    // place in the clandoc files (Clear 0, Human 1, Player_Brujah 2 ...
+    // Player_Ventrue 8), so these are the templates from the tenth on:
+    // vanilla's Leopold1 to 3, the Unofficial Patch's hunters in their
+    // places (its scripts know 9, 10 and 11), a mod's own
+    // (docs/MODS.md#a-new-clan). Saves keep them by their template's name.
+    static constexpr int kFirstAddedClan = 9;
+    struct AddedClan {
+        std::string template_name, name, effect; // "Player_Caitiff", its Clan, its ClanEffect.
+        bool playable = false; // Its General "Playable" 1 (OpenBL's): character creation lists it.
+    };
+    std::vector<AddedClan> added_clans;
+    std::optional<int> clan_number(std::string_view clan) const;
+    std::string_view clan_name(int number) const;
+    // The template of a clan, and the clan whose template it is.
+    std::string clan_template(int number) const;
+    std::optional<int> clan_of_template(std::string_view template_name) const;
+    // Its trait effects' group ("Clan (Nosferatu)").
+    std::string clan_effect(int number) const;
+    // Those a player can choose, in the order creation lists them.
+    std::vector<int> playable_clans() const;
+
     // Reads the rules from the game's vdata/system files and vdata/items.
     static Rules load(const vfs::GameFileSystem& files);
 
@@ -226,8 +248,9 @@ struct DisciplinePower {
     std::string name;       // "Nightwisp Ravens".
 };
 
-// The original's numbers for clans, as scripts (vamputil.IsClan) and saves use
-// them. Templates and OpenBL name clans by string.
+// The original's numbers for its clans, as scripts (vamputil.IsClan) and saves
+// use them. Templates and OpenBL name clans by string. Those of mods are
+// known to Rules::clan_number and clan_name alone.
 std::optional<int> clan_number(std::string_view clan);
 std::string_view clan_name(int number);
 
@@ -559,6 +582,10 @@ public:
     std::vector<std::string> stat_functions;
 
     const Rules& rules() const { return *rules_; }
+    // Its clan's name ("Brujah"; "None"), a mod's as well, and the player
+    // template of that clan ("Player_Brujah").
+    std::string clan() const { return std::string(rules_->clan_name(current("Clan"))); }
+    std::string clan_template() const { return rules_->clan_template(current("Clan")); }
 
     // OpenBL's own saves: every stat's base and current value, money,
     // quests, items, ammunition, the awards paid and the experience waiting.

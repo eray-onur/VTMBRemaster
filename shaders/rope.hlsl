@@ -18,6 +18,7 @@ struct PushConstants {
 
 static const uint kAlphaTest = 1;
 static const uint kUnlit = 2;
+static const uint kShake = 4; // rope_shake: eye.w is the time.
 
 // The fog (2 elements; see color.hlsli).
 [[vk::binding(0, 1)]] StructuredBuffer<float4> fog_data;
@@ -29,6 +30,7 @@ struct VSInput {
     [[vk::location(3)]] float3 light : COLOR0;      // Encoded light, already clamped.
     [[vk::location(4)]] float width : TEXCOORD1;
     [[vk::location(5)]] float swing : TEXCOORD2; // How far this point swings in a light wind, units.
+    [[vk::location(6)]] float2 node : TEXCOORD3; // Its place in nodes along the rope, plus 16 for each rope before; the last node's.
 };
 
 struct VSOutput {
@@ -38,12 +40,30 @@ struct VSOutput {
     [[vk::location(2)]] float2 depth_z : TEXCOORD1; // View depth, world z (for fog).
 };
 
+// How far a node is thrown (rope_shake 1): anew 25 times a second, kShakeReach
+// units each way at most; the ends are held.
+static const float kShakeReach = 7.0;
+float3 node_shake(float node, float last, float time) {
+    if (node >= last || fmod(node, 16.0) < 0.5) {
+        return 0.0;
+    }
+    const float frame = floor(time * 25.0);
+    const float3 a = frac(sin(float3(node, node + 0.37, node + 0.71) * 12.9898 + fmod(frame, 1024.0) * 7.233) * 43758.5453);
+    const float3 b = frac(sin(float3(node, node + 0.37, node + 0.71) * 12.9898 + fmod(frame + 1.0, 1024.0) * 7.233) * 43758.5453);
+    return (lerp(a, b, frac(time * 25.0)) * 2.0 - 1.0) * kShakeReach;
+}
+
 VSOutput vs_main(VSInput input) {
     const float3 t = normalize(input.tangent);
     // Swung across itself, its ends held; a little up as it goes.
     const float2 push = wind_push(input.position.xy, float3(pc.wind, pc.eye.w)) * input.swing;
     const float2 across = push - t.xy * dot(push, t.xy);
     input.position += float3(across, dot(across, across) * 0.02);
+    if (pc.flags & kShake) {
+        const float node = floor(input.node.x);
+        const float along = smoothstep(0.0, 1.0, input.node.x - node);
+        input.position += lerp(node_shake(node, input.node.y, pc.eye.w), node_shake(node + 1.0, input.node.y, pc.eye.w), along);
+    }
     float3 side = cross(t, pc.eye.xyz - input.position);
     if (dot(side, side) < 1e-6) { // Looking straight along the rope.
         side = cross(t, abs(t.z) < 0.9 ? float3(0, 0, 1) : float3(1, 0, 0));

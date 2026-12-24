@@ -47,6 +47,12 @@ public:
     // Reset Stats, Accept and Cancel end it. Null: the game's sheet.
     sim::Creation* creation = nullptr;
     bool typing_name = false; // The name field has the keyboard.
+    // The cvar vchar_edit_histories: creation's Base tab has a history to
+    // choose, and the Info tab tells of it (as the Unofficial Patch plays).
+    bool edit_histories = false;
+    // The cvar vchar_skip_intro, once there is a saved game: creation's
+    // sheet offers to skip the intro (client.dll 0x1017f340), ticked or not.
+    std::optional<bool> skip_intro;
     // In the game: experience spent on the player's character
     // (docs/UI.md#spending-experience), the bubbles raising stats it can pay
     // for until Accept or Cancel. Null: the sheet only shows the character.
@@ -156,7 +162,13 @@ private:
     std::optional<Hovered> hovered_;
     // A feat (internal name) made of the stat (its Base0, Base1).
     bool feeds(const sim::Character& character, std::string_view feat, std::string_view stat) const;
-    std::optional<int> open_list_; // The Base tab's open drop-down: 0 clan, 1 gender.
+    std::optional<int> open_list_; // The Base tab's open drop-down: 0 clan, 1 gender, 2 history.
+    struct Choice {
+        std::string name, shown; // A clan's name is its template's.
+        int value = 0; // The stat's, or the history's place (-1: none).
+    };
+    std::vector<Choice> list_choices(int list, const sim::Character& character) const;
+    float list_top(int list) const;
     // The quest log's boxes (Active, Completed, Failed): the first line
     // shown, and whether lines are left below the box.
     std::array<int, 3> quest_scroll_{};

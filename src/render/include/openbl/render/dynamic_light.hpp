@@ -51,6 +51,10 @@ constexpr int kProjectileLightKey = 0x20000000;
 // spot's, minus that, 0x100ae232): OpenBL's, its entity id times two plus
 // this, and one more for the spot.
 constexpr int kLightDynamicKey = 0x08000000;
+// OpenBL's: the light in a held torch (the cvar torchlight_enable), its
+// holder's number plus this; the player's (vamplight_enabled).
+constexpr int kTorchLightKey = 0x04000000;
+constexpr int kVampireLightKey = 0x03000000;
 
 // Packs the lights for a shader (unused slots: radius 0), positions made
 // relative to `origin` and turned by the rows of `rotation` (world to model

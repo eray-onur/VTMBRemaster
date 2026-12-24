@@ -1178,6 +1178,10 @@ bool Session::change_level() {
     if (!change) {
         return false;
     }
+    if (std::exchange(skip_intro_, false)) {
+        scripts().exec("__main__.G.Story_State=-3");
+        change = sim::LevelChange{"sp_tutorial_1", "tutorial", {}};
+    }
     dialogue_.reset();
     talker_ = sim::kNoEntity; // (Its id means nothing in the next map.)
     sim::World& from = *current_->world;

@@ -1,0 +1,8 @@
+"Mod"
+{
+	"id"          "openbl.example_clan"
+	"name"        "Example: a new clan"
+	"version"     "1.0"
+	"author"      "OpenBL"
+	"description" "The Wanderer, a clan added beside the seven: its template, its bonus and penalty, its automatic levels and its place in the questions of character creation. To copy from; see docs/MODS.md#a-new-clan."
+}

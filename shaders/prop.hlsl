@@ -165,9 +165,10 @@ VSOutput vs_main(VSInput input) {
     output.depth_z = float2(output.position.w, dot(pc.model_z, float4(input.position, 1.0)));
     output.world = float3(0, 0, 0);
     output.world_normal = float3(0, 0, 1);
-    if (pc.flags & kEnvmap) {
+    // (kLights: the instance has a block, so its rows.)
+    if ((pc.flags & kEnvmap) || ((pc.flags & kLights) && feeding_view(material_params[0]))) {
         const float3x4 m = model_to_world();
-        output.world = mul(m, float4(input.position, 1.0));
+        output.world =mul(m, float4(input.position, 1.0));
         output.world_normal = mul(m, float4(input.normal, 0.0));
     }
     output.model_normal = input.normal;
@@ -204,6 +205,12 @@ float4 ps_colour(VSOutput input) {
         const float fog = fog_amount(input.depth_z.x, input.depth_z.y, material_params[0], material_params[1]);
         const float fade = 1.0 - (float)(pc.flags >> kFadeShift) / 255.0;
         return float4(lerp(base.rgb, float3(0.5, 0.5, 0.5), max(fog, 1.0 - fade)), 1.0);
+    }
+    if (feeding_view(material_params[0])) {
+        const float shown = 1.0 - (float)(pc.flags >> kFadeShift) / 255.0;
+        return float4(feeding_light(base.rgb, material_params[0], material_params[0].xyz - input.world,
+                                    input.world_normal, float3(0, 0, 1)),
+                      ((pc.flags & kTranslucent) ? base.a * material_param(2).a : 1.0) * shown);
     }
     float3 light = input.light;
     float4 bump = float4(0.0, 0.0, 1.0, 1.0);

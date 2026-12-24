@@ -992,6 +992,10 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
         (settings.visibility && !settings.visibility->object(inst.leaves, inst.mins, inst.maxs))) {
         return;
     }
+    if (settings.fog.feeding != Fog::Feeding::None && inst.entity >= 0 &&
+        inst.maxs[2] > settings.fog.feeding_feet + Fog::kFeedingHeight + Fog::kFeedingRise) {
+        return; // (The static props are the world's: they stay.)
+    }
     const bool fading = inst.alpha < 1.0f;
     if (fading && !translucent) {
         return; // Drawn whole with the translucent things.

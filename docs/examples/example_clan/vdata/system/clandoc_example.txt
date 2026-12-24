@@ -1,0 +1,104 @@
+// A clan of its own file: every clandoc*.txt is read, so the game's
+// clandoc000.txt stays as it is. Its template and Clan names must be no
+// other mod's: saves keep the clan by its TemplateName.
+
+ClanDataTables
+{
+	ClanData
+	{
+		Text
+		{
+			"TemplateName"			"Player_Example_Wanderer"
+			"Name"				"Wanderer"
+			"Description"			"Wanderers were left by their sires on the night they were made. Nobody taught them the ways of a clan, so they learned to stay out of sight and to outrun what sees them. They receive a +1 to their Sneaking feat, but with nobody to teach them restraint they are penalized with a -1 to all frenzy checks."
+			"ShortDescription"		"Gains +1 to Sneaking."
+			"ShortPenaltyDescription"	"-1 on all Frenzy checks."
+		}
+
+		General
+		{
+			"Clan"			"Wanderer"
+			"Playable"		"1"	// OpenBL's: character creation lists it.
+			// Bodies and hands: the game's own here.
+			"M_Body0"		"models/character/pc/male/brujah/armor0/brujah_male_armor_0.mdl"
+			"M_Body1"		"models/character/pc/male/brujah/armor1/brujah_male_armor_1.mdl"
+			"M_Body2"		"models/character/pc/male/brujah/armor2/brujah_male_armor_2.mdl"
+			"M_Body3"		"models/character/pc/male/brujah/armor3/brujah_male_armor_3.mdl"
+			"M_Body4"		"models/character/pc/male/brujah/armor3/brujah_male_armor_3.mdl"
+			"M_Body5"		"models/character/pc/male/brujah/armor3/brujah_male_armor_3.mdl"
+			"F_Body0"		"models/character/pc/female/brujah/armor0/brujah_female_armor_0.mdl"
+			"F_Body1"		"models/character/pc/female/brujah/armor1/brujah_female_armor_1.mdl"
+			"F_Body2"		"models/character/pc/female/brujah/armor2/brujah_female_armor_2.mdl"
+			"F_Body3"		"models/character/pc/female/brujah/armor3/brujah_female_armor_3.mdl"
+			"F_Body4"		"models/character/pc/female/brujah/armor3/brujah_female_armor_3.mdl"
+			"F_Body5"		"models/character/pc/female/brujah/armor3/brujah_female_armor_3.mdl"
+			"M_Hands"		"models/hands/male/shared/v_shared_male_hands.mdl"
+			"F_Hands"		"models/hands/female/shared/v_shared_female_hands.mdl"
+			"Gender"		"Male, Female"
+			"ClanEffect"		"Clan (Wanderer)"	// In the patch of traiteffects000.txt.
+			"FrenzyEffect"		"Frenzy(Kindred)"
+			"Kindred"		"1"
+			"ClanIcon"		"cm_clan_symbol_brujah"
+			"Is_BlueBlood"		"0"
+			"SoundGroup"		""
+		}
+
+		Attributes
+		{
+			"Attrib_Order"		"Physical_Mental_Social"
+			"Strength"		"1"
+			"Dexterity"		"1"
+			"Stamina"		"1"
+			"Charisma"		"1"
+			"Manipulation"		"1"
+			"Appearance"		"1"
+			"Perception"		"1"
+			"Intelligence"		"1"
+			"Wits"			"1"
+
+			"BloodPool"		"8"
+			"FaithPoints"		"0"
+			"Generation"		"10"
+			"Starting_Equipment"	"Player_Kindred"
+			"Excluded_Equipment"	"Default"
+			"Experience"		"0"
+
+			// In the patch of levelingtemplate_000.txt.
+			"CharGen_AutoLevel_Template"	"Example_Wanderer_CharGen"
+			"Default_AutoLevel_Template"	"Example_Wanderer_Default"
+		}
+
+		Abilities
+		{
+			"Ability_Order"		"Talents_Skills_Knowledges"
+			"Brawl"			"0"
+			"Dodge"			"0"
+			"Intimidation"		"0"
+			"Subterfuge"		"0"
+			"Firearms"		"0"
+			"Melee"			"0"
+			"Security"		"0"
+			"Stealth"		"0"
+			"Computer"		"0"
+			"Finance"		"0"
+			"Investigation"		"0"
+			"Academics"		"0"
+		}
+
+		Disciplines
+		{
+			"Corpus_Vampirus"	"1"
+			"Auspex"		"1"
+			"Celerity"		"1"
+			"Obfuscate"		"1"
+		}
+
+		Reactions
+		{
+			To
+			{
+				"None"			"0"
+			}
+		}
+	}
+}

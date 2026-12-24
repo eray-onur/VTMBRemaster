@@ -31,8 +31,7 @@ formats::CharTemplate template_of(const World& world, EntityId id) {
     }
     if (const Player* p = world.player(); p && p->id() == id) {
         const Character* c = p->character();
-        return c ? formats::resolve_char_template(rules->templates,
-                                                  "Player_" + std::string(clan_name(c->current("Clan"))))
+        return c ? formats::resolve_char_template(rules->templates, c->clan_template())
                  : formats::CharTemplate{};
     }
     const std::string name(e->value("stattemplate"));

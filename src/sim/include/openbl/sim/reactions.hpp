@@ -109,7 +109,20 @@ public:
     // A static act placed (its id given here); those not yet over.
     void add_static_act(StaticAct act);
     const std::vector<StaticAct>& static_acts() const { return static_acts_; }
+    // The NPCs the player's looks scared (AddScaredNPC, 0x1017fd60), each
+    // kept `scared_seconds` from its last fright. Once more than
+    // `scared_count` are on the list, the one longest there witnesses a
+    // Masquerade violation and the list is cleared.
+    struct Scared {
+        EntityId npc = kNoEntity;
+        double at = 0;
+    };
+    int scared_count = 3;        // scarednpc_count
+    double scared_seconds = 180; // scarednpc_time
+    void add_scared(EntityId npc, double now);
+    const std::vector<Scared>& scared() const { return scared_; }
     void reset() {
+        scared_.clear();
         witnesses_.clear();
         pending_.clear();
         static_acts_.clear();
@@ -118,12 +131,17 @@ public:
 
 private:
     void sense(World& world);
+    // `face`: over the player's looks alone (a Nosferatu's), which an NPC
+    // that only flees is scared by (add_scared) rather than a violation.
     void react(World& world, EntityId npc, Witness& w, bool supernatural, int level, const formats::Vec3& where,
-               int flee, int attack);
+               int flee, int attack, bool face = false);
+    // The player's think (0x10169c6e): one scared too many is a violation.
+    void check_scared(World& world);
 
     std::map<EntityId, Witness> witnesses_;
     std::vector<Reaction> pending_;
     std::vector<StaticAct> static_acts_;
+    std::vector<Scared> scared_;
     std::uint32_t next_static_ = 1;
     std::function<bool(EntityId)> busy_;
     double accumulated_ = 0;

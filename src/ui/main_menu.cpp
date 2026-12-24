@@ -11,22 +11,24 @@ namespace {
 // "VMainMenu_<name>" in the localization).
 constexpr const char* kNames[] = {"BTN_NEWGAME", "BTN_LOADGAME", "BTN_RELOAD",   "BTN_SAVEGAME",
                                   "BTN_OPTIONS", "BTN_MULTIPLAYER", "BTN_MANUAL", "BTN_TUTORIAL",
-                                  "BTN_VIEWINTRO", "BTN_MAINMENU", "BTN_QUIT",   "BTN_CONTINUE"};
+                                  "BTN_VIEWINTRO", "BTN_MAINMENU", "BTN_QUIT",   "BTN_CONTINUE", "BTN_MODS"};
 // The English fallbacks client.dll keeps beside them.
 constexpr const char* kFallbacks[] = {"New Game",   "Load Game",   "Reload",       "Save Game",
                                       "Options",    "Multiplayer", "Online Manual", "Play Tutorial",
-                                      "View Intro", "Main Menu",   "Quit",         "Continue"};
+                                      "View Intro", "Main Menu",   "Quit",         "Continue",
+                                      "Mods"};
 
 // The buttons' text: dark red, three quarters opaque (CVMainMenu's 168 0 0 192).
 const render::UiColor kText = render::UiColor::rgba8(168, 0, 0, 192);
 
 } // namespace
 
-std::vector<MainMenu::Button> MainMenu::buttons(Mode mode) {
+std::vector<MainMenu::Button> MainMenu::buttons(Mode mode, bool mods) {
     using B = Button;
     switch (mode) {
     case Mode::Start:
-        return {B::NewGame, B::LoadGame, B::Options, B::Quit};
+        return mods ? std::vector<B>{B::NewGame, B::LoadGame, B::Mods, B::Options, B::Quit}
+                    : std::vector<B>{B::NewGame, B::LoadGame, B::Options, B::Quit};
     case Mode::InGame:
         return {B::Continue, B::Reload, B::LoadGame, B::SaveGame, B::Options, B::MainMenu};
     case Mode::NoSave:
@@ -57,7 +59,7 @@ std::vector<MainMenu::Placed> MainMenu::layout() const {
     const render::UiFont* font = ui_.font("MainMenu");
     std::vector<Placed> out;
     float widest = 0, tallest = font ? font->ascent() + font->descent() : 0;
-    for (const Button b : buttons(mode_)) {
+    for (const Button b : buttons(mode_, mods_)) {
         Placed p{b, label(b), {}, {}};
         widest = std::max(widest, font ? ui_.text_width(*font, p.label) : 0.0f);
         out.push_back(std::move(p));

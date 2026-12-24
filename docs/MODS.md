@@ -18,6 +18,8 @@ VTMBRemastered_Viewer --mod-set "My game" --mod a --mod b             # makes th
 VTMBRemastered_Viewer --mod-set "My game"                             # plays it
 ```
 
+<a id="menu"></a>**From the menu.** With a mod in either place, the main menu has a Mods button: tick the mods, put them in order, name the set if it is to have a name, and click Play. The program starts again with them, and plays the same ones at every plain start until the menu says otherwise. Play with nothing ticked, or `--no-mods` for one run, is the game alone. If mods end the program before its menu shows, the next plain start leaves them out. Code: `vfs::ModList`, `ui::ModsDialog`.
+
 `--mod` takes a mod's id, its folder's name (either case) or a full path.
 
 **Sets.** Each set of mods has saves and settings of its own, in `modsets/<name>/` in the user folder, with its list of mods in `set.txt`. Without `--mod-set`, the same mods in the same order share a folder named after them (`+a+b`). A set starts with the settings of the game without mods. To add a mod to a game under way, name the set: its saves stay with it. Screenshots all go to the user folder's `screenshots/`.
@@ -109,3 +111,32 @@ Patches are OpenBL's: the original ignores the `patches/` folder.
 ```
 
 A mod without one, as those made for the original, goes by its folder's name in lower case. It has no version, so a mod that needs a certain one of it loads with a note.
+
+## A new clan
+
+A clan can be added without touching the game's: [examples/example_clan](examples/example_clan) is a whole mod that does it. Copy the folder to `mods/` to play it.
+
+- **The clan** is a `ClanData` template in a file of its own, `vdata/system/clandoc_<name>.txt`; every `clandoc*.txt` is read. `"Playable" "1"` in its `General` block (OpenBL's) offers it at character creation. Give `TemplateName` and `Clan` names no other mod has. Saves keep the clan by its `TemplateName`; loaded without the mod, the character has none.
+- **Its bonus and penalty** are the trait effect group its `ClanEffect` names, added by a [patch](#patches) of `traiteffects000.txt`.
+- **Autolevel** buys from the two templates it names, added to `levelingtemplate_000.txt`.
+- **The questions** of character creation lead to it by a `ClanNode` in `charcreatewizard.txt`, with a `Popup` in each of the three help groups for its texts.
+- **The sheet's help** takes its second lines from `<Clan>StatCategoryLine2` in `strings.txt`, if there is one.
+
+Scripts see the clan's number in `pc.clan`: its template's place among all of them, from 9 on for added ones. It depends on the mods played, so do not write it down in a script. The game's own dialogue has lines for its seven clans only.
+
+## New ammunition
+
+A weapon's `Ammo_Type` may be a name the game has not. The most of it the player carries is the cvar `sk_max_<Ammo_Type>` in `cfg/skill1.cfg`.
+
+## The community loader's plugins
+
+The mods' own code for the original's program does not run in OpenBL. What the plugins that come with the Unofficial Patch are for:
+
+| Plugin | In OpenBL |
+| --- | --- |
+| `console-pause-fix`, `subtitle-pause-fix`, `cutscene-subtitle-background-fix`, `uhd-list-fix`, `model-loader-fix`, and `loader.ini`'s memory, path, history, LOD, refresh rate, focus and widescreen fixes | not needed: faults of the original's program |
+| `history-stat-reset-fix` | creation starts the character over at each change of history, clan or sex |
+| `container-stack-fix` | see [scripting/containers.md](scripting/containers.md) |
+| `vtmb-tweaks`: `bStackableWeapons`, `bEnableAltF4`, `bFixDoorsAtHighFPS` | `is_stackable` counts for weapons too; Alt+F4 quits; doors do not depend on the frame rate |
+| `vtmb-tweaks`: `bNoCorpseDespawn`, `bNoTracers`, `bNPCsDropAllWeapons`, `bNoDoorAutoClose`, `bNonSolidRagdolls` | not offered: they change the game |
+| `griffith-frenzy-werewolf-fix`, `protean-improved` | not offered: they change the game |

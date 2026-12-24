@@ -808,6 +808,12 @@ public:
     // Only by targetname, or only by classname (as scripts look them up).
     std::vector<EntityId> find_by_name(std::string_view name) const;
     std::vector<EntityId> find_by_class(std::string_view classname) const;
+    // The player's four "viewmodel" entities (CreateViewModel, vampire.dll
+    // 0x1015d6d0). Scripts set the models of the third, the weapon in first
+    // person, and the fourth, its hands. Made when a script first asks for
+    // them (OpenBL's); none before.
+    void make_view_models();
+    const std::vector<EntityId>& view_models() const { return view_models_; }
 
     // Creates an entity once the map runs (scripts' CreateEntityNoSpawn): of
     // the class `pairs` names, not yet spawned. spawn() then spawns and
@@ -1521,6 +1527,7 @@ private:
     std::vector<BoneParticle> bone_particles_;
     std::uint32_t attached_particle_key_ = 0;
     std::vector<EntityId> model_changes_;
+    std::vector<EntityId> view_models_;
     // How its map pose turns it (none for a brush entity's model).
     static Transform map_turn(const Entity& e);
     // After set_origin and set_angles: a body taken along, triggers told.

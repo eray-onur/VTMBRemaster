@@ -1258,6 +1258,9 @@ PyObject* vampire_FindEntitiesByClass(PyObject*, PyObject* args) {
     if (!PyArg_ParseTuple(args, cs("s:FindEntitiesByClass"), &name)) {
         return nullptr;
     }
+    if (g_host->world && formats::iequals(name, "viewmodel")) {
+        g_host->world->make_view_models();
+    }
     return wrap_all(g_host->world ? g_host->world->find_by_class(name) : std::vector<sim::EntityId>{});
 }
 

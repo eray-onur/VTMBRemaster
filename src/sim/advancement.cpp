@@ -91,8 +91,7 @@ std::optional<int> experience_cost(const Character& character, std::string_view 
 
 std::optional<int> default_autolevel_template(const Character& character) {
     const Rules& rules = character.rules();
-    const std::string clan(clan_name(character.current("Clan")));
-    const std::string name = template_field(rules, "Player_" + clan, "Default_AutoLevel_Template");
+    const std::string name = template_field(rules, character.clan_template(), "Default_AutoLevel_Template");
     for (std::size_t i = 0; i < rules.leveling.size(); ++i) {
         if (!name.empty() && formats::iequals(rules.leveling[i].internal_name, name)) {
             return static_cast<int>(i);

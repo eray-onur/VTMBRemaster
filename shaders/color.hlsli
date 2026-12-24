@@ -27,6 +27,39 @@ float fog_amount(float view_depth, float world_z, float4 fog_color, float4 fog_r
     return 1.0 - (1.0 - f) * (1.0 - f);
 }
 
+// The feeding view (docs/RENDERING.md#feeding-view): in place of the fog,
+// mode 3 (in grey) or 4 (in colour), its colour the light's origin and its
+// range zero, so that nothing is fogged.
+bool feeding_view(float4 fog_color) {
+    return fog_color.a > 2.5;
+}
+
+// The original's desaturatespotlight and colorspotlight shaders
+// (stdshader_dx8.dll), on encoded values: the texture, or its brightness,
+// by how much the surface's normal `n` faces the light and by the
+// effects/spotlight texture cast down from it, 1.2 units wide for each unit
+// below. `to_light`: from the point to the light's origin; `up`: the
+// world's, in the same space.
+float3 feeding_light(float3 encoded, float4 fog_color, float3 to_light, float3 n, float3 up) {
+    // effects/spotlight's brightness from its middle to its edge, 1/16 of
+    // the way each (it is round).
+    static const float kSpot[17] = {1.0,   1.0,   1.0,   1.0,   1.0,   1.0,   0.976, 0.937, 0.878,
+                                    0.788, 0.678, 0.541, 0.373, 0.204, 0.063, 0.008, 0.0};
+    const float below = dot(to_light, up);
+    if (below <= 0.0) {
+        return float3(0, 0, 0);
+    }
+    const float r = length(to_light - up * below) / (0.6 * below) * 16.0;
+    if (r >= 16.0) {
+        return float3(0, 0, 0);
+    }
+    const uint k = (uint)r;
+    const float spot = lerp(kSpot[k], kSpot[k + 1], r - (float)k);
+    const float grey = dot(encoded, float3(0.299, 0.587, 0.114));
+    const float3 c = fog_color.a > 3.5 ? encoded : float3(grey, grey, grey);
+    return c * (max(dot(normalize(n), normalize(to_light)), 0.0) * spot);
+}
+
 // Drawn into a float target (OpenBL's tone mapping: rhi::Device::
 // create_render_target, docs/RENDERING.md#tone-mapping): what is written may
 // be brighter than white, so it is not clamped; the tone mapping pass brings

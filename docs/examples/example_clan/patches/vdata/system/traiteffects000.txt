@@ -1,0 +1,21 @@
+// The clan's bonus and penalty.
+"TraitEffectsData"
+{
+	"TraitEffectCategory[InternalName=Clan]"
+	{
+		"+TraitEffectGroup"
+		{
+			"InternalName"	"Clan (Wanderer)"
+			"TraitEffect"
+			{
+				"Trait"		"Sneaking"
+				"Modifier"	"+1"
+			}
+			"TraitEffect"
+			{
+				"Trait"		"Frenzy_Check_Mod"
+				"Modifier"	"-1"
+			}
+		}
+	}
+}

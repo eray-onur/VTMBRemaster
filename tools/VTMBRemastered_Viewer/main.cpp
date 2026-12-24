@@ -131,6 +131,9 @@
 #include "openbl/ui/travel_map.hpp"
 #include "openbl/ui/main_menu.hpp"
 #include "openbl/ui/load_dialog.hpp"
+#include "openbl/ui/mods_dialog.hpp"
+#include "openbl/game/view_model_cycle.hpp"
+#include "openbl/platform/process.hpp"
 #include "openbl/ui/wizard_screen.hpp"
 #include "openbl/game/wizard.hpp"
 #include "openbl/sim/advancement.hpp"
@@ -185,7 +188,7 @@ using namespace openbl;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--mod-set NAME] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off]\n"
+    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -228,6 +231,10 @@ struct Options {
     // --mod-set NAME: play this set of mods; with --mod, make it (or make it
     // anew) of those.
     std::optional<std::string> mod_set;
+    bool no_mods = false; // --no-mods: not even those the mod menu started last.
+    // --remember-mods: the mod menu started this, and a plain start plays
+    // the same mods again (docs/MODS.md#menu).
+    bool remember_mods = false;
     std::vector<std::string> shown; // Targetnames of StartHidden brush entities to draw anyway.
     std::vector<std::string> inputs; // "target,Input,param,delay" sent to the map's entities at the start.
     std::vector<std::string> gives;  // Items put in the player's inventory at the start.
@@ -381,6 +388,10 @@ Options parse_args(int argc, char** argv) {
             if (!vfs::valid_set_name(*o.mod_set)) {
                 throw std::runtime_error("--mod-set: a name of letters, digits, spaces, '-', '_' and '.'");
             }
+        } else if (a == "--no-mods") {
+            o.no_mods = true;
+        } else if (a == "--remember-mods") {
+            o.remember_mods = true;
         } else if (a == "--show") {
             o.shown.push_back(next());
             o.characters_options.shown.push_back(o.shown.back());
@@ -864,6 +875,22 @@ public:
     virtual void use_item(const std::string&) {}
     virtual bool play_sequence(const std::string&) { return false; }
     virtual void reset_cloth() {}
+    // The console's cvars that change what is drawn, as they stand before each frame.
+    struct ViewCvars {
+        float feedvision = 0; // How much of the feeding view shows outside a feed: a tenth of it for each 1.
+        bool fullbright = false; // mat_fullbright (--fullbright).
+        bool rope_shake = false; // The ropes thrown about.
+        // A light of the player's own (vamplight_*) and one in every torch
+        // held (torchlight_*), docs/RENDERING.md#dynamic-lights.
+        bool vamplight = false;
+        int vamplight_exponent = 0;
+        float vamplight_radius = 200, vamplight_offset = 0;
+        bool torchlight = false;
+        int torchlight_exponent = 1;
+        float torchlight_min = 190, torchlight_max = 240, torchlight_fast = 17, torchlight_slow = 7;
+        game::ViewModelCycle* wpn_anims = nullptr; // vdebug_wpn_anims_cycle's list, while it is on.
+    };
+    virtual void set_view_cvars(const ViewCvars&) {}
     // First or third person; kept over level changes.
     virtual bool third_person() const { return false; }
     virtual void set_third_person(bool) {}
@@ -2265,8 +2292,15 @@ public:
         }
         // The gun in first person: at the eyes, facing the view.
         if (gun_ready_ && !gun_view_model_.empty() && !camera_mode_.third_person() && zoom_fov() == 0) {
+            // vdebug_wpn_anims_cycle: each idle gives way to the list's next.
+            if (view_cvars_.wpn_anims && !reloading_ && fight_clock_ >= draw_until_ && fight_clock_ >= next_shot_ &&
+                fight_clock_ >= vm_started_ + view_seconds(vm_activity_.c_str(), player.character())) {
+                if (const std::string next = view_cvars_.wpn_anims->next(); !next.empty()) {
+                    view_activity(next.c_str());
+                }
+            }
             render::ViewModel vm;
-            vm.model = gun_view_model_;
+            vm.model = script_view_model(2, gun_view_model_);
             vm.alpha = obfuscate_look_.alpha();
             vm.eye = player.eye();
             // Its idle drift along the world's axes (docs/CAMERA.md#the-bob).
@@ -2283,7 +2317,7 @@ public:
             vm.started = vm_started_;
             vm.idle = gun_act(magazine(readied_gun_) > 0 ? "ACT_VM_IDLE" : "ACT_VM_IDLE_EMPTY");
             const sim::Character* c = player.character();
-            vm.hands = view_hands(c);
+            vm.hands = script_view_model(3, gun_hides_hands_ ? std::string() : view_hands(c));
             vm.hands_activity = hands_activity(vm.hands, vm.activity);
             vm.hands_idle = hands_activity(vm.hands, vm.idle);
             // The game's fovs are horizontal at 4:3: default_fov 75, viewmodel_fov 54.
@@ -3820,6 +3854,7 @@ public:
         update_wet_characters(time);
         update_glass(time, {viewpoint.x, viewpoint.y, viewpoint.z});
         update_moving_lights(time);
+        update_cvar_lights(time);
         frame_lights_ = dynamic_lights_.at(time, {viewpoint.x, viewpoint.y, viewpoint.z}, render::DynamicLights::Lit::World);
         frame_model_lights_ =
             dynamic_lights_.at(time, {viewpoint.x, viewpoint.y, viewpoint.z}, render::DynamicLights::Lit::Models);
@@ -3969,11 +4004,35 @@ public:
         record_.body_cover = body_cover_;
         record_.red = red_vision();
         record_.view_model_cover = view_model_.has_value() && !staged_ && !third_person_.body_visible();
+        // The feeding view (docs/RENDERING.md#feeding-view): as far in as
+        // the feeding camera or the death camera (one fraction in the
+        // original, client.dll 0x100fc900), and a tenth for each 1 of
+        // feedvision (0x1019b4c0); its light over the player's eyes, rising.
+        record_.feeding = 0;
+        record_.fullbright = view_cvars_.fullbright;
+        record_.rope_shake = view_cvars_.rope_shake ? time : -1.0f;
+        const sim::Player* fed = simulation_ ? simulation_->player() : nullptr;
+        if (fed && !record_.holy_light) {
+            record_.feeding = std::clamp(std::max(feed_blend_, death_blend_) + view_cvars_.feedvision * 0.1f, 0.0f, 1.0f);
+            const formats::Vec3 over = fed->eye();
+            record_.feeding_light = {over[0], over[1], over[2] + 30.0f + 100.0f * record_.feeding};
+            record_.feeding_feet = fed->origin()[2];
+            const sim::EntityId victim = feed_animation_.victim();
+            record_.feeding_victim = victim != sim::kNoEntity ? static_cast<std::int32_t>(victim) : -1;
+        }
         lap("draw: overlays, beams");
     }
 
     void record(rhi::CommandList& cmd) override {
+        record_frame(cmd);
+        if (record_.feeding > 0.0f) {
+            bloom().present_feeding_view(cmd, record_.feeding);
+        }
+    }
+
+    void record_frame(rhi::CommandList& cmd) {
         const FrameRecord& r = record_;
+        settings_.fullbright = r.fullbright;
         Profile::Lap lap;
         if (cubemaps_pending_) {
             cubemaps_pending_ = draw_cubemaps(cmd, r.lod);
@@ -4054,6 +4113,23 @@ public:
         }
         lap("draw: lamp shadows");
         draw_panel(cmd, r.time); // A UI panel's model (the inventory's, the character screen's).
+        if (r.feeding > 0.0f) {
+            // Into its own target first; record() puts it over the window.
+            const float black[4] = {0, 0, 0, 1};
+            cmd.begin_render_target(bloom().feeding_view(), black);
+            View v{r.projection, r.projection, r.view, r.viewpoint};
+            v.monitors = v.water = v.sky = false;
+            v.fog = render::Fog::feeding_view(r.feeding_light, r.feeding_feet);
+            draw_view(cmd, v);
+            cmd.end_render_target();
+            lap("draw: feeding view");
+            if (r.feeding >= 1.0f) {
+                if (feedback_) {
+                    feedback_->reset();
+                }
+                return; // Nothing of the ordinary view is left.
+            }
+        }
         settings_.enhanced_water = r.enhanced_water;
         settings_.water_targets =
             water_targets_ && draw_water_targets(cmd, r.projection, r.view, r.viewpoint, r.time);
@@ -4567,7 +4643,7 @@ private:
                 props_->draw_opaque(cmd, sm, prop_settings);
             }
             if (ropes_) {
-                ropes_->draw_opaque(cmd, sm, {sky_eye.x, sky_eye.y, sky_eye.z}, sky_fog, true, record_.wind);
+                ropes_->draw_opaque(cmd, sm, {sky_eye.x, sky_eye.y, sky_eye.z}, sky_fog, true, record_.wind, record_.rope_shake);
             }
             draw_translucent(cmd, sm, to_array(view), sky_eye, sky_fog, true, sky->scale, prop_settings, nullptr);
             if (v.clip_projection != v.projection) {
@@ -4608,6 +4684,26 @@ private:
         character_settings.bumpmaps = settings_.bumpmaps;
         character_settings.skin = record_.skin;
         character_settings.wet = record_.wet_characters;
+        if (fog.feeding != render::Fog::Feeding::None) {
+            // The feeding view (docs/RENDERING.md#feeding-view): the world,
+            // the props and the characters under its own light, then what is
+            // translucent; the particles and sprites as ever (client.dll's
+            // DrawHelper, 0x1019a950, runs all of its passes).
+            character_settings.feeding_victim = record_.feeding_victim;
+            record_parallel(cmd, {[&](rhi::CommandList& c) { world_->draw_opaque(c, m, settings_); },
+                                  [&](rhi::CommandList& c) {
+                                      if (props_) {
+                                          props_->draw_opaque(c, m, prop_settings);
+                                      }
+                                  },
+                                  [&](rhi::CommandList& c) {
+                                      if (characters_) {
+                                          characters_->draw_opaque(c, m, character_settings);
+                                      }
+                                  }});
+            draw_translucent(cmd, m, to_array(view), eye, fog, false, 1.0f, prop_settings, &character_settings);
+            return;
+        }
         // The opaque renderers, each recorded on a thread of its own, run in
         // this order. The shadows go on the world and the static props, under characters.
         record_parallel(cmd, {[&](rhi::CommandList& c) { world_->draw_opaque(c, m, settings_); },
@@ -4628,7 +4724,7 @@ private:
                               },
                               [&](rhi::CommandList& c) {
                                   if (ropes_) {
-                                      ropes_->draw_opaque(c, m, {eye.x, eye.y, eye.z}, fog, false, record_.wind);
+                                      ropes_->draw_opaque(c, m, {eye.x, eye.y, eye.z}, fog, false, record_.wind, record_.rope_shake);
                                   }
                                   if (detail_props_) {
                                       detail_props_->draw(c, m, {eye.x, eye.y, eye.z}, fog, settings_.visibility,
@@ -4853,6 +4949,14 @@ private:
         int body_shielded = 0; // The player's body shows Blood Shield's highlight (1), or its brighter one, struck (2).
         std::vector<std::pair<std::int32_t, bool>> shielded_npcs; // NPC bodies under Blood Shield's highlight; struck.
         float body_cover = 0;          // Obfuscate's highlight over the player's body, how strongly.
+        // The feeding view: how much of it shows (0..1), where its light is
+        // and the victim's body, in colour with the player's.
+        float feeding = 0;
+        bool fullbright = false;
+        float rope_shake = -1.0f; // The time while the ropes are shaken (rope_shake); negative: they are not.
+        std::array<float, 3> feeding_light{};
+        float feeding_feet = 0;
+        std::int32_t feeding_victim = -1;
         bool red = false;              // The frenzy's RedVision (red_vision()).
         bool view_model_cover = false; // And over the view model and its hands.
         std::vector<render::BeamDraw> beams; // env_beam's and the guns' tracers.
@@ -7716,6 +7820,31 @@ private:
             }
         }
     }
+    // The lights the original's client makes while its cvars ask for them,
+    // off as shipped: the player's own (vamplight_enabled; C_BasePlayer,
+    // client.dll 0x100a73a0: 90 10 10), and one in every torch held
+    // (torchlight_enable, with the options' Combat Effects; 0x100272a0),
+    // flickering between two sizes by two sines.
+    void update_cvar_lights(float time) {
+        const sim::Player* p = simulation_ ? simulation_->player() : nullptr;
+        constexpr float kLasts = 0.1f;
+        if (view_cvars_.vamplight && walking_ && p) {
+            const formats::Vec3 at = p->feet();
+            dynamic_lights_.add({at[0], at[1], at[2] + 36.0f + view_cvars_.vamplight_offset}, 90, 10, 10,
+                                std::clamp(view_cvars_.vamplight_exponent, -20, 20), view_cvars_.vamplight_radius, kLasts,
+                                0.0f, time, render::kVampireLightKey);
+        }
+        if (view_cvars_.torchlight && combat_effects_) {
+            const float k = 0.25f * (2.0f + std::sin(view_cvars_.torchlight_slow * time) +
+                                     std::sin(view_cvars_.torchlight_fast * time));
+            for (const auto& [holder, flame] : torch_flames_) {
+                dynamic_lights_.add(flame.last, std::min(static_cast<int>(192 + 64 * k), 255), static_cast<int>(96 + 32 * k),
+                                    static_cast<int>(48 + 16 * k), std::clamp(view_cvars_.torchlight_exponent, -20, 20),
+                                    view_cvars_.torchlight_min + (view_cvars_.torchlight_max - view_cvars_.torchlight_min) * k,
+                                    kLasts, 100.0f, time, render::kTorchLightKey + holder);
+            }
+        }
+    }
     // The glints on things worth a look (docs/scripting/inspection.md):
     // each one sim::inspection_glints has on runs its emitter
     // (Inspection_Emitter, a brush's Inspection_Brush_Emitter, a Malkavian's
@@ -9486,7 +9615,9 @@ private:
         };
         const bool hands_ok = c->can_wield("item_w_unarmed");
         const bool gun_ok = !gun_ready_ || usable(readied_gun_);
-        const bool melee_ok = usable(wielded_);
+        // With a gun out that alone may be held (an item's
+        // Clawed_Form-like effect), the melee weapon chosen waits.
+        const bool melee_ok = usable(wielded_) || (gun_ready_ && gun_ok && !hands_ok);
         const bool empty_ok = gun_ready_ || fists_ || hands_ok;
         if (gun_ok && melee_ok && empty_ok) {
             return;
@@ -9531,7 +9662,9 @@ private:
             held_before_ = restore; // Still not to be had back: kept.
         }
         knockdown_.reset(); // The moves change under a knockdown's animations: it ends.
-        if (sim::ranged_item(def->second) && ready_gun(best)) {
+        // (The Unofficial Patch's casting hands are a crossbow of the type
+        // "hidden".)
+        if ((sim::ranged_item(def->second) || def->second.fires_projectile) && ready_gun(best)) {
             readied_gun_ = best;
             fists_ = false;
             camera_mode_.wield(game::CameraClass::Ranged);
@@ -10243,6 +10376,8 @@ public:
         console_sequence_ = ConsoleSequence{name, number, fight_clock_ + seconds};
         return true;
     }
+    void set_view_cvars(const ViewCvars& cvars) override { view_cvars_ = cvars; }
+
     void reset_cloth() override {
         if (characters_) {
             characters_->reset_cloth();
@@ -10378,6 +10513,12 @@ private:
             gun_model_.clear();
         }
         gun_view_model_ = item->second.view_model;
+        gun_hides_hands_ = item->second.hides_hands;
+        for (const sim::EntityId id : simulation_->view_models()) {
+            if (sim::Entity* e = simulation_->entity(id)) {
+                e->set_value("model", "");
+            }
+        }
         if (formats::normalize_game_path(gun_view_model_).ends_with("w_null.mdl")) {
             gun_view_model_.clear();
         }
@@ -10496,12 +10637,29 @@ private:
         simulation_->infobar("Weapon_Mode_Select", 26, std::to_string(gun_mode_));
         std::cout << "fire mode " << (gun_mode_ + 1) << "\n";
     }
+    // The model a script gave one of the player's "viewmodel" entities (2 the
+    // weapon, 3 its hands; World::view_models), else `own`. The patch hides
+    // hands with models/null.mdl. The next weapon drawn has its own again.
+    std::string script_view_model(std::size_t index, const std::string& own) const {
+        const auto& all = simulation_->view_models();
+        const sim::Entity* e = index < all.size() ? simulation_->entity(all[index]) : nullptr;
+        const std::string model = e ? formats::normalize_game_path(std::string(e->value("model"))) : std::string();
+        return model.empty() ? own : model.ends_with("null.mdl") ? std::string() : model;
+    }
     // The hands under a view model: the Nosferatu's for the Nosferatu, else
     // the shared ones, by sex. The files are named unevenly (the shared
     // female's "female_hands", as client.dll names it at 0x102c6674; the
     // Nosferatu female's "fem_hands").
     std::string view_hands(const sim::Character* c) const {
-        const bool nosferatu = c && sim::clan_name(c->current("Clan")) == "Nosferatu";
+        // Those its clan's template names (as the shipped ones do).
+        if (c && c->current("Clan") > 1) {
+            if (const std::string own = formats::normalize_game_path(sim::template_field(
+                    c->rules(), c->clan_template(), player_female_ ? "F_Hands" : "M_Hands"));
+                !own.empty()) {
+                return own;
+            }
+        }
+        const bool nosferatu = c && c->current("Clan") == *sim::clan_number("Nosferatu");
         if (nosferatu) {
             return player_female_ ? "models/hands/female/nosferatu/v_nosferatu_fem_hands.mdl"
                                   : "models/hands/male/nosferatu/v_nosferatu_male_hands.mdl";
@@ -11399,6 +11557,7 @@ private:
         std::cout << "\n";
     }
     bool gun_ready_ = false;
+    bool gun_hides_hands_ = false;
     std::string gun_view_model_, vm_activity_;
     std::uint32_t vm_restart_ = 0;
     float vm_started_ = -1.0f; // When vm_activity_ began (fight_clock_).
@@ -12864,6 +13023,7 @@ private:
     bool feed_refused_ = false; // A feed tried while F is down was refused: not again before a new press.
     bool seduced_ = false;      // The embrace is the seductive one: the seduction camera.
     game::NpcWalk approach_walk_; // The way of the NPC walking up to talk.
+    ViewCvars view_cvars_;
     float feed_blend_ = 0;        // The feeding camera's share of the view (eased in and out).
     bool feed_view_held_ = false; // Third person forced for it; restored once it has eased out.
     std::optional<float> died_at_; // The player died then (the fight clock).
@@ -13783,7 +13943,28 @@ private:
     std::optional<std::chrono::steady_clock::time_point> next_; // When the next frame may start.
 };
 
-int run(const Options& options) {
+// The arguments the mod menu starts the program again with, before its mods:
+// those of `argv` for the whole program, not for one map or one screenshot.
+std::vector<std::string> lasting_arguments(int argc, char** argv) {
+    static const std::set<std::string_view> kAlone = {"--validation", "--no-vsync", "-console", "--console", "-toconsole", "-dev",
+                                                      "--no-hud", "--dialogue-npc-lines"};
+    static const std::set<std::string_view> kWithValue = {"--game", "--user-dir", "--save-dir", "--size", "--msaa", "--fov"};
+    std::vector<std::string> out;
+    for (int i = 1; i < argc; ++i) {
+        if (kAlone.contains(argv[i])) {
+            out.emplace_back(argv[i]);
+        } else if (kWithValue.contains(argv[i]) && i + 1 < argc) {
+            out.emplace_back(argv[i]);
+            out.emplace_back(argv[++i]);
+        }
+    }
+    return out;
+}
+
+// `start_again`: set to the mods' arguments when the mod menu's Play ends
+// this run.
+int run(const Options& given, std::optional<std::vector<std::string>>& start_again) {
+    Options options = given;
     // The developer console (docs/UI.md#console): what the viewer writes
     // to standard output shows in it too, as the engine's messages show in
     // the original's.
@@ -13803,6 +13984,26 @@ int run(const Options& options) {
         // user folder itself, or with mods their set's folder.
         const std::filesystem::path user_dir = options.user_dir ? *options.user_dir : platform::user_data_dir();
         std::filesystem::path play_dir = user_dir;
+        // The set the mod menu started last plays again in a plain start, and
+        // is written down again once the menu shows.
+        std::optional<std::string> last_set;
+        if (options.game_dir && !options.remember_mods && !options.no_mods && options.mods.empty() && !options.mod_set &&
+            !options.map && !options.load && !options.screenshot) {
+            if (const auto set = vfs::take_last_set(user_dir)) {
+                try {
+                    options.mods = vfs::read_mod_set(user_dir / "modsets" / *set);
+                    vfs::resolve_mods(*options.game_dir, user_dir / "mods", options.mods);
+                    if (vfs::valid_set_name(*set)) {
+                        options.mod_set = *set;
+                    }
+                    options.remember_mods = true;
+                } catch (const formats::FormatError& e) {
+                    options.mods.clear();
+                    std::cout << "mods: not played as the last time: " << e.what() << "\n";
+                }
+            }
+        }
+        std::vector<vfs::ModInfo> mods_played;
         if (options.game_dir) {
             std::vector<std::string> wanted = options.mods;
             if (options.mod_set) {
@@ -13817,7 +14018,14 @@ int run(const Options& options) {
             }
             if (!options.mod_set && !order.mods.empty()) {
                 play_dir = user_dir / "modsets" / vfs::unnamed_set(order.mods);
+                if (options.remember_mods && !vfs::write_mod_set(play_dir, order.mods)) {
+                    std::cout << "mod set: cannot write to " << play_dir.string() << "\n";
+                }
             }
+            if (options.remember_mods) {
+                last_set = order.mods.empty() ? std::string() : reinterpret_cast<const char*>(play_dir.filename().u8string().c_str());
+            }
+            mods_played = order.mods;
             std::vector<std::string> folders;
             for (const vfs::ModInfo& mod : order.mods) {
                 folders.push_back(mod.dir.string());
@@ -14128,6 +14336,10 @@ int run(const Options& options) {
         // The load menu over the main menu, and where the saves are.
         formats::Localization ui_strings; // resource/gameui_english.txt.
         std::unique_ptr<ui::LoadDialog> load_dialog;
+        game::ViewModelCycle wpn_anims; // vdebug_wpn_anims_cycle's.
+        std::map<std::string, std::string> cvars_before; // Those an effect holds, as they were.
+        std::unique_ptr<ui::ModsDialog> mods_dialog; // OpenBL's (docs/MODS.md#menu).
+        bool mods_open = false;
         // A question over the menus, and what OK then does.
         std::unique_ptr<ui::ConfirmDialog> confirm_dialog;
         std::unique_ptr<ui::HotkeysWindow> hotkeys_window; // K (docs/UI.md#hotkeys).
@@ -14439,6 +14651,12 @@ int run(const Options& options) {
             creation.reset();
             sheet->creation = nullptr;
             sheet->name.clear();
+            const auto on = [&](const char* cvar) { return std::atoi(console.cvar(cvar).value_or("0").c_str()) != 0; };
+            sheet->edit_histories = on("vchar_edit_histories");
+            sheet->skip_intro.reset();
+            if (on("vchar_skip_intro") && !game::list_saves({save_dir, user_saves}, shared_saves, map_titles).empty()) {
+                sheet->skip_intro = false;
+            }
             sheet->tab = ui::CharacterSheet::Tab::Sheet;
             sheet_open = inventory_open = false;
             creating = true;
@@ -14500,7 +14718,7 @@ int run(const Options& options) {
                 return;
             }
             const bool cancel = wizard->cancelled();
-            const int gender = wizard->gender().value_or(1);
+            const std::optional<int> asked_gender = wizard->gender();
             if (wizard->reset_stats() && creation) {
                 creation->reset();
             }
@@ -14521,7 +14739,13 @@ int run(const Options& options) {
             if (!creation) {
                 // Straight to the sheet: the default character (cfg/default.cfg's
                 // default_clan, player_brujah), points unspent, the Base tab.
-                creation = std::make_unique<sim::Creation>(rules, "Player_Brujah", gender);
+                const int sex = asked_gender.value_or(std::atoi(console.cvar("default_gender").value_or("1").c_str()) != 0);
+                try {
+                    creation = std::make_unique<sim::Creation>(
+                        rules, console.cvar("default_clan").value_or("Player_Brujah"), sex);
+                } catch (const std::invalid_argument&) {
+                    creation = std::make_unique<sim::Creation>(rules, "Player_Brujah", sex); // No such template.
+                }
                 sheet->creation = creation.get();
                 sheet->tab = ui::CharacterSheet::Tab::Base;
             }
@@ -14549,6 +14773,9 @@ int run(const Options& options) {
             window.set_text_input(false);
             session->scripts().set_cvar("name", sheet->name); // Its `name "..."` (0x10174138).
             session->give_player_character(std::move(made));
+            if (sheet->skip_intro.value_or(false)) {
+                session->skip_intro(); // The dialog's vskip_intro (client.dll 0x1017344a).
+            }
             session->world().teleport_player("firetrans");
             last_save.reset();
         };
@@ -14572,6 +14799,9 @@ int run(const Options& options) {
                 ui_strings = formats::parse_localization(*data);
             }
             main_menu = std::make_unique<ui::MainMenu>(*ui_renderer, ui_strings);
+            // Without a mod to play the menu is the original's.
+            main_menu->set_mods(!vfs::find_mods(*options.game_dir, user_dir / "mods").empty() || !mods_played.empty());
+            mods_dialog = std::make_unique<ui::ModsDialog>(*ui_renderer, ui_strings);
             load_dialog = std::make_unique<ui::LoadDialog>(*ui_renderer, ui_strings);
             confirm_dialog = std::make_unique<ui::ConfirmDialog>(*ui_renderer, ui_strings);
             hotkeys_window = std::make_unique<ui::HotkeysWindow>(*ui_renderer);
@@ -15036,23 +15266,54 @@ int run(const Options& options) {
             }
         });
         // Those with nothing to do in OpenBL, so that what runs them goes on.
-        for (const char* name : {"vskip_intro", "vdebug_wpn_anims_cycle_add", "vdebug_wpn_anims_cycle_clear",
-                                 "vdebug_wpn_anims_cycle_list"}) {
-            console.add_command(name, "Does nothing in OpenBL.", [](const game::Console::Args&) {});
-        }
+        console.add_command("vskip_intro", "Skips the Intro Scene", [&](const game::Console::Args&) {
+            if (session) {
+                session->skip_intro();
+            }
+        });
+        console.add_cvar("vdebug_wpn_anims_cycle", "0", "The weapon in first person plays its list of animations in place of its idle.");
+        console.add_command("vdebug_wpn_anims_cycle_clear", "Empties that list.",
+                            [&](const game::Console::Args&) { wpn_anims.clear(); });
+        console.add_command("vdebug_wpn_anims_cycle_reset", "Puts the shipped list back.",
+                            [&](const game::Console::Args&) { wpn_anims.reset(); });
+        console.add_command("vdebug_wpn_anims_cycle_add", "Adds an animation to the list, 20 at most.",
+                            [&](const game::Console::Args& args) {
+                                if (args.size() >= 2) {
+                                    wpn_anims.add(args[1]);
+                                }
+                            });
+        console.add_command("vdebug_wpn_anims_cycle_list", "Prints the list.", [&](const game::Console::Args&) {
+            for (const std::string& activity : wpn_anims.list()) {
+                std::cout << activity << "\n";
+            }
+        });
         // The game's cvars the mods read and set, by the original's defaults.
         for (const auto& [name, value] : {std::pair{"sv_walkscale", "1.0"}, std::pair{"sv_runscale", "1.0"},
                                           std::pair{"sv_sneakscale", "2.3"}}) {
             console.add_cvar(name, value, "The pace of the player's walk, run or sneak.");
         }
+        console.add_cvar("feedvision", "0", "How much of the feeding view shows: a tenth of it for each 1.");
+        console.add_cvar("mat_fullbright", options.fullbright ? "1" : "0", "Draws everything unlit.");
+        console.add_cvar("rope_shake", "0", "Throws the ropes and cables about.");
+        for (const auto& [name, value] : {std::pair{"vamplight_enabled", "0"}, std::pair{"vamplight_exponent", "0"},
+                                          std::pair{"vamplight_radius", "200"}, std::pair{"vamplight_offset", "0"}}) {
+            console.add_cvar(name, value, "The light about the player: on, its strength (a power of 2), radius and height.");
+        }
         for (const auto& [name, value] :
-             {std::pair{"sv_rollangle", "2"}, std::pair{"scarednpc_count", "3"}, std::pair{"scarednpc_time", "180"},
-              std::pair{"default_clan", "player_brujah"}, std::pair{"default_gender", "1"},
-              std::pair{"rope_shake", "0"}, std::pair{"feedvision", "0"}, std::pair{"vamplight_enabled", "0"},
-              std::pair{"vamplight_exponent", "0"}, std::pair{"vamplight_radius", "200"},
-              std::pair{"torchlight_enable", "0"}, std::pair{"torchlight_exponent", "1"},
-              std::pair{"vchar_edit_histories", "0"}, std::pair{"vchar_skip_intro", "0"},
-              std::pair{"cl_detaildist", "600"}, std::pair{"cl_detailfade", "300"}, std::pair{"mat_fullbright", "0"},
+             {std::pair{"torchlight_enable", "0"}, std::pair{"torchlight_exponent", "1"},
+              std::pair{"torchlight_minradius", "190"}, std::pair{"torchlight_maxradius", "240"},
+              std::pair{"torchlight_fast", "17"}, std::pair{"torchlight_slow", "7"}}) {
+            console.add_cvar(name, value, "The light in a torch held: on, its strength (a power of 2), radii and flicker.");
+        }
+        console.add_cvar("default_clan", "player_brujah", "The template character creation starts from, with no questions answered.");
+        console.add_cvar("default_gender", "1", "And its sex: 1 male, 0 female.");
+        console.add_cvar("vchar_edit_histories", "0", "Character creation offers histories.");
+        console.add_cvar("vchar_skip_intro", "0", "Character creation offers to skip the intro, once there is a saved game.");
+        console.add_cvar("scarednpc_count", "3", "How many people a Nosferatu's face may scare before it is a Masquerade violation.");
+        console.add_cvar("scarednpc_time", "180", "How long each counts, in seconds.");
+        for (const auto& [name, value] :
+             {std::pair{"sv_rollangle", "2"},
+              std::pair{"cl_detaildist", "600"}, std::pair{"cl_detailfade", "300"},
               std::pair{"cl_obfuscate_daylight", "-100"}, std::pair{"mat_clipz", "1"}, std::pair{"cl_smooth", "1"},
               std::pair{"r_decaltarget", "1500"}, std::pair{"skill", "1"}}) {
             console.add_cvar(name, value, "Kept for scripts; changes nothing in OpenBL.");
@@ -15474,8 +15735,8 @@ int run(const Options& options) {
                     on_confirm = {};
                 } else if (options_open && options_dialog && options_dialog->capturing()) {
                     options_dialog->key("ESCAPE"); // Set New Key given up, the options still open.
-                } else if (load_open || options_open) {
-                    load_open = options_open = false;
+                } else if (load_open || options_open || mods_open) {
+                    load_open = options_open = mods_open = false;
                 } else if (terminal) {
                     terminal->escape();
                 } else if (travel_map && travel_map->is_open()) {
@@ -15526,6 +15787,9 @@ int run(const Options& options) {
                 if (!menu_scene) {
                     render_thread.join();
                     menu_scene = std::make_unique<MenuScene>(*device, *gfs);
+                }
+                if (last_set && menu_frames >= 2) {
+                    vfs::write_last_set(user_dir, *std::exchange(last_set, std::nullopt));
                 }
                 const auto [ww, wh] = window.size();
                 float mx = input.mouse_x() * static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));
@@ -15602,7 +15866,42 @@ int run(const Options& options) {
                 }
                 // The load (or save) menu over it: its list and buttons take
                 // the mouse; a new save's name takes the keyboard.
-                window.set_text_input(load_open && load_dialog->new_save_selected());
+                window.set_text_input((load_open && load_dialog->new_save_selected()) || mods_open);
+                // The mod menu: Play ends this run, and the program starts
+                // again with the mods (main).
+                if (mods_open && !asking) {
+                    mods_dialog->type(typed, input.pressed(platform::Key::Backspace));
+                    if (input.wheel() != 0) {
+                        mods_dialog->scroll(input.wheel() > 0 ? -1 : 1);
+                    }
+                    if (clicked) {
+                        const auto now_click = std::chrono::steady_clock::now();
+                        const bool double_click = now_click - last_click < std::chrono::milliseconds(400);
+                        last_click = now_click;
+                        switch (mods_dialog->click(mx, my, double_click)) {
+                        case ui::ModsDialog::Action::Play:
+                            start_again.emplace();
+                            for (const std::string& mod : mods_dialog->list().wanted()) {
+                                start_again->insert(start_again->end(), {"--mod", mod});
+                            }
+                            if (!mods_dialog->set_name().empty()) {
+                                if (start_again->empty()) {
+                                    // A set of no mods is the game alone, under a name.
+                                    vfs::write_mod_set(user_dir / "modsets" / mods_dialog->set_name(), {});
+                                }
+                                start_again->insert(start_again->end(), {"--mod-set", mods_dialog->set_name()});
+                            }
+                            start_again->push_back("--remember-mods");
+                            quit = true;
+                            break;
+                        case ui::ModsDialog::Action::Cancel:
+                            mods_open = false;
+                            break;
+                        case ui::ModsDialog::Action::None:
+                            break;
+                        }
+                    }
+                }
                 if (load_open && !asking) {
                     main_menu->point(-1, -1);
                     load_dialog->type(typed, input.pressed(platform::Key::Backspace));
@@ -15682,7 +15981,7 @@ int run(const Options& options) {
                     }
                 }
                 const auto before = main_menu->hovered();
-                const auto over = load_open || options_open || asking ? std::nullopt
+                const auto over = load_open || options_open || mods_open || asking ? std::nullopt
                                   : options.point ? main_menu->point(options.point->x, options.point->y)
                                                   : main_menu->point(mx, my);
                 if (over && over != before) {
@@ -15728,6 +16027,11 @@ int run(const Options& options) {
                     case B::SaveGame:
                         load_dialog->open(game::list_saves(user_saves, map_titles), ui::LoadDialog::Mode::Save);
                         load_open = true;
+                        break;
+                    case B::Mods:
+                        mods_dialog->open(vfs::ModList(*options.game_dir, user_dir / "mods", mods_played),
+                                          options.mod_set.value_or(""));
+                        mods_open = true;
                         break;
                     case B::Options:
                         options_dialog->open(settings, bindings);
@@ -16416,7 +16720,7 @@ int run(const Options& options) {
                 }
                 const sim::Player* p = session->world().player();
                 const std::string clan =
-                    p && p->character() ? "Player_" + std::string(sim::clan_name(p->character()->current("Clan"))) : "";
+                    p && p->character() ? p->character()->clan_template() : "";
                 loading_screen->open(game::pick_loading_tip(loading_tips, story, clan, tip_rng));
                 loading_screen->set_progress(0.5f);
             } else if (scene->map_changed()) {
@@ -16876,10 +17180,63 @@ int run(const Options& options) {
                     run_console(line);
                 }
             }
+            if (scene) {
+                // A trait effect whose Trait is a cvar holds it at its Value
+                // while in force (the patch's "Discipline (Cast)" turns
+                // vdebug_wpn_anims_cycle on); then it is as it was.
+                std::map<std::string, std::string> held;
+                const sim::Player* bearer = session ? session->world().player() : nullptr;
+                if (const sim::Character* c = bearer ? bearer->character() : nullptr) {
+                    for (const std::string& name : c->effects()) {
+                        const formats::TraitEffectGroup* group = c->rules().trait_effect(name);
+                        for (const formats::TraitEffect& e : group ? group->effects : std::vector<formats::TraitEffect>{}) {
+                            if (e.modifier.size() > 6 && formats::iequals(e.modifier.substr(0, 6), "Value ") &&
+                                !c->rules().stat(e.trait) && console.is_cvar(e.trait)) {
+                                held[e.trait] = e.modifier.substr(6);
+                            }
+                        }
+                    }
+                }
+                for (const auto& [name, value] : held) {
+                    if (!cvars_before.contains(name)) {
+                        cvars_before[name] = console.cvar(name).value_or("");
+                        console.set_cvar(name, value); // Once: a script may change it meanwhile.
+                    }
+                }
+                for (auto it = cvars_before.begin(); it != cvars_before.end();) {
+                    if (held.contains(it->first)) {
+                        ++it;
+                    } else {
+                        console.set_cvar(it->first, it->second);
+                        it = cvars_before.erase(it);
+                    }
+                }
+                Scene::ViewCvars view_cvars;
+                const auto number = [&](const char* name) {
+                    return static_cast<float>(std::atof(console.cvar(name).value_or("0").c_str()));
+                };
+                view_cvars.feedvision = number("feedvision");
+                view_cvars.rope_shake = number("rope_shake") != 0;
+                view_cvars.fullbright = number("mat_fullbright") != 0;
+                view_cvars.vamplight = number("vamplight_enabled") != 0;
+                view_cvars.vamplight_exponent = static_cast<int>(number("vamplight_exponent"));
+                view_cvars.vamplight_radius = number("vamplight_radius");
+                view_cvars.vamplight_offset = number("vamplight_offset");
+                view_cvars.torchlight = number("torchlight_enable") != 0;
+                view_cvars.torchlight_exponent = static_cast<int>(number("torchlight_exponent"));
+                view_cvars.torchlight_min = number("torchlight_minradius");
+                view_cvars.torchlight_max = number("torchlight_maxradius");
+                view_cvars.torchlight_fast = number("torchlight_fast");
+                view_cvars.torchlight_slow = number("torchlight_slow");
+                view_cvars.wpn_anims = number("vdebug_wpn_anims_cycle") != 0 ? &wpn_anims : nullptr;
+                scene->set_view_cvars(view_cvars);
+            }
             if (sim::Player* p = session ? session->world().player() : nullptr) {
-                const auto scale = [&](const char* name) {
+                const auto scale =[&](const char* name) {
                     return static_cast<float>(std::atof(console.cvar(name).value_or("1").c_str()));
                 };
+                session->world().reactions().scared_count = static_cast<int>(scale("scarednpc_count"));
+                session->world().reactions().scared_seconds = scale("scarednpc_time");
                 p->pace_scales = {scale("sv_walkscale"), scale("sv_runscale"), scale("sv_sneakscale")};
             }
             // Whoever still has a line to say once the conversation is over
@@ -17283,19 +17640,22 @@ int run(const Options& options) {
                 const auto [ww, wh] = window.size();
                 const float mx = input.mouse_x() * static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));
                 const float my = input.mouse_y() * static_cast<float>(device->frame_height()) / static_cast<float>(std::max(wh, 1));
-                menu_scene->point(load_open || options_open ? std::nullopt : main_menu->hovered_label(), options.point ? options.point->x : mx,
+                menu_scene->point(load_open || options_open || mods_open ? std::nullopt : main_menu->hovered_label(), options.point ? options.point->x : mx,
                                   options.point ? options.point->y : my, static_cast<float>(device->frame_width()),
                                   static_cast<float>(device->frame_height()), std::min(dt, 0.1f));
                 const float menu_time = in_sequence ? options.time.value_or(0.0f) + static_cast<float>(frame - options.frames) / options.sequence_fps
                                                     : options.time.value_or(menu_clock);
                 menu_scene->draw(*cmd, aspect, menu_time);
                 ui_renderer->begin(device->frame_width(), device->frame_height(), menu_time);
-                main_menu->draw(!load_open && !options_open && !(confirm_dialog && confirm_dialog->is_open()));
+                main_menu->draw(!load_open && !options_open && !mods_open && !(confirm_dialog && confirm_dialog->is_open()));
                 if (options_open) {
                     options_dialog->draw();
                 }
                 if (load_open) {
                     load_dialog->draw();
+                }
+                if (mods_open) {
+                    mods_dialog->draw();
                 }
                 if (confirm_dialog) {
                     confirm_dialog->draw();
@@ -17890,7 +18250,23 @@ int run(const Options& options) {
 
 int main(int argc, char** argv) {
     try {
-        return run(parse_args(argc, argv));
+        std::optional<std::vector<std::string>> mods;
+        const int result = run(parse_args(argc, argv), mods);
+        if (mods) {
+            // Everything of this run is closed. The mods mount as the
+            // program starts, and Python keeps its state while it runs.
+            std::vector<std::string> arguments = lasting_arguments(argc, argv);
+            arguments.insert(arguments.end(), mods->begin(), mods->end());
+            std::cout << "starting again with:";
+            for (const std::string& a : arguments) {
+                std::cout << " " << a;
+            }
+            std::cout << std::endl;
+            if (!platform::start_again(argv[0], arguments)) {
+                throw std::runtime_error("the program could not be started again");
+            }
+        }
+        return result;
     } catch (const std::exception& e) {
         std::cerr << "error: " << e.what() << "\n";
         return 1;

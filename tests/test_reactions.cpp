@@ -12,6 +12,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <random>
 
@@ -94,6 +95,58 @@ struct Scene {
 };
 
 } // namespace
+
+TEST_CASE("Scared NPCs: a Nosferatu's face costs a violation once it has scared too many at a time") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Scene s(*dir);
+    sim::World& w = *s.w;
+    sim::Reactions& r = w.reactions();
+    *s.player->character() = sim::Character::from_template(s.session.rules(), "Player_Nosferatu", 1);
+    s.face(s.pedestrian);
+    // Within 64 units, before its eyes.
+    const sim::Entity* e = w.entity(s.pedestrian);
+    const formats::Vec3 at = e->position();
+    const float yaw = e->yaw() * 3.14159265f / 180.0f;
+    const auto violations = [&] { return s.player->character()->current("Masquerade"); };
+    const int before = violations();
+    s.player->teleport(w, {at[0] + 50 * std::cos(yaw), at[1] + 50 * std::sin(yaw), at[2]});
+    w.advance(6.0); // Past its ignore timer, had it noticed already.
+    bool fled = false;
+    for (const sim::Reaction& reaction : r.take()) {
+        fled |= reaction.npc == s.pedestrian && reaction.supernatural && reaction.kind == sim::ReactionKind::Flee;
+    }
+    CHECK(fled);
+    // It flees, and is on the list: no violation of itself.
+    CHECK(std::any_of(r.scared().begin(), r.scared().end(), [&](const auto& x) { return x.npc == s.pedestrian; }));
+    CHECK(violations() == before);
+
+    // The same one counts once; one more than scarednpc_count is a violation.
+    r.reset();
+    for (sim::EntityId id = 1; id <= 3; ++id) {
+        r.add_scared(id, w.time());
+        r.add_scared(id, w.time());
+    }
+    CHECK(r.scared().size() == 3);
+    s.player->teleport(w, {at[0] + 4000, at[1], at[2] + 2000}); // Out of everyone's sight.
+    w.advance(0.2);
+    CHECK(violations() == before);
+    r.add_scared(4, w.time());
+    w.advance(0.2);
+    CHECK(violations() == before + 1);
+    CHECK(r.scared().empty());
+
+    // They are forgotten after scarednpc_time.
+    r.scared_seconds = 1;
+    r.add_scared(5, w.time());
+    w.advance(0.5);
+    CHECK(r.scared().size() == 1);
+    w.advance(1.0);
+    CHECK(r.scared().empty());
+}
 
 TEST_CASE("Static acts integration: a body in a pedestrian's view is fled, and the cops hear of it") {
     const auto dir = test::game_dir();

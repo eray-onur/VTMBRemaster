@@ -1,0 +1,16 @@
+// The sheet's second line of help at each group of stats, by the Clan's name.
+"StringData"
+{
+	"Strings"
+	{
+		"+WandererStatCategoryLine2"
+		{
+			"Name0"		"A Wanderer who cannot run does not wander for long."
+			"Name1"		"Strangers have little reason to trust a Wanderer, and Wanderers know it."
+			"Name2"		"Wanderers live by what they notice."
+			"Name3"		"What a Wanderer can do, nobody showed them."
+			"Name4"		"Wanderers pick up a little of everything, and quiet feet first."
+			"Name5"		"Books are heavy, and Wanderers travel light."
+		}
+	}
+}

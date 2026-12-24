@@ -34,6 +34,22 @@ const formats::DisciplineTarget* power(const std::vector<formats::DisciplineTarg
     return nullptr;
 }
 
+// A point `distance` from `at`, on its level, with nothing of the world's
+// between: where a bolt can fly.
+formats::Vec3 clear_spot(const sim::World& w, const formats::Vec3& at, float distance) {
+    for (int k = 0; k < 16; ++k) {
+        const float a = static_cast<float>(k) * 3.14159265f / 8.0f;
+        const formats::Vec3 to{at[0] + std::cos(a) * distance, at[1] + std::sin(a) * distance, at[2]};
+        const sim::Trace tr = w.trace({at[0], at[1], at[2] + 56.0f}, {to[0], to[1], to[2] + 56.0f}, {-16, -16, -16},
+                                      {16, 16, 16}, sim::contents::Solid | sim::contents::Window | sim::contents::Moveable);
+        if (tr.fraction >= 1.0f && !tr.start_solid) {
+            return to;
+        }
+    }
+    FAIL("no clear spot");
+    return at;
+}
+
 } // namespace
 
 TEST_CASE("Discipline targets: the five files' thirty powers") {
@@ -657,7 +673,7 @@ TEST_CASE("Discipline targets integration: a projectile's particle dies on its h
     REQUIRE_FALSE(folk.empty());
     const sim::EntityId victim = folk.front();
     const formats::Vec3 at = player.feet();
-    w.entity(victim)->place(w, {at[0] + 150.0f, at[1], at[2]}, 180.0f);
+    w.entity(victim)->place(w, clear_spot(w, at, 150.0f), 0.0f);
     w.advance(0.1);
     me.set("Thaumaturgy", 1);
     me.set("BloodPool", 10);
@@ -1135,8 +1151,9 @@ TEST_CASE("Discipline targets integration: a projectile stopped by the world lan
 
     // The return flies back; a Trance cast meanwhile breaks it: no blood
     // comes back, and it is reported broken where it was.
-    w.entity(victim)->place(w, {at[0] + 300.0f, at[1], at[2]}, 180.0f);
-    w.entity(other)->place(w, {at[0] + 100.0f, at[1] + 60.0f, at[2]}, 180.0f);
+    const formats::Vec3 far_off = clear_spot(w, at, 300.0f);
+    w.entity(victim)->place(w, far_off, 0.0f);
+    w.entity(other)->place(w, clear_spot(w, at, 100.0f), 0.0f);
     w.advance(0.1);
     REQUIRE(hits.use(w, player, *strike, victim, rng) == sim::UseOutcome::Used);
     for (int k = 0; k < 40 && (hits.flights().empty() || hits.flights()[0].power != "Thaumaturgy_BloodShot_Return");
@@ -1162,12 +1179,12 @@ TEST_CASE("Discipline targets integration: a projectile stopped by the world lan
     w.advance(5.0);
     me.set("BloodPool", 10);
     hits.take_broken();
-    w.entity(other)->place(w, {at[0] + 300.0f, at[1], at[2]}, 180.0f);
+    w.entity(other)->place(w, far_off, 0.0f);
     w.advance(0.1);
     const int health = sim::hit_points(*w.character(other));
     REQUIRE(hits.use(w, player, *strike, other, rng) == sim::UseOutcome::Used);
     REQUIRE(hits.flights().size() == 1);
-    w.entity(other)->place(w, {at[0] + 300.0f, at[1], at[2] - 400.0f}, 180.0f);
+    w.entity(other)->place(w, {far_off[0], far_off[1], far_off[2] - 400.0f}, 0.0f);
     for (int k = 0; k < 20 && !hits.flights().empty(); ++k) {
         w.advance(0.05);
     }
@@ -1176,4 +1193,38 @@ TEST_CASE("Discipline targets integration: a projectile stopped by the world lan
     CHECK(stopped[0].broken == sim::DisciplineFlight::Broken::Blocked);
     CHECK(stopped[0].at[2] < at[2] + 64.0f);
     CHECK(sim::hit_points(*w.character(other)) == health);
+}
+
+TEST_CASE("Discipline targets integration: a hit's own Trigger_Casting is cast back as it lands") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    // No shipped power has one there; a mod's Trance casts the blood shot's return.
+    test::TempDir tmp;
+    test::write_raw(tmp.path() / "patches" / "vdata" / "system" / "disciplinetgt_002.txt",
+                    test::bytes("\"DisciplineTgtList\" { \"DisciplineTgt[InternalName=Dominate_Trance]\" { \"Hit_Human\" {"
+                                " \"+Trigger_Casting\" { \"DisciplineFX\" \"Thaumaturgy_BloodShot_Return\""
+                                " \"Source\" \"Target\" \"Affects\" \"Self\" } } } }"));
+    vfs::GameFileSystem gfs(*dir, {tmp.path().string()});
+    REQUIRE(gfs.patch_problems().empty());
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    const auto folk = w.find("pedestrian_male");
+    REQUIRE_FALSE(folk.empty());
+    const formats::Vec3 at = player.feet();
+    w.entity(folk.front())->place(w, {at[0] + 300.0f, at[1], at[2]}, 180.0f);
+    w.advance(0.1);
+    const formats::DisciplineTarget* trance = power(w.rules()->discipline_targets, "Trance");
+    REQUIRE(trance);
+    player.character()->set("BloodPool", 5);
+    std::mt19937 rng{3};
+    sim::DisciplineHits& hits = w.discipline_hits();
+    REQUIRE(hits.use(w, player, *trance, folk.front(), rng) == sim::UseOutcome::Used);
+    CHECK(hits.on(folk.front())); // The hit itself holds as ever.
+    REQUIRE(hits.flights().size() == 1);
+    CHECK(hits.flights()[0].power == "Thaumaturgy_BloodShot_Return");
 }

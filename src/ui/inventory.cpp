@@ -234,7 +234,7 @@ std::string Inventory::sprite(const sim::Character& character, const formats::It
     std::string lower = file;
     std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     if (const auto at = lower.find("armors/brujahf/brujah_f"); at != std::string::npos) {
-        std::string clan(sim::clan_name(character.current("Clan")));
+        std::string clan = character.clan();
         std::transform(clan.begin(), clan.end(), clan.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         const char sex = character.male() ? 'm' : 'f';
         lower.replace(at, 23, "armors/" + clan + sex + "/" + clan + "_" + sex);

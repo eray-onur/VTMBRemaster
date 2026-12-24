@@ -146,9 +146,9 @@ std::string clan(sim::Character& c, const Args& args) {
     }
     std::string name = join(args, 1);
     if (const auto n = number(name)) {
-        name = "Player_" + std::string(sim::clan_name(*n)); // OpenBL's: the clan's number, as pc.clan has it.
-    } else if (sim::clan_number(name)) {
-        name = "Player_" + name;
+        name = c.rules().clan_template(*n); // OpenBL's: the clan's number, as pc.clan has it.
+    } else if (c.rules().clan_number(name)) {
+        name = c.rules().clan_template(*c.rules().clan_number(name));
     }
     try {
         c.change_clan(name);

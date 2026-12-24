@@ -19,7 +19,8 @@ class MainMenu {
 public:
     // The original's buttons, in its order (BTN_NEWGAME ...).
     enum class Button { NewGame, LoadGame, Reload, SaveGame, Options, Multiplayer, Manual, Tutorial, ViewIntro,
-                        MainMenu, Quit, Continue };
+                        MainMenu, Quit, Continue,
+                        Mods }; // OpenBL's own.
     // Which buttons show: before a game; in one; in one that cannot be saved
     // now; with the player dead.
     enum class Mode { Start, InGame, NoSave, Dead };
@@ -29,7 +30,9 @@ public:
 
     void set_mode(Mode mode) { mode_ = mode; }
     Mode mode() const { return mode_; }
-    static std::vector<Button> buttons(Mode mode);
+    // `mods`: before a game, the mod menu's button too (docs/MODS.md#menu).
+    static std::vector<Button> buttons(Mode mode, bool mods = false);
+    void set_mods(bool mods) { mods_ = mods; }
 
     // The mouse is at (x, y); returns the button under it.
     std::optional<Button> point(float x, float y);
@@ -56,6 +59,7 @@ private:
     render::UiRenderer& ui_;
     formats::Localization strings_;
     Mode mode_ = Mode::Start;
+    bool mods_ = false;
     std::optional<Button> hovered_;
 };
 

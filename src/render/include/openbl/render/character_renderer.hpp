@@ -112,6 +112,9 @@ struct CharacterDrawSettings {
     const formats::ViewVisibility* visibility = nullptr;
     // The dynamic lights this frame (DynamicLights::at); null: none.
     const std::vector<DynamicLight>* dynamic_lights = nullptr;
+    // In the feeding view (Fog::feeding_view): the victim, drawn in colour
+    // as the player is, with what each holds; the rest are grey.
+    std::int32_t feeding_victim = -1;
 };
 
 // The player's body, drawn in third person (docs/CAMERA.md#the-players-body).

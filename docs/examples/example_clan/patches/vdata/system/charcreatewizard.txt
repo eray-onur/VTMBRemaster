@@ -1,0 +1,66 @@
+// The questions of character creation lead to it too.
+"CharCreateWizard"
+{
+	"Clan_Tables"
+	{
+		"+ClanNode"
+		{
+			"CharTemplate"	"Player_Example_Wanderer"
+			"Primary"	"Stealth"
+			"Secondary"	"Ranged"
+			"Tertiary"	"Unarmed"
+		}
+	}
+	// What the wizard says once the clan is known.
+	"Help_Popups"
+	{
+		"+Popup"
+		{
+			"Text"		"You have been embraced by no clan that would own you. Left alone on your first night, you are a Wanderer: hard to find, harder to catch, and nobody's childe."
+			"InternalName"	"Help_Popup0b"
+			"CharTemplate"	"Player_Example_Wanderer"
+			"Bkg_Image"	"Interface/Pop_Ups/Pop_Up_1"
+			"TextRegion"
+			{
+				"X"		"183"
+				"Y"		"161"
+				"Width"		"648"
+				"Height"	"282"
+			}
+			"Action"
+			{
+				"Next"		"Help_Popup1"
+				"Region"
+				{
+					"X"		"427"
+					"Y"		"375"
+				}
+			}
+			"Action"	// The box that turns the help off.
+			{
+				"Region"
+				{
+					"X"		"183"
+					"Y"		"386"
+				}
+			}
+		}
+	}
+	"Help2_Popups"
+	{
+		"+Popup"
+		{
+			"Text"		"Wanderers live by their legs, and so your strongest Attribute is Physical, in which you have 3 points you can spend. You also have 2 points to spend in Mental Attributes and 1 in Social."
+			"InternalName"	"Help_Popup4"
+			"CharTemplate"	"Player_Example_Wanderer"
+		}
+	}
+	"Help3_Popups"
+	{
+		"+Popup"
+		{
+			"Text"		"You are a Wanderer. Your Disciplines are Auspex, to see others first, Celerity, to be gone before they come, and Obfuscate, for when you cannot be."
+			"CharTemplate"	"Player_Example_Wanderer"
+		}
+	}
+}

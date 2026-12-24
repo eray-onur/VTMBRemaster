@@ -152,7 +152,16 @@ std::unique_ptr<Entity> World::make_entity(EntityId id, formats::BspEntityPairs 
 EntityId World::create(formats::BspEntityPairs pairs) {
     const auto id = static_cast<EntityId>(entities_.size());
     entities_.push_back(make_entity(id, std::move(pairs)));
+    if (iequals(entities_.back()->classname(), "viewmodel")) {
+        view_models_.push_back(id); // (A save's come through here too.)
+    }
     return id;
+}
+
+void World::make_view_models() {
+    while (view_models_.size() < 4) {
+        create({{"classname", "viewmodel"}});
+    }
 }
 
 void World::spawn(EntityId id) {

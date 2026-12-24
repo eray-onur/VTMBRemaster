@@ -37,6 +37,12 @@ public:
     const rhi::Texture* glow() const { return levels_[0] ? &levels_[0]->texture() : nullptr; }
     // Onto the window: the glow prepare() made, added at `strength`.
     void add_glow(rhi::CommandList& cmd, float strength);
+    // The target to draw the feeding view into (docs/RENDERING.md#feeding-view),
+    // the window's size and samples, and that view put over the window: the
+    // window darkened by `amount`, the view blended over it by as much; all
+    // of it at 1.
+    const rhi::RenderTarget& feeding_view();
+    void present_feeding_view(rhi::CommandList& cmd, float amount);
 
     static constexpr std::size_t kLevels = 5; // Half the window's size down to a 32nd.
 
@@ -45,13 +51,13 @@ private:
               float threshold, float strength);
 
     rhi::Device& device_;
-    std::unique_ptr<rhi::Pipeline> opaque_, additive_;
+    std::unique_ptr<rhi::Pipeline> opaque_, additive_, premultiplied_;
     std::unique_ptr<rhi::Pipeline> tone_; // shaders/tone_map.hlsl: the scene and the glow.
     std::map<std::pair<const rhi::Texture*, const rhi::Texture*>, std::unique_ptr<rhi::BindGroup>> tone_groups_;
     std::unique_ptr<rhi::Sampler> sampler_;
     std::unique_ptr<rhi::Buffer> corners_, indices_;
-    std::unique_ptr<rhi::RenderTarget> scene_;
-    std::uint32_t scene_samples_ = 0;
+    std::unique_ptr<rhi::RenderTarget> scene_, feeding_;
+    std::uint32_t scene_samples_ = 0, feeding_samples_ = 0;
     bool scene_sampled_depth_ = false;
     bool scene_float_ = false;
     std::array<std::unique_ptr<rhi::RenderTarget>, kLevels> levels_;

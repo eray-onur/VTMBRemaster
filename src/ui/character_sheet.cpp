@@ -64,10 +64,18 @@ const UiColor kListChosen = UiColor::rgba8(96, 14, 14, 240); // The chosen entry
 
 // The Base tab (footage): the clan and gender lists and Next.
 constexpr float kListX0 = 71, kListX1 = 618, kListH = 23;
-constexpr float kClanListY = 194, kGenderListY = 288;
-constexpr const char* kClans[] = {"Brujah", "Gangrel", "Malkavian", "Nosferatu", "Toreador", "Tremere", "Ventrue"};
+// The lists' tops: with a history to choose as well (vchar_edit_histories),
+// the clan's and the gender's are 30 of 768 higher (client.dll 0x10176a60)
+// and the history's is under them.
+struct ListPlace {
+    const char* title;
+    float y;
+};
+constexpr ListPlace kLists[] = {{"Clan", 194}, {"Gender", 288}, {"History", 382}};
+constexpr float kListsRaised = 28;
 // Creation's buttons, above the game's places (footage).
 constexpr float kButtonsX0 = 1000, kButtonsX1 = 1259, kAcceptX1 = 1122, kCancelX0 = 1136;
+constexpr float kSkipIntroY = 494; // 527 of 768.
 constexpr float kAutoLevelY = 622, kResetY = 652, kAcceptY = 682, kButtonH = 23;
 // The game's: AutoLevel, then Accept and Cancel.
 constexpr float kGameAutoLevelY = 650, kGameAcceptY = 680;
@@ -200,15 +208,17 @@ CharacterSheet::Action CharacterSheet::click(float x, float y) {
     if (tab == Tab::Base) {
         // An open list: a choice, or closing it.
         if (open_list_) {
-            const float top = *open_list_ == 0 ? kClanListY : kGenderListY;
-            const int count = *open_list_ == 0 ? static_cast<int>(std::size(kClans)) : 2;
-            for (int i = 0; i < count; ++i) {
+            const float top = list_top(*open_list_);
+            const std::vector<Choice> choices = list_choices(*open_list_, creation->character());
+            for (std::size_t i = 0; i < choices.size(); ++i) {
                 const float y0 = top + kListH * static_cast<float>(i + 1);
                 if (in(kListX0, y0, kListX1, y0 + kListH)) {
                     if (*open_list_ == 0) {
-                        creation->set_template(std::string("Player_") + kClans[i], gender);
+                        creation->set_template(choices[i].name, gender);
+                    } else if (*open_list_ == 1) {
+                        creation->set_template(creation->template_name(), choices[i].value);
                     } else {
-                        creation->set_template(creation->template_name(), i == 0 ? 1 : 0);
+                        creation->set_history(choices[i].value);
                     }
                     described_.reset();
                 }
@@ -216,16 +226,21 @@ CharacterSheet::Action CharacterSheet::click(float x, float y) {
             open_list_.reset();
             return Action::None;
         }
-        if (in(kListX0, kClanListY, kListX1, kClanListY + kListH)) {
-            open_list_ = 0;
-        } else if (in(kListX0, kGenderListY, kListX1, kGenderListY + kListH)) {
-            open_list_ = 1;
-        } else if (in(1126, 675, 1262, 699)) {
+        for (int l = 0; l < (edit_histories ? 3 : 2); ++l) {
+            if (in(kListX0, list_top(l), kListX1, list_top(l) + kListH)) {
+                open_list_ = l;
+            }
+        }
+        if (in(1126, 675, 1262, 699)) {
             tab = Tab::Sheet; // Next.
         }
         return Action::None;
     }
     if (tab != Tab::Sheet) {
+        return Action::None;
+    }
+    if (skip_intro && in(kButtonsX0, kSkipIntroY, kButtonsX1, kSkipIntroY + kButtonH)) {
+        skip_intro = !*skip_intro;
         return Action::None;
     }
     if (creation->points_left() <= 0 && in(kButtonsX0, kAutoLevelY, kButtonsX1, kAutoLevelY + kButtonH)) {
@@ -367,6 +382,16 @@ void CharacterSheet::draw_description(const sim::Character& character) {
                    ? it->second[static_cast<std::size_t>(i)]
                    : std::string();
     };
+    // A mod's clan: its own table by its name, <Clan>StatCategoryLine2, if it
+    // brings one.
+    const auto clan_line = [&](int i) {
+        std::string table = name_of("StatCategoryLine2", character.current("Clan"));
+        if (table.empty()) {
+            table = character.clan() + "StatCategoryLine2";
+        }
+        const std::string line = name_of(table, i);
+        return line.empty() ? name_of("StatCategoryLine1", i) : line;
+    };
     const render::UiFont* head = font("Vamp_MainFont", 26);
     const render::UiFont* body = font("Vamp_Dialog_Base", 15);
     if (!head || !body) {
@@ -418,7 +443,7 @@ void CharacterSheet::draw_description(const sim::Character& character) {
     } else {
         top_title = name_of("StatCategoryTitles", group);
         top_text = creation && group < 6
-                       ? name_of(name_of("StatCategoryLine2", character.current("Clan")), group)
+                       ? clan_line(group)
                        : name_of("StatCategoryLine1", group);
         if (def) {
             low_title = def->name;
@@ -531,9 +556,10 @@ void CharacterSheet::draw(const sim::Character& character) {
 
 void CharacterSheet::draw_header(const sim::Character& character) {
     ui_.image(std::string(kArt) + "cm_topbar", {0, 0, X(1280), Y(120)});
-    const std::string clan = lower(sim::clan_name(character.current("Clan")));
-    if (!clan.empty()) {
-        ui_.image(std::string(kArt) + "cm_clan_symbol_" + clan, {X(15), Y(7), X(80), Y(60)});
+    // Its template's ClanIcon ("cm_clan_symbol_ventrue").
+    const std::string icon = lower(sim::template_field(character.rules(), character.clan_template(), "ClanIcon"));
+    if (!icon.empty()) {
+        ui_.image(std::string(kArt) + icon, {X(15), Y(7), X(80), Y(60)});
     }
     if (const render::UiFont* f = font("Vamp_MainFont", 20)) {
         if (creation) {
@@ -687,6 +713,23 @@ void CharacterSheet::draw_sheet(const sim::Character& character) {
         // 0x1017f1d0; no experience yet): Auto-Spend Points until a point is
         // spent, Reset Stats in its place after; Turn AutoLevel On above them
         // once every point is spent. The numbers are UIMiscStrs' help texts.
+        if (skip_intro) {
+            // A box to tick and UIMiscStrs' 31, "Skip Intro" (32 its help).
+            const std::string label = "Skip Intro";
+            const render::UiFont* f = font("Vamp_Small", 14);
+            const float size = 13, x = kButtonsX0 + 4, y = kSkipIntroY + 5;
+            ui_.fill({X(x), Y(y), X(size), Y(size)}, kListEdge);
+            ui_.fill({X(x) + 1, Y(y) + 1, X(size) - 2, Y(size) - 2}, kListBack);
+            if (*skip_intro) {
+                ui_.fill({X(x + 3), Y(y + 3), X(size - 6), Y(size - 6)}, kListText);
+            }
+            if (f) {
+                ui_.text(*f, X(x + size + 8), Y(kSkipIntroY + 16), label, kText);
+            }
+            buttons_.push_back({X(kButtonsX0), Y(kSkipIntroY), X(kButtonsX1), Y(kSkipIntroY + kButtonH)});
+            spots_.push_back({X(kButtonsX0), Y(kSkipIntroY), X(kButtonsX1), Y(kSkipIntroY + kButtonH),
+                              Described::Kind::Help, label, 32});
+        }
         if (creation->points_left() <= 0) {
             button(kButtonsX0, kAutoLevelY, kButtonsX1, kAutoLevelY + kButtonH,
                    creation->autolevel() ? "Turn AutoLevel Off" : "Turn AutoLevel On", creation->autolevel() ? 23 : 24);
@@ -733,15 +776,45 @@ void CharacterSheet::button(float x0, float y0, float x1, float y1, std::string_
     }
 }
 
+float CharacterSheet::list_top(int list) const {
+    return kLists[list].y - (edit_histories ? kListsRaised : 0.0f);
+}
+
+std::vector<CharacterSheet::Choice> CharacterSheet::list_choices(int list, const sim::Character& character) const {
+    const sim::Rules& rules = character.rules();
+    std::vector<Choice> out;
+    if (list == 0) {
+        for (const int number : rules.playable_clans()) {
+            // Shown by its template's Name.
+            const std::string name = rules.clan_template(number);
+            std::string shown(rules.clan_name(number));
+            for (const auto& t : rules.templates) {
+                if (formats::iequals(t.template_name, name) && !t.name.empty()) {
+                    shown = t.name;
+                }
+            }
+            out.push_back({name, std::move(shown), number});
+        }
+    } else if (list == 1) {
+        out = {{"Male", "Male", 1}, {"Female", "Female", 0}};
+    } else {
+        out.push_back({"None", "None", -1});
+        for (int i = 0; i < static_cast<int>(rules.histories.size()); ++i) {
+            if (character.history_allowed(i)) {
+                const std::string& name = rules.histories[static_cast<std::size_t>(i)].name;
+                out.push_back({name, name, i});
+            }
+        }
+    }
+    return out;
+}
+
 void CharacterSheet::draw_base(const sim::Character& character) {
     // The clan and gender, each a title over a white list; the clan's
     // description in its box; Next. (The character standing on the street
     // is not drawn yet.)
     const render::UiFont* item = ui_.face("Tahoma", static_cast<int>(std::lround(16 * ui_.height() / 720.0f)), 0);
-    const std::string clan(sim::clan_name(character.current("Clan")));
-    const bool male = character.current("Gender") == 1;
-    title(343, 45, 655, 177, "Clan");
-    title(343, 45, 655, 271, "Gender");
+    const std::string clan = character.clan();
     // A box: a thin beige edge round a dark fill.
     auto box = [&](float y0, float h, UiColor fill) {
         ui_.fill({X(kListX0) - 1, Y(y0) - 1, X(kListX1) - X(kListX0) + 2, Y(h) + 2}, kListEdge);
@@ -759,13 +832,20 @@ void CharacterSheet::draw_base(const sim::Character& character) {
             ui_.fill({X(cx - half), Y(cy + static_cast<float>(row)), X(2 * half), Y(1) + 1}, kListText);
         }
     };
-    list(kClanListY, clan);
-    list(kGenderListY, male ? "Male" : "Female");
+    const int values[] = {character.current("Clan"), character.current("Gender"), character.history()};
+    for (int l = 0; l < (edit_histories ? 3 : 2); ++l) {
+        title(343, 45, 655, list_top(l) - 17, kLists[l].title);
+        for (const Choice& c : list_choices(l, character)) {
+            if (c.value == values[l]) {
+                list(list_top(l), c.shown);
+            }
+        }
+    }
     // The clan's description (clandoc000.txt).
     art("infowindow3", 24, 428);
     const formats::CharTemplate* t = nullptr;
     for (const auto& c : character.rules().templates) {
-        if (formats::iequals(c.template_name, "Player_" + clan) && !c.description.empty() && !t) {
+        if (formats::iequals(c.template_name, character.clan_template()) && !c.description.empty() && !t) {
             t = &c;
         }
     }
@@ -782,18 +862,16 @@ void CharacterSheet::draw_base(const sim::Character& character) {
     button(1126, 675, 1262, 699, "Next");
     // An open list, over the rest.
     if (open_list_ && item) {
-        const float top = *open_list_ == 0 ? kClanListY : kGenderListY;
-        const std::vector<std::string> values =
-            *open_list_ == 0 ? std::vector<std::string>(std::begin(kClans), std::end(kClans))
-                             : std::vector<std::string>{"Male", "Female"};
-        box(top + kListH, kListH * static_cast<float>(values.size()), kListBack);
-        for (std::size_t i = 0; i < values.size(); ++i) {
+        const float top = list_top(*open_list_);
+        const std::vector<Choice> choices = list_choices(*open_list_, character);
+        box(top + kListH, kListH * static_cast<float>(choices.size()), kListBack);
+        for (std::size_t i = 0; i < choices.size(); ++i) {
             const float y0 = top + kListH * static_cast<float>(i + 1);
-            const bool chosen = values[i] == (*open_list_ == 0 ? clan : std::string(male ? "Male" : "Female"));
+            const bool chosen = choices[i].value == values[*open_list_];
             if (chosen) {
                 ui_.fill({X(kListX0), Y(y0), X(kListX1) - X(kListX0), Y(kListH)}, kListChosen);
             }
-            ui_.text(*item, X(kListX0 + 6), Y(y0 + 17), values[i], chosen ? kTitle : kListText);
+            ui_.text(*item, X(kListX0 + 6), Y(y0 + 17), choices[i].shown, chosen ? kTitle : kListText);
         }
     }
 }
@@ -802,12 +880,12 @@ void CharacterSheet::draw_info(const sim::Character& character) {
     title(342, 45, 657, 119, "Info");
     art("infowindow2", 30, 141);
     // The clan's advantage and penalty (clandoc000.txt).
-    const std::string clan(sim::clan_name(character.current("Clan")));
+    const std::string clan = character.clan();
     const formats::CharTemplate* t = nullptr;
     // (clandoc000.txt names each player template twice: its stats, then a
     // text-only entry with these.)
     for (const auto& c : character.rules().templates) {
-        if (formats::iequals(c.template_name, "Player_" + clan) && !c.short_description.empty()) {
+        if (formats::iequals(c.template_name, character.clan_template()) && !c.short_description.empty()) {
             t = &c;
         }
     }
@@ -817,6 +895,27 @@ void CharacterSheet::draw_info(const sim::Character& character) {
     if (const render::UiFont* f = font("Vamp_Dialog_Base", 15); f && t) {
         ui_.text(*f, X(53), Y(218), t->short_description, kText);
         ui_.text(*f, X(53), Y(280), t->short_penalty, kText);
+    }
+    // The history's, while histories are chosen (client.dll 0x1017be34: 100
+    // and 135 of 768 under the clan's penalty's place).
+    if (edit_histories) {
+        const auto& all = character.rules().histories;
+        const formats::HistoryDef* h = character.history() >= 0 && character.history() < static_cast<int>(all.size())
+                                           ? &all[static_cast<std::size_t>(character.history())]
+                                           : nullptr;
+        if (const render::UiFont* f = font("Vamp_Small", 18)) {
+            ui_.text(*f, X(50), Y(349), std::string("History: ") + (h ? h->name : "None"), kText);
+        }
+        if (const render::UiFont* f = font("Vamp_Dialog_Base", 15); f && h) {
+            float y = 374;
+            for (const std::string* text : {&h->short_description, &h->short_penalty_description}) {
+                for (const std::string& line : ui_.wrap(*f, *text, X(600))) {
+                    ui_.text(*f, X(53), Y(y), line, kText);
+                    y += 15;
+                }
+                y = std::max(y, 407.0f);
+            }
+        }
     }
     const render::UiFont* label = font("Vamp_Small", 14);
     if (label) {

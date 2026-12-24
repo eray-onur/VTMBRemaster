@@ -3537,7 +3537,23 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
         // Shader data: ambient cube (6 float4), then 3 float4 rows per bone,
         // then the material params of each mesh drawn in this pass.
         data.assign(8 * 4 + inst.skinning.size() * 12, 0.0f);
-        const auto fog = settings.fog.rows(); // Elements 6 and 7.
+        Fog view_fog = settings.fog;
+        if (view_fog.feeding != Fog::Feeding::None) {
+            // The feeding view's light in model space, and who keeps their colour.
+            const auto light = transform(invert(rows_of(inst.transform)), view_fog.color);
+            view_fog.color = {light[0], light[1], light[2]};
+            const std::size_t self = static_cast<std::size_t>(&inst - instances_.data());
+            const std::size_t whose = inst.owner ? *inst.owner : self;
+            if ((player_ && whose == player_->instance) || (view_ && whose == view_->instance) ||
+                (settings.feeding_victim >= 0 && whose < instances_.size() &&
+                 instances_[whose].entity == settings.feeding_victim)) {
+                view_fog.feeding = Fog::Feeding::Colour;
+            } else if (whose < instances_.size() &&
+                       instances_[whose].transform[14] > view_fog.feeding_feet + Fog::kFeedingRise) {
+                return; // Someone on a balcony, or a roof.
+            }
+        }
+        const auto fog = view_fog.rows(); // Elements 6 and 7.
         std::copy(fog.begin(), fog.end(), data.begin() + 24);
         for (std::size_t f = 0; f < 6; ++f) {
             for (std::size_t c = 0; c < 3; ++c) {
@@ -3874,8 +3890,9 @@ void CharacterRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<floa
 
 void CharacterRenderer::draw_shadows_on_characters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                                                    const CharacterDrawSettings& settings) {
-    // Soft and Complex: the blob (Simple) is for the ground.
-    if (!shadows_on() || shadow_mode_ == ShadowMode::Simple) {
+    // Soft and Complex: the blob (Simple) is for the ground. The feeding
+    // view has none.
+    if (!shadows_on() || shadow_mode_ == ShadowMode::Simple || settings.fog.feeding != Fog::Feeding::None) {
         return;
     }
     // A shadow reaches no farther than this from its character's feet:

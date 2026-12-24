@@ -1314,3 +1314,73 @@ TEST_CASE("Disciplines: Auspex reads a mood off the NPC's state, as vampire.dll'
     CHECK(sim::aura_mood(S::Combat, false, false, true) == "Confused");
     CHECK(sim::aura_effect(sim::aura_mood(S::Idle, false), true) == "D_AuspexAura_Innocent_Kindred_Emitter");
 }
+
+TEST_CASE("Clans: numbered by their template's place, a mod's past the original's nine, kept by name in saves") {
+    Rules rules = test::character_rules();
+    rules.added_clans = {{"Hunter", "Mercenary", "", false}, {"Player_Caitiff", "Caitiff", "", true}};
+    formats::CharTemplate caitiff = *std::find_if(rules.templates.begin(), rules.templates.end(), [](const auto& t) {
+        return t.template_name == "Player_Malkavian";
+    });
+    caitiff.template_name = "Player_Caitiff";
+    for (auto& [key, value] : caitiff.general) {
+        if (formats::iequals(key, "Clan")) {
+            value = "Caitiff";
+        }
+    }
+    rules.templates.push_back(caitiff);
+    CHECK(rules.clan_number("Ventrue") == 8);
+    CHECK(rules.clan_number("caitiff") == 10);
+    CHECK(rules.clan_template(9) == "Hunter");
+    CHECK(rules.clan_template(2) == "Player_Brujah");
+    CHECK(rules.clan_of_template("player_caitiff") == 10);
+    CHECK(rules.clan_of_template("Player_Gangrel") == 3);
+    CHECK(rules.playable_clans() == std::vector<int>{2, 3, 4, 5, 6, 7, 8, 10});
+
+    const Character c = Character::from_template(rules, "Player_Caitiff", 1);
+    CHECK(c.current("Clan") == 10);
+    CHECK(c.clan() == "Caitiff");
+    CHECK(c.clan_template() == "Player_Caitiff");
+    // Loaded with other mods played: the same clan, by its number there.
+    formats::KvNode saved;
+    c.save_state(saved);
+    Rules others = rules;
+    others.added_clans.insert(others.added_clans.begin(), {"Player_Other", "Other", "", true});
+    Character back = Character::from_template(others, "Player_Malkavian", 1);
+    back.load_state(saved);
+    CHECK(back.current("Clan") == 11);
+    others.added_clans.clear();
+    Character without = Character::from_template(others, "Player_Malkavian", 1);
+    without.load_state(saved);
+    CHECK(without.current("Clan") == 0);
+}
+
+TEST_CASE("The example mod's clan, over the game's own tables") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const std::filesystem::path mod = std::filesystem::path(OPENBL_EXAMPLES_DIR) / "example_clan";
+    const vfs::GameFileSystem fs(*dir, {mod.string()});
+    CHECK(fs.patch_problems().empty());
+    CHECK(fs.patched_files().size() == 4);
+    const Rules rules = Rules::load(fs);
+    const auto clan = rules.clan_number("Wanderer");
+    REQUIRE(clan);
+    CHECK(*clan >= Rules::kFirstAddedClan);
+    CHECK(rules.playable_clans() == std::vector<int>{2, 3, 4, 5, 6, 7, 8, *clan});
+    CHECK(rules.clan_number("Brujah") == 2);
+
+    // The clan's bonus counts, and Autolevel buys from its own list.
+    const Character c = Character::from_template(rules, "Player_Example_Wanderer", 1);
+    const Character other = Character::from_template(rules, "Player_Brujah", 1);
+    CHECK(c.current("Clan") == *clan);
+    CHECK(c.current("Obfuscate") == 1);
+    REQUIRE(c.trait("Sneaking"));
+    CHECK(*c.trait("Sneaking") == *other.trait("Sneaking") + 1);
+    Creation creation(rules, "Player_Example_Wanderer", 0);
+    REQUIRE(creation.chargen_template());
+    creation.auto_level(*creation.chargen_template());
+    CHECK(creation.character().current("Dexterity") == 2);
+    CHECK(creation.character().current("Stealth") == 2);
+}

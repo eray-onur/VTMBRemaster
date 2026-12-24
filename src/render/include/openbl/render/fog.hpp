@@ -8,6 +8,7 @@
 #include "openbl/formats/bsp.hpp"
 
 #include <array>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 
@@ -21,6 +22,22 @@ struct Fog {
     // or below it): only the part of the view ray below the surface counts.
     bool water = false;
     float water_z = 0, eye_z = 0;
+    // The feeding view in place of any fog (docs/RENDERING.md#feeding-view):
+    // everything in grey, or in colour, under a light at `color`, a place in
+    // the world.
+    enum class Feeding : std::uint8_t { None, Grey, Colour } feeding = Feeding::None;
+    // The player's feet there: what stands higher than kFeedingRise over
+    // them, or reaches as far over their head, is not drawn.
+    float feeding_feet = 0;
+    static constexpr float kFeedingRise = 10.0f, kFeedingHeight = 72.0f;
+
+    static Fog feeding_view(const std::array<float, 3>& light, float feet) {
+        Fog fog;
+        fog.color = light;
+        fog.feeding = Feeding::Grey;
+        fog.feeding_feet = feet;
+        return fog;
+    }
 
     // A water material's fog ($fogcolor, $fogstart, $fogend), below `water_z`.
     static Fog underwater(const std::array<float, 3>& color, float start, float end, float water_z, float eye_z) {
@@ -61,8 +78,14 @@ struct Fog {
         return fog;
     }
 
-    // Shader fog mode: 0 none, 1 distance, 2 water (shaders/color.hlsli).
-    float mode() const { return !enabled ? 0.0f : water ? 2.0f : 1.0f; }
+    // Shader fog mode: 0 none, 1 distance, 2 water, 3 and 4 the feeding
+    // view's grey and colour (shaders/color.hlsli).
+    float mode() const {
+        if (feeding != Feeding::None) {
+            return feeding == Feeding::Colour ? 4.0f : 3.0f;
+        }
+        return !enabled ? 0.0f : water ? 2.0f : 1.0f;
+    }
 
     // The two float4 the shaders read: (colour, mode) and (start, end, water z, eye z).
     std::array<float, 8> rows() const {

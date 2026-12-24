@@ -11,8 +11,8 @@ static const float kBloomCap = 0.6;
 struct PushConstants {
     float2 texel;    // One texel of the texture read, in its uv.
     float threshold; // Mode 0: where the soft knee starts (the brightest channel, 0..1).
-    float strength;  // Mode 4: how much of the glow is added.
-    uint mode;       // 0 bright parts, 1 down, 2 up, 3 copy, 4 glow.
+    float strength;  // Mode 4: how much of the glow is added; 5: how far the view has come.
+    uint mode;       // 0 bright parts, 1 down, 2 up, 3 copy, 4 glow, 5 the feeding view.
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
@@ -66,6 +66,13 @@ float4 ps_main(VSOutput input) : SV_Target {
     }
     if (pc.mode == 3) {
         return float4(at(uv), 1.0);
+    }
+    if (pc.mode == 5) {
+        // A view over the window (a premultiplied pipeline), `strength` of
+        // it there: the window darkened by that much, then the view blended
+        // over it by as much again.
+        const float left = 1.0 - pc.strength;
+        return float4(at(uv) * pc.strength, 1.0 - left * left);
     }
     // The glow over the window (an additive pipeline).
     return float4(at(uv) * pc.strength, 1.0);

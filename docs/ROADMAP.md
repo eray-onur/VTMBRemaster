@@ -419,10 +419,10 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [ ] Registries become stable, documented and versioned
 - [x] Legacy mod folders as the original and the community's mod loader mount them: pack order, hidden saves and settings, `sys.moddir`, plugins reported as not run ([formats/vpk.md](formats/vpk.md#mod-folders))
 - [x] Mod sets: a manifest (id, version, dependencies, load order), saves and settings per set, conflict reporting ([MODS.md](MODS.md))
-- [ ] A menu for choosing mods
+- [x] A menu for choosing mods ([MODS.md](MODS.md#menu))
 - [x] Mods that change single entries of the tables instead of whole files ([MODS.md](MODS.md#patches))
 - [x] Mods' scripts: files read and written in a folder of the set's own ([scripting/README.md](scripting/README.md#files)), and the console commands, cvars and aliases they use ([UI.md](UI.md#the-games-commands))
-- [ ] Example mod that adds a new clan without overriding an existing one
+- [x] Example mod that adds a new clan without overriding an existing one ([MODS.md](MODS.md#a-new-clan), [examples/example_clan](examples/example_clan))
 
 ## Phase 5: multiplayer
 

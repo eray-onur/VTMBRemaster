@@ -119,7 +119,8 @@ target_link_libraries(openbl_tests PRIVATE openbl::core openbl::formats openbl::
 # Header-only render pieces (dynamic_light.hpp) without linking the renderer.
 target_include_directories(openbl_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/render/include)
 # Include real std headers instead of doctest's forward declarations, which newer MSVC rejects.
-target_compile_definitions(openbl_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS)
+target_compile_definitions(openbl_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS
+    OPENBL_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/docs/examples")
 if(OPENBL_WITH_FFMPEG)
     target_link_libraries(openbl_tests PRIVATE openbl::media)
     target_compile_definitions(openbl_tests PRIVATE OPENBL_WITH_FFMPEG)

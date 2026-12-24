@@ -261,6 +261,7 @@ Not done: scale animations. `VTMBRemastered_Viewer --no-sprites` hides all sprit
 - **Slack**: the chain's length is the straight distance plus **0.15 × `Slack`**. With the whole `Slack`, the telephone cables on `sm_hub_1` (spans of about 800 to 1,000 units, `Slack` 70 to 80) hang about 170 units below their poles: into the traffic-light view (station `j1` in [Sprites](#sprites-env_sprite)), where the original shows no cables, and in deep curves across station `c1`, where the original's run nearly straight to the pole. Fitted on `c1`'s capture (the original's cables isolated by its `r_drawsprites` on/off pair, which also hides cables): the original's lines are a median 3.6 pixels from OpenBL's at 0.15, and 5–10 pixels at 0.1 or 0.2. The cables in view there belong to five-span chains, so spreading one `Slack` over a whole chain (0.2 per span) would fit about as well; no capture yet shows a single-span rope.
 - **Strip**: `Width` units wide, turned about the rope's direction to face the camera. v advances by 4 texels per unit at `TextureScale` 1, and larger scales stretch the texture (the Valve Developer Community's `move_rope` page). Chains, caution tape and Christmas lights then come out about 1.3 times longer than square.
 - **Light**: at each node, the mean of the six faces of the prop-lighting ambient cube with all lights folded in ([Models](#models-vertexlitgeneric)), encoded (^(1/2.2)) and clamped per channel to `$minlight`–`$maxlight`, interpolated along the rope. The normal map's light direction is taken as the strip's facing, so the shading term is the normal map's z. The engine's light direction and constant are not known. Unlit materials take the base texture alone.
+- **`rope_shake`** (0): the original gives every node a random push of up to 15,000 units a second squared each way. *OpenBL's* ropes are at rest and not simulated, so each node is thrown up to 7 units, anew 25 times a second, the ends held.
 - `Type`, `Collide`, `Barbed`, and ropes moving between keyframes are not modelled. Ropes are not culled. `VTMBRemastered_Viewer --no-ropes` hides them.
 
 ## Beams (`env_beam`)
@@ -315,7 +316,7 @@ The `dprp` game lump ([formats/maps.md](formats/maps.md#detail-props-dprp-v2-dpl
 
 **OpenBL.** When the map loads, every prop's mesh is transformed into world space with its light per vertex, merged per material, and grouped by the cluster of its leaf (`DetailPropRenderer`). The groups are culled like the world ([Visibility](#visibility)). Opaque materials draw first. Translucent ones are blended without depth writes, after the opaque world, props and characters, their cluster groups from far to near. Unlike the original's per-item translucent queue, nothing is sorted within a group.
 
-Not known: the original's draw distance and fade for detail props. OpenBL draws them at any distance. The cost is within measurement noise (about 2 ms per frame with or without them on `sp_observatory_1` and `hw_cemetery_1` at 1600 × 900). `VTMBRemastered_Viewer --no-detail-props` hides them.
+The original draws them to `cl_detaildist` (600), faded out over the last `cl_detailfade` (300), evenly in the distance squared. OpenBL draws them at any distance, as an improvement, and the two cvars change nothing. The cost is within measurement noise (about 2 ms per frame with or without them on `sp_observatory_1` and `hw_cemetery_1` at 1600 × 900). `VTMBRemastered_Viewer --no-detail-props` hides them.
 
 ## Character shadows
 
@@ -766,6 +767,13 @@ At ×2^100 the elevators' pools pass the lightmap's ceiling all the way out to t
 - The exponent is held to 20: white all the same, and finite.
 - The world and the models each take the four lights nearest the eye that light them, rather than four in all. Otherwise a lamp's light on the models, nearer the eye, would leave out its own pool on the floor.
 
+### The cvars' lights
+
+Two lights the original's client has, both off as shipped:
+
+- **`vamplight_enabled`**: one about the player (`0x100a73a0`), (90, 10, 10) × 2^`vamplight_exponent` (0), of `vamplight_radius` (200), `vamplight_offset` (0) over the origin. It lights models only.
+- **`torchlight_enable`**: one in every torch held, while the options' Combat Effects are on (`0x100272a0`), × 2^`torchlight_exponent` (1). Its radius goes between `torchlight_minradius` (190) and `torchlight_maxradius` (240) by two sines, `torchlight_fast` (17) and `torchlight_slow` (7).
+
 ### Muzzle flash light
 
 A gun's shot (the player's, an NPC's, a scripted gunman's) lights what is around it for 0.05 s. The weapon's fire marks its owner `EF_MUZZLEFLASH` (`vampire.dll` `0x10238890`) unless the gun's `muzzleflash_particle` is given empty (the crossbows', the throwing star's; one not given is `MuzzleFlash_Emitter`). The owner's model then makes a light at its first attachment (`C_BaseAnimating::DoAnimationEvents`, `client.dll` `0x100933d1`): (255, 192, 64), exponent 10, radius 100 losing 2000 a second, keyed by the shooter. The player's goes to its view model in first person (`0x100a74d0`), whose first attachment is the muzzle. A character's first attachment is its mouth, so an NPC's flash (and the player's in third person) lights from the head, as the original's does. At exponent 10 the light passes the lightmap's ceiling well inside its radius: walls and bodies near a shot flash almost white, orange at its edge. None without Combat Effects (`0x100933df`, as for `te->DynamicLight`, `0x10036142`). OpenBL makes the light the frame after the shot, where the model is then posed. The original's ricochet light (`CEffectsClient::Ricochet`, `0x10044730`, gated by `muzzleflash_light` too) is not made.
@@ -853,6 +861,16 @@ Under water there are none. Capture runs (`--screenshot`, `--shots`) draw withou
 The frenzy's red (`CViewRender::DrawRedVision`, `client.dll` `0x1019f480`) runs after the overlays above: of motion blur, Obfuscate, Blood Shield, insight and noise the first that draws is drawn, then the red (`0x1019e000`–`0x1019e069`). It is a `ScreenFeedbackOverlay` call with `effects/redvision` at `cl_overlay_redvision_intensity` (1.0), `_blur_radius` (0.005) and `_expand` (0). The material has no keys, so it has no `$blur` for the overlay to set. Its shader, `RedVision` (`stdshader_dx8.dll` `0x10009e10`, `fxc/redvision_ps20` on ps 2.0 hardware), samples the frame once and remaps each channel. With s = c²(3 − 2c), red becomes s·(2 − r³), and green and blue become s². It is drawn with alpha 1, so in the frame's place. A grey of 0.5 turns (0.94, 0.25, 0.25), while black and white stay as they are. When `[0x104a57f0]` vfunc 0x28 fails (a hardware test, by its look) the original builds a coloured quad instead (not read further).
 
 OpenBL applies the same colours as the screen feedback presents the frame (`ScreenFeedback::present`, `shaders/feedback.hlsl`); the view is drawn through the feedback whenever the red is on. The blur radius is not applied, since the material does not take it.
+
+## Feeding view
+
+While the player feeds, and as the player dies, the world goes grey and dark around a pool of light; the player and the victim keep their colour. `client.dll` draws the view a second time for it (`DrawHelper`, `0x1019a950`) with two shaders of `stdshader_dx8.dll`, `desaturatespotlight` for the world and `colorspotlight` for the pair, and puts it over the ordinary view.
+
+- **The light** hangs over the player's eyes, 30 units up and 100 more as the view comes in, and shines straight down through `effects/spotlight`, 1.2 units wide for each unit below it. A surface takes its texture (or, for the world, its brightness alone) × how much it faces the light × the spot. No lightmaps, no fog.
+- **How much of it shows**, f, is how far in the feeding or the death camera is (`0x100fc900`), plus a tenth for each 1 of the cvar `feedvision` (0; `0x1019b4c0`). The screen is f × this view + (1 − f)² × the ordinary one.
+- What stands more than 10 units over the player's feet, someone on a balcony say, is left out.
+
+OpenBL: the fog's modes 3 (grey) and 4 (colour) (`render::Fog::feeding_view`, `feeding_light` in `shaders/color.hlsli`), drawn into a target of its own that `Bloom` puts over the window. The spot's texture is a table of 17 values in the shader. Checked against footage of a feed.
 
 ## Still to read
 

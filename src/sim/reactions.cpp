@@ -210,7 +210,31 @@ void Reactions::advance(World& world, double seconds) {
     while (accumulated_ >= kTick) {
         accumulated_ -= kTick;
         sense(world);
+        check_scared(world);
     }
+}
+
+void Reactions::add_scared(EntityId npc, double now) {
+    const auto it = std::find_if(scared_.begin(), scared_.end(), [&](const Scared& s) { return s.npc == npc; });
+    if (it != scared_.end()) {
+        it->at = now;
+    } else {
+        scared_.push_back({npc, now});
+    }
+}
+
+void Reactions::check_scared(World& world) {
+    if (static_cast<int>(scared_.size()) > scared_count) {
+        const auto oldest = std::min_element(scared_.begin(), scared_.end(),
+                                             [](const Scared& a, const Scared& b) { return a.at < b.at; });
+        const EntityId witness = oldest == scared_.end() ? kNoEntity : oldest->npc;
+        scared_.clear();
+        if (witness != kNoEntity) {
+            world.masquerade_violation(witness);
+        }
+        return;
+    }
+    std::erase_if(scared_, [&](const Scared& s) { return s.at + scared_seconds < world.time(); });
 }
 
 void Reactions::add_static_act(StaticAct act) {
@@ -219,7 +243,7 @@ void Reactions::add_static_act(StaticAct act) {
 }
 
 void Reactions::react(World& world, EntityId npc, Witness& w, bool supernatural, int level,
-                      const formats::Vec3& where, int flee, int attack) {
+                      const formats::Vec3& where, int flee, int attack, bool face) {
     const double now = world.time();
     Reaction r;
     r.npc = npc;
@@ -248,7 +272,12 @@ void Reactions::react(World& world, EntityId npc, Witness& w, bool supernatural,
     if (supernatural) {
         w.supernatural_level = std::max(w.supernatural_level, level);
         w.supernatural_at = now;
-        world.masquerade_violation(npc);
+        if (face) {
+            add_scared(npc, now);
+        }
+        if (!face || (attack >= 0 && level >= attack)) {
+            world.masquerade_violation(npc);
+        }
     } else {
         w.criminal_level = std::max(w.criminal_level, level);
         w.criminal_at = now;
@@ -271,7 +300,7 @@ void Reactions::sense(World& world) {
     const Entity* ws = spawn.empty() ? nullptr : world.entity(spawn.front());
     const bool safe = ws && ws->number("safearea") != 0;
     const bool tolerant = ws && ws->number("nosferatu_tolerrant") != 0;
-    const bool nosferatu = clan_name(me->current("Clan")) == "Nosferatu";
+    const bool nosferatu = me->current("Clan") == *clan_number("Nosferatu");
     const formats::Vec3 feet = p->feet();
     const formats::Vec3 centre{feet[0], feet[1], feet[2] + 36.0f};
     std::erase_if(static_acts_, [&](const StaticAct& s) { return s.until < now; });
@@ -339,7 +368,7 @@ void Reactions::sense(World& world) {
                 const float facing = d > 0 ? (dx * std::cos(yaw) + dy * std::sin(yaw)) / d : 0;
                 if (d <= kNosferatuDistance && facing >= kNosferatuCone) {
                     w.nosferatu_at = now;
-                    react(world, id, w, true, kNosferatuLevel, feet, supernatural_flee, supernatural_attack);
+                    react(world, id, w, true, kNosferatuLevel, feet, supernatural_flee, supernatural_attack, true);
                 }
             }
         }

@@ -72,7 +72,7 @@ bool dependency_holds(const Character& character, std::string_view dependency) {
         // Clan's names come from a function (its NameFunc, ClanNameFunc),
         // not a table: "Clan != Toreador".
         if (!want && formats::iequals(s->internal_name, "Clan")) {
-            want = clan_number(value);
+            want = rules.clan_number(value);
         }
     }
     if (!want) {
@@ -114,6 +114,11 @@ Creation::Creation(const Rules& rules, std::string template_name, int gender)
 void Creation::set_template(std::string template_name, int gender) {
     template_ = std::move(template_name);
     start_ = Character::from_template(*rules_, template_, gender);
+    reset();
+}
+
+void Creation::set_history(int index) {
+    start_.set_history(start_.history_allowed(index) ? index : -1);
     reset();
 }
 
