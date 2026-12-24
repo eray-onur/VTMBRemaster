@@ -5663,6 +5663,7 @@ private:
         dust_lamp_picks_.update(bsp_.world_lights, {eye.x, eye.y, eye.z}, styles, near,
                                 dust_clock_ >= 0.0f ? std::clamp(time - dust_clock_, 0.0f, 0.25f) : 0.0f);
         dust_clock_ = time;
+        const float pixel = 2.0f / (std::abs(v.clip_projection[1][1]) * static_cast<float>(device_.frame_height()));
         std::vector<game::DustMote> motes;
         for (const game::ShaftLight& s : dust_lamp_picks_.lights()) {
             game::DustLamp lamp;
@@ -5675,14 +5676,25 @@ private:
             lamp.direction = s.direction;
             lamp.cos_outer = s.cos_outer;
             lamp.seed = static_cast<std::uint32_t>(s.light);
-            game::dust_motes(lamp, time, {eye.x, eye.y, eye.z}, motes);
+            game::dust_motes(lamp, time, {eye.x, eye.y, eye.z}, pixel, motes);
         }
         if (motes.empty()) {
             return;
         }
         std::vector<render::FootstepQuad> quads;
-        quads.reserve(motes.size());
+        quads.reserve(std::min(motes.size(), render::FootstepRenderer::kMaxQuads));
         for (const game::DustMote& d : motes) {
+            // Those off the screen are left out; a draw takes so many.
+            const float x = m[0] * d.at[0] + m[4] * d.at[1] + m[8] * d.at[2] + m[12];
+            const float y = m[1] * d.at[0] + m[5] * d.at[1] + m[9] * d.at[2] + m[13];
+            const float w = m[3] * d.at[0] + m[7] * d.at[1] + m[11] * d.at[2] + m[15];
+            if (w <= 0.0f || std::abs(x) > w * 1.02f || std::abs(y) > w * 1.02f) {
+                continue;
+            }
+            if (quads.size() == render::FootstepRenderer::kMaxQuads) {
+                footstep_renderer().draw(cmd, m, fog, quads);
+                quads.clear();
+            }
             quads.push_back({d.at, d.right, d.up, {d.color[0], d.color[1], d.color[2], d.opacity},
                              render::FootstepQuad::Shape::Drop});
         }

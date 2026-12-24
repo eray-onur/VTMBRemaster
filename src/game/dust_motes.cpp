@@ -32,7 +32,7 @@ float smoothstep(float a, float b, float x) {
 
 } // namespace
 
-void dust_motes(const DustLamp& lamp, float time, const formats::Vec3& eye, std::vector<DustMote>& out) {
+void dust_motes(const DustLamp& lamp, float time, const formats::Vec3& eye, float pixel, std::vector<DustMote>& out) {
     if (lamp.weight <= 0.0f) {
         return;
     }
@@ -54,13 +54,14 @@ void dust_motes(const DustLamp& lamp, float time, const formats::Vec3& eye, std:
             const float v = hash(k + 2 + static_cast<std::uint32_t>(a)) + creep * time * (a == 2 ? -1.0f : 0.5f);
             p[a] = v - std::floor(v);
         }
-        formats::Vec3 wander{};
-        for (int a = 0; a < 3; ++a) {
+        // Where its lamp hardly lights it, it is not seen.
+        const float dimmest = 0.02f / (3.0f * lamp.weight);
+        const auto wandering = [&](int a) {
             const float f1 = 0.05f + 0.1f * hash(k + 10 + static_cast<std::uint32_t>(a));
             const float f2 = 0.13f + 0.2f * hash(k + 20 + static_cast<std::uint32_t>(a));
-            wander[a] = 3.0f * std::sin(kTau * (f1 * time + hash(k + 30 + static_cast<std::uint32_t>(a)))) +
-                        1.5f * std::sin(kTau * (f2 * time + hash(k + 40 + static_cast<std::uint32_t>(a))));
-        }
+            return 3.0f * std::sin(kTau * (f1 * time + hash(k + 30 + static_cast<std::uint32_t>(a)))) +
+                   1.5f * std::sin(kTau * (f2 * time + hash(k + 40 + static_cast<std::uint32_t>(a))));
+        };
         formats::Vec3 at{};
         float lit = 0.0f;
         if (lamp.spot) {
@@ -68,21 +69,27 @@ void dust_motes(const DustLamp& lamp, float time, const formats::Vec3& eye, std:
             const float along = p[0] * p[0] * kDustSpotReach;
             const float angle = p[1] * kTau, r = std::sqrt(p[2]);
             const float width = along * spread;
-            for (int a = 0; a < 3; ++a) {
-                at[a] = lamp.origin[a] + axis[a] * along +
-                        (across1[a] * std::cos(angle) + across2[a] * std::sin(angle)) * r * width + wander[a];
-            }
             const float u = along / kDustSpotReach;
             lit = std::pow(1.0f - u, 1.5f) * smoothstep(0.0f, 0.06f, u) * (1.0f - smoothstep(0.65f, 1.0f, r));
+            if (lit < dimmest) {
+                continue;
+            }
+            for (int a = 0; a < 3; ++a) {
+                at[a] = lamp.origin[a] + axis[a] * along +
+                        (across1[a] * std::cos(angle) + across2[a] * std::sin(angle)) * r * width + wandering(a);
+            }
         } else {
             // In a ball about the bulb, but not at it.
             const float z = p[0] * 2.0f - 1.0f, angle = p[1] * kTau, r = std::cbrt(p[2]);
+            lit = (1.0f - r) * (1.0f - r) * smoothstep(0.06f, 0.2f, r);
+            if (lit < dimmest) {
+                continue;
+            }
             const float s = std::sqrt(std::max(0.0f, 1.0f - z * z));
             const formats::Vec3 dir{s * std::cos(angle), s * std::sin(angle), z};
             for (int a = 0; a < 3; ++a) {
-                at[a] = lamp.origin[a] + dir[a] * r * kDustBulbReach + wander[a];
+                at[a] = lamp.origin[a] + dir[a] * r * kDustBulbReach + wandering(a);
             }
-            lit = (1.0f - r) * (1.0f - r) * smoothstep(0.06f, 0.2f, r);
         }
         const formats::Vec3 to_eye{eye[0] - at[0], eye[1] - at[1], eye[2] - at[2]};
         const float distance = std::sqrt(to_eye[0] * to_eye[0] + to_eye[1] * to_eye[1] + to_eye[2] * to_eye[2]);
@@ -95,8 +102,11 @@ void dust_motes(const DustLamp& lamp, float time, const formats::Vec3& eye, std:
         if (opacity < 0.02f) {
             continue;
         }
-        // About a third of a unit across, never under a pixel's worth far off.
-        const float half = std::max(0.16f, distance * 0.0018f) * (0.7f + 0.6f * hash(k + 60));
+        // Mostly fine specks with a few larger flecks among them, and never
+        // so small on the screen that they flicker between its pixels.
+        const float speck = hash(k + 60);
+        const float half = std::max(kDustFinest + (kDustLargest - kDustFinest) * speck * speck * speck * speck,
+                                    distance * pixel * kDustPixels * (0.85f + 0.3f * speck));
         const formats::Vec3 view = normalized(to_eye);
         const formats::Vec3 right = normalized(cross(view, std::abs(view[2]) < 0.99f ? formats::Vec3{0, 0, 1}
                                                                                        : formats::Vec3{1, 0, 0}));

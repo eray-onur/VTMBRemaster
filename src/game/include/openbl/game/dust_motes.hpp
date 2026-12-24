@@ -32,13 +32,17 @@ struct DustMote {
     float opacity = 0;
 };
 
-inline constexpr int kMotesPerLamp = 110;
+inline constexpr int kMotesPerLamp = 450;
 inline constexpr float kDustBulbReach = 72.0f;   // A bulb's motes, about it.
 inline constexpr float kDustSpotReach = 170.0f;  // A spot's, down its cone.
 inline constexpr float kDustSeen = 420.0f;       // Past this from the eye, none (fading from 0.5 of it).
+inline constexpr float kDustFinest = 0.04f;      // Half a mote's width: most are near this,
+inline constexpr float kDustLargest = 0.13f;     // a few near this.
+inline constexpr float kDustPixels = 1.1f;       // Half its width on the screen at the least, in pixels.
 
 // The motes `lamp` lights at `time`, seen from `eye`, added to `out`; those
-// too dim to see are left out.
-void dust_motes(const DustLamp& lamp, float time, const formats::Vec3& eye, std::vector<DustMote>& out);
+// too dim to see are left out. `pixel`: a pixel's width in the world, one
+// unit from the eye.
+void dust_motes(const DustLamp& lamp, float time, const formats::Vec3& eye, float pixel, std::vector<DustMote>& out);
 
 } // namespace openbl::game
