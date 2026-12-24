@@ -87,7 +87,7 @@ Its model has two death-split sequences (`DeathSplit_Part1`, `DeathSplit_Part2Up
 
 ### Bodies
 
-In combat it picks up the dead and throws them at the player. Code: `Tzimisce::select_find_body` and the body schedules; the viewer holds and throws the ragdolls.
+In combat it picks up the dead and throws them at the player. Code: `Tzimisce::select_find_body` and the body schedules; the program holds and throws the ragdolls.
 
 **Which bodies.** `FindBody` (`0x103be180`, `tzimisce_pickup` 1): the nearest within 1024 units that is at rest (each part of its velocity within 0.1) and not passed over. Then `ChooseGrabBone` (`0x103be3d0`): of its left and right forearms and feet, the one nearest the creation. Only a ragdoll has those bones, and a piece without any of them cannot be picked up. The maps' bodies are hw_warrens_3's ten `prop_ragdoll`s: security guards' corpses, whole or in pieces. hw_warrens_4 places none. *OpenBL's:* only the maps' `prop_ragdoll`s are offered, and at rest is their ragdoll asleep. Whether the original's own dead count (their ragdolls are client-side) was not read.
 
@@ -220,7 +220,7 @@ Then it idles up to a second more. It waits for its next shot, which may come 0.
 - The cover is the base's [search](#cover), from where it stands.
 - In `hw_warrens_4` it can reach only four nodes, all in view of a player in its arena, so there it fakes the reload where it stands. A player outside the arena can leave it a node to hide at.
 
-**The bolt** (`CVampireProjectile`, `0x101ee850`) flies straight at 1150 units a second, with no gravity, trailing `Tzim2_launch_emitter`. The viewer draws its `projectile_model`, `bolt.mdl`, along it, nose first. While the player's Celerity is 3 or more it is slower, as other shots are ([disciplines.md](disciplines.md#celerity)). Meeting the world, it is gone, with the impact and hole of the `bullet` group. Meeting the player's box, the player's hitboxes decide its damage, as for any shot ([melee.md](melee.md#a-shots-damage)). Then it tells its creature, which slows them. Meeting another character's box first, it stops there too (its `Touch`, `0x101eec30`, takes any entity but a trigger or another projectile), and its damage is theirs, as an NPC's shot on an NPC. Its creature is told, but slows only the player (`OnProjectileImpact` returns at once for anyone else).
+**The bolt** (`CVampireProjectile`, `0x101ee850`) flies straight at 1150 units a second, with no gravity, trailing `Tzim2_launch_emitter`. The program draws its `projectile_model`, `bolt.mdl`, along it, nose first. While the player's Celerity is 3 or more it is slower, as other shots are ([disciplines.md](disciplines.md#celerity)). Meeting the world, it is gone, with the impact and hole of the `bullet` group. Meeting the player's box, the player's hitboxes decide its damage, as for any shot ([melee.md](melee.md#a-shots-damage)). Then it tells its creature, which slows them. Meeting another character's box first, it stops there too (its `Touch`, `0x101eec30`, takes any entity but a trigger or another projectile), and its damage is theirs, as an NPC's shot on an NPC. Its creature is told, but slows only the player (`OnProjectileImpact` returns at once for anyone else).
 
 ### Its line of fire
 

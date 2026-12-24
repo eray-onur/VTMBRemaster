@@ -402,7 +402,7 @@ TEST_CASE("Interesting places integration: a pedestrian walking into a pole does
     }
     REQUIRE(walker);
     // Where a thug on his way to a place went up a street light, a step
-    // with each move (seen in the viewer): blocked, the step up got a hair
+    // with each move (seen in the program): blocked, the step up got a hair
     // further against its tapering side and stood him on it.
     walker->place(m.world, {-2034.7f, -2115.2f, -112.0f}, 210.0f);
     for (int i = 0; i < 120; ++i) {

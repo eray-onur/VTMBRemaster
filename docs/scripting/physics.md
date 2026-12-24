@@ -55,7 +55,7 @@ Tested: a barrel thrown up lands on the floor and sleeps, a push on a frozen one
 
 ## The physics hand
 
-The player takes hold of props with use, carries them in front of the eyes, lets go with use again and throws them with attack. In `vampire.dll` it is a version of Source's early gravity gun (`CWeaponGravityGun`, `CGravControllerPoint`, `CGravityPellet`, its `physgun_*` sounds): Troika gave it `rules.txt`'s `Physics_Hand` and the Masquerade's bookkeeping. Code: `PhysicsProps::grab`, `drop`, `throw_carried`, `hold` (`openbl/sim/physics.hpp`); `sim::PhysicsProp::use`; `World::use` (use while carrying lets go); the viewer's attack. Tests: `tests/test_physics.cpp`, "Physics hand".
+The player takes hold of props with use, carries them in front of the eyes, lets go with use again and throws them with attack. In `vampire.dll` it is a version of Source's early gravity gun (`CWeaponGravityGun`, `CGravControllerPoint`, `CGravityPellet`, its `physgun_*` sounds): Troika gave it `rules.txt`'s `Physics_Hand` and the Masquerade's bookkeeping. Code: `PhysicsProps::grab`, `drop`, `throw_carried`, `hold` (`openbl/sim/physics.hpp`); `sim::PhysicsProp::use`; `World::use` (use while carrying lets go); the program's attack. Tests: `tests/test_physics.cpp`, "Physics hand".
 
 **`Physics_Hand`** (`rules.txt`, read at `0x101e6d1d`; `sim::PhysicsHandRules`). The designers' comments in the file say what each value is for:
 
@@ -201,7 +201,7 @@ In `hw_ash_sewer_1` the wall's 22 pieces lie in each other, hidden; the relay sh
 
 ## params_explosion
 
-44 in the maps: an explosion's settings (`CParamsExplosion`), which `point_explosion` (90; `Explode`), breakable props and `func_breakable`s (`explosion_params`) set off at a point. Code: `World::explode`, `sim::PointExplosion`; the viewer shows the light and particles (`World::take_explosion_effects`). Tests: `tests/test_physics.cpp`, "gas can", "point_explosion".
+44 in the maps: an explosion's settings (`CParamsExplosion`), which `point_explosion` (90; `Explode`), breakable props and `func_breakable`s (`explosion_params`) set off at a point. Code: `World::explode`, `sim::PointExplosion`; the program shows the light and particles (`World::take_explosion_effects`). Tests: `tests/test_physics.cpp`, "gas can", "point_explosion".
 
 The explosion (`0x10104730`) does what the spawnflags pick:
 
@@ -209,7 +209,7 @@ The explosion (`0x10104730`) does what the spawnflags pick:
 |---|---|---|
 | 1 | A light (`te->DynamicLight`) | `dl_color`, `dl_radius` (above 1), `dl_time`, `dl_decay`, `dl_exponent` |
 | 2 | Damage | `dmg_amount`, `dmg_radius` (both above 0), `damage_players`, `damage_npcs`, `damage_breakables` |
-| 4 | Particles | `particle` (a particle file, `particles/X.txt`; the viewer starts definition X) |
+| 4 | Particles | `particle` (a particle file, `particles/X.txt`; the program starts definition X) |
 | 8 | A screen shake | `shk_amp`, `shk_freq`, `shk_dur`, `shk_radius`, `shk_inair` |
 | 32 | A sound | `snd_name`, heard to `snd_dist` (above 1; Source's sound level for that radius), pitch `snd_pitch_min` to `snd_pitch_max` percent (100 each unless given) |
 | 64 | The damage burns too (`DMG_BURN`) | |

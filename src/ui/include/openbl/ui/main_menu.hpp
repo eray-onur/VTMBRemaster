@@ -4,7 +4,7 @@
 // as client.dll's CVMainMenu lays them out. Before a game: New Game, Load
 // Game, Options, Quit; in one (Escape): Continue, Reload, Load Game, Save
 // Game, Options, Main Menu. The scene behind it (the turning skybox, the
-// glow behind the button under the mouse) is the viewer's.
+// glow behind the button under the mouse) is the program's.
 
 #include "openbl/formats/localization.hpp"
 #include "openbl/render/ui_renderer.hpp"

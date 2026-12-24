@@ -599,7 +599,7 @@ TEST_CASE("Perception integration: the light at a point, as the engine has it: t
     for (std::size_t s = 0; s < styles.size(); ++s) {
         styles[s] = s < sim::kFirstSwitchableStyle ? 1.0f : world.light_style_value(s, 0);
     }
-    // The stealth's reading where a crouched player stands (the viewer's:
+    // The stealth's reading where a crouched player stands (the program's:
     // three points of its 36-unit box, summed over 12).
     const auto reading = [&](float x, float y) {
         const sim::Trace down = world.trace({x, y, 40}, {x, y, -200}, {0, 0, 0}, {0, 0, 0}, sim::contents::Solid);

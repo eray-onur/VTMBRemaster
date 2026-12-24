@@ -30,9 +30,9 @@ The activity's sequence must be a move blend of nine columns (`move_yaw` −180 
 
 The female walk is 39.9 forward and the female run 193.4 forward (but 126.6 back, its back run being slower).
 
-**OpenBL** (`sim::read_paces`, `Player::update_paces`): the tables are read from the player's `model` (the body the viewer gives it) whenever it changes, and the ground move takes the column's speeds, scaled by how far a stick is pushed. `MoveSettings::walk_speed`, `run_speed` and `crouch_speed` become the forward speeds, for the body's walk and run choice and for swimming. Without a body model that has the three blends (the tests' bare player), the old single speeds remain (90 walking, 190 running, 70 crouched, 0.6 backing).
+**OpenBL** (`sim::read_paces`, `Player::update_paces`): the tables are read from the player's `model` (the body the program gives it) whenever it changes, and the ground move takes the column's speeds, scaled by how far a stick is pushed. `MoveSettings::walk_speed`, `run_speed` and `crouch_speed` become the forward speeds, for the body's walk and run choice and for swimming. Without a body model that has the three blends (the tests' bare player), the old single speeds remain (90 walking, 190 running, 70 crouched, 0.6 backing).
 
-**The item in hand.** Before it looks a blend up, `0x10350620` runs `ACT_WALK`, `ACT_RUN` and `ACT_SNEAK` through the player's activity translation (slots `0x5dc`, `0x5f4`, `0x5e0`), so the paces are the wielded weapon's own animations': `ACT_WALK_CLAWS` with the claws, `ACT_RUN_GLOCK` with a pistol readied. OpenBL gives the player the same translation the body animates by (`sim::PaceActivities`, `Player::set_pace_activities`; the viewer's `game::player_weapon_activities` for the readied gun, the melee weapon in hand, or `item_w_unarmed` holstered), each tried in order until the model has a nine-column blend, the plain one last, and re-reads the tables when the item changes. On the male Brujah most weapons share the body's blends; the claws walk at 67.8 and run at 175.9 (unarmed: 53.8 and 188.5), and the guns' fastest way is 204.8 against 208.0.
+**The item in hand.** Before it looks a blend up, `0x10350620` runs `ACT_WALK`, `ACT_RUN` and `ACT_SNEAK` through the player's activity translation (slots `0x5dc`, `0x5f4`, `0x5e0`), so the paces are the wielded weapon's own animations': `ACT_WALK_CLAWS` with the claws, `ACT_RUN_GLOCK` with a pistol readied. OpenBL gives the player the same translation the body animates by (`sim::PaceActivities`, `Player::set_pace_activities`; the program's `game::player_weapon_activities` for the readied gun, the melee weapon in hand, or `item_w_unarmed` holstered), each tried in order until the model has a nine-column blend, the plain one last, and re-reads the tables when the item changes. On the male Brujah most weapons share the body's blends; the claws walk at 67.8 and run at 175.9 (unarmed: 53.8 and 188.5), and the guns' fastest way is 204.8 against 208.0.
 
 The body's legs play at the body's speed over the ground speed of the way they step at that moment ([ANIMATION.md](../ANIMATION.md#sampling-a-sequence)). Walking forward at a walk that is 53.8 over 53.8: as authored. Before, the walk was 90 against the backward walk's 34.9, the first column, so it played 2.6 times too fast.
 
@@ -59,7 +59,7 @@ The sneak key is a toggle, not a hold (`CGameMovement::Duck`, `vampire.dll` `0x1
 
 Nothing else changes the stance: the two `Finish` calls have no other caller, and no code clears the flag. `CBasePlayer::PreThink` (`0x1016b130`) also flips `FL_DUCKING` on the key's press, with no change of hull or eyes, but the game's player class (`CHL2_Player`, PreThink `0x10350830`) replaces it without calling it, so it never runs.
 
-*OpenBL's:* the viewer held the key to crouch, and the change was instant, until 2026-12-12.
+*OpenBL's:* the program held the key to crouch, and the change was instant, until 2026-12-12.
 
 ## Along what is in the way
 

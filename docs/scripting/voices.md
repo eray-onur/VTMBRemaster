@@ -55,7 +55,7 @@ The zombies' idle and float are their own ([zombies.md](zombies.md)); the bosses
 
 ## OpenBL
 
-`sim::play_character_sound` (variants to `MaxRange`, on the voice channel through `World::say`, 66 dB; `World::character_sounds` reads the scheme); `game::NpcVoices` runs the idle lines, floats and barks at the original's rates, the barks from `game::NpcCombat::take_cues` and `game::NpcReactions::take_cues`, the activities' sounds ([above](#activities)), Scream_Death for the victims of a Berserk hit (the viewer's `Senses::insane`), and Upset for the calmed (`game::DisciplineVictims::calm`: once hit with `D_CALM`, for good). The console says `voice: NAME: idle_calm` and the like. Tests: `tests/test_npc_voices.cpp`.
+`sim::play_character_sound` (variants to `MaxRange`, on the voice channel through `World::say`, 66 dB; `World::character_sounds` reads the scheme); `game::NpcVoices` runs the idle lines, floats and barks at the original's rates, the barks from `game::NpcCombat::take_cues` and `game::NpcReactions::take_cues`, the activities' sounds ([above](#activities)), Scream_Death for the victims of a Berserk hit (the program's `Senses::insane`), and Upset for the calmed (`game::DisciplineVictims::calm`: once hit with `D_CALM`, for good). The console says `voice: NAME: idle_calm` and the like. Tests: `tests/test_npc_voices.cpp`.
 
 *OpenBL's:*
 - the Idle state is an NPC that is idle, at an interesting place, patrolling or following, the Alert state one looking into something (fighting and suspicion pass too: [slip 2](#the-originals-slips)); the gate's script and other tests are OpenBL's owners (talking, held, scripted);

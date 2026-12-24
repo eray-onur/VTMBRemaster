@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace openbl::viewer {
+namespace openbl::app {
 
 using platform::Key;
 
@@ -100,4 +100,4 @@ void Camera::update(const platform::Input& input, float dt) {
     }
 }
 
-} // namespace openbl::viewer
+} // namespace openbl::app

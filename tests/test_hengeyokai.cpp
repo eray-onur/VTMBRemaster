@@ -203,7 +203,7 @@ namespace {
 
 // His fight with a player who stands still at `at` (or, without, where
 // nothing lies between them), each blow knocking them down 1.6 s as the
-// viewer has it: the blows of his swings, and of what he throws.
+// program has it: the blows of his swings, and of what he throws.
 void fight_standing(unsigned seed, float seconds, std::optional<formats::Vec3> at, int& struck, int& thrown) {
     const auto dir = test::game_dir();
     if (!dir) {

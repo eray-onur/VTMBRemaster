@@ -62,7 +62,7 @@ class Tzimisce {
     // "tzimisce pounces".
     std::vector<std::string> take_log() { return std::exchange(log_, {}); }
 
-    // A body it may pick up and throw (the map's prop_ragdolls, as the viewer
+    // A body it may pick up and throw (the map's prop_ragdolls, as the program
     // has them; FindBody, 0x103be180): where it lies, whether it rests, and
     // where its grab bones' bodies are (kGrabBones; none where that bone has
     // no body of its own).

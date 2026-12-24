@@ -211,7 +211,7 @@ public:
     bool valid() const { return root_ != nullptr; }
     // Optional; set before the first advance(). `world` must outlive the system.
     void set_placement(const SystemPlacement& placement, const ParticleWorld* world);
-    // The viewer, for effects that follow it.
+    // The viewer (the eye), for effects that follow it.
     void set_viewer(const Vec3& eye) { viewer_ = eye; }
     // Moves the system (its root; children follow by their parent_speed).
     void move_to(const Vec3& origin);

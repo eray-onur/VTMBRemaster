@@ -4,7 +4,7 @@ The cutscene camera. A `camera_track` is the first key of a chain of `camera_key
 
 Read from `vampire.dll`: `CCameraKeyFrame` (vtable `0x104536ec`) and `CCameraTrack` (`0x10453b9c`), Activate `0x100cb750`, the walk along the chain `0x100cc430`, the outputs `0x100ccea0`, the lens `0x100cce10`, the player's side `0x1017d280` (position), `0x1017d460` (target), `0x1017d6d0` (restore); and from `client.dll` the blend with the eyes' view (`0x100ffb90`).
 
-Code: `sim::CameraKey` (both classes), `World::camera_override`; the viewer draws from it. Tests: `tests/test_camera_track.cpp`.
+Code: `sim::CameraKey` (both classes), `World::camera_override`; the program draws from it. Tests: `tests/test_camera_track.cpp`.
 
 Checked against footage of the original (`chang_brothers_fight.mp4`, the whole of `sp_giovanni_5`): the shot's frames at 0.8, 3.5 and 8 s after the trigger lie on OpenBL's, and the cut at 9.03 s.
 
@@ -102,7 +102,7 @@ While a track has the view the picture is cut to 16:9 by black bars above and be
 - **How big.** Each bar's room is `half = (height − width × 0.5625) / 2`. On a window 16:9 or wider that is nothing and no bar is drawn. Each bar is solid black for `(1 − cl_cinebar_fuzz) × half × a^p` (fuzz 0.1, `cl_cinebar_power` `p` 3), then shaded from opaque to clear out to `half × a^(1/p)`. OpenBL draws that fade as strips a pixel tall.
 - **The damage floaters.** The client draws none while `a` is above 0 (`0x1009a870` asks `CViewRender` slot `0xa4`, `0x10192850`). That holds on any window, whether the bars show or not. So the tutorial raid's 100 points dealt to `sabbat_redshirt_3` (`logic_shot_11`'s `TakeDamage`) float over nothing in the original. OpenBL showed them until the bars were built.
 
-Code: the viewer (`cinebars`).
+Code: the program (`cinebars`).
 
 ## The Chang brothers' chamber
 

@@ -34,7 +34,7 @@ namespace openbl::game {
 
 class Hengeyokai {
 public:
-    // Where a bone of an NPC is as last drawn (the viewer's), if it is.
+    // Where a bone of an NPC is as last drawn (the program's), if it is.
     using BonePosition = std::function<std::optional<formats::Vec3>(sim::EntityId, std::string_view)>;
 
     explicit Hengeyokai(const vfs::GameFileSystem& files) : files_(files) {}

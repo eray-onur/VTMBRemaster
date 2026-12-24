@@ -31,7 +31,7 @@ This page is being written as the fight is built. Built so far: [her change](#he
    4. `SET_AS_MONSTER`: the monster's model, and she is changed (`m_bHasTransformed`). The double's own wait ends with it, and it removes itself.
    5. `ACT_IDLE` for 0.1 s. She has no pose of her own for the change: she stands as she was.
 
-OpenBL does the change: `sim::Npc` takes the input (the relationship, the double, the model, the heal, `Npc::ming_transformed`), the viewer draws the fade (`render::CharacterRenderer::set_shape_change`), and `game::MingXiao` plays the two effects. Test: "Ming Xiao: StartTransformation changes her..." in `tests/test_ming_xiao.cpp`.
+OpenBL does the change: `sim::Npc` takes the input (the relationship, the double, the model, the heal, `Npc::ming_transformed`), the program draws the fade (`render::CharacterRenderer::set_shape_change`), and `game::MingXiao` plays the two effects. Test: "Ming Xiao: StartTransformation changes her..." in `tests/test_ming_xiao.cpp`.
 
 - **The two effects are not in the game's files.** Neither `particles/ming_xiao_transform_emitter.txt` nor `_emitter2.txt` ships, so the original shows nothing. OpenBL asks for them all the same, so a mod that adds them is shown. They are played through the troika NPC's particle call (`0x102c4310`) with 1 for the first and 0 for the second, read as the attach type (Tree, Origin).
 - *OpenBL's:* a second input while the change lasts is not taken, as for the other bosses. The double goes at once.
@@ -226,9 +226,9 @@ Once she is the monster, `game::MingXiao` runs her fight: her own conditions, st
 ### In OpenBL
 
 OpenBL's code:
-- `game::MingXiao::update`, called by the viewer each frame. It returns her blows, resolved as other NPCs' are.
+- `game::MingXiao::update`, called by the program each frame. It returns her blows, resolved as other NPCs' are.
 - `game::NavGraph::los_node`; `sim::kMingXiaoHull`; `game::NpcActions::set_pose`, which carries `hit_yaw` to the renderer (`render::EntityState::poses`).
-- Her spit: `game::MingXiao::spits` (in flight, or stuck on whom it struck), `take_world_hits`, `spit_weapon` and `spit_item`. The viewer draws the trails, resolves the spits' blows as shots, and shows their impacts on the world. Her 3031 is hers alone: the viewer's shot for a scripted gunman's 3030 to 3044 passes her by.
+- Her spit: `game::MingXiao::spits` (in flight, or stuck on whom it struck), `take_world_hits`, `spit_weapon` and `spit_item`. The program draws the trails, resolves the spits' blows as shots, and shows their impacts on the world. Her 3031 is hers alone: the program's shot for a scripted gunman's 3030 to 3044 passes her by.
 - Tests: "Ming Xiao's fight: her rates…", "…once the monster she strikes…", "…the line-of-sight node…" and "…she spits at the player…" in `tests/test_ming_xiao.cpp`.
 
 Where OpenBL differs:
@@ -317,9 +317,9 @@ OpenBL's code:
 - `sim::Npc` keeps its state (`sim::MingXiaoTentacleState`) and saves it. Its `MakeInvincible` input sets `invincible` from its parameter, for every NPC.
 - `World::hurt_npc` refuses an invincible NPC's damage ([damage.md](damage.md#invincible)) and starts the tentacle's death (`sim::ming_xiao_tentacle_take_damage`).
 - `sim::ming_xiao_tentacle_lost` is her side of its death.
-- `game::MingXiaoTentacle` (`src/game/ming_xiao_tentacle.cpp`) runs its schedules on the simulation thread, called by the viewer after `game::MingXiao`. Her `CoordinateTroops` is `game::MingXiao::coordinate`.
+- `game::MingXiaoTentacle` (`src/game/ming_xiao_tentacle.cpp`) runs its schedules on the simulation thread, called by the program after `game::MingXiao`. Her `CoordinateTroops` is `game::MingXiao::coordinate`.
 - `game::NavGraph::short_random_path` is `FindShortRandomPath`. `NavGraph::back_away_node` is shared with the rats.
-- `game::NpcCombat` and `game::NpcReactions` leave the class alone. The viewer's blows on it make it neither dodge nor react: its damage forces its flinch.
+- `game::NpcCombat` and `game::NpcReactions` leave the class alone. The program's blows on it make it neither dodge nor react: its damage forces its flinch.
 - Tests: "Invincible NPCs refuse all damage…", "The pathfinder's short random path…", "Ming Xiao's severed tentacle flops for 4 s…" and "Ming Xiao's fight hands her enemy to each severed tentacle…" in `tests/test_ming_xiao.cpp`.
 
 Where OpenBL differs:
@@ -440,7 +440,7 @@ So the tentacle shows again a second after it was lost, while its gesture plays 
 
 OpenBL's code:
 - `sim::ming_xiao_tentacle_lost` notes the gesture's start (`MingXiaoState::regrow_gestures`, saved). `sim::ming_xiao_regrow` puts the tentacle back on, and `game::MingXiao::regrow` calls it each think. That function also forgets a gesture once its sequence is over.
-- The viewer hands her gestures to the renderer as `render::EntityState::layers`, each with its age. The renderer adds each one once, as far along as it is (`anim::AnimationPlayer::add_gesture`, four layers at most).
+- The program hands her gestures to the renderer as `render::EntityState::layers`, each with its age. The renderer adds each one once, as far along as it is (`anim::AnimationPlayer::add_gesture`, four layers at most).
 - The renderer runs every NPC's gesture events under 5000 as the original does, so the regrowth's turn the chain off and on. Gestures from a choreographed scene's lines fire theirs too, as the original's do; until now OpenBL fired only the events of the sequence.
 - Tests: "Ming Xiao's tentacle lost for good grows back a second on…" in `tests/test_ming_xiao.cpp`, and "Animation integration: gestures added over the sequence…" in `tests/test_animation.cpp`.
 
@@ -491,7 +491,7 @@ Her fields:
 
 **What a throw does.** A thrown prop deals impact damage only if it has spawnflag 2 (`CPhysicsProp`, `vt+0x124`, `0x10191770`). The pedestals have no spawnflags, so her throws do no damage in the original: the pedestal flies at the player, bumps them and falls.
 
-*OpenBL's* (since 2026-12-24): a throw hurts, as Zygaena's do ([zygaena.md](zygaena.md#openbls)). The pedestal strikes the player once a throw, within 3 s and while it goes at least 150 units a second (her slowest throw is 240): 24 dice of bashing damage, soaked as any, and a knockback by the side it comes from. In the viewer that is 12 damage to a starting character, where her tentacles and her charge do 22 to 28. Code: `game::ThrownObject`, `MingXiao::thrown`.
+*OpenBL's* (since 2026-12-24): a throw hurts, as Zygaena's do ([zygaena.md](zygaena.md#openbls)). The pedestal strikes the player once a throw, within 3 s and while it goes at least 150 units a second (her slowest throw is 240): 24 dice of bashing damage, soaked as any, and a knockback by the side it comes from. In the program that is 12 damage to a starting character, where her tentacles and her charge do 22 to 28. Code: `game::ThrownObject`, `MingXiao::thrown`.
 
 Until 2026-12-24 most of her throws met her own hull and fell at her feet: `World::trace` passed by a second entity to ignore only if it was not a character.
 
@@ -508,7 +508,7 @@ OpenBL's code:
 - `game::MingXiao::pickup_select`, `find_throwable`, `attach`, `hold`, `throw_prop`, `thrown` and `drop`; and `ming_xiao_throw_tentacle`, `ming_xiao_pickup_spot` and `ming_xiao_throw_velocity`. Her throw fields are in `sim::MingXiaoState`, and they are saved.
 - `sim::PhysicsProps::link` is the animlink. Each substep it moves the body so that its origin reaches the place, working against gravity and damping its spin, and the body never falls asleep. `ignore_collisions` lets her pass through the prop until a given time.
 - `game::NpcWalk::facing` makes an NPC walk while facing one way, its gait blended by `move_yaw`.
-- `game::MingXiao::update` holds the prop at the tentacle's bone each frame, using the viewer's bone positions, and handles events 2040 and 3005. It keeps holding it on her body after her death, and drops it as she is removed.
+- `game::MingXiao::update` holds the prop at the tentacle's bone each frame, using the program's bone positions, and handles events 2040 and 3005. It keeps holding it on her body after her death, and drops it as she is removed.
 - Tests: "Ming Xiao's throws: which back tentacle takes a prop…" and "Ming Xiao's throws integration: she takes a pedestal at her side…" in `tests/test_ming_xiao.cpp`.
 
 Where OpenBL differs:
@@ -552,7 +552,7 @@ Her death goes the way a proxy's does ([a proxy's death](#a-proxys-death)), with
 
 OpenBL's code:
 - `sim::ming_xiao_take_killing_blow` (for her too now), `ming_xiao_die` and `ming_xiao_kill_brood`. `sim::kMingGrubDeath` stands in for the console variable.
-- `game::MingXiao`'s `Sched::Die` and `second_death`. The shakes go to the viewer through `World::request_shake`.
+- `game::MingXiao`'s `Sched::Die` and `second_death`. The shakes go to the program through `World::request_shake`.
 - Test: "Ming Xiao's death: her killing blow plays her death…" in `tests/test_ming_xiao.cpp`.
 
 Where OpenBL differs:
@@ -580,7 +580,7 @@ Hers works it out as follows:
 
 So while her body is whole, her lost and hurt tentacles lower the bar. As her body's health runs out, the bar comes to show her body alone and ends at 0 with it.
 
-OpenBL's code: `sim::ming_xiao_health_percent`. `game::BossBars` uses it for her, and the viewer counts her combat (`game::MingXiao::fighting`) as a boss's. Tests: "Ming Xiao's health bar: her body's share and her tentacles'…", and her bar in "Ming Xiao's death…", in `tests/test_ming_xiao.cpp`.
+OpenBL's code: `sim::ming_xiao_health_percent`. `game::BossBars` uses it for her, and the program counts her combat (`game::MingXiao::fighting`) as a boss's. Tests: "Ming Xiao's health bar: her body's share and her tentacles'…", and her bar in "Ming Xiao's death…", in `tests/test_ming_xiao.cpp`.
 
 Where OpenBL differs:
 - *OpenBL's:* while she dies her bar shows nothing. OpenBL keeps her a hit point until her death schedule ends; the original's health is gone by then.
@@ -592,7 +592,7 @@ Each think of hers (`NPCThink`, `0x10394b15`, after her facing; a proxy's too) r
 - `_emitter2` gives off the same sprites and bursts of three `mingxiaosperm` (`_fx1-1`, 100 frames).
 - Neither gives `frames`, and neither loops. engine.dll's particle parser (`0x200c8b65`) gives a definition without `frames` its `fps` in frames, one second, so each gives off for a second.
 
-OpenBL's code: `game::MingXiao::slime`, by her think (`kThink`), dying or not; the viewer plays the effects at the bones for `kSlimeSeconds`. Test: "Ming Xiao's Blood Boil: …" in `tests/test_ming_xiao.cpp`.
+OpenBL's code: `game::MingXiao::slime`, by her think (`kThink`), dying or not; the program plays the effects at the bones for `kSlimeSeconds`. Test: "Ming Xiao's Blood Boil: …" in `tests/test_ming_xiao.cpp`.
 
 Where OpenBL differs:
 - *OpenBL's:* the roll has its own random sequence, so what shows does not move the fight's.

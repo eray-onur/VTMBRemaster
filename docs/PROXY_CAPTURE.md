@@ -57,10 +57,10 @@ Close the console and switch to first person. Turn until `cam ang` shows the sta
 The OpenBL side of each station:
 
 ```
-VTMBRemastered_Viewer --map <map> --pos x y z+64 --angles <-pitch> <yaw> --screenshot out.png
+VTMBRemastered --map <map> --pos x y z+64 --angles <-pitch> <yaw> --screenshot out.png
 ```
 
-The viewer's pitch is the opposite sign of the console's: negative looks down. Yaw is the same.
+The program's pitch is the opposite sign of the console's: negative looks down. Yaw is the same.
 
 ## Stations (captured)
 
@@ -87,7 +87,7 @@ Captured automatically by driving the running game window: console commands type
 - A teleport typed while the map is still loading is ignored.
 - Facing directions can't be derived blindly. The hospital monitor screens face away from their brush normals, and the haven TV faces opposite its prop yaw; the tutorial terminal faces along its prop yaw. Check each view with a frame grab before recording.
 
-There is no station 3 any more. The haven TV is a `func_monitor` (`tv_screen`) showing a live feed from a `point_camera` (`news_camera`) that films the news-ticker strip in a hidden room. The TV starts hidden until switched on, so watching it covers the ticker too. OpenBL now draws monitors through render targets: `VTMBRemastered_Viewer --map sm_apartment_1 --show tv_screen --pos -160 388 100 --angles -12.91 309.08` shows the same newscaster, logo and ticker as the clip, a little darker. Station 9's left monitor matches the clip's camera picture, and the right one is dark in both (see [RENDERING.md](RENDERING.md#monitors-func_monitor--point_camera)).
+There is no station 3 any more. The haven TV is a `func_monitor` (`tv_screen`) showing a live feed from a `point_camera` (`news_camera`) that films the news-ticker strip in a hidden room. The TV starts hidden until switched on, so watching it covers the ticker too. OpenBL now draws monitors through render targets: `VTMBRemastered --map sm_apartment_1 --show tv_screen --pos -160 388 100 --angles -12.91 309.08` shows the same newscaster, logo and ticker as the clip, a little darker. Station 9's left monitor matches the clip's camera picture, and the right one is dark in both (see [RENDERING.md](RENDERING.md#monitors-func_monitor--point_camera)).
 
 **Not covered by stations:**
 
@@ -116,6 +116,6 @@ Spectrum resolution is 1/clip length (0.05 Hz for 20 s, 0.067 Hz for 15 s).
 
 ## What OpenBL needs for the comparison
 
-- **Viewer time and frame sequences:** done. `--time T` fixes the clock and `--sequence N --fps F` writes N frames at fixed steps, so OpenBL's timings can be measured the same way as the clips.
+- **Program time and frame sequences:** done. `--time T` fixes the clock and `--sequence N --fps F` writes N frames at fixed steps, so OpenBL's timings can be measured the same way as the clips.
 - **Proxy implementations** in the material system: done for the visible outputs ([formats/proxies.md](formats/proxies.md#in-openbl)); environment-map tints, sprite fades and the engine inputs (player distance, wetness) wait for the features they drive.
 - **Image comparison:** `openbl-cli image compare` per frame, plus a timing comparison for animated values. Sine period and scroll speed are measured from frame sequences rather than single images.

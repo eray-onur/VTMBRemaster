@@ -526,7 +526,7 @@ TEST_CASE("Dialogue integration: an NPC starting a conversation walks up to the 
     REQUIRE(player.teleport(world, *away));
     game::NpcActions actions(fs);
     game::NpcWalk walk;
-    // As the viewer drives it: no way there, or there, and the conversation
+    // As the program drives it: no way there, or there, and the conversation
     // begins (not seconds later, by the stall: the walk stops within half a
     // unit past the reach).
     float t = 0.0f, arrived = -1.0f;
@@ -1068,7 +1068,7 @@ TEST_CASE("Glaze integration: Johnny's death ends Dragon's Tail, the Mandarin's 
     CHECK(talk.npc_line() == 61);
     CHECK(player.quest_state("Mandarin") == 0); // Not until he has said it.
     // 61's only reply is (Auto-End): the conversation closes as it is given
-    // (the viewer continues it at once), running 61's action as it goes.
+    // (the program continues it at once), running 61's action as it goes.
     REQUIRE(talk.auto_ends());
     talk.continue_();
     CHECK(player.quest_state("Mandarin") == 1);

@@ -8,7 +8,7 @@
 
 #include <optional>
 
-namespace openbl::viewer {
+namespace openbl::app {
 
 struct Camera {
     glm::vec3 position{0.0f};
@@ -75,4 +75,4 @@ struct Camera {
     void look(const platform::Input& input, bool always = false);
 };
 
-} // namespace openbl::viewer
+} // namespace openbl::app

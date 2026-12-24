@@ -4,7 +4,7 @@ A rat never attacks. It goes about its interesting places, or fidgets where it s
 
 There are three classes: `CNPC_VAnimal`, the base; `CNPC_VScurrying` (`npc_VScurrying`), which every rat runs; and `CNPC_VRat` (`npc_VRat`), which adds a few changes. The dog (`npc_VDog`) is in no shipped map ([below](#the-dog)).
 
-Code: `game::Rats` (`src/game/rats.cpp`) runs every `npc_VRat` and `npc_VScurrying`. `game::NpcPlaces` takes them to their places. `game::NpcCombat` and `game::NpcReactions`' hearing leave them alone. The viewer prints what they do ("rat: Splinter runs from the player"). Tests: `tests/test_rats.cpp`.
+Code: `game::Rats` (`src/game/rats.cpp`) runs every `npc_VRat` and `npc_VScurrying`. `game::NpcPlaces` takes them to their places. `game::NpcCombat` and `game::NpcReactions`' hearing leave them alone. The program prints what they do ("rat: Splinter runs from the player"). Tests: `tests/test_rats.cpp`.
 
 ## In the maps
 

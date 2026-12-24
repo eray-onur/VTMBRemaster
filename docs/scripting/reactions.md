@@ -22,7 +22,7 @@ The player has a **criminal level** and a **supernatural level**: the worst rece
 
 The **investigate level** has no acts: only the trigger zones (and the test ConVar `pl_investigate_level`) set it.
 
-OpenBL registers them from the same places (`World::criminal_act`, `supernatural_act`): the viewer's blows and shots, `sim::attempt_feed` and the feed's pulses, the lock, the stealth kill, Protean and Celerity in the viewer, the trigger. `pl_criminal_level`, `pl_supernatural_level` and `pl_investigate_level` are the original's ConVars for testing; OpenBL has none.
+OpenBL registers them from the same places (`World::criminal_act`, `supernatural_act`): the program's blows and shots, `sim::attempt_feed` and the feed's pulses, the lock, the stealth kill, Protean and Celerity in the program, the trigger. `pl_criminal_level`, `pl_supernatural_level` and `pl_investigate_level` are the original's ConVars for testing; OpenBL has none.
 
 ## Who sees them
 
@@ -37,7 +37,7 @@ Every NPC with the Troika AI (`CAI_BaseNPCTroika`) checks the acts each think, a
 `-1` never reacts (the shipped NPCs: combatants that hate the player anyway, some pedestrians). The commonest values are 6 (never, in practice) for guards and combatants, flee at criminal 2 and supernatural 1 for pedestrians, and attack at criminal 1 and supernatural 1 for cops (flee at 5 and 4). The check (`0x1028efc0`):
 
 1. Nothing while it is frenzied, busy with a discipline, or in a conversation (`m_iDialog`); nothing of the supernatural outside a `safearea` (worldspawn's; combat areas have none) or while its criminal or supernatural ignore timer runs (5 seconds, set when its nearest player is in a vehicle; no shipped map has a `prop_vehicle_*` or `func_vehicle` entity, so OpenBL leaves them out).
-2. **Static acts** the world holds (the `CSActs` manager at `0x109253f8`, up to 64; `debug_cs_los` shows the lines NPCs test their sight of them along, `0x1028ebc0`: the act's place in the NPC's view cone and in clear sight from its eyes): each is an act of a kind and level at a place for a time, with an offender to attack over it or none, and an NPC that sees one takes it as it would the player's act of that level. The shipped sources (`0x102ca2a0`'s callers): an NPC's death leaves its **body** as a criminal act of 3, 16 units above its origin, for good, with no offender, so it is fled and reported but no one is attacked over it (`0x102bf340`); **Protean's transformation** is a supernatural act at the player for the level's worth of seconds with the player the offender (`0x101f8b81`); and `TASK_SUPERNATURAL_ACT` registers one of level 2 for 2 seconds on the victims of Blood Boil, Purge and Suicide. OpenBL (`sim::StaticAct`, `Reactions::add_static_act`): the bodies (`World::hurt_npc`) and Protean (the viewer); the targeted disciplines' wait for them. Each NPC takes a static act in once (the original re-tests it each think while it remains in sight).
+2. **Static acts** the world holds (the `CSActs` manager at `0x109253f8`, up to 64; `debug_cs_los` shows the lines NPCs test their sight of them along, `0x1028ebc0`: the act's place in the NPC's view cone and in clear sight from its eyes): each is an act of a kind and level at a place for a time, with an offender to attack over it or none, and an NPC that sees one takes it as it would the player's act of that level. The shipped sources (`0x102ca2a0`'s callers): an NPC's death leaves its **body** as a criminal act of 3, 16 units above its origin, for good, with no offender, so it is fled and reported but no one is attacked over it (`0x102bf340`); **Protean's transformation** is a supernatural act at the player for the level's worth of seconds with the player the offender (`0x101f8b81`); and `TASK_SUPERNATURAL_ACT` registers one of level 2 for 2 seconds on the victims of Blood Boil, Purge and Suicide. OpenBL (`sim::StaticAct`, `Reactions::add_static_act`): the bodies (`World::hurt_npc`) and Protean (the program); the targeted disciplines' wait for them. Each NPC takes a static act in once (the original re-tests it each think while it remains in sight).
 3. It must see the player (`COND_SEE_PLAYER`; [perception.md](perception.md#eyes-and-ears)).
 4. **A Nosferatu**: with the player's template `Player_Nosferatu`, within 64 units (`m_flPlayerDist`) and in its view within 40 degrees (`FInViewCone`, 0.766), and only when its supernatural flee or attack level is 2 or under: a supernatural act of level 2, unless the area is `nosferatu_tolerrant` (worldspawn), again after the `m_flNosferatuIgnoreTimer`.
 5. **Investigate**: the investigate level at or over `pl_investigate` sets `COND_INVESTIGATE_LEVEL`.
@@ -59,7 +59,7 @@ OpenBL (`sim::Reactions`): the same, each perception tick, for NPCs the percepti
 - **Investigating a zone** (`COND_INVESTIGATE_LEVEL`): it walks to where the player was, looks about for 4 seconds, and walks back to where it stood.
 - **Noises**: what an NPC does about a noise it hears, by its alert level, is the next section.
 
-The viewer prints each ("reaction: pedestrian_male flees (criminal 3)", "pedestrian_male steps towards a noise (alert 2)").
+The program prints each ("reaction: pedestrian_male flees (criminal 3)", "pedestrian_male steps towards a noise (alert 2)").
 
 ## Noises
 
@@ -116,7 +116,7 @@ A kill by the player's hand, by any means (a blow, a shot, a stealth kill, a fee
 
 ## Schedules from scripts
 
-Two inputs put an NPC on an AI schedule at once (`World::change_schedule`, taken by the viewer): **`FleeAndDie`** (`0x1029f210`) and **`ChangeSchedule`** with a schedule's name (`0x102c33f0`; an empty name or one starting with `-` does nothing). The shipped maps send neither; Bloodlines Prelude II does. Built (`NpcReactions::schedule`, else `DisciplineVictims::schedule`; any other name is logged):
+Two inputs put an NPC on an AI schedule at once (`World::change_schedule`, taken by the program): **`FleeAndDie`** (`0x1029f210`) and **`ChangeSchedule`** with a schedule's name (`0x102c33f0`; an empty name or one starting with `-` does nothing). The shipped maps send neither; Bloodlines Prelude II does. Built (`NpcReactions::schedule`, else `DisciplineVictims::schedule`; any other name is logged):
 
 - `SCHED_TROIKA_FLEE_AND_DIE`: it runs from the player as below, and at the end of the run, if the world stands between its eyes and the player's (`TASK_DIE_IF_PLAYER_CANT_SEE`, `0x102a3198`), it is gone. Else it waits half a second and runs again. Nothing interrupts it.
 - `SCHED_TROIKA_FLEE_AND_COWER`: the fleeing [above](#what-they-do).

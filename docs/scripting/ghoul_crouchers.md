@@ -79,7 +79,7 @@ Undisturbed, its `IsValidStealthKillTarget` (`0x1037bbc0`) says yes without aski
 `on_fire` gives it `MalkMansionStalkerBurning` and a fire:
 
 - **Its fire.** `NPCInit` makes an `env_particle` (`CreateParticle`, `0x100fbc90`) of `la_malkavian_4_ghoul_body_fire_emitter` at the world's origin. It is attached to the croucher's bones (attach type 1, Tree) and turned on (`m_hBurningParticle`, +0x6670).
-- **Its rate.** Its `NPCThink` (`0x1037b3f0`) sets the fire's rate scale by the player's distance (`m_flPlayerDist`; 20000 without a player): whole within 200 units, falling to a tenth at 600 and beyond: `max(1 - clamp((d - 200) / 400, 0, 1), 0.1)`. OpenBL sends `SetRateScale` only when the value changes. The viewer reads it every frame.
+- **Its rate.** Its `NPCThink` (`0x1037b3f0`) sets the fire's rate scale by the player's distance (`m_flPlayerDist`; 20000 without a player): whole within 200 units, falling to a tenth at 600 and beyond: `max(1 - clamp((d - 200) / 400, 0, 1), 0.1)`. OpenBL sends `SetRateScale` only when the value changes. The program reads it every frame.
 - **Hidden with it.** Its `ScriptHide` and `ScriptUnhide` (`0x1037c1c0`, `0x1037c2f0`) pass the input on to the fire. In OpenBL a hidden scripted emitter keeps running undrawn.
 - **Its burns** (`BurnPlayer`, `0x1037c090`, points of `DMG_BURN` from the croucher):
   - the player starting to touch it, 5, at most every 5 seconds (`m_flNextTouchBurnTime`);

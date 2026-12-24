@@ -18,7 +18,7 @@ endif()
 
 option(OPENBL_BUILD_TESTS "Build unit tests" ON)
 option(OPENBL_BUILD_TOOLS "Build command-line tools" ON)
-option(OPENBL_BUILD_VIEWER "Build the renderer and viewer (fetches SDL3, Vulkan headers, glslang, ...)" ON)
+option(OPENBL_BUILD_GAME "Build the renderer and the game (VTMBRemastered) (fetches SDL3, Vulkan headers, glslang, ...)" ON)
 option(OPENBL_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 
 # The release preset (RelWithDebInfo) inlines with MSVC as Release does:

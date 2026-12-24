@@ -22,7 +22,7 @@ With the katana he fights as any NPC does (`game::NpcCombat`'s melee), which ask
 - Brawl 2, Dodge 1, Firearms 1, Melee 1.
 - Numina: Shield of Faith 5, Holy Light 5.
 
-`item_w_rem_m_700_bach` is his rifle: rem700 animations, a magazine of 6, `1 Lethal Ranged_Combat DMG_BULLET`, BaseLethality 25. His model has the whole `rem700_*` and `katana_*` sets and `holy_light_*`, but no walking back with the rifle (`ACT_WALKB_REM700`). His rifle's wield model (`w_m_rifle_rem700_bach.mdl`) has no attachments, unlike the plain rem700's (`muzzleflash`, `1`), so its shots' muzzle flash has nowhere to be put. That is the content's; the viewer logs it.
+`item_w_rem_m_700_bach` is his rifle: rem700 animations, a magazine of 6, `1 Lethal Ranged_Combat DMG_BULLET`, BaseLethality 25. His model has the whole `rem700_*` and `katana_*` sets and `holy_light_*`, but no walking back with the rifle (`ACT_WALKB_REM700`). His rifle's wield model (`w_m_rifle_rem700_bach.mdl`) has no attachments, unlike the plain rem700's (`muzzleflash`, `1`), so its shots' muzzle flash has nowhere to be put. That is the content's; the program logs it.
 
 His precache (`0x103637b0`) loads `item_w_grenade_frag`, `item_w_katana`, `item_w_rem_m_700_bach`, and `Character/Boss/Bach/bach_grenade.wav`, `bach_shield.wav`, `bach_camp_warn.wav`, `bach_holy_light.wav` and `snipe_warn6.wav`. He says each of these lines on his voice channel (channel 2, volume 1, attenuation 0.8).
 
@@ -82,7 +82,7 @@ His `SelectSchedule` takes the troika's first, then his own (`0x10364080`, `0x10
 
 ### The switches
 
-`TASK_VBACH_RANGED_SWITCH` and `_MELEE_SWITCH` swap his weapons (`Weapon_Switch`). The next switch is due no sooner than 0.5 s on, and a 1 s wait follows. OpenBL swaps his `additionalequipment` and `alternateequipment`. The viewer puts the new weapon in his hand.
+`TASK_VBACH_RANGED_SWITCH` and `_MELEE_SWITCH` swap his weapons (`Weapon_Switch`). The next switch is due no sooner than 0.5 s on, and a 1 s wait follows. OpenBL swaps his `additionalequipment` and `alternateequipment`. The program puts the new weapon in his hand.
 
 ## His shot
 
@@ -136,14 +136,14 @@ The holy light on the player's screen is client.dll's (`0x1019231d` to `0x101924
   - the view turns at once to a fixed direction, yaw 260.06° and pitch 5.8° up (`PullTowardsHolyLight(1.0)`, applied in `ApplyShake`). The turn is an offset to the view only: the mouse still turns it, and the player's aim does not follow it.
 - **As it ends:** a white fade in over 0.75 s, and the offset goes.
 
-OpenBL puts the fades on the world's screen (`sim::World::screen_fade`) and the offset on the viewer's camera (`holy_pitch`, `holy_yaw`).
+OpenBL puts the fades on the world's screen (`sim::World::screen_fade`) and the offset on the program's camera (`holy_pitch`, `holy_yaw`).
 
 While blinded the original draws none of the map. `CViewRender::RenderView` (`0x1019dbd0`) asks `CViewEffects::IsHolyLightActive` (`0x1019dde2`) and skips the 3D skybox, the visibility, the scene (world, entities, water) and the view model (`0x1019df31`). In their place `CViewEffects::RenderHolyLightBox` (`0x10197800`) draws:
 
 - **The `holylight` sky box**: the engine's `DrawNamedSkyBox("holylight", 1, 1, 1)` loads `materials/skybox/holylight` rt, bk, lf, ft, up and dn (UnlitGeneric, `$nofog`) for the draw and puts the map's back. It is aligned to the world axes round the eye, untinted, and does not turn with the view's offset: the turned view looks at another part of it.
 - **The cone of rays** (`CGodLight`, a `CLightRays`, vtable `0x10227c00`; one static instance, `0x10618800`, kept from blind to blind and map to map). Its 60 rays are made once (ctor `0x10049fc0`: `CLightRays(60, -20, 20, 0.1, 0.2, 0.9, 1.0)`): each an angle round the cone (0 to 360°), a speed (−20 to 20° a second), an inner end (0.1 to 0.2 of the cone's length) and an outer one (0.9 to 1.0). Each drawn frame (`0x100492b0`) the angles move on by the frame time, the rays are sorted by angle, and those past 0 or 360 wrap to the other end. Every third place in that order is lit, (100, 100, 80); the others add nothing. The places keep their numbers as rays pass one another, so the twenty lit spokes slide round; a ray that wraps takes its number with it (`0x1004a020`). The cone (`DrawGodLight` `0x1004a0a0`, `CLightRays::Draw` `0x10049500`) has its apex at eye − (17, 97, −10), 99 units off where the view is turned to, its axis (25.5, 145.5, −15), fixed in the world, and a half-angle of 20°; the eye is on the axis two thirds of the way along. Each ray is clear at its inner end, its colour halfway, clear at its outer end, and each pair of neighbours makes four triangles, so the cone is one ragged band. It is drawn with `engine/vertexcoloradditive` (added, no depth test). Seen from the eye, the spokes start dark a few degrees from the middle of the screen and are brightest at and past its edges.
 
-The white fades are drawn over both. OpenBL draws the same (`game::GodLightRays`, `render::GodLightRenderer`; the viewer's `draw_view`). *OpenBL's:* the rays' random draw is its own (the original's comes from vstdlib's unseeded stream).
+The white fades are drawn over both. OpenBL draws the same (`game::GodLightRays`, `render::GodLightRenderer`; the program's `draw_view`). *OpenBL's:* the rays' random draw is its own (the original's comes from vstdlib's unseeded stream).
 
 ## Campers
 

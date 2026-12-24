@@ -66,7 +66,7 @@ TEST_CASE("Jobs: a loop's iterations each run once, on the workers and the calle
 }
 
 TEST_CASE("Jobs: two callers at once, and a loop inside a loop, each run every iteration once") {
-    // The viewer's main thread and its render thread may both ask the pool:
+    // The program's main thread and its render thread may both ask the pool:
     // the second's loop runs on it alone while the first has the workers.
     core::JobPool pool(3);
     constexpr std::size_t kLoops = 200, kCount = 500;

@@ -65,7 +65,7 @@ protected:
 // gone unless spawnflag 4 keeps it (0x10212a30). Spawnflag 1: while the
 // game runs, the attack button closes it from fade_in + 2 s after it opened
 // (0x10212c00). Spawnflag 2 leaves the player free while it is open;
-// otherwise the player is held (OpenBL: the viewer stops the player's
+// otherwise the player is held (OpenBL: the program stops the player's
 // moves and actions while any sign is open). ChangeFile names another file.
 class GameSign final : public SignEntity {
 public:

@@ -271,6 +271,24 @@ TEST_CASE("Mods: the menu's list") {
     CHECK_FALSE(list.entries()[bad].on);
 }
 
+TEST_CASE("Mods: the game's folder the user chose") {
+    TempDir tmp;
+    const auto user = tmp.path() / "user";
+    const auto game = tmp.path() / std::filesystem::path(u8"Oyunlar \u0131\u015f\u0131k") / "VtMB";
+    CHECK_FALSE(vfs::read_game_dir(user));
+    CHECK_FALSE(vfs::install_root(game));
+    std::filesystem::create_directories(game / "Vampire");
+    std::ofstream(game / "Vampire" / "pack000.vpk") << "x";
+    CHECK(vfs::install_root(game) == game);
+    CHECK(vfs::install_root(game / "Vampire") == game);
+    CHECK(vfs::install_root(game / "Vampire" / "") == game);
+    vfs::write_game_dir(user, game);
+    CHECK(vfs::read_game_dir(user) == game);
+    // Uninstalled or moved since: as if none was chosen.
+    std::filesystem::remove(game / "Vampire" / "pack000.vpk");
+    CHECK_FALSE(vfs::read_game_dir(user));
+}
+
 TEST_CASE("Mods: the set the menu started last") {
     TempDir tmp;
     const auto user = tmp.path() / "user";

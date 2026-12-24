@@ -83,7 +83,7 @@ TEST_CASE("Chang brothers integration: the leap, the ledge and its ball, the uni
 
     std::vector<std::string> log;
     float t = 20.0f; // The fight's clock: past the brothers' first pauses.
-    // Their SelectSchedule comes before the melee's choice (as the viewer's).
+    // Their SelectSchedule comes before the melee's choice (as the program's).
     combat.set_chooser(
         [&](sim::EntityId id) { return brothers.choose(world, actions, combat, player, id, t); });
     bool vanished = false, in_air = false;

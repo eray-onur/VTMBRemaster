@@ -30,7 +30,7 @@ constexpr float kButtonsY = 522, kButtonH = 24, kButtonTextX = 6, kButtonBaselin
 struct Button {
     float x, w;
 };
-constexpr Button kUp{20, 110}, kDown{136, 126}, kPlay{286, 136}, kCancel{430, 90};
+constexpr Button kUp{20, 110}, kDown{136, 126}, kPlay{286, 136}, kCancel{430, 90}, kGameFolder{550, 220};
 constexpr std::size_t kRows = 9;
 
 } // namespace
@@ -90,6 +90,9 @@ ModsDialog::Action ModsDialog::click(float x, float y, bool double_click) {
     }
     if (on(kCancel)) {
         return Action::Cancel;
+    }
+    if (on(kGameFolder)) {
+        return Action::GameFolder;
     }
     if (on(kUp) || on(kDown)) {
         selected_ = list_.move(selected_, on(kUp) ? -1 : 1);
@@ -280,6 +283,7 @@ void ModsDialog::draw() {
     button(kDown, "Move down", selected_ + 1 < entries.size());
     button(kPlay, "Play", can_play());
     button(kCancel, text("GameUI_Cancel", "Cancel"), true);
+    button(kGameFolder, "Game folder...", true);
 }
 
 } // namespace openbl::ui

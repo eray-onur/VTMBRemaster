@@ -2,7 +2,7 @@
 
 An NPC with `use_interesting` goes about the map's interesting places: it picks one of its groups, walks there, turns as the place faces, acts as the place's type has it for a while, and goes on to another. Doris works her register, the cook stands at his stove, Jack leans on a wall. 1,242 places in 58 maps; 730 NPCs with `use_interesting` 1.
 
-Code: `sim::InterestingPlace` (the entity), `sim::PlaceConversation` (a conversation at a set of places), `game::PlaceTypes` (the type list), `game::NpcPlaces` (the going there); tests: `tests/test_places.cpp`. The viewer prints each step ("place: Doris goes to register_spot (operate_panel)").
+Code: `sim::InterestingPlace` (the entity), `sim::PlaceConversation` (a conversation at a set of places), `game::PlaceTypes` (the type list), `game::NpcPlaces` (the going there); tests: `tests/test_places.cpp`. The program prints each step ("place: Doris goes to register_spot (operate_panel)").
 
 Read from `vampire.dll`: the entity `CAI_InterestingPlace` (its spawn `0x102d9c20`, `0x102dad60`, `0x102da0d0`, `0x102da600`), the choice (`0x102db470`, `0x102db590`), the idle selection (`0x102af6eb`), the tasks `TASK_FIND_INTERESTING_PLACE`, `TASK_GET_PATH_TO_INTERESTING_PLACE`, `TASK_FACE_INTEREST` and `TASK_DO_INTEREST_ACTIVITY` (`0x102a1f23`, `0x102a1fc3`, `0x102a634a`, `0x102a644e`; its start `0x102a9f40` and run `0x102aa210`), the leaving (`0x102b53d0`), and the schedules' texts.
 
@@ -76,7 +76,7 @@ So a neutral armed NPC stands about with its weapon away anywhere, and draws it 
 
 - Holster (`0x10253ca0`) hides the weapon (`EF_NODRAW`); it stays the NPC's, not dropped. Deploy (`0x10253c50`) shows it again. No NPC animation is played for either. Each plays the weapon's sound `put_away_npc` or `deploy_npc`; no shipped weapon has them.
 - A patrol's stop does not holster as it stops (`TASK_FACE_PATROL_INTEREST` does not call it), only on a state change while there.
-- Code: `game::npc_weapon_away` is the rule; the viewer's `check_weapon` gathers its facts (the state from OpenBL's fight, conversation, script, fright and obliviousness pieces; the relation from `game::NpcCombat::hates_player`) and logs `weapon: X puts it away` / `draws it`. Test: "the weapon put away, and the types that prefer a death of their own".
+- Code: `game::npc_weapon_away` is the rule; the program's `check_weapon` gathers its facts (the state from OpenBL's fight, conversation, script, fright and obliviousness pieces; the relation from `game::NpcCombat::hates_player`) and logs `weapon: X puts it away` / `draws it`. Test: "the weapon put away, and the types that prefer a death of their own".
 - *OpenBL's:* the first look at each NPC's state is taken once the player is in the map, so neutral armed NPCs have their weapons away from the first frame.
 
 ## Deaths at a place
@@ -93,7 +93,7 @@ Ten types have `Death_Activities`, each a single activity at 100: the diner boot
 
 A killing blow kills it as anywhere. So a card player, or Larry at his wall in `la_hub_1`, dies of one punch, soaked or not, as the original has it. The death counts as the striker's: the criminal act and the Humanity of a kill, its `OnDeath`.
 
-Code: `World::hurt_npc` marks the NPC struck (`sim::Npc::strike_place_death`) while `game::NpcPlaces` says it is at such a place (`sim::Npc::place_death`); `NpcPlaces` plays the activity (its stage `Dying`) and then calls `World::kill_npc`. Dying there, the viewer counts it dead for every other system. With no activity it calls `kill_npc` at its next update (the place's log: `X dies at Y at once`). Tests: "a card player puts its weapon away, and a blow is its death there" and "struck at a place with no death of its own, Jack dies at once" in `tests/test_places.cpp`.
+Code: `World::hurt_npc` marks the NPC struck (`sim::Npc::strike_place_death`) while `game::NpcPlaces` says it is at such a place (`sim::Npc::place_death`); `NpcPlaces` plays the activity (its stage `Dying`) and then calls `World::kill_npc`. Dying there, the program counts it dead for every other system. With no activity it calls `kill_npc` at its next update (the place's log: `X dies at Y at once`). Tests: "a card player puts its weapon away, and a blow is its death there" and "struck at a place with no death of its own, Jack dies at once" in `tests/test_places.cpp`.
 
 - Only once it is there (its way in, its stay, its way out). The original's place handle (`+0x62ec`) is held from the pick, but its death block is passed over unless `m_iInterestingDeathActivity` (`+0x6308`) is -1. That is set only as the activity at a place starts (`0x102a6454`) and is never put back on leaving. So the first walk to a place is safe in both. *OpenBL's:* later walks are safe too, where the original's stale -1 would let a blow on the way kill or spring the NPC up from a seat it is not in.
 - `ONE_HIT_KILL` is not built: no map or script was seen to set it.

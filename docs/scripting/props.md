@@ -1,6 +1,6 @@
 # Props that do things
 
-Switches, buttons, the props maps animate, the ornaments NPCs hold, radios, and two small neighbours: `point_teleport` and `env_shake`. Read from `vampire.dll`: `CPropSwitch` (vtable `0x104862fc`), `CPropButton` (`0x10489724`), `CDynamicProp` (datadesc `0x1058d53c`) and `COrnamentProp` (`0x1058d7a4`). Code: `src/sim/props.cpp`, `src/sim/effects.cpp`; the client side in `render::PropRenderer::set_entity_pose` and the viewer.
+Switches, buttons, the props maps animate, the ornaments NPCs hold, radios, and two small neighbours: `point_teleport` and `env_shake`. Read from `vampire.dll`: `CPropSwitch` (vtable `0x104862fc`), `CPropButton` (`0x10489724`), `CDynamicProp` (datadesc `0x1058d53c`) and `COrnamentProp` (`0x1058d7a4`). Code: `src/sim/props.cpp`, `src/sim/effects.cpp`; the client side in `render::PropRenderer::set_entity_pose` and the program.
 
 ## Switches (`prop_switch`)
 
@@ -152,7 +152,7 @@ An NPC put over the floor falls to it in the original, by its own physics; OpenB
 
 ## Shakes (`env_shake`)
 
-`StartShake` shakes the view of a player within its `radius` (anywhere with spawnflag 1) by its `amplitude`, `frequency` and `duration`, less the further off. Spawnflag 4 shakes a player in the air too. `StopShake` ends the shakes; `Amplitude` and `Frequency` set those values. The viewer plays it with `game::ScreenShake`, as Potence's blows. This is Source's `CEnvShake`; the Bloodlines handler was not read.
+`StartShake` shakes the view of a player within its `radius` (anywhere with spawnflag 1) by its `amplitude`, `frequency` and `duration`, less the further off. Spawnflag 4 shakes a player in the air too. `StopShake` ends the shakes; `Amplitude` and `Frequency` set those values. The program plays it with `game::ScreenShake`, as Potence's blows. This is Source's `CEnvShake`; the Bloodlines handler was not read.
 
 ## The ship's waves (`env_floating_camera`)
 
@@ -162,7 +162,7 @@ An NPC put over the floor falls to it in the original, by its own physics; OpenB
 - The view rises by sin(phase) × `amplitude`.
 - It rolls by cos(phase) × `frequency` degrees, times a triangle wave of the view's yaw plus the entity's: 1 at 90°, 0 at 0° and 180°, −1 at 270°.
 
-Any key at 0 or less keeps it still. Ship_Float's view rises and falls 3 units, and rolls up to 3°, over a 12.6 s swell. The viewer adds this to the shake's offset and roll (`game::floating_camera`). Two things are *OpenBL's*:
+Any key at 0 or less keeps it still. Ship_Float's view rises and falls 3 units, and rolls up to 3°, over a 12.6 s swell. The program adds this to the shake's offset and roll (`game::floating_camera`). Two things are *OpenBL's*:
 - **The entity's yaw is kept.** The original's apply writes the roll it worked out over the stored yaw, so from the second frame on the roll follows the view's yaw plus the last roll.
 - **The waves go on after a game is loaded.** The world keeps them, and the entity saves that they run. The original's client clears them at a load, and only a level change's `OnMapLoad` starts them again.
 
@@ -224,7 +224,7 @@ Not built: the gibs' bounce sounds (`shootsounds`, the material), as with the ph
 
 #### Its pieces
 
-Unless its material is none (9), `Die` sends `te->BreakModel` (`0x1010eb8e`): its middle and box (`WorldAlignSize`), a velocity, its gib model, a scatter of 100, no count, 2.5 s, and its material's break type. The client's `CTempEnts::BreakModel` (`client.dll` `0x1003bca0`) makes temporary models of it. Code: `World::BreakModel`, `game::BreakShards` (`src/game/break_shards.cpp`); the viewer draws them as prop models. With Realistic Glass on (*OpenBL's*, the default), glass ones throw [pieces of their own glass](../RENDERING.md#breaking-glass) instead. Test: "func_breakable: its pieces …" in `tests/test_props.cpp`.
+Unless its material is none (9), `Die` sends `te->BreakModel` (`0x1010eb8e`): its middle and box (`WorldAlignSize`), a velocity, its gib model, a scatter of 100, no count, 2.5 s, and its material's break type. The client's `CTempEnts::BreakModel` (`client.dll` `0x1003bca0`) makes temporary models of it. Code: `World::BreakModel`, `game::BreakShards` (`src/game/break_shards.cpp`); the program draws them as prop models. With Realistic Glass on (*OpenBL's*, the default), glass ones throw [pieces of their own glass](../RENDERING.md#breaking-glass) instead. Test: "func_breakable: its pieces …" in `tests/test_props.cpp`.
 - **The model:** `gibmodel` if given, else its material's (`Precache`, `0x1010d8c0`): glass and unbreakable glass `models/gibs/glass_shard.mdl`, wood `woodgibs`, metal `metalgibs`, flesh `fleshgibs`, cinder block `concgibs`, ceiling tile `ceilinggibs`, computer `models/computergibs.mdl`, rocks `rockgibs`. The flesh, ceiling and computer ones are not in the game, so those throw nothing ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)). Each has three pieces in its one body part.
 - **The break type:** glass 1, wood 8, metal and computer 2, flesh 4, cinder block and rocks `0x40`, ceiling tile none.
 - **How many:** (x·y + y·z + z·x) of its box over 432, at most 100.

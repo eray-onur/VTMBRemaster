@@ -44,12 +44,12 @@ public:
     bool rooted(const sim::World& world, sim::EntityId id) const;
 
     // Whose weapon changed since the last call (a Weapon_Switch, the holy
-    // light taken up and put away): the viewer puts the new one in his hand.
+    // light taken up and put away): the program puts the new one in his hand.
     std::vector<sim::EntityId> take_rearmed() { return std::exchange(rearmed_, {}); }
     std::vector<NpcBlow> take_blows() { return std::exchange(blows_, {}); }
     // "Bach teleports", "Bach throws a grenade from grenade_spawn_5".
     std::vector<std::string> take_log() { return std::exchange(log_, {}); }
-    // Where his grenades went off since the last call (the viewer's
+    // Where his grenades went off since the last call (the program's
     // grenade_frag_emitter, its light over kGrenadeLight, its shake over
     // kGrenadeRadius).
     std::vector<formats::Vec3> take_bursts() { return std::exchange(bursts_, {}); }

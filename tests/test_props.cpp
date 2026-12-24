@@ -716,7 +716,7 @@ TEST_CASE("Doors integration: a door and its knobs are one thing to use, the kno
     // Looking down past both, about 20 degrees: the ray passes within a
     // prop's use radius (12) of the west knob and not of the east one. The
     // west one stood beyond the door by less than that radius and was taken
-    // (the viewer showed it so, 2026-12-14); now it is not seen.
+    // (the program showed it so, 2026-12-14); now it is not seen.
     {
         const formats::Vec3 eye = player.eye();
         const auto off = [&](const formats::Vec3& d, const formats::Vec3& p) {

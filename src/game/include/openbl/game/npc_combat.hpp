@@ -369,7 +369,7 @@ public:
         sim::DiceDamage damage;
     };
     const std::vector<EnergyBall>& balls() const { return balls_; }
-    // Where energy balls detonated since the last call (the viewer's
+    // Where energy balls detonated since the last call (the program's
     // grenade_frag_emitter, light, sound and shake).
     std::vector<formats::Vec3> take_bursts() { return std::exchange(bursts_, {}); }
     // The NPCs' hitscan shots since the last call, each from the muzzle to
@@ -388,7 +388,7 @@ public:
     };
     std::vector<WorldHit> take_world_hits() { return std::exchange(world_hits_, {}); }
     // The projectile weapons' bolts that met the world or a prop since the
-    // last call, where they stopped (the viewer keeps them stuck there:
+    // last call, where they stopped (the program keeps them stuck there:
     // docs/scripting/melee.md#stuck-projectiles). Not a bullet Celerity
     // slowed, nor one that met a character.
     struct Landed {

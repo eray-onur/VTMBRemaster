@@ -184,6 +184,8 @@ public:
     // Returns a VkSurfaceKHR for the given VkInstance. Throws on failure.
     std::uint64_t create_vulkan_surface(void* vk_instance) const;
 
+    SDL_Window* handle() const { return window_; }
+
 private:
     SDL_Window* window_ = nullptr;
     Input input_;

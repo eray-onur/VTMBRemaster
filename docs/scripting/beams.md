@@ -7,7 +7,7 @@
 - **`la_museum_1`, 8:** red lasers on tracks that do no damage, run by the same kind of script (`museum.py`), which toggles a trigger with each (`beam_trig_N`).
 - **`sp_soc_2`, 5:** thin lasers that the map recolours (`Color`), turns off and on, and hides.
 
-Read from `vampire.dll`'s `CEnvBeam`: `Strike` (`0x100ff310`, reached by the `StrikeOnce` input, `0x100fef30`), `StrikeThink` (`0x100ff090`), `UpdateThink` (`0x100ffce0`); and its base `CBeam`'s `Width` (`0x100bc080`) and `Noise` (`0x100bc0f0`) inputs. Code: `EnvBeam` in `src/sim/beam.cpp`; `render::BeamRenderer` (`src/render/beam_renderer.cpp`, `shaders/beam.hlsl`), drawn by the viewer. Tests: "Beams: on, struck for its life again and again, switched off; its damage to the player crossing it" and "Beams integration: the Malkavian mansion's beams shine; the Fu lab's lasers hurt the player crossing them" in `tests/test_sim.cpp`.
+Read from `vampire.dll`'s `CEnvBeam`: `Strike` (`0x100ff310`, reached by the `StrikeOnce` input, `0x100fef30`), `StrikeThink` (`0x100ff090`), `UpdateThink` (`0x100ffce0`); and its base `CBeam`'s `Width` (`0x100bc080`) and `Noise` (`0x100bc0f0`) inputs. Code: `EnvBeam` in `src/sim/beam.cpp`; `render::BeamRenderer` (`src/render/beam_renderer.cpp`, `shaders/beam.hlsl`), drawn by the program. Tests: "Beams: on, struck for its life again and again, switched off; its damage to the player crossing it" and "Beams integration: the Malkavian mansion's beams shine; the Fu lab's lasers hurt the player crossing them" in `tests/test_sim.cpp`.
 
 ## What it does
 

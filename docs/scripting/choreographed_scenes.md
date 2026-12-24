@@ -7,7 +7,7 @@ The original is `vampire.dll`'s `CSceneEntity` (vtable `0x1044f05c`; datadesc `0
 Code:
 - `sim::SceneEntity` (`src/sim/scene.cpp`) keeps the scene's clock, its speech and triggers, what it hides and where it puts its actors.
 - `game::ChoreoScenes` (`src/game/choreo_scenes.cpp`) moves the actors.
-- The viewer layers the gestures and drives the faces.
+- The program layers the gestures and drives the faces.
 
 Tests in `tests/test_scripted.cpp`: "Choreographed scenes integration: the dirty cop calls his buddy, speaking and gesturing, then the scene ends", "... a cinematic's actors play its model's sequence, each on its own skeleton, and end on its root" (`hw_luckystar_1`'s killer and Muddy), and "... the Nines intro's inactive puppet plays, and part 2 takes its actors from part 1 on its own spot".
 

@@ -1212,7 +1212,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
     // the game rules' RadiusDamage over 256 units with the ball's dice, no
     // class spared: sim::World::radius_damage). It hurts the NPCs and props
     // in reach, either brother too, and the player by the blow it gives,
-    // which the viewer resolves.
+    // which the program resolves.
     for (auto it = balls_.begin(); it != balls_.end();) {
         EnergyBall& b = *it;
         if (b.removed_at >= 0) {

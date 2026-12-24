@@ -135,7 +135,7 @@ public:
     Dialogue* dialogue();
     // NPCs walking up to talk (SCHED_TROIKA_START_PLAYER_DIALOG;
     // docs/formats/dialogue.md#talkers-inputs-and-outputs): with walk-ups
-    // on (the viewer, which walks them there), an NPC that starts a
+    // on (the program, which walks them there), an NPC that starts a
     // conversation (not by the Remote input) farther than its reach from
     // the player is held as approaching until it is within it of where the
     // player stood as it set off (approach_reach, Approach::goal), then the

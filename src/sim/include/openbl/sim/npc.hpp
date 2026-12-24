@@ -2,7 +2,7 @@
 
 // NPC entities (npc_VHumanCombatant, npc_VPedestrian, ...: every class
 // npc_character_class names). Alive, they are the game's: fighting
-// (game::NpcCombat), reacting (game::NpcReactions), talking (the viewer's
+// (game::NpcCombat), reacting (game::NpcReactions), talking (the program's
 // dialogue). Dead, the body holds nothing: the weapon in its hand has dropped,
 // what else it carried is gone (docs/scripting/containers.md#bodies).
 

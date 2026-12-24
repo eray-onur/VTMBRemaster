@@ -9,7 +9,7 @@
 #include <sstream>
 #include <stdexcept>
 
-namespace openbl::viewer {
+namespace openbl::app {
 
 namespace {
 
@@ -284,4 +284,4 @@ void Drive::update(float dt, game::Session* session, Camera& camera, platform::I
     fail("no such step");
 }
 
-} // namespace openbl::viewer
+} // namespace openbl::app

@@ -5,7 +5,7 @@
 # Generates <symbol>.h in the target's binary directory, defining
 # `const uint32_t <symbol>[]`, and adds that directory to the target's include path.
 function(openbl_add_shader target source stage entry symbol)
-    if(NOT OPENBL_BUILD_VIEWER)
+    if(NOT OPENBL_BUILD_GAME)
         return()
     endif()
     set(out_dir ${CMAKE_CURRENT_BINARY_DIR}/shaders)

@@ -665,7 +665,7 @@ TEST_CASE("Melee integration: warned of a blow, an NPC dodges it or raises its g
         r.run(0.2f);
         REQUIRE(r.combat.fighting(r.npc));
         r.clear();
-        r.combat.interrupt(r.npc); // (As the viewer's block: its attack cut short.)
+        r.combat.interrupt(r.npc); // (As the program's block: its attack cut short.)
         REQUIRE_FALSE(r.actions.react(r.world, r.npc, r.player->feet(), sim::DefenderReaction::Block, nullptr,
                                       "baseballbat", false, 3.0f, r.t, r.rng)
                           .empty());

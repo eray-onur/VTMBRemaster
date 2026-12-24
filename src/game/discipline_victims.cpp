@@ -182,7 +182,7 @@ void DisciplineVictims::begin(sim::World& world, NpcActions& actions, NpcCombat&
         return;
     }
     // Killed by what struck it (Blood Strike's bolt): no schedule for the
-    // dead; it falls (the viewer's ragdoll).
+    // dead; it falls (the program's ragdoll).
     if (const sim::Character* c = world.character(hit.target); c && sim::dead(*c)) {
         return;
     }

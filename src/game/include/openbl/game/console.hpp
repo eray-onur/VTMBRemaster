@@ -85,7 +85,7 @@ public:
     std::optional<std::string> cvar(std::string_view name) const;
     bool set_cvar(std::string_view name, std::string_view value);
 
-    // What a typed line no alias, command or cvar takes does: the viewer
+    // What a typed line no alias, command or cvar takes does: the program
     // runs it as Python. Without one it is reported as unknown.
     void set_fallback(std::function<void(std::string_view text)> fallback);
     // exec's files: cfg/<name> read through this (nullopt: missing).

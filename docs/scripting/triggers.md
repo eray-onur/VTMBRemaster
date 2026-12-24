@@ -88,7 +88,7 @@ A `trigger_bomb_site` (Bloodlines' `CTriggerBombSite`, `vampire.dll` vtable `0x1
 - The count runs each fiftieth of a second, not each frame.
 - Planting is using something to Obfuscate's cover, for as long as it lasts ([perception.md](perception.md#obfuscate)).
 
-Code: `TriggerBombSite` in `src/sim/triggers.cpp`, `World::bomb_site`, `World::planting`, `World::use_icon`; the viewer holds the player and plays the activity. Test: "Warehouse integration: use in the bomb site plants the astrolite over six seconds, then OnBombPlaced" in `tests/test_signs.cpp`. Until 2026-12-12 OpenBL had no such class, so nothing could be planted.
+Code: `TriggerBombSite` in `src/sim/triggers.cpp`, `World::bomb_site`, `World::planting`, `World::use_icon`; the program holds the player and plays the activity. Test: "Warehouse integration: use in the bomb site plants the astrolite over six seconds, then OnBombPlaced" in `tests/test_signs.cpp`. Until 2026-12-12 OpenBL had no such class, so nothing could be planted.
 
 ## Dance floors
 
@@ -109,7 +109,7 @@ A `trigger_electric_bugaloo` (Bloodlines' `CTriggerElectricBugaloo`, `vampire.dl
 - CanUse is asked each fiftieth of a second, not each frame.
 - Dancing is using something to Obfuscate's cover ([perception.md](perception.md#obfuscate)).
 
-Code: `TriggerElectricBugaloo` in `src/sim/triggers.cpp`, `World::dance_floor`, `World::dancing`, `World::use`, `World::use_icon`; `game::weighted_sequence` picks the dance. The viewer holds the player and plays it. Test: "Asylum integration: use on the dance floor dances; five minutes of it give a point of Humanity, once" in `tests/test_signs.cpp`. Until 2026-12-21 OpenBL had no such class, so no one could dance.
+Code: `TriggerElectricBugaloo` in `src/sim/triggers.cpp`, `World::dance_floor`, `World::dancing`, `World::use`, `World::use_icon`; `game::weighted_sequence` picks the dance. The program holds the player and plays it. Test: "Asylum integration: use on the dance floor dances; five minutes of it give a point of Humanity, once" in `tests/test_signs.cpp`. Until 2026-12-21 OpenBL had no such class, so no one could dance.
 
 ## Looking (`trigger_look`)
 
@@ -123,7 +123,7 @@ The Bloodlines handler was not read; this is Source's.
 
 ## Autosaves (`trigger_autosave`)
 
-2 in the maps (`CTriggerSave`): `sm_pawnshop_1`'s and `sp_tutorial_1`'s `trig_autosave`. The player touching one removes it and saves the game: its Touch (`0x101c9810`) asks only that the toucher is the player, whatever the spawnflags (neither map sets any), then sends the engine's `autosave` command. It fires no outputs. In OpenBL the world asks for the save (`World::request_autosave`), and the viewer writes it as one of OpenBL's own saves, `autosave.oblsave`, beside the quick save, titled "Autosave". Only played runs write it; test runs (screenshots, captures) leave the folder alone. Code: `TriggerAutosave` in `src/sim/triggers.cpp`. Test: "trigger_autosave: …" in `tests/test_map_classes.cpp`.
+2 in the maps (`CTriggerSave`): `sm_pawnshop_1`'s and `sp_tutorial_1`'s `trig_autosave`. The player touching one removes it and saves the game: its Touch (`0x101c9810`) asks only that the toucher is the player, whatever the spawnflags (neither map sets any), then sends the engine's `autosave` command. It fires no outputs. In OpenBL the world asks for the save (`World::request_autosave`), and the program writes it as one of OpenBL's own saves, `autosave.oblsave`, beside the quick save, titled "Autosave". Only played runs write it; test runs (screenshots, captures) leave the folder alone. Code: `TriggerAutosave` in `src/sim/triggers.cpp`. Test: "trigger_autosave: …" in `tests/test_map_classes.cpp`.
 
 ## Impacts (`trigger_impact`)
 
@@ -132,7 +132,7 @@ The Bloodlines handler was not read; this is Source's.
 - **A physics object** gets a force at its mass centre (`ApplyForceCenter`, an impulse) of its angles' forward times the magnitude, with each axis of the forward moved by a random amount within `noise`.
 - **The player**, if the magnitude is not 0, gets a view punch of (forward.y, 0, forward.x) × −`viewkick` × magnitude × 0.1, as pitch, yaw and roll. The one map's (angles `0 270 0`, magnitude 500, viewkick 0.05) is 2.5° down.
 
-`SetMagnitude` sets the magnitude. In OpenBL the world queues the kick (`World::request_view_kick`) and the viewer adds it to the player's view punch, which springs back as a gun's kick does. *OpenBL's:* whatever is inside when `Impact` comes is hit at once, not what comes in over the next 0.1 s. The punch's roll is dropped, because OpenBL's view punch has none (the one map's is 0). Code: `TriggerImpact` in `src/sim/triggers.cpp`. Test: "trigger_impact: …" in `tests/test_map_classes.cpp`.
+`SetMagnitude` sets the magnitude. In OpenBL the world queues the kick (`World::request_view_kick`) and the program adds it to the player's view punch, which springs back as a gun's kick does. *OpenBL's:* whatever is inside when `Impact` comes is hit at once, not what comes in over the next 0.1 s. The punch's roll is dropped, because OpenBL's view punch has none (the one map's is 0). Code: `TriggerImpact` in `src/sim/triggers.cpp`. Test: "trigger_impact: …" in `tests/test_map_classes.cpp`.
 
 ## Info window (`game_text`)
 
@@ -163,7 +163,7 @@ A `game_text`'s `Display` (`0x1020e3a0`, `0x1020e6b0`) is Source's HUD text: the
   - Newly pressed buttons fire `PressedMoveLeft`, `PressedMoveRight`, `PressedForward`, `PressedBack`, `PressedAttack`, `PressedAttack2` and `PressedFeed`.
   - Every step it fires `XAxis` (right 1, left −1), `YAxis` (forward 1, back −1), `AttackAxis` and `Attack2Axis` (1 while held), each with its value.
 
-Source's freeze (spawnflag 32) and weapon hiding (64) are gone: no code reads them, so `pc_control`'s 96 does nothing. Its outputs are not named On..., and the entity reads their connections itself (`Entity::read_outputs`). The viewer passes the buttons to the world each frame as Source's bits (`World::set_player_buttons`). Attack2 is `+wpn_secondaryatk` and feed is `+feed` (bit `0x400000`, the one `PressedFeed` reads). Code: `GameUi` in `src/sim/logic.cpp`. Test: "game_ui: …" in `tests/test_map_classes.cpp`.
+Source's freeze (spawnflag 32) and weapon hiding (64) are gone: no code reads them, so `pc_control`'s 96 does nothing. Its outputs are not named On..., and the entity reads their connections itself (`Entity::read_outputs`). The program passes the buttons to the world each frame as Source's bits (`World::set_player_buttons`). Attack2 is `+wpn_secondaryatk` and feed is `+feed` (bit `0x400000`, the one `PressedFeed` reads). Code: `GameUi` in `src/sim/logic.cpp`. Test: "game_ui: …" in `tests/test_map_classes.cpp`.
 
 ## Light patterns
 

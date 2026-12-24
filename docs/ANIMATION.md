@@ -24,11 +24,11 @@ Sequences can come from the model's include files (e.g. `models/character/shared
 
 `set_rate` changes how fast the current sequence plays from a moment on, keeping its cycle there. A sequence's **ground speed** (`sequence_ground_speed`, Source's `GetSequenceGroundSpeed`) is its first animation's root motion over its duration; each movement piece's displacement is from the start of the animation, so the last piece's is the whole. Within a piece the speed runs from its start speed to its end speed ([formats/models.md](formats/models.md#animation): `sequence_root_motion`), which is what a lunge's first frames look like and what the player's movement holds to its fastest pace ([scripting/melee.md](scripting/melee.md#the-lunge)). The player's body plays moving sequences at its speed over theirs ([CAMERA.md](CAMERA.md#the-players-body)).
 
-## In the viewer
+## In the program
 
-NPCs play an idle picked by weight among their model's `ACT_IDLE` sequences, as Source's `SelectWeightedSequence` picks an activity's sequence (`anim::pick_weighted`: each in turn takes the place with a chance of its activity weight over the weights seen so far), starting at a random cycle. Every NPC that includes the shared `misc.mdl` has four: `idle01` (looping, weight 30) and the one-shot `fidget01`…`fidget03` (weight 1 each). Each time the idle finishes (a loop come round, a fidget's end) the next is picked the same way, so `idle01` mostly loops on and a fidget plays now and then; a request for `ACT_IDLE` (reactions, combat) idles the same way. Until this, OpenBL took the first `ACT_IDLE` it found, which for 196 of the 229 NPC models in `models/character/npc` is the one-shot `fidget01`: they held its last frame from about 2.5 s on, standing frozen everywhere and in conversations. That Source picks afresh as each idle finishes is OpenBL's reading; VTMB's NPC AI is not read. Until AI drives them (Phase 2), `VTMBRemastered_Viewer --npc-sequence NAME` makes every NPC play a sequence by label or activity, and `--pose NAME=VALUE` sets pose parameters, e.g. `--npc-sequence ACT_RUN --pose move_yaw=90` for a sideways run. Root motion is not applied.
+NPCs play an idle picked by weight among their model's `ACT_IDLE` sequences, as Source's `SelectWeightedSequence` picks an activity's sequence (`anim::pick_weighted`: each in turn takes the place with a chance of its activity weight over the weights seen so far), starting at a random cycle. Every NPC that includes the shared `misc.mdl` has four: `idle01` (looping, weight 30) and the one-shot `fidget01`…`fidget03` (weight 1 each). Each time the idle finishes (a loop come round, a fidget's end) the next is picked the same way, so `idle01` mostly loops on and a fidget plays now and then; a request for `ACT_IDLE` (reactions, combat) idles the same way. Until this, OpenBL took the first `ACT_IDLE` it found, which for 196 of the 229 NPC models in `models/character/npc` is the one-shot `fidget01`: they held its last frame from about 2.5 s on, standing frozen everywhere and in conversations. That Source picks afresh as each idle finishes is OpenBL's reading; VTMB's NPC AI is not read. Until AI drives them (Phase 2), `VTMBRemastered --npc-sequence NAME` makes every NPC play a sequence by label or activity, and `--pose NAME=VALUE` sets pose parameters, e.g. `--npc-sequence ACT_RUN --pose move_yaw=90` for a sideways run. Root motion is not applied.
 
-**A new model** (`CharacterRenderer::set_model`: a croucher's spawn swapping the map's `stalker.mdl` for the crouching woman's, a boss changing shape) makes the character's animation anew on the new bones: an idle at once, then what the simulation asks for, played again at the next update (`Instance::replay`). Until 2026-12-18 that replay was asked by numbering the last sequence played one past the one wanted. The numbers are the viewer's stamps, so the next sequence asked for could carry that very number. `la_malkavian_2`'s first croucher had her model set before her first sequence (wanted 0, played 1), and her madness was stamp 1. She stood in `idle01` for good, hands on her hips by the wall, while her madness ran underneath.
+**A new model** (`CharacterRenderer::set_model`: a croucher's spawn swapping the map's `stalker.mdl` for the crouching woman's, a boss changing shape) makes the character's animation anew on the new bones: an idle at once, then what the simulation asks for, played again at the next update (`Instance::replay`). Until 2026-12-18 that replay was asked by numbering the last sequence played one past the one wanted. The numbers are the program's stamps, so the next sequence asked for could carry that very number. `la_malkavian_2`'s first croucher had her model set before her first sequence (wanted 0, played 1), and her madness was stamp 1. She stood in `idle01` for good, hands on her hips by the wall, while her madness ran underneath.
 
 ## Conversation stances
 
@@ -129,7 +129,7 @@ On the GPU, every vertex any flex can move has a slot (a vertex attribute); a ch
 
 After the rules, each eyelid flex is set to its lid's height from its lowerer, neutral and raiser flexes ([formats/models.md](formats/models.md), "Eyeball").
 
-Lip-sync drives the controllers while an NPC speaks (below). `VTMBRemastered_Viewer --flex NAME=VALUE` sets a controller on every NPC, e.g. `--flex smile=1 --flex jaw_drop=0.6` or `--flex blink=1`.
+Lip-sync drives the controllers while an NPC speaks (below). `VTMBRemastered --flex NAME=VALUE` sets a controller on every NPC, e.g. `--flex smile=1 --flex jaw_drop=0.6` or `--flex blink=1`.
 
 ## Lip-sync
 
@@ -148,7 +148,7 @@ Code: `openbl/game/face.hpp`. An NPC's face is the one vampire.dll's `CBaseComba
 - `CAI_BaseNPCTroika::Activate` (0x1028e310) sets each NPC's `default_disposition` as the level starts, so the face is there from the first frame.
 - Nothing in `UpdateExpressions` needs a conversation. A conversation only adds the line's events and the talking expression.
 - *OpenBL's:*
-  - An NPC with nothing pulling its face (no line, no scene) keeps a face that does not change. So it is worked out once, and again only as its disposition or AI state changes, looked at every 0.03 s (`resting_faces` in the viewer).
+  - An NPC with nothing pulling its face (no line, no scene) keeps a face that does not change. So it is worked out once, and again only as its disposition or AI state changes, looked at every 0.03 s (`resting_faces` in the program).
   - The original steps faces every 0.03 s within 512 units of the player and more rarely farther away, up to 8 s. The flex weights are kept between steps.
   - The player's own face is not set (the original's would be expression 0).
 
@@ -168,7 +168,7 @@ OpenBL's states map onto these as follows:
 - A noise turned to, looked into or looked about is ALERT.
 - *OpenBL's:* a zone's act looked into also counts as ALERT; its state was not traced.
 
-Code: `game::state_face`, `NpcFaceState`, `animated_face_class`; the viewer's `face_state`.
+Code: `game::state_face`, `NpcFaceState`, `animated_face_class`; the program's `face_state`.
 
 **What pulls on the face.**
 - **The line's expression events** (`.vcd` `expression`; 1,127 events in 228 dialogue lines: Lacroix, Jack, Larry, Mercurio, Jeanette, Therese and others).
@@ -241,7 +241,7 @@ Wind is built in: `C_BaseAnimating` reads `env_wind`, and the free particles' ca
 
 Earlier OpenBL simulated pieces in the model's own space at fixed 1/60 s steps, with a 2% pull back to the skinned shape and a guard keeping skirts in front of the body. In model space a character's motion never reached its cloth, which is why hair hung still. Those additions are gone. The original keeps a skirt off the hips with the spheres it puts there (Jeanette's, Yukie's).
 
-The GPU draws cloth vertices at their particle's position: the renderer brings the particles back into the model's space, and the skinning shader reads them from the per-draw data, like flex offsets. `VTMBRemastered_Viewer --no-cloth` skins cloth like the rest of the model. In a release build, `la_hub_1`'s 16 cloth characters add about 0.16 ms a frame (the character update takes 0.40 ms against 0.24 ms without cloth). A viewer `--sequence` slower than 4 fps steps more than 0.25 s a frame, so every frame starts the cloth again from its skinned shape, as the original would at that frame rate.
+The GPU draws cloth vertices at their particle's position: the renderer brings the particles back into the model's space, and the skinning shader reads them from the per-draw data, like flex offsets. `VTMBRemastered --no-cloth` skins cloth like the rest of the model. In a release build, `la_hub_1`'s 16 cloth characters add about 0.16 ms a frame (the character update takes 0.40 ms against 0.24 ms without cloth). A program `--sequence` slower than 4 fps steps more than 0.25 s a frame, so every frame starts the cloth again from its skinned shape, as the original would at that frame rate.
 
 Not used: the vertex data (StudioRender reads it only with a flag its draw path never passes), and the bodies' LOD data (OpenBL keeps LOD 0). Props with cloth are drawn rigid, because nothing moves them yet. Six prop models have cloth: two tables (`bilttablea`, `italian/table`), the Chinese lanterns (`lantern`, `lanternskins`, each with a sphere), `prep_room_curtain` and `temple/panel_cloth`. The maps place them as static props (`ch_temple_1`'s 29 lanterns, `ch_cloud_1`, `ch_tsengs_1`, `sp_giovanni_3`'s curtain), as `prop_physics` lanterns (`ch_lotus_1`, `hw_warrens_5`), and as 27 `prop_dynamic` panels in `ch_temple_2`, all `StartHidden` (`JumpOut_Panel_Broke_N`, revealed by scripts when someone bursts through a panel; their 101-frame sequence would drive the cloth). Not yet compared with the running game.
 

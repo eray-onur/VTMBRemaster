@@ -25,7 +25,7 @@ Inputs and outputs:
 
 The tutorial's popups are spawnflags 5 and pause 1, and many chain: `popup_35`'s `OnUseEnd` opens `popup_56`. With every connection run in its tick, an OpenWindow sent twice at once ends the first use (firing `OnUseEnd`) before beginning the second. The drained-pool lesson does exactly this: events_world's `OnPlayerHasNoBlood` triggers `logic_noblood` directly and again through `counter_noblood` and `case_noblood`. So `popup_7`'s `OnUseEnd` (`resetState()`) runs as it opens.
 
-**The player held.** Unless spawnflag 2 is set, the player is held while the sign is open: a flag at +0x19f7 is set, and bits 1 and 8 at +0x1d60, flags the grapple and seduction code also reads. OpenBL's version: the viewer stops the player's moves and actions while any sign is open, and until its window has faded out, so the click that closed it does not also attack.
+**The player held.** Unless spawnflag 2 is set, the player is held while the sign is open: a flag at +0x19f7 is set, and bits 1 and 8 at +0x1d60, flags the grapple and seduction code also reads. OpenBL's version: the program stops the player's moves and actions while any sign is open, and until its window has faded out, so the click that closed it does not also attack.
 
 ## prop_sign
 

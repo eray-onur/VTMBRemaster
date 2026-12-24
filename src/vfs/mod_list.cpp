@@ -1,6 +1,7 @@
 #include "openbl/vfs/mod_list.hpp"
 
 #include "openbl/formats/error.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -105,6 +106,33 @@ void write_last_set(const fs::path& user_dir, const std::string& set) {
     }
     fs::create_directories(user_dir, ec);
     std::ofstream(user_dir / "lastset.txt", std::ios::binary) << set << "\n";
+}
+
+std::optional<fs::path> install_root(const fs::path& picked) {
+    const fs::path dir = picked.has_filename() ? picked : picked.parent_path(); // No separator at its end.
+    const auto content = GameFileSystem::find_content_dir(dir);
+    if (!content) {
+        return std::nullopt;
+    }
+    // Vampire/ itself: the folder over it.
+    return *content == dir && GameFileSystem::find_content_dir(dir.parent_path()) ? dir.parent_path() : dir;
+}
+
+std::optional<fs::path> read_game_dir(const fs::path& user_dir) {
+    std::string line;
+    std::ifstream in(user_dir / "gamedir.txt", std::ios::binary);
+    std::getline(in, line);
+    while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
+        line.pop_back();
+    }
+    const fs::path dir(std::u8string(line.begin(), line.end()));
+    return !line.empty() && GameFileSystem::find_content_dir(dir) ? std::optional(dir) : std::nullopt;
+}
+
+void write_game_dir(const fs::path& user_dir, const fs::path& game_dir) {
+    std::error_code ec;
+    fs::create_directories(user_dir, ec);
+    std::ofstream(user_dir / "gamedir.txt", std::ios::binary) << utf8(game_dir) << "\n";
 }
 
 } // namespace openbl::vfs

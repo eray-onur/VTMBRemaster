@@ -375,7 +375,7 @@ TEST_CASE(
     float t = 1.0f;
     std::vector<std::string> log;
     std::vector<Tzimisce::BodyEvent> events;
-    // A body lying 100 units ahead of it (the viewer's prop_ragdolls; here
+    // A body lying 100 units ahead of it (the program's prop_ragdolls; here
     // one of no ragdoll, its grab bones about it), carried with the hand.
     constexpr sim::EntityId kBody = 100000;
     Tzimisce::Body body;

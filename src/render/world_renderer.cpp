@@ -1144,7 +1144,7 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
         gd.depth_write = false;
         gloss_pipeline_ = device.create_pipeline(gd);
     }
-    create_water_targets(0, 0); // Bind groups with stand-ins until the viewer sizes the targets.
+    create_water_targets(0, 0); // Bind groups with stand-ins until the program sizes the targets.
     rhi::SamplerDesc clamped;
     clamped.address = rhi::AddressMode::Clamp;
     decal_sampler_ = device.create_sampler(clamped);

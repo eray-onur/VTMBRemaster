@@ -13,7 +13,7 @@ extern "C" __declspec(dllimport) unsigned short __stdcall RtlCaptureStackBackTra
                                                                                   unsigned long*);
 #endif
 
-namespace openbl::viewer {
+namespace openbl::app {
 
 RenderThread::RenderThread() {
     on_main_ = true;
@@ -135,4 +135,4 @@ void RenderThread::loop() {
     }
 }
 
-} // namespace openbl::viewer
+} // namespace openbl::app

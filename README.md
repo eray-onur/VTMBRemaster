@@ -26,15 +26,15 @@ What works today:
 | Model geometry (`.mdl` v2531, `.vtx` v107) | Verified against all 4,255 models of the Steam release; animations not yet |
 | Maps (`.bsp` v17: faces, displacements, static props, entities, pakfile) | Verified against all 101 maps of the Steam release |
 | `openbl-cli` inspection tool | Working |
-| Renderer: window, input, Vulkan 1.3 backend, `VTMBRemastered_Viewer` | Draws maps with textures, lightmaps, props, animated NPCs, the sky and placeholder water |
+| The game, `VTMBRemastered`: window, input, Vulkan 1.3 backend | Draws maps with textures, lightmaps, props, animated NPCs, the sky and placeholder water |
 
 ## Building
 
-Requirements: CMake 3.25+, Ninja, and a C++20 compiler (MSVC 19.40+, Clang 17+ or GCC 13+). Builds are 64-bit only. To run the viewer you need a GPU and driver with Vulkan 1.3; the Vulkan SDK is **not** required.
+Requirements: CMake 3.25+, Ninja, and a C++20 compiler (MSVC 19.40+, Clang 17+ or GCC 13+). Builds are 64-bit only. To run the game you need a GPU and driver with Vulkan 1.3; the Vulkan SDK is **not** required.
 
 The first configure downloads pinned versions of the dependencies: zlib, minimp3 (public domain, MP3 voice lines), FFmpeg (LGPL, Bink movies; a prebuilt shared build on Windows, the system FFmpeg elsewhere), the CPython 2.1.3 source (PSF License; the game's scripting language, built as a static library) and doctest, plus SDL3, the Vulkan headers, volk, Vulkan Memory Allocator, GLM and glslang for the renderer. glslang is used only at build time, to compile the HLSL shaders in `shaders/` to SPIR-V. Useful options:
 
-- `-DOPENBL_BUILD_VIEWER=OFF` builds only the format libraries and the CLI, without any renderer dependencies.
+- `-DOPENBL_BUILD_GAME=OFF` builds only the format libraries and the CLI, without any renderer dependencies.
 - `-DOPENBL_USE_SYSTEM_ZLIB=ON` links the system zlib instead of building it.
 - `-DOPENBL_WITH_FFMPEG=OFF` builds without FFmpeg; the Bink intro movies then can't be played.
 
@@ -76,19 +76,23 @@ openbl-cli bsp export sm_pier_1 pier.obj                # world geometry to OBJ
 openbl-cli sim sm_hub_1 20                             # run a map's entity I/O for 20 s, printing each input
 ```
 
-## Using VTMBRemastered_Viewer
+## Playing: VTMBRemastered
+
+Start `VTMBRemastered` (built in `src/app/` of the build folder). It opens the main menu, with New Game, Load Game, [Mods](docs/MODS.md) and Options. It finds the game by itself if it is installed once, and otherwise asks for its folder the first time; Mods in the main menu can change it later ([docs/MODS.md](docs/MODS.md#game-folder)). Started from the desktop it writes its messages to `log.txt` in its user folder (`%APPDATA%\OpenBL\OpenBL` on Windows).
+
+The options below are for looking at maps and for tests.
 
 ```sh
-VTMBRemastered_Viewer --map ch_lotus_1                        # fly through a map, starting at the player start
-VTMBRemastered_Viewer --map sm_pier_1 --pos 3700 -700 -230 --angles -5 0 --screenshot pier.png
-VTMBRemastered_Viewer [--game DIR] [--map NAME] [--show TARGETNAME]... [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--light-scale F]
+VTMBRemastered --map ch_lotus_1                        # fly through a map, starting at the player start
+VTMBRemastered --map sm_pier_1 --pos 3700 -700 -230 --angles -5 0 --screenshot pier.png
+VTMBRemastered [--game DIR] [--map NAME] [--show TARGETNAME]... [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--light-scale F]
               [--fov DEG] [--size WxH] [--fullbright] [--no-fog] [--no-light-styles] [--no-props] [--no-characters]
               [--screenshot out.png [--frames N]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR] [--validation] [--no-vsync]
 ```
 
-Without `--map`, the viewer shows a textured test cube.
+Without `--map` it shows the main menu.
 
-Controls: hold the right mouse button to look around, **WASD** to move, **E**/**Q** (or **Space**/**Ctrl**) to go up and down, **Shift** to move faster, the mouse wheel to change speed, **V** to walk through the map's collision instead of flying (as in the game: the mouse turns the view with no button held, **Space** jumps, **Ctrl** crouches, **Shift** walks slowly, **E** uses doors, buttons and switches and talks, the mouse wheel selects a discipline and the right button uses it, **F8** ends them, **Z** switches between first and third person, the left button readies the fists and attacks (Z then holsters them); **V** again to fly; `--walk` starts walking at the player start, `--third-person` in third person), **C** to copy the current view as `--pos X Y Z --angles PITCH YAW` (also printed, with a ready `--shots` line), **P** to pause the scene clock (animations, light styles, particles), **Esc** to quit. **P** and **V** do nothing while text is being typed (a computer's terminal, a save's or the new character's name). The window title shows the position, angles, frame rate and speed.
+Controls: hold the right mouse button to look around, **WASD** to move, **E**/**Q** (or **Space**/**Ctrl**) to go up and down, **Shift** to move faster, the mouse wheel to change speed, **V** to walk through the map's collision instead of flying (as in the game: the mouse turns the view with no button held, **Space** jumps, **Ctrl** crouches, **Shift** walks slowly, **E** uses doors, buttons and switches and talks, the mouse wheel selects a discipline and the right button uses it, **F8** ends them, **Z** switches between first and third person, the left button readies the fists and attacks (Z then holsters them); **V** again to fly; `--walk` starts walking at the player start, `--third-person` in third person), **C** to copy the current view as `--pos X Y Z --angles PITCH YAW` (also printed, with a ready `--shots` line), **P** to pause the scene clock (animations, light styles, particles), **Esc** to quit. **P** and **V** do nothing while text is being typed (a computer's terminal, a save's or the new character's name). With `--map`, the window title shows the position, angles, frame rate and speed.
 
 `--screenshot` renders N frames, saves the back buffer as a PNG, and exits. `--time` fixes the scene clock at T seconds, so animated materials and light styles render the same way every time; `--sequence N` then writes N frames, `1/F` seconds apart (default 30 fps), as `out_000.png`, `out_001.png`, …. `--fov` uses the game's convention (horizontal at a 4:3 aspect; default 75). `--shots` renders a list of camera positions to PNGs; together with `openbl-cli image compare` it is used to compare OpenBL against the original game (see [docs/PARITY.md](docs/PARITY.md)). `--show` draws a `StartHidden` brush entity anyway (like `ent_fire NAME ScriptUnhide` in the game). `--input door1,Open` sends an input to the map's entities when it starts (`TARGET,INPUT[,PARAM[,DELAY]]`, repeatable), like the game's `ent_fire`. `--validation` enables the Khronos validation layer, if it's installed (it ships with the Vulkan SDK).
 

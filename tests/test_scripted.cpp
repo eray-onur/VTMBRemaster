@@ -1306,7 +1306,7 @@ TEST_CASE("Newscaster integration: a Malkavian talks back to the pawnshop haven'
 // jump on him. bob_kill_razor's end hurts him for 100 (TakeDamage, the
 // original's InputTakeDamage, 0x102c29a0: plain damage), and the world tells
 // the client of his death, for it to let him fall limp
-// (docs/scripting/melee.md#ragdolls). Until it did, OpenBL's viewer showed
+// (docs/scripting/melee.md#ragdolls). Until it did, OpenBL showed
 // only the deaths its own code dealt, and Razor stood dead.
 TEST_CASE("Scripted sequences integration: the net cafe's Razor dies as Bob's jump on him ends, and his death is told") {
     const auto dir = test::game_dir();

@@ -1375,7 +1375,7 @@ public:
     }
 
     // begin_frame() and end_frame() may run on different threads, one after
-    // the other (the viewer's render thread ends the frames). While a frame
+    // the other (the program's render thread ends the frames). While a frame
     // is being recorded, objects may be made on another thread: what they
     // share with end_frame() (in_frame_, the queue, the frame counter) is
     // under the mutex.

@@ -36,7 +36,7 @@ A node's stars start inside its parent's box: attach type 9, `EntityBox`, which 
 
 - **`sim::InspectionNode`** ([env_particle.hpp](../../src/sim/include/openbl/sim/env_particle.hpp)) is both classes. It removes itself when its parent is gone.
 - **`sim::inspection_glints`** works out the rule each frame for the player. It covers the nodes, the brushes and the items (`sim::item_glints`). `World::lay_item` (a dropped weapon, an item the player could not carry) marks what it lays `glints`.
-- **The viewer** (`update_inspection_glints`) runs each glint's emitter, its stars starting in the glint's box and sized by its distance.
+- **The program** (`update_inspection_glints`) runs each glint's emitter, its stars starting in the glint's box and sized by its distance.
 
 **Where OpenBL differs** (each one is *OpenBL's*):
 - An item glints on its own, with no node entity of its own. Nothing can name that node, and it lives exactly as long as the item, so this changes nothing anyone sees.

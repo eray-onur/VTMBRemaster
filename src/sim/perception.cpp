@@ -597,7 +597,7 @@ void Perception::update_cover(World& world, double seconds) {
 
     // Asked for and refused (0x101467b0): the cover's test at the level
     // asked for failed. What broke it is said as a break is, and the reset
-    // delay starts; either way Obfuscate_Unhidden.wav (the viewer plays it
+    // delay starts; either way Obfuscate_Unhidden.wav (the program plays it
     // with the break's effect).
     if (const auto asked = std::exchange(c->obfuscate_refused, std::nullopt)) {
         if (const std::uint32_t breaking = bits & obfuscate_breaking(*asked)) {

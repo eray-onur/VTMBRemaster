@@ -55,4 +55,13 @@ std::optional<std::string> take_last_set(const std::filesystem::path& user_dir);
 // Empty: no mods.
 void write_last_set(const std::filesystem::path& user_dir, const std::string& set);
 
+// The game's folder the user chose (docs/MODS.md#game-folder), kept in the
+// user folder's gamedir.txt; nothing if none was, or the game is no longer
+// there.
+std::optional<std::filesystem::path> read_game_dir(const std::filesystem::path& user_dir);
+void write_game_dir(const std::filesystem::path& user_dir, const std::filesystem::path& game_dir);
+// The install root for a folder picked by hand: the root itself or its
+// Vampire folder. Nothing if the game is in neither.
+std::optional<std::filesystem::path> install_root(const std::filesystem::path& picked);
+
 } // namespace openbl::vfs

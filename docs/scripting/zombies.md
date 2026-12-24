@@ -64,7 +64,7 @@ A zombie maker asks one thing first (`0x1034d0a0`): the player must be within it
 
 ## The zombie
 
-Code: `game::Zombies` (`src/game/zombies.cpp`) runs every `npc_VZombie`; `sim::Npc` sets it up; `game::NpcCombat` and `game::NpcReactions` leave the class alone. The viewer prints what they do ("zombie: … crawls out of the ground").
+Code: `game::Zombies` (`src/game/zombies.cpp`) runs every `npc_VZombie`; `sim::Npc` sets it up; `game::NpcCombat` and `game::NpcReactions` leave the class alone. The program prints what they do ("zombie: … crawls out of the ground").
 
 ### As it spawns
 

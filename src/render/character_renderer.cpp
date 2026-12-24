@@ -1516,7 +1516,7 @@ void CharacterRenderer::add_character(std::int32_t entity, const formats::BspEnt
     // set_ragdoll, once it is made).
     const bool ragdoll_prop = cls != e.end() && cls->second == "prop_ragdoll";
     // The summoned creatures of the targeted disciplines (vampire.dll's
-    // activity_copy_prop; the viewer adds and poses them, game::CopyProps),
+    // activity_copy_prop; the program adds and poses them, game::CopyProps),
     // and their projectiles' models (vdisciplineprojectile: the bolt, the
     // beetle, the bats' return).
     const bool copy_prop = cls != e.end() && (cls->second == "activity_copy_prop" || cls->second == "vdisciplineprojectile");
@@ -1665,7 +1665,7 @@ void CharacterRenderer::set_model(std::int32_t entity, const std::string& model_
             }
         }
         // (A flag, not the played number set one past the wanted one: the
-        // numbers are the viewer's stamps, and the next asked for could be
+        // numbers are the program's stamps, and the next asked for could be
         // that very one. A model
         // set before its first sequence, wanted 0, took 1 for played, and
         // la_malkavian_2's first croucher, given the map's stalker.mdl and

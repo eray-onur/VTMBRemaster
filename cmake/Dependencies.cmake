@@ -77,11 +77,11 @@ function(openbl_copy_ffmpeg_dlls target)
     endif()
 endfunction()
 
-if(NOT OPENBL_BUILD_VIEWER)
+if(NOT OPENBL_BUILD_GAME)
     return()
 endif()
 
-# --- Renderer and viewer dependencies (all GPLv3-compatible licenses) ---
+# --- Renderer and game dependencies (all GPLv3-compatible licenses) ---
 
 # SDL3 (zlib license): window, input, Vulkan surface creation.
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)

@@ -335,7 +335,7 @@ bool Npc::input(World& world, std::string_view name, std::string_view parameter,
     // Andrei, as his conversation ends. He hates the player
     // (AddClassRelationship, 0x10332aa0: CLASS_PLAYER, D_HT, priority 10)
     // and starts SCHED_VSABBATLEADER_TRANSFORM_TO_BEAST: untargetable, his
-    // ACT_ANDREI_TRANSFORM pose (the viewer plays it), then his
+    // ACT_ANDREI_TRANSFORM pose (the program plays it), then his
     // TransformationStart (0x103ab310), which gives him andrei_no_mouth
     // and starts the boss's change into his beast, the double an
     // npc_VSabbatLeader. Two seconds on he is the beast (SET_AS_MONSTER,

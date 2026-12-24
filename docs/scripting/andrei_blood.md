@@ -37,7 +37,7 @@ His choice (`SelectSchedule`): not yet activated, `WAIT_FOR_ACTIVATION`; marked 
 3. Hidden for 1.2 s, then moved to the node.
 4. He faces the player there and plays `ACT_ANDREI_TELEPORT_IN` with `TeleportIn.wav` and `Andrei_Teleport_In-Emitter` (which removes the vanishing's). On its first tick he is seen again, takes damage again, and his blow count starts over; he turns to the player (yaw speed 10) until it ends.
 
-The sounds are `character/boss/andrei/*.wav` on his voice channel at 75 dB. A new emitter of a kind removes the last (the vanishing's and the coming back's share one handle; the summon's has its own); they follow his origin, the summon's his right hand. The viewer starts them as the original does and moves them with him.
+The sounds are `character/boss/andrei/*.wav` on his voice channel at 75 dB. A new emitter of a kind removes the last (the vanishing's and the coming back's share one handle; the summon's has its own); they follow his origin, the summon's his right hand. The program starts them as the original does and moves them with him.
 
 ## The summon, the piles, the runners
 
@@ -105,14 +105,14 @@ So the head and arms fly off in a cloud of blood while what is left of the body 
 
 The base's `ShouldGib` says no (`0x1014fa30`), and the other Tzimisce creations keep it. Any NPC is blown apart the same way when the killing damage carries `DMG_ALWAYSGIB` (`0x2000`) without `DMG_NEVERGIB` (`0x1000`, `0x1032f1b5`).
 
-OpenBL: `sim::gibs_on_death` holds the rule, and `World::die` blows the NPC apart (`sim::gib_corpse`, as for zombies and Blood Boil) in place of the body and its burning. It asks for the burst (`World::take_bone_particles`, which the viewer plays at the bone) and fades the body (`Npc::corpse_fade`: drawn at `Npc::alpha`, frozen through `EntityState::frozen`, never a ragdoll). Until 2026-12-19 a runner fell limp and burned to a skeleton like any Kindred. Until 2026-12-20 it was removed as it was blown apart, with no burst. Test: `tests/test_runners.cpp`.
+OpenBL: `sim::gibs_on_death` holds the rule, and `World::die` blows the NPC apart (`sim::gib_corpse`, as for zombies and Blood Boil) in place of the body and its burning. It asks for the burst (`World::take_bone_particles`, which the program plays at the bone) and fades the body (`Npc::corpse_fade`: drawn at `Npc::alpha`, frozen through `EntityState::frozen`, never a ragdoll). Until 2026-12-19 a runner fell limp and burned to a skeleton like any Kindred. Until 2026-12-20 it was removed as it was blown apart, with no burst. Test: `tests/test_runners.cpp`.
 - *Not modelled:* the troika's `UpdateOnRemove` here (OpenBL's squads and followers already let the dead go).
 
 ## Damage and death
 
 In the fight a blow counts toward his share and does its damage, except the one that would bring his `Health` (damage taken) to `Max_Health`: that one is zeroed and marks him dying (`OnTakeDamage_Alive`). His running schedule finishes (no interrupts); the next is `DEATH`: he faces the player and vanishes as in the teleport, and when the animation ends `OnDeath` fires (the player its activator) and he is removed: no death animation, no body. `hw_609_1`'s `OnDeath` puts out the fire (`flame_sounds` `Kill`, `flames` `TurnOff`, `flames_blockade` `ScriptHide`), calls `andreiDead()` (the quest "Kings Way" to its next state) and unlocks `andrei_door*`. The runners still alive fight on; the piles make no more.
 
-## The viewer
+## The program
 
 `combat: Andrei starts TELEPORT`, `… vanishes`, `… comes back at X Y Z`, `… summons a runner`, `… is gone for good`, and the runners' melee lines (`combat: npc_VTzimisceRunner attacks from 479 units (Rocket1)`). The fight starts as his conversation ends; to start it without the conversation: `--input "flames,TurnOn" --input "flames_blockade,ScriptUnhide" --input "Andrei,TriggerCombat,,0.3" --input "Andrei,SetRelationship,player D_HT 10" --input "Andrei,SetBossMonster,1"`, standing in the basement at `--walk --pos -100 -100 -190`.
 
@@ -130,4 +130,4 @@ In the fight a blow counts toward his share and does its damage, except the one 
 
 ## Not built
 
-- The runners in the original's other maps (`hw_netcafe_1`, the warrens, `hw_jewelry_1`) are not yet watched in the viewer.
+- The runners in the original's other maps (`hw_netcafe_1`, the warrens, `hw_jewelry_1`) are not yet watched in the program.

@@ -12,15 +12,17 @@ A mod is a folder laid out like `Vampire` (`vdata/`, `python/`, `maps/`, packs, 
 - beside `Vampire` in the game's folder, where mods for the original go.
 
 ```sh
-VTMBRemastered_Viewer --mod Unofficial_Patch                          # one mod
-VTMBRemastered_Viewer --mod unofficial_patch --mod example.clan       # two, the last on top
-VTMBRemastered_Viewer --mod-set "My game" --mod a --mod b             # makes the set "My game" of them, or changes it
-VTMBRemastered_Viewer --mod-set "My game"                             # plays it
+VTMBRemastered --mod Unofficial_Patch                          # one mod
+VTMBRemastered --mod unofficial_patch --mod example.clan       # two, the last on top
+VTMBRemastered --mod-set "My game" --mod a --mod b             # makes the set "My game" of them, or changes it
+VTMBRemastered --mod-set "My game"                             # plays it
 ```
 
-<a id="menu"></a>**From the menu.** With a mod in either place, the main menu has a Mods button: tick the mods, put them in order, name the set if it is to have a name, and click Play. The program starts again with them, and plays the same ones at every plain start until the menu says otherwise. Play with nothing ticked, or `--no-mods` for one run, is the game alone. If mods end the program before its menu shows, the next plain start leaves them out. Code: `vfs::ModList`, `ui::ModsDialog`.
+<a id="menu"></a>**From the menu.** The main menu's Mods button lists the mods in both places: tick the mods, put them in order, name the set if it is to have a name, and click Play. The game changes to them in the same window, in a few seconds: it closes everything but the window and the renderer's device, mounts the mods, and loads its rules, scripts, interface, settings and saves anew, as at a start. It plays the same ones at every plain start until the menu says otherwise. If they cannot be loaded, it says why and goes back to the mods before. From a game under way, go to the main menu first. Play with nothing ticked, or `--no-mods` for one run, is the game alone. If mods end the program before its menu shows, the next plain start leaves them out. Code: `vfs::ModList`, `ui::ModsDialog`, `Run` and `main` in `src/app/main.cpp`.
 
 `--mod` takes a mod's id, its folder's name (either case) or a full path.
+
+<a id="game-folder"></a>**The game's folder.** Mods beside the game are those of the install played. If Bloodlines is installed once, the program finds it by itself. If it is installed more than once, or cannot be found, the first start asks which folder to use, and keeps the answer in `gamedir.txt` in the user folder. Game folder... in the mod menu changes it at any time, in the same window, and plays the same mods if the other install has them. The order: `--game FOLDER` (for one run), the folder chosen, `OPENBL_GAME_DIR`, the program's own folder or the one above it, then the installs Steam and GOG know of. Code: `find_game` in `src/app/main.cpp`, `vfs::read_game_dir`, `platform::game_install_candidates`.
 
 **Sets.** Each set of mods has saves and settings of its own, in `modsets/<name>/` in the user folder, with its list of mods in `set.txt`. Without `--mod-set`, the same mods in the same order share a folder named after them (`+a+b`). A set starts with the settings of the game without mods. To add a mod to a game under way, name the set: its saves stay with it. Screenshots all go to the user folder's `screenshots/`.
 
@@ -177,7 +179,7 @@ The mods' own code for the original's program does not run in OpenBL. What the p
 
 ## Playing a mod through
 
-`--drive FILE` plays the game from a list of steps, to try a mod's quests without a player: it goes places, uses things, talks and picks replies, runs Python and takes snapshots, over map changes. The steps are listed in `tools/VTMBRemastered_Viewer/drive.hpp`.
+`--drive FILE` plays the game from a list of steps, to try a mod's quests without a player: it goes places, uses things, talks and picks replies, runs Python and takes snapshots, over map changes. The steps are listed in `src/app/drive.hpp`.
 
 ```
 wait 2
@@ -190,7 +192,7 @@ snap
 ```
 
 ```sh
-VTMBRemastered_Viewer --game GAME --user-dir TEMP --mod Bloodlines_Prelude_I --walk --map bp_oil_rig_1 --drive steps.txt --screenshot end.png
+VTMBRemastered --game GAME --user-dir TEMP --mod Bloodlines_Prelude_I --walk --map bp_oil_rig_1 --drive steps.txt --screenshot end.png
 ```
 
 It prints what is said and what `say` finds. A step that does not come about in its time prints `DRIVE FAILED`, and the run goes on.
@@ -224,7 +226,7 @@ What it asked of the engine beyond Prelude II: aliases over the game's own contr
 
 The oil rig's beast is an `npc_VHengeyokai`, the class of Zygaena in `ch_fishmarket_1`, and fights as he does ([scripting/zygaena.md](scripting/zygaena.md)): the ghouls that blow up leave props named `fish`, which it throws.
 
-It has been played through from the Society to the Embrace with [`--drive`](#playing-a-mod-through). Character creation from New Game has been checked in the viewer up to the sheet. Not tried: the containers of the suite and Sapphy's quest to its end.
+It has been played through from the Society to the Embrace with [`--drive`](#playing-a-mod-through). Character creation from New Game has been checked in the program up to the sheet. Not tried: the containers of the suite and Sapphy's quest to its end.
 
 Faults in its own files ([fixes](#fixes-for-the-preludes)):
 

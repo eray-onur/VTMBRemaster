@@ -20,7 +20,7 @@
 #include <stdexcept>
 #include <thread>
 
-namespace openbl::viewer {
+namespace openbl::app {
 
 class RenderThread {
 public:
@@ -155,4 +155,4 @@ private:
     T* p_ = nullptr;
 };
 
-} // namespace openbl::viewer
+} // namespace openbl::app

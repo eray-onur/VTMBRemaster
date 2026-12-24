@@ -1,7 +1,7 @@
-// VTMBRemastered_Viewer: renders game assets with the OpenBL renderer.
+// VTMBRemastered: the game, on the OpenBL engine.
 //
-//   VTMBRemastered_Viewer --map sm_pier_1     fly through a map
-//   VTMBRemastered_Viewer                     textured test cube
+//   VTMBRemastered                     the main menu
+//   VTMBRemastered --map sm_pier_1     fly through a map
 
 #include "camera.hpp"
 #include "drive.hpp"
@@ -137,7 +137,7 @@
 #include "openbl/ui/load_dialog.hpp"
 #include "openbl/ui/mods_dialog.hpp"
 #include "openbl/game/view_model_cycle.hpp"
-#include "openbl/platform/process.hpp"
+#include "openbl/platform/desktop.hpp"
 #include "openbl/ui/wizard_screen.hpp"
 #include "openbl/game/wizard.hpp"
 #include "openbl/sim/advancement.hpp"
@@ -192,7 +192,7 @@ using namespace openbl;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off]\n"
+    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS | --drive FILE] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -239,6 +239,10 @@ struct Options {
     // --remember-mods: the mod menu started this, and a plain start plays
     // the same mods again (docs/MODS.md#menu).
     bool remember_mods = false;
+    // --remember-game: the game's folder was chosen by the user, and is the
+    // one a start without --game uses (docs/MODS.md#game-folder).
+    bool remember_game = false;
+    std::optional<std::filesystem::path> pick_folder; // --pick-folder DIR: the folder picker's answer (test runs).
     std::vector<std::string> shown; // Targetnames of StartHidden brush entities to draw anyway.
     std::vector<std::string> inputs; // "target,Input,param,delay" sent to the map's entities at the start.
     std::vector<std::string> gives;  // Items put in the player's inventory at the start.
@@ -371,12 +375,11 @@ struct Options {
     std::vector<int> picks;            // --pick N[,N...]: then choose those replies (1-based).
 };
 
-Options parse_args(int argc, char** argv) {
+// `argv`: the arguments after the program's name.
+Options parse_args(const std::vector<std::string>& argv) {
+    const std::size_t argc = argv.size();
     Options o;
-    if (const char* env = std::getenv("OPENBL_GAME_DIR"); env && *env) {
-        o.game_dir = env;
-    }
-    for (int i = 1; i < argc; ++i) {
+    for (std::size_t i = 0; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&]() -> std::string {
             if (i + 1 >= argc) {
@@ -386,6 +389,10 @@ Options parse_args(int argc, char** argv) {
         };
         if (a == "--game") {
             o.game_dir = next();
+        } else if (a == "--remember-game") {
+            o.remember_game = true;
+        } else if (a == "--pick-folder") {
+            o.pick_folder = next();
         } else if (a == "--mod") {
             o.mods.push_back(next());
         } else if (a == "--mod-set") {
@@ -687,10 +694,78 @@ Options parse_args(int argc, char** argv) {
             throw std::runtime_error("unknown argument " + a + "\n" + kUsage);
         }
     }
-    if ((o.map || o.load) && !o.game_dir) {
-        throw std::runtime_error("--map and --load need game data: pass --game DIR or set OPENBL_GAME_DIR");
-    }
     return o;
+}
+
+// The folder picker for the game's folder, again until it is one or the user
+// gives up.
+std::optional<std::filesystem::path> pick_game_dir(const std::filesystem::path& start, const platform::Window* window) {
+    while (const auto picked = platform::pick_folder("Choose the folder Bloodlines is installed in", start, window)) {
+        if (const auto root = vfs::install_root(*picked)) {
+            return root;
+        }
+        platform::show_error("VTMBRemastered", "Bloodlines is not in this folder. Choose the one with its \"Vampire\" folder in it.");
+    }
+    return std::nullopt;
+}
+
+// The game's folder when --game does not give it (docs/MODS.md#game-folder):
+// the one the user chose, OPENBL_GAME_DIR, or what is installed, asking if
+// that leaves a choice. False: the user closed the question.
+bool find_game(Options& o) {
+    if (o.game_dir) {
+        return true;
+    }
+    if ((o.game_dir = vfs::read_game_dir(o.user_dir ? *o.user_dir : platform::user_data_dir()))) {
+        return true;
+    }
+    if (const char* env = std::getenv("OPENBL_GAME_DIR"); env && *env) {
+        o.game_dir = env;
+        return true;
+    }
+    std::vector<platform::InstallCandidate> found;
+    for (platform::InstallCandidate& c : platform::game_install_candidates()) {
+        std::error_code ec;
+        if (vfs::GameFileSystem::find_content_dir(c.dir) &&
+            std::none_of(found.begin(), found.end(),
+                         [&](const auto& other) { return std::filesystem::equivalent(other.dir, c.dir, ec); })) {
+            found.push_back(std::move(c));
+        }
+    }
+    const bool capture = o.screenshot || o.shots;
+    if (!found.empty() && (found.size() == 1 || found.front().from.empty() || capture)) {
+        o.game_dir = found.front().dir;
+        return true;
+    }
+    if (capture) {
+        if (o.map || o.load || o.shots) {
+            throw std::runtime_error("--map, --load and --shots need game data: pass --game DIR or set OPENBL_GAME_DIR");
+        }
+        return true; // The test cube's screenshot.
+    }
+    std::string text = found.empty() ? "Vampire: The Masquerade - Bloodlines was not found on this computer.\n\n"
+                                       "Choose the folder it is installed in."
+                                     : "Bloodlines is installed more than once. Which one is to be played?\n";
+    std::vector<std::string> buttons;
+    for (platform::InstallCandidate& c : found) {
+        const std::u8string dir = c.dir.make_preferred().u8string();
+        text += "\n" + c.from + ":  " + std::string(dir.begin(), dir.end());
+        buttons.push_back(c.from);
+    }
+    if (!found.empty()) {
+        text += "\n\nIt can be changed later, under Mods in the main menu.";
+    }
+    buttons.push_back("Browse...");
+    buttons.push_back("Quit");
+    while (!o.game_dir) {
+        const auto answer = platform::ask("VTMBRemastered", text, buttons);
+        if (!answer || *answer > found.size()) {
+            return false;
+        }
+        o.game_dir = *answer < found.size() ? std::optional(found[*answer].dir) : pick_game_dir({}, nullptr);
+    }
+    o.remember_game = true; // Not asked again.
+    return true;
 }
 
 std::array<float, 16> to_array(const glm::mat4& m) {
@@ -810,7 +885,7 @@ public:
     virtual std::string footsteps_report() const { return {}; }
     virtual ~Scene() = default;
     virtual void draw(rhi::CommandList& cmd, const glm::mat4& projection, const glm::mat4& view,
-                      const viewer::Camera& camera, float time) = 0;
+                      const app::Camera& camera, float time) = 0;
     // draw() in three parts, for a scene whose drawing can run on the render
     // thread (docs/ARCHITECTURE.md, decision 7): advance() runs the
     // simulation on to `time`; update() hands the renderers what it holds
@@ -818,7 +893,7 @@ public:
     // update() kept for it, so the next frame's advance() can run meanwhile.
     virtual bool records_apart() const { return false; }
     virtual void advance(float /*time*/) {}
-    virtual void update(const glm::mat4& /*projection*/, const glm::mat4& /*view*/, const viewer::Camera&,
+    virtual void update(const glm::mat4& /*projection*/, const glm::mat4& /*view*/, const app::Camera&,
                         float /*time*/) {}
     virtual void record(rhi::CommandList&) {}
     // record() must run before the HUD is built (a model panel it shows).
@@ -826,7 +901,7 @@ public:
     // Walking: the player moves through the map's collision and carries the
     // camera; otherwise the camera flies freely.
     virtual bool walking() const { return false; }
-    virtual void set_walking(bool, viewer::Camera&) {}
+    virtual void set_walking(bool, app::Camera&) {}
     // A character's facial flex controllers (lip-sync); empty: its own again.
     virtual void set_face(sim::EntityId, const std::map<std::string, float>&) {}
     // Choreographed scenes' faces (game::ChoreoScenes): those begun, those
@@ -846,15 +921,15 @@ public:
     // window's opening ("dontunholster") and closing send it.
     virtual void holster_command(bool /*dont_unholster*/) {}
     // The zoom's fov let go once nothing zooms, walking or not.
-    virtual void settle_zoom(viewer::Camera&) {}
+    virtual void settle_zoom(app::Camera&) {}
     // The options' field of view (vertical, degrees): the camera's, or the
     // one a zoom lets go back to.
-    virtual void set_player_fov(viewer::Camera& camera, float fov) { camera.fov = fov; }
+    virtual void set_player_fov(app::Camera& camera, float fov) { camera.fov = fov; }
     // An NPC saying its last line after the conversation (the line pressed
     // through): it does not fight until it has said it (footage of the Chang
     // brothers: the speaker's health bar comes up as his line ends).
     virtual void set_still_speaking(sim::EntityId) {}
-    virtual void walk(const platform::Input&, viewer::Camera&, float) {}
+    virtual void walk(const platform::Input&, app::Camera&, float) {}
     // The game moved to another map (a level change): the scene must be rebuilt.
     virtual bool map_changed() const { return false; }
     // Console lines the scripts ran (`ccmd`) since last asked, for the game
@@ -883,7 +958,7 @@ public:
     // discipline shown used (vdiscipline_last), an item taken in hand or
     // used (use), a sequence of the body's played (player_sequence; false if
     // it has none so named), the cloth started over (cloth_reset).
-    virtual void use_discipline(const viewer::Camera&) {}
+    virtual void use_discipline(const app::Camera&) {}
     virtual void use_item(const std::string&) {}
     virtual bool play_sequence(const std::string&) { return false; }
     virtual void reset_cloth() {}
@@ -1104,7 +1179,7 @@ class EmptyScene final : public Scene {
 public:
     EmptyScene() = default;
     EmptyScene(rhi::Device& device, const vfs::GameFileSystem& files) : device_(&device), files_(&files) {}
-    void draw(rhi::CommandList& cmd, const glm::mat4&, const glm::mat4&, const viewer::Camera&, float time) override {
+    void draw(rhi::CommandList& cmd, const glm::mat4&, const glm::mat4&, const app::Camera&, float time) override {
         drawn_ = false;
         if (!device_ || !files_ || !panel_ || panel_->model.empty()) {
             return;
@@ -1178,7 +1253,7 @@ public:
         bind_group_ = device.create_bind_group(*pipeline_, *sampler_, textures);
     }
 
-    void draw(rhi::CommandList& cmd, const glm::mat4& projection, const glm::mat4& view, const viewer::Camera&,
+    void draw(rhi::CommandList& cmd, const glm::mat4& projection, const glm::mat4& view, const app::Camera&,
               float) override {
         const glm::mat4 vp = projection * view;
         cmd.set_pipeline(*pipeline_);
@@ -1206,7 +1281,7 @@ private:
 
 class MapScene final : public Scene {
 public:
-    // Draws the session's current map. `first`: the map the viewer started on
+    // Draws the session's current map. `first`: the map the program started on
     // (--show and --input apply to it).
     // `cubemap_size`: the map's cubemaps drawn from it at that size as it
     // starts (render::MaterialSystem::set_cubemap_size); 0 keeps them as stored.
@@ -1578,7 +1653,7 @@ public:
             const std::string name = spec.substr(0, comma);
             const int level = comma == std::string::npos ? 0 : std::atoi(spec.c_str() + comma + 1);
             // A level above the character's rating raises the rating first
-            // (the viewer's, to look at any level).
+            // (the program's, to look at any level).
             if (c && level > c->current(name)) {
                 c->set(name, level);
             }
@@ -1811,14 +1886,14 @@ public:
     }
     // The zoom's fov let go once the gun no longer zooms (put away, or the
     // zoom dropped), walking or not.
-    void set_player_fov(viewer::Camera& camera, float fov) override {
+    void set_player_fov(app::Camera& camera, float fov) override {
         if (unzoomed_fov_ > 0.0f) {
             unzoomed_fov_ = fov; // Zoomed: the fov it lets go back to.
         } else {
             camera.fov = fov;
         }
     }
-    void settle_zoom(viewer::Camera& camera) override {
+    void settle_zoom(app::Camera& camera) override {
         if (zoom_fov() == 0 && unzoomed_fov_ > 0.0f) {
             camera.fov = unzoomed_fov_;
             camera.degrees_per_pixel = unzoomed_dpp_;
@@ -1921,14 +1996,14 @@ public:
     }
 
     // Draws from `view` when it is not the eyes (the camera keeps them).
-    void view_from(viewer::Camera& camera, const game::CameraView& view) {
+    void view_from(app::Camera& camera, const game::CameraView& view) {
         player_view_ = view;
         if (const sim::Player* player = simulation_->player()) {
             player_view_feet_ = player->feet();
         }
         player_view_->fov = camera.fov;
         if (third_person_.transition() > 0.0f) {
-            camera.render_from = viewer::Camera::Eye{{view.position[0], view.position[1], view.position[2]},
+            camera.render_from = app::Camera::Eye{{view.position[0], view.position[1], view.position[2]},
                                                      view.pitch, view.yaw};
         } else {
             camera.render_from.reset();
@@ -1936,7 +2011,7 @@ public:
     }
 
     // After a level change: the camera at the player's eye, walking or not.
-    void follow_player(viewer::Camera& camera, bool walking) {
+    void follow_player(app::Camera& camera, bool walking) {
         walking_ = walking;
         if (const sim::Player* player = simulation_->player()) {
             const auto eye = player->eye();
@@ -1944,7 +2019,7 @@ public:
         }
     }
 
-    void set_walking(bool walking, viewer::Camera& camera) override {
+    void set_walking(bool walking, app::Camera& camera) override {
         if (!walking) {
             walking_ = false;
             body_.reset();
@@ -1972,7 +2047,7 @@ public:
         camera.position = {eye[0], eye[1], eye[2]};
     }
 
-    void walk(const platform::Input& input, viewer::Camera& camera, float dt) override {
+    void walk(const platform::Input& input, app::Camera& camera, float dt) override {
         using platform::Key;
         sim::UserCommand cmd;
         cmd.forward = (command_down(input, "+forward") ? 1.0f : 0.0f) - (command_down(input, "+back") ? 1.0f : 0.0f);
@@ -2947,7 +3022,7 @@ public:
                                   seduced_ ? game::seduction_view(feed_eye_, feed_yaw_, since)
                                            : game::feeding_view(feed_eye_, feed_yaw_, since),
                                   feed_blend_);
-            camera.render_from = viewer::Camera::Eye{{fv.position[0], fv.position[1], fv.position[2]}, fv.pitch, fv.yaw};
+            camera.render_from = app::Camera::Eye{{fv.position[0], fv.position[1], fv.position[2]}, fv.pitch, fv.yaw};
         } else if (feed_view_held_) {
             feed_view_held_ = false;
             camera_mode_.set_third_person(fed_in_third_person_); // The view as it was.
@@ -2995,7 +3070,7 @@ public:
             death_blend_ = std::min(death_blend_ + 2.0f * dt, 1.0f);
             const game::CameraView dv = game::blend_views(
                 death_eye_, view, game::death_view(death_eye_, death_yaw_, fight_clock_ - *died_at_), death_blend_);
-            camera.render_from = viewer::Camera::Eye{{dv.position[0], dv.position[1], dv.position[2]}, dv.pitch, dv.yaw};
+            camera.render_from = app::Camera::Eye{{dv.position[0], dv.position[1], dv.position[2]}, dv.pitch, dv.yaw};
         } else if (died_at_) {
             // Alive again (a game loaded): the body stands, the view as ever.
             died_at_.reset();
@@ -3339,7 +3414,7 @@ public:
     }
 
     // Player start, or the middle of the world bounds.
-    void place_camera(viewer::Camera& camera) const {
+    void place_camera(app::Camera& camera) const {
         for (const auto& e : bsp_.entities) {
             auto cls = e.find("classname");
             if (cls == e.end() || cls->second != "info_player_start") {
@@ -3363,7 +3438,7 @@ public:
 
     // The frame in three parts (Scene::advance, update, record): one after
     // another here; the game's loop runs record() on the render thread.
-    void draw(rhi::CommandList& cmd, const glm::mat4& projection, const glm::mat4& view, const viewer::Camera& camera,
+    void draw(rhi::CommandList& cmd, const glm::mat4& projection, const glm::mat4& view, const app::Camera& camera,
               float scene_time) override {
         advance(scene_time);
         update(projection, view, camera, scene_time);
@@ -3412,7 +3487,7 @@ public:
         lap("draw: npcs");
     }
 
-    void update(const glm::mat4& projection, const glm::mat4& view, const viewer::Camera& camera,
+    void update(const glm::mat4& projection, const glm::mat4& view, const app::Camera& camera,
                 float scene_time) override {
         const float time = frame_time_;
         Profile::Lap lap;
@@ -5810,17 +5885,17 @@ private:
     // thread runs the next frame on, so they are reached through Drawn<>
     // (render_thread.hpp), whose use on the main thread waits for the
     // drawing first.
-    viewer::Drawn<render::MaterialSystem> materials_;
-    viewer::Drawn<render::WorldRenderer> world_;
-    viewer::Drawn<render::PropRenderer> props_;
+    app::Drawn<render::MaterialSystem> materials_;
+    app::Drawn<render::WorldRenderer> world_;
+    app::Drawn<render::PropRenderer> props_;
     bool at_computer_ = false; // The player is at a computer's screen.
-    viewer::Drawn<render::SkyRenderer> sky_;
-    viewer::Drawn<render::CharacterRenderer> characters_;
-    viewer::Drawn<render::ParticleRenderer> particles_;
-    viewer::Drawn<render::SpriteRenderer> sprites_;
-    viewer::Drawn<render::RopeRenderer> ropes_;
-    viewer::Drawn<render::BeamRenderer> beams_; // env_beam (docs/scripting/beams.md).
-    viewer::Drawn<render::ShardRenderer> shards_; // Breaking glass's shards.
+    app::Drawn<render::SkyRenderer> sky_;
+    app::Drawn<render::CharacterRenderer> characters_;
+    app::Drawn<render::ParticleRenderer> particles_;
+    app::Drawn<render::SpriteRenderer> sprites_;
+    app::Drawn<render::RopeRenderer> ropes_;
+    app::Drawn<render::BeamRenderer> beams_; // env_beam (docs/scripting/beams.md).
+    app::Drawn<render::ShardRenderer> shards_; // Breaking glass's shards.
     // The map's func_breakable_surf, the panes each was last drawn with, and
     // the shards of their breaks (update_glass).
     std::vector<sim::EntityId> glass_ids_;
@@ -6148,7 +6223,7 @@ private:
             record_.shards.push_back({q.corner, q.right, q.up, q.color, game::glass_shard_material(q.material)});
         }
     }
-    viewer::Drawn<render::DetailPropRenderer> detail_props_;
+    app::Drawn<render::DetailPropRenderer> detail_props_;
     bool draw_sprites_ = true; // false: --no-sprites.
     bool prop_fade_ = true;    // false: --no-prop-fade.
     bool area_portals_ = true; // false: --no-area-portals (every portal stays open).
@@ -6169,7 +6244,7 @@ private:
     std::array<float, 3> stealth_samples_{};
     std::size_t stealth_sample_ = 0;
     game::Session& session_;
-    viewer::Simulated<sim::World> simulation_; // The session's world for this map (never read by record()).
+    app::Simulated<sim::World> simulation_; // The session's world for this map (never read by record()).
     bool map_changed_ = false;
     std::vector<std::string> console_; // take_console's.
     void take_script_console() {
@@ -6842,7 +6917,7 @@ private:
         const auto drawn = [&](sim::EntityId id) {
             return player && id == player->id() ? render::CharacterRenderer::kPlayerBody : static_cast<std::int32_t>(id);
         };
-        // Deaths none of the viewer's code has shown (a script's TakeDamage,
+        // Deaths none of the program's code has shown (a script's TakeDamage,
         // as hw_netcafe_1's bob_kill_razor ends on Razor; a trigger_hurt's, a
         // blast's, a thrown prop's): limp where they stand, as the original's
         // death schedule makes every NPC a client ragdoll, whatever killed it
@@ -7732,7 +7807,7 @@ private:
     // space (its fov 54 across at 4:3) drawn in this view, as the view
     // model is, and moved 4 times as far out (past the near plane, 2) at
     // the same size on screen.
-    void set_view_frame(const viewer::Camera& camera, const glm::mat4& projection) {
+    void set_view_frame(const app::Camera& camera, const glm::mat4& projection) {
         const glm::mat4 v = camera.view();
         const glm::vec3 right(v[0][0], v[1][0], v[2][0]), up(v[0][1], v[1][1], v[2][1]), back(v[0][2], v[1][2], v[2][2]);
         const glm::vec3 eye = camera.view_position();
@@ -9862,7 +9937,7 @@ private:
     // is fed on or, when it cannot be (a vampire, one that fights the player
     // off), struck, the feed tried again each second. With no one near the
     // player stands (the shadow's hunt is not built).
-    void frenzy_drive(sim::Player& player, viewer::Camera& camera, sim::UserCommand& cmd, float dt) {
+    void frenzy_drive(sim::Player& player, app::Camera& camera, sim::UserCommand& cmd, float dt) {
         const auto alive = [&](sim::EntityId id) {
             const sim::Entity* e = simulation_->entity(id);
             const sim::Character* c = e ? simulation_->character(id) : nullptr;
@@ -10142,7 +10217,7 @@ private:
     }
     // The player casts the power shown at whoever the view is on
     // (docs/scripting/disciplines.md#powers-aimed-at-others).
-    void cast_targeted(sim::Player& player, const viewer::Camera& camera, const std::string& discipline, int level) {
+    void cast_targeted(sim::Player& player, const app::Camera& camera, const std::string& discipline, int level) {
         const formats::DisciplineTarget* power = targeted_power(discipline, level);
         if (!power) {
             std::cout << discipline << " " << level << ": no such power\n";
@@ -10426,7 +10501,7 @@ public:
             break;
         }
     }
-    void use_discipline(const viewer::Camera& camera) override {
+    void use_discipline(const app::Camera& camera) override {
         sim::Player* who = simulation_ ? simulation_->player() : nullptr;
         sim::Character* c = who ? who->character() : nullptr;
         if (!c || who->dead() || simulation_->frenzy().frenzying()) {
@@ -10995,7 +11070,7 @@ private:
     // The crosshair's line (the view last drawn, turned by the punch) is
     // traced as a shot from where it passes the eyes, so nothing between
     // the camera and the player is aimed at.
-    formats::Vec3 gun_aim(const sim::Player& player, const viewer::Camera& camera) const {
+    formats::Vec3 gun_aim(const sim::Player& player, const app::Camera& camera) const {
         const float y = glm::radians(camera.yaw + camera.punch_yaw);
         const float p = glm::radians(camera.pitch + camera.punch_pitch);
         const formats::Vec3 along{std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), std::sin(p)};
@@ -13887,7 +13962,7 @@ private:
     std::unique_ptr<render::ParticleRenderer> particles_;
     std::optional<std::size_t> cursor_, glow_;
     std::vector<render::TranslucentItem> translucent_;
-    viewer::Camera camera_;
+    app::Camera camera_;
     std::string sky_name_ = "MM_Skybox";
     std::string music_ = "music/Vampire_Theme_Mono.wav";
     float fov_ = 45.0f, near_ = 2.0f, rotation_ = 0.0f;
@@ -13897,8 +13972,10 @@ private:
 
 // Each file read once per file system: every NPC with a face reads its own
 // and the shared expressions.vfe and phoneme sets.
+// (Emptied as other mods are mounted: run().)
+std::map<std::pair<const vfs::GameFileSystem*, std::string>, std::optional<formats::ExpressionSet>> g_vfe_cache;
 std::optional<formats::ExpressionSet> read_vfe(const vfs::GameFileSystem& gfs, const std::string& path) {
-    static std::map<std::pair<const vfs::GameFileSystem*, std::string>, std::optional<formats::ExpressionSet>> cache;
+    auto& cache = g_vfe_cache;
     if (const auto it = cache.find({&gfs, path}); it != cache.end()) {
         return it->second;
     }
@@ -14076,29 +14153,42 @@ private:
     std::optional<std::chrono::steady_clock::time_point> next_; // When the next frame may start.
 };
 
-// The arguments the mod menu starts the program again with, before its mods:
-// those of `argv` for the whole program, not for one map or one screenshot.
-std::vector<std::string> lasting_arguments(int argc, char** argv) {
+// What a run with other mods keeps of the program's arguments: those for the
+// whole program, not for one map or one screenshot.
+std::vector<std::string> lasting_arguments(const std::vector<std::string>& given) {
     static const std::set<std::string_view> kAlone = {"--validation", "--no-vsync", "-console", "--console", "-toconsole", "-dev",
                                                       "--no-hud", "--dialogue-npc-lines"};
     static const std::set<std::string_view> kWithValue = {"--game", "--user-dir", "--save-dir", "--size", "--msaa", "--fov"};
     std::vector<std::string> out;
-    for (int i = 1; i < argc; ++i) {
-        if (kAlone.contains(argv[i])) {
-            out.emplace_back(argv[i]);
-        } else if (kWithValue.contains(argv[i]) && i + 1 < argc) {
-            out.emplace_back(argv[i]);
-            out.emplace_back(argv[++i]);
+    for (std::size_t i = 0; i < given.size(); ++i) {
+        if (kAlone.contains(given[i])) {
+            out.push_back(given[i]);
+        } else if (kWithValue.contains(given[i]) && i + 1 < given.size()) {
+            out.push_back(given[i]);
+            out.push_back(given[++i]);
         }
     }
     return out;
 }
 
-// `start_again`: set to the mods' arguments when the mod menu's Play ends
-// this run.
-int run(const Options& given, std::optional<std::vector<std::string>>& start_again) {
+// The window and the renderer's device: made once, and kept as the mods
+// change.
+struct Display {
+    std::unique_ptr<platform::Window> window;
+    std::unique_ptr<rhi::Device> device; // Gone before its window.
+};
+
+// One run: the game with one set of mods, from the mounting of its files to
+// the program's end or the mod menu's Play (docs/MODS.md#menu).
+struct Run {
+    std::vector<std::string> playing;             // The arguments for the mods it plays.
+    bool menu_shown = false;                      // It got as far as its main menu.
+    std::optional<std::vector<std::string>> next; // Play: the arguments of the run to come.
+};
+
+int run(const Options& given, Display& kept, Run& state) {
     Options options = given;
-    // The developer console (docs/UI.md#console): what the viewer writes
+    // The developer console (docs/UI.md#console): what the program writes
     // to standard output shows in it too, as the engine's messages show in
     // the original's.
     game::Console console;
@@ -14106,8 +14196,20 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
     if (options.developer) {
         console.set_cvar("developer", "1");
     }
-    platform::Window window({"VTMBRemastered Viewer", options.width, options.height});
-    auto device = rhi::create_vulkan_device(window, {options.validation, options.vsync});
+    const bool window_kept = kept.window != nullptr; // From the run before, as its settings left it.
+    if (!kept.window) {
+        kept.window = std::make_unique<platform::Window>(platform::WindowDesc{"VTMBRemastered", options.width, options.height});
+    }
+    platform::Window& window = *kept.window;
+    window.set_relative_mouse(false);
+    window.hold_text_input(false);
+    window.set_text_input(false);
+    if (!kept.device) {
+        kept.device = rhi::create_vulkan_device(window, {options.validation, options.vsync});
+    }
+    const std::unique_ptr<rhi::Device>& device = kept.device;
+    // What is kept by the files it came from is the last run's.
+    g_vfe_cache.clear();
     const auto info = device->info();
     std::cout << "renderer: " << info.backend << " on " << info.adapter << "\n";
 
@@ -14160,9 +14262,15 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
             }
             mods_played = order.mods;
             std::vector<std::string> folders;
+            state.playing = {"--game", options.game_dir->string()};
             for (const vfs::ModInfo& mod : order.mods) {
                 folders.push_back(mod.dir.string());
+                state.playing.insert(state.playing.end(), {"--mod", mod.installed ? mod.id : mod.dir.string()});
             }
+            if (options.mod_set) {
+                state.playing.insert(state.playing.end(), {"--mod-set", *options.mod_set});
+            }
+            state.playing.push_back("--remember-mods");
             gfs = std::make_unique<vfs::GameFileSystem>(*options.game_dir, folders);
             for (const vfs::ModInfo& mod : gfs->mods()) {
                 std::cout << "mod: " << mod.name << (mod.version.empty() ? "" : " " + mod.version) << " ("
@@ -14211,7 +14319,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
         if (gfs) {
             const vfs::ScriptFiles seen(script_file_options(), gfs.get());
         }
-        viewer::Camera camera;
+        app::Camera camera;
         // --fov follows the game's convention (default_fov 75): horizontal at a
         // 4:3 aspect, whatever the window shape. The camera takes the vertical
         // angle (59.86 degrees for 75), confirmed against original screenshots.
@@ -14497,7 +14605,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
         // map's frame and submits it while the next frame's simulation runs
         // here. Joined before anything it draws with is changed or let go;
         // made after all of that, so it is gone (joined) first.
-        viewer::RenderThread render_thread;
+        app::RenderThread render_thread;
         // The options menu and the settings it edits (the original's
         // defaults; kept for this run only).
         std::unique_ptr<ui::OptionsDialog> options_dialog;
@@ -14566,6 +14674,11 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
         // with the window's own if it is not one of them. --size and capture
         // runs keep the window they ask for, and their options do not move it.
         const bool fixed_screen = options.size_given || options.screenshot || options.shots;
+        if (window_kept && !fixed_screen && settings.windowed && !settings.screen_width) {
+            // These settings have no size of their own: as at a first start.
+            window.set_fullscreen(false);
+            window.set_size(options.width, options.height);
+        }
         std::vector<std::pair<std::uint32_t, std::uint32_t>> sizes = window.display_sizes();
         if (sizes.empty()) {
             sizes = {{1920, 1080}, {1600, 1200}, {1280, 1024}, {1280, 720}, {1024, 768}, {800, 600}, {640, 480}};
@@ -14606,7 +14719,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
         if (!fixed_screen && (!settings.windowed || settings.screen_width)) {
             apply_screen();
         }
-        // What the viewer does with them: the mouse, the volume, subtitles.
+        // What the program does with them: the mouse, the volume, subtitles.
         int fov_cheat = 0; // The fov cheat's (m_iFOV; docs/UI.md#cheats); 0: the options'.
         auto apply_settings = [&]() {
             camera.degrees_per_pixel = game::degrees_per_pixel(settings);
@@ -14729,7 +14842,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
                 map->place_camera(camera);
             }
             scene = std::move(map);
-            window.set_title("VTMBRemastered Viewer - " + session->map() + " - " + info.adapter);
+            window.set_title("VTMBRemastered - " + session->map() + " - " + info.adapter);
         };
         auto start_map = [&](const std::string& name) {
             new_session();
@@ -14948,7 +15061,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
             }
             main_menu = std::make_unique<ui::MainMenu>(*ui_renderer, ui_strings);
             // Without a mod to play the menu is the original's.
-            main_menu->set_mods(!vfs::find_mods(*options.game_dir, user_dir / "mods").empty() || !mods_played.empty());
+            main_menu->set_mods(true);
             mods_dialog = std::make_unique<ui::ModsDialog>(*ui_renderer, ui_strings);
             load_dialog = std::make_unique<ui::LoadDialog>(*ui_renderer, ui_strings);
             confirm_dialog = std::make_unique<ui::ConfirmDialog>(*ui_renderer, ui_strings);
@@ -15130,7 +15243,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
             end_game();
             scene = std::make_unique<EmptyScene>();
             last_save.reset();
-            window.set_title("VTMBRemastered Viewer - " + info.adapter);
+            window.set_title("VTMBRemastered - " + info.adapter);
             menu_open = true;
         });
         console.add_command("credits", "Play the end credits from a file.", [&](const game::Console::Args& args) {
@@ -15571,7 +15684,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
             camera.position = {-260.0f, -140.0f, 180.0f};
             camera.yaw = 28.0f;
             camera.pitch = -22.0f;
-            window.set_title("VTMBRemastered Viewer - " + info.adapter);
+            window.set_title("VTMBRemastered - " + info.adapter);
         }
         apply_settings();
         if (gfs && options.create) {
@@ -15672,7 +15785,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
                          "          V walk (Space jump, Ctrl crouch, Shift walk slowly, E use, Z third person) or fly again,\n"
                          "          C copy the view as --pos/--angles, P pause the scene clock, Esc the main menu (quits the test cube)\n";
         }
-        std::string title = session ? "VTMBRemastered Viewer - " + session->map() : "VTMBRemastered Viewer";
+        std::string title = session ? "VTMBRemastered - " + session->map() : "VTMBRemastered";
         auto last = start_time;
         auto title_time = start_time;
         int title_frames = 0;
@@ -15681,7 +15794,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
         bool looking = false;
         // The console's start (-console, --console-line, --console-entry)
         // done, and whether it was open the frame before.
-        std::optional<viewer::Drive> drive;
+        std::optional<app::Drive> drive;
         if (options.drive) {
             drive.emplace(*options.drive);
             options.capture_at = 1e9f; // Until its steps are done.
@@ -15777,7 +15890,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
             }
 
             if (drive) {
-                viewer::Drive::Hooks hooks;
+                app::Drive::Hooks hooks;
                 hooks.sign_open = sign_window && sign_window->is_open();
                 hooks.creating = creating;
                 hooks.console = [&](const std::string& line) { console.submit(line); };
@@ -15961,7 +16074,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
                     end_game();
                     scene = std::make_unique<EmptyScene>();
                     last_save.reset();
-                    window.set_title("VTMBRemastered Viewer - " + info.adapter);
+                    window.set_title("VTMBRemastered - " + info.adapter);
                     menu_open = true;
                 }
             }
@@ -15972,6 +16085,11 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
                 if (!menu_scene) {
                     render_thread.join();
                     menu_scene = std::make_unique<MenuScene>(*device, *gfs);
+                }
+                state.menu_shown = state.menu_shown || menu_frames >= 2;
+                if (options.remember_game && menu_frames >= 2) {
+                    vfs::write_game_dir(user_dir, *options.game_dir);
+                    options.remember_game = false;
                 }
                 if (last_set && menu_frames >= 2) {
                     vfs::write_last_set(user_dir, *std::exchange(last_set, std::nullopt));
@@ -16052,9 +16170,25 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
                 // The load (or save) menu over it: its list and buttons take
                 // the mouse; a new save's name takes the keyboard.
                 window.set_text_input((load_open && load_dialog->new_save_selected()) || mods_open);
-                // The mod menu: Play ends this run, and the program starts
-                // again with the mods (main).
+                // The mod menu: Play ends this run, and the next starts
+                // with the mods, in the same window (main).
                 if (mods_open && !asking) {
+                    // A capture run goes on in the next, with the clicks it has left.
+                    auto capture_goes_on = [&] {
+                        if (!options.screenshot) {
+                            return;
+                        }
+                        state.next->insert(state.next->end(), {"--screenshot", options.screenshot->string(), "--frames",
+                                                               std::to_string(options.frames)});
+                        std::string clicks;
+                        for (std::size_t i = menu_click; i < options.menu_clicks.size(); ++i) {
+                            clicks += (clicks.empty() ? "" : ";") + std::to_string(options.menu_clicks[i].x) + "," +
+                                      std::to_string(options.menu_clicks[i].y);
+                        }
+                        if (!clicks.empty()) {
+                            state.next->insert(state.next->end(), {"--menu-clicks", clicks});
+                        }
+                    };
                     mods_dialog->type(typed, input.pressed(platform::Key::Backspace));
                     if (input.wheel() != 0) {
                         mods_dialog->scroll(input.wheel() > 0 ? -1 : 1);
@@ -16065,20 +16199,35 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
                         last_click = now_click;
                         switch (mods_dialog->click(mx, my, double_click)) {
                         case ui::ModsDialog::Action::Play:
-                            start_again.emplace();
+                            state.next = std::vector<std::string>{"--game", options.game_dir->string()};
                             for (const std::string& mod : mods_dialog->list().wanted()) {
-                                start_again->insert(start_again->end(), {"--mod", mod});
+                                state.next->insert(state.next->end(), {"--mod", mod});
                             }
                             if (!mods_dialog->set_name().empty()) {
-                                if (start_again->empty()) {
+                                if (mods_dialog->list().wanted().empty()) {
                                     // A set of no mods is the game alone, under a name.
                                     vfs::write_mod_set(user_dir / "modsets" / mods_dialog->set_name(), {});
                                 }
-                                start_again->insert(start_again->end(), {"--mod-set", mods_dialog->set_name()});
+                                state.next->insert(state.next->end(), {"--mod-set", mods_dialog->set_name()});
                             }
-                            start_again->push_back("--remember-mods");
+                            state.next->push_back("--remember-mods");
+                            capture_goes_on();
                             quit = true;
                             break;
+                        case ui::ModsDialog::Action::GameFolder: {
+                            // Another install: this run ends as for other mods.
+                            render_thread.join();
+                            const auto dir = options.pick_folder ? vfs::install_root(*options.pick_folder)
+                                                                 : pick_game_dir(*options.game_dir, &window);
+                            std::error_code ec;
+                            if (!dir || std::filesystem::equivalent(*dir, *options.game_dir, ec)) {
+                                break;
+                            }
+                            state.next = std::vector<std::string>{"--game", dir->string(), "--remember-game"};
+                            capture_goes_on();
+                            quit = true;
+                            break;
+                        }
                         case ui::ModsDialog::Action::Cancel:
                             mods_open = false;
                             break;
@@ -16203,7 +16352,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
                             end_game();
                             scene = std::make_unique<EmptyScene>();
                             last_save.reset();
-                            window.set_title("VTMBRemastered Viewer - " + info.adapter);
+                            window.set_title("VTMBRemastered - " + info.adapter);
                         });
                         break;
                     case B::Quit:
@@ -16870,7 +17019,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
                 window.set_relative_mouse(looking);
             }
             // Text being typed (a computer's terminal, a save's name, the new
-            // character's name) is not the viewer's keys: a "p" or "v" in a
+            // character's name) is not the program's keys: a "p" or "v" in a
             // password would pause the scene's clock or stop the walking.
             const bool typing = terminal || (menu_open && load_open && load_dialog && load_dialog->new_save_selected()) ||
                                 (creating && sheet && sheet->typing_name);
@@ -16937,7 +17086,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
                 scene = std::move(map);
                 profiled = 0; // The frame profile starts again with the new map (its frame 0 the load's).
                 trim_models = true;
-                title = "VTMBRemastered Viewer - " + session->map();
+                title = "VTMBRemastered - " + session->map();
                 window.set_title(title);
                 std::cout << "level change to " << session->map() << "\n";
             }
@@ -17322,7 +17471,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
                 // *OpenBL's:* the original holds only the walk, the jump and
                 // the attacks, and its use still reaches from the eyes, unseen.
                 static const platform::Input nothing;
-                viewer::Camera eyes = camera;
+                app::Camera eyes = camera;
                 eyes.pitch = player_view.pitch;
                 eyes.yaw = player_view.yaw;
                 eyes.render_from.reset();
@@ -17601,7 +17750,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
                     }
                     // Drawn from where the shot left off until walking places the view again.
                     if (const auto drawn = scene->player_view()) {
-                        camera.render_from = viewer::Camera::Eye{
+                        camera.render_from = app::Camera::Eye{
                             {drawn->position[0], drawn->position[1], drawn->position[2]}, drawn->pitch, drawn->yaw};
                     }
                 }
@@ -17614,10 +17763,10 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
             // steps (ShotCamera::drawn_view) where nothing else has the
             // picture. The game goes by the camera itself.
             const auto drawn_camera = [&] {
-                viewer::Camera c = camera;
+                app::Camera c = camera;
                 if (shot_camera && !camera.render_from) {
                     const game::CameraView d = shot_camera->drawn_view();
-                    c.render_from = viewer::Camera::Eye{{d.position[0], d.position[1], d.position[2]}, d.pitch, d.yaw};
+                    c.render_from = app::Camera::Eye{{d.position[0], d.position[1], d.position[2]}, d.pitch, d.yaw};
                     c.fov = d.fov;
                 }
                 return c;
@@ -17647,7 +17796,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
                                                    : at + ahead * 240.0f;
                 const glm::vec3 from = glm::mix(eye, at, w);
                 const glm::vec3 d = glm::mix(eye + ahead * 240.0f, to, w) - from;
-                viewer::Camera::Eye view{from, camera.pitch, camera.yaw};
+                app::Camera::Eye view{from, camera.pitch, camera.yaw};
                 if (glm::dot(d, d) > 1e-6f) {
                     view.pitch = glm::degrees(std::atan2(d.z, std::hypot(d.x, d.y)));
                     if (std::hypot(d.x, d.y) > 1e-4f) {
@@ -17701,7 +17850,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
                         const glm::vec3 eye = camera.position, ahead = camera.forward();
                         const glm::vec3 from = glm::mix(eye, centre + normal * distance, w);
                         const glm::vec3 d = glm::mix(eye + ahead * distance, centre, w) - from;
-                        viewer::Camera::Eye view{from, camera.pitch, camera.yaw};
+                        app::Camera::Eye view{from, camera.pitch, camera.yaw};
                         if (glm::dot(d, d) > 1e-6f) {
                             view.pitch = glm::degrees(std::atan2(d.z, std::hypot(d.x, d.y)));
                             if (std::hypot(d.x, d.y) > 1e-4f) {
@@ -17763,7 +17912,8 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
                               camera.position.x, camera.position.y, camera.position.z, camera.pitch, camera.yaw, fps,
                               scene->walking() ? "walking" : ("speed " + std::to_string(static_cast<int>(camera.speed))).c_str(),
                               paused ? " - paused" : "");
-                window.set_title(title + status);
+                // (Where the view is, for a run given a map or a console.)
+                window.set_title(options.map || options.load || options.developer ? title + status : title);
                 title_time = now;
                 title_frames = 0;
             }
@@ -17791,7 +17941,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
             // renderers take this frame's state (update), and the render
             // thread draws it (record) with the HUD and submits it.
             const bool map_frame = !(menu_open && menu_scene) && !(creating && sheet) && scene && scene->records_apart();
-            const viewer::Camera drawn_view = drawn_camera();
+            const app::Camera drawn_view = drawn_camera();
             if (map_frame && !window.minimized()) {
                 const Profile::Scope profile("advance");
                 scene->advance(time);
@@ -18082,7 +18232,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
                 // any window, drawn or not: client.dll's 0x1009a870 asks
                 // CViewRender, 0x10192850).
                 if (settings.damage_floaters && !session->dialogue() && scene && cinebars <= 0.0f) {
-                    const viewer::Camera drawn = drawn_camera();
+                    const app::Camera drawn = drawn_camera();
                     const glm::mat4 projection = drawn.projection(aspect);
                     const glm::mat4 view_projection = projection * drawn.view();
                     const float yaw = glm::radians(drawn.render_from ? drawn.render_from->yaw : drawn.yaw);
@@ -18490,6 +18640,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
                 }
             }
             ++frame;
+            std::fflush(stdout); // (The log's, when there is no terminal.)
         }
         render_thread.join();
         render_thread.report();
@@ -18501,26 +18652,68 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
 } // namespace
 
 int main(int argc, char** argv) {
+    std::vector<std::string> arguments(argv + 1, argv + argc);
+    bool logged = false; // No terminal: errors are shown in a box.
     try {
-        std::optional<std::vector<std::string>> mods;
-        const int result = run(parse_args(argc, argv), mods);
-        if (mods) {
-            // Everything of this run is closed. The mods mount as the
-            // program starts, and Python keeps its state while it runs.
-            std::vector<std::string> arguments = lasting_arguments(argc, argv);
-            arguments.insert(arguments.end(), mods->begin(), mods->end());
-            std::cout << "starting again with:";
-            for (const std::string& a : arguments) {
-                std::cout << " " << a;
+        const auto user = std::find(arguments.begin(), arguments.end(), "--user-dir");
+        logged = platform::log_without_terminal(
+            (user != arguments.end() && user + 1 != arguments.end() ? std::filesystem::path(user[1]) : platform::user_data_dir()) /
+            "log.txt");
+        const std::vector<std::string> lasting = lasting_arguments(arguments);
+        Display display;
+        std::optional<std::vector<std::string>> before; // The arguments of the run the mods were chosen in.
+        while (true) {
+            Run state;
+            std::string failed;
+            try {
+                Options options = parse_args(arguments);
+                if (!find_game(options)) {
+                    return 0;
+                }
+                const int result = run(options, display, state);
+                if (!state.next) {
+                    return result;
+                }
+            } catch (const std::exception& e) {
+                if (!before || state.menu_shown) {
+                    throw;
+                }
+                failed = e.what();
             }
-            std::cout << std::endl;
-            if (!platform::start_again(argv[0], arguments)) {
-                throw std::runtime_error("the program could not be started again");
+            // Everything of that run is closed but the window and the
+            // device; the next mounts its mods and loads everything anew.
+            if (state.next) {
+                before = lasting;
+                before->insert(before->end(), state.playing.begin(), state.playing.end());
+                arguments = lasting;
+                arguments.insert(arguments.end(), state.next->begin(), state.next->end());
+                std::cout << "changed to:";
+                for (const std::string& a : arguments) {
+                    std::cout << " " << a;
+                }
+                std::cout << std::endl;
+            } else {
+                // What was chosen cannot be played: back to what was before.
+                const bool folder = std::find(arguments.begin(), arguments.end(), "--remember-game") != arguments.end();
+                const std::string what = folder ? "The game in this folder cannot be played:" : "These mods cannot be played:";
+                std::cout << what << " " << failed << std::endl;
+                if (std::find(arguments.begin(), arguments.end(), "--screenshot") == arguments.end()) {
+                    platform::show_error("VTMBRemastered", what + "\n\n" + failed);
+                }
+                // The device may have been left in the middle of a frame.
+                display.device.reset();
+                display.window.reset();
+                // (A capture run's own arguments come last: it goes on.)
+                const auto rest = std::find(arguments.begin(), arguments.end(), "--screenshot");
+                before->insert(before->end(), rest, arguments.end());
+                arguments = *std::exchange(before, std::nullopt);
             }
         }
-        return result;
     } catch (const std::exception& e) {
         std::cerr << "error: " << e.what() << "\n";
+        if (logged) {
+            platform::show_error("VTMBRemastered", e.what());
+        }
         return 1;
     }
 }

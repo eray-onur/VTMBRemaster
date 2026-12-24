@@ -34,7 +34,7 @@
 #include <string>
 #include <vector>
 
-namespace openbl::viewer {
+namespace openbl::app {
 
 class Drive {
 public:
@@ -77,4 +77,4 @@ private:
     bool talking_ = false;  // A conversation has been since the last talk step.
 };
 
-} // namespace openbl::viewer
+} // namespace openbl::app
