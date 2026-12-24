@@ -489,7 +489,11 @@ Her fields:
   - Its speed is `ming_xiao_throw_base` 150 plus `ming_xiao_throw_power` 0.004 × the distance squared, at most 1,000. Then `ming_xiao_throw_hds` 0.0005 × the distance squared is added upward.
 - Then she holds nothing, passes through the prop for 0.75 s more (`0x102c43b0`), and mode becomes none.
 
-**What a throw does.** A thrown prop deals impact damage only if it has spawnflag 2 (`CPhysicsProp`, `vt+0x124`, `0x10191770`). The pedestals have no spawnflags, so her throws do no damage in the original: the pedestal flies at the player, bumps them and falls. OpenBL does the same ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)).
+**What a throw does.** A thrown prop deals impact damage only if it has spawnflag 2 (`CPhysicsProp`, `vt+0x124`, `0x10191770`). The pedestals have no spawnflags, so her throws do no damage in the original: the pedestal flies at the player, bumps them and falls.
+
+*OpenBL's* (since 2026-12-24): a throw hurts, as Zygaena's do ([zygaena.md](zygaena.md#openbls)). The pedestal strikes the player once a throw, within 3 s and while it goes at least 150 units a second (her slowest throw is 240): 24 dice of bashing damage, soaked as any, and a knockback by the side it comes from. In the viewer that is 12 damage to a starting character, where her tentacles and her charge do 22 to 28. Code: `game::ThrownObject`, `MingXiao::thrown`.
+
+Until 2026-12-24 most of her throws met her own hull and fell at her feet: `World::trace` passed by a second entity to ignore only if it was not a character.
 
 **Dropping it** (`0x10398fd0`): the animlink is removed, she holds nothing, she passes through the prop for 0.75 s more, and mode becomes none. She drops a prop when:
 - a blow severs a tentacle while she is going for the prop or grabbing it, or severs the tentacle carrying it (`0x10397410`);
@@ -501,7 +505,7 @@ When a task fails (`TaskFail`, `0x10394090`) in pathing or grabbing mode, she on
 `SCHED_VMING_XIAO_THROW_THROWABLE_OBJECT` is registered but never chosen.
 
 OpenBL's code:
-- `game::MingXiao::pickup_select`, `find_throwable`, `attach`, `hold`, `throw_prop` and `drop`; and `ming_xiao_throw_tentacle`, `ming_xiao_pickup_spot` and `ming_xiao_throw_velocity`. Her throw fields are in `sim::MingXiaoState`, and they are saved.
+- `game::MingXiao::pickup_select`, `find_throwable`, `attach`, `hold`, `throw_prop`, `thrown` and `drop`; and `ming_xiao_throw_tentacle`, `ming_xiao_pickup_spot` and `ming_xiao_throw_velocity`. Her throw fields are in `sim::MingXiaoState`, and they are saved.
 - `sim::PhysicsProps::link` is the animlink. Each substep it moves the body so that its origin reaches the place, working against gravity and damping its spin, and the body never falls asleep. `ignore_collisions` lets her pass through the prop until a given time.
 - `game::NpcWalk::facing` makes an NPC walk while facing one way, its gait blended by `move_yaw`.
 - `game::MingXiao::update` holds the prop at the tentacle's bone each frame, using the viewer's bone positions, and handles events 2040 and 3005. It keeps holding it on her body after her death, and drops it as she is removed.

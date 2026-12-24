@@ -213,7 +213,9 @@ const MeleeAttack* Hengeyokai::pick_attack(const sim::World& world, sim::EntityI
     std::vector<const MeleeAttack*> fit;
     int total = 0;
     for (const MeleeAttack& a : m.moves.ground()) {
-        if (d < a.range[0] || d > a.range[1]) {
+        // (His claw from against them too: *OpenBL's*, npc_brawl.cpp.)
+        const bool against = a.range[0] <= least_range(m.moves);
+        if ((d < a.range[0] && !against) || d > a.range[1]) {
             continue;
         }
         if (const float way = std::min(a.travel, std::max(d - hull.maxs[0] - 16.0f, 0.0f)); way > 8.0f) {
@@ -241,6 +243,14 @@ const MeleeAttack* Hengeyokai::pick_attack(const sim::World& world, sim::EntityI
     return fit.front();
 }
 
+float Hengeyokai::least_range(const MeleeMoves& moves) {
+    float least = 1e5f;
+    for (const MeleeAttack& a : moves.ground()) {
+        least = std::min(least, a.range[0]);
+    }
+    return least;
+}
+
 bool Hengeyokai::too_close(const sim::World& world, sim::EntityId id, const Monster& m) const {
     // COND_TOO_CLOSE_TO_ATTACK: the enemy nearer than his shortest attack
     // is made from. *OpenBL's:* that alone, however he faces.
@@ -248,11 +258,7 @@ bool Hengeyokai::too_close(const sim::World& world, sim::EntityId id, const Mons
     if (!e || !m.has_enemy || m.moves.ground().empty()) {
         return false;
     }
-    float least = 1e5f;
-    for (const MeleeAttack& a : m.moves.ground()) {
-        least = std::min(least, a.range[0]);
-    }
-    return distance(e->position(), m.enemy.feet()) < least;
+    return distance(e->position(), m.enemy.feet()) < least_range(m.moves);
 }
 
 void Hengeyokai::look(sim::World& world, NpcCombat& combat, const sim::Player& player, sim::EntityId id, Monster& m,
@@ -669,6 +675,10 @@ void Hengeyokai::run(sim::World& world, NpcActions& actions, NpcCombat& combat, 
             combat.swing_at_things(world, id, m.fighter, s);
             if (m.has_enemy && !m.fighter.struck(s, m.enemy.id()) && strike_meets_box(s, lo, hi)) {
                 m.fighter.mark_struck(s, m.enemy.id());
+                if (time - m.landed_at < kZygaenaBlowApart) {
+                    continue;
+                }
+                m.landed_at = time;
                 NpcBlow blow;
                 blow.attacker = id;
                 blow.attack = m.fighter.current();
@@ -751,6 +761,41 @@ void Hengeyokai::let_go(sim::World& world, sim::EntityId id, Monster& m) {
     say(world, id, "drops the fish");
 }
 
+void Hengeyokai::fly(sim::World& world, sim::EntityId id, Monster& m, const sim::Player& player, std::mt19937& rng,
+                     std::vector<NpcBlow>& blows) {
+    if (!m.thrown.flying()) {
+        return;
+    }
+    std::vector<Foe> foes;
+    if (!player.dead()) {
+        foes.push_back(Foe::of(player));
+    }
+    if (m.has_enemy && !m.enemy.player) {
+        foes.push_back(m.enemy);
+    }
+    const int met = m.thrown.step(world, foes);
+    if (met < 0) {
+        if (!m.thrown.flying()) {
+            say(world, id, "misses with what he threw");
+        }
+        return;
+    }
+    const sim::DiceDamage damage = ThrownObject::damage();
+    if (foes[met].player) {
+        NpcBlow blow;
+        blow.attacker = id;
+        blow.blast = damage;
+        blow.knockback = blast_knockback(player.feet(), player.facing(), m.thrown.from());
+        blows.push_back(std::move(blow));
+        say(world, id, "strikes the player with what he threw");
+    } else {
+        if (const sim::Character* sheet = world.character(m.enemy.id())) {
+            world.hurt_npc(m.enemy.id(), static_cast<float>(sim::roll_damage(*sheet, damage, rng)), damage.bits, id);
+        }
+        say(world, id, "strikes his enemy with what he threw");
+    }
+}
+
 void Hengeyokai::throw_fish(sim::World& world, sim::EntityId id, Monster& m) {
     if (!std::exchange(m.held, false)) {
         return;
@@ -769,6 +814,7 @@ void Hengeyokai::throw_fish(sim::World& world, sim::EntityId id, Monster& m) {
     const formats::Vec3 v = throw_velocity(e->position(), m.sees ? m.enemy.feet() : m.known, kGravity);
     physics.set_velocity(fish, {v[0], v[1], v[2]}, {0.0f, 0.0f, 0.0f});
     physics.note_pushed(world, fish, id);
+    m.thrown.start(world, fish, kThrownSpeed);
     say(world, id, "throws the fish at " + std::to_string(static_cast<int>(std::hypot(v[0], v[1]))) + " units a second");
 }
 
@@ -826,6 +872,7 @@ std::vector<NpcBlow> Hengeyokai::update(sim::World& world, NpcActions& actions, 
         }
     }
     for (auto& [id, m] : monsters_) {
+        fly(world, id, m, player, rng, blows);
         const sim::Entity* e = world.entity(id);
         if (!alive(world, id) || e->hidden()) {
             // Dead or gone, he lets go of what he holds.

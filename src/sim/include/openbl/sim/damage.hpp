@@ -22,6 +22,7 @@ namespace openbl::sim {
 // Source's damage bits the original reads, and Bloodlines' own (the names a
 // weapon's "Dmg" gives: CVDmg_t::StrToDMGFlags, vampire.dll 0x101fab10).
 namespace damage_bits {
+constexpr int Crush = 1;
 constexpr int Bullet = 2;
 constexpr int Slash = 4;
 constexpr int Burn = 8;

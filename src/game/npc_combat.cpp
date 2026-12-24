@@ -621,6 +621,13 @@ void NpcCombat::launch_ball(const sim::Entity& e, sim::EntityId id, const sim::D
     balls_.push_back(b);
 }
 
+float npc_shot_pause(float attack_rate, float pause, float distance, float base_range) {
+    if (base_range <= 0.0f) {
+        return std::max(pause, attack_rate);
+    }
+    return attack_rate + std::max(pause - attack_rate, 0.0f) * std::sqrt(std::max(distance, 0.0f) / base_range);
+}
+
 NpcBlow boss_blast(const sim::World& world, sim::EntityId boss, const formats::Vec3& centre, const formats::Vec3& feet,
                    float facing, int fallback) {
     NpcBlow blow;
@@ -1511,6 +1518,10 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             for (const MeleeStrike& s : f.fighter.update(f.moves, time, at, e->yaw())) {
                 if (!f.fighter.struck(s, foe.id()) && strike_meets_box(s, lo, hi)) {
                     f.fighter.mark_struck(s, foe.id());
+                    if (sim::hengeyokai_class(e->classname()) && time - f.landed_at < kZygaenaBlowApart) {
+                        continue;
+                    }
+                    f.landed_at = time;
                     blows.push_back({id, f.fighter.current(), s.hit, std::nullopt, std::nullopt,
                                      foe.player ? sim::kNoEntity : foe.id()});
                 }
@@ -1866,8 +1877,8 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         }
         if (f.ranged) {
             // Aiming (its weapon's idle), then firing every while: the
-            // NPC_Attack_Rate's pause at its base range, scaled by distance
-            // (down to Attack_Rate up close).
+            // NPC_Attack_Rate's pause at its base range, by the distance
+            // (npc_shot_pause).
             if (!actions.loop(world, id, "ACT_IDLE_" + f.suffix, time)) {
                 actions.loop(world, id, "ACT_IDLE", time);
             }
@@ -2004,7 +2015,7 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, si
         --*f.fake_reload_count; // A shot, not a pellet (FireBullets, 0x10268919).
     }
     const float pause = std::uniform_real_distribution<float>(f.npc_rate_min, f.npc_rate_max)(rng);
-    f.next_attack = time + std::max(f.attack_rate, f.attack_rate + (pause - f.attack_rate) * distance / f.npc_rate_range);
+    f.next_attack = time + npc_shot_pause(f.attack_rate, pause, distance, f.npc_rate_range);
     // The shot: at the player's chest, each of its Ammo_Fired pellets off
     // by up to half the spread.
     const formats::Vec3 muzzle{at[0], at[1], at[2] + 56.0f};

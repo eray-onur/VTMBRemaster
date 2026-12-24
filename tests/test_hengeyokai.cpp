@@ -15,7 +15,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <functional>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
@@ -39,6 +41,14 @@ TEST_CASE("Hengeyokai: the fish's throw comes down on the enemy; running or walk
     CHECK(Hengeyokai::runs_to_attack(300.0f, 39));
     CHECK_FALSE(Hengeyokai::runs_to_attack(300.0f, 40));
     CHECK_FALSE(Hengeyokai::runs_to_attack(150.0f, 0));
+}
+
+TEST_CASE("NpcCombat: a gunman's pause goes by the root of his distance") {
+    // The .38: Attack_Rate 0.8, 1.0 to 2.5 at 120 units.
+    CHECK(game::npc_shot_pause(0.8f, 1.75f, 120.0f, 120.0f) == doctest::Approx(1.75f));
+    CHECK(game::npc_shot_pause(0.8f, 1.75f, 480.0f, 120.0f) == doctest::Approx(2.7f));
+    CHECK(game::npc_shot_pause(0.8f, 1.75f, 0.0f, 120.0f) == doctest::Approx(0.8f));
+    CHECK(game::npc_shot_pause(0.8f, 1.75f, 500.0f, 0.0f) == doctest::Approx(1.75f));
 }
 
 TEST_CASE("Melee: the middle distance of an NPC's attacks") {
@@ -187,4 +197,134 @@ TEST_CASE("Hengeyokai integration: Zygaena changes, throws fish at the player, a
         }
         return ran_up;
     }));
+}
+
+namespace {
+
+// His fight with a player who stands still at `at` (or, without, where
+// nothing lies between them), each blow knocking them down 1.6 s as the
+// viewer has it: the blows of his swings, and of what he throws.
+void fight_standing(unsigned seed, float seconds, std::optional<formats::Vec3> at, int& struck, int& thrown) {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/ch_fishmarket_1.bsp"));
+    {
+        sim::World world(bsp);
+        world.load_prop_collision(fs);
+        world.set_files(&fs);
+        world.set_rules(&rules);
+        world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+        world.start();
+        sim::Player& player = world.spawn_player();
+        player.unkillable = true;
+        world.advance(0.1);
+        // The scene that opens the map holds the player: over with it.
+        for (const char* name : {"Relay_Start_Cut_Scene", "Sequence_Yukie_Start_Combat_1x"}) {
+            for (const sim::EntityId e : world.find_by_name(name)) {
+                world.fire_input(e, "Kill", {}, sim::kNoEntity, sim::kNoEntity);
+            }
+        }
+        for (int i = 0; i < 60; ++i) {
+            world.advance(1.0 / 60.0);
+        }
+        for (const sim::EntityId e : world.find_by_name("PlayerEvents")) {
+            world.fire_input(e, "RemoveControllerNPC", {}, sim::kNoEntity, sim::kNoEntity);
+        }
+        world.advance(0.1);
+        const sim::EntityId id = world.find("Zygaena").front();
+        world.fire_input(world.find("Yukie").front(), "Kill", {}, sim::kNoEntity, sim::kNoEntity);
+        game::NpcCombat combat(fs);
+        combat.reset(game::NavGraph::load(fs, "ch_fishmarket_1"));
+        game::NpcActions actions(fs);
+        Hengeyokai fight(fs);
+        fight.reset("ch_fishmarket_1");
+        std::mt19937 rng(seed);
+        float t = 1.0f;
+        combat.set_busy([&](sim::EntityId e) {
+            const auto* npc = dynamic_cast<const sim::Npc*>(world.entity(e));
+            return fight.busy(e) || (npc && npc->transform_start() >= 0);
+        });
+        combat.set_chooser([&](sim::EntityId e) { return fight.choose(world, actions, combat, player, e, t, rng); });
+        // On the open floor among the pallets.
+        world.set_origin(id, {674.0f, 436.0f, 9.0f});
+        // The player where nothing stands between them, 200 to 400 units off.
+        const auto graph = game::NavGraph::load(fs, "ch_fishmarket_1");
+        REQUIRE(graph);
+        std::optional<formats::Vec3> open = at;
+        for (const formats::Vec3& n : graph->nodes()) {
+            if (open) {
+                break;
+            }
+            const formats::Vec3 here = world.entity(id)->position();
+            const float d = std::hypot(n[0] - here[0], n[1] - here[1]);
+            const formats::Vec3 eyes{here[0], here[1], here[2] + 90.0f}, chest{n[0], n[1], n[2] + 36.0f};
+            if (d > 200.0f && d < 400.0f && std::abs(n[2] - here[2]) < 32.0f && game::NavGraph::clear(world, id, here, n) &&
+                world.trace(eyes, chest, {-4, -4, -4}, {4, 4, 4}, sim::contents::Solid | sim::contents::Moveable, id)
+                        .fraction >= 1.0f) {
+                open = formats::Vec3{n[0], n[1], n[2] + 4.0f};
+                break;
+            }
+        }
+        REQUIRE(open);
+        REQUIRE(player.teleport(world, *open));
+        player.move(world, {}, 1.0f / 60.0f);
+        world.fire_input(id, "SetRelationship", "player D_HT 6", sim::kNoEntity, sim::kNoEntity);
+        REQUIRE(world.fire_input(id, "StartTransformation", {}, sim::kNoEntity, sim::kNoEntity));
+        std::string log;
+        const auto note = [&](const std::string& line) { log += std::to_string(t) + " " + line + "\n"; };
+        const auto spot = [](const formats::Vec3& p) {
+            return std::to_string(static_cast<int>(p[0])) + " " + std::to_string(static_cast<int>(p[1])) + " " +
+                   std::to_string(static_cast<int>(p[2]));
+        };
+        for (const float end = t + 2.0f + seconds; t < end; t += 1.0f / 60.0f) {
+            world.advance(1.0 / 60.0);
+            player.move(world, {}, 1.0f / 60.0f);
+            std::vector<game::NpcBlow> blows = combat.update(world, actions, player, t, rng);
+            for (game::NpcBlow& b : fight.update(world, actions, combat, player, t, 1.0f / 60.0f, rng)) {
+                blows.push_back(std::move(b));
+            }
+            actions.update(world, t);
+            for (const game::NpcBlow& b : blows) {
+                note(b.blast ? "THROWN OBJECT HITS" : "BLOW");
+                (b.blast ? thrown : struck) += 1;
+                combat.player_knocked(t + 1.6f);
+            }
+            REQUIRE(player.feet()[0] < 1400.0f);
+            for (const std::string& line : fight.take_log()) {
+                note(line + " (" + spot(world.entity(id)->position()) + ", player " + spot(player.feet()) + ")");
+            }
+            for (const std::string& line : combat.take_log()) {
+                note(line + " (" + spot(world.entity(id)->position()) + ", yaw " +
+                     std::to_string(static_cast<int>(world.entity(id)->yaw())) + ", player " + spot(player.feet()) + ")");
+            }
+        }
+        if (std::getenv("OPENBL_FIGHT_LOG")) {
+            MESSAGE(log);
+        }
+    }
+}
+
+} // namespace
+
+TEST_CASE("Hengeyokai integration: his blows come often enough") {
+    int struck = 0, thrown = 0;
+    fight_standing(5, 60.0f, std::nullopt, struck, thrown);
+    if (!test::game_dir()) {
+        return;
+    }
+    MESSAGE("blows in a minute: ", struck);
+    CHECK(struck >= 14); // (11 with his step back, before 2026-12-24.)
+}
+
+TEST_CASE("Hengeyokai integration: what he throws hurts") {
+    int struck = 0, thrown = 0;
+    fight_standing(5, 6.0f, formats::Vec3{900.0f, 300.0f, 4.0f}, struck, thrown);
+    if (!test::game_dir()) {
+        return;
+    }
+    CHECK(thrown == 1);
 }

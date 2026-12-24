@@ -1571,6 +1571,7 @@ TEST_CASE("Ming Xiao's throws integration: she takes a pedestal at her side in a
     std::mt19937 rng(11);
     float t = 1.0f;
     std::vector<std::string> log;
+    std::vector<game::NpcBlow> thrown_blows; // Those of what she throws.
     // Her throwing tentacles' tips: 70 units to her side, 90 up (the
     // renderer's bones stand-in).
     const game::MingXiao::BonePosition bones = [&](EntityId who, std::string_view bone) -> std::optional<formats::Vec3> {
@@ -1586,7 +1587,11 @@ TEST_CASE("Ming Xiao's throws integration: she takes a pedestal at her side in a
     const auto run = [&](float seconds, const std::function<bool()>& until = {}) {
         for (const float end = t + seconds; t < end; t += 1.0f / 60.0f) {
             world.advance(1.0 / 60.0);
-            fight.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr, bones);
+            for (game::NpcBlow& b : fight.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr, bones)) {
+                if (b.blast) {
+                    thrown_blows.push_back(std::move(b));
+                }
+            }
             actions.update(world, t);
             for (std::string& line : fight.take_log()) {
                 log.push_back(std::move(line));
@@ -1685,6 +1690,12 @@ TEST_CASE("Ming Xiao's throws integration: she takes a pedestal at her side in a
     CHECK(state->attack_timers[5] == state->attack_timers[4]);
     run(2.0f);
     CHECK(world.entity(prop)->position()[1] > where[1] + 60.0f);
+    // OpenBL's: it strikes them, once, and throws them back.
+    CHECK(said("strikes the player with what she threw") == 1);
+    REQUIRE(thrown_blows.size() == 1);
+    CHECK(thrown_blows[0].attacker == id);
+    CHECK(thrown_blows[0].blast->dice == 24);
+    CHECK_FALSE(thrown_blows[0].knockback.empty());
 }
 
 TEST_CASE("Ming Xiao's proxies: one at a time from her proxy time, made by her ProxyGenerator where the grub "
@@ -2356,4 +2367,89 @@ TEST_CASE("Ming Xiao's Blood Boil: a severed tentacle dies its own death at once
         run(0.1f);
     }
     CHECK(sim::dead(*sheet));
+}
+
+TEST_CASE("World: something the player overlaps as they are thrown does not open the walls and the floor") {
+    // Ming Xiao's knockbacks beside a pedestal took the player out of
+    // ch_temple_4: the pedestal's trace, begun inside it, took the place of
+    // the nearer wall's.
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/ch_temple_4.bsp"));
+    World world(bsp);
+    world.load_prop_collision(fs);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.start();
+    Player& player = world.spawn_player();
+    player.unkillable = true;
+    world.advance(0.1);
+    const EntityId pedestal = world.find("Pedestal1").front();
+    const formats::Vec3 at = world.entity(pedestal)->position();
+    const auto solid = [&](const formats::Vec3& p, EntityId but) {
+        return world.trace(p, p, player.mins(), player.maxs(), contents::PlayerSolid, player.id(), but).start_solid;
+    };
+    // The places by it that it alone is in the way at.
+    int out = 0, inside = 0;
+    for (float dx = -24.0f; dx <= 24.0f; dx += 8.0f) {
+        for (float dy = -24.0f; dy <= 24.0f; dy += 8.0f) {
+            for (float dz = -72.0f; dz <= 24.0f; dz += 12.0f) {
+                const formats::Vec3 from{at[0] + dx, at[1] + dy, at[2] + dz};
+                if (!solid(from, kNoEntity) || solid(from, pedestal)) {
+                    continue;
+                }
+                ++inside;
+                for (int n = 0; n < 24; ++n) {
+                    const float a = static_cast<float>(n) * 15.0f / 57.29578f;
+                    for (const float rise : {-400.0f, 0.0f, 200.0f}) {
+                        const formats::Vec3 to{from[0] + std::cos(a) * 1500.0f, from[1] + std::sin(a) * 1500.0f,
+                                               from[2] + rise};
+                        const auto sweep = [&](EntityId but) {
+                            return world.trace(from, to, player.mins(), player.maxs(), contents::PlayerSolid,
+                                               player.id(), but);
+                        };
+                        out += sweep(kNoEntity).fraction > sweep(pedestal).fraction + 1e-4f ? 1 : 0;
+                    }
+                }
+            }
+        }
+    }
+    CHECK(inside > 0);
+    CHECK(out == 0);
+    // Thrown from beside it, whichever way: still in the hall at the end.
+    int lost = 0, throws = 0;
+    for (float dx = -24.0f; dx <= 24.0f; dx += 12.0f) {
+        for (float dy = -24.0f; dy <= 24.0f; dy += 12.0f) {
+            const formats::Vec3 from{at[0] + dx, at[1] + dy, at[2] + 1.0f};
+            for (int n = 0; n < 12; ++n) {
+                const float a = static_cast<float>(n) * 30.0f / 57.29578f;
+                player.shove(world, from);
+                player.launch({std::cos(a) * 600.0f, std::sin(a) * 600.0f, 250.0f});
+                for (int i = 0; i < 90; ++i) {
+                    player.move(world, {}, 1.0f / 60.0f);
+                }
+                ++throws;
+                const formats::Vec3 p = player.feet();
+                const formats::Vec3 below{p[0], p[1], p[2] - 300.0f};
+                const Trace floor = world.collision().trace(0, p, below, player.mins(), player.maxs(), contents::PlayerSolid);
+                lost += floor.all_solid || floor.fraction >= 1.0f || p[2] < -530.0f ? 1 : 0;
+            }
+        }
+    }
+    // A sweep told to pass an NPC by does, as an entity's second too (what
+    // she throws met her own hull and fell at her feet).
+    const EntityId ming = world.find("MingXiao2").front();
+    const formats::Vec3 her = world.entity(ming)->position();
+    const formats::Vec3 a{her[0], her[1] + 120.0f, her[2] + 40.0f}, b{her[0], her[1], her[2] + 40.0f};
+    const auto across = [&](EntityId but) {
+        return world.trace(a, b, {0, 0, 0}, {0, 0, 0}, contents::PlayerSolid, player.id(), but).entity;
+    };
+    CHECK(across(kNoEntity) == static_cast<std::int32_t>(ming));
+    CHECK(across(ming) != static_cast<std::int32_t>(ming));
+    CHECK(throws == 300);
+    CHECK(lost == 0);
 }

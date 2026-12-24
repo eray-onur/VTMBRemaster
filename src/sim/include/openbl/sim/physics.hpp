@@ -140,6 +140,10 @@ public:
         // it), and when: what is pushed does not hurt its pusher.
         EntityId pushed_by = 0xffffffffu;
         double pushed_at = -1;
+        // Thrown at someone by an NPC whose blow it carries
+        // (game::Hengeyokai): that is what it does to a character, not its
+        // impact damage.
+        bool thrown = false;
         // For drawing between ticks (drawn_motion): its entity's motion as
         // the last tick that stepped it began and as that tick left it, and
         // that tick's number; `tick_start`, as the tick under way began.
@@ -172,6 +176,8 @@ public:
     // `who` (the player, an NPC) pushes it now: it does not hurt them by
     // striking them while they do (TakeDamageFromCollision, 0x100a84a6).
     void note_pushed(World& world, EntityId id, EntityId who);
+    // Body::thrown.
+    void set_thrown(EntityId id, bool thrown);
     // A body for prop `id`, where its entity is now. Asleep if its
     // spawnflag 1 says so, or if it rests on something already (as the
     // maps place them): woken by what happens to it.

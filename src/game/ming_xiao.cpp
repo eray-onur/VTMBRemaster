@@ -1939,6 +1939,7 @@ void MingXiao::throw_prop(sim::World& world, const sim::Player& player, sim::Ent
         aim[2] += (player.maxs()[2] - player.mins()[2]) * 0.5f;
         const formats::Vec3 v = ming_xiao_throw_velocity(from, aim, e->yaw());
         world.physics().set_velocity(state->throw_object, {v[0], v[1], v[2]}, {0.0f, 0.0f, 0.0f});
+        f.thrown.start(world, state->throw_object, kThrownSpeed);
         say(world, id,
             "throws " + prop->targetname() + " at the player at " +
                 std::to_string(static_cast<int>(std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]))) +
@@ -1949,6 +1950,29 @@ void MingXiao::throw_prop(sim::World& world, const sim::Player& player, sim::Ent
     state->throw_object = sim::kNoEntity;
     state->ignoring_until = world.time() + kLetGo;
     state->throw_mode = sim::MingXiaoState::ThrowNone;
+}
+
+void MingXiao::thrown(sim::World& world, const sim::Player& player, sim::EntityId id, Fight& f,
+                      std::vector<NpcBlow>& blows) {
+    if (player.dead()) {
+        f.thrown.stop(world);
+    }
+    if (!f.thrown.flying()) {
+        return;
+    }
+    const Foe foe = Foe::of(player);
+    if (f.thrown.step(world, {&foe, 1}) < 0) {
+        if (!f.thrown.flying()) {
+            say(world, id, "misses with what she threw");
+        }
+        return;
+    }
+    NpcBlow blow;
+    blow.attacker = id;
+    blow.blast = ThrownObject::damage();
+    blow.knockback = blast_knockback(player.feet(), player.facing(), f.thrown.from());
+    blows.push_back(std::move(blow));
+    say(world, id, "strikes the player with what she threw");
 }
 
 void MingXiao::drop(sim::World& world, sim::EntityId id) {
@@ -2266,10 +2290,12 @@ std::vector<NpcBlow> MingXiao::update(sim::World& world, NpcActions& actions, si
                     world.physics().wake(f.held);
                 }
             }
+            f.thrown.stop(world);
             it = fights_.erase(it);
             continue;
         }
         ++it;
+        thrown(world, player, id, f, blows);
         const sim::Character* ch = world.character(id);
         if (ch && f.dead_seen) {
             // Dead, she holds it on at her tentacle's bone (the body stays:

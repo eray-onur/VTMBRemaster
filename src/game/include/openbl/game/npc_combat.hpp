@@ -100,6 +100,16 @@ struct NpcBlow {
     std::string knockback;
 };
 
+// The seconds from an NPC's shot to its next (vampire.dll 0x102c5570, asked
+// at 0x102a33b0): its gun's Attack_Rate, and what `pause`, drawn from
+// NPC_Attack_Rate_Min to _Max, is over it times the square root of the
+// distance over NPC_Attack_Rate_Base_Range.
+float npc_shot_pause(float attack_rate, float pause, float distance, float base_range);
+// *OpenBL's:* a swing of Zygaena's lands one blow: seconds after one before
+// another can. Both stretches of his claw strike an enemy he stands against,
+// some 40 points, and he stands there now.
+constexpr float kZygaenaBlowApart = 0.6f;
+
 // A boss's blast catching the player, its centre at `centre` and their
 // feet at `feet`, facing `facing` (CausePlayerAOEDamage, 0x103c7230:
 // Andrei's charge, the Chang brothers' united attack): the boss's
@@ -649,6 +659,7 @@ private:
         sim::MeleeWeapon weapon;
         std::string suffix; // The weapon in activities: TIREIRON.
         float next_attack = 0;
+        float landed_at = -1e9f; // When a blow of its swings last landed (kZygaenaBlowApart).
         float next_look = 0; // When it looks for the player again.
         std::vector<formats::Vec3> path; // The way to the player, when not straight.
         // A gun: its item (rearm keeps its rounds when it is put away) and

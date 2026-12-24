@@ -81,7 +81,7 @@ TEST_CASE("Copy props: the summoned creatures stand where their victim stands, t
     CHECK(copies.copies()[0].number == first);
     REQUIRE(actions.loop(w, victim, "ACT_RAVENS_IDLE", 1.2f));
     copies.set_random(victim, false);
-    copies.update(w, actions, 1.3f);
+    copies.update(w, actions, 1.35f);
     for (const auto& c : copies.copies()) {
         CHECK(c.sequence == "animalism_ravens_idle");
         CHECK(c.looping);

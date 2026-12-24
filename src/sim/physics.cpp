@@ -835,6 +835,12 @@ void PhysicsProps::note_pushed(World& world, EntityId id, EntityId who) {
     }
 }
 
+void PhysicsProps::set_thrown(EntityId id, bool thrown) {
+    if (const auto it = bodies_.find(id); it != bodies_.end()) {
+        it->second.thrown = thrown;
+    }
+}
+
 void PhysicsProps::set_velocity(EntityId id, const Vec3& v, const Vec3& w) {
     const auto it = bodies_.find(id);
     if (it == bodies_.end() || it->second.frozen) {
@@ -2043,6 +2049,9 @@ void PhysicsProps::impact_damage(World& world, const std::map<EntityId, std::pai
         }
         const ImpactTable& table = is_player ? kPlayerImpactTable : kNpcImpactTable;
         const Body& other = bb->second;
+        if (other.thrown) {
+            continue; // Its thrower's blow is what it does (Body::thrown).
+        }
         // Pushed by this character just now (walking into it): no harm to it.
         if (other.pushed_by == victim && world.time() - other.pushed_at < 0.1) {
             continue;

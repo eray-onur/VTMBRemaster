@@ -21,6 +21,7 @@
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_combat.hpp"
 #include "openbl/game/npc_walk.hpp"
+#include "openbl/game/thrown_object.hpp"
 #include "openbl/sim/ming_xiao.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
@@ -301,6 +302,9 @@ public:
     // first Tzimisce creation's: its time clamped to the longest): where she
     // knows the player, plus this long of their way over the ground.
     static constexpr float kThrowLead = 0.5f;
+    // *OpenBL's:* what she throws hurts while as fast (ThrownObject): her
+    // slowest throw, at 150 units, is 240.
+    static constexpr float kThrownSpeed = 150.0f;
     // Where the prop is held (phys_animlink, 0x10398db0).
     static constexpr std::string_view kThrowBoneRight = "Bip01 R ThrowingTenticle5";
     static constexpr std::string_view kThrowBoneLeft = "Bip01 L ThrowingTenticle5";
@@ -365,6 +369,8 @@ private:
         // The prop her animlink holds as last linked, let go as she is
         // removed (her UpdateOnRemove, 0x10391230); kNoEntity none.
         sim::EntityId held = sim::kNoEntity;
+        // *OpenBL's:* the prop she threw last, which hurts. Not saved.
+        ThrownObject thrown;
     };
 
     void events(sim::World& world, sim::Npc& npc, const BonePosition& bone_position);
@@ -451,6 +457,9 @@ private:
                         float time);
     bool attach(sim::World& world, sim::EntityId id, Fight& f, const BonePosition& bone_position);
     void throw_prop(sim::World& world, const sim::Player& player, sim::EntityId id, Fight& f);
+    // *OpenBL's:* the prop she threw, striking the player.
+    void thrown(sim::World& world, const sim::Player& player, sim::EntityId id, Fight& f,
+                std::vector<NpcBlow>& blows);
     void drop(sim::World& world, sim::EntityId id);
     void hold(sim::World& world, sim::EntityId id, Fight& f, const BonePosition& bone_position);
     // The throwable mode (TASK_VMING_XIAO_SET_TO_MODE).

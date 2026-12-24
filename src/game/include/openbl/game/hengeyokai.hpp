@@ -16,6 +16,7 @@
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_combat.hpp"
 #include "openbl/game/npc_walk.hpp"
+#include "openbl/game/thrown_object.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -113,6 +114,7 @@ public:
     // OpenBL's.
     static constexpr float kStuck = 2.0f;            // Seconds a run gets nowhere: it fails.
     static constexpr float kAttackFor = 6.0f;        // His way to a swing given up after this.
+    static constexpr float kThrownSpeed = 200.0f;    // What he throws hurts while as fast (ThrownObject).
     static constexpr float kUnreachableLook = 1.0f;  // Seconds between looks for a way to the enemy.
 
 private:
@@ -135,6 +137,8 @@ private:
         sim::EntityId ignoring = sim::kNoEntity; // Passed through, until ignoring_until (world time).
         double ignoring_until = 0;
         formats::Vec3 held_offset{};
+        // The one he threw last, until it strikes someone or slows.
+        ThrownObject thrown;
         // What he knows of the enemy.
         Foe enemy;
         bool has_enemy = false, sees = false, unreachable = false, throw_line = false;
@@ -144,6 +148,7 @@ private:
         formats::Vec3 pushed_from{};
         float pushed_at = -1;
         float combat_attack = -1e9f;
+        float landed_at = -1e9f; // His own swings' last blow (kZygaenaBlowApart).
         MeleeMoves moves;
         MeleeFighter fighter;
         const MeleeAttack* next_swing = nullptr;
@@ -169,10 +174,15 @@ private:
     void hold(sim::World& world, sim::EntityId id, Monster& m, const BonePosition& bone_position);
     void let_go(sim::World& world, sim::EntityId id, Monster& m);
     void throw_fish(sim::World& world, sim::EntityId id, Monster& m);
+    // The object he threw, striking whom it meets (OpenBL's).
+    void fly(sim::World& world, sim::EntityId id, Monster& m, const sim::Player& player, std::mt19937& rng,
+             std::vector<NpcBlow>& blows);
     bool throw_line(const sim::World& world, sim::EntityId id, const Monster& m) const;
     bool facing(const sim::World& world, sim::EntityId id, const Monster& m) const;
     const MeleeAttack* pick_attack(const sim::World& world, sim::EntityId id, const Monster& m,
                                    std::mt19937* rng) const;
+    // The nearest any of his attacks is made from.
+    static float least_range(const MeleeMoves& moves);
     bool too_close(const sim::World& world, sim::EntityId id, const Monster& m) const;
     void thaw(sim::World& world, sim::EntityId id);
     void say(const sim::World& world, sim::EntityId id, std::string_view what);

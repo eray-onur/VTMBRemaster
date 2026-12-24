@@ -2699,6 +2699,18 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
         sweep += (maxs[k] - mins[k]) * (maxs[k] - mins[k]) * 0.25f;
     }
     sweep = std::sqrt(sweep);
+    // What one entity's own trace adds: the nearer wins. One the sweep starts
+    // inside and leaves (its fraction 1) only marks the start solid: what
+    // else stops the sweep still does (until 2026-12-24 it took its place, so
+    // a player thrown while overlapping a prop went through walls and floors).
+    const auto meets = [&best](const Trace& t, EntityId id) {
+        const bool start_solid = best.start_solid || t.start_solid;
+        if (t.fraction < best.fraction || (t.start_solid && !best.start_solid && t.fraction <= best.fraction)) {
+            best = t;
+            best.entity = static_cast<std::int32_t>(id);
+        }
+        best.start_solid = start_solid;
+    };
     // A brush entity's model, posed (its model space to the world: the map
     // pose, then any motion); skipped nowhere near the sweep (a sphere
     // around the model's bounds).
@@ -2714,14 +2726,7 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
             return;
         }
         Trace t = collision_->trace_moved(model, pose, start, end, mins, maxs, mask);
-        if (t.all_solid || t.start_solid || t.fraction < best.fraction) {
-            if (t.fraction < best.fraction || (t.start_solid && !best.start_solid)) {
-                t.entity = static_cast<std::int32_t>(id);
-                const bool start_solid = best.start_solid || t.start_solid;
-                best = t;
-                best.start_solid = start_solid;
-            }
-        }
+        meets(t, id);
     };
     if (focus_.active) {
         for (const TraceFocus::Brush& b : focus_.brushes) {
@@ -2791,12 +2796,7 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
                 continue;
             }
             Trace t = collision_->trace_group(p.group, p.pose, start, end, mins, maxs, mask);
-            if (t.fraction < best.fraction || (t.start_solid && !best.start_solid)) {
-                t.entity = static_cast<std::int32_t>(p.id);
-                const bool start_solid = best.start_solid || t.start_solid;
-                best = t;
-                best.start_solid = start_solid;
-            }
+            meets(t, p.id);
         }
     } else if ((mask & contents::Solid) && !(mask & contents::SkipProps)) {
         const formats::Vec3 d{end[0] - start[0], end[1] - start[1], end[2] - start[2]};
@@ -2828,12 +2828,7 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
                 pose = moved->after(pose);
             }
             Trace t = collision_->trace_group(group, pose, start, end, mins, maxs, mask);
-            if (t.fraction < best.fraction || (t.start_solid && !best.start_solid)) {
-                t.entity = static_cast<std::int32_t>(id);
-                const bool start_solid = best.start_solid || t.start_solid;
-                best = t;
-                best.start_solid = start_solid;
-            }
+            meets(t, id);
         };
         if (near) {
             for (const std::uint32_t i : *near) {
@@ -2849,7 +2844,7 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
         }
     }
     if (mask & contents::Monster) {
-        trace_npcs(start, end, mins, maxs, ignore, best);
+        trace_npcs(start, end, mins, maxs, ignore, ignore2, best);
     }
     return best;
 }
@@ -2904,17 +2899,17 @@ void sweep_box(const formats::Vec3& start, const formats::Vec3& end, const forma
 } // namespace
 
 void World::trace_npcs(const formats::Vec3& start, const formats::Vec3& end, const formats::Vec3& mins,
-                       const formats::Vec3& maxs, EntityId ignore, Trace& best) const {
+                       const formats::Vec3& maxs, EntityId ignore, EntityId ignore2, Trace& best) const {
     if (focus_.active) {
         for (const TraceFocus::Npc& n : focus_.npcs) {
-            if (n.id != ignore) {
+            if (n.id != ignore && n.id != ignore2) {
                 sweep_box(start, end, mins, maxs, n.at, n.hull.mins, n.hull.maxs, n.id, best);
             }
         }
     } else {
         for (const EntityId id : npc_solids()) {
             const Entity& e = *entities_[id];
-            if (id == ignore || e.removed() || e.hidden()) {
+            if (id == ignore || id == ignore2 || e.removed() || e.hidden()) {
                 continue;
             }
             // The dead stop nothing: asked only of one in the way (its
@@ -2936,7 +2931,7 @@ void World::trace_npcs(const formats::Vec3& start, const formats::Vec3& end, con
     }
     // The player stands in NPCs' way too (their sweeps: the player's own
     // ignore it).
-    if (player_ && player_->id() != ignore && !player_->removed()) {
+    if (player_ && player_->id() != ignore && player_->id() != ignore2 && !player_->removed()) {
         sweep_box(start, end, mins, maxs, player_->feet(), player_->mins(), player_->maxs(), player_->id(), best);
     }
 }

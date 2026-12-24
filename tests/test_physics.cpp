@@ -1154,7 +1154,7 @@ TEST_CASE("Physics integration: props against characters: stopped by them, crush
         // The player somewhere with open sky over them (room for the car to fall).
         const formats::Vec3 start = player.feet();
         bool open = false;
-        for (int r = 0; r < 12 && !open; ++r) {
+        for (int r = 0; r < 40 && !open; ++r) {
             for (int k = 0; k < 8 && !open; ++k) {
                 const float a = static_cast<float>(k) * 0.785398f, d = 64.0f * static_cast<float>(r);
                 const formats::Vec3 to{start[0] + d * std::cos(a), start[1] + d * std::sin(a), start[2]};

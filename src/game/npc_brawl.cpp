@@ -162,7 +162,9 @@ const MeleeAttack* NpcCombat::pick_attack(sim::World& world, sim::EntityId id, c
     int total = 0;
     for (const std::size_t index : f.brain.attacks) {
         const MeleeAttack& a = f.moves.ground()[index];
-        if (flat < a.range[0] || flat > a.range[1]) {
+        // (Zygaena's claw strikes one against him too: *OpenBL's*, below.)
+        const bool against = sim::hengeyokai_class(e.classname()) && a.range[0] <= f.brain.least;
+        if ((flat < a.range[0] && !against) || flat > a.range[1]) {
             continue;
         }
         // (Its movement ends at the victim, which stops it: what lies
@@ -262,6 +264,11 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
 
     // The melee weapon's attack condition (0x103ea7e0). Attacks that name
     // no distances are made from within reach, as before.
+    // *OpenBL's:* Zygaena (and Prelude I's beast) keeps at the enemy: no step
+    // back (his takes 2.7 s), his claw from against them, and closing in
+    // while they are knocked down. As in the original he struck every 5 s or
+    // so, and one that stood against him hardly at all.
+    const bool hengeyokai = sim::hengeyokai_class(e.classname());
     const bool victim_open = !player.player || time >= no_attack_until_;
     enum class Cond { None, CanAttack, TooFarForMelee, TooFarToAttack, NotFacing, TooClose } cond = Cond::None;
     const MeleeAttack* attack = nullptr;
@@ -281,6 +288,8 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
         cond = Cond::TooFarForMelee;
     } else if (distance > b.most) {
         cond = Cond::TooFarToAttack;
+    } else if (hengeyokai && !victim_open && distance > kCombatMove) {
+        cond = Cond::TooFarToAttack; // Closing in on the player knocked down, to strike as they are up.
     } else if (!facing) {
         cond = Cond::NotFacing;
     } else if (distance < b.least) {
@@ -299,7 +308,7 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
     // must leave).
     const bool brother = f.throws;
     const bool runner = sim::tzimisce_runner_class(e.classname());
-    const std::string stepback = brother || runner
+    const std::string stepback = brother || runner || hengeyokai
                                      ? std::string()
                                      : first_of(world, actions, id, activity_chain("ACT_STEPBACK", f.suffix));
     const bool think = time >= b.next_think;

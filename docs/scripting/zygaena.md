@@ -25,7 +25,7 @@ His template's kit is `item_w_hengeyokai_fist` alone. *OpenBL's:* its NPCs fight
 
 ## The fish
 
-He runs to within 80 units, turns to it and picks it up (`ACT_PICKUP_LIGHT`; event 2040 puts it in his hand, a `phys_animlink` at `Bip01 R Hand`). He passes through it from then until 0.75 s after he lets go. The throw (`ACT_PICKUP_LIGHTTHROW`, event 3005, `0x10382400`) sends it flat, with no upward part, at the speed that brings it down on the enemy's origin raised 48 units. What it does to whom it strikes is any physics prop's impact ([physics.md](physics.md)). The throw line (`0x10382020`) runs to the enemy's eyes from 80 units to the right of his.
+He runs to within 80 units, turns to it and picks it up (`ACT_PICKUP_LIGHT`; event 2040 puts it in his hand, a `phys_animlink` at `Bip01 R Hand`). He passes through it from then until 0.75 s after he lets go. The throw (`ACT_PICKUP_LIGHTTHROW`, event 3005, `0x10382400`) sends it flat, with no upward part, at the speed that brings it down on the enemy's origin raised 48 units. In the original it only shoves whom it strikes: a prop hurts by its impact only with spawnflag 2 ([physics.md](physics.md#impact-damage)), which the market's fish (spawnflags 8) do not have. OpenBL's [hurts](#openbls). The throw line (`0x10382020`) runs to the enemy's eyes from 80 units to the right of his.
 
 ## His blows
 
@@ -48,6 +48,13 @@ NPCs hate one another where `SetRelationship` names another NPC ([reactions.md](
 An NPC of the class whose model has the monster's pickup (`ACT_PICKUP_LIGHT`) from the start is the monster at once: Bloodlines Prelude I's beast on the oil rig ([MODS.md](../MODS.md#bloodlines-prelude-i)). Never having changed, it keeps the human hull and its steps do not shake the ground, as in the original.
 
 ## OpenBL's
+
+Two changes make him more of a fight than the original's (since 2026-12-24):
+
+- **What he throws hurts.** The object strikes the player, or the enemy he threw it at, once a throw, within 3 s and while it goes at least 200 units a second: 24 dice of bashing damage (soaked as any), and the player is knocked back by the side it comes from. An object the mod flags to hurt by impact (Prelude I's body parts) does this instead of its impact damage while thrown (`PhysicsProps::Body::thrown`), so none strikes twice. Code: `game::ThrownObject` (Ming Xiao's too), `Hengeyokai::fly`.
+- **He keeps at the enemy.** He does not step back (`ACT_STEPBACK`, 2.7 s of his time after most blows), his claw strikes an enemy nearer than its 50 units too (two bodies touching are 46 apart), and he closes in on a player knocked down, who is open to attack again 1 s after they are up. Code: `npc_brawl.cpp`. Against a player standing still in the test he landed a blow every 5 s before; his attacks themselves are no faster. Test: "his blows and throws come often enough".
+
+The rest:
 
 - "Too close" is nearer than his shortest attack is made from (50 units).
 - His chases (`CHASE_ENEMY_*`) and idling are `game::NpcCombat`'s.

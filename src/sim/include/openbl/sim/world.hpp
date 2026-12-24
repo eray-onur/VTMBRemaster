@@ -1337,7 +1337,7 @@ private:
     std::unique_ptr<Entity> make_entity(EntityId id, formats::BspEntityPairs pairs);
     // trace's NPC hulls, onto what it found among the brushes.
     void trace_npcs(const formats::Vec3& start, const formats::Vec3& end, const formats::Vec3& mins,
-                    const formats::Vec3& maxs, EntityId ignore, Trace& best) const;
+                    const formats::Vec3& maxs, EntityId ignore, EntityId ignore2, Trace& best) const;
     // The entities of the NPC classes that stand in the way, found once
     // (entities are only ever added; their classes do not change).
     mutable std::vector<EntityId> npc_solids_;
