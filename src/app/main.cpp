@@ -13938,17 +13938,12 @@ public:
             const glm::vec3 right = at(label_.x + label_.w, label_.y) - corner;
             const glm::vec3 down = at(label_.x, label_.y + label_.h) - corner;
             p.area = std::array<particles::Vec3, 3>{vec(corner), vec(right), vec(down)};
-            // Each particle as it starts: the fade times K over the label's
-            // area in pixels, so a dense, dim cloud. CVMainMenu's K is 500,
-            // which here comes out about five times brighter than footage of
-            // the original (its particle manager must scale by something we
-            // do not); K is measured instead (docs/UI.md#main-menu).
-            constexpr float kGlow = 60.0f;
-            p.color_scale = glow_level_ * kGlow / std::max(label_.w * label_.h, 1.0f);
+            p.color_scale = glow_level_ * kEffectStrength;
             particles_->place(*glow_, vec(corner + right * 0.5f + down * 0.5f), p);
         }
         if (cursor_) {
             particles::SystemPlacement p;
+            p.color_scale = kEffectStrength;
             particles_->place(*cursor_, vec(at(mouse_x, mouse_y)), p);
         }
     }
@@ -13973,6 +13968,13 @@ public:
     }
 
 private:
+    // Both effects' placement callbacks (client.dll 0x10066780, 0x10066900)
+    // write their fade, 0..1, over each particle's colour scale, which the
+    // engine counts out of 255 (its default, engine.dll 0x201a84ac). So at
+    // full fade they are 1/255 as strong as their files say, which is why
+    // those say "red 9000" (docs/UI.md#main-menu).
+    static constexpr float kEffectStrength = 1.0f / 255.0f;
+
     render::AssetSource assets_;
     std::unique_ptr<render::MaterialSystem> materials_;
     std::unique_ptr<render::SkyRenderer> sky_;

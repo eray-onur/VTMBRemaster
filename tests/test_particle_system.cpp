@@ -68,6 +68,59 @@ TEST_CASE("Particle emission by rate and burst") {
     CHECK(n <= 32);
 }
 
+TEST_CASE("Particle colours over 255: clamped once the tint and the strength are multiplied") {
+    auto lib = library({
+        {"particles/emitter.txt", R"(Particle { loop "1" spawn { particle "glow" burst "1" } })"},
+        {"particles/glow.txt", R"(Particle { frames "30" sprite "furball" red "3000" green "510" blue "100" color "128" })"},
+    });
+    ParticleSystem s(lib, "Emitter", {0, 0, 0});
+    s.advance(0.1f);
+    const auto q = quads(s);
+    REQUIRE(q.size() == 1);
+    CHECK(q[0].color[0] == 1.0f);
+    CHECK(q[0].color[1] == 1.0f); // 510 x 128 / 255 is 256.
+    CHECK(q[0].color[2] == doctest::Approx(50.0f / 255.0f)); // 50.2, rounded down.
+}
+
+TEST_CASE("Emitters within emitters: a second's life without frames, and no scales handed down") {
+    // The Unofficial Patch's menu clouds in small: a new emitter each second.
+    auto lib = library({
+        {"particles/emitter.txt",
+         R"(Particle { loop "1" spawn { particle "spot" burst "1" } spawn { particle "clouds" burst "1" color "51" } })"},
+        {"particles/spot.txt", R"(Particle { frames "300" sprite "spot" })"},
+        {"particles/clouds.txt", R"(Particle { spawn { particle "cloud" rate "10" } })"},
+        {"particles/cloud.txt", R"(Particle { frames "300" sprite "cloud" })"},
+    });
+    ParticleSystem s(lib, "emitter", {0, 0, 0});
+    openbl::particles::SystemPlacement placement;
+    placement.color_scale = 0.2f;
+    s.set_placement(placement, nullptr);
+    for (int i = 0; i < 40; ++i) {
+        s.advance(0.1f);
+    }
+    std::size_t clouds = 0;
+    for (const auto& q : quads(s)) {
+        if (*q.sprite == "cloud") {
+            ++clouds;
+            CHECK(q.color[0] == 1.0f); // Neither the placement's scale nor its emitter's.
+        }
+    }
+    CHECK(clouds >= 8); // Ten a second, for one of the four seconds.
+    CHECK(clouds <= 12);
+}
+
+TEST_CASE("A particle without fps runs at 30, whatever its emitter's") {
+    auto lib = library({
+        {"particles/emitter.txt", R"(Particle { loop "1" fps "10" spawn { particle "glow" burst "1" } })"},
+        {"particles/glow.txt", R"(Particle { frames "10" sprite "furball" })"},
+    });
+    ParticleSystem s(lib, "emitter", {0, 0, 0});
+    s.advance(0.1f);
+    CHECK(quads(s).size() == 1);
+    s.advance(0.4f); // Ten frames at 30 are a third of a second; at 10, one.
+    CHECK(quads(s).empty());
+}
+
 TEST_CASE("Refracting particles: a normal map, while refract is over the engine's least") {
     auto lib = library({
         {"particles/emitter.txt",

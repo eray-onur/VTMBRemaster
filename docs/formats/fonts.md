@@ -29,7 +29,7 @@ UI fonts are pre-rendered bitmap fonts in `materials/fonts/`, one file per face,
 | 26 | `i16` pixel width: matches the texture rectangle for all 26,524 glyphs |
 | 28 | `f32` u0, v0, u1, v1 on the page texture |
 
-**Page names.** The names stored after the page sizes are unreliable: a two-page font stores `…-page1` followed by a garbled `…-page2`. The page textures that exist always follow the `<font>-page<N>` pattern, which is evidently how the engine finds them. All 141 fonts have every page.
+**Page names.** The names stored after the page sizes are unreliable: a two-page font stores `…-page1` followed by a garbled `…-page2`. The page textures that exist always follow the `<font>-page<N>` pattern, which is evidently how the engine finds them. All 141 fonts have every page. **A page is a material, not a texture**: its `.vmt`'s `$basetexture` may be another font's page. The Unofficial Patch's sizes for tall screens are made so (`tahoma_28_500_000-page0.vmt` draws `Tahoma_25_500_000-page0`, and has no texture of its own). Until 2026-12-24 OpenBL read the texture by the page's name, so with the patch at 2560×1600 the dialogs had no text. A glyph is as tall as its bottom less its top; its share of the page gives the same in the original's fonts, but not on a borrowed page. A font none of whose pages can be read is passed over for the next nearest size.
 
 **Header.** In `vamp_dialog_base_15_900_000` the five values are 5, 12, 2, 12, 15: the last is the font's height (the scheme's `tall`), the second its ascent. The space maps to a placeholder glyph (the same as `.`).
 

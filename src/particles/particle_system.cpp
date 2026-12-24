@@ -262,17 +262,20 @@ ParticleSystem::Particle* ParticleSystem::spawn(const Definition& def, const Par
     p.def = &def;
     p.id = next_id_++;
     p.pick = uniform(rng_);
-    p.fps = parent ? parent->fps : 30.0f;
+    // Its own `fps`, else 30, never its parent's (engine.dll 0x200c8b10).
+    p.fps = 30.0f;
     if (def.fps) {
         p.fps = std::max(def.fps->at(0, 1, p.pick), 1.0f);
     }
     // `frames` sets the span keys are spread over; the lifetime is `frames`, a
     // random length between `min_frames` (or `frames`) and `max_frames`, or
-    // for ever when the particle loops.
+    // for ever when the particle loops. Without `frames` it is a second, the
+    // particle's `fps` in frames (engine.dll 0x200c8b65); OpenBL's: an
+    // effect's root without it lives on, its effect ending it.
     p.loop = at0(def.loop, 0.0f) != 0;
     p.key_frames = def.frames ? std::max(def.frames->at(0, 1, uniform(rng_)), 1.0f) : p.fps;
-    p.lifetime = def.frames ? p.key_frames : kForever;
-    if (def.max_frames && def.frames) {
+    p.lifetime = def.frames || parent ? p.key_frames : kForever;
+    if (def.max_frames && (def.frames || parent)) {
         const float min_frames = at0(def.min_frames, -1.0f);
         const float lo = min_frames > 0 ? min_frames : p.key_frames;
         const float hi = std::max(at0(def.max_frames, lo), lo);
@@ -298,24 +301,25 @@ ParticleSystem::Particle* ParticleSystem::spawn(const Definition& def, const Par
         p.radius = initial(*spawn, SpawnKey::Radius, 0);
         p.theta = initial(*spawn, SpawnKey::Theta, 0);
         p.phi = initial(*spawn, SpawnKey::Phi, 0);
-        // The spawn block modulates its children (values at the parent's age),
-        // on top of what the parent itself was given.
-        p.rgb_scale = {spawn_value(*parent, *spawn, SpawnKey::Red, 255) / 255 * parent->rgb_scale[0],
-                       spawn_value(*parent, *spawn, SpawnKey::Green, 255) / 255 * parent->rgb_scale[1],
-                       spawn_value(*parent, *spawn, SpawnKey::Blue, 255) / 255 * parent->rgb_scale[2]};
-        p.color_scale = spawn_value(*parent, *spawn, SpawnKey::Color, 255) / 255 * parent->color_scale;
+        // The spawn block modulates its children (values at the parent's age).
+        // What the parent itself was given does not reach them (engine.dll
+        // 0x200cdfca): the placement scales the root's children only.
+        p.rgb_scale = {spawn_value(*parent, *spawn, SpawnKey::Red, 255) / 255,
+                       spawn_value(*parent, *spawn, SpawnKey::Green, 255) / 255,
+                       spawn_value(*parent, *spawn, SpawnKey::Blue, 255) / 255};
+        p.color_scale = spawn_value(*parent, *spawn, SpawnKey::Color, 255) / 255;
         if (parent->parent_id == 0) {
             p.color_scale *= placement_.color_scale;
         }
-        p.mask_scale = spawn_value(*parent, *spawn, SpawnKey::Mask, 255) / 255 * parent->mask_scale;
-        p.size_scale = spawn_value(*parent, *spawn, SpawnKey::Size, 1) * parent->size_scale;
+        p.mask_scale = spawn_value(*parent, *spawn, SpawnKey::Mask, 255) / 255;
+        p.size_scale = spawn_value(*parent, *spawn, SpawnKey::Size, 1);
         if (parent->parent_id == 0) {
             p.mask_scale *= placement_.mask_scale;
             p.size_scale *= placement_.size_scale;
         }
-        p.width_scale = spawn_value(*parent, *spawn, SpawnKey::Width, 1) * parent->width_scale;
-        p.height_scale = spawn_value(*parent, *spawn, SpawnKey::Height, 1) * parent->height_scale;
-        p.rotation_add = spawn_value(*parent, *spawn, SpawnKey::Rotation, 0) + parent->rotation_add;
+        p.width_scale = spawn_value(*parent, *spawn, SpawnKey::Width, 1);
+        p.height_scale = spawn_value(*parent, *spawn, SpawnKey::Height, 1);
+        p.rotation_add = spawn_value(*parent, *spawn, SpawnKey::Rotation, 0);
         // `timescale` stretches the children's lifetimes (2: twice as long).
         const float timescale = spawn_value(*parent, *spawn, SpawnKey::Timescale, 1);
         if (timescale > 0) {
@@ -537,10 +541,19 @@ void ParticleSystem::collect(std::vector<ParticleQuad>& out) const {
         q.height = size * value(p, Key::Height, 1.0f) * p.height_scale;
         q.rotation = value(p, Key::Rotation, 0.0f) + p.rotation_add;
         const float strength = value(p, Key::Color, 255.0f) / 255.0f * p.color_scale;
-        q.color = {value(p, Key::Red, 255.0f) / 255.0f * strength * p.rgb_scale[0],
-                   value(p, Key::Green, 255.0f) / 255.0f * strength * p.rgb_scale[1],
-                   value(p, Key::Blue, 255.0f) / 255.0f * strength * p.rgb_scale[2]};
-        q.mask = std::clamp(value(p, Key::Mask, 0.0f) / 255.0f * p.mask_scale, 0.0f, 1.0f);
+        // The vertex colour is bytes, rounded down and clamped (engine.dll
+        // 0x200d0690, 0x200d0759, 0x200d1a7f). Over 255 a particle keeps its
+        // brightness as it fades; and the faint sprites of a dense cloud lose
+        // enough to the rounding to show.
+        const auto byte = [](float v) {
+            return std::floor(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.001f) / 255.0f;
+        };
+        const auto channel = [&](Key key, float scale) {
+            return byte(value(p, key, 255.0f) / 255.0f * strength * scale);
+        };
+        q.color = {channel(Key::Red, p.rgb_scale[0]), channel(Key::Green, p.rgb_scale[1]),
+                   channel(Key::Blue, p.rgb_scale[2])};
+        q.mask = byte(value(p, Key::Mask, 0.0f) / 255.0f * p.mask_scale);
         q.align = value(p, Key::MoveAlign, 0.0f) != 0.0f;
         q.velocity = p.velocity;
         q.normal = p.flat_normal;

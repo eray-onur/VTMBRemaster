@@ -420,8 +420,15 @@ void UiRenderer::load_font(std::unique_ptr<UiFont>& slot, std::string_view face_
                 auto f = std::make_unique<UiFont>();
                 f->file_ = file;
                 f->fnt_ = formats::parse_fnt(*data);
+                // A page is a material, which may draw another font's texture:
+                // the Unofficial Patch's sizes for tall screens reuse those of
+                // its smaller ones (docs/formats/fonts.md).
                 for (std::size_t p = 0; p < f->fnt_.pages.size(); ++p) {
-                    f->pages_.push_back(load_texture("materials/fonts/" + f->file_ + "-page" + std::to_string(p)));
+                    f->pages_.push_back(material("fonts/" + f->file_ + "-page" + std::to_string(p)).texture);
+                }
+                if (std::ranges::all_of(f->pages_, [](const rhi::Texture* t) { return !t; })) {
+                    std::fprintf(stderr, "font %s: no page textures\n", file);
+                    continue; // The next nearest size, rather than blank text.
                 }
                 if (delta > 4) {
                     f->scale_ = static_cast<float>(wanted) / static_cast<float>(tall);
@@ -455,9 +462,10 @@ float UiRenderer::text(const UiFont& font, float x, float y, std::string_view te
         const formats::FntGlyph* g = font.fnt_.glyph_for(c);
         if (c != ' ' && g && g->page >= 0 && static_cast<std::size_t>(g->page) < font.pages_.size() &&
             font.pages_[static_cast<std::size_t>(g->page)]) {
-            const auto& page = font.fnt_.pages[static_cast<std::size_t>(g->page)];
             const float s = font.scale();
-            const float h = std::round((g->uv[3] - g->uv[1]) * static_cast<float>(page.height) * s);
+            // From the glyph's own top and bottom, not its share of the page:
+            // the page may be a smaller font's (docs/formats/fonts.md).
+            const float h = std::round(static_cast<float>(g->y_bottom - g->y_offset) * s);
             push(font.pages_[static_cast<std::size_t>(g->page)], Blend::Alpha,
                  {pen + std::round(static_cast<float>(g->left_bearing()) * s),
                   baseline + std::round(static_cast<float>(g->y_offset) * s), static_cast<float>(g->width) * s, h},
