@@ -506,7 +506,10 @@ void SecurityCamera::break_apart(World& world, EntityId breaker) {
     stop_sound(world);
     takes_ = Takes::No;
     fire_output(world, "OnBreak", breaker);
-    spawn_prop_gibs(world, *this, breaker);
+    // *OpenBL's:* a camera whose model lists no gibs (cam.mdl, the Ventrue
+    // tower's and the clinic's) leaves the museum camera's; the original's
+    // vanishes.
+    spawn_prop_gibs(world, *this, breaker, "models/scenery/furniture/securitycam/securitycam.mdl");
     if (const std::string_view params = value("explosion_params"); !params.empty()) {
         world.explode(params, position(), id());
     }

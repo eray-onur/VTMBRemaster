@@ -38,7 +38,8 @@ void add_breakable_surf_classes(EntityClasses& classes); // breakable_surf.cpp
 void add_light_classes(EntityClasses& classes);    // light_dynamic.cpp
 // A breakable prop broken (PropBreakableCreateAll, props.cpp): the gibs its
 // model's .phy lists, `breaker` the one that broke it.
-void spawn_prop_gibs(World& world, const Entity& prop, EntityId breaker);
+// `stand_in`: the model whose gibs it leaves when its own lists none.
+void spawn_prop_gibs(World& world, const Entity& prop, EntityId breaker, std::string_view stand_in = {});
 // item_*: an item lying in the world, picked up by using it (usables.cpp).
 std::unique_ptr<Entity> make_item(EntityId id, formats::BspEntityPairs kv);
 // The items lying about (make_item's), in the order of their ids.

@@ -518,3 +518,32 @@ TEST_CASE("Cameras integration: the museum's cameras zoom, alarm and break; unse
     CHECK(world.entity(id4)->animation()->sequence == "zoom_idle");
     CHECK(count("guard_maker_2.Enable()") == 0);
 }
+
+TEST_CASE("Cameras integration: a security camera whose model lists no gibs leaves the museum camera's") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/la_ventruetower_1.bsp")); // Its cameras: cam.mdl.
+    sim::World world(bsp);
+    world.set_files(&fs);
+    world.load_prop_collision(fs);
+    world.start();
+    const sim::EntityId id = named(world, "right_camera_cs");
+    REQUIRE(id != sim::kNoEntity);
+    const std::size_t entities = world.entity_count();
+    CHECK(world.damage(id, {1, 2, world.entity(id)->origin(), sim::kNoEntity})); // Its health, 1.
+    world.advance(0.1);
+    CHECK(world.entity(id)->removed());
+    int pieces = 0;
+    for (std::size_t i = entities; i < world.entity_count(); ++i) {
+        const auto piece = static_cast<sim::EntityId>(i);
+        if (world.entity(piece)->value("model").find("securityBlownUP") != std::string_view::npos) {
+            CHECK(world.physics().has(piece));
+            ++pieces;
+        }
+    }
+    CHECK(pieces == 4);
+}

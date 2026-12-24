@@ -837,12 +837,15 @@ bool grab_with_hand(World& world, EntityId id, EntityId activator) {
 // by "collideable_gibs" (m_CollideableGibs, 2 unless given): 0 debris,
 // 1 solid (and spawnflag 2), 2 debris if it fades, else solid. One with
 // a fadetime fades out after it (as FadeOutKill).
-void spawn_prop_gibs(World& world, const Entity& prop, EntityId breaker) {
+void spawn_prop_gibs(World& world, const Entity& prop, EntityId breaker, std::string_view stand_in) {
     const vfs::GameFileSystem* files = world.files();
     if (!files) {
         return;
     }
     const PhysicsShape* shape = world.physics_shape(prop.value("model"));
+    if ((!shape || shape->breaks.empty()) && !stand_in.empty()) {
+        shape = world.physics_shape(stand_in);
+    }
     if (!shape || shape->breaks.empty()) {
         return;
     }
