@@ -9,6 +9,7 @@
 #include <charconv>
 #include <cstdio>
 #include <fstream>
+#include <future>
 #include <mutex>
 #include <set>
 
@@ -99,6 +100,52 @@ std::optional<std::filesystem::path> GameFileSystem::find_content_dir(const std:
     return std::nullopt;
 }
 
+// What a folder holds, as mount() takes it.
+struct GameFileSystem::Folder {
+    std::vector<std::unique_ptr<formats::VpkArchive>> archives; // Lowest priority first.
+    std::vector<std::filesystem::path> skipped;                 // Packs past a missing number.
+    std::vector<std::pair<std::string, std::filesystem::path>> loose; // Each by its game path.
+
+    static Folder read(const std::filesystem::path& root) {
+        Folder folder;
+        std::vector<std::pair<int, std::filesystem::path>> packs;
+        // The iterator's paths are `root` as given and what follows it.
+        // (filesystem::relative asks the system for each one's real path:
+        // that was most of a big mod's start.)
+        const std::size_t prefix = root.native().size();
+        for (auto it = std::filesystem::recursive_directory_iterator(root); it != std::filesystem::recursive_directory_iterator();
+             ++it) {
+            if (!it->is_regular_file()) {
+                continue;
+            }
+            const std::filesystem::path& file = it->path();
+            if (it.depth() == 0) {
+                if (auto n = pack_number(file)) {
+                    packs.emplace_back(*n, file);
+                    continue;
+                }
+            }
+            folder.loose.emplace_back(
+                formats::normalize_game_path(std::filesystem::path(file.native().substr(prefix)).generic_string()), file);
+        }
+        std::set<int> present;
+        for (const auto& [number, file] : packs) {
+            present.insert(number);
+        }
+        const std::vector<int> order = mounted_packs(present);
+        for (const auto& [number, file] : packs) {
+            if (std::find(order.begin(), order.end(), number) == order.end()) {
+                folder.skipped.push_back(file);
+            }
+        }
+        for (const int number : order) {
+            folder.archives.push_back(formats::VpkArchive::open(
+                std::find_if(packs.begin(), packs.end(), [&](const auto& p) { return p.first == number; })->second));
+        }
+        return folder;
+    }
+};
+
 GameFileSystem::GameFileSystem(const std::filesystem::path& game_dir, const std::vector<std::string>& mods) {
     auto content = find_content_dir(game_dir);
     if (!content) {
@@ -128,9 +175,16 @@ GameFileSystem::GameFileSystem(const std::filesystem::path& game_dir, const std:
     // The saves and settings are those of the folder played (played_dir):
     // the others' are hidden, as the mod loader hides Vampire's ("Fix
     // Cfg-Saves").
-    mount(content_dir_, kGame, !mods_.empty());
+    // Each folder is read on its own thread, then they are laid over each
+    // other in their order.
+    std::vector<std::future<Folder>> folders;
+    folders.push_back(std::async(std::launch::async, &Folder::read, content_dir_));
+    for (const ModInfo& mod : mods_) {
+        folders.push_back(std::async(std::launch::async, &Folder::read, mod.dir));
+    }
+    mount(folders[0].get(), kGame, !mods_.empty());
     for (std::size_t i = 0; i < mods_.size(); ++i) {
-        mount(mods_[i].dir, i, i != played_mod());
+        mount(folders[i + 1].get(), i, i != played_mod());
         native_code_.insert(native_code_.end(), mods_[i].native_code.begin(), mods_[i].native_code.end());
     }
     if (!mods_.empty()) {
@@ -151,7 +205,7 @@ std::size_t GameFileSystem::played_mod() const {
 // Adds a folder's archives and loose files on top of everything mounted so
 // far, without its saves and config.cfg if `hide_user_files`. `mod` is its
 // index in mods_, or kGame.
-void GameFileSystem::mount(const std::filesystem::path& root, std::size_t mod, bool hide_user_files) {
+void GameFileSystem::mount(Folder folder, std::size_t mod, bool hide_user_files) {
     const auto place = [&](const std::string& path, Resolved file) {
         file.mod = mod;
         if (mod != kGame && path.starts_with("patches/")) {
@@ -163,8 +217,8 @@ void GameFileSystem::mount(const std::filesystem::path& root, std::size_t mod, b
             }
             return;
         }
-        const auto [it, inserted] = files_.try_emplace(path, file);
-        if (!inserted) {
+        const auto [it, inserted] = files_.try_emplace(path, std::move(file));
+        if (!inserted) { // (`file` is untouched then.)
             ++shadowed_count_;
             // Two mods' file; one mod's own (loose over packed) is no matter.
             if (it->second.mod != kGame && it->second.mod != mod) {
@@ -174,35 +228,10 @@ void GameFileSystem::mount(const std::filesystem::path& root, std::size_t mod, b
         }
         add_parent_directories(directories_, path);
     };
-    std::vector<std::pair<int, std::filesystem::path>> packs;
-    std::vector<std::filesystem::path> loose;
-    for (const auto& item : std::filesystem::recursive_directory_iterator(root)) {
-        if (!item.is_regular_file()) {
-            continue;
-        }
-        if (item.path().parent_path() == root) {
-            if (auto n = pack_number(item.path())) {
-                packs.emplace_back(*n, item.path());
-                continue;
-            }
-        }
-        loose.push_back(item.path());
-    }
-    std::set<int> present;
-    for (const auto& [number, file] : packs) {
-        present.insert(number);
-    }
-    const std::vector<int> order = mounted_packs(present);
-    for (const auto& [number, file] : packs) {
-        if (std::find(order.begin(), order.end(), number) == order.end()) {
-            skipped_packs_.push_back(file);
-        }
-    }
+    skipped_packs_.insert(skipped_packs_.end(), folder.skipped.begin(), folder.skipped.end());
 
     // Lowest priority first; later insertions overwrite earlier ones.
-    for (const int number : order) {
-        const auto& file = std::find_if(packs.begin(), packs.end(), [&](const auto& p) { return p.first == number; })->second;
-        auto archive = formats::VpkArchive::open(file);
+    for (auto& archive : folder.archives) {
         const std::size_t archive_index = archives_.size();
         if (archive->kind() == formats::VpkKind::DirectoryIndex) {
             for (const auto& entry : archive->entries()) {
@@ -218,15 +247,14 @@ void GameFileSystem::mount(const std::filesystem::path& root, std::size_t mod, b
         archives_.push_back(std::move(archive));
     }
 
-    for (const auto& file : loose) {
-        std::string path = formats::normalize_game_path(std::filesystem::relative(file, root).generic_string());
+    for (auto& [path, file] : folder.loose) {
         if (hide_user_files && (path.starts_with("save/") || path == "cfg/config.cfg")) {
             continue;
         }
         if (mod != kGame && path == kModManifest) {
             continue;
         }
-        place(path, Resolved{npos, 0, file});
+        place(path, Resolved{npos, 0, std::move(file)});
     }
 }
 

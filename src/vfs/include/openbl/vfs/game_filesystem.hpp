@@ -136,7 +136,8 @@ private:
     static constexpr std::size_t npos = static_cast<std::size_t>(-1);
 
     const Resolved* resolve(std::string_view path) const;
-    void mount(const std::filesystem::path& root, std::size_t mod, bool hide_user_files);
+    struct Folder;
+    void mount(Folder folder, std::size_t mod, bool hide_user_files);
     std::optional<std::vector<std::byte>> read(const Resolved& file) const;
     std::size_t played_mod() const; // Its index; there is a mod.
     void apply_patches();

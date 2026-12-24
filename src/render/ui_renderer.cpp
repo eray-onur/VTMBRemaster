@@ -437,18 +437,12 @@ void UiRenderer::load_font(std::unique_ptr<UiFont>& slot, std::string_view face_
 
 namespace {
 
-// Glyph advance: its left bearing (the glyph record's 17th byte, signed: a
-// glyph that overhangs to the left, as Vamp_Small's y, has -1), its pixel
-// width and one pixel; spaces are a third of the line (the font files map
-// them to a placeholder glyph). Fitted to nine lines of the original's
-// dialogue at 1280x720 (all within 4 pixels; docs/formats/fonts.md).
+// Glyph advance: the glyph's A, B and C widths, as Windows' fonts have them
+// (vguimatsurface.dll 0x100166b0): its left bearing, its pixel width and its
+// right bearing. A space is its placeholder glyph's (docs/formats/fonts.md).
 float advance(const UiFont& font, const formats::FntFile& fnt, unsigned char c) {
-    if (c == ' ') {
-        return std::round(font.line_height() / 3.0f);
-    }
     const formats::FntGlyph* g = fnt.glyph_for(c);
-    const auto bearing = static_cast<std::int8_t>(g ? g->unknown[16] : 0);
-    return g ? (static_cast<float>(bearing) + static_cast<float>(g->width) + 1.0f) * font.scale() : 0.0f;
+    return g ? static_cast<float>(g->left_bearing() + g->width + g->right_bearing()) * font.scale() : 0.0f;
 }
 
 } // namespace
@@ -465,7 +459,8 @@ float UiRenderer::text(const UiFont& font, float x, float y, std::string_view te
             const float s = font.scale();
             const float h = std::round((g->uv[3] - g->uv[1]) * static_cast<float>(page.height) * s);
             push(font.pages_[static_cast<std::size_t>(g->page)], Blend::Alpha,
-                 {pen, baseline + std::round(static_cast<float>(g->y_offset) * s), static_cast<float>(g->width) * s, h},
+                 {pen + std::round(static_cast<float>(g->left_bearing()) * s),
+                  baseline + std::round(static_cast<float>(g->y_offset) * s), static_cast<float>(g->width) * s, h},
                  {g->uv[0], g->uv[1], g->uv[2] - g->uv[0], g->uv[3] - g->uv[1]}, color);
         }
         pen += advance(font, font.fnt_, c);

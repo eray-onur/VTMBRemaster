@@ -54,6 +54,9 @@ struct SessionOptions {
     // Called for each map's world when it is first created, before it
     // starts (to trace its I/O, for example).
     std::function<void(sim::World&)> on_new_world;
+    // Called as a level change is about to load or enter a map it can (the
+    // loading screen), the world still the one being left.
+    std::function<void()> on_level_change;
 };
 
 class Session {

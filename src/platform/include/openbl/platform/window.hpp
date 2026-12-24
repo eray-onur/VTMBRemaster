@@ -146,6 +146,10 @@ public:
 
     // Processes pending events. Returns false once the user asked to quit.
     bool poll_events();
+    // Takes what the system has for the window without looking at it: the
+    // next poll_events() does. For a long load, so that the system does not
+    // take the program for hung.
+    void pump_events();
 
     const Input& input() const { return input_; }
     std::pair<std::uint32_t, std::uint32_t> framebuffer_size() const;

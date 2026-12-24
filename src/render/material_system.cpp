@@ -1,6 +1,7 @@
 #include "openbl/render/material_system.hpp"
 
 #include "openbl/core/jobs.hpp"
+#include "openbl/core/load_progress.hpp"
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/image_decode.hpp"
 #include "openbl/formats/path.hpp"
@@ -10,6 +11,7 @@
 #include "openbl/render/texture_upload.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -289,7 +291,9 @@ void MaterialSystem::prefetch(const std::vector<std::string>& names) {
     // Read, and decoded for the device (upload_vtf's first step).
     std::vector<std::optional<std::optional<formats::VtfTexture>>> vtfs(paths.size());
     std::vector<std::optional<PreparedTexture>> prepared(paths.size());
+    std::atomic<std::size_t> ready{0};
     core::JobPool::shared().parallel_for(paths.size(), [&](std::size_t i) {
+        core::LoadProgress::within(ready++, paths.size());
         try {
             vtfs[i].emplace(load_vtf(assets_, paths[i]));
             if (*vtfs[i]) {

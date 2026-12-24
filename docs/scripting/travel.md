@@ -1,6 +1,6 @@
 # Travel
 
-Going between Los Angeles' hubs: the cab driver's world map, the sewers' map, and the loading screen as a level loads. Code: `openbl/game/travel.hpp` (the destinations, the tips), `ui::TravelMap`, `ui::LoadingScreen`, `World::request_map_screen` and `World::map_transition`; tests: `tests/test_session.cpp` ("Travel: ...").
+Going between Los Angeles' hubs: the cab driver's world map, the sewers' map, and the loading screen as a level loads. Code: `openbl/game/travel.hpp` (the destinations, the tips), `ui::TravelMap`, `ui::LoadingScreen`, `World::request_map_screen` and `World::map_transition`; tests: `tests/test_session.cpp` ("Travel: ..."), `tests/test_load_progress.cpp`.
 
 ## The maps
 
@@ -29,4 +29,21 @@ A level change to `taxi` or `sewer_map` itself (one of those triggers used as a 
 
 ## The loading screen
 
-As a level changes, the server sends `vloadtips "<map>" <G.Story_State> ...` (`0x101c79dd`), and `client.dll`'s `CLoadingDiscPanel` (`0x101670d0`) shows `interface/TipInfoScreen/Background_Default`, a tip in its frame and the loading bar (`LoadingBar_Empty`, `LoadingBar_Full`). The tips are `vdata/system/loadingtips.txt`'s (299): each a `Type` (`Game`, how to play, or `World`, the setting), the `StoryState` it shows at, a `Size` and optionally a `CharTemplate` (`Player_Brujah`); one fitting the story state and the player's clan is picked at random. If no tip fits the story state, the client asks again for state 0 (`0x10151c9e`). Without a `vloadtips`, as at New Game's `map sp_genesisdevice_1`, the panel picks for story state −6 and no clan (`0x101674b2`): the one tip of that state, "The World of Darkness…". OpenBL frames `Game` tips in `Overlay_Tip` (a lightbulb) and `World` ones in `Overlay_Info`, the text in the frame's panel, Small tips in a larger hand than Large ones; these places and sizes are OpenBL's, from the art, not measured against the original. It shows for one frame before the next map loads (the load is not spread over frames), the bar half full.
+As a level changes, the server sends `vloadtips "<map>" <G.Story_State> ...` (`0x101c79dd`), and `client.dll`'s `CLoadingDiscPanel` (`0x101670d0`) shows `interface/TipInfoScreen/Background_Default`, a tip in its frame and the loading bar (`LoadingBar_Empty`, `LoadingBar_Full`). The tips are `vdata/system/loadingtips.txt`'s (299): each a `Type` (`Game`, how to play, or `World`, the setting), the `StoryState` it shows at, a `Size` and optionally a `CharTemplate` (`Player_Brujah`); one fitting the story state and the player's clan is picked at random. If no tip fits the story state, the client asks again for state 0 (`0x10151c9e`). Without a `vloadtips`, as at New Game's `map sp_genesisdevice_1` or a save's load, the panel picks for story state −6 and no clan (`0x101674b2`): the one tip of that state, "The World of Darkness…".
+
+The panel's layout (its constructor and its paint, `0x10167460`), for a screen 1024 by 768 and stretched over the window's width and height:
+
+| What | Where |
+|---|---|
+| `Background_Default`, then `Overlay_Tip` (a `Game` tip) or `Overlay_Info` (a `World` one) | the whole screen, each the whole texture |
+| The tip | in a rich text box at 217, 191, 595 by 323: from its top left, 3 pixels in and 2 down, its line breaks kept, a row the font's height and one pixel; `BaseText` (216 222 211). A `Game` tip in `Dlg_Base`, a `World` one in `PercolatorSmall`: the font goes by the `Type`, not the `Size` |
+| `LoadingBar_Empty` | from 152 to 869 across, at 650, the same columns of its texture |
+| `LoadingBar_Full` | from 190 on, 640 wide when full, cut at the progress |
+
+As the load ends the panel stays a second, then fades out over two, the game running under it (`0x101679c0`). OpenBL draws all this in the same places, with two differences: the bar's height grows with a screen taller than 768 (the original keeps the texture's 64 rows, a thread on a large screen), and the fade starts at once and takes one second. New Game's gives way to the creation's first question with no fade, as in footage.
+
+### The bar
+
+OpenBL's bar follows the load itself (`core::LoadProgress`): New Game, `map`, a save and a level change all say which stage they are at, and each stage has the share of the bar that its time takes. The screen is drawn from inside the load, at most thirty times a second, so the bar moves while the map's textures are read, not only between stages. The program prints each load's stages (`load: 1.04 s: session 0.12, map 0.08, ...`), which is what the shares were set from.
+
+`--loading-screenshot FILE[,PROGRESS]` writes the screen once the bar has got that far (half by default). Other capture runs show no loading screen.

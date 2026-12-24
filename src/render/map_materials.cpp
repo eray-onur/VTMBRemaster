@@ -49,15 +49,12 @@ std::vector<std::string> map_material_names(const AssetSource& assets, const for
         }
     }
 
-    // The models they take their animations from ($includemodel), a few
-    // levels deep, for CharacterRenderer's sequences: each parsed by the
+    // The models they take their animations from ($includemodel), however
+    // deep, for CharacterRenderer's sequences: each parsed by the
     // first thread to come to it.
     std::mutex claimed_mutex;
     std::unordered_set<std::string> claimed(models.begin(), models.end());
-    const std::function<void(const formats::MdlFile&, int)> parse_includes = [&](const formats::MdlFile& mdl, int depth) {
-        if (depth >= 3) {
-            return;
-        }
+    const std::function<void(const formats::MdlFile&)> parse_includes = [&](const formats::MdlFile& mdl) {
         for (const std::string& include : mdl.include_models) {
             std::string path = formats::normalize_game_path(include);
             {
@@ -67,7 +64,7 @@ std::vector<std::string> map_material_names(const AssetSource& assets, const for
                 }
             }
             if (const auto file = assets.model(path)) {
-                parse_includes(*file, depth + 1);
+                parse_includes(*file);
             }
         }
     };
@@ -79,7 +76,7 @@ std::vector<std::string> map_material_names(const AssetSource& assets, const for
         if (!mdl) {
             return;
         }
-        parse_includes(*mdl, 0);
+        parse_includes(*mdl);
         for (std::size_t f = 0; f < mdl->skin_families.size(); ++f) {
             for (std::size_t m = 0; m < mdl->skin_families[f].size(); ++m) {
                 const std::int32_t t = mdl->texture_for(static_cast<std::int32_t>(m), f);

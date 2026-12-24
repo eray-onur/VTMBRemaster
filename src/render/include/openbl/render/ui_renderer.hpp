@@ -71,6 +71,7 @@ public:
     // Everything drawn from now on (until the next begin) at this opacity,
     // 0..1: fades.
     void set_opacity(float opacity) { opacity_ = opacity; }
+    float opacity() const { return opacity_; }
     float width() const { return width_; }
     float height() const { return height_; }
 

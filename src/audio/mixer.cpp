@@ -42,6 +42,28 @@ namespace {
 constexpr float kEarsRearMuffle = 1.4f;
 } // namespace
 
+HeldDevice::HeldDevice() : audio_(SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+    if (audio_) {
+        opening_ = std::thread([this] { device_ = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, nullptr); });
+    }
+}
+
+HeldDevice::~HeldDevice() {
+    wait();
+    if (device_) {
+        SDL_CloseAudioDevice(device_);
+    }
+    if (audio_) {
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
+    }
+}
+
+void HeldDevice::wait() {
+    if (opening_.joinable()) {
+        opening_.join();
+    }
+}
+
 Mixer::Mixer(bool device_wanted) {
     if (!device_wanted) {
         silent_device_ = true;

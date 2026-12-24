@@ -19,8 +19,10 @@ UI fonts are pre-rendered bitmap fonts in `materials/fonts/`, one file per face,
 
 | Offset | Field |
 |---|---|
-| 0 | 18 bytes of small per-glyph values; not decoded (perhaps per-row extents) |
-| 18 | `u16`, 0–255; not decoded |
+| 0 | 16 bytes of small per-glyph values; not decoded (perhaps 8 rows of left and 8 of right extents) |
+| 16 | `i8` left bearing: Windows' A width |
+| 17 | `u8` the width without the bearings (the pixel width except for glyphs that overhang) |
+| 18 | `i8` right bearing: Windows' C width; then a zero byte |
 | 20 | `i16` vertical offset of the glyph's top from the baseline (negative = above) |
 | 22 | `i16` its bottom (3 for descenders such as `g`, −8 for an apostrophe): with the top, the glyph's height on its page |
 | 24 | `i16` page index |
@@ -29,10 +31,10 @@ UI fonts are pre-rendered bitmap fonts in `materials/fonts/`, one file per face,
 
 **Page names.** The names stored after the page sizes are unreliable: a two-page font stores `…-page1` followed by a garbled `…-page2`. The page textures that exist always follow the `<font>-page<N>` pattern, which is evidently how the engine finds them. All 141 fonts have every page.
 
-**Header.** In `vamp_dialog_base_15_900_000` the five values are 5, 12, 2, 12, 15: the last is the font's height (the scheme's `tall`), the second its ascent. The 18 glyph bytes before the `u16` look like 8 rows of left extents and 8 of right extents, then the left bearing (byte 16, signed: `Vamp_Small`'s `y` overhangs to the left, −1) and the advance without it (byte 17, the pixel width except for glyphs that overhang, such as `y`). The space maps to a placeholder glyph (the same as `.`).
+**Header.** In `vamp_dialog_base_15_900_000` the five values are 5, 12, 2, 12, 15: the last is the font's height (the scheme's `tall`), the second its ascent. The space maps to a placeholder glyph (the same as `.`).
 
 **Which font the UI uses** is decided by the UI scheme ([UI.md](../UI.md#drawing)).
 
-**Spacing,** fitted to nine lines of the original's dialogue at 1280×720 (`Vamp_Dialog_Base` 18): a glyph is drawn at the pen, and the pen moves on by its left bearing, its pixel width and one pixel; a space moves it by a third of the line height (6 pixels). Every line's width comes out within 4 pixels, and the text overlaid on the footage matches letter for letter.
+**Spacing.** A glyph is drawn its left bearing past the pen, and the pen moves on by the left bearing, the pixel width and the right bearing, all three from the glyph's record (`vguimatsurface.dll` `0x100166b0`, `GetCharABCwide`). A space moves it by its placeholder glyph's three (6 pixels in `Vamp_Dialog_Base` 18, 5 in `Vamp_MainFont` 20). The loading screen's text laid over footage at 1280×720 matches letter for letter, as nine lines of dialogue did. OpenBL first took one pixel for the right bearing, fitted to the dialogue, whose glyphs mostly have 1; faces with 0 or −1, `Vamp_MainFont` above all, came out a tenth too wide.
 
 **Sizes past the files** (OpenBL's). The UI asks for a face at a size scaled with the screen's height (the character sheet's Tahoma is 16 at 720 lines), and takes the file of that size, or the nearest within 4. The files stop at a face's largest: Tahoma's is 28, which a screen of about 1440 lines already passes. Beyond 4 off, OpenBL takes the nearest file there is and draws its glyphs, spacing and metrics scaled up to the size asked for. Before, such text was not drawn at all; on a tall window the character sheet showed its clan and gender boxes empty. A size within 4 is drawn from its file as it is, pixel for pixel. Code: `UiRenderer::face`, `UiFont::scale`.

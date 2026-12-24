@@ -34,8 +34,9 @@ std::vector<std::byte> build_font() {
     put(map, 256);
     for (int g = 0; g < 2; ++g) {
         std::uint8_t unknown[18] = {};
+        unknown[16] = 1;
         put(unknown, 18);
-        i16(0);
+        i16(0x00ff); // Its low byte -1.
         i16(-5);
         i16(1);
         i16(0); // page
@@ -61,6 +62,8 @@ TEST_CASE("FNT bitmap fonts") {
     CHECK(a->width == 5);
     CHECK(a->y_offset == -5);
     CHECK(a->page == 0);
+    CHECK(a->left_bearing() == 1);
+    CHECK(a->right_bearing() == -1);
     REQUIRE(font.pages.size() == 1);
     CHECK(font.pages[0].width == 128);
 

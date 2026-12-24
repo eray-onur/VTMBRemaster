@@ -16,11 +16,30 @@
 #include <memory>
 #include <mutex>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 struct SDL_AudioStream;
 
 namespace openbl::audio {
+
+// The default playback device held open: opening one takes a third of a
+// second, and a Mixer made while it is held opens it at once. Opened on a
+// thread of its own, so that the program starts meanwhile.
+class HeldDevice {
+public:
+    HeldDevice();
+    ~HeldDevice();
+    HeldDevice(const HeldDevice&) = delete;
+    HeldDevice& operator=(const HeldDevice&) = delete;
+    // Returns once it is open (or could not be).
+    void wait();
+
+private:
+    bool audio_ = false;
+    std::uint32_t device_ = 0;
+    std::thread opening_;
+};
 
 class Mixer {
 public:

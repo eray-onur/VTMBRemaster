@@ -1,3 +1,4 @@
+#include "openbl/core/load_progress.hpp"
 #include "openbl/game/map_fixes.hpp"
 #include "openbl/game/saves.hpp"
 #include "openbl/game/session.hpp"
@@ -41,6 +42,7 @@ std::string map_name(std::string_view name) {
 
 Session::Session(const vfs::GameFileSystem& files, SessionOptions options)
     : files_(files), options_(std::move(options)), rules_(sim::Rules::load(files)) {
+    core::LoadProgress::within(1, 3);
     // Checks the clan now rather than at the first map.
     (void)sim::Character::from_template(rules_, "Player_" + options_.clan, options_.female ? 0 : 1);
     scripts_ = std::make_unique<script::PythonHost>(script::read_from(files_), options_.output,
@@ -62,6 +64,8 @@ Session::Map* Session::find(std::string_view name) {
 }
 
 Session::Map& Session::load(std::string_view name) {
+    using Stage = core::LoadProgress::Stage;
+    core::LoadProgress::enter(Stage::Map);
     const std::string path = "maps/" + map_name(name) + ".bsp";
     const auto data = files_.read(path);
     if (!data) {
@@ -70,11 +74,14 @@ Session::Map& Session::load(std::string_view name) {
     auto map = std::make_unique<Map>();
     map->name = path.substr(5, path.size() - 9);
     map->bsp = std::make_unique<formats::BspFile>(formats::parse_bsp(*data));
+    core::LoadProgress::within(1, 2);
     // The original's slips in the map that change play (docs/ORIGINAL_ISSUES.md).
     apply_map_fixes(map->name, *map->bsp);
     map->world = std::make_unique<sim::World>(*map->bsp, scripts_.get());
     map->world->set_rules(&rules_);
+    core::LoadProgress::enter(Stage::Collision);
     map->world->load_prop_collision(files_);
+    core::LoadProgress::enter(Stage::Start);
     map->world->set_files(&files_);
     if (options_.on_new_world) {
         options_.on_new_world(*map->world);
@@ -848,7 +855,9 @@ std::array<float, 2> Session::load_game(std::string_view text) {
     // Each map as it was: built and started as a loaded game (each bound to
     // the scripts while it starts), then given its state.
     Map* now = nullptr;
+    std::size_t index = 0;
     for (const formats::KvNode& saved : maps->children) {
+        core::LoadProgress::map_of(index++, maps->children.size());
         if (!saved.is_block) {
             continue;
         }
@@ -1213,6 +1222,9 @@ bool Session::change_level() {
                                                                    options_.female ? 0 : 1);
     Map* to = find(change->map);
     const bool fresh = !to;
+    if (options_.on_level_change && (to || files_.exists("maps/" + map_name(change->map) + ".bsp"))) {
+        options_.on_level_change();
+    }
     if (fresh) {
         try {
             to = &load(change->map);

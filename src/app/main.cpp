@@ -9,6 +9,7 @@
 
 #include <random>
 
+#include "openbl/core/load_progress.hpp"
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/visibility.hpp"
 #include "openbl/formats/image_write.hpp"
@@ -193,7 +194,7 @@ namespace {
 
 constexpr const char* kUsage =
     "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off]\n"
-    "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS | --drive FILE] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
+    "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--loading-screenshot out.png[,PROGRESS]] [--screenshot out.png [--frames N | --capture-at SECONDS | --drive FILE] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
 
@@ -326,6 +327,10 @@ struct Options {
     bool prop_fade = true; // --no-prop-fade: static props never fade with distance.
     bool characters = true;
     std::optional<std::filesystem::path> screenshot;
+    // The loading screen once its bar has reached this much (the last load's
+    // to do so); a capture run otherwise shows none.
+    std::optional<std::filesystem::path> loading_screenshot;
+    float loading_shot_at = 0.5f;
     std::optional<std::filesystem::path> record_audio; // The mix, as raw 32-bit floats, 44.1 kHz stereo.
     std::optional<std::filesystem::path> shots;     // Shot list: "name x y z pitch yaw" per line.
     std::filesystem::path shots_dir = ".";
@@ -595,6 +600,11 @@ Options parse_args(const std::vector<std::string>& argv) {
             o.characters = false;
         } else if (a == "--screenshot") {
             o.screenshot = next();
+        } else if (a == "--loading-screenshot") {
+            const std::string value = next();
+            const auto comma = value.rfind(',');
+            o.loading_screenshot = value.substr(0, comma);
+            o.loading_shot_at = comma == std::string::npos ? 0.5f : static_cast<float>(std::atof(value.c_str() + comma + 1));
         } else if (a == "--record-audio") {
             o.record_audio = next();
         } else if (a == "--shots") {
@@ -1292,6 +1302,7 @@ public:
         session_.set_walk_ups(true); // NPCs walk up to talk: this scene walks them.
         const std::string path = "maps/" + session.map() + ".bsp";
         const auto start = std::chrono::steady_clock::now();
+        core::LoadProgress::enter(core::LoadProgress::Stage::Read);
         // The map's buffers and textures are waited for together, at the end.
         std::optional<rhi::UploadBatch> uploads(std::in_place, device);
         light_styles_.emplace(bsp_);
@@ -1308,6 +1319,7 @@ public:
         }
         // What the renderers below load, read on every thread first.
         materials_->prefetch(render::map_material_names(*assets_, bsp_));
+        core::LoadProgress::enter(core::LoadProgress::Stage::World);
         world_ = std::make_unique<render::WorldRenderer>(device, *materials_, bsp_, options.shown);
         world_fog_ = render::Fog::from_entity(bsp_.entities.at(0));
         fog_allowed_ = options.fog;
@@ -1316,9 +1328,11 @@ public:
         settings_.envmaps = options.envmaps;
         settings_.bumpmaps = options.bumpmaps;
         bump_option_ = options.bumpmaps;
+        core::LoadProgress::enter(core::LoadProgress::Stage::Props);
         if (options.props) {
             props_ = std::make_unique<render::PropRenderer>(device, *materials_, *assets_, bsp_, options.shown);
         }
+        core::LoadProgress::enter(core::LoadProgress::Stage::Characters);
         if (options.characters) {
             characters_ = std::make_unique<render::CharacterRenderer>(device, *materials_, *assets_, bsp_, options.characters_options);
             if (props_) {
@@ -1330,6 +1344,7 @@ public:
                       << c.with_cloth << " with cloth, " << c.with_envmap << " with envmaps, "
                       << c.styled_lighting << " lit by styled lights\n";
         }
+        core::LoadProgress::enter(core::LoadProgress::Stage::Effects);
         particles_ = std::make_unique<render::ParticleRenderer>(device, *assets_, bsp_, options.shown);
         // Particles' blood stains (vdecal) on the world, staying until the
         // map is loaded again as its other decals do.
@@ -1415,6 +1430,7 @@ public:
                       << " world lights; " << p.decals << " decals on props, " << p.unplaced_decals
                       << " decals placed nowhere\n";
         }
+        core::LoadProgress::enter(core::LoadProgress::Stage::People);
         // The local server: the map's entities and their I/O. The renderers
         // draw what it reports (hidden entities, switchable light styles).
         // The game session runs the map, with its scripts and the player.
@@ -1690,6 +1706,7 @@ public:
         }
         std::cout << "simulation: " << st.entities << " entities (" << generic << " of "
                   << st.generic_classes.size() << " classes without behaviour yet), " << st.outputs << " outputs\n";
+        core::LoadProgress::enter(core::LoadProgress::Stage::Send);
         materials_->end_prefetch();
         uploads.reset();
         std::cout << "loaded in " << std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count()
@@ -14171,11 +14188,12 @@ std::vector<std::string> lasting_arguments(const std::vector<std::string>& given
     return out;
 }
 
-// The window and the renderer's device: made once, and kept as the mods
-// change.
+// The window, the renderer's device and the sound's: made once, and kept as
+// the mods change.
 struct Display {
     std::unique_ptr<platform::Window> window;
     std::unique_ptr<rhi::Device> device; // Gone before its window.
+    std::unique_ptr<audio::HeldDevice> audio;
 };
 
 // One run: the game with one set of mods, from the mounting of its files to
@@ -14201,6 +14219,9 @@ int run(const Options& given, Display& kept, Run& state) {
         kept.window = std::make_unique<platform::Window>(platform::WindowDesc{"VTMBRemastered", options.width, options.height});
     }
     platform::Window& window = *kept.window;
+    if (!kept.audio) {
+        kept.audio = std::make_unique<audio::HeldDevice>(); // Open by the time the mixer wants it.
+    }
     window.set_relative_mouse(false);
     window.hold_text_input(false);
     window.set_text_input(false);
@@ -14271,7 +14292,10 @@ int run(const Options& given, Display& kept, Run& state) {
                 state.playing.insert(state.playing.end(), {"--mod-set", *options.mod_set});
             }
             state.playing.push_back("--remember-mods");
+            const auto mounting = std::chrono::steady_clock::now();
             gfs = std::make_unique<vfs::GameFileSystem>(*options.game_dir, folders);
+            std::cout << "files found in "
+                      << std::chrono::duration<float>(std::chrono::steady_clock::now() - mounting).count() << " s\n";
             for (const vfs::ModInfo& mod : gfs->mods()) {
                 std::cout << "mod: " << mod.name << (mod.version.empty() ? "" : " " + mod.version) << " ("
                           << mod.dir.string() << ")\n";
@@ -14341,6 +14365,7 @@ int run(const Options& given, Display& kept, Run& state) {
         std::size_t sheet_click = 0; // The next of --sheet-clicks.
         std::unique_ptr<ui::Inventory> inventory; // I.
         bool inventory_open = options.inventory;
+        kept.audio->wait();
         audio::Mixer mixer;
         // --record-audio: the whole run's mix, written as it ends.
         struct Recording {
@@ -14471,8 +14496,7 @@ int run(const Options& given, Display& kept, Run& state) {
         bool sign_any_press = false;
         bool sign_paused = false;
         // Travel (docs/scripting/travel.md): the cab's and the sewers' maps,
-        // and the loading screen shown as a level loads (drawn for a frame,
-        // then the next map is loaded).
+        // and the loading screen shown as a level loads.
         std::unique_ptr<ui::TravelMap> travel_map;
         std::unique_ptr<ui::InfoWindow> info_window; // game_text's DisplayWindow.
         std::unique_ptr<ui::HudText> hud_text;       // game_text's Display.
@@ -14561,8 +14585,10 @@ int run(const Options& given, Display& kept, Run& state) {
         std::unique_ptr<ui::LoadingScreen> loading_screen;
         std::vector<game::LoadingTip> loading_tips;
         std::mt19937 tip_rng(std::random_device{}());
-        bool loading_shown = false;
-        int new_game_frames = 0; // New Game's loading screen: frames left before the map loads.
+        // The load under way, which draws the loading screen as it goes
+        // (docs/scripting/travel.md#the-loading-screen).
+        std::optional<core::LoadProgress> loading;
+        bool loading_shot = false;
         bool death_shown = false;
         double wall_clock = 0.0; // Seconds, for the sign's MinShowTime.
         auto player_dead = [&]() {
@@ -14789,6 +14815,67 @@ int run(const Options& given, Display& kept, Run& state) {
         std::map<std::string, std::string> key_releases;
         std::set<std::string> polled_commands; // Those the game reads from its keys itself.
         // The game ends: its scene and session gone.
+        // The loading screen at `progress`, as a frame of its own: the program
+        // is inside the load, on its main thread.
+        auto show_loading = [&](float progress) {
+            render_thread.join(); // The frame before, which draws with the same things.
+            window.pump_events();
+            if (window.minimized()) {
+                return;
+            }
+            loading_screen->set_progress(progress);
+            const bool shot = options.loading_screenshot && !loading_shot && progress >= options.loading_shot_at;
+            if (shot) {
+                device->request_capture();
+            }
+            rhi::FrameDesc frame;
+            frame.clear_color[0] = frame.clear_color[1] = frame.clear_color[2] = 0.0f;
+            rhi::CommandList* cmd = device->begin_frame(frame);
+            if (!cmd) {
+                return;
+            }
+            ui_renderer->begin(device->frame_width(), device->frame_height(), 0.0);
+            loading_screen->draw();
+            ui_renderer->draw(*cmd);
+            device->end_frame();
+            if (shot) {
+                loading_shot = true;
+                if (const auto image = device->take_capture()) {
+                    formats::write_png(*options.loading_screenshot, image->rgba, image->width, image->height);
+                }
+            }
+        };
+        // A load begins: the screen with a tip for the story so far and the
+        // player's clan. Only a level change comes with a story state (the
+        // server's vloadtips, 0x101c79dd); for the others client.dll's panel
+        // picks its own tip, for story state -6 and no clan (0x101674b2): the
+        // one tip of that state, "The World of Darkness...".
+        auto begin_loading = [&](int story = -6, const std::string& clan = "") {
+            loading.reset();
+            loading_shot = false;
+            const bool shown = loading_screen && (options.loading_screenshot || !(options.screenshot || options.shots));
+            if (shown) {
+                loading_screen->open(game::pick_loading_tip(loading_tips, story, clan, tip_rng));
+                show_loading(0.0f); // Its art read before the load's own.
+            }
+            loading.emplace(shown ? std::function<void(float)>(show_loading) : nullptr);
+            core::LoadProgress::enter(core::LoadProgress::Stage::Session);
+        };
+        auto end_loading = [&](bool loaded) {
+            if (!loading) {
+                return;
+            }
+            if (loaded) {
+                loading->finish();
+                std::cout << "load: " << loading->times() << "\n";
+                if (loading_screen) {
+                    loading_screen->fade_out();
+                }
+            } else if (loading_screen) {
+                loading_screen->close();
+            }
+            loading.reset();
+        };
         auto end_game = [&]() {
             render_thread.join();
             scene.reset();
@@ -14817,6 +14904,14 @@ int run(const Options& given, Display& kept, Run& state) {
             };
             // The physics stepped a frame at a time, as the original's.
             session_options.on_new_world = [](sim::World& w) { w.physics().set_frame_limited(true); };
+            session_options.on_level_change = [&]() {
+                int story = 0;
+                if (const auto v = session->scripts().eval("G.Story_State")) {
+                    story = std::atoi(v->c_str());
+                }
+                const sim::Player* p = session->world().player();
+                begin_loading(story, p && p->character() ? p->character()->clan_template() : "");
+            };
             session = std::make_unique<game::Session>(*gfs, session_options);
             console.each_cvar([&](const std::string& name, const std::string& value) {
                 session->scripts().set_cvar(name, value);
@@ -14845,9 +14940,16 @@ int run(const Options& given, Display& kept, Run& state) {
             window.set_title("VTMBRemastered - " + session->map() + " - " + info.adapter);
         };
         auto start_map = [&](const std::string& name) {
-            new_session();
-            session->start(name);
-            begin_map(false);
+            begin_loading();
+            try {
+                new_session();
+                session->start(name);
+                begin_map(false);
+            } catch (...) {
+                end_loading(false);
+                throw;
+            }
+            end_loading(true);
             last_save.reset();
         };
         auto load_game = [&](const std::filesystem::path& path) {
@@ -14857,12 +14959,20 @@ int run(const Options& given, Display& kept, Run& state) {
                 throw std::runtime_error("cannot read " + path.string());
             }
             std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-            new_session();
             // OpenBL's own saves are text starting with their root's name.
             const std::string_view text(bytes.data(), bytes.size());
             const bool own = text.substr(0, 12) == "\"OpenBLSave\"";
-            const auto view = own ? session->load_game(text) : session->load_save(std::as_bytes(std::span(bytes)));
-            begin_map(true);
+            std::array<float, 2> view{};
+            begin_loading();
+            try {
+                new_session();
+                view = own ? session->load_game(text) : session->load_save(std::as_bytes(std::span(bytes)));
+                begin_map(true);
+            } catch (...) {
+                end_loading(false);
+                throw;
+            }
+            end_loading(true);
             camera.pitch = -view[0]; // Saves keep Source's pitch, down positive.
             camera.yaw = view[1];
             last_save = path;
@@ -14944,19 +15054,6 @@ int run(const Options& given, Display& kept, Run& state) {
                 }
             }
             menu_open = false;
-        };
-        // New Game from the menu: the loading screen first. No vloadtips
-        // comes with "map sp_genesisdevice_1", so client.dll's panel picks
-        // its own tip, for story state -6 and no clan (0x101674b2): the one
-        // tip of that state, "The World of Darkness...", as footage shows.
-        auto begin_new_game = [&]() {
-            if (!loading_screen) {
-                start_creation();
-                return;
-            }
-            loading_screen->open(game::pick_loading_tip(loading_tips, -6, "", tip_rng));
-            loading_screen->set_progress(0.5f);
-            new_game_frames = 2;
         };
         // What an answer decided: a clan (the sheet then shows it, its points
         // spent as the wizard spends them), or, at the end, the sheet as it is.
@@ -16331,9 +16428,9 @@ int run(const Options& given, Display& kept, Run& state) {
                     case B::NewGame:
                         if (session) {
                             ask("GameUI_ConfirmProgress", "Are you sure?\nAll progress since last save will be lost!",
-                                [&]() { begin_new_game(); });
+                                [&]() { start_creation(); });
                         } else {
-                            begin_new_game();
+                            start_creation();
                         }
                         break;
                     case B::Reload:
@@ -17040,34 +17137,13 @@ int run(const Options& given, Display& kept, Run& state) {
             if (!typing && input.pressed(platform::Key::V)) {
                 scene->set_walking(!scene->walking(), camera);
             }
-            if (new_game_frames > 0 && --new_game_frames == 0) {
-                loading_screen->close();
-                start_creation();
-            }
-            if (scene->map_changed() && loading_screen && !loading_shown) {
-                // A level change: first a frame of the loading screen, a tip
-                // for the story so far and the player's clan.
-                loading_shown = true;
-                int story = 0;
-                if (const auto v = session->scripts().eval("G.Story_State")) {
-                    story = std::atoi(v->c_str());
-                }
-                const sim::Player* p = session->world().player();
-                const std::string clan =
-                    p && p->character() ? p->character()->clan_template() : "";
-                loading_screen->open(game::pick_loading_tip(loading_tips, story, clan, tip_rng));
-                loading_screen->set_progress(0.5f);
-            } else if (scene->map_changed()) {
-                loading_shown = false;
+            if (scene->map_changed()) {
                 if (sign_window) {
                     sign_window->close();
                     sign_entity = sim::kNoEntity;
                     if (sign_paused) {
                         paused = sign_paused = false;
                     }
-                }
-                if (loading_screen) {
-                    loading_screen->close();
                 }
                 // A level change: draw the next map, the camera where the player arrived.
                 const bool walking = scene->walking();
@@ -17089,6 +17165,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 title = "VTMBRemastered - " + session->map();
                 window.set_title(title);
                 std::cout << "level change to " << session->map() << "\n";
+                end_loading(true);
             }
             // In a conversation: number keys pick a reply (1 also continues a line
             // with none), the left mouse button shows or hides the NPC's line;
@@ -17946,6 +18023,12 @@ int run(const Options& given, Display& kept, Run& state) {
                 const Profile::Scope profile("advance");
                 scene->advance(time);
             }
+            if (loading) {
+                if (scene->map_changed()) {
+                    continue; // The next map loaded: its renderers made first thing, the loading screen up.
+                }
+                end_loading(false); // A level change that failed.
+            }
             {
                 const Profile::Scope profile("render thread wait");
                 render_thread.join();
@@ -17994,8 +18077,8 @@ int run(const Options& given, Display& kept, Run& state) {
                 if (confirm_dialog) {
                     confirm_dialog->draw();
                 }
-                if (loading_screen && loading_screen->is_open()) {
-                    loading_screen->draw(); // New Game's, over the menu.
+                if (loading_screen) {
+                    loading_screen->close(); // Escape as it faded.
                 }
                 if (console_dialog && console_dialog->is_open()) {
                     console_dialog->draw(wall_clock); // Over the menu (docs/UI.md#console).
@@ -18056,6 +18139,9 @@ int run(const Options& given, Display& kept, Run& state) {
                 }
                 if (wizard) {
                     wizard_screen->draw(*wizard);
+                }
+                if (loading_screen) {
+                    loading_screen->close(); // Creation shows at once, as in the original (footage).
                 }
                 if (console_dialog && console_dialog->is_open()) {
                     console_dialog->draw(wall_clock);
@@ -18461,9 +18547,6 @@ int run(const Options& given, Display& kept, Run& state) {
                     // drawn over the view.
                     terminal_screen->draw(*terminal, hint, time, terminal_font.has_value());
                 }
-                if (loading_screen) {
-                    loading_screen->draw();
-                }
                 dialogue_box->draw(box_opacity);
                 ui_later = true;
             }
@@ -18534,6 +18617,14 @@ int run(const Options& given, Display& kept, Run& state) {
                     credits_end.reset();
                     console.submit("disconnect");
                 }
+            }
+            // The loading screen as it fades, over whatever the map starts with.
+            if (loading_screen && loading_screen->is_open() && !(menu_open && menu_scene) && !(creating && sheet)) {
+                if (!ui_later) {
+                    ui_renderer->begin(device->frame_width(), device->frame_height(), menu_clock);
+                    ui_later = true;
+                }
+                loading_screen->draw(dt);
             }
             // The console over the game (and over no HUD, as under a shot).
             if (console_dialog && console_dialog->is_open() && !(menu_open && menu_scene) && !(creating && sheet)) {

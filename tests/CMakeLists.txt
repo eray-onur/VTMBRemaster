@@ -14,6 +14,7 @@ add_executable(openbl_tests
     test_andrei_blood.cpp
     test_hengeyokai.cpp
     test_jobs.cpp
+    test_load_progress.cpp
     test_animation.cpp
     test_bik.cpp
     test_bone_chains.cpp

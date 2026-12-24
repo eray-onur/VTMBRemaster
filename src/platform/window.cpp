@@ -297,6 +297,10 @@ std::pair<std::uint32_t, std::uint32_t> Window::framebuffer_size() const {
     return {static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h)};
 }
 
+void Window::pump_events() {
+    SDL_PumpEvents();
+}
+
 bool Window::minimized() const {
     return (SDL_GetWindowFlags(window_) & SDL_WINDOW_MINIMIZED) != 0;
 }

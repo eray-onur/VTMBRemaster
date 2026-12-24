@@ -1,6 +1,6 @@
 # The game itself.
 add_executable(VTMBRemastered main.cpp camera.cpp drive.cpp render_thread.cpp)
-target_link_libraries(VTMBRemastered PRIVATE openbl::render openbl::sim openbl::script openbl::game openbl::ui openbl::audio openbl::vfs openbl::platform openbl_glm openbl_options)
+target_link_libraries(VTMBRemastered PRIVATE openbl::core openbl::render openbl::sim openbl::script openbl::game openbl::ui openbl::audio openbl::vfs openbl::platform openbl_glm openbl_options)
 if(MSVC)
     # main.cpp holds more sections than an object file takes by default.
     target_compile_options(VTMBRemastered PRIVATE /bigobj)
