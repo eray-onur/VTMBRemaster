@@ -57,4 +57,11 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
 // second); true once it faces it.
 bool npc_turn_to(sim::World& world, sim::Entity& e, float yaw, float dt, float turn_rate = 0.0f);
 
+// A big monster at its think, moving at `v`, pushes a physics prop in its way
+// aside (the Tzimisce creation's, 0x103c0160 and 0x103c05e0; the Hengeyokai's).
+// `steps_over`: not one it clears a step higher (the Hengeyokai's);
+// `except`: a prop left alone (the fish he is after).
+void npc_push_obstruction(sim::World& world, sim::EntityId id, const formats::Vec3& v, bool steps_over = false,
+                          sim::EntityId except = sim::kNoEntity);
+
 } // namespace openbl::game

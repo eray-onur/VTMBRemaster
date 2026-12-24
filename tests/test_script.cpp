@@ -387,6 +387,7 @@ TEST_CASE("Python host: scripts remodel, move and turn entities") {
 { "classname" "worldspawn" }
 { "classname" "prop_dynamic" "targetname" "bomb_prop" "model" "models/box.mdl" "origin" "1 2 3" "angles" "0 90 0" }
 { "classname" "npc_VPedestrian" "targetname" "sire" "model" "models/a.mdl" "origin" "10 0 0" "angles" "0 0 0" }
+{ "classname" "env_shake" "targetname" "quake" "amplitude" "1" "frequency" "50" }
 )");
     sim::World world(bsp, &host);
     host.bind(&world);
@@ -403,6 +404,18 @@ TEST_CASE("Python host: scripts remodel, move and turn entities") {
     CHECK(host.exec("b.SetAngles((10, 0, 0))\nb.SetOrigin((5, 5, 5))"));
     CHECK(host.eval("'%.1f %.1f %.1f' % Find('bomb_prop').GetOrigin()") == "5.0 5.0 5.0");
     CHECK(host.eval("'%.1f %.1f %.1f' % Find('bomb_prop').GetAngles()") == "10.0 0.0 0.0");
+
+    // An input beside a keyvalue spelled as it is but for its capital
+    // (env_shake's amplitude and Amplitude; 0x10195940).
+    CHECK(host.eval("Find('quake').amplitude") == "1");
+    CHECK(host.exec("Find('quake').Amplitude(4)"));
+
+    // The player's are the view's, the yaw from -180 to 180 (0x1011f427).
+    sim::Player& player = world.spawn_player();
+    player.follow(world, player.feet(), 90.0f);
+    CHECK(host.eval("'%.1f %.1f %.1f' % FindPlayer().GetAngles()") == "0.0 90.0 0.0");
+    player.follow(world, player.feet(), 270.0f);
+    CHECK(host.eval("'%.1f %.1f %.1f' % FindPlayer().GetAngles()") == "0.0 -90.0 0.0");
 
     // SetModel: the model (no files here to look in), reported once.
     CHECK(host.exec("Find('sire').SetModel('models/b.mdl')"));

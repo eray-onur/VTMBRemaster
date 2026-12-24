@@ -347,6 +347,7 @@ void add_particle_classes(EntityClasses& classes) {
     classes["env_floating_camera"] = make<EnvFloatingCamera>();
     classes["env_particle"] = make<EnvParticle>();
     classes["env_particle_hud"] = make<EnvParticle>();
+    classes["func_particle"] = make<EnvParticle>(); // CFuncParticle, on CEnvParticle (its datadesc's base).
     classes["env_spark"] = make<EnvSpark>();
     classes["env_steam"] = make<EnvSteam>();
     classes["env_steamjet"] = make<EnvSteam>();

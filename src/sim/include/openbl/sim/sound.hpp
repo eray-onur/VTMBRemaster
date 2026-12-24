@@ -107,6 +107,9 @@ bool impact_fortitude_soak(const Character& c);
 // IsBloodShield (0x10330220): its HealthBuffer (Blood Shield's) not spent,
 // or its MiscFlag Forced_BloodShield set (the Blood Guardian's, for good).
 bool impact_blood_shield(const Character& c);
+// Whether its body shows the shield (render fx 0x24): so shielded, or with
+// Fx_Bloodshield in force from anything else (a template's ClanEffect).
+bool blood_shield_look(const Character& c);
 // The particle effect a hit plays where it strikes material `material` (a
 // letter, impact_material's) with `item`: particleimpacttable.txt's (the
 // client's GetImpactParticle). Empty if the table has none for it.

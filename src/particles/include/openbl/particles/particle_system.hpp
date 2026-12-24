@@ -117,8 +117,13 @@ struct ParticleQuad {
     const std::string* sprite = nullptr; // Stable per definition, usable as a cache key.
     const std::string* normal_map = nullptr; // A refracting particle's normal map (as `sprite`), or null.
     float refract = 0;                 // Its `refract` now: how far it bends what is behind.
-    float depth_offset = 0;            // Its definition's Depth_offset (in the view only).
+    float depth_offset = 0;            // Its definition's Depth_offset (toward_eye).
 };
+
+// Where a particle at `at` is drawn: its Depth_offset nearer the eye along the
+// line between the two, so farther for a negative one, and at the same place
+// on the screen (engine.dll 0x200cff21, for any offset but 0).
+Vec3 toward_eye(const Vec3& at, const Vec3& eye, float depth_offset);
 
 // Where a particle meets the world.
 struct ParticleHit {

@@ -230,6 +230,30 @@ TEST_CASE("Entity I/O: a play-once sprite turns itself off after its frames") {
     }
 }
 
+// CFuncParticle is built on CEnvParticle: Grout's escape turns volumes of
+// fire on, Prelude's rig kills one.
+TEST_CASE("Entity I/O: a func_particle is turned on and off as an env_particle is") {
+    const auto bsp = map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "func_particle" "targetname" "escape_particle_1" "active" "0" }
+{ "classname" "func_particle" "targetname" "summon" "active" "1" }
+)");
+    World world(bsp);
+    world.start();
+    const auto* escape = dynamic_cast<const EnvParticle*>(world.entity(named(world, "escape_particle_1")));
+    const auto* summon = dynamic_cast<const EnvParticle*>(world.entity(named(world, "summon")));
+    REQUIRE(escape);
+    REQUIRE(summon);
+    CHECK_FALSE(escape->on());
+    CHECK(escape->starts() == 0);
+    CHECK((summon->on() && summon->from_start()));
+    world.queue_input("escape_particle_1", "TurnOn", "", 0, kNoEntity, kNoEntity);
+    world.queue_input("summon", "TurnOff", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.1);
+    CHECK((escape->on() && escape->starts() == 1 && !escape->from_start()));
+    CHECK_FALSE(summon->on());
+}
+
 TEST_CASE("Entity I/O: FadeGlobalWetness fades the world's wetness; SetRateScale ramps an emitter") {
     const auto bsp = map_from(R"(
 { "classname" "worldspawn" "wetness_fadein" "10.0" "wetness_fadeout" "20.0" "wetness_fadetarget" "0.0" }
@@ -299,7 +323,8 @@ TEST_CASE("Entity I/O: sm_hub_1's rain timer brings the rain and the wet streets
     world.start();
     std::vector<const EnvParticle*> rain;
     for (const EntityId id : world.find("rain_emitter")) {
-        if (const auto* e = dynamic_cast<const EnvParticle*>(world.entity(id))) {
+        if (const auto* e = dynamic_cast<const EnvParticle*>(world.entity(id));
+            e && e->classname() == "env_particle") {
             rain.push_back(e);
         }
     }

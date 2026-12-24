@@ -984,13 +984,14 @@ Character Character::from_template(const Rules& rules, std::string_view template
     const auto own = rules.clan_of_template(template_name);
     if (const auto clan = own ? own : rules.clan_number(formats::vdata_field(t.general, "Clan"))) {
         c.set("Clan", *clan);
-        // The clan's trait effects ("Clan (Nosferatu)": Appearance capped,
-        // more blood from rats; "Clan (Ventrue)": none from rats; the
-        // Tremere's physical caps, the Malkavian's Inspection).
-        const std::string group = rules.clan_effect(*clan);
-        if (rules.trait_effect(group)) {
-            c.add_effect(group);
-        }
+    }
+    // The template's own ClanEffect (0x101d4566: "Clan (Nosferatu)":
+    // Appearance capped, more blood from rats; "Clan (Ventrue)": none from
+    // rats; the Tremere's physical caps, the Malkavian's Inspection), its
+    // clan whatever it is: the shipped NPCs have none, the Blood Guardians
+    // of Bloodlines Prelude I the shield's look.
+    if (const std::string group(formats::vdata_field(t.general, "ClanEffect")); rules.trait_effect(group)) {
+        c.add_effect(group);
     }
     c.set("Gender", gender);
     if (const std::string_view k = formats::vdata_field(t.general, "Kindred"); !k.empty()) {

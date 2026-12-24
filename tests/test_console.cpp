@@ -92,6 +92,15 @@ TEST_CASE("console aliases run their commands and guard against loops") {
     c.execute("alias twice \"bump; bump\"");
     c.execute("twice");
     CHECK(runs == 2);
+    // One named as a command stands before it (Cmd_ExecuteString, 0x2002ea18).
+    CHECK(!c.aliased("+feed"));
+    int feeds = 0;
+    c.add_command("+feed", "", [&](const Console::Args&) { ++feeds; });
+    c.execute("alias +feed bump");
+    CHECK(c.aliased("+FEED"));
+    c.execute("+feed");
+    CHECK(runs == 3);
+    CHECK(feeds == 0);
     c.execute("alias loop loop");
     c.execute("loop"); // Stops, printing why.
     CHECK(texts(c).back().find("nested too deep") != std::string::npos);

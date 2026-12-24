@@ -3,6 +3,8 @@
 // env_particle switched by the map's scripts (docs/PARTICLES.md#scripted-effects):
 // vampire.dll's CEnvParticle (datadesc 0x105669d4). The server keeps whether
 // it is on and when it was last turned on; the client starts the effect.
+// func_particle is one whose particles start in its brush (CFuncParticle,
+// datadesc 0x10566ef0, its base CEnvParticle's): the same inputs.
 
 #include "openbl/sim/entity.hpp"
 
@@ -32,7 +34,8 @@ public:
     // client starts a new effect for a new one, once the last has ended.
     std::uint32_t starts() const { return starts_; }
     // On from the map's start and following no parent: the map's particle
-    // renderer runs it (render::ParticleRenderer), not the scripts' path.
+    // renderer runs it (render::ParticleRenderer), not the scripts' path,
+    // until it is turned off or gone; a TurnOn after that is the scripts'.
     // One on from the start with a parent counts as turned on once.
     bool from_start() const { return from_start_; }
     // Whom it follows (its parent, then SetParent); kNoEntity: its own place.

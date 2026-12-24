@@ -141,6 +141,26 @@ The mods' own code for the original's program does not run in OpenBL. What the p
 | `vtmb-tweaks`: `bNoCorpseDespawn`, `bNoTracers`, `bNPCsDropAllWeapons`, `bNoDoorAutoClose`, `bNonSolidRagdolls` | not offered: they change the game |
 | `griffith-frenzy-werewolf-fix`, `protean-improved` | not offered: they change the game |
 
+## Bloodlines Prelude I
+
+The first part (v1.8), whose player is a hunter of the Society of Leopold until the Embrace at its end. Its DLLs are Prelude II's byte for byte, so its hunter is made of data and scripts, and these work in OpenBL:
+
+- **Faith** is the blood pool under another name. The feed key prays (`alias +feed "OnBeginPraying()"`): the player kneels through a controller NPC, gains a point every two seconds up to 15, and gets up at the second press. Not in combat, nor within 57 units of an NPC.
+- **Numina** are disciplines renamed: Faith Heal (Blood Healing), Divine Light (Animalism: it blinds with `SCHED_TROIKA_DO_BLOODYEYE_ACTIVITY`, [scripting/disciplines.md](scripting/disciplines.md)), Shield of Faith (Fortitude) and Holy Sight (Auspex).
+
+What it asked of the engine beyond Prelude II: aliases over the game's own controls ([UI.md](UI.md#the-games-commands)), the player's `GetAngles`, inputs beside keyvalues of the same letters (`Amplitude`, `Frequency`; [scripting/README.md](scripting/README.md#entities)) and `func_particle`s that can be switched ([PARTICLES.md](PARTICLES.md#scripted-effects)). Its character export is found by Prelude II.
+
+The oil rig's beast is an `npc_VHengeyokai`, the class of Zygaena in `ch_fishmarket_1`, and fights as he does ([scripting/zygaena.md](scripting/zygaena.md)): the ghouls that blow up leave props named `fish`, which it throws.
+
+Faults in its own files:
+
+- Functions called that exist nowhere: `Inspection` (`OnActivateAuspex`, on every use of Holy Sight), `TurnOffBoulder` (`bp_soc_1`, `bp_soc_4`), `storeTimer` (`bp_soc_4`), `PlayerInWater`, `PlayerWhatever` and `spawnAshKey` (`bp_soc_3`), and `SkipScene_Relay()`, which is an entity (`bp_soc_1`).
+- `bp_bunker.py`'s `GuardDied` names `blade`, which is not set, so the metro guard drops no key. `bp_oilrig.py` calls `ccmd` without having it, when a ghoul bursts within 40 units of the player.
+- `bp_bunker.py`'s `PcHasRune` asks for an item misspelt (`item_p_occultgargoyle_talisman`), so the Blood Guardians always come.
+- `G.Grünfeld_Bach` in a dialogue: Python 2.1 takes no such letter in a name, so that topic is never offered.
+- A prayer refused near an NPC counts as begun: the next press ends it, and the one after that prays.
+- Its readme's own: praying stays refused after loading a save made in combat.
+
 ## Bloodlines Prelude II
 
 The full mod OpenBL is tried with (the 2026 Early Access build). What its maps and scripts ask of the engine beyond the shipped game is built: see [scripting/reactions.md](scripting/reactions.md#schedules-from-scripts), [scripting/triggers.md](scripting/triggers.md#text-on-the-screen) and [scripting/README.md](scripting/README.md#entities). `config.cfg` is written at the first start, because its scripts read the player's keys from it.

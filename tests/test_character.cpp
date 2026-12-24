@@ -1315,6 +1315,31 @@ TEST_CASE("Disciplines: Auspex reads a mood off the NPC's state, as vampire.dll'
     CHECK(sim::aura_effect(sim::aura_mood(S::Idle, false), true) == "D_AuspexAura_Innocent_Kindred_Emitter");
 }
 
+TEST_CASE("Characters integration: a template's own ClanEffect, and the shield's look an effect alone gives") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    sim::Rules rules = sim::Rules::load(fs);
+    const auto guardian = [&] { return sim::Character::from_template(rules, "BloodGuardian", 0); };
+    // The shipped guardian has none: shielded only while its buffer or its
+    // hit's flag says so.
+    sim::Character c = guardian();
+    CHECK_FALSE(sim::blood_shield_look(c));
+    CHECK_FALSE(sim::impact_blood_shield(c));
+    // Bloodlines Prelude I names one in the template itself.
+    const auto t = std::find_if(rules.templates.begin(), rules.templates.end(), [](const formats::CharTemplate& x) {
+        return x.template_name == "BloodGuardian";
+    });
+    REQUIRE(t != rules.templates.end());
+    t->general.emplace_back("ClanEffect", "Discipline (Thaumaturgy-Bloodshield)");
+    c = guardian();
+    CHECK(c.fx("Fx_Bloodshield") > 0);
+    CHECK(sim::blood_shield_look(c));
+    CHECK_FALSE(sim::impact_blood_shield(c)); // (Its look alone: it takes its damage whole.)
+}
+
 TEST_CASE("Clans: numbered by their template's place, a mod's past the original's nine, kept by name in saves") {
     Rules rules = test::character_rules();
     rules.added_clans = {{"Hunter", "Mercenary", "", false}, {"Player_Caitiff", "Caitiff", "", true}};

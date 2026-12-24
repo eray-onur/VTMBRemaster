@@ -1,6 +1,7 @@
 #include "openbl/sim/entity.hpp"
 
 #include "openbl/formats/path.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/world.hpp"
 
 #include <algorithm>
@@ -501,9 +502,9 @@ void Entity::think(World&) {
 bool Entity::common_input(World& world, std::string_view name, std::string_view parameter, EntityId activator) {
     if (iequals(name, "SetRelationship")) {
         // "player D_HT 5": how it feels about the player from now on, kept as
-        // its player_reaction (docs/scripting/reactions.md#relationships);
-        // other targets are not kept (NPCs have no relationships between
-        // themselves here).
+        // its player_reaction (docs/scripting/reactions.md#relationships).
+        // Another NPC's name: whether it hates each of that name there is
+        // now (D_HT; any other disposition ends it).
         const std::size_t space = parameter.find(' ');
         const std::string_view target = parameter.substr(0, space);
         if (iequals(target, "player") || iequals(target, "!player")) {
@@ -513,6 +514,14 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
             }
             if (!rest.empty()) {
                 set_value("player_reaction", std::string(rest));
+            }
+        } else if (auto* npc = dynamic_cast<Npc*>(this); npc && space != std::string_view::npos) {
+            const std::size_t at = parameter.find_first_not_of(' ', space);
+            const bool hate = at != std::string_view::npos && iequals(parameter.substr(at, 4), "D_HT");
+            for (const EntityId other : world.find_by_name(target)) {
+                if (const Entity* o = world.entity(other); o && npc_character_class(o->classname())) {
+                    npc->set_hates(other, hate);
+                }
             }
         }
         return true;

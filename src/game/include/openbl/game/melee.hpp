@@ -78,6 +78,12 @@ struct MeleeAttack {
     std::size_t sequence = 0;
 };
 
+// The middle distance of an NPC's attacks (vampire.dll 0x103ea9c3): the mean
+// of their sweeps' boxes' middles ahead, within the least and the most they
+// are made from. Ready and facing its victim with none of them to make, it is
+// too close nearer than a quarter of it, else too far to attack (0x103eab06).
+float melee_middle(const std::vector<const MeleeAttack*>& attacks, float least, float most);
+
 class MeleeMoves {
 public:
     // A weapon's attacks on a body model, by its activity suffix (the item's

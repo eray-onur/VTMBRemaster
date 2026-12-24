@@ -243,6 +243,9 @@ public:
     bool jumping() const { return jumping_; }
     // The way the body faces: the yaw of the last command (degrees).
     float facing() const { return facing_; }
+    // The entity's angles: the view's, the pitch held to 90 either way, the yaw
+    // from -180 to 180 (CPlayerMove::FinishMove, vampire.dll 0x10186cd1; 0x1011f427).
+    formats::Vec3 angles() const;
     // The way the view points: the last command's yaw and pitch, as a unit vector.
     formats::Vec3 view_direction() const;
     // In sneak mode (docs/scripting/movement.md#sneak-mode): the short hull

@@ -27,7 +27,64 @@ bool door_ahead(sim::World& world, sim::Entity& e, const formats::Vec3& at, cons
     return d && d->open_for(world, e.id());
 }
 
+constexpr std::int32_t kWorld = kDoorMask;
+// tzimisce_obstruction_lookahead, _scalar and _z, and the Hengeyokai's.
+constexpr float kObstructionLookahead = 24.0f, kObstructionScalar = 5.0f, kObstructionZ = 75.0f;
+constexpr float kStepHeight = 18.0f;
+
 } // namespace
+
+void npc_push_obstruction(sim::World& world, sim::EntityId id, const formats::Vec3& v, bool steps_over,
+                          sim::EntityId except) {
+    // FindObstruction (0x103c0160): its box, 4 units up, swept 24 units
+    // along its facing (MASK_NPCSOLID: the characters too); the world is
+    // none. (Passed as the second to leave out, so the light props OpenBL's
+    // NPCs shove through count.)
+    constexpr std::int32_t kNpcSolid = kWorld | sim::contents::Monster;
+    const sim::Entity* e = world.entity(id);
+    if (!e) {
+        return;
+    }
+    const formats::Vec3 at = e->position();
+    const float yaw = e->yaw() / kDegrees;
+    const formats::Vec3 from{at[0], at[1], at[2] + 4.0f};
+    const formats::Vec3 to{from[0] + std::cos(yaw) * kObstructionLookahead,
+                           from[1] + std::sin(yaw) * kObstructionLookahead, from[2]};
+    const sim::NpcHull hull = sim::npc_hull(*e);
+    const sim::Trace t = world.trace(from, to, hull.mins, hull.maxs, kNpcSolid, sim::kNoEntity, id);
+    if (t.fraction >= 1.0f || t.entity < 0) {
+        return;
+    }
+    if (steps_over && world.trace({from[0], from[1], from[2] + kStepHeight}, {to[0], to[1], to[2] + kStepHeight},
+                                  hull.mins, hull.maxs, kNpcSolid, sim::kNoEntity, id)
+                              .fraction >= 1.0f) {
+        return;
+    }
+    // PushObstruction (0x103c05e0): only what has a physics object (a
+    // physics prop; *inferred*: its filter, vt+0x114, not read through).
+    // Debris lets NPCs through, so it is never in the way.
+    const auto prop = static_cast<sim::EntityId>(t.entity);
+    sim::PhysicsProps& physics = world.physics();
+    const sim::PhysicsProps::Body* body = physics.body(prop);
+    if (!body || prop == except || body->frozen || body->held || physics.debris(prop)) {
+        return;
+    }
+    // Its velocity turned to its right, as long (x, y to y, -x); the other
+    // way if a line that long from the prop's origin meets something.
+    formats::Vec3 dir{v[1], -v[0], v[2]};
+    const formats::Vec3 o = world.entity(prop)->position();
+    const sim::Trace side =
+        world.trace(o, {o[0] + dir[0], o[1] + dir[1], o[2] + dir[2]}, {0, 0, 0}, {0, 0, 0}, kNpcSolid, prop);
+    if (side.fraction < 1.0f) {
+        dir = {-dir[0], -dir[1], -dir[2]};
+    }
+    // Added to its velocity (IPhysicsObject's AddVelocity, vt+0xa4): times
+    // 5, and 75 up.
+    physics.set_velocity(prop,
+                         {body->v[0] + dir[0] * kObstructionScalar, body->v[1] + dir[1] * kObstructionScalar,
+                          body->v[2] + dir[2] * kObstructionScalar + kObstructionZ},
+                         body->w);
+}
 
 bool npc_turn_to(sim::World& world, sim::Entity& e, float yaw, float dt, float turn_rate) {
     const float rate = turn_rate > 0.0f ? turn_rate : kTurnRate;

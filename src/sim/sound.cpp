@@ -114,6 +114,10 @@ bool impact_fortitude_soak(const Character& c) {
     return c.kindred ? c.current("Active_Fortitude") > 0 : c.current("Active_Shield_of_Faith") > 0;
 }
 
+bool blood_shield_look(const Character& c) {
+    return impact_blood_shield(c) || c.fx("Fx_Bloodshield") > 0;
+}
+
 bool impact_blood_shield(const Character& c) {
     return c.current("HealthBuffer") > 0 || (c.misc_flags & Character::kForcedBloodShield) != 0;
 }

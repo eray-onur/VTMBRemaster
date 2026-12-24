@@ -164,6 +164,10 @@ bool NpcCombat::hates(const sim::World& world, sim::EntityId a, sim::EntityId b)
         if (y == player) {
             return hates_player(world, x);
         }
+        // Told to hate it (SetRelationship: Yukie and Zygaena).
+        if (const auto* npc = dynamic_cast<const sim::Npc*>(world.entity(x)); npc && npc->hates(y)) {
+            return true;
+        }
         const auto it = fighters_.find(x);
         return it != fighters_.end() && it->second.hostile && it->second.foe == y;
     };
@@ -262,12 +266,19 @@ void NpcCombat::join_followers_fights(sim::World& world, float time) {
     }
     next_join_ = time + kJoinEvery;
     std::vector<sim::EntityId> followers;
+    std::vector<sim::EntityId> haters; // Those told to hate another NPC (SetRelationship).
     for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
-        if (alive_npc(world, id) && boss_of(world, id) != sim::kNoEntity) {
+        if (!alive_npc(world, id)) {
+            continue;
+        }
+        if (boss_of(world, id) != sim::kNoEntity) {
             followers.push_back(id);
         }
+        if (const auto* npc = dynamic_cast<const sim::Npc*>(world.entity(id)); npc && npc->hates_someone()) {
+            haters.push_back(id);
+        }
     }
-    any_followers_ = !followers.empty();
+    any_followers_ = !followers.empty() || !haters.empty();
     const auto join = [&](sim::EntityId a, sim::EntityId b) {
         if (fighting(a) || (busy_ && busy_(a)) || (handled_ && handled_(a))) {
             return;
@@ -295,6 +306,14 @@ void NpcCombat::join_followers_fights(sim::World& world, float time) {
         found_enemy(world, a, b);
         log_.push_back(name_of(*e) + " turns on " + name_of(*world.entity(b)));
     };
+    for (const sim::EntityId hater : haters) {
+        const auto* npc = dynamic_cast<const sim::Npc*>(world.entity(hater));
+        for (sim::EntityId x = 0; x < world.entity_count(); ++x) {
+            if (npc->hates(x) && alive_npc(world, x) && hates(world, hater, x)) {
+                join(hater, x);
+            }
+        }
+    }
     for (const sim::EntityId follower : followers) {
         for (sim::EntityId x = 0; x < world.entity_count(); ++x) {
             if (x == follower || !alive_npc(world, x)) {
@@ -1495,7 +1514,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                     blows.push_back({id, f.fighter.current(), s.hit, std::nullopt, std::nullopt,
                                      foe.player ? sim::kNoEntity : foe.id()});
                 }
-                swing_at_things(world, id, f, s);
+                swing_at_things(world, id, f.fighter, f.weapon, s);
             }
             continue;
         }
@@ -1885,11 +1904,18 @@ void NpcCombat::stray_shot(sim::World& world, sim::EntityId id, const formats::V
 
 void NpcCombat::swing_at_things(sim::World& world, sim::EntityId id, const MeleeStrike& s) {
     if (const auto it = fighters_.find(id); it != fighters_.end()) {
-        swing_at_things(world, id, it->second, s);
+        swing_at_things(world, id, it->second.fighter, it->second.weapon, s);
     }
 }
 
-void NpcCombat::swing_at_things(sim::World& world, sim::EntityId id, Fighter& f, const MeleeStrike& s) {
+void NpcCombat::swing_at_things(sim::World& world, sim::EntityId id, MeleeFighter& fighter, const MeleeStrike& s) {
+    if (const auto it = fighters_.find(id); it != fighters_.end()) {
+        swing_at_things(world, id, fighter, it->second.weapon, s);
+    }
+}
+
+void NpcCombat::swing_at_things(sim::World& world, sim::EntityId id, MeleeFighter& fighter,
+                                const sim::MeleeWeapon& weapon, const MeleeStrike& s) {
     const sim::Entity* me = world.entity(id);
     if (!me) {
         return;
@@ -1900,7 +1926,7 @@ void NpcCombat::swing_at_things(sim::World& world, sim::EntityId id, Fighter& f,
                                at[2] + (hull.mins[2] + hull.maxs[2]) * 0.5f};
     for (sim::EntityId i = 0; i < world.entity_count(); ++i) {
         const sim::Entity* e = world.entity(i);
-        if (i == id || !e || e->hidden() || e->removed() || world.character(i) || f.fighter.struck(s, i)) {
+        if (i == id || !e || e->hidden() || e->removed() || world.character(i) || fighter.struck(s, i)) {
             continue;
         }
         // A physics body by its points' box; the rest that breaks by the
@@ -1922,15 +1948,15 @@ void NpcCombat::swing_at_things(sim::World& world, sim::EntityId id, Fighter& f,
         if (!box || !strike_overlaps(s, box->first, box->second)) {
             continue;
         }
-        f.fighter.mark_struck(s, i, true);
+        fighter.mark_struck(s, i, true);
         const formats::Vec3 mid{(box->first[0] + box->second[0]) * 0.5f, (box->first[1] + box->second[1]) * 0.5f,
                                 (box->first[2] + box->second[2]) * 0.5f};
         // The melee hit's CVDmg_t, no dice rolled (GetDmg): the Dmg's number
         // and the attacker's stat it names (SetSrc).
-        const float points = static_cast<float>(sim::blow_dice(world.character(id), f.weapon));
+        const float points = static_cast<float>(sim::blow_dice(world.character(id), weapon));
         // TraceAttack pushes it by the dice too (Entity::Damage::trace_push).
         if (world.damage(i,
-                         {points, f.weapon.damage.bits, middle, id, std::array<formats::Vec3, 2>{middle, mid}, points})) {
+                         {points, weapon.damage.bits, middle, id, std::array<formats::Vec3, 2>{middle, mid}, points})) {
             log_.push_back(name_of(*me) + " strikes " + std::string(e->classname()) + " for " +
                            std::to_string(static_cast<int>(points)));
         }

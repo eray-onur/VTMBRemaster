@@ -409,6 +409,9 @@ public:
     // What else a fighter's strike hits besides its foe (the private
     // overload's rule, below), for the fighter `id`.
     void swing_at_things(sim::World& world, sim::EntityId id, const MeleeStrike& s);
+    // The same for a boss that swings by a fighter of its own: each thing is
+    // marked struck there, so one swing strikes it once.
+    void swing_at_things(sim::World& world, sim::EntityId id, MeleeFighter& fighter, const MeleeStrike& s);
     // What its fight gives an NPC to say, since the last call
     // (docs/scripting/voices.md#barks): Spotted, it has a new enemy
     // (COND_NEW_ENEMY: seen or struck); Lost, it gave up its hunt (its
@@ -587,6 +590,7 @@ private:
         bool ready = false;   // Its attacks are looked at.
         std::vector<std::size_t> attacks; // The ones an NPC makes, in MeleeMoves::ground().
         float least = 0, most = 0;        // The nearest and the farthest any of them is made from.
+        float middle = 0;                 // melee_middle of them; 0: not known.
         bool placed = false;  // m_bInMelee: it holds a place.
         float wait = 0;       // TASK_WAIT_FINISH_SET's seconds.
         float until = 0;      // When what it does ends by itself.
@@ -844,7 +848,8 @@ private:
     // 0x22102080), each once a stretch, for the weapon's dice in points (sim::blow_dice; a
     // blow at what is not a character rolls none:
     // docs/scripting/physics.md#damage). *Not drawn:* its impact.
-    void swing_at_things(sim::World& world, sim::EntityId id, Fighter& f, const MeleeStrike& s);
+    void swing_at_things(sim::World& world, sim::EntityId id, MeleeFighter& fighter, const sim::MeleeWeapon& weapon,
+                         const MeleeStrike& s);
     // A shot at the player: `activities` played, the gun's sound, the
     // magazine, the pause to the next, and the bullet's way.
     void shoot(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,

@@ -13,6 +13,7 @@
 #include "openbl/sim/ming_xiao.hpp"
 #include "openbl/sim/patrol.hpp"
 
+#include <algorithm>
 #include <optional>
 
 #include <string>
@@ -182,6 +183,21 @@ public:
     std::string morph_model() const;
     // Ming Xiao's change done (m_bHasTransformed, +0x6678: her SET_AS_MONSTER).
     bool ming_transformed() const { return ming_transformed_; }
+    // Zygaena's change begun or done (npc_VHengeyokai's StartTransformation,
+    // 0x10383180; docs/scripting/zygaena.md#his-change): his monster's hull.
+    bool hengeyokai_changed() const { return hengeyokai_changed_; }
+    // How many blasts of point_explosions have hurt this Hengeyokai: each
+    // freezes him (game::Hengeyokai).
+    std::uint32_t freezes() const { return freezes_; }
+    void freeze() { ++freezes_; }
+    // The NPCs it hates by name (SetRelationship with another NPC's:
+    // AddEntityRelationship): those there were when it was told.
+    // game::NpcCombat has it fight them.
+    bool hates(EntityId other) const {
+        return std::find(hated_.begin(), hated_.end(), other) != hated_.end();
+    }
+    bool hates_someone() const { return !hated_.empty(); }
+    void set_hates(EntityId other, bool hate);
     // A proxy of hers is made changed (her SpawnProxy, 0x10397c70).
     void set_ming_transformed() { ming_transformed_ = true; }
     // Ming Xiao's fight (npc_VMingXiao: her, the double of her change and
@@ -311,6 +327,9 @@ private:
     EntityId transform_partner_ = kNoEntity;
     bool transform_double_ = false;
     bool ming_transformed_ = false;
+    bool hengeyokai_changed_ = false;
+    std::uint32_t freezes_ = 0;
+    std::vector<EntityId> hated_;
     BloodBoss blood_boss_;
     double small_at_ = -1; // When it was last made small (this+0x6674).
     std::optional<Croucher> croucher_; // A ghoul croucher's; none for every other class.
@@ -343,6 +362,8 @@ bool tzimisce_runner_class(std::string_view classname);
 // npc_VTzimisce: the Tzimisce's first creation (creation1_full.mdl), the
 // Hollywood warrens (docs/scripting/tzimisce.md).
 bool tzimisce_creation_class(std::string_view classname);
+// npc_VHengeyokai: Zygaena (docs/scripting/zygaena.md).
+bool hengeyokai_class(std::string_view classname);
 // npc_VTzimisceHeadClaw: its second (creation2_full.mdl), the Hollywood
 // warrens and la_bradbury_2 (docs/scripting/tzimisce.md#the-second-creation).
 bool tzimisce_headclaw_class(std::string_view classname);

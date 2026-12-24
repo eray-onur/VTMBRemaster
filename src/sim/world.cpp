@@ -3486,6 +3486,13 @@ std::optional<int> World::radius_damage(const Blast& blast, bool hurt_player) {
             const formats::Vec3 target = npc_body_target(at, lo, hi, eye, sound_rng_);
             if (const auto dice = dice_at(target, water_level(lo, hi, eye))) {
                 const int taken = roll_damage(*c, DiceDamage{blast.kind, *dice, blast.bits}, sound_rng_);
+                // Any damage a point_explosion does a Hengeyokai freezes
+                // him (OnTakeDamage, 0x103801d0; docs/scripting/zygaena.md#frozen).
+                const Entity* cause = entity(blast.inflictor);
+                if (auto* npc = dynamic_cast<Npc*>(&e); npc && cause && hengeyokai_class(e.classname()) &&
+                    cause->classname() == "point_explosion") {
+                    npc->freeze();
+                }
                 // (Dice, struck where it went off: RadiusDamage's damage
                 // position.)
                 hurt_npc(id, static_cast<float>(taken), blast.bits, blast.attacker, {true, false, std::nullopt, origin});
@@ -3810,6 +3817,9 @@ NpcHull npc_hull(const Entity& e) {
     if (const auto* npc = dynamic_cast<const Npc*>(&e); npc && npc->ming_transformed()) {
         return {kMingXiaoHullMins, kMingXiaoHullMaxs};
     }
+    if (const auto* npc = dynamic_cast<const Npc*>(&e); npc && npc->hengeyokai_changed()) {
+        return {kHengeyokaiHullMins, kHengeyokaiHullMaxs};
+    }
     // A severed tentacle of Ming Xiao's: the hull its last CHANGE_MODEL gave
     // it, else the human one its constructor set.
     if (const auto* npc = dynamic_cast<const Npc*>(&e); npc && npc->ming_xiao_tentacle()) {
@@ -3980,6 +3990,9 @@ formats::Vec3 World::world_angles(EntityId id) const {
     const Entity* e = entity(id);
     if (!e) {
         return {};
+    }
+    if (player_ && id == player_->id()) {
+        return player_->angles();
     }
     formats::Vec3 angles{};
     std::sscanf(std::string(e->value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);

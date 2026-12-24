@@ -183,9 +183,6 @@ class Tzimisce {
     static constexpr float kKillReach = 150.0f; // Its death removes the ragdolls this near.
     // What is in its way, pushed aside (FindObstruction, PushObstruction):
     // tzimisce_obstruction_lookahead, _scalar, _z.
-    static constexpr float kObstructionLookahead = 24.0f;
-    static constexpr float kObstructionScalar = 5.0f;
-    static constexpr float kObstructionZ = 75.0f;
 
   private:
     struct Creation {

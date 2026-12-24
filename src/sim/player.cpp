@@ -599,6 +599,11 @@ float Player::body_yaw() const {
     return facing_;
 }
 
+formats::Vec3 Player::angles() const {
+    return {std::clamp(std::remainder(view_pitch_, 360.0f), -90.0f, 90.0f) + 0.0f,
+            std::remainder(facing_, 360.0f) + 0.0f, 0.0f}; // (No -0: scripts print them.)
+}
+
 formats::Vec3 Player::view_direction() const {
     const float p = view_pitch_ * 3.14159265f / 180.0f, y = facing_ * 3.14159265f / 180.0f;
     return {std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), -std::sin(p)};

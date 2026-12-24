@@ -657,6 +657,52 @@ TEST_CASE("Discipline targets integration: Berserk and Trance cut their victim o
     CHECK(w.squads().squad_of(victim) == squad);
 }
 
+// SCHED_TROIKA_DO_BLOODYEYE_ACTIVITY (vampire.dll 0x105e0c58): Bloodlines
+// Prelude I's Divine Light.
+TEST_CASE("Discipline targets integration: the bleeding eyes hold their victim while the hit lasts") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    vfs::GameFileSystem gfs(*dir);
+    game::Session session(gfs, {});
+    session.start("sm_warehouse_1");
+    sim::World& w = session.world();
+    w.advance(0.5);
+    sim::DisciplineHit hit;
+    for (const sim::EntityId id : w.find_by_class("npc_VHumanCombatant")) {
+        const sim::Entity* e = w.entity(id);
+        if (e && !e->hidden() && !e->removed()) {
+            hit.target = id;
+            break;
+        }
+    }
+    REQUIRE(hit.target != sim::kNoEntity);
+    hit.name = "Divine Light 1";
+    hit.schedule = "SCHED_TROIKA_DO_BLOODYEYE_ACTIVITY";
+    game::NpcActions actions(gfs);
+    game::NpcCombat combat(gfs);
+    game::NpcReactions reactions;
+    game::DisciplineVictims victims;
+    victims.begin(w, actions, combat, reactions, hit, 0.0f);
+    auto& npc = dynamic_cast<sim::Npc&>(*w.entity(hit.target));
+    CHECK(npc.oblivious());
+    CHECK(victims.held(hit.target));
+    REQUIRE(actions.playing(hit.target));
+    const std::string into = actions.playing(hit.target)->sequence;
+    CHECK(into.find("bleedingeyes") != std::string::npos);
+    victims.end(w, actions, combat, hit, 4.0f); // Its four seconds up: the way out, then dazed.
+    actions.stop(w, hit.target);
+    victims.update(w, actions, combat, 4.1f);
+    victims.update(w, actions, combat, 30.0f);
+    victims.update(w, actions, combat, 30.1f);
+    victims.update(w, actions, combat, 60.0f);
+    victims.update(w, actions, combat, 60.1f);
+    CHECK_FALSE(npc.oblivious());
+    CHECK_FALSE(victims.held(hit.target));
+}
+
 TEST_CASE("Discipline targets integration: a projectile's particle dies on its hit or lingers, as its block says") {
     const auto dir = test::game_dir();
     if (!dir) {

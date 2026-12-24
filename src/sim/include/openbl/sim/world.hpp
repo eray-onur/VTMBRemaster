@@ -85,6 +85,10 @@ constexpr std::size_t kTzimisce2Hull = 11; // Its index in the node graphs' hull
 // sets it): MING_XIAO_HULL, hull 15, 68 by 68 by 100 (0x102d5800).
 constexpr formats::Vec3 kMingXiaoHullMins{-34, -34, 0}, kMingXiaoHullMaxs{34, 34, 100};
 constexpr std::size_t kMingXiaoHull = 15; // Its index in the node graphs' hulls.
+// Zygaena's from the start of his change (npc_VHengeyokai, 0x103831f0):
+// HENGEYOKAI_HULL, hull 18, 60 by 60 by 100 (0x102d5be0).
+constexpr formats::Vec3 kHengeyokaiHullMins{-30, -30, 0}, kHengeyokaiHullMaxs{30, 30, 100};
+constexpr std::size_t kHengeyokaiHull = 18; // Its index in the node graphs' hulls.
 struct NpcHull {
     formats::Vec3 mins, maxs;
 };
@@ -94,7 +98,7 @@ NpcHull npc_hull(std::string_view classname);
 class Entity;
 // The hull NPC `e` moves with now: its class's, or the werewolf's or a
 // runner's small one while it is set to ("small_hull" 1), or Ming Xiao's
-// once she has changed.
+// once she has changed, or Zygaena's as he changes.
 NpcHull npc_hull(const Entity& e);
 // CNPC_VScurrying and the rats derived from it (docs/scripting/animals.md).
 bool scurrying_class(std::string_view classname);
@@ -968,7 +972,8 @@ public:
     bool set_origin(EntityId id, const formats::Vec3& origin);
     bool set_angles(EntityId id, const formats::Vec3& angles);
     // Its angles in the world now: its map angles turned by its motion (a
-    // brush entity's as the map has them: its "angles" do not turn its model).
+    // brush entity's as the map has them: its "angles" do not turn its model);
+    // the player's, the way it looks (Player::angles).
     formats::Vec3 world_angles(EntityId id) const;
     // The entities whose models changed since last asked (the renderers').
     std::vector<EntityId> take_model_changes() { return std::exchange(model_changes_, {}); }

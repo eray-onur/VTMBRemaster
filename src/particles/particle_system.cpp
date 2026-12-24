@@ -582,4 +582,14 @@ std::vector<std::string> decal_range(const std::string& first, const std::string
     return {first, last};
 }
 
+Vec3 toward_eye(const Vec3& at, const Vec3& eye, float depth_offset) {
+    const Vec3 from{at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]};
+    const float distance = std::sqrt(from[0] * from[0] + from[1] * from[1] + from[2] * from[2]);
+    if (depth_offset == 0 || distance <= 0) {
+        return at;
+    }
+    const float k = depth_offset / distance;
+    return {at[0] - from[0] * k, at[1] - from[1] * k, at[2] - from[2] * k};
+}
+
 } // namespace openbl::particles

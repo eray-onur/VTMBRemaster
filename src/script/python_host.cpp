@@ -193,9 +193,14 @@ PyObject* wrap_all(const std::vector<sim::EntityId>& ids) {
     return list;
 }
 
+// A capitalised name only as it is spelled: the original's lookup compares
+// case and all (0x10195940), so env_shake's amplitude is its keyvalue and
+// Amplitude the input. (Maps spell some keys otherwise than the original's
+// fields, so lowercase names match any case.)
 bool has_value(const sim::Entity& e, const char* key) {
+    const bool exact = std::isupper(static_cast<unsigned char>(key[0])) != 0;
     for (const auto& [k, v] : e.keyvalues()) {
-        if (sim::iequals(k, key)) {
+        if (exact ? k == key : sim::iequals(k, key)) {
             return true;
         }
     }

@@ -212,6 +212,7 @@ and picks one by their activity weights (`ChooseSequenceFromList`, `0x10348100`)
 | `COND_TOO_FAR_TO_ATTACK` | farther than *most* |
 | `COND_NOT_FACING_ATTACK` | not facing |
 | `COND_TOO_CLOSE_TO_ATTACK` | nearer than *least* |
+| `COND_TOO_FAR_TO_ATTACK` again | the victim open to attack, but none found (`0x103eab06`): it stands between its attacks' distances, or the way of each is blocked. Nearer than a quarter of its attacks' middle distance (the mean of their boxes' middles ahead, within *least* and *most*) it is `COND_TOO_CLOSE_TO_ATTACK` instead |
 
 **No pause between attacks:** the weapon's next attack time is the swing's end (`0x103e9e00`). What spaces them is the victim: a player knocked back is not open to attack until the knockback is over and `knockback_no_attack_time` (1 s) more (the player's knockback sets the time, `0x101606e0`; the weapon's condition asks it, `0x10160f60`). An NPC victim is always open. Code: `NpcCombat::player_knocked`.
 
@@ -541,7 +542,7 @@ A shop's and a loot window's opening sends `inven_holster dontunholster` (`clien
   - the game rules' +0x49c at 2, or their +0x4ac set (not identified).
 - With `dontunholster`, it sets the flag.
 
-So a window opened with a gun in hand puts it away and gives it back unzoomed. One opened with the empty hands leaves them. A shop opened from a conversation finds the hands empty already, and the conversation's end brings the weapon back. *OpenBL's:* the busy test counts what OpenBL has of these: a lock, a sign or a bomb site in use, and a camera override. The controller NPC (its class not read), a script's hold, the windows (whose closing may reach the server before or after the window's flag is cleared) and the game rules' states are left out.
+So a window opened with a gun in hand puts it away and gives it back unzoomed. One opened with the empty hands leaves them. A shop opened from a conversation finds the hands empty already, and the conversation's end brings the weapon back. *OpenBL's:* the busy test counts what OpenBL has of these: a lock, a sign or a bomb site in use, a camera override, and the controller NPC (its `Classify`, `0x103a4890`, gives 2, so it always counts). A script's hold, the windows (whose closing may reach the server before or after the window's flag is cleared) and the game rules' states are left out.
 
 Code: the viewer's `drop_zoom`, `settle_zoom` (the fov let go walking or not), `holster_command`, `busy`, `talk_began` and `talk_ended`; the physics hand's and the `Holster` input's in its `walk` (`sim::Player::take_holster_request`).
 

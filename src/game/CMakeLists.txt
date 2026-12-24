@@ -27,6 +27,7 @@ add_library(openbl_game
     nav.cpp
     ragdoll.cpp
     hitboxes.cpp
+    hengeyokai.cpp
     npc_actions.cpp
     weapon_stances.cpp
     npc_bodies.cpp

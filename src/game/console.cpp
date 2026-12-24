@@ -124,8 +124,12 @@ bool Console::is_cvar(std::string_view name) const {
     return e && e->is_cvar;
 }
 
+bool Console::aliased(std::string_view name) const {
+    return aliases_.contains(lower(name));
+}
+
 bool Console::takes(std::string_view name) const {
-    return has(name) || aliases_.contains(lower(name)) || name.find('(') != std::string_view::npos;
+    return has(name) || aliased(name) || name.find('(') != std::string_view::npos;
 }
 
 void Console::each_cvar(const std::function<void(const std::string&, const std::string&)>& see) const {

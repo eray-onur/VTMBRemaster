@@ -76,6 +76,8 @@ public:
     // Whether a line starting with `name` does something: an alias, a
     // command, a cvar, or a call.
     bool takes(std::string_view name) const;
+    // Whether `name` is an alias, which stands before a command of its name.
+    bool aliased(std::string_view name) const;
     // Every cvar and its value.
     void each_cvar(const std::function<void(const std::string& name, const std::string& value)>& see) const;
     // Hears every cvar set, after it is.

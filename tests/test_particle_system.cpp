@@ -36,6 +36,22 @@ TEST_CASE("Particle library names") {
     CHECK_FALSE(lib.find("missing"));
 }
 
+TEST_CASE("Depth_offset: a particle drawn nearer the eye, or farther, along the line to it") {
+    // Nearer by its offset, wherever it is from the eye: on the same line, so
+    // at the same place on the screen.
+    const particles::Vec3 eye{10, 0, 0};
+    const particles::Vec3 near = particles::toward_eye({10, 30, 40}, eye, 10.0f); // 50 off.
+    CHECK(near[0] == doctest::Approx(10.0f));
+    CHECK(near[1] == doctest::Approx(24.0f));
+    CHECK(near[2] == doctest::Approx(32.0f));
+    const particles::Vec3 far = particles::toward_eye({10, 30, 40}, eye, -25.0f);
+    CHECK(far[1] == doctest::Approx(45.0f));
+    CHECK(far[2] == doctest::Approx(60.0f));
+    // None, or a particle at the eye: where it is.
+    CHECK(particles::toward_eye({10, 30, 40}, eye, 0.0f) == particles::Vec3{10, 30, 40});
+    CHECK(particles::toward_eye(eye, eye, -25.0f) == eye);
+}
+
 TEST_CASE("Particle emission by rate and burst") {
     auto lib = library({
         {"particles/emitter.txt", R"(Particle { loop "1" spawn { particle "puff" rate "30" } spawn { particle "puff" burst "5" } })"},

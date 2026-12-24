@@ -233,13 +233,16 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
         }
         b.least = 1e9f;
         b.most = 0.0f;
+        std::vector<const MeleeAttack*> made;
         for (const std::size_t i : b.attacks) {
             b.least = std::min(b.least, ground[i].range[0]);
             b.most = std::max(b.most, ground[i].range[1]);
+            made.push_back(&ground[i]);
         }
         if (b.attacks.empty()) {
             b.least = 0.0f;
         }
+        b.middle = melee_middle(made, b.least, b.most);
     }
     const formats::Vec3 at = e.position(), target = player.feet();
     const float dx = target[0] - at[0], dy = target[1] - at[1], dz = target[2] - at[2];
@@ -259,9 +262,10 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
 
     // The melee weapon's attack condition (0x103ea7e0). Attacks that name
     // no distances are made from within reach, as before.
+    const bool victim_open = !player.player || time >= no_attack_until_;
     enum class Cond { None, CanAttack, TooFarForMelee, TooFarToAttack, NotFacing, TooClose } cond = Cond::None;
     const MeleeAttack* attack = nullptr;
-    if (player.player && time < no_attack_until_) {
+    if (!victim_open) {
         // The player is knocked back, or just up again: no attack begins.
     } else if (b.attacks.empty()) {
         b.most = kReach + 16.0f;
@@ -281,6 +285,10 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
         cond = Cond::NotFacing;
     } else if (distance < b.least) {
         cond = Cond::TooClose;
+    } else if (victim_open && b.middle > 0.0f) {
+        // Between its attacks' distances (Zygaena's claw and his charge), or
+        // the way of each blocked: it closes in, unless all but touching.
+        cond = distance < b.middle * 0.25f ? Cond::TooClose : Cond::TooFarToAttack;
     }
     const bool can = cond == Cond::CanAttack;
     const bool far = cond == Cond::TooFarForMelee || cond == Cond::TooFarToAttack;

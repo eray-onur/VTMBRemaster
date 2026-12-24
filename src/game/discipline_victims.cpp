@@ -62,6 +62,19 @@ constexpr Chain kChains[] = {
     {"SCHED_TROIKA_D_SUICIDE", "ACT_CHOKING", "", "", true, false, 2, "chokes"},
     {"SCHED_TROIKA_D_VISION_OF_DEATH", "ACT_VISION_OF_DEATH", "", "", true, false, 0, "sees death"},
     {"SCHED_TROIKA_D_MASS_HALLUCINATION", "", "ACT_IDLE", "", false, false, 0, "hallucinates", false, false},
+    // No shipped power names these; the mods' do (Bloodlines Prelude I's
+    // Divine Light blinds with the first, the Unofficial Patch's others).
+    {"SCHED_TROIKA_DO_BLOODYEYE_ACTIVITY", "ACT_BLEEDINGEYES_INTO", "ACT_BLEEDINGEYES_IDLE", "ACT_BLEEDINGEYES_GETOUT",
+     false, true, 0, "blinded"},
+    {"SCHED_TROIKA_DO_VOMIT_ACTIVITY", "ACT_VOMIT_INTO", "ACT_VOMIT_IDLE", "ACT_VOMIT_GETOUT", false, true, 0,
+     "vomits"},
+    {"SCHED_TROIKA_DO_THEFTOFVITAE_ACTIVITY", "ACT_THEFTPAIN_INTO", "ACT_THEFTPAIN_IDLE", "ACT_THEFTPAIN_GETOUT", false,
+     true, 0, "drained"},
+    {"SCHED_TROIKA_DO_HAUNTING_ACTIVITY", "ACT_SOBBING_INTO", "ACT_SOBBING_IDLE", "ACT_SOBBING_GETOUT", false, true, 0,
+     "sobs"},
+    {"SCHED_TROIKA_DO_MADNESS_ACTIVITY", "ACT_MADNESS_INTO", "ACT_MADNESS_IDLE", "ACT_MADNESS_GETOUT", false, true, 0,
+     "maddened"},
+    {"SCHED_TROIKA_DO_DANCE_ACTIVITY", "", "ACT_DANCE", "", false, false, 0, "dances", false, false},
 };
 
 // The chains with summoned creatures copying the victim (game::CopyProps):

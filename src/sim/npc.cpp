@@ -457,6 +457,22 @@ bool Npc::input(World& world, std::string_view name, std::string_view parameter,
         world.touch();
         return true;
     }
+    // StartTransformation (CNPC_VHengeyokai's, 0x10383180): Zygaena, as his
+    // conversation ends (ch_fishmarket_1's Relay_Combat_Start, which also
+    // sets his hatreds). SCHED_VHENGEYOKAI_TRANSFORM_TO_SHARK_MAN, which
+    // nothing interrupts: untargetable; its start (0x103831c0) gives him his
+    // monster's hull and makes a double of the monster, an npc_VHengeyokai,
+    // which he fades into over two seconds; then SET_AS_MONSTER (0x10380939)
+    // gives him its model, and game::Hengeyokai takes him
+    // (docs/scripting/zygaena.md).
+    if (formats::iequals(name, "StartTransformation") && hengeyokai_class(classname())) {
+        if (transform_start_ < 0 && !hengeyokai_changed_) {
+            hengeyokai_changed_ = true;
+            begin_transform(world, "npc_VHengeyokai");
+        }
+        world.touch();
+        return true;
+    }
     // TriggerCombat (CNPC_VAndreiBlood::InputTriggerCombat, 0x1035dd00):
     // hw_609_1's Andrei begins his fight as his conversation ends. He hates
     // the player (AddClassRelationship: CLASS_PLAYER, D_HT, priority 10),
@@ -559,6 +575,9 @@ std::string Npc::morph_model() const {
     }
     if (formats::iequals(classname(), "npc_VMingXiao")) {
         return "models/character/monster/MingXiao/MingXiao.mdl"; // (0x10647058.)
+    }
+    if (hengeyokai_class(classname())) {
+        return "models/character/monster/Hengeyokai/hengeyokai.mdl"; // (0x1063f444.)
     }
     return std::string(value("MorphModel"));
 }
@@ -664,6 +683,16 @@ void Npc::save_state(formats::KvNode& out) const {
     }
     if (ming_transformed_) {
         formats::add_value(out, "ming_transformed", "1");
+    }
+    if (hengeyokai_changed_) {
+        formats::add_value(out, "hengeyokai_changed", "1");
+    }
+    if (!hated_.empty()) {
+        std::string all;
+        for (const EntityId other : hated_) {
+            all += (all.empty() ? "" : " ") + std::to_string(other);
+        }
+        formats::add_value(out, "hates", all);
     }
     if (blood_boss_.activated || blood_boss_.dying) {
         formats::add_value(out, "blood_activated", blood_boss_.activated ? "1" : "0");
@@ -793,6 +822,14 @@ void Npc::load_state(World& world, const formats::KvNode& in) {
     transform_partner_ = transform_start_ >= 0 ? static_cast<EntityId>(formats::number_of(in, "transform_partner")) : kNoEntity;
     transform_double_ = formats::value_of(in, "transform_double") == "1";
     ming_transformed_ = formats::value_of(in, "ming_transformed") == "1";
+    hengeyokai_changed_ = formats::value_of(in, "hengeyokai_changed") == "1";
+    freezes_ = 0;
+    hated_.clear();
+    for (std::string all(formats::value_of(in, "hates")); !all.empty();) {
+        const std::size_t end = all.find(' ');
+        hated_.push_back(static_cast<EntityId>(std::strtoul(all.c_str(), nullptr, 10)));
+        all = end == std::string::npos ? std::string() : all.substr(end + 1);
+    }
     // Untouchable is not kept: a game loaded mid-teleport starts his
     // schedule over (game::AndreiBlood).
     blood_boss_ = {};
@@ -945,6 +982,15 @@ bool andrei_blood_class(std::string_view classname) {
 
 bool tzimisce_runner_class(std::string_view classname) {
     return formats::iequals(classname, "npc_VTzimisceRunner");
+}
+
+bool hengeyokai_class(std::string_view classname) { return formats::iequals(classname, "npc_VHengeyokai"); }
+
+void Npc::set_hates(EntityId other, bool hate) {
+    std::erase(hated_, other);
+    if (hate && other != id()) {
+        hated_.push_back(other);
+    }
 }
 
 bool tzimisce_creation_class(std::string_view classname) {

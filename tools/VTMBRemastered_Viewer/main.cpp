@@ -60,6 +60,7 @@
 #include "openbl/game/npc_places.hpp"
 #include "openbl/game/followers.hpp"
 #include "openbl/game/ghoul_crouchers.hpp"
+#include "openbl/game/hengeyokai.hpp"
 #include "openbl/game/ming_xiao.hpp"
 #include "openbl/game/ming_xiao_tentacle.hpp"
 #include "openbl/game/npc_comfort.hpp"
@@ -749,6 +750,11 @@ struct Conversation {
 // pressed through any key bound to them (cfg/default.cfg's binds, then the
 // user's config.cfg's). Set by main.
 const game::Bindings* g_bindings = nullptr;
+// A mod's alias named as a control (Bloodlines Prelude I's `alias +feed
+// "OnBeginPraying()"`) stands in its place, as Cmd_ExecuteString tries the
+// aliases first: its keys run the alias on the console, not the control.
+const game::Console* g_console = nullptr;
+bool control_aliased(std::string_view command) { return g_console && g_console->aliased(command); }
 // A control the console holds or presses (a script's `+forward`): main puts
 // it in the frame's input under this name, which no key has.
 std::string console_key(std::string_view command) { return "console:" + std::string(command); }
@@ -756,7 +762,7 @@ bool command_down(const platform::Input& input, std::string_view command) {
     if (input.down(console_key(command))) {
         return true;
     }
-    if (g_bindings) {
+    if (g_bindings && !control_aliased(command)) {
         for (const std::string& k : g_bindings->keys(command)) {
             if (input.down(k)) {
                 return true;
@@ -769,7 +775,7 @@ bool command_pressed(const platform::Input& input, std::string_view command) {
     if (input.pressed(console_key(command))) {
         return true;
     }
-    if (g_bindings) {
+    if (g_bindings && !control_aliased(command)) {
         for (const std::string& k : g_bindings->keys(command)) {
             if (input.pressed(k)) {
                 return true;
@@ -1394,6 +1400,7 @@ public:
         zombies_.reset();
         crouchers_.reset();
         ming_xiao_.reset(session.map());
+        hengeyokai_.reset(session.map());
         ming_tentacles_.reset(session.map());
         ming_tentacles_.link(ming_xiao_);
         grab_view_held_ = false;
@@ -1411,7 +1418,10 @@ public:
         // Burning, its schedule has no interrupts: no blow moves it either
         // (SCHED_TROIKA_ONFIRE, docs/scripting/damage.md#catching-fire).
         npc_actions_.set_unmoved(
-            [this](sim::EntityId id) { return discipline_victims_.doomed(id) || npc_fires_.burning(id); });
+            [this](sim::EntityId id) {
+                return discipline_victims_.doomed(id) || npc_fires_.burning(id) ||
+                       hengeyokai_.refuses_knockback(id, melee_rng_);
+            });
         // Fleeing, cowering or suspicious (NPC_STATE_FLEEING, _COWERING,
         // _CRIMINAL_SUSPICION): states whose mask refuses talk (CanTalk);
         // or held by a power, whose schedules set NO_DIALOG (0x80000 of
@@ -1434,7 +1444,8 @@ public:
             // interrupts: SCHED_VSABBATLEADER_TRANSFORM_TO_BEAST).
             const auto* npc = dynamic_cast<const sim::Npc*>(simulation_->entity(id));
             const sim::Player* p = simulation_->player();
-            return chang_.busy(id) || bach_.busy(id) || andrei_.busy(id) || andrei_blood_.busy(id) || still_speaking_ == id ||
+            return chang_.busy(id) || bach_.busy(id) || andrei_.busy(id) || andrei_blood_.busy(id) || hengeyokai_.busy(id) ||
+                   still_speaking_ == id ||
                    discipline_victims_.held(id) || stealth_kill_.victim() == id || feed_animation_.victim() == id ||
                    (p && p->feeding() == id) || npc_fires_.burning(id) ||
                    (npc && npc->transform_start() >= 0) || crouchers_.driving(id);
@@ -1449,7 +1460,8 @@ public:
             }
             return andrei_.choose(*simulation_, npc_actions_, npc_combat_, *p, id, fight_clock_, melee_rng_) ||
                    chang_.choose(*simulation_, npc_actions_, npc_combat_, *p, id, fight_clock_) ||
-                   bach_.choose(*simulation_, npc_actions_, npc_combat_, id, fight_clock_);
+                   bach_.choose(*simulation_, npc_actions_, npc_combat_, id, fight_clock_) ||
+                   hengeyokai_.choose(*simulation_, npc_actions_, npc_combat_, *p, id, fight_clock_, melee_rng_);
         });
         // Bach without his MOVE_GROUND (docs/scripting/bach.md#where-he-stands).
         npc_combat_.set_rooted([this](sim::EntityId id) { return bach_.rooted(*simulation_, id); });
@@ -1566,6 +1578,11 @@ public:
                 c->set(name, level);
             }
             const auto a = c ? sim::activate_discipline(*c, name, level) : sim::Activation::Unknown;
+            // One aimed at others is made the one in use (vdiscipline_last casts it).
+            if (a == sim::Activation::Targeted) {
+                c->selected_discipline = c->discipline_at(c->discipline_index(name));
+                c->selected_level = level;
+            }
             std::cout << "discipline " << name << ": "
                       << (sim::activation_message(a).empty() ? std::string_view("on") : sim::activation_message(a)) << "\n";
         }
@@ -1769,7 +1786,9 @@ public:
             holster_flag_ = true;
             return;
         }
-        if (!busy()) {
+        // The controller NPC counts too (it never classifies as 3): a prayer
+        // of Bloodlines Prelude I's hunter makes it, then holsters.
+        if (!busy() && simulation_->player_controller() == sim::kNoEntity) {
             select_last_item(*player);
         }
     }
@@ -1778,7 +1797,7 @@ public:
     // read, a bomb being planted, a dance), or the view given to a camera or a
     // camera track (+0x19b4 with +0x1ec4, +0x19c0, +0x19cc). Not counted:
     // a script holding the player (+0xfe8), the controller NPC (+0x1db0,
-    // unless it classifies as 3), a barter or loot window (+0x1eb8) and
+    // unless it classifies as 3; holster_command asks for it), a barter or loot window (+0x1eb8) and
     // the game rules' states (+0x49c 2, +0x4ac).
     bool busy() const {
         return simulation_->lockpicking() != sim::kNoEntity || simulation_->planting() != sim::kNoEntity ||
@@ -3930,7 +3949,7 @@ public:
         record_.body_shielded = shield_look;
         // NPCs shielded show the same (render fx 0x24, 0x25 struck): the
         // Blood Guardian's own Blood Shield, kept for good by its
-        // Forced_BloodShield (sim::impact_blood_shield).
+        // Forced_BloodShield, or Fx_Bloodshield alone (sim::blood_shield_look).
         record_.shielded_npcs.clear();
         const std::vector<sim::EntityId>& npcs = simulation_->ids_of<sim::Npc>(); // Only NPCs have sheets.
         for (std::size_t i = 0; characters_ && i < npcs.size(); ++i) {
@@ -3939,7 +3958,7 @@ public:
             const sim::Character* c = (!player || id != player->id()) && !e->hidden() && !e->removed()
                                           ? simulation_->character(id)
                                           : nullptr;
-            if (c && !sim::dead(*c) && sim::impact_blood_shield(*c)) {
+            if (c && !sim::dead(*c) && sim::blood_shield_look(*c)) {
                 record_.shielded_npcs.push_back({static_cast<std::int32_t>(id), simulation_->struck_flash(id) == Flash::BloodShield});
             }
         }
@@ -6611,6 +6630,7 @@ private:
         }
         if (!played.empty()) {
             crouchers_.interrupt(id); // (A ghoul croucher's madness is over.)
+            hengeyokai_.interrupt(id);
         }
         if (killed && characters_ && simulation_->entity(id)->number("cantdropweapons") == 0) {
             characters_->set_weapon(static_cast<std::int32_t>(id), {}); // Dropped.
@@ -7187,6 +7207,8 @@ private:
         bool hidden = false;   // Its entity hidden: running, undrawn.
     };
     std::map<sim::EntityId, ScriptedParticle> scripted_particles_;
+    // The map's own effects turned off or killed: when they are taken away.
+    std::map<sim::EntityId, float> stopping_map_effects_;
     // The inspection glints on (update_inspection_glints), by the entity
     // glinting: its effect and which emitter runs it.
     struct InspectionGlintFx {
@@ -7743,18 +7765,35 @@ private:
             }
             const sim::EntityId id = emitters[k++];
             const auto* e = static_cast<const sim::EnvParticle*>(simulation_->entity(id));
+            const bool removed = e->removed();
             if (e->from_start()) {
-                // The map's own: only its rate (SetRateScale and its ramp:
-                // Santa Monica's rain, ramped in and out by its timers).
+                // The map's own: its rate (SetRateScale and its ramp: Santa
+                // Monica's rain, ramped in and out by its timers), hidden or
+                // not, and its end: turned off or killed it stops emitting
+                // and its particles finish. Turned on after that, or once
+                // it has ended by itself, it starts below as the others do.
                 if (const auto fx = particles_->map_effect(static_cast<std::size_t>(id))) {
+                    // Rain round the player (attach type 11) only stops
+                    // falling: the map's renderer alone places it.
+                    const bool off = removed || !e->on(), rain = e->attach_type() == 11;
+                    const auto stopping = stopping_map_effects_.find(id);
+                    const bool over = particles_->ended(*fx) && (removed || e->starts() != 0);
+                    if (!rain && (over || (stopping != stopping_map_effects_.end() && time > stopping->second))) {
+                        particles_->remove(*fx);
+                        stopping_map_effects_.erase(id);
+                        continue;
+                    }
+                    if (!rain && off && stopping == stopping_map_effects_.end()) {
+                        particles_->stop(*fx);
+                        stopping_map_effects_[id] = time + 10.0f;
+                    }
                     // Enhanced rain stands in for the rain that follows the player.
                     const bool replaced = rain_replaced(*e);
-                    particles_->set_rate_scale(*fx, replaced ? 0.0f : e->rate_scale_at(simulation_->time()));
-                    particles_->set_hidden(*fx, replaced);
+                    particles_->set_rate_scale(*fx, replaced || off ? 0.0f : e->rate_scale_at(simulation_->time()));
+                    particles_->set_hidden(*fx, replaced || e->hidden());
+                    continue;
                 }
-                continue;
             }
-            const bool removed = e->removed();
             auto found = scripted_particles_.find(id);
             if (found == scripted_particles_.end()) {
                 if (removed || e->starts() == 0) {
@@ -8155,6 +8194,14 @@ private:
             if (const auto index = particles_->add(definition, {at[0], at[1], at[2]}, {angles[0], angles[1], angles[2]})) {
                 fx = CharacterEffect{*index, 0, {}, false, CharacterEffect::Screen::No, {0, 0, 0}, -1.0f};
                 fx->fixed = std::array<float, 3>{at[0], at[1], at[2]};
+                // A func_particle's children start anywhere in its brush.
+                if (const auto box = e.classname() == "func_particle" ? simulation_->entity_box(e.id()) : std::nullopt) {
+                    particles::SystemPlacement placement;
+                    placement.rate_scale = e.rate_scale_at(simulation_->time());
+                    placement.volume = {{{box->first[0], box->first[1], box->first[2]},
+                                         {box->second[0], box->second[1], box->second[2]}}};
+                    particles_->place(*index, {at[0], at[1], at[2]}, placement);
+                }
             }
         }
         if (fx) {
@@ -11582,6 +11629,7 @@ private:
                 }
                 if (!played.empty()) {
                     crouchers_.interrupt(id);
+                    hengeyokai_.interrupt(id);
                 }
             }
             if (killed && !werewolf && (!zombie || game::Zombies::ragdolls(*e))) {
@@ -12252,6 +12300,36 @@ private:
                 std::cout << "croucher: " << line << "\n";
             }
             lap("npcs: crouchers");
+            // Zygaena's fight (docs/scripting/zygaena.md).
+            for (const game::NpcBlow& blow : hengeyokai_.update(
+                     *simulation_, npc_actions_, npc_combat_, *player, time, dt, melee_rng_,
+                     [this](sim::EntityId id) { return zombie_taken(id); },
+                     [this](sim::EntityId id, std::string_view bone) {
+                         return characters_
+                                    ? characters_.peek()->bone_position(static_cast<std::int32_t>(id), bone)
+                                    : std::nullopt;
+                     })) {
+                if (blow.victim != sim::kNoEntity) {
+                    resolve_blow_on_npc(blow);
+                } else {
+                    resolve_npc_blow(*player, blow);
+                }
+            }
+            for (const game::Hengeyokai::Stomp& s : hengeyokai_.take_stomps()) {
+                shake_.start({game::Hengeyokai::kStompShake, game::Hengeyokai::kStompFrequency,
+                              game::Hengeyokai::kStompSeconds, game::Hengeyokai::kStompRadius},
+                             s.at, player->eye(), fight_clock_);
+            }
+            for (const game::Hengeyokai::Effect& fx : hengeyokai_.take_effects()) {
+                if (auto started = start_effect(fx.name, static_cast<std::int32_t>(fx.on), "Bip01", true, {},
+                                                time + fx.seconds)) {
+                    timed_effects_.push_back(std::move(*started));
+                }
+            }
+            for (const std::string& line : hengeyokai_.take_log()) {
+                std::cout << "hengeyokai: " << line << "\n";
+            }
+            lap("npcs: hengeyokai");
             // Ming Xiao's fight (docs/scripting/ming_xiao.md).
             // (Her bones as last drawn, read without waiting for the drawing.)
             ming_xiao_.set_slow_bullets(kSlowBullets[level]);
@@ -12964,6 +13042,7 @@ private:
     game::Zombies zombies_{gfs_};
     game::GhoulCrouchers crouchers_;
     game::MingXiao ming_xiao_{gfs_};
+    game::Hengeyokai hengeyokai_{gfs_};
     game::MingXiaoTentacle ming_tentacles_{gfs_}; // Her severed tentacles and grubs.
     game::Rats rats_{gfs_};
     game::Werewolf werewolf_{gfs_};
@@ -13338,6 +13417,9 @@ private:
                 : npc_actions_.react(*simulation_, blow.victim, from, sim::DefenderReaction::Hit, reactions, {}, killed,
                                      blow.shot && knockback != sim::ShotKnockback::Flying ? 0.0f : raw_attack,
                                      fight_clock_, melee_rng_);
+        if (!played.empty()) {
+            hengeyokai_.interrupt(blow.victim);
+        }
         if (killed && characters_ && simulation_->entity(blow.victim)->number("cantdropweapons") == 0) {
             characters_->set_weapon(static_cast<std::int32_t>(blow.victim), {}); // Dropped.
         }
@@ -14434,6 +14516,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
             }
         }
         g_bindings = &bindings;
+        g_console = &console;
         auto save_config = [&]() {
             std::error_code ec;
             std::filesystem::create_directories(config_path.parent_path(), ec);
@@ -15261,6 +15344,12 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
         for (const char* name : {"-chareditor", "-questlog"}) {
             console.add_command(name, "", [](const game::Console::Args&) {});
         }
+        console.add_command("inven_holster", "holsters the currently equipted weapon.",
+                            [&](const game::Console::Args& args) {
+                                if (scene && cheat_player()) {
+                                    scene->holster_command(args.size() >= 2);
+                                }
+                            });
         console.add_command("chareditor", "Shows the character sheet.",
                             [&](const game::Console::Args&) { pressed_commands.push_back("+chareditor"); });
         console.add_command("vhotkey", "Uses a hotkey (#1 to #10).", [&](const game::Console::Args& args) {
@@ -15754,7 +15843,8 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
                 for (const std::string& key : keys) {
                     const std::string command = bindings.command(key);
                     const game::Console::Args args = game::Console::tokenize(command);
-                    if (args.empty() || polled_commands.contains(command) || !console.takes(args[0])) {
+                    if (args.empty() || (polled_commands.contains(command) && !control_aliased(command)) ||
+                        !console.takes(args[0])) {
                         continue;
                     }
                     if (command.front() == '+') {

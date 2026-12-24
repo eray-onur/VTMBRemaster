@@ -231,16 +231,10 @@ void ParticleRenderer::carry_out_of_frame(Emitter& em) {
         return out;
     };
     for (particles::ParticleQuad& q : em.made) {
-        // Depth_offset, in the view's units: a negative offset sets the
-        // particle that much farther ahead, at the same size (smaller on
-        // screen). Measured on the original's footage
-        // (docs/gameplay_footages/dominate_1_original.mp4,
-        // bloodstrike_1_original.mp4): Dominate's crown, 15 across at -10,
-        // spans 0.87 of the view, as at 12 units ahead; Blood Strike's rings,
-        // 39 at -20, as at 22; at 2 neither would show at all. What in
-        // client.dll does it is not found; the engine also takes it off the
-        // sorting depth (draw_translucent_item).
-        q.position[0] -= q.depth_offset;
+        // The eye is the frame's origin. Drawn nearer than the world anyway,
+        // so its offset is done with here.
+        q.position = particles::toward_eye(q.position, {0, 0, 0}, q.depth_offset);
+        q.depth_offset = 0;
         q.position = carry(q.position, true);
         q.velocity = carry(q.velocity, false);
         if (q.normal != particles::Vec3{}) {
@@ -679,12 +673,13 @@ void ParticleRenderer::draw_quads(rhi::CommandList& cmd, std::uint32_t index, co
             const auto& axis = flat ? q.normal : q.velocity;
             // One lying on a surface does not fade into it.
             const float stretch = soft && !flat ? soft_stretch(q.width, q.height) : 0.0f;
-            const std::array<float, kFloatsPerParticle> record{q.position[0], q.position[1], q.position[2], q.width * aspect_w,
+            const particles::Vec3 at = particles::toward_eye(q.position, eye, q.depth_offset);
+            const std::array<float, kFloatsPerParticle> record{at[0], at[1], at[2], q.width * aspect_w,
                                        q.height * aspect_h, q.rotation,
                                        flat ? 2.0f : q.align ? 1.0f : 0.0f, q.refract, q.color[0], q.color[1], q.color[2],
                                        q.mask, axis[0], axis[1], axis[2],
                                        stretch,
-                                       stretch > 2.0f ? water_under(q.position, stretch * 3.0f) : -1e9f, 0.0f, 0.0f,
+                                       stretch > 2.0f ? water_under(at, stretch * 3.0f) : -1e9f, 0.0f, 0.0f,
                                        0.0f};
             data_.insert(data_.end(), record.begin(), record.end());
             ++end;

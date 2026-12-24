@@ -48,6 +48,18 @@ MeleeAttack make_attack(const std::shared_ptr<const formats::MdlFile>& file, std
 
 } // namespace
 
+float melee_middle(const std::vector<const MeleeAttack*>& attacks, float least, float most) {
+    float sum = 0.0f;
+    std::size_t boxes = 0;
+    for (const MeleeAttack* a : attacks) {
+        for (const std::array<float, 6>& box : a->sweep) {
+            sum += (box[0] + box[3]) * 0.5f;
+        }
+        boxes += a->sweep.size();
+    }
+    return boxes == 0 ? 0.0f : std::max(std::min(sum / static_cast<float>(boxes), most), least);
+}
+
 MeleeMoves MeleeMoves::load(const vfs::GameFileSystem& files, const std::string& model, std::string_view weapon) {
     MeleeMoves moves;
     moves.weapon_ = std::string(weapon);
