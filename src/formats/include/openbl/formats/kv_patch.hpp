@@ -6,7 +6,9 @@
 //
 //   Key                 a value: set it (added if there is none);
 //                       a block: go into it (added if there is none)
-//   +Key                add another, at the end of the block
+//   +Key                add another, at the end of the block; with selectors,
+//                       right behind the one they pick, and +Key[#0] before
+//                       the first
 //   -Key                remove it
 //   =Key                a block: put these contents in place of its own
 //
@@ -21,6 +23,7 @@
 // shipped tables have mistakes their readers know.
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -64,5 +67,19 @@ private:
     std::vector<Problem> problems_;
     std::vector<Override> overrides_;
 };
+
+// The patch that makes `to` of `from` (both the text of a table): what a mod
+// that brings a whole changed table could bring instead. Comments and spacing
+// are not compared, nor in what order entries of different keys stand; that
+// of entries of one key is kept. Checked by applying it.
+struct KvDiff {
+    std::string patch;   // Empty if nothing differs.
+    std::string problem; // Not empty: `to` cannot be made by a patch, and why.
+};
+KvDiff diff_keyvalues(std::string_view from, std::string_view to);
+
+// Whether two tables say the same, by the measure of diff_keyvalues; if not,
+// where they first differ ("Quest/State").
+std::optional<std::string> keyvalues_difference(std::string_view a, std::string_view b);
 
 } // namespace openbl::formats

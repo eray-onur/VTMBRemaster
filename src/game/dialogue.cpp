@@ -248,12 +248,13 @@ std::string Dialogue::script_text(std::string text) {
     return text;
 }
 
-void Dialogue::run(const std::string& statements) {
+std::vector<std::string> Dialogue::statements(const std::string& cell) {
     // CallEventScript (0x100e4f30): the cell cut at the first ';' left in it,
     // or failing one its first '&', each piece run on its own as a single
     // statement, a piece that raises not stopping the rest ("G.Therese_Quest
     // = 2 & pc.SetQuest(\"Hotel\", 2)"; but "a & b; c" runs "a & b" whole).
-    const std::string text = script_text(statements);
+    const std::string text = script_text(cell);
+    std::vector<std::string> out;
     std::size_t start = 0;
     while (start <= text.size()) {
         std::size_t end = text.find(';', start);
@@ -266,9 +267,48 @@ void Dialogue::run(const std::string& statements) {
         const std::string piece = text.substr(start, end - start);
         start = end + 1;
         if (piece.find_first_not_of(" ") != std::string::npos) {
-            scripts_.exec_single(piece.substr(piece.find_first_not_of(" ")));
+            out.push_back(piece.substr(piece.find_first_not_of(" ")));
         }
     }
+    return out;
+}
+
+void Dialogue::run(const std::string& cell) {
+    for (const std::string& piece : statements(cell)) {
+        scripts_.exec_single(piece);
+    }
+}
+
+std::vector<std::string> Dialogue::split_condition(const std::string& text, int& type) {
+    // Split once (Parse): at the first '|', else the first '&'.
+    if (const std::size_t bar = text.find('|'); bar != std::string::npos) {
+        type = 3;
+        return {text.substr(0, bar), text.substr(bar + 1)};
+    }
+    if (const std::size_t amp = text.find('&'); amp != std::string::npos) {
+        type = 2;
+        return {text.substr(0, amp), text.substr(amp + 1)};
+    }
+    type = 1;
+    return {text};
+}
+
+std::vector<std::string> Dialogue::python_sides(const sim::Rules& rules, const std::string& condition) {
+    std::vector<std::string> out;
+    int type = 0;
+    bool stat = false;
+    for (const std::string& side : split_condition(script_text(condition), type)) {
+        const std::size_t first = side.find_first_not_of(" \t\n\r\v\f");
+        if (first == std::string::npos) {
+            continue;
+        }
+        if (!stat && parse_stat(rules, side.substr(first))) {
+            stat = true;
+            continue;
+        }
+        out.push_back(side.substr(first, side.find_last_not_of(" \t\n\r\v\f") + 1 - first));
+    }
+    return out;
 }
 
 Dialogue::Dependency Dialogue::parse(const std::string& condition) const {
@@ -277,18 +317,8 @@ Dialogue::Dependency Dialogue::parse(const std::string& condition) const {
     if (text.find_first_not_of(" \t\n\r\v\f") == std::string::npos) {
         return d; // No condition: it holds.
     }
-    // Split once (Parse): at the first '|', else the first '&'.
-    std::vector<std::string> sides;
-    if (const std::size_t bar = text.find('|'); bar != std::string::npos) {
-        d.type = 3;
-        sides = {text.substr(0, bar), text.substr(bar + 1)};
-    } else if (const std::size_t amp = text.find('&'); amp != std::string::npos) {
-        d.type = 2;
-        sides = {text.substr(0, amp), text.substr(amp + 1)};
-    } else {
-        d.type = 1;
-        sides = {text};
-    }
+    const std::vector<std::string> sides = split_condition(text, d.type);
+    const sim::Rules* rules = world_.rules();
     // Each side (ParseDep): a stat test while the stat slot is free and the
     // side names a stat or feat; else the Python text, which a later side
     // overwrites. An empty side is nothing.
@@ -297,8 +327,8 @@ Dialogue::Dependency Dialogue::parse(const std::string& condition) const {
         if (first == std::string::npos) {
             continue;
         }
-        if (!d.stat) {
-            if (auto stat = parse_stat(side.substr(first))) {
+        if (!d.stat && rules) {
+            if (auto stat = parse_stat(*rules, side.substr(first))) {
                 d.stat = std::move(stat);
                 if (d.precedence == 0) {
                     d.precedence = 1;
@@ -316,7 +346,7 @@ Dialogue::Dependency Dialogue::parse(const std::string& condition) const {
     return d;
 }
 
-std::optional<Dialogue::Dependency::Stat> Dialogue::parse_stat(const std::string& text) const {
+std::optional<Dialogue::Dependency::Stat> Dialogue::parse_stat(const sim::Rules& rules, const std::string& text) {
     // The stat parser (0x102047d0) works on a lower-cased copy: "f_" or "m_"
     // anywhere in it makes the test that gender's and skips the copy's first
     // two characters; its first '-' becomes a space and makes the test "at
@@ -355,15 +385,11 @@ std::optional<Dialogue::Dependency::Stat> Dialogue::parse_stat(const std::string
     if (words.empty()) {
         return std::nullopt;
     }
-    const sim::Rules* rules = world_.rules();
-    if (!rules) {
-        return std::nullopt;
-    }
     bool feat = false;
-    for (const formats::FeatDef& f : rules->feats) {
+    for (const formats::FeatDef& f : rules.feats) {
         feat = feat || iequals(f.internal_name, words[0]);
     }
-    const formats::StatDef* def = rules->stat(words[0]);
+    const formats::StatDef* def = rules.stat(words[0]);
     if (!feat && !def) {
         return std::nullopt;
     }
@@ -372,7 +398,7 @@ std::optional<Dialogue::Dependency::Stat> Dialogue::parse_stat(const std::string
     if (feat) {
         stat.kind = Dependency::Stat::Kind::Feat;
     } else {
-        for (const formats::StatCategory& category : rules->stats) {
+        for (const formats::StatCategory& category : rules.stats) {
             if (!iequals(category.key, "Disciplines")) {
                 continue;
             }

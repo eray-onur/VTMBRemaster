@@ -66,7 +66,7 @@ A mod can change single entries of a table in `vdata/` instead of bringing its o
 		"AwardXP" "2"
 	}
 	"-CompletionState[ID=3]" ""         //   remove an entry,
-	"+CompletionState"                  //   add another,
+	"+CompletionState"                  //   add another, at the end,
 	{
 		"ID" "4"
 	}
@@ -85,6 +85,8 @@ Where a block has several entries of one key, say which:
 | `Key[=Value]` | the value `Value` itself, for keys such as `Item` that repeat |
 | `Key[#2]` | the second of those left by the other selectors |
 | `Key[*]` | all of them |
+
+`+Key` with one of the first three adds right behind the entry it picks: `"+CompletionState[ID=1]"`. `+Key[#0]` adds before the first. It matters only among entries of one key, where their order counts (a discipline's powers, the clans).
 
 Selectors can be combined (`Key[A=1][B=2]`), and case does not matter. Use `[#2]` only where nothing else tells entries apart: a mod below may add or remove some.
 
@@ -123,6 +125,25 @@ Patches of several mods run in load order, so a later mod's function wins; `mods
 - There are no comments in a dialogue.
 
 Whichever the file, a patch of a mod below one that brings the whole file is lost, and reported. Patches are OpenBL's: the original ignores the `patches/` folder. Code: `formats::KvPatchedText`, `formats::DlgPatchedText`, `GameFileSystem::apply_patches`.
+
+### Patches from whole files
+
+`openbl-cli mods patch <mod> <out-dir>` turns the tables and dialogues a mod brings whole into patches that do the same, under `<out-dir>/patches`; the mod itself is not touched. Each is checked by applying it. A file stays whole, and the tool says why, where no patch can make it: a table with a key a patch cannot name, a dialogue with two lines of one number. Of the Unofficial Patch's 617 such files 561 become patches, 48 say the same as vanilla's and 8 stay whole. Comments are not carried over, nor in what order entries of different keys stand. A patch says only what the mod changes in the game's file, or in that of a mod it needs, so the result is for playing over those.
+
+Code: `formats::diff_keyvalues`, `formats::diff_dlg`, `modding::patches_for_whole_files`.
+
+## Checking a mod
+
+`openbl-cli mods check <mod>` lists the mistakes in a mod (its id, folder's name or path) without starting the game:
+
+- its manifest, and patches that do not apply;
+- names in the tables that nothing has: stats, trait effects, leveling templates, items for sale; a discipline without its `Active_` stat or with too few powers; two of one name; missing models, pictures and sounds;
+- scripts' syntax, those in dialogue cells too, a cell read as the game reads it;
+- links in dialogue to lines there are not;
+- materials' textures;
+- whole files that could be patches.
+
+It checks the mod over the game and the mods it needs, and leaves out what is wrong without it too. It does not run the scripts, so a misspelt function is not found, and it does not look into maps or models. Code: `modding::check_mod`.
 
 ## The manifest
 

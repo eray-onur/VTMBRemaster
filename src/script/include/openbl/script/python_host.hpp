@@ -83,6 +83,14 @@ public:
     // exec_single runs it, its traceback alone printed when it raises (no
     // "Python error in" before it). False if it raised.
     bool exec_console(std::string_view source);
+    // Reads a script without running it: what is wrong with its syntax, or
+    // nullopt.
+    enum class Syntax { File, Statement, Expression };
+    struct SyntaxMistake {
+        std::size_t line = 0; // 0 if not known.
+        std::string message;  // "invalid syntax".
+    };
+    std::optional<SyntaxMistake> syntax(std::string_view source, Syntax kind);
     // Evaluates an expression in __main__: its str(), or nullopt if it raised.
     std::optional<std::string> eval(std::string_view expression);
     // Evaluates an expression for its truth (Python's), or nullopt if it raised.

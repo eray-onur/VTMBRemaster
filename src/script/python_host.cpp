@@ -1896,6 +1896,46 @@ bool PythonHost::exec_console(std::string_view source) {
     return true;
 }
 
+std::optional<PythonHost::SyntaxMistake> PythonHost::syntax(std::string_view source, Syntax kind) {
+    std::string code;
+    code.reserve(source.size() + 1);
+    std::copy_if(source.begin(), source.end(), std::back_inserter(code), [](char c) { return c != '\r'; });
+    if (kind != Syntax::Expression) {
+        code += '\n';
+    }
+    PyObject* compiled = Py_CompileString(cs(code.c_str()), cs("script"),
+                                          kind == Syntax::File        ? Py_file_input
+                                          : kind == Syntax::Statement ? Py_single_input
+                                                                      : Py_eval_input);
+    if (compiled) {
+        Py_DECREF(compiled);
+        return std::nullopt;
+    }
+    PyObject *type = nullptr, *value = nullptr, *trace = nullptr;
+    PyErr_Fetch(&type, &value, &trace);
+    PyErr_NormalizeException(&type, &value, &trace);
+    SyntaxMistake out{0, "cannot be read"};
+    if (value) {
+        if (PyObject* line = PyObject_GetAttrString(value, cs("lineno"))) {
+            out.line = PyInt_Check(line) ? static_cast<std::size_t>(std::max(0L, PyInt_AsLong(line))) : 0;
+            Py_DECREF(line);
+        }
+        PyErr_Clear();
+        PyObject* message = PyObject_GetAttrString(value, cs("msg"));
+        PyErr_Clear();
+        if (PyObject* text = PyObject_Str(message ? message : value)) {
+            out.message = PyString_AsString(text);
+            Py_DECREF(text);
+        }
+        Py_XDECREF(message);
+    }
+    Py_XDECREF(type);
+    Py_XDECREF(value);
+    Py_XDECREF(trace);
+    PyErr_Clear();
+    return out;
+}
+
 std::optional<std::string> PythonHost::eval(std::string_view expression) {
     ++impl_->stats.statements;
     const std::string code(expression);

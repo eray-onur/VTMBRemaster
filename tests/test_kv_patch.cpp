@@ -274,3 +274,107 @@ TEST_CASE("Table patches: the shipped tables") {
     MESSAGE(files, " tables");
     CHECK(files > 300);
 }
+
+TEST_CASE("Table patches: added behind another") {
+    CHECK(patched("Quest[Title=Other] { +Item[=a] c }") ==
+          replaced("\"a\"\n", "\"a\"\n\t\"Item\"\t\"c\"\n"));
+    CHECK(patched("Quest[Title=Other] { +Item[#0] c }") ==
+          replaced("\t\"Item\" \"a\"\n", "\t\"Item\"\t\"c\"\n\t\"Item\" \"a\"\n"));
+    // Behind the comment of its line.
+    CHECK(patched("Quest[Title=Courier] { +Title[#1] Late }") ==
+          replaced("// First\n", "// First\n\t\"Title\"\t\"Late\"\n"));
+    CHECK(has(problem("+Quest[Title=Nope] { Title x }"), "not found"));
+    CHECK(has(problem("Quest[Title=Other] { +Item[*] c }"), "not all"));
+    CHECK(has(problem("Quest[Title=Other] { Item[#0] c }"), "not a key"));
+    KvPatchedText line("A { x 1 x 2 }");
+    line.apply("A { +x[#1] 9 }", 0);
+    CHECK(line.problems().empty());
+    CHECK_FALSE(formats::keyvalues_difference(line.text(), "A { x 1 x 9 x 2 }"));
+}
+
+TEST_CASE("Table patches worked out from a changed table") {
+    const auto diff = [](const std::string& to) {
+        const formats::KvDiff d = formats::diff_keyvalues(kQuests, to);
+        CHECK(d.problem == "");
+        return d.patch;
+    };
+    CHECK(diff(kQuests) == "");
+    CHECK(diff("// Another comment\n" + kQuests) == "");
+    CHECK(diff(replaced("\t1\n", "\t5\n")) == "\"Quest[Title=Courier]\"\n{\n\t\"XP\"\t\"5\"\n}\n");
+    CHECK(diff(replaced("\"Went\"", "\"Say \\\"no\\\"\"")) ==
+          "\"Quest[Title=Courier]\"\n{\n\t\"State[ID=2]\"\n\t{\n\t\t\"Text\"\t\"Say \\\"no\\\"\"\n\t}\n}\n");
+    CHECK(diff(replaced("\t\"Item\" \"a\"\n", "")) == "\"Quest[Title=Other]\"\n{\n\t\"-Item[=a]\"\t\"\"\n}\n");
+    CHECK(diff(replaced("\"a\"\n", "\"a\"\n\t\"Item\" \"c\"\n")) ==
+          "\"Quest[Title=Other]\"\n{\n\t\"+Item[=a]\"\t\"c\"\n}\n");
+    CHECK(diff(replaced("\"b\"\n", "\"b\"\n\t\"Item\" \"c\"\n\t\"New\" 1\n")) ==
+          "\"Quest[Title=Other]\"\n{\n\t\"+Item\"\t\"c\"\n\t\"New\"\t\"1\"\n}\n");
+    // A new name of one that else stays, two swapped, a value become a block, all gone.
+    CHECK(has(diff(replaced("\"Courier\"", "\"Runner\"")), "\"Title\"\t\"Runner\""));
+    diff(replaced("\"Item\" \"a\"\n\t\"Item\" \"b\"", "\"Item\" \"b\"\n\t\"Item\" \"a\""));
+    diff(replaced("\"XP\"\t1", "\"XP\" { Low 1 High 2 }"));
+    diff("");
+    CHECK(formats::diff_keyvalues("A 1", "A 1 \"+B\" 2").problem != "");
+}
+
+TEST_CASE("Table patches worked out: every shipped table, changed all over") {
+    const auto dir = game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    // Every seventh value another, every eleventh entry gone, every
+    // thirteenth there twice.
+    struct Change {
+        std::size_t at = 0;
+        std::string text;
+        void write(const std::vector<formats::KvNode>& nodes) {
+            for (const formats::KvNode& n : nodes) {
+                ++at;
+                if (at % 11 == 0) {
+                    continue;
+                }
+                const int times = at % 13 == 0 ? 2 : 1;
+                const bool other = at % 7 == 0;
+                for (int i = 0; i < times; ++i) {
+                    text += quote(n.key);
+                    if (n.is_block) {
+                        text += " {\n";
+                        write(n.children);
+                        text += "}\n";
+                    } else {
+                        text += " " + quote(n.value + (other ? "x" : "")) + "\n";
+                    }
+                }
+            }
+        }
+        static std::string quote(const std::string& s) {
+            std::string out = "\"";
+            for (const char c : s) {
+                out += c == '"' ? std::string("\\\"") : std::string(1, c);
+            }
+            return out + "\"";
+        }
+    };
+    const vfs::GameFileSystem fs(*dir);
+    std::size_t files = 0;
+    for (const std::string& path : fs.list_files()) {
+        if (!path.starts_with("vdata/") || !path.ends_with(".txt") || path == "vdata/system/experience_table.txt") {
+            continue;
+        }
+        CAPTURE(path);
+        const auto data = fs.read(path);
+        REQUIRE(data);
+        const std::string text(reinterpret_cast<const char*>(data->data()), data->size());
+        Change change;
+        change.write(formats::parse_keyvalues(text, {.escaped_quotes = true}).roots);
+        const formats::KvDiff d = formats::diff_keyvalues(text, change.text);
+        // Two have entries no patch can name ("-", one without a name): said.
+        if (path == "vdata/system/credits.txt" || path == "vdata/system/rules.txt") {
+            CHECK(has(d.problem, "a patch cannot"));
+        } else {
+            CHECK(d.problem == "");
+        }
+        ++files;
+    }
+    CHECK(files > 50);
+}

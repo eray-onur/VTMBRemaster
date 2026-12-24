@@ -1,0 +1,487 @@
+#include "openbl/modding/mod_check.hpp"
+
+#include "openbl/formats/dlg.hpp"
+#include "openbl/formats/error.hpp"
+#include "openbl/formats/keyvalues.hpp"
+#include "openbl/formats/vmt.hpp"
+#include "openbl/game/dialogue.hpp"
+#include "openbl/modding/mod_patches.hpp"
+#include "openbl/script/python_host.hpp"
+#include "openbl/sim/character.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+#include "openbl/vfs/mods.hpp"
+
+#include <algorithm>
+#include <exception>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <set>
+#include <utility>
+
+namespace openbl::modding {
+
+namespace {
+
+using Kind = Finding::Kind;
+using formats::iequals;
+
+std::string lower(std::string_view s) {
+    std::string out(s);
+    for (char& c : out) {
+        c = c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c;
+    }
+    return out;
+}
+
+std::string game_path(std::string_view s) {
+    std::string out = lower(s);
+    std::replace(out.begin(), out.end(), '\\', '/');
+    return out;
+}
+
+std::optional<std::string> text_of(const vfs::GameFileSystem& files, const std::string& path) {
+    const auto data = files.read(path);
+    return data ? std::optional(std::string(reinterpret_cast<const char*>(data->data()), data->size())) : std::nullopt;
+}
+
+// What is wrong between the tables: names one uses that no other has.
+class Tables {
+public:
+    Tables(const sim::Rules& rules, const vfs::GameFileSystem& files) : rules_(rules), files_(files) {
+        for (const auto& category : rules.stats) {
+            for (const auto& s : category.stats) {
+                stats_.insert(lower(s.internal_name));
+            }
+        }
+        for (const auto& f : rules.feats) {
+            stats_.insert(lower(f.internal_name));
+        }
+        for (const auto& e : rules.trait_effects) {
+            effects_.insert(lower(e.internal_name));
+        }
+        disciplines();
+        clans();
+        rest();
+    }
+
+    std::vector<Finding> found;
+
+private:
+    void say(Kind kind, const std::string& path, std::string message) {
+        if (said_.emplace(path, message).second) {
+            found.push_back({kind, path, 0, std::move(message)});
+        }
+    }
+    void effect(const std::string& path, const std::string& who, const std::string& name) {
+        if (!name.empty() && !effects_.contains(lower(name))) {
+            say(Kind::Error, path, who + ": there is no trait effect group \"" + name + "\"");
+        }
+    }
+    void file(const std::string& path, const std::string& who, const std::string& what, const std::string& wanted) {
+        if (!files_.exists(game_path(wanted))) {
+            say(Kind::Warning, path, who + ": there is no " + what + " " + game_path(wanted));
+        }
+    }
+
+    void disciplines() {
+        const std::string stats = "vdata/system/stats.txt", powers = "vdata/system/disciplinetgt_*.txt";
+        for (const auto& category : rules_.stats) {
+            std::set<std::string> names;
+            for (const auto& s : category.stats) {
+                if (!s.internal_name.empty() && !names.insert(lower(s.internal_name)).second) {
+                    say(Kind::Error, stats, "two stats called " + s.internal_name + " in " + category.key);
+                }
+                for (const auto& a : s.actions) {
+                    effect(stats, s.internal_name, a.effect);
+                    if (const auto space = a.stat.find(' '); !a.stat.empty() && !stats_.contains(lower(a.stat.substr(0, space)))) {
+                        say(Kind::Error, stats, s.internal_name + ": there is no stat " + a.stat.substr(0, space));
+                    }
+                }
+            }
+            if (!iequals(category.key, "Disciplines")) {
+                continue;
+            }
+            for (const auto& s : category.stats) {
+                const bool aimed = formats::vdata_field(s.fields, "Is_Instant") == "0";
+                if (!aimed && !rules_.stat("Active_" + s.internal_name)) {
+                    say(Kind::Error, stats, s.internal_name + " is used on oneself, but there is no Active_" + s.internal_name +
+                                                " in ActiveDisciplines, so it cannot be used");
+                }
+                for (int level = 1; aimed && level <= s.max; ++level) {
+                    const auto* power = rules_.discipline_power(s.internal_name, level);
+                    if (!power) {
+                        say(Kind::Error, powers, s.internal_name + " has no power for level " + std::to_string(level) +
+                                                     " (its Max is " + std::to_string(s.max) + ")");
+                        break;
+                    }
+                    if (power->level != level) {
+                        say(Kind::Error, powers, s.internal_name + "'s power " + std::to_string(level) + " in the list is " +
+                                                     power->internal_name + ", of level " + std::to_string(power->level) +
+                                                     ": they must stand in order, from 1");
+                        break;
+                    }
+                }
+                for (const char* key : {"Snd_ActivateUI", "Snd_MaintainUI", "Snd_DeactivateUI"}) {
+                    if (const auto sound = formats::vdata_field(s.fields, key); !sound.empty()) {
+                        file(stats, s.internal_name, key, "sound/" + std::string(sound));
+                    }
+                }
+                const auto orb = formats::vdata_field(s.fields, "Gfx_Orb");
+                file(stats, s.internal_name, "picture for the HUD's orb,",
+                     "materials/" + (orb.empty() ? "hud/disciplines/" + s.internal_name + "_hud" : std::string(orb)) + ".vmt");
+            }
+        }
+        std::set<std::string> names;
+        for (const auto& p : rules_.discipline_targets) {
+            if (!stats_.contains(lower(p.discipline))) {
+                say(Kind::Error, powers, p.internal_name + ": there is no discipline " + p.discipline);
+            }
+            if (!names.insert(lower(p.internal_name)).second) {
+                say(Kind::Warning, powers, "two powers called " + p.internal_name);
+            }
+        }
+        for (const auto& f : rules_.feats) {
+            for (const auto& base : f.bases) {
+                if (!base.empty() && !stats_.contains(lower(base))) {
+                    say(Kind::Error, "vdata/system/feats.txt", f.internal_name + ": there is no stat " + base);
+                }
+            }
+            if (!f.sheet_group.empty() && !iequals(f.sheet_group, "Combat") && !iequals(f.sheet_group, "Covert") &&
+                !iequals(f.sheet_group, "Mental") && !iequals(f.sheet_group, "Soak")) {
+                say(Kind::Error, "vdata/system/feats.txt", f.internal_name + ": the sheet has no group " + f.sheet_group +
+                                                               " (Combat, Covert, Mental or Soak)");
+            }
+        }
+        std::set<std::string> groups;
+        for (const auto& group : rules_.trait_effects) {
+            if (!groups.insert(lower(group.internal_name)).second) {
+                say(Kind::Warning, "vdata/system/traiteffects000.txt", "two trait effect groups called " + group.internal_name);
+            }
+        }
+    }
+
+    void clans() {
+        const std::string path = "vdata/system/clandoc*.txt";
+        std::set<std::string> templates;
+        for (const auto& t : rules_.templates) {
+            if (!templates.insert(lower(t.template_name)).second) {
+                say(Kind::Error, path, "two templates called " + t.template_name);
+            }
+        }
+        std::set<std::string> leveling;
+        for (const auto& l : rules_.leveling) {
+            leveling.insert(lower(l.internal_name));
+        }
+        for (const auto& t : rules_.templates) {
+            if (!t.parent.empty() && !templates.contains(lower(t.parent))) {
+                say(Kind::Error, path, t.template_name + ": there is no template " + t.parent);
+            }
+            effect(path, t.template_name, std::string(formats::vdata_field(t.general, "ClanEffect")));
+            for (const auto* fields : {&t.attributes, &t.abilities, &t.disciplines, &t.numina}) {
+                for (const auto& [name, value] : *fields) {
+                    if (lower(name).ends_with("_autolevel_template")) {
+                        if (!value.empty() && !leveling.contains(lower(value))) {
+                            say(Kind::Error, path, t.template_name + ": there is no leveling template " + value);
+                        }
+                    } else if (!stats_.contains(lower(name))) {
+                        say(Kind::Error, path, t.template_name + ": there is no stat " + name);
+                    }
+                }
+            }
+        }
+        for (const auto& l : rules_.leveling) {
+            const auto levels = [&](const std::vector<formats::VdataFields>& all) {
+                for (const auto& level : all) {
+                    for (const auto& [name, value] : level) {
+                        if (!stats_.contains(lower(name))) {
+                            say(Kind::Warning, "vdata/system/levelingtemplate_000.txt", l.internal_name + ": there is no stat " + name);
+                        }
+                    }
+                }
+            };
+            levels(l.levels);
+            for (const auto& g : l.level_groups) {
+                levels(g.levels);
+            }
+        }
+        std::set<std::string> histories;
+        for (const auto& h : rules_.histories) {
+            const std::string file = "vdata/system/histories000.txt";
+            effect(file, h.internal_name, h.effect);
+            if (!histories.insert(lower(h.internal_name)).second) {
+                say(Kind::Error, file, "two histories called " + h.internal_name);
+            }
+        }
+    }
+
+    void rest() {
+        std::set<std::string> titles;
+        for (const auto& q : rules_.quests) {
+            const std::string path = "vdata/system/quests_*.txt";
+            if (!titles.insert(lower(q.title)).second) {
+                say(Kind::Warning, path, "two quests called " + q.title);
+            }
+            std::set<int> ids;
+            for (const auto& s : q.states) {
+                if (!ids.insert(s.id).second) {
+                    say(Kind::Error, path, "quest " + q.title + " has two states " + std::to_string(s.id));
+                }
+            }
+        }
+        for (const auto& v : rules_.vendors) {
+            for (const auto& i : v.items) {
+                if (!rules_.item_names.contains(i.internal_name)) {
+                    say(Kind::Error, "vdata/system/vendors.txt", v.internal_name + " sells " + i.internal_name + ", which there is not");
+                }
+            }
+        }
+        for (const auto& [name, item] : rules_.item_defs) {
+            const std::string path = "vdata/items/" + lower(name) + ".txt";
+            effect(path, "equip_effect", item.equip_effect);
+            effect(path, "wield_effect", item.wield_effect);
+            for (const auto& [key, model] : {std::pair("info_model", &item.info_model), std::pair("playermodel", &item.world_model),
+                                             std::pair("viewmodel", &item.view_model)}) {
+                if (!model->empty()) {
+                    file(path, key, "model", *model);
+                }
+            }
+            for (const auto& [key, sprite] : {std::pair("sprite", &item.sprite), std::pair("unselected sprite", &item.sprite_unselected)}) {
+                if (!sprite->empty()) {
+                    file(path, key, "material", "materials/" + *sprite + ".vmt");
+                }
+            }
+        }
+    }
+
+    const sim::Rules& rules_;
+    const vfs::GameFileSystem& files_;
+    std::set<std::string> stats_, effects_;
+    std::set<std::pair<std::string, std::string>> said_;
+};
+
+// `found` without what `before` has too.
+void leave_out(std::vector<Finding>& found, const std::vector<Finding>& before) {
+    std::set<std::pair<std::string, std::string>> known;
+    for (const Finding& f : before) {
+        known.emplace(f.path, f.message);
+    }
+    std::erase_if(found, [&](const Finding& f) { return known.contains({f.path, f.message}); });
+}
+
+using Syntax = script::PythonHost::Syntax;
+
+// A cell's mistake as said: Python's own words and the cell.
+std::string said(const script::PythonHost::SyntaxMistake& m) { return "SyntaxError: " + m.message; }
+
+std::vector<Finding> check_dialogue(const std::string& path, const std::string& text, const sim::Rules& rules, script::PythonHost& python) {
+    std::vector<Finding> found;
+    const formats::DlgFile file = formats::parse_dlg(text);
+    for (const auto& d : file.diagnostics) {
+        if (!d.message.starts_with("index '")) { // Numbers need not be places.
+            found.push_back({Kind::Warning, path, d.line, d.message});
+        }
+    }
+    std::set<int> npc, rows;
+    for (const auto& l : file.lines) {
+        if (l.male_text.empty() || !l.number()) {
+            continue;
+        }
+        if (!rows.insert(*l.number()).second) {
+            found.push_back({Kind::Error, path, l.source_line, "two lines numbered " + l.index});
+        }
+        if (l.is_npc()) {
+            npc.insert(*l.number());
+        }
+    }
+    const auto script = [&](const formats::DlgLine& l, const char* what, const std::string& cell, Syntax mode) {
+        if (const auto m = python.syntax(cell, mode)) {
+            found.push_back({Kind::Error, path, l.source_line, "line " + l.index + "'s " + what + ": " + said(*m) + ": " + cell});
+        }
+    };
+    const auto statements = [&](const formats::DlgLine& l, const char* what, const std::string& cell) {
+        for (const std::string& piece : game::Dialogue::statements(cell)) {
+            script(l, what, piece, Syntax::Statement);
+        }
+    };
+    for (const auto& l : file.lines) {
+        if (l.male_text.empty()) {
+            continue; // No line at all.
+        }
+        statements(l, "action", l.action);
+        if (l.is_npc()) {
+            statements(l, "statements", l.condition);
+            continue;
+        }
+        for (const std::string& side : game::Dialogue::python_sides(rules, l.condition)) {
+            script(l, "condition", side, Syntax::Expression);
+        }
+        if (const auto to = l.next_number()) {
+            if (*to != 0 && !npc.contains(*to)) {
+                found.push_back({Kind::Error, path, l.source_line,
+                                 "line " + l.index + " leads to " + std::to_string(*to) +
+                                     (rows.contains(*to) ? ", which is not a line of the NPC's" : ", which there is not")});
+            }
+        }
+    }
+    return found;
+}
+
+std::vector<Finding> check_table(const std::string& path, const std::string& text) {
+    std::vector<Finding> found;
+    for (const auto& d : formats::parse_keyvalues(text, {.escaped_quotes = true}).diagnostics) {
+        // A key without a value is read as an empty one; the rest shifts what follows.
+        found.push_back({d.message.find("has no value") != std::string::npos ? Kind::Warning : Kind::Error, path, d.line, d.message});
+    }
+    return found;
+}
+
+std::vector<Finding> check_material(const std::string& path, const std::string& text, const vfs::GameFileSystem& files) {
+    std::vector<Finding> found;
+    try {
+        const formats::Material m = formats::parse_vmt(text);
+        for (const auto& d : m.diagnostics) {
+            found.push_back({Kind::Warning, path, d.line, d.message});
+        }
+        for (const char* key : {"$basetexture", "$bumpmap"}) {
+            const auto texture = m.texture_path(key);
+            if (texture && !files.exists(*texture + ".tth") && !files.exists(*texture + ".vtf")) {
+                found.push_back({Kind::Warning, path, 0, std::string(key) + ": there is no texture " + *texture});
+            }
+        }
+    } catch (const std::exception& e) {
+        found.push_back({Kind::Error, path, 0, e.what()});
+    }
+    return found;
+}
+
+bool within(const std::filesystem::path& file, const std::filesystem::path& dir) {
+    const auto rel = file.lexically_relative(dir);
+    return !rel.empty() && *rel.begin() != "..";
+}
+
+} // namespace
+
+std::vector<Finding> check_mod(const std::filesystem::path& game_dir, const std::filesystem::path& user_mods,
+                               const std::string& mod) {
+    std::vector<Finding> found;
+    const auto add = [&](std::vector<Finding> more) {
+        found.insert(found.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
+    };
+    try {
+        const vfs::ModOrder order = vfs::resolve_mods(game_dir, user_mods, {mod});
+        for (const auto& note : order.notes) {
+            found.push_back({Kind::Note, {}, 0, note});
+        }
+        std::vector<std::string> folders;
+        for (const auto& m : order.mods) {
+            folders.push_back(m.dir.string());
+        }
+        const vfs::ModInfo& it = order.mods.back(); // What it needs comes before it.
+        const std::size_t index = order.mods.size() - 1;
+        const vfs::GameFileSystem files(game_dir, folders);
+        folders.pop_back();
+        const vfs::GameFileSystem without(game_dir, folders);
+
+        if (!it.manifest) {
+            found.push_back({Kind::Note, {}, 0,
+                             std::string("no ") + std::string(vfs::kModManifest) +
+                                 ": it goes by its folder's name, and has no version, author or description"});
+        }
+        for (const auto& file : it.native_code) {
+            found.push_back({Kind::Warning, file.lexically_relative(it.dir).generic_string(), 0,
+                             "32-bit code for the original's program, which OpenBL does not run"});
+        }
+        for (const auto& p : files.patch_problems()) {
+            if (p.mod == index) {
+                found.push_back({Kind::Error, "patches/" + p.path, 0, p.message});
+            }
+        }
+
+        // Tables, all together and each by itself.
+        const sim::Rules rules = sim::Rules::load(files), before = sim::Rules::load(without);
+        {
+            Tables now(rules, files);
+            const Tables then(before, without);
+            leave_out(now.found, then.found);
+            add(std::move(now.found));
+        }
+
+        script::PythonHost python(script::read_from(files), [](std::string_view) {});
+        std::set<std::string> patched;
+        for (const auto& p : files.patched_files()) {
+            patched.insert(p);
+        }
+        for (const std::string& path : files.list_files()) {
+            const auto source = files.source_of(path);
+            const bool own = source && within(source->file, it.dir);
+            if (!own && !patched.contains(path)) {
+                continue;
+            }
+            const bool table = path.starts_with("vdata/") && path.ends_with(".txt") && patchable(path);
+            const bool dialogue = path.starts_with("dlg/") && path.ends_with(".dlg");
+            const bool material = own && path.starts_with("materials/") && path.ends_with(".vmt");
+            const bool script = own && path.starts_with("python/") && path.ends_with(".py");
+            if (!table && !dialogue && !material && !script) {
+                continue;
+            }
+            const auto text = text_of(files, path), old = text_of(without, path);
+            if (!text || text == old) {
+                continue;
+            }
+            const auto check = [&](const std::string& t, const vfs::GameFileSystem& in, const sim::Rules& r) {
+                std::vector<Finding> f;
+                if (table) {
+                    f = check_table(path, t);
+                } else if (dialogue) {
+                    f = check_dialogue(path, t, r, python);
+                } else if (material) {
+                    f = check_material(path, t, in);
+                } else if (const auto m = python.syntax(t, Syntax::File)) {
+                    f.push_back({Kind::Error, path, m->line, said(*m)});
+                }
+                return f;
+            };
+            auto now = check(*text, files, rules);
+            if (old && !now.empty()) {
+                leave_out(now, check(*old, without, before));
+            }
+            add(std::move(now));
+        }
+        // Scripts' patches run after the script, so their syntax is their own.
+        const std::filesystem::path scripts = it.dir / "patches" / "python";
+        if (std::filesystem::is_directory(scripts)) {
+            for (const auto& e : std::filesystem::recursive_directory_iterator(scripts)) {
+                if (!e.is_regular_file() || lower(e.path().extension().string()) != ".py") {
+                    continue;
+                }
+                std::ifstream in(e.path(), std::ios::binary);
+                const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                if (const auto m = python.syntax(text, Syntax::File)) {
+                    found.push_back({Kind::Error, e.path().lexically_relative(it.dir).generic_string(), m->line, said(*m)});
+                }
+            }
+        }
+        for (const FilePatch& p : patches_for_whole_files(without, files)) {
+            const auto source = files.source_of(p.path);
+            if (!source || !within(source->file, it.dir) || patched.contains(p.path)) {
+                continue;
+            }
+            if (p.problem.empty()) {
+                found.push_back({Kind::Note, p.path, 0,
+                                 p.patch.empty() ? "says the same as the file it takes the place of: it can go"
+                                                 : "the whole file (" + std::to_string(p.whole) + " bytes) could be a patch of " +
+                                                       std::to_string(p.patch.size()) +
+                                                       ", so that other mods' changes to it work too (mods patch)"});
+            }
+        }
+    } catch (const std::exception& e) {
+        found.push_back({Kind::Error, {}, 0, e.what()});
+    }
+    std::stable_sort(found.begin(), found.end(), [](const Finding& a, const Finding& b) {
+        return a.kind != b.kind ? a.kind < b.kind : a.path < b.path;
+    });
+    return found;
+}
+
+} // namespace openbl::modding

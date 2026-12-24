@@ -241,8 +241,12 @@ ModOrder resolve_mods(const fs::path& game_dir, const fs::path& user_mods, const
         return found;
     };
     for (const std::string& name : wanted) {
-        const fs::path path = from_utf8(name);
+        fs::path path = from_utf8(name);
         std::error_code ec;
+        // One from where the program was started, if it is more than a name.
+        if (path.is_relative() && path.has_parent_path() && fs::is_directory(path, ec)) {
+            path = fs::absolute(path, ec).lexically_normal();
+        }
         if (path.is_absolute() && fs::is_directory(path, ec)) {
             const auto known = std::find_if(installed.begin(), installed.end(),
                                             [&](const ModInfo& m) { return same_folder(m.dir, path); });

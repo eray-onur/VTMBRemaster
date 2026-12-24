@@ -47,7 +47,7 @@
 			"Max"			"2"
 			"Default"		"-1"
 			"NameMapping"		"DisciplineLevel"
-			"Snd_ActivateUI"	"Disciplines/Dominate/dominate_command_default.wav"
+			"Snd_ActivateUI"	"Disciplines/Dementation/Activate.wav"
 			"Is_Instant"		"0"
 			"Is_Aggressive"		"1"
 			"Gfx_Orb"		"hud/disciplines/dominate_hud"

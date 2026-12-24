@@ -107,6 +107,11 @@ public:
     void npc_done_talking();
     void end();
 
+    // A script cell's statements, as the original runs them one by one (run()).
+    static std::vector<std::string> statements(const std::string& cell);
+    // The sides of a condition cell that are Python, not tests of a stat or feat.
+    static std::vector<std::string> python_sides(const sim::Rules& rules, const std::string& condition);
+
 private:
     void say(int line);
     void follow(const formats::DlgLine& reply);
@@ -129,7 +134,8 @@ private:
         std::string python; // The last side that was no stat test.
     };
     Dependency parse(const std::string& condition) const;
-    std::optional<Dependency::Stat> parse_stat(const std::string& side) const;
+    static std::vector<std::string> split_condition(const std::string& text, int& type);
+    static std::optional<Dependency::Stat> parse_stat(const sim::Rules& rules, const std::string& side);
     bool test(const Dependency& d);
     bool test_simple(const Dependency& d) const;
     // Parses and tests; `reply`, if given, gets the reply's kind (its font)
@@ -137,7 +143,7 @@ private:
     bool holds(const std::string& condition, DialogueReply* reply = nullptr);
     std::string text_of(const formats::DlgLine& line) const;
     // A statement cell, split at ';' and '&', each statement run.
-    void run(const std::string& statements);
+    void run(const std::string& cell);
     // A script cell as the original reads it: curly quotes straight, tabs spaces.
     static std::string script_text(std::string text);
 

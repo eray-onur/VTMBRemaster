@@ -1,5 +1,6 @@
 #include "openbl/formats/dlg.hpp"
 
+#include <map>
 #include <algorithm>
 #include <charconv>
 
@@ -263,6 +264,98 @@ void DlgPatchedText::apply(std::string_view patch, std::size_t owner) {
         }
         text_ += added;
     }
+}
+
+namespace {
+
+// A line's fields past its number, as a patch's columns.
+std::array<std::string_view, kColumns - 1> cells(const DlgLine& l) {
+    return {trim(l.male_text), trim(l.female_text), trim(l.next),      trim(l.condition), trim(l.action),    trim(l.unused[0]),
+            trim(l.unused[1]), trim(l.unused[2]),   trim(l.unused[3]), trim(l.unused[4]), trim(l.unused[5]), trim(l.malkavian_text)};
+}
+
+std::map<std::string, const DlgLine*> lines_of(const DlgFile& file, std::string* twice) {
+    std::map<std::string, const DlgLine*> out;
+    for (const DlgLine& l : file.lines) {
+        if (!trim(l.male_text).empty() && !out.emplace(l.index, &l).second && twice->empty()) {
+            *twice = l.index;
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+DlgDiff diff_dlg(std::string_view from, std::string_view to) {
+    DlgDiff out;
+    const DlgFile a = parse_dlg(from), b = parse_dlg(to);
+    std::string twice;
+    const auto before = lines_of(a, &twice), after = lines_of(b, &twice);
+    if (!twice.empty()) {
+        out.problem = "there are two lines " + twice;
+        return out;
+    }
+    // One without a text is a row all the same, which a patch changes.
+    std::map<std::string, const DlgLine*> rows;
+    for (const DlgLine& l : a.lines) {
+        rows.emplace(l.index, &l);
+    }
+    const auto row = [&](const std::string& index, const DlgLine* was, const DlgLine* now) {
+        const auto old = was ? cells(*was) : std::array<std::string_view, kColumns - 1>{};
+        const auto fresh = now ? cells(*now) : std::array<std::string_view, kColumns - 1>{};
+        out.patch += "{\t" + index + "\t}";
+        std::size_t last = 0;
+        for (std::size_t f = 0; f < old.size(); ++f) {
+            last = old[f] != fresh[f] ? f + 1 : last;
+        }
+        for (std::size_t f = 0; f < last; ++f) {
+            const std::string_view put = old[f] == fresh[f] ? "" : fresh[f].empty() ? "-" : fresh[f];
+            out.patch += "{\t" + std::string(put) + "\t}";
+        }
+        out.patch += "\r\n";
+    };
+    for (const DlgLine& l : a.lines) {
+        const auto was = before.find(l.index);
+        if (was == before.end() || was->second != &l) {
+            continue;
+        }
+        const auto now = after.find(l.index);
+        if (now == after.end()) {
+            // Gone: without a text it is no line.
+            out.patch += "{\t" + l.index + "\t}{\t-\t}\r\n";
+        } else if (cells(l) != cells(*now->second)) {
+            row(l.index, &l, now->second);
+        }
+    }
+    for (const DlgLine& l : b.lines) {
+        const auto now = after.find(l.index);
+        if (now != after.end() && now->second == &l && !before.contains(l.index)) {
+            const auto there = rows.find(l.index);
+            row(l.index, there == rows.end() ? nullptr : there->second, &l);
+        }
+    }
+    if (out.patch.empty()) {
+        return out;
+    }
+    DlgPatchedText made{std::string(from)};
+    made.apply(out.patch, 0);
+    if (!made.problems().empty()) {
+        out.problem = made.problems().front().message;
+        return out;
+    }
+    const DlgFile c = parse_dlg(made.text());
+    const auto result = lines_of(c, &twice);
+    for (const auto& [index, line] : after) {
+        const auto at = result.find(index);
+        if (at == result.end() || cells(*at->second) != cells(*line)) {
+            out.problem = "a patch does not give the same line " + index;
+            return out;
+        }
+    }
+    if (result.size() != after.size()) {
+        out.problem = "a patch does not give the same lines";
+    }
+    return out;
 }
 
 } // namespace openbl::formats

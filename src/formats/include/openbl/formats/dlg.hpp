@@ -82,4 +82,13 @@ private:
     std::vector<Override> overrides_;
 };
 
+// The patch that makes the dialogue `to` of `from`, as diff_keyvalues for
+// tables: rows without a text are no lines (docs/formats/dialogue.md) and
+// their order in the file does not matter. Checked by applying it.
+struct DlgDiff {
+    std::string patch;   // Empty if nothing differs.
+    std::string problem; // Not empty: `to` cannot be made by a patch, and why.
+};
+DlgDiff diff_dlg(std::string_view from, std::string_view to);
+
 } // namespace openbl::formats

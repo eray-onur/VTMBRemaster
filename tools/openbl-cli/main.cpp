@@ -43,6 +43,8 @@
 #include "openbl/game/npc_patrols.hpp"
 #include "openbl/game/scripted_sequences.hpp"
 #include "openbl/game/session.hpp"
+#include "openbl/modding/mod_check.hpp"
+#include "openbl/modding/mod_patches.hpp"
 #include "openbl/platform/window.hpp"
 #include "openbl/script/python_host.hpp"
 #include "openbl/sim/player.hpp"
@@ -76,6 +78,8 @@ void usage() {
                  "  openbl-cli vpk extract <archive.vpk> <out-dir> [path-prefix]\n"
                  "  openbl-cli mods list [game-dir]        the mods installed\n"
                  "  openbl-cli mods order [game-dir]       the load order of OPENBL_MODS, what they need included\n"
+                 "  openbl-cli mods check <mod> [game-dir]   the mistakes in a mod: patches, tables, scripts, dialogue, materials\n"
+                 "  openbl-cli mods patch <mod> <out-dir> [game-dir]   the tables and dialogues a mod brings whole, as patches\n"
                  "  openbl-cli mods conflicts [game-dir]   what several of OPENBL_MODS change, whose is used, and patches that fail\n"
                  "  openbl-cli fs stat [game-dir]\n"
                  "  openbl-cli fs list [game-dir] [path-prefix]\n"
@@ -1729,6 +1733,48 @@ std::string mod_label(const vfs::ModInfo& mod) {
 
 int cmd_mods(const std::vector<std::string_view>& args) {
     const std::string_view sub = args.size() >= 2 ? args[1] : std::string_view();
+    if (sub == "check" && args.size() >= 3) {
+        std::size_t counts[3] = {};
+        static constexpr const char* kKinds[] = {"error", "warning", "note"};
+        for (const auto& f : modding::check_mod(game_dir_arg(args, 3), user_mods(), std::string(args[2]))) {
+            const auto kind = static_cast<std::size_t>(f.kind);
+            ++counts[kind];
+            std::cout << kKinds[kind] << ": " << f.path << (f.line ? ":" + std::to_string(f.line) : std::string())
+                      << (f.path.empty() ? "" : ": ") << f.message << "\n";
+        }
+        std::cout << counts[0] << " errors, " << counts[1] << " warnings, " << counts[2] << " notes\n";
+        return counts[0] ? 1 : 0;
+    }
+    if (sub == "patch" && args.size() >= 4) {
+        const fs::path game = game_dir_arg(args, 4), out(args[3]);
+        std::vector<std::string> folders;
+        for (const auto& mod : vfs::resolve_mods(game, user_mods(), {std::string(args[2])}).mods) {
+            folders.push_back(mod.dir.string());
+        }
+        const vfs::GameFileSystem with(game, folders);
+        folders.pop_back();
+        const vfs::GameFileSystem without(game, folders);
+        std::size_t made = 0, same = 0, left = 0;
+        for (const auto& p : modding::patches_for_whole_files(without, with)) {
+            if (!p.problem.empty()) {
+                ++left;
+                std::cout << p.path << ": stays whole: " << p.problem << "\n";
+            } else if (p.patch.empty()) {
+                ++same;
+                std::cout << p.path << ": not needed, it says the same as the file it takes the place of\n";
+            } else {
+                const auto* bytes = reinterpret_cast<const std::byte*>(p.patch.data());
+                if (!write_file(out / "patches" / p.path, {bytes, bytes + p.patch.size()})) {
+                    std::cerr << "cannot write " << (out / "patches" / p.path).string() << "\n";
+                    return 1;
+                }
+                ++made;
+                std::cout << p.path << ": " << p.whole << " bytes, as a patch " << p.patch.size() << "\n";
+            }
+        }
+        std::cout << made << " patches written, " << same << " files not needed, " << left << " stay whole\n";
+        return 0;
+    }
     if (sub == "list") {
         for (const auto& mod : vfs::find_mods(game_dir_arg(args, 2), user_mods())) {
             std::cout << mod_label(mod) << (mod.manifest ? "  " + mod.name + " (format " + mod.format + ")" : std::string()) << "\n  "
