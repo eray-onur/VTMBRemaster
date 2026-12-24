@@ -73,7 +73,7 @@ The Unofficial Patch and other mods come as a folder beside `Vampire`, started w
 
 | Mod loader | OpenBL |
 |---|---|
-| `Vampire/save/` and `Vampire/cfg/config.cfg` are hidden from a mod | The same; with several mods, only the last one's are seen |
+| `Vampire/save/` and `Vampire/cfg/config.cfg` are hidden from a mod | The same; with several mods, only those of [the folder played](../MODS.md#folder-played) are seen |
 | `sys.moddir` names the mod's folder (`Vampire` without one); its guide tells mods to `from sys import moddir` | The same |
 | Python's search path has the mod's `python/` before the game's | Imports go through the layered file system |
 | Intro movies come from the mod if it has them | The same, through the file system |

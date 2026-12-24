@@ -120,6 +120,7 @@ public:
 private:
     struct Monster {
         bool active = false; // The monster, fighting.
+        bool changed = false; // He was a man and has changed (not the monster from the start).
         Sched sched = Sched::None;
         int step = 0;
         float until = 0, started = 0;

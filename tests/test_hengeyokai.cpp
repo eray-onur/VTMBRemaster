@@ -328,3 +328,56 @@ TEST_CASE("Hengeyokai integration: what he throws hurts") {
     }
     CHECK(thrown == 1);
 }
+
+TEST_CASE("Hengeyokai integration: the monster from the start fights once he sees the player, not before") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/ch_fishmarket_1.bsp"));
+    sim::World world(bsp);
+    world.load_prop_collision(fs);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    sim::Player& player = world.spawn_player();
+    player.unkillable = true;
+    world.advance(0.1);
+    const sim::EntityId id = world.find("Zygaena").front();
+    world.fire_input(world.find("Yukie").front(), "Kill", {}, sim::kNoEntity, sim::kNoEntity);
+    // The Preludes place him changed and hating the player.
+    sim::Entity* e = world.entity(id);
+    e->set_value("model", "models/character/monster/hengeyokai/hengeyokai.mdl");
+    world.fire_input(id, "SetRelationship", "player D_HT 6", sim::kNoEntity, sim::kNoEntity);
+    game::NpcCombat combat(fs);
+    combat.reset(game::NavGraph::load(fs, "ch_fishmarket_1"));
+    game::NpcActions actions(fs);
+    Hengeyokai fight(fs);
+    fight.reset("ch_fishmarket_1");
+    std::mt19937 rng(5);
+    float t = 1.0f;
+    const auto run = [&](float seconds) {
+        for (const float end = t + seconds; t < end; t += 1.0f / 60.0f) {
+            world.advance(1.0 / 60.0);
+            combat.update(world, actions, player, t, rng);
+            fight.update(world, actions, combat, player, t, 1.0f / 60.0f, rng);
+            actions.update(world, t);
+        }
+    };
+    // The player far under the map: he does not know of them.
+    const formats::Vec3 home = e->position();
+    player.teleport(world, {home[0], home[1], home[2] - 4000.0f});
+    run(1.0f);
+    bool active = false;
+    for (const std::string& line : fight.take_log()) {
+        active = active || line.find("is the monster") != std::string::npos;
+    }
+    CHECK(active);
+    CHECK_FALSE(combat.fighting(id));
+    // Struck, he fights at once.
+    combat.provoke(world, id);
+    CHECK(combat.fighting(id));
+}

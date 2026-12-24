@@ -1797,7 +1797,7 @@ int cmd_mods(const std::vector<std::string_view>& args) {
                                           : c.entry + ": " + winner.id + "'s is used, not " + id + "'s")
                       << "\n";
         }
-        std::cout << gfs.patched_files().size() << " tables patched, " << gfs.patch_problems().size()
+        std::cout << gfs.patched_files().size() << " files patched, " << gfs.patch_problems().size()
                   << " problems in patches\n";
         std::cout << clashes << " conflicts";
         if (meant) {

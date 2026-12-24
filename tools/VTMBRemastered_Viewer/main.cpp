@@ -4,6 +4,7 @@
 //   VTMBRemastered_Viewer                     textured test cube
 
 #include "camera.hpp"
+#include "drive.hpp"
 #include "render_thread.hpp"
 
 #include <random>
@@ -128,6 +129,7 @@
 #include "openbl/ui/loading_screen.hpp"
 #include "openbl/ui/sign.hpp"
 #include "openbl/ui/terminal_screen.hpp"
+#include "openbl/ui/credits.hpp"
 #include "openbl/ui/hud_text.hpp"
 #include "openbl/ui/info_window.hpp"
 #include "openbl/ui/travel_map.hpp"
@@ -191,7 +193,7 @@ namespace {
 
 constexpr const char* kUsage =
     "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off]\n"
-    "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
+    "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS | --drive FILE] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
 
@@ -324,6 +326,7 @@ struct Options {
     std::optional<std::filesystem::path> shots;     // Shot list: "name x y z pitch yaw" per line.
     std::filesystem::path shots_dir = ".";
     int frames = 0; // With --screenshot: frames to render before capturing.
+    std::optional<std::filesystem::path> drive; // --drive FILE: steps a run plays (drive.hpp); it ends with them.
     std::optional<float> capture_at; // --capture-at SECONDS: capture at this run time instead.
     std::optional<float> time; // Fixed scene clock in seconds (animated materials, light styles).
     // With --screenshot: capture this many consecutive frames, `sequence_fps`
@@ -593,6 +596,8 @@ Options parse_args(int argc, char** argv) {
             o.shots_dir = next();
         } else if (a == "--frames") {
             o.frames = std::stoi(next());
+        } else if (a == "--drive") {
+            o.drive = next();
         } else if (a == "--capture-at") {
             o.capture_at = std::stof(next());
         } else if (a == "--time") {
@@ -14167,7 +14172,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
                 std::cout << "mods: " << note << "\n";
             }
             if (const auto patched = gfs->patched_files(); !patched.empty()) {
-                std::cout << "mods: " << patched.size() << " tables patched\n";
+                std::cout << "mods: " << patched.size() << " files patched\n";
             }
             for (const auto& p : gfs->patch_problems()) {
                 std::cout << "mods: " << gfs->mods()[p.mod].id << "'s patch of " << p.path << ": " << p.message << "\n";
@@ -14363,6 +14368,9 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
         std::unique_ptr<ui::TravelMap> travel_map;
         std::unique_ptr<ui::InfoWindow> info_window; // game_text's DisplayWindow.
         std::unique_ptr<ui::HudText> hud_text;       // game_text's Display.
+        std::unique_ptr<ui::Credits> credits;        // PlayEndCredits (docs/UI.md#the-credits).
+        std::optional<double> credits_end;           // When the fade after them is over (the world's clock).
+        std::string credits_map;                     // Where they play.
         // The console's window, and whether opening it paused the game.
         std::unique_ptr<ui::ConsoleDialog> console_dialog;
         bool console_paused = false;
@@ -14920,6 +14928,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
             travel_map = std::make_unique<ui::TravelMap>(*ui_renderer);
             info_window = std::make_unique<ui::InfoWindow>(*ui_renderer);
             hud_text = std::make_unique<ui::HudText>(*ui_renderer);
+            credits = std::make_unique<ui::Credits>(*ui_renderer);
             terminal_screen = std::make_unique<ui::TerminalScreen>(*ui_renderer);
             loading_screen = std::make_unique<ui::LoadingScreen>(*ui_renderer);
             if (const auto data = gfs->read("vdata/system/loadingtips.txt")) {
@@ -15118,6 +15127,11 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
             last_save.reset();
             window.set_title("VTMBRemastered Viewer - " + info.adapter);
             menu_open = true;
+        });
+        console.add_command("credits", "Play the end credits from a file.", [&](const game::Console::Args& args) {
+            if (session && args.size() == 2) {
+                session->world().play_credits(args[1]);
+            }
         });
         console.add_command("quit", "Exit the engine.", [&](const game::Console::Args&) { quit_requested = true; });
         console.add_command("exit", "Exit the engine.", [&](const game::Console::Args&) { quit_requested = true; });
@@ -15434,6 +15448,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
         }
         console.add_cvar("feedvision", "0", "How much of the feeding view shows: a tenth of it for each 1.");
         console.add_cvar("mat_fullbright", options.fullbright ? "1" : "0", "Draws everything unlit.");
+        console.add_cvar("credits_scrollrate", "30", "How fast the end credits run up the screen.");
         console.add_cvar("rope_shake", "0", "Throws the ropes and cables about.");
         for (const auto& [name, value] : {std::pair{"vamplight_enabled", "0"}, std::pair{"vamplight_exponent", "0"},
                                           std::pair{"vamplight_radius", "200"}, std::pair{"vamplight_offset", "0"}}) {
@@ -15661,12 +15676,18 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
         bool looking = false;
         // The console's start (-console, --console-line, --console-entry)
         // done, and whether it was open the frame before.
+        std::optional<viewer::Drive> drive;
+        if (options.drive) {
+            drive.emplace(*options.drive);
+            options.capture_at = 1e9f; // Until its steps are done.
+        }
         bool console_started = false, console_was_open = false;
         bool console_entry_typed = !options.console_entry || options.console_entry->empty();
         int frame = 0;
         // Sequence captures step the game by a frame of the sequence each
         // frame, so that movement and animation keep time with each other.
-        const bool fixed_step = options.screenshot && options.sequence > 0;
+        // A driven run too, so that it plays through as fast as it is drawn.
+        const bool fixed_step = options.screenshot && (options.sequence > 0 || options.drive);
         FramePacer frame_pacer;
         float run_time = 0.0f; // Seconds since the start, as --hold reads them.
         // OPENBL_FRAME_PROFILE=N: the first N frames' times, each with the
@@ -15747,6 +15768,24 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
             for (const float t : options.uses) {
                 if (run_time >= t && run_time - dt < t) {
                     held_input.press(platform::MouseButton::Right);
+                }
+            }
+
+            if (drive) {
+                viewer::Drive::Hooks hooks;
+                hooks.sign_open = sign_window && sign_window->is_open();
+                hooks.creating = creating;
+                hooks.console = [&](const std::string& line) { console.submit(line); };
+                hooks.accept = [&](const std::string& name) {
+                    if (creation && !wizard) {
+                        sheet->name = name;
+                        accept_creation();
+                    }
+                };
+                hooks.snapshot = [&] { snapshot_pending = true; };
+                drive->update(dt, session.get(), camera, held_input, hooks);
+                if (drive->done() && *options.capture_at == 1e9f) {
+                    options.capture_at = run_time + 1.0f;
                 }
             }
 
@@ -18304,6 +18343,42 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
                         ui_later = true;
                     }
                     hud_text->draw(world.time());
+                }
+            }
+            // The end credits, over the game and its fades; then the screen
+            // goes black over 5 s, and the game ends into the main menu a
+            // second after (the fade's flag 0x40, "disconnect": client.dll
+            // 0x101972e1).
+            if (credits && (!session || session->map() != credits_map)) {
+                credits_map = session ? std::string(session->map()) : std::string{};
+                credits->stop();
+                credits_end.reset();
+            }
+            if (credits && session && !(menu_open && menu_scene) && !(creating && sheet)) {
+                sim::World& world = session->world();
+                if (const auto file = world.take_credits()) {
+                    if (const auto data = gfs->read(*file)) {
+                        credits->play(formats::parse_credits(
+                                          {reinterpret_cast<const char*>(data->data()), data->size()}),
+                                      world.time());
+                    } else {
+                        std::cout << "credits: no " << *file << "\n";
+                    }
+                }
+                if (credits->playing()) {
+                    if (!ui_later) {
+                        ui_renderer->begin(device->frame_width(), device->frame_height(), time);
+                        ui_later = true;
+                    }
+                    if (credits->draw(world.time(), static_cast<float>(std::atof(
+                                                        console.cvar("credits_scrollrate").value_or("30").c_str())))) {
+                        world.screen_fade({sim::World::Fade::Kind::Stay, {0, 0, 0}, 1.0f, 5.0f, 1.0f});
+                        credits_end = world.time() + 6.0;
+                    }
+                }
+                if (credits_end && world.time() >= *credits_end) {
+                    credits_end.reset();
+                    console.submit("disconnect");
                 }
             }
             // The console over the game (and over no HUD, as under a shot).

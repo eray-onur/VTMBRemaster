@@ -94,6 +94,8 @@ public:
     // runs: keys the Key list lacks, "h", "LEFTARROW", "\\").
     void hold(std::string_view name) { name_down(name, false); }
     void press(std::string_view name) { name_down(name, true); }
+    // Text typed this frame (scripted runs).
+    void type(std::string_view text) { text_ += text; }
     // Turns the mouse wheel this frame (scripted runs; positive: up).
     void scroll(float amount) {
         wheel_ += amount;

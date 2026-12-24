@@ -67,6 +67,8 @@ public:
     int npc_line() const { return npc_line_; }
     // The replies offered; empty while the NPC line waits to be continued.
     const std::vector<DialogueReply>& replies() const { return replies_; }
+    // A reply's line number in the file (DialogueReply::record's).
+    std::optional<int> line_number(std::size_t record) const { return file_.lines.at(record).number(); }
     // The NPC line has no replies to offer: continue() ends or follows it.
     bool waits() const { return active_ && replies_.empty(); }
     // The NPC line's only reply is (Auto-End): the conversation is over as

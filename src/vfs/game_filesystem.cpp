@@ -1,5 +1,6 @@
 #include "openbl/vfs/game_filesystem.hpp"
 
+#include "openbl/formats/dlg.hpp"
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/kv_patch.hpp"
 #include "openbl/formats/path.hpp"
@@ -124,18 +125,27 @@ GameFileSystem::GameFileSystem(const std::filesystem::path& game_dir, const std:
         }
         mods_.push_back(read_mod(dir));
     }
-    // The saves and settings are those of the folder played, the last one:
+    // The saves and settings are those of the folder played (played_dir):
     // the others' are hidden, as the mod loader hides Vampire's ("Fix
     // Cfg-Saves").
     mount(content_dir_, kGame, !mods_.empty());
     for (std::size_t i = 0; i < mods_.size(); ++i) {
-        mount(mods_[i].dir, i, i + 1 < mods_.size());
+        mount(mods_[i].dir, i, i != played_mod());
         native_code_.insert(native_code_.end(), mods_[i].native_code.begin(), mods_[i].native_code.end());
     }
     if (!mods_.empty()) {
         add_files(native_code_, install_root / "Bin" / "loader", {".vtm", ".asi"});
     }
     apply_patches();
+}
+
+std::size_t GameFileSystem::played_mod() const {
+    for (std::size_t i = mods_.size(); i-- > 0;) {
+        if (!mods_[i].manifest) {
+            return i;
+        }
+    }
+    return mods_.size() - 1;
 }
 
 // Adds a folder's archives and loose files on top of everything mounted so
@@ -296,40 +306,80 @@ std::optional<std::vector<std::byte>> GameFileSystem::read(const Resolved& r) co
     return data;
 }
 
+namespace {
+
+// A script's patch is run after it, in the same module: written at its end.
+class ScriptPatchedText {
+public:
+    explicit ScriptPatchedText(std::string text) : text_(std::move(text)) {}
+    void apply(std::string_view patch, std::size_t) {
+        text_ += '\n';
+        text_ += patch;
+    }
+    const std::string& text() const { return text_; }
+    std::vector<formats::DlgPatchedText::Problem> problems() const { return {}; }
+    std::vector<formats::DlgPatchedText::Override> overrides() const { return {}; }
+
+private:
+    std::string text_;
+};
+
+} // namespace
+
 void GameFileSystem::apply_patches() {
     for (const auto& [path, patches] : patches_) {
         const auto fail = [&](std::size_t mod, std::string why) { patch_problems_.push_back({path, mod, std::move(why)}); };
         const Resolved* file = resolve(path);
         const auto data = file ? read(*file) : std::nullopt;
+        const bool script = path.starts_with("python/") && path.ends_with(".py");
+        const bool dialogue = path.starts_with("dlg/") && path.ends_with(".dlg");
         // The experience table is no KeyValues.
         const bool table = path.starts_with("vdata/") && path.ends_with(".txt") && path != "vdata/system/experience_table.txt";
-        if (!table || !data) {
+        if (!(table || script || dialogue) || !data) {
             for (const Resolved& p : patches) {
-                fail(p.mod, table ? "there is no such file" : "only the KeyValues tables in vdata/ can be patched");
+                fail(p.mod, table || script || dialogue
+                                ? "there is no such file"
+                                : "only the KeyValues tables in vdata/, scripts and dialogue can be patched");
             }
             continue;
         }
-        formats::KvPatchedText text(std::string(reinterpret_cast<const char*>(data->data()), data->size()));
-        for (const Resolved& p : patches) {
-            if (file->mod != kGame && file->mod > p.mod) {
-                patch_conflicts_.push_back({path, file->mod, p.mod, {}});
-                continue;
-            }
-            if (const auto patch = read(p)) {
-                text.apply({reinterpret_cast<const char*>(patch->data()), patch->size()}, p.mod);
-            } else {
-                fail(p.mod, "the patch cannot be read");
-            }
+        std::string whole(reinterpret_cast<const char*>(data->data()), data->size());
+        const auto apply_all = [&](auto&& text) {
+            apply_patches(path, *file, patches, text);
+        };
+        if (script) {
+            apply_all(ScriptPatchedText(std::move(whole)));
+        } else if (dialogue) {
+            apply_all(formats::DlgPatchedText(std::move(whole)));
+        } else {
+            apply_all(formats::KvPatchedText(std::move(whole)));
         }
-        for (const auto& p : text.problems()) {
-            fail(p.owner, "line " + std::to_string(p.line) + ": " + p.message);
-        }
-        for (const auto& o : text.overrides()) {
-            patch_conflicts_.push_back({path, o.owner, o.loser, o.entry});
-        }
-        const auto* bytes = reinterpret_cast<const std::byte*>(text.text().data());
-        patched_.emplace(path, std::vector<std::byte>(bytes, bytes + text.text().size()));
     }
+}
+
+template <class Text>
+void GameFileSystem::apply_patches(const std::string& path, const Resolved& file, const std::vector<Resolved>& patches,
+                                   Text& text) {
+    const auto fail = [&](std::size_t mod, std::string why) { patch_problems_.push_back({path, mod, std::move(why)}); };
+    for (const Resolved& p : patches) {
+        if (file.mod != kGame && file.mod > p.mod) {
+            patch_conflicts_.push_back({path, file.mod, p.mod, {}});
+            continue;
+        }
+        if (const auto patch = read(p)) {
+            text.apply({reinterpret_cast<const char*>(patch->data()), patch->size()}, p.mod);
+        } else {
+            fail(p.mod, "the patch cannot be read");
+        }
+    }
+    for (const auto& p : text.problems()) {
+        fail(p.owner, "line " + std::to_string(p.line) + ": " + p.message);
+    }
+    for (const auto& o : text.overrides()) {
+        patch_conflicts_.push_back({path, o.owner, o.loser, o.entry});
+    }
+    const auto* bytes = reinterpret_cast<const std::byte*>(text.text().data());
+    patched_.emplace(path, std::vector<std::byte>(bytes, bytes + text.text().size()));
 }
 
 std::vector<std::string> GameFileSystem::patched_files() const {

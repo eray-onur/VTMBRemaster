@@ -1,0 +1,287 @@
+#include "drive.hpp"
+
+#include "openbl/game/dialogue.hpp"
+
+#include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+
+namespace openbl::viewer {
+
+namespace {
+
+constexpr float kDegrees = 57.29577951f;
+
+float number(const std::vector<std::string>& words, std::size_t i, float fallback) {
+    return i < words.size() ? static_cast<float>(std::atof(words[i].c_str())) : fallback;
+}
+
+void face(Camera& camera, const glm::vec3& at) {
+    const glm::vec3 d = at - camera.position;
+    camera.yaw = std::atan2(d.y, d.x) * kDegrees;
+    camera.pitch = std::atan2(d.z, std::hypot(d.x, d.y)) * kDegrees;
+}
+
+} // namespace
+
+Drive::Drive(const std::filesystem::path& file) {
+    std::ifstream in(file);
+    if (!in) {
+        throw std::runtime_error("cannot read " + file.string());
+    }
+    for (std::string line; std::getline(in, line);) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
+            line.pop_back();
+        }
+        Step s;
+        std::istringstream words(line);
+        if (!(words >> s.verb) || s.verb[0] == '#') {
+            continue;
+        }
+        std::getline(words >> std::ws, s.rest);
+        std::istringstream rest(s.rest);
+        for (std::string w; rest >> w;) {
+            s.words.push_back(w);
+        }
+        steps_.push_back(std::move(s));
+    }
+}
+
+void Drive::next() {
+    ++at_;
+    stepped_ = 0.0f;
+    begun_ = false;
+}
+
+void Drive::fail(const std::string& why) {
+    std::cout << "DRIVE FAILED " << steps_[at_].verb << " " << steps_[at_].rest << ": " << why << "\n";
+    next();
+}
+
+// A press every half second: a number cuts a line short, then picks.
+void Drive::talk(game::Dialogue& d, float dt, platform::Input& input) {
+    if (d.serial() != serial_) {
+        serial_ = d.serial();
+        said_.clear();
+        heard_ = 0;
+        click_ = 0.8f;
+    }
+    if (d.said() != heard_) {
+        heard_ = d.said();
+        std::cout << "DRIVE said: " << d.npc_text().substr(0, 90) << "\n";
+    }
+    if ((click_ -= dt) > 0.0f) {
+        return;
+    }
+    click_ = 0.5f;
+    std::size_t pick = 0;
+    if (!d.waits()) {
+        const auto& replies = d.replies();
+        // One asked for, then one not yet given, else the last (it leaves).
+        pick = replies.size();
+        for (std::size_t i = 0; i < replies.size() && pick == replies.size(); ++i) {
+            const auto line = d.line_number(replies[i].record);
+            if (line && picks_.contains(*line)) {
+                pick = i;
+            }
+        }
+        for (std::size_t i = 0; i < replies.size() && pick == replies.size(); ++i) {
+            if (!said_.contains(replies[i].text)) {
+                pick = i;
+            }
+        }
+        pick = std::min(pick, replies.size() - 1);
+    }
+    input.press(static_cast<platform::Key>(static_cast<int>(platform::Key::Num1) + static_cast<int>(pick)));
+    given_ = d.waits() ? std::string{} : d.replies()[pick].text;
+}
+
+void Drive::update(float dt, game::Session* session, Camera& camera, platform::Input& input, const Hooks& hooks) {
+    clock_ += dt;
+    if (session && hooks.sign_open) {
+        if ((click_ -= dt) <= 0.0f) {
+            click_ = 0.5f;
+            input.press(platform::MouseButton::Left);
+        }
+        return; // The game waits.
+    }
+    game::Dialogue* d = session ? session->dialogue() : nullptr;
+    if (d && d->picks() != picked_ && !given_.empty()) {
+        said_.insert(given_);
+        std::cout << "DRIVE reply: " << given_.substr(0, 90) << "\n";
+        given_.clear();
+    }
+    picked_ = d ? d->picks() : 0;
+    if (d) {
+        // The step waiting for a conversation begun is over with it.
+        if (!done() && steps_[at_].verb == "picks") {
+            begun_ = false;
+        }
+        talking_ = true;
+        talk(*d, dt, input);
+        return;
+    }
+    if (done()) {
+        return;
+    }
+    const Step& s = steps_[at_];
+    if (!begun_ && stepped_ == 0.0f) {
+        std::cout << "DRIVE " << clock_ << " " << (session ? session->map() : std::string("-")) << ": " << s.verb << " "
+                  << s.rest << "\n";
+    }
+    const bool first = !begun_;
+    begun_ = true;
+    stepped_ += dt;
+    if (s.verb == "wait") {
+        if (stepped_ >= number(s.words, 0, 1.0f)) {
+            next();
+        }
+        return;
+    }
+    if (s.verb == "console") {
+        hooks.console(s.rest);
+        return next();
+    }
+    if (s.verb == "accept") {
+        if (hooks.creating) {
+            hooks.accept(s.rest);
+            return next();
+        }
+        if (stepped_ > 10.0f) {
+            fail("no character sheet");
+        }
+        return;
+    }
+    if (s.verb == "picks") {
+        picks_.clear();
+        for (const std::string& w : s.words) {
+            picks_.insert(std::atoi(w.c_str()));
+        }
+        return next();
+    }
+    if (s.verb == "snap") {
+        hooks.snapshot();
+        return next();
+    }
+    if (s.verb == "map") {
+        if (session && !s.words.empty() && session->map() == s.words[0]) {
+            return next();
+        }
+        if (stepped_ > number(s.words, 1, 30.0f)) {
+            fail("on " + (session ? session->map() : std::string("no map")));
+        }
+        return;
+    }
+    if (s.verb == "press" || s.verb == "use") {
+        s.verb == "use" ? input.press(platform::Key::E)
+        : s.rest == "ESCAPE" ? input.press(platform::Key::Escape)
+        : s.rest == "ENTER"  ? input.press(platform::Key::Enter)
+                             : input.press(std::string_view(s.rest));
+        return next();
+    }
+    if (s.verb == "type") {
+        input.type(s.rest); // A computer waits for its screen's words, then takes a line whole.
+        return next();
+    }
+    if (s.verb == "hold") {
+        if (first) {
+            input.press(std::string_view(s.words.at(0)));
+        } else {
+            input.hold(std::string_view(s.words.at(0)));
+        }
+        if (stepped_ >= number(s.words, 1, 1.0f)) {
+            next();
+        }
+        return;
+    }
+    if (!session) {
+        return fail("no game runs");
+    }
+    if (s.verb == "py") {
+        if (!session->scripts().exec(s.rest)) {
+            std::cout << "DRIVE FAILED py " << s.rest << "\n";
+        }
+        return next();
+    }
+    if (s.verb == "say") {
+        std::cout << "DRIVE = " << s.rest << " -> " << session->scripts().eval(s.rest).value_or("(raised)") << "\n";
+        return next();
+    }
+    if (s.verb == "until") {
+        const auto space = s.rest.find(' ');
+        if (session->scripts().test(s.rest.substr(space + 1)).value_or(false)) {
+            return next();
+        }
+        if (stepped_ > number(s.words, 0, 10.0f)) {
+            fail("never");
+        }
+        return;
+    }
+    const auto put = [&](const glm::vec3& feet) {
+        std::ostringstream py;
+        py << "FindPlayer().SetOrigin((" << feet.x << "," << feet.y << "," << feet.z << "))";
+        session->scripts().exec(py.str());
+    };
+    if (s.verb == "go") {
+        if (first) {
+            put({number(s.words, 0, 0), number(s.words, 1, 0), number(s.words, 2, 0)});
+            camera.yaw = number(s.words, 3, camera.yaw);
+            camera.pitch = number(s.words, 4, 0.0f);
+        } else if (stepped_ > 0.3f) {
+            next();
+        }
+        return;
+    }
+    if (s.verb == "look" || s.verb == "near" || s.verb == "talk" || s.verb == "take") {
+        sim::World& world = session->world();
+        const auto found = s.words.empty() ? std::vector<sim::EntityId>{} : world.find_by_name(s.words[0]);
+        if (found.empty()) {
+            if (s.verb == "take" && !first) {
+                return next(); // Taken.
+            }
+            return fail("no such entity");
+        }
+        const sim::Entity* e = world.entity(found.front());
+        const formats::Vec3 p = e->use_point(), o = e->position();
+        if (s.verb == "talk") {
+            if (talking_ && !first) {
+                return next();
+            }
+            if (first) {
+                talking_ = false;
+                picks_.clear();
+                for (std::size_t i = 1; i < s.words.size(); ++i) {
+                    picks_.insert(std::atoi(s.words[i].c_str()));
+                }
+            }
+            if (stepped_ > 12.0f) {
+                return fail("no conversation");
+            }
+        } else if (s.verb == "take" && stepped_ > 12.0f) {
+            return fail("still there");
+        }
+        // Talking and taking try from each side in turn, every second and a half.
+        const bool tries = s.verb == "talk" || s.verb == "take";
+        const float turned = tries ? 45.0f * std::floor(stepped_ / 1.5f) : 0.0f;
+        if (s.verb != "look" && (first || (tries && std::fmod(stepped_, 1.5f) < std::fmod(stepped_ - dt, 1.5f)))) {
+            const float yaw = number(s.verb == "near" ? s.words : std::vector<std::string>{}, 2, e->yaw()) + turned;
+            const float away = s.verb == "near" ? number(s.words, 1, 48.0f) : s.verb == "take" ? 32.0f : 56.0f;
+            put({o[0] + away * std::cos(yaw / kDegrees), o[1] + away * std::sin(yaw / kDegrees), o[2] + 4.0f});
+        }
+        face(camera, {p[0], p[1], p[2]});
+        if (tries) {
+            if (std::fmod(stepped_, 1.5f) > 0.3f && std::fmod(stepped_ - dt, 1.5f) <= 0.3f) {
+                input.press(platform::Key::E);
+            }
+        } else if (stepped_ > 0.5f) {
+            next();
+        }
+        return;
+    }
+    fail("no such step");
+}
+
+} // namespace openbl::viewer

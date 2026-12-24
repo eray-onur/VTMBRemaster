@@ -1,0 +1,14 @@
+// Faults in Bloodlines Prelude I's own scripts and dialogue, put right by
+// patches: docs/MODS.md#fixes-for-the-preludes.
+"Mod"
+{
+	"id"          "openbl.prelude_i_fixes"
+	"name"        "Prelude I: Fixes"
+	"version"     "1.0"
+	"author"      "OpenBL"
+	"description" "Slips in Bloodlines Prelude I's scripts and dialogue, corrected."
+	"needs"
+	{
+		"bloodlines_prelude_i" ""
+	}
+}

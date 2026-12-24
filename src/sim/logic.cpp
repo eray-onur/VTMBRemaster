@@ -446,9 +446,9 @@ private:
 // elysium; the original keeps it here, OpenBL on worldspawn's safearea,
 // which the reactions and the HUD read), SetCopWaitArea, SetCopGrace,
 // SetNosferatuTolerant (worldspawn's nosferatu_tolerrant), SetNoFrenzyArea,
-// FadeGlobalWetness (World::fade_wetness). Taken and left: AIEnable,
-// HideCutsceneInterferingEntities, UnhideCutsceneInterferingEntities,
-// PlayEndCredits.
+// FadeGlobalWetness (World::fade_wetness), PlayEndCredits (World::play_credits).
+// Taken and left: AIEnable, HideCutsceneInterferingEntities,
+// UnhideCutsceneInterferingEntities.
 class EventsWorld final : public Entity {
 public:
     using Entity::Entity;
@@ -483,13 +483,20 @@ public:
             set_value("nofrenzyarea", std::atoi(std::string(parameter).c_str()) != 0 ? "1" : "0");
             return true;
         }
+        if (iequals(name, "PlayEndCredits")) {
+            // (The server sends the client its command: "credits %s", 0x1023e2f9.)
+            // sp_epilogue and sp_endsequences_b give the file in quotes.
+            std::string file(parameter);
+            std::erase(file, '"');
+            world.play_credits(std::move(file));
+            return true;
+        }
         if (iequals(name, "FadeGlobalWetness")) {
             world.fade_wetness(static_cast<float>(std::atof(std::string(parameter).c_str())));
             return true;
         }
         if (iequals(name, "AIEnable") ||
-            iequals(name, "HideCutsceneInterferingEntities") || iequals(name, "UnhideCutsceneInterferingEntities") ||
-            iequals(name, "PlayEndCredits")) {
+            iequals(name, "HideCutsceneInterferingEntities") || iequals(name, "UnhideCutsceneInterferingEntities")) {
             // Of the cutscene's hiding only this is kept: the makers make
             // nothing meanwhile (0x106c8a41, read by CanMakeNPC).
             if (iequals(name, "HideCutsceneInterferingEntities")) {

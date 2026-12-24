@@ -41,4 +41,45 @@ struct DlgFile {
 // Text is treated as bytes (Windows-1252). Never throws.
 DlgFile parse_dlg(std::string_view text);
 
+// A dialogue with mods' patches in it (docs/MODS.md#dialogue). A patch is
+// records itself. One whose number the dialogue has changes that record: an
+// empty field, or one left off the end, stays as it was, and {-} empties it.
+// Any other is added at the end. All else stays byte for byte.
+class DlgPatchedText {
+public:
+    explicit DlgPatchedText(std::string text) : text_(std::move(text)) {}
+
+    // Applies a patch of `owner`'s. What cannot be done is left out and
+    // reported.
+    void apply(std::string_view patch, std::size_t owner);
+
+    const std::string& text() const { return text_; }
+
+    struct Problem {
+        std::size_t owner = 0;
+        std::size_t line = 0; // Of the patch.
+        std::string message;
+    };
+    const std::vector<Problem>& problems() const { return problems_; }
+
+    // A field one owner's patch set and a later one's set otherwise.
+    struct Override {
+        std::size_t owner = 0, loser = 0;
+        std::string entry; // "line 12, condition".
+    };
+    const std::vector<Override>& overrides() const { return overrides_; }
+
+private:
+    struct Written {
+        std::string index;
+        std::size_t field = 0, owner = 0;
+        std::string value;
+    };
+
+    std::string text_;
+    std::vector<Written> written_;
+    std::vector<Problem> problems_;
+    std::vector<Override> overrides_;
+};
+
 } // namespace openbl::formats

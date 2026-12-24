@@ -294,8 +294,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Computers: terminals (`vdata/HackTerminals/*.txt`): menus, commands and their triggers, email, passwords, hacking with the Hacking feat ([scripting/computers.md](scripting/computers.md))
 - [x] Keypads (`prop_keypad`): their titles, passcodes, `OnCorrectPassword`/`OnIncorrectPassword`, hacking ([scripting/computers.md](scripting/computers.md#keypads))
 - [x] Containers: what they hold, their locks, the loot screen (Take, Give), `SpawnItemInContainer` and `DeleteItems`; money picked up as cash ([scripting/containers.md](scripting/containers.md))
-- [x] Bodies: a dead NPC looted for the weapons it kept (`cantdropweapons`, `alternateequipment`) and its items, the Lootable icon over it ([scripting/containers.md](scripting/containers.md#bodies))
-- [x] Saves keep NPCs' sheets: the dead stay dead, with their bodies' loot
+- [x] Bodies: a dead NPC drops the weapon in its hand; the body holds nothing, as in the original ([scripting/containers.md](scripting/containers.md#bodies))
+- [x] Saves keep NPCs' sheets: the dead stay dead
 - [x] Guns' rounds: an NPC's dropped gun with 1 to `Dropped_Ammo`, a body's at `Default_Size`; one the player has already taken as ammunition up to `cfg/skill1.cfg`'s caps ([scripting/containers.md](scripting/containers.md#guns-and-their-rounds)). Carrying bodies was cut (the `CarryBody` icon is unused)
 - [x] The player's guns aim as the original's: the ranged accuracy drifting with movement and turning and blooming with each shot by the guns' `Crosshair*` keys and the weapon feat, the shots scattered by it; the crosshair by the item in hand (the holstered ring, none with fists and melee weapons, the guns' accuracy crosshair spread by it) ([scripting/melee.md](scripting/melee.md#ranged-accuracy), [UI.md](UI.md#crosshair))
 - [x] Recoil: each shot kicks the view by the guns' `Kick*` keys and the weapon feat, through the player's punch angle and its spring, the next shot aimed along it ([scripting/melee.md](scripting/melee.md#recoil))
@@ -408,7 +408,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Load original saves: the player's items (the entities it owns)
 - [x] Load original saves: props, NPCs and other moving entities where the save has them
 - [x] Load original saves: money (`m_iMoney`) and the journal's quests (`m_QuestList`); 14 saves of the unpatched game load over the Steam maps
-- [x] Load original saves: classes' own state (counters, case toggles, buttons, switches), the dead laid dead with their loot, the journal's order ([formats/saves.md](formats/saves.md#loading-a-save))
+- [x] Load original saves: classes' own state (counters, case toggles, buttons, switches), the dead laid dead, the journal's order ([formats/saves.md](formats/saves.md#loading-a-save))
 - [x] Load original saves: props' sequences (`m_nSequence` by the model's own index order, `m_flCycle`), spare rounds checked on the unpatched `autosave01`; NPCs' sequences left to what they do (OpenBL's; [formats/saves.md](formats/saves.md#loading-a-save))
 - [x] Load original saves: quests at their saved states (`idxState`), the guns' magazines, the entities made while playing made again (loose items, makers' NPCs, physics props), the event queue, and the other maps the save holds as level changes enter them ([formats/saves.md](formats/saves.md#loading-a-save))
 - [x] Mods: the Unofficial Patch's re-encoded textures (the range table trusted only at its end, the cubemaps' resident count clamped; [formats/textures.md](formats/textures.md#tth-layout)), its Python (`import nt` finds a module that works on the set's own files; packages and their relative imports for `zvtool`; [scripting/README.md](scripting/README.md#modules)); its character creation and the tutorial run over it
@@ -421,7 +421,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Legacy mod folders as the original and the community's mod loader mount them: pack order, hidden saves and settings, `sys.moddir`, plugins reported as not run ([formats/vpk.md](formats/vpk.md#mod-folders))
 - [x] Mod sets: a manifest (id, version, dependencies, load order), saves and settings per set, conflict reporting ([MODS.md](MODS.md))
 - [x] A menu for choosing mods ([MODS.md](MODS.md#menu))
-- [x] Mods that change single entries of the tables instead of whole files ([MODS.md](MODS.md#patches))
+- [x] Mods that change parts of tables, scripts and dialogue instead of whole files ([MODS.md](MODS.md#patches)), and with them optional fixes for the two Preludes ([MODS.md](MODS.md#fixes-for-the-preludes))
 - [x] Mods' scripts: files read and written in a folder of the set's own ([scripting/README.md](scripting/README.md#files)), and the console commands, cvars and aliases they use ([UI.md](UI.md#the-games-commands))
 - [x] Example mod that adds a new clan without overriding an existing one ([MODS.md](MODS.md#a-new-clan), [examples/example_clan](examples/example_clan))
 

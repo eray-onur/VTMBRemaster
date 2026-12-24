@@ -3,9 +3,8 @@
 // NPC entities (npc_VHumanCombatant, npc_VPedestrian, ...: every class
 // npc_character_class names). Alive, they are the game's: fighting
 // (game::NpcCombat), reacting (game::NpcReactions), talking (the viewer's
-// dialogue). Dead, the body is loot (docs/scripting/containers.md#bodies):
-// what it still carries, looted as a container is (Entity::contents,
-// take_item); the HUD's Lootable icon while there is something.
+// dialogue). Dead, the body holds nothing: the weapon in its hand has dropped,
+// what else it carried is gone (docs/scripting/containers.md#bodies).
 
 #include "openbl/sim/entity.hpp"
 #include "openbl/sim/follower.hpp"
@@ -47,15 +46,6 @@ public:
         last_attacker_ = attacker;
     }
 
-    // Dead (World::hurt_npc): what the body holds from now on. Its
-    // additionalequipment when it was not dropped on the floor (`dropped`:
-    // World::drop_weapon made a pickup of it) and is a real item (not the
-    // hidden fists and claws), its alternateequipment likewise, and the
-    // items its character was given.
-    void fill_loot(World& world, bool dropped);
-    const std::vector<std::string>& loot() const { return loot_; }
-
-    bool can_use() const override { return !loot_.empty() || Entity::can_use(); }
     // CorpseFade (CBaseCombatCharacter, 0x10326040), as Event_Gibbed
     // (0x102658f0) leaves a body blown apart into explosive gibs: it stops
     // where it is, frozen in its pose (StopAnimation), stops nothing, and
@@ -65,14 +55,6 @@ public:
     void corpse_fade(World& world);
     double corpse_fade_start() const { return corpse_fade_; }
     float alpha(double time) const override;
-    float use_radius() const override { return loot_.empty() ? Entity::use_radius() : 32.0f; }
-    formats::Vec3 use_point() const override;
-    // Looting the body: the loot screen (World::request_loot).
-    bool use(World& world, EntityId activator) override;
-    const std::vector<std::string>* contents() const override { return loot_.empty() ? nullptr : &loot_; }
-    bool take_item(World& world, std::size_t index, EntityId taker) override;
-    // Nothing goes into a body.
-    bool give_item(World&, std::string_view, EntityId) override { return false; }
 
     // A vendor's: what the player sold it, one entry a unit, in the order
     // sold (the Sell command, vampire.dll 0x100da721: the item goes into
@@ -311,7 +293,6 @@ private:
     ScriptState script_state_ = ScriptState::None;
     std::uint32_t script_epoch_ = 0;
     int oblivious_ = 0;
-    std::vector<std::string> loot_;
     std::vector<std::string> sold_goods_;
     std::optional<PatrolPath> patrol_;
     std::uint32_t patrol_epoch_ = 0;

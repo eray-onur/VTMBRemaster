@@ -1,3 +1,4 @@
+#include "openbl/formats/dlg.hpp"
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/kv_patch.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -137,6 +138,61 @@ TEST_CASE("Table patches: read through the file system") {
     REQUIRE(mixed.patch_conflicts().size() == 1);
     CHECK(mixed.patch_conflicts()[0].winner == 1);
     CHECK(mixed.patch_conflicts()[0].entry.empty());
+}
+
+TEST_CASE("Dialogue patches: single fields and new lines") {
+    const std::string dlg = "{ 1 }{ Hi }{ Hi }{ # }{ }{ }{ }{ }{ }{ }{ }{ }{ }\r\n"
+                            "{ 2 }{ Bye. }{ Bye. }{ 0 }{ G.X == 0 }{ G.Y = 1 }{ }{ }{ }{ }{ }{ }{ }";
+    formats::DlgPatchedText text(dlg);
+    text.apply("{2}{}{}{}{G.X == 1}\n{3}{More}{More}{1}\n", 0);
+    text.apply("{2}{}{}{}{G.X == 2}{-}\n{x}{a}\n{2}{b}\n", 1);
+    const auto out = formats::parse_dlg(text.text());
+    CHECK(out.diagnostics.empty());
+    REQUIRE(out.lines.size() == 3);
+    CHECK(text.text().starts_with(dlg.substr(0, dlg.find('\n'))));
+    CHECK(out.lines[1].male_text == "Bye.");
+    CHECK(out.lines[1].next == "0");
+    CHECK(out.lines[1].condition == "G.X == 2");
+    CHECK(out.lines[1].action.empty());
+    CHECK(out.lines[2].male_text == "More");
+    CHECK(out.lines[2].next == "1");
+    REQUIRE(text.overrides().size() == 1);
+    CHECK(text.overrides()[0].entry == "line 2, condition");
+    CHECK(text.overrides()[0].loser == 0);
+    CHECK(text.problems().size() == 2); // No number; twice.
+}
+
+TEST_CASE("Script and dialogue patches: read through the file system") {
+    TempDir tmp;
+    const auto root = tmp.path();
+    write_raw(root / "Vampire" / "python" / "x" / "x.py", bytes("def a():\n    return 1")); // No line end.
+    write_raw(root / "Vampire" / "dlg" / "d.dlg", bytes("{1}{Hi}{Hi}{0}{}{}{}{}{}{}{}{}{}"));
+    formats::write_vpk(root / "Vampire" / "pack000.vpk", {});
+    write_raw(root / "a" / "patches" / "python" / "x" / "x.py", bytes("def a():\n    return 2\n"));
+    write_raw(root / "a" / "patches" / "dlg" / "d.dlg", bytes("{1}{Hello}"));
+    write_raw(root / "a" / "patches" / "python" / "none.py", bytes("a = 1\n"));
+    const vfs::GameFileSystem fs(root, {(root / "a").string()});
+    const auto read = [&](const char* path) {
+        const auto data = fs.read(path);
+        REQUIRE(data);
+        return std::string(reinterpret_cast<const char*>(data->data()), data->size());
+    };
+    CHECK(fs.played_folder() == "a");
+    // An add-on (it has a manifest) over a mod made for the original does not
+    // take its place as the folder played, nor hide its settings.
+    write_raw(root / "a" / "cfg" / "config.cfg", bytes("a 1\n"));
+    write_raw(root / "b" / "openbl_mod.txt", bytes("Mod { id b }"));
+    write_raw(root / "b" / "python" / "b.py", bytes("b = 1\n"));
+    const vfs::GameFileSystem both(root, {(root / "a").string(), (root / "b").string()});
+    CHECK(both.played_folder() == "a");
+    CHECK(both.exists("cfg/config.cfg"));
+    CHECK(both.exists("python/b.py"));
+    CHECK(vfs::GameFileSystem(root, {(root / "b").string()}).played_folder() == "b");
+    CHECK(read("python/x/x.py") == "def a():\n    return 1\ndef a():\n    return 2\n");
+    CHECK(formats::parse_dlg(read("dlg/d.dlg")).lines.at(0).male_text == "Hello");
+    CHECK(fs.patched_files() == std::vector<std::string>{"dlg/d.dlg", "python/x/x.py"});
+    REQUIRE(fs.patch_problems().size() == 1);
+    CHECK(fs.patch_problems()[0].path == "python/none.py");
 }
 
 namespace {

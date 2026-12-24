@@ -898,6 +898,39 @@ TEST_CASE("Props integration: an item lying on a table, its origin inside the to
     CHECK(session.scripts().eval("G.Netcafe_Key") == "2");
 }
 
+TEST_CASE("Props integration: a prop with its origin and middle out of sight is used by the near side of its bounds (a bed sunk in the floor)") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("hw_netcafe_1");
+    sim::World& world = session.world();
+    sim::Player& player = world.spawn_player();
+    player.teleport(world, {455.0f, 977.0f, -64.0f});
+    session.advance(0.5);
+    const formats::Vec3 eye = player.eye(), feet = player.feet();
+    // As Prelude II's church bed is: pitched up 90, lying from 6 units below
+    // its origin to 38 above it; here its middle 4 units under the floor.
+    const formats::Vec3 at{feet[0], feet[1] + 40.0f, feet[2] - 20.0f};
+    const sim::EntityId bed = world.create({{"classname", "prop_switch"},
+                                            {"targetname", "bed"},
+                                            {"model", "models/scenery/furniture/bed2/bed2.mdl"},
+                                            {"angles", "90 90 0"},
+                                            {"use_icon", "52"},
+                                            {"origin", std::to_string(at[0]) + " " + std::to_string(at[1]) + " " +
+                                                           std::to_string(at[2])}});
+    REQUIRE(bed != sim::kNoEntity);
+    formats::Vec3 d{at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]};
+    const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    d = {d[0] / len, d[1] / len, d[2] / len};
+    CHECK(world.trace(eye, at, {0, 0, 0}, {0, 0, 0}, sim::contents::Use, player.id()).fraction < 1.0f);
+    CHECK(world.use_target(player.id(), eye, d) == bed);
+    // Looked away from, it is not.
+    CHECK(world.use_target(player.id(), eye, {-d[0], -d[1], -d[2]}) != bed);
+}
+
 TEST_CASE("Props integration: a weapon lying beyond the near search is taken along the view's 160 units; a second melee weapon is refused") {
     const auto dir = test::game_dir();
     if (!dir) {

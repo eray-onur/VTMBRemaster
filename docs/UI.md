@@ -513,6 +513,16 @@ The original's are vampire.dll's commands (registered from `0x100d2810` to `0x10
 god, buddha, notarget and noclip are kept in saves and through level changes, as the original keeps the player's flags and move type.
 
 
+## The credits
+
+The end credits run up the screen over the game (code: `openbl/ui/credits.hpp`, `ui::Credits`; the original's is client.dll's `CCredits`). `events_world`'s input `PlayEndCredits` starts them with a file ([scripting/reactions.md](scripting/reactions.md)), and so does the command `credits FILE`: the server sends the player `credits <file>` (vampire.dll `0x1023e2f9`), whose command sends the client the user message `Credits`. The game's endings play `vdata/System/credits.txt`, whose name the maps give in quotes.
+
+- **The file** (`ReadFile`, `0x1004e220`): a line of text each; those starting with `#` are dropped. `@` sets the font (Copperplate at first), `$` the colour and `%` the shadow's, drawn 2 pixels right and down.
+- **The movement** (`Paint`, `0x1004df00`): every line centred, the first starting at the bottom edge, `credits_scrollrate` (30) units of a 768-line screen a second.
+- **The end:** as the last line leaves the screen, a fade to black of 5 s, held 1 s, then `disconnect` (`0x101972e1`): the main menu. OpenBL does the same; a change of map or a loaded game stops them.
+
+Tests: "End credits" in `tests/test_cops.cpp`.
+
 ## Options
 
 The main menu's Options opens `gameui.dll`'s `COptionsDialog` over it: a tab per page, each laid out by its `resource/OptionsSub*.res`, and OK (keep what was changed) and Cancel (or Escape: drop it). Code: `openbl/ui/options_dialog.hpp`, the settings in `openbl/game/options.hpp` with the original's defaults (`cfg/default.cfg`). `--options PAGE` opens it at start (`keyboard`, `mouse`, `audio`, `video`, `visual`, `gameplay`).

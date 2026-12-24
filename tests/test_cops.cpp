@@ -202,4 +202,28 @@ TEST_CASE("Cops integration: a wait area's cops come by the map's own hand; even
     REQUIRE(w.fire_input(events, "SetNosferatuTolerant", "1", witness, witness));
     CHECK(w.entity(w.find_by_class("worldspawn").front())->number("nosferatu_tolerrant") == 1);
     CHECK(w.fire_input(events, "AIEnable", "1", witness, witness));
+    // PlayEndCredits, the file in quotes as sp_epilogue gives it.
+    CHECK_FALSE(w.take_credits());
+    REQUIRE(w.fire_input(events, "PlayEndCredits", "\"vdata/System/credits.txt\"", witness, witness));
+    CHECK(w.take_credits() == "vdata/System/credits.txt");
+    CHECK_FALSE(w.take_credits());
+}
+
+TEST_CASE("End credits integration: the epilogue's camera plays them") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sp_epilogue");
+    sim::World& w = session.world();
+    sim::Entity* camera = w.entity(w.find("explosion_cam_a").front());
+    REQUIRE(camera);
+    camera->fire_output(w, "OnReachedKeyframe", camera->id());
+    w.advance(5.0); // It plays them 4 s after.
+    const auto file = w.take_credits();
+    REQUIRE(file);
+    REQUIRE(gfs.read(*file));
 }

@@ -26,17 +26,6 @@
 namespace openbl::sim {
 namespace {
 
-// An item an NPC's keys name that can be carried: in vdata/items, not
-// "hidden" (fists, claws, item_w_unarmed), not the "0" and "None" the maps
-// write for nothing.
-bool carriable(const Rules& rules, std::string_view item) {
-    if (item.empty() || item == "0" || formats::iequals(item, "None")) {
-        return false;
-    }
-    const auto def = rules.item_defs.find(std::string(item));
-    return def != rules.item_defs.end() && def->second.type.find("hidden") == std::string::npos;
-}
-
 } // namespace
 
 Npc::Npc(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
@@ -204,79 +193,6 @@ void Npc::settle(World& world, bool teleported) {
     if (const auto floor = floor_under(world, *this, falls ? 4096.0f : 256.0f, !falls); floor && *floor != p[2]) {
         place(world, {p[0], p[1], *floor}, yaw());
     }
-}
-
-void Npc::fill_loot(World& world, bool dropped) {
-    const Rules* rules = world.rules();
-    if (!rules) {
-        return;
-    }
-    loot_.clear();
-    if (!dropped && carriable(*rules, value("additionalequipment"))) {
-        loot_.emplace_back(value("additionalequipment"));
-    }
-    if (carriable(*rules, value("alternateequipment"))) {
-        loot_.emplace_back(value("alternateequipment"));
-    }
-    if (const Character* c = world.character(id())) {
-        for (const auto& [item, count] : c->items) {
-            for (int i = 0; i < count; ++i) {
-                loot_.push_back(item);
-            }
-        }
-    }
-    world.touch();
-}
-
-formats::Vec3 Npc::use_point() const {
-    if (loot_.empty()) {
-        return Entity::use_point(); // Alive: a talker's chest.
-    }
-    // Where the body lies (the game places the entity at its ragdoll), low:
-    // in the map pose, as every use point is, for World::use_target moves it
-    // with the entity. (Until 2026-12-06 this was where it lies already, and
-    // so was moved twice: a body that walked or turned before it died could
-    // not be looted.)
-    const formats::Vec3 o = origin();
-    return {o[0], o[1], o[2] + 12.0f};
-}
-
-bool Npc::use(World& world, EntityId activator) {
-    if (loot_.empty() || !world.player() || activator != world.player()->id()) {
-        return false;
-    }
-    fire_output(world, "OnUseBegin", activator);
-    world.request_loot(id());
-    return true;
-}
-
-bool Npc::take_item(World& world, std::size_t index, EntityId taker) {
-    Player* player = world.player();
-    Character* c = player ? player->character() : nullptr;
-    if (index >= loot_.size() || !c || !c->can_carry_one_more(loot_[index])) {
-        return false; // (A full stack takes no more: Inventory_Can_Insert.)
-    }
-    // A melee weapon the player has already stays on the body, with the
-    // notice (World::refuse_second_weapon; as a container's, OpenBL's).
-    if (world.refuse_second_weapon(loot_[index])) {
-        return false;
-    }
-    const std::string item = loot_[index];
-    loot_.erase(loot_.begin() + static_cast<std::ptrdiff_t>(index));
-    // A gun: the one it held loaded as it was given it (Inventory_Insert,
-    // 0x10334e70: an NPC's gun at Default_Size, at least 1; what it fired
-    // since is not counted), the rest full.
-    int rounds = -1;
-    if (const Rules* rules = world.rules()) {
-        if (const auto def = rules->item_defs.find(item); def != rules->item_defs.end() && keeps_rounds(def->second)) {
-            rounds = formats::iequals(item, value("additionalequipment")) ? std::max(def->second.magazine_default, 1)
-                                                                          : def->second.magazine;
-        }
-    }
-    world.take_loot(item, rounds);
-    fire_output(world, "OnItemRemove", taker);
-    world.touch();
-    return true;
 }
 
 EntityId Npc::follower_boss(const World& world) const {
@@ -798,13 +714,6 @@ void Npc::save_state(formats::KvNode& out) const {
         formats::add_number(out, "script", script_);
         formats::add_number(out, "script_state", static_cast<int>(script_state_));
     }
-    if (!loot_.empty()) {
-        std::string all;
-        for (const std::string& i : loot_) {
-            all += (all.empty() ? "" : " ") + i;
-        }
-        formats::add_value(out, "loot", all);
-    }
     if (!sold_goods_.empty()) {
         std::string all;
         for (const std::string& i : sold_goods_) {
@@ -967,9 +876,6 @@ void Npc::load_state(World& world, const formats::KvNode& in) {
         }
         return out;
     };
-    if (const formats::KvNode* n = in.find("loot")) {
-        loot_ = words(n->value);
-    }
     sold_goods_.clear();
     if (const formats::KvNode* n = in.find("sold_goods")) {
         sold_goods_ = words(n->value);

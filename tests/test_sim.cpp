@@ -1566,6 +1566,14 @@ TEST_CASE("Use icons: what the map gives, locked or not; computers; someone to t
     CHECK(world.talk_refusal(named(world, "bum")) == "busy");
     CHECK_FALSE(world.use_icon(named(world, "bum")));
     world.set_npc_refuses_talk({});
+    // Oblivious (m_iIsOblivious), as the NPC of a script that cannot be
+    // interrupted is, it talks: CanTalk reads its state, not the count.
+    auto* bum_npc = dynamic_cast<Npc*>(world.entity(named(world, "bum")));
+    REQUIRE(bum_npc);
+    bum_npc->make_oblivious(world);
+    CHECK(world.talk_refusal(named(world, "bum")).empty());
+    CHECK(world.use_icon(named(world, "bum")));
+    bum_npc->make_not_oblivious(world);
     world.entity(named(world, "bum"))->set_value("player_reaction", "D_FR");
     CHECK(world.talk_refusal(named(world, "bum")) == "afraid");
     CHECK_FALSE(world.use_icon(named(world, "bum")));
@@ -2057,7 +2065,7 @@ TEST_CASE("Containers integration: the haven's trunk, locked, picked, looted; mo
     CHECK_FALSE(c.items.contains("item_m_money_clip"));
 }
 
-TEST_CASE("Bodies integration: a dead NPC's body is looted for what it kept") {
+TEST_CASE("Bodies integration: a dead NPC drops the weapon in its hand, and its body holds nothing") {
     const auto dir = test::game_dir();
     if (!dir) {
         return;
@@ -2070,92 +2078,45 @@ TEST_CASE("Bodies integration: a dead NPC's body is looted for what it kept") {
     world.start();
     Player& player = world.spawn_player();
     world.advance(0.1);
-    // A thug that keeps its knife (cantdropweapons) and carries a baton
-    // besides, where the pedestrian stands.
-    const EntityId pedestrian = world.find("pedestrian_male").front();
-    const formats::Vec3 at = world.entity(pedestrian)->position();
+    const formats::Vec3 at = world.entity(world.find("pedestrian_male").front())->position();
     char origin[96];
     std::snprintf(origin, sizeof origin, "%g %g %g", at[0], at[1] + 200.0f, at[2]);
-    const EntityId thug = world.create({{"classname", "npc_VHumanCombatant"},
-                                        {"targetname", "test_thug"},
-                                        {"origin", origin},
-                                        {"angles", "0 0 0"},
-                                        {"model", "models/character/npc/common/gangmember_male_2/gangmember_male_2.mdl"},
-                                        {"stattemplate", "NPCGeneric"},
-                                        {"additionalequipment", "item_w_knife"},
-                                        {"alternateequipment", "item_w_baton"},
-                                        {"cantdropweapons", "1"}});
-    world.spawn(thug);
-    Entity& body = *world.entity(thug);
-    CHECK_FALSE(body.can_use()); // Alive: nothing to loot (and no dialogue).
-    CHECK_FALSE(body.contents());
-    const std::size_t before = world.entity_count();
-    REQUIRE(world.hurt_npc(thug, 1000.0f, 0, player.id()));
-    CHECK(world.entity_count() == before); // Its knife stayed with it: no pickup.
-    REQUIRE(body.contents());
-    CHECK(*body.contents() == std::vector<std::string>{"item_w_knife", "item_w_baton"});
-    CHECK(body.can_use());
-    CHECK(world.use_icon(thug)->material == "hud/context_icons/Lootable");
-    // Using it opens the loot screen; taking moves the item to the player.
-    const formats::Vec3 eye{at[0], at[1] + 200.0f - 40.0f, at[2] + 64.0f};
-    CHECK(world.use_target(player.id(), eye, {0, 1, -0.5f}) == thug);
-    CHECK(world.use(player.id(), eye, {0, 1, -0.5f}) == thug);
-    CHECK(world.take_loot_request() == thug);
-    CHECK(body.take_item(world, 0, player.id()));
-    CHECK(player.character()->items["item_w_knife"] == 1);
-    CHECK(*body.contents() == std::vector<std::string>{"item_w_baton"});
-    CHECK_FALSE(body.give_item(world, "item_w_knife", player.id()));
-    CHECK(body.take_item(world, 0, player.id()));
-    CHECK_FALSE(body.contents());
-    CHECK_FALSE(body.can_use());
-    CHECK_FALSE(world.use_icon(thug));
-
-    // One that walked off and turned before it died is found where its body
-    // lies, not where its walk would take it a second time.
-    const EntityId walker = world.create({{"classname", "npc_VHumanCombatant"},
-                                          {"targetname", "test_walker"},
+    const auto thug = [&](const char* keeps) {
+        const EntityId id = world.create({{"classname", "npc_VHumanCombatant"},
                                           {"origin", origin},
                                           {"angles", "0 0 0"},
                                           {"model", "models/character/npc/common/gangmember_male_2/gangmember_male_2.mdl"},
                                           {"stattemplate", "NPCGeneric"},
-                                          {"additionalequipment", "item_w_knife"},
-                                          {"cantdropweapons", "1"}});
-    world.spawn(walker);
-    world.entity(walker)->place(world, {at[0] + 80.0f, at[1] + 200.0f, at[2]}, 90.0f);
-    REQUIRE(world.hurt_npc(walker, 1000.0f, 0, player.id()));
-    REQUIRE(world.entity(walker)->can_use());
-    const formats::Vec3 lies = world.entity(walker)->position();
-    CHECK(lies[0] == doctest::Approx(at[0] + 80.0f));
-    const formats::Vec3 over{lies[0], lies[1] - 40.0f, lies[2] + 64.0f};
-    CHECK(world.use_target(player.id(), over, {0, 1, -0.5f}) == walker);
-
-    // The pedestrian, unarmed: its body holds nothing. One that drops its
-    // gun on the floor holds nothing of it either.
-    REQUIRE(world.hurt_npc(pedestrian, 1000.0f, 0, player.id()));
-    CHECK_FALSE(world.entity(pedestrian)->contents());
-    std::snprintf(origin, sizeof origin, "%g %g %g", at[0], at[1] + 300.0f, at[2]);
-    const EntityId gunman = world.create({{"classname", "npc_VHumanCombatant"},
-                                          {"origin", origin},
-                                          {"angles", "0 0 0"},
-                                          {"model", "models/character/npc/common/gangmember_male_2/gangmember_male_2.mdl"},
-                                          {"stattemplate", "NPCGeneric"},
-                                          {"additionalequipment", "item_w_thirtyeight"}});
-    world.spawn(gunman);
-    const std::size_t count = world.entity_count();
+                                          {"additionalequipment", "item_w_thirtyeight"},
+                                          {"alternateequipment", "item_w_baton"},
+                                          {"cantdropweapons", keeps}});
+        world.spawn(id);
+        return id;
+    };
+    const auto bare = [&](World& w, EntityId id) {
+        CHECK(dead(*w.character(id)));
+        CHECK_FALSE(w.entity(id)->can_use());
+        CHECK_FALSE(w.entity(id)->contents());
+        CHECK_FALSE(w.use_icon(id));
+    };
+    // Its .38 falls; its second weapon does not, and is nowhere to be had.
+    const EntityId gunman = thug("0");
+    std::size_t count = world.entity_count();
     REQUIRE(world.hurt_npc(gunman, 1000.0f, 0, player.id()));
-    CHECK(world.entity_count() == count + 1); // The .38 lies on the floor.
-    CHECK_FALSE(world.entity(gunman)->contents());
+    CHECK(world.entity_count() == count + 1);
+    CHECK(world.entity(static_cast<EntityId>(count))->classname() == "item_w_thirtyeight");
+    bare(world, gunman);
+    // One that cannot drop its weapons leaves nothing at all.
+    const EntityId keeper = thug("1");
+    count = world.entity_count();
+    REQUIRE(world.hurt_npc(keeper, 1000.0f, 0, player.id()));
+    CHECK(world.entity_count() == count);
+    bare(world, keeper);
+    const formats::Vec3 eye{at[0], at[1] + 200.0f - 40.0f, at[2] + 64.0f};
+    world.use(player.id(), eye, {0, 1, -0.5f});
+    CHECK_FALSE(world.take_loot_request());
 
-    // Saved and loaded: the dead stay dead, the body's loot with it.
-    REQUIRE(body.take_item(world, 0, player.id()) == false); // Nothing left on the thug.
-    const EntityId third = world.create({{"classname", "npc_VHumanCombatant"},
-                                         {"origin", origin},
-                                         {"angles", "0 0 0"},
-                                         {"model", "models/character/npc/common/gangmember_male_2/gangmember_male_2.mdl"},
-                                         {"stattemplate", "NPCGeneric"},
-                                         {"alternateequipment", "item_w_tire_iron"}});
-    world.spawn(third);
-    REQUIRE(world.hurt_npc(third, 1000.0f, 0, player.id()));
+    // Saved and loaded: the dead stay dead.
     formats::KvNode saved;
     saved.is_block = true;
     world.save_state(saved);
@@ -2163,15 +2124,8 @@ TEST_CASE("Bodies integration: a dead NPC's body is looted for what it kept") {
     again.set_rules(&rules);
     again.start();
     again.load_state(saved);
-    REQUIRE(again.entity(third));
-    REQUIRE(again.character(third));
-    CHECK(dead(*again.character(third)));
-    CHECK(dead(*again.character(pedestrian)));
-    REQUIRE(again.entity(third)->contents());
-    CHECK(*again.entity(third)->contents() == std::vector<std::string>{"item_w_tire_iron"});
-    CHECK_FALSE(again.entity(thug)->contents());
-    CHECK_FALSE(again.character(thug) == nullptr);
-    CHECK(dead(*again.character(thug)));
+    bare(again, gunman);
+    bare(again, keeper);
 }
 
 TEST_CASE("Containers integration: solid; the change machine breaks open; the lids open and close") {
@@ -2381,24 +2335,6 @@ TEST_CASE("Guns integration: an NPC's dropped gun, picked up; one the player has
     REQUIRE(world.entity_count() == count + 1);
     CHECK(world.entity(count)->classname() == "item_w_thirtyeight");
     CHECK(world.entity(count)->number("rounds") == 4.0f);
-
-    // A body's gun (cantdropweapons) as it was given it: Default_Size, at
-    // least 1.
-    c.ammo["item_w_thirtyeight"] = 0;
-    char origin[96];
-    std::snprintf(origin, sizeof origin, "%g %g %g", at[0], at[1] - 200.0f, at[2]);
-    const EntityId keeper = world.create({{"classname", "npc_VHumanCombatant"},
-                                          {"origin", origin},
-                                          {"angles", "0 0 0"},
-                                          {"model", "models/character/npc/common/gangmember_male_2/gangmember_male_2.mdl"},
-                                          {"stattemplate", "NPCGeneric"},
-                                          {"additionalequipment", "item_w_thirtyeight"},
-                                          {"cantdropweapons", "1"}});
-    world.spawn(keeper);
-    REQUIRE(world.hurt_npc(keeper, 1000.0f, 0, player.id()));
-    REQUIRE(world.entity(keeper)->contents());
-    CHECK(world.entity(keeper)->take_item(world, 0, player.id()));
-    CHECK(c.ammo["item_w_thirtyeight"] == 1);
 }
 
 TEST_CASE("Logic: logic_case's values and random picks") {

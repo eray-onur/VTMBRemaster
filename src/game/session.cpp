@@ -416,12 +416,6 @@ std::map<std::int32_t, sim::EntityId> restore_entities(sim::World& world, const 
             if (sim::Character* c = world.character(it->second)) {
                 c->set("Health", c->current("Max_Health"));
                 ++out.dead;
-                // What the body holds, as at a death (World::hurt_npc): its
-                // weapon lies apart unless it cannot drop it (a dropped one
-                // is a loose item of the save's).
-                if (auto* npc = dynamic_cast<sim::Npc*>(world.entity(it->second))) {
-                    npc->fill_loot(world, npc->number("cantdropweapons") == 0);
-                }
             }
         }
     }
@@ -1136,7 +1130,19 @@ bool Session::advance(double seconds) {
             approach_ = Approach{request->npc, request->distance, reach, b, walk, w.time(), 1e30f, w.time()};
         } else {
             approach_.reset();
-            start_npc_dialogue(request->npc);
+            waiting_talk_ = WaitingTalk{request->npc, w.time()};
+        }
+    }
+    // One still fighting: the request is a schedule (0x102ae750), which runs
+    // from the NPC's next think, its state chosen anew first. So one whose
+    // last enemy just died, that death asking for the conversation (Stephen
+    // at Prelude II's gas station), is out of its fight by then and talks.
+    if (waiting_talk_ && (!w.perception().fighting(waiting_talk_->npc) || dialogue() ||
+                          w.time() - waiting_talk_->since > kThinkWait)) {
+        const sim::EntityId npc = waiting_talk_->npc;
+        waiting_talk_.reset();
+        if (!dialogue()) {
+            start_npc_dialogue(npc);
         }
     }
     if (approach_) {
@@ -1197,6 +1203,7 @@ bool Session::change_level() {
         change = sim::LevelChange{"sp_tutorial_1", "tutorial", {}};
     }
     dialogue_.reset();
+    waiting_talk_.reset();
     talker_ = sim::kNoEntity; // (Its id means nothing in the next map.)
     sim::World& from = *current_->world;
     const sim::Player* player = from.player();

@@ -697,6 +697,16 @@ TEST_CASE("Dialogue integration: an NPC starts no conversation it would not hold
     world.entity(damsel)->set_value("player_reaction", "D_NU");
     session.advance(0.1);
     CHECK_FALSE(session.dialogue());
+    // Fighting, and still at it a think later: none.
+    world.perception().set_fighting(damsel, true);
+    world.queue_input("Damsel", "StartPlayerDialogRemote", "", 0.0, sim::kNoEntity, sim::kNoEntity);
+    for (int i = 0; i < 10; ++i) {
+        session.advance(0.05);
+    }
+    CHECK_FALSE(session.dialogue());
+    world.perception().set_fighting(damsel, false);
+    session.advance(0.1);
+    CHECK_FALSE(session.dialogue());
     // Busy with a discipline when it is sent (0x1029efc3): dropped.
     world.set_npc_busy_with_discipline([&](sim::EntityId id) { return id == damsel; });
     world.queue_input("Damsel", "StartPlayerDialogRemote", "", 0.0, sim::kNoEntity, sim::kNoEntity);
@@ -704,9 +714,14 @@ TEST_CASE("Dialogue integration: an NPC starts no conversation it would not hold
     world.set_npc_busy_with_discipline({});
     session.advance(0.1);
     CHECK_FALSE(session.dialogue());
-    // Willing: it talks.
+    // Willing: it talks, asked as its last enemy dies too (its fight is
+    // over at its next think, when the conversation's schedule runs).
+    world.perception().set_fighting(damsel, true);
     world.queue_input("Damsel", "StartPlayerDialogRemote", "", 0.0, sim::kNoEntity, sim::kNoEntity);
-    session.advance(0.1);
+    session.advance(0.03);
+    CHECK_FALSE(session.dialogue());
+    world.perception().set_fighting(damsel, false);
+    session.advance(0.03);
     REQUIRE(session.dialogue());
     CHECK(session.dialogue()->npc() == damsel);
 }

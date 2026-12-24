@@ -1089,10 +1089,11 @@ std::string_view World::talk_refusal(EntityId npc) const {
     if (e->script_hidden()) {
         return "hidden";
     }
-    const auto* n = dynamic_cast<const Npc*>(e);
-    // The state's mask without bit 4 and no NO_DIALOG: fighting, oblivious,
-    // what the game says (fleeing, cowering, suspicious, held by a power).
-    if (perception_.fighting(npc) || (n && n->oblivious()) || (npc_refuses_talk_ && npc_refuses_talk_(npc))) {
+    // The state's mask without bit 4 and no NO_DIALOG: fighting, what the
+    // game says (fleeing, cowering, suspicious, held by a power). Not
+    // m_iIsOblivious (Npc::oblivious): CanTalk never reads it, and the NPC of
+    // a script that cannot be interrupted is in the Script state, which talks.
+    if (perception_.fighting(npc) || (npc_refuses_talk_ && npc_refuses_talk_(npc))) {
         return "busy";
     }
     // Talking with someone else (0x102c1170): voicing a line
@@ -1178,14 +1179,9 @@ std::optional<World::UseIcon> World::use_icon(EntityId target) const {
     if (!e || e->removed() || !e->can_use()) {
         return std::nullopt;
     }
-    // A body: Lootable while it holds something (containers.md#bodies).
+    // A body holds nothing (containers.md#bodies).
     if (const auto c = npc_characters_.find(target); c != npc_characters_.end() && dead(c->second)) {
-        if (!e->contents()) {
-            return std::nullopt;
-        }
-        UseIcon icon;
-        icon.material = icon_material(6);
-        return icon;
+        return std::nullopt;
     }
     // Someone to talk to: their gender's mouth (the footage; no glow); one
     // that will not now shows nothing (0x102c0220 asks CanTalk).

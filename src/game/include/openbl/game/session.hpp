@@ -229,6 +229,13 @@ private:
     std::unique_ptr<Dialogue> dialogue_;
     bool walk_ups_ = false;
     std::optional<Approach> approach_;
+    // An NPC asked to talk as it fights, until its fight is seen to be over.
+    struct WaitingTalk {
+        sim::EntityId npc = sim::kNoEntity;
+        double since = 0; // World time.
+    };
+    std::optional<WaitingTalk> waiting_talk_;
+    static constexpr double kThinkWait = 0.2; // Seconds: by then it has thought (every 0.1 s).
     // The NPC talked to, turning to the facing it turns to.
     std::optional<std::pair<sim::EntityId, float>> turning_;
     sim::EntityId talker_ = sim::kNoEntity; // Whom the conversation is with, for OnDialogEnd.

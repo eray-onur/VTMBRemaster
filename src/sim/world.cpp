@@ -1580,7 +1580,7 @@ void World::die(EntityId id, Entity& entity, const Character& character, EntityI
             humanity_toward(*this, 3);
         }
     }
-    const EntityId dropped = drop_weapon(id);
+    drop_weapon(id);
     if (gibbed) {
         // Event_Gibbed (CAI_BaseNPC, 0x102658f0): CorpseGib; no corpse is
         // made, so none burns (CreateCorpse is Event_Dying's) and none
@@ -1606,9 +1606,6 @@ void World::die(EntityId id, Entity& entity, const Character& character, EntityI
             remove(id);
         }
         return;
-    }
-    if (Npc* npc = dynamic_cast<Npc*>(e)) {
-        npc->fill_loot(*this, dropped != kNoEntity); // What the body keeps (containers.md#bodies).
     }
     burn_body(id, character);
 }
@@ -1652,7 +1649,7 @@ EntityId World::drop_weapon(EntityId id) {
     }
     const std::string item = lower(std::string(e->value("additionalequipment")));
     const auto def = rules_->item_defs.find(item);
-    // "cantdropweapons": it keeps its weapon (on the body, to be looted).
+    // "cantdropweapons": its weapon goes with it (Weapon_Drop, 0x1032ceb1).
     if (e->number("cantdropweapons") != 0) {
         return kNoEntity;
     }
@@ -2007,6 +2004,89 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
             target = e->id();
         }
     }
+    // Where the view enters the bounds of what `e` is drawn with, as posed,
+    // `grow` wider each way, within `reach`; and the point of those bounds
+    // nearest the eye.
+    struct Entry {
+        float at = 0;
+        formats::Vec3 nearest{};
+    };
+    const auto into_bounds = [&](const Entity& e, const std::optional<Transform>& moved, float reach,
+                                 float grow) -> std::optional<Entry> {
+        const std::string model = drawn_model(e, rules_);
+        const auto file = model.empty() || model.starts_with('*') ? nullptr
+                                                                  : model_file(formats::normalize_game_path(model));
+        if (!file || !(file->hull_max[0] >= file->hull_min[0])) {
+            return std::nullopt;
+        }
+        Transform pose = prop_map_pose(e.id());
+        if (moved) {
+            pose = moved->after(pose);
+        }
+        // The line in the model's space (the pose turns without scaling: its
+        // rotation's transpose undoes it), then the slab test.
+        const auto& r = pose.rotation;
+        const formats::Vec3 d0{eye[0] - pose.translation[0], eye[1] - pose.translation[1], eye[2] - pose.translation[2]};
+        const formats::Vec3 a{r[0] * d0[0] + r[3] * d0[1] + r[6] * d0[2], r[1] * d0[0] + r[4] * d0[1] + r[7] * d0[2],
+                              r[2] * d0[0] + r[5] * d0[1] + r[8] * d0[2]};
+        const formats::Vec3 v{r[0] * direction[0] + r[3] * direction[1] + r[6] * direction[2],
+                              r[1] * direction[0] + r[4] * direction[1] + r[7] * direction[2],
+                              r[2] * direction[0] + r[5] * direction[1] + r[8] * direction[2]};
+        float lo = 0.0f, hi = reach;
+        formats::Vec3 closest{};
+        for (int k = 0; k < 3; ++k) {
+            const float mn = file->hull_min[k] - grow, mx = file->hull_max[k] + grow;
+            closest[k] = std::clamp(a[k], mn, mx);
+            if (std::abs(v[k]) < 1e-6f) {
+                if (a[k] < mn || a[k] > mx) {
+                    return std::nullopt;
+                }
+                continue;
+            }
+            float t0 = (mn - a[k]) / v[k], t1 = (mx - a[k]) / v[k];
+            if (t0 > t1) {
+                std::swap(t0, t1);
+            }
+            lo = std::max(lo, t0);
+            hi = std::min(hi, t1);
+        }
+        if (lo > hi) {
+            return std::nullopt;
+        }
+        return Entry{lo, pose.apply(closest)};
+    };
+    // Nothing usable yet: a prop whose origin and middle are both out of
+    // sight, by the nearest point of its bounds, which the original's search
+    // turns to when the middle will not do (0x103420c9: the entity's
+    // collision's CalcNearestPoint, 0x100dd000). Prelude II's church has its
+    // bed so: the origin is under the floor, the middle inside the grate
+    // brush laid over the mattress. *OpenBL's:* only when its own search
+    // above finds nothing to use, and the view has to pass through the
+    // bounds; the original asks its 15 degrees of that point.
+    if (const Entity* so_far = target == kNoEntity ? nullptr : entity(target);
+        !so_far || so_far->removed() || !so_far->can_use()) {
+        float entered = limit;
+        for (const auto& e : entities_) {
+            if (e->removed() || e->hidden() || e->use_radius() <= 0 || !e->can_use() || e->talks()) {
+                continue;
+            }
+            const auto moved = render_transform(e->id());
+            const formats::Vec3 o = moved ? moved->apply(e->origin()) : e->origin();
+            constexpr float kNear = kReach + 128.0f;
+            if (std::abs(o[0] - eye[0]) > kNear || std::abs(o[1] - eye[1]) > kNear || std::abs(o[2] - eye[2]) > kNear) {
+                continue;
+            }
+            const auto in = into_bounds(*e, moved, entered, 0.0f);
+            if (!in || in->at <= 0.0f) {
+                continue; // (Standing inside them, no point of them is before the eye.)
+            }
+            const Trace t = trace(eye, in->nearest, {0, 0, 0}, {0, 0, 0}, contents::Use, activator);
+            if (t.fraction >= 1.0f || t.entity == static_cast<std::int32_t>(e->id())) {
+                entered = in->at;
+                target = e->id();
+            }
+        }
+    }
     // What stands in for it (Entity::use_entity, the original's virtual
     // 0x98): a door's knob on the player's side, a locked container's lock.
     // So a door and its knobs are one thing to use.
@@ -2057,46 +2137,9 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
             if (std::abs(o[0] - eye[0]) > kNear || std::abs(o[1] - eye[1]) > kNear || std::abs(o[2] - eye[2]) > kNear) {
                 continue;
             }
-            const std::string model = drawn_model(*e, rules_);
-            const auto file = model.empty() || model.starts_with('*')
-                                  ? nullptr
-                                  : model_file(formats::normalize_game_path(model));
-            if (!file || !(file->hull_max[0] >= file->hull_min[0])) {
-                continue;
-            }
-            Transform pose = prop_map_pose(e->id());
-            if (moved) {
-                pose = moved->after(pose);
-            }
-            // The line in the model's space (the pose turns without
-            // scaling: its rotation's transpose undoes it), then the slab
-            // test against its bounds.
-            const auto& r = pose.rotation;
-            const formats::Vec3 d0{eye[0] - pose.translation[0], eye[1] - pose.translation[1],
-                                   eye[2] - pose.translation[2]};
-            const formats::Vec3 a{r[0] * d0[0] + r[3] * d0[1] + r[6] * d0[2], r[1] * d0[0] + r[4] * d0[1] + r[7] * d0[2],
-                                  r[2] * d0[0] + r[5] * d0[1] + r[8] * d0[2]};
-            const formats::Vec3 v{r[0] * direction[0] + r[3] * direction[1] + r[6] * direction[2],
-                                  r[1] * direction[0] + r[4] * direction[1] + r[7] * direction[2],
-                                  r[2] * direction[0] + r[5] * direction[1] + r[8] * direction[2]};
-            float lo = 0.0f, hi = weapon_at;
-            for (int k = 0; k < 3 && lo <= hi; ++k) {
-                const float mn = file->hull_min[k] - 1.0f, mx = file->hull_max[k] + 1.0f;
-                if (std::abs(v[k]) < 1e-6f) {
-                    if (a[k] < mn || a[k] > mx) {
-                        hi = -1.0f;
-                    }
-                    continue;
-                }
-                float t0 = (mn - a[k]) / v[k], t1 = (mx - a[k]) / v[k];
-                if (t0 > t1) {
-                    std::swap(t0, t1);
-                }
-                lo = std::max(lo, t0);
-                hi = std::min(hi, t1);
-            }
-            if (lo <= hi && lo < weapon_at) {
-                weapon_at = lo;
+            // (A unit wider each way.)
+            if (const auto in = into_bounds(*e, moved, weapon_at, 1.0f); in && in->at < weapon_at) {
+                weapon_at = in->at;
                 weapon = e->id();
             }
         }

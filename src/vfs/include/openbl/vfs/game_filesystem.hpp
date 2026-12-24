@@ -50,8 +50,11 @@ public:
     const std::filesystem::path& content_dir() const { return content_dir_; }
     // The mods mounted, lowest priority first.
     const std::vector<ModInfo>& mods() const { return mods_; }
-    // The folder played: the last mod's, or the game's.
-    const std::filesystem::path& played_dir() const { return mods_.empty() ? content_dir_ : mods_.back().dir; }
+    // The folder played, whose name the scripts know and whose settings and
+    // saves count: the last mod's made for the original (no manifest of
+    // OpenBL's), which an add-on played over it does not take the place of;
+    // the last mod's if all have one; the game's without mods.
+    const std::filesystem::path& played_dir() const { return mods_.empty() ? content_dir_ : mods_[played_mod()].dir; }
     // Its name (sys.moddir, which the mod loader sets for the scripts).
     std::string played_folder() const { return played_dir().filename().string(); }
     const std::vector<std::unique_ptr<formats::VpkArchive>>& archives() const { return archives_; }
@@ -93,11 +96,12 @@ public:
     std::vector<Conflict> conflicts() const;
 
     // Patches (docs/MODS.md#patches): a mod's patches/vdata/... changes
-    // entries of the table vdata/..., which read() then gives with the
-    // mods' changes in it, made in load order. A mod's patch is lost if a
-    // later mod brings the whole file.
+    // entries of the table vdata/..., patches/dlg/... lines of a dialogue,
+    // and patches/python/... is run after a script, in its module. read()
+    // gives the file with the mods' changes in it, made in load order. A
+    // mod's patch is lost if a later mod brings the whole file.
     struct PatchNote {
-        std::string path; // The table's.
+        std::string path; // The file's.
         std::size_t mod = 0;
         std::string message;
     };
@@ -109,7 +113,7 @@ public:
         std::string entry; // The entry both change; empty where the whole file is the winner's.
     };
     const std::vector<PatchConflict>& patch_conflicts() const { return patch_conflicts_; }
-    // The tables patched, sorted.
+    // The files patched, sorted.
     std::vector<std::string> patched_files() const;
 
     // A file the scripts wrote in the folder played (vfs::ScriptFiles): kept
@@ -134,7 +138,10 @@ private:
     const Resolved* resolve(std::string_view path) const;
     void mount(const std::filesystem::path& root, std::size_t mod, bool hide_user_files);
     std::optional<std::vector<std::byte>> read(const Resolved& file) const;
+    std::size_t played_mod() const; // Its index; there is a mod.
     void apply_patches();
+    template <class Text>
+    void apply_patches(const std::string& path, const Resolved& file, const std::vector<Resolved>& patches, Text& text);
     std::optional<std::filesystem::path> written(std::string_view path) const;
 
     std::filesystem::path content_dir_;
@@ -145,7 +152,7 @@ private:
     std::unordered_map<std::string, Resolved> files_;
     // The files of lower mods that a higher one's hides, by path.
     std::unordered_map<std::string, std::vector<Resolved>> contested_;
-    std::map<std::string, std::vector<Resolved>> patches_; // By table; lowest mod first.
+    std::map<std::string, std::vector<Resolved>> patches_; // By file; lowest mod first.
     std::unordered_map<std::string, std::vector<std::byte>> patched_;
     std::vector<PatchNote> patch_problems_;
     std::vector<PatchConflict> patch_conflicts_;

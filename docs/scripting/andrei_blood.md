@@ -105,7 +105,7 @@ So the head and arms fly off in a cloud of blood while what is left of the body 
 
 The base's `ShouldGib` says no (`0x1014fa30`), and the other Tzimisce creations keep it. Any NPC is blown apart the same way when the killing damage carries `DMG_ALWAYSGIB` (`0x2000`) without `DMG_NEVERGIB` (`0x1000`, `0x1032f1b5`).
 
-OpenBL: `sim::gibs_on_death` holds the rule, and `World::die` blows the NPC apart (`sim::gib_corpse`, as for zombies and Blood Boil) in place of the body, its burning and its loot. It asks for the burst (`World::take_bone_particles`, which the viewer plays at the bone) and fades the body (`Npc::corpse_fade`: drawn at `Npc::alpha`, frozen through `EntityState::frozen`, never a ragdoll). Until 2026-12-19 a runner fell limp and burned to a skeleton like any Kindred. Until 2026-12-20 it was removed as it was blown apart, with no burst. Test: `tests/test_runners.cpp`.
+OpenBL: `sim::gibs_on_death` holds the rule, and `World::die` blows the NPC apart (`sim::gib_corpse`, as for zombies and Blood Boil) in place of the body and its burning. It asks for the burst (`World::take_bone_particles`, which the viewer plays at the bone) and fades the body (`Npc::corpse_fade`: drawn at `Npc::alpha`, frozen through `EntityState::frozen`, never a ragdoll). Until 2026-12-19 a runner fell limp and burned to a skeleton like any Kindred. Until 2026-12-20 it was removed as it was blown apart, with no burst. Test: `tests/test_runners.cpp`.
 - *Not modelled:* the troika's `UpdateOnRemove` here (OpenBL's squads and followers already let the dead go).
 
 ## Damage and death

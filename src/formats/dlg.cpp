@@ -70,7 +70,10 @@ std::optional<int> DlgLine::next_number() const {
     return to_int(next);
 }
 
-DlgFile parse_dlg(std::string_view text) {
+namespace {
+
+// `raw`, if given, gets each record's fields as they stand in the text.
+DlgFile parse(std::string_view text, std::vector<std::vector<std::string_view>>* raw_records) {
     DlgFile file;
     std::size_t pos = 0;
     std::size_t line = 1;
@@ -96,6 +99,7 @@ DlgFile parse_dlg(std::string_view text) {
         // A record is a run of {fields} separated only by spaces and tabs.
         const std::size_t record_line = line;
         std::vector<std::string> fields;
+        std::vector<std::string_view> raw_fields;
         bool unterminated = false;
         while (pos < text.size() && text[pos] == '{') {
             const std::size_t close = text.find_first_of("{}", pos + 1);
@@ -106,6 +110,7 @@ DlgFile parse_dlg(std::string_view text) {
             }
             const std::string_view raw = text.substr(pos + 1, close - pos - 1);
             fields.push_back(clean_field(raw));
+            raw_fields.push_back(raw);
             if (text[close] == '{') {
                 // Missing '}' (two shipped files): the next '{' closes the field.
                 // If the field ran past a line break, the record ended there too.
@@ -155,8 +160,109 @@ DlgFile parse_dlg(std::string_view text) {
                                                          std::to_string(file.lines.size() + 1)});
         }
         file.lines.push_back(std::move(l));
+        if (raw_records) {
+            raw_records->push_back(std::move(raw_fields));
+        }
     }
     return file;
+}
+
+constexpr const char* kColumnNames[] = {"number", "text", "female text", "link", "condition", "action"};
+
+} // namespace
+
+DlgFile parse_dlg(std::string_view text) {
+    return parse(text, nullptr);
+}
+
+void DlgPatchedText::apply(std::string_view patch, std::size_t owner) {
+    std::vector<std::vector<std::string_view>> changes, records;
+    const DlgFile wanted = parse(patch, &changes);
+    const DlgFile now = parse(text_, &records);
+    for (const TextDiagnostic& d : wanted.diagnostics) {
+        // Neither the records' order nor fields left off matter in a patch.
+        if (d.message.starts_with("missing") || d.message.starts_with("text outside") ||
+            d.message.starts_with("unterminated")) {
+            problems_.push_back({owner, d.line, d.message});
+        }
+    }
+    struct Edit {
+        std::size_t begin = 0, end = 0;
+        std::string text;
+    };
+    std::vector<Edit> edits;
+    std::string added;
+    std::vector<std::string> seen;
+    for (std::size_t i = 0; i < wanted.lines.size(); ++i) {
+        const std::string& index = wanted.lines[i].index;
+        const std::size_t line = wanted.lines[i].source_line;
+        const auto fail = [&](const std::string& why) { problems_.push_back({owner, line, "line " + index + ": " + why}); };
+        if (!wanted.lines[i].number()) {
+            problems_.push_back({owner, line, "a record without a number"});
+            continue;
+        }
+        if (changes[i].size() > kColumns) {
+            fail("more than 13 fields");
+            continue;
+        }
+        if (std::ranges::find(seen, index) != seen.end()) {
+            fail("this patch has it twice");
+            continue;
+        }
+        seen.push_back(index);
+        const auto at = std::ranges::find(now.lines, index, &DlgLine::index);
+        const bool found = at != now.lines.end();
+        std::vector<std::string_view> fresh;
+        if (found) {
+            fresh = records[static_cast<std::size_t>(at - now.lines.begin())];
+        }
+        for (std::size_t f = 1; found && f < changes[i].size(); ++f) {
+            const std::string_view value = trim(changes[i][f]);
+            if (value.empty()) {
+                continue;
+            }
+            if (f >= fresh.size()) {
+                fail("the dialogue's record has no field " + std::to_string(f + 1));
+                continue;
+            }
+            const auto begin = static_cast<std::size_t>(fresh[f].data() - text_.data());
+            const std::string put = value == "-" ? "" : std::string(value);
+            edits.push_back({begin, begin + fresh[f].size(), "\t" + put + "\t"});
+            const auto before = std::ranges::find_if(
+                written_, [&](const Written& w) { return w.index == index && w.field == f; });
+            if (before == written_.end()) {
+                written_.push_back({index, f, owner, put});
+                continue;
+            }
+            if (before->owner != owner && before->value != put) {
+                overrides_.push_back({owner, before->owner,
+                                      "line " + index + ", " +
+                                          (f < std::size(kColumnNames) ? kColumnNames[f] : "field " + std::to_string(f + 1))});
+            }
+            before->owner = owner;
+            before->value = put;
+        }
+        if (!found) {
+            for (std::size_t f = 0; f < kColumns; ++f) {
+                const std::string_view value = f < changes[i].size() ? trim(changes[i][f]) : std::string_view();
+                added += "{\t" + std::string(value == "-" ? std::string_view() : value) + "\t}";
+                if (f > 0 && !value.empty()) {
+                    written_.push_back({index, f, owner, std::string(value == "-" ? std::string_view() : value)});
+                }
+            }
+            added += "\r\n";
+        }
+    }
+    std::ranges::sort(edits, std::ranges::greater(), &Edit::begin);
+    for (const Edit& e : edits) {
+        text_.replace(e.begin, e.end - e.begin, e.text);
+    }
+    if (!added.empty()) {
+        if (!text_.empty() && text_.back() != '\n') {
+            text_ += "\r\n";
+        }
+        text_ += added;
+    }
 }
 
 } // namespace openbl::formats

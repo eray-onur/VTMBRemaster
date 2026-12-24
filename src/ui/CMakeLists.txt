@@ -1,6 +1,7 @@
 add_library(openbl_ui
     character_sheet.cpp
     confirm_dialog.cpp
+    credits.cpp
     console_dialog.cpp
     hotkeys_window.cpp
     main_menu.cpp

@@ -45,7 +45,7 @@ NPCs hate one another where `SetRelationship` names another NPC ([reactions.md](
 
 ## A mod's
 
-An NPC of the class whose model has the monster's pickup (`ACT_PICKUP_LIGHT`) from the start is the monster at once: Bloodlines Prelude I's beast on the oil rig ([MODS.md](../MODS.md#bloodlines-prelude-i)). Never having changed, it keeps the human hull and its steps do not shake the ground, as in the original.
+An NPC of the class whose model has the monster's pickup (`ACT_PICKUP_LIGHT`) from the start is the monster at once: Bloodlines Prelude I's beast on the oil rig ([MODS.md](../MODS.md#bloodlines-prelude-i)). Never having changed, it keeps the human hull and its steps do not shake the ground, as in the original. It fights once it sees the player, as any hater does, where Zygaena, fresh from his change, is on the player at once: the beast of the vision under Prelude II's church waits below, and knows nothing of the player upstairs.
 
 ## OpenBL's
 

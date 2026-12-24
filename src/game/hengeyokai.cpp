@@ -886,6 +886,7 @@ std::vector<NpcBlow> Hengeyokai::update(sim::World& world, NpcActions& actions, 
         }
         const auto* npc = dynamic_cast<const sim::Npc*>(e);
         if (!npc || npc->transform_start() >= 0) {
+            m.changed = m.changed || npc;
             continue; // Changing (sim::Npc runs it).
         }
         if (!m.active) {
@@ -904,7 +905,11 @@ std::vector<NpcBlow> Hengeyokai::update(sim::World& world, NpcActions& actions, 
             m.fighter.stop();
             continue;
         }
-        if (e->hates_player() && !player.dead() && !combat.fighting(id)) {
+        // Fresh from his change he is on the player he turned for. One the
+        // monster from the start (the Preludes') fights once he sees them,
+        // as any hater does (NpcCombat): the one in the vision under
+        // Prelude II's church knows nothing of the player upstairs.
+        if (m.changed && e->hates_player() && !player.dead() && !combat.fighting(id)) {
             combat.provoke(world, id);
         }
         hold(world, id, m, bone_position);

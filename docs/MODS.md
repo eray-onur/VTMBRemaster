@@ -28,6 +28,8 @@ VTMBRemastered_Viewer --mod-set "My game"                             # plays it
 
 **Saves** record the mods they were made with ([formats/openbl_saves.md](formats/openbl_saves.md)). Loading one with other mods works as far as it can, and the console says what differs. Saves from before the sets do not say, and are all in the user folder's `save/`, so every set's load menu shows them too.
 
+<a id="folder-played"></a>**The folder played** is the last mod made for the original, that is, the last without a manifest: scripts know its name (`sys.moddir`), and its settings and saves count. An add-on with a [manifest](#the-manifest) played over it does not take its place. If all have manifests, it is the last one. Code: `GameFileSystem::played_dir`.
+
 ## Load order
 
 The mods load in the order asked, and the last one wins. A mod's manifest can change that:
@@ -43,9 +45,13 @@ OPENBL_MODS="a;b" openbl-cli mods order               # the order they load in
 OPENBL_MODS="a;b" openbl-cli mods conflicts           # what both change, whose is used, and patches that fail
 ```
 
-Files replace whole files. Where two mods bring different versions of one, what the lower one changed in it is lost, even if they changed different entries; `mods conflicts` lists these. A file replaced by a mod that needs or follows the other is only counted, as it is meant. For the game's tables, a [patch](#patches) avoids this.
+Files replace whole files. Where two mods bring different versions of one, what the lower one changed in it is lost, even if they changed different entries; `mods conflicts` lists these. A file replaced by a mod that needs or follows the other is only counted, as it is meant. For the game's tables, scripts and dialogue, a [patch](#patches) avoids this.
 
 ## Patches
+
+A mod can change parts of a table, a script or a dialogue instead of bringing its own copy: the patch for `<path>` is `patches/<path>` in the mod's folder.
+
+### Tables
 
 A mod can change single entries of a table in `vdata/` instead of bringing its own copy, so mods that change different entries of one table work together. The patch for `vdata/system/quests_hollywood.txt` is `patches/vdata/system/quests_hollywood.txt` in the mod's folder. It is laid out as the table, and its keys say what to do:
 
@@ -84,9 +90,37 @@ Selectors can be combined (`Key[A=1][B=2]`), and case does not matter. Use `[#2]
 - All entries of one patch are looked up in the table as it was before that patch.
 - Patches apply in load order to the table of the highest mod that brings it whole, or the game's. A patch of a mod below that one is lost, and reported.
 - Where two mods set the same entry differently, the later one's is used, and `mods conflicts` lists it.
-- Only the text a patch names changes. `vdata/system/experience_table.txt` is not KeyValues and cannot be patched, nor can files outside `vdata/`.
+- Only the text a patch names changes. `vdata/system/experience_table.txt` is not KeyValues and cannot be patched.
 
-Patches are OpenBL's: the original ignores the `patches/` folder.
+### Scripts
+
+`patches/python/<name>.py` is run right after the script `python/<name>.py`, in the same module, as if written at its end. A function it defines takes the place of the script's own, everywhere it is called from; the old one can be kept under another name first and called:
+
+```python
+Prayer_Start_Before = Prayer_Start
+
+def Prayer_Start():
+    if not SomethingOfMine():
+        Prayer_Start_Before()
+```
+
+Patches of several mods run in load order, so a later mod's function wins; `mods conflicts` does not see this. A script shipped only as `.pyc` cannot be patched.
+
+### Dialogue
+
+`patches/dlg/<name>.dlg` holds lines as in the dialogue itself ([formats/dialogue.md](formats/dialogue.md)):
+
+```
+{	242	}{		}{		}{		}{	pc.CalcFeat("Research") >= 3	}
+{	300	}{	A new reply.	}{	A new reply.	}{	11	}
+```
+
+- A line whose number the dialogue has is changed: a field that is empty, or left off the end, stays as it was, and `{-}` empties it. So the first line above changes only the condition of line 242.
+- A line with a new number is added at the end.
+- On an NPC's line the script is in the fifth field, the condition's; on a reply, the sixth is what choosing it does.
+- There are no comments in a dialogue.
+
+Whichever the file, a patch of a mod below one that brings the whole file is lost, and reported. Patches are OpenBL's: the original ignores the `patches/` folder. Code: `formats::KvPatchedText`, `formats::DlgPatchedText`, `GameFileSystem::apply_patches`.
 
 ## The manifest
 
@@ -141,6 +175,44 @@ The mods' own code for the original's program does not run in OpenBL. What the p
 | `vtmb-tweaks`: `bNoCorpseDespawn`, `bNoTracers`, `bNPCsDropAllWeapons`, `bNoDoorAutoClose`, `bNonSolidRagdolls` | not offered: they change the game |
 | `griffith-frenzy-werewolf-fix`, `protean-improved` | not offered: they change the game |
 
+## Playing a mod through
+
+`--drive FILE` plays the game from a list of steps, to try a mod's quests without a player: it goes places, uses things, talks and picks replies, runs Python and takes snapshots, over map changes. The steps are listed in `tools/VTMBRemastered_Viewer/drive.hpp`.
+
+```
+wait 2
+talk Darius 2 12 22        # talk to him, picking these replies where offered
+look valve_wheel_1
+use
+until 20 G.OilRigValves == 1
+say FindPlayer().GetQuestState("Oilrig")
+snap
+```
+
+```sh
+VTMBRemastered_Viewer --game GAME --user-dir TEMP --mod Bloodlines_Prelude_I --walk --map bp_oil_rig_1 --drive steps.txt --screenshot end.png
+```
+
+It prints what is said and what `say` finds. A step that does not come about in its time prints `DRIVE FAILED`, and the run goes on.
+
+## Fixes for the Preludes
+
+Two small mods put right the faults below that change play. They hold patches only, nothing of the Preludes' own files, and are examples of patches to scripts and dialogue. Copy one to `mods/` and tick it in the Mods menu; it brings its Prelude with it.
+
+[examples/prelude_i_fixes](examples/prelude_i_fixes):
+
+- a prayer refused beside someone no longer counts as begun, and praying works after loading a save made in a fight;
+- Darius can be asked about Brother Grünfeld;
+- a ghoul on the oil rig that bursts right beside the player kills them, as meant, and comes back;
+- the boulder does no more harm five seconds after it falls (as in the game's own `TurnOffBoulder`), and Holy Sight prints no error.
+
+[examples/prelude_ii_fixes](examples/prelude_ii_fixes):
+
+- Scheherazade, killed, also drops the key to her trunk, and Bakerman's quest goes on;
+- her haggling lesson raises Finance (`BumpStat` takes no feat, and Haggle is one) and sets its quest state, where the slip lost both;
+- Aaron Cutter's reply for those with Research 3 is offered;
+- the ghouls under the church burst as on the oil rig.
+
 ## Bloodlines Prelude I
 
 The first part (v1.8), whose player is a hunter of the Society of Leopold until the Embrace at its end. Its DLLs are Prelude II's byte for byte, so its hunter is made of data and scripts, and these work in OpenBL:
@@ -152,11 +224,13 @@ What it asked of the engine beyond Prelude II: aliases over the game's own contr
 
 The oil rig's beast is an `npc_VHengeyokai`, the class of Zygaena in `ch_fishmarket_1`, and fights as he does ([scripting/zygaena.md](scripting/zygaena.md)): the ghouls that blow up leave props named `fish`, which it throws.
 
-Faults in its own files:
+It has been played through from the Society to the Embrace with [`--drive`](#playing-a-mod-through). Not tried: the containers of the suite, Sapphy's quest to its end, and character creation in `sp_genesisdevice_1`.
+
+Faults in its own files ([fixes](#fixes-for-the-preludes)):
 
 - Functions called that exist nowhere: `Inspection` (`OnActivateAuspex`, on every use of Holy Sight), `TurnOffBoulder` (`bp_soc_1`, `bp_soc_4`), `storeTimer` (`bp_soc_4`), `PlayerInWater`, `PlayerWhatever` and `spawnAshKey` (`bp_soc_3`), and `SkipScene_Relay()`, which is an entity (`bp_soc_1`).
-- `bp_bunker.py`'s `GuardDied` names `blade`, which is not set, so the metro guard drops no key. `bp_oilrig.py` calls `ccmd` without having it, when a ghoul bursts within 40 units of the player.
-- `bp_bunker.py`'s `PcHasRune` asks for an item misspelt (`item_p_occultgargoyle_talisman`), so the Blood Guardians always come.
+- `bp_oilrig.py` uses `ccmd` without having it, when a ghoul bursts within 40 units of the player: the rest of the burst is lost.
+- Without effect, as nothing calls them: `bp_bunker.py`'s `GuardDied` (names `blade`, which is not set) and `PcHasRune` (asks for a misspelt item). The map itself looks for the talisman that keeps the Blood Guardians away, by its right name.
 - `G.Grünfeld_Bach` in a dialogue: Python 2.1 takes no such letter in a name, so that topic is never offered.
 - A prayer refused near an NPC counts as begun: the next press ends it, and the one after that prays.
 - Its readme's own: praying stays refused after loading a save made in combat.
@@ -171,8 +245,10 @@ Its own changes to the original's program, which OpenBL does not run:
 - `client.dll` `0x1018539c`: the inventory's figures show any Brawl weapon by the Brawl feat, not only `item_w_fists`. OpenBL does the same.
 - `stats.txt`, a developer's log, is not written.
 
-Faults in its own files, which show in OpenBL as they do in the original:
+Its four nights and its ending have been played through with [`--drive`](#playing-a-mod-through), in parts, with the story's state set by hand between them. Not tried: the sewer's bum and its side rooms, and the quests of the caitiff, the magazine and the jade statues to their ends.
 
-- Functions called that exist nowhere: `HunterKilled` (hub), `GuardsIgnorePC` (`bp_museum_2`), `murderPaperRead` (L.A. Sun), `SabbatPackDead` (`bp_empire_2`), `FireInTheHole` (church; only `FireInTheHole_PartTwo` exists), `MafiaAttacksContintental` (misspelt, Continental); `mb.ToggleBeam` in `bp_museum_1`, where nothing is named `mb`; `cross` in `opium_den.py`'s `ScheherazadeDeath`.
+Faults in its own files, which show in OpenBL as they do in the original ([fixes](#fixes-for-the-preludes)):
+
+- Functions called that exist nowhere: `HunterKilled` (hub), `GuardsIgnorePC` (`bp_museum_2`), `murderPaperRead` (L.A. Sun), `SabbatPackDead` (`bp_empire_2`), `FireInTheHole` (church; only `FireInTheHole_PartTwo` exists), `MafiaAttacksContintental` (misspelt, Continental); `mb.ToggleBeam` in `bp_museum_1`, where nothing is named `mb`; `cross` in `opium_den.py`'s `ScheherazadeDeath`; `church.py` uses `ccmd` without having it. `HunterKilled`, `MafiaAttacksContintental` and `FireInTheHole` are never reached: what calls them is never switched on.
 - Misspelt in dialogue: `CalcFeat("Resaerch")` (`bp_hospital_aaron_cutter.dlg` 242), `Bumstat` (`scheherazade_2.dlg`); in the church's credits, `__main__..ccmd.disconnect`.
 - `bp_chateau_1` wants a script that is not there; no map leads to it. Malkavians and Nosferatu are closed off by the mod.

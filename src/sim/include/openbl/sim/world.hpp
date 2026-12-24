@@ -363,6 +363,10 @@ public:
     // message; ui::HudText draws it), until taken.
     void show_text(EntityId game_text) { hud_texts_.push_back(game_text); }
     std::vector<EntityId> take_texts() { return std::exchange(hud_texts_, {}); }
+    // The credits file events_world's PlayEndCredits plays, until taken
+    // (ui::Credits runs it, then ends the game: docs/UI.md#the-credits).
+    void play_credits(std::string file) { credits_ = std::move(file); }
+    std::optional<std::string> take_credits() { return std::exchange(credits_, std::nullopt); }
     // A destination picked on it (client.dll's "worldmap_transition
     // <landmark> <trigger> <map>"): the trigger_changelevel named `trigger`
     // takes the player to `map` at `landmark`. False without that trigger.
@@ -1105,8 +1109,8 @@ public:
     // (TASK_START_PLAYER_DIALOG, 0x102a4e98) ask: dead ("dead"),
     // unconscious (MiscFlags bit 0, "unconscious"), hidden by a script
     // (+0xf4, ScriptHide: "hidden"); voicing a line (PlayDialogFile:
-    // "talking"); fighting, oblivious, busy with a discipline or what the
-    // game says (npc_refuses_talk: fleeing, cowering, suspicious), the
+    // "talking"); fighting, busy with a discipline or what the game says
+    // (npc_refuses_talk: fleeing, cowering, suspicious, held), the
     // states whose mask (+0x5b64, 0x1026e3e0) has bit 4, and NO_DIALOG
     // ("busy"); the player hidden by Obfuscate ("does not notice the
     // player") or in frenzy (driven by npc_VFrenzyShadow, whose class is 3:
@@ -1542,6 +1546,7 @@ private:
     std::vector<ExplosionEffect> explosion_effects_;
     std::vector<NamedSchedule> schedules_;
     std::vector<EntityId> hud_texts_;
+    std::optional<std::string> credits_;
     std::vector<AttachedParticle> attached_particles_;
     std::vector<BoneParticle> bone_particles_;
     std::uint32_t attached_particle_key_ = 0;
