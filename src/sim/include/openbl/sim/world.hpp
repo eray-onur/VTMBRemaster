@@ -355,6 +355,10 @@ public:
     };
     void info_window(bool open, std::string text = {}) { info_windows_.push_back({open, std::move(text)}); }
     std::vector<InfoWindowMessage> take_info_windows() { return std::exchange(info_windows_, {}); }
+    // game_texts whose text goes on the screen (Display, Source's "HudText"
+    // message; ui::HudText draws it), until taken.
+    void show_text(EntityId game_text) { hud_texts_.push_back(game_text); }
+    std::vector<EntityId> take_texts() { return std::exchange(hud_texts_, {}); }
     // A destination picked on it (client.dll's "worldmap_transition
     // <landmark> <trigger> <map>"): the trigger_changelevel named `trigger`
     // takes the player to `map` at `landmark`. False without that trigger.
@@ -558,6 +562,14 @@ public:
         attached_particles_.push_back({++attached_particle_key_, entity, std::move(particle), false, 0});
         return attached_particle_key_;
     }
+    // An AI schedule a script or a map puts an NPC on (FleeAndDie,
+    // ChangeSchedule), by its name, for the game's loop; until taken.
+    struct NamedSchedule {
+        EntityId npc = kNoEntity;
+        std::string schedule;
+    };
+    void change_schedule(EntityId npc, std::string schedule) { schedules_.push_back({npc, std::move(schedule)}); }
+    std::vector<NamedSchedule> take_schedules() { return std::exchange(schedules_, {}); }
     void detach_particle(std::uint32_t key, float linger) {
         attached_particles_.push_back({key, kNoEntity, {}, true, linger});
     }
@@ -1523,6 +1535,8 @@ private:
     std::function<bool(EntityId)> npc_disciplined_;
     std::vector<Shake> shakes_;
     std::vector<ExplosionEffect> explosion_effects_;
+    std::vector<NamedSchedule> schedules_;
+    std::vector<EntityId> hud_texts_;
     std::vector<AttachedParticle> attached_particles_;
     std::vector<BoneParticle> bone_particles_;
     std::uint32_t attached_particle_key_ = 0;

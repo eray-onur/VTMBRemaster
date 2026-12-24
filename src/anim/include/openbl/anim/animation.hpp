@@ -152,6 +152,8 @@ public:
     // Starts `sequence` of `file` at `time` (seconds). `cycle_offset` (0-1)
     // starts it part-way, e.g. so crowds do not move in lockstep.
     void play(std::shared_ptr<const formats::MdlFile> file, std::size_t sequence, float time, float cycle_offset = 0);
+    // What plays is over at once: the next sequence does not fade in from it.
+    void cut() { tracks_.clear(); }
     // By name (case-insensitive), for the sequences' own files. Unknown names are ignored.
     void set_pose_parameter(std::string_view name, float value);
     // `file`'s bones stand for others (a choreographed scene's extra

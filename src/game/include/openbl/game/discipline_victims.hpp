@@ -48,6 +48,13 @@ public:
                const sim::DisciplineHit& hit, float time);
     // A hit over, by its time or broken: the way out and the end's schedule.
     void end(sim::World& world, NpcActions& actions, NpcCombat& combat, const sim::DisciplineHit& hit, float time);
+    // The schedule of a chain put on an NPC by a script (ChangeSchedule),
+    // no hit behind it: its loop, if it has one, goes on until the next.
+    // False if no chain has the name.
+    bool schedule(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id,
+                  const std::string& schedule, float time) {
+        return start_chain(world, actions, combat, id, schedule, "ChangeSchedule", time);
+    }
     // To `time`: the chains' phases and ends, and the victims made oblivious
     // by them or by a knockback let go once that is over.
     void update(sim::World& world, NpcActions& actions, NpcCombat& combat, float time);

@@ -71,6 +71,25 @@ TEST_CASE("Frenzy: rules.txt's VampFrenzy_Info") {
     CHECK(r.frenzy_failure_cooldown == doctest::Approx(120.0f));
 }
 
+TEST_CASE("Frenzy integration: scripts' npc_VFrenzyShadow, there as long as the frenzy lasts") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Hub h(*dir);
+    sim::World& w = *h.w;
+    sim::Frenzy& frenzy = w.frenzy();
+    CHECK(w.find_by_class("npc_VFrenzyShadow").empty());
+    REQUIRE(frenzy.check(w, 99999) == sim::Frenzy::Outcome::Frenzied);
+    REQUIRE(w.find_by_class("Npc_VFrenzyShadow").size() == 1);
+    CHECK(w.find_by_class("Npc_VFrenzyShadow").front() == frenzy.shadow());
+    w.advance(11.0);
+    CHECK_FALSE(frenzy.frenzying());
+    CHECK(w.find_by_class("npc_VFrenzyShadow").empty());
+    CHECK(frenzy.shadow() == sim::kNoEntity);
+}
+
 TEST_CASE("Frenzy integration: a check lost gives the Beast ten seconds, then the cooldown") {
     const auto dir = test::game_dir();
     if (!dir) {

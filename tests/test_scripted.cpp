@@ -414,6 +414,58 @@ TEST_CASE("Scripted sequences integration: Doris runs to her corner and cowers")
     CHECK(script.next_think()); // It looks again every second.
 }
 
+TEST_CASE("Scripted sequences integration: Ventrue Tower's SWAT come down their ropes to the floor") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("la_ventruetower_1b");
+    sim::World& world = session.world();
+    game::NpcActions actions(fs);
+    const auto graph = game::NavGraph::load(fs, "la_ventruetower_1b");
+    game::ScriptedSequences scripted;
+    scripted.reset(graph ? &*graph : nullptr);
+    world.fire_input(world.find_by_name("trigger_ceiling_droppers").front(), "Trigger", "", sim::kNoEntity,
+                     sim::kNoEntity);
+    std::vector<std::string> log;
+    float top = -1e9f, last = 0, last_seen = 0;
+    bool down = false;
+    for (int i = 0; i < 300 && !down; ++i) {
+        session.advance(0.05);
+        const float t = static_cast<float>(world.time());
+        scripted.update(world, actions, t, 0.05f);
+        actions.update(world, t);
+        for (std::string& line : scripted.take_log()) {
+            log.push_back(std::move(line));
+        }
+        const auto thug = world.find_by_name("floor_3_thug_4");
+        if (thug.empty()) {
+            continue;
+        }
+        const float z = world.entity(thug.front())->position()[2];
+        top = std::max(top, z);
+        if (last_seen > 0 && top - last > 100.0f) {
+            CHECK(z <= last + 0.1f); // Once down, never up again.
+        }
+        last = z;
+        last_seen = t;
+        down = std::ranges::count_if(log, [](const std::string& l) {
+                   return l.find("floor_3_thug_4 plays repel_outof") != std::string::npos;
+               }) > 0;
+    }
+    for (const std::string& line : log) {
+        INFO(line);
+    }
+    CHECK(down);
+    CHECK(top > -6030.0f); // The skylight.
+    CHECK(last < -6400.0f); // The floor.
+    // repel_loop's body goes down, then the officer to where it is.
+    CHECK(std::ranges::any_of(log, [](const std::string& l) { return l.find("where repel_loop left its body") != std::string::npos; }));
+    CHECK(std::ranges::none_of(log, [](const std::string& l) { return l.find("no way") != std::string::npos; }));
+}
+
 TEST_CASE("Scripted sequences integration: Romero leaves his couch for the gate") {
     const auto dir = test::game_dir();
     if (!dir) {

@@ -3784,7 +3784,7 @@ bool World::sequence_loops(std::string_view model, std::string_view label) const
 }
 
 bool npc_character_class(std::string_view classname) {
-    static constexpr std::string_view kNot[] = {"npc_VCamera", "npc_VCameraSecurity", "npc_payphone",
+    static constexpr std::string_view kNot[] = {"npc_VCamera", "npc_VCameraSecurity", "npc_payphone", "npc_VFrenzyShadow",
                                                 "npc_VNewscaster"};
     return classname.starts_with("npc_") && !classname.starts_with("npc_maker") &&
            std::none_of(std::begin(kNot), std::end(kNot), [&](std::string_view n) { return classname == n; });

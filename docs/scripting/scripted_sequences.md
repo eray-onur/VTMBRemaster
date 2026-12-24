@@ -43,10 +43,13 @@ Inputs: `BeginSequence`, `MoveToPosition` (no map uses it), `CancelSequence`. Ou
 ## The phases
 
 1. **To the mark** (`m_fMoveTo` 1, 2, 3): the NPC walks (`ACT_WALK`), runs (`ACT_RUN`) or moves with the custom gait to within 2 units of the mark, is planted on it, and turns to the mark's facing. Mode 4 puts it there at once; mode 5 only turns it.
+   - **A mark down a drop.** The script leaves the NPC's move type alone (`PossessEntity`, `0x101a9160`, saves it to restore it), so an NPC over its mark with no floor under it falls to it, still in its gait (Bloodlines Prelude II's `bp_sewer_1`: `Falling`, to marks 167 units below). OpenBL: `ScriptedSequences::falls_to`, at `sv_gravity` (800). *OpenBL's:* within 32 units of such a mark it steps straight out over the edge, since the way finder wants a floor; and a custom gait that goes nowhere (`repel_loop`), within 32 units of a mark at its height, puts it there at once.
 2. **The pre-idle**, until the script's time has come. With none, the NPC idles (or keeps the custom gait it arrived in).
 3. **The action**, once, with its root motion. `OnBeginSequence` fires at its start, `OnEndSequence` at its end. An empty action ends at once: that is how the walking legs of a route work.
 4. **The post-idle**, once; looping with spawnflag 256, until another script wants the NPC. A script with something waiting skips it. So do the map's chains: their next script is known from the start.
-5. **The end.** The NPC is let go, or taken by the next script. A script may be its own next only if it is repeatable (Doris's cower: a loop that never ends).
+5. **To its body**, with spawnflag `0x2000`: the NPC is put where the action took its body (`CineCleanup`, `0x1027d4c5`: `MoveToBoneOriginAngles("Bip01")`, `0x103281b0`, then half its hull down from the bone; `EF_NOINTERP` set, so nothing is blended across the jump). For actions that move the body in the animation and not the NPC: `repel_loop` lowers it some 370 units with no root motion, and that is how the SWAT of `la_ventruetower_1b` (and of Prelude's `bp_chase_1`) come down their ropes. 20 scripts in the shipped maps have the flag. OpenBL: `ScriptedSequences::move_to_body`; *OpenBL's:* the feet are set on a floor within 18 units, and the NPC turns by as much as the action turned the bone (the original takes the bone's own yaw). Until 2026-12-24 the flag was not read, and they snapped back up to the skylight. Test: "Ventrue Tower's SWAT come down their ropes to the floor" in `tests/test_scripted.cpp`.
+   - **Not built:** without the flag (and without spawnflag `0x80`) `CineCleanup` moves the NPC over the ground to its first bone if that is 8 units or more away, dropped to the floor (`0x1027d52f`). OpenBL leaves it where the root motion took it.
+6. **The end.** The NPC is let go, or taken by the next script. A script may be its own next only if it is repeatable (Doris's cower: a loop that never ends).
 
 **A sequence the model lacks**, as pre-idle, action or post-idle, plays the model's sequence 0 (`StartSequence`, `0x101a82d0`: it warns "unknown scripted sequence" and sets sequence 0; the lookup, `0x10428470`, takes a label, then an activity, by `_stricmp`; that the pre-idle and post-idle go through it too is Source's, not traced). 24 scripts in the shipped maps name 27 such sequences. Most play by it in the original: Grout's library ghoul (`la_malkavian_2`), told `lever_pull`, has only `lever_pull_idle`, whose event 1003 pulls the sconce (`OnScriptEvent01`), so that two pulls ready the lamp puzzle and let the player go; Santa Monica's arena vampire is told `pre_fight_bow` and bows by `prefight_bow`; the Ocean House ghosts' `dance` is their `walk_0`; the burning ghouls of `la_malkavian_4` (`ACT_BURNING_IDLE`) pull the lever in their post-idle.
 
@@ -135,7 +138,7 @@ Animation event 1003 in what an NPC plays is `CAI_BaseNPC::HandleAnimEvent`'s (`
 
 ## Not built
 
-- **Where the action leaves the NPC** when its animation moves the skeleton without root motion (spawnflags 128 and 8192).
+- **Where the action leaves the NPC** when its animation moves the skeleton without root motion, without spawnflag `0x2000` (see [the phases](#the-phases)).
 - **Spawnflag 4096** (the NPC walks through others) and 8 (leave the corpse).
 - The scenes many scripts are combined with are in [choreographed_scenes.md](choreographed_scenes.md); the cutscene camera is in [camera_tracks.md](camera_tracks.md).
 - **What begins some scripts:** the NPC outputs `OnHearCombat` (Doris's cower) and `OnFoundPlayer`.

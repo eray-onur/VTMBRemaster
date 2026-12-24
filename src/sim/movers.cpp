@@ -415,7 +415,8 @@ public:
     bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
                EntityId caller) override {
         if (iequals(name, "SetPosition")) {
-            move(world, std::clamp(std::atof(std::string(parameter).c_str()), 0.0, 1.0), activator);
+            stopped_heading_ = std::clamp(std::atof(std::string(parameter).c_str()), 0.0, 1.0);
+            move(world, stopped_heading_, activator);
             return true;
         }
         if (iequals(name, "SetSpeed")) {
@@ -432,6 +433,19 @@ public:
                 move(world, 0.0, activator);
             } else if (position_ <= 0.0 || heading < position_) {
                 move(world, 1.0, activator);
+            }
+            return true;
+        }
+        if (iequals(name, "StartMoving")) {
+            // 0x10117310: one stopped goes on where it was going; else back
+            // to its start, or, there already, to its end.
+            if (target_ != position_) {
+                return true; // On its way.
+            }
+            if (stopped_heading_ != position_ && position_ > 0.0 && position_ < 1.0) {
+                move(world, stopped_heading_, activator);
+            } else {
+                move(world, position_ > 0.0 ? 0.0 : 1.0, activator);
             }
             return true;
         }

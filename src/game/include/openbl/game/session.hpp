@@ -214,6 +214,10 @@ private:
     Map* find(std::string_view name);
     Map& load(std::string_view name);
     void enter(Map& map); // Binds the scripts and imports the level script.
+    // The level script's own function for the map, "<map>_patch()", once
+    // the map is as it is to be (LevelInitPostEntity, vampire.dll
+    // 0x1019a7a5), each time it is entered or loaded.
+    void patch(const Map& map);
 
     const vfs::GameFileSystem& files_;
     SessionOptions options_;

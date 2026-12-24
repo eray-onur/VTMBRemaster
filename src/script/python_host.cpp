@@ -380,6 +380,27 @@ PyObject* entity_SetDisposition(PyObject* self, PyObject* args) {
     return none();
 }
 
+// npc.SetExpression(name, delay=0, fade_in=0.25, seconds=9999, fade_out=0.25,
+// weight=1): an expression on its face over its disposition's ("Osfffff",
+// 0x10197ce0; CBaseCombatCharacter::SetExpression 0x10106580). OpenBL keeps
+// the name and the time; the fades are the face's own.
+PyObject* entity_SetExpression(PyObject* self, PyObject* args) {
+    char* name = nullptr;
+    float delay = 0, fade_in = 0.25f, seconds = 9999.0f, fade_out = 0.25f, weight = 1.0f;
+    if (!PyArg_ParseTuple(args, cs("s|fffff:SetExpression"), &name, &delay, &fade_in, &seconds, &fade_out, &weight)) {
+        return nullptr;
+    }
+    sim::Entity* e = live(self);
+    if (!e) {
+        return nullptr;
+    }
+    const double now = g_host->world->time();
+    e->set_value("script_expression", name);
+    e->set_value("script_expression_from", std::to_string(now + delay));
+    e->set_value("script_expression_until", std::to_string(now + delay + fade_in + seconds));
+    return none();
+}
+
 // npc.StartBarter(stage, restrict_flags=0, vendor_state=0): the vendor's
 // barter screen (vampire.dll 0x101993c0, "Oiii" or "Oii"). Its arguments go
 // to SyncVendorInventory (0x10323cc0) in that order: the story stage and
@@ -444,6 +465,8 @@ PyObject* character_IsFollowerOf(PyObject* self, PyObject* args);
 PyObject* character_HasWeaponEquipped(PyObject* self, PyObject* args);
 
 PyMethodDef entity_methods[] = {
+    {cs("SetExpression"), entity_SetExpression, METH_VARARGS,
+     cs("SetExpression(name, delay, fade_in, seconds, fade_out, weight): an expression on its face")},
     {cs("GetName"), entity_GetName, METH_VARARGS, cs("GetName() -> the targetname")},
     {cs("SetName"), entity_SetName, METH_VARARGS, cs("SetName(name): renames the entity")},
     {cs("GetOrigin"), entity_GetOrigin, METH_VARARGS, cs("GetOrigin() -> (x, y, z) where it is now")},
@@ -712,14 +735,25 @@ PyObject* character_CalcFeat(PyObject* self, PyObject* args) {
     return PyInt_FromLong(*value);
 }
 
+// (An NPC's own sheet, or the frenzy's shadow, too: any combat character's.)
 PyObject* character_BumpStat(PyObject* self, PyObject* args) {
     char* name = nullptr;
     int steps = 0;
     if (!PyArg_ParseTuple(args, cs("si:BumpStat"), &name, &steps)) {
         return nullptr;
     }
-    sim::Character* c = live_character(self);
+    sim::Entity* e = live(self);
+    if (!e) {
+        return nullptr;
+    }
+    if (e->id() == g_host->world->frenzy().shadow()) {
+        // Mods' scripts raise its stats by what the clan's FrenzyEffect gives
+        // the player; OpenBL's frenzy has the effect itself in force.
+        return none();
+    }
+    sim::Character* c = e->character() ? e->character() : g_host->world->character(e->id());
     if (!c) {
+        PyErr_SetString(PyExc_TypeError, "invalid combat character");
         return nullptr;
     }
     if (!c->stat(name)) {
@@ -861,6 +895,23 @@ PyObject* entity_getattr(PyObject* self, char* name) {
     }
     if (has_value(*e, name)) {
         return to_python(e->value(name));
+    }
+    // An NPC's sheet: its fields as the player's (base_vhealth, the damage it
+    // has taken; base_bloodpool), and BumpStat; the frenzy's shadow's too.
+    if (std::strcmp(name, "BumpStat") == 0 &&
+        (e->id() == g_host->world->frenzy().shadow() || g_host->world->character(e->id()))) {
+        for (PyMethodDef* m = character_methods; m->ml_name; ++m) {
+            if (std::strcmp(name, m->ml_name) == 0) {
+                return PyCFunction_New(m, self);
+            }
+        }
+    }
+    if (std::islower(static_cast<unsigned char>(name[0]))) {
+        if (const sim::Character* c = g_host->world->character(e->id())) {
+            if (const auto v = c->field(name)) {
+                return PyInt_FromLong(*v);
+            }
+        }
     }
     // Conversations count themselves on the NPC (game::Dialogue); none yet is 0.
     if (e->has_dialogue() && std::strcmp(name, "times_talked") == 0) {

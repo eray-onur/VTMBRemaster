@@ -12,6 +12,7 @@ add_library(openbl_ui
     dialogue_box.cpp
     hud.cpp
     sign.cpp
+    hud_text.cpp
     info_window.cpp
     travel_map.cpp
     loading_screen.cpp

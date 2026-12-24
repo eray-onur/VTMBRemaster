@@ -99,8 +99,13 @@ std::vector<std::string> weapon_figures(const sim::Character& character, const s
         }
     }
     // The feat the window weighs it by (the feats' list: 9 Brawl, 10 Melee,
-    // 11 Ranged), whatever its Dmg names.
-    const bool fists = formats::iequals(name, "item_w_fists");
+    // 11 Ranged), whatever its Dmg names. The original asks for item_w_fists
+    // by name; OpenBL's: any weapon whose Dmg names Brawl, for mods' (the
+    // fists are the only one of the game's a player's window shows; Bloodlines
+    // Prelude II's client.dll is changed at 0x1018539c to do the same).
+    const bool fists = formats::iequals(name, "item_w_fists") ||
+                       std::string_view(formats::vdata_field(a, "Dmg")).find("Close_Combat_Brawl") !=
+                           std::string_view::npos;
     const std::string feat = gun ? "Ranged_Combat" : fists ? "Close_Combat_Brawl" : "Close_Combat_Melee";
     const int adjustment = character.trait(feat).value_or(0) - requirement;
     out.push_back(line(gun ? info(7, "Ranged Combat Requirement") : fists ? info(14, "Brawl Combat Requirement")

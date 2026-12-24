@@ -139,7 +139,7 @@ The Bloodlines handler was not read; this is Source's.
 3 in the maps (`CGameText`): `sm_warehouse_1`'s `explosion_event_text` ("This lever will set off the explosion event"), shown by a `trigger_multiple`'s `OnStartTouch` beside the lever, and two in `sm_pawnshop_1` that nothing sends to. Bloodlines' inputs put its `message` in the player's info window (`client.dll`'s `CHudInfo`) rather than Source's HUD text:
 - `DisplayWindow` (`0x1020e4f0`) sends the activator, if it is the player, the `InfoCtrl` message (1, then the text). With a `holdtime` above 0 it queues `CloseWindow` on itself that many seconds later.
 - `CloseWindow` (`0x1020e3c0`) sends it 0, and the window fades away.
-- Its `x`, `y`, colours, fades and channel belong to Source's HUD text, which these inputs do not use. No map sends Source's `Display` (`0x1020e3a0`).
+- Its `x`, `y`, colours, fades and channel belong to Source's HUD text, which these inputs do not use; `Display` does ([below](#text-on-the-screen)).
 
 The window (`ui::InfoWindow`) is laid out as the message's case 1 lays it out (`0x10055d5a`, `0x10055c10`) and painted as its paint does (`0x10055a50`):
 - **Size and place:** 0.793 of the screen wide, and as tall as the text (wrapped at the width less 70) plus 70, centred on the screen, in screen pixels.
@@ -147,6 +147,10 @@ The window (`ui::InfoWindow`) is laid out as the message's case 1 lays it out (`
 - **Text:** the scheme's `Trebuchet` by the screen's width (`Trebuchet_1280` …), (200, 200, 200) at the box's alpha plus 32. It sits 35 down, and (width − its width − 70) / 2 in, at least 35.
 
 *OpenBL's:* text wider than the box is drawn wrapped, line under line, as the box's height already allows; the original draws one line. The same window shows the computers' hacking notes in the original (the message's cases 3 to 6, `Hacking_Strings`), which OpenBL's computers do not send yet. Code: `GameText` in `src/sim/logic.cpp`, `World::info_window`, `ui::InfoWindow`. Test: "game_text: …" in `tests/test_map_classes.cpp`.
+
+## Text on the screen
+
+A `game_text`'s `Display` (`0x1020e3a0`, `0x1020e6b0`) is Source's HUD text: the message itself on the screen, for everyone with spawnflag 1, else for the activator if it is the player. No shipped map sends it; mods do (Bloodlines Prelude II's "A few nights later..." and its discipline selection). As `client.dll` draws it (`CHudMessage`, `0x1010eb20`): "Trebuchet MS" 24, one message a channel (a new one replaces the old), each line at the fractions `x` and `y` of the screen (-1 centred), kept on the screen. It fades in over `fadein`, stays `holdtime` and fades over `fadeout`; effect 2 writes a letter every `fadein`, each turning from `color2` to `color` over `fxtime`. It shows during camera shots too. *OpenBL's:* the fades are the text's opacity (the original darkens its colour), and effect 1 does not flicker. Code: `World::show_text`, `ui::HudText`. Test: "game_text: Display ..." in `tests/test_observatory.cpp`.
 
 ## The player's buttons (`game_ui`)
 

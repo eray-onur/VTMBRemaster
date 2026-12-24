@@ -1459,11 +1459,20 @@ private:
 // "holdtime" above 0, queues CloseWindow on itself that much later;
 // CloseWindow (0x1020e3c0) sends it (0): the window fades away. Its x, y,
 // colours, fades and channel are Source's HUD text's, which DisplayWindow
-// does not use. Source's Display (0x1020e3a0) no map sends.
+// does not use. Source's Display (0x1020e3a0, 0x1020e6b0) is still there,
+// for mods (no map sends it): the text itself on the screen, by those keys,
+// for every player with spawnflag 1, else for the activator.
 class GameText final : public Entity {
 public:
     using Entity::Entity;
     bool input(World& world, std::string_view name, std::string_view, EntityId activator, EntityId) override {
+        if (iequals(name, "Display")) {
+            const Player* player = world.player();
+            if (player && ((spawnflags() & 1) != 0 || activator == player->id())) {
+                world.show_text(id());
+            }
+            return true;
+        }
         const bool display = iequals(name, "DisplayWindow");
         if (!display && !iequals(name, "CloseWindow")) {
             return false;
@@ -1479,6 +1488,33 @@ public:
         world.info_window(true, std::string(value("message")));
         if (const double hold = number("holdtime"); hold > 0) {
             world.queue_input("!self", "CloseWindow", {}, hold, activator, id());
+        }
+        return true;
+    }
+};
+
+// env_fog_controller (CFogController, vampire.dll 0x10625e58): its inputs
+// change the world's own fog, worldspawn's (each looks the world up and
+// writes its field, 0x1034e520 on); it has none of its own. No shipped map
+// has one; mods' do (Bloodlines Prelude II).
+class FogController final : public Entity {
+public:
+    using Entity::Entity;
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId, EntityId) override {
+        const char* key = iequals(name, "SetStartDist")          ? "fogstart"
+                          : iequals(name, "SetEndDist")          ? "fogend"
+                          : iequals(name, "SetColor")            ? "fogcolor"
+                          : iequals(name, "SetColorSecondary")   ? "fogcolor2"
+                          : iequals(name, "TurnOn") || iequals(name, "TurnOff") ? "fogenable"
+                                                                 : nullptr;
+        if (!key) {
+            return false;
+        }
+        const auto ids = world.find_by_class("worldspawn");
+        if (Entity* ws = ids.empty() ? nullptr : world.entity(ids.front())) {
+            ws->set_value(key, iequals(name, "TurnOn")    ? std::string("1")
+                               : iequals(name, "TurnOff") ? std::string("0")
+                                                          : std::string(parameter));
         }
         return true;
     }
@@ -1630,6 +1666,9 @@ void add_logic_classes(EntityClasses& classes) {
     classes["logic_visibility_test"] = make<LogicVisibilityTest>();
     classes["game_text"] = make<GameText>();
     classes["game_ui"] = make<GameUi>();
+    classes["env_fog_controller"] = make<FogController>();
+    // The frenzy's, for scripts (Frenzy::begin): no body and no AI here.
+    classes["npc_vfrenzyshadow"] = make<Entity>();
     classes["light"] = make<SwitchableLight>();
     classes["light_spot"] = make<SwitchableLight>();
 }

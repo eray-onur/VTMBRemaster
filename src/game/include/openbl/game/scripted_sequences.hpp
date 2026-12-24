@@ -62,12 +62,19 @@ private:
         NpcWalk walk;
         float retry_at = 0;
         int tries = 0;     // At a way to the mark.
+        float fall_speed = 0; // Falling to the mark (0: not).
         float ends_at = 0; // The action's, or a post-idle's one pass.
         std::uint32_t number = 0; // NpcActions' for what it was last shown (0: its idle).
         bool seen = false; // By this update.
     };
     void drive(sim::World& world, NpcActions& actions, sim::ScriptedSequence& script, sim::Npc& npc, Puppet& p,
                float time, float dt);
+    // The NPC to where the end of `action` has its body: Bip01's place, half
+    // a hull down, turned as the action turned it (MoveToBoneOriginAngles,
+    // vampire.dll 0x103281b0).
+    void move_to_body(sim::World& world, NpcActions& actions, sim::Npc& npc, std::string_view action);
+    // A step or more over its mark: falls towards it for `dt`. True while it does.
+    static bool falls_to(sim::World& world, sim::Npc& npc, const formats::Vec3& mark, Puppet& p, float dt);
     // Shows `name` (a label or an activity): looping if it loops, else once
     // and held at its end. False if the model has none.
     bool show(sim::World& world, NpcActions& actions, sim::EntityId npc, std::string_view name, float time,

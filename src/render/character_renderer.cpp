@@ -2822,8 +2822,15 @@ void CharacterRenderer::apply_state(Instance& inst, const EntityState& state, in
     }
     // Turned (an NPC facing whoever talks to it): the motion after the
     // map pose. Its lighting stays as sampled in the map pose.
+    const std::array<float, 3> before{inst.transform[12], inst.transform[13], inst.transform[14]};
     inst.transform = state.transform ? multiply(transform_matrix(*state.transform), inst.map_transform)
                                      : inst.map_transform;
+    // Moved further in a frame than anything goes: put there (Source's
+    // EF_NOINTERP, which CineCleanup sets, 0x1027d6c6). A fade from the pose
+    // it left would draw that pose from the new place.
+    if (std::hypot(inst.transform[12] - before[0], inst.transform[13] - before[1], inst.transform[14] - before[2]) > 64.0f) {
+        inst.cut = true;
+    }
     if (state.transform && !inst.owner && !inst.cinematic && relights < kRelightsPerFrame) {
         const formats::Vec3 at{inst.transform[12], inst.transform[13], inst.transform[14]};
         const float yaw = glm::degrees(std::atan2(inst.transform[1], inst.transform[0]));
@@ -2963,6 +2970,9 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
                 }
             }
             if (found) {
+                if (inst.cut) {
+                    inst.player->cut();
+                }
                 inst.player->play(found->file, found->sequence, time, inst.idling ? 0.0f : inst.wanted_cycle);
                 if (inst.wanted_rate != 1.0f) {
                     inst.player->set_rate(time, inst.wanted_rate);
@@ -2991,6 +3001,7 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
                 }
             }
         }
+        inst.cut = false;
         if (inst.player && inst.hold && !inst.held && inst.player->cycle(time) >= *inst.hold) {
             inst.player->set_rate(time, 0.0f);
             inst.held = true;

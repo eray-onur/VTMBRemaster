@@ -69,6 +69,12 @@ public:
     bool grapple() const { return grapple_; }
     void grapple_over() { grapple_ = false; }
 
+    // The npc_VFrenzyShadow scripts find while a frenzy lasts (the original's
+    // driving NPC, whose stats the frenzy fights with). OpenBL's frenzy
+    // fights with the player's own, the clan's FrenzyEffect in force on
+    // them; this has no stats of its own.
+    EntityId shadow() const { return shadow_; }
+
     bool frenzying() const { return count_ > 0; }
     bool hunger() const { return hunger_; }
     int count() const { return count_; }
@@ -84,6 +90,7 @@ private:
     bool hunger_ = false;
     bool grapple_ = false;
     double next_check_ = -1, next_update_ = -1;
+    EntityId shadow_ = kNoEntity;
     std::string effect_; // The clan's FrenzyEffect while it is on.
     std::optional<bool> change_;
     std::mt19937 rng_{20041116}; // The dice; seeded so that runs repeat.

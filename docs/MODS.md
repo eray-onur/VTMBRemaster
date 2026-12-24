@@ -140,3 +140,19 @@ The mods' own code for the original's program does not run in OpenBL. What the p
 | `vtmb-tweaks`: `bStackableWeapons`, `bEnableAltF4`, `bFixDoorsAtHighFPS` | `is_stackable` counts for weapons too; Alt+F4 quits; doors do not depend on the frame rate |
 | `vtmb-tweaks`: `bNoCorpseDespawn`, `bNoTracers`, `bNPCsDropAllWeapons`, `bNoDoorAutoClose`, `bNonSolidRagdolls` | not offered: they change the game |
 | `griffith-frenzy-werewolf-fix`, `protean-improved` | not offered: they change the game |
+
+## Bloodlines Prelude II
+
+The full mod OpenBL is tried with (the 2026 Early Access build). What its maps and scripts ask of the engine beyond the shipped game is built: see [scripting/reactions.md](scripting/reactions.md#schedules-from-scripts), [scripting/triggers.md](scripting/triggers.md#text-on-the-screen) and [scripting/README.md](scripting/README.md#entities). `config.cfg` is written at the first start, because its scripts read the player's keys from it.
+
+Its own changes to the original's program, which OpenBL does not run:
+
+- `vampire.dll` `0x101f463c`: entities' female sound groups are never used for a female player. OpenBL has none to use; no shipped data names one.
+- `client.dll` `0x1018539c`: the inventory's figures show any Brawl weapon by the Brawl feat, not only `item_w_fists`. OpenBL does the same.
+- `stats.txt`, a developer's log, is not written.
+
+Faults in its own files, which show in OpenBL as they do in the original:
+
+- Functions called that exist nowhere: `HunterKilled` (hub), `GuardsIgnorePC` (`bp_museum_2`), `murderPaperRead` (L.A. Sun), `SabbatPackDead` (`bp_empire_2`), `FireInTheHole` (church; only `FireInTheHole_PartTwo` exists), `MafiaAttacksContintental` (misspelt, Continental); `mb.ToggleBeam` in `bp_museum_1`, where nothing is named `mb`; `cross` in `opium_den.py`'s `ScheherazadeDeath`.
+- Misspelt in dialogue: `CalcFeat("Resaerch")` (`bp_hospital_aaron_cutter.dlg` 242), `Bumstat` (`scheherazade_2.dlg`); in the church's credits, `__main__..ccmd.disconnect`.
+- `bp_chateau_1` wants a script that is not there; no map leads to it. Malkavians and Nosferatu are closed off by the mod.

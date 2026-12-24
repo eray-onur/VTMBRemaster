@@ -2,9 +2,13 @@
 
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/anim/animation.hpp"
+#include "openbl/formats/error.hpp"
 #include "openbl/sim/player.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <optional>
 #include <string>
 
 namespace openbl::game {
@@ -27,6 +31,9 @@ struct Shown {
     }
 };
 
+constexpr float kGravity = 800.0f;  // sv_gravity.
+constexpr float kOverEdge = 32.0f;  // So near a mark down a drop it steps out over it (OpenBL's).
+constexpr float kFallsFrom = 18.0f; // Higher than this over its mark, a step, it falls to it.
 constexpr int kTriesBeforePlanting = 3; // OpenBL's: a mark no way leads to is taken anyway.
 
 // The sequence a script's pre-idle, action or post-idle plays. A name the
@@ -224,7 +231,20 @@ void ScriptedSequences::update(sim::World& world, NpcActions& actions, float tim
             p.number = number;
         }
         p.seen = true;
+        const formats::Vec3 before = npc->position();
         drive(world, actions, *script, *npc, p, time, dt);
+        // Put where its action took its body, the next script takes over in
+        // the same frame, wherever it is in the list.
+        if (auto* next = dynamic_cast<sim::ScriptedSequence*>(world.entity(npc->script()));
+            next && next != script && next->npc() == npc_id && script->has(sim::script_flags::MoveToBody) &&
+            npc->position() != before) {
+            p = Puppet{};
+            p.script = next->id();
+            p.epoch = npc->script_epoch();
+            p.shielded = !next->interruptible();
+            p.seen = true;
+            drive(world, actions, *next, *npc, p, time, 0.0f);
+        }
     }
     // Those their scripts let go: back to their idle, unless something
     // else plays them already.
@@ -238,6 +258,74 @@ void ScriptedSequences::update(sim::World& world, NpcActions& actions, float tim
         }
         it = puppets_.erase(it);
     }
+}
+
+void ScriptedSequences::move_to_body(sim::World& world, NpcActions& actions, sim::Npc& npc, std::string_view action) {
+    const auto found = actions.find_sequence(world, npc.id(), action);
+    if (!found) {
+        return;
+    }
+    const auto& bones = found->file->bones;
+    const auto bone = std::ranges::find_if(bones, [](const auto& b) { return formats::iequals(b.name, "Bip01"); });
+    if (bone == bones.end()) {
+        return;
+    }
+    formats::MdlBonePose first, body;
+    try {
+        const auto b = static_cast<std::size_t>(bone - bones.begin());
+        first = anim::sample_sequence(*found->file, found->index, 0.0f, {})[b];
+        body = anim::sample_sequence(*found->file, found->index, 1.0f, {})[b];
+    } catch (const formats::FormatError&) {
+        return;
+    }
+    constexpr float kDegrees = 57.29577951308232f;
+    const formats::Vec3 at = npc.position();
+    const float c = std::cos(npc.yaw() / kDegrees), s = std::sin(npc.yaw() / kDegrees);
+    // Turned as far as the action turned the body (OpenBL's: the original
+    // takes the bone's own yaw, whose axes need not be the model's: an
+    // upright body would jump round and turn back).
+    const auto bone_yaw = [](const auto& q) {
+        return kDegrees * std::atan2(2.0f * (q[0] * q[1] + q[2] * q[3]), 1.0f - 2.0f * (q[1] * q[1] + q[2] * q[2]));
+    };
+    const float yaw = npc.yaw() + std::remainder(bone_yaw(body.rotation) - bone_yaw(first.rotation), 360.0f);
+    const sim::NpcHull hull = sim::npc_hull(npc);
+    formats::Vec3 to{at[0] + c * body.position[0] - s * body.position[1],
+                     at[1] + s * body.position[0] + c * body.position[1],
+                     at[2] + body.position[2] - (hull.maxs[2] - hull.mins[2]) * 0.5f};
+    // Its feet on a floor within a step of there (OpenBL's: the original's
+    // gravity and step do as much).
+    const sim::Trace t = world.trace({to[0], to[1], to[2] + kFallsFrom}, {to[0], to[1], to[2] - kFallsFrom}, hull.mins,
+                                     hull.maxs,
+                                     sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
+                                         sim::contents::Moveable | sim::contents::MonsterClip,
+                                     npc.id());
+    if (!t.start_solid && t.fraction < 1.0f) {
+        to[2] = t.end[2];
+    }
+    npc.place(world, to, yaw);
+    actions.stop(world, npc.id()); // Its last pose was drawn from where it stood before.
+    log_.push_back(name_of(npc) + " goes where " + std::string(action) + " left its body");
+}
+
+bool ScriptedSequences::falls_to(sim::World& world, sim::Npc& npc, const formats::Vec3& mark, Puppet& p, float dt) {
+    const formats::Vec3 at = npc.position();
+    if (at[2] - mark[2] <= kFallsFrom && p.fall_speed == 0.0f) {
+        return false;
+    }
+    p.fall_speed += kGravity * dt;
+    const float to = std::max(at[2] - p.fall_speed * dt, mark[2] - kFallsFrom);
+    // Characters do not stop it.
+    const sim::NpcHull hull = sim::npc_hull(npc);
+    const sim::Trace t = world.trace({mark[0], mark[1], at[2] + 1.0f}, {mark[0], mark[1], to}, hull.mins, hull.maxs,
+                                     sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
+                                         sim::contents::Moveable | sim::contents::MonsterClip,
+                                     npc.id());
+    const bool stopped = t.start_solid || t.fraction < 1.0f || to <= mark[2] - kFallsFrom;
+    npc.place(world, {mark[0], mark[1], t.start_solid ? at[2] : t.fraction < 1.0f ? t.end[2] : to}, npc.yaw());
+    if (stopped) {
+        p.fall_speed = 0;
+    }
+    return !stopped;
 }
 
 void ScriptedSequences::drive(sim::World& world, NpcActions& actions, sim::ScriptedSequence& script, sim::Npc& npc,
@@ -268,7 +356,29 @@ void ScriptedSequences::drive(sim::World& world, NpcActions& actions, sim::Scrip
                 activity = "ACT_WALK";
             }
             const formats::Vec3 mark = script.position();
-            auto arrived = npc_walk_to(world, actions, graph_, npc, p.walk, mark, activity, kReach, time, dt);
+            // A mark just past an edge, down a drop: no floor leads there,
+            // so the way finder has no way; it steps out to it.
+            const formats::Vec3 from = npc.position();
+            const float across = std::hypot(mark[0] - from[0], mark[1] - from[1]);
+            std::optional<bool> arrived;
+            if (custom && across <= kOverEdge && std::abs(from[2] - mark[2]) <= kFallsFrom &&
+                actions.ground_speed(world, id, activity) < 1.0f) {
+                // A gait that goes nowhere (repel_loop, whose body alone
+                // moves), and the mark is at hand: on it at once, on the
+                // gait's first frame (OpenBL's).
+                arrived = true;
+                actions.play(world, id, {activity}, time, 0.0f, false);
+            } else if (p.fall_speed > 0.0f || (from[2] - mark[2] > kFallsFrom && across <= kOverEdge)) {
+                arrived = across <= kReach || p.fall_speed > 0.0f;
+                if (!*arrived) {
+                    actions.loop(world, id, activity, time);
+                    const float step = std::min(std::max(actions.ground_speed(world, id, activity), 20.0f) * dt, across);
+                    npc.place(world, {from[0] + (mark[0] - from[0]) / across * step,
+                                      from[1] + (mark[1] - from[1]) / across * step, from[2]}, npc.yaw());
+                }
+            } else {
+                arrived = npc_walk_to(world, actions, graph_, npc, p.walk, mark, activity, kReach, time, dt);
+            }
             p.number = Shown::of(actions, id);
             if (!arrived) {
                 // No way there: it stands, and tries again; after a few
@@ -292,6 +402,14 @@ void ScriptedSequences::drive(sim::World& world, NpcActions& actions, sim::Scrip
                 arrived = false;
             }
             if (!*arrived && !p.planted) {
+                return;
+            }
+            // Over the mark with nothing under it: down to it, by gravity, in
+            // what it moves in (repel_loop, down a rope: Ventrue Tower's
+            // SWAT, la_ventruetower_1b's repel_3). A script leaves the
+            // NPC's move type alone (PossessEntity, 0x101a9160, only saves
+            // it), so it falls as any NPC with no ground does.
+            if (!p.planted && falls_to(world, npc, mark, p, dt)) {
                 return;
             }
             // Planted on the mark (TASK_PLANT_ON_SCRIPT), at the height it
@@ -370,6 +488,14 @@ void ScriptedSequences::drive(sim::World& world, NpcActions& actions, sim::Scrip
         }
         if (time < p.ends_at) {
             return;
+        }
+        // CineCleanup's (0x1027d4c5): the NPC goes to where the action took
+        // its body, which only the animation moved.
+        if (script.has(sim::script_flags::MoveToBody) && script.post_idle().empty()) {
+            if (const std::string action = playable(world, actions, id, script.action()); !action.empty()) {
+                move_to_body(world, actions, npc, action);
+                p.number = 0;
+            }
         }
         if (!script.action_done(world)) {
             return; // Let go, or another script's now.

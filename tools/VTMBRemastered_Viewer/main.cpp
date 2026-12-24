@@ -127,6 +127,7 @@
 #include "openbl/ui/loading_screen.hpp"
 #include "openbl/ui/sign.hpp"
 #include "openbl/ui/terminal_screen.hpp"
+#include "openbl/ui/hud_text.hpp"
 #include "openbl/ui/info_window.hpp"
 #include "openbl/ui/travel_map.hpp"
 #include "openbl/ui/main_menu.hpp"
@@ -1223,7 +1224,8 @@ public:
         materials_->prefetch(render::map_material_names(*assets_, bsp_));
         world_ = std::make_unique<render::WorldRenderer>(device, *materials_, bsp_, options.shown);
         world_fog_ = render::Fog::from_entity(bsp_.entities.at(0));
-        world_fog_.enabled = world_fog_.enabled && options.fog;
+        fog_allowed_ = options.fog;
+        world_fog_.enabled = world_fog_.enabled && fog_allowed_;
         water_targets_ = options.water;
         settings_.envmaps = options.envmaps;
         settings_.bumpmaps = options.bumpmaps;
@@ -1656,7 +1658,14 @@ public:
     // a zone's act looked into (COND_INVESTIGATE_LEVEL) counts as ALERT;
     // its state was not traced.
     std::string face_expression(sim::EntityId id) const override {
-        return std::string(discipline_victims_.expression(id, simulation_->time()));
+        const double now = simulation_->time();
+        // A script's SetExpression, else a power's.
+        if (const sim::Entity* e = simulation_->entity(id);
+            e && !e->value("script_expression").empty() && now >= e->number("script_expression_from") &&
+            now < e->number("script_expression_until")) {
+            return std::string(e->value("script_expression"));
+        }
+        return std::string(discipline_victims_.expression(id, now));
     }
     game::NpcFaceState face_state(sim::EntityId id) const override {
         if (npc_combat_.hunting(id)) {
@@ -1674,6 +1683,7 @@ public:
         case game::NpcReactions::State::Alert:
         case game::NpcReactions::State::LookAround:
             return game::NpcFaceState::Alert;
+        case game::NpcReactions::State::Leaving:
         case game::NpcReactions::State::None:
             break;
         }
@@ -4009,6 +4019,20 @@ public:
         // original, client.dll 0x100fc900), and a tenth for each 1 of
         // feedvision (0x1019b4c0); its light over the player's eyes, rising.
         record_.feeding = 0;
+        if (const auto ws = simulation_ ? simulation_->find_by_class("worldspawn") : std::vector<sim::EntityId>{};
+            !ws.empty()) {
+            // (An env_fog_controller's inputs change worldspawn's.)
+            const sim::Entity& e = *simulation_->entity(ws.front());
+            formats::BspEntity keys;
+            for (const char* key : {"fogenable", "fogcolor", "fogstart", "fogend"}) {
+                if (const std::string_view value = e.value(key); !value.empty()) {
+                    keys[key] = std::string(value);
+                }
+            }
+            world_fog_ = render::Fog::from_entity(keys);
+            world_fog_.enabled = world_fog_.enabled && fog_allowed_;
+        }
+        record_.world_fog = world_fog_;
         record_.fullbright = view_cvars_.fullbright;
         record_.rope_shake = view_cvars_.rope_shake ? time : -1.0f;
         const sim::Player* fed = simulation_ ? simulation_->player() : nullptr;
@@ -4657,7 +4681,7 @@ private:
         if (v.flash > 0.0f && sky_seen) {
             rain_renderer().draw_flash(cmd, v.flash);
         }
-        const render::Fog fog = v.fog.value_or(world_fog_);
+        const render::Fog fog = v.fog.value_or(record_.world_fog);
         settings_.camera_position = {eye.x, eye.y, eye.z};
         settings_.fog = fog;
         prop_settings.fog = fog;
@@ -4952,6 +4976,7 @@ private:
         // The feeding view: how much of it shows (0..1), where its light is
         // and the victim's body, in colour with the player's.
         float feeding = 0;
+        render::Fog world_fog; // The world's, as an env_fog_controller has set it.
         bool fullbright = false;
         float rope_shake = -1.0f; // The time while the ropes are shaken (rope_shake); negative: they are not.
         std::array<float, 3> feeding_light{};
@@ -5738,6 +5763,7 @@ private:
     const vfs::GameFileSystem& gfs_;
     bool water_targets_ = true; // false: water without reflection and refraction (--no-water).
     render::Fog world_fog_; // From worldspawn.
+    bool fog_allowed_ = true;
     const formats::BspFile& bsp_; // The session's.
     // Per leaf: whether the sky is seen from it (engine.dll's load-time pass;
     // BspFile::sky_visible_leaves).
@@ -8876,6 +8902,14 @@ private:
                 if (const formats::DisciplineBlock* fx = after ? after->block("Effect_Tgt_Hit") : nullptr) {
                     play_discipline_fx(*fx, h.target, -1.0, time);
                 }
+            }
+        }
+        // Schedules scripts put NPCs on (docs/scripting/reactions.md#schedules-from-scripts).
+        for (const sim::World::NamedSchedule& s : simulation_->take_schedules()) {
+            if (!npc_reactions_.schedule(*simulation_, npc_actions_, npc_combat_, s.npc, s.schedule, fight_clock_,
+                                         melee_rng_) &&
+                !discipline_victims_.schedule(*simulation_, npc_actions_, npc_combat_, s.npc, s.schedule, fight_clock_)) {
+                std::cout << "schedule: " << s.schedule << " is not built\n";
             }
         }
         discipline_victims_.update(*simulation_, npc_actions_, npc_combat_, fight_clock_);
@@ -14234,6 +14268,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
         // then the next map is loaded).
         std::unique_ptr<ui::TravelMap> travel_map;
         std::unique_ptr<ui::InfoWindow> info_window; // game_text's DisplayWindow.
+        std::unique_ptr<ui::HudText> hud_text;       // game_text's Display.
         // The console's window, and whether opening it paused the game.
         std::unique_ptr<ui::ConsoleDialog> console_dialog;
         bool console_paused = false;
@@ -14396,6 +14431,9 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
                 std::cout << "options: cannot write " << config_path.string() << "\n";
             }
         };
+        if (gfs && !std::filesystem::exists(config_path)) {
+            save_config(); // There from the first start, as the original's: mods' scripts read it.
+        }
         // Anti-aliasing (OpenBL's; docs/RENDERING.md#anti-aliasing): the
         // options' samples, set before the scenes make their pipelines.
         // Capture runs take 1 (single-sampled, as the shots were made), or
@@ -14786,6 +14824,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
             sign_window = std::make_unique<ui::Sign>(*ui_renderer);
             travel_map = std::make_unique<ui::TravelMap>(*ui_renderer);
             info_window = std::make_unique<ui::InfoWindow>(*ui_renderer);
+            hud_text = std::make_unique<ui::HudText>(*ui_renderer);
             terminal_screen = std::make_unique<ui::TerminalScreen>(*ui_renderer);
             loading_screen = std::make_unique<ui::LoadingScreen>(*ui_renderer);
             if (const auto data = gfs->read("vdata/system/loadingtips.txt")) {
@@ -18132,6 +18171,38 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
                 }
                 dialogue_box->draw(box_opacity);
                 ui_later = true;
+            }
+            // game_text's Display: over the game, under a shot too.
+            if (hud_text && session && !(menu_open && menu_scene) && !(creating && sheet)) {
+                sim::World& world = session->world();
+                for (const sim::EntityId id : world.take_texts()) {
+                    const sim::Entity* e = world.entity(id);
+                    if (!e) {
+                        continue;
+                    }
+                    ui::HudTextMessage m;
+                    m.text = std::string(e->value("message"));
+                    m.channel = static_cast<int>(e->number("channel"));
+                    m.effect = static_cast<int>(e->number("effect"));
+                    m.x = static_cast<float>(e->number("x"));
+                    m.y = static_cast<float>(e->number("y"));
+                    std::sscanf(std::string(e->value("color")).c_str(), "%d %d %d", &m.color[0], &m.color[1],
+                                &m.color[2]);
+                    std::sscanf(std::string(e->value("color2")).c_str(), "%d %d %d", &m.color2[0],
+                                &m.color2[1], &m.color2[2]);
+                    m.fade_in = static_cast<float>(e->number("fadein"));
+                    m.fade_out = static_cast<float>(e->number("fadeout"));
+                    m.hold = static_cast<float>(e->number("holdtime"));
+                    m.fx_time = static_cast<float>(e->number("fxtime"));
+                    hud_text->message(std::move(m), world.time());
+                }
+                if (!hud_text->empty()) {
+                    if (!ui_later) {
+                        ui_renderer->begin(device->frame_width(), device->frame_height(), time);
+                        ui_later = true;
+                    }
+                    hud_text->draw(world.time());
+                }
             }
             // The console over the game (and over no HUD, as under a shot).
             if (console_dialog && console_dialog->is_open() && !(menu_open && menu_scene) && !(creating && sheet)) {

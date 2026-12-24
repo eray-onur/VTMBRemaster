@@ -419,6 +419,98 @@ TEST_CASE("Reactions integration: a pedestrian runs from the player and cowers")
     CHECK(reactions.take_log().back() == "pedestrian_male flees (struck)");
 }
 
+TEST_CASE("Reactions integration: FleeAndDie and ChangeSchedule: away, and gone once the player cannot see it") {
+    const auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Scene s(*game);
+    sim::World& w = *s.w;
+    s.face(s.pedestrian);
+    game::NpcActions actions(s.gfs);
+    game::NpcCombat combat(s.gfs);
+    combat.reset(game::NavGraph::load(s.gfs, "sm_hub_1"));
+    game::NpcReactions reactions;
+    reactions.reset(combat.graph());
+    std::mt19937 rng(1);
+    float t = 0;
+    const sim::EntityId npc = s.pedestrian;
+    using State = game::NpcReactions::State;
+    const auto schedules = [&] {
+        w.advance(0.01);
+        for (const auto& c : w.take_schedules()) {
+            CHECK(c.npc == npc);
+            CHECK(reactions.schedule(w, actions, combat, c.npc, c.schedule, t, rng));
+        }
+    };
+    const auto there = [&] { return w.entity(npc) && !w.entity(npc)->removed(); };
+    w.fire_input(npc, "ChangeSchedule", "-", sim::kNoEntity, sim::kNoEntity); // None.
+    schedules();
+    CHECK(reactions.state(npc) == State::None);
+    CHECK_FALSE(reactions.schedule(w, actions, combat, npc, "SCHED_TROIKA_SWAT_INSECTS", t, rng));
+    w.fire_input(npc, "ChangeSchedule", "SCHED_TROIKA_FLEE_AND_COWER", sim::kNoEntity, sim::kNoEntity);
+    schedules();
+    CHECK(reactions.state(npc) == State::Fleeing);
+    w.fire_input(npc, "ChangeSchedule", "SCHED_VCOP_WANDER_AND_VANISH", sim::kNoEntity, sim::kNoEntity);
+    schedules();
+    CHECK(reactions.state(npc) == State::Leaving);
+    w.fire_input(npc, "FleeAndDie", "", sim::kNoEntity, sim::kNoEntity);
+    schedules();
+    CHECK(reactions.state(npc) == State::Fleeing);
+    // In sight it only runs; at the end of a run out of sight, it goes. The
+    // player steps out of its sight after 20 s.
+    bool seen = true;
+    for (int i = 0; i < 2400 && there(); ++i) {
+        const formats::Vec3 at = w.entity(npc)->position();
+        if (i == 400) {
+            for (const formats::Vec3& node : combat.graph()->nodes()) {
+                if (std::hypot(node[0] - at[0], node[1] - at[1]) < 2500.0f && s.player->teleport(w, node) &&
+                    w.trace({at[0], at[1], at[2] + 64.0f}, s.player->eye(), {0, 0, 0}, {0, 0, 0},
+                            sim::contents::Solid | sim::contents::Moveable, npc, s.player->id())
+                            .fraction < 0.9f) {
+                    break;
+                }
+            }
+        }
+        seen = w.trace({at[0], at[1], at[2] + 64.0f}, s.player->eye(), {0, 0, 0}, {0, 0, 0},
+                       sim::contents::Solid | sim::contents::Moveable, npc, s.player->id())
+                   .fraction >= 1.0f;
+        t += 0.05f;
+        w.advance(0.05);
+        reactions.update(w, actions, combat, *s.player, t, 0.05f, rng);
+        actions.update(w, t);
+        if (there()) {
+            CHECK(reactions.state(npc) == State::Fleeing);
+        }
+    }
+    CHECK_FALSE(there());
+    CHECK(t > 0.5f);
+    CHECK_FALSE(seen);
+}
+
+TEST_CASE("Actions integration: SetMovementMultiplier slows an NPC's walk, and 1 sets it back") {
+    const auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Scene s(*game);
+    sim::World& w = *s.w;
+    game::NpcActions actions(s.gfs);
+    const float speed = actions.ground_speed(w, s.pedestrian, "ACT_WALK");
+    REQUIRE(speed > 10.0f);
+    const auto set = [&](const char* v) {
+        w.fire_input(s.pedestrian, "SetMovementMultiplier", v, sim::kNoEntity, sim::kNoEntity);
+        w.advance(0.01);
+        return actions.ground_speed(w, s.pedestrian, "ACT_WALK");
+    };
+    CHECK(set("0.5") == doctest::Approx(speed * 0.5f));
+    CHECK(set("-1") == doctest::Approx(speed));
+    CHECK(set("2") == doctest::Approx(speed * 2));
+    CHECK(set("1") == doctest::Approx(speed));
+}
+
 TEST_CASE("Noises: their classes, and whose an NPC's investigate_mode looks into") {
     using sim::Disposition;
     using sim::NoiseClass;

@@ -63,7 +63,7 @@ std::string NpcReactions::describe(sim::EntityId id) const {
         return "none";
     }
     static constexpr const char* kStates[] = {"none", "fleeing", "cowering", "suspicion", "investigating", "alert",
-                                              "look-around"};
+                                              "look-around", "leaving"};
     static constexpr const char* kErrands[] = {"zone", "step", "sound"};
     const Npc& n = it->second;
     return std::string(kStates[static_cast<int>(n.state)]) + " " + kErrands[static_cast<int>(n.errand)] +
@@ -157,6 +157,7 @@ void NpcReactions::begin(sim::World& world, NpcActions& actions, sim::EntityId i
     n.arrived = false;
     n.returning = false;
     n.said = false;
+    n.vanishes = false;
     const formats::Vec3 at = e->position();
     switch (state) {
     case State::Fleeing:
@@ -199,6 +200,11 @@ void NpcReactions::begin(sim::World& world, NpcActions& actions, sim::EntityId i
     case State::LookAround:
         world.perception().set_alert(id, true);
         break;
+    case State::Leaving:
+        n.best_distance = 1e9f;
+        n.moved_at = time;
+        n.until = 0;
+        break;
     case State::None:
         actions.stop(world, id);
         world.perception().set_alert(id, false);
@@ -218,9 +224,66 @@ void NpcReactions::struck(sim::World& world, NpcActions& actions, sim::EntityId 
         n.until = time + kCowerSeconds;
         return;
     }
+    if (n.state == State::Leaving) {
+        n.vanishes = false;
+    }
     begin(world, actions, id, n, State::Fleeing, time);
     log_.push_back(name_of(*e) + " flees (struck)");
     cues_.push_back({id, Cue::Fear});
+}
+
+// TASK_DIE_IF_PLAYER_CANT_SEE (vampire.dll 0x102a3198): removed when the
+// world stands between its eyes and the player's, whichever way they look.
+bool NpcReactions::vanish_unseen(sim::World& world, const sim::Player& player, sim::Entity& e) {
+    formats::Vec3 eyes = e.position();
+    eyes[2] += 64.0f;
+    const sim::Trace t = world.trace(eyes, player.eye(), {0, 0, 0}, {0, 0, 0},
+                                     sim::contents::Solid | sim::contents::Moveable, e.id(), player.id());
+    if (t.fraction >= 1.0f && !t.start_solid) {
+        return false;
+    }
+    log_.push_back(name_of(e) + " is gone, unseen");
+    world.remove(e.id());
+    return true;
+}
+
+bool NpcReactions::schedule(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id,
+                            std::string_view schedule, float time, std::mt19937& rng) {
+    const bool die = formats::iequals(schedule, "SCHED_TROIKA_FLEE_AND_DIE");
+    const bool leave = formats::iequals(schedule, "SCHED_VCOP_WANDER_AND_VANISH");
+    if (!die && !leave && !formats::iequals(schedule, "SCHED_TROIKA_FLEE_AND_COWER")) {
+        return false;
+    }
+    const sim::Entity* e = world.entity(id);
+    const sim::Character* c = e ? world.character(id) : nullptr;
+    if (!c || sim::dead(*c)) {
+        return true;
+    }
+    Npc& n = npcs_[id];
+    if (n.state == State::Fleeing && n.vanishes) {
+        return true; // (FleeAndDie, no schedule after it: DELAY_INTERRUPTS.)
+    }
+    combat.forget(id);
+    if (leave) {
+        begin(world, actions, id, n, State::Leaving, time);
+        // A random node within 2048 units.
+        const formats::Vec3 at = e->position();
+        std::vector<formats::Vec3> near;
+        for (const formats::Vec3& node : graph_ ? graph_->nodes() : std::vector<formats::Vec3>{}) {
+            const float d = std::hypot(node[0] - at[0], node[1] - at[1]);
+            if (d >= 64.0f && d <= 2048.0f) {
+                near.push_back(node);
+            }
+        }
+        n.goal = near.empty() ? flee_goal(world, id, at)
+                              : near[std::uniform_int_distribution<std::size_t>(0, near.size() - 1)(rng)];
+        log_.push_back(name_of(*e) + " wanders off (" + std::string(schedule) + ")");
+        return true;
+    }
+    begin(world, actions, id, n, State::Fleeing, time);
+    n.vanishes = die;
+    log_.push_back(name_of(*e) + " flees (" + std::string(schedule) + ")");
+    return true;
 }
 
 void NpcReactions::send(sim::World& world, NpcActions& actions, sim::EntityId id, const formats::Vec3& where,
@@ -434,13 +497,36 @@ void NpcReactions::update(sim::World& world, NpcActions& actions, NpcCombat& com
             ++it; // Its alert level kept.
             continue;
         }
-        if (combat.fighting(id)) {
+        if (combat.fighting(id) && !n.vanishes) {
             begin(world, actions, id, n, State::None, time);
             ++it;
             continue;
         }
         const formats::Vec3 at = e->position();
         switch (n.state) {
+        case State::Leaving: {
+            if (n.until > 0) { // There: its waits, 3 s and up to 3 more.
+                if (time >= n.until) {
+                    begin(world, actions, id, n, State::None, time);
+                }
+                break;
+            }
+            const bool there = go(world, actions, *e, n, n.goal, "ACT_WALK", 12.0f, time, dt);
+            const formats::Vec3 now = e->position();
+            if (const float d = std::hypot(n.goal[0] - now[0], n.goal[1] - now[1]); d < n.best_distance - kFleeProgress) {
+                n.best_distance = d;
+                n.moved_at = time;
+            }
+            if (there || time - n.moved_at >= kFleeBlocked) {
+                if (vanish_unseen(world, player, *e)) {
+                    it = npcs_.erase(it);
+                    continue;
+                }
+                actions.loop(world, id, "ACT_IDLE", time);
+                n.until = time + 3.0f + wait_random(rng, 3.0f);
+            }
+            break;
+        }
         case State::Fleeing: {
             const bool there = go(world, actions, *e, n, n.goal, "ACT_PANIC_RUN", 48.0f, time, dt);
             // Blocked (someone standing at an alley's end, the way it runs):
@@ -453,6 +539,23 @@ void NpcReactions::update(sim::World& world, NpcActions& actions, NpcCombat& com
                 n.moved_at = time;
             }
             if (there || time - n.moved_at >= kFleeBlocked) {
+                if (n.vanishes) {
+                    // Gone if unseen; else half a second, and on to where
+                    // the player is farthest from now.
+                    if (vanish_unseen(world, player, *e)) {
+                        it = npcs_.erase(it);
+                        continue;
+                    }
+                    if (n.move_at <= n.moved_at) {
+                        n.move_at = time + 0.5f;
+                    }
+                    actions.loop(world, id, "ACT_IDLE", time);
+                    if (time >= n.move_at) {
+                        begin(world, actions, id, n, State::Fleeing, time);
+                        n.vanishes = true;
+                    }
+                    break;
+                }
                 begin(world, actions, id, n, State::Cowering, time);
             }
             break;

@@ -91,6 +91,17 @@ void Session::enter(Map& map) {
     }
 }
 
+void Session::patch(const Map& map) {
+    if (map.world->entity(0)->value("levelscript").empty()) {
+        return;
+    }
+    // Only where there is one: the original runs it blindly, and prints a
+    // NameError on nearly every map.
+    std::string name = map.name + "_patch";
+    std::ranges::transform(name, name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    scripts_->exec("if globals().has_key('" + name + "'): " + name + "()");
+}
+
 void Session::start(std::string_view name) {
     start(name, sim::Character::from_template(rules_, "Player_" + options_.clan, options_.female ? 0 : 1));
 }
@@ -111,6 +122,7 @@ void Session::start(std::string_view name, sim::Character character) {
     if (sim::Character* c = map.world->spawn_player().character()) {
         sim::auto_level(*c);
     }
+    patch(map);
 }
 
 void Session::give_player_character(sim::Character character) {
@@ -780,6 +792,7 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
             }
         }
     }
+    patch(m);
     return view;
 }
 
@@ -864,6 +877,7 @@ std::array<float, 2> Session::load_game(std::string_view text) {
         }
         scripts_->restore_globals(literals);
     }
+    patch(*now);
     // Restored as a loaded game, not a level change: logic_auto fires
     // OnMapLoad only with spawnflag 2, switches keep their state.
     now->world->revisit(false);
@@ -1232,6 +1246,7 @@ bool Session::change_level() {
         }
         queue_saved_events(*to->world, *state, ids, loaded_);
     }
+    patch(*to);
     ++level_changes_;
     return true;
 }

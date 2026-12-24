@@ -591,6 +591,48 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
         set_value("is_bossmonster", std::atoi(std::string(parameter).c_str()) != 0 ? "1" : "0");
         return true;
     }
+    if (iequals(name, "StayEntrenched")) {
+        // m_bStayEntrenched (stay_entrenched, 0x102c2bd0): it keeps to its cover.
+        set_value("stay_entrenched", std::atoi(std::string(parameter).c_str()) != 0 ? "1" : "0");
+        return true;
+    }
+    if (iequals(name, "SetMovementMultiplier") && world.character(id_)) {
+        // 0x102c3580, SetPlaybackAndSpeedScalar (0x1008d230): how fast it
+        // plays its animations and moves by them. Below 0 it is 1 again; 0
+        // is a thousandth.
+        const float scale = static_cast<float>(std::atof(std::string(parameter).c_str()));
+        set_value("movement_multiplier", std::to_string(scale < 0 ? 1.0f : std::max(scale, 0.001f)));
+        return true;
+    }
+    if ((iequals(name, "FleeAndDie") || iequals(name, "ChangeSchedule")) && world.character(id_)) {
+        // FleeAndDie (0x1029f210): away until the player cannot see it, and
+        // gone. ChangeSchedule (0x102c33f0): the schedule of that name at
+        // once; a name starting with '-' none. The game's loop carries them
+        // out (docs/scripting/reactions.md#schedules-from-scripts).
+        const std::string schedule = iequals(name, "FleeAndDie") ? "SCHED_TROIKA_FLEE_AND_DIE" : std::string(parameter);
+        if (!schedule.empty() && schedule.front() != '-') {
+            world.change_schedule(id_, schedule);
+        }
+        return true;
+    }
+    if (iequals(name, "SpawnTempParticle")) {
+        // 0x1008d8b0, 0x100fce70: the params_particle of that name played on
+        // it once.
+        for (const EntityId params : world.find(parameter)) {
+            const Entity* p = world.entity(params);
+            if (p && !p->removed() && iequals(p->classname(), "params_particle")) {
+                if (const std::string_view effect = p->value("particle_definition"); !effect.empty()) {
+                    world.attach_particle(id_, std::string(effect));
+                }
+                break;
+            }
+        }
+        return true;
+    }
+    if (iequals(name, "SetMoney") && classname().starts_with("item_m_")) {
+        set_value("starting_money", std::to_string(std::atoi(std::string(parameter).c_str()))); // 0x103f5820.
+        return true;
+    }
     if (iequals(name, "SetDefaultDialogCamera")) {
         set_value("default_camera", std::string(parameter)); // 0x102c2910.
         return true;
@@ -616,7 +658,7 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
             return true;
         }
     }
-    if (iequals(name, "Skin") && skin_ >= 0) {
+    if ((iequals(name, "Skin") || iequals(name, "SetSkin")) && skin_ >= 0) { // (SetSkin 0x10190810.)
         const auto skin = static_cast<std::int32_t>(std::strtol(std::string(parameter).c_str(), nullptr, 10));
         if (skin != skin_ && skin >= 0) {
             skin_ = skin;

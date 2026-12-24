@@ -706,6 +706,7 @@ private:
         std::vector<std::string> extra_models; // EntityState's.
         std::string rename_from, rename_to;
         std::uint32_t wanted_number = 0, played_number = 0;
+        bool cut = false; // Put elsewhere at once: its next sequence does not fade in.
         bool replay = false; // Its model changed: what it is asked for, played again on the new bones.
         float wanted_cycle = 0;
         float wanted_rate = 1; // EntityState::sequence_rate.

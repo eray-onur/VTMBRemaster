@@ -45,7 +45,9 @@ public:
     // Alert: turned to a noise. Investigating: on its way to a place (a zone's
     // act, or a noise, by its errand) and back. LookAround: looking about
     // where it stands.
-    enum class State { None, Fleeing, Cowering, Suspicion, Investigating, Alert, LookAround };
+    // Leaving: walking off until the player cannot see it, then gone
+    // (SCHED_VCOP_WANDER_AND_VANISH).
+    enum class State { None, Fleeing, Cowering, Suspicion, Investigating, Alert, LookAround, Leaving };
     // What its fright gives an NPC to say, since the last call
     // (docs/scripting/voices.md#barks): Flee, a flight begun at a crime or
     // a supernatural act (the INITIAL_FLEE flag, once a flight); Fear, a
@@ -73,6 +75,11 @@ public:
     // back: it runs (the original's damage conditions put an unarmed NPC
     // to flight; an armed one fights, NpcCombat::provoke).
     void struck(sim::World& world, NpcActions& actions, sim::EntityId id, float time);
+    // NPC `id` put on one of the schedules these are, by name, for a script:
+    // SCHED_TROIKA_FLEE_AND_COWER, _FLEE_AND_DIE, SCHED_VCOP_WANDER_AND_VANISH.
+    // False for any other.
+    bool schedule(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id,
+                  std::string_view schedule, float time, std::mt19937& rng);
     // NPC `id` sent to `where` at a run, heightened (a cop made for the
     // player's crime: the original tells them where the player was).
     void send(sim::World& world, NpcActions& actions, sim::EntityId id, const formats::Vec3& where, float time);
@@ -126,6 +133,7 @@ private:
         float line_at = 0, move_at = 0;           // When it says its line, when it sets off.
         float walk_until = 0;                     // Step: walks towards the noise until then.
         bool run = false;                         // A combat sound: at a run.
+        bool vanishes = false;                    // Fleeing: gone once unseen (FLEE_AND_DIE), never cowering.
         bool said = false;
         float best_distance = 0;                  // The nearest it has got to its goal, and when.
         float moved_at = 0;
@@ -136,6 +144,7 @@ private:
             std::string_view activity, float reach, float time, float dt);
     void begin(sim::World& world, NpcActions& actions, sim::EntityId id, Npc& n, State state, float time);
     formats::Vec3 flee_goal(sim::World& world, sim::EntityId id, const formats::Vec3& from) const;
+    bool vanish_unseen(sim::World& world, const sim::Player& player, sim::Entity& e);
     // The noises heard this update: what each NPC does about them.
     void hear(sim::World& world, NpcActions& actions, NpcCombat& combat, float time, std::mt19937& rng);
     // Looking about where it stands: the alert fidget if its model has it,

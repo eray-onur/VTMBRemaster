@@ -10,8 +10,20 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace openbl::game {
+
+namespace {
+
+// SetMovementMultiplier's scale on an NPC (sim::Entity::common_input): its
+// animations' rate and the ground they cover.
+float movement_multiplier(const sim::Entity& e) {
+    const std::string_view v = e.value("movement_multiplier");
+    return v.empty() ? 1.0f : std::max(static_cast<float>(std::atof(std::string(v).c_str())), 0.001f);
+}
+
+} // namespace
 namespace {
 
 constexpr float kDegrees = 57.29577951308232f;
@@ -346,7 +358,7 @@ float NpcActions::ground_speed(const sim::World& world, sim::EntityId id, std::s
             seq.animation = seq.blend(row, 0);
         }
     }
-    return anim::sequence_ground_speed(*s->file, seq);
+    return anim::sequence_ground_speed(*s->file, seq) * movement_multiplier(*e);
 }
 
 void NpcActions::set_extra_models(sim::EntityId id, std::vector<std::string> models) {
@@ -522,7 +534,8 @@ bool NpcActions::loop(sim::World& world, sim::EntityId id, std::string_view acti
     // (A runner made small or normal again starts its other walk.)
     activity = crawl_activity(*e, activity);
     if (const auto it = actors_.find(id);
-        it != actors_.end() && formats::iequals(it->second.looping, activity)) {
+        it != actors_.end() && formats::iequals(it->second.looping, activity) &&
+        it->second.multiplier == movement_multiplier(*e)) {
         return true;
     }
     auto s = find_for(*e, formats::normalize_game_path(e->value("model")), activity);
@@ -531,7 +544,8 @@ bool NpcActions::loop(sim::World& world, sim::EntityId id, std::string_view acti
     }
     Actor actor;
     actor.looping = std::string(activity);
-    actor.rate = rate > 0.0f ? rate : 1.0f;
+    actor.multiplier = movement_multiplier(*e);
+    actor.rate = (rate > 0.0f ? rate : 1.0f) * actor.multiplier;
     actor.chain.push_back(std::move(*s));
     start(actor, 0, time);
     actors_[id] = std::move(actor);
@@ -613,7 +627,8 @@ bool NpcActions::play(sim::World& world, sim::EntityId id, const std::vector<std
     }
     actor.hold = hold;
     actor.moving = moving;
-    actor.rate = rate > 0.0f ? rate : 1.0f;
+    actor.multiplier = movement_multiplier(*e);
+    actor.rate = (rate > 0.0f ? rate : 1.0f) * actor.multiplier;
     start(actor, 0, time);
     actors_[id] = std::move(actor);
     world.touch();

@@ -108,6 +108,87 @@ TEST_CASE("func_movelinear: ToggleMovement opens, closes, and is ignored on the 
     CHECK(count(scripts, "end()") == 2);
 }
 
+TEST_CASE("func_movelinear: StartMoving goes on where it was stopped, else from one end to the other") {
+    RecordingScriptHost scripts;
+    World world(map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "func_movelinear" "targetname" "door" "angles" "0 0 0" "movedistance" "40" "speed" "10" }
+)"),
+                &scripts);
+    world.start();
+    const EntityId door = world.find_by_name("door").front();
+    const auto along = [&] { return world.entity(door)->position()[0]; };
+    const auto send = [&](const char* input) { world.queue_input("door", input, "", 0, kNoEntity, kNoEntity); };
+    send("StartMoving");
+    world.advance(2.0);
+    CHECK(along() == doctest::Approx(20.0f).epsilon(0.05));
+    send("StopMoving");
+    world.advance(1.0);
+    send("StartMoving"); // On, to the end.
+    world.advance(3.0);
+    CHECK(along() == doctest::Approx(40.0f));
+    send("StartMoving"); // And back.
+    world.advance(5.0);
+    CHECK(along() == doctest::Approx(0.0f));
+}
+
+TEST_CASE("env_fog_controller changes the world's fog") {
+    World world(map_from(R"(
+{ "classname" "worldspawn" "fogenable" "0" "fogcolor" "10 20 30" "fogstart" "100" "fogend" "2000" }
+{ "classname" "env_fog_controller" "targetname" "fog" }
+)"));
+    world.start();
+    const Entity& ws = *world.entity(world.find_by_class("worldspawn").front());
+    const auto send = [&](const char* input, const char* parameter) {
+        world.queue_input("fog", input, parameter, 0, kNoEntity, kNoEntity);
+        world.advance(0.01);
+    };
+    send("SetStartDist", "50");
+    send("SetEndDist", "700");
+    send("SetColor", "1 2 3");
+    send("TurnOn", "");
+    CHECK(ws.value("fogstart") == "50");
+    CHECK(ws.value("fogend") == "700");
+    CHECK(ws.value("fogcolor") == "1 2 3");
+    CHECK(ws.value("fogenable") == "1");
+    send("TurnOff", "");
+    CHECK(ws.value("fogenable") == "0");
+}
+
+TEST_CASE("game_text: Display shows its text for the player, with spawnflag 1 whoever sent it") {
+    World world(map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "0 0 0" }
+{ "classname" "game_text" "targetname" "all" "spawnflags" "1" "message" "A week later..." }
+{ "classname" "game_text" "targetname" "one" "message" "You" }
+)"));
+    world.start();
+    world.spawn_player();
+    world.queue_input("all", "Display", "", 0, kNoEntity, kNoEntity);
+    world.queue_input("one", "Display", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.01);
+    CHECK(world.take_texts() == std::vector{world.find_by_name("all").front()});
+    world.queue_input("one", "Display", "", 0, world.player()->id(), kNoEntity);
+    world.advance(0.01);
+    CHECK(world.take_texts() == std::vector{world.find_by_name("one").front()});
+}
+
+TEST_CASE("SpawnTempParticle plays a params_particle's effect on an entity, once") {
+    World world(map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "info_target" "targetname" "spot" "origin" "1 2 3" }
+{ "classname" "params_particle" "targetname" "puff" "particle_definition" "smoke_emitter" "attach_type" "1" }
+)"));
+    world.start();
+    world.queue_input("spot", "SpawnTempParticle", "puff", 0, kNoEntity, kNoEntity);
+    world.queue_input("spot", "SpawnTempParticle", "nothing", 0, kNoEntity, kNoEntity);
+    world.advance(0.01);
+    const auto played = world.take_attached_particles();
+    REQUIRE(played.size() == 1);
+    CHECK(played[0].entity == world.find_by_name("spot").front());
+    CHECK(played[0].particle == "smoke_emitter");
+}
+
 TEST_CASE("events_player AwardExp pays an experience award by its name") {
     const auto dir = test::game_dir();
     if (!dir) {

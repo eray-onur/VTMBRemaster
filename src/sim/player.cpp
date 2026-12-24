@@ -175,12 +175,22 @@ bool Player::teleport(World& world, const Vec3& feet) {
     feet_ = feet;
     velocity_ = {};
     bool room = false;
-    for (int lift = 0; lift <= 64 && !room; ++lift) {
-        const Vec3 p{feet[0], feet[1], feet[2] + static_cast<float>(lift)};
-        if (!world.trace(p, p, mins(), maxs(), contents::PlayerSolid, id(), carried(world)).start_solid) {
+    const auto stands = [&](const Vec3& p) {
+        if (!room && !world.trace(p, p, mins(), maxs(), contents::PlayerSolid, id(), carried(world)).start_solid) {
             feet_ = p;
             room = true;
         }
+    };
+    stands(feet);
+    // Against a wall: a hair off it (Source's CheckStuck tries small steps
+    // so; bp_hospital_1's start in Bloodlines Prelude II touches one).
+    for (const float d : {0.125f, 1.0f}) {
+        for (const auto& [x, y] : {std::pair{0.0f, -d}, {0.0f, d}, {-d, 0.0f}, {d, 0.0f}, {-d, -d}, {d, -d}, {-d, d}, {d, d}}) {
+            stands({feet[0] + x, feet[1] + y, feet[2]});
+        }
+    }
+    for (int lift = 1; lift <= 64 && !room; ++lift) {
+        stands({feet[0], feet[1], feet[2] + static_cast<float>(lift)});
     }
     categorize(world);
     return room;

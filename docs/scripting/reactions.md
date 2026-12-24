@@ -114,6 +114,17 @@ How wet the world is, 0 (dry) to 1, drives the street materials' `GlobalWetness`
 
 A kill by the player's hand, by any means (a blow, a shot, a stealth kill, a feed that drains the victim; `World::hurt_npc` with the player the attacker), is the criminal act of 4 above, and an innocent victim costs Humanity (`CBasePlayer::Event_KilledOther`, `0x1017fb30`). **Innocent** (`CBaseCombatCharacter::IsInnocent`, `0x1033d580`; `sim::innocent`): the template's `AlwaysInnocent` says so outright; otherwise the template must be none of `NeverInnocent` (the Igor mafia, Ventrue security, Lu Fang's men, the Ash sewers' and a few more), `Kindred`, `Supernatural` or `Boss`, the NPC must never have hated the player (the character flag `Was_Hateful`; OpenBL asks whether it hates them now) nor be fighting (two handles of its the original tests, read here as its alert), and the map's `safearea` must be 1 or 2: in combat areas no one is innocent. The cost (`0x1022d9d0`): Humanity moves one point towards 3, two with the `Fx_Humanity_Mods_Doubled` effect, never below 3 by this, with `Humanity_Loss`; a player already at 3 or under loses nothing more. Scripts' `HumanityAdd` (`InputHumanityAdd`, `0x1022dc30`; `sim::humanity_add`) applies the same doubling, holds the stat within 0 and its Max (10) and tells `Humanity_Loss` or `Humanity_Gain`.
 
+## Schedules from scripts
+
+Two inputs put an NPC on an AI schedule at once (`World::change_schedule`, taken by the viewer): **`FleeAndDie`** (`0x1029f210`) and **`ChangeSchedule`** with a schedule's name (`0x102c33f0`; an empty name or one starting with `-` does nothing). The shipped maps send neither; Bloodlines Prelude II does. Built (`NpcReactions::schedule`, else `DisciplineVictims::schedule`; any other name is logged):
+
+- `SCHED_TROIKA_FLEE_AND_DIE`: it runs from the player as below, and at the end of the run, if the world stands between its eyes and the player's (`TASK_DIE_IF_PLAYER_CANT_SEE`, `0x102a3198`), it is gone. Else it waits half a second and runs again. Nothing interrupts it.
+- `SCHED_TROIKA_FLEE_AND_COWER`: the fleeing [above](#what-they-do).
+- `SCHED_VCOP_WANDER_AND_VANISH`: it walks to a random node within 2048 units and is gone if unseen there, else it stands 3 to 6 seconds and is let go.
+- The disciplines' own (`SCHED_TROIKA_SWAT_INSECTS`, `SCHED_TROIKA_D_SUICIDE`, ...; [disciplines.md](disciplines.md)).
+
+`SetMovementMultiplier` (`0x102c3580`) scales an NPC's animations and the ground they cover: below 0 is 1 again, 0 a thousandth. `StayEntrenched` (`0x102c2bd0`) sets its `stay_entrenched`. `SpawnTempParticle` (`0x1008d8b0`) plays a `params_particle`'s effect on any entity once. Tests: "FleeAndDie and ChangeSchedule" and "SetMovementMultiplier" in `tests/test_reactions.cpp`.
+
 ## Relationships
 
 `player_reaction` (`D_HT 5`: hate at priority 5; `D_NU 0` neutral; Source's `D_ER`, `D_HT`, `D_FR`, `D_LI`, `D_NU` are 0–4) is what an NPC thinks of the player, which `NpcCombat` reads for who fights on sight. The input `SetRelationship` (`OnDamaged` and `OnGrappleBegin` outputs use it: `Yukie,SetRelationship,player D_HT 5`) sets it; OpenBL keeps it as the entity's `player_reaction` when the target is `player`, and drops other targets (NPCs keep no relationships between themselves here). `default_disposition` is the mood ([ANIMATION.md](../ANIMATION.md#faces)), not the relationship.

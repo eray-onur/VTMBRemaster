@@ -268,6 +268,7 @@ private:
         float last_cycle = 0;  // Root motion taken up to here.
         float event_time = 0;  // A loop's animation events fired up to here.
         float rate = 1;        // Playback rate: a pass of `s` takes s.duration / rate.
+        float multiplier = 1;  // SetMovementMultiplier's part of it.
         std::optional<float> hold;
         Playing playing;
     };

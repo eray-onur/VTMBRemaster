@@ -137,6 +137,7 @@ bool Frenzy::begin(World& world, bool anyone) {
     if (!effect_.empty()) {
         c->add_effect(effect_);
     }
+    shadow_ = world.create({{"classname", "npc_VFrenzyShadow"}});
     world.infobar("Frenzy");
     tell_events(world, *p, "OnFrenzyBegin");
     change_ = true;
@@ -190,6 +191,9 @@ void Frenzy::end(World& world) {
         c->remove_effect(effect_);
     }
     effect_.clear();
+    if (const EntityId shadow = std::exchange(shadow_, kNoEntity); shadow != kNoEntity) {
+        world.remove(shadow);
+    }
     if (was && p) {
         tell_events(world, *p, "OnFrenzyEnd");
         change_ = false;

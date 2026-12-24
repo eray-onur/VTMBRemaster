@@ -162,6 +162,25 @@ TEST_CASE("Level changes: a session walks out of the White Cloud and back") {
     CHECK(session.world().player()->character()->money == 123);
 }
 
+TEST_CASE("Level scripts: a map's own _patch function runs as it is entered and as it is loaded") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    std::string out;
+    game::Session session(fs, {"Malkavian", true, [&](std::string_view text) { out += text; }, {}});
+    session.start("hw_warrens_5"); // warrens.py's hw_warrens_5_patch, the one vanilla has.
+    CHECK(session.scripts().eval("G.patch_hw_warrens_5") == "1");
+    REQUIRE(session.scripts().exec("G.patch_hw_warrens_5 = 0"));
+    const std::string saved = session.save_game({0, 0}, "warrens");
+    session.load_game(saved);
+    CHECK(session.scripts().eval("G.patch_hw_warrens_5") == "1");
+    out.clear();
+    session.start("ch_cloud_1"); // None: nothing said of it.
+    CHECK(out.find("_patch") == std::string::npos);
+}
+
 TEST_CASE("OpenBL saves: a game saved in one map and loaded, with the map left before") {
     const auto dir = test::game_dir();
     if (!dir) {
