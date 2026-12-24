@@ -236,6 +236,9 @@ Wizard::Wizard(const formats::KvDocument& doc, std::uint32_t seed) : rng_(seed) 
                 }
                 Action act;
                 act.text = text(a, "Text");
+                while (act.text.ends_with('\n') || act.text.ends_with('\r')) {
+                    act.text.pop_back(); // Prelude I's "Okay".
+                }
                 act.next = text(a, "Next");
                 act.trait = a.find("Trait") ? trait_index(text(a, "Trait")) : -1;
                 act.char_template = text(a, "CharTemplate");
@@ -490,6 +493,11 @@ void Wizard::start(const std::string& name) {
         current_ = *i;
         ++popups_[*i].shown;
         section_ = popups_[*i].section;
+        // Its image, or the one before it still up (client.dll 0x10175104
+        // sets the panel's only where the pop-up has one).
+        if (!popups_[*i].background.empty()) {
+            background_ = popups_[*i].background;
+        }
         ++sections_[*section_].count;
     } else {
         current_.reset();

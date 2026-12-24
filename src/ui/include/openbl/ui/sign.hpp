@@ -60,9 +60,10 @@ class Sign {
 public:
     explicit Sign(render::UiRenderer& ui) : ui_(ui) {}
 
-    // Shown from `now`, fading in over `fade_in` seconds; a sign that
+    // Shown from `now`, fading in over `fade_in` seconds (0: its text at
+    // once, without its background); a sign that
     // pauses the game closes on a left click unless its Rules say otherwise.
-    void open(SignData data, double now, float fade_in = 0, float fade_out = 0, bool pause = false);
+    void open(SignData data, double now, float fade_in, float fade_out = 0, bool pause = false);
     // Closed at once.
     void close() { open_ = closing_ = false; }
     // Closing from `now`: it fades out over the fade_out it was opened with,

@@ -61,6 +61,8 @@ public:
     void start(const std::string& name = "Help_Popup0");
     bool running() const { return current_.has_value(); }
     const Popup* current() const { return current_ ? &popups_[*current_] : nullptr; }
+    // The image behind it: its own, or the last one's when it has none.
+    const std::string& background() const { return background_; }
     // The current pop-up's actions that show (with text, prerequisites met).
     std::vector<std::size_t> shown_actions() const;
     // Chooses an action of the current pop-up; `ticked`: its check boxes
@@ -125,6 +127,7 @@ private:
 
     std::optional<std::size_t> current_;
     std::optional<std::size_t> section_; // The current pop-up's.
+    std::string background_;
     std::array<int, 4> slots_{-1, -1, -1, -1}; // The ordered traits.
     int valid_slots_ = 0;
     std::pair<int, int> picked_{-1, -1}; // Clan nodes.

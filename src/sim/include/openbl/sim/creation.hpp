@@ -31,6 +31,12 @@ struct StatGroup {
 };
 extern const std::array<StatGroup, 6> kStatGroups;
 
+// Not on the character sheet, so no points go to it there either: a stat
+// with a Force_Ordering (CVStatInfo_t::HiddenInCharEditor, client.dll
+// 0x1015be50; read at 0x1015b81d). In vanilla that is Blood Healing, Blood
+// Buff and Shield of Faith; Prelude I leaves it off Holy Sight.
+bool hidden_on_sheet(const formats::StatDef& stat);
+
 // The pool that pays for a stat: its group, or Disciplines for a discipline
 // the character has (not the blood powers Corpus Vampirus and Blood Healing);
 // nullopt for anything else.

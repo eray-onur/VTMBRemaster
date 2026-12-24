@@ -218,13 +218,13 @@ Two small mods put right the faults below that change play. They hold patches on
 The first part (v1.8), whose player is a hunter of the Society of Leopold until the Embrace at its end. Its DLLs are Prelude II's byte for byte, so its hunter is made of data and scripts, and these work in OpenBL:
 
 - **Faith** is the blood pool under another name. The feed key prays (`alias +feed "OnBeginPraying()"`): the player kneels through a controller NPC, gains a point every two seconds up to 15, and gets up at the second press. Not in combat, nor within 57 units of an NPC.
-- **Numina** are disciplines renamed: Faith Heal (Blood Healing), Divine Light (Animalism: it blinds with `SCHED_TROIKA_DO_BLOODYEYE_ACTIVITY`, [scripting/disciplines.md](scripting/disciplines.md)), Shield of Faith (Fortitude) and Holy Sight (Auspex).
+- **Numina** are disciplines renamed: Faith Heal (Blood Healing), Divine Light (Animalism: it blinds with `SCHED_TROIKA_DO_BLOODYEYE_ACTIVITY`, [scripting/disciplines.md](scripting/disciplines.md)), Shield of Faith (Fortitude) and Holy Sight (Blood Buff, `Corpus_Vampirus`).
 
 What it asked of the engine beyond Prelude II: aliases over the game's own controls ([UI.md](UI.md#the-games-commands)), the player's `GetAngles`, inputs beside keyvalues of the same letters (`Amplitude`, `Frequency`; [scripting/README.md](scripting/README.md#entities)) and `func_particle`s that can be switched ([PARTICLES.md](PARTICLES.md#scripted-effects)). Its character export is found by Prelude II.
 
 The oil rig's beast is an `npc_VHengeyokai`, the class of Zygaena in `ch_fishmarket_1`, and fights as he does ([scripting/zygaena.md](scripting/zygaena.md)): the ghouls that blow up leave props named `fish`, which it throws.
 
-It has been played through from the Society to the Embrace with [`--drive`](#playing-a-mod-through). Not tried: the containers of the suite, Sapphy's quest to its end, and character creation in `sp_genesisdevice_1`.
+It has been played through from the Society to the Embrace with [`--drive`](#playing-a-mod-through). Character creation from New Game has been checked in the viewer up to the sheet. Not tried: the containers of the suite and Sapphy's quest to its end.
 
 Faults in its own files ([fixes](#fixes-for-the-preludes)):
 

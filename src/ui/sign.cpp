@@ -113,6 +113,12 @@ SignData SignData::parse(const formats::KvDocument& doc) {
 
 void Sign::open(SignData data, double now, float fade_in, float fade_out, bool pause) {
     data_ = std::move(data);
+    // The background is loaded unseen (client.dll 0x10061a8f) and comes with
+    // the fade-in; a sign with none is its text alone, as footage of the one
+    // there is shows, the title of Prelude I's intro.
+    if (fade_in <= 0) {
+        data_.background.clear();
+    }
     opened_ = now;
     fade_in_ = std::max(fade_in, 0.0f);
     fade_out_ = std::max(fade_out, 0.0f);
@@ -240,8 +246,9 @@ void Sign::draw(double now) {
                 // A line break starts a paragraph after an empty line, as
                 // vgui's RichText lays the text out (the block's SetText,
                 // client.dll 0x1006057a; the tutorial's pop-ups in footage).
-                // No shipped sign breaks a line twice running.
-                if (end < t.text.size()) {
+                // No shipped sign breaks a line twice running. A break
+                // before any text leaves its own line only (footage).
+                if (end < t.text.size() && end > 0) {
                     lines.emplace_back();
                 }
                 at = end + 1;

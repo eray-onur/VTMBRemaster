@@ -697,6 +697,10 @@ TEST_CASE("Creation: a new character's points, spent as the wizard spends them")
     CHECK(c.spent() == 0);
     CHECK_FALSE(c.raise("Charisma")); // No social points.
     CHECK_FALSE(c.raise("Corpus_Vampirus"));
+    // The sheet leaves out what stats.txt gives a Force_Ordering.
+    CHECK(hidden_on_sheet(*rules.stat("Corpus_Vampirus")));
+    CHECK(hidden_on_sheet(*rules.stat("Blood_Healing")));
+    CHECK_FALSE(hidden_on_sheet(*rules.stat("Celerity")));
     // The wizard: Brujah_CharGen. Footage of the original's sheet after it,
     // a male Brujah, every point spent.
     const formats::LevelingTemplate* chargen = c.chargen_template();

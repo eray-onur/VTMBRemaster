@@ -1227,6 +1227,26 @@ TEST_CASE("Creation wizard: questions to a clan, then its help") {
     CHECK(w.clan().empty());
 }
 
+TEST_CASE("Creation wizard: a pop-up without an image keeps the last one's") {
+    const auto doc = formats::parse_keyvalues(R"(CharCreateWizard { Strings { PopUpGroups { Name0 Help } } Help {
+        InternalName G
+        Popup { InternalName Help_Popup0 Bkg_Image one Text a Action { Text go Next second } }
+        Popup { InternalName second Text b Action { Text go Next third } }
+        Popup { InternalName third Bkg_Image three Text c Action { Text end EndCharGenWiz 1 } }
+    } })");
+    game::Wizard w(doc);
+    w.start();
+    REQUIRE(w.running());
+    CHECK(w.background() == "one");
+    w.choose(0);
+    REQUIRE(w.running());
+    CHECK(w.current()->background.empty());
+    CHECK(w.background() == "one");
+    w.choose(0);
+    REQUIRE(w.running());
+    CHECK(w.background() == "three");
+}
+
 TEST_CASE("Level changes: refusing Jack's help leaves the tutorial for Santa Monica") {
     const auto dir = test::game_dir();
     if (!dir) {

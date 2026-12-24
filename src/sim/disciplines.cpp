@@ -480,9 +480,7 @@ std::vector<ActiveDiscipline> active_disciplines(const Character& character) {
                     if (formats::iequals(d.internal_name, a.discipline)) {
                         break;
                     }
-                    const bool blood = formats::iequals(d.internal_name, "Corpus_Vampirus") ||
-                                       formats::iequals(d.internal_name, "Blood_Healing");
-                    if (!d.disabled && !blood && character.current(d.internal_name) >= 1) {
+                    if (!d.disabled && !hidden_on_sheet(d) && character.current(d.internal_name) >= 1) {
                         ++a.colour;
                     }
                 }

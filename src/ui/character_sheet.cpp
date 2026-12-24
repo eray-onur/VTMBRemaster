@@ -669,10 +669,8 @@ void CharacterSheet::draw_sheet(const sim::Character& character) {
         }
         for (const auto& d : category.stats) {
             const auto value = character.stat(d.internal_name);
-            // Not the blood powers every vampire has (shown elsewhere).
-            const bool blood = formats::iequals(d.internal_name, "Corpus_Vampirus") ||
-                               formats::iequals(d.internal_name, "Blood_Healing");
-            if (!d.disabled && !blood && value && value->current >= 1) {
+            // From a rating of 0 up (client.dll 0x1017f9d3).
+            if (!d.disabled && !sim::hidden_on_sheet(d) && value && value->current >= 0) {
                 disciplines.push_back(d.internal_name);
             }
         }

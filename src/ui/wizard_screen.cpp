@@ -38,17 +38,27 @@ void WizardScreen::draw(const game::Wizard& wizard) {
     const float h = ui_.height();
     const render::UiFont* body = ui_.face("Vamp_Dialog_Base", static_cast<int>(std::lround(15 * h / 720.0f)), 900);
     const render::UiFont* small = ui_.font("Copperplate");
-    if (!p->background.empty()) {
-        ui_.image(material(p->background), rect(p->region));
+    if (!wizard.background().empty()) {
+        ui_.image(material(wizard.background()), rect(p->region));
     }
     if (body) {
         // The text from its region's corner, wrapped to its width.
         const UiRect t = rect(p->text_region);
         const float pitch = std::round(15 * h / 720.0f);
         float y = t.y + std::round(14 * h / 720.0f);
-        for (const std::string& line : ui_.wrap(*body, p->text, t.w - 2 * std::round(10 * h / 720.0f))) {
-            ui_.text(*body, t.x + std::round(4 * h / 720.0f), y, line, kText);
-            y += pitch;
+        std::string text = p->text;
+        std::erase(text, '\r');
+        for (std::size_t at = 0; at <= text.size();) {
+            const std::size_t end = std::min(text.find('\n', at), text.size());
+            for (const std::string& line :
+                 ui_.wrap(*body, std::string_view(text).substr(at, end - at), t.w - 2 * std::round(10 * h / 720.0f))) {
+                ui_.text(*body, t.x + std::round(4 * h / 720.0f), y, line, kText);
+                y += pitch;
+            }
+            // A line break leaves a line empty, as in a sign's text (the
+            // same RichText). Only Prelude I's pop-ups have any.
+            y += end < text.size() ? pitch : 0;
+            at = end + 1;
         }
     }
     for (const std::size_t i : wizard.shown_actions()) {

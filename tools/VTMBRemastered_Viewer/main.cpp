@@ -14822,10 +14822,15 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
             start_map("sp_genesisdevice_1");
             scene->set_walking(true, camera); // A game, played: the player moves (and touches triggers).
             session->world().update_touches();
-            session->advance(0.0);
-            for (const std::string& line : session->scripts().take_console_commands()) {
-                run_console(line);
+            // At once in vanilla; Prelude I's trigger waits 0.1 s. The menu
+            // New Game was picked in is over the game and would hold it up.
+            for (int step = 0; step <= 20 && !creating; ++step) {
+                session->advance(step == 0 ? 0.0 : 0.05);
+                for (const std::string& line : session->scripts().take_console_commands()) {
+                    run_console(line);
+                }
             }
+            menu_open = false;
         };
         // New Game from the menu: the loading screen first. No vloadtips
         // comes with "map sp_genesisdevice_1", so client.dll's panel picks
@@ -15947,7 +15952,7 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
                     death_shown = true;
                     if (const auto data = gfs->read("vdata/signs/death.txt")) {
                         const std::string text(reinterpret_cast<const char*>(data->data()), data->size());
-                        death_sign->open(ui::SignData::parse(formats::parse_keyvalues(text)), wall_clock);
+                        death_sign->open(ui::SignData::parse(formats::parse_keyvalues(text)), wall_clock, 0.5f);
                     } else {
                         menu_open = true;
                     }
@@ -16935,7 +16940,6 @@ int run(const Options& given, std::optional<std::vector<std::string>>& start_aga
                 title = "VTMBRemastered Viewer - " + session->map();
                 window.set_title(title);
                 std::cout << "level change to " << session->map() << "\n";
-                hud->message("Entering " + session->map() + "\n", hud_clock);
             }
             // In a conversation: number keys pick a reply (1 also continues a line
             // with none), the left mouse button shows or hides the NPC's line;

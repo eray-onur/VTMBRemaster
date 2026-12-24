@@ -19,6 +19,10 @@ const std::array<StatGroup, 6> kStatGroups = {{
     {Pool::Knowledges, "Knowledges", {"Computer", "Finance", "Investigation", "Academics"}},
 }};
 
+bool hidden_on_sheet(const formats::StatDef& stat) {
+    return std::atoi(std::string(formats::vdata_field(stat.fields, "Force_Ordering")).c_str()) != 0;
+}
+
 namespace {
 
 constexpr const char* kPoolTables[] = {"Subpool_Physical", "Subpool_Social",     "Subpool_Mental",
@@ -96,7 +100,7 @@ std::optional<Pool> pool_of(const Character& character, std::string_view stat) {
             }
         }
     }
-    if (formats::iequals(stat, "Corpus_Vampirus") || formats::iequals(stat, "Blood_Healing")) {
+    if (const formats::StatDef* d = character.rules().stat(stat); d && hidden_on_sheet(*d)) {
         return std::nullopt;
     }
     if (is_discipline(character.rules(), stat) && character.current(stat) >= 0) {
