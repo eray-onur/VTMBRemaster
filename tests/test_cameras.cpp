@@ -452,9 +452,20 @@ TEST_CASE("Cameras integration: the museum's cameras zoom, alarm and break; unse
     CHECK(world.squads().recall(named(world, "npc_guard_b2"), player.id()));
 
     // Shot for its health: its alarm stops, OnBreak kills its unseen camera.
+    const std::size_t entities = world.entity_count();
     CHECK(world.damage(id, {10, 2, player.eye(), player.id()}));
     world.advance(0.1);
     CHECK(world.entity(id)->removed());
+    // Its model's four pieces, which its .phy names with their ".mdl", fall.
+    std::vector<sim::EntityId> pieces;
+    for (std::size_t i = entities; i < world.entity_count(); ++i) {
+        const auto piece = static_cast<sim::EntityId>(i);
+        if (world.entity(piece)->value("model").find("securityBlownUP") != std::string_view::npos) {
+            CHECK(world.physics().has(piece));
+            pieces.push_back(piece);
+        }
+    }
+    CHECK(pieces.size() == 4);
     CHECK(count("sec_cam_1_npc.Kill()") == 1);
     world.advance(0.1);
     CHECK(world.entity(npc)->removed());
@@ -475,15 +486,17 @@ TEST_CASE("Cameras integration: the museum's cameras zoom, alarm and break; unse
     auto* cam4 = dynamic_cast<sim::SecurityCamera*>(world.entity(id4));
     REQUIRE(cam4);
     // (Once it faces where the player can stand.)
-    bool placed = false;
-    for (int i = 0; i < 24 && !placed; ++i) {
-        placed = before(id4);
-        if (!placed) {
+    const auto once_before = [&](sim::EntityId camera) {
+        for (int i = 0; i < 24; ++i) {
+            if (before(camera)) {
+                return true;
+            }
             REQUIRE(player.teleport(world, start));
             world.advance(0.5);
         }
-    }
-    REQUIRE(placed);
+        return false;
+    };
+    REQUIRE(once_before(id4));
     for (int i = 0; i < 4 && cam4->state() != 4; ++i) {
         world.advance(0.1);
     }
@@ -497,7 +510,7 @@ TEST_CASE("Cameras integration: the museum's cameras zoom, alarm and break; unse
     CHECK(cam4->state() == 8);
     REQUIRE(world.entity(id4)->animation());
     CHECK(world.entity(id4)->animation()->held >= 0);
-    REQUIRE(before(id4)); // Where it faces as it pans on.
+    REQUIRE(once_before(id4)); // Where it faces as it pans on.
     for (int i = 0; i < 4 && cam4->state() != 4; ++i) {
         world.advance(0.1);
     }

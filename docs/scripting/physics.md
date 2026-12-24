@@ -141,7 +141,7 @@ Every prop takes the push: one without `health` takes damage's events only (`m_t
 
 `Break` (`0x1018fb90`): **`OnBreak`** fires (`!activator` the breaker), its gibs are made, and the prop is removed. The `Break` input breaks it at once; `SetHealth`, `AddHealth` and `RemoveHealth` set its health, fire `OnHealthChanged`, and at 0 or less break it at once.
 
-**Gibs** (`PropBreakableCreateAll`, `0x10192130`): each `break` block of the model's `.phy` (`model`, under `models/`; `health`, 1 unless given; `fadetime`; `offset`) is a new `prop_physics` of that model:
+**Gibs** (`PropBreakableCreateAll`, `0x10192130`): each `break` block of the model's `.phy` (`model`, with `models/` before it and `.mdl` after it, each only where the name lacks it, `0x10191e90`: 38 of the 737 blocks have the `.mdl`; `health`, 1 unless given; `fadetime`; `offset`) is a new `prop_physics` of that model:
 
 - at its offset in the broken prop's frame, turned as the prop was;
 - with the block's health, and the prop's `physdamagescale`;

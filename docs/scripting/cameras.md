@@ -73,7 +73,7 @@ All are `solid` 6 (their `.phy`) and cast no shadow.
 
 ### What one is
 
-- **A breakable prop.** It is drawn as the props are, and is solid by its model's `.phy` (`World::load_prop_collision`), so shots, swings and blasts reach it. With `health` it takes damage, without it only fires its events (`OnHealthChanged`). At 0 it breaks: its sound stops (`Break`, `0x1020c7f0`), then `OnBreak`, its gibs and its `explosion_params`, and it is gone (CBreakableProp's, `0x1018fb90`). `Break`, `SetHealth`, `AddHealth` and `RemoveHealth` work as on the physics props ([physics](physics.md#breaking)).
+- **A breakable prop.** It is drawn as the props are, and is solid by its model's `.phy` (`World::load_prop_collision`), so shots, swings and blasts reach it. With `health` it takes damage, without it only fires its events (`OnHealthChanged`). At 0 it breaks: its sound stops (`Break`, `0x1020c7f0`), then `OnBreak`, its gibs and its `explosion_params`, and it is gone (CBreakableProp's, `0x1018fb90`). The museum's `securitycam.mdl` lists four gibs: the burnt-out camera, its lens and two pieces. `cam.mdl` (the Ventrue tower, the clinic) lists none, so it leaves nothing. `Break`, `SetHealth`, `AddHealth` and `RemoveHealth` work as on the physics props ([physics](physics.md#breaking)).
 - **Two angles.** Its first is the map's `angles`; its second has `rotdegrees` more yaw. It turns at the whole degrees of `rotdegrees` over `turntime`, flying free (`MOVETYPE_NOCLIP`; its `Spawn`, `0x1020c0d0`).
 - **Its skin** shows its state: 0 at rest, 2 zooming in, 1 alarmed.
 

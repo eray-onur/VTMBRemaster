@@ -863,7 +863,14 @@ void spawn_prop_gibs(World& world, const Entity& prop, EntityId breaker) {
     for (const formats::PhyBreak& brk : shape->breaks) {
         std::string model = brk.model;
         std::replace(model.begin(), model.end(), '\\', '/');
-        model = "models/" + model + ".mdl";
+        // "models/" before it and ".mdl" after, each unless the name has it
+        // (0x10191e90): the security cameras' pieces are named with it.
+        if (!iequals(std::string_view(model).substr(0, 7), "models/")) {
+            model = "models/" + model;
+        }
+        if (!iequals(std::string_view(model).substr(model.size() - std::min<std::size_t>(model.size(), 4)), ".mdl")) {
+            model += ".mdl";
+        }
         const formats::Vec3 at = pose.apply(brk.offset);
         char origin_text[96], angles_text[96], health_text[32];
         std::snprintf(origin_text, sizeof origin_text, "%g %g %g", at[0], at[1], at[2]);
