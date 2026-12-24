@@ -17540,12 +17540,8 @@ int run(const Options& given, Display& kept, Run& state) {
                                      (command_pressed(input, "dlgscrldn") ? 1 : 0) +
                                      static_cast<int>(std::lround(input.wheel())));
             } else if (sheet_open || inventory_open || (travel_map && travel_map->is_open()) || terminal ||
-                       (hotkeys_window && hotkeys_window->is_open()) ||
-                       (sign_window && sign_window->visible(wall_clock))) {
-                // A screen is up: the player stands still. (A sign: the
-                // original holds the player, 0x10212810; OpenBL's, until its
-                // window has faded out, so the click that closed it does not
-                // also attack.)
+                       (hotkeys_window && hotkeys_window->is_open())) {
+                // A screen is up: the player stands still.
             } else if (shot_camera && shot_cine && !shot_camera->returning() && scene->walking()) {
                 // A map's shot has the view (camera_cinematic,
                 // docs/formats/camera_shots.md#the-maps-cameras): the player
@@ -17562,6 +17558,19 @@ int run(const Options& given, Display& kept, Run& state) {
                 scene->walk(nothing, eyes, std::min(dt, 0.1f));
             } else if (shot_camera && stealth_shot.empty()) {
                 // Flying back to the player's eyes.
+            } else if (sign_window && sign_window->visible(wall_clock)) {
+                // A sign is up: the original holds the player (0x10212810);
+                // OpenBL's, until its window has faded out, so the click that
+                // closed it does not also attack. The world goes on under a
+                // sign that does not pause it, and so does the view: a
+                // camera track ends, or a teleport moves the player, and the
+                // view is at the eyes again (a conversation's shot starts
+                // from it: Prelude I's bp_soc_4, its title a sign).
+                if (scene->walking()) {
+                    static const platform::Input nothing;
+                    const Profile::Scope profile("walk");
+                    scene->walk(nothing, camera, std::min(dt, 0.1f));
+                }
             } else if (scene->walking() && session && session->world().player_controller() != sim::kNoEntity) {
                 // A controller NPC has the player (CreateControllerNPC): the
                 // keys, the buttons and the mouse do nothing (0x10351090).

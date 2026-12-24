@@ -65,7 +65,8 @@ A conversation opens with the NPC's `default_camera` keyvalue: a shot's name (`D
 
 **How the camera runs a shot.** `game::ShotCamera` follows the original. vampire.dll's `CBaseCineCam` (`camera_cinematic`) places the shot's points about 24 times a second, and client.dll's `C_BaseCineCamera` moves and turns the view:
 - **The points.** They follow their entities live (the target tracks the head bone as it moves). The one exception is a shot whose Start point has `AttachType` None: then all four points stay where they were when it started (0x1006f010), which only special-case.txt's `Follow` does. The look point is the target, or halfway between two. The goal is the End point, backed off by `AutoPositionFromTarget`.
-- **The start.** From the Start point, looking at the target, if the shot has one; otherwise from the view, as it looks.
+- **The start.** From the Start point, looking at the target, if the shot has one; otherwise from the view last drawn, as it looks (client.dll `0x10002210` reads it from the renderer).
+  - So the view must be back at the player's eyes when a camera track has ended or a teleport has moved the player, under a sign too. Prelude I's `bp_soc_4` does all three: its title is a sign, its opening track ends as `pc_teleport` puts the player in the cave, and Bach speaks a second later. The program holds the player under a sign and still places the view. When it did not, Bach's camera flew from the monastery's gate through the rock.
 - **Moving** (0x10001fe0). From rest at `MoveAccel` up to `MoveSpeed`, never below 1 unit a second. It brakes once its stopping distance, v²/2a, reaches what is left. It counts as there within 1 unit, and then holds still until the goal is `DistanceTolerance` away.
 - **Turning** (0x10001d40). Each angle turns on its own toward the look:
   - with `SyncRotateOnMove`, while moving, so as to finish as the camera arrives (`time_to_arrive`);
