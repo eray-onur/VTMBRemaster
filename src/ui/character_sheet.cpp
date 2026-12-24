@@ -73,6 +73,11 @@ struct ListPlace {
 };
 constexpr ListPlace kLists[] = {{"Clan", 194}, {"Gender", 288}, {"History", 382}};
 constexpr float kListsRaised = 28;
+// The Base tab's description: its first baseline and the last there is room
+// for, inside infowindow3; and its scroll bar at the right, between the
+// frame's corners, with an arrow at each end.
+constexpr float kBaseTextTop = 469, kBaseTextBottom = 700;
+constexpr float kBarX = 636, kBarW = 14, kBarTop = 454, kBarBottom = 692, kBarArrow = 14;
 // Creation's buttons, above the game's places (footage).
 constexpr float kButtonsX0 = 1000, kButtonsX1 = 1259, kAcceptX1 = 1122, kCancelX0 = 1136;
 constexpr float kSkipIntroY = 494; // 527 of 768.
@@ -96,6 +101,12 @@ constexpr QuestBox kQuestBoxes[] = {{43, 186, 676, 700, 762, 182, 679},
 constexpr float kColumns[] = {27, 342, 657};
 constexpr float kFirstBubble = 206.5f, kBubbleStep = 21.9f, kLeaderEnd = 193;
 constexpr float kBubbleW = 20, kBubbleH = 15; // 16x16 art at 1.25 x 0.9375.
+
+// Where an open list's first choice is: under the list, or as much higher as
+// lets the last one stay on the screen (Prelude I has fifteen histories).
+float choices_top(float list_top, std::size_t count) {
+    return std::max(0.0f, std::min(list_top + kListH, 716.0f - kListH * static_cast<float>(count)));
+}
 
 struct Group {
     const char* title;
@@ -208,10 +219,10 @@ CharacterSheet::Action CharacterSheet::click(float x, float y) {
     if (tab == Tab::Base) {
         // An open list: a choice, or closing it.
         if (open_list_) {
-            const float top = list_top(*open_list_);
             const std::vector<Choice> choices = list_choices(*open_list_, creation->character());
+            const float top = choices_top(list_top(*open_list_), choices.size());
             for (std::size_t i = 0; i < choices.size(); ++i) {
-                const float y0 = top + kListH * static_cast<float>(i + 1);
+                const float y0 = top + kListH * static_cast<float>(i);
                 if (in(kListX0, y0, kListX1, y0 + kListH)) {
                     if (*open_list_ == 0) {
                         creation->set_template(choices[i].name, gender);
@@ -233,6 +244,22 @@ CharacterSheet::Action CharacterSheet::click(float x, float y) {
         }
         if (in(1126, 675, 1262, 699)) {
             tab = Tab::Sheet; // Next.
+        }
+        // The description's scroll bar: an arrow is a line, the thumb is
+        // taken hold of, the track beside it is most of a box.
+        if (base_last_ > 0 && in(kBarX, kBarTop, kBarX + kBarW, kBarBottom)) {
+            const Thumb t = base_thumb();
+            if (y < Y(kBarTop + kBarArrow)) {
+                scroll(-1);
+            } else if (y > Y(kBarBottom - kBarArrow)) {
+                scroll(1);
+            } else if (y < Y(t.top)) {
+                scroll(-10);
+            } else if (y > Y(t.top + t.length)) {
+                scroll(10);
+            } else {
+                base_drag_ = Drag{y, base_first_};
+            }
         }
         return Action::None;
     }
@@ -807,12 +834,84 @@ std::vector<CharacterSheet::Choice> CharacterSheet::list_choices(int list, const
     return out;
 }
 
+void CharacterSheet::scroll(int lines) {
+    if (creation && tab == Tab::Base && !open_list_) {
+        base_first_ = std::clamp(base_first_ + lines, 0, base_last_);
+    }
+}
+
+void CharacterSheet::drag(float y, bool held) {
+    if (!held || tab != Tab::Base || base_last_ <= 0) {
+        base_drag_.reset();
+    }
+    if (!base_drag_) {
+        return;
+    }
+    const float room = Y(kBarBottom - kBarTop - 2 * kBarArrow - base_thumb().length);
+    const float moved = (y - base_drag_->y) / room * static_cast<float>(base_last_);
+    base_first_ = std::clamp(base_drag_->first + static_cast<int>(std::lround(moved)), 0, base_last_);
+}
+
+CharacterSheet::Thumb CharacterSheet::base_thumb() const {
+    const float track = kBarBottom - kBarTop - 2 * kBarArrow;
+    // About fifteen lines show at a time.
+    const float length = std::max(track * 15.0f / static_cast<float>(15 + base_last_), 2 * kBarArrow);
+    const float share = base_last_ > 0 ? static_cast<float>(base_first_) / static_cast<float>(base_last_) : 0.0f;
+    return {kBarTop + kBarArrow + (track - length) * share, length};
+}
+
+std::vector<CharacterSheet::TextLine> CharacterSheet::base_text(const sim::Character& character, int& history_line) const {
+    const render::UiFont* head = font("Vamp_MainFont", 26);
+    const render::UiFont* body = font("Vamp_Dialog_Base", 15);
+    std::vector<TextLine> lines;
+    history_line = 0;
+    if (!head || !body) {
+        return lines;
+    }
+    const auto add = [&](const std::string& name, std::string_view text) {
+        if (!lines.empty()) {
+            lines.back().advance = 34; // Room above the next heading.
+        }
+        lines.push_back({head, name, 20, true});
+        // Its own line breaks kept, less the file's indentation.
+        while (!text.empty()) {
+            const std::size_t end = std::min(text.find('\n'), text.size());
+            std::string_view part = text.substr(0, end);
+            text.remove_prefix(std::min(end + 1, text.size()));
+            const std::size_t from = part.find_first_not_of(" \t\r");
+            if (from == std::string_view::npos) {
+                continue;
+            }
+            part = part.substr(from, part.find_last_not_of(" \t\r") + 1 - from);
+            for (std::string& line : ui_.wrap(*body, part, X(580))) {
+                lines.push_back({body, std::move(line), 15, false});
+            }
+        }
+    };
+    // The clan's (clandoc000.txt).
+    for (const auto& c : character.rules().templates) {
+        if (formats::iequals(c.template_name, character.clan_template()) && !c.description.empty()) {
+            add(c.name.empty() ? character.clan() : c.name, c.description);
+            break;
+        }
+    }
+    // The history's (histories000.txt), where there are histories to choose.
+    const auto& all = character.rules().histories;
+    if (const int h = character.history(); edit_histories && h >= 0 && h < static_cast<int>(all.size())) {
+        const formats::HistoryDef& def = all[static_cast<std::size_t>(h)];
+        if (!def.description.empty()) {
+            history_line = static_cast<int>(lines.size());
+            add(def.name, def.description);
+        }
+    }
+    return lines;
+}
+
 void CharacterSheet::draw_base(const sim::Character& character) {
     // The clan and gender, each a title over a white list; the clan's
     // description in its box; Next. (The character standing on the street
     // is not drawn yet.)
     const render::UiFont* item = ui_.face("Tahoma", static_cast<int>(std::lround(16 * ui_.height() / 720.0f)), 0);
-    const std::string clan = character.clan();
     // A box: a thin beige edge round a dark fill.
     auto box = [&](float y0, float h, UiColor fill) {
         ui_.fill({X(kListX0) - 1, Y(y0) - 1, X(kListX1) - X(kListX0) + 2, Y(h) + 2}, kListEdge);
@@ -833,38 +932,69 @@ void CharacterSheet::draw_base(const sim::Character& character) {
     const int values[] = {character.current("Clan"), character.current("Gender"), character.history()};
     for (int l = 0; l < (edit_histories ? 3 : 2); ++l) {
         title(343, 45, 655, list_top(l) - 17, kLists[l].title);
+        std::string shown;
         for (const Choice& c : list_choices(l, character)) {
             if (c.value == values[l]) {
-                list(list_top(l), c.shown);
+                shown = c.shown;
             }
         }
-    }
-    // The clan's description (clandoc000.txt).
-    art("infowindow3", 24, 428);
-    const formats::CharTemplate* t = nullptr;
-    for (const auto& c : character.rules().templates) {
-        if (formats::iequals(c.template_name, character.clan_template()) && !c.description.empty() && !t) {
-            t = &c;
+        if (l == 0 && shown.empty()) {
+            // A clan the list does not offer (Prelude I's questions make a
+            // Caitiff): the box names it all the same, its text set from the
+            // character's clan and not from the list (client.dll 0x10177269).
+            shown = character.clan();
+            for (const auto& t : character.rules().templates) {
+                if (formats::iequals(t.template_name, character.clan_template()) && !t.name.empty()) {
+                    shown = t.name;
+                }
+            }
         }
+        list(list_top(l), shown);
     }
-    const render::UiFont* head = font("Vamp_MainFont", 26);
-    const render::UiFont* body = font("Vamp_Dialog_Base", 15);
-    if (head && body && t) {
-        ui_.text(*head, X(48), Y(469), t->name.empty() ? clan : t->name, kTitle);
-        float y = 489;
-        for (const std::string& line : ui_.wrap(*body, t->description, X(580))) {
-            ui_.text(*body, X(49), Y(y), line, kText);
-            y += 15;
+    // The clan's description, then the history's.
+    art("infowindow3", 24, 428);
+    int history_line = 0;
+    const std::vector<TextLine> lines = base_text(character, history_line);
+    base_last_ = 0;
+    float below = kBaseTextTop; // The last line's baseline, from `base_last_` on.
+    for (std::size_t i = 0; i + 1 < lines.size(); ++i) {
+        below += lines[i].advance;
+    }
+    while (below > kBaseTextBottom && base_last_ + 1 < static_cast<int>(lines.size())) {
+        below -= lines[static_cast<std::size_t>(base_last_++)].advance;
+    }
+    if (base_clan_ != character.clan_template()) {
+        base_first_ = 0;
+    } else if (base_history_ != character.history()) {
+        base_first_ = history_line;
+    }
+    base_clan_ = character.clan_template();
+    base_history_ = character.history();
+    base_first_ = std::clamp(base_first_, 0, base_last_);
+    float y = kBaseTextTop;
+    for (std::size_t i = static_cast<std::size_t>(base_first_); i < lines.size() && y <= kBaseTextBottom; ++i) {
+        ui_.text(*lines[i].font, X(lines[i].heading ? 48.0f : 49.0f), Y(y), lines[i].text, lines[i].heading ? kTitle : kText);
+        y += lines[i].advance;
+    }
+    if (base_last_ > 0) {
+        ui_.fill({X(kBarX), Y(kBarTop), X(kBarW), Y(kBarBottom - kBarTop)}, kListBack);
+        const Thumb t = base_thumb();
+        ui_.fill({X(kBarX + 2), Y(t.top), X(kBarW - 4), Y(t.length)}, kListEdge);
+        // The arrows: small triangles, as the lists' are.
+        for (int row = 0; row < 5; ++row) {
+            const float half = 5.0f - static_cast<float>(row), cx = kBarX + kBarW / 2, r = static_cast<float>(row);
+            ui_.fill({X(cx - half), Y(kBarTop + 8 - r), X(2 * half), Y(1) + 1}, kListText);
+            ui_.fill({X(cx - half), Y(kBarBottom - 9 + r), X(2 * half), Y(1) + 1}, kListText);
         }
     }
     button(1126, 675, 1262, 699, "Next");
     // An open list, over the rest.
     if (open_list_ && item) {
-        const float top = list_top(*open_list_);
         const std::vector<Choice> choices = list_choices(*open_list_, character);
-        box(top + kListH, kListH * static_cast<float>(choices.size()), kListBack);
+        const float top = choices_top(list_top(*open_list_), choices.size());
+        box(top, kListH * static_cast<float>(choices.size()), kListBack);
         for (std::size_t i = 0; i < choices.size(); ++i) {
-            const float y0 = top + kListH * static_cast<float>(i + 1);
+            const float y0 = top + kListH * static_cast<float>(i);
             const bool chosen = choices[i].value == values[*open_list_];
             if (chosen) {
                 ui_.fill({X(kListX0), Y(y0), X(kListX1) - X(kListX0), Y(kListH)}, kListChosen);

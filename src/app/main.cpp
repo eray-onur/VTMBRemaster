@@ -16526,6 +16526,10 @@ int run(const Options& given, Display& kept, Run& state) {
                     if (options.point) {
                         sheet->point(options.point->x, options.point->y);
                     }
+                    sheet->drag(my, input.down(platform::MouseButton::Left));
+                    if (input.wheel() != 0) {
+                        sheet->scroll(input.wheel() > 0 ? -1 : 1);
+                    }
                     if (sheet_clicked) {
                         if (sheet->clicks(mx, my)) {
                             play_ui("interface/bubble_click_on.wav");

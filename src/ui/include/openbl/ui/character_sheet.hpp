@@ -73,6 +73,11 @@ public:
     // caller sounds interface/bubble_click_on as it goes down and
     // bubble_click_off as it comes up (their SetSelected, 0x1017b280).
     bool clicks(float x, float y) const;
+    // The wheel over creation's Base tab: its description `lines` further
+    // down (up: negative); and its scroll bar's thumb following the mouse at
+    // `y` while the button is `held`.
+    void scroll(int lines);
+    void drag(float y, bool held);
     // Typing into the name field.
     void type(std::string_view text, bool backspace, bool enter);
     // The mouse is at (x, y) on the screen: a stat under it fills the
@@ -169,6 +174,29 @@ private:
     };
     std::vector<Choice> list_choices(int list, const sim::Character& character) const;
     float list_top(int list) const;
+    // The Base tab's description box: the clan's text, and under it that of
+    // the history chosen, if there is one (OpenBL's: docs/UI.md
+    // #character-creation). Its lines with the height each takes, the first
+    // one shown, and the furthest that can be (0: they all fit, no scroll bar).
+    struct TextLine {
+        const render::UiFont* font;
+        std::string text;
+        float advance;
+        bool heading;
+    };
+    std::vector<TextLine> base_text(const sim::Character& character, int& history_line) const;
+    struct Thumb {
+        float top, length;
+    };
+    Thumb base_thumb() const; // In 1280x720 units.
+    int base_first_ = 0, base_last_ = 0;
+    std::string base_clan_; // What it told of when last drawn: a new clan
+    int base_history_ = -1; // shows from the top, a new history from its own.
+    struct Drag {
+        float y;
+        int first;
+    };
+    std::optional<Drag> base_drag_;
     // The quest log's boxes (Active, Completed, Failed): the first line
     // shown, and whether lines are left below the box.
     std::array<int, 3> quest_scroll_{};
