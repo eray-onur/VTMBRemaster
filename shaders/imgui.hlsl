@@ -4,6 +4,7 @@
 
 struct PushConstants {
     float4 screen; // xy: 2 / width, 2 / height; zw: the draw data's origin.
+    float4 look;   // x: what the picture's alpha does: 0 blends, 1 nothing, 2 is shown as grey.
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
@@ -34,5 +35,9 @@ VSOutput vs_main(VSInput input) {
 [[vk::binding(1, 0)]] Texture2D picture;
 
 float4 ps_main(VSOutput input) : SV_Target {
-    return picture.Sample(texture_sampler, input.uv) * input.color;
+    float4 texel = picture.Sample(texture_sampler, input.uv);
+    if (pc.look.x > 0.5) {
+        texel = float4(pc.look.x > 1.5 ? texel.aaa : texel.rgb, 1.0);
+    }
+    return texel * input.color;
 }

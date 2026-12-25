@@ -360,6 +360,14 @@ void TableView::menu(const KvCompared& e, const Path& path) {
         return;
     }
     const KvNode& n = *e.now;
+    if (named_ && !n.is_block) {
+        if (const std::string file = named_(n.value); !file.empty()) {
+            if (ImGui::MenuItem(("Open " + file).c_str())) {
+                wanted_ = file;
+            }
+            ImGui::Separator();
+        }
+    }
     if (ImGui::MenuItem("Copy")) {
         ImGui::SetClipboardText(formats::cp1252_to_utf8(formats::write_keyvalues({n}, "\n")).c_str());
     }

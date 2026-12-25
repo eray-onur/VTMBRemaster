@@ -10,7 +10,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <exception>
+#include <utility>
 
 namespace openbl::editor {
 
@@ -76,9 +78,59 @@ void end_dialog(bool open) {
 
 } // namespace
 
-Editor::Editor(Settings settings) : settings_(std::move(settings)) { refresh(); }
+Editor::Editor(Settings settings, rhi::Device& device, ImGuiRenderer& ui)
+    : settings_(std::move(settings)), device_(device), stage_(device, ui, voices_) {
+    refresh();
+}
+
+Editor::~Editor() { drop_documents(); }
+
+void Editor::drop_documents() {
+    device_.wait_idle();
+    documents_.clear();
+    leaving_.clear();
+    current_ = nullptr;
+    stage_.set_project(nullptr);
+}
+
+// The mod's files as they are on the disk now: those it was given by other programs.
+void Editor::read_again() {
+    std::vector<std::string> shown;
+    const std::string front = current_ ? current_->file.path : std::string();
+    for (const auto& d : documents_) {
+        if (d->preview) {
+            shown.push_back(d->file.path);
+        }
+    }
+    device_.wait_idle();
+    current_ = nullptr;
+    std::erase_if(documents_, [](const auto& d) { return d->preview != nullptr; });
+    leaving_.clear();
+    stage_.set_project(nullptr);
+    project_->read_again();
+    stage_.set_project(&*project_);
+    refresh();
+    for (const std::string& path : shown) {
+        if (project_->exists(path)) {
+            open_file(path);
+        }
+    }
+    for (const auto& d : documents_) {
+        d->bring_up = d->file.path == front;
+    }
+    status_ = "Read the mod's files again";
+    stale_ = true;
+}
+
+void Editor::render(rhi::CommandList& commands) {
+    if (current_ && current_->preview) {
+        current_->preview->render(commands);
+    }
+}
 
 void Editor::refresh() {
+    rows_.clear();
+    rows_kind_ = -1; // They point into the files.
     if (project_) {
         files_ = project_->files();
     } else {
@@ -91,6 +143,7 @@ std::string Editor::title() const {
 }
 
 void Editor::fail(const std::string& what) {
+    std::fprintf(stderr, "%s\n", what.c_str());
     message_ = what;
     if (!message_.empty() && message_[0] >= 'a' && message_[0] <= 'z') {
         message_[0] = static_cast<char>(message_[0] - 32);
@@ -103,9 +156,9 @@ bool Editor::unsaved() const {
 
 void Editor::open_mod(const std::string& mod) {
     try {
+        drop_documents();
         project_.emplace(settings_.game_dir, mods_dir(), mod);
-        documents_.clear();
-        current_ = nullptr;
+        stage_.set_project(&*project_);
         problems_.clear();
         checked_ = stale_ = false;
         maps_.clear();
@@ -129,8 +182,7 @@ void Editor::close_mod() {
         checking_.wait(); // It holds the script host, of which there is one.
         checking_ = {};
     }
-    documents_.clear();
-    current_ = nullptr;
+    drop_documents();
     project_.reset();
     refresh();
 }
@@ -148,13 +200,23 @@ void Editor::open_file(const std::string& path) {
     }
     auto d = std::make_unique<Document>();
     d->file = {path, *kind, project_->state(path)};
-    load(*d);
+    try {
+        load(*d);
+    } catch (const std::exception& e) {
+        const std::string why = e.what();
+        fail(why.find(path) != std::string::npos ? why : path + " cannot be shown: " + why);
+        return;
+    }
     documents_.push_back(std::move(d));
 }
 
 void Editor::load(Document& d) {
     d.file.state = project_->state(d.file.path);
     d.note.clear();
+    if (!ModProject::edited(d.file.kind)) {
+        d.preview = make_preview(stage_, d.file.kind, d.file.path);
+        return;
+    }
     if (d.file.state == State::Game && !project_->base_text(d.file.path)) {
         d.file.state = State::New; // Not saved yet.
     }
@@ -163,6 +225,7 @@ void Editor::load(Document& d) {
     switch (d.file.kind) {
     case Kind::Table:
         d.table = std::make_unique<TableView>(base, now, project_->editable());
+        d.table->set_files([this](const std::string& value) { return project_->named_file(value); });
         if (project_->patch(d.file.path).find("//") != std::string::npos) {
             d.note = "The patch of this table has comments, written by hand. Saving writes it anew, without them.";
         }
@@ -177,6 +240,8 @@ void Editor::load(Document& d) {
                                                                                                     : project_->patch(d.file.path));
         std::erase(d.text, '\r');
         d.saved = d.text;
+        break;
+    default:
         break;
     }
 }
@@ -277,6 +342,13 @@ void Editor::ask_to_close() {
 }
 
 void Editor::draw() {
+    if (std::exchange(leave_mod_, false)) {
+        close_mod();
+    }
+    if (!leaving_.empty()) {
+        device_.wait_idle();
+        leaving_.clear();
+    }
     if (checking_.valid() && checking_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         problems_ = checking_.get();
         checked_ = true;
@@ -387,7 +459,7 @@ void Editor::draw_start() {
 }
 
 void Editor::draw_menu() {
-    bool want_close = false;
+    bool want_close = false, want_reading = false;
     if (ImGui::BeginMenuBar()) {
         if (ImGui::BeginMenu("Mod")) {
             if (ImGui::MenuItem("Save", "Ctrl+S", false, current_ && current_->changed())) {
@@ -400,6 +472,7 @@ void Editor::draw_menu() {
             if (ImGui::MenuItem("Show its folder")) {
                 platform::show_folder(project_->info().dir);
             }
+            want_reading = ImGui::MenuItem("Read its files again", "F6");
             ImGui::Separator();
             want_close = ImGui::MenuItem("Close the mod");
             ImGui::EndMenu();
@@ -453,12 +526,55 @@ void Editor::draw_menu() {
             current_->table ? current_->table->redo() : current_->dialogue->redo();
         }
     }
+    if (want_reading || ImGui::Shortcut(ImGuiKey_F6, ImGuiInputFlags_RouteGlobal)) {
+        read_again();
+    }
     if (want_close) {
         if (unsaved()) {
             close_open_ = true;
             closing_program_ = false;
         } else {
-            close_mod();
+            leave_mod_ = true; // Once what is on the frame is drawn.
+        }
+    }
+}
+
+// Those that fit what is searched for: by their whole paths, or by folder.
+void Editor::list_shown() {
+    if (rows_kind_ == kind_ && rows_mine_ == only_mine_ && rows_search_ == file_search_) {
+        return;
+    }
+    rows_kind_ = kind_;
+    rows_mine_ = only_mine_;
+    rows_search_ = file_search_;
+    rows_.clear();
+    constexpr int kAll = static_cast<int>(Kind::Sound) + 2;
+    const std::string wanted = lower(file_search_);
+    std::vector<const ModProject::File*> shown;
+    for (const auto& f : files_) {
+        if ((wanted.empty() || f.path.find(wanted) != std::string::npos) && (!only_mine_ || f.state != State::Game) &&
+            (kind_ == kAll || (kind_ == 0 ? ModProject::edited(f.kind) : static_cast<int>(f.kind) == kind_ - 1))) {
+            shown.push_back(&f);
+        }
+    }
+    if (!wanted.empty() || only_mine_) {
+        for (const auto* f : shown) {
+            rows_.push_back({{}, f, false});
+        }
+        return;
+    }
+    const auto folder = [](const ModProject::File* f) { return std::string_view(f->path).substr(0, f->path.rfind('/')); };
+    std::stable_sort(shown.begin(), shown.end(), [&](const auto* a, const auto* b) { return folder(a) < folder(b); });
+    for (std::size_t i = 0; i < shown.size();) {
+        const std::string dir(folder(shown[i]));
+        const bool expanded = open_folders_.contains(dir);
+        const std::size_t head = rows_.size();
+        rows_.push_back({dir, nullptr, false});
+        for (; i < shown.size() && folder(shown[i]) == dir; ++i) {
+            rows_[head].mine = rows_[head].mine || shown[i]->state != State::Game;
+            if (expanded) {
+                rows_.push_back({dir, shown[i], false});
+            }
         }
     }
 }
@@ -469,62 +585,54 @@ void Editor::draw_files() {
     }
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::InputTextWithHint("##files", "Find a file", &file_search_);
-    ImGui::SetNextItemWidth(em(8));
-    ImGui::Combo("##kind", &kind_, "All files\0Tables\0Dialogues\0Scripts\0");
+    ImGui::SetNextItemWidth(em(11));
+    ImGui::Combo("##kind", &kind_,
+                 "Files to edit\0Tables\0Dialogues\0Scripts\0Models\0Materials\0Textures\0Particles\0Sounds\0All files\0", 10);
     ImGui::SameLine();
     ImGui::Checkbox("This mod's", &only_mine_);
     ImGui::Separator();
     ImGui::BeginChild("list");
-    const std::string wanted = lower(file_search_);
-    std::vector<const ModProject::File*> shown;
-    for (const auto& f : files_) {
-        if ((wanted.empty() || f.path.find(wanted) != std::string::npos) && (!only_mine_ || f.state != State::Game) &&
-            (kind_ == 0 || static_cast<int>(f.kind) == kind_ - 1)) {
-            shown.push_back(&f);
-        }
-    }
-    std::string open;
-    const auto row = [&](const ModProject::File& f, const std::string& label) {
-        ImGui::PushStyleColor(ImGuiCol_Text, colour_of(f.state));
-        if (ImGui::Selectable((label + "##" + f.path).c_str(), current_ && current_->file.path == f.path)) {
-            open = f.path;
-        }
-        ImGui::PopStyleColor();
-        ImGui::SetItemTooltip("%s\n%s", f.path.c_str(), name_of(f.state));
-    };
-    if (!wanted.empty() || only_mine_) {
-        ImGuiListClipper clipper;
-        clipper.Begin(static_cast<int>(shown.size()));
-        while (clipper.Step()) {
-            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
-                row(*shown[static_cast<std::size_t>(i)], shown[static_cast<std::size_t>(i)]->path);
-            }
-        }
-    } else {
-        // By folder.
-        const auto folder = [](const ModProject::File* f) { return std::string_view(f->path).substr(0, f->path.rfind('/')); };
-        std::stable_sort(shown.begin(), shown.end(), [&](const auto* a, const auto* b) { return folder(a) < folder(b); });
-        for (std::size_t i = 0; i < shown.size();) {
-            const std::string dir(folder(shown[i]));
-            std::size_t end = i;
-            bool mine = false;
-            while (end < shown.size() && folder(shown[end]) == dir) {
-                mine = mine || shown[end]->state != State::Game;
-                ++end;
-            }
-            ImGui::PushStyleColor(ImGuiCol_Text, mine ? kChanged : colour_of(State::Game));
-            const bool expanded = ImGui::TreeNode(dir.c_str());
-            ImGui::PopStyleColor();
-            if (expanded) {
-                for (std::size_t k = i; k < end; ++k) {
-                    row(*shown[k], shown[k]->path.substr(dir.size() + 1));
+    list_shown();
+    std::string open, turned;
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(rows_.size()));
+    while (clipper.Step()) {
+        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+            const Row& r = rows_[static_cast<std::size_t>(i)];
+            if (!r.file) {
+                const bool expanded = open_folders_.contains(r.folder);
+                ImGui::PushStyleColor(ImGuiCol_Text, r.mine ? kChanged : colour_of(State::Game));
+                ImGui::SetNextItemOpen(expanded);
+                if (ImGui::TreeNodeEx(r.folder.c_str(), ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth) != expanded) {
+                    turned = r.folder;
                 }
-                ImGui::TreePop();
+                ImGui::PopStyleColor();
+                continue;
             }
-            i = end;
+            const ModProject::File& f = *r.file;
+            const float in = r.folder.empty() ? 0 : ImGui::GetTreeNodeToLabelSpacing();
+            if (in > 0) {
+                ImGui::Indent(in);
+            }
+            ImGui::PushStyleColor(ImGuiCol_Text, colour_of(f.state));
+            const std::string label = r.folder.empty() ? f.path : f.path.substr(r.folder.size() + 1);
+            if (ImGui::Selectable((label + "##" + f.path).c_str(), current_ && current_->file.path == f.path)) {
+                open = f.path;
+            }
+            ImGui::PopStyleColor();
+            ImGui::SetItemTooltip("%s\n%s", f.path.c_str(), name_of(f.state));
+            if (in > 0) {
+                ImGui::Unindent(in);
+            }
         }
     }
     ImGui::EndChild();
+    if (!turned.empty()) {
+        if (!open_folders_.erase(turned)) {
+            open_folders_.insert(turned);
+        }
+        rows_kind_ = -1;
+    }
     if (!open.empty()) {
         open_file(open);
     }
@@ -564,14 +672,30 @@ void Editor::draw_documents() {
         }
     }
     ImGui::EndTabBar();
-    std::erase_if(documents_, [&](const auto& d) {
-        current_ = !d->open && current_ == d.get() ? nullptr : current_;
-        return !d->open;
-    });
+    for (auto& d : documents_) {
+        if (!d->open) {
+            current_ = current_ == d.get() ? nullptr : current_;
+            leaving_.push_back(std::move(d));
+        }
+    }
+    std::erase(documents_, nullptr);
+    if (!wanted_.empty()) {
+        open_file(std::exchange(wanted_, {}));
+    }
 }
 
 void Editor::draw_document(Document& d) {
     ImGui::TextColored(kPale, "%s", (d.file.path + "   " + name_of(d.file.state)).c_str());
+    if (d.preview) {
+        if (const auto from = project_->with().source_of(d.file.path)) {
+            ImGui::SameLine();
+            ImGui::TextColored(kPale, "  in %s", utf8(from->file.filename()).c_str());
+            ImGui::SetItemTooltip("%s", utf8(from->file).c_str());
+        }
+        d.preview->draw();
+        wanted_ = d.preview->take_wanted();
+        return;
+    }
     if (project_->editable() && d.file.state != State::Game) {
         ImGui::SameLine();
         if (ImGui::SmallButton(d.file.state == State::New ? "Delete it..." : "Undo all this mod does to it...")) {
@@ -585,6 +709,7 @@ void Editor::draw_document(Document& d) {
     }
     if (d.table) {
         d.table->draw();
+        wanted_ = d.table->take_wanted();
         return;
     }
     if (d.dialogue) {
@@ -740,7 +865,7 @@ void Editor::draw_popups() {
         ImGui::TextColored(kPale, "A table in vdata/ ends in .txt, a dialogue in dlg/ in .dlg,\na script in python/ in .py.");
         const std::string path = formats::normalize_game_path(new_file_);
         const auto kind = ModProject::kind_of(path);
-        const bool fits = kind && path.find("..") == std::string::npos;
+        const bool fits = kind && ModProject::edited(*kind) && path.find("..") == std::string::npos;
         ImGui::BeginDisabled(!fits);
         if (ImGui::Button("Make it", {em(7), 0})) {
             new_file_open_ = false;
@@ -836,7 +961,7 @@ void Editor::draw_popups() {
             if (closing_program_) {
                 closed_ = true;
             } else {
-                close_mod();
+                leave_mod_ = true; // Once what is on the frame is drawn.
             }
         };
         if (ImGui::Button("Save them", {em(8), 0})) {

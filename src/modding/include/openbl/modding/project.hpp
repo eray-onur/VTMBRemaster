@@ -37,7 +37,9 @@ public:
     // are: OpenBL never writes there. A new mod that needs it can change it.
     bool editable() const { return editable_; }
 
-    enum class Kind { Table, Dialogue, Script };
+    // The first three are changed in the editor, the rest shown.
+    enum class Kind { Table, Dialogue, Script, Model, Material, Texture, Particle, Sound };
+    static bool edited(Kind kind) { return kind <= Kind::Script; }
     // Nullopt: not a file the editor knows.
     static std::optional<Kind> kind_of(std::string_view path);
 
@@ -52,7 +54,7 @@ public:
         Kind kind = Kind::Table;
         State state = State::Game;
     };
-    // The tables, dialogues and scripts there are, by path.
+    // The files of these kinds there are, by path.
     std::vector<File> files() const;
     State state(const std::string& path) const;
 
@@ -62,6 +64,14 @@ public:
     // Any file's bytes with the mod, as it stands now: a recording.
     std::optional<std::vector<std::byte>> read(const std::string& path) const;
     bool exists(const std::string& path) const;
+    // The file a table's value names, as the game looks for it: a model, a
+    // sound, a particle effect, a picture. Empty if it names none there is.
+    std::string named_file(std::string_view value) const;
+    // The game with the mod, as it stood when it was opened or last read again.
+    const vfs::GameFileSystem& with() const { return *with_; }
+    // Finds the files put in the mod's folder or taken from it since. Those
+    // got from with() are gone then.
+    void read_again();
     // The mod's patch of it, as it stands in the file; empty if there is none.
     std::string patch(const std::string& path) const;
 
@@ -90,6 +100,8 @@ private:
     std::filesystem::path own_patch(const std::string& path) const;
     void write(const std::filesystem::path& file, const std::string& text) const;
 
+    std::filesystem::path game_dir_;
+    std::vector<std::string> folders_; // The mods', this one last.
     vfs::ModInfo mod_;
     std::unique_ptr<vfs::GameFileSystem> base_, with_;
     bool editable_ = false;

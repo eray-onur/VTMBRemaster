@@ -2,10 +2,19 @@
 
 #include "openbl/formats/mp3.hpp"
 
+#include <cstring>
+#include <string_view>
+
 namespace openbl::editor {
 
-void VoicePlayer::play(const std::string& name, std::span<const std::byte> mp3) {
-    const formats::AudioClip clip = formats::decode_mp3(mp3);
+formats::AudioClip VoicePlayer::decode(std::span<const std::byte> file) {
+    // By what it is: some of the game's are not what their names say.
+    constexpr std::string_view kWave = "RIFF";
+    const bool wave = file.size() >= kWave.size() && std::memcmp(file.data(), kWave.data(), kWave.size()) == 0;
+    return wave ? formats::decode_wav(file) : formats::decode_mp3(file);
+}
+
+void VoicePlayer::play(const std::string& name, const formats::AudioClip& clip) {
     if (!mixer_) {
         mixer_ = std::make_unique<audio::Mixer>();
     }

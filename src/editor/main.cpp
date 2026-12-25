@@ -167,7 +167,7 @@ int run(const Options& o) {
         if (std::error_code ec; fs::exists(program, ec)) {
             settings.game_program = program;
         }
-        editor::Editor app(settings);
+        editor::Editor app(settings, *device, renderer);
         if (!o.mod.empty()) {
             app.open_mod(o.mod);
             for (const std::string& file : o.files) {
@@ -194,6 +194,9 @@ int run(const Options& o) {
                     break;
                 }
                 snap = script->update();
+                if (const std::string file = script->take_opened(); !file.empty()) {
+                    app.open_file(file);
+                }
             }
             ImGui::NewFrame();
             app.draw();
@@ -205,6 +208,7 @@ int run(const Options& o) {
             }
             rhi::FrameDesc fd;
             if (rhi::CommandList* commands = device->begin_frame(fd)) {
+                app.render(*commands);
                 renderer.draw(*commands, data);
                 device->end_frame();
             }

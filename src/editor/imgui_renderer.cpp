@@ -21,11 +21,6 @@ constexpr std::size_t kMaxVertices = rhi::kMaxShaderDataSize / sizeof(ImDrawVert
 
 } // namespace
 
-struct ImGuiRenderer::Picture {
-    std::unique_ptr<rhi::Texture> texture;
-    std::unique_ptr<rhi::BindGroup> group;
-};
-
 ImGuiRenderer::ImGuiRenderer(rhi::Device& device) : device_(device) {
     rhi::PipelineDesc pd;
     pd.vertex.spirv = openbl_imgui_vs;
@@ -33,7 +28,7 @@ ImGuiRenderer::ImGuiRenderer(rhi::Device& device) : device_(device) {
     pd.vertex_stride = sizeof(float);
     pd.attributes = {{0, rhi::Format::R32_Float, 0}};
     pd.texture_count = 1;
-    pd.push_constant_size = 4 * sizeof(float);
+    pd.push_constant_size = 8 * sizeof(float);
     pd.shader_data = true;
     pd.cull = rhi::CullMode::None;
     pd.depth_test = false;
@@ -44,6 +39,8 @@ ImGuiRenderer::ImGuiRenderer(rhi::Device& device) : device_(device) {
     sd.address = rhi::AddressMode::Clamp;
     sd.max_anisotropy = 1.0f;
     sampler_ = device.create_sampler(sd);
+    sd.address = rhi::AddressMode::Repeat;
+    repeating_ = device.create_sampler(sd);
 
     std::vector<float> numbers(kMaxVertices);
     std::vector<std::uint32_t> indices(kMaxVertices);
@@ -57,6 +54,26 @@ ImGuiRenderer::ImGuiRenderer(rhi::Device& device) : device_(device) {
 }
 
 ImGuiRenderer::~ImGuiRenderer() { device_.wait_idle(); }
+
+std::unique_ptr<ImGuiRenderer::Picture> ImGuiRenderer::picture(const rhi::Texture& texture, Alpha alpha) {
+    auto p = std::make_unique<Picture>();
+    const rhi::Texture* textures[] = {&texture};
+    p->group = device_.create_bind_group(*pipeline_, *repeating_, textures);
+    p->alpha = alpha;
+    return p;
+}
+
+std::unique_ptr<ImGuiRenderer::Picture> ImGuiRenderer::picture(std::uint32_t width, std::uint32_t height,
+                                                               std::span<const std::uint8_t> rgba, Alpha alpha) {
+    rhi::TextureDesc td;
+    td.width = width;
+    td.height = height;
+    const auto pixels = std::as_bytes(rgba);
+    auto texture = device_.create_texture(td, std::span(&pixels, 1));
+    auto p = picture(*texture, alpha);
+    p->texture = std::move(texture);
+    return p;
+}
 
 void ImGuiRenderer::update_textures(ImDrawData& data) {
     if (!data.Textures) {
@@ -87,7 +104,7 @@ void ImGuiRenderer::update_textures(ImDrawData& data) {
         const rhi::Texture* textures[] = {p->texture.get()};
         p->group = device_.create_bind_group(*pipeline_, *sampler_, textures);
         t->BackendUserData = p.get();
-        t->SetTexID(static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(p->group.get())));
+        t->SetTexID(static_cast<ImTextureID>(p->id()));
         t->SetStatus(ImTextureStatus_OK);
         pictures_.push_back(std::move(p));
     }
@@ -101,8 +118,7 @@ void ImGuiRenderer::draw(rhi::CommandList& commands, const ImDrawData& data) {
     commands.set_pipeline(*pipeline_);
     commands.set_vertex_buffer(*numbers_);
     commands.set_index_buffer(*indices_);
-    const std::array<float, 4> screen{2 / data.DisplaySize.x, 2 / data.DisplaySize.y, data.DisplayPos.x, data.DisplayPos.y};
-    commands.push_constants(screen.data(), sizeof screen);
+    std::array<float, 8> constants{2 / data.DisplaySize.x, 2 / data.DisplaySize.y, data.DisplayPos.x, data.DisplayPos.y};
     std::vector<ImDrawVert> vertices;
     for (const ImDrawList* list : data.CmdLists) {
         for (const ImDrawCmd& c : list->CmdBuffer) {
@@ -119,14 +135,16 @@ void ImGuiRenderer::draw(rhi::CommandList& commands, const ImDrawData& data) {
             if (x1 <= x0 || y1 <= y0) {
                 continue;
             }
-            const auto* group = reinterpret_cast<const rhi::BindGroup*>(static_cast<std::uintptr_t>(c.GetTexID()));
-            if (!group) {
+            const auto* picture = reinterpret_cast<const Picture*>(static_cast<std::uintptr_t>(c.GetTexID()));
+            if (!picture) {
                 continue;
             }
+            constants[4] = static_cast<float>(picture->alpha);
+            commands.push_constants(constants.data(), sizeof constants);
             commands.set_scissor(static_cast<std::int32_t>(x0), static_cast<std::int32_t>(y0),
                                  static_cast<std::uint32_t>(x1) - static_cast<std::uint32_t>(x0),
                                  static_cast<std::uint32_t>(y1) - static_cast<std::uint32_t>(y0));
-            commands.set_bind_group(*group);
+            commands.set_bind_group(*picture->group);
             for (std::size_t at = 0; at < c.ElemCount;) {
                 const std::size_t count = std::min<std::size_t>(c.ElemCount - at, kMaxVertices);
                 vertices.resize(count);

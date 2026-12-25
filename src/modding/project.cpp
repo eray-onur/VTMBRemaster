@@ -4,12 +4,14 @@
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/kv_patch.hpp"
 #include "openbl/formats/path.hpp"
+#include "openbl/formats/text_encoding.hpp"
 #include "openbl/modding/mod_patches.hpp"
 
 #include <algorithm>
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <system_error>
@@ -28,7 +30,16 @@ std::optional<std::string> read_file(const fs::path& file) {
     return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
 
-fs::path from_utf8(std::string_view s) { return fs::path(std::u8string(s.begin(), s.end())); }
+// A game's file can name another in the game's own encoding, by mistake even
+// (the curly quotes in plaster/malkcelldoora.vmt), which is no path in UTF-8.
+fs::path from_utf8(std::string_view s) {
+    try {
+        return fs::path(std::u8string(s.begin(), s.end()));
+    } catch (const std::system_error&) {
+        const std::string t = formats::cp1252_to_utf8(s);
+        return fs::path(std::u8string(t.begin(), t.end()));
+    }
+}
 
 std::string utf8(const fs::path& p) {
     const std::u8string s = p.generic_u8string();
@@ -95,15 +106,47 @@ ModProject::ModProject(const fs::path& game_dir, const fs::path& user_mods, cons
     if (order.mods.empty()) {
         throw formats::FormatError("not a mod: " + mod);
     }
-    std::vector<std::string> folders;
+    game_dir_ = game_dir;
     for (const auto& m : order.mods) {
-        folders.push_back(utf8(m.dir));
+        folders_.push_back(utf8(m.dir));
     }
     mod_ = order.mods.back();
-    with_ = std::make_unique<vfs::GameFileSystem>(game_dir, folders);
-    folders.pop_back();
-    base_ = std::make_unique<vfs::GameFileSystem>(game_dir, folders);
+    with_ = std::make_unique<vfs::GameFileSystem>(game_dir_, folders_);
+    std::vector<std::string> below = folders_;
+    below.pop_back();
+    base_ = std::make_unique<vfs::GameFileSystem>(game_dir_, below);
     editable_ = !within(mod_.dir, base_->content_dir().parent_path());
+}
+
+void ModProject::read_again() { with_ = std::make_unique<vfs::GameFileSystem>(game_dir_, folders_); }
+
+std::string ModProject::named_file(std::string_view value) const {
+    const std::string name = formats::normalize_game_path(value);
+    if (name.empty()) {
+        return {};
+    }
+    const auto shown = [&](const std::string& path) {
+        const auto kind = kind_of(path);
+        return kind && exists(path);
+    };
+    // As it is written; a sound; a picture or a material, with or without
+    // its folder and ending; a particle effect.
+    std::string bare = name;
+    for (const std::string_view end : {".vmt", ".tth", ".vtf"}) {
+        if (bare.ends_with(end)) {
+            bare.resize(bare.size() - end.size());
+        }
+    }
+    if (bare.starts_with("materials/")) {
+        bare.erase(0, 10);
+    }
+    for (const std::string& path : {name, "sound/" + name, "materials/" + bare + ".vmt", "materials/" + bare + ".tth",
+                                    "materials/" + bare + ".vtf", "particles/" + name + ".txt", "particles/" + name + ".tga"}) {
+        if (shown(path)) {
+            return path;
+        }
+    }
+    return {};
 }
 
 std::optional<ModProject::Kind> ModProject::kind_of(std::string_view path) {
@@ -113,6 +156,21 @@ std::optional<ModProject::Kind> ModProject::kind_of(std::string_view path) {
     if (path.starts_with("python/") && path.ends_with(".py")) {
         return Kind::Script;
     }
+    if (path.starts_with("models/") && path.ends_with(".mdl")) {
+        return Kind::Model;
+    }
+    if (path.starts_with("materials/") && path.ends_with(".vmt")) {
+        return Kind::Material;
+    }
+    if (((path.ends_with(".tth") || path.ends_with(".vtf")) && path.starts_with("materials/")) || path.ends_with(".tga")) {
+        return Kind::Texture;
+    }
+    if (path.starts_with("particles/") && path.ends_with(".txt")) {
+        return Kind::Particle;
+    }
+    if (path.starts_with("sound/") && (path.ends_with(".wav") || path.ends_with(".mp3"))) {
+        return Kind::Sound;
+    }
     return patchable(std::string(path)) ? std::optional(Kind::Table) : std::nullopt;
 }
 
@@ -120,41 +178,43 @@ fs::path ModProject::own(const std::string& path) const { return mod_.dir / from
 fs::path ModProject::own_patch(const std::string& path) const { return mod_.dir / "patches" / from_utf8(path); }
 
 std::vector<ModProject::File> ModProject::files() const {
-    std::map<std::string, State> found;
-    for (const std::string& path : with_->list_files()) {
-        if (kind_of(path)) {
-            found.emplace(path, State::Game);
+    // The mod's own as they are on the disk now, with what was saved since it
+    // was opened: found in one go, as there are tens of thousands of the game's.
+    std::set<std::string> loose, patched;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(mod_.dir, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code unreadable;
+        if (it->is_regular_file(unreadable)) {
+            constexpr std::string_view kPatches = "patches/";
+            const std::string path = formats::normalize_game_path(utf8(it->path().lexically_relative(mod_.dir)));
+            path.starts_with(kPatches) ? patched.insert(path.substr(kPatches.size())) : loose.insert(path);
         }
     }
-    // What was saved since it was opened.
-    const auto look = [&](const fs::path& dir) {
-        std::error_code ec;
-        for (fs::recursive_directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-            if (it->is_regular_file(ec)) {
-                const std::string path = formats::normalize_game_path(utf8(it->path().lexically_relative(dir)));
-                if (kind_of(path)) {
-                    found.emplace(path, State::Game);
-                }
-            }
+    std::map<fs::path, bool> packs; // Whether each is the mod's.
+    const auto in_pack = [&](const std::string& path) {
+        const auto source = with_->source_of(path);
+        if (!source || source->kind != vfs::GameFileSystem::Source::Kind::Archive) {
+            return false;
         }
+        const auto it = packs.find(source->file);
+        return it != packs.end() ? it->second : packs.emplace(source->file, within(source->file, mod_.dir)).first->second;
     };
-    for (const char* top : {"vdata", "dlg", "python"}) {
-        std::error_code ec;
-        const fs::path dir = mod_.dir / top;
-        for (fs::recursive_directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-            if (it->is_regular_file(ec)) {
-                const std::string path = formats::normalize_game_path(utf8(it->path().lexically_relative(mod_.dir)));
-                if (kind_of(path)) {
-                    found.emplace(path, State::Game);
-                }
-            }
-        }
-    }
-    look(mod_.dir / "patches");
+    std::vector<std::string> paths = with_->list_files();
+    paths.insert(paths.end(), loose.begin(), loose.end());
+    paths.insert(paths.end(), patched.begin(), patched.end());
+    std::erase_if(paths, [](const std::string& path) { return !kind_of(path); });
+    std::sort(paths.begin(), paths.end());
+    paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
     std::vector<File> out;
-    for (const auto& [path, _] : found) {
-        const State s = state(path);
-        if (s == State::Game && !base_->exists(path)) {
+    out.reserve(paths.size());
+    for (const std::string& path : paths) {
+        const bool below = base_->exists(path);
+        State s = State::Game;
+        if (loose.contains(path) || in_pack(path)) {
+            s = below ? State::Whole : State::New;
+        } else if (patched.contains(path)) {
+            s = State::Patched;
+        } else if (!below) {
             continue; // Reverted since.
         }
         out.push_back({path, *kind_of(path), s});
@@ -220,10 +280,9 @@ std::optional<std::string> ModProject::text(const std::string& path) const {
         t.apply(changes, 0);
         return t.text();
     }
-    case Kind::Script:
-        break;
+    default:
+        return *whole + "\n" + changes; // A script.
     }
-    return *whole + "\n" + changes;
 }
 
 void ModProject::write(const fs::path& file, const std::string& text) const {

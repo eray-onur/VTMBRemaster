@@ -563,22 +563,26 @@ void CharacterRenderer::set_panel_model(const std::optional<PanelModel>& panel, 
         state.inst.player.emplace(model->mdl->bones);
         state.inst.skinning = formats::mdl_skinning_matrices(
             model->mdl->bones, formats::mdl_bind_transforms(model->mdl->bones));
-        for (const Mesh& mesh : model->skins[state.inst.skin]) {
-            state.inst.has_translucent = state.inst.has_translucent || mesh.material->translucent;
-        }
         state.inst.posed = true;
         panel_ = std::move(state);
     }
     PanelState& state = *panel_;
     Instance& inst = state.inst;
+    inst.skin = std::min(panel->skin, inst.model->skins.size() - 1);
+    inst.body = panel->body;
+    const auto& meshes = inst.model->skins[inst.skin];
+    inst.has_translucent = std::any_of(meshes.begin(), meshes.end(), [](const Mesh& m) { return m.material->translucent; });
     // Its activity, begun again each time it ends (SetSequence by activity,
     // 0x1018bc30), a sequence of it picked by weight each time (the
     // Gangrel's three charsheet fidgets: crouched head down, looking up,
     // sniffing).
     const auto play = [&]() {
         const auto found = library_.find_sequences(state.model, [&](const formats::MdlSequence& s) {
-            return formats::iequals(s.activity_name, panel->activity);
+            return panel->sequence ? s.label == *panel->sequence : formats::iequals(s.activity_name, panel->activity);
         });
+        if (panel->sequence && (found.empty() || state.sequence != panel->sequence)) {
+            inst.player.emplace(inst.model->mdl->bones); // At once, with no blend from the last.
+        }
         if (found.empty()) {
             return;
         }
@@ -586,12 +590,13 @@ void CharacterRenderer::set_panel_model(const std::optional<PanelModel>& panel, 
         for (const auto& ref : found) {
             weights.push_back(ref.file->sequences[ref.sequence].activity_weight);
         }
-        const auto& pick = found[anim::pick_weighted(weights, inst.idle_seed)];
+        const auto& pick = found[panel->sequence ? 0 : anim::pick_weighted(weights, inst.idle_seed)];
         inst.player->play(pick.file, pick.sequence, time);
     };
-    if (state.activity != panel->activity) {
-        state.activity = panel->activity;
+    if (state.activity != panel->activity || state.sequence != panel->sequence) {
         play();
+        state.activity = panel->activity;
+        state.sequence = panel->sequence;
         state.last_cycle = 0;
     } else if (inst.player->current()) {
         const float cycle = inst.player->cycle(time);

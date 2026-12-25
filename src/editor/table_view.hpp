@@ -9,6 +9,7 @@
 #include <functional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace openbl::editor {
@@ -21,6 +22,9 @@ public:
     TableView& operator=(const TableView&) = delete;
 
     void draw();
+    // Finds the file a value names, for the menu that opens it.
+    void set_files(std::function<std::string(const std::string&)> named) { named_ = std::move(named); }
+    std::string take_wanted() { return std::exchange(wanted_, {}); } // The file asked for.
     void show(const std::string& name); // Searches for it.
 
     const std::vector<formats::KvNode>& entries() const { return now_; }
@@ -59,6 +63,9 @@ private:
     std::vector<std::vector<formats::KvNode>> steps_; // Each as it was after an edit; the first as opened.
     std::size_t at_ = 0, saved_ = 0;
     std::function<void()> edit_;
+
+    std::function<std::string(const std::string&)> named_;
+    std::string wanted_;
 
     std::string search_;
     bool only_changed_ = false, open_found_ = false;

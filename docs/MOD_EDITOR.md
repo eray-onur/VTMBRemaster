@@ -2,7 +2,7 @@
 
 `VTMBModEditor` makes and changes [mods](MODS.md) without writing patches by hand. It is a program of its own, beside the game's (`VTMBRemastered`), and is OpenBL's: the original has none. It finds the game as the game's program does, and keeps your mods where the game looks for them (`mods` in your user folder).
 
-It does tables, dialogues, scripts, new things from templates and playing the mod for now. Previews and maps are on the [roadmap](ROADMAP.md).
+It does tables, dialogues, scripts, new things from templates, previews and playing the mod for now. Maps are on the [roadmap](ROADMAP.md).
 
 ## Making a mod
 
@@ -12,9 +12,9 @@ Mods in the game's own folder are never written to: *Look inside* opens one to r
 
 ## Tables
 
-The files on the left are all the tables, dialogues and scripts the mod has or could change. Amber ones are changed by the mod, green ones are its own.
+The files on the left are the tables, dialogues and scripts the mod has or could change; the list above them shows [other kinds](#previews). Amber ones are changed by the mod, green ones are its own.
 
-A table is a tree. Beside each value is the one without the mod. Amber entries are changed, green ones new, and red ones removed, with *Put back* beside them. The search opens every block that holds what it finds; *Only what the mod changes* hides the rest. A right click on an entry adds, copies, renames, moves or removes it, or makes it *As without the mod*. A long value has a larger field behind *...*.
+A table is a tree. Beside each value is the one without the mod. Amber entries are changed, green ones new, and red ones removed, with *Put back* beside them. The search opens every block that holds what it finds; *Only what the mod changes* hides the rest. A right click on an entry adds, copies, renames, moves or removes it, or makes it *As without the mod*. If the value names a model, picture, effect or sound, *Open* shows that file. A long value has a larger field behind *...*.
 
 Undo and Redo go back through the edits, also past a save.
 
@@ -57,6 +57,18 @@ How the game reads a dialogue ([formats/dialogue.md](formats/dialogue.md)) sets 
 
 *Table, dialogue or script...* makes an empty file, or one that adds to the game's.
 
+## Previews
+
+Choose *Models*, *Materials*, *Textures*, *Particles* or *Sounds* above the list of files. They are shown as the game's own renderer has them, but not changed here: make them with other programs, put them in the mod's folder, then *Mod*, *Read its files again* (F6). Beside each file's name is the archive it comes from, and links lead to the files it uses. Red ones are missing; some of the game's are.
+
+- **Models:** drag to turn the view, drag with the right button to move it, and use the wheel to come nearer. On the right are the skins and parts it can wear, its materials, and its movements, also those it takes from other models. A movement that ends begins again. Some are only added over others in the game, and look odd alone. The light comes from behind you, not from a map.
+- **Materials:** the main picture, moved and coloured as the material says, and the text. Bumps, shine and light show on a model.
+- **Textures:** each size, frame and side, by colour, see-through, or the alpha alone. The wheel makes it larger.
+- **Particles:** the effect alone in an empty space, with its text. *Over and over* starts it again once nothing is left of it. An effect that only bends what is behind it shows against the floor's lines.
+- **Sounds:** the length, the shape and *Listen*. A few of the game's files are empty.
+
+The floor's lines are 16 units apart at most distances; a person is about 72 units tall.
+
 ## What is saved
 
 Only the changes, as a [patch](MODS.md#patches), so that the mod still fits other mods that change the same table. A table put back as it was leaves no file. A whole file is written if:
@@ -86,6 +98,7 @@ The mod is [checked](MODS.md#checking-a-mod) when it opens and after each save. 
 | Ctrl+S | saves the file shown |
 | Ctrl+Z, Ctrl+Y | undo and redo in a table or a dialogue |
 | F5 | Play |
+| F6 | reads the mod's files again |
 
 ## Options
 
@@ -97,8 +110,8 @@ The mod is [checked](MODS.md#checking-a-mod) when it opens and after each save. 
 | `--open PATH` | with `--mod`, opens this file, as `vdata/system/stats.txt` |
 | `--size WxH` | the window's size |
 | `--validation` | Vulkan's checks |
-| `--script FILE` | plays clicks and keys from a file and quits, for tests: `move X Y`, `click X Y`, `rclick X Y`, `dclick X Y`, `wheel X Y N`, `type TEXT`, `key NAME`, `wait FRAMES`, `snap FILE.png` |
+| `--script FILE` | plays clicks and keys from a file and quits, for tests: `move X Y`, `click X Y`, `rclick X Y`, `dclick X Y`, `wheel X Y N`, `drag X Y TO_X TO_Y`, `open PATH`, `type TEXT`, `key NAME`, `wait FRAMES`, `snap FILE.png` |
 
 ## Code
 
-`src/editor` is the program: `editor.cpp` the windows, `table_view.cpp` the table, `dialogue_view.cpp` the dialogue, `voice_player.cpp` its recordings, `new_things.cpp` the dialogs of *New*, `imgui_renderer.cpp` Dear ImGui drawn through the RHI (`shaders/imgui.hlsl`). What it does to a mod's files is in `src/modding` (`project.hpp`, `dialogue.hpp`, `templates.hpp`), which has no window and is tested in `tests/test_modding.cpp`.
+`src/editor` is the program: `editor.cpp` the windows, `table_view.cpp` the table, `dialogue_view.cpp` the dialogue, `voice_player.cpp` the sounds, `preview.cpp` the previews, `new_things.cpp` the dialogs of *New*, `imgui_renderer.cpp` Dear ImGui drawn through the RHI (`shaders/imgui.hlsl`). What it does to a mod's files is in `src/modding` (`project.hpp`, `dialogue.hpp`, `templates.hpp`), which has no window and is tested in `tests/test_modding.cpp`.

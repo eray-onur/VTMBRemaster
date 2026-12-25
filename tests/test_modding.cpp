@@ -205,6 +205,54 @@ TEST_CASE("Making a mod: tables and scripts saved as patches, and taken back") {
     CHECK(std::filesystem::exists(folder / "openbl_mod.txt"));
 }
 
+TEST_CASE("A mod's models, pictures, effects and sounds are found, and the files its tables name") {
+    using modding::ModProject;
+    using Kind = ModProject::Kind;
+    CHECK(ModProject::kind_of("models/a/b.mdl") == Kind::Model);
+    CHECK(ModProject::kind_of("materials/a.vmt") == Kind::Material);
+    CHECK(ModProject::kind_of("materials/a.tth") == Kind::Texture);
+    CHECK_FALSE(ModProject::kind_of("materials/a.ttz")); // Half of the one above.
+    CHECK(ModProject::kind_of("particles/a.txt") == Kind::Particle);
+    CHECK(ModProject::kind_of("particles/a.tga") == Kind::Texture);
+    CHECK(ModProject::kind_of("sound/a.mp3") == Kind::Sound);
+    CHECK(ModProject::edited(Kind::Script));
+    CHECK_FALSE(ModProject::edited(Kind::Model));
+    const auto dir = game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    using State = ModProject::State;
+    TempDir tmp;
+    const auto folder = modding::create_mod(tmp.path(), {"look", "Look", "", "", {}});
+    ModProject p(*dir, tmp.path(), "look");
+    // As the game's tables write them.
+    CHECK(p.named_file("models/weapons/katana/info/i_katana.mdl") == "models/weapons/katana/info/i_katana.mdl");
+    CHECK(p.named_file("Weapons\\Melee\\Katana\\Swish_1.wav") == "sound/weapons/melee/katana/swish_1.wav");
+    CHECK(p.named_file("hud/Disciplines/Animalism_Sel") == "materials/hud/disciplines/animalism_sel.vmt");
+    CHECK(p.named_file("D_Presence_Daze_Emitter") == "particles/d_presence_daze_emitter.txt");
+    CHECK(p.named_file("Katana").empty());
+    CHECK(p.named_file("").empty());
+    CHECK(p.named_file("wood/malk\x94 \x93").empty()); // No UTF-8.
+    // Put in the mod's folder by another program: there once it is read again.
+    const auto state_of = [&](const std::string& path) {
+        const auto files = p.files();
+        const auto it = std::find_if(files.begin(), files.end(), [&](const auto& f) { return f.path == path; });
+        return it == files.end() ? std::optional<State>() : std::optional(it->state);
+    };
+    CHECK(state_of("models/weapons/katana/info/i_katana.mdl") == State::Game);
+    CHECK_FALSE(state_of("particles/mine.txt"));
+    write(folder / "particles/mine.txt", "Particle { size 1 }");
+    write(folder / "particles/d_presence_daze_emitter.txt", "Particle { size 1 }");
+    CHECK_FALSE(p.with().exists("particles/mine.txt"));
+    p.read_again();
+    CHECK(p.with().exists("particles/mine.txt"));
+    CHECK(state_of("particles/mine.txt") == State::New);
+    CHECK(state_of("particles/d_presence_daze_emitter.txt") == State::Whole);
+    std::filesystem::remove(folder / "particles/mine.txt");
+    CHECK_FALSE(state_of("particles/mine.txt"));
+}
+
 TEST_CASE("New things for a mod from templates: each is there, and the checker finds nothing wrong") {
     const auto dir = game_dir();
     if (!dir) {

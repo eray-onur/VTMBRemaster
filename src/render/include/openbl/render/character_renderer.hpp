@@ -335,6 +335,12 @@ public:
     struct PanelModel {
         std::string model, activity;
         float yaw = 0;
+        // The mod editor's: this sequence by its label in place of an
+        // activity's (empty: none, the model as built), and which of the
+        // model's skins and body values it wears.
+        std::optional<std::string> sequence;
+        std::size_t skin = 0;
+        std::int32_t body = 0;
     };
     void set_panel_model(const std::optional<PanelModel>& panel, float time);
     // Its render bounds, as the engine gives a model panel them
@@ -944,6 +950,7 @@ private:
     struct PanelState {
         Instance inst;
         std::string model, activity;
+        std::optional<std::string> sequence;
         float last_cycle = 0; // A loop's cycle going back: it has ended, pick again.
     };
     std::optional<PanelState> panel_;

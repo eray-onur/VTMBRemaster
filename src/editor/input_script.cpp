@@ -17,7 +17,7 @@ std::optional<ImGuiKey> key_of(const std::string& name) {
     static constexpr std::pair<const char*, ImGuiKey> kNames[] = {
         {"enter", ImGuiKey_Enter}, {"escape", ImGuiKey_Escape}, {"tab", ImGuiKey_Tab}, {"delete", ImGuiKey_Delete},
         {"backspace", ImGuiKey_Backspace}, {"home", ImGuiKey_Home}, {"end", ImGuiKey_End}, {"up", ImGuiKey_UpArrow},
-        {"down", ImGuiKey_DownArrow}, {"left", ImGuiKey_LeftArrow}, {"right", ImGuiKey_RightArrow}, {"f5", ImGuiKey_F5}};
+        {"down", ImGuiKey_DownArrow}, {"left", ImGuiKey_LeftArrow}, {"right", ImGuiKey_RightArrow}, {"f5", ImGuiKey_F5}, {"f6", ImGuiKey_F6}};
     for (const auto& [n, key] : kNames) {
         if (name == n) {
             return key;
@@ -56,6 +56,13 @@ InputScript::InputScript(const std::filesystem::path& file) {
                 steps_.push_back("release " + button);
             }
             steps_.push_back("wait 3");
+        } else if (verb == "drag") {
+            std::string x, y, to_x, to_y;
+            words >> x >> y >> to_x >> to_y;
+            for (const std::string& step : {"move " + x + " " + y, std::string("press 0"), "move " + to_x + " " + to_y,
+                                            std::string("wait 2"), std::string("release 0"), std::string("wait 2")}) {
+                steps_.push_back(step);
+            }
         } else if (verb == "key") {
             std::string name;
             words >> name;
@@ -108,6 +115,10 @@ std::optional<std::filesystem::path> InputScript::update() {
         } else {
             std::cerr << "script: no key " << name << "\n";
         }
+    } else if (verb == "open") {
+        std::string file;
+        std::getline(words >> std::ws, file);
+        opened_ = file;
     } else if (verb == "wait") {
         words >> wait_;
     } else if (verb == "snap") {

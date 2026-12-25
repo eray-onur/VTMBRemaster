@@ -428,7 +428,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Mod editor, a program of its own (Dear ImGui): opens or makes a mod over the game and saves only what it changes, as patches; the tables with the game's value beside the mod's, the mistakes found, and Play ([MOD_EDITOR.md](MOD_EDITOR.md))
 - [x] Mod editor: new disciplines, clans, histories, feats, items and quests from templates ([MOD_EDITOR.md](MOD_EDITOR.md#new-things))
 - [x] Mod editor: dialogue as a tree, its scripts checked, its voices played ([MOD_EDITOR.md](MOD_EDITOR.md#dialogue))
-- [ ] Mod editor: models, textures, particles and sounds shown by the game's renderer
+- [x] Mod editor: models, materials, textures, particles and sounds shown by the game's renderer ([MOD_EDITOR.md](MOD_EDITOR.md#previews))
 - [ ] Mod editor: a running game takes changed tables, dialogue and scripts; a mod packed for sharing
 - [ ] Mod editor: the game's maps changed: entities placed, moved, removed, their keys and outputs
 - [ ] Mod editor: new maps: walls and floors built, lit and compiled for the game
