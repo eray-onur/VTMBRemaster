@@ -53,6 +53,8 @@ The original's terminal is a grid of characters in `client.dll` (`C_BaseTerminal
 
 **Idle** (`0x1021a740`), a computer shows its terminal's `screen saver` text ("Have a nice day!") at a random place, in normal or inverse video, moved every `ss_delay` seconds (2 if not set). After use its last screen stays `ss_start` seconds.
 
+**A new picture** (*OpenBL's*) is made only when what the screen shows changes: its cells, its cursor's place, and the blink's phase while a cursor shows. The program paints it and the renderer takes it as the frame is prepared (`Scene::set_screen` keeps it for `update`). Until 2026-12-25 it was handed over between frames, where making a texture waits for the graphics card to finish the frame before, and a keypad waiting for its code blinks its cursor all the time (a solved one, with no cursor, was painted again at each blink too): each keypad cost a stall of some 8 ms four times a second, wherever on the map the player was. Prelude I's oil rig, with two keypads and a computer, stuttered four times a second for it (115 stalls of 15 ms in 25 seconds, 2 after). A screen far from the player's eyes is left as it is: beyond 512 units a keypad's cursor stays lit, and beyond 2,048 an idle computer's saver stays where it was (neither can be made out from there).
+
 **Sounds** (`0x10217690`) are four files under `sound/usable/computers/<soundgroup>/` (the entity's `soundgroup`: `old_computer` for 47 of the 53 computers, `tech_computer` for 2, `keypad` for four keypads; `fancy_computer` ships and nothing names it), heard from the computer:
 
 - `access`: the player sits down to it.

@@ -81,6 +81,8 @@ Blending happens in gamma space, as in the original (see [RENDERING.md](RENDERIN
 
 Particles are sorted back to front each frame and drawn in batches of up to 1,024 per sprite, with their data in the per-draw shader data.
 
+**A missing image.** A particle whose `particles/<sprite>.tga` is not there is not drawn. The engine's sprite loader (`engine.dll` `0x200cc0f0`) finds no image and leaves the definition without a sprite (`0x200c8eb3`), and only particles with a sprite or a normal map go on the list to draw (`0x200cefa8`); a refracting one without a sprite gets a stand-in (`0x200cfb88`), and so it does here. Until 2026-12-25 OpenBL drew such particles as plain squares of their colour (a white texel for the sprite): the Tzimisce runners of Prelude I died in a cloud of red squares, the mod's `bloodexplosion_bloodtrail` and `bloodexplosion_spray` naming `Blood_Drip` and `bloodspeckle`, which neither the mod nor the game has. Six of the game's own 1,033 sprite references name no image either ([formats/particles.md](formats/particles.md)). Checked in captures of a runner's death before and after; no test.
+
 ## Refracting
 
 A definition with a `normal` (`particles/<normal>.tga`; 33 of the 1,594) is a refracting particle: what is behind it shows through it bent, as through uneven glass. Obfuscate's broken cover is one (`d_obfuscate_broken_fx1`: `dominateember` with `bubbles_normal`, forty a second from the player's spine for ten seconds after a break, each following the body by four tenths of its motion, so a runner leaves them behind), as are Dominate's and Dementation's marks on their targets, Potence's body glow, the bullet trails' wake and the flamethrower's haze.

@@ -11,7 +11,7 @@ Bloodlines uses its own particle system, unrelated to Valve's later `.pcf` forma
 | `spawn` | 1 | an emitter with no particle of its own |
 | (no name) | 4 | `deform_normal`, `furball_normal`, `furball2_normal`, `suck_normal`: settings for normal-map effects, not particles |
 
-Sprites are images in the same folder: `"sprite" "Dominatedots"` is `particles/dominatedots.tga`. Of 1,033 sprite references, 6 name a missing image. Child emitters name other effect files: 1,371 references, 40 to files that are not shipped. Effects are referenced from entities, disciplines (`D_*`), impacts and other effects.
+Sprites are images in the same folder: `"sprite" "Dominatedots"` is `particles/dominatedots.tga`. Of 1,033 sprite references, 6 name a missing image; such a particle is not drawn ([PARTICLES.md](../PARTICLES.md#drawing), "A missing image"). Child emitters name other effect files: 1,371 references, 40 to files that are not shipped. Effects are referenced from entities, disciplines (`D_*`), impacts and other effects.
 
 ## Structure
 

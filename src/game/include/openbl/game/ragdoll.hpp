@@ -34,8 +34,11 @@ public:
                                                        const formats::Vec3& angles);
 
     // Moves it on by `dt` seconds (gravity 800 units/s²), against the
-    // world's brushes and props (`ignore`: the dead character itself).
-    void step(const sim::World& world, float dt, sim::EntityId ignore = sim::kNoEntity);
+    // world's brushes and props (`ignore`: the dead character itself). It
+    // focuses the world's traces on itself meanwhile (World::focus_traces):
+    // several stepped one after another cost less between the world's
+    // begin_trace_focus and end_trace_focus, with no entity moved between.
+    void step(sim::World& world, float dt, sim::EntityId ignore = sim::kNoEntity);
     // Every bone in the world: the solids' as they lie, the others carried
     // by their parents as they were posed.
     std::vector<formats::MdlMatrix> pose() const;

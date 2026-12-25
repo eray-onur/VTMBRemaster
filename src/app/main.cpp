@@ -963,7 +963,7 @@ public:
     // A computer's screen (docs/scripting/computers.md#the-screen): its
     // picture, RGBA and square, and where the screen is in the world (seen
     // from `viewer`'s side).
-    virtual void set_screen(sim::EntityId, std::span<const std::uint8_t>, std::uint32_t) {}
+    virtual void set_screen(sim::EntityId, std::vector<std::uint8_t>, std::uint32_t) {}
     virtual std::optional<render::PropRenderer::ScreenRect> screen_rect(sim::EntityId, const glm::vec3&) const {
         return std::nullopt;
     }
@@ -1729,10 +1729,13 @@ public:
     }
 
     bool walking() const override { return walking_; }
-    void set_screen(sim::EntityId id, std::span<const std::uint8_t> rgba, std::uint32_t size) override {
-        if (props_) {
-            props_->set_screen(static_cast<std::int32_t>(id), rgba, size);
-        }
+    // Kept for update(), which hands it to the renderer inside the frame:
+    // made between frames, a texture waits for the graphics card to be done
+    // with the frame before (some 8 ms for each screen, four times a second
+    // on a map with a keypad), and the render thread may still be reading
+    // the screens.
+    void set_screen(sim::EntityId id, std::vector<std::uint8_t> rgba, std::uint32_t size) override {
+        pending_screens_.insert_or_assign(id, std::pair(std::move(rgba), size));
     }
     std::optional<render::PropRenderer::ScreenRect> screen_rect(sim::EntityId id, const glm::vec3& viewer) const override {
         return props_ ? props_->screen_rect(static_cast<std::int32_t>(id), {viewer.x, viewer.y, viewer.z}) : std::nullopt;
@@ -3561,6 +3564,12 @@ public:
             }
         }
         pending_faces_.clear();
+        for (const auto& [id, screen] : pending_screens_) {
+            if (props_) {
+                props_->set_screen(static_cast<std::int32_t>(id), screen.first, screen.second);
+            }
+        }
+        pending_screens_.clear();
         // The options' part in the renderers (set_options).
         if (options_) {
             settings_.bumpmaps = bump_option_ && options_->bump_mapping;
@@ -5206,6 +5215,7 @@ private:
     bool holy_sky_missing_ = false;
     float frame_time_ = 0; // The world's clock this frame (advance()'s, for update()).
     std::vector<std::pair<sim::EntityId, std::map<std::string, float>>> pending_faces_; // set_face()'s.
+    std::map<sim::EntityId, std::pair<std::vector<std::uint8_t>, std::uint32_t>> pending_screens_; // set_screen()'s.
     // The options (set_options), for update() to hand the renderers.
     std::optional<game::Settings> options_;
     bool drawn_combat_effects_ = true;
@@ -7065,6 +7075,9 @@ private:
                 carried.insert(carry.body);
             }
         }
+        // (What is near each is looked up in one reading of the map's
+        // entities, so none is moved until all have stepped.)
+        std::vector<sim::EntityId> stepped;
         for (auto& [id, ragdoll] : ragdolls_) {
             if (ragdoll.held() && !carried.contains(id)) {
                 ragdoll.release();
@@ -7072,7 +7085,17 @@ private:
             if (ragdoll.asleep()) {
                 continue;
             }
+            if (stepped.empty()) {
+                simulation_->begin_trace_focus();
+            }
             ragdoll.step(*simulation_, dt, id);
+            stepped.push_back(id);
+        }
+        if (!stepped.empty()) {
+            simulation_->end_trace_focus();
+        }
+        for (const sim::EntityId id : stepped) {
+            const game::Ragdoll& ragdoll = ragdolls_.at(id);
             characters_->set_ragdoll(drawn(id), ragdoll.pose());
             if (sim::Entity* e = player && id == player->id() ? nullptr : simulation_->entity(id)) {
                 e->place(*simulation_, ragdoll.centre(), e->yaw()); // Where it is drawn and seen from.
@@ -14716,9 +14739,10 @@ int run(const Options& given, Display& kept, Run& state) {
             }
             return std::vector<std::string>{};
         };
-        // What a screen shows: its cells and its cursor, the blink's phase.
+        // What a screen shows: its cells and its cursor, the blink's phase
+        // (while it has a cursor to blink).
         auto screen_key = [](const game::TerminalDisplay& display, bool cursor) {
-            std::string key(1, cursor ? '1' : '0');
+            std::string key(1, cursor && display.cursor_shown() ? '1' : '0');
             key += std::to_string(display.cursor_x()) + "," + std::to_string(display.cursor_y()) +
                    (display.cursor_shown() ? "+" : "-");
             for (int y = 0; y < display.rows(); ++y) {
@@ -14742,6 +14766,9 @@ int run(const Options& given, Display& kept, Run& state) {
             bool painted = false;
         };
         std::map<sim::EntityId, ComputerScreen> computer_screens;
+        // How near the player's eyes a keypad's cursor blinks and an idle
+        // computer's saver moves (OpenBL's: farther, neither can be made out).
+        constexpr float kScreenBlinkReach = 512.0f, kScreenSaverReach = 2048.0f;
         std::string computer_screens_map;
         const Scene* computer_screens_scene = nullptr;
         double terminal_clock = 0;
@@ -17225,6 +17252,20 @@ int run(const Options& given, Display& kept, Run& state) {
                         }
                         terminal_shown.clear();
                     }
+                    // OpenBL's: a screen far from the player is left as it
+                    // is, its cursor lit and its saver where it was (each
+                    // new picture is a texture made; a keypad's cursor
+                    // blinks four times a second for nobody to see).
+                    const auto near = [&](sim::EntityId id, float reach) {
+                        const sim::Entity* e = world.entity(id);
+                        const sim::Player* p = world.player();
+                        if (!e || !p) {
+                            return true;
+                        }
+                        const formats::Vec3 at = e->position(), eye = p->eye();
+                        const float dx = at[0] - eye[0], dy = at[1] - eye[1], dz = at[2] - eye[2];
+                        return dx * dx + dy * dy + dz * dz < reach * reach;
+                    };
                     for (auto& [id, screen] : computer_screens) {
                         if (screen.keypad) {
                             // A keypad's screen (CPropKeypad 0x1021df90): its
@@ -17243,7 +17284,8 @@ int run(const Options& given, Display& kept, Run& state) {
                                 idle.restore(game::kept_terminal_state(world, id));
                                 return idle.display();
                             }();
-                            const bool cursor = std::fmod(terminal_clock, 2.0 * game::kTerminalBlink) < game::kTerminalBlink;
+                            const bool cursor = !near(id, kScreenBlinkReach) ||
+                                                std::fmod(terminal_clock, 2.0 * game::kTerminalBlink) < game::kTerminalBlink;
                             const std::string key = screen_key(display, cursor);
                             if (key != screen.shown) {
                                 screen.shown = key;
@@ -17265,7 +17307,7 @@ int run(const Options& given, Display& kept, Run& state) {
                             // Left, its last screen stays until the saver starts.
                             screen.next = terminal_clock + screen.start;
                             screen.painted = true;
-                        } else if (!screen.painted || terminal_clock >= screen.next) {
+                        } else if (!screen.painted || (terminal_clock >= screen.next && near(id, kScreenSaverReach))) {
                             // Idle: the saver's text somewhere else (0x1021a740).
                             std::uniform_real_distribution<float> unit(0.0f, 0.9999f);
                             const float u = unit(saver_rng), v = unit(saver_rng);

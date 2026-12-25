@@ -18,7 +18,12 @@ using Vec3 = std::array<float, 3>;
 using Quat = std::array<float, 4>;
 
 constexpr float kGravity = 800.0f;
+// A step is cut into substeps of 1/480 s, at most eight (so a sixtieth of a
+// second is eight, as it was when every step had eight; OpenBL's: a faster
+// frame takes fewer, where it took eight of a third the length, and each
+// substep traces every body's points).
 constexpr int kSubsteps = 8;
+constexpr float kSubstepRate = 480.0f;
 constexpr int kSettlePasses = 16; // Of every joint, as the ragdoll is made.
 constexpr float kRadians = 0.017453292f;
 constexpr float kInchesPerMetre = 39.37f;
@@ -447,13 +452,14 @@ void Ragdoll::collide(const sim::World& world, Body& b, sim::EntityId ignore) {
     }
 }
 
-void Ragdoll::step(const sim::World& world, float dt, sim::EntityId ignore) {
-    if (asleep_ || dt <= 0) {
+void Ragdoll::step(sim::World& world, float dt, sim::EntityId ignore) {
+    if (asleep_ || dt <= 0 || bodies_.empty()) {
         return;
     }
     dt = std::min(dt, 1.0f / 20.0f);
-    const float h = dt / kSubsteps;
-    for (int s = 0; s < kSubsteps; ++s) {
+    const int substeps = std::clamp(static_cast<int>(std::ceil(dt * kSubstepRate - 1e-3f)), 1, kSubsteps);
+    const float h = dt / static_cast<float>(substeps);
+    for (int s = 0; s < substeps; ++s) {
         for (Body& b : bodies_) {
             b.x_prev = b.x;
             b.q_prev = b.q;
@@ -467,7 +473,8 @@ void Ragdoll::step(const sim::World& world, float dt, sim::EntityId ignore) {
         float held_mass = 0;
         if (held_) {
             Body& b = bodies_[held_->body];
-            pin = add(held_->from, scale(sub(held_->to, held_->from), static_cast<float>(s + 1) / kSubsteps));
+            pin = add(held_->from,
+                      scale(sub(held_->to, held_->from), static_cast<float>(s + 1) / static_cast<float>(substeps)));
             b.x = add(pin, rotate(b.q, b.com));
             held_mass = std::exchange(b.inv_mass, 0.0f);
         }
@@ -481,11 +488,32 @@ void Ragdoll::step(const sim::World& world, float dt, sim::EntityId ignore) {
             b.inv_mass = held_mass;
             b.x = add(pin, rotate(b.q, b.com));
         }
+        // Only the brushes and props near where its points went this
+        // substep are traced against (World::focus_traces, as the props'
+        // bodies do): the same answers, for a fraction of the looking.
+        // (The box is wider than the points by what one point's way out
+        // of a surface may move the body's others before their turn.)
+        {
+            Vec3 lo = bodies_.front().x, hi = lo;
+            for (const Body& b : bodies_) {
+                for (const Vec3& local : b.points) {
+                    for (const Vec3& p : {add(b.x, rotate(b.q, local)), add(b.x_prev, rotate(b.q_prev, local))}) {
+                        for (std::size_t k = 0; k < 3; ++k) {
+                            lo[k] = std::min(lo[k], p[k]);
+                            hi[k] = std::max(hi[k], p[k]);
+                        }
+                    }
+                }
+            }
+            constexpr float kPad = 8.0f;
+            world.focus_traces({lo[0] - kPad, lo[1] - kPad, lo[2] - kPad}, {hi[0] + kPad, hi[1] + kPad, hi[2] + kPad});
+        }
         for (std::size_t i = 0; i < bodies_.size(); ++i) {
             if (!held_ || held_->body != i) {
                 collide(world, bodies_[i], ignore);
             }
         }
+        world.unfocus_traces();
         for (Body& b : bodies_) {
             b.v = scale(sub(b.x, b.x_prev), 1.0f / h);
             b.w = scale(rotation_vector(mul(b.q, conj(b.q_prev))), 1.0f / h);

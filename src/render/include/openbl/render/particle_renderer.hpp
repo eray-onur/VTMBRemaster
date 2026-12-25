@@ -181,7 +181,7 @@ private:
     std::unique_ptr<rhi::Sampler> sampler_;
     std::unique_ptr<rhi::Buffer> corners_;
     std::unique_ptr<rhi::Buffer> indices_;
-    std::unique_ptr<rhi::Texture> white_; // Stand-in for missing sprites.
+    std::unique_ptr<rhi::Texture> white_; // Stand-in for a missing normal map, and a refracting particle's missing sprite.
     std::unordered_map<std::string, std::unique_ptr<rhi::Texture>> sprites_; // Lowercase name; null = missing.
     std::unordered_map<const std::string*, const rhi::Texture*> sprite_by_definition_; // Resolved once per definition.
     std::unordered_map<const rhi::Texture*, std::unique_ptr<rhi::BindGroup>> bind_groups_;

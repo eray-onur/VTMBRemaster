@@ -426,7 +426,11 @@ const rhi::Texture* ParticleRenderer::sprite(const std::string& name, bool norma
         stats_.missing_sprites += !tex;
         it = sprites_.emplace(key, std::move(tex)).first;
     }
-    const rhi::Texture* resolved = it->second ? it->second.get() : white_.get();
+    // A sprite whose picture is missing is no sprite (null): the engine's
+    // loader gives none (engine.dll 0x200cc0f0), and a particle without one
+    // is left out of what is drawn (0x200cefa8). A missing normal map keeps
+    // the flat stand-in.
+    const rhi::Texture* resolved = it->second ? it->second.get() : normal ? white_.get() : nullptr;
     sprite_by_definition_.emplace(&name, resolved);
     return resolved;
 }
@@ -659,6 +663,13 @@ void ParticleRenderer::draw_quads(rhi::CommandList& cmd, std::uint32_t index, co
             continue;
         }
         const rhi::Texture* tex = sprite(*quads[start].sprite);
+        if (!tex && !behind) {
+            ++start; // Its picture is missing: not drawn, as in the original.
+            continue;
+        }
+        if (!tex) {
+            tex = white_.get(); // A refracting one's (the engine has a sprite of its own for these).
+        }
         const rhi::Texture* bumps = behind ? sprite(*quads[start].normal_map, true) : nullptr;
         std::size_t end = start;
         data_.clear();
@@ -666,7 +677,11 @@ void ParticleRenderer::draw_quads(rhi::CommandList& cmd, std::uint32_t index, co
         // (the rain's 5 x 25 droplet is a thin streak, as in the original).
         const float tw = static_cast<float>(tex->desc().width), th = static_cast<float>(tex->desc().height);
         const float aspect_w = tw < th ? tw / th : 1.0f, aspect_h = th < tw ? th / tw : 1.0f;
-        while (end < quads.size() && end - start < kMaxPerDraw && mine(quads[end]) && sprite(*quads[end].sprite) == tex &&
+        const auto picture = [&](const particles::ParticleQuad& q) {
+            const rhi::Texture* t = sprite(*q.sprite);
+            return t || !behind ? t : white_.get();
+        };
+        while (end < quads.size() && end - start < kMaxPerDraw && mine(quads[end]) && picture(quads[end]) == tex &&
                (!behind || sprite(*quads[end].normal_map, true) == bumps)) {
             const auto& q = quads[end];
             // Orientation: 0 facing the camera, 1 along the motion, 2 flat on a surface.
