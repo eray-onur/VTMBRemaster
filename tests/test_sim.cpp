@@ -1866,6 +1866,44 @@ TEST_CASE("Locks integration: use again stops the attempt; OnUseEnd as it ends; 
     CHECK(fired["ended"] == 3);
 }
 
+TEST_CASE("Locks: a door that opens unlocks the knobs on both its sides") {
+    for (const bool by_map : {false, true}) {
+        CAPTURE(by_map);
+        formats::BspFile bsp = map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "0 0 0" }
+{ "classname" "func_door_rotating" "targetname" "door" "model" "*1" "spawnflags" "256" }
+{ "classname" "prop_doorknob" "targetname" "near" "parentname" "door" "origin" "10 0 40" "difficulty" "3" }
+{ "classname" "prop_doorknob" "targetname" "far" "parentname" "door" "origin" "90 0 40" "difficulty" "5" }
+{ "classname" "prop_doorknob" "targetname" "other" "origin" "50 0 40" "difficulty" "5" }
+)");
+        bsp.models.resize(2);
+        bsp.models[1].maxs = {8, 64, 100};
+        World world(bsp);
+        world.start();
+        Player& player = world.spawn_player();
+        const auto locked = [&](std::string_view name) { return world.entity(named(world, name))->is_locked(world); };
+        const EntityId door = named(world, "door");
+        REQUIRE(locked("near"));
+        REQUIRE(locked("far"));
+        if (by_map) {
+            world.fire_input(door, "Open", "", kNoEntity, kNoEntity);
+        } else {
+            // Unlocked, as a pick leaves it: the far side stays locked until
+            // the door is opened.
+            world.fire_input(named(world, "near"), "Unlock", "", kNoEntity, kNoEntity);
+            CHECK(locked("far"));
+            CHECK(world.entity(named(world, "near"))->use(world, player.id()));
+        }
+        CHECK_FALSE(locked("near"));
+        CHECK_FALSE(locked("far"));
+        CHECK(locked("other")); // Not the door's.
+        // A map can lock one again.
+        world.fire_input(named(world, "far"), "Lock", "", kNoEntity, kNoEntity);
+        CHECK(locked("far"));
+    }
+}
+
 TEST_CASE("Locks integration: picking the tutorial's office door puts the player in front of its knob") {
     const auto dir = test::game_dir();
     if (!dir) {

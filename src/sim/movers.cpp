@@ -245,20 +245,25 @@ public:
     }
 
 protected:
+    // Its knobs: the first two parented to it (0x100ee630).
+    std::array<Entity*, 2> knobs_of(World& world) const {
+        std::array<Entity*, 2> knobs{};
+        std::size_t count = 0;
+        for (EntityId e = 0; e < world.entity_count() && count < knobs.size(); ++e) {
+            Entity* k = world.entity(e);
+            if (k && !k->removed() && k->parent() == id() && k->classname().starts_with("prop_doorknob")) {
+                knobs[count++] = k;
+            }
+        }
+        return knobs;
+    }
     // Its knob that answers for `activator` (none for nobody).
     const Entity* knob_for(const World& world, EntityId activator) const {
         if (activator == kNoEntity) {
             return nullptr;
         }
-        const Entity* knobs[2] = {};
-        int count = 0;
-        for (EntityId e = 0; e < world.entity_count() && count < 2; ++e) {
-            const Entity* k = const_cast<World&>(world).entity(e);
-            if (k && !k->removed() && k->parent() == id() && k->classname().starts_with("prop_doorknob")) {
-                knobs[count++] = k;
-            }
-        }
-        if (count < 2) {
+        const std::array<Entity*, 2> knobs = knobs_of(const_cast<World&>(world));
+        if (!knobs[1]) {
             return knobs[0];
         }
         formats::Vec3 from{};
@@ -327,6 +332,16 @@ protected:
         }
         target_ = target;
         activator_ = activator;
+        if (target == 1.0) {
+            // As it sets off open, whoever opens it, both its knobs unlock
+            // (CRotDoor::DoorGoUp, 0x100f31d2, and CBaseDoor's, 0x100f075f:
+            // 0x100ee810): picked from one side, it is open from the other.
+            for (Entity* knob : knobs_of(world)) {
+                if (knob) {
+                    knob->input(world, "Unlock", "", activator, id());
+                }
+            }
+        }
         started(world, target == 1.0);
         // The linked door: the first entity of that targetname
         // (FindEntityByName, 0x100ef9ce, kept as one handle), never a
