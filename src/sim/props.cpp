@@ -361,6 +361,15 @@ public:
             }
             return true;
         }
+        // FadeOutKill (0x1018f890, 0x1018f9f0), CBreakableProp's too: drawn
+        // whole until the delay given is over, then fading out over one to
+        // two seconds (RandomFloat(1, 2)), then removed.
+        if (iequals(name, "FadeOutKill")) {
+            const double seconds = std::uniform_real_distribution<double>(1.0, 2.0)(world.sound_rng());
+            fade_ = Fade{world.time() + std::max(std::atof(std::string(parameter).c_str()), 0.0), seconds};
+            wait_for_fade();
+            return true;
+        }
         if (!iequals(name, "SetAnimation")) {
             return false;
         }
@@ -369,7 +378,17 @@ public:
         }
         return true;
     }
+    float alpha(double time) const override {
+        if (!fade_ || time < fade_->start) {
+            return 1.0f;
+        }
+        return std::clamp(1.0f - static_cast<float>((time - fade_->start) / fade_->seconds), 0.0f, 1.0f);
+    }
     void think(World& world) override {
+        if (fade_ && world.time() >= fade_->start + fade_->seconds) {
+            world.remove(id()); // Faded out (CBreakablePropFadeOut, 0x1018fa70).
+            return;
+        }
         if (std::exchange(breaking_, false)) {
             break_apart(world, breaker_);
         } else if (std::exchange(starting_, false)) {
@@ -377,6 +396,7 @@ public:
         } else if (std::exchange(playing_, false)) {
             fire_output(world, "OnAnimationDone", id());
         }
+        wait_for_fade();
     }
     // An original save's sequence (m_nSequence, the model's index; left out
     // for the first) and how far through it (m_flCycle, 0 to 1): what an
@@ -421,6 +441,10 @@ public:
         if (breaking_) {
             formats::add_number(out, "breaker", breaker_);
         }
+        if (fade_) {
+            formats::add_number(out, "fade_start", fade_->start);
+            formats::add_number(out, "fade_seconds", fade_->seconds);
+        }
     }
     void load_state(World& world, const formats::KvNode& in) override {
         Entity::load_state(world, in);
@@ -432,10 +456,25 @@ public:
         }
         breaking_ = in.find("breaker") != nullptr;
         breaker_ = breaking_ ? static_cast<EntityId>(formats::number_of(in, "breaker")) : kNoEntity;
+        fade_.reset();
+        if (in.find("fade_start")) {
+            fade_ = Fade{formats::number_of(in, "fade_start"), formats::number_of(in, "fade_seconds", 1.0)};
+        }
     }
 
 private:
     enum class Takes { No = 0, EventsOnly = 1, Yes = 2 }; // m_takedamage.
+    struct Fade {
+        double start = 0;   // When it begins to fade.
+        double seconds = 1; // Over how long.
+    };
+
+    // The fade's end is thought of, whatever else the prop waits for.
+    void wait_for_fade() {
+        if (fade_ && !removed() && (!next_think() || *next_think() > fade_->start + fade_->seconds)) {
+            set_next_think(fade_->start + fade_->seconds);
+        }
+    }
 
     // Event_Killed (0x1018f580): it takes no more damage, and breaks at its
     // next think, 0.001 s on (CBreakablePropBreakThink).
@@ -471,8 +510,10 @@ private:
         starting_ = false;
         playing_ = !loops;
         set_next_think(playing_ ? std::optional(world.time() + played_after(seconds)) : std::nullopt);
+        wait_for_fade();
     }
 
+    std::optional<Fade> fade_; // FadeOutKill's.
     bool starting_ = false; // Its LoopSequence is about to start.
     bool playing_ = false;  // A sequence that ends plays: OnAnimationDone at its end.
     int health_ = 0;
@@ -1844,6 +1885,10 @@ public:
         } else if (iequals(name, "FlingNow")) {
             end_shake(world);
             fling(world);
+        } else if (iequals(name, "Break")) {
+            // CBreakableProp's input (0x1018f720) calls the class's Break,
+            // here its own (0x10214010): nothing without health.
+            request_break(world, activator);
         } else {
             return Entity::input(world, name, parameter, activator, caller);
         }

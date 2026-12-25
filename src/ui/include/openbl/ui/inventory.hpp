@@ -48,7 +48,8 @@ public:
     // `restrict_flags`: StartBarter's second argument (game::buys).
     void open_shop(const formats::Vendor& vendor, int stage, int vendor_state, sim::World& world,
                    sim::EntityId npc = sim::kNoEntity, int restrict_flags = 0);
-    void close_shop() { shop_.reset(); }
+    // Closing tells the vendor: its OnBarterClose (docs/UI.md, barter).
+    void close_shop();
     bool shopping() const { return shop_.has_value(); }
     // Looting a container (sim::Entity::contents); `world` outlives it.
     void open_loot(sim::World& world, sim::EntityId container);

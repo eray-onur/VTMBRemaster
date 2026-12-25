@@ -1567,6 +1567,28 @@ TEST_CASE("Haunted props integration: the Ocean House's ghost shakes, flings at 
     CHECK(broke);
 }
 
+TEST_CASE("Haunted props integration: the Break input breaks one with health, and leaves one without") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sm_oceanhouse_2");
+    World& w = session.world();
+    w.advance(0.1);
+    // CBreakableProp's input (vampire.dll 0x1018f720) calls the class's own
+    // Break (0x10214010): haunted_vase_1_1 has health 1, goldplat1 none.
+    const EntityId vase = w.find("haunted_vase_1_1").front();
+    const EntityId plate = w.find("goldplat1").front();
+    REQUIRE(w.fire_input(vase, "Break", "", kNoEntity, kNoEntity));
+    REQUIRE(w.fire_input(plate, "Break", "", kNoEntity, kNoEntity));
+    w.advance(0.1);
+    CHECK(w.entity(vase)->removed());
+    CHECK_FALSE(w.entity(plate)->removed());
+}
+
 TEST_CASE("Haunted props integration: the boiler room's breaker pops the rivets and lets the steam out") {
     const auto dir = test::game_dir();
     if (!dir) {

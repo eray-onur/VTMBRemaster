@@ -15,6 +15,8 @@
 // traceback when it raises). No "Unknown command" is printed.
 
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <memory>
@@ -102,6 +104,11 @@ public:
     void print(std::string_view text, Tone tone = Tone::Normal);
     // A developer message: printed only while the cvar developer is set (Con_DPrintf).
     void dprint(std::string_view text);
+    // -condebug (engine.dll 0x2003ef10, Con_Printf's 0x2003f308): what is
+    // printed is also added to the end of `file` (the original's
+    // logs/console.log), from now on; the lines it holds already go first.
+    // False if the file cannot be written.
+    bool log_to(const std::filesystem::path& file);
     void clear();
     // The lines so far (the last one possibly not yet ended), oldest first.
     std::vector<Line> lines() const;
@@ -156,6 +163,7 @@ private:
     std::vector<std::string> history_;
 
     mutable std::mutex output_mutex_;
+    std::ofstream log_; // -condebug's file.
     std::vector<Line> lines_;
     bool line_open_ = false; // The last line has no line break yet.
     std::uint64_t revision_ = 0;

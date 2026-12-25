@@ -405,6 +405,10 @@ TEST_CASE("Python host: scripts remodel, move and turn entities") {
     CHECK(host.eval("'%.1f %.1f %.1f' % Find('bomb_prop').GetOrigin()") == "5.0 5.0 5.0");
     CHECK(host.eval("'%.1f %.1f %.1f' % Find('bomb_prop').GetAngles()") == "10.0 0.0 0.0");
 
+    // GetCenter: the middle of an NPC's hull (72 high), not its feet.
+    CHECK(host.eval("'%.1f %.1f %.1f' % Find('sire').GetOrigin()") == "10.0 0.0 0.0");
+    CHECK(host.eval("'%.1f %.1f %.1f' % Find('sire').GetCenter()") == "10.0 0.0 36.0");
+
     // An input beside a keyvalue spelled as it is but for its capital
     // (env_shake's amplitude and Amplitude; 0x10195940).
     CHECK(host.eval("Find('quake').amplitude") == "1");

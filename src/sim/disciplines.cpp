@@ -305,7 +305,7 @@ void added_discipline_event(World& world, const Player& player, std::string_view
         return;
     }
     const std::string key = ended ? "OnDeactivate" : "OnActivate";
-    for (const EntityId e : world.find_by_class("events_player")) {
+    for (const EntityId e : world.player_events()) {
         world.entity(e)->fire_output(world, key + def->internal_name, player.id(), std::to_string(level));
     }
     std::string statement(formats::vdata_field(def->fields, key));

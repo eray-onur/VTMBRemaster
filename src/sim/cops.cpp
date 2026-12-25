@@ -53,13 +53,14 @@ void CopResponse::witnessed(World& world, int level, EntityId npc, const formats
 void CopResponse::respond(World& world, int level, EntityId npc, const formats::Vec3& where) {
     const double now = world.time();
     // The grace: the first act's cops, then only what a higher level adds.
-    int cops = 0;
+    int cops = 0, all = 0;
     if (now > grace_until_) {
-        cops = cops_for(level);
+        all = cops = cops_for(level);
         grace_level_ = level;
         grace_until_ = now + kGraceSeconds;
     } else if (level > grace_level_) {
-        cops = cops_for(level) - cops_for(grace_level_);
+        all = cops_for(level);
+        cops = all - cops_for(grace_level_);
         grace_level_ = level;
         grace_until_ = now + kGraceSeconds;
     }
@@ -75,6 +76,9 @@ void CopResponse::respond(World& world, int level, EntityId npc, const formats::
             }
             fire(world, "OnCopsOutside", std::to_string(grace));
         }
+        // They wait outside: the landmark the player leaves by spawns their
+        // cars (0x1017efe7; World::arrive).
+        outside_ = std::max(outside_, all);
         return;
     }
     // The CopGenerator makes them (the original's CopGenerator: "Could not
@@ -91,6 +95,15 @@ void CopResponse::respond(World& world, int level, EntityId npc, const formats::
         }
     }
     (void)npc;
+}
+
+void CopResponse::arrived(World& world, double alert_left) {
+    coming_ = false;
+    outside_ = 0;
+    if (alert_left >= 0 && !alert_ && pursuing_ == 0) {
+        alert_ = true;
+        alert_until_ = world.time() + alert_left;
+    }
 }
 
 void CopResponse::advance(World& world) {

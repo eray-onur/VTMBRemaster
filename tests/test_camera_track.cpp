@@ -148,6 +148,60 @@ TEST_CASE("Camera tracks: a position and a target track, their outputs, the rest
     CHECK_FALSE(s.world->camera_plays(s.id("Cam_1"), false));
 }
 
+TEST_CASE("Camera tracks: camera_kill removes the tracks and the map's cameras, and the view is the player's") {
+    // As Prelude I's funeral is left: a first shot whose last key starts the
+    // next, a restore sent to the track that does not play yet, and
+    // camera_kill.
+    constexpr std::string_view kMap = R"MAP(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "0 0 0" }
+{ "classname" "camera_track" "targetname" "opening" "NextKey" "opening_2" "TimeControl" "1" "MoveTime" "20" "Corner" "1"
+  "RateIn" "1" "RateOut" "1" "FocalLength" "28.2" "HoldAtEnd" "1" "origin" "0 0 300" }
+{ "classname" "camera_keyframe" "targetname" "opening_2" "TimeControl" "1" "MoveTime" "1" "Corner" "1" "RateIn" "1"
+  "RateOut" "1" "FocalLength" "28.2" "origin" "0 100 300" "OnReachedKeyframe" "scene,PlayAsCameraPosition,,6,-1" }
+{ "classname" "camera_track" "targetname" "scene" "TimeControl" "1" "MoveTime" "1" "Corner" "1" "RateIn" "1"
+  "RateOut" "1" "FocalLength" "28.2" "HoldAtEnd" "1" "origin" "50 0 100" }
+{ "classname" "camera_track" "targetname" "focus" "TimeControl" "1" "MoveTime" "1" "Corner" "1" "RateIn" "1"
+  "RateOut" "1" "FocalLength" "28.2" "HoldAtEnd" "1" "origin" "0 300 0" }
+{ "classname" "camera_cinematic" "targetname" "cam" "shotname" "vdata/CameraShots/NPCFollow.txt" "origin" "0 0 0" }
+{ "classname" "camera_cinematic" "targetname" "idle" "shotname" "vdata/CameraShots/Once.txt" "origin" "0 0 0" }
+)MAP";
+    Stage s(kMap);
+    sim::Player& player = s.world->spawn_player();
+    s.send("opening", "PlayAsCameraPosition");
+    s.send("focus", "PlayAsCameraTarget");
+    s.to(5.0);
+    s.send("scene", "RestoreCameraToPlayerControl"); // Not the track that has the view: nothing.
+    REQUIRE(s.world->camera_override());
+    CHECK(s.world->camera_plays(s.id("opening"), false));
+    s.send("cam", "StartShot");
+    REQUIRE(s.world->cinematic_shot());
+    CHECK(player.immobile);
+
+    s.world->kill_cameras();
+    CHECK_FALSE(s.world->camera_override());
+    CHECK_FALSE(s.world->cinematic_shot());
+    CHECK_FALSE(player.immobile);
+    CHECK(s.world->find_by_class("camera_track").empty());
+    CHECK(s.world->find_by_class("camera_cinematic").empty());
+    CHECK(s.world->find_by_class("camera_keyframe").size() == 1); // The keys stay.
+    // The dead track comes to no key, so nothing starts the next shot.
+    s.to(60.0);
+    CHECK_FALSE(s.world->camera_override());
+
+    // A track removed by itself has its role no more; the other keeps the view.
+    Stage t(kShot);
+    t.send("Cam_1", "PlayAsCameraPosition");
+    t.send("Cam_Tar_1", "PlayAsCameraTarget");
+    t.send("Cam_1", "Kill");
+    const auto view = t.world->camera_override();
+    REQUIRE(view);
+    CHECK_FALSE(view->position);
+    CHECK(view->target);
+    t.send("Cam_Tar_1", "Kill");
+    CHECK_FALSE(t.world->camera_override());
+}
+
 TEST_CASE("Camera tracks: speeds, cuts, a chain's end, coming from the player's view; saved and loaded") {
     Stage s(R"MAP(
 { "classname" "worldspawn" }

@@ -125,6 +125,32 @@ TEST_CASE("Eye gaze: glances every 5 to 8 seconds, held 0.15 to 0.25 s") {
 }
 
 // vampire.dll's random look (0x1026ba90): who an idle NPC's eyes settle on.
+TEST_CASE("Eye gaze: a map's look holds the eyes on its point, and ahead while the point is out of the cone") {
+    const formats::Vec3 eyes{0, 0, 64}, ahead{1, 0, 0};
+    game::EyeGaze gaze(5);
+    gaze.set_disposition(neutral());
+    const std::vector<game::LookCandidate> about{game::LookCandidate{2, {200, 0, 64}, {200, 0, 0}}};
+    game::Look look;
+    look.candidates = about;
+    look.self = 1;
+    // There at once: no easing, and nobody about is looked at meanwhile
+    // (vampire.dll 0x10325670 in place of the NPC's own eye update).
+    look.scripted = formats::Vec3{100, 30, 50};
+    auto at = gaze.update(0.0f, 0.0f, eyes, ahead, look);
+    CHECK(at == formats::Vec3{100, 30, 50});
+    CHECK(gaze.looking_at() == sim::kNoEntity);
+    // Behind it: 300 units ahead (0x10325da0).
+    look.scripted = formats::Vec3{-100, 0, 64};
+    at = gaze.update(0.03f, 0.03f, eyes, ahead, look);
+    CHECK(at == formats::Vec3{300, 0, 64});
+    // Let go, its own looks again.
+    look.scripted.reset();
+    for (int i = 2; i <= 40 && gaze.looking_at() != 2; ++i) {
+        gaze.update(static_cast<float>(i) * 0.03f, 0.03f, eyes, ahead, look);
+    }
+    CHECK(gaze.looking_at() == 2);
+}
+
 TEST_CASE("Eye gaze: an idle NPC looks at whoever is nearest ahead of it") {
     const formats::Vec3 eyes{0, 0, 64}, ahead{1, 0, 0}, origin{0, 0, 0};
     const auto someone = [](sim::EntityId id, float x, float y) {

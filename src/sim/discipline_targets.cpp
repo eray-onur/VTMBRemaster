@@ -348,7 +348,7 @@ UseOutcome DisciplineHits::use(World& world, Player& player, const formats::Disc
         for (const char* discipline : {"Animalism", "Dementation", "Dominate", "Thaumaturgy"}) {
             if (formats::iequals(power.discipline, discipline)) {
                 const std::string output = "OnActivate" + std::string(discipline) + "Lvl" + std::to_string(power.level);
-                for (const EntityId e : world.find_by_class("events_player")) {
+                for (const EntityId e : world.player_events()) {
                     world.entity(e)->fire_output(world, output, player.id());
                 }
             }

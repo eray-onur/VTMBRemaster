@@ -282,6 +282,22 @@ PyObject* entity_GetCenter(PyObject* self, PyObject* args) {
             return vector3(c);
         }
     }
+    // WorldSpaceCenter (vt+0x300, which GetCenter returns: vampire.dll
+    // 0x10197280): an NPC's, the middle of the hull it moves with; any other
+    // model's, of its box as posed. (Until 2026-12-25 their origins: what a
+    // script made at an NPC's centre lay at its feet.)
+    if (dynamic_cast<const sim::Npc*>(e) || g_host->world->character(e->id())) {
+        const sim::NpcHull hull = sim::npc_hull(*e);
+        formats::Vec3 o = current_origin(*e);
+        for (std::size_t k = 0; k < 3; ++k) {
+            o[k] += (hull.mins[k] + hull.maxs[k]) * 0.5f;
+        }
+        return vector3(o);
+    }
+    if (const auto box = g_host->world->entity_box(e->id())) {
+        return vector3({(box->first[0] + box->second[0]) * 0.5f, (box->first[1] + box->second[1]) * 0.5f,
+                        (box->first[2] + box->second[2]) * 0.5f});
+    }
     return vector3(current_origin(*e));
 }
 

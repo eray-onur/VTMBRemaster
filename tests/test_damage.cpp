@@ -612,3 +612,75 @@ TEST_CASE("Damage: a Dmg naming a stat adds the attacker's value of it to a blow
     CHECK(f.dice_stat.empty());
     CHECK(blow_dice(&me, f) == 2);
 }
+
+TEST_CASE("Damage integration: HurtNow, a second's worth at once from an enabled trigger_hurt, one strike from a disabled one") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const auto stay = [](World& world, Player& player, double seconds) {
+        for (int i = 0; i < static_cast<int>(seconds * 60); ++i) {
+            world.advance(1.0 / 60.0);
+            player.move(world, {}, 1.0f / 60.0f);
+        }
+    };
+    {
+        // The tutorial's fire (5 a second, enabled): HurtAllTouchers(1.0)
+        // (vampire.dll 0x101c6670, 0x101c6550).
+        const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+        World world(bsp);
+        world.set_rules(&rules);
+        world.set_player_character(Character::from_template(rules, "Player_Brujah", 1));
+        world.start();
+        Player& player = world.spawn_player();
+        world.advance(0.1);
+        const Entity* fire = nullptr;
+        for (const EntityId id : world.find_by_class("trigger_hurt")) {
+            const Entity* e = world.entity(id);
+            if (e->number("damage") == 5 && dynamic_cast<const Trigger*>(e)->active()) {
+                fire = e;
+            }
+        }
+        REQUIRE(fire);
+        REQUIRE(player.teleport(world, floor_centre(bsp, *fire)));
+        stay(world, player, 1.0);
+        const Character& c = *player.character();
+        REQUIRE(c.current("Health") == 15);
+        REQUIRE(world.fire_input(fire->id(), "HurtNow", "", kNoEntity, kNoEntity));
+        CHECK(c.current("Health") == 20);
+    }
+    {
+        // The Fu lab's lightning (strike_hurt: 2 a second, starts disabled):
+        // enabled, a tenth of a second later three seconds' worth to those
+        // inside, and disabled again (the think at 0x101c63d0).
+        const auto bsp = formats::parse_bsp(*fs.read("maps/ch_fulab_1.bsp"));
+        World world(bsp);
+        world.set_rules(&rules);
+        world.set_player_character(Character::from_template(rules, "Player_Brujah", 1));
+        world.start();
+        Player& player = world.spawn_player();
+        world.advance(0.1);
+        const auto ids = world.find_by_name("strike_hurt");
+        REQUIRE(ids.size() == 1);
+        const Trigger* strike = dynamic_cast<const Trigger*>(world.entity(ids.front()));
+        REQUIRE(strike);
+        CHECK_FALSE(strike->active());
+        REQUIRE(player.teleport(world, floor_centre(bsp, *strike)));
+        const Character& c = *player.character();
+        stay(world, player, 1.0);
+        const int before = c.current("Health");
+        REQUIRE(world.fire_input(strike->id(), "HurtNow", "", kNoEntity, kNoEntity));
+        CHECK(strike->active());
+        stay(world, player, 0.05);
+        CHECK(c.current("Health") == before); // Entering it does not hurt: the strike does.
+        stay(world, player, 0.2);
+        const int struck = c.current("Health");
+        MESSAGE("the strike: " << struck - before << " damage");
+        CHECK(struck > before);
+        CHECK_FALSE(strike->active());
+        stay(world, player, 3.5);
+        CHECK(c.current("Health") <= struck);
+    }
+}

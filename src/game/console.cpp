@@ -283,8 +283,30 @@ void Console::print_cvar(const Entry& e) {
     print("\"" + e.name + "\" = \"" + (e.get ? e.get() : e.value) + "\"\n");
 }
 
+bool Console::log_to(const std::filesystem::path& file) {
+    std::lock_guard lock(output_mutex_);
+    std::error_code ec;
+    std::filesystem::create_directories(file.parent_path(), ec);
+    log_.open(file, std::ios::binary | std::ios::app);
+    if (!log_) {
+        return false;
+    }
+    for (std::size_t i = 0; i < lines_.size(); ++i) {
+        log_ << lines_[i].text;
+        if (i + 1 < lines_.size() || !line_open_) {
+            log_ << '\n';
+        }
+    }
+    log_.flush();
+    return true;
+}
+
 void Console::print(std::string_view text, Tone tone) {
     std::lock_guard lock(output_mutex_);
+    if (log_.is_open()) {
+        log_ << text;
+        log_.flush();
+    }
     std::size_t start = 0;
     while (start <= text.size()) {
         const std::size_t end = text.find('\n', start);

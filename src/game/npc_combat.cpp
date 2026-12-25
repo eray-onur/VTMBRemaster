@@ -1520,6 +1520,14 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 f.stood = at;
                 f.moved_at = time;
                 log_.push_back(name_of(*e) + " loses sight of " + foe_name);
+                // GatherEnemyConditions (0x10270c15), once for a sight had:
+                // OnLostPlayerLOS for the player, OnLostEnemyLOS for any.
+                if (sim::Entity* self = world.entity(id)) {
+                    if (foe.player) {
+                        self->fire_output(world, "OnLostPlayerLOS", id);
+                    }
+                    self->fire_output(world, "OnLostEnemyLOS", id);
+                }
                 // A gunman chooses what it does then (npc_occluded.cpp); a
                 // fighter hand to hand runs to where it last knew them
                 // (CNPC_VHuman's melee choice, 0x102b6fe0 from 0x10385e40:
@@ -1568,6 +1576,11 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 f.gave_up_at = world.time();
                 f.cover = {};
                 log_.push_back(name_of(*e) + " gives up the hunt");
+                // The enemy gone from its mind (0x1027a0bf): OnLostPlayer if
+                // it was the player, else OnLostEnemy.
+                if (sim::Entity* self = world.entity(id)) {
+                    self->fire_output(world, foe.player ? "OnLostPlayer" : "OnLostEnemy", id);
+                }
                 f.brain.dodge_due = f.brain.block_due = false; // (Its idle schedule clears them.)
                 if (!foe.player) {
                     // An NPC forgotten: the next choice finds another, or it stops.

@@ -1377,3 +1377,42 @@ TEST_CASE("Props integration: sm_oceanhouse_2's vent cover breaks when the playe
     CHECK(thrown[0].model == "models/gibs/metalgibs.mdl");
     CHECK(thrown[0].flags == 2);
 }
+
+TEST_CASE("Triggers integration: the Society's light beam, turned on its own men, lets the player through") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("sp_soc_2");
+    sim::World& world = session.world();
+    session.advance(0.5);
+    sim::Player& player = *world.player();
+    const sim::EntityId beam = world.find_by_name("beam_1_trigger").front();
+    const sim::Entity& terminal = *world.entity(world.find_by_name("beam_1_terminal").front());
+    REQUIRE_FALSE(terminal.hidden());
+    // Its terminal's second choice (OnTrigger2): NPCs, not clients.
+    REQUIRE(world.fire_input(beam, "EnableFlagNPC", "", sim::kNoEntity, sim::kNoEntity));
+    REQUIRE(world.fire_input(beam, "DisableFlagClient", "", sim::kNoEntity, sim::kNoEntity));
+    CHECK(world.entity(beam)->spawnflags() == 2);
+    // A place to stand in the beam.
+    const sim::Entity& t = *world.entity(beam);
+    const auto index = static_cast<std::size_t>(std::atoi(std::string(t.value("model")).c_str() + 1));
+    const auto& m = world.bsp().models[index];
+    const formats::Vec3 o = t.origin();
+    const formats::Vec3 spot{o[0] + (m.mins[0] + m.maxs[0]) * 0.5f, o[1] + (m.mins[1] + m.maxs[1]) * 0.5f,
+                             o[2] + m.mins[2] + 2.0f};
+    const formats::Vec3 home = player.feet();
+    REQUIRE(player.teleport(world, spot));
+    session.advance(0.1);
+    CHECK_FALSE(terminal.hidden()); // The player crosses it.
+    REQUIRE(player.teleport(world, home));
+    session.advance(0.1);
+    // One of the Society's men does not: the alarm (the terminal goes dark).
+    const auto men = world.find_by_class("npc_VHumanCombatant");
+    REQUIRE_FALSE(men.empty());
+    world.entity(men.front())->place(world, spot, 0.0f);
+    session.advance(0.1);
+    CHECK(terminal.hidden());
+}

@@ -511,6 +511,7 @@ PropRenderer::~PropRenderer() = default;
 
 bool PropRenderer::add_entity_model(std::int32_t entity, const std::string& path, const formats::Vec3& origin,
                                     const formats::Vec3& angles, std::int32_t body) {
+    blocks_changed();
     if (!lighting_) {
         lighting_ = std::make_unique<PropLighting>(bsp_);
     }
@@ -528,6 +529,7 @@ bool PropRenderer::add_entity_model(std::int32_t entity, const std::string& path
 }
 
 bool PropRenderer::set_entity_model(std::int32_t entity, const std::string& path) {
+    blocks_changed();
     const std::string normalized = formats::normalize_game_path(path);
     bool changed = false;
     for (Instance& inst : instances_) {
@@ -954,6 +956,14 @@ std::size_t PropRenderer::build_shader_data(const PropDrawSettings& settings) {
     const auto* first = reinterpret_cast<const float*>(params.data());
     shader_data_.insert(shader_data_.end(), first, first + rows * kRowFloats);
 
+    Blocks& kept = blocks_[settings.skybox ? 1 : 0];
+    const std::size_t head = shader_data_.size();
+    if (kept.valid && kept.light_scale == settings.light_scale && kept.head == head &&
+        kept.index.size() == instances_.size()) {
+        shader_data_.insert(shader_data_.end(), kept.data.begin(), kept.data.end());
+        instance_blocks_ = kept.index;
+        return rows;
+    }
     instance_blocks_.assign(instances_.size(), UINT32_MAX);
     std::uint32_t blocks = 0;
     // A skinned instance's bones follow its block, as many blocks as they
@@ -985,7 +995,18 @@ std::size_t PropRenderer::build_shader_data(const PropDrawSettings& settings) {
             shader_data_.resize(shader_data_.size() + bone_blocks * kBlockFloats - inst.palette.size(), 0.0f);
         }
     }
+    kept.valid = true;
+    kept.light_scale = settings.light_scale;
+    kept.head = head;
+    kept.data.assign(shader_data_.begin() + static_cast<std::ptrdiff_t>(head), shader_data_.end());
+    kept.index = instance_blocks_;
     return rows;
+}
+
+void PropRenderer::blocks_changed() {
+    for (Blocks& b : blocks_) {
+        b.valid = false;
+    }
 }
 
 void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 16>& vp,
@@ -1197,6 +1218,7 @@ void PropRenderer::update_lods(const LodView& view) {
 }
 
 void PropRenderer::set_entity_states(const std::vector<EntityState>& states) {
+    blocks_changed();
     for (Instance& inst : instances_) {
         if (inst.entity < 0 || static_cast<std::size_t>(inst.entity) >= states.size()) {
             continue;
@@ -1206,6 +1228,7 @@ void PropRenderer::set_entity_states(const std::vector<EntityState>& states) {
 }
 
 std::vector<bool> PropRenderer::number_static_props(std::int32_t first) {
+    blocks_changed();
     std::vector<bool> drawn(bsp_.static_props.size(), false);
     for (Instance& inst : instances_) {
         if (inst.static_prop >= 0) {
@@ -1223,6 +1246,7 @@ void PropRenderer::set_entity_state(std::int32_t entity, const EntityState& stat
     if (entity == -1) {
         return; // The static props' number: none of them is moved.
     }
+    blocks_changed();
     for (Instance& inst : instances_) {
         if (inst.entity == entity) {
             apply_state(inst, state);
@@ -1308,6 +1332,7 @@ std::uint32_t PropRenderer::pose_steps(const std::string& path, const std::strin
 }
 
 void PropRenderer::set_entity_pose(std::int32_t entity, const std::string& sequence, float cycle) {
+    blocks_changed();
     if (entity_instances_.empty()) {
         for (std::size_t i = 0; i < instances_.size(); ++i) {
             if (instances_[i].entity >= 0) {
@@ -1595,6 +1620,7 @@ std::optional<PropRenderer::ScreenRect> PropRenderer::screen_rect(std::int32_t e
 }
 
 void PropRenderer::update_lighting(const std::array<float, LightStyles::kCount>& styles) {
+    blocks_changed();
     for (Instance& inst : instances_) {
         if (inst.styled) {
             inst.styled->update(styles, inst.lighting);

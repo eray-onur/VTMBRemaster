@@ -117,14 +117,18 @@ public:
             set_next_think(world.time() + 0.05);
             return;
         }
-        // The roll (0x10224fa0).
+        // The roll (0x10224fa0; CBaseVampireSkillEntity's, 0x1020b090):
+        // OnSkillAttemptCycle whatever comes of it, then OnSkillSuccess or
+        // OnSkillFail (its Success and Fail, 0x1020b270 and 0x1020b2f0; a
+        // botch, OnSkillBotch, needs dice, which no skill entity rolls).
+        fire_output(world, "OnSkillAttemptCycle", player->id());
         if (skill >= difficulty) {
             state_ = kOpen;
             fire_output(world, "OnSkillSuccess", player->id());
             world.criminal_act(1, -1, "LockPick"); // 0x1017e900
             world.infobar("Lockpicking_Skill_Success", 75);
         } else {
-            fire_output(world, "OnSkillAttemptCycle", player->id());
+            fire_output(world, "OnSkillFail", player->id());
             world.infobar("Lockpicking_Skill_Too_Low", 24, std::to_string(difficulty));
         }
         end_picking(world, true);

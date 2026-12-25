@@ -951,6 +951,17 @@ TEST_CASE("Melee integration: an NPC that loses sight of the player hunts where 
     // the player (docs/scripting/melee.md#the-second-weapon).
     world.entity(thug)->set_value("alternateequipment", "");
     world.fire_input(thug, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+    // What he tells the map of it (vampire.dll 0x10270c15, 0x1027a0bf).
+    std::map<std::string, int> told;
+    world.set_trace([&](const sim::TraceEntry& t) {
+        if (t.target.starts_with("probe_")) {
+            ++told[std::string(t.target.substr(6))];
+        }
+    });
+    for (const char* output : {"OnLostPlayerLOS", "OnLostEnemyLOS", "OnLostPlayer", "OnLostEnemy"}) {
+        world.fire_input(thug, "AddOutput", std::string(output) + " probe_" + output + ":Trigger::0:-1", sim::kNoEntity,
+                         sim::kNoEntity);
+    }
     const formats::Vec3 at = world.entity(thug)->position();
     float facing = -1;
     formats::Vec3 before{};
@@ -1004,6 +1015,11 @@ TEST_CASE("Melee integration: an NPC that loses sight of the player hunts where 
     CHECK(log.front().ends_with(" loses sight of the player"));
     CHECK(std::any_of(log.begin(), log.end(),
                       [](const std::string& line) { return line.ends_with(" sees the player again"); }));
+    // The sight lost: OnLostPlayerLOS and OnLostEnemyLOS, each time; the
+    // player is not given up yet.
+    CHECK(told["OnLostPlayerLOS"] >= 1);
+    CHECK(told["OnLostEnemyLOS"] == told["OnLostPlayerLOS"]);
+    CHECK(told["OnLostPlayer"] == 0);
     // Gone for good (far off, out of his sight, by the node graph): he hunts
     // where he last knew them and looks about there.
     const formats::Vec3 known = player.feet();
@@ -1041,6 +1057,10 @@ TEST_CASE("Melee integration: an NPC that loses sight of the player hunts where 
     log = combat.take_log();
     REQUIRE_FALSE(log.empty());
     CHECK(log.back().ends_with(" gives up the hunt"));
+    // Given up: OnLostPlayer, once, and not OnLostEnemy (that is for an NPC).
+    world.advance(0.1);
+    CHECK(told["OnLostPlayer"] == 1);
+    CHECK(told["OnLostEnemy"] == 0);
     // Back in his sight (before him where he stands now: he sees from
     // there, not from where the map put him), he fights again.
     {

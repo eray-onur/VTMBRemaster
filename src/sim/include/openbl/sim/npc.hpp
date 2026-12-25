@@ -124,9 +124,21 @@ public:
     // 0x101a916b, to letting it go, 0x1027d1c8). Its enemy, which the
     // original clears too, is the game's to forget. On the simulation
     // thread, outside the NPCs' updates.
-    void make_oblivious(World& world);
-    void make_not_oblivious(World& world);
+    // The power's hold is the task's (`by_task`), which tells the map: it
+    // fires OnIncapacitatedStart (StartTask, 0x102a72e3). OnIncapacitatedEnd
+    // is the task's with FALSE, which no schedule of the original's runs,
+    // so its maps never hear it; OpenBL fires it as the hold lets go
+    // (docs/ORIGINAL_ISSUES.md).
+    void make_oblivious(World& world, bool by_task = true);
+    void make_not_oblivious(World& world, bool by_task = true);
     bool oblivious() const { return oblivious_ > 0; }
+
+    // What a map has its eyes on (LookAtEntityEye, LookAtEntityCenter,
+    // LookAtEntityOrigin, LookAtEntityDefault; docs/ANIMATION.md#eyes): the
+    // entity, and 1 for its eyes, 3 for its origin, 0 for none (its own
+    // looks). The game aims the eyes (game::EyeGaze).
+    EntityId look_at() const { return look_at_; }
+    int look_at_mode() const { return look_at_mode_; }
 
     // Its follower boss (docs/scripting/followers.md): its follower_boss
     // key's name, resolved (resolve_follower_boss) when first asked after
@@ -293,6 +305,8 @@ private:
     ScriptState script_state_ = ScriptState::None;
     std::uint32_t script_epoch_ = 0;
     int oblivious_ = 0;
+    EntityId look_at_ = kNoEntity;
+    int look_at_mode_ = 0;
     std::vector<std::string> sold_goods_;
     std::optional<PatrolPath> patrol_;
     std::uint32_t patrol_epoch_ = 0;

@@ -898,6 +898,15 @@ TEST_CASE("View visibility: the eye's PVS and the frustum's sides") {
     CHECK(vis.box({0.9f, 0, 0}, {3, 1, 0}));       // Partly inside.
     CHECK_FALSE(vis.box({2, -1, 0}, {3, 1, 0}));   // Right of x = 1.
     CHECK_FALSE(vis.box({0, -3, 0}, {1, -1.5f, 0})); // Below y = -1.
+    // One plane more (a view clipped at a water surface): z >= 4 kept.
+    const std::array<float, 4> keep{0, 0, 1, -4};
+    vis.update({-5, 0, 0}, identity, &keep);
+    CHECK(vis.box({-0.5f, -0.5f, 5}, {0.5f, 0.5f, 6}));
+    CHECK(vis.box({-0.5f, -0.5f, 3}, {0.5f, 0.5f, 4.5f})); // Partly past it.
+    CHECK_FALSE(vis.box({-0.5f, -0.5f, 0}, {0.5f, 0.5f, 3.9f}));
+    CHECK_FALSE(vis.box({2, -1, 5}, {3, 1, 6})); // The sides as ever.
+    vis.update({-5, 0, 0}, identity); // And none again.
+    CHECK(vis.box({-0.5f, -0.5f, 0}, {0.5f, 0.5f, 3.9f}));
 
     bsp.leafs[0].contents = contents::Solid;
     vis.update({5, 0, 0}, identity); // In solid: everything.

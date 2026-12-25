@@ -29,8 +29,11 @@ public:
     // `eye`: the point whose PVS is used. `view_projection`: the view's
     // column-major clip matrix, whose left, right, bottom and top planes
     // bound what is visible. An eye outside the visibility data (in solid,
-    // or a map without any) sees every cluster.
-    void update(const Vec3& eye, const std::array<float, 16>& view_projection);
+    // or a map without any) sees every cluster. `keep`: one plane more, in
+    // the world (ax + by + cz + d >= 0 is kept): what a view clipped at a
+    // plane draws (a water surface's reflection or what lies past it).
+    void update(const Vec3& eye, const std::array<float, 16>& view_projection,
+                const std::array<float, 4>* keep = nullptr);
 
     bool sees_all_clusters() const { return all_; }
     // Whether an area is reachable from the eye's area (true when areas do not apply).
@@ -40,7 +43,8 @@ public:
     bool leaf(std::size_t leaf) const;
     // True if any of the leaves is in the PVS (and true for an empty list).
     bool any_leaf(std::span<const std::uint32_t> leaves) const;
-    // True if the box is at least partly inside the frustum's sides.
+    // True if the box is at least partly inside the frustum's sides (and
+    // on the kept side of update()'s plane).
     bool box(const Vec3& mins, const Vec3& maxs) const;
     // An object: its box in the frustum and one of its leaves in the PVS.
     bool object(std::span<const std::uint32_t> leaves, const Vec3& mins, const Vec3& maxs) const {
@@ -60,7 +64,8 @@ private:
     std::vector<std::vector<std::uint16_t>> cluster_areas_; // The areas of each cluster's leaves.
     std::vector<std::uint8_t> area_open_;                  // Per area: reachable from the eye.
     std::vector<std::uint8_t> cluster_reached_;            // Per cluster: in a reachable area.
-    std::array<std::array<float, 4>, 4> planes_{};
+    std::array<std::array<float, 4>, 5> planes_{}; // The sides, then update()'s plane.
+    std::size_t plane_count_ = 4;
 };
 
 } // namespace openbl::formats

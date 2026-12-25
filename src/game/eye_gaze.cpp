@@ -90,6 +90,18 @@ formats::Vec3 EyeGaze::update(float now, float dt, const formats::Vec3& eyes, co
         rate_ = d_.eye_turn_rate;
         fidget_time_ = now + random(d_.min_interval, d_.max_interval);
     }
+    // A map's look (CBaseCombatCharacter, vampire.dll 0x10325670, in place of
+    // the NPC's own eye update, 0x10324785): the point while it is within
+    // the cone, else 300 units ahead; no easing, no glances.
+    if (look.scripted) {
+        const formats::Vec3 point =
+            in_cone(eyes, forward, *look.scripted)
+                ? *look.scripted
+                : formats::Vec3{eyes[0] + 300.0f * forward[0], eyes[1] + 300.0f * forward[1],
+                                eyes[2] + 300.0f * forward[2]};
+        current_ = goal_ = point;
+        return point;
+    }
     // The glance, once the eyes have reached where they were going.
     const bool arrived = current_ && goal_ &&
                          std::max({std::abs((*current_)[0] - (*goal_)[0]), std::abs((*current_)[1] - (*goal_)[1]),

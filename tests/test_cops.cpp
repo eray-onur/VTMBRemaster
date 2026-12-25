@@ -4,6 +4,7 @@
 #include "openbl/game/session.hpp"
 #include "openbl/sim/cops.hpp"
 #include "openbl/sim/player.hpp"
+#include "openbl/sim/script_host.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
@@ -226,4 +227,71 @@ TEST_CASE("End credits integration: the epilogue's camera plays them") {
     const auto file = w.take_credits();
     REQUIRE(file);
     REQUIRE(gfs.read(*file));
+}
+
+TEST_CASE("Cops integration: the cops left waiting outside come along to the next map's landmark") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    sim::CopResponse& cops = w.cops();
+    const sim::EntityId events = w.find_by_class("events_world").front();
+    const sim::EntityId witness = w.find("pedestrian_male").front();
+    // A level 3 crime answered in a cop wait area: its two cops wait outside
+    // (m_nCopsOutside, vampire.dll 0x1017ee80).
+    REQUIRE(w.fire_input(events, "SetCopWaitArea", "1", witness, witness));
+    cops.witnessed(w, 3, witness, player.feet());
+    w.advance(8.0);
+    REQUIRE(cops.coming());
+    CHECK(cops.outside() == 2);
+    w.request_level_change("sm_pawnshop_1", "nowhere");
+    auto change = w.take_level_change();
+    REQUIRE(change);
+    CHECK(change->cops_outside == 2);
+    CHECK_FALSE(change->cops_pursuing);
+    CHECK(change->cop_alert_left < 0);
+
+    // The landmark the player comes in by is told (0x1017f170).
+    formats::BspFile bsp;
+    bsp.entity_pairs = formats::parse_bsp_entity_pairs(R"(
+{ "classname" "worldspawn" "safearea" "1" }
+{ "classname" "info_landmark" "targetname" "mark" "origin" "0 0 0"
+  "OnEnterMapHere" ",,,0,-1,here()," "OnSpawnNoCopCars" ",,,0,-1,none()," "OnSpawnOneCopCar" ",,,0,-1,one(),"
+  "OnSpawnTwoCopCars" ",,,0,-1,two()," "OnCopsInPursuit" ",,,0,-1,pursuit()," "OnHeightenedAlert" ",,,0,-1,alert()," }
+)");
+    bool alert = false;
+    const auto arrive = [&](sim::LevelChange c) {
+        sim::RecordingScriptHost scripts;
+        sim::World to(bsp, &scripts);
+        to.set_rules(&session.rules());
+        to.start(false);
+        c.landmark = "mark";
+        to.arrive(c, *player.character());
+        to.advance(0);
+        alert = to.cops().heightened();
+        std::string out;
+        for (const auto& call : scripts.calls) {
+            out += call.statement + ";";
+        }
+        return out;
+    };
+    // One car for one or two cops, two for three or four.
+    CHECK(arrive(*change) == "here();one();");
+    CHECK_FALSE(alert);
+    change->cops_outside = 3;
+    CHECK(arrive(*change) == "here();two();");
+    change->cops_outside = 5; // More than two cars' worth: none, as the original's switch has it.
+    CHECK(arrive(*change) == "here();none();");
+    // Cops that chased, and the alert that was on: both told, the alert kept.
+    change->cops_outside = 0;
+    change->cops_pursuing = true;
+    change->cop_alert_left = 12;
+    CHECK(arrive(*change) == "here();none();pursuit();alert();");
+    CHECK(alert);
 }

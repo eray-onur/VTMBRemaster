@@ -20,6 +20,7 @@
 #include "openbl/formats/bsp.hpp"
 #include "openbl/sim/entity.hpp"
 
+#include <algorithm>
 #include <random>
 #include <utility>
 #include <vector>
@@ -59,6 +60,16 @@ public:
     // shipped map listens).
     void set_hunting(World& world, int count);
 
+    // The player came into this map (the original's state is the player's,
+    // and its arrival, 0x1017f170, forgets the wait area's cops): a wait
+    // area's cops may come again, and an alert under way goes on for what
+    // was left of it.
+    void arrived(World& world, double alert_left);
+    // The cops waiting outside a cop wait area (m_nCopsOutside, +0x1dcc):
+    // those of the highest level answered there.
+    int outside() const { return outside_; }
+    // Seconds of the heightened alert left at `now`; below 0 with none.
+    double alert_left(double now) const { return alert_ && pursuing_ == 0 ? std::max(alert_until_ - now, 0.0) : -1.0; }
     int pursuing() const { return pursuing_; }
     int hunting() const { return hunting_; }
     bool heightened() const { return alert_; }
@@ -83,6 +94,7 @@ private:
     double grace_until_ = -1; // The grace after the last response, and the level it answered.
     int grace_level_ = 0;
     bool coming_ = false;
+    int outside_ = 0;
     int pursuing_ = 0, hunting_ = 0;
     bool alert_ = false;
     double alert_until_ = -1;

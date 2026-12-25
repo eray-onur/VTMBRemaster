@@ -147,15 +147,21 @@ public:
     }
     bool input(World& world, std::string_view name, std::string_view parameter, EntityId, EntityId) override {
         if (iequals(name, "Enable") || (iequals(name, "Toggle") && !enabled_)) {
-            if (!enabled_) {
-                enabled_ = true;
-                schedule(world);
-            }
+            // Enable (vampire.dll 0x10131750): its wait starts again, enabled or not.
+            enabled_ = true;
+            schedule(world);
         } else if (iequals(name, "Disable") || iequals(name, "Toggle")) {
             enabled_ = false;
             set_next_think(std::nullopt);
         } else if (iequals(name, "FireTimer")) {
-            fire(world);
+            // FireTimer (0x101317d0, the think's own function): nothing
+            // while it is disabled; fired, its wait starts again.
+            if (enabled_) {
+                fire(world);
+                if (enabled_) {
+                    schedule(world);
+                }
+            }
         } else if (iequals(name, "RefireTime")) {
             refire_ = std::strtof(std::string(parameter).c_str(), nullptr);
             if (enabled_) {
@@ -338,6 +344,13 @@ public:
             if (player) {
                 player->immobile = iequals(name, "ImmobilizePlayer");
             }
+            return true;
+        }
+        if (iequals(name, "EnableOutputs") || iequals(name, "DisableOutputs")) {
+            // m_bEnabled (0x10227210, 0x10227230): whether it fires its
+            // outputs. sm_oceanhouse_2's lift tells of the player's death
+            // only once its vent door is broken.
+            set_value("enabled", iequals(name, "EnableOutputs") ? "1" : "0");
             return true;
         }
         if (iequals(name, "ClearDialogCombatTimers")) {

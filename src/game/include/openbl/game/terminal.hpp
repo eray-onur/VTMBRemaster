@@ -30,6 +30,7 @@ struct TerminalHooks {
     std::function<void(int)> trigger;            // The terminal's OnTrigger<n>.
     std::function<int()> hacking;                // The player's Hacking feat.
     std::function<double(int)> hack_seconds;     // How long a hack at that skill takes.
+    std::function<void(bool)> attempted;         // A hack tried, and whether the feat was enough.
     std::function<void()> correct, incorrect;   // A keypad's code given: right, wrong.
 };
 

@@ -576,6 +576,61 @@ TEST_CASE("Zombies integration: the lunge, the grab, the hold broken by the keys
     CHECK_FALSE(again);
 }
 
+TEST_CASE("Zombies: a hold does not go on from afar") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    RecordingScriptHost scripts;
+    World world(map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "0 0 0" }
+{ "classname" "npc_VZombie" "targetname" "ghoul" "origin" "40 0 0" "angles" "0 180 0" "ZombieAIType" "0"
+  "model" "models/character/monster/undead/male/undead_Male.mdl" "stattemplate" "Zombie" "player_reaction" "D_HT 0" }
+)"),
+                &scripts);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.set_player_character(Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    Player& player = world.spawn_player();
+    const EntityId ghoul = world.find_by_name("ghoul")[0];
+    const int health = player.character()->current("Health");
+    // Held where the two stand, it holds: nothing for 1.3 s, then a point every 0.2 s.
+    player.teleport(world, {0, 0, 0});
+    REQUIRE(player.begin_zombie_grab(world, ghoul));
+    for (int i = 0; i < 30; ++i) {
+        player.teleport(world, {0, 0, 0}); // (No floor in this map.)
+        world.advance(0.05);
+        player.grab_tick(world, false);
+    }
+    CHECK(player.held());
+    CHECK(player.character()->current("Health") > health);
+    // A script moves the zombie off (Prelude I's ghouls, as they "explode"):
+    // the hold is over at once, and hurts no more.
+    world.set_origin(ghoul, {600, 0, 0});
+    const int hurt = player.character()->current("Health");
+    for (int i = 0; i < 20; ++i) {
+        player.teleport(world, {0, 0, 0});
+        world.advance(0.05);
+        player.grab_tick(world, false);
+    }
+    CHECK_FALSE(player.held());
+    CHECK(player.grabbed_by() == ghoul); // Until the release has played out.
+    CHECK(player.character()->current("Health") <= hurt);
+    player.end_zombie_grab();
+    // A floor up or down is as far.
+    world.set_origin(ghoul, {40, 0, 0});
+    REQUIRE(player.begin_zombie_grab(world, ghoul));
+    player.grab_tick(world, false);
+    CHECK(player.held());
+    world.set_origin(ghoul, {40, 0, 120});
+    player.grab_tick(world, false);
+    CHECK_FALSE(player.held());
+}
+
 TEST_CASE("Zombies: the AI types by name, cowering until struck, too far from the player") {
     CHECK(zombie_ai_from_name("AttackPlayer") == 1);
     CHECK(zombie_ai_from_name("attacknearestgate") == 2);

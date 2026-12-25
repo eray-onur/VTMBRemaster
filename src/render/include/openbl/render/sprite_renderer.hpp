@@ -63,6 +63,8 @@ private:
         std::array<float, 3> angles{};   // Pitch, yaw, roll (degrees), for oriented sprites.
         std::array<float, 3> color{};    // rendercolor, 0-1.
         float amount = 1.0f;             // renderamt / 255.
+        std::array<float, 3> map_color{}; // Both as the map has them (EntityState::tint replaces them).
+        float map_amount = 1.0f;
         int mode = 0;                    // rendermode.
         int fx = 0;                      // renderfx.
         float scale = 1.0f;

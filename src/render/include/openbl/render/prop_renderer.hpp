@@ -301,7 +301,20 @@ private:
     // Its model-space box as posed now: centre and half sizes.
     static std::pair<std::array<float, 3>, std::array<float, 3>> model_box(const Instance& inst);
     // Fills shader_data_ and instance_blocks_ for `settings`; returns the material params rows held.
+    // The instances' blocks are the same for every pass of a frame (each
+    // view's opaque and translucent passes, the water's two views more):
+    // made once and kept until something of the instances changes
+    // (blocks_changed), one set for the 3D skybox's props and one for the rest.
     std::size_t build_shader_data(const PropDrawSettings& settings);
+    void blocks_changed();
+    struct Blocks {
+        bool valid = false;
+        float light_scale = 0.0f;
+        std::size_t head = 0; // The floats before them, which their room depends on.
+        std::vector<float> data;
+        std::vector<std::uint32_t> index; // instance_blocks_ as built.
+    };
+    std::array<Blocks, 2> blocks_; // [1]: the 3D skybox's.
     struct Bound {
         const rhi::Pipeline* pipeline = nullptr;
         const Model* model = nullptr;

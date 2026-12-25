@@ -82,7 +82,8 @@ bool ViewVisibility::area(std::size_t area) const {
     return eye_area_ < 0 || area == 0 || area >= area_open_.size() || area_open_[area] != 0;
 }
 
-void ViewVisibility::update(const Vec3& eye, const std::array<float, 16>& view_projection) {
+void ViewVisibility::update(const Vec3& eye, const std::array<float, 16>& view_projection,
+                            const std::array<float, 4>* keep) {
     // Clip-space rows of the matrix; a point is inside a side where
     // w +/- x (or y) >= 0.
     std::array<std::array<float, 4>, 4> row{};
@@ -96,6 +97,10 @@ void ViewVisibility::update(const Vec3& eye, const std::array<float, 16>& view_p
         planes_[1][k] = row[3][k] - row[0][k];
         planes_[2][k] = row[3][k] + row[1][k];
         planes_[3][k] = row[3][k] - row[1][k];
+    }
+    plane_count_ = 4;
+    if (keep) {
+        planes_[plane_count_++] = *keep;
     }
 
     std::int32_t cluster = -1;
@@ -158,7 +163,8 @@ bool ViewVisibility::any_leaf(std::span<const std::uint32_t> leaves) const {
 }
 
 bool ViewVisibility::box(const Vec3& mins, const Vec3& maxs) const {
-    for (const auto& p : planes_) {
+    for (std::size_t i = 0; i < plane_count_; ++i) {
+        const auto& p = planes_[i];
         // The corner farthest along the plane's normal.
         const float x = p[0] >= 0 ? maxs[0] : mins[0];
         const float y = p[1] >= 0 ? maxs[1] : mins[1];

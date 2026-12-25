@@ -15,7 +15,7 @@ Door knobs, padlocks and locked containers: picking them, and keys. Code: `Lock`
 | `diceroll` | (Kept by the original; its roll for locks passes no dice: see below) |
 | `use_icon`, `locked_icon`, `key_icon` | Its use icon ([UI.md](../UI.md#use-icons)) |
 
-Outputs: `OnSkillAttemptBegin` (picking starts), `OnSkillSuccess` (picked open), `OnSkillAttemptCycle` (an attempt that failed), `OnSkillFail` (a botch; the original's roll for locks never botches), `OnUseBegin` (as an attempt begins: `0x1020acb0`, through `0x100a4fe0`), `OnUseEnd` (as it ends, however it ends: `0x1020adc0`, through `0x100a5030`; OpenBL fired it at once, as the attempt began, until 2026-12-14). Inputs: `Lock`, `Unlock`.
+Outputs: `OnSkillAttemptBegin` (picking starts), `OnSkillSuccess` (picked open), `OnSkillAttemptCycle` (every roll, whatever comes of it), `OnSkillFail` (a roll that fails), `OnSkillBotch` (never: the roll has no dice to botch with), `OnUseBegin` (as an attempt begins: `0x1020acb0`, through `0x100a4fe0`), `OnUseEnd` (as it ends, however it ends: `0x1020adc0`, through `0x100a5030`; OpenBL fired it at once, as the attempt began, until 2026-12-14). Inputs: `Lock`, `Unlock`.
 
 ## How it works
 
@@ -45,6 +45,8 @@ While police chase the player (its door's flag), the original refuses with "Door
 **What OpenBL does its own way:** a door with knobs stands for its knob whether or not it has "use opens" (spawnflag 256). The original's use search passes over a door without it (its use caps, `0x100ee3b0`, are 0 then), and finds the knob only within its arc; its icon search takes the door anyway (`PlayerUseIconFilter` asks the door's icon, its knob's), so on those eight doors the knob glows and the use does nothing unless the aim is near the knob. OpenBL uses the knob as it shows it.
 
 ### The attempt
+
+**The roll and its outputs** (`CBaseVampireSkillEntity`, `0x1020b090`, the same for a lock and a computer). The skill is set against the difficulty with no dice: enough is a success, less a failure, and a botch cannot come. Every roll fires `OnSkillAttemptCycle`; then `OnSkillSuccess` (`0x1020b270`) or `OnSkillFail` (`0x1020b2f0`). Until 2026-12-25 OpenBL fired `OnSkillAttemptCycle` only for a failed roll and never `OnSkillFail`, so the maps' alarms on a bungled lock stayed quiet. Test: "Locks: every roll fires OnSkillAttemptCycle" (`tests/test_sim.cpp`).
 
 The lock becomes the player's skill entity (`CBasePlayer` `0x10167d70`, its `0x1040`), and each frame the player's side runs it (`0x10167e00`):
 

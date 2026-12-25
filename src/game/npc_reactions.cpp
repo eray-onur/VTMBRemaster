@@ -162,6 +162,13 @@ void NpcReactions::begin(sim::World& world, NpcActions& actions, sim::EntityId i
     if (!e) {
         return;
     }
+    // The state changed to fleeing (CAI_BaseNPCTroika's OnStateChange,
+    // 0x102ae140, state 8): OnStateFleeing, its enemy the activator, itself
+    // if it has none. (OpenBL's flight is from the player.)
+    if (state == State::Fleeing && n.state != State::Fleeing) {
+        const sim::Player* p = world.player();
+        e->fire_output(world, "OnStateFleeing", p ? p->id() : id);
+    }
     n.state = state;
     n.path.clear();
     n.next_plan = 0;

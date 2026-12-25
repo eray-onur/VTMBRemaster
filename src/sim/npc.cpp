@@ -300,6 +300,52 @@ bool Npc::input(World& world, std::string_view name, std::string_view parameter,
         world.touch();
         return true;
     }
+    // LookAtEntityEye, LookAtEntityCenter, LookAtEntityOrigin and
+    // LookAtEntityDefault (CBaseCombatCharacter, vampire.dll 0x10325940 to
+    // 0x10325c10, through SetLookAtEntity, 0x10325cb0): from then on its eyes
+    // are on the entity named, not where its own looks take them, until
+    // Default, or a name that finds nobody. Eye and Center both set mode 1,
+    // the entity's eyes (the original has a mode 2 for its centre, which no
+    // input sets); Origin sets 3.
+    for (const auto& [input, mode] : {std::pair{"LookAtEntityEye", 1}, std::pair{"LookAtEntityCenter", 1},
+                                      std::pair{"LookAtEntityOrigin", 3}, std::pair{"LookAtEntityDefault", 0}}) {
+        if (formats::iequals(name, input)) {
+            // The name as FindEntityByName has it, the procedural ones too.
+            EntityId found = kNoEntity;
+            if (mode == 0) {
+            } else if (formats::iequals(parameter, "!playercontroller")) {
+                found = world.player_controller();
+            } else if (formats::iequals(parameter, "!player")) {
+                found = world.player() ? world.player()->id() : kNoEntity;
+            } else if (formats::iequals(parameter, "!activator")) {
+                found = activator;
+            } else if (formats::iequals(parameter, "!self") || formats::iequals(parameter, "!caller")) {
+                found = id();
+            } else if (const auto named = world.find_by_name(parameter); !named.empty()) {
+                found = named.front();
+            }
+            const Entity* at = world.entity(found);
+            look_at_ = at && !at->removed() ? found : kNoEntity;
+            look_at_mode_ = look_at_ != kNoEntity ? mode : 0;
+            world.touch();
+            return true;
+        }
+    }
+    // SetInvestigateMode, SetInvestigateModeCombat (vampire.dll 0x102c2ab0,
+    // 0x102c2b20): the modes the keys investigate_mode and
+    // investigate_mode_combat give (docs/scripting/reactions.md), 0 to 6.
+    for (const bool combat : {false, true}) {
+        if (formats::iequals(name, combat ? "SetInvestigateModeCombat" : "SetInvestigateMode")) {
+            const int mode = std::atoi(std::string(parameter).c_str());
+            if (mode < 0 || mode > 6) {
+                std::fprintf(stderr, "%s requires integer from %d to %d\n",
+                             combat ? "SetInvestigateModeCombat" : "SetInvestigateMode", 0, 6);
+            } else {
+                set_value(combat ? "investigate_mode_combat" : "investigate_mode", std::to_string(mode));
+            }
+            return true;
+        }
+    }
     if (formats::iequals(name, "ToggleDoorState")) {
         set_value("door_state", std::to_string(std::clamp(std::atoi(std::string(parameter).c_str()), 0, 3)));
         return true;
@@ -564,15 +610,21 @@ void Npc::think(World& world) {
     world.touch();
 }
 
-void Npc::make_oblivious(World& world) {
+void Npc::make_oblivious(World& world, bool by_task) {
     ++oblivious_;
     world.squads().disconnect(id());
+    if (by_task) {
+        fire_output(world, "OnIncapacitatedStart", id());
+    }
     world.touch();
 }
 
-void Npc::make_not_oblivious(World& world) {
+void Npc::make_not_oblivious(World& world, bool by_task) {
     oblivious_ = std::max(oblivious_ - 1, 0);
     world.squads().reconnect(id()); // Whatever the count was (0x1026d179).
+    if (by_task) {
+        fire_output(world, "OnIncapacitatedEnd", id());
+    }
     world.touch();
 }
 
@@ -614,6 +666,10 @@ void Npc::save_state(formats::KvNode& out) const {
     }
     if (hengeyokai_changed_) {
         formats::add_value(out, "hengeyokai_changed", "1");
+    }
+    if (look_at_mode_ != 0) {
+        formats::add_number(out, "look_at", look_at_);
+        formats::add_number(out, "look_at_mode", look_at_mode_);
     }
     if (!hated_.empty()) {
         std::string all;
@@ -744,6 +800,8 @@ void Npc::load_state(World& world, const formats::KvNode& in) {
     transform_double_ = formats::value_of(in, "transform_double") == "1";
     ming_transformed_ = formats::value_of(in, "ming_transformed") == "1";
     hengeyokai_changed_ = formats::value_of(in, "hengeyokai_changed") == "1";
+    look_at_mode_ = in.find("look_at_mode") ? static_cast<int>(formats::number_of(in, "look_at_mode")) : 0;
+    look_at_ = look_at_mode_ != 0 ? static_cast<EntityId>(formats::number_of(in, "look_at")) : kNoEntity;
     freezes_ = 0;
     hated_.clear();
     for (std::string all(formats::value_of(in, "hates")); !all.empty();) {

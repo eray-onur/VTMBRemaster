@@ -375,6 +375,14 @@ TEST_CASE("Reactions integration: a pedestrian runs from the player and cowers")
     std::mt19937 rng(1);
     const formats::Vec3 start = w.entity(s.pedestrian)->position();
     const float before = std::hypot(start[0] - s.player->feet()[0], start[1] - s.player->feet()[1]);
+    // OnStateFleeing as it starts to run (vampire.dll 0x102ae140).
+    int fled = 0;
+    w.set_trace([&](const sim::TraceEntry& entry) {
+        if (entry.target == "probe_fled") {
+            ++fled;
+        }
+    });
+    w.fire_input(s.pedestrian, "AddOutput", "OnStateFleeing probe_fled:Trigger::0:-1", sim::kNoEntity, sim::kNoEntity);
     w.criminal_act(3, -1, "knife");
     w.advance(0.2);
     float t = 0;
@@ -413,10 +421,13 @@ TEST_CASE("Reactions integration: a pedestrian runs from the player and cowers")
         actions.update(w, t);
     }
     CHECK(reactions.state(s.pedestrian) == game::NpcReactions::State::None);
+    CHECK(fled == 1); // Once for the whole flight, its cowering and all.
     // Struck, an unarmed NPC runs too.
     reactions.struck(w, actions, s.pedestrian, t);
     CHECK(reactions.state(s.pedestrian) == game::NpcReactions::State::Fleeing);
     CHECK(reactions.take_log().back() == "pedestrian_male flees (struck)");
+    w.advance(0.1);
+    CHECK(fled == 2);
 }
 
 TEST_CASE("Reactions integration: FleeAndDie and ChangeSchedule: away, and gone once the player cannot see it") {

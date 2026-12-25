@@ -328,6 +328,8 @@ TEST_CASE("Terminals: hacking a menu's password with the Hacking feat; a command
     hooks.hacking = [&]() { return skill; };
     hooks.hack_seconds = [](int s) { return (5.0 - 0.25 * s); };
     hooks.trigger = [&](int n) { triggers.push_back(n); };
+    std::vector<bool> attempts; // Each hack attempt, for the computer's outputs: whether the skill is enough.
+    hooks.attempted = [&](bool enough) { attempts.push_back(enough); };
     game::Terminal t(formats::parse_terminal(formats::parse_keyvalues(kTerminal)), hacking_strings(), "Bailey", 36, 24, 0,
                      hooks);
     line(t, "reports");
@@ -340,11 +342,13 @@ TEST_CASE("Terminals: hacking a menu's password with the Hacking feat; a command
     CHECK(shows(t, " Skill too low to make hack attempt")); // Wrapped at the margin.
     CHECK(shows(t, " at difficulty: 4"));
     CHECK_FALSE(t.hacking());
+    CHECK(attempts == std::vector<bool>{false});
     // Hacking 4: the attempt takes (5 - 4 / 4) = 4 seconds, then it is in.
     skill = 4;
     t.ctrl_c();
     CHECK(t.hacking());
     CHECK(shows(t, " Making hack attempt at skill: 4"));
+    CHECK(attempts == std::vector<bool>{false, true});
     t.advance(3.9);
     CHECK(t.asks_password());
     t.advance(0.2);

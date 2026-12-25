@@ -468,6 +468,9 @@ void Terminal::ctrl_c() {
         difficulty = *def_.difficulty;
     }
     const int skill = hooks_.hacking ? hooks_.hacking() : 0;
+    if (hooks_.attempted) {
+        hooks_.attempted(skill >= difficulty);
+    }
     if (skill < difficulty) {
         message_ = str(kSkillTooLow) + std::to_string(difficulty);
         return;

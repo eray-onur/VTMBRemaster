@@ -113,7 +113,8 @@ All the looking is done by the eyes. No character model has a bone controller or
   - its enemy, within the cone: an NPC fighting looks at the player;
   - a random look (0x1026ba90). Of the NPCs and the player standing within 300 units of the point 300 units ahead of its body, and within the cone of its head, it takes the one whose eyes are nearest to where it stands, and looks at those eyes for 1 to 5 whole seconds, or until they leave the cone. With no one, it looks ahead and tries again after 0.5 s. No line of sight is asked. Random looks stay off until 2 s after a conversation.
   - OpenBL leaves out an Obfuscated player, and does not update NPCs out of view or further off (the original slows those to a second and more between updates).
-  - Not done: the original's looks at its navigation waypoint, at combat and danger sounds, and the `LookAtEntity` inputs.
+  - **Told where to look.** `LookAtEntityEye`, `LookAtEntityCenter`, `LookAtEntityOrigin` and `LookAtEntityDefault` (`0x10325940` to `0x10325c10`, through `SetLookAtEntity`, `0x10325cb0`) name an entity (`!player`, `!playercontroller`, a targetname). While one is set the NPC's own choice above is not run (`0x10324785`): its eyes are on that entity's eyes or origin every frame, on the point 300 units ahead while the entity is outside the cone, with no easing and no glances; `LookAtEntityDefault`, or the entity's removal, gives the eyes back. `LookAtEntityCenter` sets the eyes' mode too, not the centre's ([ORIGINAL_ISSUES.md](ORIGINAL_ISSUES.md)), and OpenBL keeps that. The end sequences use them (the Prince's eyes on the key, Ming Xiao's on the player). OpenBL: `Npc::look_at`, `EyeGaze::Look::scripted`; saved. Built 2026-12-25.
+  - Not done: the original's looks at its navigation waypoint and at combat and danger sounds.
 
 The renderer aims each iris at the target and lets the lids follow ([RENDERING.md](RENDERING.md#eyes-eyes)).
 

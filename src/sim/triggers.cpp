@@ -17,6 +17,8 @@
 #include <optional>
 #include <random>
 #include <string>
+#include <tuple>
+#include <utility>
 
 namespace openbl::sim {
 
@@ -60,6 +62,23 @@ void Trigger::load_state(World& world, const formats::KvNode& in) {
 }
 
 bool Trigger::input(World& world, std::string_view name, std::string_view, EntityId, EntityId) {
+    // Who may touch it, changed as the game runs (CBaseTrigger's six flag
+    // inputs, vampire.dll 0x101c57e0 to 0x101c58d0: spawnflag 1 is clients,
+    // 2 NPCs). sp_soc_2's light beams take turns at the player and the NPCs.
+    for (const auto& [input, bit, to] :
+         {std::tuple{"EnableFlagClient", 1, 1},  std::tuple{"DisableFlagClient", 1, 0},
+          std::tuple{"ToggleFlagClient", 1, -1}, std::tuple{"EnableFlagNPC", 2, 1},
+          std::tuple{"DisableFlagNPC", 2, 0},    std::tuple{"ToggleFlagNPC", 2, -1}}) {
+        if (iequals(name, input)) {
+            const int flags = spawnflags();
+            const bool on = to < 0 ? !(flags & bit) : to != 0;
+            if (on != ((flags & bit) != 0)) {
+                set_value("spawnflags", std::to_string(on ? flags | bit : flags & ~bit));
+                world.trigger_flags_changed(*this);
+            }
+            return true;
+        }
+    }
     if (iequals(name, "Enable")) {
         enabled_ = true;
     } else if (iequals(name, "Disable")) {
@@ -257,11 +276,13 @@ public:
     using Trigger::Trigger;
     void start_touch(World& world, EntityId activator) override {
         Trigger::start_touch(world, activator);
-        hurt(world, activator);
+        if (!striking_) {
+            hurt(world, activator, kInterval);
+        }
     }
     void touching(World& world, EntityId activator) override {
-        if (world.time() >= next_hurt_) {
-            hurt(world, activator);
+        if (!striking_ && world.time() >= next_hurt_) {
+            hurt(world, activator, kInterval);
         }
     }
     bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
@@ -270,23 +291,55 @@ public:
             set_value("damage", std::string(parameter));
             return true;
         }
+        // HurtNow (InputHurtNow, vampire.dll 0x101c6670). Enabled: everyone
+        // inside is hurt a second's worth at once (HurtAllTouchers(1.0)).
+        // Disabled: it is enabled, a tenth of a second later hurts everyone
+        // inside three seconds' worth (the think at 0x101c63d0) and is
+        // disabled again; a touch in between does not hurt (Touch, 0x101c6630,
+        // only brings a later think forward). ch_fulab_1's lightning strikes
+        // through one that starts disabled.
+        if (iequals(name, "HurtNow")) {
+            if (enabled()) {
+                for (const EntityId who : world.touchers(*this)) {
+                    hurt(world, who, 1.0);
+                }
+            } else {
+                Trigger::input(world, "Enable", {}, activator, caller);
+                striking_ = true;
+                set_next_think(world.time() + 0.1);
+            }
+            return true;
+        }
         return Trigger::input(world, name, parameter, activator, caller);
+    }
+    void think(World& world) override {
+        if (std::exchange(striking_, false)) {
+            for (const EntityId who : world.touchers(*this)) {
+                hurt(world, who, kInterval);
+            }
+            Trigger::input(world, "Disable", {}, kNoEntity, kNoEntity);
+        }
     }
     void save_state(formats::KvNode& out) const override {
         Trigger::save_state(out);
         formats::add_number(out, "next_hurt", next_hurt_);
+        if (striking_) {
+            formats::add_value(out, "striking", "1");
+        }
     }
     void load_state(World& world, const formats::KvNode& in) override {
         Trigger::load_state(world, in);
         next_hurt_ = formats::number_of(in, "next_hurt");
+        striking_ = formats::value_of(in, "striking") == "1";
     }
 
 private:
     static constexpr double kInterval = 3.0;
-    void hurt(World& world, EntityId activator) {
+    bool striking_ = false; // HurtNow on a disabled one: its one hurt is due.
+    void hurt(World& world, EntityId activator, double seconds) {
         next_hurt_ = world.time() + kInterval;
         Player* player = world.player();
-        const float amount = number("damage") * static_cast<float>(kInterval);
+        const float amount = number("damage") * static_cast<float>(seconds);
         if (!player || activator != player->id()) {
             if (const Entity* e = world.entity(activator); e && amount > 0 && npc_character_class(e->classname())) {
                 world.hurt_npc(activator, amount, static_cast<int>(number("damagetype")), id());

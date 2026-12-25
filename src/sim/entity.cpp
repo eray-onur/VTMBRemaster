@@ -34,8 +34,11 @@ bool iequals(std::string_view a, std::string_view b) {
 Entity::Entity(EntityId id, formats::BspEntityPairs keyvalues) : id_(id), keyvalues_(std::move(keyvalues)) {
     classname_ = std::string(value("classname"));
     targetname_ = std::string(value("targetname"));
-    hidden_ = value("StartHidden") == "1";
-    script_hidden_ = hidden_; // StartHidden runs ScriptHide (0x100aafc8).
+    // StartHidden runs ScriptHide (0x100aafc8), and so does a func_brush's
+    // StartDisabled (CFuncBrush::Spawn, 0x1013dea0, calls TurnOff, whose
+    // worker is ScriptHide's, 0x100a8710).
+    hidden_ = value("StartHidden") == "1" || (classname_ == "func_brush" && number("StartDisabled") != 0);
+    script_hidden_ = hidden_;
     const std::string_view model = value("model");
     if (model.size() > 4 && iequals(model.substr(model.size() - 4), ".mdl")) {
         skin_ = static_cast<std::int32_t>(number("skin"));
@@ -666,6 +669,34 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
             fire_output(world, "OnUser" + std::to_string(n), activator, parameter);
             return true;
         }
+    }
+    // func_brush (CFuncBrush, 0x1013e3a0 to 0x1013e450): Disable hides it
+    // as ScriptHide does (the same worker), and Toggle one that shows.
+    // Enable shows one that is off; but off is hidden, and a hidden entity
+    // takes no input but ScriptUnhide (World::send_input), so Enable never
+    // brings one back: sm_warehouse_1's three broken windows, which start
+    // disabled and are sent Enable by the explosion, are never seen in the
+    // original either (docs/ORIGINAL_ISSUES.md).
+    if (classname_ == "func_brush" &&
+        (iequals(name, "Enable") || iequals(name, "Disable") || iequals(name, "Toggle"))) {
+        if (!iequals(name, "Enable") && !hidden_) {
+            show(world, false);
+        }
+        return true;
+    }
+    // FadeToSkin (CBaseAnimating, 0x1008d520, 0x1008d6d0): the model's skin,
+    // which the original's client fades to over the SetSkinFadeTime
+    // (0x1008d5f0; 0 at least). OpenBL's: the skin changes at once.
+    if (iequals(name, "FadeToSkin") && skin_ >= 0) {
+        const auto skin = static_cast<std::int32_t>(std::strtol(std::string(parameter).c_str(), nullptr, 10));
+        if (skin != skin_ && skin >= 0) {
+            skin_ = skin;
+            world.touch();
+        }
+        return true;
+    }
+    if (iequals(name, "SetSkinFadeTime") && skin_ >= 0) {
+        return true;
     }
     if ((iequals(name, "Skin") || iequals(name, "SetSkin")) && skin_ >= 0) { // (SetSkin 0x10190810.)
         const auto skin = static_cast<std::int32_t>(std::strtol(std::string(parameter).c_str(), nullptr, 10));

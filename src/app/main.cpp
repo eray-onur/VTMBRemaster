@@ -269,6 +269,8 @@ struct Options {
     // open it (and sets developer 1); without any, it does not open.
     int console = 0; // 0: none; 1: -dev; 2: -console, -toconsole.
     bool developer = false;
+    bool condebug = false;    // -condebug: the console is written to logs/console.log too.
+    bool conclearlog = false; // -conclearlog: that file is emptied first.
     // --console-line LINE: submitted to it at the start, as if typed;
     // --console-entry TEXT: left typed in its entry (screenshot runs).
     std::vector<std::string> console_lines;
@@ -498,6 +500,10 @@ Options parse_args(const std::vector<std::string>& argv) {
         } else if (a == "-dev") {
             o.console = std::max(o.console, 1);
             o.developer = true;
+        } else if (a == "-condebug") {
+            o.condebug = true;
+        } else if (a == "-conclearlog") {
+            o.conclearlog = true;
         } else if (a == "--console-line") {
             o.console_lines.push_back(next());
         } else if (a == "--console-entry") {
@@ -917,6 +923,12 @@ public:
     virtual void update(const glm::mat4& /*projection*/, const glm::mat4& /*view*/, const app::Camera&,
                         float /*time*/) {}
     virtual void record(rhi::CommandList&) {}
+    // What update() found the player's use would reach from `eye` along
+    // `direction` this frame, if it looked from just there (the HUD's use
+    // cursor asks the same of the same view: one search a frame, not two).
+    virtual std::optional<sim::EntityId> use_target_found(const glm::vec3& /*eye*/, const glm::vec3& /*direction*/) const {
+        return std::nullopt;
+    }
     // record() must run before the HUD is built (a model panel it shows).
     virtual bool record_first() const { return false; }
     // Walking: the player moves through the map's collision and carries the
@@ -999,6 +1011,7 @@ public:
         int torchlight_exponent = 1;
         float torchlight_min = 190, torchlight_max = 240, torchlight_fast = 17, torchlight_slow = 7;
         game::ViewModelCycle* wpn_anims = nullptr; // vdebug_wpn_anims_cycle's list, while it is on.
+        int infinite_ammo = 0; // debug_infinite_ammo: from 1 reloads use up nothing, from 2 shots neither.
     };
     virtual void set_view_cvars(const ViewCvars&) {}
     // First or third person, less what a call, a feeding and the like hold
@@ -3134,6 +3147,9 @@ public:
                 const formats::Vec3 v = player.velocity();
                 dying_[player.id()] = {v[0], v[1], v[2]};
             }
+            if (!camera_mode_.third_person()) {
+                camera_mode_.set_third_person(true); // Whatever held the view until now (the war form's) let it go.
+            }
             death_blend_ = std::min(death_blend_ + 2.0f * dt, 1.0f);
             const game::CameraView dv = game::blend_views(
                 death_eye_, view, game::death_view(death_eye_, death_yaw_, fight_clock_ - *died_at_), death_blend_);
@@ -3206,7 +3222,12 @@ public:
         }
         if (grab_view_held_ && player.grabbed_by() == sim::kNoEntity) {
             grab_view_held_ = false;
-            camera_mode_.set_third_person(grabbed_in_third_person_);
+            // (Not once dead: the death camera's view is the third person's,
+            // and the body is drawn in no other. Killed in a zombie's hold,
+            // the corpse went as the hold's release ended.)
+            if (!player.dead()) {
+                camera_mode_.set_third_person(grabbed_in_third_person_);
+            }
         }
         if (const sim::EntityId drained = feed_animation_.take_drained(); drained != sim::kNoEntity) {
             if (characters_) {
@@ -3617,11 +3638,12 @@ public:
             const glm::vec3 f = camera.forward();
             // (Nothing while a lock is picked: the player's use is the lock's;
             // footage of the original shows its knob unlit then.)
+            const bool searched = p && !at_computer_ && simulation_->lockpicking() == sim::kNoEntity;
             const sim::EntityId target =
-                p && !at_computer_ && simulation_->lockpicking() == sim::kNoEntity
-                    ? simulation_->use_target(p->id(), {camera.position.x, camera.position.y, camera.position.z},
-                                              {f.x, f.y, f.z})
-                    : sim::kNoEntity;
+                searched ? simulation_->use_target(p->id(), {camera.position.x, camera.position.y, camera.position.z},
+                                                   {f.x, f.y, f.z})
+                         : sim::kNoEntity;
+            use_found_ = searched ? std::optional<UseFound>(UseFound{camera.position, f, target}) : std::nullopt;
             // (A door aimed at answers with its knob on the player's side:
             // that knob glows, as the original's icon search has it.)
             const auto icon = p ? simulation_->use_icon(target) : std::nullopt;
@@ -3823,6 +3845,20 @@ public:
             }
             shape_changes_ = std::move(changing);
             world_->set_entity_states(states);
+            // Sprites the Color and Alpha inputs changed (World::recolored).
+            for (const sim::EntityId id : simulation_->recolored()) {
+                const sim::Entity* e = simulation_->entity(id);
+                if (!e || id < 0 || static_cast<std::size_t>(id) >= states.size()) {
+                    continue;
+                }
+                int r = 255, g = 255, b = 255;
+                std::sscanf(std::string(e->value("rendercolor")).c_str(), "%d %d %d", &r, &g, &b);
+                const float amount = e->value("renderamt").empty()
+                                         ? 1.0f
+                                         : std::clamp(static_cast<float>(e->number("renderamt")) / 255.0f, 0.0f, 1.0f);
+                states[static_cast<std::size_t>(id)].tint = std::array<float, 4>{
+                    static_cast<float>(r) / 255.0f, static_cast<float>(g) / 255.0f, static_cast<float>(b) / 255.0f, amount};
+            }
             sprites_->set_entity_states(states);
             if (props_) {
                 props_->set_entity_states(states);
@@ -4241,6 +4277,7 @@ public:
     void record_frame(rhi::CommandList& cmd) {
         const FrameRecord& r = record_;
         settings_.fullbright = r.fullbright;
+        frame_moving_receivers_.reset(); // This frame's, when a view first asks (draw_view).
         Profile::Lap lap;
         if (cubemaps_pending_) {
             cubemaps_pending_ = draw_cubemaps(cmd, r.lod);
@@ -4498,6 +4535,10 @@ private:
         std::optional<render::Fog> fog; // Instead of the world's.
         std::optional<glm::vec3> pvs_eye; // Whose PVS limits what is drawn, if not the eye's.
         bool reflection = false; // The water's reflection: its eye is mirrored (draw_translucent).
+        // The plane in the world the view is clipped at (kept: ax + by + cz + d >= 0),
+        // where clip_projection is oblique: what lies wholly past it is not
+        // looked at (formats::ViewVisibility::update).
+        std::optional<glm::vec4> keep;
         // A cubemap's face (draw_cubemaps): what stays put, without
         // characters, particles, beams or breaking glass.
         bool cubemap = false;
@@ -4689,6 +4730,7 @@ private:
             v.sky = above;
             v.pvs_eye = eye; // The mirrored eye is often inside solid; the reflection shows what the eye sees.
             v.reflection = true;
+            v.keep = keep;
             if (!above && plane.fog_material) {
                 // The whole mirrored path is under water: a surface far above counts every point as below it.
                 const render::RenderMaterial& m = *plane.fog_material;
@@ -4706,6 +4748,7 @@ private:
         View v{projection, refraction_projection, view, eye};
         v.monitors = v.water = false;
         v.sky = !above;
+        v.keep = keep;
         if (above && plane.fog_material) {
             const render::RenderMaterial& m = *plane.fog_material;
             v.fog = render::Fog::underwater(m.fog_color, m.fog_start, m.fog_end, plane.z, eye.z);
@@ -4874,7 +4917,9 @@ private:
         prop_settings.bumpmaps = settings_.bumpmaps;
         const auto m = to_array(v.clip_projection * view);
         const glm::vec3 pvs_eye = v.pvs_eye.value_or(eye);
-        settings_.visibility = view_visibility({pvs_eye.x, pvs_eye.y, pvs_eye.z}, m);
+        const std::array<float, 4> kept = v.keep ? std::array<float, 4>{v.keep->x, v.keep->y, v.keep->z, v.keep->w}
+                                                 : std::array<float, 4>{};
+        settings_.visibility = view_visibility({pvs_eye.x, pvs_eye.y, pvs_eye.z}, m, v.keep ? &kept : nullptr);
         prop_settings.visibility = settings_.visibility;
         settings_.dynamic_lights = &frame_lights_;
         prop_settings.dynamic_lights = &frame_model_lights_;
@@ -4882,10 +4927,14 @@ private:
                                                          &materials_->params()};
         character_settings.visibility = settings_.visibility;
         character_settings.dynamic_lights = &frame_model_lights_;
-        // Character shadows on the prop entities too (OpenBL's).
-        const std::vector<render::MovingShadowReceiver> moving_receivers =
-            props_ && !v.cubemap ? props_->moving_shadow_receivers() : std::vector<render::MovingShadowReceiver>{};
-        character_settings.moving_receivers = &moving_receivers;
+        // Character shadows on the prop entities too (OpenBL's): gathered
+        // once for the frame's views (the props do not change while it is
+        // recorded), not once a view.
+        static const std::vector<render::MovingShadowReceiver> kNoReceivers;
+        if (props_ && !v.cubemap && !frame_moving_receivers_) {
+            frame_moving_receivers_ = props_->moving_shadow_receivers();
+        }
+        character_settings.moving_receivers = props_ && !v.cubemap ? &*frame_moving_receivers_ : &kNoReceivers;
         character_settings.fog = fog;
         character_settings.eye = {eye.x, eye.y, eye.z};
         character_settings.envmaps = settings_.envmaps;
@@ -5225,13 +5274,27 @@ private:
     std::unique_ptr<formats::ViewVisibility> visibility_, main_visibility_;
     std::vector<std::unique_ptr<formats::ViewVisibility>> monitor_visibility_; // Each monitor's camera's.
     std::vector<const formats::ViewVisibility*> monitor_seen_;
-    const formats::ViewVisibility* view_visibility(const formats::Vec3& eye, const std::array<float, 16>& m) {
+    const formats::ViewVisibility* view_visibility(const formats::Vec3& eye, const std::array<float, 16>& m,
+                                                   const std::array<float, 4>* keep = nullptr) {
         if (!visibility_) {
             return nullptr;
         }
-        visibility_->update(eye, m);
+        visibility_->update(eye, m, keep);
         return visibility_.get();
     }
+    // update()'s search for what the player's use reaches, for the HUD (use_target_found).
+    struct UseFound {
+        glm::vec3 eye, direction;
+        sim::EntityId target;
+    };
+    std::optional<UseFound> use_found_;
+    std::optional<sim::EntityId> use_target_found(const glm::vec3& eye, const glm::vec3& direction) const override {
+        return use_found_ && use_found_->eye == eye && use_found_->direction == direction
+                   ? std::optional<sim::EntityId>(use_found_->target)
+                   : std::nullopt;
+    }
+    // The prop entities character shadows fall on, for the frame being recorded (draw_view).
+    std::optional<std::vector<render::MovingShadowReceiver>> frame_moving_receivers_;
     rhi::Device& device_;
     std::unique_ptr<render::ScreenFeedback> feedback_; // Celerity's motion blur, Obfuscate's overlay.
     // Bloom (OpenBL's; docs/RENDERING.md#bloom): made when first drawn.
@@ -8932,7 +8995,7 @@ private:
             // vertical share tripled, added to its velocity (0x10331144;
             // CBasePlayer's 0x10171150 takes it, NPCs' is empty). OpenBL
             // plays the flying knockback for it.
-            if ((d.bits & 64) && mine && !player->dead()) {
+            if ((d.bits & 64) && mine && !player->dead() && can_be_knocked(*player)) {
                 const formats::Vec3 at = player->feet();
                 const formats::Vec3 centre{at[0], at[1], at[2] + 36.0f};
                 const sim::Entity* from = d.attacker != sim::kNoEntity ? simulation_->entity(d.attacker) : nullptr;
@@ -10297,6 +10360,16 @@ private:
             simulation_->perception().note_player_action(sim::kObfuscateAttacking);
         }
     }
+    // Whether a blow or a blast may knock the player back or throw them:
+    // not while a zombie holds them. The player's knockback (vampire.dll
+    // 0x101606e0, at 0x10160721) plays nothing for one in a grapple they
+    // began (its role 0, as BeFedOnByZombie's StartGrapple gives the
+    // player: 0x10328df0), and no blow ends a zombie's hold (grapple type 8;
+    // OnTakeDamage ends types 0 and 2 only, 0x10163094). Until 2026-12-25 a
+    // knockback moved a held player away from the zombie, whose hold went
+    // on from there. (A feed is ended by the blow before this is asked:
+    // sim::Player::struck_while_feeding.)
+    static bool can_be_knocked(const sim::Player& player) { return player.grabbed_by() == sim::kNoEntity; }
     // The player thrown (a flying knockback, a blast): off the ground at
     // `velocity`, playing `into` (an ACT_KNOCKBACK_FLYING_INTO_* reaction)
     // facing square to `from`, then the flight's loop in the air and the
@@ -11173,7 +11246,9 @@ private:
         if (!gun_singly_) {
             const int taken = std::max(std::min(gun_size_ - rounds, carried), 0);
             rounds += taken;
-            carried -= taken;
+            if (view_cvars_.infinite_ammo < 1) { // debug_infinite_ammo (0x10255377).
+                carried -= taken;
+            }
             reloading_ = false;
             std::cout << "reloaded: " << rounds << "/" << carried << "\n";
             return;
@@ -11181,7 +11256,9 @@ private:
         if (!reload_stop_ && carried > 0 && rounds < gun_size_) {
             if (!reload_began_) {
                 ++rounds;
-                --carried;
+                if (view_cvars_.infinite_ammo < 1) {
+                    --carried;
+                }
             }
             if (start_reload(player)) {
                 return;
@@ -11325,7 +11402,9 @@ private:
         const int shot_cost = zoomed ? zoom_cost_ : gun_cost_, shot_pellets = zoomed ? zoom_pellets_ : gun_pellets_;
         // Its Ammo_Cost, at most what is in (the bullet function, 0x102387b0;
         // every gun's is 1).
-        rounds -= std::min(shot_cost, rounds);
+        if (view_cvars_.infinite_ammo < 2) { // debug_infinite_ammo's infinite clip (0x10238a1d).
+            rounds -= std::min(shot_cost, rounds);
+        }
         sim::play_item_sound(*simulation_, readied_gun_, "attack", player.id(), gun_attack_);
         muzzle_shots_.push_back({view_model_ ? render::CharacterRenderer::kViewModel : render::CharacterRenderer::kPlayerBody,
                                  player.id(), readied_gun_});
@@ -12294,6 +12373,27 @@ private:
             look.origin = e->position();
             look.body_yaw = e->yaw();
             look.self = id;
+            // A map's look (the LookAtEntity inputs): the entity's eyes, or
+            // its origin.
+            if (const auto* npc = dynamic_cast<const sim::Npc*>(e); npc && npc->look_at_mode() != 0) {
+                const sim::Entity* at = simulation_->entity(npc->look_at());
+                if (at && !at->removed()) {
+                    look.scripted = at->position();
+                    if (npc->look_at_mode() == 1) {
+                        if (dynamic_cast<const sim::Npc*>(at)) {
+                            look.scripted = sim::npc_eye(*simulation_, *at); // (One too far off to be about.)
+                        }
+                        if (player && at->id() == player->id() && player_eye) {
+                            look.scripted = player_eye;
+                        }
+                        for (const game::LookCandidate& c : candidates) {
+                            if (c.id == at->id()) {
+                                look.scripted = c.eye;
+                            }
+                        }
+                    }
+                }
+            }
             if (id == conversing_) {
                 look.partner = conversation_.look_at ? conversation_.look_at : player_eye;
             } else if (npc_combat_.fighting(id)) {
@@ -13814,7 +13914,7 @@ private:
                       << (ball ? "'s energy ball catches you: " : "'s blast catches you: ") << taken << " damage, "
                       << sim::hit_points(*me) << " left";
             const game::MeleeAttack* r = ball ? nullptr : melee_moves_.reaction(blow.knockback);
-            if (r && !player.dead()) {
+            if (r && !player.dead() && can_be_knocked(player)) {
                 fighter_.recoil(*r, player_clock_);
                 faced_attack_ = fighter_.count();
                 attack_yaw_ = player.facing();
@@ -13968,8 +14068,9 @@ private:
         // KnockbackRangedPlayer knocks the player back (the werewolf, the
         // gargoyle, the Sheriff ...: the player's CanBeKnockedBack,
         // 0x1016eb20, by the held weapon's ranged flags 0x6000).
+        // Nor in a zombie's hold (can_be_knocked).
         std::string knockback;
-        if (blow.hit && (!gun_ready_ || attacker->knockback_ranged_player)) {
+        if (blow.hit && can_be_knocked(player) && (!gun_ready_ || attacker->knockback_ranged_player)) {
             const auto& slots = blow.hit->reactions;
             const auto& slot = slots[static_cast<std::size_t>(side)].empty() ? slots[0] : slots[static_cast<std::size_t>(side)];
             if (!slot.empty()) {
@@ -14362,6 +14463,7 @@ private:
 // whole program, not for one map or one screenshot.
 std::vector<std::string> lasting_arguments(const std::vector<std::string>& given) {
     static const std::set<std::string_view> kAlone = {"--validation", "--no-vsync", "-console", "--console", "-toconsole", "-dev",
+                                                      "-condebug",
                                                       "--no-hud", "--dialogue-npc-lines"};
     static const std::set<std::string_view> kWithValue = {"--game", "--user-dir", "--save-dir", "--size", "--msaa", "--fov",
                                                        "--take-changes"};
@@ -14511,6 +14613,20 @@ int run(const Options& given, Display& kept, Run& state) {
             }
             for (const auto& file : gfs->native_code()) {
                 std::cout << "not run (32-bit code for the original's program): " << file.string() << "\n";
+            }
+        }
+        // -condebug (docs/UI.md#console): the console goes to
+        // logs/console.log as well, in the folder the settings are in (the
+        // original's is in the game's); -conclearlog empties it first
+        // (engine.dll 0x2003ef10).
+        if (options.condebug) {
+            const std::filesystem::path log = play_dir / "logs" / "console.log";
+            if (options.conclearlog) {
+                std::error_code ec;
+                std::filesystem::remove(log, ec);
+            }
+            if (!console.log_to(log)) {
+                std::cout << "-condebug: cannot write " << log.string() << "\n";
             }
         }
         // The scripts' files (docs/scripting/README.md#files): what they
@@ -14692,6 +14808,7 @@ int run(const Options& given, Display& kept, Run& state) {
         std::optional<float> sign_attack_after;
         bool sign_any_press = false;
         bool sign_paused = false; // Read together by window_pauses.
+        bool key_paused = false;  // The console's `pause` (the Pause key): on until it is run again.
         // Travel (docs/scripting/travel.md): the cab's and the sewers' maps,
         // and the loading screen shown as a level loads.
         std::unique_ptr<ui::TravelMap> travel_map;
@@ -15116,6 +15233,7 @@ int run(const Options& given, Display& kept, Run& state) {
             }
             sign_entity = sim::kNoEntity;
             sign_paused = false;
+            key_paused = false;
             session.reset();
         };
         // A new game's session, the last one ended.
@@ -15581,6 +15699,15 @@ int run(const Options& given, Display& kept, Run& state) {
                 session->world().play_credits(args[1]);
             }
         });
+        // vampire.dll's camera_kill (0x10071970, no flags): the map's
+        // camera_cinematics and camera_tracks are removed, so whatever of
+        // them had the view gives it back. Prelude I's funeral is left with
+        // it (its skip relay runs `ccmd.camera_kill`).
+        console.add_command("camera_kill", "Kills all cinematic cameras", [&](const game::Console::Args&) {
+            if (session) {
+                session->world().kill_cameras();
+            }
+        });
         console.add_command("quit", "Exit the engine.", [&](const game::Console::Args&) { quit_requested = true; });
         console.add_command("exit", "Exit the engine.", [&](const game::Console::Args&) { quit_requested = true; });
         // While the cfgs run at the start are being run (below).
@@ -15634,6 +15761,130 @@ int run(const Options& given, Display& kept, Run& state) {
         auto cheat_player = [&]() -> sim::Player* {
             return session && !creating ? session->world().player() : nullptr;
         };
+        // The commands scripts and dialogues run on the player and the
+        // picture (docs/UI.md#console), each read in the original:
+        // player_immobilize and player_mobilize are events_player's
+        // ImmobilizePlayer and MobilizePlayer (vampire.dll 0x101802e0,
+        // 0x10180220).
+        console.add_command("player_immobilize", "", [&](const game::Console::Args&) {
+            if (sim::Player* p = cheat_player()) {
+                p->immobile = true;
+            }
+        });
+        console.add_command("player_mobilize", "", [&](const game::Console::Args&) {
+            if (sim::Player* p = cheat_player()) {
+                p->immobile = false;
+            }
+        });
+        // fadeout and fadein (0x101010c0, 0x101012c0): over the seconds
+        // given (2 without), to black and staying, or from it; whatever fade
+        // was under way is dropped. With a colour (time r g b) the alpha is
+        // the fifth number, and none without one: `fadeout 2 255 0 0` shows
+        // nothing, as in the original.
+        const auto console_fade = [&](const game::Console::Args& args, bool out) {
+            if (!session) {
+                return;
+            }
+            sim::World::Fade fade;
+            fade.kind = out ? sim::World::Fade::Kind::Stay : sim::World::Fade::Kind::In;
+            fade.duration = args.size() >= 2 ? static_cast<float>(std::atof(args[1].c_str())) : 2.0f;
+            if (args.size() >= 5) {
+                for (std::size_t k = 0; k < 3; ++k) {
+                    fade.color[k] = static_cast<float>(std::clamp(std::atoi(args[2 + k].c_str()), 0, 255)) / 255.0f;
+                }
+                fade.alpha =
+                    args.size() >= 6 ? static_cast<float>(std::clamp(std::atoi(args[5].c_str()), 0, 255)) / 255.0f : 0.0f;
+            }
+            session->world().purge_fades();
+            session->world().screen_fade(fade);
+        };
+        console.add_command("fadeout", "fadeout {time r g b}: Fades the screen to black or to the specified color over the given number of seconds.",
+                            [&, console_fade](const game::Console::Args& args) { console_fade(args, true); });
+        console.add_command("fadein", "fadein {time r g b}: Fades the screen in from black or from the specified color over the given number of seconds.",
+                            [&, console_fade](const game::Console::Args& args) { console_fade(args, false); });
+        // shake (0x10103370): amplitude, frequency and duration (25, 1 and
+        // 1 without), felt within 750 units of the player's middle.
+        console.add_command("shake", "Shake the screen.", [&](const game::Console::Args& args) {
+            const sim::Player* p = cheat_player();
+            if (!p) {
+                return;
+            }
+            const auto number = [&](std::size_t i, float otherwise) {
+                return args.size() > i ? static_cast<float>(std::atof(args[i].c_str())) : otherwise;
+            };
+            sim::World::Shake shake;
+            shake.origin = {p->feet()[0], p->feet()[1], p->feet()[2] + 36.0f};
+            shake.amplitude = number(1, 25.0f);
+            shake.frequency = number(2, 1.0f);
+            shake.duration = number(3, 1.0f);
+            shake.radius = 750.0f;
+            session->world().request_shake(shake);
+        });
+        // frenzyplayer (0x1033e960): a frenzy check nobody passes, whenever
+        // the last one was.
+        console.add_command("frenzyplayer", "yeah, kick player into frenzy", [&](const game::Console::Args&) {
+            if (cheat_player()) {
+                session->world().frenzy().check(session->world(), 99999);
+            }
+        });
+        // debug_infinite_ammo (read where a shot takes its rounds,
+        // 0x10238a1d, and where a reload takes them from what is carried,
+        // 0x10255377): from 1 a reload uses up nothing, from 2 a shot does
+        // not either.
+        console.add_cvar("debug_infinite_ammo", "0", "Set this to 1 to give the player infinite ammo, 2 for an infinite clip.");
+        // sv_gravity: the player's (docs/UI.md#console; things thrown and
+        // falling keep 800, OpenBL's).
+        console.add_cvar("sv_gravity", "800", "World gravity.");
+        // draw_hud 0 draws no HUD (client.dll reads it at each of the HUD's
+        // paints, 0x100f1ab1); hidehud's 4 hides it all too (CHud::IsHidden,
+        // 0x100f10d0; its other bits hide single parts, not built).
+        console.add_cvar("draw_hud", "1", "Whether the HUD is drawn.");
+        console.add_cvar("hidehud", "0", "4 hides the whole HUD.");
+        // autosave (engine.dll): the autosave, as trigger_autosave asks it.
+        console.add_command("autosave", "Saves the game as the autosave.", [&](const game::Console::Args&) {
+            if (session) {
+                session->world().request_autosave();
+            }
+        });
+        // pause (engine.dll 0x200917d0): pauses the game, or lets it go on.
+        console.add_command("pause", "Toggle the server pause state.", [&](const game::Console::Args&) {
+            if (session) {
+                key_paused = !key_paused;
+            }
+        });
+        // stopsound (engine.dll 0x20120160) stops every sound playing; play
+        // and playvol (0x20121400) play a file as it is, at the listener,
+        // .wav where the name has no ending, playvol at the volume given.
+        console.add_command("stopsound", "Stops every sound.", [&](const game::Console::Args&) { mixer.stop_all(); });
+        const auto console_play = [&](const game::Console::Args& args, bool with_volume) {
+            if (args.size() < 2 || !gfs) {
+                return;
+            }
+            std::string name = args[1];
+            std::replace(name.begin(), name.end(), '\\', '/');
+            if (name.find('.') == std::string::npos) {
+                name += ".wav";
+            }
+            const float volume =
+                with_volume && args.size() >= 3 ? std::clamp(static_cast<float>(std::atof(args[2].c_str())), 0.0f, 1.0f) : 1.0f;
+            if (const auto data = gfs->read("sound/" + name)) {
+                try {
+                    mixer.play(name.ends_with(".mp3") || name.ends_with(".MP3") ? formats::decode_mp3(*data)
+                                                                                : formats::decode_wav(*data),
+                               volume);
+                } catch (const std::exception& e) {
+                    std::cout << name << ": " << e.what() << "\n";
+                }
+            }
+        };
+        console.add_command("play", "Play a sound.",
+                            [&, console_play](const game::Console::Args& args) { console_play(args, false); });
+        console.add_command("playvol", "Play a sound at a specified volume.",
+                            [&, console_play](const game::Console::Args& args) { console_play(args, true); });
+        // wc_create is the level editor's, and makes nothing outside its
+        // edit mode; maps and keys that run it get no error.
+        console.add_command("wc_create", "When in WC edit mode, creates a node where the player is looking.",
+                            [](const game::Console::Args&) {});
         console.add_command("noclip", "Toggle. Player becomes non-solid and flies.", [&](const game::Console::Args&) {
             sim::Player* p = cheat_player();
             if (!cheats() || !p) {
@@ -15915,7 +16166,8 @@ int run(const Options& given, Display& kept, Run& state) {
         console.add_cvar("scarednpc_count", "3", "How many people a Nosferatu's face may scare before it is a Masquerade violation.");
         console.add_cvar("scarednpc_time", "180", "How long each counts, in seconds.");
         for (const auto& [name, value] :
-             {std::pair{"sv_rollangle", "2"},
+             {std::pair{"sv_rollangle", "2"}, std::pair{"cl_showfps", "0"}, std::pair{"cl_showpos", "0"},
+              std::pair{"cl_overlay_obfuscate_scale", "0.6"}, std::pair{"debug_stealth_light", "-1"},
               std::pair{"cl_detaildist", "600"}, std::pair{"cl_detailfade", "300"},
               std::pair{"cl_obfuscate_daylight", "-100"}, std::pair{"mat_clipz", "1"}, std::pair{"cl_smooth", "1"},
               std::pair{"r_decaltarget", "1500"}, std::pair{"skill", "1"}}) {
@@ -16128,7 +16380,7 @@ int run(const Options& given, Display& kept, Run& state) {
             // (The options that open one for a picture let the game run.)
             const bool items = inventory_open && !options.inventory && inventory && !inventory->shopping() &&
                                !inventory->looting();
-            return session && (sign_paused || console_paused || items || (sheet_open && !options.sheet) ||
+            return session && (sign_paused || console_paused || key_paused || items || (sheet_open && !options.sheet) ||
                                (hotkeys_window && hotkeys_window->is_open()));
         };
         const auto paused = [&]() { return clock_held || window_pauses(); };
@@ -17114,6 +17366,20 @@ int run(const Options& given, Display& kept, Run& state) {
                     hooks.hacking = [&]() {
                         const sim::Player* pl = session->world().player();
                         return pl && pl->character() ? pl->character()->trait("Hacking").value_or(0) : 0;
+                    };
+                    // The hack's roll tells the map (vampire.dll 0x10217b64:
+                    // OnSkillAttemptBegin, then CBaseVampireSkillEntity's
+                    // roll, 0x1020b090: OnSkillAttemptCycle and OnSkillSuccess
+                    // or OnSkillFail). The Fu lab's server sends for Barabus
+                    // when the player's hack fails.
+                    hooks.attempted = [&, id](bool enough) {
+                        sim::World& w = session->world();
+                        if (sim::Entity* e = w.entity(id)) {
+                            const sim::EntityId who = w.player() ? w.player()->id() : sim::kNoEntity;
+                            e->fire_output(w, "OnSkillAttemptBegin", who);
+                            e->fire_output(w, "OnSkillAttemptCycle", who);
+                            e->fire_output(w, enough ? "OnSkillSuccess" : "OnSkillFail", who);
+                        }
                     };
                     // As long as picking a lock (CBaseVampireSkillEntity, 0x1020aea0).
                     hooks.hack_seconds = [&](int skill) {
@@ -18118,6 +18384,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 view_cvars.torchlight_fast = number("torchlight_fast");
                 view_cvars.torchlight_slow = number("torchlight_slow");
                 view_cvars.wpn_anims = number("vdebug_wpn_anims_cycle") != 0 ? &wpn_anims : nullptr;
+                view_cvars.infinite_ammo = static_cast<int>(number("debug_infinite_ammo"));
                 scene->set_view_cvars(view_cvars);
             }
             if (sim::Player* p = session ? session->world().player() : nullptr) {
@@ -18127,6 +18394,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 session->world().reactions().scared_count = static_cast<int>(scale("scarednpc_count"));
                 session->world().reactions().scared_seconds = scale("scarednpc_time");
                 p->pace_scales = {scale("sv_walkscale"), scale("sv_runscale"), scale("sv_sneakscale")};
+                p->settings.gravity = static_cast<float>(std::atof(console.cvar("sv_gravity").value_or("800").c_str()));
             }
             // Whoever still has a line to say once the conversation is over
             // (it may have ended just now, by the keys above).
@@ -18754,18 +19022,28 @@ int run(const Options& given, Display& kept, Run& state) {
             // Under a map's shot the HUD shows only with the shot's ShowHud
             // (only special-case.txt's Intrusion and Hacking set it).
             // In a conversation the dialogue box stays.
+            // With draw_hud 0 or hidehud's 4 (scripts' own scenes) the HUD's
+            // own parts are not drawn (client.dll's HUD elements ask
+            // 0x10163bff, the bars 0x1004d8fd and 0x1005066d): the screen's
+            // fades, the windows and the dialogue box stay.
+            const bool cvar_hides_hud = std::atoi(console.cvar("draw_hud").value_or("1").c_str()) == 0 ||
+                                        (std::atoi(console.cvar("hidehud").value_or("0").c_str()) & 4) != 0;
             const bool shot_hides_hud = cine_view && !shot_talk && !shot_camera->shot().show_hud;
             if (!menu_open && !creating && session && hud && options.hud && !shot_hides_hud) {
                 // What use would reach from the camera, for the use cursor.
                 hud_clock = time;
                 sim::World& world = session->world();
                 const glm::vec3 f = camera.forward();
+                // (The scene's own search this frame, when it looked from here.)
+                const std::optional<sim::EntityId> found =
+                    world.lockpicking() == sim::kNoEntity ? scene->use_target_found(camera.position, f) : std::nullopt;
                 const sim::EntityId target =
-                    world.player() && world.lockpicking() == sim::kNoEntity
-                                   ? world.use_target(world.player()->id(), {camera.position.x, camera.position.y,
-                                                                             camera.position.z},
-                                                      {f.x, f.y, f.z})
-                                   : sim::kNoEntity;
+                    found ? *found
+                    : world.player() && world.lockpicking() == sim::kNoEntity
+                        ? world.use_target(world.player()->id(), {camera.position.x, camera.position.y,
+                                                                  camera.position.z},
+                                           {f.x, f.y, f.z})
+                        : sim::kNoEntity;
                 ui_renderer->begin(device->frame_width(), device->frame_height(), time);
                 // The cinematic bars (docs/scripting/camera_tracks.md#the-cinematic-bars):
                 // black above and below, cutting the picture to 16:9 at most,
@@ -18799,7 +19077,8 @@ int run(const Options& given, Display& kept, Run& state) {
                 // option off, nor while the cinematic bars show at all (on
                 // any window, drawn or not: client.dll's 0x1009a870 asks
                 // CViewRender, 0x10192850).
-                if (settings.damage_floaters && !session->dialogue() && scene && cinebars <= 0.0f) {
+                if (settings.damage_floaters && !session->dialogue() && scene && cinebars <= 0.0f &&
+                    !cvar_hides_hud) {
                     const app::Camera drawn = drawn_camera();
                     const glm::mat4 projection = drawn.projection(aspect);
                     const glm::mat4 view_projection = projection * drawn.view();
@@ -18918,6 +19197,11 @@ int run(const Options& given, Display& kept, Run& state) {
                     inventory->set_picture(scene->panel_texture());
                     inventory->draw(*pc);
                     inventory->set_picture(nullptr);
+                } else if (cvar_hides_hud) {
+                    // Nothing of the HUD; its messages pass unseen.
+                    for (const sim::World::InfobarMessage& m : scene->take_infobars()) {
+                        hud->infobar(m, time);
+                    }
                 } else if (track_on) {
                     // Nothing of the HUD but its message lines; the centred
                     // notices wait their turn until it is back.

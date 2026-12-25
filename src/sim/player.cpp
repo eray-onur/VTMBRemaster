@@ -150,7 +150,7 @@ void Player::wolf_tick(World& world) {
         return;
     }
     const auto tell = [&](const char* output) {
-        for (const EntityId e : world.find_by_class("events_player")) {
+        for (const EntityId e : world.player_events()) {
             world.entity(e)->fire_output(world, output, id());
         }
     };
@@ -1336,7 +1336,7 @@ bool Player::kill(World& world) {
     // player itself), with no OnTakeDamage between: god, buddha and
     // MakePlayerUnkillable do not stop it.
     c->set("Health", c->current("Max_Health"));
-    for (const EntityId e : world.find_by_class("events_player")) {
+    for (const EntityId e : world.player_events()) {
         world.entity(e)->fire_output(world, "OnPlayerKilled", id());
     }
     if (wolf_morph_start_ >= 0) {
@@ -1401,7 +1401,7 @@ void Player::hurt_events(World& world, int taken) {
     if (taken <= 0) {
         return;
     }
-    for (const EntityId e : world.find_by_class("events_player")) {
+    for (const EntityId e : world.player_events()) {
         world.entity(e)->fire_output(world, "OnPlayerTookDamage", id());
         if (dead()) {
             world.entity(e)->fire_output(world, "OnPlayerKilled", id());
@@ -1464,6 +1464,18 @@ void Player::grab_tick(World& world, bool pressed) {
         return;
     }
     const ZombieGrabRules r = world.rules() ? world.rules()->zombie_grab : ZombieGrabRules{};
+    // *OpenBL's:* nor does it hold from afar. The two stand in one place for
+    // as long as the hold lasts; something that moves either away (a
+    // script's SetOrigin, a teleport) ends it, farther apart than the hold's
+    // reach (GrappleDistanceMax) over the ground or a body's height up or
+    // down. The original's goes on wherever they are (Prelude I's oil rig
+    // moves its ghouls as they "explode", and kills a player close by for
+    // it: bp_oilrig.py's FireInTheHole_PartTwo).
+    const Vec3 at = z->position();
+    if (std::hypot(at[0] - feet_[0], at[1] - feet_[1]) > r.reach || std::abs(at[2] - feet_[2]) > 72.0f) {
+        grab_->held = false;
+        return;
+    }
     if (pressed) {
         grab_->break_at -= r.break_press;
     }
@@ -1729,7 +1741,7 @@ void Player::discipline_sounds(World& world) {
         };
         for (const auto& [discipline, output] : kOutputs) {
             if (iequals(power, discipline)) {
-                for (const EntityId e : world.find_by_class("events_player")) {
+                for (const EntityId e : world.player_events()) {
                     world.entity(e)->fire_output(world, output, id());
                 }
             }
@@ -1831,9 +1843,17 @@ bool Player::input(World& world, std::string_view name, std::string_view paramet
         c->money = std::max(0, c->money - amount);
         infobar(world, "money_lost", std::to_string(amount));
     } else if (iequals(name, "ChangeMasqueradeLevel")) {
-        c->add("Masquerade", amount);
-        if (amount > 0) {
-            infobar(world, "masquerade_violation");
+        // The input (vampire.dll 0x10341a2f) takes the amount a step at a
+        // time, and each step (0x1022dea0) has its message and tells the map:
+        // up one, Masquerade_Violation; down one unless there is none,
+        // Masquerade_Enforced either way.
+        for (int i = 0; i < std::abs(amount); ++i) {
+            const bool violation = amount > 0;
+            if (violation || c->current("Masquerade") > 0) {
+                c->add("Masquerade", violation ? 1 : -1);
+            }
+            infobar(world, violation ? "Masquerade_Violation" : "Masquerade_Enforced");
+            world.masquerade_changed(c->current("Masquerade"), violation);
         }
     } else if (iequals(name, "HumanityAdd")) {
         humanity_add(world, amount); // Its message with it (reactions.md#humanity).

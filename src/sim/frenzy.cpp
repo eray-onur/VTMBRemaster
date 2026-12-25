@@ -34,7 +34,7 @@ bool anyone_near(World& world, const Player& p) {
 }
 
 void tell_events(World& world, const Player& p, std::string_view output) {
-    for (const EntityId e : world.find_by_class("events_player")) {
+    for (const EntityId e : world.player_events()) {
         world.entity(e)->fire_output(world, output, p.id());
     }
 }

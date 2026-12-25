@@ -16,6 +16,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <string>
 
 using namespace openbl;
@@ -898,6 +899,20 @@ TEST_CASE("Perception integration: an ambient_generic's sound_event is a noise N
     for (const sim::EntityId id : near) {
         CHECK(heard(id) < before);
     }
+    // What each tells the map as it listens (CAI_BaseNPC::OnListened,
+    // vampire.dll 0x1026a6be): one output for each kind of noise heard.
+    std::map<std::string, int> told;
+    world.set_trace([&](const sim::TraceEntry& t) {
+        if (t.target.starts_with("probe_")) {
+            ++told[std::string(t.target.substr(6))];
+        }
+    });
+    for (const sim::EntityId id : near) {
+        for (const char* output : {"OnHearWorld", "OnHearPlayer", "OnHearCombat"}) {
+            world.fire_input(id, "AddOutput", std::string(output) + " probe_" + output + ":Trigger::0:-1", sim::kNoEntity,
+                             sim::kNoEntity);
+        }
+    }
     const double fired = world.time();
     world.fire_input(noise[0], "PlaySound", {}, sim::kNoEntity, sim::kNoEntity);
     world.advance(0.3);
@@ -913,6 +928,9 @@ TEST_CASE("Perception integration: an ambient_generic's sound_event is a noise N
     }
     MESSAGE(heard_it << " of " << near.size() << " NPCs heard it");
     REQUIRE(heard_it > 0);
+    world.advance(0.05); // (An output fired in a step runs in the next.)
+    CHECK(told["OnHearWorld"] >= heard_it);
+    CHECK(told["OnHearCombat"] == 0);
     // null.wav lasts less than a second: the noise is heard for 1 s.
     world.advance(0.5);
     int still = 0;
@@ -926,6 +944,13 @@ TEST_CASE("Perception integration: an ambient_generic's sound_event is a noise N
     for (const sim::EntityId id : near) {
         CHECK(heard(id) < later);
     }
+    // A fight's noise is the third output's.
+    const int world_noises = told["OnHearWorld"];
+    world.perception().insert_noise(world, sim::NoiseClass::Combat, at, 1200.0f, 0.2, false, player.id());
+    world.advance(0.3);
+    world.advance(0.05);
+    CHECK(told["OnHearCombat"] > 0);
+    CHECK(told["OnHearWorld"] == world_noises);
 }
 
 TEST_CASE("Perception integration: a swing that breaks Obfuscate's cover is a stealth attack, its bonus by the level") {

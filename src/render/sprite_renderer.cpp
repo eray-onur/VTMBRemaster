@@ -121,6 +121,8 @@ SpriteRenderer::SpriteRenderer(rhi::Device& device, MaterialSystem& materials, c
         s.phase = static_cast<float>(&e - bsp.entities.data()) * 363.0f; // Pulses desynchronised per entity.
         s.entity = static_cast<std::int32_t>(&e - bsp.entities.data());
         s.hidden = off;
+        s.map_color = s.color;
+        s.map_amount = s.amount;
         sprites_.push_back(s);
     }
     stats_.sprites = static_cast<std::size_t>(
@@ -161,8 +163,14 @@ const rhi::BindGroup& SpriteRenderer::bind_group(const rhi::Texture* texture) {
 
 void SpriteRenderer::set_entity_states(const std::vector<EntityState>& states) {
     for (Sprite& s : sprites_) {
-        s.hidden = s.entity >= 0 && static_cast<std::size_t>(s.entity) < states.size() &&
-                   states[static_cast<std::size_t>(s.entity)].hidden;
+        const EntityState* state = s.entity >= 0 && static_cast<std::size_t>(s.entity) < states.size()
+                                       ? &states[static_cast<std::size_t>(s.entity)]
+                                       : nullptr;
+        s.hidden = state && state->hidden;
+        // The Color and Alpha inputs' (the map's again when a load takes them back).
+        s.color = state && state->tint ? std::array<float, 3>{(*state->tint)[0], (*state->tint)[1], (*state->tint)[2]}
+                                       : s.map_color;
+        s.amount = state && state->tint ? (*state->tint)[3] : s.map_amount;
     }
 }
 

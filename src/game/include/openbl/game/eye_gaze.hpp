@@ -35,6 +35,10 @@ sim::EntityId pick_look(const formats::Vec3& eye, const formats::Vec3& head_forw
 // random look among the candidates.
 struct Look {
     std::optional<formats::Vec3> partner, enemy, waypoint;
+    // A map's look (the LookAtEntity inputs): the point its eyes are held
+    // on, before all the rest; its own looks and glances do not run
+    // meanwhile.
+    std::optional<formats::Vec3> scripted;
     std::span<const LookCandidate> candidates;
     formats::Vec3 origin{};
     float body_yaw = 0;

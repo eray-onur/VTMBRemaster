@@ -508,6 +508,17 @@ The shipped scripts run one console command, `createplayer`. The mods run many, 
 - **`use ITEM`** takes a carried weapon in hand or uses an item.
 - **`infobar_message TYPE [STRING]`** shows an infobar message by the numbers of its type and text.
 - **`npc_ignore_player`** toggles whether NPCs see or hear the player, whatever it is given. **`remove_entities_by_class CLASS`** removes entities.
+- **`camera_kill`** removes the map's cutscene cameras, so the view is the player's again ([camera tracks](scripting/camera_tracks.md#back-to-the-player)).
+- **`player_immobilize`**, **`player_mobilize`** (`0x101802e0`, `0x10180220`) hold the player where they stand and let them go, as `events_player`'s `ImmobilizePlayer` and `MobilizePlayer`.
+- **`fadeout [TIME [R G B [A]]]`**, **`fadein`** (`0x101010c0`, `0x101012c0`) fade the picture to black and leave it so, or bring it back, over TIME seconds (2 without); any fade under way is dropped first. With a colour the alpha is the fifth number and 0 without one, so `fadeout 2 255 0 0` shows nothing, as in the original.
+- **`shake [AMPLITUDE FREQUENCY DURATION]`** (`0x10103370`; 25, 1 and 1 without) shakes the view of a player within 750 units of where the player stands.
+- **`frenzyplayer`** (`0x1033e960`) is a frenzy check that cannot be passed, whenever the last one was.
+- **`debug_infinite_ammo`** (0): from 1 a reload takes nothing from the rounds carried (`0x10255377`), from 2 a shot takes nothing from the magazine either (`0x10238a1d`). The player's guns only in OpenBL.
+- **`draw_hud`** (1): 0 draws no HUD (`client.dll` reads it at each of the HUD's paints): the bars, the crosshair, the message lines, the notices and the damage floaters go; the screen's fades, the windows (inventory, character sheet, signs, computers) and the dialogue box stay. **`hidehud`** (0): its 4 hides the whole HUD (`CHud::IsHidden`, `0x100f10d0`); its other bits, which hide single parts, are not built.
+- **`sv_gravity`** (800): the player's fall and what a fall costs. Things thrown and falling keep 800 (OpenBL's).
+- **`pause`** (`engine.dll` `0x200917d0`) pauses the game until it is run again. **`autosave`** writes the autosave, as `trigger_autosave` does.
+- **`stopsound`** (`engine.dll` `0x20120160`) stops every sound playing. **`play FILE`** and **`playvol FILE VOLUME`** (`0x20121400`) play a file from `sound/` as it is, `.wav` where the name has no ending.
+- **`wc_create`** is the level editor's and makes nothing in the game; 58 keys and map lines run it.
 - **`player_sequence NAME`** plays a sequence on the player's body once, until the player moves (when it ends is OpenBL's). **`cloth_reset`** starts all cloth over.
 - **`sv_walkscale`**, **`sv_runscale`** and **`sv_sneakscale`** (1, 1 and 2.3) scale the player's paces.
 
@@ -516,7 +527,9 @@ The shipped scripts run one console command, `createplayer`. The mods run many, 
 - **What is drawn:** `feedvision` ([feeding view](RENDERING.md#feeding-view)), `rope_shake` ([ropes](RENDERING.md#ropes-and-cables)), `vamplight_*` and `torchlight_*` ([lights](RENDERING.md#the-cvars-lights)), `mat_fullbright`.
 - **`scarednpc_count`**, **`scarednpc_time`** ([the Masquerade](scripting/reactions.md#the-masquerade)); **`default_clan`**, **`default_gender`**, **`vchar_edit_histories`**, **`vchar_skip_intro`** ([character creation](#character-creation)).
 
-These keep the value a script gives them but change nothing in OpenBL (`cvarlist` says "Kept for scripts"): `skill` (the game only has 1), `cl_detaildist` and `cl_detailfade` (OpenBL draws the grass at any distance), `sv_rollangle` and `cl_obfuscate_daylight` (they change nothing to be seen in the original either), and `mat_clipz`, `cl_smooth` and `r_decaltarget` (the original renderer's and network's own).
+These keep the value a script gives them but change nothing in OpenBL (`cvarlist` says "Kept for scripts"): `skill` (the game only has 1), `cl_detaildist` and `cl_detailfade` (OpenBL draws the grass at any distance), `sv_rollangle` and `cl_obfuscate_daylight` (they change nothing to be seen in the original either), `mat_clipz`, `cl_smooth` and `r_decaltarget` (the original renderer's and network's own), and `cl_showfps`, `cl_showpos`, `cl_overlay_obfuscate_scale` and `debug_stealth_light` (the developers' displays).
+
+**A log of the console.** Started with `-condebug`, everything the console prints is also written to `logs/console.log` in OpenBL's user folder, a line at a time (the original's file is in the game's folder; `engine.dll` `0x2003ef10`); `-conclearlog` empties the file first.
 
 ### Cheats
 
@@ -692,6 +705,7 @@ A vendor's dialogue opens it with `npc.StartBarter(stage[, restrict_flags[, vend
 - **Prices:** the item's `worth` times `rules_tables.txt`'s `Barter_Buy_Adjustment` (buying) or `Barter_Sell_Adjustment` (selling) at Haggle − 1, rounded: 1.8 and 0.5 at Haggle 1, 1 at 10 (the Anaconda, worth 250: 450 and 125).
 - **Buying and selling:** Buy (disabled when the money carried is short) moves the item to the player and takes its price; Sell gives its sell price and the item goes; an item that is not droppable is Can't Sell.
 - **What the player sells:** joins the vendor's goods, after its stock (the Sell command, vampire.dll 0x100da721: the item goes into the vendor's inventory). The vendor keeps it from barter to barter and in the save (`sim::Npc::sold_goods`). Buying back a stackable item that is not in the vendor's `vendors.txt` list takes one from the vendor's stack, so it runs out (0x100da3d1). Anything listed, matched by name at any stage (0x10324190), never runs out. Neither does a single item sold to the vendor, a gun say: the Buy command gives a new one and the vendor keeps its own (0x100da4ab). The vendor takes a stackable item only while its stack is under `stack_limit` (`Inventory_Can_Insert`, 0x100da736); past that the item is Can't Sell. Until 2026-12-19 OpenBL's vendors dropped what they were sold.
+- **What the vendor tells the map:** closing the barter fires the vendor's `OnBarterClose` (`0x100d5000`), and buying anything whose item type has `weapon_` in it, ammunition apart, its `OnSellWeapon` (`0x100da4ab`), the vendor itself the activator. Until 2026-12-25 OpenBL fired neither.
 - **Sounds:** every buy and sale plays `Interface/InfoBar/Money_Gained.wav` from the player (vampire.dll 0x100da588, 0x100da831). Rounds bought play `GiveAmmo`'s `weapons/misc/ammo_pickup.wav` first. Until 2026-12-18 OpenBL's trades made no sound.
 
 | Part | At 1280×720 |

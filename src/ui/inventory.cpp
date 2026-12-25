@@ -131,6 +131,18 @@ void Inventory::scroll(float notches) {
     text_scroll_ -= static_cast<int>(std::lround(notches));
 }
 
+void Inventory::close_shop() {
+    // The barter window closed (vampire.dll 0x100d5000): the vendor's
+    // OnBarterClose, itself the activator. The taxi ride's vendors go back
+    // to the cabbie's talk by it.
+    if (shop_ && shop_->world) {
+        if (sim::Entity* vendor = shop_->world->entity(shop_->npc)) {
+            vendor->fire_output(*shop_->world, "OnBarterClose", shop_->npc);
+        }
+    }
+    shop_.reset();
+}
+
 void Inventory::open_loot(sim::World& world, sim::EntityId container) {
     shop_.reset();
     loot_world_ = &world;
@@ -374,6 +386,13 @@ bool Inventory::click(sim::Character& character, float x, float y) {
                     character.money -= price;
                     ++character.items[picked->first];
                     game::bought_from(*shop_->vendor, character.rules(), sold_goods(), picked->first);
+                    // A weapon sold (an item_type with "weapon_" in it;
+                    // vampire.dll 0x100da4ab): the vendor's OnSellWeapon.
+                    if (def->second.type.find("weapon_") != std::string::npos && shop_->world) {
+                        if (sim::Entity* vendor = shop_->world->entity(shop_->npc)) {
+                            vendor->fire_output(*shop_->world, "OnSellWeapon", shop_->npc);
+                        }
+                    }
                     restock();
                     sounds_.push_back("Interface/InfoBar/Money_Gained.wav");
                 }

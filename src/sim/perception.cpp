@@ -980,6 +980,7 @@ void Perception::sense(World& world) {
                 fight->second.slipped = true;
             }
         }
+        bool heard_world = false, heard_player = false, heard_combat = false;
         for (const Noise& n : noises_) {
             if (senses && (!n.listened || now < n.until) && hears(world, id, n)) {
                 if (n.player && fight != fights_.end() && n.klass == NoiseClass::Combat) {
@@ -993,6 +994,26 @@ void Perception::sense(World& world) {
                 a.heard_owner = n.owner;
                 if (n.player) {
                     a.heard_player_at = now;
+                }
+                heard_world |= n.klass == NoiseClass::World;
+                heard_player |= n.klass == NoiseClass::Player;
+                heard_combat |= n.klass == NoiseClass::Combat || n.klass == NoiseClass::BulletImpact ||
+                                n.klass == NoiseClass::Danger;
+            }
+        }
+        // What it heard, told to the map each time it listens
+        // (CAI_BaseNPC::OnListened, 0x1026a6be: COND_HEAR_WORLD; _PLAYER;
+        // _COMBAT, _BULLET_IMPACT or _DANGER), itself the activator.
+        if (heard_world || heard_player || heard_combat) {
+            if (Entity* e = world.entity(id)) {
+                if (heard_world) {
+                    e->fire_output(world, "OnHearWorld", id);
+                }
+                if (heard_player) {
+                    e->fire_output(world, "OnHearPlayer", id);
+                }
+                if (heard_combat) {
+                    e->fire_output(world, "OnHearCombat", id);
                 }
             }
         }

@@ -43,7 +43,7 @@ A `prop_dynamic` is a breakable prop, as `prop_physics` is. Code: `PropDynamic` 
 - **From the original:** `CDynamicProp` is over `CBreakableProp` (its RTTI). Its `Spawn` (`0x101905e0`) runs `CBreakableProp`'s first (`0x1018f340`), and it keeps `CBreakableProp`'s `OnTakeDamage` (`0x1018f400`), `Event_Killed` (`0x1018f580`) and `Break` (`0x1018fb90`). So it takes damage and breaks as [physics.md](physics.md#damage) tells for the physics props, without the push (its physics object does not move).
 - **Health:** one with `health` above 0 loses each blow's, shot's or blast's points, whole. `OnHealthChanged` fires with what is left, and 0 for one without health. At 0 or less it breaks 0.001 s later.
 - **Breaking:** `OnBreak` fires, the gibs its model's `.phy` lists are made in its place ([physics.md](physics.md#breaking)), its `explosion_params` explosion goes off at its middle, and it is gone.
-- **Inputs:** `Break` breaks one whatever its health. `SetHealth`, `AddHealth` and `RemoveHealth` set its health, fire `OnHealthChanged`, and at 0 or less break it.
+- **Inputs:** `Break` breaks one whatever its health. `SetHealth`, `AddHealth` and `RemoveHealth` set its health, fire `OnHealthChanged`, and at 0 or less break it. `FadeOutKill` (`0x1018f890`) fades it out as it does a physics prop ([physics.md](physics.md#breaking)): whole for the delay given, then fading over one to two seconds, then gone (Prelude II's phone mount in `bp_chase_1`). `SetDebris` is not built: OpenBL's dynamic props have no collision group to change.
 - **The maps:** 611 of the 2,449 `prop_dynamic`s in 46 maps have health. They include:
   - `sm_warehouse_1`'s 79 crates (`break_crate.mdl`, `break_crate_small.mdl`);
   - the gallery's and the Ventrue tower's lights;
@@ -338,6 +338,6 @@ Nine stereos in nine maps play Deb of Night's radio show: `sm_pawnshop_1` and `l
 
 - `RandomAnimation` (one prop, `hw_609_1`), `OnAnimationLoop` (no map connects it).
 - A prop's collision does not follow its animation.
-- An ornament's own skin changes (`FadeToSkin`, Eugene's axes).
+- An ornament's own skin changes (`FadeToSkin`, Eugene's axes). An entity's own `FadeToSkin` is built: the model takes the skin (`CBaseAnimating`, `0x1008d520`), at once in OpenBL where the original's client fades to it over the `SetSkinFadeTime` (`0x1008d5f0`).
 - Seven ornament owners also carry the same weapon as equipment; both are drawn, one over the other.
 - `env_shake`'s physics and rope flags.

@@ -218,7 +218,7 @@ void ScriptedSequence::possess(World& world, EntityId npc_id) {
     // (PossessEntity, 0x101a916b: m_interruptable, false with spawnflag 32,
     // 0x101a7082), until it lets it go (CineCleanup, 0x1027d1c8).
     if (!interruptible() && !oblivious_) {
-        npc->make_oblivious(world);
+        npc->make_oblivious(world, false);
         oblivious_ = true;
     }
     if (moving(state)) {
@@ -306,7 +306,7 @@ void ScriptedSequence::release(World& world) {
 void ScriptedSequence::unhold(World& world) {
     if (std::exchange(oblivious_, false)) {
         if (Npc* npc = npc_of(world, npc_)) {
-            npc->make_not_oblivious(world);
+            npc->make_not_oblivious(world, false);
         }
     }
 }
@@ -314,7 +314,7 @@ void ScriptedSequence::unhold(World& world) {
 void ScriptedSequence::loaded(World& world) {
     if (oblivious_) {
         if (Npc* npc = npc_of(world, npc_)) {
-            npc->make_oblivious(world);
+            npc->make_oblivious(world, false);
         } else {
             oblivious_ = false;
         }

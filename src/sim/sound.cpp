@@ -904,16 +904,17 @@ void SoundSchemes::update(World& world, double dt_seconds) {
         if (!events.empty()) {
             Entity* e = world.entity(events.front());
             const EntityId activator = world.player() ? world.player()->id() : kNoEntity;
-            if (was == Mood::Combat) {
-                e->fire_output(world, "OnCombatMusicEnd", activator);
-            } else if (was == Mood::Alert) {
-                e->fire_output(world, "OnAlertMusicEnd", activator);
-            }
-            if (mood_ == Mood::Combat) {
-                e->fire_output(world, "OnCombatMusicStart", activator);
-            } else if (mood_ == Mood::Alert) {
-                e->fire_output(world, "OnAlertMusicStart", activator);
-            }
+            // The new mode's start, then the old one's end (0x10228e80).
+            e->fire_output(world,
+                           mood_ == Mood::Combat  ? "OnCombatMusicStart"
+                           : mood_ == Mood::Alert ? "OnAlertMusicStart"
+                                                  : "OnNormalMusicStart",
+                           activator);
+            e->fire_output(world,
+                           was == Mood::Combat  ? "OnCombatMusicEnd"
+                           : was == Mood::Alert ? "OnAlertMusicEnd"
+                                                : "OnNormalMusicEnd",
+                           activator);
         }
     }
     // It fades one music track up to its full volume and the other two down.

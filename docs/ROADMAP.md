@@ -186,6 +186,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] The info window: `game_text`'s `DisplayWindow` and `CloseWindow`, `client.dll`'s `CHudInfo` box ([scripting/triggers.md](scripting/triggers.md#info-window-game_text))
 - [x] Screen effects: `env_particle_hud` (the Ocean House's flash) on the player's view ([PARTICLES.md](PARTICLES.md#screen-effects-env_particle_hud))
 - [x] Map classes the census found unbuilt: all built (`env_spark` read: inert in vanilla) ([scripting/unbuilt_classes.md](scripting/unbuilt_classes.md))
+- [ ] The engine's own inputs, outputs, console commands and script methods the content uses: census of 2026-12-25 and its first round built; what is left is listed ([scripting/engine_census.md](scripting/engine_census.md))
 - [x] Player: the jump as `rules.txt` and `vampire.dll` make it (BaseJumpVelocity 185, kept while the button is held for JumpHoldTime 0.2 s: 28 units tapped, 65 held), checked on footage
 - [x] Player: water: the level by depth (wading steps of the water's material, no fall damage), swimming from the waist (along the view, up on jump, sinking idle, Source's water move with `vampire.dll`'s accelerate and friction) ([scripting/movement.md](scripting/movement.md#water))
 - [x] Player: moving brushes carry and push the player as Source's pushers do; a player pinned by one slips through it (hw_warrens_4's fan) ([scripting/movement.md](scripting/movement.md#moving-brushes))
@@ -362,7 +363,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Rats (`npc_VRat`, `npc_VScurrying`): the rat hull and its node graph, running from the player seen or heard within 256 units (not a Nosferatu) and from a shot's impact for 5 s, `FindBackAwayNode` and the straight-line fallback, the weave, the failed run, the fidget, their own interesting-place schedules ([scripting/animals.md](scripting/animals.md))
 - [x] Zombies: wandering with no place to go, the groans within 250 units of the player
 - [ ] Zombies: `OnAttackedVictim` (no map connects it; what fires it was not found)
-- [ ] Scripted sequences: the controller's `LookAtEntity` inputs
+- [x] Scripted sequences: the `LookAtEntity` inputs ([ANIMATION.md](ANIMATION.md#eyes))
 - [x] NPCs fighting a player out of sight or out of reach, the humans' choices: a gunman's five `percent_occluded_*` shares (wait, cover, walk, flank, chase; set on 1,872 NPCs) and their squad variants, a hand-to-hand fighter's run to where it last knew them and its walk on, its cover from a player in sight but out of reach ([scripting/melee.md](scripting/melee.md#out-of-sight-out-of-reach))
 - [x] The NPC's dodge and block: warned of a blow, a step back or a duck, at once or at its next choice, or its guard; the block of a blow that reaches it, heavy on a staggering block; the counter with the weapon's `ACT_DODGE_ATTACK` ([scripting/melee.md](scripting/melee.md#the-npcs-dodge)). The gunman's dodge is off in the shipped game (`debug_allow_dodge` 0) and is documented only
 - [ ] Out of sight or out of reach, still to do: each monster's own variants as it is built ([scripting/melee.md](scripting/melee.md#out-of-sight-out-of-reach))
