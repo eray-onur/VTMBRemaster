@@ -898,6 +898,79 @@ TEST_CASE("Props integration: an item lying on a table, its origin inside the to
     CHECK(session.scripts().eval("G.Netcafe_Key") == "2");
 }
 
+TEST_CASE("Props integration: of a lift's buttons the one looked at is used, and none beside them (the Empire Arms)") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("la_empire_1");
+    sim::World& world = session.world();
+    // The panel's 1, 5 (button_7) and 6 (button_8), 5 and 10 units apart,
+    // facing +y; its other buttons are painted on.
+    const sim::EntityId one = world.find_by_name("button_1").front();
+    const sim::EntityId five = world.find_by_name("button_7").front();
+    const sim::EntityId six = world.find_by_name("button_8").front();
+    // From straight ahead, from the side and from above, near and further.
+    for (const formats::Vec3& from : {formats::Vec3{0, 20, 0}, formats::Vec3{8, 30, 10}, formats::Vec3{-12, 18, 20},
+                                      formats::Vec3{4, 50, 14}}) {
+        const formats::Vec3 mid = world.entity(five)->origin();
+        const formats::Vec3 eye{mid[0] + from[0], mid[1] + from[1], mid[2] + from[2]};
+        const auto aim = [&](const formats::Vec3& at) {
+            formats::Vec3 d{at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]};
+            const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            return world.use_target(sim::kNoEntity, eye, {d[0] / len, d[1] / len, d[2] / len});
+        };
+        for (const sim::EntityId button : {one, five, six}) {
+            const formats::Vec3 o = world.entity(button)->origin();
+            CHECK(aim(o) == button);
+            CHECK(aim({o[0] + 1.2f, o[1], o[2]}) == button);
+            CHECK(aim({o[0], o[1], o[2] - 1.2f}) == button);
+        }
+        // The painted 3 between 5 and 1, and the plate above 6 and 5.
+        for (const formats::Vec3& beside : {formats::Vec3{mid[0], mid[1], mid[2] - 5.0f},
+                                            formats::Vec3{mid[0] - 5.0f, mid[1], mid[2] + 5.0f}}) {
+            const sim::EntityId found = aim(beside);
+            CHECK(found != one);
+            CHECK(found != five);
+            CHECK(found != six);
+        }
+    }
+}
+
+TEST_CASE("Movers integration: a lift's moving sound stops as it arrives (the Ventrue tower's, 25 seconds long)") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("la_ventruetower_2");
+    sim::World& world = session.world();
+    const sim::EntityId lift = world.find_by_name("const_office").front();
+    const auto playing = [&](std::string_view key) {
+        int n = 0;
+        for (const auto& [id, s] : world.sounds()) {
+            n += s.source == lift && s.path == world.entity(lift)->value(key) ? 1 : 0;
+        }
+        return n;
+    };
+    world.fire_input(lift, "SnapToFloor", "1", sim::kNoEntity, sim::kNoEntity);
+    world.fire_input(lift, "GotoFloor", "2", sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.5);
+    CHECK(playing("startsound") == 1);
+    CHECK(playing("stopsound") == 0);
+    double took = 0.5;
+    while (playing("stopsound") == 0 && took < 20.0) {
+        world.advance(0.1);
+        took += 0.1;
+    }
+    CHECK(took < 20.0);
+    CHECK(playing("startsound") == 0);
+    CHECK(playing("stopsound") == 1);
+}
+
 TEST_CASE("Props integration: a prop with its origin and middle out of sight is used by the near side of its bounds (a bed sunk in the floor)") {
     const auto dir = test::game_dir();
     if (!dir) {

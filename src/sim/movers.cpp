@@ -31,6 +31,35 @@ formats::Vec3 parse_vec3(std::string_view text) {
     return v;
 }
 
+// The sounds of a func_movelinear's or a func_elevator's way (both
+// CFuncMoveLinear's, vampire.dll): "startsound" (its channel 4) and
+// "loopsound" (channel 3) as it sets off (LinearMove, 0x10116570); as it
+// arrives both are stopped and "stopsound" plays (StopMoveSound,
+// 0x101169a0, a tenth of a second later; OpenBL's at once). A lift's
+// startsound is up to 25 seconds long, whatever its way takes. Found by
+// their files, so a sound kept over a load is stopped too.
+void stop_move_sounds(World& world, const Entity& e, bool arrived) {
+    std::vector<SoundId> over;
+    for (const auto& [sound, s] : world.sounds()) {
+        if (s.source == e.id() && !s.path.empty() &&
+            (iequals(s.path, e.value("startsound")) || iequals(s.path, e.value("loopsound")))) {
+            over.push_back(sound);
+        }
+    }
+    for (const SoundId sound : over) {
+        world.stop_sound(sound);
+    }
+    if (arrived) {
+        world.play_sound(e.id(), std::string(e.value("stopsound")));
+    }
+}
+
+void start_move_sounds(World& world, const Entity& e) {
+    stop_move_sounds(world, e, false); // Sent back on its way: once, not over itself.
+    world.play_sound(e.id(), std::string(e.value("startsound")));
+    world.play_sound(e.id(), std::string(e.value("loopsound")));
+}
+
 // A door: moves between its closed position (0) and its open one (1) at a
 // constant speed. Open, Close and Toggle move it; it closes again `wait`
 // seconds after opening fully (-1: it stays). Fires OnOpen and OnClose when
@@ -398,8 +427,8 @@ private:
 // start (not while going out), StopMoving stops it; it never comes back by
 // itself. OnMoveTowardsEnd and
 // OnMoveTowardsStart as it sets off; OnReachEnd, OnReachStart and OnStop as
-// it arrives; "startsound" as it sets off and "stopsound" as it arrives (the
-// "loopsound" meanwhile is not played). The shipped maps' 33 are lifts and
+// it arrives; "startsound" and "loopsound" as it sets off, both cut as it
+// arrives, with "stopsound" (start_move_sounds). The shipped maps' 33 are lifts and
 // platforms (ch_fulab_1's ten, la_museum_1's eight, the sewer's train).
 class FuncMoveLinear final : public Door {
 public:
@@ -455,6 +484,7 @@ public:
                 stopped_heading_ = target_;
                 target_ = position_;
                 set_next_think(std::nullopt);
+                stop_move_sounds(world, *this, false); // (OpenBL's: the original's plays on.)
             }
             return true;
         }
@@ -482,9 +512,7 @@ protected:
     }
     void started(World& world, bool open) override {
         fire_output(world, open ? "OnMoveTowardsEnd" : "OnMoveTowardsStart", activator_);
-        if (const std::string_view s = value("startsound"); !s.empty()) {
-            world.play_sound(id(), std::string(s));
-        }
+        start_move_sounds(world, *this);
     }
     void arrived(World& world, bool) override {
         if (position_ >= 1.0) {
@@ -493,9 +521,7 @@ protected:
             fire_output(world, "OnReachStart", activator_);
         }
         fire_output(world, "OnStop", activator_);
-        if (const std::string_view s = value("stopsound"); !s.empty()) {
-            world.play_sound(id(), std::string(s));
-        }
+        stop_move_sounds(world, *this, true);
     }
 
 private:
@@ -1074,7 +1100,7 @@ private:
 // is overwritten there). GotoFloor N (0x1020f3f0), unless it is moving or
 // locked: at floor N already, that floor's outputs again; else it sets off,
 // OnMoveStart (the input's activator) and "startsound", and as it arrives
-// "stopsound", then OnReachFloorAny and OnReachFloorN, itself the activator
+// "stopsound" in its place, then OnReachFloorAny and OnReachFloorN, itself the activator
 // (0x1020f6c0, 0x1020f700). OnPassFloorAny and OnPassFloorN as it goes by a
 // floor between (its think, 0x1020f5d0). SnapToFloor N puts it there at
 // once, no outputs (0x1020f330); Lock and Unlock (0x1020f2c0, 0x1020f2e0);
@@ -1147,9 +1173,7 @@ public:
             set_next_think(world.time() + kMoveStep);
             return;
         }
-        if (const std::string_view s = value("stopsound"); !s.empty()) {
-            world.play_sound(id(), std::string(s));
-        }
+        stop_move_sounds(world, *this, true);
         reach(world, target_);
     }
 
@@ -1215,9 +1239,7 @@ private:
         target_ = floor;
         current_ = -1;
         fire_output(world, "OnMoveStart", activator);
-        if (const std::string_view s = value("startsound"); !s.empty()) {
-            world.play_sound(id(), std::string(s));
-        }
+        start_move_sounds(world, *this);
         set_next_think(world.time() + kMoveStep);
     }
 

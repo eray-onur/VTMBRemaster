@@ -26,6 +26,11 @@ namespace {
 
 // Small props used from close by (the use ray passes within this of them).
 constexpr float kPropUseRadius = 12.0f;
+// A prop_button's: a lift's button is 1.4 units in radius, its panel's
+// others (most of them painted on, not there to press) 5 apart. *OpenBL's:*
+// the original takes any within 15 degrees of the view. Larger ones (the
+// sewer maps, an intercom) are used by their bounds (World::use_target).
+constexpr float kButtonUseRadius = 2.5f;
 
 // The switch or button's sound, of its "soundgroup" (usable/switches/<group>/on, off).
 void switch_sound(World& world, const Entity& e, std::string_view name) {
@@ -206,7 +211,7 @@ public:
         Entity::spawn(world);
         set_skin(world, state_);
     }
-    float use_radius() const override { return kPropUseRadius; }
+    float use_radius() const override { return kButtonUseRadius; }
     bool can_use() const override { return true; }
     bool is_locked(const World&) const override { return locked_; }
     bool use(World& world, EntityId activator) override {

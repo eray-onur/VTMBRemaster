@@ -1945,7 +1945,7 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
     // measured by its playermodel: hw_netcafe_1's HorrorTape_2 has its
     // origin 2.5 units inside the top of the table it lies on, the middle of
     // its model 1 unit above it.
-    const auto seen = [&](const Entity& e, const formats::Vec3& use_at, const std::optional<Transform>& moved) {
+    const auto middle = [&](const Entity& e, const formats::Vec3& use_at, const std::optional<Transform>& moved) {
         formats::Vec3 at = use_at;
         if (const std::string model = drawn_model(e, rules_);
             !npc_characters_.contains(e.id()) && !model.empty() && !model.starts_with('*')) {
@@ -1960,13 +1960,19 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
                                  (file->hull_min[2] + file->hull_max[2]) * 0.5f});
             }
         }
+        return at;
+    };
+    const auto seen = [&](const Entity& e, const formats::Vec3& at) {
         const Trace t = trace(eye, at, {0, 0, 0}, {0, 0, 0}, contents::Use, activator);
         return t.fraction >= 1.0f || t.entity == static_cast<std::int32_t>(e.id());
     };
-    // Small props near the ray, nearer than what it hit (the nearest), and
-    // seen.
+    // Small props near the ray, nearer than what it hit, and seen: the one
+    // whose middle is the least angle off the view, as the original's search
+    // keeps the greatest cosine (0x103420b4). (Until 2026-12-25 the nearest
+    // to the eye along the view: of a lift's buttons, one the player was not
+    // looking at.)
     const float limit = best;
-    float nearest = std::numeric_limits<float>::infinity();
+    float straightest = -std::numeric_limits<float>::infinity();
     for (const auto& e : entities_) {
         if (e->removed() || e->hidden()) {
             continue;
@@ -1995,12 +2001,19 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
         }
         const formats::Vec3 w{o[0] - eye[0], o[1] - eye[1], o[2] - eye[2]};
         const float along = w[0] * direction[0] + w[1] * direction[1] + w[2] * direction[2];
-        if (along < 0 || along > limit + radius || along >= nearest) {
+        if (along < 0 || along > limit + radius) {
             continue;
         }
         const float off = w[0] * w[0] + w[1] * w[1] + w[2] * w[2] - along * along;
-        if (off <= radius * radius && seen(*e, o, moved)) {
-            nearest = along;
+        if (off > radius * radius) {
+            continue;
+        }
+        const formats::Vec3 at = middle(*e, o, moved);
+        const formats::Vec3 m{at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]};
+        const float length = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
+        const float cosine = length > 1e-3f ? (m[0] * direction[0] + m[1] * direction[1] + m[2] * direction[2]) / length : 1.0f;
+        if (cosine > straightest && seen(*e, at)) {
+            straightest = cosine;
             target = e->id();
         }
     }
