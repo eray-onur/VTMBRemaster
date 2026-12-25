@@ -168,7 +168,7 @@ void Editor::load(Document& d) {
         }
         break;
     case Kind::Dialogue:
-        d.text = d.saved = now;
+        d.dialogue = std::make_unique<DialogueView>(d.file.path, base, now, *project_, voices_);
         break;
     case Kind::Script:
         d.base = formats::cp1252_to_utf8(d.file.state == State::New ? std::string() : base);
@@ -184,6 +184,8 @@ void Editor::load(Document& d) {
 void Editor::save(Document& d) {
     if (d.table) {
         d.table->commit();
+    } else if (d.dialogue) {
+        d.dialogue->commit();
     }
     if (!d.changed() || !project_->editable()) {
         return;
@@ -193,6 +195,9 @@ void Editor::save(Document& d) {
         if (d.table) {
             s = project_->save_table(d.file.path, d.table->entries());
             d.table->saved();
+        } else if (d.dialogue) {
+            s = project_->save_dialogue(d.file.path, d.dialogue->lines());
+            d.dialogue->saved();
         } else {
             s = project_->save_script(d.file.path, formats::utf8_to_cp1252(d.text));
             d.saved = d.text;
@@ -260,6 +265,8 @@ void Editor::ask_to_close() {
     for (const auto& d : documents_) {
         if (d->table) {
             d->table->commit();
+        } else if (d->dialogue) {
+            d->dialogue->commit();
         }
     }
     if (project_ && unsaved()) {
@@ -398,10 +405,10 @@ void Editor::draw_menu() {
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("New", project_->editable())) {
-            using Kind = NewThings::Kind;
-            for (const auto& [name, kind] : {std::pair("Discipline...", Kind::Discipline), std::pair("Clan...", Kind::Clan),
-                                             std::pair("History...", Kind::History), std::pair("Feat...", Kind::Feat),
-                                             std::pair("Item...", Kind::Item), std::pair("Quest...", Kind::Quest)}) {
+            using Thing = NewThings::Kind;
+            for (const auto& [name, kind] : {std::pair("Discipline...", Thing::Discipline), std::pair("Clan...", Thing::Clan),
+                                             std::pair("History...", Thing::History), std::pair("Feat...", Thing::Feat),
+                                             std::pair("Item...", Thing::Item), std::pair("Quest...", Thing::Quest)}) {
                 if (ImGui::MenuItem(name)) {
                     try {
                         save_all(); // It goes into the tables as they are saved.
@@ -412,7 +419,7 @@ void Editor::draw_menu() {
                 }
             }
             ImGui::Separator();
-            if (ImGui::MenuItem("Table or script...")) {
+            if (ImGui::MenuItem("Table, dialogue or script...")) {
                 new_file_open_ = true;
                 new_file_ = "vdata/system/";
             }
@@ -438,12 +445,12 @@ void Editor::draw_menu() {
     if (ImGui::Shortcut(ImGuiKey_F5, ImGuiInputFlags_RouteGlobal)) {
         play_open_ = true;
     }
-    if (current_ && current_->table && project_->editable() && !ImGui::GetIO().WantTextInput) {
+    if (current_ && (current_->table || current_->dialogue) && project_->editable() && !ImGui::GetIO().WantTextInput) {
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, ImGuiInputFlags_RouteGlobal)) {
-            current_->table->undo();
+            current_->table ? current_->table->undo() : current_->dialogue->undo();
         }
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, ImGuiInputFlags_RouteGlobal)) {
-            current_->table->redo();
+            current_->table ? current_->table->redo() : current_->dialogue->redo();
         }
     }
     if (want_close) {
@@ -580,8 +587,11 @@ void Editor::draw_document(Document& d) {
         d.table->draw();
         return;
     }
-    if (d.file.kind == Kind::Dialogue) {
-        draw_dialogue(d);
+    if (d.dialogue) {
+        d.dialogue->draw(problems_);
+        if (const std::string why = d.dialogue->take_problem(); !why.empty()) {
+            fail(why);
+        }
         return;
     }
     const bool patch = d.file.state == State::Game || d.file.state == State::Patched;
@@ -600,53 +610,6 @@ void Editor::draw_document(Document& d) {
     ImGui::PopFont();
 }
 
-void Editor::draw_dialogue(const Document& d) {
-    ImGui::TextColored(kChanged, "Dialogues can only be looked at for now.");
-    const formats::DlgFile file = formats::parse_dlg(d.text);
-    if (!ImGui::BeginTable("lines", 5, ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV |
-                                           ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-        return;
-    }
-    ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Line", ImGuiTableColumnFlags_WidthFixed, em(4));
-    ImGui::TableSetupColumn("Text", 0, 5);
-    ImGui::TableSetupColumn("Leads to", 0, 1);
-    ImGui::TableSetupColumn("Condition", 0, 3);
-    ImGui::TableSetupColumn("Action", 0, 3);
-    ImGui::TableHeadersRow();
-    std::vector<const formats::DlgLine*> lines;
-    for (const auto& l : file.lines) {
-        if (!l.male_text.empty()) {
-            lines.push_back(&l);
-        }
-    }
-    ImGuiListClipper clipper;
-    clipper.Begin(static_cast<int>(lines.size()));
-    while (clipper.Step()) {
-        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
-            const formats::DlgLine& l = *lines[static_cast<std::size_t>(i)];
-            ImGui::TableNextRow();
-            for (const std::string* cell : {&l.index, &l.male_text, &l.next, &l.condition, &l.action}) {
-                ImGui::TableNextColumn();
-                std::string s = formats::cp1252_to_utf8(*cell);
-                std::replace(s.begin(), s.end(), '\n', ' ');
-                if (cell == &l.next && l.is_npc()) {
-                    s.clear();
-                }
-                if (l.is_npc()) {
-                    ImGui::TextColored(kNew, "%s", s.c_str());
-                } else {
-                    ImGui::TextUnformatted(s.c_str());
-                }
-                if (s.size() > 40) {
-                    ImGui::SetItemTooltip("%s", s.c_str());
-                }
-            }
-        }
-    }
-    ImGui::EndTable();
-}
-
 void Editor::draw_problems() {
     std::size_t errors = 0, warnings = 0;
     for (const Finding& f : problems_) {
@@ -663,6 +626,7 @@ void Editor::draw_problems() {
     ImGui::Separator();
     ImGui::BeginChild("found");
     std::string open;
+    int entry = 0;
     ImGuiListClipper clipper;
     clipper.Begin(static_cast<int>(problems_.size()));
     while (clipper.Step()) {
@@ -673,6 +637,7 @@ void Editor::draw_problems() {
             ImGui::PushStyleColor(ImGuiCol_Text, f.kind == Finding::Kind::Error ? kError : f.kind == Finding::Kind::Warning ? kChanged : kPale);
             if (ImGui::Selectable((text + "##" + std::to_string(i)).c_str())) {
                 open = f.path.starts_with("patches/") ? f.path.substr(8) : f.path;
+                entry = f.entry;
             }
             ImGui::PopStyleColor();
         }
@@ -683,6 +648,11 @@ void Editor::draw_problems() {
             file_search_ = open.substr(0, star); // One of several: they are listed.
         } else {
             open_file(open);
+            for (const auto& d : documents_) {
+                if (entry && d->file.path == open && d->dialogue) {
+                    d->dialogue->show(entry);
+                }
+            }
         }
     }
 }
@@ -763,14 +733,14 @@ void Editor::draw_popups() {
             fail(e.what());
         }
     }
-    if (begin_dialog("New table or script", new_file_open_)) {
+    if (begin_dialog("New table, dialogue or script", new_file_open_)) {
         ImGui::TextUnformatted("Where it is in the mod");
         ImGui::SetNextItemWidth(em(30));
         ImGui::InputText("##path", &new_file_);
-        ImGui::TextColored(kPale, "A table in vdata/ ends in .txt, a script in python/ in .py.");
+        ImGui::TextColored(kPale, "A table in vdata/ ends in .txt, a dialogue in dlg/ in .dlg,\na script in python/ in .py.");
         const std::string path = formats::normalize_game_path(new_file_);
         const auto kind = ModProject::kind_of(path);
-        const bool fits = kind && *kind != Kind::Dialogue && path.find("..") == std::string::npos;
+        const bool fits = kind && path.find("..") == std::string::npos;
         ImGui::BeginDisabled(!fits);
         if (ImGui::Button("Make it", {em(7), 0})) {
             new_file_open_ = false;

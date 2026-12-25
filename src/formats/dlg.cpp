@@ -176,6 +176,18 @@ DlgFile parse_dlg(std::string_view text) {
     return parse(text, nullptr);
 }
 
+std::string write_dlg(const std::vector<DlgLine>& lines) {
+    std::string out;
+    for (const DlgLine& l : lines) {
+        for (const std::string* f : {&l.index, &l.male_text, &l.female_text, &l.next, &l.condition, &l.action, &l.unused[0], &l.unused[1],
+                                     &l.unused[2], &l.unused[3], &l.unused[4], &l.unused[5], &l.malkavian_text}) {
+            out += "{\t" + *f + "\t}";
+        }
+        out += "\r\n";
+    }
+    return out;
+}
+
 void DlgPatchedText::apply(std::string_view patch, std::size_t owner) {
     std::vector<std::vector<std::string_view>> changes, records;
     const DlgFile wanted = parse(patch, &changes);

@@ -4,6 +4,7 @@
 // under it, read only, and its own over them, saved as patches where that can
 // be done (docs/MOD_EDITOR.md).
 
+#include "openbl/formats/dlg.hpp"
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "openbl/vfs/mods.hpp"
@@ -58,6 +59,9 @@ public:
     // A file's bytes without the mod and with it; nullopt if there is none.
     std::optional<std::string> base_text(const std::string& path) const;
     std::optional<std::string> text(const std::string& path) const;
+    // Any file's bytes with the mod, as it stands now: a recording.
+    std::optional<std::vector<std::byte>> read(const std::string& path) const;
+    bool exists(const std::string& path) const;
     // The mod's patch of it, as it stands in the file; empty if there is none.
     std::string patch(const std::string& path) const;
 
@@ -70,6 +74,8 @@ public:
     // or if no patch can make it. Nothing is left of the mod's if it says
     // what the one below does. Throws std::runtime_error if it cannot write.
     Saved save_table(const std::string& path, const std::vector<formats::KvNode>& entries);
+    // The same for a dialogue's lines.
+    Saved save_dialogue(const std::string& path, const std::vector<formats::DlgLine>& lines);
     // Writes a script: the patch of one below it, or the mod's own.
     Saved save_script(const std::string& path, const std::string& text);
     // Writes a file that is no table, dialogue or script, as cfg/autoexec.cfg.

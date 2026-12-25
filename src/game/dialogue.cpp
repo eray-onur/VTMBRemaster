@@ -194,6 +194,22 @@ Dialogue::~Dialogue() {
     }
 }
 
+std::string Dialogue::field(std::string_view raw) { return read_field(raw); }
+
+Dialogue::Row Dialogue::row_of(const formats::DlgLine& line) {
+    if (read_field(line.male_text).size() < 2 || std::atoi(line.index.c_str()) < 0) {
+        return Row::None;
+    }
+    if (is_starting_condition(line)) {
+        return Row::Start;
+    }
+    if (line.is_npc()) {
+        return Row::Npc;
+    }
+    const Auto a = auto_kind(line);
+    return a == Auto::End ? Row::AutoEnd : a == Auto::Link ? Row::AutoLink : Row::Reply;
+}
+
 std::optional<std::size_t> Dialogue::find_line(int line) const {
     for (const std::size_t i : lines_) {
         if (std::atoi(file_.lines[i].index.c_str()) == line) {
@@ -309,6 +325,42 @@ std::vector<std::string> Dialogue::python_sides(const sim::Rules& rules, const s
         out.push_back(side.substr(first, side.find_last_not_of(" \t\n\r\v\f") + 1 - first));
     }
     return out;
+}
+
+std::string Dialogue::condition_trap(const sim::Rules& rules, const std::string& condition) {
+    int type = 0;
+    bool stat = false;
+    std::vector<std::string> python;
+    for (const std::string& raw : split_condition(script_text(condition), type)) {
+        const std::string side = lower_trim(raw);
+        if (side.empty()) {
+            continue;
+        }
+        const auto test = stat ? std::nullopt : parse_stat(rules, side);
+        if (!test) {
+            python.push_back(side);
+            continue;
+        }
+        stat = true;
+        // The name, a value with at most a '-' before it, and nothing else.
+        const std::size_t name = side.find_first_of(" -");
+        const std::size_t value = name == std::string::npos ? name : side.find_first_not_of(" -", name);
+        if (value == std::string::npos || !std::isdigit(static_cast<unsigned char>(side[value]))) {
+            return "it only tests that " + test->name + " is " + (test->at_most ? "below " : "at least ") + std::to_string(test->value) +
+                   ": write \"" + test->name + " 3\" for at least 3, \"" + test->name + " -3\" for below 3";
+        }
+        const std::size_t end = side.find_first_not_of("0123456789", value);
+        if (end != std::string::npos) {
+            return "what is behind \"" + side.substr(0, end) + "\" is left out: join a test of a stat and one in Python by & or |";
+        }
+    }
+    if (python.size() == 2 && type == 2) {
+        return "it never holds: & joins a test of a stat and one in Python, so write \"and\" between two in Python";
+    }
+    if (python.size() == 2) {
+        return "what is before the first | is left out: write \"or\" between two tests in Python";
+    }
+    return {};
 }
 
 Dialogue::Dependency Dialogue::parse(const std::string& condition) const {

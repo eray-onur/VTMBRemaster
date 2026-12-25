@@ -41,6 +41,9 @@ struct DlgFile {
 // Text is treated as bytes (Windows-1252). Never throws.
 DlgFile parse_dlg(std::string_view text);
 
+// A dialogue's text, a record a line. None of the fields may hold a brace.
+std::string write_dlg(const std::vector<DlgLine>& lines);
+
 // A dialogue with mods' patches in it (docs/MODS.md#dialogue). A patch is
 // records itself. One whose number the dialogue has changes that record: an
 // empty field, or one left off the end, stays as it was, and {-} empties it.

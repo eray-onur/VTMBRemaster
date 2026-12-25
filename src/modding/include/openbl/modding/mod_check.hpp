@@ -19,6 +19,7 @@ struct Finding {
     std::string path;     // The mod's file, or the game's that it changes; empty for the mod itself.
     std::size_t line = 0; // Of the file; 0 if not known.
     std::string message;
+    int entry = 0;        // The dialogue's line it is about; 0 if none.
 };
 
 // Checks a mod (its id, folder's name or path) over the game and the mods it

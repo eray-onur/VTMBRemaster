@@ -1,6 +1,8 @@
 #include "openbl/formats/dlg.hpp"
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/kv_patch.hpp"
+#include "openbl/game/dialogue.hpp"
+#include "openbl/modding/dialogue.hpp"
 #include "openbl/modding/mod_check.hpp"
 #include "openbl/modding/mod_patches.hpp"
 #include "openbl/modding/project.hpp"
@@ -290,4 +292,127 @@ TEST_CASE("New things for a mod from templates: each is there, and the checker f
     const int strength = kin.trait("Strength").value_or(0);
     kin.set_history(past);
     CHECK(kin.trait("Strength").value_or(0) == strength + 1);
+}
+
+TEST_CASE("A dialogue as a tree: whose the replies are, and changes that keep it so") {
+    using namespace modding;
+    // 13 is no line, so 14 is still a reply of 11's; 31's have no room.
+    auto lines = formats::parse_dlg("{1}{Hello.}{Hello.}{#}{}{}\r\n{2}{Hi.}{Hi.}{11}{}{}\r\n"
+                                    "{11}{Well?}{Well?}{#}{}{}\r\n{12}{Yes.}{Yes.}{31}{}{}\r\n{13}{[click]}{}{1}{}{}\r\n"
+                                    "{14}{(Auto-End)}{(Auto-End)}{31}{}{}\r\n{31}{So.}{So.}{#}{}{}\r\n{32}{Bye.}{Bye.}{0}{}{}\r\n"
+                                    "{33}{Go on.}{Go on.}{1}{}{}\r\n{34}{(Starting Condition)}{}{11}{G.x == 1}{}\r\n"
+                                    "{35}{(Starting Condition)}{}{1}{}{}\r\n")
+                     .lines;
+    const auto texts = [&](const std::vector<std::size_t>& of) {
+        std::string out;
+        for (const std::size_t i : of) {
+            out += lines[i].index + " " + lines[i].male_text + ";";
+        }
+        return out;
+    };
+    DialogueTree t = tree_of(lines);
+    REQUIRE(t.npc.size() == 3);
+    CHECK(texts(t.find(11)->replies) == "12 Yes.;14 (Auto-End);");
+    CHECK(texts(t.find(11)->from) == "34 (Starting Condition);2 Hi.;");
+    CHECK(texts(t.find(31)->from) == "12 Yes.;"); // An (Auto-End)'s link is not followed.
+    CHECK(texts(t.starts) == "34 (Starting Condition);35 (Starting Condition);");
+    CHECK_THROWS(add_reply(lines, 31));
+
+    // Behind the last; where there is no number behind, the rest close up.
+    CHECK(lines[add_reply(lines, 11)].index == "15");
+    lines[lines.size() - 1].index = "30";
+    const std::size_t r = add_reply(lines, 11);
+    lines[r].male_text = "Last.";
+    t = tree_of(lines);
+    CHECK(texts(t.find(11)->replies) == "12 Yes.;13 (Auto-End);14 New reply.;15 Last.;");
+    // Up and down among its own.
+    CHECK(lines[move_line(lines, r, true)].male_text == "Last.");
+    t = tree_of(lines);
+    CHECK(texts(t.find(11)->replies) == "12 Yes.;13 (Auto-End);14 Last.;15 New reply.;");
+    CHECK(move_line(lines, t.find(11)->replies.front(), true) == t.find(11)->replies.front());
+    CHECK(texts({move_line(lines, t.starts[1], true)}) == "34 (Starting Condition);");
+    CHECK(lines[tree_of(lines).starts[0]].next == "1");
+
+    // Another line of the NPC's, and another start, cut nobody's replies.
+    const std::string start = lines[add_start(lines)].index;
+    CHECK(start == "36");
+    CHECK(lines[add_npc_line(lines)].index == "41");
+    CHECK(lines[add_reply(lines, 41)].index == "42");
+    CHECK(lines[add_start(lines)].index == "37");
+    // A line goes with its replies, which are not left to the one before.
+    remove_line(lines, tree_of(lines).find(11)->line);
+    t = tree_of(lines);
+    CHECK_FALSE(t.find(11));
+    CHECK(texts(t.find(1)->replies) == "2 Hi.;");
+    // Written and read, it is the same.
+    const auto again = formats::parse_dlg(formats::write_dlg(lines));
+    REQUIRE(again.lines.size() == lines.size());
+    CHECK(formats::diff_dlg(formats::write_dlg(lines), formats::write_dlg(again.lines)).patch.empty());
+    DialogueLines none;
+    CHECK(none[add_npc_line(none)].index == "1");
+}
+
+TEST_CASE("Dialogue integration: every dialogue of the game changed, saved as a patch and read again") {
+    const auto dir = game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    using namespace modding;
+    using State = ModProject::State;
+    TempDir tmp;
+    create_mod(tmp.path(), {"talk", "Talk", "", "", {}});
+    ModProject p(*dir, tmp.path(), "talk");
+    int files = 0;
+    for (const auto& f : p.files()) {
+        if (f.kind != ModProject::Kind::Dialogue) {
+            continue;
+        }
+        ++files;
+        INFO(f.path);
+        auto lines = formats::parse_dlg(*p.text(f.path)).lines;
+        CHECK(p.save_dialogue(f.path, lines).state == State::Game); // As it was: nothing written.
+        const std::size_t fresh = add_npc_line(lines);
+        const int number = number_of(lines[fresh]);
+        lines[add_reply(lines, number)].male_text = "Changed.";
+        const auto saved = p.save_dialogue(f.path, lines);
+        CHECK_MESSAGE(saved.state == State::Patched, saved.note);
+        const auto now = formats::parse_dlg(*p.text(f.path)).lines;
+        const auto t = tree_of(now);
+        REQUIRE(t.find(number));
+        REQUIRE(t.find(number)->replies.size() == 1);
+        CHECK(now[t.find(number)->replies[0]].male_text == "Changed.");
+        CHECK(t.npc.size() == tree_of(lines).npc.size());
+    }
+    CHECK(files > 100);
+    const std::string doris = "dlg/santa monica/doris.dlg";
+    CHECK(p.exists(voice_path(doris, 11, 'e')));
+    p.revert(doris);
+    CHECK(p.state(doris) == State::Game);
+    // One of the mod's own.
+    DialogueLines mine;
+    add_npc_line(mine);
+    CHECK(p.save_dialogue("dlg/mine.dlg", mine).state == State::New);
+    mine[0].male_text = "Changed.";
+    CHECK(p.save_dialogue("dlg/mine.dlg", mine).state == State::New);
+    CHECK(formats::parse_dlg(*p.text("dlg/mine.dlg")).lines.at(0).male_text == "Changed.");
+}
+
+TEST_CASE("Conditions that are not read as they stand are told") {
+    const auto dir = game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const auto rules = sim::Rules::load(vfs::GameFileSystem(*dir));
+    const auto trap = [&](const char* c) { return game::Dialogue::condition_trap(rules, c); };
+    for (const char* fine : {"", "Humanity 5", "Humanity -5", "F_Seduction 4", "G.x == 1", "Persuasion 5 & G.x == 1", "G.x == 1 | Haggle 3",
+                             "G.x == 1 and G.y == 2", "Seduction 7 & not pc.IsMale()"}) {
+        CHECK_MESSAGE(trap(fine).empty(), fine << ": " << trap(fine));
+    }
+    CHECK(has(trap("Seduction 4 and not IsMale(pc)"), "behind \"seduction 4\" is left out"));
+    CHECK(has(trap("Haggle 3; pc.CurrentMoney() >= 100"), "left out"));
+    CHECK(has(trap("Humanity >= 5"), "at least 0"));
+    CHECK(has(trap("G.x == 1 & G.y == 2"), "never holds"));
+    CHECK(has(trap("G.x == 1 | G.y == 2"), "before the first |"));
 }

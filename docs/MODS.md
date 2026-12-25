@@ -141,7 +141,9 @@ Code: `formats::diff_keyvalues`, `formats::diff_dlg`, `modding::patches_for_whol
 - its manifest, and patches that do not apply;
 - names in the tables that nothing has: stats, trait effects, leveling templates, items for sale; a discipline without its `Active_` stat or with too few powers; two of one name; missing models, pictures and sounds;
 - scripts' syntax, those in dialogue cells too, a cell read as the game reads it;
-- links in dialogue to lines there are not;
+- links in dialogue to lines there are not, and lines nothing in the dialogue leads to;
+- conditions of replies that the game does not read as they are written: two tests in Python joined by `&` never hold, and of `Seduction 4 and not IsMale(pc)` only the first two words count ([formats/dialogue.md](formats/dialogue.md#how-the-original-runs-a-conversation));
+- lines of the NPC's with no recording, or with one that says the text before the change (notes);
 - materials' textures;
 - whole files that could be patches.
 

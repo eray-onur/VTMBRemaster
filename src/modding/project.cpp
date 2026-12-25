@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <span>
 #include <stdexcept>
 #include <system_error>
 
@@ -176,6 +177,23 @@ std::optional<std::string> ModProject::base_text(const std::string& path) const 
     return data ? std::optional(std::string(reinterpret_cast<const char*>(data->data()), data->size())) : std::nullopt;
 }
 
+std::optional<std::vector<std::byte>> ModProject::read(const std::string& path) const {
+    if (const auto fresh = read_file(own(path))) { // Perhaps put there since the mod was opened.
+        const auto bytes = std::as_bytes(std::span(*fresh));
+        return std::vector<std::byte>(bytes.begin(), bytes.end());
+    }
+    auto data = with_->read(path);
+    if (!data) {
+        return std::nullopt;
+    }
+    return std::vector<std::byte>(data->begin(), data->end());
+}
+
+bool ModProject::exists(const std::string& path) const {
+    std::error_code ec;
+    return fs::is_regular_file(own(path), ec) || with_->exists(path);
+}
+
 std::string ModProject::patch(const std::string& path) const { return read_file(own_patch(path)).value_or(""); }
 
 std::optional<std::string> ModProject::text(const std::string& path) const {
@@ -258,6 +276,38 @@ ModProject::Saved ModProject::save_table(const std::string& path, const std::vec
         return {State::New, {}};
     }
     const formats::KvDiff d = formats::diff_keyvalues(*below, wanted);
+    if (!d.problem.empty()) {
+        write(own(path), wanted);
+        std::error_code ec;
+        fs::remove(own_patch(path), ec);
+        return {State::Whole, d.problem};
+    }
+    if (d.patch.empty()) {
+        revert(path);
+        return {State::Game, {}};
+    }
+    write(own_patch(path), d.patch);
+    return {State::Patched, {}};
+}
+
+ModProject::Saved ModProject::save_dialogue(const std::string& path, const std::vector<formats::DlgLine>& lines) {
+    const std::string wanted = formats::write_dlg(lines);
+    const State now = state(path);
+    const auto below = base_text(path);
+    if (now == State::Whole || now == State::New || !below) {
+        std::string out = wanted;
+        const std::string text_now = text(path).value_or("");
+        if (const formats::DlgDiff d = formats::diff_dlg(text_now, wanted); !text_now.empty() && d.problem.empty()) {
+            formats::DlgPatchedText t(text_now); // The rest stays as it is written.
+            t.apply(d.patch, 0);
+            out = t.text();
+        }
+        write(own(path), out);
+        std::error_code ec;
+        fs::remove(own_patch(path), ec);
+        return {below ? State::Whole : State::New, {}};
+    }
+    const formats::DlgDiff d = formats::diff_dlg(*below, wanted);
     if (!d.problem.empty()) {
         write(own(path), wanted);
         std::error_code ec;

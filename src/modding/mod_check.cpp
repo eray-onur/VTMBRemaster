@@ -5,6 +5,7 @@
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/vmt.hpp"
 #include "openbl/game/dialogue.hpp"
+#include "openbl/modding/dialogue.hpp"
 #include "openbl/modding/mod_patches.hpp"
 #include "openbl/script/python_host.hpp"
 #include "openbl/sim/character.hpp"
@@ -291,7 +292,7 @@ std::vector<Finding> check_dialogue(const std::string& path, const std::string& 
             continue;
         }
         if (!rows.insert(*l.number()).second) {
-            found.push_back({Kind::Error, path, l.source_line, "two lines numbered " + l.index});
+            found.push_back({Kind::Error, path, l.source_line, "two lines numbered " + l.index, number_of(l)});
         }
         if (l.is_npc()) {
             npc.insert(*l.number());
@@ -299,7 +300,7 @@ std::vector<Finding> check_dialogue(const std::string& path, const std::string& 
     }
     const auto script = [&](const formats::DlgLine& l, const char* what, const std::string& cell, Syntax mode) {
         if (const auto m = python.syntax(cell, mode)) {
-            found.push_back({Kind::Error, path, l.source_line, "line " + l.index + "'s " + what + ": " + said(*m) + ": " + cell});
+            found.push_back({Kind::Error, path, l.source_line, "line " + l.index + "'s " + what + ": " + said(*m) + ": " + cell, number_of(l)});
         }
     };
     const auto statements = [&](const formats::DlgLine& l, const char* what, const std::string& cell) {
@@ -316,6 +317,9 @@ std::vector<Finding> check_dialogue(const std::string& path, const std::string& 
             statements(l, "statements", l.condition);
             continue;
         }
+        if (const std::string trap = game::Dialogue::condition_trap(rules, l.condition); !trap.empty()) {
+            found.push_back({Kind::Warning, path, l.source_line, "line " + l.index + "'s condition: " + trap + ": " + l.condition, number_of(l)});
+        }
         for (const std::string& side : game::Dialogue::python_sides(rules, l.condition)) {
             script(l, "condition", side, Syntax::Expression);
         }
@@ -323,9 +327,48 @@ std::vector<Finding> check_dialogue(const std::string& path, const std::string& 
             if (*to != 0 && !npc.contains(*to)) {
                 found.push_back({Kind::Error, path, l.source_line,
                                  "line " + l.index + " leads to " + std::to_string(*to) +
-                                     (rows.contains(*to) ? ", which is not a line of the NPC's" : ", which there is not")});
+                                     (rows.contains(*to) ? ", which is not a line of the NPC's" : ", which there is not"),
+                                 number_of(l)});
             }
+        } else if (!l.next.empty()) {
+            found.push_back({Kind::Warning, path, l.source_line,
+                             "line " + l.index + " leads to \"" + l.next + "\", which is no number and so ends the conversation", number_of(l)});
         }
+    }
+    for (const DialogueTree tree = tree_of(file.lines); const auto& n : tree.npc) {
+        if (n.from.empty() && n.number != 1) {
+            found.push_back({Kind::Warning, path, file.lines[n.line].source_line,
+                             "nothing in the dialogue leads to line " + std::to_string(n.number), n.number});
+        }
+    }
+    return found;
+}
+
+// The NPC's lines a mod adds or changes that no recording says as they are now.
+std::vector<Finding> check_voices(const std::string& path, const std::string& text, const std::string& old,
+                                  const vfs::GameFileSystem& files, const vfs::GameFileSystem& without) {
+    const auto now = formats::parse_dlg(text).lines, before = formats::parse_dlg(old).lines;
+    std::string silent, other;
+    for (const DialogueTree tree = tree_of(now), was = tree_of(before); const auto& n : tree.npc) {
+        const std::string says = game::Dialogue::field(now[n.line].male_text);
+        const auto* o = was.find(n.number);
+        if (o && game::Dialogue::field(before[o->line].male_text) == says) {
+            continue;
+        }
+        const std::string voice = voice_path(path, n.number, 'e');
+        const auto source = files.source_of(voice), game = without.source_of(voice);
+        if (!source) {
+            silent += (silent.empty() ? "" : ", ") + std::to_string(n.number);
+        } else if (o && game && source->file == game->file) {
+            other += (other.empty() ? "" : ", ") + std::to_string(n.number);
+        }
+    }
+    std::vector<Finding> found;
+    if (!silent.empty()) {
+        found.push_back({Kind::Note, path, 0, "no recording, so shown without a voice: " + silent});
+    }
+    if (!other.empty()) {
+        found.push_back({Kind::Note, path, 0, "the text was changed, but not its recording: " + other});
     }
     return found;
 }
@@ -448,6 +491,9 @@ std::vector<Finding> check_mod(const std::filesystem::path& game_dir, const std:
             auto now = check(*text, files, rules);
             if (old && !now.empty()) {
                 leave_out(now, check(*old, without, before));
+            }
+            if (dialogue) {
+                add(check_voices(path, *text, old.value_or(""), files, without));
             }
             add(std::move(now));
         }

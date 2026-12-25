@@ -2,6 +2,7 @@
 
 // The mod editor's windows (docs/MOD_EDITOR.md).
 
+#include "dialogue_view.hpp"
 #include "openbl/modding/mod_check.hpp"
 #include "openbl/modding/project.hpp"
 #include "new_things.hpp"
@@ -40,10 +41,11 @@ private:
     struct Document {
         modding::ModProject::File file;
         std::unique_ptr<TableView> table; // A table.
-        std::string base, text, saved;    // A script: what is below it, the mod's part. A dialogue: as it is.
+        std::unique_ptr<DialogueView> dialogue;
+        std::string base, text, saved;    // A script: what is below it, the mod's part.
         std::string note;
         bool open = true, bring_up = true;
-        bool changed() const { return table ? table->changed() : text != saved; }
+        bool changed() const { return table ? table->changed() : dialogue ? dialogue->changed() : text != saved; }
     };
 
     void draw_start();
@@ -51,7 +53,6 @@ private:
     void draw_files();
     void draw_documents();
     void draw_document(Document& d);
-    void draw_dialogue(const Document& d);
     void draw_problems();
     void draw_popups();
 
@@ -81,6 +82,7 @@ private:
     std::vector<modding::Finding> problems_;
     bool checked_ = false, stale_ = false;
 
+    VoicePlayer voices_;
     NewThings new_things_;
     modding::NewMod new_mod_;
     bool new_mod_open_ = false, new_file_open_ = false, play_open_ = false, close_open_ = false, revert_open_ = false;

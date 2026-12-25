@@ -2,7 +2,7 @@
 
 `VTMBModEditor` makes and changes [mods](MODS.md) without writing patches by hand. It is a program of its own, beside the game's (`VTMBRemastered`), and is OpenBL's: the original has none. It finds the game as the game's program does, and keeps your mods where the game looks for them (`mods` in your user folder).
 
-It does tables, scripts, new things from templates and playing the mod for now. Dialogue, previews and maps are on the [roadmap](ROADMAP.md).
+It does tables, dialogues, scripts, new things from templates and playing the mod for now. Previews and maps are on the [roadmap](ROADMAP.md).
 
 ## Making a mod
 
@@ -17,6 +17,25 @@ The files on the left are all the tables, dialogues and scripts the mod has or c
 A table is a tree. Beside each value is the one without the mod. Amber entries are changed, green ones new, and red ones removed, with *Put back* beside them. The search opens every block that holds what it finds; *Only what the mod changes* hides the rest. A right click on an entry adds, copies, renames, moves or removes it, or makes it *As without the mod*. A long value has a larger field behind *...*.
 
 Undo and Redo go back through the edits, also past a save.
+
+## Dialogue
+
+On the left is the conversation as a tree: where it starts and on what conditions, then each line of the NPC's, the replies to it, and the lines they lead to. A line can turn up in several places, and a conversation that goes round can be opened round and round. *All that the NPC says* lists every line, also those only a script starts. Colours are as in a table; the NPC's lines are blue.
+
+On the right is the line chosen:
+
+- **The NPC's line:** what it says, also to a woman or a Malkavian, the scripts it runs, its replies, and what leads to it. *Listen* plays its recording. Without one, the editor says where the MP3 would be; the game shows such a line silently until the player goes on.
+- **A reply:** its text, the condition it is offered on, what choosing it runs, and where it leads: to a line, a new one, or the end. One can also lead on or end by itself, if no reply is offered.
+- **A starting condition:** the conversation begins at the first that holds, so their order counts. *Up* and *Down* change it, as they do the replies'.
+
+How the game reads a dialogue ([formats/dialogue.md](formats/dialogue.md)) sets some limits:
+
+- A line's replies are those with the numbers behind it, up to the NPC's next line. The editor numbers them, and says so if there is no number left, as behind about one in eight of the game's lines. The NPC's own lines keep their numbers, as their recordings are named by them.
+- Only the first four replies whose conditions hold are offered.
+- Removing a line of the NPC's removes its replies.
+- Braces in a text become round brackets, as they end a field.
+
+*New*, *Table, dialogue or script...* makes a new one, `dlg/<name>.dlg`. An NPC says it if the map gives it as the NPC's `dialogname`.
 
 ## New things
 
@@ -36,7 +55,7 @@ Undo and Redo go back through the edits, also past a save.
 - **Undo** does not take a new thing back; remove its entries in the tables.
 - A template puts nothing in the maps or the dialogue: a quest is set, and an item other than a vendor's given, by a script or a line of dialogue.
 
-*Table or script...* makes an empty file, or one that adds to the game's.
+*Table, dialogue or script...* makes an empty file, or one that adds to the game's.
 
 ## What is saved
 
@@ -54,7 +73,7 @@ The game's script is on the left, the mod's addition on the right. The addition 
 
 ## Problems
 
-The mod is [checked](MODS.md#checking-a-mod) when it opens and after each save. A click on a problem opens its file.
+The mod is [checked](MODS.md#checking-a-mod) when it opens and after each save. A click on a problem opens its file, and in a dialogue its line, which shows it too.
 
 ## Playing
 
@@ -65,7 +84,7 @@ The mod is [checked](MODS.md#checking-a-mod) when it opens and after each save. 
 | Key | |
 |---|---|
 | Ctrl+S | saves the file shown |
-| Ctrl+Z, Ctrl+Y | undo and redo in a table |
+| Ctrl+Z, Ctrl+Y | undo and redo in a table or a dialogue |
 | F5 | Play |
 
 ## Options
@@ -82,4 +101,4 @@ The mod is [checked](MODS.md#checking-a-mod) when it opens and after each save. 
 
 ## Code
 
-`src/editor` is the program: `editor.cpp` the windows, `table_view.cpp` the table, `new_things.cpp` the dialogs of *New*, `imgui_renderer.cpp` Dear ImGui drawn through the RHI (`shaders/imgui.hlsl`). What it does to a mod's files is in `src/modding` (`project.hpp`, `templates.hpp`), which has no window and is tested in `tests/test_modding.cpp`.
+`src/editor` is the program: `editor.cpp` the windows, `table_view.cpp` the table, `dialogue_view.cpp` the dialogue, `voice_player.cpp` its recordings, `new_things.cpp` the dialogs of *New*, `imgui_renderer.cpp` Dear ImGui drawn through the RHI (`shaders/imgui.hlsl`). What it does to a mod's files is in `src/modding` (`project.hpp`, `dialogue.hpp`, `templates.hpp`), which has no window and is tested in `tests/test_modding.cpp`.

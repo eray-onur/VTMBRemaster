@@ -111,6 +111,21 @@ public:
     static std::vector<std::string> statements(const std::string& cell);
     // The sides of a condition cell that are Python, not tests of a stat or feat.
     static std::vector<std::string> python_sides(const sim::Rules& rules, const std::string& condition);
+    // What of a condition the game leaves out, or why it never holds, for
+    // whoever writes one; empty if it is read as it stands.
+    static std::string condition_trap(const sim::Rules& rules, const std::string& condition);
+    // A field as the game reads it: without "[...]", tabs or the spaces round it.
+    static std::string field(std::string_view raw);
+    // What a row is to the game.
+    enum class Row {
+        None, // No line: fewer than two characters of text.
+        Npc,
+        Reply,
+        AutoLink, // Followed once the NPC's line is said, if no reply is offered.
+        AutoEnd,  // Ends the conversation as the NPC's line is given.
+        Start,    // A starting condition.
+    };
+    static Row row_of(const formats::DlgLine& line);
 
 private:
     void say(int line);
