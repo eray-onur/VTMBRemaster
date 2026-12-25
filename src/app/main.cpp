@@ -157,6 +157,7 @@
 #include "openbl/sim/reactions.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
+#include "openbl/vfs/mod_changes.hpp"
 #include "openbl/vfs/script_files.hpp"
 
 #include "openbl_textured_ps.h"
@@ -240,6 +241,9 @@ struct Options {
     // --remember-mods: the mod menu started this, and a plain start plays
     // the same mods again (docs/MODS.md#menu).
     bool remember_mods = false;
+    // --take-changes FILE: the mod editor's word that it changed the mods
+    // comes in this file (vfs::ChangeLine).
+    std::optional<std::filesystem::path> take_changes;
     // --remember-game: the game's folder was chosen by the user, and is the
     // one a start without --game uses (docs/MODS.md#game-folder).
     bool remember_game = false;
@@ -409,6 +413,8 @@ Options parse_args(const std::vector<std::string>& argv) {
             o.no_mods = true;
         } else if (a == "--remember-mods") {
             o.remember_mods = true;
+        } else if (a == "--take-changes") {
+            o.take_changes = next();
         } else if (a == "--show") {
             o.shown.push_back(next());
             o.characters_options.shown.push_back(o.shown.back());
@@ -14259,7 +14265,8 @@ private:
 std::vector<std::string> lasting_arguments(const std::vector<std::string>& given) {
     static const std::set<std::string_view> kAlone = {"--validation", "--no-vsync", "-console", "--console", "-toconsole", "-dev",
                                                       "--no-hud", "--dialogue-npc-lines"};
-    static const std::set<std::string_view> kWithValue = {"--game", "--user-dir", "--save-dir", "--size", "--msaa", "--fov"};
+    static const std::set<std::string_view> kWithValue = {"--game", "--user-dir", "--save-dir", "--size", "--msaa", "--fov",
+                                                       "--take-changes"};
     std::vector<std::string> out;
     for (std::size_t i = 0; i < given.size(); ++i) {
         if (kAlone.contains(given[i])) {
@@ -14278,6 +14285,10 @@ struct Display {
     std::unique_ptr<platform::Window> window;
     std::unique_ptr<rhi::Device> device; // Gone before its window.
     std::unique_ptr<audio::HeldDevice> audio;
+    // --take-changes: the last of the editor's questions taken up, and
+    // whether the run to come answers it.
+    std::optional<std::string> changes_seen;
+    bool changes_wait = false;
 };
 
 // One run: the game with one set of mods, from the mounting of its files to
@@ -14344,6 +14355,7 @@ int run(const Options& given, Display& kept, Run& state) {
             }
         }
         std::vector<vfs::ModInfo> mods_played;
+        vfs::FolderFiles mod_files; // --take-changes: as they were mounted, or last taken.
         if (options.game_dir) {
             std::vector<std::string> wanted = options.mods;
             if (options.mod_set) {
@@ -14376,6 +14388,9 @@ int run(const Options& given, Display& kept, Run& state) {
                 state.playing.insert(state.playing.end(), {"--mod-set", *options.mod_set});
             }
             state.playing.push_back("--remember-mods");
+            if (options.take_changes) {
+                mod_files = vfs::folder_files(order.mods);
+            }
             const auto mounting = std::chrono::steady_clock::now();
             gfs = std::make_unique<vfs::GameFileSystem>(*options.game_dir, folders);
             std::cout << "files found in "
@@ -14700,6 +14715,7 @@ int run(const Options& given, Display& kept, Run& state) {
         std::unique_ptr<ui::HotkeysWindow> hotkeys_window; // K (docs/UI.md#hotkeys).
         std::function<void()> on_confirm;
         bool quit_requested = false;
+        bool changes_asked = false; // mods_reload: the mods' files read anew.
         std::size_t menu_click = 0, menu_frames = 0; // --menu-clicks.
         bool load_open = false;
         // Character creation (New Game): the wizard's pop-ups, then the sheet
@@ -15421,6 +15437,11 @@ int run(const Options& given, Display& kept, Run& state) {
                 menu_open = true;
             }
         });
+        console.add_command("mods_reload", "Takes what changed in the mods' files, and goes on from here.",
+                            [&](const game::Console::Args&) {
+                                close_console();
+                                changes_asked = true;
+                            });
         console.add_command("disconnect", "Disconnect game from server.", [&](const game::Console::Args&) {
             if (!session) {
                 return;
@@ -16025,7 +16046,150 @@ int run(const Options& given, Display& kept, Run& state) {
             frame_limiter.wait(interactive ? game::frame_interval(settings) : 0.0);
             return window.poll_events();
         };
+        // The changes the mod editor made in the mods while the game runs
+        // (docs/MODS.md#changes-while-playing).
+        std::optional<vfs::ChangeLine> change_line;
+        if (options.take_changes && gfs) {
+            change_line.emplace(*options.take_changes);
+            if (std::exchange(kept.changes_wait, false)) {
+                change_line->reply(*kept.changes_seen, true, session ? "The game goes on with the changes." : "The game has the changes.");
+            }
+        }
+        std::string changes_waiting; // Why they wait, as last told.
+        auto changes_looked = std::chrono::steady_clock::now();
+        // Takes them; true if this run is to end for the next, with them.
+        const auto take_changes = [&]() {
+            const std::string number = changes_asked ? std::string() : change_line->asked();
+            if (!changes_asked && (number.empty() || number == *kept.changes_seen)) {
+                return false;
+            }
+            const auto say = [&](bool done, const std::string& text) {
+                std::cout << "mods: " << text << "\n";
+                if (change_line && !number.empty()) {
+                    change_line->reply(number, done, text);
+                }
+                if (done) {
+                    changes_asked = false;
+                    changes_waiting.clear();
+                    if (!number.empty()) {
+                        kept.changes_seen = number;
+                    }
+                }
+            };
+            const auto waits = [&](const std::string& why) {
+                if (changes_waiting != why) {
+                    changes_waiting = why;
+                    say(false, why);
+                }
+                return false;
+            };
+            vfs::FolderFiles now;
+            std::vector<std::string> changed;
+            // (Waiting still, it knows that they are more than dialogue.)
+            if (!changes_asked && changes_waiting.empty()) {
+                now = vfs::folder_files(gfs->mods());
+                changed = vfs::changed_files(gfs->mods(), mod_files, now);
+                if (changed.empty()) {
+                    say(true, "Nothing has changed since the game took the mod.");
+                    return false;
+                }
+            }
+            const bool talk_only = !changed.empty() && std::all_of(changed.begin(), changed.end(), [](const std::string& path) {
+                return path.starts_with("dlg/") || path.starts_with("sound/character/dlg/");
+            });
+            if (!talk_only && creating) {
+                return waits("The game takes the changes once the character is made.");
+            }
+            if (!talk_only && session && session->dialogue()) {
+                return waits("The game takes the changes once the conversation is over.");
+            }
+            if (!talk_only && session && (cinebars > 0.0f || shot_camera || terminal)) {
+                return waits("The game takes the changes once the scene is over.");
+            }
+            if (!talk_only && player_dead()) {
+                return waits("The game takes the changes once a save is loaded: the player is dead.");
+            }
+            // Tried first, beside those it plays: a mistake in them does not end the game.
+            std::unique_ptr<vfs::GameFileSystem> fresh;
+            try {
+                std::vector<std::string> folders;
+                for (const vfs::ModInfo& mod : gfs->mods()) {
+                    folders.push_back(mod.dir.string());
+                }
+                fresh = std::make_unique<vfs::GameFileSystem>(*options.game_dir, folders);
+                if (!talk_only) {
+                    const sim::Rules rules = sim::Rules::load(*fresh);
+                    // The game reads a table past its mistakes, so one with
+                    // nothing left in it would be taken as it is.
+                    const auto entries = [&](const std::string& path) {
+                        const auto data = fresh->read(path);
+                        std::size_t n = 0;
+                        if (data) {
+                            const auto doc = formats::parse_keyvalues(
+                                std::string_view(reinterpret_cast<const char*>(data->data()), data->size()), {.escaped_quotes = true});
+                            for (const formats::KvNode& root : doc.roots) {
+                                n += root.children.size();
+                            }
+                        }
+                        return n;
+                    };
+                    for (const char* path : {"vdata/system/feats.txt", "vdata/system/items.txt", "vdata/system/rules.txt",
+                                             "vdata/system/traiteffects000.txt"}) {
+                        if (entries(path) == 0) {
+                            throw formats::FormatError(std::string(path) + " has nothing in it that can be read");
+                        }
+                    }
+                    for (const char* stat : {"Strength", "Health", "Max_Health"}) {
+                        if (!rules.stat(stat)) {
+                            throw formats::FormatError(std::string("vdata/system/stats.txt has no ") + stat + " that can be read");
+                        }
+                    }
+                }
+            } catch (const std::exception& e) {
+                say(true, std::string("The game goes on without the changes, as it cannot read them: ") + e.what());
+                return false;
+            }
+            if (talk_only && std::all_of(changed.begin(), changed.end(), [&](const std::string& path) { return fresh->exists(path); })) {
+                // Read anew by each conversation.
+                for (const std::string& path : changed) {
+                    if (auto bytes = fresh->read(path)) {
+                        gfs->set_fresh(path, std::move(*bytes));
+                    }
+                }
+                mod_files = std::move(now);
+                say(true, session && session->dialogue() ? "The game has the changes, from the next conversation on."
+                                                         : "The game has the changed dialogue.");
+                return false;
+            }
+            // Everything else is held in many places: the game is saved, and
+            // the next run loads that with all of it read anew.
+            state.next = state.playing;
+            if (!options.remember_mods) {
+                std::erase(*state.next, "--remember-mods");
+            }
+            if (session) {
+                const std::filesystem::path file = play_dir / "changes.oblsave";
+                write_save(file, session->map());
+                state.next->insert(state.next->end(), {"--load", file.string()});
+            }
+            if (options.screenshot) { // A capture run goes on in the next.
+                state.next->insert(state.next->end(),
+                                   {"--screenshot", options.screenshot->string(), "--frames", std::to_string(options.frames)});
+            }
+            say(false, "The game takes the changes...");
+            if (!number.empty()) {
+                kept.changes_seen = number;
+                kept.changes_wait = true;
+            }
+            return true;
+        };
         while (next_frame()) {
+            if (gfs && (changes_asked || (change_line && std::chrono::steady_clock::now() - changes_looked > std::chrono::milliseconds(300)))) {
+                changes_looked = std::chrono::steady_clock::now();
+                if (take_changes()) {
+                    break;
+                }
+            }
             if (trim_models && gfs) {
                 render_thread.join();
                 gfs->trim_models();
@@ -18883,6 +19047,9 @@ int main(int argc, char** argv) {
             std::string failed;
             try {
                 Options options = parse_args(arguments);
+                if (options.take_changes && !display.changes_seen) {
+                    display.changes_seen = vfs::ChangeLine(*options.take_changes).asked(); // From before this game.
+                }
                 if (!find_game(options)) {
                     return 0;
                 }
@@ -18895,6 +19062,10 @@ int main(int argc, char** argv) {
                     throw;
                 }
                 failed = e.what();
+                if (std::exchange(display.changes_wait, false)) {
+                    const auto file = std::find(arguments.begin(), arguments.end(), "--take-changes");
+                    vfs::ChangeLine(file[1]).reply(*display.changes_seen, true, "The game could not go on with the changes: " + failed);
+                }
             }
             // Everything of that run is closed but the window and the
             // device; the next mounts its mods and loads everything anew.

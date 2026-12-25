@@ -5,10 +5,12 @@
 #include "dialogue_view.hpp"
 #include "openbl/modding/mod_check.hpp"
 #include "openbl/modding/project.hpp"
+#include "openbl/vfs/mod_changes.hpp"
 #include "new_things.hpp"
 #include "preview.hpp"
 #include "table_view.hpp"
 
+#include <chrono>
 #include <filesystem>
 #include <future>
 #include <memory>
@@ -72,6 +74,7 @@ private:
     bool unsaved() const;
     void check();
     void play();
+    void update_game(); // The running game takes what is saved.
     void refresh();
     void fail(const std::string& what);
     std::filesystem::path mods_dir() const { return settings_.user_dir / "mods"; }
@@ -116,6 +119,9 @@ private:
     std::string play_clan_ = "Brujah"; // As `--clan` takes it.
     std::vector<modding::Choice> clans_; // For the Play dialog.
     std::vector<std::string> maps_;
+    vfs::ChangeLine change_line_;
+    std::optional<std::chrono::steady_clock::time_point> asked_game_; // Until it is done, or none answered.
+    bool game_answered_ = false;
     std::string message_; // An error to show.
     std::string status_;
 };

@@ -478,7 +478,7 @@ OpenBL measured these parts at 720 lines and scales them with the screen's heigh
 **Commands:**
 
 - **The console's own:** `echo`, `clear`, `help`, `find` (`find showpos` prints the matches with their help, as captured), `cmdlist`, `cvarlist`, `alias`, `exec` (`cfg/NAME.cfg`), `incrementvar` and `developer`.
-- **The game's:** `map NAME` (it closes the console; a missing map prints `map load failed: NAME not found or invalid`), `maps [PREFIX]` (OpenBL's list), `save NAME` and `load NAME`, `disconnect`, `quit` and `exit`, `bind`, `unbind` and `unbindall` (kept in the user's `config.cfg`), `createplayer`, and `thirdperson` and `firstperson`. `save` and `load` use OpenBL's own saves in the user folder (`save quick` is F9's), and `load` also takes the game's `.sav` files from the save folder.
+- **The game's:** `map NAME` (it closes the console; a missing map prints `map load failed: NAME not found or invalid`), `maps [PREFIX]` (OpenBL's list), `save NAME` and `load NAME`, `disconnect`, `mods_reload` (OpenBL's: [MODS.md](MODS.md#changes-while-playing)), `quit` and `exit`, `bind`, `unbind` and `unbindall` (kept in the user's `config.cfg`), `createplayer`, and `thirdperson` and `firstperson`. `save` and `load` use OpenBL's own saves in the user folder (`save quick` is F9's), and `load` also takes the game's `.sav` files from the save folder.
 - **`give ITEM`:** a cheat (below). It runs the scripts' `GiveItem` on the player (OpenBL's). The original's `give` makes the entity at the player (`GiveNamedItem`) and selects it.
 - **Option cvars:** the options' cvars as `config.cfg` names them (`sensitivity`, `volume`, `fov`, `screen_width`...), the original's and OpenBL's own. Setting one applies it and keeps it in `config.cfg`, as the options menu's OK does.
 

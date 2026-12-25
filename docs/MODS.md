@@ -34,6 +34,18 @@ VTMBRemastered --mod-set "My game"                             # plays it
 
 <a id="folder-played"></a>**The folder played** is the last mod made for the original, that is, the last without a manifest: scripts know its name (`sys.moddir`), and its settings and saves count. An add-on with a [manifest](#the-manifest) played over it does not take its place. If all have manifests, it is the last one. Code: `GameFileSystem::played_dir`.
 
+## Changes while playing
+
+A game started with `--take-changes FILE`, as [the mod editor's](MOD_EDITOR.md#playing) *Play* starts it, takes what changes in its mods' folders while it runs. The console's `mods_reload` does the same in any game, for changes made with other programs.
+
+- **Dialogue and its recordings** (`dlg/`, `sound/character/dlg/`), if nothing else changed, are swapped in at once. A conversation reads its file as it starts, so one under way goes on as it was.
+- **Anything else** (tables, scripts, models, ...) is held in many places. The game writes `changes.oblsave` in the mod set's folder, closes everything but the window and the renderer's device, mounts the mods anew and loads that save. At the main menu it goes back to the menu.
+- **It waits** while the player talks, watches a scene, uses a computer, creates a character or is dead.
+- **It tries the files first:** if the mods cannot be mounted or the rules cannot be read, the game goes on without the changes and says why.
+- **From a save, not from nothing:** what a map or a script had already done stays done. A change to how a map starts shows in a map not yet visited.
+
+The editor writes a new number in FILE for each question, and the game its answer in `FILE.answer`. Code: `vfs::ChangeLine`, `vfs::changed_files`, `GameFileSystem::set_fresh`, `take_changes` in `src/app/main.cpp`.
+
 ## Load order
 
 The mods load in the order asked, and the last one wins. A mod's manifest can change that:

@@ -89,7 +89,9 @@ The mod is [checked](MODS.md#checking-a-mod) when it opens and after each save. 
 
 ## Playing
 
-*Play...* (F5) saves everything and starts the game with this mod, at the main menu or in a map as a character of the clan chosen, one of the mod's own too. A game that is already running does not take changes; start it again.
+*Play...* (F5) saves everything and starts the game with this mod, at the main menu or in a map as a character of the clan chosen, one of the mod's own too.
+
+*Update the game* (F7) saves everything and has a game started with *Play* take the changes while it runs. The line at the bottom says what it answers. Changed dialogue is there for the next conversation, without a pause. For anything else the game saves itself, reads the mod anew and goes on from that save in the same window; it waits for a conversation or a scene to end first. How: [MODS.md](MODS.md#changes-while-playing).
 
 ## Keys
 
@@ -98,6 +100,7 @@ The mod is [checked](MODS.md#checking-a-mod) when it opens and after each save. 
 | Ctrl+S | saves the file shown |
 | Ctrl+Z, Ctrl+Y | undo and redo in a table or a dialogue |
 | F5 | Play |
+| F7 | saves everything and updates the running game |
 | F6 | reads the mod's files again |
 
 ## Options

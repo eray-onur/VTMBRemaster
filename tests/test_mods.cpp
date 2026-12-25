@@ -2,6 +2,7 @@
 #include "openbl/formats/state_tree.hpp"
 #include "openbl/game/saves.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
+#include "openbl/vfs/mod_changes.hpp"
 #include "openbl/vfs/mod_list.hpp"
 #include "openbl/vfs/mods.hpp"
 #include "test_support.hpp"
@@ -287,6 +288,53 @@ TEST_CASE("Mods: the game's folder the user chose") {
     // Uninstalled or moved since: as if none was chosen.
     std::filesystem::remove(game / "Vampire" / "pack000.vpk");
     CHECK_FALSE(vfs::read_game_dir(user));
+}
+
+TEST_CASE("Mods: what changed in them while the game runs") {
+    Install in;
+    in.add("m", "\"id\" \"m\"");
+    const auto dir = in.user / "m";
+    write_raw(dir / "dlg" / "a.dlg", bytes("one"));
+    write_raw(dir / "vdata" / "gone.txt", bytes("x"));
+    const auto mods = vfs::resolve_mods(in.root, in.user, {"m"}).mods;
+    const auto before = vfs::folder_files(mods);
+    CHECK(before.size() == 3); // The manifest too.
+    CHECK(vfs::changed_files(mods, before, before).empty());
+    write_raw(dir / "dlg" / "a.dlg", bytes("another"));
+    write_raw(dir / "patches" / "vdata" / "System" / "stats.txt", bytes("x"));
+    std::filesystem::remove(dir / "vdata" / "gone.txt");
+    CHECK(vfs::changed_files(mods, before, vfs::folder_files(mods)) ==
+          std::vector<std::string>{"dlg/a.dlg", "vdata/gone.txt", "vdata/system/stats.txt"});
+
+    // Taken into the files a game has mounted.
+    vfs::GameFileSystem files(in.root, {dir.string()});
+    CHECK_FALSE(files.exists("dlg/new.dlg"));
+    files.set_fresh("dlg/New.dlg", bytes("fresh"));
+    CHECK(files.exists("DLG\\new.dlg"));
+    CHECK(files.read("dlg/new.dlg") == bytes("fresh"));
+    files.set_fresh("dlg/a.dlg", bytes("fresh"));
+    CHECK(files.read("dlg/a.dlg") == bytes("fresh"));
+}
+
+TEST_CASE("Mods: the editor asks the running game, and the game answers") {
+    TempDir tmp;
+    vfs::ChangeLine editor(tmp.path() / "user" / "changes.txt");
+    const vfs::ChangeLine game(tmp.path() / "user" / "changes.txt");
+    CHECK(game.asked().empty());
+    editor.ask();
+    const std::string first = game.asked();
+    CHECK_FALSE(first.empty());
+    CHECK_FALSE(editor.answer());
+    game.reply(first, false, "It waits.");
+    REQUIRE(editor.answer());
+    CHECK_FALSE(editor.answer()->done);
+    CHECK(editor.answer()->text == "It waits.");
+    game.reply(first, true, "It is done.");
+    CHECK(editor.answer()->done);
+    CHECK(editor.answer()->text == "It is done.");
+    editor.ask();
+    CHECK(game.asked() != first);
+    CHECK_FALSE(editor.answer()); // The answer there is to the last question.
 }
 
 TEST_CASE("Mods: the set the menu started last") {

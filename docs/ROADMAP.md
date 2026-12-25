@@ -429,7 +429,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Mod editor: new disciplines, clans, histories, feats, items and quests from templates ([MOD_EDITOR.md](MOD_EDITOR.md#new-things))
 - [x] Mod editor: dialogue as a tree, its scripts checked, its voices played ([MOD_EDITOR.md](MOD_EDITOR.md#dialogue))
 - [x] Mod editor: models, materials, textures, particles and sounds shown by the game's renderer ([MOD_EDITOR.md](MOD_EDITOR.md#previews))
-- [ ] Mod editor: a running game takes changed tables, dialogue and scripts; a mod packed for sharing
+- [x] Mod editor: a running game takes changed tables, dialogue and scripts ([MODS.md](MODS.md#changes-while-playing))
+- [ ] Mod editor: a mod packed for sharing
 - [ ] Mod editor: the game's maps changed: entities placed, moved, removed, their keys and outputs
 - [ ] Mod editor: new maps: walls and floors built, lit and compiled for the game
 - [x] Example mod that adds a new clan without overriding an existing one ([MODS.md](MODS.md#a-new-clan), [examples/example_clan](examples/example_clan))

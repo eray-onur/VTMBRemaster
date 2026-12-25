@@ -1,5 +1,6 @@
 add_library(openbl_vfs
     game_filesystem.cpp
+    mod_changes.cpp
     mod_list.cpp
     mods.cpp
     script_files.cpp)

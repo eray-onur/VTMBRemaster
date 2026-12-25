@@ -79,7 +79,7 @@ void end_dialog(bool open) {
 } // namespace
 
 Editor::Editor(Settings settings, rhi::Device& device, ImGuiRenderer& ui)
-    : settings_(std::move(settings)), device_(device), stage_(device, ui, voices_) {
+    : settings_(std::move(settings)), device_(device), stage_(device, ui, voices_), change_line_(settings_.user_dir / "changes.txt") {
     refresh();
 }
 
@@ -299,7 +299,7 @@ void Editor::play() {
         return;
     }
     std::vector<std::string> args{"--game", utf8(settings_.game_dir), "--mod", utf8(project_->info().dir), "--user-dir",
-                                  utf8(settings_.user_dir)};
+                                  utf8(settings_.user_dir), "--take-changes", utf8(settings_.user_dir / "changes.txt")};
     if (!play_map_.empty()) {
         args.insert(args.end(), {"--map", play_map_, "--walk", "--clan", play_clan_});
     }
@@ -308,6 +308,17 @@ void Editor::play() {
     } else {
         status_ = "Started the game" + (play_map_.empty() ? std::string() : " in " + play_map_);
     }
+}
+
+void Editor::update_game() {
+    save_all();
+    if (!message_.empty()) {
+        return;
+    }
+    change_line_.ask();
+    asked_game_ = std::chrono::steady_clock::now();
+    game_answered_ = false;
+    status_ = "Telling the game...";
 }
 
 // The clans a game can be started as: the game's and the mod's own, by the
@@ -344,6 +355,21 @@ void Editor::ask_to_close() {
 void Editor::draw() {
     if (std::exchange(leave_mod_, false)) {
         close_mod();
+    }
+    if (asked_game_) {
+        if (const auto a = change_line_.answer()) {
+            game_answered_ = true;
+            status_ = a->text;
+            if (a->done) {
+                asked_game_.reset();
+            }
+        } else if (const auto waited = std::chrono::steady_clock::now() - *asked_game_; !game_answered_ && waited > std::chrono::seconds(4)) {
+            // One that is still loading answers when it is done.
+            status_ = "Saved. No game has answered: one started here with Play takes changes while it runs.";
+            if (waited > std::chrono::seconds(60)) {
+                asked_game_.reset();
+            }
+        }
     }
     if (!leaving_.empty()) {
         device_.wait_idle();
@@ -459,7 +485,7 @@ void Editor::draw_start() {
 }
 
 void Editor::draw_menu() {
-    bool want_close = false, want_reading = false;
+    bool want_close = false, want_reading = false, want_update = false;
     if (ImGui::BeginMenuBar()) {
         if (ImGui::BeginMenu("Mod")) {
             if (ImGui::MenuItem("Save", "Ctrl+S", false, current_ && current_->changed())) {
@@ -505,6 +531,9 @@ void Editor::draw_menu() {
         if (ImGui::MenuItem("Play...", "F5")) {
             play_open_ = true;
         }
+        if (ImGui::MenuItem("Update the game", "F7")) {
+            want_update = true;
+        }
         const std::string& name = project_->info().name.empty() ? project_->info().id : project_->info().name;
         ImGui::TextColored(kPale, "  %s", name.c_str());
         if (!project_->editable()) {
@@ -525,6 +554,9 @@ void Editor::draw_menu() {
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, ImGuiInputFlags_RouteGlobal)) {
             current_->table ? current_->table->redo() : current_->dialogue->redo();
         }
+    }
+    if (want_update || ImGui::Shortcut(ImGuiKey_F7, ImGuiInputFlags_RouteGlobal)) {
+        update_game();
     }
     if (want_reading || ImGui::Shortcut(ImGuiKey_F6, ImGuiInputFlags_RouteGlobal)) {
         read_again();

@@ -264,7 +264,14 @@ const GameFileSystem::Resolved* GameFileSystem::resolve(std::string_view path) c
 }
 
 bool GameFileSystem::exists(std::string_view path) const {
-    return resolve(path) != nullptr || written(path);
+    if (resolve(path) != nullptr || written(path)) {
+        return true;
+    }
+    if (!any_fresh_) {
+        return false;
+    }
+    std::shared_lock lock(written_mutex_);
+    return fresh_.contains(formats::normalize_game_path(path));
 }
 
 std::optional<GameFileSystem::Source> GameFileSystem::source_of(std::string_view path) const {
@@ -291,6 +298,12 @@ void GameFileSystem::set_written(std::string_view path, const std::filesystem::p
     any_written_ = !written_.empty();
 }
 
+void GameFileSystem::set_fresh(std::string_view path, std::vector<std::byte> bytes) {
+    std::unique_lock lock(written_mutex_);
+    fresh_[formats::normalize_game_path(path)] = std::move(bytes);
+    any_fresh_ = true;
+}
+
 std::optional<std::filesystem::path> GameFileSystem::written(std::string_view path) const {
     if (!any_written_) {
         return std::nullopt;
@@ -306,6 +319,12 @@ std::optional<std::vector<std::byte>> GameFileSystem::read(std::string_view path
         loose.archive = npos;
         loose.loose_file = std::move(*file);
         return read(loose);
+    }
+    if (any_fresh_) {
+        std::shared_lock lock(written_mutex_);
+        if (const auto it = fresh_.find(formats::normalize_game_path(path)); it != fresh_.end()) {
+            return it->second;
+        }
     }
     if (!patched_.empty()) {
         if (const auto it = patched_.find(formats::normalize_game_path(path)); it != patched_.end()) {

@@ -121,6 +121,10 @@ public:
     // `file` ends that. Thread-safe, as reading is. A model already parsed
     // stays as it was.
     void set_written(std::string_view path, const std::filesystem::path& file);
+    // What a file holds from now on, over what was mounted: one changed while
+    // the game runs (docs/MODS.md#changes-while-playing). Read and found so;
+    // not listed if it was not there. Thread-safe.
+    void set_fresh(std::string_view path, std::vector<std::byte> bytes);
 
     // Resolves the content directory for an install root or content dir, or nullopt.
     static std::optional<std::filesystem::path> find_content_dir(const std::filesystem::path& game_dir);
@@ -162,6 +166,8 @@ private:
     std::map<std::string, std::filesystem::path, std::less<>> written_;
     mutable std::shared_mutex written_mutex_;
     std::atomic<bool> any_written_ = false;
+    std::map<std::string, std::vector<std::byte>, std::less<>> fresh_; // Under written_mutex_ too.
+    std::atomic<bool> any_fresh_ = false;
     mutable std::mutex models_mutex_;
     mutable std::unordered_map<std::string, std::shared_ptr<const formats::MdlFile>> models_;
 };

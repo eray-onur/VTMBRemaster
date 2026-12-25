@@ -17,7 +17,7 @@ std::optional<ImGuiKey> key_of(const std::string& name) {
     static constexpr std::pair<const char*, ImGuiKey> kNames[] = {
         {"enter", ImGuiKey_Enter}, {"escape", ImGuiKey_Escape}, {"tab", ImGuiKey_Tab}, {"delete", ImGuiKey_Delete},
         {"backspace", ImGuiKey_Backspace}, {"home", ImGuiKey_Home}, {"end", ImGuiKey_End}, {"up", ImGuiKey_UpArrow},
-        {"down", ImGuiKey_DownArrow}, {"left", ImGuiKey_LeftArrow}, {"right", ImGuiKey_RightArrow}, {"f5", ImGuiKey_F5}, {"f6", ImGuiKey_F6}};
+        {"down", ImGuiKey_DownArrow}, {"left", ImGuiKey_LeftArrow}, {"right", ImGuiKey_RightArrow}, {"f5", ImGuiKey_F5}, {"f6", ImGuiKey_F6}, {"f7", ImGuiKey_F7}};
     for (const auto& [n, key] : kNames) {
         if (name == n) {
             return key;
