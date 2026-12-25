@@ -4,6 +4,7 @@
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_combat.hpp"
+#include "openbl/game/npc_reactions.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
@@ -161,6 +162,14 @@ TEST_CASE("Andrei in 609 King's Way integration: he vanishes, summons runners, a
     REQUIRE(bars.bars().size() == 1);
     CHECK(bars.bars().front().npc == id);
     CHECK(bars.bars().front().percent == 100);
+    // Struck, or seeing a crime, he never runs: NpcCombat knows no weapon of
+    // his, but his fight is his own.
+    {
+        REQUIRE(!combat.armed(world, id));
+        game::NpcReactions reactions;
+        reactions.struck(world, actions, id, t);
+        CHECK(reactions.state(id) == game::NpcReactions::State::None);
+    }
     run(15.0f);
     CHECK(said("vanishes") >= 2);
     CHECK(said("comes back") >= 2);

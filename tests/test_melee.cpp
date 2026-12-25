@@ -2828,3 +2828,49 @@ TEST_CASE("Melee integration: a fighter that sees the player but cannot reach th
     MESSAGE("he went " << std::hypot(now[0] - at[0], now[1] - at[1]) << " units");
     CHECK(seen.fraction < 1.0f);
 }
+
+TEST_CASE("Melee integration: zombie fists strike as fists whatever their file says, and half health fires its output") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    sim::Rules rules = sim::Rules::load(fs);
+    // Bloodlines Prelude's item_w_zombie_fists (Ash's) has a blank anim_prefix.
+    const auto item = rules.item_defs.find("item_w_zombie_fists");
+    REQUIRE(item != rules.item_defs.end());
+    item->second.anim_prefix = " ";
+    auto bsp = formats::parse_bsp(*fs.read("maps/sm_warehouse_1.bsp"));
+    bool found = false;
+    for (formats::BspEntityPairs& e : bsp.entity_pairs) {
+        if (std::find(e.begin(), e.end(), std::pair<std::string, std::string>("targetname", "thug_outback")) != e.end()) {
+            e.emplace_back("OnHalfHealth", "thug_outback,SetRelationship,player D_LI 3,0,-1,");
+            found = true;
+        }
+    }
+    REQUIRE(found);
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    const sim::Player& player = world.spawn_player();
+    world.advance(0.1);
+    const sim::EntityId thug = world.find_by_name("thug_outback").at(0);
+    world.fire_input(thug, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+    world.entity(thug)->set_value("additionalequipment", "item_w_zombie_fists");
+    game::NpcCombat combat(fs);
+    CHECK(combat.armed(world, thug));
+
+    // CAI_BaseNPC::OnTakeDamage_Alive (0x10265f2b): not over half, then under it.
+    const sim::Character& c = *world.character(thug);
+    const int most = c.max_health();
+    world.hurt_npc(thug, static_cast<float>(most / 4), 0, player.id());
+    world.advance(0.1);
+    REQUIRE(sim::hit_points(c) > most / 2);
+    CHECK(!world.entity(thug)->value("player_reaction").starts_with("D_LI"));
+    world.hurt_npc(thug, static_cast<float>(sim::hit_points(c) - most / 2), 0, player.id());
+    world.advance(0.1);
+    REQUIRE(!sim::dead(c));
+    CHECK(world.entity(thug)->value("player_reaction").starts_with("D_LI"));
+}

@@ -7946,6 +7946,13 @@ private:
                 sp.fx.reset();
                 sp.stopping = false;
             }
+            // What it followed is gone: the effect goes with it, at once
+            // (C_EnvParticle's think, client.dll 0x100af173).
+            if (const sim::Entity* followed = simulation_->entity(e->attached()); sp.fx && followed && followed->removed()) {
+                particles_->remove(sp.fx->index);
+                sp.fx.reset();
+                sp.stopping = false;
+            }
             if (sp.fx && !sp.stopping && (removed || !e->on())) {
                 particles_->stop(sp.fx->index);
                 sp.stopping = true;

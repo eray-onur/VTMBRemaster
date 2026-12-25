@@ -426,7 +426,11 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
     // weapons name no prefix (the runner's item_w_tzimisce3_claw, the
     // Gargoyle's fist, ...): the plain ones alone.
     const std::string model = formats::normalize_game_path(e->value("model"));
-    const std::string prefix = upper(item->second.anim_prefix);
+    // The zombie fists' class has the fists' activity table (vampire.dll
+    // 0x103e5b40: ACT_MELEE_ATTACK is ACT_MELEE_ATTACK_FISTS), whatever the
+    // item's file says: Bloodlines Prelude's leaves it blank (Ash's).
+    const std::string prefix =
+        formats::iequals(item->first, "item_w_zombie_fists") ? std::string("FIST") : upper(item->second.anim_prefix);
     const std::vector<std::string> suffixes =
         prefix.empty() ? std::vector<std::string>{std::string()}
                        : std::vector<std::string>{prefix, prefix + "S", std::string()};

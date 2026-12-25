@@ -3,6 +3,7 @@
 #include "openbl/sim/zombie.hpp"
 
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/ming_xiao.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/perception.hpp"
 #include "openbl/sim/sound.hpp"
@@ -12,6 +13,16 @@
 
 namespace openbl::game {
 namespace {
+
+// Those whose fights are their own code's, not NpcCombat's: armed or not by
+// its word, they never run (each class picks its own schedules, none of
+// which flees).
+bool own_fight(const sim::Entity& e) {
+    const std::string_view c = e.classname();
+    return sim::andrei_blood_class(c) || sim::zombie_class(c) || sim::werewolf_class(c) ||
+           sim::tzimisce_creation_class(c) || sim::tzimisce_headclaw_class(c) || sim::ming_xiao_class(c) ||
+           sim::ming_xiao_tentacle_class(c);
+}
 
 constexpr float kDegrees = 57.29577951308232f;
 constexpr float kTurnRate = 360.0f;
@@ -216,7 +227,7 @@ void NpcReactions::begin(sim::World& world, NpcActions& actions, sim::EntityId i
 void NpcReactions::struck(sim::World& world, NpcActions& actions, sim::EntityId id, float time) {
     const sim::Entity* e = world.entity(id);
     const sim::Character* c = e ? world.character(id) : nullptr;
-    if (!c || sim::dead(*c)) {
+    if (!c || sim::dead(*c) || own_fight(*e)) {
         return;
     }
     Npc& n = npcs_[id];
@@ -429,7 +440,7 @@ void NpcReactions::update(sim::World& world, NpcActions& actions, NpcCombat& com
     // The new reactions.
     for (const sim::Reaction& r : world.reactions().take()) {
         sim::Entity* e = world.entity(r.npc);
-        if (!e || combat.fighting(r.npc)) {
+        if (!e || combat.fighting(r.npc) || own_fight(*e)) {
             continue;
         }
         Npc& n = npcs_[r.npc];

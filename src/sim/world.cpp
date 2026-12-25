@@ -1459,6 +1459,11 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker, con
     const bool hurt = take_damage(*c, taken, bits) > 0 || dying;
     if (hurt) {
         e->fire_output(*this, "OnDamaged", attacker);
+        // CAI_BaseNPC::OnTakeDamage_Alive (0x10265f2b): at half its health
+        // or under, at every hurt, the killing one too; its own activator.
+        if (hit_points(*c) <= c->max_health() / 2) {
+            e->fire_output(*this, "OnHalfHealth", id);
+        }
     }
     if (dying) {
         return false;
