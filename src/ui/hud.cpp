@@ -45,20 +45,16 @@ struct BarArt {
     const char* frame;
     const char* fill;
     const char* emblem;
-    float tube_middle;          // The tube's middle, across.
-    // How far the frame is drawn below the health frame's place: the blood
-    // frame's art sits 24 pixels higher in its texture, and the original
-    // draws the two rings (and top ornaments) level.
-    float drop;
-    float fill_x, fill_y;       // In the frame's pixels, once dropped.
+    float up;                   // The frame's top, this far above the screen's (in its pixels).
+    float fill_x, fill_y;       // In the frame's pixels.
     float fill_row;             // The fill art's first row.
-    float ring_x, ring_y;       // The middle of the bottom ring's hole, where the emblem sits.
+    float emblem_y;             // The emblem's corner (128 across, at the frame's left).
     int tint_r, tint_g, tint_b; // The fill's colour (the health art is grey).
 };
 constexpr BarArt kHealth{"hud/new_ui/healthbarframe", "hud/new_ui/healthbar/healthbar", "hud/new_ui/healthbariconbg",
-                         27, 0, 18, 323, 46, 61.5f, 768, 135, 250, 255};
+                         64, 18, 323, 46, 702, 135, 250, 255};
 constexpr BarArt kBlood{"hud/new_ui/bloodbarframe", "hud/new_ui/bloodbar/bloodbar", "hud/new_ui/bloodbariconbg",
-                        98, 24, 89, 277, 43, 63.5f, 744, 255, 255, 255};
+                        37, 89, 277, 43, 682, 255, 255, 255};
 // The health tint is measured from the footage: the original's bar is the
 // grey art times (135, 250, 255) at every height.
 
@@ -79,32 +75,22 @@ constexpr float kFootRow = 22, kFootHeight = 20, kFootArt = 64;
 constexpr const char* kBloodGlow = "hud/new_ui/blooduseglow";
 constexpr const char* kBloodRingGlow = "hud/new_ui/blooduseiconglow";
 constexpr float kBloodGlowX = 68, kBloodGlowY = 225, kBloodRingGlowY = 682;
-constexpr float kFrameWidth = 128, kFrameHeight = 1024, kFrameArtBottom = 830;
-// The emblem circle's diameter in its 128x128 texture, and the ring's hole
-// (87 pixels across in both frames; the emblem fills it to the ring's middle).
-constexpr float kEmblemCircle = 95, kRingInside = 92;
+constexpr float kFrameWidth = 128, kFrameHeight = 1024, kEmblem = 128;
 
-// Placement in the original at 720 lines: the frames drawn at 0.92 of their
-// texture size, the art's bottom 11 lines above the screen's, the tubes'
-// middles 28 lines in from the screen's sides.
-constexpr float kFrameScale = 0.92f / 720.0f;
-constexpr float kBottomMargin = 11.0f / 720.0f;
-constexpr float kTubeInset = 28.0f / 720.0f;
+// client.dll places the HUD in units of a 1024x768 screen, both axes by the
+// height (0x100cd100), a pixel of the art to a unit: the health frame's rows
+// from 76 at 12 down the left edge, the blood frame's at 39 down the right.
+constexpr float kFrameScale = 1.0f / 768.0f;
 
 // In frame pixels: the health frame's top ring (its hole's middle at
-// (27, 246)), where the area icon sits, 50 across; the discipline orb, 85
-// across, its circle's middle at (64, 54) of its 128x128 texture; the
-// power's name under the orb, baselines 40.2 below the ring's middle and
-// 15.2 apart. The icon, the orb and the name are centred on their rings:
-// the original (vanilla 1.2, GOG, 1280x720) puts the orb's circle and
-// Blood Strike's name both at x 1220.0, the ring's middle, and the area
-// icon's masks in the middle of the top ring. Until 2026-12-21 all three
-// were 3.3 frame pixels right of the middles, the icon 3 lower and the
-// name 2 screen pixels lower, as footage (likely with the Unofficial
-// Patch's HUD) had them.
-constexpr float kTopRingX = 27, kTopRingY = 246, kAreaIcon = 50;
-constexpr float kOrb = 85, kOrbCircleX = 64, kOrbCircleY = 54;
-constexpr float kNameBaseline = 40.2f, kNameStep = 15.2f, kNameWidth = 90;
+// (27, 246)), where the area icon sits, 49 across. In units from the
+// screen's bottom right (client.dll's discipline element, 0x1004bc40 and
+// 0x1004c2f0): the discipline orb, 86 across, its corner at (108, 106); its
+// power's name, centred 65 in, its first line's top 42 up, a line at most
+// 129 wide and its end 5 pixels or more from the edge.
+constexpr float kTopRingX = 27, kTopRingY = 246, kAreaIcon = 49;
+constexpr float kOrb = 86, kOrbX = 108, kOrbY = 106;
+constexpr float kNameMiddle = 65, kNameTop = 42, kNameWidth = 129, kNameEdge = 5;
 
 // worldspawn's "safearea": 0 (or none) combat, 1 the Masquerade's (the
 // masks), 2 Elysium; the client picks the icon from this table.
@@ -171,17 +157,15 @@ void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fract
               BarPart band = {}, const sim::Rules* rules = nullptr, float glow = 0) {
     const float h = ui.height();
     const float k = h * kFrameScale;
-    const float x0 = right ? ui.width() - h * kTubeInset - art.tube_middle * k : h * kTubeInset - art.tube_middle * k;
-    const float y0 = h - h * kBottomMargin - (kFrameArtBottom - art.drop) * k;
+    const float x0 = right ? ui.width() - kFrameWidth * k : 0;
+    const float y0 = -art.up * k;
 
     const auto at = [&](float x, float y, float w, float high) { return UiRect{x0 + x * k, y0 + y * k, w * k, high * k}; };
     if (!right) {
         ui.image(kHealthBlack, at(0, kHealthBlackY, kArtWidth, kArtHeight));
     }
     // The emblem, under the frame's ring.
-    const float emblem = 128.0f * k * kRingInside / kEmblemCircle;
-    const float rx = x0 + art.ring_x * k, ry = y0 + art.ring_y * k;
-    ui.image(art.emblem, {rx - emblem * 0.5f, ry - emblem * 0.5f, emblem, emblem});
+    ui.image(art.emblem, at(0, art.emblem_y, kEmblem, kEmblem));
     if (glow > 0) {
         ui.image(kBloodRingGlow, at(0, kBloodRingGlowY, 128, 128), UiColor{1, 1, 1, glow});
     }
@@ -222,9 +206,8 @@ void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fract
         // Not to be used now (its power recovering, or the discipline on
         // and renewable): tinted (0, 170, 200) at 125 of 255
         // (CHUDSprite::drawColorTint, client.dll 0x1004c0b7).
-        const float cx = rx, orb = kOrb * k;
         ui.image(orb_material(*rules, power->discipline),
-                 {cx - kOrbCircleX / 128.0f * orb, ry - kOrbCircleY / 128.0f * orb, orb, orb},
+                 {ui.width() - kOrbX * k, h - kOrbY * k, kOrb * k, kOrb * k},
                  power_dimmed ? UiColor::rgba8(0, 170, 200, 125) : UiColor{});
     }
 
@@ -236,12 +219,12 @@ void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fract
     if (power) {
         // Its power's name under it, a word or two a line.
         if (const render::UiFont* font = ui.font("Copperplate")) {
-            float y = ry + kNameBaseline * k;
+            float y = std::round(h - kNameTop * k) + font->ascent();
             for (const std::string& line : ui.wrap(*font, power->name, kNameWidth * k)) {
                 const float w = ui.text_width(*font, line);
-                ui.text(*font, std::round(rx - w * 0.5f), std::round(y), line,
-                        UiColor::rgba8(250, 248, 245));
-                y += kNameStep * k;
+                const float x = std::min(ui.width() - kNameMiddle * k - w * 0.5f, ui.width() - kNameEdge - w);
+                ui.text(*font, std::round(x), y, line, UiColor::rgba8(250, 248, 245));
+                y += font->line_height() + 1;
             }
         }
     }
@@ -276,7 +259,7 @@ void draw_time_bars(render::UiRenderer& ui, const sim::Character& c) {
     const std::size_t n = std::min(active.size(), std::size(kTimeBars));
     const float h = ui.height();
     const float k = h * kFrameScale;
-    const float right = ui.width(), bottom = h - h * kBottomMargin;
+    const float right = ui.width(), bottom = h;
     // The scheme's Copperplate face, smaller than the orb's name.
     const render::UiFont* font = ui.face("Vamp_Small", static_cast<int>(std::lround(kTimeLabelSize * h / 720.0f)));
     for (std::size_t i = 0; i < n; ++i) {
@@ -319,10 +302,8 @@ void draw_time_bars(render::UiRenderer& ui, const sim::Character& c) {
 void draw_area_icon(render::UiRenderer& ui, int area) {
     const float h = ui.height();
     const float k = h * kFrameScale;
-    const float x0 = h * kTubeInset - kHealth.tube_middle * k;
-    const float y0 = h - h * kBottomMargin - kFrameArtBottom * k;
     const float size = kAreaIcon * k;
-    const float cx = x0 + kTopRingX * k, cy = y0 + kTopRingY * k;
+    const float cx = kTopRingX * k, cy = (kTopRingY - kHealth.up) * k;
     ui.image(kAreaIcons[std::clamp(area, 0, 2)], {cx - size * 0.5f, cy - size * 0.5f, size, size});
 }
 
