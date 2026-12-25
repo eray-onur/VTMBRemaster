@@ -1116,11 +1116,25 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
             }
         }
     }
+    // Water painted on a brush entity lying on real water, over nearly all of
+    // it (OpenBL's; docs/RENDERING.md#enhanced-water).
+    for (Batch& batch : opaque_) {
+        if (!batch.material->painted_water || batch.entity_index < 0 || batch.skybox || batch.maxs[2] - batch.mins[2] > 1.0f) {
+            continue;
+        }
+        const float area = (batch.maxs[0] - batch.mins[0]) * (batch.maxs[1] - batch.mins[1]);
+        batch.over_water = std::any_of(water_planes_.begin(), water_planes_.end(), [&](const WaterPlane& p) {
+            const float x = std::min(batch.maxs[0], p.maxs[0]) - std::max(batch.mins[0], p.mins[0]);
+            const float y = std::min(batch.maxs[1], p.maxs[1]) - std::max(batch.mins[1], p.mins[1]);
+            return !p.skybox && !p.enhanced && std::abs(p.z - batch.center[2]) <= 2.0f && x > 0.0f && y > 0.0f &&
+                   x * y >= 0.9f * area;
+        });
+    }
     // Floor reflections (OpenBL's): the environment-mapped opaque batches.
     for (std::size_t i = 0; i < opaque_.size(); ++i) {
         const Batch& batch = opaque_[i];
         const RenderMaterial& m = *batch.material;
-        if (!m.envmap || batch.decal || batch.skybox || batch.monitor >= 0 || m.alpha_test || m.water || m.glass ||
+        if (!m.envmap || batch.decal || batch.skybox || batch.monitor >= 0 || m.alpha_test || m.water || m.painted_water || m.glass ||
             m.unlit || m.params_index >= materials.params().size()) {
             continue;
         }
@@ -2094,6 +2108,10 @@ void WorldRenderer::draw_batch(rhi::CommandList& cmd, const Batch& batch, const 
                                const rhi::ShaderDataRef* data) {
     if ((batch.monitor >= 0 && !settings.draw_monitors) || batch.skybox != settings.skybox || hidden(batch)) {
         return;
+    }
+    if (batch.over_water && settings.enhanced_water &&
+        !entity_transforms_[static_cast<std::size_t>(batch.entity_index)]) {
+        return; // The real water under it shows instead (unless it has been moved off it).
     }
     // Broken glass: its pieces are drawn in its brush's place (and the
     // decals on it gone with it).

@@ -299,6 +299,9 @@ private:
         std::vector<std::unique_ptr<rhi::BindGroup>> bottom_frame_bind_groups;
         int monitor = -1; // Screen faces of monitors_[monitor], showing its render target.
         bool enhanced = false; // OpenBL's sea (WaterPlane::enhanced): drawn only with enhanced water.
+        // OpenBL's: water painted on a brush entity that lies on the map's
+        // real water (Prelude I's bp_soc_3): not drawn with enhanced water.
+        bool over_water = false;
         // Translucent batches: the BSP node the faces lie on (-1: none; then
         // the leaves their bounds touch), whether they belong to a brush
         // entity, and the centre of their bounds.

@@ -49,6 +49,9 @@ struct RenderMaterial {
     // though `skip` (a Refract material with no reflection).
     bool glass = false;
     bool glass_only = false;
+    // OpenBL's (docs/RENDERING.md#enhanced-water): water painted on an opaque
+    // face, a plain material with an environment map and $surfaceprop "water".
+    bool painted_water = false;
     // $decal: drawn over the surface it lies on. Source gives such a
     // material a depth offset wherever it is drawn, so a brush face of it
     // laid in the plane of the ground shows (the leaves of ch_temple_1's

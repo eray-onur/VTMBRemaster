@@ -863,6 +863,10 @@ RenderMaterial MaterialSystem::load(const std::string& name, std::optional<forma
         out.glass = lower.rfind("dev/", 0) != 0 && lower.rfind("decals/", 0) != 0 &&
                     (lower.rfind("glass/", 0) == 0 || (surface && formats::iequals(*surface, "glass")));
     }
+    if (out.envmap && !out.water && !out.translucent && !out.additive && !out.decal) {
+        const auto surface = mat->param("$surfaceprop");
+        out.painted_water = surface && formats::iequals(*surface, "water");
+    }
     // OpenBL's: which character materials are skin, by name (the .vmt
     // says nothing of it). Heads and faces are textures of their own;
     // bodies share theirs with the clothes, as the first-person hands
