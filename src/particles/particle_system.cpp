@@ -214,6 +214,11 @@ float ParticleSystem::initial(const SpawnDefinition& spawn, SpawnKey key, float 
     return c ? c->at(0.0f, 1.0f, std::uniform_real_distribution<float>(0.0f, 1.0f)(rng_)) : fallback;
 }
 
+float volume_rate(const std::array<Vec3, 2>& box) {
+    const float volume = (box[1][0] - box[0][0]) * (box[1][1] - box[0][1]) * (box[1][2] - box[0][2]);
+    return std::clamp(std::abs(volume) / (128.0f * 128.0f * 128.0f), 0.01f, 100.0f);
+}
+
 ParticleSystem::Particle* ParticleSystem::spawn(const Definition& def, const Particle* parent,
                                                 const SpawnDefinition* spawn) {
     if (particles_.size() >= kMaxParticlesPerSystem) {
@@ -510,8 +515,9 @@ void ParticleSystem::step(float dt) {
                 em.burst_done = true;
             }
             if (sd.curves[static_cast<std::size_t>(SpawnKey::Rate)]) {
-                em.accumulator += std::max(spawn_value(particles_[i], sd, SpawnKey::Rate, 0), 0.0f) *
-                                  placement_.rate_scale * dt;
+                const float scale =
+                    particles_[i].parent_id == 0 ? placement_.rate_scale * placement_.volume_rate : 1.0f;
+                em.accumulator += std::max(spawn_value(particles_[i], sd, SpawnKey::Rate, 0), 0.0f) * scale * dt;
                 const int whole = static_cast<int>(em.accumulator);
                 em.accumulator -= static_cast<float>(whole);
                 n += whole;

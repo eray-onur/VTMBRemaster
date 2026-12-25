@@ -153,13 +153,23 @@ struct ParticleWorld {
 // Two that are not of that kind are themselves.
 std::vector<std::string> decal_range(const std::string& first, const std::string& last);
 
+// How a func_particle's brush scales its effect's rates: its volume over that
+// of a 128-unit cube, within 0.01 and 100 (CFuncParticle's Activate,
+// vampire.dll 0x100fcb50, m_flSizeScalar, which client.dll's
+// FuncParticleCallback, 0x100b33d0, multiplies the ramped rate by).
+float volume_rate(const std::array<Vec3, 2>& box);
+
 // How an entity places and scales its effect.
 struct SystemPlacement {
-    // env_particle "ramp_scale": scales every emission rate (0: nothing is
-    // emitted until a script raises it, as for Santa Monica's rain).
+    // env_particle "ramp_scale": scales the root's emission rates (0: nothing
+    // is emitted until a script raises it, as for Santa Monica's rain). What
+    // the root's children emit themselves is not scaled (engine.dll gives
+    // each particle it spawns a scale of 1, 0x200cdf56).
     float rate_scale = 1.0f;
     // func_particle: the root's children start at random points in this world box.
     std::optional<std::array<Vec3, 2>> volume;
+    // Scales the root's emission rates too: a func_particle's volume_rate.
+    float volume_rate = 1.0f;
     // The main menu's effects: the root's children start at random points of
     // this parallelogram (a corner and its two edges), set each frame.
     std::optional<std::array<Vec3, 3>> area;

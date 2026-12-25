@@ -223,7 +223,7 @@ std::vector<InspectionGlint> inspection_glints(const World& world) {
         g.on = on;
         g.brush = brush;
         g.insight = insight;
-        g.size = std::clamp(1.0f - d / range, 0.05f, 1.0f);
+        g.rate = std::clamp(1.0f - d / range, 0.05f, 1.0f);
         g.box = {box->first, box->second};
         out.push_back(g);
     };

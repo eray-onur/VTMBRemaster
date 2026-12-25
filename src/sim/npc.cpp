@@ -29,6 +29,18 @@ namespace {
 } // namespace
 
 Npc::Npc(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
+    // The original's NPCs are given their alternateequipment and hold it,
+    // then their additionalequipment, held instead (0x1029a2ae); neither
+    // when empty, "0" or item_w_unarmed. With only an alternate, that is the
+    // weapon in hand, which is OpenBL's additionalequipment.
+    const auto none = [&](std::string_view key) {
+        const std::string_view v = value(key);
+        return v.empty() || v == "0" || v == "item_w_unarmed";
+    };
+    if (none("additionalequipment") && !none("alternateequipment")) {
+        set_value("additionalequipment", std::string(value("alternateequipment")));
+        set_value("alternateequipment", "");
+    }
     // Classes whose Spawn forces their stat template, whatever the map says:
     // the werewolf's (0x103caa30), the rat's (0x103ad630: six placed rats
     // name NPCGeneric).

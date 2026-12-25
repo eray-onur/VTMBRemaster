@@ -313,6 +313,24 @@ TEST_CASE("Particle precipitation, volumes and ramp scale") {
         s.advance(2.0f);
         CHECK(quads(s).empty());
     }
+    SUBCASE("a brush's volume scales the rate: a 128-unit cube's is 1, a small one's at least 0.01") {
+        CHECK(particles::volume_rate({{{0, 0, 0}, {128, 128, 128}}}) == doctest::Approx(1.0f));
+        CHECK(particles::volume_rate({{{-32, 0, 0}, {32, 16, 128}}}) == doctest::Approx(0.0625f));
+        CHECK(particles::volume_rate({{{0, 0, 0}, {12, 6, 20}}}) == doctest::Approx(0.01f));
+        CHECK(particles::volume_rate({{{0, 0, 0}, {4096, 4096, 4096}}}) == doctest::Approx(100.0f));
+        const auto drops = [&](float rate) {
+            ParticleSystem s(lib, "rain", {0, 0, 0});
+            particles::SystemPlacement placement;
+            placement.volume = std::array<particles::Vec3, 2>{{{-50, 10, 200}, {50, 20, 300}}};
+            placement.volume_rate = rate;
+            s.set_placement(placement, nullptr);
+            s.advance(0.5f);
+            return quads(s).size();
+        };
+        const auto full = drops(1.0f), tenth = drops(0.1f);
+        CHECK(full > 50);
+        CHECK(static_cast<float>(tenth) == doctest::Approx(static_cast<float>(full) * 0.1f).epsilon(0.1));
+    }
     SUBCASE("a volume spreads the root's children through its box") {
         ParticleSystem s(lib, "rain", {0, 0, 0});
         particles::SystemPlacement placement;

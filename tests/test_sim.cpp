@@ -2206,6 +2206,26 @@ TEST_CASE("Bodies integration: a dead NPC drops the weapon in its hand, and its 
     bare(again, keeper);
 }
 
+TEST_CASE("NPC equipment: with only an alternate weapon, that is the one in hand") {
+    const auto bsp = map_from(R"(
+{ "classname" "worldspawn" }
+)");
+    World world(bsp);
+    const auto held = [&](const char* main, const char* other) {
+        const EntityId id = world.create({{"classname", "npc_VVampire"},
+                                          {"additionalequipment", main},
+                                          {"alternateequipment", other}});
+        const Entity* e = world.entity(id);
+        return std::pair(std::string(e->value("additionalequipment")), std::string(e->value("alternateequipment")));
+    };
+    using Both = std::pair<std::string, std::string>;
+    CHECK(held("0", "item_w_thirtyeight") == Both{"item_w_thirtyeight", ""});
+    CHECK(held("", "item_w_tire_iron") == Both{"item_w_tire_iron", ""});
+    CHECK(held("item_w_unarmed", "item_w_knife") == Both{"item_w_knife", ""});
+    CHECK(held("item_w_thirtyeight", "item_w_tire_iron") == Both{"item_w_thirtyeight", "item_w_tire_iron"});
+    CHECK(held("0", "0") == Both{"0", "0"});
+}
+
 TEST_CASE("Containers integration: solid; the change machine breaks open; the lids open and close") {
     const auto dir = test::game_dir();
     if (!dir) {

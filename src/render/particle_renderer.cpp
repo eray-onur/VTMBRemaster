@@ -140,6 +140,7 @@ ParticleRenderer::ParticleRenderer(rhi::Device& device, const AssetSource& asset
                 box[1][k] = em.origin[k] + m.maxs[k];
             }
             em.placement.volume = box;
+            em.placement.volume_rate = particles::volume_rate(box);
         } else if (value(e, "attach_type") == "11") {
             const std::string bounds = value(e, "bounds");
             em.placement.precipitation_bounds =

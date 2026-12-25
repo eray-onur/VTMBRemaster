@@ -101,13 +101,13 @@ TEST_CASE("Inspection glints: nodes by the player's Inspection and distance, ite
             CHECK(g.insight == malkavian);
             CHECK_FALSE(g.brush);
         }
-        // Its stars sized by the distance from the eye to the middle of the box.
+        // Its stars' rate by the distance from the eye to the middle of the box.
         {
             const formats::Vec3 eye = player->eye();
             const float d = std::sqrt((mid[0] - eye[0]) * (mid[0] - eye[0]) + (mid[1] - eye[1]) * (mid[1] - eye[1]) +
                                       (mid[2] - eye[2]) * (mid[2] - eye[2]));
             REQUIRE(d < 600.0f);
-            CHECK(glint_of(glints, watch)->size == doctest::Approx(std::max(1.0f - d / 600.0f, 0.05f)));
+            CHECK(glint_of(glints, watch)->rate == doctest::Approx(std::max(1.0f - d / 600.0f, 0.05f)));
         }
 
         // Inspection 3: the watch's node too; ScriptUnhide shows the key's.

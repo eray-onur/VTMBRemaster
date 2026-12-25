@@ -140,14 +140,14 @@ struct InspectionGlint {
     EntityId on = kNoEntity;     // Whose box it fills: the node's parent, the brush, the item.
     bool brush = false;          // Inspection_Brush_Emitter's, not Inspection_Emitter's.
     bool insight = false;        // A Malkavian's: the _Insight_ emitter.
-    float size = 1.0f;           // Its stars' size scale, by the player's distance.
+    float rate = 1.0f;           // How fast its stars come, by the player's distance (SetRateScale).
     std::array<formats::Vec3, 2> box{}; // Where its stars start, in the world.
 };
 
 // The glints the player sees now. Each one's box is its entity's
 // (World::entity_box: a node's parent's, measured from its middle to the
 // player's eye; a brush's own); it is off from 600 units on (a brush's, 800),
-// its stars sized 1 - distance / range (at least 0.05), and only if the
+// its stars' rate scaled by 1 - distance / range (at least 0.05), and only if the
 // player's Inspection feat is at least its rating. A Malkavian's take the
 // Insight emitters (the player's clan template is Player_Malkavian). A node
 // ScriptHide hid is off. The items: as each node with rating 0 its Spawn

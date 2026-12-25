@@ -314,6 +314,8 @@ A dead NPC falls limp (code: `game::Ragdoll`; test: `tests/test_melee.cpp`; the 
 
 ## Weapons in hand
 
+The original gives an NPC its `alternateequipment`, which it holds, then its `additionalequipment`, held instead (`0x1029a2ae`; neither when the key is empty, "0" or `item_w_unarmed`). So one with only an alternate weapon fights with that: 13 NPCs in the game's maps (four of them `hw_hub_1`'s `thug`s, with the .38) and two Sabbat on Prelude I's oil rig. `sim::Npc` makes it their `additionalequipment`. Until 2026-12-25 OpenBL ignored the key: they stood unarmed, and ran when struck. *Not built:* changing to the second weapon in a fight, for those with both.
+
 NPCs hold their `additionalequipment` weapon (code: `CharacterRenderer::set_weapon`; the program, as each map loads): the item's wield model (`wieldmodel_m`, or `wieldmodel_f` for models under a `female` folder; not `w_null.mdl`), bone-merged as Source merges bones: its bones named as the character's (`Bip01 Pelvis` up to `Bip01 R Hand`, in the baseball bat's) are placed as the character's are now, the others (the weapon's own) ride on their parents as in its bind pose. It is lit as its holder and hidden with them, and goes when they die (dropping it). Guns too. What an armed NPC plays is its weapon's, then the tables its weapon falls back on ([ANIMATION.md](../ANIMATION.md#armed-npcs)).
 
 ## NPCs with guns

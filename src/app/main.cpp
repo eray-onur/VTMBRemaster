@@ -8076,9 +8076,9 @@ private:
     // each one sim::inspection_glints has on runs its emitter
     // (Inspection_Emitter, a brush's Inspection_Brush_Emitter, a Malkavian's
     // Insight ones: client.dll's C_EnvParticle, turned on as it comes in
-    // reach), its stars starting in its box (EntityBox, BrushEmitter) at the
-    // size its distance gives. One that goes off stops emitting; its stars
-    // finish (ending_effects_).
+    // reach), its stars starting in its box (EntityBox, BrushEmitter), as many
+    // as its distance and a brush's volume give. One that goes off stops
+    // emitting; its stars finish (ending_effects_).
     void update_inspection_glints(float time) {
         if (!particles_ || !simulation_) {
             return;
@@ -8114,7 +8114,10 @@ private:
             placement.volume = std::array<particles::Vec3, 2>{
                 particles::Vec3{g.box[0][0], g.box[0][1], g.box[0][2]},
                 particles::Vec3{g.box[1][0], g.box[1][1], g.box[1][2]}};
-            placement.size_scale = g.size;
+            placement.rate_scale = g.rate;
+            if (g.brush) {
+                placement.volume_rate = particles::volume_rate(*placement.volume);
+            }
             particles_->place(it->second.index, centre, placement);
         }
         for (auto it = inspection_glints_.begin(); it != inspection_glints_.end();) {
@@ -8350,6 +8353,7 @@ private:
                     placement.rate_scale = e.rate_scale_at(simulation_->time());
                     placement.volume = {{{box->first[0], box->first[1], box->first[2]},
                                          {box->second[0], box->second[1], box->second[2]}}};
+                    placement.volume_rate = particles::volume_rate(*placement.volume);
                     particles_->place(*index, {at[0], at[1], at[2]}, placement);
                 }
             }
