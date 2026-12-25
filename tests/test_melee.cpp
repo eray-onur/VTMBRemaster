@@ -947,6 +947,9 @@ TEST_CASE("Melee integration: an NPC that loses sight of the player hunts where 
     game::NpcActions actions(fs);
     std::mt19937 rng(7);
     REQUIRE(combat.armed(world, thug));
+    // His gun put away: with one he turns to it when he cannot see or reach
+    // the player (docs/scripting/melee.md#the-second-weapon).
+    world.entity(thug)->set_value("alternateequipment", "");
     world.fire_input(thug, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
     const formats::Vec3 at = world.entity(thug)->position();
     float facing = -1;
@@ -1222,6 +1225,134 @@ TEST_CASE("Melee integration: a gunman that loses sight of the player waits, tak
     }
 }
 
+TEST_CASE("Melee integration: a gunman turns to his melee weapon up close, and back to his gun") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_warehouse_1.bsp"));
+    const auto graph = game::NavGraph::load(fs, "sm_warehouse_1");
+    REQUIRE(graph);
+    // What he holds, what he carries, how far the player stands, and
+    // whether both places in the melee are taken by two nearer.
+    struct Case {
+        const char *held, *carried;
+        float away;
+        bool taken, changes;
+    };
+    const Case cases[] = {
+        {"item_w_thirtyeight", "item_w_tire_iron", 70.0f, false, true},
+        {"item_w_thirtyeight", "item_w_tire_iron", 150.0f, false, false}, // Not too close for his gun.
+        {"item_w_thirtyeight", "", 70.0f, false, false},                  // Nothing else to turn to.
+        {"item_w_thirtyeight", "item_w_uzi", 70.0f, false, false},        // Another gun is no melee weapon.
+        {"item_w_thirtyeight", "item_w_tire_iron", 70.0f, true, false},   // No place in the melee.
+    };
+    for (const Case& c : cases) {
+        CAPTURE(c.carried);
+        CAPTURE(c.away);
+        CAPTURE(c.taken);
+        sim::World world(bsp);
+        world.set_rules(&rules);
+        world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+        world.start();
+        sim::Player& player = world.spawn_player();
+        world.advance(0.1);
+        const sim::EntityId thug = world.find_by_name("thug_outback").at(0);
+        sim::Entity& e = *world.entity(thug);
+        e.set_value("additionalequipment", c.held);
+        e.set_value("alternateequipment", c.carried);
+        game::NpcCombat combat(fs);
+        combat.reset(graph);
+        game::NpcActions actions(fs);
+        std::mt19937 rng(7);
+        REQUIRE(combat.armed(world, thug));
+        world.fire_input(thug, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+        const formats::Vec3 at = e.position();
+        bool there = false;
+        for (float yaw = 0.0f; yaw < 360.0f && !there; yaw += 45.0f) {
+            const float r = yaw / 57.29578f;
+            const formats::Vec3 to{at[0] + c.away * std::cos(r), at[1] + c.away * std::sin(r), at[2]};
+            const sim::Trace clear = world.trace({at[0], at[1], at[2] + 40}, {to[0], to[1], to[2] + 40}, {-16, -16, -20},
+                                                 {16, 16, 20}, sim::contents::Solid, thug);
+            if (clear.fraction == 1.0f && player.teleport(world, to)) {
+                e.set_value("angles", "0 " + std::to_string(yaw) + " 0");
+                there = true;
+            }
+        }
+        REQUIRE(there);
+        if (c.taken) {
+            // Two others in them, at the player's own feet as far as is known.
+            std::vector<sim::EntityId> others;
+            for (sim::EntityId id = 0; id < world.entity_count() && others.size() < 2; ++id) {
+                sim::Entity* o = world.entity(id);
+                if (id != thug && o && o->classname().starts_with("npc_V") && world.character(id)) {
+                    o->place(world, player.feet(), 0.0f);
+                    others.push_back(id);
+                    combat.places().add(id, [](sim::EntityId) { return 0.0f; });
+                }
+            }
+            REQUIRE(others.size() == 2);
+        }
+        std::optional<float> drew, back;
+        std::string held_then;
+        std::vector<std::string> lines;
+        // No blow of his is resolved: the player stands there unhurt.
+        for (int i = 0; i < 60 * 24 && !back; ++i) {
+            world.advance(1.0 / 60.0);
+            const float now = static_cast<float>(world.time());
+            combat.update(world, actions, player, now, rng);
+            actions.update(world, now);
+            for (std::string& l : combat.take_log()) {
+                lines.push_back(std::to_string(now) + ": " + l);
+            }
+            for (const sim::EntityId id : combat.take_rearmed()) {
+                REQUIRE(id == thug);
+                if (!drew) {
+                    drew = now;
+                    held_then = std::string(e.value("additionalequipment"));
+                    CHECK_FALSE(combat.shoots(thug));
+                    CHECK(combat.places().member(thug));
+                    CHECK(combat.fighting(thug));
+                } else {
+                    back = now;
+                }
+            }
+            if (!c.changes && i > 60 * 6) {
+                break;
+            }
+        }
+        CHECK(drew.has_value() == c.changes);
+        if (!c.changes) {
+            CHECK(e.value("additionalequipment") == c.held);
+            CHECK(e.value("alternateequipment") == c.carried);
+            continue;
+        }
+        for (const std::string& l : lines) {
+            INFO(l);
+        }
+        CHECK(held_then == c.carried);
+        // 7.5 to 15 s in the melee, then his gun (at the choice after).
+        REQUIRE(back);
+        CHECK(*back - *drew >= game::NpcCombat::kMeleeForMin);
+        CHECK(*back - *drew < game::NpcCombat::kMeleeForMax + 4.0f);
+        CHECK(e.value("additionalequipment") == c.held);
+        CHECK(e.value("alternateequipment") == c.carried);
+        CHECK(combat.shoots(thug));
+        CHECK_FALSE(combat.places().member(thug));
+        // Not again for 5 s, however close.
+        const float until = static_cast<float>(world.time()) + game::NpcCombat::kMeleeAgainMin - 0.1f;
+        while (world.time() < until) {
+            world.advance(1.0 / 60.0);
+            combat.update(world, actions, player, static_cast<float>(world.time()), rng);
+            actions.update(world, static_cast<float>(world.time()));
+        }
+        CHECK(combat.take_rearmed().empty());
+    }
+}
+
 TEST_CASE("Melee integration: an NPC finds its way to the player by the node graph") {
     const auto dir = test::game_dir();
     if (!dir) {
@@ -1240,6 +1371,9 @@ TEST_CASE("Melee integration: an NPC finds its way to the player by the node gra
     auto graph = game::NavGraph::load(fs, "sm_warehouse_1");
     REQUIRE(graph);
     const sim::EntityId thug = world.find_by_name("thug_outback").at(0);
+    // His gun put away: with one he turns to it when he cannot see or reach
+    // the player (docs/scripting/melee.md#the-second-weapon).
+    world.entity(thug)->set_value("alternateequipment", "");
     world.fire_input(thug, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
     const formats::Vec3 at = world.entity(thug)->position();
     // The doors' knobs unlocked: a door is as locked to an NPC as its nearer
@@ -2800,6 +2934,9 @@ TEST_CASE("Melee integration: a fighter that sees the player but cannot reach th
     std::mt19937 rng(7);
     const sim::EntityId thug = world.find_by_name("thug_outback").at(0);
     REQUIRE(combat.armed(world, thug));
+    // His gun put away: with one he turns to it when he cannot reach the
+    // player (docs/scripting/melee.md#the-second-weapon).
+    world.entity(thug)->set_value("alternateequipment", "");
     world.fire_input(thug, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
     // The player up on a ledge 214 units over him, 149 off, in his sight,
     // where no way of the graph leads.

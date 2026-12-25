@@ -1116,6 +1116,62 @@ TEST_CASE("Disciplines: Celerity, the player's time against the world's") {
     CHECK(celerity_rate(brujah) == 1.0f);
 }
 
+TEST_CASE("Disciplines: a stat whose Min is another stat, as Bloodlines Prelude's hunters have them") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    Rules rules = Rules::load(fs);
+    CHECK(rules.stat_layout()->floors.empty()); // Vanilla's are all numbers.
+    for (auto& category : rules.stats) {
+        for (auto& s : category.stats) {
+            if (s.internal_name == "Active_Shield_of_Faith") {
+                s.min_stat = "Active_Fortitude"; // Prelude I's stats.txt.
+            }
+        }
+    }
+    CHECK(rules.stat_layout(true)->floors.size() == 1);
+    Character c = Character::from_template(rules, "Player_Brujah", 1);
+    CHECK(c.current("Active_Shield_of_Faith") == 0);
+    c.set("Fortitude", 3);
+    REQUIRE(activate_discipline(c, "Fortitude") == Activation::Activated);
+    CHECK(c.current("Active_Shield_of_Faith") == 3);
+    CHECK(c.own("Active_Shield_of_Faith") == 0);
+    // The one used is on, not both.
+    const auto active = active_disciplines(c);
+    REQUIRE(active.size() == 1);
+    CHECK(active[0].discipline == "Fortitude");
+    REQUIRE(set_scripted_discipline(c, "shield_of_faith", 5));
+    CHECK(c.current("Active_Shield_of_Faith") == 5);
+    end_discipline(c, "Shield_of_Faith");
+    CHECK(c.current("Active_Shield_of_Faith") == 3);
+    end_all_disciplines(c);
+    CHECK(c.current("Active_Shield_of_Faith") == 0);
+}
+
+TEST_CASE("Disciplines: the copies a character trails, by Celerity and by a script's pace") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    Character c = Character::from_template(rules, "Player_Brujah", 1);
+    CHECK(motion_trail(c, 1.0f, true).count == 0);
+    CHECK(motion_trail(c, 0.5f, false).count == 0);
+    // SetMovementMultiplier above 1: a trail of level 3, five copies.
+    const MotionTrail paced = motion_trail(c, 2.0f, false);
+    CHECK(paced.count == 5);
+    CHECK(paced.interval == doctest::Approx((0.36f * 0.06f + 0.015f) / 5.0f * 4.0f));
+    REQUIRE(set_scripted_discipline(c, "celerity", 2));
+    CHECK(motion_trail(c, 1.0f, true).count == 4);
+    CHECK(motion_trail(c, 1.0f, false).interval == doctest::Approx(4.0f * motion_trail(c, 1.0f, true).interval));
+    CHECK(motion_trail(c, 2.0f, false).count == 7); // Kept within 5.
+    REQUIRE(set_scripted_discipline(c, "celerity", 0));
+    CHECK(motion_trail(c, 1.0f, true).count == 0);
+}
+
 TEST_CASE("Disciplines: Auspex's auras, how far, and Protean's heat above it") {
     const auto dir = test::game_dir();
     if (!dir) {

@@ -1477,6 +1477,7 @@ public:
         copy_bodies_.clear(); // (And the character renderer.)
         flight_bodies_.clear();
         obfuscate_was_on_ = false;
+        blood_heal_until_ = 0;
         insight_ = {};
         insight_body_.reset();
         // (The creations' model events: game::Tzimisce and
@@ -4101,9 +4102,21 @@ public:
             const sim::Character* c = (!player || id != player->id()) && !e->hidden() && !e->removed()
                                           ? simulation_->character(id)
                                           : nullptr;
+            // Celerity's copies behind it, and a script's SetMovementMultiplier's.
+            sim::MotionTrail copies;
+            if (c && !sim::dead(*c)) {
+                const std::string_view pace = e->value("movement_multiplier");
+                copies = sim::motion_trail(
+                    *c, pace.empty() ? 1.0f : static_cast<float>(std::atof(std::string(pace).c_str())), false);
+            }
+            characters_->set_trail(static_cast<std::int32_t>(id), copies.count, copies.interval);
             if (c && !sim::dead(*c) && sim::blood_shield_look(*c)) {
                 record_.shielded_npcs.push_back({static_cast<std::int32_t>(id), simulation_->struck_flash(id) == Flash::BloodShield});
             }
+        }
+        if (characters_) {
+            const sim::MotionTrail copies = sheet ? sim::motion_trail(*sheet, 1.0f, true) : sim::MotionTrail{};
+            characters_->set_trail(render::CharacterRenderer::kPlayerBody, copies.count, copies.interval);
         }
         // Fortitude's (docs/scripting/disciplines.md#fortitude): a character
         // struck while it is at work is drawn again in
@@ -7314,6 +7327,7 @@ private:
         std::optional<std::pair<std::string, double>> hit;
     };
     std::map<std::string, CharacterEffect> discipline_effects_; // By discipline, value, definition and bone.
+    float blood_heal_until_ = 0; // D_BloodHealing_Emitter until then at least.
     bool obfuscate_was_on_ = false; // Active_Obfuscate above 0 when last looked at (its In and Out effects).
     // The options' Particles (particle_scale, 0.2..1): the disciplines' own
     // visuals' rates (CEnvParticle::SetRateScale, vampire.dll 0x100fb980,
@@ -8515,6 +8529,25 @@ private:
                 it->second.rate = (v.rate + (1.0f - v.rate) * t) * particle_scale_;
                 it->second.colour = v.colour + (1.0f - v.colour) * t;
                 it->second.size = v.size + (1.0f - v.size) * t;
+            }
+            // Blood healed (BloodHealBegin, 0x1033bb60): D_BloodHealing_Emitter
+            // at "Bip01 Spine2" (attach type 2, discipline 2), its shares
+            // whole, while Blood Healing is at work. *OpenBL's:* a second at
+            // least: vanilla's is over the moment it begins (0.1 s, read as
+            // whole seconds).
+            if (sim::Player* p = simulation_->player(); std::exchange(p->character()->blood_heal_began, false)) {
+                blood_heal_until_ = time + 1.0f;
+            }
+            if (time < blood_heal_until_ || player->character()->own("Active_Blood_Healing") > 0) {
+                const std::string key = "visual|D_BloodHealing_Emitter|";
+                wanted.insert(key);
+                if (!discipline_effects_.contains(key)) {
+                    if (auto fx = start_effect("D_BloodHealing_Emitter", render::CharacterRenderer::kPlayerBody,
+                                               "Bip01 Spine2", false, {}, -1.0f, CharacterEffect::Screen::No,
+                                               CharacterEffect::Fit::Bone)) {
+                        discipline_effects_.emplace(key, std::move(*fx));
+                    }
+                }
             }
             // Obfuscate going on and off (vampire.dll 0x10147960, from
             // UpdateDisciplineVisuals at 0x100523dc, whatever stats.txt's
@@ -12422,6 +12455,15 @@ private:
             }
             for (const sim::EntityId id : bach_.take_rearmed()) {
                 // His new weapon in his hand (none for the holy light).
+                if (characters_) {
+                    characters_->set_weapon(static_cast<std::int32_t>(id), "");
+                }
+                npc_actions_.arm(id, "");
+                arm_npc(id);
+            }
+            for (const sim::EntityId id : npc_combat_.take_rearmed()) {
+                // One that changed to its other weapon
+                // (docs/scripting/melee.md#the-second-weapon).
                 if (characters_) {
                     characters_->set_weapon(static_cast<std::int32_t>(id), "");
                 }

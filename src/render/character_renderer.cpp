@@ -155,6 +155,81 @@ void CharacterRenderer::set_throb(std::int32_t entity, std::optional<float> star
     }
 }
 
+void CharacterRenderer::set_trail(std::int32_t entity, int count, float interval) {
+    if (const Instance* found = instance_of(entity)) {
+        Instance& inst = instances_[static_cast<std::size_t>(found - instances_.data())];
+        inst.trail = std::max(count, 0);
+        inst.trail_interval = interval;
+    }
+}
+
+void CharacterRenderer::keep_past(Instance& inst, float time) {
+    if (inst.trail <= 0 || !inst.posed || inst.hidden || inst.burn_start || !inst.ragdoll.empty()) {
+        inst.past.clear();
+        return;
+    }
+    if (!inst.past.empty()) {
+        // Not across half a second unseen, a jump elsewhere or a change of model.
+        const Instance::PastPose& last = inst.past.back();
+        const float dx = inst.transform[12] - last.transform[12], dy = inst.transform[13] - last.transform[13],
+                    dz = inst.transform[14] - last.transform[14];
+        if (time <= last.time || time - last.time >= 0.5f || dx * dx + dy * dy + dz * dz > 128.0f * 128.0f ||
+            last.skinning.size() != inst.skinning.size()) {
+            if (time == last.time) {
+                return;
+            }
+            inst.past.clear();
+        }
+    }
+    // One older than the oldest copy is kept, to draw that one between two.
+    const float oldest = time - static_cast<float>(inst.trail) * inst.trail_interval;
+    std::size_t drop = 0;
+    while (drop + 1 < inst.past.size() && inst.past[drop + 1].time <= oldest) {
+        ++drop;
+    }
+    inst.past.erase(inst.past.begin(), inst.past.begin() + static_cast<std::ptrdiff_t>(drop));
+    inst.past.push_back({time, inst.transform, inst.skinning});
+}
+
+void CharacterRenderer::draw_trail(rhi::CommandList& cmd, Instance& inst) {
+    if (inst.trail <= 0 || inst.past.size() < 2) {
+        return;
+    }
+    const std::array<float, 16> transform = inst.transform;
+    const float alpha = inst.alpha;
+    std::vector<formats::MdlMatrix> skinning = std::exchange(inst.skinning, {});
+    const float now = inst.past.back().time;
+    for (int i = inst.trail; i >= 1; --i) { // The oldest first, the newer over it.
+        const float at = now - static_cast<float>(i) * inst.trail_interval;
+        std::size_t k = inst.past.size() - 1;
+        while (k > 0 && inst.past[k - 1].time > at) {
+            --k;
+        }
+        if (k == 0) {
+            continue; // Not that far back yet.
+        }
+        const Instance::PastPose& a = inst.past[k - 1];
+        const Instance::PastPose& b = inst.past[k];
+        const float t = std::clamp((at - a.time) / std::max(b.time - a.time, 1e-6f), 0.0f, 1.0f);
+        for (std::size_t e = 0; e < 16; ++e) {
+            inst.transform[e] = a.transform[e] + (b.transform[e] - a.transform[e]) * t;
+        }
+        inst.skinning = a.skinning;
+        for (std::size_t m = 0; m < inst.skinning.size(); ++m) {
+            float* to = reinterpret_cast<float*>(inst.skinning[m].data());
+            const float* from = reinterpret_cast<const float*>(b.skinning[m].data());
+            for (std::size_t e = 0; e < 12; ++e) {
+                to[e] += (from[e] - to[e]) * t;
+            }
+        }
+        inst.alpha = alpha * 0.75f * static_cast<float>(inst.trail + 1 - i) / static_cast<float>(inst.trail + 1);
+        draw_instance(cmd, pass_view_projection_, pass_settings_, inst, true);
+    }
+    inst.transform = transform;
+    inst.alpha = alpha;
+    inst.skinning = std::move(skinning);
+}
+
 void CharacterRenderer::set_shape_change(std::int32_t entity, std::int32_t into, std::optional<float> t) {
     const float at = std::clamp(t.value_or(0.0f), 0.0f, 1.0f);
     // client.dll's blend for render fx 30 and 31 (0x100a17a5, 0x100a17e4):
@@ -3265,6 +3340,16 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
             inst.cloth_frame = frame_;
         }
     }
+    // What the trails' copies are drawn from.
+    for (Instance& inst : instances_) {
+        if (inst.trail > 0 || !inst.past.empty()) {
+            if (inst.in_view) {
+                keep_past(inst, time);
+            } else {
+                inst.past.clear();
+            }
+        }
+    }
     // The shadows of those seen, after posing (a ragdoll's and a scene
     // actor's are placed by their posed boxes). One out of sight keeps its
     // own as they were; seen again, it picks up from there.
@@ -4041,7 +4126,8 @@ void CharacterRenderer::collect_translucent(const formats::BspDrawOrder& order, 
                                             std::uint32_t source, std::vector<TranslucentItem>& out) const {
     for (std::size_t i = 0; i < instances_.size(); ++i) {
         const Instance& inst = instances_[i];
-        if (inst.hidden || inst.shadow_only || !(inst.has_translucent || inst.overlay || inst.forced || inst.alpha < 1.0f) ||
+        if (inst.hidden || inst.shadow_only || !(inst.has_translucent || inst.overlay || inst.forced || inst.alpha < 1.0f ||
+                                              (inst.trail > 0 && inst.past.size() > 1)) ||
             (settings.visibility && !settings.visibility->object(inst.leaves, inst.mins, inst.maxs))) {
             continue;
         }
@@ -4064,10 +4150,11 @@ void CharacterRenderer::begin_translucent(const std::array<float, 16>& view_proj
 
 void CharacterRenderer::draw_translucent_item(rhi::CommandList& cmd, std::uint32_t index) {
     if (index < instances_.size()) {
-        const Instance& inst = instances_[index];
-        if (inst.burn_start) {
+        if (instances_[index].burn_start) {
             return; // Render fx 27 draws it whole in BurnPeel, opaque (draw_instance).
         }
+        draw_trail(cmd, instances_[index]);
+        const Instance& inst = instances_[index];
         // Fading: the whole body here, under what goes over it (draw_instance's fade_pass).
         const bool fading = inst.alpha < 1.0f;
         if (fading) {

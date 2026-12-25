@@ -107,6 +107,7 @@ void run_inc_actions(Character& character, const formats::StatDef& active, int v
         if (formats::iequals(a.function, "BloodHealFunc")) {
             // A blood point's health, healed as feeding heals it.
             heal(character, character.rules().health.blood_to_health);
+            character.blood_heal_began = true;
         }
     }
 }
@@ -162,7 +163,7 @@ Activation activate_discipline(Character& character, std::string_view discipline
     if (aimed) {
         return Activation::Targeted;
     }
-    const int now = character.current(name);
+    const int now = character.own(name);
     // With Auto Renew (IsRenewable is the flag and the cvar, 0x101fec30),
     // using one that is on turns it off, at any level: no blood back.
     if (allow_renewables && flag(*def, "Is_Renewable") && now > 0) {
@@ -231,7 +232,7 @@ Activation activate_discipline(Character& character, std::string_view discipline
 void end_discipline(Character& character, std::string_view discipline) {
     const std::string name = active_name(discipline);
     const formats::StatDef* active = character.rules().stat(name);
-    const int now = character.current(name);
+    const int now = character.own(name);
     if (!active || now <= 0) {
         character.discipline_time.erase(name);
         return;
@@ -278,7 +279,7 @@ bool set_scripted_discipline(Character& character, std::string_view discipline, 
         end_discipline(character, def->internal_name);
         return true;
     }
-    remove_effects_at(character, *active, character.current(name));
+    remove_effects_at(character, *active, character.own(name));
     character.set(name, level);
     for (const std::string& e : effects_at(character, *active, level)) {
         character.add_effect(e);
@@ -459,6 +460,18 @@ float celerity_rate(const Character& character) {
     return 1.0f / kWorld[level];
 }
 
+MotionTrail motion_trail(const Character& character, float movement_multiplier, bool player) {
+    const int level = std::clamp(character.fx("Fx_Motion_Trail") + (movement_multiplier > 1.0f ? 3 : 0), 0, 5);
+    if (level <= 0) {
+        return {};
+    }
+    // C_BaseAnimating's DrawModel (client.dll 0x10098822); others' are
+    // npc_motiontrailscale (4) times as far apart.
+    const float share = static_cast<float>(level) * 0.2f;
+    const int count = level + 2;
+    return {count, (share * share * 0.06f + 0.015f) / static_cast<float>(count) * (player ? 1.0f : 4.0f)};
+}
+
 int potence_hit(const Character& attacker, float points, bool killed) {
     if (attacker.current("Active_Potence") <= 0) {
         return 0;
@@ -476,7 +489,7 @@ std::vector<DisciplineParticle> discipline_particles(const Character& character)
             continue;
         }
         for (const auto& s : category.stats) {
-            const int level = character.current(s.internal_name);
+            const int level = character.own(s.internal_name); // (Not one held up by its minimum alone.)
             if (level <= 0 || s.internal_name.size() <= 7) {
                 continue;
             }
@@ -500,7 +513,7 @@ std::vector<ActiveDiscipline> active_disciplines(const Character& character) {
             continue;
         }
         for (const auto& s : category.stats) {
-            const int level = character.current(s.internal_name);
+            const int level = character.own(s.internal_name); // (Not one held up by its minimum alone.)
             if (level <= 0 || s.internal_name.size() <= 7) {
                 continue;
             }

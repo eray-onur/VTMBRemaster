@@ -71,6 +71,9 @@ struct StatDef {
     // "Max" naming another stat ("Max" "Celerity": an active discipline's
     // level goes up to the discipline's); empty if a number.
     std::string max_stat;
+    // "Min" naming another stat (Bloodlines Prelude's hunters: Shield of
+    // Faith's is "Active_Fortitude"): it is never read below that one.
+    std::string min_stat;
     // Durations: "Initial_N" seconds at level N, "Add_N" more when renewed
     // (index N-1); empty without the block.
     std::vector<float> initial_durations, add_durations;

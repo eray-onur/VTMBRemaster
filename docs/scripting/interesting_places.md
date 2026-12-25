@@ -30,7 +30,7 @@ Read from `vampire.dll`: the entity `CAI_InterestingPlace` (its spawn `0x102d9c2
 - `interesting_place_groups`: numbers from 1 to 32, as "1 10". "0", which 998 NPCs have, is no group at all.
 - Its outputs `OnInterestingPlaceArrived` and `OnInterestingPlaceLeft` fire with the place.
 
-**When.** In the idle state, after a patrol and before the disposition's stances (`CAI_BaseNPCTroika::SelectSchedule`): a fight, a fright, a script or a patrol takes the NPC from its place, which is free again at once, and it picks anew after. A conversation leaves it its place (OpenBL: it goes on with what it was at when let go).
+**When.** In the idle state, after a patrol and before the disposition's stances (`CAI_BaseNPCTroika::SelectSchedule`): a fight, a fright, a script or a patrol takes the NPC from its place, which is free again at once, and it picks anew after. A conversation leaves it its place (OpenBL: it goes on with what it was at when let go). What it plays there is cut short: the way into a place (raising the can, lighting the cigarette) holds its last frame until the next thing plays, and until 2026-12-25 an NPC that saw its enemy during it stood holding it for good and never fought (`tests/test_places.cpp`).
 
 ## Going there
 

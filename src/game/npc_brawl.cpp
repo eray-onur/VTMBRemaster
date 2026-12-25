@@ -562,6 +562,18 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
         begin(Brawl::AdvanceNear, "runs nearer");
         return true;
     };
+    // One with a gun besides (docs/scripting/melee.md#the-second-weapon).
+    const bool gun = !brother && !runner && spare(world, id) == Spare::Ranged;
+    const bool yukie = e.classname() == "npc_VYukie";
+    if (gun && !b.placed && !yukie && (time < f.no_melee_until || distance > kCombatMove * 2.0f)) {
+        wait_out(); // It asks for no place from this far, nor so soon after its last.
+        return running();
+    }
+    if (gun && b.placed && f.melee_until && time >= *f.melee_until) {
+        // MustLeaveMelee: its time in the melee is up.
+        to_gun(id, f, time, rng);
+        return std::nullopt;
+    }
     if (!b.placed) {
         // CanEnterMelee (0x10385ab0): a place of its own, a free one, or
         // that of one farther from the player. (A runner's asks the
@@ -588,6 +600,9 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
             return running();
         }
         log_.push_back(name_of(e) + " takes a place in the melee");
+        if (gun) {
+            f.melee_until = time + uniform(rng, yukie ? kYukieForMin : kMeleeForMin, yukie ? kYukieForMax : kMeleeForMax);
+        }
         for (const sim::EntityId m : before) {
             if (!places_of(f).member(m)) {
                 if (const sim::Entity* o = world.entity(m)) {
@@ -595,7 +610,7 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
                 }
             }
         }
-    } else if (!brother && !runner &&
+    } else if (!brother && !runner && !gun &&
                ((distance >= kCombatMove * 2.0f && !places_of(f).has_room()) || !places_of(f).member(id))) {
         // MustLeaveMelee (0x10385d70), for one with no gun to turn to: 200
         // units off with the places full, or its place taken.
@@ -663,6 +678,13 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
         }
     } else {
         b.high_at = -1.0f;
+    }
+    // One with a gun turns to it when its enemy is too far for the melee,
+    // out of its reach above or below, or its run up took too long
+    // (COND_TOO_FAR_FOR_MELEE, COND_INTERRUPT_TIME; 0x10386176).
+    if (gun && (climb || cond == Cond::TooFarForMelee || (was == Brawl::Advance && time >= b.until))) {
+        to_gun(id, f, time, rng);
+        return std::nullopt;
     }
     if (!far && runner) {
         // A runner's SCHED_TROIKA_MELEE_IDLE is always the standing one

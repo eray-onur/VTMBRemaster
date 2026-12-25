@@ -230,6 +230,8 @@ struct Rules {
         static constexpr std::uint32_t kNone = ~0u;
         std::vector<std::uint32_t> active_disciplines;
         std::uint32_t health = kNone, max_health = kNone;
+        // The stats whose "Min" is another stat, and that one (vanilla has none).
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> floors;
     };
     std::shared_ptr<const StatLayout> stat_layout(bool again = false) const;
 
@@ -274,7 +276,12 @@ public:
 
     // A stat by its internal name ("Strength", "Stealth", "Active_Auspex").
     std::optional<Value> stat(std::string_view internal_name) const;
-    int current(std::string_view internal_name) const; // 0 if no such stat.
+    // Its value now, 0 if no such stat. One whose "Min" names another stat
+    // is never less than that one's (CVStatList's reading, vampire.dll
+    // 0x102012d0).
+    int current(std::string_view internal_name) const;
+    // The same without that minimum: what the stat itself was set to.
+    int own(std::string_view internal_name) const;
     // current("Health") and current("Max_Health"), found by their places
     // (dead() asks them of every NPC, many times a frame).
     int health() const;
@@ -595,6 +602,9 @@ public:
     // names), for their sounds, the message line and events_player's
     // OnActivate<X>; renewing adds none.
     std::vector<std::string> discipline_activations;
+    // Blood healed (BloodHealBegin, vampire.dll 0x1033bb60), until the
+    // program takes it for D_BloodHealing_Emitter.
+    bool blood_heal_began = false;
     // Powers that restarted themselves (Auto Renew), for OnActivate<X> alone.
     std::vector<std::string> discipline_restarts;
     // The "Function"s of stat actions run since the player last took them:

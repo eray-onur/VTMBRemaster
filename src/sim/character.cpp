@@ -630,6 +630,14 @@ std::shared_ptr<const Rules::StatLayout> Rules::stat_layout(bool again) const {
         };
         layout->health = place("Health");
         layout->max_health = place("Max_Health");
+        for (const auto& category : stats) {
+            for (const auto& s : category.stats) {
+                const std::uint32_t least = s.min_stat.empty() ? StatLayout::kNone : place(s.min_stat);
+                if (least != StatLayout::kNone && least != place(s.internal_name)) {
+                    layout->floors.emplace_back(place(s.internal_name), least);
+                }
+            }
+        }
         stat_layout_ = std::move(layout);
     }
     return stat_layout_;
@@ -1082,6 +1090,19 @@ std::optional<Character::Value> Character::stat(std::string_view internal_name) 
 }
 
 int Character::current(std::string_view internal_name) const {
+    const Value* v = find_stat(internal_name);
+    if (!v) {
+        return 0;
+    }
+    for (const auto& [place, least] : layout_->floors) {
+        if (v == &values_[place]) {
+            return std::max(v->current, values_[least].current);
+        }
+    }
+    return v->current;
+}
+
+int Character::own(std::string_view internal_name) const {
     const Value* v = find_stat(internal_name);
     return v ? v->current : 0;
 }

@@ -251,6 +251,28 @@ struct PlacesRun {
 
 } // namespace
 
+TEST_CASE("Interesting places integration: a fight cuts the way into a place short") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    PlacesRun run(fs, rules, "sp_tutorial_1");
+    const sim::EntityId jack = run.world.find_by_name("Jack").at(0);
+    for (int i = 0; i < 40 && run.places.stage(jack) != game::NpcPlaces::Stage::Into; ++i) {
+        run.run(1.0f / 4.0f);
+    }
+    REQUIRE(run.places.stage(jack) == game::NpcPlaces::Stage::Into);
+    REQUIRE(run.actions.reacting(jack));
+    // Held at its end, it would keep him from the fight for good.
+    run.places.update(run.world, run.actions, run.t, 1.0f / 60.0f, run.rng,
+                      [](sim::EntityId) { return game::NpcOwner::Fighting; });
+    CHECK_FALSE(run.actions.reacting(jack));
+    CHECK(run.places.place(jack) == sim::kNoEntity);
+}
+
 TEST_CASE("Interesting places integration: the parking garage's gang members talk, and are overheard") {
     const auto dir = test::game_dir();
     if (!dir) {

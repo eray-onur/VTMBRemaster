@@ -159,6 +159,7 @@ private:
         sim::TalkMode mode = sim::TalkMode::None; // The part its activity was picked for.
         bool looping = false;
         bool acting = false;   // This system has its animation.
+        std::uint32_t played = 0; // That animation (NpcActions::Playing::number).
         bool paused = false;   // Talked to: it goes on after.
         bool patrol = false;   // A patrol's stop, not a place it chose.
         bool stopped = false;  // The stop's OnNPCArrived has fired.

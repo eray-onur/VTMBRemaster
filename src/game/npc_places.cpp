@@ -214,6 +214,16 @@ bool NpcPlaces::holster_place(const sim::World& world, sim::EntityId id) const {
     return v.patrol && v.stage != Stage::None && place && place->holster_weapon();
 }
 
+namespace {
+
+// What NPC `id` plays now, by its number; 0: nothing.
+std::uint32_t played(const NpcActions& actions, sim::EntityId id) {
+    const NpcActions::Playing* p = actions.playing(id);
+    return p ? p->number : 0;
+}
+
+} // namespace
+
 void NpcPlaces::leave(sim::World& world, NpcActions& actions, sim::EntityId id, Visitor& v, bool stop) {
     if (v.holstered) {
         // Gone from the place: its weapon out again (UpdateWeaponHolster
@@ -321,6 +331,7 @@ void NpcPlaces::start_activity(sim::World& world, NpcActions& actions, sim::Enti
             v.stage = Stage::Into;
             v.act_until = time + info->duration;
             v.acting = true;
+            v.played = played(actions, id);
             return;
         }
     }
@@ -446,6 +457,7 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
                     v.killer = killer;
                     v.act_until = time + info->duration;
                     v.acting = true;
+                    v.played = played(actions, id);
                 } else {
                     log_.push_back("Can not find interest death activity '" + activity +
                                    "' in the activity list.  Dying immediately.");
@@ -467,6 +479,13 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
             // patrol): the place is given up, and another picked after.
             if (v.stage != Stage::None) {
                 log_.push_back(name_of(*e) + " leaves its place");
+                // What it played there once and held ends with it, or it
+                // would stand in it for good (the drink's way in, a fight
+                // waiting for it to be over). What something else has begun
+                // meanwhile is not touched.
+                if (v.acting && actions.reacting(id) && played(actions, id) == v.played) {
+                    actions.stop(world, id);
+                }
                 leave(world, actions, id, v, false);
             }
             v.stage = Stage::None;
@@ -559,6 +578,7 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
                 break;
             }
             v.acting = true;
+            v.played = played(actions, id);
             if (*arrived) {
                 actions.stop(world, id);
                 if (rat) {
@@ -605,6 +625,7 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
                         v.stage = Stage::Outof;
                         v.act_until = time + info->duration;
                         v.acting = true;
+                        v.played = played(actions, id);
                         break;
                     }
                 }
@@ -672,10 +693,12 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
                 v.activity = activity;
                 v.looping = true;
                 v.acting = true;
+                v.played = played(actions, id);
             } else if (actions.play(world, id, {activity}, time, 1.0f, false)) {
                 v.activity = activity;
                 v.looping = false;
                 v.acting = true;
+                v.played = played(actions, id);
                 v.act_until = time + info->duration;
             }
             break;

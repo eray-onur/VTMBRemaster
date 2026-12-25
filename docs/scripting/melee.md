@@ -171,7 +171,7 @@ What an NPC that fights hand to hand does while it sees the player, as `vampire.
 The melee manager gives out the places in a melee (`0x1025d880`-`0x1025e0ae`; code: `game::MeleePlaces`). The DLL makes three managers, "Normal", "Player" and "Boss", of two places each; every NPC is given "Normal" as it spawns (`0x10298c57`) and nothing asks for another, so **a map has two places**: two NPCs fight and the rest wait.
 
 - **Taking one** (`CanEnterMelee`, `0x10385ab0`): its own if it has one, a free one, else the place of the member farthest from its enemy, if that one is farther than the asker. So one that comes nearer than a fighter takes that fighter's place. One holding a gun does not ask from farther than 200 units, nor for 5 to 10 s after leaving.
-- **Leaving** (`MustLeaveMelee`, `0x10385d70`; a human's choice only): its place taken, or 200 units off with both places full. One holding a gun leaves 7.5 to 15 s after it came (OpenBL's NPCs hold a gun or a melee weapon, not both, so this is not built).
+- **Leaving** (`MustLeaveMelee`, `0x10385d70`; a human's choice only): its place taken, or 200 units off with both places full. One with a gun besides leaves 7.5 to 15 s after it came ([The second weapon](#the-second-weapon)).
 - The dead, the hidden and those who no longer know where the player is give up their place (OpenBL's).
 
 **Without a place** it waits its turn:
@@ -260,7 +260,7 @@ What an NPC does in a fight when it cannot see the player, or cannot get to them
 **A fighter hand to hand** (`CNPC_VHuman`'s melee choice, `0x10385e40`, which the vampires share).
 - **Out of sight** (`0x102b6fe0`): it does not ask the shares. It runs to where it last knew the player (`SCHED_TROIKA_MELEE_ADVANCE_NR_LKP`, tolerance 24). It then walks on for 1 s of the player's speed when last seen, along the way they were going (`_EXTRAPOLATE`: `TASK_GET_DIRECTED_PATH_TO_ENEMY_LKP` 1.0, `TASK_WALK_PATH_HUNT`; `NavGraph::directed_point`). Then it looks about 3 to 6 s, idles up to 1 s and waits 10 to 30 s ([Losing the player](#npcs-fighting-back)).
 - **Its way there not found:** it looks about where it stands (`_NR_LKP_FAILED`).
-- **The player out of reach in its sight** (`0x103861dc`): it leaves the melee and takes cover (`TAKE_COVER_FROM_ENEMY`, schedule `0x17`). It stops and waits 0.2 s, then finds cover from the player (`TASK_FIND_COVER_FROM_ENEMY`; `NavGraph::cover_node`, within 1,024 units). It runs there (tolerance 24), faces the player and idles 1 s; then it chooses again. With no cover it idles (`FAIL_TAKE_COVER`) and chooses again. A fighter holding a gun would switch to it instead (`SCHED_TROIKA_SWITCH_TO_RANGED`); OpenBL's NPCs hold a gun or a melee weapon, not both.
+- **The player out of reach in its sight** (`0x103861dc`): it leaves the melee and takes cover (`TAKE_COVER_FROM_ENEMY`, schedule `0x17`). It stops and waits 0.2 s, then finds cover from the player (`TASK_FIND_COVER_FROM_ENEMY`; `NavGraph::cover_node`, within 1,024 units). It runs there (tolerance 24), faces the player and idles 1 s; then it chooses again. With no cover it idles (`FAIL_TAKE_COVER`) and chooses again. One with a gun besides turns to it instead ([The second weapon](#the-second-weapon)).
 - *OpenBL's:* a run up whose way is not found ends at once, and the cover follows. The original's falls to its fail schedule (the idle's combat moves) first. Losing sight does not cut the cover short. Out of sight, a player it holds out of reach is not run at during the free knowledge's 2.5 s.
 
 **A gunman out of sight** (the troika's occluded selector, `0x102b8320`, virtual slot `0x978`, from the ranged choice `0x102b7fc0`):
@@ -292,7 +292,7 @@ Not built of it:
 - *OpenBL's:* a way on it cannot walk ends where it is.
 
 **Elsewhere:**
-- **The player above** (all melee classes): more than 64 units above the NPC for 3 to 4 s, a fighter runs up ([With a place](#with-a-place)), and a human with a gun leaves the melee for it (not built, as above).
+- **The player above** (all melee classes): more than 64 units above the NPC for 3 to 4 s, a fighter runs up ([With a place](#with-a-place)), and a human with a gun leaves the melee for it ([The second weapon](#the-second-weapon)).
 - **A dodge** (`COND_SHOULD_DODGE`, `SCHED_TROIKA_MELEE_DODGE`): built ([The NPC's dodge](#the-npcs-dodge)). A gunman's dodge is switched off in the shipped game.
 - **The first Tzimisce creation** has its own (`game::Tzimisce`): out of sight it runs to where it last saw the player; out of reach it runs to cover and waits, or stands off ([tzimisce.md](tzimisce.md#in-combat)).
 - **The runners** (`npc_VTzimisceRunner`): their `Spawn` forces the chase alone. Out of sight their melee choice runs at where they last saw the player (`SCHED_TROIKA_MELEE_ADVANCE_NR_LKP`). Out of reach they take `0x17` without leaving the melee. OpenBL's runners do what its fighters do.
@@ -314,9 +314,35 @@ A dead NPC falls limp (code: `game::Ragdoll`; test: `tests/test_melee.cpp`; the 
 
 ## Weapons in hand
 
-The original gives an NPC its `alternateequipment`, which it holds, then its `additionalequipment`, held instead (`0x1029a2ae`; neither when the key is empty, "0" or `item_w_unarmed`). So one with only an alternate weapon fights with that: 13 NPCs in the game's maps (four of them `hw_hub_1`'s `thug`s, with the .38) and two Sabbat on Prelude I's oil rig. `sim::Npc` makes it their `additionalequipment`. Until 2026-12-25 OpenBL ignored the key: they stood unarmed, and ran when struck. *Not built:* changing to the second weapon in a fight, for those with both.
+The original gives an NPC its `alternateequipment`, which it holds, then its `additionalequipment`, held instead (`0x1029a2ae`; neither when the key is empty, "0" or `item_w_unarmed`). So one with only an alternate weapon fights with that: 13 NPCs in the game's maps (four of them `hw_hub_1`'s `thug`s, with the .38) and two Sabbat on Prelude I's oil rig. `sim::Npc` makes it their `additionalequipment`. Until 2026-12-25 OpenBL ignored the key: they stood unarmed, and ran when struck. One with both changes between them as it fights ([below](#the-second-weapon)).
 
 NPCs hold their `additionalequipment` weapon (code: `CharacterRenderer::set_weapon`; the program, as each map loads): the item's wield model (`wieldmodel_m`, or `wieldmodel_f` for models under a `female` folder; not `w_null.mdl`), bone-merged as Source merges bones: its bones named as the character's (`Bip01 Pelvis` up to `Bip01 R Hand`, in the baseball bat's) are placed as the character's are now, the others (the weapon's own) ride on their parents as in its bind pose. It is lit as its holder and hidden with them, and goes when they die (dropping it). Guns too. What an armed NPC plays is its weapon's, then the tables its weapon falls back on ([ANIMATION.md](../ANIMATION.md#armed-npcs)).
+
+## The second weapon
+
+Some 140 NPCs in the game's maps have both an `additionalequipment` and an `alternateequipment`, nearly all a gun and something for close up: the Ventrue Tower's guards, the warehouse's thugs, the Tong. They start with the first, and change as the fight goes (code: `NpcCombat::spare`, `change_weapon`; test: "a gunman turns to his melee weapon up close, and back to his gun" in `tests/test_melee.cpp`). Read from `CNPC_VHuman`'s choices, which the vampires and police share: the ranged one (`0x10386560`), the melee one (`0x10385e40`), `CanEnterMelee` (`0x10385ab0`) and `LeaveMelee` (`0x10385cf0`).
+
+**From the gun to the melee weapon** (`SCHED_TROIKA_SWITCH_TO_MELEE`), when all of these hold:
+
+- its enemy is within 100 units (`COND_TOO_CLOSE_FOR_RANGED`, `0x1024f670`) and its gun is not empty;
+- it did not leave a melee in the last 5 to 10 s;
+- its enemy is not both more than 64 units above or below it and out of its reach;
+- it gets one of the melee's two [places](#places). With both taken by others nearer, it goes on shooting.
+
+**From the melee weapon to the gun** (`SCHED_TROIKA_SWITCH_TO_RANGED`), at its next choice once:
+
+- it has been in the melee 7.5 to 15 s; or
+- its enemy is too far for a melee, or its run up to them took more than 2 to 3 s; or
+- they have been 64 units above or below for 3 to 4 s; or
+- it cannot see them, or finds no way to them.
+
+It then waits 1 to 2 s before its first shot. So does one whose first weapon is the melee one: it runs up with that, and takes its gun out only once one of these happens.
+
+- **Yukie** (`0x103dd8b0`) stays in a melee 22.5 to 45 s, and needs no place nor wait for it.
+- **Bach** has his own rules ([bach.md](bach.md)). So have Andrei, the Sheriff and the Chang brothers.
+- *OpenBL's:* it waits out the 1 to 2 s where it stands; the original steps back meanwhile.
+- *OpenBL's:* one that loses sight of its enemy turns to its gun 2.5 s later, once it no longer knows where they are.
+- *Not built:* changing because the gun has no ammunition left. OpenBL's NPCs always have more, and reload.
 
 ## NPCs with guns
 

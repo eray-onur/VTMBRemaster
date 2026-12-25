@@ -418,6 +418,20 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
     if (item == rules->item_defs.end() || !sim::melee_item(item->second)) {
         return nullptr;
     }
+    auto moves = melee_moves(e->value("model"), item->first, item->second.anim_prefix);
+    if (!moves) {
+        return nullptr;
+    }
+    unarmed_.erase(id);
+    Fighter f;
+    f.moves = std::move(moves->first);
+    f.weapon = sim::MeleeWeapon::from_activation(item->second.activations[item->second.primary()]);
+    f.suffix = std::move(moves->second);
+    return &fighters_.emplace(id, std::move(f)).first->second;
+}
+
+std::optional<std::pair<MeleeMoves, std::string>> NpcCombat::melee_moves(std::string_view of, const std::string& item,
+                                                                         const std::string& anim_prefix) const {
     // The weapon's activities: its anim_prefix in capitals (TIREIRON), or
     // that plural (fist: FISTS, claw: CLAWS); a model with neither, the
     // plain ACT_MELEE_ATTACK the weapon's falls back on (activity_chain's
@@ -425,12 +439,12 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
     // activities still sought as the weapon's first. The monsters' own
     // weapons name no prefix (the runner's item_w_tzimisce3_claw, the
     // Gargoyle's fist, ...): the plain ones alone.
-    const std::string model = formats::normalize_game_path(e->value("model"));
+    const std::string model = formats::normalize_game_path(of);
     // The zombie fists' class has the fists' activity table (vampire.dll
     // 0x103e5b40: ACT_MELEE_ATTACK is ACT_MELEE_ATTACK_FISTS), whatever the
     // item's file says: Bloodlines Prelude's leaves it blank (Ash's).
     const std::string prefix =
-        formats::iequals(item->first, "item_w_zombie_fists") ? std::string("FIST") : upper(item->second.anim_prefix);
+        formats::iequals(item, "item_w_zombie_fists") ? std::string("FIST") : upper(anim_prefix);
     const std::vector<std::string> suffixes =
         prefix.empty() ? std::vector<std::string>{std::string()}
                        : std::vector<std::string>{prefix, prefix + "S", std::string()};
@@ -439,14 +453,83 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
         if (moves.ground().empty()) {
             continue;
         }
-        unarmed_.erase(id);
-        Fighter f;
-        f.moves = std::move(moves);
-        f.weapon = sim::MeleeWeapon::from_activation(item->second.activations[item->second.primary()]);
-        f.suffix = suffix.empty() ? prefix : suffix;
-        return &fighters_.emplace(id, std::move(f)).first->second;
+        return std::pair{std::move(moves), suffix.empty() ? prefix : suffix};
     }
-    return nullptr;
+    return std::nullopt;
+}
+
+NpcCombat::Spare NpcCombat::spare(sim::World& world, sim::EntityId id) {
+    const sim::Entity* e = world.entity(id);
+    const sim::Rules* rules = world.rules();
+    if (!e || !rules) {
+        return Spare::None;
+    }
+    const std::string_view name = e->value("alternateequipment");
+    if (name.empty() || name == "0") {
+        return Spare::None;
+    }
+    auto& known = spares_[id];
+    if (known.first == name) {
+        return known.second;
+    }
+    known = {std::string(name), Spare::None};
+    // Bach, Andrei, the Sheriff and the Chang brothers fight by their own code.
+    const std::string_view c = e->classname();
+    const auto item = rules->item_defs.find(name);
+    if (c == "npc_VBach" || c == "npc_VSabbatLeader" || c == "npc_VSheriffMan" || c.starts_with("npc_VChangBros") ||
+        item == rules->item_defs.end() || item->second.activations.empty()) {
+        return Spare::None;
+    }
+    if (sim::ranged_item(item->second)) {
+        known.second = Spare::Ranged;
+    } else if (sim::melee_item(item->second) && melee_moves(e->value("model"), item->first, item->second.anim_prefix)) {
+        known.second = Spare::Melee;
+    }
+    return known.second;
+}
+
+void NpcCombat::to_gun(sim::EntityId id, Fighter& f, float time, std::mt19937& rng) {
+    brawl_leave(id, f);
+    f.melee_until.reset();
+    f.no_melee_until = time + std::uniform_real_distribution<float>(kMeleeAgainMin, kMeleeAgainMax)(rng);
+    changing_.push_back(id);
+}
+
+void NpcCombat::change_weapon(sim::World& world, sim::EntityId id, float time, std::mt19937& rng) {
+    sim::Entity* e = world.entity(id);
+    const auto it = fighters_.find(id);
+    if (!e || it == fighters_.end() || !it->second.hostile || spare(world, id) == Spare::None) {
+        return;
+    }
+    if (it->second.cover.hint != sim::kNoEntity) {
+        leave_cover(world, id, it->second, 0.0f, time);
+    }
+    const std::optional<float> until = it->second.melee_until;
+    const float again = it->second.no_melee_until;
+    const bool placed = until && places_of(it->second).member(id);
+    const std::string now(e->value("additionalequipment")), next(e->value("alternateequipment"));
+    e->set_value("additionalequipment", next);
+    e->set_value("alternateequipment", now);
+    rearm(world, id);
+    rearmed_.push_back(id);
+    Fighter* f = fighter(world, id);
+    if (!f) {
+        return;
+    }
+    f->melee_until = until;
+    f->no_melee_until = again;
+    if (f->ranged) {
+        // SCHED_TROIKA_SWITCH_TO_RANGED: 1 to 2 s before its next choice.
+        // (*OpenBL's:* standing; the original steps back meanwhile.)
+        f->next_attack = time + 1.0f + std::uniform_real_distribution<float>(0.0f, 1.0f)(rng);
+        f->aiming = true;
+    } else if (placed) {
+        // The place it asked for the change (CanEnterMelee) is its still.
+        const Fighter& mine = *f;
+        places_of(mine).add(id, [](sim::EntityId) { return 0.0f; });
+        f->brain.placed = true;
+    }
+    log_.push_back(name_of(*e) + (f->ranged ? " goes back to its gun: " : " draws its other weapon: ") + next);
 }
 
 void NpcCombat::rearm(sim::World& world, sim::EntityId id) {
@@ -481,6 +564,11 @@ void NpcCombat::rearm(sim::World& world, sim::EntityId id) {
     f->hits_seen = old.hits_seen;
     f->health_seen = old.health_seen;
     f->fake_reload_count = old.fake_reload_count;
+    f->unreachable_at = old.unreachable_at;
+    f->unreachable_until = old.unreachable_until;
+    f->hunt = old.hunt;
+    f->stood = old.stood;
+    f->moved_at = old.moved_at;
     if (const auto r = stowed_rounds_.find({id, f->held_item}); r != stowed_rounds_.end() && f->ranged) {
         f->magazine = r->second;
         f->reload_due = f->magazine_size > 0 && f->magazine <= 0;
@@ -549,6 +637,9 @@ void NpcCombat::reset(std::optional<NavGraph> graph) {
     no_attack_until_ = 0;
     fighters_.clear();
     unarmed_.clear();
+    spares_.clear();
+    changing_.clear();
+    rearmed_.clear();
     bullets_.clear();
     landed_.clear();
     balls_.clear();
@@ -1588,6 +1679,34 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         if (kick_think(world, actions, foe, id, f, *e, time, dt, kick_may_look)) {
             continue;
         }
+        // One with a melee weapon besides its gun turns to it when its enemy
+        // comes too close (the ranged choice, 0x103865d7:
+        // COND_TOO_CLOSE_FOR_RANGED, HasMeleeWeapon and CanEnterMelee,
+        // 0x10385ab0), its gun loaded and no reload under way: it must get a
+        // place in the melee, and not have left one just now
+        // (docs/scripting/melee.md#the-second-weapon).
+        if (f.ranged && sees && !f.reload_due && f.reload.kind == Fighter::Reload::Kind::None) {
+            const float up = target[2] - at[2];
+            const bool yukie = e->classname() == "npc_VYukie";
+            if (std::sqrt(distance * distance + up * up) < kTooCloseForRanged && (yukie || time >= f.no_melee_until) &&
+                !(std::abs(up) > 64.0f && unreachable(f, target, time)) && spare(world, id) == Spare::Melee) {
+                const auto distance_of = [&](sim::EntityId m) {
+                    const sim::Entity* o = world.entity(m);
+                    if (!o) {
+                        return 20000.0f;
+                    }
+                    const formats::Vec3 p = o->position();
+                    return std::hypot(p[0] - target[0], p[1] - target[1], p[2] - target[2]);
+                };
+                if (places_of(f).add(id, distance_of) || yukie) {
+                    f.melee_until = time + std::uniform_real_distribution<float>(yukie ? kYukieForMin : kMeleeForMin,
+                                                                                 yukie ? kYukieForMax : kMeleeForMax)(rng);
+                    f.brain.placed = true;
+                    changing_.push_back(id);
+                    continue;
+                }
+            }
+        }
         // A gunman's reload, faked or not (npc_cover.cpp).
         if (f.ranged && reload_think(world, actions, foe, id, f, *e, sees, time, dt, rng)) {
             continue;
@@ -1602,6 +1721,15 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         if (f.ranged && !sees && f.occluded.plan == Fighter::Occluded::Plan::None &&
             f.hunt != Fighter::Hunt::None && unreachable(f, target, time)) {
             occluded_choose(world, id, f, *e, world.squads().others_see(id, foe.id(), world.time()), time, rng);
+        }
+        // One with a gun besides its melee weapon goes back to it when it
+        // has lost its enemy (the melee's choice, 0x102b6fe0:
+        // COND_ENEMY_OCCLUDED), or cannot get at them (0x103861dc's
+        // COND_ENEMY_UNREACHABLE before it), and looks for them as a gunman.
+        if (!f.ranged && !throwing && !may_throw && (!knows || (sees && unreachable(f, target, time))) &&
+            spare(world, id) == Spare::Ranged) {
+            to_gun(id, f, time, rng);
+            continue;
         }
         // A fighter hand to hand that sees the player and holds them out of
         // reach (no way led there), as its next choice comes or its run up
@@ -1896,6 +2024,10 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             shoot(world, actions, foe, id, f, *e, {"ACT_RANGE_ATTACK_" + f.suffix}, time, rng, blows);
             continue;
         }
+    }
+    // The weapons changed (each makes its fighter anew).
+    for (const sim::EntityId id : std::exchange(changing_, {})) {
+        change_weapon(world, id, time, rng);
     }
     return blows;
 }

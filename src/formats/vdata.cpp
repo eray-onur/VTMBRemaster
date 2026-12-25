@@ -126,6 +126,10 @@ std::vector<StatCategory> parse_stats(const KvDocument& doc) {
                                                             max[0] != '-') {
                     d.max_stat = max;
                 }
+                if (const std::string min = text(s, "Min"); !min.empty() && !std::isdigit(static_cast<unsigned char>(min[0])) &&
+                                                            min[0] != '-') {
+                    d.min_stat = min;
+                }
                 for (const KvNode& f : s.children) {
                     if (!f.is_block) {
                         d.fields.emplace_back(f.key, f.value);

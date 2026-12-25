@@ -426,6 +426,10 @@ public:
     // anim::make_throb, apply_throb), from `start` (the scene time it began);
     // nullopt stops it.
     void set_throb(std::int32_t entity, std::optional<float> start);
+    // The motion trail (m_nMotionTrail; docs/scripting/disciplines.md#the-trail-of-copies):
+    // `count` see-through copies of the character, each `interval` seconds
+    // further back in what it just did, fainter the older. 0: none.
+    void set_trail(std::int32_t entity, int count, float interval);
     // A boss changing shape (render fx 30 and 31, drawn by the client code
     // that draws the player's war form:
     // docs/scripting/disciplines.md#the-bosses-change): map entity `entity`
@@ -745,6 +749,15 @@ private:
         std::optional<Overlay> overlay; // set_overlay.
         const RenderMaterial* forced = nullptr; // set_material_override.
         std::optional<float> forced_alpha;      // And its $alpha.
+        // set_trail, and its last poses, the newest last.
+        int trail = 0;
+        float trail_interval = 0.0f;
+        struct PastPose {
+            float time = 0.0f;
+            std::array<float, 16> transform{};
+            std::vector<formats::MdlMatrix> skinning;
+        };
+        std::vector<PastPose> past;
         std::optional<float> throb_start;       // set_throb.
         std::optional<anim::Throb> throb;       // Made for its model when it starts.
         // Its animation events: the sequence last looked at and the cycle
@@ -938,6 +951,9 @@ private:
     void fit_to_pose(Instance& inst);
     // Whether instance `index` casts a shadow (not the first-person weapon or its hands).
     bool casts_shadow(std::size_t index) const;
+    // Its pose now kept for its trail, and the trail's copies drawn.
+    static void keep_past(Instance& inst, float time);
+    void draw_trail(rhi::CommandList& cmd, Instance& inst);
     struct ViewState {
         std::size_t instance = 0;
         std::string model, activity, hands;

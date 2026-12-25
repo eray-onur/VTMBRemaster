@@ -457,6 +457,19 @@ public:
     // its fighter made again from it, what it knows of its fight kept; a
     // gun it held before keeps the rounds it had in it.
     void rearm(sim::World& world, sim::EntityId id);
+    // The weapon NPC `id` carries besides the one in hand (its
+    // "alternateequipment"), when it can fight with it:
+    // docs/scripting/melee.md#the-second-weapon.
+    enum class Spare { None, Melee, Ranged };
+    Spare spare(sim::World& world, sim::EntityId id);
+    // The NPCs whose weapon in hand changed in their fights since the last
+    // call (the program puts the new one in their hands).
+    std::vector<sim::EntityId> take_rearmed() { return std::exchange(rearmed_, {}); }
+    // The original's figures for changing it (docs as above).
+    static constexpr float kTooCloseForRanged = 100.0f; // COND_TOO_CLOSE_FOR_RANGED (0x1024f670).
+    static constexpr float kMeleeForMin = 7.5f, kMeleeForMax = 15.0f;     // In the melee, gun put away (+0x6074).
+    static constexpr float kYukieForMin = 22.5f, kYukieForMax = 45.0f;    // Yukie's (0x103dd8b0).
+    static constexpr float kMeleeAgainMin = 5.0f, kMeleeAgainMax = 10.0f; // Out of it before the next (+0x6070).
     // A gunman's shot at its foe now, from its own move rather than combat's
     // (Bach's rifle, TASK_RANGE_ATTACK1): ACT_RANGE_ATTACK_<class> played,
     // the gun's sound, one off its magazine; the blows, to resolve as
@@ -648,6 +661,11 @@ private:
     struct Fighter {
         Brain brain;
         bool hostile = false;
+        // One with a gun and a melee weapon (npc_combat.cpp, spare): when it
+        // turns back to its gun (none: not in the melee with it), and from
+        // when it may take its melee weapon out again.
+        std::optional<float> melee_until;
+        float no_melee_until = 0;
         // Whom it fights (kNoEntity: the player), whether the player struck
         // it (it hates them from then on), and when it next looks over whom
         // it hates for the nearest.
@@ -917,6 +935,18 @@ private:
     float slow_bullets_ = 0;
     bool throws_elsewhere_ = false;
     std::map<sim::EntityId, bool> unarmed_; // Looked at, and cannot fight.
+    // The other weapon looked at (its item, and what it is), those to change
+    // to it once this step's fights are done, and those changed.
+    std::map<sim::EntityId, std::pair<std::string, Spare>> spares_;
+    std::vector<sim::EntityId> changing_;
+    std::vector<sim::EntityId> rearmed_;
+    void change_weapon(sim::World& world, sim::EntityId id, float time, std::mt19937& rng);
+    // Its melee over, its gun next (LeaveMelee, 0x10385cf0).
+    void to_gun(sim::EntityId id, Fighter& f, float time, std::mt19937& rng);
+    // Its melee weapon's moves by its model, and what its activities are
+    // named by; none: it cannot fight with it.
+    std::optional<std::pair<MeleeMoves, std::string>> melee_moves(std::string_view model, const std::string& item,
+                                                                  const std::string& anim_prefix) const;
     std::optional<std::vector<sim::EntityId>> hints_;     // The map's cover hints, found once.
     std::map<sim::EntityId, formats::Vec3> hint_floors_; // Their places on the floor.
     std::map<sim::EntityId, float> hint_free_at_;        // Hints given up: no one takes them before then.
