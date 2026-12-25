@@ -836,8 +836,12 @@ private:
     std::map<std::pair<const RenderMaterial*, const rhi::Texture*>, std::unique_ptr<rhi::BindGroup>> forced_groups_;
     // Its shadows for this frame (after posing): the lights it casts them
     // from, easing in and out, and the triangles around it, gathered again
-    // as it moves.
-    void update_shadow(Instance& inst, float time);
+    // as it moves. False: it is to gather and this frame's gatherings are
+    // used up (shadow_gathers_left_); it waits with what it has, or with no
+    // shadow yet.
+    bool update_shadow(Instance& inst, float time);
+    int shadow_gathers_left_ = 0;
+    std::size_t shadow_first_ = 0; // Whose turn it is first, the next frame.
     // OpenBL's: each shadow on the other characters near it, over their
     // opaque meshes as drawn (draw_opaque, after them).
     void draw_shadows_on_characters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,

@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <cstring>
 #include <exception>
+#include <limits>
 #include <sstream>
 #include <unordered_set>
 
@@ -1191,6 +1192,11 @@ constexpr float kShadowDepthRange = 16384.0f;  // shaders/color.hlsli's: the far
 constexpr float kSunDistance = 2048.0f;        // A directional light's depth map is seen from this far along it.
 constexpr float kShadowReach = 160.0f;         // Receivers are gathered this far round the feet,
 constexpr float kShadowRegather = 48.0f;       // and again once the feet are this far from where they were.
+// OpenBL's: so many characters gather a frame, the others the frames after
+// (one gathering is about 2 ms of looking through the map and making its
+// buffers; a room of NPCs shown at once, all in the frame they appeared,
+// was a hitch of 30 ms and more). The first frame of a map gathers them all.
+constexpr int kShadowGathersPerFrame = 2;
 constexpr float kShadowLift = 0.25f;           // Receivers are drawn this far off their surfaces.
 constexpr float kCharacterCentre = 36.0f;      // Above the origin; the standing box is 32 x 32 x 72.
 constexpr float kContactShadow = 0.5f;         // How dark the contact shadow's middle is (of the shadow colour).
@@ -2323,13 +2329,7 @@ const rhi::Texture* CharacterRenderer::blob_texture() {
     return blob_;
 }
 
-void CharacterRenderer::update_shadow(Instance& inst, float time) {
-    if (!inst.shadow) {
-        inst.shadow = std::make_unique<Shadow>();
-    }
-    Shadow& s = *inst.shadow;
-    const float dt = s.time < 0.0f ? -1.0f : std::max(time - s.time, 0.0f); // Below 0: first seen, no easing.
-    s.time = time;
+bool CharacterRenderer::update_shadow(Instance& inst, float time) {
     // Where its body is: the standing box's middle; a ragdoll's, or a
     // scene's actor's, its posed box's (which may be far from its origin).
     const bool ragdolled = !inst.ragdoll.empty() && inst.model && inst.model->mdl &&
@@ -2339,8 +2339,25 @@ void CharacterRenderer::update_shadow(Instance& inst, float time) {
                                             : formats::Vec3{inst.transform[12], inst.transform[13],
                                                             inst.transform[14] + kCharacterCentre};
     const formats::Vec3 ground{centre[0], centre[1], centre[2] - kCharacterCentre};
-    const float gx = ground[0] - s.gathered_at[0], gy = ground[1] - s.gathered_at[1], gz = ground[2] - s.gathered_at[2];
-    if (gx * gx + gy * gy + gz * gz > kShadowRegather * kShadowRegather) {
+    // What it falls on is gathered as it is first seen and as it moves, when
+    // its turn comes: meanwhile it keeps what it gathered last, and one new
+    // has no shadow yet.
+    const formats::Vec3 gathered_at = inst.shadow ? inst.shadow->gathered_at : Shadow{}.gathered_at;
+    const float gx = ground[0] - gathered_at[0], gy = ground[1] - gathered_at[1], gz = ground[2] - gathered_at[2];
+    bool gather = gx * gx + gy * gy + gz * gz > kShadowRegather * kShadowRegather;
+    const bool waits = gather && shadow_gathers_left_ <= 0;
+    if (waits && !inst.shadow) {
+        return false;
+    }
+    gather = gather && !waits;
+    if (!inst.shadow) {
+        inst.shadow = std::make_unique<Shadow>();
+    }
+    Shadow& s = *inst.shadow;
+    const float dt = s.time < 0.0f ? -1.0f : std::max(time - s.time, 0.0f); // Below 0: first seen, no easing.
+    s.time = time;
+    if (gather) {
+        --shadow_gathers_left_;
         if (s.receivers) {
             retired_shadows_.emplace_back(RetiredShadow{std::move(s.receivers), nullptr}, draws_);
         }
@@ -2461,6 +2478,7 @@ void CharacterRenderer::update_shadow(Instance& inst, float time) {
         s.bind_group = device_.create_bind_group(*shadow_pipeline_, *shadow_sampler_, group);
         s.bound = textures;
     }
+    return !waits;
 }
 
 void CharacterRenderer::draw_shadow_textures(rhi::CommandList& cmd, const CharacterDrawSettings& settings) {
@@ -3355,12 +3373,19 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
     // own as they were; seen again, it picks up from there.
     stats_.with_shadow = 0;
     if (shadows_on()) {
-        for (std::size_t i = 0; i < instances_.size(); ++i) {
+        // A few gather what theirs fall on each frame (kShadowGathersPerFrame),
+        // beginning with the first that had to wait the frame before.
+        shadow_gathers_left_ = frame_ <= 1 ? std::numeric_limits<int>::max() : kShadowGathersPerFrame;
+        const std::size_t count = instances_.size();
+        std::optional<std::size_t> waited;
+        for (std::size_t k = 0; k < count; ++k) {
+            const std::size_t i = (shadow_first_ + k) % count;
             Instance& inst = instances_[i];
-            if (inst.in_view && !inst.hidden && casts_shadow(i)) {
-                update_shadow(inst, time);
+            if (inst.in_view && !inst.hidden && casts_shadow(i) && !update_shadow(inst, time) && !waited) {
+                waited = i;
             }
         }
+        shadow_first_ = waited.value_or(0);
     }
 }
 
