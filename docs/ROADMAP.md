@@ -425,7 +425,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Mods' scripts: files read and written in a folder of the set's own ([scripting/README.md](scripting/README.md#files)), and the console commands, cvars and aliases they use ([UI.md](UI.md#the-games-commands))
 - [x] Mods' own disciplines and feats, with an example ([MODS.md](MODS.md#a-new-discipline), [examples/example_discipline](examples/example_discipline)), and a versioned mod format ([MODS.md](MODS.md#the-format))
 - [x] Mods checked without playing them, and whole files turned into patches (`mods check`, `mods patch`; [MODS.md](MODS.md#checking-a-mod))
-- [ ] Mod editor, a program of its own (Dear ImGui): opens or makes a mod over the game and saves only what it changes, as patches; the tables with the game's value beside the mod's, the mistakes found, and Play
+- [x] Mod editor, a program of its own (Dear ImGui): opens or makes a mod over the game and saves only what it changes, as patches; the tables with the game's value beside the mod's, the mistakes found, and Play ([MOD_EDITOR.md](MOD_EDITOR.md))
 - [ ] Mod editor: new disciplines, clans, histories, feats, items and quests from templates
 - [ ] Mod editor: dialogue as a tree, its scripts checked, its voices played
 - [ ] Mod editor: models, textures, particles and sounds shown by the game's renderer

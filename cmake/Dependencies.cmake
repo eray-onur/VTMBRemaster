@@ -130,7 +130,15 @@ FetchContent_Declare(glslang
     GIT_SHALLOW TRUE
     SYSTEM)
 
-FetchContent_MakeAvailable(SDL3 VulkanHeaders volk vma glm glslang)
+# Dear ImGui (MIT): the mod editor's interface (src/editor). It has no CMake
+# project of its own.
+FetchContent_Declare(imgui
+    GIT_REPOSITORY https://github.com/ocornut/imgui.git
+    GIT_TAG v1.93.1-docking
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR openbl-no-cmake)
+
+FetchContent_MakeAvailable(SDL3 VulkanHeaders volk vma glm glslang imgui)
 
 add_library(openbl_vma INTERFACE)
 target_include_directories(openbl_vma SYSTEM INTERFACE ${vma_SOURCE_DIR}/include)

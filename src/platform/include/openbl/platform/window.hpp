@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -144,6 +145,9 @@ public:
     Window(const Window&) = delete;
     Window& operator=(const Window&) = delete;
 
+    // Shown each event of the system's (an SDL_Event) before poll_events takes
+    // it: for an interface with input of its own (the mod editor's).
+    void set_event_hook(std::function<void(const void* sdl_event)> hook) { event_hook_ = std::move(hook); }
     // Processes pending events. Returns false once the user asked to quit.
     bool poll_events();
     // Takes what the system has for the window without looking at it: the
@@ -193,6 +197,7 @@ public:
 private:
     SDL_Window* window_ = nullptr;
     Input input_;
+    std::function<void(const void*)> event_hook_;
     bool fullscreen_toggled_ = false;
     bool text_input_ = false, text_input_held_ = false;
 };

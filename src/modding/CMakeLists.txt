@@ -2,7 +2,8 @@
 # whole files into patches. For openbl-cli and the mod editor.
 add_library(openbl_modding
     mod_check.cpp
-    mod_patches.cpp)
+    mod_patches.cpp
+    project.cpp)
 add_library(openbl::modding ALIAS openbl_modding)
 
 target_include_directories(openbl_modding PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

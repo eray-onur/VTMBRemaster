@@ -40,4 +40,11 @@ std::optional<std::size_t> ask(const std::string& title, const std::string& text
 std::optional<std::filesystem::path> pick_folder(const std::string& title, const std::filesystem::path& start,
                                                  const Window* window = nullptr);
 
+// Starts a program and leaves it running by itself. False if it could not be.
+bool start_program(const std::filesystem::path& program, const std::vector<std::string>& arguments);
+// The folder this program is in.
+std::filesystem::path program_dir();
+// Shows a folder in the system's file manager.
+void show_folder(const std::filesystem::path& dir);
+
 } // namespace openbl::platform

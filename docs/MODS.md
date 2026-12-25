@@ -4,6 +4,8 @@ How to install, order and make mods for OpenBL. How the original and the communi
 
 The game without mods is the default; a mod is only ever loaded when asked for.
 
+[The mod editor](MOD_EDITOR.md) makes tables and scripts for a mod without writing patches by hand; this page is how mods work and what they can hold.
+
 ## Playing
 
 A mod is a folder laid out like `Vampire` (`vdata/`, `python/`, `maps/`, packs, ...). Put it in either place:

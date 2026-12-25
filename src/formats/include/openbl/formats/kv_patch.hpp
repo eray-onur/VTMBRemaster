@@ -28,6 +28,8 @@
 #include <string_view>
 #include <vector>
 
+#include "openbl/formats/keyvalues.hpp"
+
 namespace openbl::formats {
 
 class KvPatchedText {
@@ -77,6 +79,20 @@ struct KvDiff {
     std::string problem; // Not empty: `to` cannot be made by a patch, and why.
 };
 KvDiff diff_keyvalues(std::string_view from, std::string_view to);
+
+// A table beside the one it was made from, entry by entry, for showing the
+// two: the same pairs diff_keyvalues finds. The nodes are the two tables' own.
+struct KvCompared {
+    const KvNode* now = nullptr;
+    const KvNode* was = nullptr; // Null: a new entry.
+    bool changed = false;        // It, or something in it, is not as it was.
+    std::vector<KvCompared> children;   // Of `now`, in its order.
+    std::vector<const KvNode*> gone;    // Children of `was` that are not there any more.
+};
+KvCompared compare_keyvalues(const std::vector<KvNode>& was, const std::vector<KvNode>& now);
+
+// Entries as a table's text, laid out as the game's are.
+std::string write_keyvalues(const std::vector<KvNode>& entries, std::string_view newline = "\r\n");
 
 // Whether two tables say the same, by the measure of diff_keyvalues; if not,
 // where they first differ ("Quest/State").

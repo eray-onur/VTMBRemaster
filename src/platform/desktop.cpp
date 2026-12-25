@@ -150,4 +150,43 @@ std::optional<std::filesystem::path> pick_folder(const std::string& title, const
     return answer.dir;
 }
 
+namespace {
+
+std::string utf8(const std::filesystem::path& p) {
+    const std::u8string s = p.u8string();
+    return {s.begin(), s.end()};
+}
+
+} // namespace
+
+bool start_program(const std::filesystem::path& program, const std::vector<std::string>& arguments) {
+    const std::string name = utf8(program);
+    std::vector<const char*> args{name.c_str()};
+    for (const std::string& a : arguments) {
+        args.push_back(a.c_str());
+    }
+    args.push_back(nullptr);
+    const SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, args.data());
+    SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
+    SDL_Process* process = SDL_CreateProcessWithProperties(props);
+    SDL_DestroyProperties(props);
+    if (!process) {
+        std::fprintf(stderr, "%s: %s\n", name.c_str(), SDL_GetError());
+        return false;
+    }
+    SDL_DestroyProcess(process); // The handle; the program runs on.
+    return true;
+}
+
+std::filesystem::path program_dir() {
+    const char* base = SDL_GetBasePath();
+    return base ? std::filesystem::path(reinterpret_cast<const char8_t*>(base)) : std::filesystem::path();
+}
+
+void show_folder(const std::filesystem::path& dir) {
+    const std::u8string path = dir.generic_u8string();
+    SDL_OpenURL(("file:///" + std::string(path.begin(), path.end())).c_str());
+}
+
 } // namespace openbl::platform

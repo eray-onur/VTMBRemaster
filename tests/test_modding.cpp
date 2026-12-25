@@ -1,6 +1,9 @@
 #include "openbl/formats/dlg.hpp"
+#include "openbl/formats/keyvalues.hpp"
+#include "openbl/formats/kv_patch.hpp"
 #include "openbl/modding/mod_check.hpp"
 #include "openbl/modding/mod_patches.hpp"
+#include "openbl/modding/project.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
 
@@ -126,4 +129,74 @@ TEST_CASE("Checking a mod: each kind of mistake is found, and none of the game's
     const auto unusable = modding::check_mod(*dir, {}, mod.string());
     REQUIRE(unusable.size() == 1);
     CHECK(has(unusable[0].message, "newer OpenBL"));
+}
+
+TEST_CASE("A table beside the one it was made from") {
+    const auto was = formats::parse_keyvalues("A { ID 1 x 1 } A { ID 2 x 1 y 2 } b 3");
+    const auto now = formats::parse_keyvalues("A { ID 1 x 1 } A { ID 9 x 1 } A { ID 2 x 5 } b 3 c 4");
+    const formats::KvCompared c = formats::compare_keyvalues(was.roots, now.roots);
+    REQUIRE(c.children.size() == 5);
+    CHECK(c.changed);
+    CHECK_FALSE(c.children[0].changed);
+    CHECK(c.children[1].was == nullptr);
+    CHECK(c.children[2].was == &was.roots[1]);
+    CHECK(c.children[2].children[1].was->value == "1");
+    REQUIRE(c.children[2].gone.size() == 1);
+    CHECK(c.children[2].gone[0]->key == "y");
+    CHECK_FALSE(c.children[3].changed);
+    CHECK(c.children[4].was == nullptr);
+    CHECK_FALSE(formats::keyvalues_difference(formats::write_keyvalues(now.roots), "A { ID 1 x 1 } A { ID 9 x 1 } A { ID 2 x 5 } b 3 c 4"));
+}
+
+TEST_CASE("Making a mod: tables and scripts saved as patches, and taken back") {
+    const auto dir = game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    using modding::ModProject;
+    using State = ModProject::State;
+    TempDir tmp;
+    const auto mods = tmp.path() / "mods";
+    CHECK_THROWS(modding::create_mod(mods, {"No Spaces", "", "", "", {}}));
+    CHECK_THROWS(modding::create_mod(mods, {"..", "", "", "", {}}));
+    const auto folder = modding::create_mod(mods, {"my.mod", "My \"Mod\"", "Me", "", {}});
+    CHECK_THROWS(modding::create_mod(mods, {"my.mod", "", "", "", {}}));
+
+    const std::string stats = "vdata/system/stats.txt";
+    {
+        ModProject p(*dir, mods, "my.mod");
+        CHECK(p.info().name == "My 'Mod'");
+        CHECK(p.editable());
+        CHECK(p.state(stats) == State::Game);
+        const auto files = p.files();
+        CHECK(std::any_of(files.begin(), files.end(), [&](const auto& f) { return f.path == stats; }));
+        auto doc = formats::parse_keyvalues(*p.text(stats), {.escaped_quotes = true});
+        CHECK(p.save_table(stats, doc.roots).state == State::Game); // As it was: nothing written.
+        CHECK_FALSE(std::filesystem::exists(folder / "patches"));
+        doc.roots[0].children.push_back({"Test", "1"});
+        CHECK(p.save_table(stats, doc.roots).state == State::Patched);
+        CHECK(p.patch(stats) == "\"StatData\"\n{\n\t\"Test\"\t\"1\"\n}\n");
+        CHECK(p.save_table("vdata/system/clandoc_mine.txt", formats::parse_keyvalues("A { b 1 }").roots).state == State::New);
+        CHECK(p.save_script("python/vamputil.py", "x = 1\n").state == State::Patched);
+        CHECK(p.save_script("python/mine.py", "x = 1\n").state == State::New);
+    }
+    // Opened again, it is as it was left; the game loads it so.
+    ModProject p(*dir, mods, folder.string());
+    CHECK(p.state(stats) == State::Patched);
+    const vfs::GameFileSystem played(*dir, {folder.string()});
+    CHECK(played.patch_problems().empty());
+    const auto data = played.read(stats);
+    REQUIRE(data);
+    CHECK(std::string(reinterpret_cast<const char*>(data->data()), data->size()) == *p.text(stats));
+    // One of the mod's own keeps its comments as it is changed.
+    write(folder / "vdata/system/clandoc_mine.txt", "// Mine\r\nA\r\n{\r\n\tb 1 // One\r\n}\r\n");
+    CHECK(p.save_table("vdata/system/clandoc_mine.txt", formats::parse_keyvalues("A { b 2 }").roots).state == State::New);
+    CHECK(*p.text("vdata/system/clandoc_mine.txt") == "// Mine\r\nA\r\n{\r\n\tb \"2\" // One\r\n}\r\n");
+    p.revert(stats);
+    p.revert("python/vamputil.py");
+    CHECK(p.state(stats) == State::Game);
+    CHECK_FALSE(std::filesystem::exists(folder / "patches"));
+    // A mod in the game's folder is never written to.
+    CHECK(std::filesystem::exists(folder / "openbl_mod.txt"));
 }

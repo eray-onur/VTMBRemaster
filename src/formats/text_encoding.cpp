@@ -1,5 +1,6 @@
 #include "openbl/formats/text_encoding.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 
@@ -62,6 +63,35 @@ std::string cp1252_to_utf8(std::string_view text) {
     for (const char ch : text) {
         const auto b = static_cast<unsigned char>(ch);
         append_utf8(out, b >= 0x80 && b < 0xA0 ? char32_t{kCp1252High[b - 0x80]} : char32_t{b});
+    }
+    return out;
+}
+
+std::string utf8_to_cp1252(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    for (std::size_t i = 0; i < text.size();) {
+        const auto b = static_cast<unsigned char>(text[i]);
+        const std::size_t length = b < 0x80 ? 1 : b >= 0xF0 && b < 0xF8 ? 4 : b >= 0xE0 ? 3 : b >= 0xC2 ? 2 : 0;
+        char32_t c = length == 1 ? b : length == 2 ? b & 0x1Fu : length == 3 ? b & 0x0Fu : b & 0x07u;
+        bool whole = length != 0 && b < 0xF8 && i + length <= text.size();
+        for (std::size_t k = 1; whole && k < length; ++k) {
+            const auto next = static_cast<unsigned char>(text[i + k]);
+            whole = (next & 0xC0) == 0x80;
+            c = (c << 6) | (next & 0x3Fu);
+        }
+        if (!whole) {
+            out += '?';
+            ++i;
+            continue;
+        }
+        i += length;
+        const auto high = std::find(kCp1252High.begin(), kCp1252High.end(), c < 0x10000 ? static_cast<char16_t>(c) : u'\0');
+        if (high != kCp1252High.end()) {
+            out += static_cast<char>(0x80 + (high - kCp1252High.begin()));
+        } else {
+            out += c < 0x80 || (c >= 0xA0 && c < 0x100) ? static_cast<char>(c) : '?';
+        }
     }
     return out;
 }

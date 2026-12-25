@@ -332,6 +332,10 @@ public:
         ensure_pass();
         vkCmdDrawIndexed(cmd, index_count, 1, first_index, vertex_offset, 0);
     }
+    void set_scissor(std::int32_t x, std::int32_t y, std::uint32_t width, std::uint32_t height) override {
+        const VkRect2D scissor{{std::max(x, 0), std::max(y, 0)}, {width, height}};
+        vkCmdSetScissor(cmd, 0, 1, &scissor);
+    }
     ShaderDataRef set_shader_data(const void* data, std::size_t size) override {
         const VulkanPipeline& p = require_pipeline();
         if (!p.shader_data()) {

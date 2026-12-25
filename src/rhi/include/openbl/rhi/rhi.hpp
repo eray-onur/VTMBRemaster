@@ -187,6 +187,9 @@ public:
     // Binds data placed earlier in this frame again, without copying it: for
     // drawing a renderer's items interleaved with other renderers' draws.
     virtual void bind_shader_data(ShaderDataRef ref) = 0;
+    // Draws only within this rectangle, in pixels from the top left, until
+    // the next one; a target begun starts with all of itself.
+    virtual void set_scissor(std::int32_t x, std::int32_t y, std::uint32_t width, std::uint32_t height) = 0;
     virtual void draw_indexed(std::uint32_t index_count, std::uint32_t first_index = 0, std::int32_t vertex_offset = 0) = 0;
 
     // Draws the following commands into `target` (cleared to `clear_color`)

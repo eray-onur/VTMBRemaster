@@ -211,6 +211,9 @@ bool Window::poll_events() {
     bool keep_running = true;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
+        if (event_hook_) {
+            event_hook_(&event);
+        }
         switch (event.type) {
         case SDL_EVENT_QUIT:
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED:

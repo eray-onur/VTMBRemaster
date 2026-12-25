@@ -496,8 +496,57 @@ public:
         return out;
     }
 
-private:
     using Group = std::vector<const KvNode*>;
+
+    // Which of `from` each of `to` is, null for a new one.
+    static std::vector<const KvNode*> pair_up(const Group& from, const Group& to) {
+        if (from.size() == 1 && to.size() == 1 && from[0]->is_block == to[0]->is_block) {
+            return {from[0]}; // The only one of its key, however much is changed in it.
+        }
+        // What is the same at both ends stays; the rest is paired so that
+        // as much as possible stays, in its order.
+        std::size_t head = 0, tail = 0;
+        while (head < from.size() && head < to.size() && same(*from[head], *to[head])) {
+            ++head;
+        }
+        while (tail + head < from.size() && tail + head < to.size() &&
+               same(*from[from.size() - 1 - tail], *to[to.size() - 1 - tail])) {
+            ++tail;
+        }
+        const std::size_t n = from.size() - head - tail, m = to.size() - head - tail;
+        const std::string identity = identity_of(from);
+        std::vector<int> best((n + 1) * (m + 1), 0), alike(n * m, 0);
+        const auto cell = [m](std::size_t i, std::size_t j) { return i * (m + 1) + j; };
+        for (std::size_t i = n; i-- > 0;) {
+            for (std::size_t j = m; j-- > 0;) {
+                const int with = likeness(*from[head + i], *to[head + j], identity);
+                alike[i * m + j] = with;
+                best[cell(i, j)] = std::max({best[cell(i + 1, j)], best[cell(i, j + 1)],
+                                             with > 0 ? with + best[cell(i + 1, j + 1)] : 0});
+            }
+        }
+        std::vector<const KvNode*> was(to.size(), nullptr);
+        for (std::size_t i = 0; i < head; ++i) {
+            was[i] = from[i];
+        }
+        for (std::size_t i = 1; i <= tail; ++i) {
+            was[to.size() - i] = from[from.size() - i];
+        }
+        for (std::size_t i = 0, j = 0; i < n && j < m;) {
+            const int with = alike[i * m + j];
+            if (with > 0 && best[cell(i, j)] == with + best[cell(i + 1, j + 1)]) {
+                was[head + j] = from[head + i];
+                ++i, ++j;
+            } else if (best[cell(i, j)] == best[cell(i + 1, j)]) {
+                ++i;
+            } else {
+                ++j;
+            }
+        }
+        return was;
+    }
+
+private:
 
     static std::string tabs(int depth) { return std::string(static_cast<std::size_t>(depth), '\t'); }
 
@@ -661,58 +710,19 @@ private:
     }
 
     std::string group(const Group& from, const Group& to, int depth) {
-        // What is the same at both ends stays; the rest is paired so that
-        // as much as possible stays, in its order.
-        std::size_t head = 0, tail = 0;
-        while (head < from.size() && head < to.size() && same(*from[head], *to[head])) {
-            ++head;
-        }
-        while (tail + head < from.size() && tail + head < to.size() &&
-               same(*from[from.size() - 1 - tail], *to[to.size() - 1 - tail])) {
-            ++tail;
-        }
-        const std::size_t n = from.size() - head - tail, m = to.size() - head - tail;
-        if (n == 0 && m == 0) {
-            return "";
-        }
-        const std::string identity = identity_of(from);
-        std::vector<int> best((n + 1) * (m + 1), 0), alike(n * m, 0);
-        const auto cell = [m](std::size_t i, std::size_t j) { return i * (m + 1) + j; };
-        for (std::size_t i = n; i-- > 0;) {
-            for (std::size_t j = m; j-- > 0;) {
-                const int with = likeness(*from[head + i], *to[head + j], identity);
-                alike[i * m + j] = with;
-                best[cell(i, j)] = std::max({best[cell(i + 1, j)], best[cell(i, j + 1)],
-                                             with > 0 ? with + best[cell(i + 1, j + 1)] : 0});
-            }
-        }
-        std::vector<const KvNode*> stays_as(from.size(), nullptr);
-        std::vector<const KvNode*> was(to.size(), nullptr);
-        for (std::size_t i = 0; i < head; ++i) {
-            stays_as[i] = to[i];
-            was[i] = from[i];
-        }
-        for (std::size_t i = 1; i <= tail; ++i) {
-            stays_as[from.size() - i] = to[to.size() - i];
-            was[to.size() - i] = from[from.size() - i];
-        }
-        for (std::size_t i = 0, j = 0; i < n && j < m;) {
-            const int with = alike[i * m + j];
-            if (with > 0 && best[cell(i, j)] == with + best[cell(i + 1, j + 1)]) {
-                stays_as[head + i] = to[head + j];
-                was[head + j] = from[head + i];
-                ++i, ++j;
-            } else if (best[cell(i, j)] == best[cell(i + 1, j)]) {
-                ++i;
-            } else {
-                ++j;
+        const std::vector<const KvNode*> was = pair_up(from, to);
+        std::map<const KvNode*, const KvNode*> stays;
+        for (std::size_t j = 0; j < to.size(); ++j) {
+            if (was[j]) {
+                stays.emplace(was[j], to[j]);
             }
         }
 
         std::string out;
         for (std::size_t i = 0; i < from.size(); ++i) {
             const KvNode& a = *from[i];
-            const KvNode* b = stays_as[i];
+            const auto stay = stays.find(&a);
+            const KvNode* b = stay == stays.end() ? nullptr : stay->second;
             if (!b) {
                 out += tabs(depth) + quoted("-" + a.key + selector(a, from, false)) + "\t\"\"\n";
             } else if (!same(a, *b)) {
@@ -755,6 +765,75 @@ std::string_view without_mark(std::string_view text) {
 }
 
 } // namespace
+
+namespace {
+
+void compare_entries(const std::vector<KvNode>& was, const std::vector<KvNode>& now, KvCompared& out) {
+    const Groups before(was), after(now);
+    std::map<const KvNode*, const KvNode*> of;
+    std::set<const KvNode*> stays;
+    for (const std::string& key : after.keys) {
+        const Differ::Group& to = after.of.at(key);
+        const auto from = before.of.find(key);
+        if (from == before.of.end()) {
+            continue;
+        }
+        const auto pairs = Differ::pair_up(from->second, to);
+        for (std::size_t i = 0; i < to.size(); ++i) {
+            if (pairs[i]) {
+                of.emplace(to[i], pairs[i]);
+                stays.insert(pairs[i]);
+            }
+        }
+    }
+    for (const KvNode& n : now) {
+        KvCompared c;
+        c.now = &n;
+        const auto from = of.find(&n);
+        c.was = from == of.end() ? nullptr : from->second;
+        static const std::vector<KvNode> kNone;
+        if (n.is_block) {
+            compare_entries(c.was ? c.was->children : kNone, n.children, c);
+        }
+        c.changed = c.changed || !c.was || (!n.is_block && n.value != c.was->value);
+        out.changed = out.changed || c.changed;
+        out.children.push_back(std::move(c));
+    }
+    for (const KvNode& n : was) {
+        if (!stays.contains(&n)) {
+            out.gone.push_back(&n);
+            out.changed = true;
+        }
+    }
+}
+
+void write_entries(const std::vector<KvNode>& entries, std::string_view newline, std::size_t depth, std::string& out) {
+    const std::string tabs(depth, '\t');
+    for (const KvNode& n : entries) {
+        out += tabs + quoted(n.key);
+        if (n.is_block) {
+            out += std::string(newline) + tabs + "{" + std::string(newline);
+            write_entries(n.children, newline, depth + 1, out);
+            out += tabs + "}" + std::string(newline);
+        } else {
+            out += "\t" + quoted(n.value) + std::string(newline);
+        }
+    }
+}
+
+} // namespace
+
+KvCompared compare_keyvalues(const std::vector<KvNode>& was, const std::vector<KvNode>& now) {
+    KvCompared out;
+    compare_entries(was, now, out);
+    return out;
+}
+
+std::string write_keyvalues(const std::vector<KvNode>& entries, std::string_view newline) {
+    std::string out;
+    write_entries(entries, newline, 0, out);
+    return out;
+}
 
 std::optional<std::string> keyvalues_difference(std::string_view a, std::string_view b) {
     std::string where;
