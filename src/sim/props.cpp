@@ -926,7 +926,7 @@ public:
         takes_ = health_ > 0 ? Takes::Yes : Takes::EventsOnly;
         // Made while the map runs (a gib): solid, with a body. The map's own
         // get theirs from World::load_prop_collision.
-        if (id() >= world.bsp().entities.size()) {
+        if (created()) {
             world.add_prop_collision(id());
         }
     }

@@ -42,7 +42,7 @@ A game started with `--take-changes FILE`, as [the mod editor's](MOD_EDITOR.md#p
 - **Anything else** (tables, scripts, models, ...) is held in many places. The game writes `changes.oblsave` in the mod set's folder, closes everything but the window and the renderer's device, mounts the mods anew and loads that save. At the main menu it goes back to the menu.
 - **It waits** while the player talks, watches a scene, uses a computer, creates a character or is dead.
 - **It tries the files first:** if the mods cannot be mounted or the rules cannot be read, the game goes on without the changes and says why.
-- **From a save, not from nothing:** what a map or a script had already done stays done. A change to how a map starts shows in a map not yet visited.
+- **From a save, not from nothing:** what a map or a script had already done stays done. A change to how a map starts shows in a map not yet visited. A [map's](#maps) new entities are there at once, and the ones removed are gone; an entity the save already holds takes its saved state over the change (where it is, whether it is open), so not every changed key shows before a new game.
 
 The editor writes a new number in FILE for each question, and the game its answer in `FILE.answer`. Code: `vfs::ChangeLine`, `vfs::changed_files`, `GameFileSystem::set_fresh`, `take_changes` in `src/app/main.cpp`.
 
@@ -138,13 +138,60 @@ Patches of several mods run in load order, so a later mod's function wins; `mods
 - On an NPC's line the script is in the fifth field, the condition's; on a reply, the sixth is what choosing it does.
 - There are no comments in a dialogue.
 
-Whichever the file, a patch of a mod below one that brings the whole file is lost, and reported. Patches are OpenBL's: the original ignores the `patches/` folder. Code: `formats::KvPatchedText`, `formats::DlgPatchedText`, `GameFileSystem::apply_patches`.
+### Maps
+
+`patches/maps/<map>.ent` changes the things in `maps/<map>.bsp`: its entities, which are everything a map holds but its walls, floors and light (NPCs, props, doors, triggers, lights' switches, sounds, the nodes NPCs walk by, and the map's own settings such as its sky). The map file itself stays the game's. The patch is text in the form the map keeps its entities in, one block for each entity it changes:
+
+```
+{
+"#" "412"
+"?classname" "prop_dynamic"
+"?targetname" "pawnshop_door"
+"origin" "-1810 -2650 144"
+"+OnOpen" "alarm,PlaySound,,0,-1"
+"-OnClose" ""
+}
+{
+"#" "0"
+"skyname" "night_clear"
+}
+{
+"+" "crate"
+"classname" "prop_physics"
+"model" "models/scenery/misc/crate/crate.mdl"
+"origin" "-1900 -2600 150"
+}
+{
+"#" "57"
+"-" ""
+}
+```
+
+| Key | |
+| --- | --- |
+| `"#" "412"` | which entity: its place in the map's list, the world itself being 0. `"#" "other.mod/crate"` is an entity an earlier mod added. |
+| `"?key" "value"` | what the entity has in the game's map. If the one in that place does not have it (the map is another version's, or a mod's own), the one entity that has all of them is meant instead; if none or several have, the block is not applied, and the game and the checker say so. |
+| `"key" "value"` | sets the first pair of that key, or adds it. |
+| `"+key" "value"` | adds another pair of that key at the end: outputs have one a line. |
+| `"-key" "value"` | removes the pairs of that key with that value; with an empty value, all of that key. |
+| `"-" ""` | removes the entity. |
+| `"+" "name"` | a new entity, with the pairs that follow. The name (letters, digits, `_`, `-`) is the mod's own for it; another patch of the mod, or a mod that needs it, changes it as `"#" "<mod id>/<name>"`. |
+
+- **The other entities keep their places.** A removed one leaves an empty place and new ones come after the map's own, so several mods' patches for one map all mean the same entities, and so do [saves](formats/openbl_saves.md#maps-that-changed).
+- **Several mods** change one map each in turn. Where two set the same key of one entity the later wins, and `mods conflicts` lists it. A mod's own copy of the map is a whole file: it goes over the patches of mods below it.
+- **The sky** is the map's `skyname` (entity 0): six materials `materials/skybox/<name>rt`, `lf`, `bk`, `ft`, `up` and `dn`, the game's or the mod's own. Maps with a 3D sky box draw it in front of these.
+- **The nodes NPCs walk by** are entities too (`info_node` and its kin). Where a mod adds, moves or removes one, the game makes the map's graph again as it loads the map ([formats/ai_graphs.md](formats/ai_graphs.md#rebuilding)): the game's links between the nodes it left alone stay, and the new node is linked to those an NPC can walk to from it. `openbl-cli nav rebuild <map>` shows what that gives.
+- **Not changed by these:** walls, floors, their materials and lighting, and the static props, which are part of the map's lit geometry. A light entity's place or colour is baked into the map's lighting, so changing it shows nothing.
+
+`openbl-cli mods patch` makes such a patch from a mod's own copy of a map where only its entities differ from the game's. A pair without a key (maps have them where someone blanked a key out by hand; the game does nothing with it) is not compared and no patch names it. Made for each of the Unofficial Patch's 101 maps that the game has too, the patches give back that map's entities exactly: 12,004 entities changed, 6,415 added, 1,840 removed.
+
+Whichever the file, a patch of a mod below one that brings the whole file is lost, and reported. Patches are OpenBL's: the original ignores the `patches/` folder. Code: `formats::KvPatchedText`, `formats::DlgPatchedText`, `formats::PatchedEntities`, `GameFileSystem::apply_patches`, `GameFileSystem::read_map`.
 
 ### Patches from whole files
 
-`openbl-cli mods patch <mod> <out-dir>` turns the tables and dialogues a mod brings whole into patches that do the same, under `<out-dir>/patches`; the mod itself is not touched. Each is checked by applying it. A file stays whole, and the tool says why, where no patch can make it: a table with a key a patch cannot name, a dialogue with two lines of one number. Of the Unofficial Patch's 617 such files 561 become patches, 48 say the same as vanilla's and 8 stay whole. Comments are not carried over, nor in what order entries of different keys stand. A patch says only what the mod changes in the game's file, or in that of a mod it needs, so the result is for playing over those.
+`openbl-cli mods patch <mod> <out-dir>` turns the tables, dialogues and maps a mod brings whole into patches that do the same, under `<out-dir>/patches`; the mod itself is not touched. Each is checked by applying it. A file stays whole, and the tool says why, where no patch can make it: a table with a key a patch cannot name, a dialogue with two lines of one number, a map in which more than the entities differs (its walls or lighting were compiled anew). Of the Unofficial Patch's 718 such files 564 become patches, 48 say the same as vanilla's and 106 stay whole: 98 of them maps, in which the collision data of props and the packed files differ too, or all of it (20 were compiled anew). Comments are not carried over, nor in what order entries of different keys stand. A patch says only what the mod changes in the game's file, or in that of a mod it needs, so the result is for playing over those.
 
-Code: `formats::diff_keyvalues`, `formats::diff_dlg`, `modding::patches_for_whole_files`.
+Code: `formats::diff_keyvalues`, `formats::diff_dlg`, `formats::diff_entities`, `modding::patches_for_whole_files`.
 
 ## Checking a mod
 
@@ -157,9 +204,10 @@ Code: `formats::diff_keyvalues`, `formats::diff_dlg`, `modding::patches_for_whol
 - conditions of replies that the game does not read as they are written: two tests in Python joined by `&` never hold, and of `Seduction 4 and not IsMale(pc)` only the first two words count ([formats/dialogue.md](formats/dialogue.md#how-the-original-runs-a-conversation));
 - lines of the NPC's with no recording, or with one that says the text before the change (notes);
 - materials' textures;
+- in its [changes to maps](#maps): blocks that cannot be applied, a model there is not, a sky without its six materials, and an output, `target` or `parentname` of its own that names nothing in the map;
 - whole files that could be patches.
 
-It checks the mod over the game and the mods it needs, and leaves out what is wrong without it too. It does not run the scripts, so a misspelt function is not found, and it does not look into maps or models. Code: `modding::check_mod`.
+It checks the mod over the game and the mods it needs, and leaves out what is wrong without it too. It does not run the scripts, so a misspelt function is not found. It does not look into models or into a mod's own copies of maps, and it does not know the entity classes: a misspelt `classname` is not found. Code: `modding::check_mod`.
 
 ## Sharing a mod
 
@@ -206,13 +254,14 @@ A mod without one, as those made for the original, goes by its folder's name in 
 
 ### The format
 
-`"format"` says which version of the mod format a mod is made for: what the manifest, the patches and OpenBL's own keys in the tables may hold. This OpenBL reads up to **1.2**.
+`"format"` says which version of the mod format a mod is made for: what the manifest, the patches and OpenBL's own keys in the tables may hold. This OpenBL reads up to **1.3**.
 
 | | |
 | --- | --- |
 | 1.0 | the manifest, patches, new clans and ammunition; what a mod without the key is taken for |
 | 1.1 | `format` itself, [new disciplines](#a-new-discipline), `disciplinetgt_<name>.txt`, [new feats](#a-new-feat) |
 | 1.2 | an item's [`Like`](#a-new-item) |
+| 1.3 | [changes to maps](#maps) (`patches/maps/<map>.ent`) |
 
 - Name the lowest version that has all the mod uses, so that it loads in as many versions of OpenBL as it can.
 - A mod made for a later format than the program reads is not loaded: the mod menu, `mods list` and the console say it needs a newer OpenBL. A program from before 1.1 does not know the key and loads the mod without what it cannot read.

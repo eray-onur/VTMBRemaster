@@ -89,6 +89,10 @@ TEST_CASE("Checking a mod: each kind of mistake is found, and none of the game's
                                   "{3}{Why?}{Why?}{2}{pc.x ==}{G.Fine = 1}{}{}{}{}{}{}{}\r\n");
     write(mod / "materials/faulty/x.vmt", "UnlitGeneric { $basetexture faulty/none }");
     write(mod / "vdata/system/faulty.txt", "A { B 1");
+    write(mod / "patches/maps/sm_pawnshop_1.ent",
+          "{\n\"#\" \"99999\"\n\"skin\" \"1\"\n}\n{\n\"#\" \"0\"\n\"skyname\" \"faulty_sky\"\n}\n"
+          "{\n\"+\" \"thing\"\n\"classname\" \"prop_dynamic\"\n\"model\" \"models/faulty/none.mdl\"\n\"origin\" \"0 0 0\"\n"
+          "\"OnUser1\" \"nobody_here,Kill,,0,-1\"\n\"OnUser2\" \"!player,Kill,,0,-1\"\n\"parentname\" \"nothing_here\"\n}\n");
     // Whole, with one entry changed.
     const auto feats = files.read("vdata/system/histories000.txt");
     REQUIRE(feats);
@@ -118,6 +122,12 @@ TEST_CASE("Checking a mod: each kind of mistake is found, and none of the game's
     expect(Error, "dlg/faulty.dlg", "line 3's condition", 3);
     expect(Warning, "materials/faulty/x.vmt", "materials/faulty/none");
     expect(Error, "vdata/system/faulty.txt", "not closed");
+    expect(Error, "patches/maps/sm_pawnshop_1.ent", "99999");
+    expect(Error, "patches/maps/sm_pawnshop_1.ent", "faulty_skyrt.vmt");
+    expect(Error, "patches/maps/sm_pawnshop_1.ent", "no model models/faulty/none.mdl");
+    expect(Warning, "patches/maps/sm_pawnshop_1.ent", "\"nobody_here\", which names nothing");
+    expect(Warning, "patches/maps/sm_pawnshop_1.ent", "\"nothing_here\" names nothing");
+    CHECK(std::none_of(found.begin(), found.end(), [](const Finding& f) { return has(f.message, "!player"); }));
     expect(Note, "histories000.txt", "it can go");
     for (const Finding& f : found) {
         errors += f.kind == Error ? 1 : 0;

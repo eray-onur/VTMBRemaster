@@ -68,11 +68,12 @@ public:
         if (auto nul = entity_text.find('\0'); nul != std::string_view::npos) {
             entity_text = entity_text.substr(0, nul);
         }
-        bsp.entity_pairs = parse_bsp_entity_pairs(entity_text);
-        for (const BspEntityPairs& pairs : bsp.entity_pairs) {
-            bsp.entities.emplace_back();
-            for (const auto& [key, value] : pairs) {
-                bsp.entities.back()[key] = value; // The last of a repeated key wins.
+        bsp.set_entities(parse_bsp_entity_pairs(entity_text));
+        bsp.base_entities = bsp.entity_pairs.size();
+        for (std::size_t i = 0; i < bsp.entities.size(); ++i) {
+            if (bsp.entities[i].contains("openbl_id")) {
+                bsp.base_entities = i;
+                break;
             }
         }
 
@@ -1197,6 +1198,17 @@ std::optional<BspSurfaceHit> BspFile::trace_lightmap(const Vec3& a, const Vec3& 
     return hit;
 }
 
+void BspFile::set_entities(std::vector<BspEntityPairs> pairs) {
+    entity_pairs = std::move(pairs);
+    entities.clear();
+    for (const BspEntityPairs& entity : entity_pairs) {
+        entities.emplace_back();
+        for (const auto& [key, value] : entity) {
+            entities.back()[key] = value; // The last of a repeated key wins.
+        }
+    }
+}
+
 BspFile parse_bsp(std::span<const std::byte> data) {
     return Parser(data).run();
 }
@@ -1222,6 +1234,14 @@ bool game_class(std::string_view classname) {
 
 std::vector<BspEntityPairs> parse_bsp_entity_pairs(std::string_view text) {
     std::vector<BspEntityPairs> out;
+    for (BspEntityBlock& block : parse_bsp_entity_blocks(text)) {
+        out.push_back(std::move(block.pairs));
+    }
+    return out;
+}
+
+std::vector<BspEntityBlock> parse_bsp_entity_blocks(std::string_view text) {
+    std::vector<BspEntityBlock> out;
     std::size_t pos = 0;
     // Also skips "//" comment lines, which the Unofficial Patch uses to disable
     // entity outputs (la_bradbury_2).
@@ -1268,6 +1288,7 @@ std::vector<BspEntityPairs> parse_bsp_entity_pairs(std::string_view text) {
         if (text[pos] != '{') {
             throw FormatError("BSP entities: expected '{'");
         }
+        const std::size_t begin = pos;
         ++pos;
         BspEntityPairs entity;
         for (;;) {
@@ -1294,7 +1315,7 @@ std::vector<BspEntityPairs> parse_bsp_entity_pairs(std::string_view text) {
             }
             entity.emplace_back(std::move(key), std::move(value));
         }
-        out.push_back(std::move(entity));
+        out.push_back({std::move(entity), begin, pos});
     }
     return out;
 }

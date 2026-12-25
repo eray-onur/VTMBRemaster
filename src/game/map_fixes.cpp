@@ -187,14 +187,8 @@ int apply_map_fixes(std::string_view map, formats::BspFile& bsp) {
     } else if (formats::iequals(map, "sp_theatre")) {
         made = theatre(bsp.entity_pairs);
     }
-    if (made > 0 && bsp.entities.size() == bsp.entity_pairs.size()) {
-        // The last-value-per-key list, as the parser makes it.
-        for (std::size_t i = 0; i < bsp.entities.size(); ++i) {
-            bsp.entities[i].clear();
-            for (const auto& [k, v] : bsp.entity_pairs[i]) {
-                bsp.entities[i][k] = v;
-            }
-        }
+    if (made > 0) {
+        bsp.set_entities(std::move(bsp.entity_pairs)); // The last-value-per-key list too.
     }
     return made;
 }

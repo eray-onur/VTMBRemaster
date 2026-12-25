@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -44,6 +45,10 @@ struct AinGraph {
 
 // Throws FormatError on malformed input.
 AinGraph parse_ain(std::string_view text);
+
+// A graph as the original writes it (docs/formats/ai_graphs.md#layout):
+// every shipped graph, read and written, is the same file byte for byte.
+std::string write_ain(const AinGraph& graph);
 
 // The single number in a .loc file. Meaning unknown: not the map revision
 // and not a CRC32 of the .bsp.

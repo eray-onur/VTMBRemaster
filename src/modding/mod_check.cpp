@@ -1,6 +1,8 @@
 #include "openbl/modding/mod_check.hpp"
 
+#include "openbl/formats/bsp.hpp"
 #include "openbl/formats/dlg.hpp"
+#include "openbl/formats/entity_patch.hpp"
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/vmt.hpp"
@@ -401,6 +403,74 @@ std::vector<Finding> check_material(const std::string& path, const std::string& 
     return found;
 }
 
+// What a mod's changes to a map's entities leave amiss (docs/MODS.md#maps):
+// `before` the map's entities without the mod, `now` with it. Only what the
+// mod itself brings is looked at: the game's own maps name things that are
+// not there too.
+std::vector<Finding> check_map_entities(const std::string& patch, const std::string& before, const std::string& now,
+                                        const vfs::GameFileSystem& files) {
+    std::vector<Finding> found;
+    const auto was = formats::parse_bsp_entity_pairs(before), is = formats::parse_bsp_entity_pairs(now);
+    const auto value = [](const formats::BspEntityPairs& pairs, std::string_view key) -> std::string {
+        for (const auto& [k, v] : pairs) {
+            if (formats::iequals(k, key)) {
+                return v;
+            }
+        }
+        return {};
+    };
+    std::set<std::string> names;
+    for (const auto& e : is) {
+        names.insert(lower(value(e, "targetname")));
+        names.insert(lower(value(e, "classname"))); // An input's target may be a class.
+    }
+    const auto named = [&](std::string_view target) {
+        // The engine's own names (!player, !activator, ...) and patterns are not looked up.
+        return target.empty() || target.front() == '!' || target.find('*') != std::string_view::npos ||
+               names.contains(lower(target));
+    };
+    const auto note = [&](Finding::Kind kind, std::string message) {
+        found.push_back({kind, patch, 0, std::move(message)});
+    };
+    for (std::size_t i = 0; i < is.size(); ++i) {
+        const formats::BspEntityPairs& e = is[i];
+        const formats::BspEntityPairs* old = i < was.size() ? &was[i] : nullptr;
+        if (e.empty() || (old && *old == e)) {
+            continue;
+        }
+        const std::string id = value(e, formats::kEntityIdKey);
+        const std::string name = value(e, "targetname");
+        const std::string who = (id.empty() ? "entity " + std::to_string(i) : "the new entity \"" + id + "\"") + " (" +
+                                value(e, "classname") + (name.empty() ? "" : " \"" + name + "\"") + ")";
+        for (const auto& [key, v] : e) {
+            if (old && std::find(old->begin(), old->end(), std::pair(key, v)) != old->end()) {
+                continue; // The game's own.
+            }
+            const std::string k = lower(key);
+            if (i == 0 && k == "skyname") {
+                // The sky's six sides (render::SkyRenderer).
+                std::string missing;
+                for (const char* side : {"rt", "lf", "bk", "ft", "up", "dn"}) {
+                    if (!files.exists("materials/skybox/" + v + side + ".vmt")) {
+                        missing += (missing.empty() ? "" : ", ") + v + side + ".vmt";
+                    }
+                }
+                if (!missing.empty()) {
+                    note(Finding::Kind::Error, "the sky \"" + v + "\" lacks its materials in materials/skybox: " + missing);
+                }
+            } else if (k == "model" && lower(v).ends_with(".mdl") && !files.exists(game_path(v))) {
+                note(Finding::Kind::Error, who + ": there is no model " + v);
+            } else if ((k == "target" || k == "parentname") && !named(v)) {
+                note(Finding::Kind::Warning, who + ": its " + key + " \"" + v + "\" names nothing in the map");
+            } else if (k.starts_with("on") && std::count(v.begin(), v.end(), ',') >= 3 && !named(v.substr(0, v.find(',')))) {
+                note(Finding::Kind::Warning, who + ": " + key + " is for \"" + v.substr(0, v.find(',')) +
+                                                 "\", which names nothing in the map");
+            }
+        }
+    }
+    return found;
+}
+
 bool within(const std::filesystem::path& file, const std::filesystem::path& dir) {
     const auto rel = file.lexically_relative(dir);
     return !rel.empty() && *rel.begin() != "..";
@@ -441,6 +511,25 @@ std::vector<Finding> check_mod(const std::filesystem::path& game_dir, const std:
         for (const auto& p : files.patch_problems()) {
             if (p.mod == index) {
                 found.push_back({Kind::Error, "patches/" + p.path, 0, p.message});
+            }
+        }
+
+        // Its changes to maps' entities.
+        for (const std::string& map : files.patched_maps()) {
+            const std::string patch = patch_path(map);
+            if (!std::filesystem::exists(it.dir / patch)) {
+                continue;
+            }
+            vfs::GameFileSystem::MapPatchNotes notes;
+            const auto now = files.read_map(map, notes);
+            for (const auto& p : notes.problems) {
+                if (p.mod == index) {
+                    found.push_back({Kind::Error, patch, 0, p.message});
+                }
+            }
+            const auto then = without.read(map);
+            if (now && then) {
+                add(check_map_entities(patch, std::string(formats::bsp_entity_text(*then)), std::string(formats::bsp_entity_text(*now)), files));
             }
         }
 

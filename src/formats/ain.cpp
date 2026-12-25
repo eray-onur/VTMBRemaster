@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstdio>
 #include <string>
 
 namespace openbl::formats {
@@ -153,6 +154,54 @@ AinGraph parse_ain(std::string_view text) {
         throw FormatError("AIN: trailing data");
     }
     return g;
+}
+
+std::string write_ain(const AinGraph& g) {
+    std::string out;
+    char buf[96];
+    const auto put = [&](const char* format, auto... values) {
+        const int n = std::snprintf(buf, sizeof(buf), format, values...);
+        out.append(buf, static_cast<std::size_t>(std::max(n, 0)));
+    };
+    const std::size_t hulls = g.nodes.empty() ? (g.links.empty() ? 22 : g.links.front().hull_moves.size())
+                                              : g.nodes.front().hull_offsets.size();
+    put("Version\t%d\r\n", static_cast<int>(g.version));
+    put("NumHulls:         %d\r\n", static_cast<int>(hulls));
+    put("UsedHullBits:     %d\r\n", static_cast<int>(g.used_hull_bits));
+    put("ZoneCount:        %d\r\n", static_cast<int>(g.zones.size()));
+    for (const std::int32_t z : g.zones) {
+        put("%d ", static_cast<int>(z));
+    }
+    put("\r\nNumNodes:         %d\r\n", static_cast<int>(g.nodes.size()));
+    for (std::size_t i = 0; i < g.nodes.size(); ++i) {
+        const AinNode& n = g.nodes[i];
+        if (i % 32 == 0) {
+            out += "\r\nNodes:            ";
+        }
+        put("%.2f,%.2f,%.2f %f ", static_cast<double>(n.origin[0]), static_cast<double>(n.origin[1]),
+            static_cast<double>(n.origin[2]), static_cast<double>(n.yaw));
+        for (const float h : n.hull_offsets) {
+            put("%.2f ", static_cast<double>(h));
+        }
+        put("%d %d ", static_cast<int>(n.type), static_cast<int>(n.info));
+        for (const std::uint32_t w : n.mask) {
+            put("%d ", static_cast<int>(static_cast<std::int32_t>(w)));
+        }
+        put("\r\n%d %d ", static_cast<int>(n.zone), static_cast<int>(n.link_count));
+    }
+    put("\r\nTotalNumLinks      %d\r\n", static_cast<int>(g.links.size()));
+    for (const AinLink& l : g.links) {
+        put("%d %d %d ", static_cast<int>(l.source), static_cast<int>(l.dest), static_cast<int>(l.flags));
+        for (const std::int32_t m : l.hull_moves) {
+            put("%d ", static_cast<int>(m));
+        }
+        out += "\r\n";
+    }
+    out += "WCLookup:          ";
+    for (const std::int32_t id : g.editor_ids) {
+        put("%d ", static_cast<int>(id));
+    }
+    return out;
 }
 
 std::int64_t parse_loc(std::string_view text) {

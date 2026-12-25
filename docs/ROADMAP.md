@@ -431,8 +431,11 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Mod editor: models, materials, textures, particles and sounds shown by the game's renderer ([MOD_EDITOR.md](MOD_EDITOR.md#previews))
 - [x] Mod editor: a running game takes changed tables, dialogue and scripts ([MODS.md](MODS.md#changes-while-playing))
 - [x] Mod editor: a mod packed for sharing, and installed from the mod menu ([MODS.md](MODS.md#sharing-a-mod))
-- [ ] Mod editor: the game's maps changed: entities placed, moved, removed, their keys and outputs
-- [ ] Mod editor: new maps: walls and floors built, lit and compiled for the game
+- [x] Mods change what is in the game's maps by patches: entities changed, added and removed, the sky chosen, the node graph made again for changed nodes, and saves that still know their entities ([MODS.md](MODS.md#maps))
+- [ ] Mod editor: a map shown, its entities placed, moved and removed, their keys and outputs edited
+- [ ] Mod editor: a map's walls and floors shown and changed, and the map compiled again with the lighting of what was not touched kept
+- [ ] Mod editor: light baked for what changed
+- [ ] Mod editor: visibility, terrain sculpted, and new maps from nothing
 - [x] Example mod that adds a new clan without overriding an existing one ([MODS.md](MODS.md#a-new-clan), [examples/example_clan](examples/example_clan))
 
 ## Phase 5: multiplayer

@@ -49,6 +49,10 @@ public:
     // stopped by brushes or props (NPCs and the player do not count), and
     // on a floor all the way that ends on the floor `to` stands on.
     static bool clear(const sim::World& world, sim::EntityId id, const formats::Vec3& from, const formats::Vec3& to);
+    // The same for a hull by its size, stopped by `clip_mask`'s clip
+    // brushes; `id` is what the traces pass through (none: nothing).
+    static bool clear(const sim::World& world, const sim::NpcHull& hull, std::int32_t clip_mask, sim::EntityId id,
+                      const formats::Vec3& from, const formats::Vec3& to);
 
     // The node nearest `at` that NPC `id` can walk to straight; nullopt if none.
     std::optional<formats::Vec3> nearest_node(const sim::World& world, sim::EntityId id, const formats::Vec3& at) const {

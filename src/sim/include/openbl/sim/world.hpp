@@ -1275,6 +1275,14 @@ public:
     // starting queued, creates again the entities created while playing (the
     // player too), then gives each its saved state.
     void load_state(const formats::KvNode& in);
+    // Lays a map's entities out as a save's world knew them, before the world
+    // is made of them, so that every id the save holds means the same entity
+    // though mods have since added entities to the map or taken them away
+    // (docs/formats/openbl_saves.md#maps-that-changed): the map's own stay,
+    // those mods added go where the save had them (an empty one where a mod
+    // no longer adds it), empty ones keep the places of those created while
+    // playing, which load_state fills, and what mods added since goes last.
+    static void arrange_for_save(formats::BspFile& bsp, const formats::KvNode& saved);
 
     const WorldStats& stats() const { return stats_; }
     // Something a map asked for that is not built, counted with the inputs
@@ -1456,6 +1464,7 @@ private:
     std::optional<CameraRestore> camera_restore_;
     float camera_weight() const;
     EntityId controller_ = kNoEntity;
+    EntityId restore_slot_ = kNoEntity; // load_state: the place the next entity created takes.
     bool new_game_ = true;
     // Touch triggers with their brush models, and whether the player is in each.
     struct TouchVolume {

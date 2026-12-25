@@ -88,6 +88,8 @@ add_executable(openbl_tests
     test_ming_xiao.cpp
     test_game_filesystem.cpp
     test_kv_patch.cpp
+    test_map_patches.cpp
+    test_nav_build.cpp
     test_mods.cpp
     test_image_decode.cpp
     test_image_io.cpp

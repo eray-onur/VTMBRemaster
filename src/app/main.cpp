@@ -3658,7 +3658,7 @@ public:
                 if (e && e->id() == simulation_->player_controller()) {
                     continue; // Never drawn: the player's body is, in its place.
                 }
-                if (e && characters_ && items_drawn_ >= bsp_.entities.size() && sim::npc_character_class(e->classname())) {
+                if (e && characters_ && e->created() && sim::npc_character_class(e->classname())) {
                     // Made while the map runs (an npc_maker's): drawn, armed.
                     formats::BspEntity keys;
                     for (const auto& [key, value] : e->keyvalues()) {
@@ -3687,7 +3687,7 @@ public:
                 formats::Vec3 angles{};
                 std::sscanf(std::string(e->value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
                 props_->add_entity_model(static_cast<std::int32_t>(items_drawn_), model, e->position(), angles);
-                if (items_drawn_ >= bsp_.entities.size() && e->classname().starts_with("item_")) {
+                if (e->created() && e->classname().starts_with("item_")) {
                     std::cout << "laid " << e->classname() << " at " << e->position()[0] << " " << e->position()[1]
                               << " " << e->position()[2] << "\n";
                 }

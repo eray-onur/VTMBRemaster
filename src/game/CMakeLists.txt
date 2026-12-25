@@ -25,6 +25,7 @@ add_library(openbl_game
     ming_xiao_tentacle.cpp
     melee.cpp
     nav.cpp
+    nav_build.cpp
     ragdoll.cpp
     hitboxes.cpp
     hengeyokai.cpp

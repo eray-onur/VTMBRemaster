@@ -39,6 +39,7 @@
 #include <span>
 #include <unordered_map>
 #include "openbl/game/nav.hpp"
+#include "openbl/game/nav_build.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_patrols.hpp"
 #include "openbl/game/scripted_sequences.hpp"
@@ -80,7 +81,7 @@ void usage() {
                  "  openbl-cli mods list [game-dir]        the mods installed\n"
                  "  openbl-cli mods order [game-dir]       the load order of OPENBL_MODS, what they need included\n"
                  "  openbl-cli mods check <mod> [game-dir]   the mistakes in a mod: patches, tables, scripts, dialogue, materials\n"
-                 "  openbl-cli mods patch <mod> <out-dir> [game-dir]   the tables and dialogues a mod brings whole, as patches\n"
+                 "  openbl-cli mods patch <mod> <out-dir> [game-dir]   the tables, dialogues and maps a mod brings whole, as patches\n"
                  "  openbl-cli mods pack <mod> <out.zip|out-dir> [game-dir]   a mod in one file to share\n"
                  "  openbl-cli mods install <mod.zip> [game-dir]   puts the mods in it in OpenBL's mods folder\n"
                  "  openbl-cli mods conflicts [game-dir]   what several of OPENBL_MODS change, whose is used, and patches that fail\n"
@@ -104,6 +105,8 @@ void usage() {
                  "  openbl-cli bsp pak-cat <map> <path> [game-dir]\n"
                  "  openbl-cli bsp export <map> <out.obj> [game-dir]\n"
                  "  openbl-cli bsp trace <map> x0 y0 z0 x1 y1 z1 [player|sneaking] [game-dir]   collision trace\n"
+                 "  openbl-cli nav check <map> [game-dir]    how links made from the map agree with its shipped graph\n"
+                 "  openbl-cli nav rebuild <map> [--all] [--out FILE] [game-dir]   the map's graph for its nodes as they are now\n"
                  "  openbl-cli sim <map> [seconds] [game-dir] [--clan NAME] [--female] [--input TARGET,INPUT[,PARAM]]...\n"
                  "      run a map's entity I/O and scripts, printing each input and statement\n"
                  "  openbl-cli image compare <reference> <candidate> [x y w h]\n"
@@ -1305,6 +1308,112 @@ int cmd_bsp(const std::vector<std::string_view>& args) {
 // Brightness and difference statistics between two screenshots (PNG or TGA),
 // optionally restricted to a region given in reference-image pixels.
 // Writes frame N of a movie (e.g. media/troika.bik) to a PNG.
+// nav check, nav rebuild: a map's node graph made from the map
+// (docs/formats/ai_graphs.md#rebuilding).
+int cmd_nav(const std::vector<std::string_view>& all_args) {
+    std::vector<std::string_view> args;
+    bool all = false;
+    std::string out_file;
+    for (std::size_t i = 0; i < all_args.size(); ++i) {
+        if (all_args[i] == "--all") {
+            all = true;
+        } else if (all_args[i] == "--out" && i + 1 < all_args.size()) {
+            out_file = std::string(all_args[++i]);
+        } else {
+            args.push_back(all_args[i]);
+        }
+    }
+    if (args.size() < 3 || (args[1] != "check" && args[1] != "rebuild")) {
+        usage();
+        return 2;
+    }
+    const vfs::GameFileSystem gfs = open_game(game_dir_arg(args, 3));
+    const std::string map(args[2]);
+    const auto bsp = load_map(gfs, map);
+    const std::vector<game::NavNode> nodes = game::nav_nodes(bsp);
+    std::optional<formats::AinGraph> shipped;
+    if (const auto data = gfs.read("maps/graphs/" + map + ".ain")) {
+        shipped = formats::parse_ain({reinterpret_cast<const char*>(data->data()), data->size()});
+    }
+    const game::NavBuildWorld built(bsp, gfs);
+    if (args[1] == "rebuild") {
+        const game::NavRebuild r = game::rebuild_nav_graph(built.world(), nodes, shipped ? &*shipped : nullptr, all);
+        std::cout << map << ": " << r.graph.nodes.size() << " nodes (" << r.nodes_kept << " as they were, "
+                  << r.nodes_new << " new or moved, " << r.nodes_gone << " gone), " << r.graph.links.size()
+                  << " links (" << r.links_kept << " kept, " << r.links_made << " made, " << r.links_gone
+                  << " gone)\n";
+        if (!out_file.empty()) {
+            const std::string text = formats::write_ain(r.graph);
+            const auto* p = reinterpret_cast<const std::byte*>(text.data());
+            if (!write_file(out_file, std::vector<std::byte>(p, p + text.size()))) {
+                throw std::runtime_error("cannot write " + out_file);
+            }
+            std::cout << "written to " << out_file << "\n";
+        }
+        return 0;
+    }
+    // check: every link looked for, against the shipped graph's, hull by hull.
+    if (!shipped) {
+        throw std::runtime_error("no graph for " + map);
+    }
+    const game::NavRebuild r = game::rebuild_nav_graph(built.world(), nodes, &*shipped, true);
+    if (r.nodes_new || r.nodes_gone) {
+        std::cout << map << ": the map's nodes are not the graph's (" << r.nodes_new << " new or moved, "
+                  << r.nodes_gone << " gone)\n";
+        return 1;
+    }
+    const auto key = [](const formats::AinLink& l) {
+        return std::pair(std::min(l.source, l.dest), std::max(l.source, l.dest));
+    };
+    std::map<std::pair<std::int32_t, std::int32_t>, const formats::AinLink*> theirs, ours;
+    for (const auto& l : shipped->links) {
+        theirs[key(l)] = &l;
+    }
+    for (const auto& l : r.graph.links) {
+        ours[key(l)] = &l;
+    }
+    std::cout << map << ": " << nodes.size() << " nodes, " << shipped->links.size() << " shipped links\n";
+    for (std::size_t h = 0; h < game::kNavHulls; ++h) {
+        if (!((static_cast<std::uint32_t>(shipped->used_hull_bits) >> h) & 1u)) {
+            continue;
+        }
+        std::size_t both = 0, missed = 0, extra = 0, extra_jumped = 0, walked = 0;
+        for (const auto& [k, l] : theirs) {
+            if (!(l->hull_moves[h] & 1)) {
+                continue;
+            }
+            ++walked;
+            const auto it = ours.find(k);
+            (it != ours.end() && it->second->hull_moves[h] ? both : missed) += 1;
+        }
+        for (const auto& [k, l] : ours) {
+            if (!l->hull_moves[h]) {
+                continue;
+            }
+            const auto it = theirs.find(k);
+            if (it == theirs.end() || !(it->second->hull_moves[h] & 1)) {
+                ++extra;
+                extra_jumped += it != theirs.end() && it->second->hull_moves[h] == 2;
+            }
+        }
+        std::cout << "  hull " << h << ": shipped walked " << walked << ", found " << both << ", missed " << missed
+                  << ", made but not shipped " << extra << " (" << extra_jumped << " shipped as jumps)\n";
+    }
+    // And where the hulls rest under the nodes.
+    std::size_t same = 0, differ = 0;
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        for (std::size_t h = 0; h < game::kNavHulls; ++h) {
+            if (!((static_cast<std::uint32_t>(shipped->used_hull_bits) >> h) & 1u) || shipped->nodes[i].type != 2) {
+                continue;
+            }
+            const float mine = game::nav_hull_offset(built.world(), game::nav_hulls()[h], nodes[i].origin);
+            (std::abs(mine - shipped->nodes[i].hull_offsets[h]) < 0.02f ? same : differ) += 1;
+        }
+    }
+    std::cout << "  hull offsets: " << same << " as shipped, " << differ << " not\n";
+    return 0;
+}
+
 int cmd_video(const std::vector<std::string_view>& args) {
     if (args.size() < 5 || args[1] != "frame") {
         usage();
@@ -1767,8 +1876,8 @@ int cmd_mods(const std::vector<std::string_view>& args) {
                 std::cout << p.path << ": not needed, it says the same as the file it takes the place of\n";
             } else {
                 const auto* bytes = reinterpret_cast<const std::byte*>(p.patch.data());
-                if (!write_file(out / "patches" / p.path, {bytes, bytes + p.patch.size()})) {
-                    std::cerr << "cannot write " << (out / "patches" / p.path).string() << "\n";
+                if (!write_file(out / modding::patch_path(p.path), {bytes, bytes + p.patch.size()})) {
+                    std::cerr << "cannot write " << (out / modding::patch_path(p.path)).string() << "\n";
                     return 1;
                 }
                 ++made;
@@ -1848,10 +1957,19 @@ int cmd_mods(const std::vector<std::string_view>& args) {
                 std::cout << c.path << ": " << winner.id << "'s is used, not " << lost << "'s\n";
             }
         }
-        for (const auto& p : gfs.patch_problems()) {
+        // Tables, dialogue and scripts, then the maps' entities (each map is read).
+        std::vector<vfs::GameFileSystem::PatchNote> problems = gfs.patch_problems();
+        std::vector<vfs::GameFileSystem::PatchConflict> patch_conflicts = gfs.patch_conflicts();
+        for (const std::string& map : gfs.patched_maps()) {
+            vfs::GameFileSystem::MapPatchNotes notes;
+            gfs.read_map(map, notes);
+            problems.insert(problems.end(), notes.problems.begin(), notes.problems.end());
+            patch_conflicts.insert(patch_conflicts.end(), notes.conflicts.begin(), notes.conflicts.end());
+        }
+        for (const auto& p : problems) {
             std::cout << p.path << ": " << mods[p.mod].id << "'s patch: " << p.message << "\n";
         }
-        for (const auto& c : gfs.patch_conflicts()) {
+        for (const auto& c : patch_conflicts) {
             const vfs::ModInfo& winner = mods[c.winner];
             const std::string& id = mods[c.loser].id;
             // Only over single entries is a patch's change meant, never where
@@ -1868,7 +1986,7 @@ int cmd_mods(const std::vector<std::string_view>& args) {
                                           : c.entry + ": " + winner.id + "'s is used, not " + id + "'s")
                       << "\n";
         }
-        std::cout << gfs.patched_files().size() << " files patched, " << gfs.patch_problems().size()
+        std::cout << gfs.patched_files().size() + gfs.patched_maps().size() << " files patched, " << problems.size()
                   << " problems in patches\n";
         std::cout << clashes << " conflicts";
         if (meant) {
@@ -2176,6 +2294,9 @@ int main(int argc, char** argv) {
         }
         if (args[0] == "bsp") {
             return cmd_bsp(args);
+        }
+        if (args[0] == "nav") {
+            return cmd_nav(args);
         }
         if (args[0] == "sim") {
             return cmd_sim(args);

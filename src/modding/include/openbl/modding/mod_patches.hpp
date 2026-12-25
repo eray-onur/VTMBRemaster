@@ -1,7 +1,8 @@
 #pragma once
 
 // Turns the tables and dialogues a mod brings whole into patches of the
-// game's (docs/MODS.md#patches-from-whole-files).
+// game's, and its maps whose entities alone differ
+// (docs/MODS.md#patches-from-whole-files).
 
 #include <cstddef>
 #include <string>
@@ -22,6 +23,9 @@ struct FilePatch {
 
 // Whether files at this path can be patched by entries: tables and dialogue.
 bool patchable(const std::string& path);
+// Where in a mod the patch of a file goes: patches/<path>, a map's entities
+// in patches/maps/<map>.ent.
+std::string patch_path(const std::string& path);
 
 // The files of `with`'s mods past those of `without` that take the place of
 // one of `without`'s, each with the patch that does the same, by path.

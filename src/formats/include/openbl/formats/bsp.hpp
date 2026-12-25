@@ -323,6 +323,11 @@ struct BspFile {
     std::int32_t map_revision = 0;
     std::vector<BspEntity> entities;     // Last value per key.
     std::vector<BspEntityPairs> entity_pairs; // Same entities, every key/value in order.
+    // How many of them are the map's own: those mods added follow, each with
+    // an "openbl_id" (formats::PatchedEntities).
+    std::size_t base_entities = 0;
+    // Puts another list in place of the entities, both forms of it.
+    void set_entities(std::vector<BspEntityPairs> pairs);
     std::vector<BspPlane> planes;
     std::vector<Vec3> vertices;
     std::vector<std::array<std::uint16_t, 2>> edges;
@@ -401,6 +406,13 @@ BspFile parse_bsp(std::span<const std::byte> data);
 
 // Parses the entity lump text: a sequence of { "key" "value" ... } blocks.
 std::vector<BspEntityPairs> parse_bsp_entity_pairs(std::string_view text);
+// The same with where each block stands in the text, from its '{' to behind
+// its '}'.
+struct BspEntityBlock {
+    BspEntityPairs pairs;
+    std::size_t begin = 0, end = 0;
+};
+std::vector<BspEntityBlock> parse_bsp_entity_blocks(std::string_view text);
 // The same, keeping the last value of each key.
 std::vector<BspEntity> parse_bsp_entities(std::string_view text);
 

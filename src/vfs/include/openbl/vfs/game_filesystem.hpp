@@ -116,6 +116,18 @@ public:
     // The files patched, sorted.
     std::vector<std::string> patched_files() const;
 
+    // A mod's patches/maps/<map>.ent changes the entities of maps/<map>.bsp
+    // (docs/MODS.md#maps, formats::PatchedEntities). read() gives the map
+    // with the mods' changes in it; they are made then, not at the start, as
+    // maps are large. read_map does the same and says what could not be done.
+    struct MapPatchNotes {
+        std::vector<PatchNote> problems;
+        std::vector<PatchConflict> conflicts;
+    };
+    std::optional<std::vector<std::byte>> read_map(std::string_view path, MapPatchNotes& notes) const;
+    // The maps patched ("maps/<map>.bsp"), sorted, those there are not too.
+    std::vector<std::string> patched_maps() const;
+
     // A file the scripts wrote in the folder played (vfs::ScriptFiles): kept
     // at `file`, it is seen over everything mounted, patches too; an empty
     // `file` ends that. Thread-safe, as reading is. A model already parsed
@@ -125,6 +137,9 @@ public:
     // the game runs (docs/MODS.md#changes-while-playing). Read and found so;
     // not listed if it was not there. Thread-safe.
     void set_fresh(std::string_view path, std::vector<std::byte> bytes);
+    // The same for a file made from the others, which are as they were (a
+    // map's node graph for the nodes its mods give it: game::Session).
+    void set_derived(std::string_view path, std::vector<std::byte> bytes) const;
 
     // Resolves the content directory for an install root or content dir, or nullopt.
     static std::optional<std::filesystem::path> find_content_dir(const std::filesystem::path& game_dir);
@@ -159,6 +174,7 @@ private:
     std::unordered_map<std::string, std::vector<Resolved>> contested_;
     std::map<std::string, std::vector<Resolved>> patches_; // By file; lowest mod first.
     std::unordered_map<std::string, std::vector<std::byte>> patched_;
+    std::map<std::string, std::vector<Resolved>> map_patches_; // By map; lowest mod first.
     std::vector<PatchNote> patch_problems_;
     std::vector<PatchConflict> patch_conflicts_;
     std::unordered_set<std::string> directories_;
@@ -166,8 +182,8 @@ private:
     std::map<std::string, std::filesystem::path, std::less<>> written_;
     mutable std::shared_mutex written_mutex_;
     std::atomic<bool> any_written_ = false;
-    std::map<std::string, std::vector<std::byte>, std::less<>> fresh_; // Under written_mutex_ too.
-    std::atomic<bool> any_fresh_ = false;
+    mutable std::map<std::string, std::vector<std::byte>, std::less<>> fresh_; // Under written_mutex_ too.
+    mutable std::atomic<bool> any_fresh_ = false;
     mutable std::mutex models_mutex_;
     mutable std::unordered_map<std::string, std::shared_ptr<const formats::MdlFile>> models_;
 };

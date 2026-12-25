@@ -5,6 +5,7 @@ add_library(openbl_formats
     camera_shot.cpp
     console_script.cpp
     dlg.cpp
+    entity_patch.cpp
     draw_order.cpp
     entity_io.cpp
     expressions.cpp

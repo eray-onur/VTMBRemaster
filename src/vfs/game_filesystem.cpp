@@ -1,6 +1,7 @@
 #include "openbl/vfs/game_filesystem.hpp"
 
 #include "openbl/formats/dlg.hpp"
+#include "openbl/formats/entity_patch.hpp"
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/kv_patch.hpp"
 #include "openbl/formats/path.hpp"
@@ -209,7 +210,9 @@ void GameFileSystem::mount(Folder folder, std::size_t mod, bool hide_user_files)
     const auto place = [&](const std::string& path, Resolved file) {
         file.mod = mod;
         if (mod != kGame && path.starts_with("patches/")) {
-            auto& patches = patches_[path.substr(8)];
+            // A map's entities: patches/maps/<map>.ent for maps/<map>.bsp.
+            const bool map = path.starts_with("patches/maps/") && path.ends_with(".ent") && path.find('/', 13) == std::string::npos;
+            auto& patches = map ? map_patches_[path.substr(8, path.size() - 12) + ".bsp"] : patches_[path.substr(8)];
             if (!patches.empty() && patches.back().mod == mod) {
                 patches.back() = std::move(file); // Its loose file over its packed one.
             } else {
@@ -304,6 +307,12 @@ void GameFileSystem::set_fresh(std::string_view path, std::vector<std::byte> byt
     any_fresh_ = true;
 }
 
+void GameFileSystem::set_derived(std::string_view path, std::vector<std::byte> bytes) const {
+    std::unique_lock lock(written_mutex_);
+    fresh_[formats::normalize_game_path(path)] = std::move(bytes);
+    any_fresh_ = true;
+}
+
 std::optional<std::filesystem::path> GameFileSystem::written(std::string_view path) const {
     if (!any_written_) {
         return std::nullopt;
@@ -331,8 +340,67 @@ std::optional<std::vector<std::byte>> GameFileSystem::read(std::string_view path
             return it->second;
         }
     }
+    if (!map_patches_.empty() && map_patches_.contains(formats::normalize_game_path(path))) {
+        MapPatchNotes notes;
+        return read_map(path, notes);
+    }
     const Resolved* r = resolve(path);
     return r ? read(*r) : std::nullopt;
+}
+
+std::optional<std::vector<std::byte>> GameFileSystem::read_map(std::string_view path, MapPatchNotes& notes) const {
+    const std::string name = formats::normalize_game_path(path);
+    const auto patches = map_patches_.find(name);
+    const Resolved* file = written(path) ? nullptr : resolve(path);
+    if (patches == map_patches_.end() || !file) {
+        if (patches != map_patches_.end() && !written(path)) {
+            for (const Resolved& p : patches->second) {
+                notes.problems.push_back({name, p.mod, "there is no such map"});
+            }
+            return std::nullopt;
+        }
+        return read(path);
+    }
+    auto map = read(*file);
+    if (!map) {
+        return map;
+    }
+    try {
+        formats::PatchedEntities entities{std::string(formats::bsp_entity_text(*map))};
+        bool any = false;
+        for (const Resolved& p : patches->second) {
+            if (file->mod != kGame && file->mod > p.mod) {
+                notes.conflicts.push_back({name, file->mod, p.mod, {}}); // A later mod's own map.
+            } else if (const auto patch = read(p)) {
+                entities.apply({reinterpret_cast<const char*>(patch->data()), patch->size()}, p.mod, mods_[p.mod].id);
+                any = true;
+            } else {
+                notes.problems.push_back({name, p.mod, "the patch cannot be read"});
+            }
+        }
+        for (const auto& p : entities.problems()) {
+            notes.problems.push_back({name, p.owner, (p.line ? "line " + std::to_string(p.line) + ": " : std::string()) + p.message});
+        }
+        for (const auto& o : entities.overrides()) {
+            notes.conflicts.push_back({name, o.owner, o.loser, o.entry});
+        }
+        if (any) {
+            return formats::with_bsp_entity_text(std::move(*map), entities.text());
+        }
+    } catch (const formats::FormatError& e) {
+        for (const Resolved& p : patches->second) {
+            notes.problems.push_back({name, p.mod, e.what()});
+        }
+    }
+    return map;
+}
+
+std::vector<std::string> GameFileSystem::patched_maps() const {
+    std::vector<std::string> out;
+    for (const auto& [path, _] : map_patches_) {
+        out.push_back(path);
+    }
+    return out;
 }
 
 std::optional<std::vector<std::byte>> GameFileSystem::read(const Resolved& r) const {

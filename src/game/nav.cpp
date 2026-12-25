@@ -237,6 +237,11 @@ bool NavGraph::clear(const sim::World& world, sim::EntityId id, const formats::V
                                      : sim::npc_hull(std::string_view());
     const std::int32_t clip_mask =
         player ? sim::contents::MonsterClip | sim::contents::PlayerClip : sim::contents::MonsterClip;
+    return clear(world, hull, clip_mask, id, from, to);
+}
+
+bool NavGraph::clear(const sim::World& world, const sim::NpcHull& hull, std::int32_t clip_mask, sim::EntityId id,
+                     const formats::Vec3& from, const formats::Vec3& to) {
     const std::int32_t mask = kMask | clip_mask;
     constexpr float kStep = 18.0f, kEvery = 32.0f, kDrop = 128.0f;
     constexpr int kHalvings = 3; // 32 units down to 4.

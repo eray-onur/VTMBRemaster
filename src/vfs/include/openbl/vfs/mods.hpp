@@ -15,7 +15,7 @@ inline constexpr std::string_view kModManifest = "openbl_mod.txt";
 // The mod format this OpenBL reads (docs/MODS.md#the-format): the second
 // number goes up as mods can do more, the first when a mod of before would
 // be read otherwise.
-inline constexpr std::string_view kModFormat = "1.2";
+inline constexpr std::string_view kModFormat = "1.3";
 
 struct ModInfo {
     struct Need {

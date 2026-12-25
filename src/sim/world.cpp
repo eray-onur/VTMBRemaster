@@ -103,6 +103,51 @@ World::World(const formats::BspFile& bsp, ScriptHost* scripts)
 
 World::~World() = default;
 
+void World::arrange_for_save(formats::BspFile& bsp, const formats::KvNode& saved) {
+    const std::size_t base = bsp.base_entities;
+    // The entities the save made itself, and where it had those mods added.
+    std::size_t first_made = static_cast<std::size_t>(-1), end = base;
+    if (const formats::KvNode* entities = formats::block_of(saved, "entities")) {
+        for (const formats::KvNode& state : entities->children) {
+            if (formats::value_of(state, "player") == "1" || formats::block_of(state, "created")) {
+                const auto id = static_cast<std::size_t>(std::strtoul(state.key.c_str(), nullptr, 10));
+                first_made = std::min(first_made, id);
+                end = std::max(end, id + 1);
+            }
+        }
+    }
+    std::map<std::string, std::size_t, std::less<>> places;
+    if (const formats::KvNode* added = formats::block_of(saved, "added")) {
+        for (const formats::KvNode& n : added->children) {
+            const auto id = static_cast<std::size_t>(std::strtoul(n.value.c_str(), nullptr, 10));
+            if (id >= base && id < (std::size_t{1} << 24)) {
+                places[n.key] = id;
+                end = std::max(end, id + 1);
+            }
+        }
+    }
+    // A save of another map file under this name knows other entities: as it
+    // is, as far as that goes. (One from before "map_base" had no entities
+    // of mods, so the first it made says how many the map had.)
+    const double saved_base = formats::number_of(saved, "map_base", first_made == static_cast<std::size_t>(-1) ? static_cast<double>(base) : static_cast<double>(first_made));
+    if (static_cast<std::size_t>(saved_base) != base || end > (std::size_t{1} << 24)) {
+        return;
+    }
+    std::vector<formats::BspEntityPairs> now(end);
+    std::move(bsp.entity_pairs.begin(), bsp.entity_pairs.begin() + static_cast<std::ptrdiff_t>(base), now.begin());
+    for (std::size_t i = base; i < bsp.entity_pairs.size(); ++i) {
+        formats::BspEntityPairs& pairs = bsp.entity_pairs[i];
+        const auto id = std::find_if(pairs.begin(), pairs.end(), [](const auto& p) { return iequals(p.first, "openbl_id"); });
+        const auto place = id == pairs.end() ? places.end() : places.find(id->second);
+        if (place != places.end() && now[place->second].empty()) {
+            now[place->second] = std::move(pairs);
+        } else if (!pairs.empty()) {
+            now.push_back(std::move(pairs)); // Added since.
+        }
+    }
+    bsp.set_entities(std::move(now));
+}
+
 float World::wetness() const {
     const Wetness& w = wetness_;
     const bool rising = w.from < w.target;
@@ -145,14 +190,23 @@ std::unique_ptr<Entity> World::make_entity(EntityId id, formats::BspEntityPairs 
     e->initial_skin_ = e->skin_;
     e->initial_body_ = e->body_;
     stats_.outputs += e->output_count();
-    stats_.entities = id + 1;
+    stats_.entities = std::max<std::size_t>(stats_.entities, id + 1);
     return e;
 }
 
 EntityId World::create(formats::BspEntityPairs pairs) {
-    const auto id = static_cast<EntityId>(entities_.size());
-    entities_.push_back(make_entity(id, std::move(pairs)));
-    if (iequals(entities_.back()->classname(), "viewmodel")) {
+    // A save's, in the place kept for it; else behind all there are.
+    const bool kept = restore_slot_ != kNoEntity && static_cast<std::size_t>(restore_slot_) < entities_.size();
+    const auto id = kept ? restore_slot_ : static_cast<EntityId>(entities_.size());
+    restore_slot_ = kNoEntity;
+    auto made = make_entity(id, std::move(pairs));
+    made->created_ = true;
+    if (kept) {
+        entities_[id] = std::move(made);
+    } else {
+        entities_.push_back(std::move(made));
+    }
+    if (iequals(entities_[id]->classname(), "viewmodel")) {
         view_models_.push_back(id); // (A save's come through here too.)
     }
     return id;
@@ -319,12 +373,22 @@ void World::save_state(formats::KvNode& out) const {
             formats::add_value(c, std::to_string(id), text);
         }
     }
+    // What tells the map's entities apart for a load after mods changed them
+    // (arrange_for_save): how many are the map's own, and where each one a
+    // mod added stands.
+    formats::add_number(out, "map_base", static_cast<double>(bsp_.base_entities));
+    formats::KvNode& added = formats::add_block(out, "added");
+    for (const auto& e : entities_) {
+        if (const std::string_view name = e->created() ? std::string_view() : e->value("openbl_id"); !name.empty()) {
+            formats::add_value(added, std::string(name), std::to_string(e->id()));
+        }
+    }
     formats::KvNode& entities = formats::add_block(out, "entities");
     for (const auto& e : entities_) {
         formats::KvNode state;
         state.key = std::to_string(e->id());
         state.is_block = true;
-        const bool created = static_cast<std::size_t>(e->id()) >= bsp_.entity_pairs.size();
+        const bool created = e->created();
         if (created && e.get() == player_) {
             formats::add_value(state, "player", "1");
         } else if (created) {
@@ -391,8 +455,17 @@ void World::load_state(const formats::KvNode& in) {
     if (const formats::KvNode* entities = formats::block_of(in, "entities")) {
         for (const formats::KvNode& state : entities->children) {
             const auto id = static_cast<EntityId>(std::strtol(state.key.c_str(), nullptr, 10));
-            if (static_cast<std::size_t>(id) < entities_.size()) {
+            const bool made = formats::value_of(state, "player") == "1" || formats::block_of(state, "created");
+            if (!made) {
                 continue;
+            }
+            if (static_cast<std::size_t>(id) < entities_.size()) {
+                // The place kept for it (arrange_for_save), an empty entity
+                // of the map's; anything else there stays.
+                if (entities_[id]->created() || !entities_[id]->keyvalues().empty()) {
+                    continue;
+                }
+                restore_slot_ = id;
             }
             if (formats::value_of(state, "player") == "1") {
                 spawn_player();
@@ -1235,16 +1308,24 @@ Player& World::spawn_player() {
             break;
         }
     }
-    auto player = std::make_unique<Player>(static_cast<EntityId>(entities_.size()), feet);
+    const bool kept = restore_slot_ != kNoEntity && static_cast<std::size_t>(restore_slot_) < entities_.size();
+    const auto id = kept ? restore_slot_ : static_cast<EntityId>(entities_.size());
+    restore_slot_ = kNoEntity;
+    auto player = std::make_unique<Player>(id, feet);
     player_ = player.get();
     player_->spawned_ = true;
+    player_->created_ = true;
     if (player_character_) {
         player_->set_character(std::move(*player_character_));
         player_character_.reset();
     } else if (rules_) {
         player_->set_character(Character(*rules_));
     }
-    entities_.push_back(std::move(player));
+    if (kept) {
+        entities_[id] = std::move(player);
+    } else {
+        entities_.push_back(std::move(player));
+    }
     stats_.entities = entities_.size();
     player_->teleport(*this, {feet[0], feet[1], feet[2] + 1.0f});
     touch();
