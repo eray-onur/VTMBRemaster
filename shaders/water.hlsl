@@ -15,7 +15,8 @@
 // another scale and heading, breaks up the tiling; where the water is
 // shallow (the refraction's depth against the surface's) the warp, the tint
 // and the reflection fade out, with a faint rim at the shore; and the lamps
-// above the water glint off its waves.
+// above the water glint off its waves. $forcecheap water is drawn as the other
+// kind, with its $bottommaterial's reflection and refraction.
 
 #include "color.hlsli"
 

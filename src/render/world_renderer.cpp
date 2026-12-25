@@ -540,9 +540,9 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
             const bool skybox = inst.entity ? entity_in_skybox : in_skybox[f] != 0;
             stats_.skybox_faces += skybox;
             if (mat.water && !mat.skip) {
-                // Only the upward-facing faces are water surfaces. The others
-                // (undersides with the $bottommaterial, and sides) are seen
-                // from below the water, which is not drawn yet.
+                // Only the upward-facing faces are water surfaces. From below
+                // they are drawn with the $bottommaterial, so the undersides
+                // some maps have as faces are left out, as are the sides.
                 const auto& face = bsp.faces[f];
                 const float up = bsp.planes[face.plane].normal[2]; // (Its front: its own plane's.)
                 if (up < 0.9f) {
@@ -2447,20 +2447,26 @@ void WorldRenderer::draw_water(rhi::CommandList& cmd, const std::array<float, 16
         const bool bottom = below && batch.material->bottom && batch.bottom_bind_group;
         const RenderMaterial& m = bottom ? *batch.material->bottom : *batch.material;
         const bool targets = settings.water_targets && water_reflection_ && !batch.skybox;
-        const bool refract = targets && m.refract;
+        // Enhanced water draws $forcecheap water with the reflection and the
+        // refraction its $bottommaterial has (OpenBL's;
+        // docs/RENDERING.md#enhanced-water), with its own waves and fog.
+        const bool uncheapened = settings.enhanced_water && targets && !bottom && m.force_cheap && m.bottom &&
+                                 m.bottom->reflect && m.bottom->refract;
+        const RenderMaterial& look = uncheapened ? *m.bottom : m;
+        const bool refract = targets && look.refract;
         for (std::size_t k = 0; k < 3; ++k) {
             // Without a refraction, the surface shows its fog colour.
-            pc.refract[k] = refract ? m.refract_tint[k] : m.fog_color[k];
-            pc.reflect[k] = m.reflect_tint[k];
+            pc.refract[k] = refract ? look.refract_tint[k] : m.fog_color[k];
+            pc.reflect[k] = look.reflect_tint[k];
             pc.bump_u[k] = m.bump_transform[k];
             pc.bump_v[k] = m.bump_transform[3 + k];
         }
-        pc.refract[3] = m.refract_amount;
-        pc.reflect[3] = m.reflect_amount;
+        pc.refract[3] = look.refract_amount;
+        pc.reflect[3] = look.reflect_amount;
         // Cheap water needs no render targets, so it works in the 3D skybox too
         // (la_dane_1's open sea is skybox water).
-        const bool cheap = m.envmap && (m.force_cheap || m.cheap_end > m.cheap_start);
-        pc.bump_u[3] = static_cast<float>((targets && m.reflect ? kWaterReflect : 0) | (refract ? kWaterRefract : 0) |
+        const bool cheap = !uncheapened && m.envmap && (m.force_cheap || m.cheap_end > m.cheap_start);
+        pc.bump_u[3] = static_cast<float>((targets && look.reflect ? kWaterReflect : 0) | (refract ? kWaterRefract : 0) |
                                           (cheap ? kWaterCheap : 0) | (cheap && m.force_cheap ? kWaterForceCheap : 0) |
                                           (below ? kWaterUnderside : 0) |
                                           (settings.enhanced_water ? kWaterEnhanced : 0) |
