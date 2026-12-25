@@ -80,7 +80,8 @@ public:
     void point(float x, float y) { mouse_ = {x, y}; }
     // The mouse wheel turned (notches, up positive): the item window's text
     // scrolls, a line a notch.
-    void scroll(float notches) { text_scroll_ -= static_cast<int>(std::lround(notches)); }
+    // Over a container's column of more than 24 tiles: a page of them.
+    void scroll(float notches);
 
     void draw(const sim::Character& character);
 
@@ -100,12 +101,14 @@ private:
     // The first button's action for one of the player's items, and whether
     // it can be done now.
     static std::pair<std::string, bool> action(const sim::Character& character, const formats::ItemDef& item);
-    // A column of tiles from x down, each with its count label (empty:
-    // none) and, `ammo` set, the ammo art; returns their screen spans.
-    std::vector<std::pair<float, float>> column(const sim::Character& character, const std::vector<std::string>& items,
-                                                float x, std::optional<std::size_t> selected,
-                                                const std::vector<std::string>& labels = {},
-                                                const std::vector<bool>& ammo = {});
+    // Columns of tiles, the first from x down, the next `step` over when it
+    // is full, each tile with its count label (empty: none) and, `ammo` set,
+    // the ammo art; from the item `first` on. Returns each item's place on
+    // the screen (no size: not drawn).
+    std::vector<render::UiRect> columns(const sim::Character& character, const std::vector<std::string>& items, float x,
+                                        float step, std::optional<std::size_t> selected,
+                                        const std::vector<std::string>& labels = {}, const std::vector<bool>& ammo = {},
+                                        std::size_t first = 0);
     // The container's or vendor's column as shown (VBarterUI): one tile
     // per class, in the order first held; a class the player carries
     // already shows its ammo art, or is not shown if it has none
@@ -117,6 +120,7 @@ private:
         std::vector<bool> ammo;
     };
     TheirColumn their_column(const sim::Character& character) const;
+    void draw_theirs(const sim::Character& character, const TheirColumn& shown);
     // The selected item, and whether it is the vendor's.
     std::optional<std::pair<std::string, bool>> selection(const sim::Character& character) const;
     // Whether the selection is a tile of the other column shown as its
@@ -151,7 +155,9 @@ private:
     bool vendor_side_ = false; // The selection is in the vendor's column.
     std::size_t vendor_selected_ = 0;
     // The tiles as last drawn (screen), for clicks.
-    std::vector<std::pair<float, float>> tiles_, vendor_tiles_; // Top, bottom.
+    std::vector<render::UiRect> tiles_, vendor_tiles_;
+    std::size_t vendor_first_ = 0; // The first of theirs shown (the wheel pages them).
+    std::size_t vendor_count_ = 0;
     std::optional<std::pair<Request, std::string>> request_;
     std::vector<std::string> sounds_;
     int text_scroll_ = 0;   // The item window's first line shown.
