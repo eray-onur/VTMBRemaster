@@ -2,7 +2,7 @@
 
 `VTMBModEditor` makes and changes [mods](MODS.md) without writing patches by hand. It is a program of its own, beside the game's (`VTMBRemastered`), and is OpenBL's: the original has none. It finds the game as the game's program does, and keeps your mods where the game looks for them (`mods` in your user folder).
 
-It does tables, dialogues, scripts, new things from templates, previews and playing the mod for now. Maps are on the [roadmap](ROADMAP.md).
+It does tables, dialogues, scripts, new things from templates, previews, playing the mod and packing it to share for now. Maps are on the [roadmap](ROADMAP.md).
 
 ## Making a mod
 
@@ -92,6 +92,10 @@ The mod is [checked](MODS.md#checking-a-mod) when it opens and after each save. 
 *Play...* (F5) saves everything and starts the game with this mod, at the main menu or in a map as a character of the clan chosen, one of the mod's own too.
 
 *Update the game* (F7) saves everything and has a game started with *Play* take the changes while it runs. The line at the bottom says what it answers. Changed dialogue is there for the next conversation, without a pause. For anything else the game saves itself, reads the mod anew and goes on from that save in the same window; it waits for a conversation or a scene to end first. How: [MODS.md](MODS.md#changes-while-playing).
+
+## Sharing
+
+*Mod*, *Pack it to share...* saves everything, asks for the name, version, author and description others will see, and packs the mod into one `.zip` in `packed` in your user folder, named by its id and version. It says what it left out, such as copies of the game's own files, and which mods its players need too. *Show it* opens the folder. How others install it: [MODS.md](MODS.md#sharing-a-mod).
 
 ## Keys
 

@@ -116,8 +116,11 @@ std::optional<std::size_t> ask(const std::string& title, const std::string& text
     return static_cast<std::size_t>(clicked);
 }
 
-std::optional<std::filesystem::path> pick_folder(const std::string& title, const std::filesystem::path& start,
-                                                 const Window* window) {
+namespace {
+
+// Asks for one path; `filter`: the files shown, null for folders.
+std::optional<std::filesystem::path> pick(SDL_FileDialogType type, const std::string& title, const std::filesystem::path& start,
+                                          const SDL_DialogFileFilter* filter, const Window* window) {
     // The answer comes from the picker's own thread.
     struct Answer {
         std::optional<std::filesystem::path> dir;
@@ -128,7 +131,7 @@ std::optional<std::filesystem::path> pick_folder(const std::string& title, const
         if (files && files[0]) {
             a.dir = std::filesystem::path(reinterpret_cast<const char8_t*>(files[0]));
         } else if (!files) {
-            std::fprintf(stderr, "the folder picker: %s\n", SDL_GetError());
+            std::fprintf(stderr, "the file picker: %s\n", SDL_GetError());
         }
         a.done.store(true, std::memory_order_release);
     };
@@ -141,13 +144,30 @@ std::optional<std::filesystem::path> pick_folder(const std::string& title, const
     if (window) {
         SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, window->handle());
     }
-    SDL_ShowFileDialogWithProperties(SDL_FILEDIALOG_OPENFOLDER, chosen, &answer, props);
+    if (filter) {
+        SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, const_cast<SDL_DialogFileFilter*>(filter));
+        SDL_SetNumberProperty(props, SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, 1);
+    }
+    SDL_ShowFileDialogWithProperties(type, chosen, &answer, props);
     while (!answer.done.load(std::memory_order_acquire)) {
         SDL_PumpEvents(); // The window behind it keeps answering the system.
         SDL_Delay(10);
     }
     SDL_DestroyProperties(props);
     return answer.dir;
+}
+
+} // namespace
+
+std::optional<std::filesystem::path> pick_folder(const std::string& title, const std::filesystem::path& start,
+                                                 const Window* window) {
+    return pick(SDL_FILEDIALOG_OPENFOLDER, title, start, nullptr, window);
+}
+
+std::optional<std::filesystem::path> pick_file(const std::string& title, const std::string& kind, const std::string& endings,
+                                               const Window* window) {
+    const SDL_DialogFileFilter filter{kind.c_str(), endings.c_str()};
+    return pick(SDL_FILEDIALOG_OPENFILE, title, {}, &filter, window);
 }
 
 namespace {

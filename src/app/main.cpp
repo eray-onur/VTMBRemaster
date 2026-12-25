@@ -158,6 +158,7 @@
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "openbl/vfs/mod_changes.hpp"
+#include "openbl/vfs/mod_package.hpp"
 #include "openbl/vfs/script_files.hpp"
 
 #include "openbl_textured_ps.h"
@@ -248,6 +249,7 @@ struct Options {
     // one a start without --game uses (docs/MODS.md#game-folder).
     bool remember_game = false;
     std::optional<std::filesystem::path> pick_folder; // --pick-folder DIR: the folder picker's answer (test runs).
+    std::optional<std::filesystem::path> pick_file;   // --pick-file FILE: the file picker's.
     std::vector<std::string> shown; // Targetnames of StartHidden brush entities to draw anyway.
     std::vector<std::string> inputs; // "target,Input,param,delay" sent to the map's entities at the start.
     std::vector<std::string> gives;  // Items put in the player's inventory at the start.
@@ -402,6 +404,8 @@ Options parse_args(const std::vector<std::string>& argv) {
             o.remember_game = true;
         } else if (a == "--pick-folder") {
             o.pick_folder = next();
+        } else if (a == "--pick-file") {
+            o.pick_file = next();
         } else if (a == "--mod") {
             o.mods.push_back(next());
         } else if (a == "--mod-set") {
@@ -14734,6 +14738,7 @@ int run(const Options& given, Display& kept, Run& state) {
         game::ViewModelCycle wpn_anims; // vdebug_wpn_anims_cycle's.
         std::map<std::string, std::string> cvars_before; // Those an effect holds, as they were.
         std::unique_ptr<ui::ModsDialog> mods_dialog; // OpenBL's (docs/MODS.md#menu).
+        std::future<vfs::InstalledMods> installing;  // Its Install a mod, at work.
         bool mods_open = false;
         // A question over the menus, and what OK then does.
         std::unique_ptr<ui::ConfirmDialog> confirm_dialog;
@@ -16591,6 +16596,21 @@ int run(const Options& given, Display& kept, Run& state) {
                         }
                     };
                     mods_dialog->type(typed, input.pressed(platform::Key::Backspace));
+                    if (installing.valid() && installing.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+                        try {
+                            const vfs::InstalledMods done = installing.get();
+                            mods_dialog->put(done.mods);
+                            std::string names;
+                            for (const vfs::ModInfo& m : done.mods) {
+                                names += (names.empty() ? "" : ", ") + m.name + (m.version.empty() ? "" : " " + m.version);
+                            }
+                            mods_dialog->say("Installed " + names + ". Tick it to play it.");
+                            std::cout << "mods: installed " << names << "\n";
+                        } catch (const std::exception& e) {
+                            mods_dialog->say(std::string("Nothing was installed: ") + e.what());
+                            std::cout << "mods: nothing was installed: " << e.what() << "\n";
+                        }
+                    }
                     if (input.wheel() != 0) {
                         mods_dialog->scroll(input.wheel() > 0 ? -1 : 1);
                     }
@@ -16627,6 +16647,46 @@ int run(const Options& given, Display& kept, Run& state) {
                             state.next = std::vector<std::string>{"--game", dir->string(), "--remember-game"};
                             capture_goes_on();
                             quit = true;
+                            break;
+                        }
+                        case ui::ModsDialog::Action::Install: {
+                            render_thread.join();
+                            const auto file = options.pick_file ? options.pick_file
+                                                                : platform::pick_file("Choose a mod to install", "Mods (.zip)", "zip", &window);
+                            if (!file) {
+                                break;
+                            }
+                            try {
+                                const vfs::ModPackage package = vfs::open_mod_package(*file);
+                                const auto old = vfs::replaced_by(package, *options.game_dir, user_dir);
+                                for (const vfs::ModInfo& m : old) {
+                                    if (std::any_of(mods_played.begin(), mods_played.end(), [&](const auto& p) { return p.id == m.id; })) {
+                                        throw formats::FormatError(m.name + " is being played. Untick it, click Play, and install it then");
+                                    }
+                                }
+                                auto install = [&, package, dir = *options.game_dir]() {
+                                    mods_dialog->say("Installing " + package.mods.front().info.name + "...", true);
+                                    installing = std::async(std::launch::async,
+                                                            [=, user = user_dir] { return vfs::install_mod_package(package, dir, user); });
+                                };
+                                if (old.empty()) {
+                                    install();
+                                    break;
+                                }
+                                const vfs::ModInfo& now = old.front();
+                                const auto next = std::find_if(package.mods.begin(), package.mods.end(),
+                                                               [&](const auto& p) { return p.info.id == now.id; });
+                                const auto version = [](const vfs::ModInfo& m) {
+                                    return m.version.empty() ? std::string("one without a version") : "version " + m.version;
+                                };
+                                ask("", ("You have " + now.name.substr(0, 34) + ",\n" + version(now) + ".\nPut " + version(next->info) +
+                                         " in its place?\nThe old one is kept in mods_replaced.")
+                                            .c_str(),
+                                    install);
+                            } catch (const std::exception& e) {
+                                mods_dialog->say(e.what());
+                                std::cout << "mods: " << e.what() << "\n";
+                            }
                             break;
                         }
                         case ui::ModsDialog::Action::Cancel:

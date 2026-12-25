@@ -29,6 +29,9 @@ public:
     const std::vector<Entry>& entries() const { return entries_; }
     // Ticks or unticks it. A mod whose manifest cannot be used is not ticked.
     void toggle(std::size_t index);
+    // One just installed: in the place of the one of its id, if there is one,
+    // else the last, not ticked. Where it is.
+    std::size_t put(const ModInfo& mod);
     // One place up (-1) or down (1); where it is now.
     std::size_t move(std::size_t index, int by);
 

@@ -3,8 +3,8 @@
 // The mod menu (OpenBL's; docs/MODS.md#menu), in the look of the original's
 // load menu: the installed mods in a list, a tick at each one played, in the
 // order they load; what the selected one says of itself; a name for the set,
-// if it is to have one; Play, which starts the game with them; and
-// Game folder, for another install of the game.
+// if it is to have one; Play, which starts the game with them; Install a
+// mod, from a .zip; and Game folder, for another install of the game.
 
 #include "openbl/formats/localization.hpp"
 #include "openbl/render/ui_renderer.hpp"
@@ -28,8 +28,14 @@ public:
     // The mods can be played, and the set's name can be a folder's.
     bool can_play() const;
 
-    enum class Action { None, Play, Cancel, GameFolder };
+    enum class Action { None, Play, Cancel, GameFolder, Install };
     Action click(float x, float y, bool double_click = false);
+    // Mods just installed go into the list, the first of them selected.
+    void put(const std::vector<vfs::ModInfo>& mods);
+    // Shown over what the selected mod says, until the next click; while
+    // `busy` it stays, and Play and Install wait.
+    void say(std::string message, bool busy = false);
+    bool busy() const { return busy_; }
     void scroll(int rows);
     // Typing goes to the set's name.
     void type(std::string_view text, bool backspace);
@@ -44,7 +50,8 @@ private:
     render::UiRenderer& ui_;
     const formats::Localization& strings_;
     vfs::ModList list_;
-    std::string set_;
+    std::string set_, message_;
+    bool busy_ = false;
     std::size_t selected_ = 0, first_ = 0;
 };
 

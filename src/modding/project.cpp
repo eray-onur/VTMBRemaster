@@ -54,6 +54,13 @@ std::string manifest_text(std::string_view s) {
     return out + "\"";
 }
 
+std::string lower_case(std::string s) {
+    for (char& c : s) {
+        c = c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c;
+    }
+    return s;
+}
+
 bool within(const fs::path& file, const fs::path& dir) {
     std::error_code ec;
     const fs::path rel = fs::weakly_canonical(file, ec).lexically_relative(fs::weakly_canonical(dir, ec));
@@ -397,24 +404,95 @@ ModProject::Saved ModProject::save_script(const std::string& path, const std::st
 
 void ModProject::save_text(const std::string& path, const std::string& text) { write(own(path), text); }
 
+void ModProject::set_manifest(const std::vector<std::pair<std::string, std::string>>& values) const {
+    const fs::path file = mod_.dir / vfs::kModManifest;
+    std::string text = read_file(file).value_or("");
+    for (const auto& [key, value] : values) {
+        const auto doc = formats::parse_keyvalues(text);
+        if (doc.roots.empty() || !doc.roots.front().is_block) {
+            throw std::runtime_error("the mod has no " + std::string(vfs::kModManifest) + " to put its " + key + " in");
+        }
+        const formats::KvNode& root = doc.roots.front();
+        if (const formats::KvNode* n = root.find(key); n && !n->is_block) {
+            if (n->value != value) {
+                text.replace(n->body_begin, n->body_end - n->body_begin, manifest_text(value));
+            }
+        } else if (!value.empty()) {
+            // Behind the id, where a mod made here has them.
+            const formats::KvNode* id = root.find("id");
+            const std::string spaces(key.size() < 11 ? 12 - key.size() : 1, ' ');
+            text.insert(id ? id->body_end : root.body_begin, "\n\t\"" + key + "\"" + spaces + manifest_text(value));
+        }
+    }
+    write(file, text);
+}
+
 void ModProject::need_format(const std::string& format) {
     if (vfs::compare_versions(mod_.format, format) >= 0) {
         return;
     }
-    const fs::path file = mod_.dir / vfs::kModManifest;
-    std::string text = read_file(file).value_or("");
-    const auto doc = formats::parse_keyvalues(text);
-    if (doc.roots.empty() || !doc.roots.front().is_block) {
-        throw std::runtime_error("the mod has no " + std::string(vfs::kModManifest) + " to say it needs mod format " + format);
-    }
-    const formats::KvNode& root = doc.roots.front();
-    if (const formats::KvNode* n = root.find("format")) {
-        text.replace(n->body_begin, n->body_end - n->body_begin, "\"" + format + "\"");
-    } else {
-        text.insert(root.body_begin, "\n\t\"format\"      \"" + format + "\"");
-    }
-    write(file, text);
+    set_manifest({{"format", format}});
     mod_.format = format;
+}
+
+void ModProject::set_details(const Details& d) {
+    const std::string& v = d.version;
+    if (!v.empty() && (v.front() == '.' || v.back() == '.' || v.find("..") != std::string::npos ||
+                       v.find_first_not_of("0123456789.") != std::string::npos)) {
+        throw std::runtime_error("\"" + v + "\" is not a version: use numbers and dots, as 1.2");
+    }
+    set_manifest({{"description", d.description}, {"author", d.author}, {"version", d.version}, {"name", d.name}});
+    const vfs::ModInfo now = vfs::read_mod(mod_.dir);
+    mod_.name = now.name;
+    mod_.version = now.version;
+    mod_.author = now.author;
+    mod_.description = now.description;
+}
+
+std::string package_name(const vfs::ModInfo& mod) {
+    return mod.id + (mod.version.empty() ? "" : "-" + mod.version) + ".zip";
+}
+
+Shared pack_to_share(const fs::path& game_dir, const fs::path& user_mods, const std::string& mod, const fs::path& out) {
+    const vfs::ModOrder order = vfs::resolve_mods(game_dir, user_mods, {mod});
+    if (order.mods.empty()) {
+        throw formats::FormatError("not a mod: " + mod);
+    }
+    const vfs::ModInfo& info = order.mods.back();
+    if (!info.manifest) {
+        throw formats::FormatError(info.id + " has no " + std::string(vfs::kModManifest) + ", as mods made for the original: it is not packed");
+    }
+    std::vector<std::string> below;
+    for (const auto& m : order.mods) {
+        if (&m != &info) {
+            below.push_back(utf8(m.dir));
+        }
+    }
+    const vfs::GameFileSystem base(game_dir, below);
+    Shared done;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(info.dir, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code each;
+        const std::string name = utf8(it->path().lexically_relative(info.dir));
+        const std::string path = formats::normalize_game_path(name);
+        if (!it->is_regular_file(each) || !vfs::is_content_folder(path.substr(0, path.find('/'))) || path.starts_with("patches/") ||
+            !base.exists(path)) {
+            continue;
+        }
+        const auto theirs = base.read(path);
+        if (!theirs || it->file_size(each) != theirs->size()) {
+            continue;
+        }
+        const auto own = read_file(it->path());
+        if (own && std::equal(own->begin(), own->end(), theirs->begin(), theirs->end(),
+                              [](char a, std::byte b) { return static_cast<std::byte>(a) == b; })) {
+            done.copies.push_back(name);
+        }
+    }
+    std::sort(done.copies.begin(), done.copies.end());
+    const bool folder = lower_case(utf8(out.extension())) != ".zip";
+    done.packed = vfs::pack_mod(info.dir, folder ? out / package_name(info) : out, done.copies);
+    return done;
 }
 
 void ModProject::revert(const std::string& path) {

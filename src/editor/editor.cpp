@@ -182,6 +182,8 @@ void Editor::close_mod() {
         checking_.wait(); // It holds the script host, of which there is one.
         checking_ = {};
     }
+    sharing_ = {}; // Waits for it.
+    share_open_ = false;
     drop_documents();
     project_.reset();
     refresh();
@@ -319,6 +321,130 @@ void Editor::update_game() {
     asked_game_ = std::chrono::steady_clock::now();
     game_answered_ = false;
     status_ = "Telling the game...";
+}
+
+void Editor::open_share() {
+    save_all();
+    if (!message_.empty()) {
+        return;
+    }
+    details_ = project_->details();
+    shared_.reset();
+    share_open_ = true;
+}
+
+void Editor::share() {
+    try {
+        const auto now = project_->details();
+        if (details_.name != now.name || details_.version != now.version || details_.author != now.author ||
+            details_.description != now.description) {
+            project_->set_details(details_);
+        }
+        shared_.reset();
+        sharing_ = std::async(std::launch::async, [game = settings_.game_dir, mods = mods_dir(), dir = utf8(project_->info().dir),
+                                                   out = settings_.user_dir / "packed"] { return modding::pack_to_share(game, mods, dir, out); });
+    } catch (const std::exception& e) {
+        fail(e.what());
+    }
+}
+
+void Editor::draw_share() {
+    if (!project_) {
+        share_open_ = false;
+    }
+    if (sharing_.valid() && sharing_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        try {
+            shared_ = sharing_.get();
+            status_ = "Packed " + utf8(shared_->packed.file);
+        } catch (const std::exception& e) {
+            fail(e.what());
+            return;
+        }
+    }
+    if (!begin_dialog("Pack it to share", share_open_)) {
+        return;
+    }
+    const float width = em(30);
+    const auto size_of = [](std::uintmax_t bytes) {
+        char text[32];
+        std::snprintf(text, sizeof(text), bytes < 1000000 ? "%.0f KB" : "%.1f MB",
+                      bytes < 1000000 ? std::ceil(static_cast<double>(bytes) / 1e3) : static_cast<double>(bytes) / 1e6);
+        return std::string(text);
+    };
+    ImGui::PushTextWrapPos(width);
+    if (shared_) {
+        const auto& p = shared_->packed;
+        ImGui::TextColored(kNew, "Packed.");
+        ImGui::TextUnformatted(utf8(p.file).c_str());
+        ImGui::TextColored(kPale, "%zu files, %s, packed into %s.", p.files, size_of(p.bytes).c_str(), size_of(p.packed).c_str());
+        const auto list = [&](const char* what, const std::vector<std::string>& files) {
+            if (files.empty()) {
+                return;
+            }
+            ImGui::TextUnformatted(what);
+            for (std::size_t i = 0; i < files.size() && i < 6; ++i) {
+                ImGui::TextColored(kPale, "  %s", files[i].c_str());
+            }
+            if (files.size() > 6) {
+                ImGui::TextColored(kPale, "  and %zu more", files.size() - 6);
+            }
+        };
+        list("Left out, as they are the same as the game's or those of a mod it needs:", shared_->copies);
+        list("Left out, as they are no part of a mod:", p.left_out);
+        ImGui::Spacing();
+        ImGui::TextUnformatted("Others install it in OpenBL with Mods, Install a mod... in the main menu.");
+        for (const auto& need : project_->info().needs) {
+            ImGui::TextColored(kChanged, "They need %s too, which is not in it.", need.id.c_str());
+        }
+        ImGui::PopTextWrapPos();
+        if (ImGui::Button("Show it", {em(7), 0})) {
+            platform::show_folder(p.file.parent_path());
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Close", {em(7), 0})) {
+            share_open_ = false;
+        }
+        end_dialog(share_open_);
+        return;
+    }
+    const bool packing = sharing_.valid();
+    ImGui::BeginDisabled(packing);
+    ImGui::TextUnformatted("Name");
+    ImGui::SetNextItemWidth(width);
+    ImGui::InputText("##name", &details_.name);
+    ImGui::TextUnformatted("Version");
+    ImGui::SetNextItemWidth(em(8));
+    ImGui::InputText("##version", &details_.version);
+    ImGui::SameLine();
+    ImGui::TextColored(kPale, "Make it higher each time you share it.");
+    ImGui::TextUnformatted("Author");
+    ImGui::SetNextItemWidth(width);
+    ImGui::InputText("##author", &details_.author);
+    ImGui::TextUnformatted("Description");
+    ImGui::InputTextMultiline("##description", &details_.description, {width, em(5)}, ImGuiInputTextFlags_WordWrap);
+    vfs::ModInfo named = project_->info();
+    named.version = details_.version;
+    const auto out = settings_.user_dir / "packed" / modding::package_name(named);
+    std::error_code ec;
+    if (details_.version.find_first_not_of("0123456789.") == std::string::npos && std::filesystem::exists(out, ec)) {
+        ImGui::TextColored(kChanged, "There is a package of this version already: it is packed anew.");
+    }
+    const auto errors = std::count_if(problems_.begin(), problems_.end(), [](const Finding& f) { return f.kind == Finding::Kind::Error; });
+    if (errors > 0) {
+        ImGui::TextColored(kError, "The check has found %d error%s in it: look at them first.", static_cast<int>(errors), errors == 1 ? "" : "s");
+    } else if (checking_.valid()) {
+        ImGui::TextColored(kPale, "The mod is still being checked.");
+    }
+    ImGui::PopTextWrapPos();
+    if (ImGui::Button(packing ? "Packing..." : "Pack it", {em(7), 0})) {
+        share();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", {em(7), 0})) {
+        share_open_ = false;
+    }
+    ImGui::EndDisabled();
+    end_dialog(share_open_);
 }
 
 // The clans a game can be started as: the game's and the mod's own, by the
@@ -499,6 +625,9 @@ void Editor::draw_menu() {
                 platform::show_folder(project_->info().dir);
             }
             want_reading = ImGui::MenuItem("Read its files again", "F6");
+            if (ImGui::MenuItem("Pack it to share...", nullptr, false, project_->editable())) {
+                open_share();
+            }
             ImGui::Separator();
             want_close = ImGui::MenuItem("Close the mod");
             ImGui::EndMenu();
@@ -953,6 +1082,9 @@ void Editor::draw_popups() {
             play_open_ = false;
         }
         end_dialog(play_open_);
+    }
+    if (share_open_) {
+        draw_share();
     }
     if (begin_dialog("Take back", revert_open_)) {
         if (current_) {

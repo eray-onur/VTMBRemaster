@@ -4,10 +4,15 @@
 #include "openbl/vfs/game_filesystem.hpp"
 #include "openbl/vfs/mod_changes.hpp"
 #include "openbl/vfs/mod_list.hpp"
+#include "openbl/vfs/mod_package.hpp"
 #include "openbl/vfs/mods.hpp"
 #include "test_support.hpp"
 
 #include <doctest/doctest.h>
+
+#include <cstdint>
+#include <fstream>
+#include <iterator>
 
 using namespace openbl;
 using namespace openbl::test;
@@ -374,4 +379,176 @@ TEST_CASE("Mods: the format they are made for") {
             CHECK(has(mod.problem, "newer OpenBL"));
         }
     }
+}
+
+namespace {
+
+// A .zip of files stored as they are, as another program could write it.
+std::string plain_zip(const std::vector<std::pair<std::string, std::string>>& files, std::uint32_t wrong_crc = 0) {
+    std::string out, directory;
+    const auto put = [](std::string& s, std::uint32_t v, int n) {
+        for (int i = 0; i < n; ++i) {
+            s += static_cast<char>(v >> (8 * i) & 0xff);
+        }
+    };
+    for (const auto& [name, text] : files) {
+        std::uint32_t crc = 0xffffffff;
+        for (const char c : text) {
+            crc ^= static_cast<unsigned char>(c);
+            for (int i = 0; i < 8; ++i) {
+                crc = crc >> 1 ^ (crc & 1 ? 0xedb88320u : 0);
+            }
+        }
+        crc = ~crc ^ wrong_crc;
+        std::string f;
+        put(f, 20, 2);
+        put(f, 0, 2);
+        put(f, 0, 2);
+        put(f, 0, 4);
+        put(f, crc, 4);
+        put(f, static_cast<std::uint32_t>(text.size()), 4);
+        put(f, static_cast<std::uint32_t>(text.size()), 4);
+        put(f, static_cast<std::uint32_t>(name.size()), 2);
+        put(f, 0, 2);
+        put(directory, 0x02014b50, 4);
+        put(directory, 20, 2);
+        directory += f;
+        put(directory, 0, 4);
+        put(directory, 0, 2);
+        put(directory, 0, 4);
+        put(directory, static_cast<std::uint32_t>(out.size()), 4);
+        directory += name;
+        put(out, 0x04034b50, 4);
+        out += f + name + text;
+    }
+    const auto at = static_cast<std::uint32_t>(out.size());
+    out += directory;
+    put(out, 0x06054b50, 4);
+    put(out, 0, 4);
+    put(out, static_cast<std::uint32_t>(files.size()), 2);
+    put(out, static_cast<std::uint32_t>(files.size()), 2);
+    put(out, static_cast<std::uint32_t>(directory.size()), 4);
+    put(out, at, 4);
+    put(out, 0, 2);
+    return out;
+}
+
+std::string text_of(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+template <class F> std::string why_not(F&& f) {
+    try {
+        f();
+    } catch (const formats::FormatError& e) {
+        return e.what();
+    }
+    return "";
+}
+
+} // namespace
+
+TEST_CASE("Mods: packed in one file and installed from it") {
+    Install in;
+    in.add("work", "\"id\" \"me.mod\" \"name\" \"Mine\" \"version\" \"1.1\"");
+    std::string large;
+    for (int i = 0; i < 300000; ++i) {
+        large += static_cast<char>(i * 7919 >> 5);
+    }
+    write_raw(in.user / "work" / "sound" / "large.wav", bytes(large));
+    write_raw(in.user / "work" / "dlg" / u8"Gr\u00fcn.dlg", bytes("a"));
+    write_raw(in.user / "work" / "vdata" / "empty.txt", bytes(""));
+    write_raw(in.user / "work" / "vdata" / "same.txt", bytes("s"));
+    write_raw(in.user / "work" / ".git" / "config", bytes("x"));
+    write_raw(in.user / "work" / "tool.EXE", bytes("x"));
+    const auto zip = in.tmp.path() / "out" / "a.zip";
+    const auto packed = vfs::pack_mod(in.user / "work", zip, {"vdata/same.txt"});
+    CHECK(packed.files == 4);
+    CHECK(packed.left_out == std::vector<std::string>{".git/", "tool.EXE"});
+    CHECK(packed.packed == std::filesystem::file_size(zip));
+    const std::string first = text_of(zip);
+    vfs::pack_mod(in.user / "work", zip, {"vdata/same.txt"});
+    CHECK(text_of(zip) == first);
+
+    const auto package = vfs::open_mod_package(zip);
+    REQUIRE(package.mods.size() == 1);
+    CHECK(package.mods[0].info.name == "Mine");
+    CHECK(package.mods[0].info.version == "1.1");
+    CHECK(package.mods[0].bytes == packed.bytes);
+    // For someone who has none, and then one who has another version.
+    const auto other = in.tmp.path() / "other";
+    CHECK(vfs::replaced_by(package, in.root, other).empty());
+    auto done = vfs::install_mod_package(package, in.root, other);
+    REQUIRE(done.mods.size() == 1);
+    CHECK(done.kept.empty());
+    CHECK(done.mods[0].id == "me.mod");
+    CHECK(text_of(other / "mods" / "me.mod" / "sound" / "large.wav") == large);
+    CHECK(text_of(other / "mods" / "me.mod" / "dlg" / u8"Gr\u00fcn.dlg") == "a");
+    CHECK(std::filesystem::exists(other / "mods" / "me.mod" / "vdata" / "empty.txt"));
+    write_raw(other / "mods" / "me.mod" / "mine.txt", bytes("changed"));
+    REQUIRE(vfs::replaced_by(package, in.root, other).size() == 1);
+    done = vfs::install_mod_package(package, in.root, other);
+    REQUIRE(done.kept.size() == 1);
+    CHECK(text_of(done.kept[0] / "mine.txt") == "changed");
+    CHECK_FALSE(std::filesystem::exists(other / "mods" / "me.mod" / "mine.txt"));
+    CHECK_FALSE(std::filesystem::exists(other / "installing"));
+
+    // Cut short, and with a byte changed.
+    write_raw(in.tmp.path() / "short.zip", bytes(first.substr(0, first.size() / 2)));
+    CHECK(has(why_not([&] { vfs::open_mod_package(in.tmp.path() / "short.zip"); }), "no .zip"));
+    std::string wrong = first;
+    wrong[wrong.size() / 2] ^= 1;
+    write_raw(in.tmp.path() / "wrong.zip", bytes(wrong));
+    CHECK(has(why_not([&] { vfs::install_mod_package(vfs::open_mod_package(in.tmp.path() / "wrong.zip"), in.root, other); }), "damaged"));
+    CHECK(text_of(other / "mods" / "me.mod" / "sound" / "large.wav") == large); // As it was.
+    CHECK_FALSE(std::filesystem::exists(other / "installing"));
+}
+
+TEST_CASE("Mods: packages as others make them") {
+    Install in;
+    const auto user = in.tmp.path() / "user";
+    const auto zip = in.tmp.path() / "Some Mod 2.zip";
+    const auto put = [&](const std::vector<std::pair<std::string, std::string>>& files, std::uint32_t wrong = 0) {
+        write_raw(zip, bytes(plain_zip(files, wrong)));
+    };
+    const auto folders = [&] {
+        std::string out;
+        for (const auto& m : vfs::open_mod_package(zip).mods) {
+            out += m.info.dir.string() + ":" + std::to_string(m.files) + " ";
+        }
+        return out;
+    };
+    // The mod's folder, deeper and beside a text; its folders at the top; in Vampire; two of them.
+    put({{"readme.txt", "x"}, {"Pack\\Old_Mod\\python\\vdata\\a.py", "x"}, {"Pack\\Old_Mod\\pack100.vpk", "x"}});
+    CHECK(folders() == "Old_Mod:2 ");
+    put({{"python/a.py", "x"}, {"readme.txt", "x"}});
+    CHECK(folders() == "Some Mod 2:2 ");
+    put({{"Vampire/dlg/a.dlg", "x"}});
+    CHECK(folders() == "Some Mod 2:1 ");
+    put({{"one/openbl_mod.txt", "\"Mod\" { \"id\" \"a.one\" }"}, {"one/patches/vdata/x.txt", "x"}, {"two/vdata/x.txt", "x"}});
+    CHECK(folders() == "a.one:2 two:1 ");
+    CHECK(vfs::install_mod_package(vfs::open_mod_package(zip), in.root, user).mods.size() == 2);
+    CHECK(text_of(in.user / "two" / "vdata" / "x.txt") == "x");
+
+    // Out of the folder, or names Windows gives a meaning.
+    for (const char* bad : {"m/python/../../../evil.py", "m/python/C:/evil.py", "m/python//evil.py", "m/python/nul.py", "m/python/a.py. ",
+                            "m/python/a.py:b"}) {
+        put({{"m/vdata/x.txt", "x"}, {bad, "x"}});
+        CHECK_MESSAGE(has(why_not([&] { vfs::open_mod_package(zip); }), "not allowed"), bad);
+    }
+    put({{"readme.txt", "x"}});
+    CHECK(has(why_not([&] { vfs::open_mod_package(zip); }), "no mod"));
+    put({{"m/openbl_mod.txt", "\"Mod\" { \"id\" \"m\" \"format\" \"9.0\" }"}});
+    CHECK(has(why_not([&] { vfs::open_mod_package(zip); }), "newer OpenBL"));
+    put({{"m/vdata/x.txt", "x"}}, 1);
+    CHECK(has(why_not([&] { vfs::install_mod_package(vfs::open_mod_package(zip), in.root, user); }), "damaged"));
+    CHECK_FALSE(std::filesystem::exists(in.user / "m"));
+    write_raw(zip, bytes("Rar!....................................."));
+    CHECK(has(why_not([&] { vfs::open_mod_package(zip); }), "another kind"));
+
+    // One in the game's own folder is never touched.
+    write_raw(in.root / "Old_Mod" / "python" / "a.py", bytes("x"));
+    put({{"Old_Mod/python/a.py", "y"}});
+    CHECK(has(why_not([&] { vfs::install_mod_package(vfs::open_mod_package(zip), in.root, user); }), "game's own folder"));
 }

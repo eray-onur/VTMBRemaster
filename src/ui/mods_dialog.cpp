@@ -30,7 +30,7 @@ constexpr float kButtonsY = 522, kButtonH = 24, kButtonTextX = 6, kButtonBaselin
 struct Button {
     float x, w;
 };
-constexpr Button kUp{20, 110}, kDown{136, 126}, kPlay{286, 136}, kCancel{430, 90}, kGameFolder{550, 220};
+constexpr Button kUp{20, 110}, kDown{136, 126}, kPlay{286, 136}, kCancel{430, 90}, kGameFolder{550, 220}, kInstall{550, 220}; // Install: beside the name.
 constexpr std::size_t kRows = 9;
 
 } // namespace
@@ -39,10 +39,28 @@ void ModsDialog::open(vfs::ModList list, std::string set) {
     list_ = std::move(list);
     set_ = std::move(set);
     selected_ = first_ = 0;
+    if (!busy_) {
+        message_.clear();
+    }
+}
+
+void ModsDialog::put(const std::vector<vfs::ModInfo>& mods) {
+    for (std::size_t i = mods.size(); i-- > 0;) {
+        list_.put(mods[i]);
+    }
+    if (!mods.empty()) {
+        selected_ = list_.put(mods.front());
+        show_selected();
+    }
+}
+
+void ModsDialog::say(std::string message, bool busy) {
+    message_ = std::move(message);
+    busy_ = busy;
 }
 
 bool ModsDialog::can_play() const {
-    return list_.problem().empty() && (set_.empty() || vfs::valid_set_name(set_));
+    return !busy_ && list_.problem().empty() && (set_.empty() || vfs::valid_set_name(set_));
 }
 
 UiRect ModsDialog::rect(float x, float y, float w, float h) const {
@@ -85,6 +103,12 @@ void ModsDialog::type(std::string_view typed, bool backspace) {
 ModsDialog::Action ModsDialog::click(float x, float y, bool double_click) {
     auto in = [&](const UiRect& r) { return inside(rect(r.x, r.y, r.w, r.h), x, y); };
     auto on = [&](const Button& b) { return in({b.x, kButtonsY, b.w, kButtonH}); };
+    if (!busy_) {
+        message_.clear();
+    }
+    if (in({kInstall.x, kName.y, kInstall.w, kButtonH})) {
+        return busy_ ? Action::None : Action::Install;
+    }
     if (on(kPlay)) {
         return can_play() ? Action::Play : Action::None;
     }
@@ -229,6 +253,7 @@ void ModsDialog::draw() {
                 }
             }
         };
+        add(message_, kHighlight);
         if (!list_.problem().empty()) {
             add("These cannot be played: " + list_.problem(), kHighlight);
         }
@@ -272,10 +297,10 @@ void ModsDialog::draw() {
         ui_.text(*row_font, at.x, at.y, set_ + "_", set_.empty() || vfs::valid_set_name(set_) ? kBright : kDim);
     }
 
-    auto button = [&](const Button& b, const std::string& label, bool enabled) {
-        box(ui_, rect(b.x, kButtonsY, b.w, kButtonH));
+    auto button = [&](const Button& b, const std::string& label, bool enabled, float y = kButtonsY) {
+        box(ui_, rect(b.x, y, b.w, kButtonH));
         if (caps) {
-            const UiRect at = rect(b.x + kButtonTextX, kButtonsY + kButtonBaseline, 0, 0);
+            const UiRect at = rect(b.x + kButtonTextX, y + kButtonBaseline, 0, 0);
             ui_.text(*caps, at.x, at.y, label, enabled ? kBright : kDim);
         }
     };
@@ -284,6 +309,7 @@ void ModsDialog::draw() {
     button(kPlay, "Play", can_play());
     button(kCancel, text("GameUI_Cancel", "Cancel"), true);
     button(kGameFolder, "Game folder...", true);
+    button(kInstall, "Install a mod...", !busy_, kName.y);
 }
 
 } // namespace openbl::ui

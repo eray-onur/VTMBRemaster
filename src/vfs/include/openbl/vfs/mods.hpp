@@ -47,6 +47,11 @@ struct ModInfo {
 
 // The mod in a folder. Never throws on a bad manifest: `problem` says.
 ModInfo read_mod(const std::filesystem::path& dir);
+// The same from its manifest's text, into one named by its folder.
+void read_mod_manifest(ModInfo& mod, std::string_view text);
+// One of the game's folders (python, vdata, ...), either case: what makes the
+// folder it is in a mod.
+bool is_content_folder(std::string_view name);
 
 // The mods beside the game's "Vampire" folder (where the original's -game
 // finds them) and in `user_mods` (OpenBL's own, <user folder>/mods), by id.

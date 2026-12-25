@@ -464,3 +464,30 @@ TEST_CASE("Conditions that are not read as they stand are told") {
     CHECK(has(trap("G.x == 1 & G.y == 2"), "never holds"));
     CHECK(has(trap("G.x == 1 | G.y == 2"), "before the first |"));
 }
+
+TEST_CASE("Sharing a mod: its details, and no copies of what is below it") {
+    TempDir tmp;
+    const auto root = tmp.path() / "game", mods = tmp.path() / "mods";
+    write(root / "Vampire" / "vdata" / "a.txt", "the game's");
+    write(root / "Vampire" / "vdata" / "b.txt", "the game's");
+    formats::write_vpk(root / "Vampire" / "pack000.vpk", {});
+    const auto dir = modding::create_mod(mods, {"me.mod", "Mine", "", "", {}});
+    modding::ModProject project(root, mods, "me.mod");
+    project.set_details({"Mine \"too\"", "1.10", "Someone", "What it does"});
+    const auto info = vfs::read_mod(dir);
+    CHECK(info.problem == "");
+    CHECK(info.name == "Mine 'too'");
+    CHECK(info.version == "1.10");
+    CHECK(info.author == "Someone");
+    CHECK(info.description == "What it does");
+    CHECK(project.details().version == "1.10");
+    CHECK_THROWS(project.set_details({"x", "one", "", ""}));
+    CHECK(vfs::read_mod(dir).name == "Mine 'too'");
+
+    write(dir / "vdata" / "a.txt", "the game's");
+    write(dir / "vdata" / "B.txt", "the mod's.");
+    const auto shared = modding::pack_to_share(root, mods, "me.mod", tmp.path() / "out");
+    CHECK(shared.packed.file.filename() == "me.mod-1.10.zip");
+    CHECK(shared.copies == std::vector<std::string>{"vdata/a.txt"});
+    CHECK(shared.packed.files == 2);
+}

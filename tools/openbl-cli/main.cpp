@@ -45,6 +45,7 @@
 #include "openbl/game/session.hpp"
 #include "openbl/modding/mod_check.hpp"
 #include "openbl/modding/mod_patches.hpp"
+#include "openbl/modding/project.hpp"
 #include "openbl/platform/window.hpp"
 #include "openbl/script/python_host.hpp"
 #include "openbl/sim/player.hpp"
@@ -80,6 +81,8 @@ void usage() {
                  "  openbl-cli mods order [game-dir]       the load order of OPENBL_MODS, what they need included\n"
                  "  openbl-cli mods check <mod> [game-dir]   the mistakes in a mod: patches, tables, scripts, dialogue, materials\n"
                  "  openbl-cli mods patch <mod> <out-dir> [game-dir]   the tables and dialogues a mod brings whole, as patches\n"
+                 "  openbl-cli mods pack <mod> <out.zip|out-dir> [game-dir]   a mod in one file to share\n"
+                 "  openbl-cli mods install <mod.zip> [game-dir]   puts the mods in it in OpenBL's mods folder\n"
                  "  openbl-cli mods conflicts [game-dir]   what several of OPENBL_MODS change, whose is used, and patches that fail\n"
                  "  openbl-cli fs stat [game-dir]\n"
                  "  openbl-cli fs list [game-dir] [path-prefix]\n"
@@ -1773,6 +1776,28 @@ int cmd_mods(const std::vector<std::string_view>& args) {
             }
         }
         std::cout << made << " patches written, " << same << " files not needed, " << left << " stay whole\n";
+        return 0;
+    }
+    if (sub == "pack" && args.size() >= 4) {
+        const auto shared = modding::pack_to_share(game_dir_arg(args, 4), user_mods(), std::string(args[2]), fs::path(args[3]));
+        for (const std::string& file : shared.copies) {
+            std::cout << "left out, a copy of the game's: " << file << "\n";
+        }
+        for (const std::string& file : shared.packed.left_out) {
+            std::cout << "left out, no part of a mod: " << file << "\n";
+        }
+        std::cout << shared.packed.file.string() << ": " << shared.packed.files << " files, " << shared.packed.bytes << " bytes packed into "
+                  << shared.packed.packed << "\n";
+        return 0;
+    }
+    if (sub == "install" && args.size() >= 3) {
+        const auto done = vfs::install_mod_package(vfs::open_mod_package(fs::path(args[2])), game_dir_arg(args, 3), user_mods().parent_path());
+        for (const auto& file : done.kept) {
+            std::cout << "the one before is kept in " << file.string() << "\n";
+        }
+        for (const auto& mod : done.mods) {
+            std::cout << "installed " << mod_label(mod) << " in " << mod.dir.string() << "\n";
+        }
         return 0;
     }
     if (sub == "list") {

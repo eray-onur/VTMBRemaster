@@ -74,6 +74,9 @@ private:
     bool unsaved() const;
     void check();
     void play();
+    void open_share();
+    void share();
+    void draw_share();
     void update_game(); // The running game takes what is saved.
     void refresh();
     void fail(const std::string& what);
@@ -119,6 +122,11 @@ private:
     std::string play_clan_ = "Brujah"; // As `--clan` takes it.
     std::vector<modding::Choice> clans_; // For the Play dialog.
     std::vector<std::string> maps_;
+    // Pack to share: what is asked, the packing, and what came of it.
+    bool share_open_ = false;
+    modding::ModProject::Details details_;
+    std::future<modding::Shared> sharing_;
+    std::optional<modding::Shared> shared_;
     vfs::ChangeLine change_line_;
     std::optional<std::chrono::steady_clock::time_point> asked_game_; // Until it is done, or none answered.
     bool game_answered_ = false;

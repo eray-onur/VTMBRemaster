@@ -63,10 +63,12 @@ std::optional<std::string> read_text(const fs::path& file) {
     return text;
 }
 
+constexpr std::string_view kContentFolders[] = {"cfg",     "dlg",    "maps",     "materials", "media", "models", "particles",
+                                                "patches", "python", "resource", "scripts",   "sound", "vdata"};
+
 bool has_content(const fs::path& dir) {
     std::error_code ec;
-    for (const char* folder : {"cfg", "dlg", "maps", "materials", "media", "models", "particles", "patches", "python", "resource",
-                               "scripts", "sound", "vdata"}) {
+    for (const std::string_view folder : kContentFolders) {
         if (fs::is_directory(dir / folder, ec)) {
             return true;
         }
@@ -160,6 +162,18 @@ std::string label(const ModInfo& mod) {
 
 } // namespace
 
+bool is_content_folder(std::string_view name) {
+    return std::find(std::begin(kContentFolders), std::end(kContentFolders), lower(name)) != std::end(kContentFolders);
+}
+
+void read_mod_manifest(ModInfo& mod, std::string_view text) {
+    if (text.starts_with("\xef\xbb\xbf")) {
+        text.remove_prefix(3);
+    }
+    mod.manifest = true;
+    read_manifest(mod, text);
+}
+
 ModInfo read_mod(const fs::path& dir) {
     ModInfo mod;
     mod.dir = dir;
@@ -169,8 +183,7 @@ ModInfo read_mod(const fs::path& dir) {
     add_dlls(mod.native_code, dir / "dlls");
     add_dlls(mod.native_code, dir / "cl_dlls");
     if (const auto text = read_text(dir / kModManifest)) {
-        mod.manifest = true;
-        read_manifest(mod, *text);
+        read_mod_manifest(mod, *text);
     }
     return mod;
 }

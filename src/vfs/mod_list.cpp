@@ -47,6 +47,18 @@ void ModList::toggle(std::size_t index) {
     resolve();
 }
 
+std::size_t ModList::put(const ModInfo& mod) {
+    auto at = std::find_if(entries_.begin(), entries_.end(), [&](const Entry& e) { return e.mod.id == mod.id; });
+    if (at == entries_.end()) {
+        at = entries_.insert(at, Entry{});
+    }
+    at->mod = mod;
+    at->on = at->on && mod.problem.empty();
+    const auto index = static_cast<std::size_t>(at - entries_.begin());
+    resolve();
+    return index;
+}
+
 std::size_t ModList::move(std::size_t index, int by) {
     const auto to = static_cast<std::ptrdiff_t>(index) + by;
     if (index >= entries_.size() || to < 0 || to >= static_cast<std::ptrdiff_t>(entries_.size())) {

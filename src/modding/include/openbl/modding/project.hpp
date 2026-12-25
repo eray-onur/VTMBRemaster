@@ -7,12 +7,14 @@
 #include "openbl/formats/dlg.hpp"
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
+#include "openbl/vfs/mod_package.hpp"
 #include "openbl/vfs/mods.hpp"
 
 #include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace openbl::modding {
@@ -92,6 +94,13 @@ public:
     void save_text(const std::string& path, const std::string& text);
     // Sees that the manifest asks for at least this mod format.
     void need_format(const std::string& format);
+    // What the manifest says of the mod to its players. Throws
+    // std::runtime_error: a version that is none (dotted numbers).
+    struct Details {
+        std::string name, version, author, description;
+    };
+    Details details() const { return {mod_.name, mod_.version, mod_.author, mod_.description}; }
+    void set_details(const Details& details);
     // Takes back all the mod does to a file.
     void revert(const std::string& path);
 
@@ -99,6 +108,7 @@ private:
     std::filesystem::path own(const std::string& path) const;
     std::filesystem::path own_patch(const std::string& path) const;
     void write(const std::filesystem::path& file, const std::string& text) const;
+    void set_manifest(const std::vector<std::pair<std::string, std::string>>& values) const;
 
     std::filesystem::path game_dir_;
     std::vector<std::string> folders_; // The mods', this one last.
@@ -106,5 +116,18 @@ private:
     std::unique_ptr<vfs::GameFileSystem> base_, with_;
     bool editable_ = false;
 };
+
+// Packs a mod to share (docs/MODS.md#sharing-a-mod). Its files that are the
+// same as those below them, copies of the game's, are left out: they do
+// nothing, and are not the mod's to give away.
+struct Shared {
+    vfs::PackedMod packed;
+    std::vector<std::string> copies; // Left out as such.
+};
+// `out`: the .zip, or a folder it gets its name in: the mod's id and version.
+// Throws formats::FormatError.
+Shared pack_to_share(const std::filesystem::path& game_dir, const std::filesystem::path& user_mods, const std::string& mod,
+                     const std::filesystem::path& out);
+std::string package_name(const vfs::ModInfo& mod);
 
 } // namespace openbl::modding

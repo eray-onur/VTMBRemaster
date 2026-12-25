@@ -161,6 +161,24 @@ Code: `formats::diff_keyvalues`, `formats::diff_dlg`, `modding::patches_for_whol
 
 It checks the mod over the game and the mods it needs, and leaves out what is wrong without it too. It does not run the scripts, so a misspelt function is not found, and it does not look into maps or models. Code: `modding::check_mod`.
 
+## Sharing a mod
+
+A mod is shared as a plain `.zip` with its folder in it. The mod editor's *Mod*, *Pack it to share...* makes one ([MOD_EDITOR.md](MOD_EDITOR.md#sharing)), and so does `openbl-cli mods pack <mod> <out.zip or folder>`. Left out, and listed:
+
+- **copies**: files that are the same as the game's, or as those of a mod it needs. They do nothing, and the game's are not the mod's to give away;
+- **what is no part of a mod**: programs and dlls, archives, backups, and hidden files and folders.
+
+A mod needs a manifest to be packed. One package holds up to 4 GB.
+
+<a id="installing"></a>**Installing.** *Install a mod...* in the main menu's Mods takes a `.zip` and puts the mods in it in OpenBL's mods folder, not ticked; `openbl-cli mods install <mod.zip>` does the same. Unpacking the `.zip` into that folder by hand works too.
+
+- It finds the mods wherever they are in the `.zip`: folders with a manifest or with the game's folders in them, so most mods made for the original can be installed too. Those with an installer, and `.rar` or `.7z` archives, have to be unpacked by hand.
+- If you have the mod already, it says both versions and asks. The one before is moved to `mods_replaced/` in the user folder, never deleted. A mod being played, or one in the game's own folder, is not replaced.
+- Everything is unpacked and checked first. If the `.zip` is damaged, made for a later mod format, or has names that lead out of the mod's folder, nothing is installed and it says why.
+- It does not see to what a mod needs: the menu says what is missing when it is ticked.
+
+Code: `vfs::pack_mod`, `vfs::open_mod_package`, `vfs::install_mod_package`, `modding::pack_to_share`.
+
 ## The manifest
 
 `openbl_mod.txt` in the mod's folder, KeyValues as in the game's own files. Only `id` is required.

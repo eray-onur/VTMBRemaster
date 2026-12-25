@@ -40,6 +40,11 @@ std::optional<std::size_t> ask(const std::string& title, const std::string& text
 std::optional<std::filesystem::path> pick_folder(const std::string& title, const std::filesystem::path& start,
                                                  const Window* window = nullptr);
 
+// The same for a file whose name ends in one of `endings` ("zip;7z"), which
+// the picker calls `kind`.
+std::optional<std::filesystem::path> pick_file(const std::string& title, const std::string& kind, const std::string& endings,
+                                               const Window* window = nullptr);
+
 // Starts a program and leaves it running by itself. False if it could not be.
 bool start_program(const std::filesystem::path& program, const std::vector<std::string>& arguments);
 // The folder this program is in.
