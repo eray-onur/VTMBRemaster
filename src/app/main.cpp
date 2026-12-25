@@ -939,6 +939,8 @@ public:
     virtual void holster_command(bool /*dont_unholster*/) {}
     // The zoom's fov let go once nothing zooms, walking or not.
     virtual void settle_zoom(app::Camera&) {}
+    // The same as the map is left, zoomed or not.
+    virtual void end_zoom(app::Camera&) {}
     // The options' field of view (vertical, degrees): the camera's, or the
     // one a zoom lets go back to.
     virtual void set_player_fov(app::Camera& camera, float fov) { camera.fov = fov; }
@@ -995,7 +997,8 @@ public:
         game::ViewModelCycle* wpn_anims = nullptr; // vdebug_wpn_anims_cycle's list, while it is on.
     };
     virtual void set_view_cvars(const ViewCvars&) {}
-    // First or third person; kept over level changes.
+    // First or third person, less what a call, a feeding and the like hold
+    // for a while: kept over level changes.
     virtual bool third_person() const { return false; }
     virtual void set_third_person(bool) {}
     // The options' Auto Renew Disciplines (vdiscipline_allow_renewables).
@@ -1750,7 +1753,17 @@ public:
         }
         return view;
     }
-    bool third_person() const override { return camera_mode_.third_person(); }
+    bool third_person() const override {
+        return feed_view_held_       ? fed_in_third_person_
+               : stealth_view_held_  ? stealth_in_third_person_
+               : grab_view_held_     ? grabbed_in_third_person_
+               : plant_view_held_    ? plant_in_third_person_
+               : vomit_view_held_    ? vomit_in_third_person_
+               : lockpick_view_held_ ? lockpick_in_third_person_
+               : payphone_.active()  ? call_in_third_person_
+               : wolf_view_held_     ? wolf_in_third_person_
+                                     : camera_mode_.third_person();
+    }
     void set_allow_renewables(bool on) override { simulation_->set_allow_renewables(on); }
     // Bump Mapping at once (OpenBL's: the original's takes effect when the
     // game next starts, mat_bumpmap being read then), Shadows, and Combat
@@ -1929,7 +1942,12 @@ public:
         }
     }
     void settle_zoom(app::Camera& camera) override {
-        if (zoom_fov() == 0 && unzoomed_fov_ > 0.0f) {
+        if (zoom_fov() == 0) {
+            end_zoom(camera);
+        }
+    }
+    void end_zoom(app::Camera& camera) override {
+        if (unzoomed_fov_ > 0.0f) {
             camera.fov = unzoomed_fov_;
             camera.degrees_per_pixel = unzoomed_dpp_;
             unzoomed_fov_ = 0.0f;
@@ -14976,10 +14994,30 @@ int run(const Options& given, Display& kept, Run& state) {
             }
             loading.reset();
         };
+        // The view given back to the player as a map is left, whatever had
+        // it: a shot's lens (a conversation's that ends in a level change),
+        // a track's or a scope's would stay on in the next map.
+        auto give_view_back = [&]() {
+            if (shot_camera) {
+                // As at a shot's end, below.
+                camera.fov = player_view.fov;
+                camera.pitch = shot_talk ? 0.0f : player_view.pitch;
+                camera.yaw = player_view.yaw;
+                shot_camera.reset();
+            } else if (track_fov) {
+                camera.fov = *track_fov;
+            }
+            track_fov.reset();
+            if (scene) {
+                scene->end_zoom(camera);
+            }
+            talk_shot_for = sim::kNoEntity;
+            talk_shotless = false;
+        };
         auto end_game = [&]() {
             render_thread.join();
+            give_view_back();
             scene.reset();
-            shot_camera.reset();
             faces.clear();
             face_dispositions.clear();
             resting_faces.clear();
@@ -17402,8 +17440,8 @@ int run(const Options& given, Display& kept, Run& state) {
                 const bool walking = scene->walking();
                 const bool third_person = scene->third_person();
                 render_thread.join();
+                give_view_back();
                 scene.reset();
-                shot_camera.reset();
                 faces.clear();
                 face_dispositions.clear();
                 resting_faces.clear();
