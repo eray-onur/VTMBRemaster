@@ -1,6 +1,7 @@
 #include "openbl/modding/project.hpp"
 
 #include "openbl/formats/dlg.hpp"
+#include "openbl/formats/entity_patch.hpp"
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/kv_patch.hpp"
 #include "openbl/formats/path.hpp"
@@ -163,6 +164,9 @@ std::optional<ModProject::Kind> ModProject::kind_of(std::string_view path) {
     if (path.starts_with("python/") && path.ends_with(".py")) {
         return Kind::Script;
     }
+    if (path.starts_with("maps/") && path.ends_with(".bsp") && path.find('/', 5) == std::string_view::npos) {
+        return Kind::Map;
+    }
     if (path.starts_with("models/") && path.ends_with(".mdl")) {
         return Kind::Model;
     }
@@ -182,7 +186,10 @@ std::optional<ModProject::Kind> ModProject::kind_of(std::string_view path) {
 }
 
 fs::path ModProject::own(const std::string& path) const { return mod_.dir / from_utf8(path); }
-fs::path ModProject::own_patch(const std::string& path) const { return mod_.dir / "patches" / from_utf8(path); }
+fs::path ModProject::own_patch(const std::string& path) const {
+    // A map's is patches/maps/<map>.ent, the others' are named as their files.
+    return kind_of(path) == Kind::Map ? mod_.dir / from_utf8(patch_path(path)) : mod_.dir / "patches" / from_utf8(path);
+}
 
 std::vector<ModProject::File> ModProject::files() const {
     // The mod's own as they are on the disk now, with what was saved since it
@@ -194,7 +201,13 @@ std::vector<ModProject::File> ModProject::files() const {
         if (it->is_regular_file(unreadable)) {
             constexpr std::string_view kPatches = "patches/";
             const std::string path = formats::normalize_game_path(utf8(it->path().lexically_relative(mod_.dir)));
-            path.starts_with(kPatches) ? patched.insert(path.substr(kPatches.size())) : loose.insert(path);
+            if (!path.starts_with(kPatches)) {
+                loose.insert(path);
+            } else if (path.starts_with("patches/maps/") && path.ends_with(".ent")) {
+                patched.insert(path.substr(kPatches.size(), path.size() - kPatches.size() - 4) + ".bsp");
+            } else {
+                patched.insert(path.substr(kPatches.size()));
+            }
         }
     }
     std::map<fs::path, bool> packs; // Whether each is the mod's.
@@ -399,6 +412,36 @@ ModProject::Saved ModProject::save_script(const std::string& path, const std::st
         return {State::Game, {}};
     }
     write(own_patch(path), text);
+    return {State::Patched, {}};
+}
+
+std::optional<ModProject::MapBelow> ModProject::map_below(const std::string& path) const {
+    const State s = state(path);
+    if (s == State::Whole || s == State::New) {
+        auto bytes = read(path);
+        return bytes ? std::optional(MapBelow{std::move(*bytes), true}) : std::nullopt;
+    }
+    auto bytes = base_->read(path);
+    return bytes ? std::optional(MapBelow{std::move(*bytes), false}) : std::nullopt;
+}
+
+ModProject::Saved ModProject::save_map(const std::string& path, const std::string& patch, const std::string& text) {
+    const State now = state(path);
+    if (now == State::Whole || now == State::New) {
+        auto bytes = read(path);
+        if (!bytes) {
+            throw std::runtime_error("cannot read " + path);
+        }
+        const std::vector<std::byte> made = formats::with_bsp_entity_text(std::move(*bytes), text);
+        write(own(path), std::string(reinterpret_cast<const char*>(made.data()), made.size()));
+        return {now, {}};
+    }
+    if (patch.empty()) {
+        revert(path);
+        return {State::Game, {}};
+    }
+    write(own_patch(path), patch);
+    need_format("1.3");
     return {State::Patched, {}};
 }
 

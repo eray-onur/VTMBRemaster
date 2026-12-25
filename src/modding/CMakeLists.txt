@@ -2,6 +2,7 @@
 # whole files into patches. For openbl-cli and the mod editor.
 add_library(openbl_modding
     dialogue.cpp
+    map_edit.cpp
     mod_check.cpp
     mod_patches.cpp
     project.cpp

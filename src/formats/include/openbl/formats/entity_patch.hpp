@@ -86,6 +86,19 @@ struct EntityDiff {
 };
 EntityDiff diff_entities(std::string_view from, std::string_view to);
 
+// A patch's blocks, for one who knows which entity became which (the mod
+// editor; diff_entities finds that out by likeness).
+// The block that makes `now` of `was`, the entity at `place`: its number in
+// the map's list, or "<mod>/<name>" for one a mod added. `now` null or
+// empty: it is removed. Empty if nothing differs.
+std::string entity_patch_block(std::string_view place, const BspEntityPairs& was, const BspEntityPairs* now);
+// The block of a new entity called `name`.
+std::string new_entity_block(std::string_view name, const BspEntityPairs& pairs);
+// Whether a new entity can be called so: letters, digits, '_' and '-'.
+bool entity_name_fits(std::string_view name);
+// A list of entities as a map has it; empty ones are left out.
+std::string entity_list_text(const std::vector<BspEntityPairs>& entities);
+
 // A map file's entity text, and the file with another in its place. Throw
 // FormatError if it is no map.
 std::string_view bsp_entity_text(std::span<const std::byte> bsp);

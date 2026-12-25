@@ -3,6 +3,7 @@
 // The mod editor's windows (docs/MOD_EDITOR.md).
 
 #include "dialogue_view.hpp"
+#include "map_view.hpp"
 #include "openbl/modding/mod_check.hpp"
 #include "openbl/modding/project.hpp"
 #include "openbl/vfs/mod_changes.hpp"
@@ -49,11 +50,12 @@ private:
         modding::ModProject::File file;
         std::unique_ptr<TableView> table; // A table.
         std::unique_ptr<DialogueView> dialogue;
+        std::unique_ptr<MapView> map;
         std::unique_ptr<Preview> preview; // Only looked at.
         std::string base, text, saved;    // A script: what is below it, the mod's part.
         std::string note;
         bool open = true, bring_up = true;
-        bool changed() const { return table ? table->changed() : dialogue ? dialogue->changed() : text != saved; }
+        bool changed() const { return table ? table->changed() : dialogue ? dialogue->changed() : map ? map->changed() : text != saved; }
     };
 
     void draw_start();

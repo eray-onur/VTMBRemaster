@@ -12,7 +12,7 @@ target_compile_definitions(openbl_imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
 target_link_libraries(openbl_imgui PRIVATE SDL3::SDL3-static)
 
 add_executable(VTMBModEditor main.cpp
-    dialogue_view.cpp voice_player.cpp new_things.cpp editor.cpp imgui_renderer.cpp input_script.cpp preview.cpp table_view.cpp)
+    dialogue_view.cpp voice_player.cpp new_things.cpp editor.cpp imgui_renderer.cpp input_script.cpp map_view.cpp preview.cpp table_view.cpp)
 target_link_libraries(VTMBModEditor PRIVATE openbl_imgui openbl::modding openbl::audio openbl::game openbl::render openbl::formats openbl::vfs openbl::rhi openbl::platform SDL3::SDL3-static openbl_glm openbl_options)
 openbl_add_shader(VTMBModEditor ${PROJECT_SOURCE_DIR}/shaders/imgui.hlsl vert vs_main openbl_imgui_vs)
 openbl_add_shader(VTMBModEditor ${PROJECT_SOURCE_DIR}/shaders/imgui.hlsl frag ps_main openbl_imgui_ps)

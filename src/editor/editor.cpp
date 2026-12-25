@@ -105,6 +105,11 @@ void Editor::read_again() {
     device_.wait_idle();
     current_ = nullptr;
     std::erase_if(documents_, [](const auto& d) { return d->preview != nullptr; });
+    for (const auto& d : documents_) {
+        if (d->map) {
+            d->map->drop_scene(); // Drawn from the files as they were.
+        }
+    }
     leaving_.clear();
     stage_.set_project(nullptr);
     project_->read_again();
@@ -125,6 +130,8 @@ void Editor::read_again() {
 void Editor::render(rhi::CommandList& commands) {
     if (current_ && current_->preview) {
         current_->preview->render(commands);
+    } else if (current_ && current_->map) {
+        current_->map->render(commands);
     }
 }
 
@@ -219,6 +226,10 @@ void Editor::load(Document& d) {
         d.preview = make_preview(stage_, d.file.kind, d.file.path);
         return;
     }
+    if (d.file.kind == Kind::Map) {
+        d.map = std::make_unique<MapView>(stage_, d.file.path, project_->editable());
+        return;
+    }
     if (d.file.state == State::Game && !project_->base_text(d.file.path)) {
         d.file.state = State::New; // Not saved yet.
     }
@@ -265,6 +276,9 @@ void Editor::save(Document& d) {
         } else if (d.dialogue) {
             s = project_->save_dialogue(d.file.path, d.dialogue->lines());
             d.dialogue->saved();
+        } else if (d.map) {
+            s = project_->save_map(d.file.path, d.map->edit().patch(), d.map->edit().text());
+            d.map->saved();
         } else {
             s = project_->save_script(d.file.path, formats::utf8_to_cp1252(d.text));
             d.saved = d.text;
@@ -676,12 +690,12 @@ void Editor::draw_menu() {
     if (ImGui::Shortcut(ImGuiKey_F5, ImGuiInputFlags_RouteGlobal)) {
         play_open_ = true;
     }
-    if (current_ && (current_->table || current_->dialogue) && project_->editable() && !ImGui::GetIO().WantTextInput) {
+    if (current_ && (current_->table || current_->dialogue || current_->map) && project_->editable() && !ImGui::GetIO().WantTextInput) {
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, ImGuiInputFlags_RouteGlobal)) {
-            current_->table ? current_->table->undo() : current_->dialogue->undo();
+            current_->table ? current_->table->undo() : current_->dialogue ? current_->dialogue->undo() : current_->map->undo();
         }
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, ImGuiInputFlags_RouteGlobal)) {
-            current_->table ? current_->table->redo() : current_->dialogue->redo();
+            current_->table ? current_->table->redo() : current_->dialogue ? current_->dialogue->redo() : current_->map->redo();
         }
     }
     if (want_update || ImGui::Shortcut(ImGuiKey_F7, ImGuiInputFlags_RouteGlobal)) {
@@ -748,7 +762,7 @@ void Editor::draw_files() {
     ImGui::InputTextWithHint("##files", "Find a file", &file_search_);
     ImGui::SetNextItemWidth(em(11));
     ImGui::Combo("##kind", &kind_,
-                 "Files to edit\0Tables\0Dialogues\0Scripts\0Models\0Materials\0Textures\0Particles\0Sounds\0All files\0", 10);
+                 "Files to edit\0Tables\0Dialogues\0Scripts\0Maps\0Models\0Materials\0Textures\0Particles\0Sounds\0All files\0", 11);
     ImGui::SameLine();
     ImGui::Checkbox("This mod's", &only_mine_);
     ImGui::Separator();
@@ -873,6 +887,10 @@ void Editor::draw_document(Document& d) {
         wanted_ = d.table->take_wanted();
         return;
     }
+    if (d.map) {
+        d.map->draw();
+        return;
+    }
     if (d.dialogue) {
         d.dialogue->draw(problems_);
         if (const std::string why = d.dialogue->take_problem(); !why.empty()) {
@@ -923,6 +941,9 @@ void Editor::draw_problems() {
             ImGui::PushStyleColor(ImGuiCol_Text, f.kind == Finding::Kind::Error ? kError : f.kind == Finding::Kind::Warning ? kChanged : kPale);
             if (ImGui::Selectable((text + "##" + std::to_string(i)).c_str())) {
                 open = f.path.starts_with("patches/") ? f.path.substr(8) : f.path;
+                if (open.starts_with("maps/") && open.ends_with(".ent")) {
+                    open.replace(open.size() - 3, 3, "bsp"); // A map's patch.
+                }
                 entry = f.entry;
             }
             ImGui::PopStyleColor();

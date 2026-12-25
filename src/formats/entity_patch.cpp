@@ -333,6 +333,122 @@ int likeness(const BspEntityPairs& a, const BspEntityPairs& b) {
 
 } // namespace
 
+namespace {
+
+// Without the pairs that have no key: they do nothing in the game, and no
+// patch can name them.
+BspEntityPairs keyed_only(const BspEntityPairs& pairs) {
+    BspEntityPairs out = pairs;
+    std::erase_if(out, [](const auto& p) { return p.first.empty(); });
+    return out;
+}
+
+} // namespace
+
+std::string entity_patch_block(std::string_view place, const BspEntityPairs& before, const BspEntityPairs* after) {
+    const BspEntityPairs was = keyed_only(before);
+    const BspEntityPairs now = after ? keyed_only(*after) : BspEntityPairs{};
+    if (was.empty() || (!now.empty() && canonical(was) == canonical(now))) {
+        return {};
+    }
+    std::string block = "{\n";
+    write_pair(block, "#", std::string(place));
+    // What it has, by which it is known where the list is another's; one a
+    // mod added is known by its name alone.
+    if (place.find_first_not_of("0123456789") == std::string_view::npos) {
+        for (const char* key : {"classname", "targetname", "origin"}) {
+            if (const auto v = value_of(was, key); !v.empty()) {
+                write_pair(block, std::string("?") + key, v);
+            }
+        }
+        if (value_of(was, "origin").empty() && !value_of(was, "model").empty()) {
+            write_pair(block, "?model", value_of(was, "model"));
+        }
+    }
+    if (now.empty()) {
+        write_pair(block, "-", "");
+        return block + "}\n";
+    }
+    const Keyed old_keys = keyed(was), new_keys = keyed(now);
+    // The keys as the new one writes them.
+    std::map<std::string, std::string> written;
+    for (const auto& [key, value] : now) {
+        written.emplace(lower(key), key);
+    }
+    for (const auto& [key, values] : old_keys) {
+        if (!new_keys.contains(key)) {
+            write_pair(block, "-" + key, "");
+        }
+    }
+    for (const auto& [key, values] : new_keys) {
+        const auto old = old_keys.find(key);
+        const std::string& name = written[key];
+        if (old != old_keys.end() && old->second == values) {
+            continue;
+        }
+        if (values.size() == 1 && (old == old_keys.end() || old->second.size() == 1)) {
+            write_pair(block, name, values[0]);
+            continue;
+        }
+        if (old == old_keys.end()) {
+            for (const std::string& v : values) {
+                write_pair(block, "+" + name, v);
+            }
+            continue;
+        }
+        // Some taken out and some added behind the rest, if that makes
+        // it; else all of them anew.
+        std::vector<std::string> gone, kept = old->second;
+        for (const std::string& v : old->second) {
+            const auto count = [&](const std::vector<std::string>& in) { return std::count(in.begin(), in.end(), v); };
+            if (count(values) < count(old->second) && count(gone) == 0) {
+                gone.push_back(v);
+            }
+        }
+        for (const std::string& v : gone) {
+            std::erase(kept, v);
+        }
+        const bool simple = std::none_of(gone.begin(), gone.end(), [&](const std::string& v) {
+                                return v.empty() || std::count(values.begin(), values.end(), v) > 0;
+                            }) &&
+                            kept.size() <= values.size() && std::equal(kept.begin(), kept.end(), values.begin());
+        if (simple) {
+            for (const std::string& v : gone) {
+                write_pair(block, "-" + name, v);
+            }
+        } else {
+            write_pair(block, "-" + name, "");
+        }
+        for (std::size_t k = simple ? kept.size() : 0; k < values.size(); ++k) {
+            write_pair(block, "+" + name, values[k]);
+        }
+    }
+    return block + "}\n";
+}
+
+std::string entity_list_text(const std::vector<BspEntityPairs>& entities) {
+    std::string out;
+    for (const BspEntityPairs& e : entities) {
+        if (!e.empty()) {
+            out += block_text(e) + "\n";
+        }
+    }
+    return out;
+}
+
+bool entity_name_fits(std::string_view name) { return name_fits(name); }
+
+std::string new_entity_block(std::string_view name, const BspEntityPairs& pairs) {
+    std::string block = "{\n";
+    write_pair(block, "+", std::string(name));
+    for (const auto& [key, value] : pairs) {
+        if (!key.empty() && !iequals(key, kEntityIdKey)) {
+            write_pair(block, key, value);
+        }
+    }
+    return block + "}\n";
+}
+
 EntityDiff diff_entities(std::string_view from, std::string_view to) {
     EntityDiff out;
     std::vector<BspEntityPairs> a, b;
@@ -414,93 +530,19 @@ EntityDiff diff_entities(std::string_view from, std::string_view to) {
     }
 
     for (std::size_t i = 0; i < a.size(); ++i) {
-        if (a[i].empty() || (to_b[i] != kNone && (i == 0 ? canonical(a[0]) == canonical(b[0]) : texts_b[to_b[i]] == canonical(a[i])))) {
+        if (a[i].empty()) {
             continue;
         }
-        std::string block = "{\n";
-        write_pair(block, "#", std::to_string(i));
-        for (const char* key : {"classname", "targetname", "origin"}) {
-            if (const auto v = value_of(a[i], key); !v.empty()) {
-                write_pair(block, std::string("?") + key, v);
-            }
+        const std::string block = entity_patch_block(std::to_string(i), a[i], to_b[i] == kNone ? nullptr : &b[to_b[i]]);
+        if (!block.empty()) {
+            ++(to_b[i] == kNone ? out.removed : out.changed);
+            out.patch += block;
         }
-        if (value_of(a[i], "origin").empty() && !value_of(a[i], "model").empty()) {
-            write_pair(block, "?model", value_of(a[i], "model"));
-        }
-        if (to_b[i] == kNone) {
-            write_pair(block, "-", "");
-            ++out.removed;
-        } else {
-            const Keyed was = keyed(a[i]), now = keyed(b[to_b[i]]);
-            // The keys as the new one writes them.
-            std::map<std::string, std::string> written;
-            for (const auto& [key, value] : b[to_b[i]]) {
-                written.emplace(lower(key), key);
-            }
-            for (const auto& [key, values] : was) {
-                if (!now.contains(key)) {
-                    write_pair(block, "-" + key, "");
-                }
-            }
-            for (const auto& [key, values] : now) {
-                const auto old = was.find(key);
-                const std::string& name = written[key];
-                if (old != was.end() && old->second == values) {
-                    continue;
-                }
-                if (values.size() == 1 && (old == was.end() || old->second.size() == 1)) {
-                    write_pair(block, name, values[0]);
-                    continue;
-                }
-                if (old == was.end()) {
-                    for (const std::string& v : values) {
-                        write_pair(block, "+" + name, v);
-                    }
-                    continue;
-                }
-                // Some taken out and some added behind the rest, if that makes
-                // it; else all of them anew.
-                std::vector<std::string> gone, kept = old->second;
-                for (const std::string& v : old->second) {
-                    const auto count = [&](const std::vector<std::string>& in) { return std::count(in.begin(), in.end(), v); };
-                    if (count(values) < count(old->second) && count(gone) == 0) {
-                        gone.push_back(v);
-                    }
-                }
-                for (const std::string& v : gone) {
-                    std::erase(kept, v);
-                }
-                const bool simple = std::none_of(gone.begin(), gone.end(), [&](const std::string& v) {
-                                        return v.empty() || std::count(values.begin(), values.end(), v) > 0;
-                                    }) &&
-                                    kept.size() <= values.size() && std::equal(kept.begin(), kept.end(), values.begin());
-                if (simple) {
-                    for (const std::string& v : gone) {
-                        write_pair(block, "-" + name, v);
-                    }
-                } else {
-                    write_pair(block, "-" + name, "");
-                }
-                for (std::size_t k = simple ? kept.size() : 0; k < values.size(); ++k) {
-                    write_pair(block, "+" + name, values[k]);
-                }
-            }
-            ++out.changed;
-        }
-        out.patch += block + "}\n";
     }
     for (std::size_t j = 0; j < b.size(); ++j) {
-        if (used[j] || b[j].empty()) {
-            continue;
+        if (!used[j] && !b[j].empty()) {
+            out.patch += new_entity_block("a" + std::to_string(++out.added), b[j]);
         }
-        std::string block = "{\n";
-        write_pair(block, "+", "a" + std::to_string(++out.added));
-        for (const auto& [key, value] : b[j]) {
-            if (!iequals(key, kEntityIdKey)) {
-                write_pair(block, key, value);
-            }
-        }
-        out.patch += block + "}\n";
     }
     if (out.patch.empty()) {
         return out;
@@ -565,7 +607,19 @@ std::string_view bsp_entity_text(std::span<const std::byte> bsp) {
 
 std::vector<std::byte> with_bsp_entity_text(std::vector<std::byte> bsp, std::string_view text) {
     check_map(bsp);
-    // Behind all the rest, which stays where it is.
+    // Behind all the rest, which stays where it is. One put there before is
+    // cut off first, so that a map saved often does not grow.
+    if (const std::size_t at = u32_at(bsp, kLumpHeader), size = u32_at(bsp, kLumpHeader + 4);
+        at >= kLumpHeader + 64 * 16 && at <= bsp.size() && size <= bsp.size() - at && at + size == bsp.size()) {
+        bool last = true;
+        for (std::size_t lump = 1; lump < 64 && last; ++lump) {
+            const std::size_t other = u32_at(bsp, kLumpHeader + lump * 16), other_size = u32_at(bsp, kLumpHeader + lump * 16 + 4);
+            last = other_size == 0 || other + other_size <= at;
+        }
+        if (last) {
+            bsp.resize(at);
+        }
+    }
     bsp.resize((bsp.size() + 3) / 4 * 4, std::byte{0});
     const auto offset = static_cast<std::uint32_t>(bsp.size()), length = static_cast<std::uint32_t>(text.size() + 1);
     const auto* bytes = reinterpret_cast<const std::byte*>(text.data());

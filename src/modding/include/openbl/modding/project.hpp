@@ -39,9 +39,9 @@ public:
     // are: OpenBL never writes there. A new mod that needs it can change it.
     bool editable() const { return editable_; }
 
-    // The first three are changed in the editor, the rest shown.
-    enum class Kind { Table, Dialogue, Script, Model, Material, Texture, Particle, Sound };
-    static bool edited(Kind kind) { return kind <= Kind::Script; }
+    // The first four are changed in the editor, the rest shown.
+    enum class Kind { Table, Dialogue, Script, Map, Model, Material, Texture, Particle, Sound };
+    static bool edited(Kind kind) { return kind <= Kind::Map; }
     // Nullopt: not a file the editor knows.
     static std::optional<Kind> kind_of(std::string_view path);
 
@@ -90,6 +90,17 @@ public:
     Saved save_dialogue(const std::string& path, const std::vector<formats::DlgLine>& lines);
     // Writes a script: the patch of one below it, or the mod's own.
     Saved save_script(const std::string& path, const std::string& text);
+    // A map as it is below the mod, or the mod's own if it has it whole
+    // (`whole`); nullopt if there is none.
+    struct MapBelow {
+        std::vector<std::byte> bytes;
+        bool whole = false;
+    };
+    std::optional<MapBelow> map_below(const std::string& path) const;
+    // Writes what the mod does to a map's entities: `patch` (MapEdit::patch)
+    // as patches/maps/<map>.ent, or nothing left of the mod's if it is
+    // empty; `text` (MapEdit::text) into the mod's own map if it has it whole.
+    Saved save_map(const std::string& path, const std::string& patch, const std::string& text);
     // Writes a file that is no table, dialogue or script, as cfg/autoexec.cfg.
     void save_text(const std::string& path, const std::string& text);
     // Sees that the manifest asks for at least this mod format.

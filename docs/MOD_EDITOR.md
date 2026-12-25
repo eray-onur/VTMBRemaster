@@ -2,7 +2,7 @@
 
 `VTMBModEditor` makes and changes [mods](MODS.md) without writing patches by hand. It is a program of its own, beside the game's (`VTMBRemastered`), and is OpenBL's: the original has none. It finds the game as the game's program does, and keeps your mods where the game looks for them (`mods` in your user folder).
 
-It does tables, dialogues, scripts, new things from templates, previews, playing the mod and packing it to share for now. Maps are on the [roadmap](ROADMAP.md).
+It does tables, dialogues, scripts, the entities of maps, new things from templates, previews, playing the mod and packing it to share for now. A map's walls, floors and lighting are on the [roadmap](ROADMAP.md).
 
 ## Making a mod
 
@@ -57,6 +57,30 @@ How the game reads a dialogue ([formats/dialogue.md](formats/dialogue.md)) sets 
 
 *Table, dialogue or script...* makes an empty file, or one that adds to the game's.
 
+## Maps
+
+Choose *Maps* above the list of files and open one. It is drawn as the game draws it, by the game's own renderer, with its sky. On the left are its entities, on the right the keys of the one chosen. What is saved is the mod's [patch of the map](MODS.md#maps): the entities it changes, removes and adds, not a copy of the map.
+
+**Looking round.** Hold the right button in the view to look round; with it held, W A S D move, Q and E go down and up, and Shift makes it faster. The wheel moves ahead, the middle button sideways. Double click an entity in the list to go to it. *Show* chooses the kinds of entity shown and picked, how far away markers are drawn, and *Fully lit* for dark places. Triggers are off at first.
+
+**What is shown.** Models and brush entities are drawn as they are. Entities without a shape (lights, sounds, logic, nodes) have a small square, coloured by kind and left out behind walls; triggers have a box of lines. Characters stand in their models' first pose. Entities that start hidden in the game are shown. The 3D skybox, sprites, particles, ropes and fog are not drawn.
+
+**Choosing.** Click an entity in the view or in the list. Another click at the same place chooses the one behind. The one chosen has a yellow box, and pink lines lead to the entities its outputs name.
+
+**Moving.** Drag one of the three arrows to move it along that axis, or the square to move it over the floor. It stops at the steps of *Grid*. *Place* and *Angles* on the right take numbers and can be dragged; *Onto the floor* stands it on what is under it. A right click in the view offers *Put the chosen one here*.
+
+**Changing.** Each key has its value beside it. A key the mod changed is amber, and says the game's value when pointed at; one it removed is listed in red. The world's `skyname` offers the skies there are. Outputs are listed apart, each as whom it tells, what, with what value, after how many seconds, how often and a script.
+
+**Adding and removing.** *New entity...* and the right click's *New entity here...* ask for a class. One the map has already is made like the first of them, without its name and outputs; any other class starts with its class and place alone. *Copy* and *A copy of the chosen one here* make another like the one chosen. A brush entity cannot be copied: its shape is part of the map as it was built. *Remove* takes an entity out; it stays in the list in red, and *Bring it back* undoes that. *As in the game* undoes all the mod does to one.
+
+**New entities' names.** Each new entity has a name in the patch, made from its class (`prop_dynamic_1`). [Saves know it by that name](formats/openbl_saves.md#maps-that-changed), so it is kept when the map is saved again, and the name of one removed is not given to another. It can be changed, best before the mod is played.
+
+**Nodes.** *Node links* draws the map's node graph: blue links a person walks, orange ones are jumped, grey ones are other creatures'. When the mod adds, moves or removes nodes, the game [makes the graph again](MODS.md#maps) as it loads the map; *Make the graph* shows that graph here and counts what changed.
+
+**A map of the mod's own**, whole in its folder, is changed in the file itself: its entities are written into it.
+
+Not done here yet: walls, floors, static props, lighting and new maps; turning with a handle; choosing several at once; a list of every class the game knows and of each class's keys.
+
 ## Previews
 
 Choose *Models*, *Materials*, *Textures*, *Particles* or *Sounds* above the list of files. They are shown as the game's own renderer has them, but not changed here: make them with other programs, put them in the mod's folder, then *Mod*, *Read its files again* (F6). Beside each file's name is the archive it comes from, and links lead to the files it uses. Red ones are missing; some of the game's are.
@@ -71,7 +95,7 @@ The floor's lines are 16 units apart at most distances; a person is about 72 uni
 
 ## What is saved
 
-Only the changes, as a [patch](MODS.md#patches), so that the mod still fits other mods that change the same table. A table put back as it was leaves no file. A whole file is written if:
+Only the changes, as a [patch](MODS.md#patches), so that the mod still fits other mods that change the same table or map. A table put back as it was leaves no file. A whole file is written if:
 
 - the mod already has its own whole copy;
 - there is no such file without the mod;
@@ -102,7 +126,7 @@ The mod is [checked](MODS.md#checking-a-mod) when it opens and after each save. 
 | Key | |
 |---|---|
 | Ctrl+S | saves the file shown |
-| Ctrl+Z, Ctrl+Y | undo and redo in a table or a dialogue |
+| Ctrl+Z, Ctrl+Y | undo and redo in a table, a dialogue or a map |
 | F5 | Play |
 | F7 | saves everything and updates the running game |
 | F6 | reads the mod's files again |
@@ -121,4 +145,4 @@ The mod is [checked](MODS.md#checking-a-mod) when it opens and after each save. 
 
 ## Code
 
-`src/editor` is the program: `editor.cpp` the windows, `table_view.cpp` the table, `dialogue_view.cpp` the dialogue, `voice_player.cpp` the sounds, `preview.cpp` the previews, `new_things.cpp` the dialogs of *New*, `imgui_renderer.cpp` Dear ImGui drawn through the RHI (`shaders/imgui.hlsl`). What it does to a mod's files is in `src/modding` (`project.hpp`, `dialogue.hpp`, `templates.hpp`), which has no window and is tested in `tests/test_modding.cpp`.
+`src/editor` is the program: `editor.cpp` the windows, `table_view.cpp` the table, `dialogue_view.cpp` the dialogue, `voice_player.cpp` the sounds, `map_view.cpp` the maps, `preview.cpp` the previews, `new_things.cpp` the dialogs of *New*, `imgui_renderer.cpp` Dear ImGui drawn through the RHI (`shaders/imgui.hlsl`). What it does to a mod's files is in `src/modding` (`project.hpp`, `dialogue.hpp`, `map_edit.hpp`, `templates.hpp`), which has no window and is tested in `tests/test_modding.cpp` and `tests/test_map_edit.cpp`.
