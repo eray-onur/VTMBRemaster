@@ -544,6 +544,14 @@ A shop's and a loot window's opening sends `inven_holster dontunholster` (`clien
 
 So a window opened with a gun in hand puts it away and gives it back unzoomed. One opened with the empty hands leaves them. A shop opened from a conversation finds the hands empty already, and the conversation's end brings the weapon back. *OpenBL's:* the busy test counts what OpenBL has of these: a lock, a sign or a bomb site in use, a camera override, and the controller NPC (its `Classify`, `0x103a4890`, gives 2, so it always counts). A script's hold, the windows (whose closing may reach the server before or after the window's flag is cleared) and the game rules' states are left out.
 
+#### Holstering
+
+**holster** (H in `default.cfg`) sends `inven_holster`: H puts the weapon in hand away, and H again takes it back. Z with a melee weapon runs it too, so H brings that weapon back as well.
+
+`SelectLastItem` (`0x10170b50`) does nothing when the player has no last weapon, as in a new game. *OpenBL's:* H then takes out the melee weapon chosen, the fists at first; so it does when the last weapon is no longer carried.
+
+What is in hand stays there through level changes and saves. The original's saves keep it in the player's `m_hActiveWeapon`, `m_hLastWeapon` and `m_hLastMeleeWeapon`, which OpenBL reads. Its own keep it in the character's `hands` ([openbl_saves.md](../formats/openbl_saves.md)). A weapon that a conversation, a ladder or something carried has put away for the moment counts as in hand. Code: `sim::Character::Hands`, the program's `keep_hands` and `take_up_hands`.
+
 Code: the program's `drop_zoom`, `settle_zoom` (the fov let go walking or not), `holster_command`, `busy`, `talk_began` and `talk_ended`; the physics hand's and the `Holster` input's in its `walk` (`sim::Player::take_holster_request`).
 
 **The sway.** While the gun is in hand, two phases turn (`0x10236130`), one for pitch and one for yaw. Each turns at a speed picked at random from the item's `ZoomSwayDeltaMagnitudeMin` to `Max`, in radians a second (defaults 0.6 and 3). The speed lasts for a stretch picked from `ZoomSwayTimerMin` to `Max` seconds (0.5 and 2), easing from the last speed to the new one over the stretch (`0x10235bf0`). Zoomed, the view's punch is held at least at sin(phase) × 6 (1 − t) degrees, t being the weapon feat's value over 10 (at most 1). A novice's scope wanders up to 6 degrees; at 10 it holds still. The kick still throws the view past it. `client.dll` reads the same keys but never uses them. Code: `sim::ScopeSway`, `sim::ViewPunch::at_least`. Tests: "Zoom: the scoped guns' ranges, and the sway by the weapon feat" in `tests/test_ranged.cpp`.

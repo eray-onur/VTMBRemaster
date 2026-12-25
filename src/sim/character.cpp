@@ -738,18 +738,21 @@ void Character::save_state(formats::KvNode& out) const {
     for (const auto& [weapon, mode] : fire_modes) {
         formats::add_number(fm, weapon, mode);
     }
-    formats::KvNode& hd = formats::add_block(out, "hands");
-    const auto held = [&](const char* name, const InHand& h) {
-        formats::KvNode& n = formats::add_block(hd, name);
-        formats::add_number(n, "kind", h.kind);
-        formats::add_value(n, "item", h.item);
-    };
-    held("now", hands.now);
-    held("last", hands.last);
-    formats::add_value(hd, "melee", hands.melee);
-    if (hands.before) {
-        held("before", *hands.before);
-        formats::add_value(hd, "melee_before", hands.melee_before);
+    // (An NPC's sheet has none.)
+    if (hands.now.kind != 0 || hands.last.kind != 0 || hands.before || hands.melee != Hands{}.melee) {
+        formats::KvNode& hd = formats::add_block(out, "hands");
+        const auto held = [&](const char* name, const InHand& h) {
+            formats::KvNode& n = formats::add_block(hd, name);
+            formats::add_number(n, "kind", h.kind);
+            formats::add_value(n, "item", h.item);
+        };
+        held("now", hands.now);
+        held("last", hands.last);
+        formats::add_value(hd, "melee", hands.melee);
+        if (hands.before) {
+            held("before", *hands.before);
+            formats::add_value(hd, "melee_before", hands.melee_before);
+        }
     }
     formats::KvNode& aw = formats::add_block(out, "awarded");
     for (const std::string& award : awarded) {

@@ -757,6 +757,31 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
         }
     }
 
+    // What is in hand, what was before it and the melee weapon last held
+    // (m_hActiveWeapon, m_hLastWeapon, m_hLastMeleeWeapon: slots again).
+    const auto weapon_at = [&](std::string_view field) -> sim::Character::InHand {
+        const formats::SaveRecord* r = player->field(field);
+        const auto slot = r ? r->as_int() : std::nullopt;
+        for (const auto& e : saved.entities) {
+            if (!slot || *slot < 0 || e.id != *slot) {
+                continue;
+            }
+            const auto def = rules_.item_defs.find(e.classname);
+            if (def == rules_.item_defs.end() || formats::iequals(e.classname, "item_w_unarmed")) {
+                break; // The empty hands.
+            }
+            const bool melee = def->second.type.starts_with("weapon_melee") || e.classname.starts_with("item_w_claws");
+            return {melee ? 1 : 2, e.classname};
+        }
+        return {};
+    };
+    character.hands.now = weapon_at("m_hActiveWeapon");
+    character.hands.last = weapon_at("m_hLastWeapon");
+    if (const auto melee = character.hands.now.kind == 1 ? character.hands.now : weapon_at("m_hLastMeleeWeapon");
+        melee.kind == 1) {
+        character.hands.melee = melee.item;
+    }
+
     // Every map the save holds: this one now, the others as level changes
     // enter them.
     saved_maps_.clear();

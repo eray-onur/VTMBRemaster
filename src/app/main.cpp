@@ -1896,6 +1896,8 @@ public:
             } else {
                 select_last_item(*player);
             }
+        } else {
+            std::cout << "holster: the player is busy\n";
         }
     }
     // The player busy (0x101681a0), as far as OpenBL has the original's
@@ -10410,6 +10412,9 @@ private:
             readied_gun_ = h.now.item;
             camera_mode_.wield(game::CameraClass::Ranged);
         } else {
+            if (!wield(h.now.item)) {
+                return; // The body has none of its attacks.
+            }
             fists_ = true;
             camera_mode_.wield(game::CameraClass::Melee);
         }

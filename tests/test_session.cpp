@@ -200,6 +200,11 @@ TEST_CASE("OpenBL saves: a game saved in one map and loaded, with the map left b
         // Auspex on (the Malkavian's Wits +1), selected.
         REQUIRE(activate_discipline(c, "Auspex") == Activation::Activated);
         c.selected_discipline = "Auspex";
+        c.hands.now = {2, "item_w_glock_17c"};
+        c.hands.last = {1, "item_w_katana"};
+        c.hands.melee = "item_w_katana";
+        c.hands.before = Character::InHand{2, "item_w_thirtyeight"};
+        c.hands.melee_before = "item_w_knife";
         // G, with what a file must escape.
         CHECK(session.scripts().exec("G.Story_State = 7\nG.Odd = 'a \"q\" \\\\ {b}%\\n'\nG.Pairs = [1, (2, 'x')]"));
         // An entity killed, one created, a door opened.
@@ -236,6 +241,16 @@ TEST_CASE("OpenBL saves: a game saved in one map and loaded, with the map left b
     CHECK(c.quests.at("Arthur Knox") == 2);
     CHECK(c.current("Active_Auspex") == 1);
     CHECK(c.selected_discipline == "Auspex");
+    // The hands, through the level change and the save.
+    CHECK(c.hands.now.kind == 2);
+    CHECK(c.hands.now.item == "item_w_glock_17c");
+    CHECK(c.hands.last.kind == 1);
+    CHECK(c.hands.last.item == "item_w_katana");
+    CHECK(c.hands.melee == "item_w_katana");
+    REQUIRE(c.hands.before);
+    CHECK(c.hands.before->kind == 2);
+    CHECK(c.hands.before->item == "item_w_thirtyeight");
+    CHECK(c.hands.melee_before == "item_w_knife");
     const int wits = c.stat("Wits")->base;
     CHECK(c.current("Wits") == wits + 1);
     REQUIRE(active_disciplines(c).size() == 1);
@@ -1002,6 +1017,10 @@ TEST_CASE("Session: loading the original's saves") {
         REQUIRE(player->character());
         CHECK(player->character()->current("Strength") == strength);
         CHECK(player->character()->money == money);
+        // The weapon in hand is one carried.
+        CHECK((player->character()->hands.now.kind == 0 || owned.contains(player->character()->hands.now.item)));
+        CHECK((player->character()->hands.last.kind == 0 || owned.contains(player->character()->hands.last.item)));
+        MESSAGE("in hand: " << player->character()->hands.now.item << ", last: " << player->character()->hands.last.item);
         CHECK(player->character()->player_name == netname);
         for (const std::string& title : dirty) {
             CAPTURE(title);
