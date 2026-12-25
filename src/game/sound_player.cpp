@@ -562,7 +562,10 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
         v.right = gains.right;
         v.pitch = pitch;
         v.loop = sound.loop;
-        v.pausable = !sound.no_pause;
+        // What the player does in a window that pauses the game (a weapon
+        // equipped, money gained) is heard at once.
+        const bool in_window = paused && !sound.loop && world->player() && sound.source == world->player()->id();
+        v.pausable = !sound.no_pause && !in_window;
         v.dry = sound.dry;
         v.room = room_share(*world, sound, listener, p.room, room_mix);
         v.muffle = muffle;

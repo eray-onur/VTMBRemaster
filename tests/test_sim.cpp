@@ -694,6 +694,46 @@ TEST_CASE("Collision: player starts, floors, walls, and agreement with line-of-s
     CHECK(missed == 0);
 }
 
+TEST_CASE("Player: a window opening stops them on the ground, not in the air") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    const auto data = fs.read("maps/sm_pawnshop_1.bsp");
+    REQUIRE(data);
+    const formats::BspFile bsp = formats::parse_bsp(*data);
+    World world(bsp);
+    world.start();
+    Player& player = world.spawn_player();
+    UserCommand run, idle;
+    run.yaw = idle.yaw = player.facing();
+    for (int i = 0; i < 20; ++i) {
+        player.move(world, idle, 0.05f); // Onto the floor.
+    }
+    REQUIRE(player.on_ground());
+    const auto flat = [&] { return std::hypot(player.velocity()[0], player.velocity()[1]); };
+    for (int turn = 0; turn < 8 && flat() < 50.0f; ++turn) {
+        run.yaw = idle.yaw = player.facing() + 45.0f * static_cast<float>(turn); // A way that is free.
+        run.forward = 1.0f;
+        for (int i = 0; i < 4; ++i) {
+            player.move(world, run, 0.05f);
+        }
+    }
+    REQUIRE(flat() >= 50.0f);
+    player.halt();
+    const formats::Vec3 at = player.feet();
+    for (int i = 0; i < 5; ++i) {
+        player.move(world, idle, 0.05f);
+    }
+    CHECK(player.feet()[0] == doctest::Approx(at[0]));
+    CHECK(player.feet()[1] == doctest::Approx(at[1]));
+    player.launch({60.0f, 0.0f, 200.0f});
+    player.halt();
+    CHECK(player.velocity()[0] == 60.0f);
+    CHECK(player.velocity()[2] == 200.0f);
+}
+
 TEST_CASE("Player: water: the level by depth, swimming up and sinking") {
     const auto dir = test::game_dir();
     if (!dir) {

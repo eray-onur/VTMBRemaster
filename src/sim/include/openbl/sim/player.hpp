@@ -185,6 +185,13 @@ public:
     }
     // Its velocity set outright (a trigger_push in water, or pushing once).
     void set_velocity(const formats::Vec3& velocity) { velocity_ = velocity; }
+    // Stops where it stands, swims or climbs, as a window opens over the game
+    // (docs/UI.md#windows-and-the-game). In the air it flies on.
+    void halt() {
+        if (on_ground_ || on_ladder() || water_level() > 1) {
+            velocity_ = {};
+        }
+    }
     // A trigger_push's push (CTriggerPush::Touch, vampire.dll 0x101c8c40):
     // the base velocity (m_vecBaseVelocity, FL_BASEVELOCITY), added to what
     // others pushed it by since its last move. Pushed up while on the ground,

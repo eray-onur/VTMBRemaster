@@ -888,6 +888,7 @@ struct PanelRequest {
     int screen_width = 0, screen_height = 0;
     std::optional<std::array<float, 3>> offset;
     float tilt = 0;
+    std::optional<float> time; // Its model's own clock; none: the scene's.
 };
 
 class Scene {
@@ -1063,7 +1064,7 @@ render::CharacterRenderer* characters_ = &characters;
         return false;
     }
     characters_->set_panel_model(render::CharacterRenderer::PanelModel{panel_->model, panel_->activity, panel_->yaw},
-                                 time);
+                                 panel_->time.value_or(time));
     const auto bounds = characters_->panel_bounds();
     if (!bounds) {
         return false;
@@ -14577,7 +14578,7 @@ int run(const Options& given, Display& kept, Run& state) {
         sim::EntityId sign_entity = sim::kNoEntity;
         std::optional<float> sign_attack_after;
         bool sign_any_press = false;
-        bool sign_paused = false;
+        bool sign_paused = false; // Read together by window_pauses.
         // Travel (docs/scripting/travel.md): the cab's and the sewers' maps,
         // and the loading screen shown as a level loads.
         std::unique_ptr<ui::TravelMap> travel_map;
@@ -14971,6 +14972,11 @@ int run(const Options& given, Display& kept, Run& state) {
             voice = 0;
             pending_voice.reset();
             sheet_open = inventory_open = false;
+            if (sign_window) {
+                sign_window->close();
+            }
+            sign_entity = sim::kNoEntity;
+            sign_paused = false;
             session.reset();
         };
         // A new game's session, the last one ended.
@@ -15970,7 +15976,19 @@ int run(const Options& given, Display& kept, Run& state) {
         auto title_time = start_time;
         int title_frames = 0;
         float scene_clock = 0.0f; // Wall-clock seconds, stopped while paused.
-        bool paused = false;
+        bool clock_held = false;      // P: the clock alone, the player walks on.
+        // A window that pauses the game is up (docs/UI.md#windows-and-the-game).
+        // The game of one player: one of several would leave this false, and
+        // the player is held by the window either way.
+        const auto window_pauses = [&]() {
+            // (The options that open one for a picture let the game run.)
+            const bool items = inventory_open && !options.inventory && inventory && !inventory->shopping() &&
+                               !inventory->looting();
+            return session && (sign_paused || console_paused || items || (sheet_open && !options.sheet) ||
+                               (hotkeys_window && hotkeys_window->is_open()));
+        };
+        const auto paused = [&]() { return clock_held || window_pauses(); };
+        bool was_held = false; // A window or a conversation held the player the frame before.
         bool looking = false;
         // The console's start (-console, --console-line, --console-entry)
         // done, and whether it was open the frame before.
@@ -16144,7 +16162,6 @@ int run(const Options& given, Display& kept, Run& state) {
                     sheet_open = inventory_open = false;
                     if (hotkeys_window && hotkeys_window->is_open()) {
                         hotkeys_window->close();
-                        paused = false;
                     }
                 }
                 if (open != console_was_open) {
@@ -16152,11 +16169,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 }
                 console_was_open = open;
                 // It pauses the game it opens over, until it closes.
-                if (open && session && !menu_open && !creating && !paused) {
-                    paused = console_paused = true;
-                } else if (!open && console_paused) {
-                    paused = console_paused = false;
-                }
+                console_paused = open && session && (console_paused || (!menu_open && !creating));
             }
 
             // A key bound to a line that is not one of the game's controls (a
@@ -16172,7 +16185,7 @@ int run(const Options& given, Display& kept, Run& state) {
                     console.execute(line, game::Console::Source::Script);
                 }
             }
-            const bool in_play = session && scene && !menu_open && !creating && !paused && !sheet_open &&
+            const bool in_play = session && scene && !menu_open && !creating && !paused() && !sheet_open &&
                                  !inventory_open && !session->dialogue() && !terminal && !player_dead() &&
                                  !(travel_map && travel_map->is_open()) && !(hotkeys_window && hotkeys_window->is_open());
             if (in_play) {
@@ -16220,8 +16233,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 } else if (travel_map && travel_map->is_open()) {
                     travel_map->close();
                 } else if (hotkeys_window && hotkeys_window->is_open()) {
-                    hotkeys_window->close();
-                    paused = false; // unpause.
+                    hotkeys_window->close(); // unpause.
                 } else if (sheet_open || inventory_open) {
                     sheet_open = false;
                     inventory_open = false;
@@ -16673,6 +16685,7 @@ int run(const Options& given, Display& kept, Run& state) {
             if (sign_window && !session) {
                 sign_window->close();
                 sign_entity = sim::kNoEntity;
+                sign_paused = false;
             }
             if (sign_window && session && !menu_open) {
                 sim::World& world = session->world();
@@ -16689,20 +16702,16 @@ int run(const Options& given, Display& kept, Run& state) {
                         sign_entity = r.sign;
                         sign_attack_after = r.close_on_attack_after;
                         sign_any_press = r.close_on_press;
-                        if (r.pause && !paused) {
-                            paused = sign_paused = true; // setpause.
-                        }
+                        sign_paused = r.pause; // setpause.
                     } else if (r.sign == sign_entity) {
                         sign_window->close(wall_clock, r.fade);
                         sign_entity = sim::kNoEntity;
-                        if (sign_paused) {
-                            paused = sign_paused = false; // unpause.
-                        }
+                        sign_paused = false; // unpause.
                     }
                 }
                 if (sign_window->is_open()) {
                     bool closing = input.pressed(platform::MouseButton::Left) && sign_window->click(wall_clock);
-                    if (!closing && !paused) {
+                    if (!closing && !paused()) {
                         const double shown = wall_clock - sign_window->opened_at();
                         closing = sign_attack_after && shown >= *sign_attack_after &&
                                   input.pressed(platform::MouseButton::Left);
@@ -16712,9 +16721,7 @@ int run(const Options& given, Display& kept, Run& state) {
                     }
                     if (closing) {
                         sign_window->close(wall_clock);
-                        if (sign_paused) {
-                            paused = sign_paused = false; // unpause.
-                        }
+                        sign_paused = false; // unpause.
                         world.stop_sign_use();
                         if (const std::string& command = sign_window->data().client_command; !command.empty()) {
                             std::cout << "sign command not run: " << command << "\n";
@@ -17067,15 +17074,13 @@ int run(const Options& given, Display& kept, Run& state) {
                 if (command_pressed(input, "showhotkeys")) {
                     if (hotkeys_window->is_open()) {
                         hotkeys_window->close();
-                        paused = false;
                     } else if (!death_sign->is_open() && !(sign_window && sign_window->is_open())) {
                         inventory_open = sheet_open = false;
                         if (travel_map) {
                             travel_map->close();
                         }
                         const auto [melee, ranged] = scene->hotkey_weapons();
-                        hotkeys_window->open(hc, melee, ranged);
-                        paused = true; // setpause.
+                        hotkeys_window->open(hc, melee, ranged); // setpause.
                     }
                 }
                 if (hotkeys_window->is_open() && input.pressed(platform::MouseButton::Left)) {
@@ -17088,7 +17093,6 @@ int run(const Options& given, Display& kept, Run& state) {
                     }
                     if (action != ui::HotkeysWindow::Action::None) {
                         hotkeys_window->close();
-                        paused = false;
                     }
                 }
             }
@@ -17208,12 +17212,12 @@ int run(const Options& given, Display& kept, Run& state) {
             const bool typing = terminal || (menu_open && load_open && load_dialog && load_dialog->new_save_selected()) ||
                                 (creating && sheet && sheet->typing_name);
             if (!typing && input.pressed(platform::Key::P)) {
-                paused = !paused;
+                clock_held = !clock_held;
             }
             // The game's clock stops while the menu is up; the menu has its own.
             if (menu_open || creating) {
                 menu_clock += dt;
-            } else if (!paused) {
+            } else if (!paused()) {
                 // At most a tenth of a second a frame, as the original's
                 // Host_FilterTime keeps host_frametime (engine.dll 0x2008ba30:
                 // within 0.001 and 0.1 s, times its scale): a hitch, or the
@@ -17228,9 +17232,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 if (sign_window) {
                     sign_window->close();
                     sign_entity = sim::kNoEntity;
-                    if (sign_paused) {
-                        paused = sign_paused = false;
-                    }
+                    sign_paused = false;
                 }
                 // A level change: draw the next map, the camera where the player arrived.
                 const bool walking = scene->walking();
@@ -17258,6 +17260,15 @@ int run(const Options& given, Display& kept, Run& state) {
             // with none), the left mouse button shows or hides the NPC's line;
             // the player and the camera stay put.
             game::Dialogue* talk = session ? session->dialogue() : nullptr;
+            // A window or a conversation that takes the keys stops the player
+            // where they are, whether or not it pauses the game.
+            const bool held = talk || window_pauses() || sheet_open || inventory_open || travelling ||
+                              (sign_window && sign_window->is_open());
+            const bool held_now = held && !was_held;
+            was_held = held;
+            if (sim::Player* p = held_now && session ? session->world().player() : nullptr) {
+                p->halt();
+            }
             Profile::Lap sound_lap;
             mixer.update();
             // What the player sends the client each update, which hands it to
@@ -17280,7 +17291,7 @@ int run(const Options& given, Display& kept, Run& state) {
                                      {{at.x, at.y, at.z},
                                       {std::sin(yaw), -std::cos(yaw), 0.0f},
                                       {std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch)}},
-                                     menu_open || creating || paused, menu_open || creating || paused ? 0.0f : dt);
+                                     menu_open || creating || paused(), menu_open || creating || paused() ? 0.0f : dt);
             }
             sound_lap("sounds");
             if (!talk) {
@@ -17620,6 +17631,21 @@ int run(const Options& given, Display& kept, Run& state) {
                 dialogue_box->scroll((command_pressed(input, "dlgscrlup") ? 1 : 0) -
                                      (command_pressed(input, "dlgscrldn") ? 1 : 0) +
                                      static_cast<int>(std::lround(input.wheel())));
+            } else if (scene->walking() && window_pauses()) {
+                // The game is paused: nothing moves. (Once as it begins, for
+                // the view and the body as the player stands.)
+                if (held_now) {
+                    static const platform::Input nothing;
+                    const Profile::Scope profile("walk");
+                    scene->walk(nothing, camera, std::min(dt, 0.1f));
+                }
+            } else if (scene->walking() && inventory_open && inventory &&
+                       (inventory->shopping() || inventory->looting())) {
+                // Loot, or a shop with no conversation under it: the game goes
+                // on and the player is held (vsetmove).
+                static const platform::Input nothing;
+                const Profile::Scope profile("walk");
+                scene->walk(nothing, camera, std::min(dt, 0.1f));
             } else if (sheet_open || inventory_open || (travel_map && travel_map->is_open()) || terminal ||
                        (hotkeys_window && hotkeys_window->is_open())) {
                 // A screen is up: the player stands still.
@@ -18084,7 +18110,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 std::snprintf(status, sizeof(status), " - pos %.0f %.0f %.0f  angles %.0f %.0f - %.0f fps - %s%s",
                               camera.position.x, camera.position.y, camera.position.z, camera.pitch, camera.yaw, fps,
                               scene->walking() ? "walking" : ("speed " + std::to_string(static_cast<int>(camera.speed))).c_str(),
-                              paused ? " - paused" : "");
+                              paused() ? " - paused" : "");
                 // (Where the view is, for a run given a map or a console.)
                 window.set_title(options.map || options.load || options.developer ? title + status : title);
                 title_time = now;
@@ -18253,6 +18279,8 @@ int run(const Options& given, Display& kept, Run& state) {
                 std::optional<PanelRequest> panel;
                 const sim::Character* panel_pc =
                     session && session->world().player() ? session->world().player()->character() : nullptr;
+                // (Its model moves on while the window pauses the game, OpenBL's.)
+                const auto panel_time = options.time ? std::nullopt : std::optional(static_cast<float>(wall_clock));
                 std::optional<render::UiRect> panel_rect;
                 if (panel_pc && !menu_open && inventory && inventory_open) {
                     panel_rect = inventory->picture_rect();
@@ -18281,6 +18309,7 @@ int run(const Options& given, Display& kept, Run& state) {
                         panel_yaw = std::remainder(panel_yaw + input.mouse_dx() * sx * 1440.0f / static_cast<float>(device->frame_width()), 360.0f);
                     }
                     panel->yaw = panel_yaw;
+                    panel->time = panel_time;
                     panel->width = static_cast<std::uint32_t>(std::max(1.0f, r.w));
                     panel->height = static_cast<std::uint32_t>(std::max(1.0f, r.h));
                     panel->x = r.x;

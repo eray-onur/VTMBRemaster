@@ -273,6 +273,26 @@ Overlaid on the footage the bubbles, leader lines, frames and titles land within
 
 On the Sheet tab a click on a bubble raises its stat to it, a dot at a time while the experience lasts, or lowers it below it, as far as the dots bought since the screen opened go; the Experience box shows what is left. Accept closes the screen keeping the raises and Cancel closes it undoing them; closing it with C or Escape keeps them. Turn AutoLevel On (Off while on) flips the [AutoLevel](scripting/characters.md#autolevel) switch, which Accept applies, spending experience at once. Code: `sim::Advancement` (`openbl/sim/advancement.hpp`), costs and the original's rules in [characters.md](scripting/characters.md#experience). The program's `--sheet-clicks X,Y;X,Y` clicks the open sheet at 1280×720 points, one a frame (screenshots: with 8 experience, Strength 1 → 2 and Brawl 0 → 1 leave 1, and Firearms reads "Initial Cost: 3"). Not confirmed against the original: whether a dot just bought can be taken back, and whether closing the screen without Accept keeps the raises.
 
+## Windows and the game
+
+What the original does as a window opens over the game (`client.dll`):
+
+| Window | The game | The player |
+|---|---|---|
+| Inventory | pauses: `setpause` as it opens (`0x1016f2a8`), `unpause` as it closes (`0x1016f36a`) | held: `vsetmove`, let go by `vsetmove 1` |
+| Loot, barter | goes on | held, by the same |
+| Character sheet, quest log | pauses: `v_setpause` (`0x101737de`), `v_unpause` (`0x1017432c`) | |
+| Hotkeys | pauses | |
+| A sign | pauses if the sign says so ([signs.md](scripting/signs.md)) | held |
+
+`vsetmove` sets the player's +0x19f7 (`vampire.dll` `0x1015ef40`), which drops the movement keys.
+
+Until 2026-12-25 the game went on under OpenBL's inventory and character sheet, and under a sign that pauses it the player still slid to a stop. Now nothing moves while it is paused. *OpenBL's:*
+- A window or a conversation that takes the keys also stops the player where they stand, swim or climb, with no slide; in the air they fly on, once the game does. This does not depend on the pause, so it holds for a game of several players, which could not pause.
+- The model in the inventory's and the sheet's panel goes on moving, and the sounds of what is done in the inventory (a weapon equipped) are heard at once.
+
+Code: the program's `window_pauses`, `sim::Player::halt`. Test: "Player: a window opening stops them on the ground, not in the air" in `tests/test_sim.cpp`.
+
 ## Inventory
 
 `I` opens and closes it (`slot6`, "General Inventory"), Escape or Exit closes it. Code: `openbl/ui/inventory.hpp`. Measured on footage of the original at 1280×720; the game stays in view behind it.
