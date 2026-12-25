@@ -193,6 +193,9 @@ private:
     std::string partial_; // Text after the last newline, waiting for the rest of its line.
     float shown_health_ = -1; // The health bar's level, in percent (-1: not drawn yet).
     double bars_clock_ = 0;
+    float shown_blood_ = -1; // The blood bar's level, in points (-1: not drawn yet).
+    int last_blood_ = 0;
+    double blood_spent_ = -10; // When blood last went down.
     std::optional<sim::World::UseIcon> use_icon_; // The one shown (fading out once gone).
     float use_alpha_ = 0;
     sim::EntityId stealth_target_ = sim::kNoEntity;

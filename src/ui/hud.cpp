@@ -35,12 +35,12 @@ constexpr double kNoticeSeconds = 4.0;
 constexpr float kNoticeAlpha = 210.0f / 255.0f, kNoticeRate = 420.0f / 255.0f;
 constexpr double kRecentSeconds = 12.0;
 
-// The bar art, in its textures' pixels as measured from their alpha, and
-// placed as overlaying footage of the original shows. The frames are
-// 128x1024. The fills are the animated textures (64x512; health 10 frames a
-// second, blood 15) drawn at the frames' scale, their opaque strip over the
-// frame's tube: `fill_x`, `fill_y` is where the fill texture's corner falls in
-// the frame's pixels, and `strip_top`..`strip_bottom` the strip's rows.
+// The bar art, in its textures' pixels, and placed as overlaying footage of
+// the original shows. The frames are 128x1024. The fills are 64x512; the part
+// of one that is drawn is its columns from 21 and its rows from `fill_row`,
+// 25 by 421, which client.dll puts at (`fill_x`, `fill_y`) of the frame's
+// pixels (it draws both a pixel to a unit of its 1024x768 screen: health
+// 0x10051240, blood 0x1004cbf0): docs/UI.md, "Bars".
 struct BarArt {
     const char* frame;
     const char* fill;
@@ -51,19 +51,34 @@ struct BarArt {
     // draws the two rings (and top ornaments) level.
     float drop;
     float fill_x, fill_y;       // In the frame's pixels, once dropped.
-    float strip_top, strip_bottom;
+    float fill_row;             // The fill art's first row.
     float ring_x, ring_y;       // The middle of the bottom ring's hole, where the emblem sits.
     int tint_r, tint_g, tint_b; // The fill's colour (the health art is grey).
 };
 constexpr BarArt kHealth{"hud/new_ui/healthbarframe", "hud/new_ui/healthbar/healthbar", "hud/new_ui/healthbariconbg",
-                         27, 0, -7, 276, 46, 464, 61.5f, 768, 135, 250, 255};
+                         27, 0, 18, 323, 46, 61.5f, 768, 135, 250, 255};
 constexpr BarArt kBlood{"hud/new_ui/bloodbarframe", "hud/new_ui/bloodbar/bloodbar", "hud/new_ui/bloodbariconbg",
-                        98, 24, 64, 256, 62, 450, 63.5f, 744, 255, 255, 255};
+                        98, 24, 89, 277, 43, 63.5f, 744, 255, 255, 255};
 // The health tint is measured from the footage: the original's bar is the
 // grey art times (135, 250, 255) at every height.
-// The empty part of a tube.
-constexpr const char* kFillBlack = "hud/new_ui/healthbarfillblack";
-constexpr float kFillWidth = 64, kFillHeight = 512;
+
+// Behind the health bar, whole (a texture as the fills, its corner at (0, 277)
+// of the frame's pixels): the black of its empty part. The blood bar has
+// none: its empty tube is seen through.
+constexpr const char* kHealthBlack = "hud/new_ui/healthbarfillbg";
+constexpr float kHealthBlackY = 277;
+constexpr float kArtWidth = 64, kArtHeight = 512;
+constexpr float kFillColumn = 21, kFillWidth = 25, kFillHeight = 421;
+// The blood bar full: still, its top round, up into the frame's ornament.
+constexpr const char* kBloodFull = "hud/new_ui/bloodbar";
+// Its foot, rows 22 to 42 of a 64x64 texture, over the last 20 of its height.
+constexpr const char* kBloodFoot = "hud/new_ui/bloodbarbottom";
+constexpr float kFootRow = 22, kFootHeight = 20, kFootArt = 64;
+// The glows as blood is spent, over the bar and over the emblem: their
+// corners in the frame's pixels.
+constexpr const char* kBloodGlow = "hud/new_ui/blooduseglow";
+constexpr const char* kBloodRingGlow = "hud/new_ui/blooduseiconglow";
+constexpr float kBloodGlowX = 68, kBloodGlowY = 225, kBloodRingGlowY = 682;
 constexpr float kFrameWidth = 128, kFrameHeight = 1024, kFrameArtBottom = 830;
 // The emblem circle's diameter in its 128x128 texture, and the ring's hole
 // (87 pixels across in both frames; the emblem fills it to the ring's middle).
@@ -153,42 +168,54 @@ struct BarPart {
 
 void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fraction, UiColor tint,
               const sim::DisciplinePower* power = nullptr, BarPart above = {}, bool power_dimmed = false,
-              BarPart band = {}, const sim::Rules* rules = nullptr) {
+              BarPart band = {}, const sim::Rules* rules = nullptr, float glow = 0) {
     const float h = ui.height();
     const float k = h * kFrameScale;
     const float x0 = right ? ui.width() - h * kTubeInset - art.tube_middle * k : h * kTubeInset - art.tube_middle * k;
     const float y0 = h - h * kBottomMargin - (kFrameArtBottom - art.drop) * k;
 
-    // The tube: black where it is empty, the fill below its level.
-    const UiRect fill{x0 + art.fill_x * k, y0 + art.fill_y * k, kFillWidth * k, kFillHeight * k};
-    ui.image(kFillBlack, fill);
-    fraction = std::clamp(fraction, 0.0f, 1.0f);
-    const auto row = [&](float f) { return art.strip_bottom - (art.strip_bottom - art.strip_top) * f; };
-    if (fraction > 0) {
-        const float top = row(fraction);
-        ui.image(art.fill, {fill.x, fill.y + top * k, fill.w, (kFillHeight - top) * k},
-                 tint,
-                 {0, top / kFillHeight, 1, 1 - top / kFillHeight});
+    const auto at = [&](float x, float y, float w, float high) { return UiRect{x0 + x * k, y0 + y * k, w * k, high * k}; };
+    if (!right) {
+        ui.image(kHealthBlack, at(0, kHealthBlackY, kArtWidth, kArtHeight));
     }
-    // The parts stacked on the fill: the band from the fill's level up, then
-    // what is above it from the band's top. The fill's own bottom (below the
-    // strip) is not repeated.
-    float level = fraction;
-    for (const BarPart& part : {band, above}) {
-        if (part.fraction <= 0) {
-            continue;
-        }
-        const float bottom = level > 0 ? row(level) : kFillHeight;
-        level = std::min(1.0f, level + part.fraction);
-        const float top = row(level);
-        ui.image(art.fill, {fill.x, fill.y + top * k, fill.w, (bottom - top) * k}, part.tint,
-                 {0, top / kFillHeight, 1, (bottom - top) / kFillHeight});
-    }
-    // The emblem over the fill's bottom (the blood ring sits higher in its
-    // frame than the tube's end), under the frame's ring.
+    // The emblem, under the frame's ring.
     const float emblem = 128.0f * k * kRingInside / kEmblemCircle;
     const float rx = x0 + art.ring_x * k, ry = y0 + art.ring_y * k;
     ui.image(art.emblem, {rx - emblem * 0.5f, ry - emblem * 0.5f, emblem, emblem});
+    if (glow > 0) {
+        ui.image(kBloodRingGlow, at(0, kBloodRingGlowY, 128, 128), UiColor{1, 1, 1, glow});
+    }
+    fraction = std::clamp(fraction, 0.0f, 1.0f);
+    // The fill's art from `from` to `to` of its height (0 its top), its top
+    // at `y` of the tube's.
+    const auto piece = [&](const char* material, float from, float to, float y, UiColor colour) {
+        ui.image(material, at(art.fill_x, art.fill_y + y, kFillWidth, to - from), colour,
+                 {kFillColumn / kArtWidth, (art.fill_row + from) / kArtHeight, kFillWidth / kArtWidth,
+                  (to - from) / kArtHeight});
+    };
+    if (right) {
+        // Blood: the art slides down with its level, so its top, the moving
+        // surface and its bubbles, is always seen (0x1004cf31).
+        const float high = kFillHeight * fraction;
+        if (high > 0) {
+            piece(fraction >= 1 ? kBloodFull : art.fill, 0, high, kFillHeight - high, tint);
+            const float foot = std::min(high, kFootHeight);
+            ui.image(kBloodFoot, at(art.fill_x, art.fill_y + kFillHeight - foot, kFillWidth, foot), tint,
+                     {kFillColumn / kFootArt, (kFootRow + kFootHeight - foot) / kFootArt, kFillWidth / kFootArt,
+                      foot / kFootArt});
+        }
+    } else {
+        // Health: the art stays and is cut at its level; stacked on it the
+        // band, then what is above it from the band's top.
+        float level = 0;
+        for (const BarPart& part : {BarPart{fraction, tint}, band, above}) {
+            const float next = std::min(1.0f, level + std::max(0.0f, part.fraction));
+            if (next > level) {
+                piece(art.fill, kFillHeight * (1 - next), kFillHeight * (1 - level), kFillHeight * (1 - next), part.tint);
+            }
+            level = next;
+        }
+    }
     if (power && rules) {
         // The shown discipline's orb over the emblem (additive: the
         // emblem's dark disc is its backing).
@@ -202,6 +229,9 @@ void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fract
     }
 
     ui.image(art.frame, {x0, y0, kFrameWidth * k, kFrameHeight * k});
+    if (glow > 0) {
+        ui.image(kBloodGlow, at(kBloodGlowX, kBloodGlowY, kArtWidth, kArtHeight), UiColor{1, 1, 1, glow});
+    }
 
     if (power) {
         // Its power's name under it, a word or two a line.
@@ -406,7 +436,8 @@ void Hud::draw_bars(const sim::World& world, double now) {
     // from where it has got to.
     const int max_health = std::max(1, c->current("Max_Health"));
     const float health = 100.0f * static_cast<float>(sim::hit_points(*c)) / static_cast<float>(max_health);
-    const float step = static_cast<float>(std::max(0.0, now - bars_clock_)) * 180.0f;
+    const double seconds = std::max(0.0, now - bars_clock_);
+    const float step = static_cast<float>(seconds) * 180.0f;
     bars_clock_ = now;
     if (shown_health_ < 0) {
         shown_health_ = health;
@@ -430,11 +461,25 @@ void Hud::draw_bars(const sim::World& world, double now) {
         static_cast<float>(c->current("Health_Aggravated_Dmg")) / static_cast<float>(max_health);
     draw_bar(ui_, kHealth, false, low / 100.0f, tint, nullptr, {aggravated, UiColor::rgba8(255, 175, 26)}, false,
              {(high - low) / 100.0f, UiColor{tint.r, 1.0f, tint.b, tint.a}});
-    // Full at 15 (client.dll's CBloodBar, 0x1004cf7f: the blood in tenths
-    // over 150, whatever the character's maximum).
+    // Full at 15, whatever the character's maximum. The bar moves towards the
+    // blood a tenth of a point a frame (client.dll's CBloodBar, 0x1004cef8, at
+    // 60 frames a second), and glows for a second as blood is spent
+    // (0x1004d398).
+    const int blood = c->current("BloodPool");
+    if (shown_blood_ < 0) {
+        shown_blood_ = static_cast<float>(blood);
+    } else {
+        if (blood < last_blood_) {
+            blood_spent_ = now;
+        }
+        const float most = static_cast<float>(seconds) * 6.0f;
+        shown_blood_ += std::clamp(static_cast<float>(blood) - shown_blood_, -most, most);
+    }
+    last_blood_ = blood;
+    const float glow = std::clamp(1.0f - static_cast<float>(now - blood_spent_), 0.0f, 1.0f);
     const auto power = c->shown_discipline();
-    draw_bar(ui_, kBlood, true, static_cast<float>(c->current("BloodPool")) / 15.0f, tint_of(kBlood),
-             power ? &*power : nullptr, {}, power && sim::discipline_unready(world, *c, *power, allow_renewables_), {}, &c->rules());
+    draw_bar(ui_, kBlood, true, shown_blood_ / 15.0f, tint_of(kBlood), power ? &*power : nullptr, {},
+             power && sim::discipline_unready(world, *c, *power, allow_renewables_), {}, &c->rules(), glow);
     draw_time_bars(ui_, *c);
     // The area the player is in, from the map's worldspawn.
     const auto world_spawn = world.find_by_class("worldspawn");
