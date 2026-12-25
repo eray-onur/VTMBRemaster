@@ -11,7 +11,8 @@ target_include_directories(openbl_imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR} ${imgu
 target_compile_definitions(openbl_imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
 target_link_libraries(openbl_imgui PRIVATE SDL3::SDL3-static)
 
-add_executable(VTMBModEditor main.cpp editor.cpp imgui_renderer.cpp input_script.cpp table_view.cpp)
+add_executable(VTMBModEditor main.cpp
+    new_things.cpp editor.cpp imgui_renderer.cpp input_script.cpp table_view.cpp)
 target_link_libraries(VTMBModEditor PRIVATE openbl_imgui openbl::modding openbl::formats openbl::vfs openbl::rhi openbl::platform SDL3::SDL3-static openbl_options)
 openbl_add_shader(VTMBModEditor ${PROJECT_SOURCE_DIR}/shaders/imgui.hlsl vert vs_main openbl_imgui_vs)
 openbl_add_shader(VTMBModEditor ${PROJECT_SOURCE_DIR}/shaders/imgui.hlsl frag ps_main openbl_imgui_ps)

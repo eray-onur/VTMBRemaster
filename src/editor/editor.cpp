@@ -23,7 +23,6 @@ namespace {
 
 constexpr ImVec4 kChanged{1.0f, 0.78f, 0.35f, 1.0f}, kNew{0.55f, 0.90f, 0.55f, 1.0f}, kError{0.95f, 0.50f, 0.50f, 1.0f},
     kPale{0.62f, 0.62f, 0.66f, 1.0f};
-constexpr const char* kClans[] = {"Brujah", "Gangrel", "Malkavian", "Nosferatu", "Toreador", "Tremere", "Ventrue"};
 
 std::string utf8(const std::filesystem::path& p) {
     const std::u8string s = p.generic_u8string();
@@ -89,6 +88,13 @@ void Editor::refresh() {
 
 std::string Editor::title() const {
     return (project_ ? project_->info().name + (unsaved() ? " *" : "") + " - " : std::string()) + "OpenBL Mod Editor";
+}
+
+void Editor::fail(const std::string& what) {
+    message_ = what;
+    if (!message_.empty() && message_[0] >= 'a' && message_[0] <= 'z') {
+        message_[0] = static_cast<char>(message_[0] - 32);
+    }
 }
 
 bool Editor::unsaved() const {
@@ -225,12 +231,28 @@ void Editor::play() {
     std::vector<std::string> args{"--game", utf8(settings_.game_dir), "--mod", utf8(project_->info().dir), "--user-dir",
                                   utf8(settings_.user_dir)};
     if (!play_map_.empty()) {
-        args.insert(args.end(), {"--map", play_map_, "--walk", "--clan", kClans[play_clan_]});
+        args.insert(args.end(), {"--map", play_map_, "--walk", "--clan", play_clan_});
     }
     if (settings_.game_program.empty() || !platform::start_program(settings_.game_program, args)) {
         fail("The game's program, VTMBRemastered, could not be started. It has to be in the editor's folder.");
     } else {
         status_ = "Started the game" + (play_map_.empty() ? std::string() : " in " + play_map_);
+    }
+}
+
+// The clans a game can be started as: the game's and the mod's own, by the
+// name `--clan` takes, their template's without Player_.
+void Editor::list_clans() {
+    constexpr std::string_view kPlayer = "player_";
+    clans_.clear();
+    for (modding::Choice c : modding::template_choices(*project_).clans) {
+        if (lower(c.id).starts_with(kPlayer)) {
+            c.id.erase(0, kPlayer.size());
+            clans_.push_back(std::move(c));
+        }
+    }
+    if (!clans_.empty() && std::none_of(clans_.begin(), clans_.end(), [&](const modding::Choice& c) { return c.id == play_clan_; })) {
+        play_clan_ = clans_.front().id;
     }
 }
 
@@ -368,15 +390,32 @@ void Editor::draw_menu() {
                 save_all();
             }
             ImGui::Separator();
-            if (ImGui::MenuItem("New table or script...", nullptr, false, project_->editable())) {
-                new_file_open_ = true;
-                new_file_ = "vdata/system/clandoc_" + project_->info().id + ".txt";
-            }
             if (ImGui::MenuItem("Show its folder")) {
                 platform::show_folder(project_->info().dir);
             }
             ImGui::Separator();
             want_close = ImGui::MenuItem("Close the mod");
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("New", project_->editable())) {
+            using Kind = NewThings::Kind;
+            for (const auto& [name, kind] : {std::pair("Discipline...", Kind::Discipline), std::pair("Clan...", Kind::Clan),
+                                             std::pair("History...", Kind::History), std::pair("Feat...", Kind::Feat),
+                                             std::pair("Item...", Kind::Item), std::pair("Quest...", Kind::Quest)}) {
+                if (ImGui::MenuItem(name)) {
+                    try {
+                        save_all(); // It goes into the tables as they are saved.
+                        new_things_.open(kind, *project_);
+                    } catch (const std::exception& e) {
+                        fail(e.what());
+                    }
+                }
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Table or script...")) {
+                new_file_open_ = true;
+                new_file_ = "vdata/system/";
+            }
             ImGui::EndMenu();
         }
         if (ImGui::MenuItem("Check", nullptr, false, !checking_.valid())) {
@@ -649,6 +688,23 @@ void Editor::draw_problems() {
 }
 
 void Editor::draw_popups() {
+    // Alone: a dialog that is open waits for it, and is back once it is read.
+    if (!message_.empty()) {
+        bool message = true;
+        if (begin_dialog("A problem", message)) {
+            ImGui::PushTextWrapPos(em(34));
+            ImGui::TextUnformatted(message_.c_str());
+            ImGui::PopTextWrapPos();
+            if (ImGui::Button("OK", {em(7), 0}) || ImGui::IsKeyPressed(ImGuiKey_Enter)) {
+                message = false;
+            }
+            end_dialog(message);
+        }
+        if (!message) {
+            message_.clear();
+        }
+        return;
+    }
     if (begin_dialog("New mod", new_mod_open_)) {
         const float width = em(26);
         ImGui::TextUnformatted("Name");
@@ -683,6 +739,29 @@ void Editor::draw_popups() {
             new_mod_open_ = false;
         }
         end_dialog(new_mod_open_);
+    }
+    if (project_ && new_things_.draw()) {
+        try {
+            const modding::Made made = new_things_.make(*project_);
+            for (const auto& d : documents_) {
+                if (std::find(made.files.begin(), made.files.end(), d->file.path) != made.files.end()) {
+                    load(*d);
+                }
+            }
+            refresh();
+            open_file(made.files.front());
+            for (const auto& d : documents_) {
+                // (An item is the whole of its file.)
+                if (d->file.path == made.files.front() && d->table && d->file.path.find(made.name) == std::string::npos) {
+                    d->table->show(made.name);
+                }
+            }
+            const std::string use = new_things_.use_of(made);
+            status_ = "Made " + made.name + (use.empty() ? "" : ". " + use);
+            stale_ = true;
+        } catch (const std::exception& e) {
+            fail(e.what());
+        }
     }
     if (begin_dialog("New table or script", new_file_open_)) {
         ImGui::TextUnformatted("Where it is in the mod");
@@ -725,7 +804,18 @@ void Editor::draw_popups() {
         }
         ImGui::BeginDisabled(play_map_.empty());
         ImGui::SetNextItemWidth(em(20));
-        ImGui::Combo("As a", &play_clan_, kClans, IM_ARRAYSIZE(kClans));
+        if (ImGui::IsWindowAppearing()) {
+            list_clans();
+        }
+        const auto chosen = std::find_if(clans_.begin(), clans_.end(), [&](const modding::Choice& c) { return c.id == play_clan_; });
+        if (ImGui::BeginCombo("As a", chosen == clans_.end() ? play_clan_.c_str() : chosen->name.c_str(), ImGuiComboFlags_HeightLarge)) {
+            for (const modding::Choice& c : clans_) {
+                if (ImGui::Selectable((c.name + "##" + c.id).c_str(), c.id == play_clan_)) {
+                    play_clan_ = c.id;
+                }
+            }
+            ImGui::EndCombo();
+        }
         ImGui::EndDisabled();
         if (ImGui::Button("Play", {em(7), 0})) {
             play_open_ = false;
@@ -796,20 +886,6 @@ void Editor::draw_popups() {
             close_open_ = false;
         }
         end_dialog(close_open_);
-    }
-    // Last, so that it stands over the others.
-    bool message = !message_.empty();
-    if (begin_dialog("A problem", message)) {
-        ImGui::PushTextWrapPos(em(34));
-        ImGui::TextUnformatted(message_.c_str());
-        ImGui::PopTextWrapPos();
-        if (ImGui::Button("OK", {em(7), 0})) {
-            message = false;
-        }
-        end_dialog(message);
-    }
-    if (!message) {
-        message_.clear();
     }
 }
 

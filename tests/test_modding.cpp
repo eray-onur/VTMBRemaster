@@ -4,6 +4,8 @@
 #include "openbl/modding/mod_check.hpp"
 #include "openbl/modding/mod_patches.hpp"
 #include "openbl/modding/project.hpp"
+#include "openbl/modding/templates.hpp"
+#include "openbl/sim/character.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
 
@@ -199,4 +201,93 @@ TEST_CASE("Making a mod: tables and scripts saved as patches, and taken back") {
     CHECK_FALSE(std::filesystem::exists(folder / "patches"));
     // A mod in the game's folder is never written to.
     CHECK(std::filesystem::exists(folder / "openbl_mod.txt"));
+}
+
+TEST_CASE("New things for a mod from templates: each is there, and the checker finds nothing wrong") {
+    const auto dir = game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    namespace m = modding;
+    TempDir tmp;
+    const auto mods = tmp.path() / "mods";
+    m::create_mod(mods, {"my.mod", "My mod", "", "", {}});
+    m::ModProject p(*dir, mods, "my.mod");
+    CHECK(m::suggested_id(p, "Swift death") == "My_Mod_Swift_Death");
+    const auto c = m::template_choices(p);
+    CHECK(c.clans.size() == 7);
+    CHECK(c.powers.size() == 20);
+    CHECK(c.questions.size() == 6);
+
+    m::NewDiscipline self;
+    self.id = "My_Ward";
+    self.name = "Ward";
+    self.help = "Hard to hurt, \"they say\".";
+    self.changes = {{"Automatic_Soak_Successes", 1}, {"Wits", -1}};
+    self.clans = {"Player_Brujah"};
+    self.blood = 2;
+    CHECK(m::add_discipline(p, self).files.front() == "vdata/system/stats.txt");
+    CHECK_THROWS(m::add_discipline(p, self)); // Taken.
+    m::NewDiscipline aimed;
+    aimed.id = "My_Hex";
+    aimed.name = "Hex";
+    aimed.aimed = true;
+    aimed.powers = {"Dominate_Trance", "Thaumaturgy_Purge"};
+    m::add_discipline(p, aimed);
+
+    m::NewClan clan;
+    clan.id = "My_Kin";
+    clan.name = "Kin";
+    clan.description = "Nobody knows them.";
+    clan.like = "Player_Tremere";
+    clan.disciplines = {"My_Ward", "Celerity", "My_Hex"};
+    clan.changes = {{"Sneaking", 1}, {"Frenzy_Check_Mod", -1}};
+    clan.attributes = "Mental_Physical_Social";
+    clan.questions = {"Stealth", "Ranged", "Unarmed"};
+    m::add_clan(p, clan);
+    m::NewHistory history;
+    history.id = "My_Past";
+    history.name = "Past";
+    history.clans = {"Player_My_Kin", "Player_Ventrue"};
+    history.female = false;
+    history.changes = {{"Strength", 1}};
+    m::add_history(p, history);
+    m::add_feat(p, {"My_Feat", "Feat", "", {"Strength", "Wits"}, "Mental"});
+    CHECK(m::add_item(p, {"My_Blade", "Blade", "Sharp.", "item_w_katana", 300, "Trip"}).name == "item_w_my_blade");
+    CHECK(m::add_item(p, {"My_Note", "Note", "Read me.", "item_g_bach_journal", 0, ""}).name == "item_g_my_note");
+    CHECK_THROWS(m::add_item(p, {"My_Note", "Note", "", "item_g_bach_journal", 0, ""}));
+    m::add_quest(p, {"My_Quest", "A quest", "downtown", {{"Begin.", "incomplete", 0, 0}, {"Done.", "success", 2, 50}}});
+    CHECK_THROWS(m::add_quest(p, {"bad id", "A quest", "main", {{"Begin."}}}));
+
+    // Of the tables of the game, only patches.
+    for (const auto& f : p.files()) {
+        CHECK_MESSAGE(f.state != m::ModProject::State::Whole, f.path);
+    }
+    for (const Finding& f : modding::check_mod(*dir, mods, "my.mod")) {
+        CHECK_MESSAGE(false, f.path << ": " << f.message);
+    }
+    const vfs::GameFileSystem files(*dir, {(mods / "my.mod").string()});
+    CHECK(files.read("cfg/autoexec.cfg"));
+    const sim::Rules rules = sim::Rules::load(files);
+    REQUIRE(rules.stat("My_Ward"));
+    CHECK(rules.stat("My_Ward")->help_text == "Hard to hurt, \"they say\".");
+    REQUIRE(rules.discipline_power("My_Hex", 2));
+    CHECK(rules.discipline_power("My_Hex", 2)->internal_name == "My_Hex_2");
+    CHECK(rules.weapon_kind("item_w_my_blade") == "item_w_katana");
+    REQUIRE(rules.quest("My_Quest"));
+    CHECK(rules.quest("My_Quest")->region == "downtown");
+    CHECK(rules.quest("My_Quest")->states.size() == 2);
+
+    sim::Character kin = sim::Character::from_template(rules, "Player_My_Kin", 1);
+    CHECK(kin.current("My_Ward") == 1);
+    CHECK(kin.current("Thaumaturgy") < 1);
+    REQUIRE(rules.histories.back().internal_name == "My_Past");
+    const int past = static_cast<int>(rules.histories.size()) - 1;
+    CHECK(kin.history_allowed(past));
+    CHECK_FALSE(sim::Character::from_template(rules, "Player_My_Kin", 0).history_allowed(past));
+    CHECK_FALSE(sim::Character::from_template(rules, "Player_Brujah", 1).history_allowed(past));
+    const int strength = kin.trait("Strength").value_or(0);
+    kin.set_history(past);
+    CHECK(kin.trait("Strength").value_or(0) == strength + 1);
 }

@@ -119,7 +119,7 @@ std::string NpcCombat::weapon_suffix(const sim::Rules& rules, std::string_view i
     if (sim::melee_item(def->second)) {
         return upper(def->second.anim_prefix);
     }
-    return gun_class(def->first, def->second.anim_prefix);
+    return gun_class(rules.weapon_kind(def->first), def->second.anim_prefix);
 }
 
 Foe Foe::of(const sim::Player& player) {
@@ -395,7 +395,7 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
         f.held_item = item->first;
         f.ranged = true;
         f.weapon = sim::MeleeWeapon::from_activation(a);
-        f.suffix = gun_class(item->first, item->second.anim_prefix);
+        f.suffix = gun_class(rules->weapon_kind(item->first), item->second.anim_prefix);
         f.spread = number("SpreadAngle", 5.0f);
         f.range = number("Range", 30.0f) * 40.0f;
         f.attack_rate = number("Attack_Rate", 0.5f);

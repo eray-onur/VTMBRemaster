@@ -2,7 +2,7 @@
 
 `VTMBModEditor` makes and changes [mods](MODS.md) without writing patches by hand. It is a program of its own, beside the game's (`VTMBRemastered`), and is OpenBL's: the original has none. It finds the game as the game's program does, and keeps your mods where the game looks for them (`mods` in your user folder).
 
-It does tables, scripts and playing the mod for now. Templates for new clans, disciplines and the rest, dialogue, previews and maps are on the [roadmap](ROADMAP.md).
+It does tables, scripts, new things from templates and playing the mod for now. Dialogue, previews and maps are on the [roadmap](ROADMAP.md).
 
 ## Making a mod
 
@@ -17,6 +17,26 @@ The files on the left are all the tables, dialogues and scripts the mod has or c
 A table is a tree. Beside each value is the one without the mod. Amber entries are changed, green ones new, and red ones removed, with *Put back* beside them. The search opens every block that holds what it finds; *Only what the mod changes* hides the rest. A right click on an entry adds, copies, renames, moves or removes it, or makes it *As without the mod*. A long value has a larger field behind *...*.
 
 Undo and Redo go back through the edits, also past a save.
+
+## New things
+
+*New* in the menu makes something whole and ready to play. A dialog asks for what matters and starts the rest from something the game or the mod has. Everything it touches is written at once, or nothing if something is wrong. The tables then open at the new entries, to be changed like the rest, and the line below says how scripts use them.
+
+| | Starts from | What it makes |
+|---|---|---|
+| Discipline | on oneself: the look and sound of one of the game's; at others: a power of the game's for each level | the stat, its powers or effects, the picture in the HUD's orb, and the first dot for the clans chosen ([more](MODS.md#a-new-discipline)) |
+| Clan | another clan's bodies, starting equipment and so on | its template with three disciplines and the order of its attributes and abilities, its bonus and penalty, how it buys by itself, and the questions of character creation that lead to it ([more](MODS.md#a-new-clan)) |
+| History | | the history, for some clans or all, with what it changes |
+| Feat | up to four stats | the feat, on the character sheet if wanted ([more](MODS.md#a-new-feat)) |
+| Item | any item: its model, pictures, sounds and figures | the item, in a vendor's stock if wanted ([more](MODS.md#a-new-item)) |
+| Quest | | the quest and its states, with experience and money ([more](MODS.md#a-new-quest)) |
+
+- **The id** is the name in the tables, scripts and saves. The dialog suggests one that begins with the mod's, so that no other mod has it. It should not change later.
+- **Histories** are off in the game (`vchar_edit_histories`). The dialog can turn them on in the mod's `cfg/autoexec.cfg`. That file takes the place of the one below it, so it starts as a copy of it.
+- **Undo** does not take a new thing back; remove its entries in the tables.
+- A template puts nothing in the maps or the dialogue: a quest is set, and an item other than a vendor's given, by a script or a line of dialogue.
+
+*Table or script...* makes an empty file, or one that adds to the game's.
 
 ## What is saved
 
@@ -38,7 +58,7 @@ The mod is [checked](MODS.md#checking-a-mod) when it opens and after each save. 
 
 ## Playing
 
-*Play...* (F5) saves everything and starts the game with this mod, at the main menu or in a map as a character of the clan chosen. A game that is already running does not take changes; start it again.
+*Play...* (F5) saves everything and starts the game with this mod, at the main menu or in a map as a character of the clan chosen, one of the mod's own too. A game that is already running does not take changes; start it again.
 
 ## Keys
 
@@ -62,4 +82,4 @@ The mod is [checked](MODS.md#checking-a-mod) when it opens and after each save. 
 
 ## Code
 
-`src/editor` is the program: `editor.cpp` the windows, `table_view.cpp` the table, `imgui_renderer.cpp` Dear ImGui drawn through the RHI (`shaders/imgui.hlsl`). What it does to a mod's files is in `src/modding` (`project.hpp`), which has no window and is tested in `tests/test_modding.cpp`.
+`src/editor` is the program: `editor.cpp` the windows, `table_view.cpp` the table, `new_things.cpp` the dialogs of *New*, `imgui_renderer.cpp` Dear ImGui drawn through the RHI (`shaders/imgui.hlsl`). What it does to a mod's files is in `src/modding` (`project.hpp`, `templates.hpp`), which has no window and is tested in `tests/test_modding.cpp`.

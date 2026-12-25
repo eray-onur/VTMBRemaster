@@ -240,6 +240,9 @@ private:
             const std::string path = "vdata/items/" + lower(name) + ".txt";
             effect(path, "equip_effect", item.equip_effect);
             effect(path, "wield_effect", item.wield_effect);
+            if (!item.like.empty() && !rules_.item_names.contains(item.like)) {
+                say(Kind::Error, path, "Like: there is no item " + item.like);
+            }
             for (const auto& [key, model] : {std::pair("info_model", &item.info_model), std::pair("playermodel", &item.world_model),
                                              std::pair("viewmodel", &item.view_model)}) {
                 if (!model->empty()) {

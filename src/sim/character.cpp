@@ -644,6 +644,11 @@ float Rules::table(std::string_view name, int index, float fallback) const {
     return fallback;
 }
 
+std::string Rules::weapon_kind(std::string_view item) const {
+    const auto def = item_defs.find(std::string(item));
+    return def != item_defs.end() && item_defs.contains(def->second.like) ? def->second.like : std::string(item);
+}
+
 const formats::Vendor* Rules::vendor(std::string_view name) const {
     for (const auto& v : vendors) {
         if (iequals(v.internal_name, name) || iequals(v.name, name)) {
@@ -733,6 +738,19 @@ void Character::save_state(formats::KvNode& out) const {
     for (const auto& [weapon, mode] : fire_modes) {
         formats::add_number(fm, weapon, mode);
     }
+    formats::KvNode& hd = formats::add_block(out, "hands");
+    const auto held = [&](const char* name, const InHand& h) {
+        formats::KvNode& n = formats::add_block(hd, name);
+        formats::add_number(n, "kind", h.kind);
+        formats::add_value(n, "item", h.item);
+    };
+    held("now", hands.now);
+    held("last", hands.last);
+    formats::add_value(hd, "melee", hands.melee);
+    if (hands.before) {
+        held("before", *hands.before);
+        formats::add_value(hd, "melee_before", hands.melee_before);
+    }
     formats::KvNode& aw = formats::add_block(out, "awarded");
     for (const std::string& award : awarded) {
         formats::add_value(aw, "award", award);
@@ -811,6 +829,22 @@ void Character::load_state(const formats::KvNode& in) {
     counts("ammo", ammo);
     counts("magazines", magazines);
     counts("fire_modes", fire_modes);
+    hands = {};
+    if (const formats::KvNode* b = formats::block_of(in, "hands")) { // (Absent before 2026-12-25.)
+        const auto held = [&](std::string_view name) -> std::optional<InHand> {
+            const formats::KvNode* n = formats::block_of(*b, name);
+            return n ? std::optional(InHand{static_cast<int>(formats::number_of(*n, "kind")),
+                                            std::string(formats::value_of(*n, "item"))})
+                     : std::nullopt;
+        };
+        hands.now = held("now").value_or(InHand{});
+        hands.last = held("last").value_or(InHand{});
+        hands.before = held("before");
+        hands.melee_before = std::string(formats::value_of(*b, "melee_before"));
+        if (const std::string_view melee = formats::value_of(*b, "melee"); !melee.empty()) {
+            hands.melee = std::string(melee);
+        }
+    }
     awarded.clear();
     if (const formats::KvNode* b = formats::block_of(in, "awarded")) {
         for (const formats::KvNode& c : b->children) {

@@ -311,6 +311,7 @@ ItemDef parse_item_def(const KvDocument& doc) {
         d.worth = number(root, "item_worth");
         d.restrict_flags = number(root, "restrict_flags");
         d.anim_prefix = text(root, "anim_prefix");
+        d.like = text(root, "Like");
         d.criminal_level = number(root, "CriminalLevel");
         d.muzzle_flash = text(root, "muzzleflash_particle");
         d.no_muzzle_flash = root.find("muzzleflash_particle") && d.muzzle_flash.empty();

@@ -1886,7 +1886,16 @@ public:
         // The controller NPC counts too (it never classifies as 3): a prayer
         // of Bloodlines Prelude I's hunter makes it, then holsters.
         if (!busy() && simulation_->player_controller() == sim::kNoEntity) {
-            select_last_item(*player);
+            // OpenBL's: with nothing held before, or that gone since, the
+            // melee weapon chosen (the fists at first), where the original
+            // does nothing.
+            const sim::Character* c = player->character();
+            const auto had = c ? c->items.find(last_held_.second) : decltype(c->items.end()){};
+            if (c && (last_held_.first == 0 || had == c->items.end() || had->second <= 0)) {
+                hold(1, wielded_, *player);
+            } else {
+                select_last_item(*player);
+            }
         }
     }
     // The player busy (0x101681a0), as far as OpenBL has the original's
@@ -2140,8 +2149,14 @@ public:
                 player.set_value("model", body_model_); // What its controller NPC is made with.
                 feed_animation_.preload(body_model_);
                 player_female_ = !c.male();
+                if (!hands_taken_up_) {
+                    wielded_ = c.hands.melee;
+                }
                 if (!wield(wielded_)) {
                     wield("item_w_fists");
+                }
+                if (!std::exchange(hands_taken_up_, true)) {
+                    take_up_hands(c);
                 }
             }
             // The paces from the item in hand's walk, run and sneak
@@ -2152,9 +2167,10 @@ public:
                 if (item != pace_item_) {
                     pace_item_ = item;
                     sim::PaceActivities acts;
-                    acts.walk = game::player_weapon_activities(item, "ACT_WALK");
-                    acts.run = game::player_weapon_activities(item, "ACT_RUN");
-                    acts.sneak = game::player_weapon_activities(item, "ACT_SNEAK");
+                    const std::string kind = weapon_kind(item);
+                    acts.walk = game::player_weapon_activities(kind, "ACT_WALK");
+                    acts.run = game::player_weapon_activities(kind, "ACT_RUN");
+                    acts.sneak = game::player_weapon_activities(kind, "ACT_SNEAK");
                     player.set_pace_activities(std::move(acts));
                 }
             }
@@ -2296,6 +2312,9 @@ public:
         // The item in hand, for the scripts' HasWeaponEquipped: the readied
         // gun, the fists or melee weapon readied, else unarmed (holstered).
         player.set_active_weapon(gun_ready_ ? readied_gun_ : fists_ ? wielded_ : std::string("item_w_unarmed"));
+        if (hands_taken_up_ && player.character()) {
+            keep_hands(*player.character());
+        }
         // The ranged accuracy (docs/scripting/melee.md#ranged-accuracy;
         // vampire.dll 0x101600a0): another item in hand starts it at the
         // most; with a gun it drifts to what the movement and the turning
@@ -2889,11 +2908,7 @@ public:
                 }
                 camera_mode_.toggle(game::CameraClass::Ranged);
             } else if (fists_) {
-                fists_ = false;
-                camera_mode_.set_third_person(false);
-                if (characters_) {
-                    characters_->set_player_weapon({}); // Holstered.
-                }
+                put_away(); // By inven_holster, so H takes it out again; the claws stay.
             } else {
                 camera_mode_.toggle(game::CameraClass::NoSwitch);
             }
@@ -3134,7 +3149,7 @@ public:
                     body_activities_model_ = moves_model();
                 }
                 const std::string chosen =
-                    game::first_present(game::player_weapon_activities(item, base), body_activities_);
+                    game::first_present(game::player_weapon_activities(weapon_kind(item), base), body_activities_);
                 if (!chosen.empty() && !formats::iequals(chosen, "ACT_IDLE") && !formats::iequals(chosen, "ACT_AIM") &&
                     !formats::iequals(chosen, "ACT_WALK") && !formats::iequals(chosen, "ACT_RUN") &&
                     !formats::iequals(chosen, "ACT_SNEAK") && !formats::iequals(chosen, "ACT_CROUCH")) {
@@ -9779,6 +9794,12 @@ private:
     // its attacks for the body (by its anim_prefix in capitals, or that
     // plural), its dice and rate, and its wield model. False if the body
     // has none of its attacks.
+    // The game's class a weapon goes by in its tables of activities: a mod's
+    // own by its Like.
+    std::string weapon_kind(const std::string& item) const {
+        const sim::Rules* rules = simulation_ ? simulation_->rules() : nullptr;
+        return rules ? rules->weapon_kind(item) : item;
+    }
     // The bare hands' weapons: the fists and the claws that take their place.
     static bool bare_hands(std::string_view item) {
         return formats::iequals(item, "item_w_fists") || formats::iequals(item, "item_w_claws") ||
@@ -10346,6 +10367,57 @@ private:
         }
         std::cout << "holstered\n";
     }
+    // What the hands hold, kept with the character for the next map and the
+    // saves (docs/scripting/melee.md#holstering). What a conversation, a
+    // ladder or something carried has put away for now counts as in hand.
+    void keep_hands(sim::Character& c) const {
+        const auto as = [](const std::pair<int, std::string>& h) { return sim::Character::InHand{h.first, h.second}; };
+        auto now = in_hand();
+        if (now.first == 0) {
+            now = talk_take_back_ ? last_held_ : carry_put_away_ ? *carry_put_away_ : ladder_item_;
+        }
+        c.hands.now = as(now);
+        c.hands.last = as(last_held_);
+        c.hands.melee = wielded_;
+        c.hands.before.reset();
+        c.hands.melee_before.clear();
+        if (held_before_) {
+            c.hands.before = {held_before_->kind, held_before_->kind == 2 ? held_before_->gun : std::string()};
+            c.hands.melee_before = held_before_->melee;
+        }
+    }
+    // A new map or a loaded game: the hands as they were (wielded_ is set).
+    void take_up_hands(const sim::Character& c) {
+        const sim::Character::Hands& h = c.hands;
+        last_held_ = {h.last.kind, h.last.item};
+        if (h.before) {
+            held_before_ = HeldBefore{h.before->kind, h.melee_before, h.before->item};
+        }
+        const auto had = c.items.find(h.now.item);
+        if (h.now.kind == 0 || !c.can_wield(h.now.item) ||
+            (!bare_hands(h.now.item) && (had == c.items.end() || had->second <= 0))) {
+            return;
+        }
+        if (conversation_.npc != sim::kNoEntity) { // Begun already: given back as it ends.
+            last_held_ = {h.now.kind, h.now.item};
+            talk_take_back_ = true;
+            return;
+        }
+        if (h.now.kind == 2) {
+            if (!ready_gun(h.now.item)) {
+                return;
+            }
+            readied_gun_ = h.now.item;
+            camera_mode_.wield(game::CameraClass::Ranged);
+        } else {
+            fists_ = true;
+            camera_mode_.wield(game::CameraClass::Melee);
+        }
+        if (characters_) {
+            characters_->set_player_weapon(gun_ready_ ? gun_model_ : wield_model_);
+        }
+        std::cout << "in hand: " << h.now.item << "\n";
+    }
     // A gun with no rounds in it or carried, its attack time passed and no
     // attack, secondary or reload held (ReloadOrSwitchWeapons, inlined in
     // ItemPostFrame, vampire.dll 0x102540d4; item_flags 4 would keep it,
@@ -10878,7 +10950,7 @@ private:
         auto it = hands_translated_.find(activity);
         if (it == hands_translated_.end()) {
             it = hands_translated_
-                     .emplace(activity, game::first_present(game::player_view_activities(readied_gun_, activity),
+                     .emplace(activity, game::first_present(game::player_view_activities(weapon_kind(readied_gun_), activity),
                                                             hands_activities_))
                      .first;
         }
@@ -10905,7 +10977,7 @@ private:
             body_activities_model_ = model;
         }
         const std::string name =
-            game::first_present(game::player_weapon_activities(readied_gun_, activity), body_activities_);
+            game::first_present(game::player_weapon_activities(weapon_kind(readied_gun_), activity), body_activities_);
         if (name.empty() || (!restart && body_layer_ && formats::iequals(body_layer_->name, name) &&
                              fight_clock_ < body_layer_->start + body_layer_->seconds)) {
             return;
@@ -11689,7 +11761,7 @@ private:
             // point, nor for a shot in the head that kills (the NPC's
             // TraceAttack, 0x10266780).
             if (points >= 1.0f && !(last.group == 1 && killed)) {
-                bleed(last.at ? *last.at : last.t.end, last.dir, gun_bleed_bits(gun),
+                bleed(last.at ? *last.at : last.t.end, last.dir, gun_bleed_bits(weapon_kind(std::string(gun))),
                       static_cast<float>(h.lethality), id);
             }
             // Knocked back by how near the shot came from (0x1029fbe0, on
@@ -11968,6 +12040,7 @@ public:
     }
 
 private:
+    bool hands_taken_up_ = false; // The character's hands (take_up_hands), once a scene.
     std::string wielded_ = "item_w_fists";
     std::pair<int, std::string> last_held_{0, {}}; // What lastinv takes back (in_hand()'s).
     // What was held when the claws came out, for when they go (wield_update):
@@ -12929,7 +13002,7 @@ private:
         std::string idle = "idle01";
         const std::string item = gun_ready_ ? readied_gun_ : fists_ ? wielded_ : std::string("item_w_unarmed");
         if (body_activities_model_ == moves_model() && !moves_model().empty()) {
-            const std::string chosen = game::first_present(game::player_weapon_activities(item, "ACT_IDLE"), body_activities_);
+            const std::string chosen = game::first_present(game::player_weapon_activities(weapon_kind(item), "ACT_IDLE"), body_activities_);
             if (!chosen.empty() && !formats::iequals(chosen, "ACT_IDLE")) {
                 idle = chosen;
             }
@@ -13026,6 +13099,9 @@ private:
             return;
         }
         fighter_.stop();
+        if (gun_ready_) {
+            last_held_ = in_hand(); // For holster and lastinv.
+        }
         gun_ready_ = false;
         if (!grab_view_held_) {
             grabbed_in_third_person_ = camera_mode_.third_person();
@@ -13463,7 +13539,7 @@ private:
         }
         if (points >= 1.0f) {
             bleed(hit.point, unit({at[0] - from[0], at[1] - from[1], 0.0f}),
-                  blow.shot ? gun_bleed_bits(item) : weapon->damage.bits,
+                  blow.shot ? gun_bleed_bits(weapon_kind(std::string(item))) : weapon->damage.bits,
                   static_cast<float>(shot_hit ? shot_hit->lethality : weapon->damage.dice), blow.victim);
         }
         if (!killed) {
@@ -13713,7 +13789,7 @@ private:
             if (h.damage >= 1.0f) {
                 // Blood behind the player, by the NPC's attack value.
                 const auto& [s0, s1] = met.back().line;
-                bleed(last.point, unit({s1[0] - s0[0], s1[1] - s0[1], s1[2] - s0[2]}), gun_bleed_bits(item),
+                bleed(last.point, unit({s1[0] - s0[0], s1[1] - s0[1], s1[2] - s0[2]}), gun_bleed_bits(weapon_kind(std::string(item))),
                       static_cast<float>(h.lethality), player.id());
             }
             std::cout << who << (met.back().group == 1 ? " shoots you in the head" : " shoots you")

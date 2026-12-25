@@ -72,6 +72,10 @@ public:
     Saved save_table(const std::string& path, const std::vector<formats::KvNode>& entries);
     // Writes a script: the patch of one below it, or the mod's own.
     Saved save_script(const std::string& path, const std::string& text);
+    // Writes a file that is no table, dialogue or script, as cfg/autoexec.cfg.
+    void save_text(const std::string& path, const std::string& text);
+    // Sees that the manifest asks for at least this mod format.
+    void need_format(const std::string& format);
     // Takes back all the mod does to a file.
     void revert(const std::string& path);
 

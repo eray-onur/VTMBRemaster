@@ -3,7 +3,8 @@
 add_library(openbl_modding
     mod_check.cpp
     mod_patches.cpp
-    project.cpp)
+    project.cpp
+    templates.cpp)
 add_library(openbl::modding ALIAS openbl_modding)
 
 target_include_directories(openbl_modding PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

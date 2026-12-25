@@ -121,6 +121,12 @@ void TableView::commit() {
     }
 }
 
+void TableView::show(const std::string& name) {
+    search_ = name;
+    open_found_ = true;
+    compare();
+}
+
 void TableView::undo() {
     if (at_ > 0) {
         now_ = steps_[--at_];

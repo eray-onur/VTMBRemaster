@@ -286,6 +286,28 @@ ModProject::Saved ModProject::save_script(const std::string& path, const std::st
     return {State::Patched, {}};
 }
 
+void ModProject::save_text(const std::string& path, const std::string& text) { write(own(path), text); }
+
+void ModProject::need_format(const std::string& format) {
+    if (vfs::compare_versions(mod_.format, format) >= 0) {
+        return;
+    }
+    const fs::path file = mod_.dir / vfs::kModManifest;
+    std::string text = read_file(file).value_or("");
+    const auto doc = formats::parse_keyvalues(text);
+    if (doc.roots.empty() || !doc.roots.front().is_block) {
+        throw std::runtime_error("the mod has no " + std::string(vfs::kModManifest) + " to say it needs mod format " + format);
+    }
+    const formats::KvNode& root = doc.roots.front();
+    if (const formats::KvNode* n = root.find("format")) {
+        text.replace(n->body_begin, n->body_end - n->body_begin, "\"" + format + "\"");
+    } else {
+        text.insert(root.body_begin, "\n\t\"format\"      \"" + format + "\"");
+    }
+    write(file, text);
+    mod_.format = format;
+}
+
 void ModProject::revert(const std::string& path) {
     if (!editable_) {
         throw std::runtime_error("this mod is in the game's own folder, which is not written to");

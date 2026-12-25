@@ -164,6 +164,9 @@ struct Rules {
     // is no such table.
     float table(std::string_view name, int index, float fallback = 0.0f) const;
     const formats::Vendor* vendor(std::string_view name) const;
+    // The class a weapon goes by where the original's code knows its own by
+    // name: its Like's if it names one there is, else itself.
+    std::string weapon_kind(std::string_view item) const;
     // The name tables stats map their values through ("Gender", "AttributeOrder", ...).
     std::map<std::string, std::vector<std::string>, ILess> name_tables;
     // infobartypes.txt: the HUD's message types, in their order (World::infobar).
@@ -436,6 +439,25 @@ public:
     // classname's CRC32 (matched against the items there are), a discipline
     // by its index | (level << 16).
     void set_saved_hotkeys(const std::array<std::int32_t, 10>& types, const std::array<std::int32_t, 10>& data);
+
+    // What the player's hands hold (docs/scripting/melee.md#holstering), kept
+    // here so level changes and saves carry it: the original's saves have it
+    // in m_hActiveWeapon, m_hLastWeapon and m_hLastMeleeWeapon. A kind: 0
+    // the empty hands, 1 the fists or a melee weapon, 2 a gun or a thrown one.
+    struct InHand {
+        int kind = 0;
+        std::string item;
+    };
+    struct Hands {
+        InHand now;
+        InHand last;                        // What lastinv and holster take back.
+        std::string melee = "item_w_fists"; // The melee weapon chosen, in hand or not.
+        // While the claws are out: what they took the place of, with the
+        // melee weapon chosen then.
+        std::optional<InHand> before;
+        std::string melee_before;
+    };
+    Hands hands;
 
     // The name given at character creation (the player's netname in an
     // original save).

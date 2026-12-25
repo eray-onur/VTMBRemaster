@@ -174,12 +174,13 @@ A mod without one, as those made for the original, goes by its folder's name in 
 
 ### The format
 
-`"format"` says which version of the mod format a mod is made for: what the manifest, the patches and OpenBL's own keys in the tables may hold. This OpenBL reads up to **1.1**.
+`"format"` says which version of the mod format a mod is made for: what the manifest, the patches and OpenBL's own keys in the tables may hold. This OpenBL reads up to **1.2**.
 
 | | |
 | --- | --- |
 | 1.0 | the manifest, patches, new clans and ammunition; what a mod without the key is taken for |
 | 1.1 | `format` itself, [new disciplines](#a-new-discipline), `disciplinetgt_<name>.txt`, [new feats](#a-new-feat) |
+| 1.2 | an item's [`Like`](#a-new-item) |
 
 - Name the lowest version that has all the mod uses, so that it loads in as many versions of OpenBL as it can.
 - A mod made for a later format than the program reads is not loaded: the mod menu, `mods list` and the console say it needs a newer OpenBL. A program from before 1.1 does not know the key and loads the mod without what it cannot read.
@@ -226,6 +227,18 @@ Code: `sim::added_discipline_event`, `sim::original_discipline`, `sim::Rules::lo
 ## A new feat
 
 A `Feat` added by a patch to `feats.txt` is worked out from the stats its `Base0`, `Base1`, ... name, and changed by trait effects. Conditions in dialogue test it by its `InternalName` (`Example_Athletics 5`), scripts with `pc.CalcFeat("Example_Athletics")`. `"SheetGroup"` (OpenBL's: `Combat`, `Covert`, `Mental` or `Soak`) lists it on the character sheet; without it the feat works but is not shown. The same example mod has one, Athletics.
+
+## A new item
+
+An item is a file of its own, `vdata/items/<class>.txt`, and its name there is its class: `item_w_` begins a weapon's, `item_a_` clothes', `item_g_` the rest's. Scripts give it with `pc.GiveItem("item_g_example")`, and a vendor sells it once it is in their stock in the tables.
+
+`"Like" "item_w_katana"` (OpenBL's, format 1.2) says which of the game's weapons a new one is held, swung or fired as. The game goes by the weapon's class for its stances, the hands' animations and the marks it leaves, so a new weapon without `Like` has those of none. The figures, models, pictures and sounds are the item's own.
+
+Code: `sim::Rules::weapon_kind`.
+
+## A new quest
+
+A quest is an entry of a quest table, with numbered states. Scripts and dialogue move it on with `pc.SetQuest("Example_Quest", 1)`: that writes the log and gives the state's award. `AwardXP` may name an award of the game's or be a number, in hundredths: 201 is two points.
 
 ## New ammunition
 

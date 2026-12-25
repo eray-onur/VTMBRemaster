@@ -4,6 +4,7 @@
 
 #include "openbl/modding/mod_check.hpp"
 #include "openbl/modding/project.hpp"
+#include "new_things.hpp"
 #include "table_view.hpp"
 
 #include <filesystem>
@@ -30,6 +31,7 @@ public:
 
     // The window was asked to close: true at once if nothing is unsaved, else
     // after the user has answered.
+    void list_clans();
     void ask_to_close();
     bool closed() const { return closed_; }
     std::string title() const;
@@ -61,7 +63,7 @@ private:
     void check();
     void play();
     void refresh();
-    void fail(const std::string& what) { message_ = what; }
+    void fail(const std::string& what);
     std::filesystem::path mods_dir() const { return settings_.user_dir / "mods"; }
 
     Settings settings_;
@@ -79,11 +81,13 @@ private:
     std::vector<modding::Finding> problems_;
     bool checked_ = false, stale_ = false;
 
+    NewThings new_things_;
     modding::NewMod new_mod_;
     bool new_mod_open_ = false, new_file_open_ = false, play_open_ = false, close_open_ = false, revert_open_ = false;
     bool closing_program_ = false, closed_ = false;
     std::string new_file_, play_map_, play_search_;
-    int play_clan_ = 0;
+    std::string play_clan_ = "Brujah"; // As `--clan` takes it.
+    std::vector<modding::Choice> clans_; // For the Play dialog.
     std::vector<std::string> maps_;
     std::string message_; // An error to show.
     std::string status_;

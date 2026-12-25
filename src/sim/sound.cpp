@@ -142,7 +142,8 @@ char impact_material(char material, ImpactOutcome outcome, const Character* vict
 }
 
 std::string impact_particle(const World& world, char material, std::string_view item) {
-    return std::string(world.particle_impact_table().effect(material, item));
+    const Rules* rules = world.rules();
+    return std::string(world.particle_impact_table().effect(material, rules ? rules->weapon_kind(item) : std::string(item)));
 }
 
 std::string impact_particle(const World& world, std::string_view surface, std::string_view item) {

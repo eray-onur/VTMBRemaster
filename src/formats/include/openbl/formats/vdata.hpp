@@ -354,6 +354,10 @@ struct ItemDef {
     float zoom_sway_timer_min = 0.5f, zoom_sway_timer_max = 2.0f;
     // anim_prefix: what wielding it is called in activities (ACT_BLOCK_BASEBALLBAT).
     std::string anim_prefix;
+    // Like (*OpenBL's*, for a mod's weapon): the class of the game's whose
+    // stances, layers and impacts it has, which the original's code keeps by
+    // class name; empty: its own (docs/MODS.md#a-new-item).
+    std::string like;
     // equip_mask ("ClawedForm", "Normal No_Npc", "Never"): who may wield it,
     // as written; and its flags (equip_mask(): sim::Rules::load sets them,
     // the item's name deciding what an item that says nothing gets). An

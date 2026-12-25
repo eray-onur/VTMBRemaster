@@ -21,6 +21,7 @@ public:
     TableView& operator=(const TableView&) = delete;
 
     void draw();
+    void show(const std::string& name); // Searches for it.
 
     const std::vector<formats::KvNode>& entries() const { return now_; }
     bool changed() const { return at_ != saved_; }
