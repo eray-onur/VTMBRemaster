@@ -100,7 +100,13 @@ public:
     // Writes what the mod does to a map's entities: `patch` (MapEdit::patch)
     // as patches/maps/<map>.ent, or nothing left of the mod's if it is
     // empty; `text` (MapEdit::text) into the mod's own map if it has it whole.
-    Saved save_map(const std::string& path, const std::string& patch, const std::string& text);
+    // And to its static props (formats/static_props.hpp) likewise:
+    // `props_patch` as patches/maps/<map>.props, `props_text` (the whole
+    // list) built into the mod's own map. Throws std::runtime_error.
+    Saved save_map(const std::string& path, const std::string& patch, const std::string& text,
+                   const std::string& props_patch = {}, const std::optional<std::string>& props_text = std::nullopt);
+    // The mod's patch of a map's static props; empty for none.
+    std::string props_patch(const std::string& path) const;
     // Writes a file that is no table, dialogue or script, as cfg/autoexec.cfg.
     void save_text(const std::string& path, const std::string& text);
     // Sees that the manifest asks for at least this mod format.
@@ -118,6 +124,7 @@ public:
 private:
     std::filesystem::path own(const std::string& path) const;
     std::filesystem::path own_patch(const std::string& path) const;
+    std::filesystem::path own_props_patch(const std::string& path) const;
     void write(const std::filesystem::path& file, const std::string& text) const;
     void set_manifest(const std::vector<std::pair<std::string, std::string>>& values) const;
 

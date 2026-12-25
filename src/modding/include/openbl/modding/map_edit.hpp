@@ -22,8 +22,10 @@ public:
     // needs change); `patch`: the mod's own patch of it, empty for none;
     // `mod`: its id. With `whole` the mod has the map as its own file: `below`
     // is that file's text, nothing is compared, and text() is what is saved.
-    // Throws formats::FormatError if the text cannot be read.
-    MapEdit(std::string_view below, std::string_view patch, std::string mod, bool whole = false);
+    // `static_props`: the list is the map's static props, not its entities
+    // (formats::PatchedEntities). Throws formats::FormatError if the text
+    // cannot be read.
+    MapEdit(std::string_view below, std::string_view patch, std::string mod, bool whole = false, bool static_props = false);
 
     enum class State {
         Same,    // As below the mod.
@@ -56,6 +58,9 @@ public:
     // Another name for a new one; false if it cannot be called so or another is.
     bool rename(std::size_t i, std::string_view name);
 
+    // How many steps have been taken and not taken back: it grows by one with
+    // each change that is a step of its own.
+    std::size_t step() const { return at_; }
     bool can_undo() const { return at_ > 0; }
     bool can_redo() const { return at_ < steps_.size(); }
     // The entity the step changed, to show it; none if there is nothing to take back.
@@ -69,6 +74,10 @@ public:
     std::string patch() const;
     // All the entities, as a map holds them.
     std::string text() const;
+    // The list with its places kept: an empty block where one is removed, a
+    // new one under its name ("openbl_id" "<mod>/<name>"). As a map's static
+    // props are written into it (formats/static_props.hpp).
+    std::string places_text() const;
     // What of the patch given fitted nothing: lost when it is saved.
     const std::vector<std::string>& problems() const { return problems_; }
     std::size_t changes() const; // Entities changed, removed or new.

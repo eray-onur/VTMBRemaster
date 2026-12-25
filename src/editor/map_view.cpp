@@ -5,6 +5,7 @@
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/path.hpp"
+#include "openbl/formats/static_props.hpp"
 #include "openbl/formats/text_encoding.hpp"
 #include "openbl/formats/zip.hpp"
 #include "openbl/game/nav_build.hpp"
@@ -39,8 +40,9 @@ constexpr ImVec4 kPale{0.62f, 0.62f, 0.66f, 1.0f}, kChanged{1.0f, 0.78f, 0.35f, 
     kGone{0.75f, 0.45f, 0.45f, 1.0f}, kPlain{0.90f, 0.90f, 0.92f, 1.0f};
 constexpr float kFov = 70.0f;
 constexpr float kSnaps[] = {0, 1, 4, 8, 16, 32, 64};
-constexpr const char* kCategories[] = {"Props", "Characters", "Items", "Lights", "Nodes", "Other points", "Triggers", "Brushes"};
-constexpr ImU32 kCategoryColours[] = {IM_COL32(120, 200, 255, 255), IM_COL32(255, 150, 120, 255), IM_COL32(255, 220, 110, 255),
+constexpr const char* kCategories[] = {"Props", "Static props", "Characters", "Items", "Lights", "Nodes", "Other points", "Triggers", "Brushes"};
+constexpr std::int32_t kStaticEntity = -2; // The renderers' numbers for static props go down from here.
+constexpr ImU32 kCategoryColours[] = {IM_COL32(120, 200, 255, 255), IM_COL32(150, 170, 255, 255), IM_COL32(255, 150, 120, 255), IM_COL32(255, 220, 110, 255),
                                       IM_COL32(255, 255, 170, 255), IM_COL32(130, 230, 150, 255), IM_COL32(200, 170, 255, 255),
                                       IM_COL32(255, 170, 60, 255),  IM_COL32(170, 190, 210, 255)};
 
@@ -169,7 +171,7 @@ struct MapView::Scene {
 };
 
 MapView::MapView(PreviewStage& stage, std::string path, bool editable)
-    : stage_(stage), path_(std::move(path)), editable_(editable), edit_("", "", "") {
+    : stage_(stage), path_(std::move(path)), editable_(editable), edit_("", "", ""), props_edit_("", "", "") {
     name_ = path_.substr(path_.rfind('/') + 1);
     name_ = name_.substr(0, name_.rfind('.'));
     const modding::ModProject& project = stage_.project();
@@ -179,9 +181,12 @@ MapView::MapView(PreviewStage& stage, std::string path, bool editable)
     }
     below_ = std::move(below->bytes);
     edit_ = MapEdit(formats::bsp_entity_text(below_), below->whole ? std::string() : project.patch(path_), project.info().id, below->whole);
-    if (!edit_.problems().empty()) {
-        note_ = std::to_string(edit_.problems().size()) + " part" + (edit_.problems().size() == 1 ? "" : "s") +
-                " of this mod's patch fit nothing in the map and are left out when it is saved: " + edit_.problems().front();
+    props_edit_ = MapEdit(formats::bsp_static_prop_text(below_), below->whole ? std::string() : project.props_patch(path_), project.info().id,
+                          below->whole, true);
+    if (std::vector<std::string> problems = edit_.problems(); !problems.empty() || !props_edit_.problems().empty()) {
+        problems.insert(problems.end(), props_edit_.problems().begin(), props_edit_.problems().end());
+        note_ = std::to_string(problems.size()) + " part" + (problems.size() == 1 ? "" : "s") +
+                " of this mod's patch fit nothing in the map and are left out when it is saved: " + problems.front();
     }
     show_.fill(true);
     show_[static_cast<std::size_t>(Category::Triggers)] = false;
@@ -216,11 +221,53 @@ void MapView::drop_scene() {
     picture_.reset();
     target_.reset();
     scene_.reset();
-    for (Item& item : items_) {
-        item.instance = false;
-        item.model0.clear();
-        item.pose0 = glm::mat4(1);
+    for (std::vector<Item>* list : {&items_, &static_items_}) {
+        for (Item& item : *list) {
+            item.instance = false;
+            item.model0.clear();
+            item.pose0 = glm::mat4(1);
+            item.built = -1;
+        }
     }
+}
+
+std::vector<std::size_t> MapView::ids() const {
+    std::vector<std::size_t> out;
+    out.reserve(items_.size() + static_items_.size());
+    for (std::size_t i = 0; i < items_.size(); ++i) {
+        out.push_back(i);
+    }
+    for (std::size_t j = 0; j < static_items_.size(); ++j) {
+        out.push_back(kStatic + j);
+    }
+    return out;
+}
+
+std::int32_t MapView::drawn_as(std::size_t id, const Item& item) const {
+    if (!is_static(id)) {
+        return static_cast<std::int32_t>(id);
+    }
+    // One of the map's by its place in the map's own list; a new one behind them all.
+    const std::size_t own = scene_ ? scene_->bsp.static_props.size() : 0;
+    return kStaticEntity - (item.built >= 0 ? item.built : static_cast<std::int32_t>(own + place(id)));
+}
+
+void MapView::stepped(bool in_props, std::size_t before) {
+    if ((in_props ? props_edit_ : edit_).step() != before) {
+        order_.resize(order_at_);
+        order_.push_back(in_props ? 1 : 0);
+        order_at_ = order_.size();
+    }
+}
+
+std::size_t MapView::add(bool to_props, BspEntityPairs pairs) {
+    MapEdit& edit = to_props ? props_edit_ : edit_;
+    const std::size_t before = edit.step();
+    const std::size_t made = edit.add(std::move(pairs)) + (to_props ? kStatic : 0);
+    stepped(to_props, before);
+    refresh(made);
+    select(made);
+    return made;
 }
 
 glm::mat4 MapView::pose(const Item& item) const { return glm::translate(glm::mat4(1), item.origin) * turn(item.angles); }
@@ -282,14 +329,34 @@ void MapView::make_scene() {
             item.model0 = model;
         }
     }
+    // Its static props: the renderer's own, which answer to numbers from here on.
+    static_items_.resize(props_edit_.size());
+    const std::vector<bool> drawn = s.props->number_static_props(kStaticEntity);
+    std::size_t built = 0; // The map's own list has no empty places.
+    for (std::size_t j = 0; j < props_edit_.size() && built < s.bsp.static_props.size(); ++j) {
+        const BspEntityPairs* e = props_edit_.below(j);
+        if (!e || e->empty()) {
+            continue;
+        }
+        Item& item = static_items_[j];
+        Item at;
+        at.origin = vec3_of(value_of(*e, "origin"));
+        at.angles = vec3_of(value_of(*e, "angles"));
+        item.pose0 = pose(at);
+        item.model0 = formats::normalize_game_path(value_of(*e, "model"));
+        item.instance = drawn[built];
+        item.built = static_cast<std::int32_t>(built++);
+    }
     refresh_all();
 }
 
-MapView::Item MapView::describe(std::size_t i) const {
+MapView::Item MapView::describe(std::size_t id) const {
     // One removed is shown as it was.
-    const BspEntityPairs* below = edit_.below(i);
-    Item item = shape_of(edit_.at(i).pairs.empty() && below ? *below : edit_.at(i).pairs);
-    item.state = edit_.state(i);
+    const MapEdit& edit = edit_of(id);
+    const std::size_t i = place(id);
+    const BspEntityPairs* below = edit.below(i);
+    Item item = shape_of(edit.at(i).pairs.empty() && below ? *below : edit.at(i).pairs);
+    item.state = edit.state(i);
     return item;
 }
 
@@ -298,6 +365,12 @@ MapView::Item MapView::shape_of(const BspEntityPairs& e) const {
     const std::string cls(value_of(e, "classname"));
     const std::string_view name = value_of(e, "targetname");
     item.label = formats::cp1252_to_utf8(cls + (name.empty() ? "" : "  " + std::string(name)));
+    if (cls == formats::kStaticPropClass) {
+        // Known by its model: it has no name.
+        const std::string_view path = value_of(e, "model");
+        const std::size_t slash = path.find_last_of("/\\");
+        item.label = "static  " + formats::cp1252_to_utf8(std::string(path.substr(slash == std::string_view::npos ? 0 : slash + 1)));
+    }
     item.placed = !value_of(e, "origin").empty();
     item.origin = vec3_of(value_of(e, "origin"));
     item.angles = vec3_of(value_of(e, "angles"));
@@ -338,6 +411,7 @@ MapView::Item MapView::shape_of(const BspEntityPairs& e) const {
                     : cls.starts_with("npc_")                             ? Category::Characters
                     : cls.starts_with("item_") || cls.starts_with("weapon_") ? Category::Items
                     : item.kind == Kind::Brush ? (cls.starts_with("trigger_") ? Category::Triggers : Category::Brushes)
+                    : cls == formats::kStaticPropClass ? Category::Statics
                     : item.kind == Kind::Model ? Category::Props
                                                : Category::Points;
     return item;
@@ -347,15 +421,19 @@ void MapView::refresh(std::size_t i) {
     if (items_.size() < edit_.size()) {
         items_.resize(edit_.size());
     }
+    if (static_items_.size() < props_edit_.size()) {
+        static_items_.resize(props_edit_.size());
+    }
     Item now = describe(i);
-    now.instance = items_[i].instance;
-    now.pose0 = items_[i].pose0;
-    now.model0 = items_[i].model0;
+    now.instance = item(i).instance;
+    now.pose0 = item(i).pose0;
+    now.model0 = item(i).model0;
+    now.built = item(i).built;
     rows_stale_ = hidden_stale_ = true;
     if (scene_) {
         Scene& s = *scene_;
         const bool gone = now.state == State::None || now.state == State::Removed;
-        const auto entity = static_cast<std::int32_t>(i);
+        const std::int32_t entity = drawn_as(i, now);
         if (now.model0.starts_with("*")) {
             // A brush entity: the world draws it, moved from where it was built.
             render::EntityState& state = s.states[i];
@@ -379,7 +457,7 @@ void MapView::refresh(std::size_t i) {
             if (now.instance) {
                 render::EntityState state;
                 state.hidden = hide;
-                const BspEntityPairs& e = edit_.at(i).pairs;
+                const BspEntityPairs& e = edit_of(i).at(place(i)).pairs;
                 state.skin = value_of(e, "skin").empty() ? -1 : std::atoi(std::string(value_of(e, "skin")).c_str());
                 state.transform = moved(pose(now), now.pose0);
                 s.props->set_entity_state(entity, state);
@@ -401,30 +479,41 @@ void MapView::refresh(std::size_t i) {
             }
         }
     }
-    items_[i] = std::move(now);
+    item(i) = std::move(now);
 }
 
 void MapView::refresh_all() {
     items_.resize(edit_.size());
+    static_items_.resize(props_edit_.size());
     if (scene_) {
         scene_->sky_name = "\n"; // Made again.
     }
-    for (std::size_t i = 0; i < edit_.size(); ++i) {
+    for (const std::size_t i : ids()) {
         refresh(i);
     }
 }
 
 void MapView::undo() {
-    if (const auto i = edit_.undo()) {
-        refresh(*i);
-        select(*i);
+    if (order_at_ == 0) {
+        return;
+    }
+    const bool in_props = order_[order_at_ - 1] != 0;
+    if (const auto i = (in_props ? props_edit_ : edit_).undo()) {
+        --order_at_;
+        refresh(*i + (in_props ? kStatic : 0));
+        select(*i + (in_props ? kStatic : 0));
     }
 }
 
 void MapView::redo() {
-    if (const auto i = edit_.redo()) {
-        refresh(*i);
-        select(*i);
+    if (order_at_ >= order_.size()) {
+        return;
+    }
+    const bool in_props = order_[order_at_] != 0;
+    if (const auto i = (in_props ? props_edit_ : edit_).redo()) {
+        ++order_at_;
+        refresh(*i + (in_props ? kStatic : 0));
+        select(*i + (in_props ? kStatic : 0));
     }
 }
 
@@ -520,9 +609,9 @@ bool MapView::shown(const Item& item) const {
 std::vector<std::size_t> MapView::picked(const Ray& ray) const {
     const float wall = world_hit(ray).value_or(1e9f) + 4.0f;
     std::vector<std::pair<float, std::size_t>> met;
-    for (std::size_t i = 1; i < items_.size(); ++i) {
-        const Item& item = items_[i];
-        if (!shown(item) || (item.kind == Kind::Point && !item.placed)) {
+    for (const std::size_t i : ids()) {
+        const Item& item = this->item(i);
+        if (i == 0 || !shown(item) || (item.kind == Kind::Point && !item.placed)) {
             continue;
         }
         if (const auto t = box_hit(item, ray); t && *t < wall) {
@@ -541,7 +630,7 @@ std::vector<std::size_t> MapView::picked(const Ray& ray) const {
 }
 
 void MapView::look_at(std::size_t i) {
-    const Item& item = items_[i];
+    const Item& item = this->item(i);
     if (item.kind == Kind::Point && !item.placed) {
         return; // It is nowhere.
     }
@@ -588,13 +677,11 @@ void MapView::move_camera(bool hovered, bool active, ImVec2 size) {
 // --- Changes ------------------------------------------------------------------
 
 void MapView::set_origin(std::size_t i, const glm::vec3& origin, bool same_step) {
-    edit_.set_value(i, "origin", text_of(origin), same_step);
-    refresh(i);
+    change(i, [&](MapEdit& edit, std::size_t at) { edit.set_value(at, "origin", text_of(origin), same_step); });
 }
 
 void MapView::set_angles(std::size_t i, const glm::vec3& angles, bool same_step) {
-    edit_.set_value(i, "angles", text_of(angles), same_step);
-    refresh(i);
+    change(i, [&](MapEdit& edit, std::size_t at) { edit.set_value(at, "angles", text_of(angles), same_step); });
 }
 
 glm::vec3 MapView::on_grid(glm::vec3 point) const {
@@ -606,7 +693,7 @@ glm::vec3 MapView::on_grid(glm::vec3 point) const {
 }
 
 void MapView::drop_to_floor(std::size_t i) {
-    const Item& item = items_[i];
+    const Item item = this->item(i);
     const glm::vec3 from = item.origin + glm::vec3(0, 0, std::max(item.hi.z, 8.0f));
     if (const auto t = world_hit({from, {0, 0, -1}}, 8192.0f)) {
         set_origin(i, {item.origin.x, item.origin.y, from.z - *t - item.lo.z}, false);
@@ -614,8 +701,37 @@ void MapView::drop_to_floor(std::size_t i) {
 }
 
 void MapView::add_entity(const std::string& classname, const glm::vec3& at) {
-    // As the first of its class in the map, without what is that one's own.
     BspEntityPairs pairs;
+    if (formats::iequals(classname, formats::kStaticPropClass)) {
+        // A static prop: as the first the map has, or of the first model there is in it.
+        for (std::size_t j = 0; j < props_edit_.size() && pairs.empty(); ++j) {
+            for (const auto& [key, value] : props_edit_.at(j).pairs) {
+                if (!formats::iequals(key, "origin") && !formats::iequals(key, "lightingorigin") && !formats::iequals(key, formats::kEntityIdKey)) {
+                    pairs.emplace_back(key, value);
+                }
+            }
+        }
+        if (pairs.empty()) {
+            std::string model;
+            for (std::size_t i = 1; i < edit_.size() && model.empty(); ++i) {
+                if (formats::normalize_game_path(edit_.value(i, "model")).ends_with(".mdl")) {
+                    model = std::string(edit_.value(i, "model"));
+                }
+            }
+            if (model.empty()) {
+                note_ = "This map has no model to make a static prop of: copy one from another map's patch.";
+                return;
+            }
+            formats::BspStaticProp prop;
+            prop.solid = 6;
+            pairs = formats::static_prop_pairs(prop, model);
+            std::erase_if(pairs, [](const auto& p) { return p.first == "origin"; });
+        }
+        pairs.emplace_back("origin", text_of(on_grid(at) + glm::vec3(0, 0, -shape_of(pairs).lo.z)));
+        add(true, std::move(pairs));
+        return;
+    }
+    // As the first of its class in the map, without what is that one's own.
     for (std::size_t i = 1; i < edit_.size(); ++i) {
         if (formats::iequals(edit_.value(i, "classname"), classname) && !edit_.value(i, "model").starts_with("*")) {
             for (const auto& [key, value] : edit_.at(i).pairs) {
@@ -639,14 +755,13 @@ void MapView::add_entity(const std::string& classname, const glm::vec3& at) {
         }
         pairs.emplace_back("nodeid", std::to_string(id + 1));
     }
-    const std::size_t made = edit_.add(std::move(pairs));
-    refresh(made);
-    select(made);
+    add(false, std::move(pairs));
 }
 
 void MapView::duplicate(std::size_t i, const glm::vec3* at) {
-    BspEntityPairs pairs = edit_.at(i).pairs;
-    const Item& item = items_[i];
+    BspEntityPairs pairs = edit_of(i).at(place(i)).pairs;
+    std::erase_if(pairs, [](const auto& p) { return formats::iequals(p.first, formats::kEntityIdKey); }); // (A lower mod's new one.)
+    const Item item = this->item(i);
     const glm::vec3 origin = at ? on_grid(*at) + glm::vec3(0, 0, -item.lo.z) : item.origin + glm::vec3(32, 0, 0);
     bool placed = false;
     for (auto& [key, value] : pairs) {
@@ -658,9 +773,7 @@ void MapView::duplicate(std::size_t i, const glm::vec3* at) {
     if (!placed) {
         pairs.emplace_back("origin", text_of(origin));
     }
-    const std::size_t made = edit_.add(std::move(pairs));
-    refresh(made);
-    select(made);
+    add(is_static(i), std::move(pairs));
 }
 
 // --- The node graph -----------------------------------------------------------
@@ -674,9 +787,22 @@ void MapView::start_graph() {
     for (std::size_t i = 0; i < edit_.size(); ++i) {
         list.push_back(edit_.at(i).pairs);
     }
-    making_ = std::async(std::launch::async, [solid = scene_->solid.get(), nodes = game::nav_nodes(list), shipped = graph_] {
-        game::NavRebuild r = game::rebuild_nav_graph(solid->world(), nodes, shipped ? &*shipped : nullptr);
-        return Made{std::move(r.graph), r.nodes_new, r.nodes_gone, r.links_made, r.links_gone, r.nodes_kept};
+    // With static props changed the map is built as the game will build it, and what goes through the changed
+    // places walked again.
+    const bool rebuilt = props_edit_.changes() > 0;
+    making_ = std::async(std::launch::async, [this, rebuilt, props = rebuilt ? props_edit_.places_text() : std::string(), solid = scene_->solid.get(),
+                                              nodes = game::nav_nodes(list), shipped = graph_, files = &stage_.project().with(),
+                                              changes = scene_->bsp.changed_boxes] {
+        game::NavRebuild r;
+        if (rebuilt) {
+            const formats::BspFile bsp = formats::parse_bsp(
+                formats::with_bsp_static_props(below_, props, [&](std::string_view model) { return files->model_box(model); }).bsp);
+            const game::NavBuildWorld built(bsp, *files);
+            r = game::rebuild_nav_graph(built.world(), nodes, shipped ? &*shipped : nullptr, false, bsp.changed_boxes);
+        } else {
+            r = game::rebuild_nav_graph(solid->world(), nodes, shipped ? &*shipped : nullptr, false, changes);
+        }
+        return Made{std::move(r.graph), r.nodes_new, r.nodes_gone, r.links_made, r.links_gone, r.links_closed, r.nodes_kept};
     });
 }
 
@@ -725,13 +851,13 @@ void MapView::draw() {
 }
 
 void MapView::draw_bar() {
-    ImGui::BeginDisabled(!edit_.can_undo());
+    ImGui::BeginDisabled(order_at_ == 0);
     if (ImGui::SmallButton("Undo")) {
         undo();
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    ImGui::BeginDisabled(!edit_.can_redo());
+    ImGui::BeginDisabled(order_at_ >= order_.size());
     if (ImGui::SmallButton("Redo")) {
         redo();
     }
@@ -772,8 +898,8 @@ void MapView::draw_bar() {
     ImGui::SameLine();
     ImGui::Checkbox("Node links", &show_links_);
     ImGui::SetItemTooltip("The node graph's links: blue ones a person walks, orange ones are jumped, grey ones are other creatures'");
-    // The nodes are no longer the graph's: the game makes it again.
-    bool differ = false;
+    // The nodes are no longer the graph's, or what stands between them: the game makes it again.
+    bool differ = props_edit_.changes() > 0;
     for (std::size_t i = 0; i < items_.size() && !differ; ++i) {
         differ = items_[i].category == Category::Nodes && items_[i].state != State::Same && items_[i].state != State::None;
     }
@@ -789,8 +915,8 @@ void MapView::draw_bar() {
                                   "nodes that stay keep their links, new and moved ones get those a person can walk");
             if (made_) {
                 ImGui::SameLine();
-                ImGui::TextColored(kNew, "%zu new or moved, %zu gone, %zu links made, %zu gone", made_->nodes_new, made_->nodes_gone,
-                                   made_->links_made, made_->links_gone);
+                ImGui::TextColored(kNew, "%zu new or moved, %zu gone, %zu links made, %zu gone, %zu no longer walked", made_->nodes_new,
+                                   made_->nodes_gone, made_->links_made, made_->links_gone, made_->links_closed);
             }
         }
     }
@@ -802,19 +928,19 @@ void MapView::draw_list(float) {
     ImGui::InputTextWithHint("##find", "Find an entity", &search_);
     ImGui::Checkbox("Changed here", &only_changed_);
     ImGui::SameLine();
-    ImGui::TextColored(kPale, "%zu", edit_.changes());
+    ImGui::TextColored(kPale, "%zu", edit_.changes() + props_edit_.changes());
     if (rows_stale_ || rows_search_ != search_ || rows_changed_ != only_changed_) {
         rows_.clear();
         rows_search_ = search_;
         rows_changed_ = only_changed_;
         rows_stale_ = false;
         const std::string wanted = lower(search_);
-        for (std::size_t i = 0; i < items_.size(); ++i) {
-            const Item& item = items_[i];
+        for (const std::size_t i : ids()) {
+            const Item& item = this->item(i);
             if (item.state == State::None || (only_changed_ && item.state == State::Same)) {
                 continue;
             }
-            if (wanted.empty() || lower(item.label).find(wanted) != std::string::npos || std::to_string(i) == wanted) {
+            if (wanted.empty() || lower(item.label).find(wanted) != std::string::npos || std::to_string(place(i)) == wanted) {
                 rows_.push_back(i);
             }
         }
@@ -838,7 +964,7 @@ void MapView::draw_list(float) {
     while (clipper.Step()) {
         for (int r = clipper.DisplayStart; r < clipper.DisplayEnd; ++r) {
             const std::size_t i = rows_[static_cast<std::size_t>(r)];
-            const Item& item = items_[i];
+            const Item& item = this->item(i);
             const ImVec4& colour = item.state == State::Changed ? kChanged : item.state == State::New ? kNew : item.state == State::Removed ? kGone : kPlain;
             ImGui::PushStyleColor(ImGuiCol_Text, colour);
             const std::string label = (item.state == State::Removed ? "(removed) " : "") + item.label + "##" + std::to_string(i);
@@ -863,7 +989,7 @@ void MapView::draw_list(float) {
 }
 
 void MapView::draw_inspector(float) {
-    if (!selected_ || *selected_ >= items_.size()) {
+    if (!selected_ || !known(*selected_)) {
         ImGui::PushTextWrapPos();
         ImGui::TextColored(kPale, "Click an entity in the view or in the list. Double click one in the list to go to it.\n\n"
                                   "In the view: hold the right button to look round, and W A S D, Q and E to move, faster with Shift. "
@@ -873,7 +999,10 @@ void MapView::draw_inspector(float) {
         return;
     }
     const std::size_t i = *selected_;
-    const Item& item = items_[i];
+    const Item item = this->item(i); // A copy: it is made again as it changes.
+    const bool fixed_keys = is_static(i); // A static prop has its keys and no others.
+    MapEdit& edit = edit_of(i);
+    const std::size_t at = place(i);
     const State state = item.state;
     const bool gone = state == State::Removed || state == State::None;
     const bool can = editable_ && !gone;
@@ -882,10 +1011,10 @@ void MapView::draw_inspector(float) {
     ImGui::PopTextWrapPos();
     const char* said = state == State::Changed ? "changed by this mod" : state == State::New ? "added by this mod" : state == State::Removed ? "removed by this mod" : "as in the game";
     ImGui::TextColored(state == State::Same ? kPale : state == State::New ? kNew : state == State::Removed ? kGone : kChanged, "%s%s",
-                       edit_.below(i) ? ("#" + std::to_string(i) + "  ").c_str() : "", said);
+                       edit.below(at) ? ("#" + std::to_string(at) + "  ").c_str() : "", said);
     if (state == State::New) {
         // Its name in the patch, by which saves know it.
-        std::string name = typed_name_of_ == i ? typed_name_ : edit_.at(i).name;
+        std::string name = typed_name_of_ == i ? typed_name_ : edit.at(at).name;
         ImGui::SetNextItemWidth(em(12));
         ImGui::BeginDisabled(!editable_);
         if (ImGui::InputText("name in the patch", &name)) {
@@ -893,11 +1022,12 @@ void MapView::draw_inspector(float) {
             typed_name_of_ = i;
         }
         if (ImGui::IsItemDeactivatedAfterEdit() && typed_name_of_ == i) {
-            edit_.rename(i, typed_name_); // One that is no name, or another's, is not taken.
+            change(i, [&](MapEdit& e, std::size_t p) { e.rename(p, typed_name_); }); // One that is no name, or another's, is not taken.
             typed_name_of_.reset();
         }
         ImGui::EndDisabled();
-        ImGui::SetItemTooltip("Letters, digits, _ and -. Saved games know a new entity by this name:\nbest left as it is once the mod is played");
+        ImGui::SetItemTooltip("%s", fixed_keys ? "Letters, digits, _ and -. Another mod's patch names a new static prop by this"
+                                               : "Letters, digits, _ and -. Saved games know a new entity by this name:\nbest left as it is once the mod is played");
     }
     if (!(item.kind == Kind::Point && !item.placed) && ImGui::SmallButton("Go to it")) {
         look_at(i);
@@ -906,25 +1036,24 @@ void MapView::draw_inspector(float) {
     if (i != 0 && editable_) {
         if (state == State::Removed) {
             if (ImGui::SmallButton("Bring it back")) {
-                edit_.restore(i);
-                refresh(i);
+                change(i, [](MapEdit& e, std::size_t p) { e.restore(p); });
             }
         } else if (!gone) {
             if (ImGui::SmallButton("Remove")) {
-                edit_.remove(i);
-                refresh(i);
-                if (items_[i].state == State::None) {
+                change(i, [](MapEdit& e, std::size_t p) { e.remove(p); });
+                if (this->item(i).state == State::None) {
                     select(std::nullopt); // A new one: nothing is left of it.
                 }
                 return;
             }
             ImGui::SameLine();
             ImGui::BeginDisabled(item.kind == Kind::Brush);
-            if (ImGui::SmallButton("Copy")) {
+            const bool copy = ImGui::SmallButton("Copy");
+            ImGui::EndDisabled();
+            if (copy) {
                 duplicate(i, nullptr);
                 return;
             }
-            ImGui::EndDisabled();
             if (item.kind == Kind::Brush) {
                 ImGui::SetItemTooltip("Its shape is part of the map as it was built: it cannot be copied");
             }
@@ -933,16 +1062,24 @@ void MapView::draw_inspector(float) {
     if (state == State::Changed && editable_) {
         ImGui::SameLine();
         if (ImGui::SmallButton("As in the game")) {
-            edit_.restore(i);
-            refresh(i);
+            change(i, [](MapEdit& e, std::size_t p) { e.restore(p); });
         }
     }
     ImGui::Separator();
     if (gone) {
         return;
     }
-    const BspEntityPairs pairs = edit_.at(i).pairs; // A copy: it is changed below.
-    const BspEntityPairs* below = edit_.below(i);
+    BspEntityPairs pairs = edit.at(at).pairs; // A copy: it is changed below.
+    if (fixed_keys) {
+        // All a static prop's keys are shown: those a patch written by hand left out as what they are taken for.
+        for (const auto& [key, value] : std::initializer_list<std::pair<const char*, const char*>>{
+                 {"angles", "0 0 0"}, {"skin", "0"}, {"solid", "6"}, {"disableshadows", "0"}, {"fademindist", "0"}, {"fademaxdist", "0"}}) {
+            if (std::none_of(pairs.begin(), pairs.end(), [&](const auto& p) { return formats::iequals(p.first, key); })) {
+                pairs.emplace_back(key, value);
+            }
+        }
+    }
+    const BspEntityPairs* below = edit.below(at);
     ImGui::BeginDisabled(!can);
     if (i != 0 && (item.placed || item.kind != Kind::Point)) {
         glm::vec3 origin = item.origin, angles = item.angles;
@@ -994,7 +1131,7 @@ void MapView::draw_inspector(float) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             const auto old = was(key);
-            const bool differs = below && !edit_.whole() && (!old || *old != value);
+            const bool differs = below && !edit.whole() && (!old || *old != value);
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(differs ? kChanged : kPlain, "%s", key.c_str());
             if (differs) {
@@ -1012,11 +1149,34 @@ void MapView::draw_inspector(float) {
                     }
                     ImGui::EndCombo();
                 }
+            } else if (fixed_keys && formats::iequals(key, "solid")) {
+                // What meets a static prop.
+                static constexpr std::pair<const char*, const char*> kSolid[] = {
+                    {"0", "0: nothing meets it"}, {"2", "2: its box"}, {"6", "6: its collision model"}};
+                const char* shown_as = value.c_str();
+                for (const auto& [number, said_so] : kSolid) {
+                    shown_as = value == number ? said_so : shown_as;
+                }
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::BeginCombo("##solid", shown_as)) {
+                    for (const auto& [number, said_so] : kSolid) {
+                        if (ImGui::Selectable(said_so, value == number)) {
+                            set = {k, number};
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+            } else if (fixed_keys && formats::iequals(key, "disableshadows")) {
+                bool off = value == "1";
+                if (ImGui::Checkbox("it shades no light", &off)) {
+                    set = {k, off ? "1" : "0"};
+                }
             } else {
                 value_field(k, "##v", -FLT_MIN, value);
             }
             ImGui::TableNextColumn();
-            const bool fixed = formats::iequals(key, "classname") || (item.kind == Kind::Brush && formats::iequals(key, "model"));
+            const bool fixed = formats::iequals(key, "classname") || (item.kind == Kind::Brush && formats::iequals(key, "model")) ||
+                               (fixed_keys && !formats::iequals(key, "lightingorigin"));
             ImGui::BeginDisabled(fixed);
             if (ImGui::SmallButton("x")) {
                 removed = k;
@@ -1026,7 +1186,7 @@ void MapView::draw_inspector(float) {
             ImGui::PopID();
         }
         // Those the game's has and this no longer.
-        if (below && !edit_.whole()) {
+        if (below && !edit.whole()) {
             for (const auto& [key, value] : *below) {
                 if (is_output(key, value) || !value_of(pairs, key).empty() ||
                     std::any_of(pairs.begin(), pairs.end(), [&](const auto& p) { return formats::iequals(p.first, key); })) {
@@ -1040,6 +1200,35 @@ void MapView::draw_inspector(float) {
             }
         }
         ImGui::EndTable();
+    }
+    if (fixed_keys) {
+        // A static prop: no keys but its own, and no outputs. It is lit from its middle unless it says from where.
+        bool lit_elsewhere = false;
+        if (value_of(pairs, "lightingorigin").empty()) {
+            lit_elsewhere = ImGui::SmallButton("Light it from another place");
+            ImGui::SetItemTooltip("Adds lightingorigin: the place its light is taken at, for one that stands in a wall or in the dark");
+        }
+        ImGui::PushTextWrapPos();
+        ImGui::TextColored(kPale, "A static prop is built into the map: it never moves, has no name and takes no inputs. fademindist and "
+                                  "fademaxdist: it fades between these distances; 0: it never does.");
+        ImGui::PopTextWrapPos();
+        ImGui::EndDisabled();
+        BspEntityPairs now = pairs;
+        bool edited = false;
+        if (set) {
+            edited = now[set->first].second != set->second;
+            now[set->first].second = set->second;
+        } else if (removed) {
+            now.erase(now.begin() + static_cast<std::ptrdiff_t>(*removed));
+            edited = true;
+        } else if (lit_elsewhere) {
+            now.emplace_back("lightingorigin", text_of(item.origin + glm::vec3(0, 0, 16)));
+            edited = true;
+        }
+        if (edited && can) {
+            change(i, [&](MapEdit& e, std::size_t p) { e.set(p, std::move(now)); });
+        }
+        return;
     }
     ImGui::SetNextItemWidth(em(8));
     ImGui::InputTextWithHint("##newkey", "new key", &new_key_);
@@ -1063,7 +1252,7 @@ void MapView::draw_inspector(float) {
         ImGui::PushID(static_cast<int>(k) + 100000);
         std::string rest;
         std::array<std::string, 6> fields = output_fields(value, rest);
-        const bool mine = below && !edit_.whole() &&
+        const bool mine = below && !edit.whole() &&
                           std::none_of(below->begin(), below->end(), [&](const auto& p) { return formats::iequals(p.first, key) && p.second == value; });
         ImGui::TextColored(mine ? kChanged : kPlain, "%s", key.c_str());
         ImGui::SameLine();
@@ -1115,8 +1304,7 @@ void MapView::draw_inspector(float) {
         edited = true;
     }
     if (edited && can) {
-        edit_.set(i, std::move(now));
-        refresh(i);
+        change(i, [&](MapEdit& e, std::size_t p) { e.set(p, std::move(now)); });
     }
 }
 
@@ -1129,7 +1317,8 @@ void MapView::draw_new_popup() {
     if (!ImGui::BeginPopupModal("New entity", nullptr, ImGuiWindowFlags_NoSavedSettings)) {
         return;
     }
-    ImGui::TextWrapped("Its class. One this map has already is made like the first of them, without its name and outputs.");
+    ImGui::TextWrapped("Its class. One this map has already is made like the first of them, without its name and outputs. "
+                       "prop_static is a model built into the map.");
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (ImGui::IsWindowAppearing()) {
         ImGui::SetKeyboardFocusHere();
@@ -1141,6 +1330,7 @@ void MapView::draw_new_popup() {
             classes.insert(std::string(edit_.value(i, "classname")));
         }
     }
+    classes.insert(std::string(formats::kStaticPropClass));
     std::string chosen;
     const std::string wanted = lower(class_search_);
     ImGui::BeginChild("classes", {0, -ImGui::GetFrameHeightWithSpacing() * 1.3f}, ImGuiChildFlags_Borders);
@@ -1211,12 +1401,12 @@ void MapView::draw_view(ImVec2 avail) {
             new_at_ = menu_point_;
             new_open_ = true;
         }
-        const bool one = selected_ && *selected_ != 0 && *selected_ < items_.size() && items_[*selected_].state != State::Removed &&
-                         items_[*selected_].state != State::None;
+        const bool one = selected_ && *selected_ != 0 && known(*selected_) && item(*selected_).state != State::Removed &&
+                         item(*selected_).state != State::None;
         if (ImGui::MenuItem("Put the chosen one here", nullptr, false, can && one)) {
-            set_origin(*selected_, on_grid(*menu_point_) + glm::vec3(0, 0, -items_[*selected_].lo.z), false);
+            set_origin(*selected_, on_grid(*menu_point_) + glm::vec3(0, 0, -item(*selected_).lo.z), false);
         }
-        if (ImGui::MenuItem("A copy of the chosen one here", nullptr, false, can && one && items_[*selected_].kind != Kind::Brush)) {
+        if (ImGui::MenuItem("A copy of the chosen one here", nullptr, false, can && one && item(*selected_).kind != Kind::Brush)) {
             duplicate(*selected_, &*menu_point_);
         }
         if (!menu_point_) {
@@ -1330,14 +1520,14 @@ void MapView::draw_overlay(ImVec2 at, ImVec2 size, bool hovered) {
 
     // The chosen one: its box, what its outputs tell, and the handle to move it by.
     bool on_handle = false;
-    if (selected_ && *selected_ < items_.size() && *selected_ != 0) {
+    if (selected_ && known(*selected_) && *selected_ != 0) {
         const std::size_t i = *selected_;
-        const Item& item = items_[i];
+        const Item item = this->item(i); // A copy: dragged, it is made again.
         const bool there = item.state != State::None && !(item.kind == Kind::Point && !item.placed);
         if (there) {
             box(item, item.state == State::Removed ? IM_COL32(220, 110, 110, 255) : IM_COL32(255, 235, 120, 255), 2.0f);
-            for (const auto& [key, value] : edit_.at(i).pairs) {
-                if (!is_output(key, value)) {
+            for (const auto& [key, value] : edit_of(i).at(place(i)).pairs) {
+                if (is_static(i) || !is_output(key, value)) {
                     continue;
                 }
                 const std::string_view whom = std::string_view(value).substr(0, value.find(','));

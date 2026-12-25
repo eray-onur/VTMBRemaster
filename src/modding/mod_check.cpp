@@ -5,6 +5,7 @@
 #include "openbl/formats/entity_patch.hpp"
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/keyvalues.hpp"
+#include "openbl/formats/static_props.hpp"
 #include "openbl/formats/vmt.hpp"
 #include "openbl/game/dialogue.hpp"
 #include "openbl/modding/dialogue.hpp"
@@ -408,7 +409,7 @@ std::vector<Finding> check_material(const std::string& path, const std::string& 
 // mod itself brings is looked at: the game's own maps name things that are
 // not there too.
 std::vector<Finding> check_map_entities(const std::string& patch, const std::string& before, const std::string& now,
-                                        const vfs::GameFileSystem& files) {
+                                        const vfs::GameFileSystem& files, const std::string& what = "entity") {
     std::vector<Finding> found;
     const auto was = formats::parse_bsp_entity_pairs(before), is = formats::parse_bsp_entity_pairs(now);
     const auto value = [](const formats::BspEntityPairs& pairs, std::string_view key) -> std::string {
@@ -440,7 +441,7 @@ std::vector<Finding> check_map_entities(const std::string& patch, const std::str
         }
         const std::string id = value(e, formats::kEntityIdKey);
         const std::string name = value(e, "targetname");
-        const std::string who = (id.empty() ? "entity " + std::to_string(i) : "the new entity \"" + id + "\"") + " (" +
+        const std::string who = (id.empty() ? what + " " + std::to_string(i) : "the new " + what + " \"" + id + "\"") + " (" +
                                 value(e, "classname") + (name.empty() ? "" : " \"" + name + "\"") + ")";
         for (const auto& [key, v] : e) {
             if (old && std::find(old->begin(), old->end(), std::pair(key, v)) != old->end()) {
@@ -514,22 +515,30 @@ std::vector<Finding> check_mod(const std::filesystem::path& game_dir, const std:
             }
         }
 
-        // Its changes to maps' entities.
+        // Its changes to maps' entities and static props.
         for (const std::string& map : files.patched_maps()) {
-            const std::string patch = patch_path(map);
-            if (!std::filesystem::exists(it.dir / patch)) {
+            const std::string patch = patch_path(map), props = props_patch_path(map);
+            const bool has_patch = std::filesystem::exists(it.dir / patch), has_props = std::filesystem::exists(it.dir / props);
+            if (!has_patch && !has_props) {
                 continue;
             }
             vfs::GameFileSystem::MapPatchNotes notes;
             const auto now = files.read_map(map, notes);
             for (const auto& p : notes.problems) {
                 if (p.mod == index) {
-                    found.push_back({Kind::Error, patch, 0, p.message});
+                    found.push_back({Kind::Error, p.patch.empty() ? patch : p.patch, 0, p.message});
                 }
             }
             const auto then = without.read(map);
-            if (now && then) {
+            if (now && then && has_patch) {
                 add(check_map_entities(patch, std::string(formats::bsp_entity_text(*then)), std::string(formats::bsp_entity_text(*now)), files));
+            }
+            if (now && then && has_props) {
+                try {
+                    add(check_map_entities(props, formats::bsp_static_prop_text(*then), formats::bsp_static_prop_text(*now), files, "static prop"));
+                } catch (const formats::FormatError& e) {
+                    found.push_back({Kind::Error, props, 0, e.what()});
+                }
             }
         }
 

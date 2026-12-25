@@ -34,8 +34,13 @@ public:
     void render(rhi::CommandList& commands);
 
     const modding::MapEdit& edit() const { return edit_; }
-    bool changed() const { return edit_.changed(); }
-    void saved() { edit_.saved(); }
+    // Its static props (the models built into it), changed as its entities are.
+    const modding::MapEdit& props() const { return props_edit_; }
+    bool changed() const { return edit_.changed() || props_edit_.changed(); }
+    void saved() {
+        edit_.saved();
+        props_edit_.saved();
+    }
     void undo();
     void redo();
     // The game's files were read again: what is drawn is made anew when next shown.
@@ -44,7 +49,7 @@ public:
     void show(std::size_t entity);
 
 private:
-    enum class Category { Props, Characters, Items, Lights, Nodes, Points, Triggers, Brushes, Count };
+    enum class Category { Props, Statics, Characters, Items, Lights, Nodes, Points, Triggers, Brushes, Count };
     enum class Kind { Point, Brush, Model };
     // An entity as it is shown: made again whenever it changes.
     struct Item {
@@ -60,13 +65,36 @@ private:
         bool instance = false; // A model drawn for it,
         glm::mat4 pose0{1};    // made or built at this pose,
         std::string model0;    // of this model.
+        std::int32_t built = -1; // A static prop: which of the map's as it is drawn; -1: a new one.
     };
+    // What is listed has a number: an entity's is its place in the map's
+    // list, a static prop's is kStatic and its place in theirs.
+    static constexpr std::size_t kStatic = std::size_t{1} << 24;
+    static bool is_static(std::size_t id) { return id >= kStatic; }
+    static std::size_t place(std::size_t id) { return id >= kStatic ? id - kStatic : id; }
+    modding::MapEdit& edit_of(std::size_t id) { return is_static(id) ? props_edit_ : edit_; }
+    const modding::MapEdit& edit_of(std::size_t id) const { return is_static(id) ? props_edit_ : edit_; }
+    Item& item(std::size_t id) { return is_static(id) ? static_items_[id - kStatic] : items_[id]; }
+    const Item& item(std::size_t id) const { return is_static(id) ? static_items_[id - kStatic] : items_[id]; }
+    bool known(std::size_t id) const { return is_static(id) ? id - kStatic < static_items_.size() : id < items_.size(); }
+    std::vector<std::size_t> ids() const; // The entities', then the static props'.
+    std::int32_t drawn_as(std::size_t id, const Item& item) const; // The renderers' number for it.
+    // A change made by `f(edit, place)`: shown, and a step to take back if the edit made it one.
+    template <class F>
+    void change(std::size_t id, F&& f) {
+        modding::MapEdit& edit = edit_of(id);
+        const std::size_t before = edit.step();
+        f(edit, place(id));
+        stepped(is_static(id), before);
+        refresh(id);
+    }
+    void stepped(bool in_props, std::size_t before);
+    std::size_t add(bool to_props, formats::BspEntityPairs pairs);
     struct Scene; // The map's renderers and what picks in it (map_view.cpp).
 
     void make_scene();
     void refresh(std::size_t i);   // Item i from the list, and the renderers told.
     void refresh_all();
-    void changed_now(std::size_t i) { refresh(i); }
     Item describe(std::size_t i) const;
     // What an entity of these keys is: its kind, box and label.
     Item shape_of(const formats::BspEntityPairs& e) const;
@@ -109,8 +137,11 @@ private:
     std::string path_, name_;
     bool editable_ = false;
     std::vector<std::byte> below_; // The map without the mod: what the scene is built from.
-    modding::MapEdit edit_;
-    std::vector<Item> items_;
+    modding::MapEdit edit_, props_edit_;
+    std::vector<Item> items_, static_items_;
+    // Which of the two each step to take back was made in (1: the static props), and how many are taken.
+    std::vector<std::uint8_t> order_;
+    std::size_t order_at_ = 0;
     std::unique_ptr<Scene> scene_;
     std::string scene_error_;
 
@@ -162,7 +193,7 @@ private:
     std::optional<formats::AinGraph> graph_;
     struct Made {
         formats::AinGraph graph;
-        std::size_t nodes_new = 0, nodes_gone = 0, links_made = 0, links_gone = 0, kept = 0;
+        std::size_t nodes_new = 0, nodes_gone = 0, links_made = 0, links_gone = 0, links_closed = 0, kept = 0;
     };
     std::future<Made> making_;
     std::optional<Made> made_;

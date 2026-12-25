@@ -62,6 +62,10 @@ std::string patch_path(const std::string& path) {
     return "patches/" + (path.ends_with(".bsp") ? path.substr(0, path.size() - 4) + ".ent" : path);
 }
 
+std::string props_patch_path(const std::string& map) {
+    return "patches/" + (map.ends_with(".bsp") ? map.substr(0, map.size() - 4) : map) + ".props";
+}
+
 std::vector<FilePatch> patches_for_whole_files(const vfs::GameFileSystem& without, const vfs::GameFileSystem& with) {
     std::vector<FilePatch> out;
     for (const std::string& path : with.list_files()) {

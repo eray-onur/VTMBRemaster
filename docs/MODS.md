@@ -181,11 +181,55 @@ Patches of several mods run in load order, so a later mod's function wins; `mods
 - **Several mods** change one map each in turn. Where two set the same key of one entity the later wins, and `mods conflicts` lists it. A mod's own copy of the map is a whole file: it goes over the patches of mods below it.
 - **The sky** is the map's `skyname` (entity 0): six materials `materials/skybox/<name>rt`, `lf`, `bk`, `ft`, `up` and `dn`, the game's or the mod's own. Maps with a 3D sky box draw it in front of these.
 - **The nodes NPCs walk by** are entities too (`info_node` and its kin). Where a mod adds, moves or removes one, the game makes the map's graph again as it loads the map ([formats/ai_graphs.md](formats/ai_graphs.md#rebuilding)): the game's links between the nodes it left alone stay, and the new node is linked to those an NPC can walk to from it. `openbl-cli nav rebuild <map>` shows what that gives.
-- **Not changed by these:** walls, floors, their materials and lighting, and the static props, which are part of the map's lit geometry. A light entity's place or colour is baked into the map's lighting, so changing it shows nothing.
+- **Not changed by these:** walls, floors, their materials and lighting. A light entity's place or colour is baked into the map's lighting, so changing it shows nothing. The models built into the map are no entities: they have [a patch of their own](#static-props).
 
 `openbl-cli mods patch` makes such a patch from a mod's own copy of a map where only its entities differ from the game's. A pair without a key (maps have them where someone blanked a key out by hand; the game does nothing with it) is not compared and no patch names it. Made for each of the Unofficial Patch's 101 maps that the game has too, the patches give back that map's entities exactly: 12,004 entities changed, 6,415 added, 1,840 removed.
 
-Whichever the file, a patch of a mod below one that brings the whole file is lost, and reported. Patches are OpenBL's: the original ignores the `patches/` folder. Code: `formats::KvPatchedText`, `formats::DlgPatchedText`, `formats::PatchedEntities`, `GameFileSystem::apply_patches`, `GameFileSystem::read_map`.
+#### Static props
+
+`patches/maps/<map>.props` changes the map's static props: the models built into it that never move (pillars, lamps, furniture, railings, whole house fronts; 24,409 in the game's maps). It is written as the entity patch is, with the same `#`, `?`, `+` and `-`, over the map's list of static props, the first being 0:
+
+```
+{
+"#" "9"
+"?model" "models/scenery/furniture/chair/office_chair.mdl"
+"-" ""
+}
+{
+"#" "8"
+"origin" "1239.9 -186.1 500"
+}
+{
+"+" "pillar"
+"classname" "prop_static"
+"model" "models/scenery/structural/medical/pillar.mdl"
+"origin" "-1804 -2672 144"
+"angles" "0 90 0"
+"solid" "6"
+}
+```
+
+A static prop has these keys and no others (the names are those of the map editors' `prop_static`):
+
+| Key | |
+| --- | --- |
+| `model` | its model: any the game or a mod has. |
+| `origin`, `angles` | where it stands, and how it is turned: tilted down, turned to its left, rolled, in degrees. |
+| `skin` | which of the model's skins, from 0. |
+| `solid` | `0`: nothing meets it. `2`: its box, turned with it (`3`, which 1,043 of the game's have, is taken the same). `6`: the model's own collision shape (its `.phy`); what a new one has if it does not say. |
+| `disableshadows` | `1`: it does not shade the light that falls on characters and other models. |
+| `fademindist`, `fademaxdist` | it fades out between these distances from the viewer; `fademaxdist` 0 or less: it never does. |
+| `lightingorigin` | the place its light is taken at, where that is not to be its middle (one that stands in a wall). |
+
+- **The map is built again as the game reads it.** Static props are part of the map file, so the game writes the mods' changes into the map in memory, and reads that; the game's files stay as they are, and a mod carries only its patch. Everything else in the file stays byte for byte ([formats/maps.md](formats/maps.md#writing-a-map)).
+- **A moved or new one is lit and solid where it stands.** OpenBL lights static props itself as a map loads, and they are solid by their models' collision shapes, so neither is left behind in the map.
+- **NPCs find their ways round it.** Where a solid static prop is moved, removed or added, the map's node graph is made again as the map loads: links that went through the place are walked again and those no longer walked go, and nodes that could not reach each other are tried ([formats/ai_graphs.md](formats/ai_graphs.md#rebuilding)).
+- **Places and names** are as with entities: a removed one leaves an empty place, new ones go to the end under `"<mod id>/<name>"`, and several mods change one map each in turn.
+- **What stays as the map was built:** the light on its walls and floors. A static prop's shadow that was baked into them stays where it was, and a new one casts none there. The small detail models scattered on the ground (grass) are not static props.
+
+A patch that names a prop there is not, a value that is no number or a key a static prop does not have is left out, and the game and the checker say so. Format 1.4. `openbl-cli mods patch` does not make these: a mod's own copy of a map whose static props differ stays whole.
+
+Whichever the file, a patch of a mod below one that brings the whole file is lost, and reported. Patches are OpenBL's: the original ignores the `patches/` folder. Code: `formats::KvPatchedText`, `formats::DlgPatchedText`, `formats::PatchedEntities`, `formats::with_bsp_static_props`, `GameFileSystem::apply_patches`, `GameFileSystem::read_map`.
 
 ### Patches from whole files
 
@@ -204,7 +248,7 @@ Code: `formats::diff_keyvalues`, `formats::diff_dlg`, `formats::diff_entities`, 
 - conditions of replies that the game does not read as they are written: two tests in Python joined by `&` never hold, and of `Seduction 4 and not IsMale(pc)` only the first two words count ([formats/dialogue.md](formats/dialogue.md#how-the-original-runs-a-conversation));
 - lines of the NPC's with no recording, or with one that says the text before the change (notes);
 - materials' textures;
-- in its [changes to maps](#maps): blocks that cannot be applied, a model there is not, a sky without its six materials, and an output, `target` or `parentname` of its own that names nothing in the map;
+- in its [changes to maps](#maps): blocks that cannot be applied, a model there is not, a sky without its six materials, and an output, `target` or `parentname` of its own that names nothing in the map; in its [static props](#static-props): blocks that cannot be applied, values that are no numbers, keys they do not have and models there are not;
 - whole files that could be patches.
 
 It checks the mod over the game and the mods it needs, and leaves out what is wrong without it too. It does not run the scripts, so a misspelt function is not found. It does not look into models or into a mod's own copies of maps, and it does not know the entity classes: a misspelt `classname` is not found. Code: `modding::check_mod`.
@@ -254,7 +298,7 @@ A mod without one, as those made for the original, goes by its folder's name in 
 
 ### The format
 
-`"format"` says which version of the mod format a mod is made for: what the manifest, the patches and OpenBL's own keys in the tables may hold. This OpenBL reads up to **1.3**.
+`"format"` says which version of the mod format a mod is made for: what the manifest, the patches and OpenBL's own keys in the tables may hold. This OpenBL reads up to **1.4**.
 
 | | |
 | --- | --- |
@@ -262,6 +306,7 @@ A mod without one, as those made for the original, goes by its folder's name in 
 | 1.1 | `format` itself, [new disciplines](#a-new-discipline), `disciplinetgt_<name>.txt`, [new feats](#a-new-feat) |
 | 1.2 | an item's [`Like`](#a-new-item) |
 | 1.3 | [changes to maps](#maps) (`patches/maps/<map>.ent`) |
+| 1.4 | [changes to maps' static props](#static-props) (`patches/maps/<map>.props`) |
 
 - Name the lowest version that has all the mod uses, so that it loads in as many versions of OpenBL as it can.
 - A mod made for a later format than the program reads is not loaded: the mod menu, `mods list` and the console say it needs a newer OpenBL. A program from before 1.1 does not know the key and loads the mod without what it cannot read.

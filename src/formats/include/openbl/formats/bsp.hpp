@@ -370,6 +370,9 @@ struct BspFile {
     std::vector<BspDispSample> disp_lightmap_samples;
     std::vector<std::string> static_prop_models;
     std::vector<BspStaticProp> static_props;
+    // OpenBL's (formats/static_props.hpp): where mods changed what is solid
+    // in the map since it was built, as boxes (lo, hi). Empty in the game's own.
+    std::vector<std::array<Vec3, 2>> changed_boxes;
     std::vector<std::byte> pakfile; // Uncompressed zip; see ZipArchive.
 
     // Vertex positions of a face's polygon, in winding order.

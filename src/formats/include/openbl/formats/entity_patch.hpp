@@ -36,8 +36,11 @@ inline constexpr std::string_view kEntityIdKey = "openbl_id";
 
 class PatchedEntities {
 public:
-    // Throws FormatError if the text is no entity list.
-    explicit PatchedEntities(std::string text);
+    // Throws FormatError if the text is no entity list. With `static_props`
+    // the list is a map's static props (formats/static_props.hpp): its first
+    // is one like the others, where an entity list's is the map itself, and
+    // the problems call them static props.
+    explicit PatchedEntities(std::string text, bool static_props = false);
 
     // Applies a patch of `owner`'s (any number, for `Override`), whose new
     // entities are named after `mod`. What cannot be done is left out and
@@ -70,6 +73,7 @@ private:
     };
 
     std::string text_;
+    bool static_props_ = false;
     std::vector<Thing> things_;
     std::vector<Problem> problems_;
     std::vector<Override> overrides_;

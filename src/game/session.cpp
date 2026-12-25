@@ -98,7 +98,8 @@ Session::Map& Session::load(std::string_view name, const formats::KvNode* saved)
             const std::string message =
                 "mods: " + path + ": its node graph made again for its nodes: " + std::to_string(graph->nodes_new) +
                 " new or moved, " + std::to_string(graph->nodes_gone) + " gone, " + std::to_string(graph->links_made) +
-                " links made, " + std::to_string(graph->links_gone) + " gone with their nodes\n";
+                " links made, " + std::to_string(graph->links_gone) + " gone with their nodes" +
+                (graph->links_closed ? ", " + std::to_string(graph->links_closed) + " no longer walked" : std::string()) + "\n";
             if (options_.output) {
                 options_.output(message);
             } else {

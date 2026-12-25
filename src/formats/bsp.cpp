@@ -7,6 +7,7 @@
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/path.hpp"
+#include "openbl/formats/static_props.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -26,8 +27,7 @@ constexpr std::size_t kTexDataSize = 32;
 constexpr std::size_t kModelSize = 48;
 constexpr std::size_t kDispInfoSize = 176;
 constexpr std::size_t kDispVertSize = 20;
-constexpr std::size_t kStaticPropSize = 56;
-constexpr std::size_t kStaticPropNameSize = 128;
+constexpr std::size_t kStaticPropNameSize = 128; // A detail prop's model name too.
 
 struct Lump {
     std::size_t offset = 0;
@@ -679,53 +679,29 @@ private:
                 parse_detail_light_styles(bsp, sub);
                 continue;
             }
-            if (id != 0x73707270u) { // 'sprp'
+            if (id == kMapChangesPart) { // OpenBL's: where a mod changed what is solid.
+                detail::BinaryReader r(sub, "BSP map changes");
+                const std::int32_t boxes = r.i32();
+                if (boxes < 0 || static_cast<std::uint64_t>(boxes) * 24 > r.remaining()) {
+                    in_.fail("map change count out of range");
+                }
+                for (std::int32_t b = 0; b < boxes; ++b) {
+                    const Vec3 lo = vec3(r);
+                    bsp.changed_boxes.push_back({lo, vec3(r)});
+                }
+                continue;
+            }
+            if (id != kStaticPropPart) {
                 continue;
             }
             if (version != 4) {
                 in_.fail("unsupported static prop version " + std::to_string(version));
             }
-            if (offset < 0 || length < 0 || static_cast<std::uint64_t>(offset) + length > data_.size()) {
-                in_.fail("static prop lump out of range");
-            }
-            detail::BinaryReader r(data_.subspan(static_cast<std::size_t>(offset), static_cast<std::size_t>(length)),
-                                   "BSP static props");
-            const std::int32_t names = r.i32();
-            for (std::int32_t n = 0; n < names; ++n) {
-                const auto raw = r.bytes(kStaticPropNameSize);
-                std::string name;
-                for (std::byte b : raw) {
-                    if (b == std::byte{0}) {
-                        break;
-                    }
-                    name.push_back(static_cast<char>(b));
-                }
+            BspStaticPropLump lump = parse_static_prop_lump(sub);
+            for (const std::string& name : lump.models) {
                 bsp.static_prop_models.push_back(normalize_game_path(name));
             }
-            const std::int32_t leafs = r.i32();
-            r.bytes(static_cast<std::size_t>(std::max(leafs, 0)) * 2);
-            const std::int32_t props = r.i32();
-            if (props < 0 || static_cast<std::uint64_t>(props) * kStaticPropSize > r.remaining()) {
-                in_.fail("static prop count out of range");
-            }
-            for (std::int32_t p = 0; p < props; ++p) {
-                BspStaticProp s;
-                s.origin = vec3(r);
-                s.angles = vec3(r);
-                s.model = r.u16();
-                s.first_leaf = r.u16();
-                s.leaf_count = r.u16();
-                s.solid = r.u8();
-                s.flags = r.u8();
-                s.skin = r.i32();
-                s.fade_min = r.f32();
-                s.fade_max = r.f32();
-                s.lighting_origin = vec3(r);
-                if (s.model >= bsp.static_prop_models.size()) {
-                    in_.fail("static prop references missing model");
-                }
-                bsp.static_props.push_back(s);
-            }
+            bsp.static_props = std::move(lump.props);
         }
     }
 

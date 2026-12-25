@@ -204,8 +204,12 @@ PropRenderer::PropRenderer(rhi::Device& device, MaterialSystem& materials, const
 
     constexpr std::uint8_t kUseLightingOrigin = 0x2;
     for (const auto& sp : bsp.static_props) {
+        const std::size_t before = instances_.size();
         add(bsp.static_prop_models[sp.model], sp.origin, sp.angles, static_cast<std::size_t>(std::max(sp.skin, 0)),
             (sp.flags & kUseLightingOrigin) ? std::optional(sp.lighting_origin) : std::nullopt, &sp);
+        if (instances_.size() > before) {
+            instances_.back().static_prop = static_cast<std::int32_t>(&sp - bsp.static_props.data());
+        }
     }
     for (const auto& e : bsp.entities) {
         if (!drawn_entity(e)) {
@@ -1199,6 +1203,20 @@ void PropRenderer::set_entity_states(const std::vector<EntityState>& states) {
         }
         apply_state(inst, states[static_cast<std::size_t>(inst.entity)]);
     }
+}
+
+std::vector<bool> PropRenderer::number_static_props(std::int32_t first) {
+    std::vector<bool> drawn(bsp_.static_props.size(), false);
+    for (Instance& inst : instances_) {
+        if (inst.static_prop >= 0) {
+            inst.entity = first - inst.static_prop;
+            inst.fade.reset(); // It is another's to show and hide now.
+            inst.alpha = 1.0f;
+            drawn[static_cast<std::size_t>(inst.static_prop)] = true;
+        }
+    }
+    entity_instances_.clear();
+    return drawn;
 }
 
 void PropRenderer::set_entity_state(std::int32_t entity, const EntityState& state) {

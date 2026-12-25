@@ -87,11 +87,12 @@ The game itself can rebuild a graph (`"Node Graph out of Date. Rebuilding..."`, 
 
 ## Rebuilding
 
-*OpenBL's.* A mod that [changes a map's entities](../MODS.md#maps) can add, move or remove node entities, and two mods can both do so to one map, so no shipped graph fits. As the game loads a map that mods patch, it compares the map's node entities with the graph the files have (`game::follow_nav_nodes`); if they are not the same nodes in the same order, it makes the graph again and reads that one from then on (`GameFileSystem::set_derived`). A map nobody patches is never looked at.
+*OpenBL's.* A mod that [changes a map's entities](../MODS.md#maps) can add, move or remove node entities, and two mods can both do so to one map, so no shipped graph fits. As the game loads a map that mods patch, it compares the map's node entities with the graph the files have (`game::follow_nav_nodes`); if they are not the same nodes in the same order, or the mods changed what is solid in the map, it makes the graph again and reads that one from then on (`GameFileSystem::set_derived`). A map nobody patches is never looked at.
 
 - **A node that stands as it did** (same place, same editor's number) keeps all it had, and a link between two such nodes is kept as it is, jumps and other hulls' moves included. So what the original's builder found stays.
 - **A node that is gone** takes its links with it. A moved node is one gone and one new.
 - **A new node** gets its offsets (where each hull in use comes to rest under it), type 2, or 4 for an `info_node_climb`, and its links: from it and from each node within 800 units, to their neighbours by the original's three rules above (`game::nav_neighbours`), where the hull walks from the one to the other (`NavGraph::clear`, below). The new links follow the kept ones in the file.
+- **Where the map's solid shape changed** (a mod [moved, removed or added a solid static prop](../MODS.md#static-props); the map file lists the boxes, `BspFile::changed_boxes`), what goes through the place is tried again though its nodes stand as they did. A kept link whose line crosses a changed box (widened by 24 units, and let down by 72: a hull's half width and height) is walked again by each hull that walked it: it loses the hulls that no longer can, and goes when none is left (its jumps and other moves stay as they were). Two kept nodes without a link whose line crosses a changed box are tried as a new node's are. The graph is made again for this even where no node changed, and left alone if nothing through the changed places comes or goes.
 - **Zones** are counted again.
 - **Not made:** jump links (no NPC of the original's takes one), links of climb nodes, the flag 8192.
 

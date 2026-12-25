@@ -277,7 +277,8 @@ void Editor::save(Document& d) {
             s = project_->save_dialogue(d.file.path, d.dialogue->lines());
             d.dialogue->saved();
         } else if (d.map) {
-            s = project_->save_map(d.file.path, d.map->edit().patch(), d.map->edit().text());
+            s = project_->save_map(d.file.path, d.map->edit().patch(), d.map->edit().text(), d.map->props().patch(),
+                                   d.map->props().places_text());
             d.map->saved();
         } else {
             s = project_->save_script(d.file.path, formats::utf8_to_cp1252(d.text));
@@ -943,6 +944,8 @@ void Editor::draw_problems() {
                 open = f.path.starts_with("patches/") ? f.path.substr(8) : f.path;
                 if (open.starts_with("maps/") && open.ends_with(".ent")) {
                     open.replace(open.size() - 3, 3, "bsp"); // A map's patch.
+                } else if (open.starts_with("maps/") && open.ends_with(".props")) {
+                    open.replace(open.size() - 5, 5, "bsp"); // Its static props'.
                 }
                 entry = f.entry;
             }

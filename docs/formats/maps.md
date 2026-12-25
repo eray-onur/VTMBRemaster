@@ -8,6 +8,24 @@ Implementation: `src/formats/bsp.cpp` (lumps, entities, face meshes) and `src/fo
 
 `"VBSP"`, `i32 version` (17), then 64 lump entries of `{i32 offset, i32 length, i32 version, i32 fourCC}`, then `i32 map revision`.
 
+## Writing a map
+
+*OpenBL's.* OpenBL writes map files too: a mod's [changes to a map's static props](../MODS.md#static-props) are built into the map as the game reads it, and the mod editor saves into a mod's own maps. `formats::read_bsp_lumps` takes a file apart into its lumps' bytes and `formats::write_bsp_lumps` puts it together; what changes a lump works on its bytes in between. A file read and written with nothing changed is the same file byte for byte, which is checked for all 101 of the game's maps (`tests/test_map_build.cpp`). For that the writer does as the original's compiler did:
+
+- **The lumps stand in the file in the order they were written**, not by their numbers (planes first, then leafs, vertices, nodes, ..., the entities in the middle, the game lump and the pakfile last; 14 different orders among the maps). The writer keeps the order of the file it read, by the offsets; a lump the file did not have goes behind the others.
+- **Each begins at a multiple of 4.** The bytes that fill up to it are zeros, but for 8 maps where they are not; they are kept. The file ends on a multiple of 4.
+- **An empty lump that had a place** has the offset of whatever is written next, and length 0. Lumps the compiler never wrote have offset 0.
+- **The game lump** (35) is a count, a directory of `{u32 id, u16 flags, u16 version, i32 offset, i32 length}`, and the parts one behind the other. The offsets are from the file's start, so they are written anew when anything before them grows.
+
+Two parts of the game lump are OpenBL's own, in maps it built (the original would pass over ids it does not know):
+
+| Part | |
+| --- | --- |
+| `OBsp` v1 | The static props' places, as text lines. `gone 9`: the list's place 9 is empty, a mod removed the prop that stood there. `name 251 my.mod/pillar`: the prop at place 251 is one a mod added, under that name. So the next mod's patch finds the props where the game's map has them. |
+| `OBch` v1 | Where what is solid in the map is no longer as it was built: `i32 count`, then boxes of `float[3] lo, float[3] hi`. A solid static prop moved, removed or added leaves the box it stood in and the one it stands in now. The node graph's links through them are [walked again](ai_graphs.md#rebuilding). `BspFile::changed_boxes`. |
+
+Only the static props are written so far; the other lumps pass through as they are. Code: `src/formats/bsp_lumps.cpp`, `src/formats/static_props.cpp`.
+
 ## Lumps used
 
 | # | Lump | Record | Notes |
@@ -89,7 +107,9 @@ A displacement replaces a quad face with a `(2^power + 1)²` grid of vertices. P
 
 The lump holds a model-name dictionary (`char[128]` each), a leaf list (`u16`), then the props: origin, angles (pitch, yaw, roll), model index, first leaf, leaf count, solid, flags, skin, fade min, fade max, lighting origin. All 24,409 props reference models that exist.
 
-Flags: bit 0 (`0x1`) marks a prop that fades out between fade min and fade max (7,920 props, exactly those with a fade distance; see [RENDERING.md](../RENDERING.md#static-prop-fades)); bit 1 (`0x2`) says to use the lighting origin. Bit 4 (`0x10`, 9,259 props) is not read by OpenBL yet.
+Flags: bit 0 (`0x1`) marks a prop that fades out between fade min and fade max (7,920 props, exactly those with a fade max above 0; see [RENDERING.md](../RENDERING.md#static-prop-fades)); bit 1 (`0x2`) says to use the lighting origin (410 props; another 14,550 have a lighting origin stored that the flag does not turn on). Bit 4 (`0x10`, 9,259 props): the prop does not shade the light traced for models (`sim::World::load_prop_collision`). No other bit is set in any map. Solid is 6 (the model's collision shape, 16,454 props), 0 (not solid, 6,814), 3 (1,043) or 2 (its box, 98). A prop's leaves follow the one before's in the leaf list, in every map; 26 props have none.
+
+**Written again.** `formats::parse_static_prop_lump` and `write_static_prop_lump` give back each map's lump byte for byte. For [mods' patches](../MODS.md#static-props) a prop is also written as an entity's keys (`formats::static_prop_pairs`: `model`, `origin`, `angles`, `skin`, `solid`, `disableshadows`, `fademindist`, `fademaxdist`, `lightingorigin`), numbers as the shortest text that reads back as the same float; made keys and read back, every prop of every map is the prop it was. A prop no patch touches keeps its bytes and its leaves. A changed or new one gets the leaves its model's box touches (the `.mdl`'s hull, turned by its angles), which is *OpenBL's*: the original's compiler takes them from the model's collision shape. OpenBL does not read the list itself (it finds each prop's leaves from its drawn bounds as the map loads).
 
 ## Materials and the pakfile
 

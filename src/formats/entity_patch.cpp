@@ -82,7 +82,7 @@ bool all_digits(std::string_view s) {
 
 } // namespace
 
-PatchedEntities::PatchedEntities(std::string text) : text_(std::move(text)) {
+PatchedEntities::PatchedEntities(std::string text, bool static_props) : text_(std::move(text)), static_props_(static_props) {
     if (const auto nul = text_.find('\0'); nul != std::string::npos) {
         text_.resize(nul);
     }
@@ -109,7 +109,9 @@ void PatchedEntities::apply(std::string_view patch, std::size_t owner, std::stri
     const auto identity = [&](std::string_view name) { return std::string(mod) + "/" + std::string(name); };
     const auto added = [&](std::string_view id, std::size_t count) -> Thing* {
         for (std::size_t i = 0; i < count; ++i) {
-            if (things_[i].added && value_of(things_[i].pairs, kEntityIdKey) == id) {
+            // One a patch added, or one the map itself has under that name: a mod's whole map, saved with its
+            // new things' names.
+            if (value_of(things_[i].added ? things_[i].pairs : things_[i].original, kEntityIdKey) == id) {
                 return &things_[i];
             }
         }
@@ -117,7 +119,18 @@ void PatchedEntities::apply(std::string_view patch, std::size_t owner, std::stri
     };
     for (const BspEntityBlock& block : blocks) {
         const auto line = static_cast<std::size_t>(std::count(patch.begin(), patch.begin() + static_cast<std::ptrdiff_t>(block.begin), '\n')) + 1;
-        const auto fail = [&](std::string why) { problems_.push_back({owner, line, std::move(why)}); };
+        const auto fail = [&](std::string why) {
+            if (static_props_) {
+                // The same mistakes, of a list of static props.
+                for (const auto& [said, meant] : std::initializer_list<std::pair<std::string_view, std::string_view>>{
+                         {"entities", "static props"}, {"entity", "static prop"}}) {
+                    for (std::size_t at = why.find(said); at != std::string::npos; at = why.find(said, at + meant.size())) {
+                        why.replace(at, said.size(), meant);
+                    }
+                }
+            }
+            problems_.push_back({owner, line, std::move(why)});
+        };
         std::string place, name;
         bool has_place = false, is_new = false, remove = false;
         BspEntityPairs wanted, rest;
@@ -209,7 +222,7 @@ void PatchedEntities::apply(std::string_view patch, std::size_t owner, std::stri
             thing->set_by[key] = owner;
         };
         if (remove) {
-            if (index == 0) {
+            if (index == 0 && !static_props_) {
                 fail("the first entity is the map itself, and stays");
                 continue;
             }

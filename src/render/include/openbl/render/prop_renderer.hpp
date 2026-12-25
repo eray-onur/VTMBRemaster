@@ -98,6 +98,12 @@ public:
     // flight, added under a negative number, which set_entity_states
     // passes over). Not -1, the static props' number.
     void set_entity_state(std::int32_t entity, const EntityState& state);
+    // For the mod editor, which moves, hides and swaps the map's static
+    // props as it does entities: static prop k (of BspFile::static_props)
+    // answers to entity number `first` - k from now on (numbers below -1,
+    // so `first` is -2 or less), and no longer fades with distance. Says
+    // which of them are drawn (their models loaded).
+    std::vector<bool> number_static_props(std::int32_t first);
     // A model entity playing one of its sequences (a switch thrown, a gate
     // banged open: sim::Entity::animation): posed by `sequence` (its label)
     // at `cycle` (0 to 1). The mesh is posed on the CPU, so the cycle is
@@ -245,6 +251,7 @@ private:
         bool explicit_lighting_origin = false; // A static prop's lighting origin: never resampled.
         std::unique_ptr<StyledLighting> styled; // Set when styled lights reach it.
         std::int32_t entity = -1;          // Its map entity (prop_* entities); -1: a static prop.
+        std::int32_t static_prop = -1;     // Which of the map's static props it is; -1: none.
         bool hidden = false;
         std::vector<Decal> decals;
         bool skybox = false;               // In the 3D skybox's area.

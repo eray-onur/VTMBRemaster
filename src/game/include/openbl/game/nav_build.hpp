@@ -14,6 +14,7 @@
 #include <array>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -68,8 +69,13 @@ struct NavRebuild {
     formats::AinGraph graph;
     std::size_t nodes_kept = 0, nodes_new = 0, nodes_gone = 0;
     std::size_t links_kept = 0, links_made = 0, links_gone = 0;
-    bool changed() const { return nodes_new || nodes_gone || links_made || links_gone; }
+    std::size_t links_closed = 0; // Kept nodes' links no hull walks any more, where the map changed.
+    bool changed() const { return nodes_new || nodes_gone || links_made || links_gone || links_closed; }
 };
+
+// A place where what is solid in the map is not as it was when its graph
+// was made (formats::BspFile::changed_boxes): lo, hi.
+using NavChange = std::array<formats::Vec3, 2>;
 
 // The graph of `nodes`. With `shipped`: a node of its at the same place
 // with the same editor's number is that node, with all it had; links
@@ -91,8 +97,15 @@ struct NavRebuild {
 // a node's mask has the neighbours it is linked to. Zones are counted again as the
 // original's are: the nodes joined by links of any hull, numbered from 4 in
 // the nodes' order, a node without links in zone 1.
+//
+// `changed` (OpenBL's): where the map's solid shape is another than the
+// shipped graph was made for (a static prop a mod moved, removed or added).
+// What goes through such a place is tried again, kept nodes' too: a kept
+// link loses the hulls that no longer walk it, and goes if none is left
+// (its jumps and climbs stay as they are); two kept nodes without a link
+// are looked at as a new node's are.
 NavRebuild rebuild_nav_graph(const sim::World& world, const std::vector<NavNode>& nodes,
-                             const formats::AinGraph* shipped, bool all = false);
+                             const formats::AinGraph* shipped, bool all = false, std::span<const NavChange> changed = {});
 
 // A node's offset for a hull: where the hull comes to rest under `origin`,
 // from it, and a tenth (the shipped graphs': -8.87 for a node 9 units over
@@ -100,9 +113,10 @@ NavRebuild rebuild_nav_graph(const sim::World& world, const std::vector<NavNode>
 // floor within 128 units.
 float nav_hull_offset(const sim::World& world, const sim::NpcHull& hull, const formats::Vec3& origin);
 
-// The graph of a map whose mods changed its nodes (`bsp` as they have it,
-// `map` its name), made from the one the files have for it; nothing where
-// its nodes are that graph's already. For the game as it loads a map
+// The graph of a map whose mods changed its nodes or what is solid in it
+// (`bsp` as they have it, `map` its name), made from the one the files have
+// for it; nothing where its nodes are that graph's already and no link
+// through a changed place comes or goes. For the game as it loads a map
 // (game::Session), which then gives it to the files in the other's place
 // (GameFileSystem::set_derived).
 std::optional<NavRebuild> follow_nav_nodes(const formats::BspFile& bsp, const vfs::GameFileSystem& files,

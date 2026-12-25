@@ -5,6 +5,7 @@
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/kv_patch.hpp"
 #include "openbl/formats/path.hpp"
+#include "openbl/formats/static_props.hpp"
 #include "openbl/formats/text_encoding.hpp"
 #include "openbl/modding/mod_patches.hpp"
 
@@ -191,6 +192,8 @@ fs::path ModProject::own_patch(const std::string& path) const {
     return kind_of(path) == Kind::Map ? mod_.dir / from_utf8(patch_path(path)) : mod_.dir / "patches" / from_utf8(path);
 }
 
+fs::path ModProject::own_props_patch(const std::string& path) const { return mod_.dir / from_utf8(props_patch_path(path)); }
+
 std::vector<ModProject::File> ModProject::files() const {
     // The mod's own as they are on the disk now, with what was saved since it
     // was opened: found in one go, as there are tens of thousands of the game's.
@@ -205,6 +208,8 @@ std::vector<ModProject::File> ModProject::files() const {
                 loose.insert(path);
             } else if (path.starts_with("patches/maps/") && path.ends_with(".ent")) {
                 patched.insert(path.substr(kPatches.size(), path.size() - kPatches.size() - 4) + ".bsp");
+            } else if (path.starts_with("patches/maps/") && path.ends_with(".props")) {
+                patched.insert(path.substr(kPatches.size(), path.size() - kPatches.size() - 6) + ".bsp");
             } else {
                 patched.insert(path.substr(kPatches.size()));
             }
@@ -249,7 +254,9 @@ ModProject::State ModProject::state(const std::string& path) const {
     if (fs::is_regular_file(own(path), ec) || in_pack) {
         return base_->exists(path) ? State::Whole : State::New;
     }
-    return fs::is_regular_file(own_patch(path), ec) ? State::Patched : State::Game;
+    return fs::is_regular_file(own_patch(path), ec) || (kind_of(path) == Kind::Map && fs::is_regular_file(own_props_patch(path), ec))
+               ? State::Patched
+               : State::Game;
 }
 
 std::optional<std::string> ModProject::base_text(const std::string& path) const {
@@ -275,6 +282,7 @@ bool ModProject::exists(const std::string& path) const {
 }
 
 std::string ModProject::patch(const std::string& path) const { return read_file(own_patch(path)).value_or(""); }
+std::string ModProject::props_patch(const std::string& path) const { return read_file(own_props_patch(path)).value_or(""); }
 
 std::optional<std::string> ModProject::text(const std::string& path) const {
     std::optional<std::string> whole = read_file(own(path));
@@ -425,23 +433,41 @@ std::optional<ModProject::MapBelow> ModProject::map_below(const std::string& pat
     return bytes ? std::optional(MapBelow{std::move(*bytes), false}) : std::nullopt;
 }
 
-ModProject::Saved ModProject::save_map(const std::string& path, const std::string& patch, const std::string& text) {
+ModProject::Saved ModProject::save_map(const std::string& path, const std::string& patch, const std::string& text,
+                                       const std::string& props_patch, const std::optional<std::string>& props_text) {
     const State now = state(path);
     if (now == State::Whole || now == State::New) {
         auto bytes = read(path);
         if (!bytes) {
             throw std::runtime_error("cannot read " + path);
         }
-        const std::vector<std::byte> made = formats::with_bsp_entity_text(std::move(*bytes), text);
-        write(own(path), std::string(reinterpret_cast<const char*>(made.data()), made.size()));
+        try {
+            if (props_text) {
+                *bytes = formats::with_bsp_static_props(*bytes, *props_text, [&](std::string_view model) { return with_->model_box(model); }).bsp;
+            }
+            const std::vector<std::byte> made = formats::with_bsp_entity_text(std::move(*bytes), text);
+            write(own(path), std::string(reinterpret_cast<const char*>(made.data()), made.size()));
+        } catch (const formats::FormatError& e) {
+            throw std::runtime_error(e.what());
+        }
         return {now, {}};
     }
-    if (patch.empty()) {
+    if (patch.empty() && props_patch.empty()) {
         revert(path);
         return {State::Game, {}};
     }
-    write(own_patch(path), patch);
-    need_format("1.3");
+    // Each of the two that says nothing is not there.
+    const auto put = [&](const fs::path& file, const std::string& what, const char* format) {
+        if (what.empty()) {
+            std::error_code ec;
+            fs::remove(file, ec);
+            return;
+        }
+        write(file, what);
+        need_format(format);
+    };
+    put(own_patch(path), patch, "1.3");
+    put(own_props_patch(path), props_patch, "1.4");
     return {State::Patched, {}};
 }
 
@@ -542,7 +568,11 @@ void ModProject::revert(const std::string& path) {
     if (!editable_) {
         throw std::runtime_error("this mod is in the game's own folder, which is not written to");
     }
-    for (const fs::path& file : {own(path), own_patch(path)}) {
+    std::vector<fs::path> its{own(path), own_patch(path)};
+    if (kind_of(path) == Kind::Map) {
+        its.push_back(own_props_patch(path));
+    }
+    for (const fs::path& file : its) {
         std::error_code ec;
         fs::remove(file, ec);
         if (ec) {

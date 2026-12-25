@@ -433,6 +433,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Mod editor: a mod packed for sharing, and installed from the mod menu ([MODS.md](MODS.md#sharing-a-mod))
 - [x] Mods change what is in the game's maps by patches: entities changed, added and removed, the sky chosen, the node graph made again for changed nodes, and saves that still know their entities ([MODS.md](MODS.md#maps))
 - [x] Mod editor: a map shown, its entities placed, moved and removed, their keys and outputs edited ([MOD_EDITOR.md](MOD_EDITOR.md#maps))
+- [x] Maps written by OpenBL: a map file taken apart and put together byte for byte, and its static props moved, removed and added by a mod's patch, in the editor's map view too; the game builds them into the map as it reads it, and walks the node graph's links through the changed places again ([MODS.md](MODS.md#static-props), [formats/maps.md](formats/maps.md#writing-a-map))
 - [ ] Mod editor: a map's walls and floors shown and changed, and the map compiled again with the lighting of what was not touched kept
 - [ ] Mod editor: light baked for what changed
 - [ ] Mod editor: visibility, terrain sculpted, and new maps from nothing

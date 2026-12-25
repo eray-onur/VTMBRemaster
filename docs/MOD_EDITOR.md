@@ -59,7 +59,7 @@ How the game reads a dialogue ([formats/dialogue.md](formats/dialogue.md)) sets 
 
 ## Maps
 
-Choose *Maps* above the list of files and open one. It is drawn as the game draws it, by the game's own renderer, with its sky. On the left are its entities, on the right the keys of the one chosen. What is saved is the mod's [patch of the map](MODS.md#maps): the entities it changes, removes and adds, not a copy of the map.
+Choose *Maps* above the list of files and open one. It is drawn as the game draws it, by the game's own renderer, with its sky. On the left are its entities, on the right the keys of the one chosen. What is saved is the mod's [patch of the map](MODS.md#maps): the entities and static props it changes, removes and adds, not a copy of the map.
 
 **Looking round.** Hold the right button in the view to look round; with it held, W A S D move, Q and E go down and up, and Shift makes it faster. The wheel moves ahead, the middle button sideways. Double click an entity in the list to go to it. *Show* chooses the kinds of entity shown and picked, how far away markers are drawn, and *Fully lit* for dark places. Triggers are off at first.
 
@@ -77,9 +77,11 @@ Choose *Maps* above the list of files and open one. It is drawn as the game draw
 
 **Nodes.** *Node links* draws the map's node graph: blue links a person walks, orange ones are jumped, grey ones are other creatures'. When the mod adds, moves or removes nodes, the game [makes the graph again](MODS.md#maps) as it loads the map; *Make the graph* shows that graph here and counts what changed.
 
-**A map of the mod's own**, whole in its folder, is changed in the file itself: its entities are written into it.
+**Static props**, the models built into the map (pillars, lamps, furniture), are in the list too, as `static` and their model's name, and are chosen, moved, turned, copied and removed as entities are. Each has a fixed set of keys: its model and skin, whether anything meets it (`solid`), whether it shades light, the distances it fades between, and, with *Light it from another place*, where its light is taken. *New entity...* with the class `prop_static` makes one like the map's first; type another model into its `model`. They are saved apart from the entities, as the mod's [patch of the map's static props](MODS.md#static-props), and the game builds them into the map as it reads it. Where the mod changes solid ones, *Make the graph* shows the node graph the game will make: links through the changed places are walked again, and *no longer walked* counts those that went. One whose shadow was baked into the walls and floors leaves it behind when moved.
 
-Not done here yet: walls, floors, static props, lighting and new maps; turning with a handle; choosing several at once; a list of every class the game knows and of each class's keys.
+**A map of the mod's own**, whole in its folder, is changed in the file itself: its entities and static props are written into it.
+
+Not done here yet: walls, floors, lighting and new maps; turning with a handle; choosing several at once; a list of every class the game knows and of each class's keys; a list of the models to choose from.
 
 ## Previews
 

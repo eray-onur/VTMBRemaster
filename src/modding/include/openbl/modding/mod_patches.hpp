@@ -26,6 +26,8 @@ bool patchable(const std::string& path);
 // Where in a mod the patch of a file goes: patches/<path>, a map's entities
 // in patches/maps/<map>.ent.
 std::string patch_path(const std::string& path);
+// And the patch of a map's static props: patches/maps/<map>.props.
+std::string props_patch_path(const std::string& map);
 
 // The files of `with`'s mods past those of `without` that take the place of
 // one of `without`'s, each with the patch that does the same, by path.

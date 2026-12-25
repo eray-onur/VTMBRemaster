@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <array>
 #include <optional>
 #include <shared_mutex>
 #include <string>
@@ -104,6 +105,7 @@ public:
         std::string path; // The file's.
         std::size_t mod = 0;
         std::string message;
+        std::string patch; // The patch's place in the mod, where it is not patches/<path>'s own (a map's static props).
     };
     // What patches could not do.
     const std::vector<PatchNote>& patch_problems() const { return patch_problems_; }
@@ -117,8 +119,10 @@ public:
     std::vector<std::string> patched_files() const;
 
     // A mod's patches/maps/<map>.ent changes the entities of maps/<map>.bsp
-    // (docs/MODS.md#maps, formats::PatchedEntities). read() gives the map
-    // with the mods' changes in it; they are made then, not at the start, as
+    // (docs/MODS.md#maps, formats::PatchedEntities), and its
+    // patches/maps/<map>.props the map's static props
+    // (docs/MODS.md#static-props, formats/static_props.hpp). read() gives the
+    // map with the mods' changes in it; they are made then, not at the start, as
     // maps are large. read_map does the same and says what could not be done.
     struct MapPatchNotes {
         std::vector<PatchNote> problems;
@@ -127,6 +131,10 @@ public:
     std::optional<std::vector<std::byte>> read_map(std::string_view path, MapPatchNotes& notes) const;
     // The maps patched ("maps/<map>.bsp"), sorted, those there are not too.
     std::vector<std::string> patched_maps() const;
+    // A model's box in its own space (lo, hi: its .mdl's hull), by which a
+    // static prop a mod places is given its leaves and the map's changed
+    // places are known (formats::ModelBox); none if it cannot be read.
+    std::optional<std::array<std::array<float, 3>, 2>> model_box(std::string_view model) const;
 
     // A file the scripts wrote in the folder played (vfs::ScriptFiles): kept
     // at `file`, it is seen over everything mounted, patches too; an empty
@@ -175,6 +183,7 @@ private:
     std::map<std::string, std::vector<Resolved>> patches_; // By file; lowest mod first.
     std::unordered_map<std::string, std::vector<std::byte>> patched_;
     std::map<std::string, std::vector<Resolved>> map_patches_; // By map; lowest mod first.
+    std::map<std::string, std::vector<Resolved>> map_prop_patches_; // Their static props', likewise.
     std::vector<PatchNote> patch_problems_;
     std::vector<PatchConflict> patch_conflicts_;
     std::unordered_set<std::string> directories_;

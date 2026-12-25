@@ -136,11 +136,16 @@ std::optional<NavRebuild> follow_nav_nodes(const formats::BspFile& bsp, const vf
         } catch (const formats::FormatError&) {
         }
     }
-    if (shipped ? nav_nodes_are(nodes, *shipped) : nodes.empty()) {
+    const bool same_nodes = shipped ? nav_nodes_are(nodes, *shipped) : nodes.empty();
+    if (same_nodes && (bsp.changed_boxes.empty() || !shipped)) {
         return std::nullopt;
     }
     const NavBuildWorld built(bsp, files);
-    return rebuild_nav_graph(built.world(), nodes, shipped ? &*shipped : nullptr);
+    NavRebuild made = rebuild_nav_graph(built.world(), nodes, shipped ? &*shipped : nullptr, false, bsp.changed_boxes);
+    if (same_nodes && !made.changed()) {
+        return std::nullopt; // Nothing went through what changed.
+    }
+    return made;
 }
 
 NavBuildWorld::NavBuildWorld(const formats::BspFile& bsp, const vfs::GameFileSystem& files)
@@ -291,8 +296,51 @@ void count_nav_zones(formats::AinGraph& g) {
 }
 
 NavRebuild rebuild_nav_graph(const sim::World& world, const std::vector<NavNode>& nodes,
-                             const formats::AinGraph* shipped, bool all) {
+                             const formats::AinGraph* shipped, bool all, std::span<const NavChange> changed) {
     NavRebuild out;
+    // Whether the way between two places goes through a changed place: the
+    // line between them and a changed box, widened by a hull's half width
+    // and let down by its height (a node stands on the floor, the box may
+    // hang over it).
+    const auto through_change = [&](const formats::Vec3& a, const formats::Vec3& b) {
+        for (const NavChange& box : changed) {
+            const formats::Vec3 lo{box[0][0] - 24.0f, box[0][1] - 24.0f, box[0][2] - 72.0f};
+            const formats::Vec3 hi{box[1][0] + 24.0f, box[1][1] + 24.0f, box[1][2] + 16.0f};
+            float near = 0.0f, far = 1.0f;
+            bool met = true;
+            for (std::size_t k = 0; k < 3 && met; ++k) {
+                const float d = b[k] - a[k];
+                if (std::abs(d) < 1e-6f) {
+                    met = a[k] >= lo[k] && a[k] <= hi[k];
+                    continue;
+                }
+                float t0 = (lo[k] - a[k]) / d, t1 = (hi[k] - a[k]) / d;
+                if (t0 > t1) {
+                    std::swap(t0, t1);
+                }
+                near = std::max(near, t0);
+                far = std::min(far, t1);
+                met = near <= far;
+            }
+            if (met) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const auto near_change = [&](const formats::Vec3& p) {
+        for (const NavChange& box : changed) {
+            float d2 = 0.0f;
+            for (std::size_t k = 0; k < 3; ++k) {
+                const float d = std::max({box[0][k] - p[k], p[k] - box[1][k], 0.0f});
+                d2 += d * d;
+            }
+            if (d2 <= kNavLinkReach * kNavLinkReach) {
+                return true;
+            }
+        }
+        return false;
+    };
     formats::AinGraph& g = out.graph;
     g.version = 30;
     g.used_hull_bits = shipped && shipped->used_hull_bits ? shipped->used_hull_bits : 1;
@@ -373,6 +421,22 @@ NavRebuild rebuild_nav_graph(const sim::World& world, const std::vector<NavNode>
             formats::AinLink kept = l;
             kept.source = static_cast<std::int32_t>(a);
             kept.dest = static_cast<std::int32_t>(b);
+            if (!changed.empty() && through_change(g.nodes[a].origin, g.nodes[b].origin)) {
+                // Walked again by each hull that walked it.
+                bool any = false;
+                for (std::size_t h = 0; h < kept.hull_moves.size(); ++h) {
+                    if ((kept.hull_moves[h] & kWalked) && h < kNavHulls &&
+                        !NavGraph::clear(world, hulls[h], sim::contents::MonsterClip, sim::kNoEntity, g.nodes[a].origin,
+                                         g.nodes[b].origin)) {
+                        kept.hull_moves[h] &= ~kWalked;
+                    }
+                    any = any || kept.hull_moves[h] != 0;
+                }
+                if (!any) {
+                    ++out.links_closed;
+                    continue;
+                }
+            }
             g.links.push_back(std::move(kept));
             linked[a].push_back(b);
             linked[b].push_back(a);
@@ -393,6 +457,9 @@ NavRebuild rebuild_nav_graph(const sim::World& world, const std::vector<NavNode>
             fresh[b] |= distance(g.nodes[a].origin, g.nodes[b].origin) <= kNavLinkReach;
         }
     }
+    for (std::size_t a = 0; a < count && !changed.empty(); ++a) {
+        fresh[a] = fresh[a] || near_change(g.nodes[a].origin);
+    }
     std::size_t made = 0;
     for (std::size_t a = 0; a < count; ++a) {
         if (!every && !fresh[a]) {
@@ -400,7 +467,8 @@ NavRebuild rebuild_nav_graph(const sim::World& world, const std::vector<NavNode>
         }
         const std::vector<std::uint8_t> neighbours = nav_neighbours(world, g.nodes, a);
         for (std::size_t b = 0; b < count; ++b) {
-            if (!neighbours[b] || (!every && was[a] != kNone && was[b] != kNone)) {
+            if (!neighbours[b] || (!every && was[a] != kNone && was[b] != kNone &&
+                                   (changed.empty() || !through_change(g.nodes[a].origin, g.nodes[b].origin)))) {
                 continue;
             }
             if (std::find(linked[a].begin(), linked[a].end(), b) != linked[a].end()) {

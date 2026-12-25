@@ -28,7 +28,8 @@ bool same(const BspEntityPairs& a, const BspEntityPairs& b) {
 
 } // namespace
 
-MapEdit::MapEdit(std::string_view below, std::string_view patch, std::string mod, bool whole) : mod_(std::move(mod)), whole_(whole) {
+MapEdit::MapEdit(std::string_view below, std::string_view patch, std::string mod, bool whole, bool static_props)
+    : mod_(std::move(mod)), whole_(whole) {
     below = below.substr(0, below.find('\0'));
     below_ = formats::parse_bsp_entity_pairs(below);
     own_ = below_.size();
@@ -38,7 +39,7 @@ MapEdit::MapEdit(std::string_view below, std::string_view patch, std::string mod
             break;
         }
     }
-    formats::PatchedEntities made{std::string(below)};
+    formats::PatchedEntities made{std::string(below), static_props};
     if (!whole_ && !patch.empty()) {
         made.apply(patch, 0, mod_);
         for (const auto& p : made.problems()) {
@@ -210,6 +211,22 @@ std::string MapEdit::text() const {
         list.push_back(e.pairs);
     }
     return formats::entity_list_text(list);
+}
+
+std::string MapEdit::places_text() const {
+    std::string out;
+    for (std::size_t i = 0; i < now_.size(); ++i) {
+        BspEntityPairs pairs = now_[i].pairs;
+        if (pairs.empty()) {
+            out += "{\n}\n";
+            continue;
+        }
+        if (i >= below_.size() && !now_[i].name.empty()) {
+            pairs.emplace_back(std::string(formats::kEntityIdKey), mod_ + "/" + now_[i].name);
+        }
+        out += formats::entity_list_text({pairs});
+    }
+    return out;
 }
 
 std::size_t MapEdit::changes() const {
