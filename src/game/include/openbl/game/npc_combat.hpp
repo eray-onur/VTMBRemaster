@@ -789,8 +789,9 @@ private:
             // Its schedule: the attack (..._HINT_ATTACK), a peek (_PEEK_OUT),
             // waiting out of cover (_PEEK_OUT_WAIT), firing or going back in
             // after that (_PEEK_OUT_FIRE, _PEEK_OUT_RETURN), out against a
-            // fighter without a gun (_HINT_VS_MELEE, _VS_MELEE_ATK).
-            enum class Plan { Attack, Peek, Wait, Fire, Return, Melee } plan = Plan::Attack;
+            // fighter without a gun (_HINT_VS_MELEE, _VS_MELEE_ATK), the shot
+            // at a shoot-at hint (_HINT_SHOOT_AT_HINT).
+            enum class Plan { Attack, Peek, Wait, Fire, Return, Melee, Hint } plan = Plan::Attack;
             // The step of it: choosing the next, aiming out of cover (AIM,
             // after OUTOF), the shot, the way back in (INTO), hidden (IDLE),
             // out after a shot (the vs-melee wait), a reload.
@@ -897,10 +898,15 @@ private:
     void shoot(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
                sim::Entity& e, const std::vector<std::string>& activities, float time, std::mt19937& rng,
                std::vector<NpcBlow>& blows, const formats::Vec3* aim_at = nullptr);
-    // A gunman's shoot-at hint (SCHED_TROIKA_RANGE_ATTACK1_SHOOT_AT_HINT):
-    // the one it has checked, one looked for every 2 to 2.5 s without, and
-    // with one the standing, facing and firing at it. True while the frame
-    // is the hint's.
+    // The hint a gunman shoots at now (m_pShootAtHint): the one it has, if
+    // it still passes, else one looked for every 2 to 2.5 s
+    // (FindShootAtHint), none while its gun must be reloaded.
+    const sim::ShootAtHint* shoot_hint_of(sim::World& world, const Foe& foe, sim::EntityId id, Fighter& f,
+                                          const sim::Entity& e, float time, std::mt19937& rng);
+    // A gunman's shoot-at hint in the open
+    // (SCHED_TROIKA_RANGE_ATTACK1_SHOOT_AT_HINT): with one the standing,
+    // facing and firing at it. True while the frame is the hint's. One at
+    // a cover hint shoots from there (cover_think).
     bool shoot_hint_think(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
                           sim::Entity& e, float time, float dt, std::mt19937& rng, std::vector<NpcBlow>& blows);
     const MeleeAttack* pick_attack(sim::World& world, sim::EntityId id, const Fighter& f, const sim::Entity& e,

@@ -17,6 +17,9 @@ namespace openbl::game {
 inline constexpr float kMinFov = 60.0f, kMaxFov = 110.0f;
 
 struct Settings {
+    // The player's name (name): the last character's, as the original's
+    // config.cfg keeps it. Character creation's name field starts with it.
+    std::string player_name = "unnamed";
     // Mouse.
     bool reverse_mouse = false;
     bool mouse_look = true;

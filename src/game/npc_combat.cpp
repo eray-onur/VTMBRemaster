@@ -2159,11 +2159,10 @@ bool NpcCombat::shoot_thing(sim::World& world, sim::EntityId attacker, sim::Enti
     return world.damage(thing, {points, gun->damage.bits, middle, attacker, line, lethality});
 }
 
-bool NpcCombat::shoot_hint_think(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
-                                 sim::Entity& e, float time, float dt, std::mt19937& rng,
-                                 std::vector<NpcBlow>& blows) {
+const sim::ShootAtHint* NpcCombat::shoot_hint_of(sim::World& world, const Foe& foe, sim::EntityId id, Fighter& f,
+                                                 const sim::Entity& e, float time, std::mt19937& rng) {
     if (!f.ranged) {
-        return false;
+        return nullptr;
     }
     const formats::Vec3 at = e.position();
     const formats::Vec3 eye{at[0], at[1], at[2] + 56.0f};
@@ -2184,46 +2183,61 @@ bool NpcCombat::shoot_hint_think(sim::World& world, NpcActions& actions, const F
         return hint;
     };
     // (Checked as its conditions are gathered, 0x10293177.)
-    const sim::ShootAtHint* hint = f.shoot_hint != sim::kNoEntity ? open(f.shoot_hint, true) : nullptr;
-    // COND_NO_PRIMARY_AMMO: not while it must reload.
+    if (const sim::ShootAtHint* hint = f.shoot_hint != sim::kNoEntity ? open(f.shoot_hint, true) : nullptr) {
+        return hint;
+    }
+    f.shoot_hint = sim::kNoEntity;
+    // COND_NO_PRIMARY_AMMO: none looked for while it must reload.
     const bool loaded = !f.reload_due && f.reload.kind == Fighter::Reload::Kind::None &&
                         !(f.fake_reload_count && *f.fake_reload_count <= 0);
-    if (!hint) {
-        f.shoot_hint = sim::kNoEntity;
-        if (!loaded || time < f.next_shoot_hint_look) {
-            return false;
-        }
-        // FindShootAtHint (0x102b6b50): the nearest within its gun's range,
-        // looked for again 2 to 2.5 s on. (All of a map's have one rating:
-        // the original's score is the distance times it.)
-        f.next_shoot_hint_look = time + std::uniform_real_distribution<float>(2.0f, 2.5f)(rng);
-        float best = f.range > 0.0f ? f.range : 1024.0f;
-        for (const char* cls : {"info_node_shoot_at", "info_node_hint"}) {
-            for (const sim::EntityId h : world.find_by_class(cls)) {
-                const sim::Entity* o = world.entity(h);
-                if (!o || o->removed()) {
-                    continue;
-                }
-                const formats::Vec3 p = o->position();
-                const float d = std::hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]);
-                if (d >= best) {
-                    continue;
-                }
-                if (const sim::ShootAtHint* found = open(h, false)) {
-                    best = d;
-                    hint = found;
-                    f.shoot_hint = h;
-                }
+    if (!loaded || time < f.next_shoot_hint_look) {
+        return nullptr;
+    }
+    // FindShootAtHint (0x102b6b50): the nearest within its gun's range,
+    // looked for again 2 to 2.5 s on. (All of a map's have one rating: the
+    // original's score is the distance times it.)
+    f.next_shoot_hint_look = time + std::uniform_real_distribution<float>(2.0f, 2.5f)(rng);
+    const sim::ShootAtHint* hint = nullptr;
+    float best = f.range > 0.0f ? f.range : 1024.0f;
+    for (const char* cls : {"info_node_shoot_at", "info_node_hint"}) {
+        for (const sim::EntityId h : world.find_by_class(cls)) {
+            const sim::Entity* o = world.entity(h);
+            if (!o || o->removed()) {
+                continue;
+            }
+            const formats::Vec3 p = o->position();
+            const float d = std::hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]);
+            if (d >= best) {
+                continue;
+            }
+            if (const sim::ShootAtHint* found = open(h, false)) {
+                best = d;
+                hint = found;
+                f.shoot_hint = h;
             }
         }
-        if (!hint) {
-            return false;
-        }
+    }
+    if (hint) {
         log_.push_back(name_of(e) + " shoots at " + std::string(hint->targetname()));
     }
-    if (!loaded) {
-        return false; // Its reload first; the hint is kept.
+    return hint;
+}
+
+bool NpcCombat::shoot_hint_think(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
+                                 sim::Entity& e, float time, float dt, std::mt19937& rng,
+                                 std::vector<NpcBlow>& blows) {
+    // One at a cover hint, or on its way to it, shoots from there (the
+    // hint schedule's choice comes first: cover_think).
+    if (f.cover.hint != sim::kNoEntity) {
+        return false;
     }
+    const sim::ShootAtHint* hint = shoot_hint_of(world, foe, id, f, e, time, rng);
+    // (Its reload first; the hint is kept.)
+    if (!hint || f.reload_due || f.reload.kind != Fighter::Reload::Kind::None ||
+        (f.fake_reload_count && *f.fake_reload_count <= 0)) {
+        return false;
+    }
+    const formats::Vec3 at = e.position();
     // It stands, faces the hint and fires at it as it would at its enemy.
     const formats::Vec3 p = hint->position();
     const float want = std::atan2(p[1] - at[1], p[0] - at[0]) * kDegrees;

@@ -85,6 +85,15 @@ Session::Map& Session::load(std::string_view name, const formats::KvNode* saved)
     auto map = std::make_unique<Map>();
     map->name = path.substr(5, path.size() - 9);
     map->bsp = std::make_unique<formats::BspFile>(formats::parse_bsp(*data));
+    // What the reader left out of it (detail props of another version).
+    for (const std::string& note : map->bsp->notes) {
+        const std::string message = "map: " + path + ": " + note + "\n";
+        if (options_.output) {
+            options_.output(message);
+        } else {
+            std::fputs(message.c_str(), stdout);
+        }
+    }
     core::LoadProgress::within(1, 2);
     // The original's slips in the map that change play (docs/ORIGINAL_ISSUES.md).
     apply_map_fixes(map->name, *map->bsp);

@@ -301,8 +301,26 @@ TEST_CASE("BSP entities") {
     const auto glued = parse_bsp_entities("{\n\"a\" \"1\"mop\n\"b\" \"2\"\n}");
     CHECK(glued[0].at("a") == "1");
     CHECK(glued[0].at("b") == "2");
-    CHECK_THROWS_AS(parse_bsp_entities("{ \"a\" }"), FormatError);
+    // A token without quotes is a word, as the original reads one. The
+    // Antitribu mod's la_library_1 has a stray bracket before a key: the
+    // word it makes with the key names nothing, and the pair is left out.
+    const auto stray = parse_bsp_entities(
+        "{\n\"a\" \"1\"\n]\"OnTrigger\" \"x,SetState,1,0,-1,,\"\n\"b\" \"2\"\n}\n{ \"c\" \"3\" }");
+    REQUIRE(stray.size() == 2);
+    CHECK(stray[0].size() == 2);
+    CHECK(stray[0].at("a") == "1");
+    CHECK(stray[0].at("b") == "2");
+    CHECK(stray[1].at("c") == "3");
+    const auto words = parse_bsp_entities("{ classname worldspawn \"skill\" 2 }");
+    CHECK(words[0].at("classname") == "worldspawn");
+    CHECK(words[0].at("skill") == "2");
+    // A key with nothing after it but the brace: the entity ends there.
+    const auto bare = parse_bsp_entities("{ \"a\" \"1\" \"b\" }{ \"c\" \"3\" }");
+    REQUIRE(bare.size() == 2);
+    CHECK(bare[0].size() == 1);
+    CHECK(bare[1].at("c") == "3");
     CHECK_THROWS_AS(parse_bsp_entities("{ \"a\" \"b\""), FormatError);
+    CHECK_THROWS_AS(parse_bsp_entities("{ \"a\" \"b"), FormatError);
 }
 
 TEST_CASE("BSP parse") {

@@ -1343,3 +1343,48 @@ TEST_CASE("The example mod's disciplines in a map: scripts, outputs, a hex on so
     settle(w);
     CHECK(level(session) == "0");
 }
+
+TEST_CASE("Discipline targets integration: Python's DialogDiscipline lands a power on a character; React is taken") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    vfs::GameFileSystem gfs(*dir);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    const auto folk = w.find("pedestrian_male");
+    REQUIRE_FALSE(folk.empty());
+    const sim::EntityId victim = folk.front();
+    w.entity(victim)->set_value("targetname", "dd_victim");
+    sim::DisciplineHits& hits = w.discipline_hits();
+    const int blood = player.character()->current("BloodPool");
+    // The caster on itself: the shield's hit, no blood paid.
+    REQUIRE(session.scripts().exec("pc = FindPlayer()"));
+    REQUIRE(session.scripts().exec("pc.DialogDiscipline(pc, 'Thaumaturgy_Bloodshield')"));
+    const sim::DisciplineHit* own = hits.on(player.id());
+    REQUIRE(own);
+    CHECK(own->power == "Thaumaturgy_Bloodshield");
+    CHECK(player.character()->current("BloodPool") == blood);
+    // On another, by the internal name whatever its case; the cast is the
+    // one the manager makes for an NPC's SetBloodShieldDiscipline.
+    REQUIRE(session.scripts().exec("npc = FindEntityByName('dd_victim')"));
+    REQUIRE(session.scripts().exec("pc.DialogDiscipline(npc, 'thaumaturgy_bloodshield')"));
+    const sim::DisciplineHit* theirs = hits.on(victim);
+    REQUIRE(theirs);
+    CHECK(theirs->caster == player.id());
+    // A name no power has does nothing; the arguments are asked for.
+    const std::size_t count = hits.hits().size();
+    REQUIRE(session.scripts().exec("pc.DialogDiscipline(npc, 'No_Such_Power')"));
+    CHECK(hits.hits().size() == count);
+    CHECK_FALSE(session.scripts().exec("pc.DialogDiscipline(npc)"));
+    CHECK_FALSE(session.scripts().exec("pc.DialogDiscipline('npc', 'Dominate_Trance')"));
+    // React: an NPC's, to the player, with or without a reason; to no effect.
+    REQUIRE(session.scripts().exec("npc.React(pc, 5)"));
+    REQUIRE(session.scripts().exec("npc.React(pc, -5, 'rude')"));
+    CHECK_FALSE(session.scripts().exec("pc.React(npc, 5)"));
+    CHECK_FALSE(session.scripts().exec("npc.React(npc, 5)"));
+    CHECK_FALSE(session.scripts().exec("npc.React(pc)"));
+}

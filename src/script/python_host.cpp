@@ -444,6 +444,77 @@ PyObject* entity_SetGesture(PyObject* self, PyObject* args) {
     return none();
 }
 
+// caster.DialogDiscipline(target, power): the caster's power lands on the
+// target as a cast of the disciplines' manager does (vampire.dll 0x10198310,
+// "OOs": both combat characters, the power by its InternalName among the
+// manager's, 0x101e12f0, then the cast, 0x101e3380), without blood, aim or
+// range: for a dialogue's line to work a discipline. No script or dialogue
+// of the game or of the mods read calls it. The original's errors are kept;
+// a name it does not know does nothing there (and its first power's name is
+// refused as "Invalid discipline name", a slip of its test: here it casts).
+PyObject* entity_DialogDiscipline(PyObject* self, PyObject* args) {
+    PyObject* other = nullptr;
+    char* name = nullptr;
+    if (!PyArg_ParseTuple(args, cs("Os"), &other, &name)) {
+        PyErr_SetString(PyExc_TypeError, "bad args to DialogDiscipline()");
+        return nullptr;
+    }
+    sim::Entity* e = live(self);
+    if (!e) {
+        return nullptr;
+    }
+    sim::Entity* target = is_entity(other) ? live(other) : nullptr;
+    if (!target) {
+        PyErr_Clear();
+    }
+    // (The player's sheet is its own, an NPC's the world's.)
+    const auto combat = [](sim::Entity* x) { return x->character() || g_host->world->character(x->id()); };
+    if (!target || !combat(e) || !combat(target)) {
+        PyErr_SetString(PyExc_TypeError,
+                        "DialogDiscipline needs to be called by a conbat character, with a combat character as the "
+                        "target, and the name of a discipline as the 2nd argument.");
+        return nullptr;
+    }
+    g_host->world->discipline_hits().cast_on(*g_host->world, name, e->id(), target->id());
+    return none();
+}
+
+// npc.React(pc, amount[, reason]): the NPC's dialogue reaction to that
+// player moved by the amount (vampire.dll 0x10197b00, "OOis" or "OOi":
+// CBaseCombatCharacter::AdjustDialogReaction, 0x10332ef0, on the NPC's list
+// of reactions, +0x1598). Nothing in the original reads that list but a
+// line of debug text nothing prints (0x10227ee0, "%d-%s"), and no script or
+// dialogue of the game or of the mods read calls React: taken with the
+// original's tests, to no effect.
+PyObject* entity_React(PyObject* self, PyObject* args) {
+    PyObject* other = nullptr;
+    int amount = 0;
+    char* reason = nullptr;
+    if (!PyArg_ParseTuple(args, cs("Oi|s"), &other, &amount, &reason)) {
+        PyErr_SetString(PyExc_TypeError, "bad args to React()");
+        return nullptr;
+    }
+    sim::Entity* e = live(self);
+    if (!e) {
+        return nullptr;
+    }
+    if (!sim::npc_character_class(e->classname())) {
+        PyErr_SetString(PyExc_TypeError, "you should probably only be setting the reactions of NPCs");
+        return nullptr;
+    }
+    sim::Entity* target = is_entity(other) ? live(other) : nullptr;
+    if (!target) {
+        PyErr_Clear();
+        PyErr_SetString(PyExc_TypeError, "missing entity to react to");
+        return nullptr;
+    }
+    if (target->classname() != "player") {
+        PyErr_SetString(PyExc_TypeError, "you should probably only be setting an NPC's reaction to PCs");
+        return nullptr;
+    }
+    return none();
+}
+
 // npc.StartBarter(stage, restrict_flags=0, vendor_state=0): the vendor's
 // barter screen (vampire.dll 0x101993c0, "Oiii" or "Oii"). Its arguments go
 // to SyncVendorInventory (0x10323cc0) in that order: the story stage and
@@ -530,6 +601,10 @@ PyMethodDef entity_methods[] = {
      cs("SetDisposition(name, level=1): its mood (dispositiontable.txt)")},
     {cs("SetGesture"), entity_SetGesture, METH_VARARGS,
      cs("SetGesture(sequence): plays that sequence of its model once, over what it is doing")},
+    {cs("DialogDiscipline"), entity_DialogDiscipline, METH_VARARGS,
+     cs("caster.DialogDiscipline(target, power): the caster's power lands on the target")},
+    {cs("React"), entity_React, METH_VARARGS,
+     cs("npc.React(pc, amount[, reason]): the original's dialogue reaction, which nothing reads")},
     {cs("IsFollowerOf"), character_IsFollowerOf, METH_VARARGS, cs("char1.IsFollowerOf(char2) -> 1 if char2 is char1's boss")},
     {cs("HasWeaponEquipped"), character_HasWeaponEquipped, METH_VARARGS,
      cs("HasWeaponEquipped(weapon_name) -> 1 if that item is in hand")},

@@ -423,6 +423,30 @@ std::vector<std::string> read_mod_set(const fs::path& set_dir) {
     return out;
 }
 
+std::string played_folder_of(const std::vector<std::string>& set_mods, const std::vector<ModInfo>& known) {
+    std::string last;
+    for (std::size_t i = set_mods.size(); i-- > 0;) {
+        const std::string& asked = set_mods[i];
+        const fs::path as_path(asked);
+        const ModInfo* mod = nullptr;
+        for (const ModInfo& m : known) {
+            std::error_code ec;
+            if (m.id == lower(asked) || (as_path.is_absolute() && fs::equivalent(m.dir, as_path, ec))) {
+                mod = &m;
+                break;
+            }
+        }
+        const std::string folder = lower(utf8(mod ? mod->dir.filename() : as_path.filename()));
+        if (!mod || !mod->manifest) {
+            return folder;
+        }
+        if (last.empty()) {
+            last = folder;
+        }
+    }
+    return last;
+}
+
 bool write_mod_set(const fs::path& set_dir, const std::vector<ModInfo>& mods) {
     formats::KvNode root;
     root.key = "ModSet";

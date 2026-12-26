@@ -28,7 +28,7 @@ Switches, buttons, the props maps animate, the ornaments NPCs hold, radios, and 
 
 ## Animated props (`prop_dynamic`)
 
-- **`LoopSequence`** starts within a second of the map (186 props in 33 maps: palm trees, fans, bats, fish).
+- **`LoopSequence`** starts within a second of the map (186 props in 33 maps: palm trees, fans, bats, fish). The sequence may be in one of the model's include files, as a character model's are: Prelude I's funeral (`bp_soc_1`) has its mourners as props with `LoopSequence praying_idle`, which is in `models/character/shared/male/misc.mdl`, the 28th of the 37 files of Bach's model. The drawn prop takes the sequence from the file that has it and lays it on the model's own bones by name (`find_sequence`, `sample_played` in `src/render/prop_renderer.cpp`). Until 2026-12-26 it looked in the model's own file alone, so such a prop stood in its own first sequence's first frame: Bach knelt 125 units from his place, in `Bachs_Dramatic_Death`.
 - **`SetAnimation name`** (74 connections in 24 maps) plays a sequence by its label from the start. `OnAnimationBegun` fires at once.
   - A sequence that does not loop fires `OnAnimationDone` at the first tenth of a second past its end, and the prop holds its last frame.
   - One that loops never fires it.

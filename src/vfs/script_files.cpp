@@ -164,6 +164,18 @@ std::vector<fs::path> ScriptFiles::places(const std::string& path) const {
                 found.emplace_back(t, file);
             }
         }
+        if (after_first(path) == "cfg/config.cfg") {
+            // And its settings: those of the sets that play it.
+            for (const auto& [played, file] : options_.other_configs) {
+                std::error_code none;
+                if (played != folder) {
+                    continue;
+                }
+                if (const auto t = fs::last_write_time(file, none); !none) {
+                    found.emplace_back(t, file);
+                }
+            }
+        }
         std::sort(found.rbegin(), found.rend());
         for (auto& [_, file] : found) {
             out.push_back(std::move(file));

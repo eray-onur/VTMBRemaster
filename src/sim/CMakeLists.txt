@@ -28,6 +28,7 @@ add_library(openbl_sim
     patrol.cpp
     perception.cpp
     physics.cpp
+    render_fx.cpp
     player.cpp
     props.cpp
     ranged.cpp

@@ -162,6 +162,12 @@ public:
     // target): no blood, no recovery; its hit lands at once. False for no
     // such power.
     bool cast_on_self(World& world, std::string_view power, EntityId caster);
+    // A character casts `power` (an InternalName) on another, by the same
+    // cast of the manager's (0x101e3380): Python's DialogDiscipline
+    // (0x10198310), which no script of the game or the mods read calls. No
+    // blood, no recovery, no aim, no range; its hit lands at once. False
+    // for no such power.
+    bool cast_on(World& world, std::string_view power, EntityId caster, EntityId target);
     // Ends `target`'s hit of `power`, as it would end on its own (its
     // OnEnd); SetBloodShieldDiscipline 0 (0x101e3af0).
     void end_on(World& world, std::string_view power, EntityId target);

@@ -104,7 +104,9 @@ void Bindings::run(std::string_view text, Settings* settings) {
             const float v = static_cast<float>(std::atof(w[1].c_str()));
             const bool on = v != 0.0f;
             Settings& s = *settings;
-            if (w[0] == "sensitivity") {
+            if (w[0] == "name") {
+                s.player_name = w[1];
+            } else if (w[0] == "sensitivity") {
                 s.sensitivity = std::clamp(v, 1.0f, 20.0f);
             } else if (w[0] == "m_pitch") {
                 s.reverse_mouse = v < 0.0f;
@@ -253,6 +255,11 @@ std::string config_text(const Bindings& bindings, const Settings& s) {
         out += "bind \"" + k + "\" \"" + c + "\"\n";
     }
     const auto cvar = [&](const char* name, const std::string& v) { out += std::string(name) + " \"" + v + "\"\n"; };
+    {
+        std::string name = s.player_name; // (A quote would end the line's value.)
+        std::replace(name.begin(), name.end(), '"', '\'');
+        cvar("name", name);
+    }
     cvar("sensitivity", number(s.sensitivity));
     cvar("m_pitch", s.reverse_mouse ? "-0.022" : "0.022");
     cvar("m_filter", s.mouse_filter ? "1" : "0");

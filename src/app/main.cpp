@@ -89,6 +89,7 @@
 #include "openbl/game/npc_patrols.hpp"
 #include "openbl/game/scripted_sequences.hpp"
 #include "openbl/sim/npc.hpp"
+#include "openbl/sim/render_fx.hpp"
 #include "openbl/game/anim_events.hpp"
 #include "openbl/game/feed_animation.hpp"
 #include "openbl/game/payphone_call.hpp"
@@ -2280,10 +2281,12 @@ public:
             // (slot2, slot3, slot5); slot4 and slot1 are for those who bind
             // them (the Unofficial Patch: F5 and F6).
             // hidehud's 1 (the SDK's HIDEHUD_WEAPONSELECTION) hides the
-            // panel, and the slot keys then do nothing: the command asks
-            // the panel whether it may show first (CHudElement::ShouldDraw,
-            // 0x100f05b0, from SelectSlot). The Antitribu mod sets it while
-            // its scripts change the player's weapon.
+            // panel, and the slot keys then do nothing. OpenBL's: the
+            // original's command asks the panel whether it may show first
+            // (CHudElement::ShouldDraw, 0x100f05b0, from SelectSlot), but
+            // no part of its HUD has bits of its own, so only hidehud's 4
+            // hides anything there. The Antitribu mod sets the 1 while its
+            // scripts change the player's weapon.
             const bool no_selection = (view_cvars_.hidehud & 1) != 0;
             if (no_selection && !item_menu_.empty()) {
                 item_menu_.clear();
@@ -3948,6 +3951,46 @@ public:
                 }
             }
             shape_changes_ = std::move(changing);
+            // Models drawn by their render keys (docs/RENDERING.md#render-keys):
+            // left out, see-through or tinted, as the original's client
+            // draws them. The map's are found once; the Color input adds to them.
+            {
+                const double now = simulation_->time();
+                if (render_keyed_world_ != simulation_ || render_keyed_count_ != states.size() ||
+                    now < render_keyed_time_) {
+                    render_keyed_world_ = simulation_;
+                    render_keyed_count_ = states.size();
+                    render_keyed_.clear();
+                    for (std::size_t i = 0; i < states.size(); ++i) {
+                        const sim::Entity* e = simulation_->entity(static_cast<sim::EntityId>(i));
+                        if (e && sim::has_render_keys(*e)) {
+                            render_keyed_.push_back(e->id());
+                        }
+                    }
+                }
+                render_keyed_time_ = now;
+                const auto draw_by_keys = [&](sim::EntityId id) {
+                    const sim::Entity* e = simulation_->entity(id);
+                    if (!e || id < 0 || static_cast<std::size_t>(id) >= states.size()) {
+                        return;
+                    }
+                    const sim::ModelLook look = sim::model_look(*e, now);
+                    render::EntityState& s = states[static_cast<std::size_t>(id)];
+                    s.hidden = s.hidden || !look.drawn;
+                    s.alpha *= look.alpha;
+                    s.color = look.color;
+                };
+                for (const sim::EntityId id : render_keyed_) {
+                    draw_by_keys(id);
+                }
+                for (const sim::EntityId id : simulation_->recolored()) {
+                    const sim::Entity* e = simulation_->entity(id);
+                    if (e && sim::has_render_keys(*e) &&
+                        std::find(render_keyed_.begin(), render_keyed_.end(), id) == render_keyed_.end()) {
+                        draw_by_keys(id);
+                    }
+                }
+            }
             world_->set_entity_states(states);
             // Sprites the Color and Alpha inputs changed (World::recolored).
             for (const sim::EntityId id : simulation_->recolored()) {
@@ -13801,6 +13844,12 @@ private:
     double wolf_morph_seen_ = -1;
     // The bosses changing shape now, each with its double.
     std::map<sim::EntityId, sim::EntityId> shape_changes_;
+    // The models with render keys of their own (sim::has_render_keys), found
+    // again when the world or its count of entities changes.
+    std::vector<sim::EntityId> render_keyed_;
+    const sim::World* render_keyed_world_ = nullptr;
+    std::size_t render_keyed_count_ = 0;
+    double render_keyed_time_ = 0;
     std::map<sim::EntityId, float> throb_started_; // Blood Boil's victims throbbing, since when.
     std::string shape_model_;
     const std::string& moves_model() const { return shape_model_.empty() ? body_model_ : shape_model_; }
@@ -14943,7 +14992,23 @@ int run(const Options& given, Display& kept, Run& state) {
             for (const auto& set : std::filesystem::directory_iterator(user_dir / "modsets", ec)) {
                 if (set.path() != play_dir) {
                     files.others.push_back(set.path() / "files");
+                    // Its settings stand for the cfg/config.cfg of the folder it plays.
+                    try {
+                        const std::string folder = vfs::played_folder_of(vfs::read_mod_set(set.path()), files.mods);
+                        if (!folder.empty()) {
+                            files.other_configs.emplace_back(folder, set.path() / "cfg" / "config.cfg");
+                        }
+                    } catch (const std::exception&) {
+                        // No list of mods there: nobody's settings.
+                    }
                 }
+            }
+            if (play_dir != user_dir) {
+                // The game's own, played without mods.
+                std::string vanilla = gfs->content_dir().filename().string();
+                std::transform(vanilla.begin(), vanilla.end(), vanilla.begin(),
+                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                files.other_configs.emplace_back(std::move(vanilla), user_dir / "cfg" / "config.cfg");
             }
             files.played = gfs->played_folder();
             files.config = play_dir / "cfg" / "config.cfg";
@@ -15270,6 +15335,11 @@ int run(const Options& given, Display& kept, Run& state) {
             if (std::ifstream in{from}) {
                 const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
                 bindings.run(text, &settings);
+                if (from != config_path) {
+                    // The name is the folder's own (each of the original's
+                    // game folders keeps its config.cfg): a new set starts unnamed.
+                    settings.player_name = "unnamed";
+                }
                 std::cout << "options: " << from.string() << "\n";
             }
         }
@@ -15656,7 +15726,10 @@ int run(const Options& given, Display& kept, Run& state) {
             creation_scene = std::make_unique<EmptyScene>(*device, *gfs);
             creation.reset();
             sheet->creation = nullptr;
-            sheet->name.clear();
+            // The name field starts with the `name` cvar's text (client.dll
+            // 0x10172d4c, as the sheet opens): "unnamed" (cfg/default.cfg),
+            // or the name of the last character made, which config.cfg keeps.
+            sheet->name = settings.player_name;
             const auto on = [&](const char* cvar) { return std::atoi(console.cvar(cvar).value_or("0").c_str()) != 0; };
             sheet->edit_histories = on("vchar_edit_histories");
             sheet->skip_intro.reset();
@@ -15754,7 +15827,10 @@ int run(const Options& given, Display& kept, Run& state) {
         // trigger under the box, which changes the level to sp_theatre: the
         // Embrace.
         auto accept_creation = [&]() {
-            if (sheet->name.empty()) {
+            // No name yet: the field still reads "Unnamed" (client.dll
+            // 0x10174370, a comparison without case). OpenBL's: an empty one
+            // is refused too, which the original takes.
+            if (sheet->name.empty() || formats::iequals(sheet->name, "unnamed")) {
                 open_wizard("Misc_Popup_NoName");
                 return;
             }
@@ -15770,6 +15846,10 @@ int run(const Options& given, Display& kept, Run& state) {
             creating = false;
             window.set_text_input(false);
             session->scripts().set_cvar("name", sheet->name); // Its `name "..."` (0x10174138).
+            if (settings.player_name != sheet->name) {
+                settings.player_name = sheet->name; // An archived cvar: config.cfg has it from now on.
+                save_config();
+            }
             session->give_player_character(std::move(made));
             if (sheet->skip_intro.value_or(false)) {
                 session->skip_intro(); // The dialog's vskip_intro (client.dll 0x1017344a).
@@ -16165,7 +16245,7 @@ int run(const Options& given, Display& kept, Run& state) {
         // 0x100f10d0), its 1 the weapon selection (the scene's); the other
         // bits' parts were not found.
         console.add_cvar("draw_hud", "1", "Whether the HUD is drawn.");
-        console.add_cvar("hidehud", "0", "4 hides the whole HUD, 1 the weapon selection.");
+        console.add_cvar("hidehud", "0", "4 hides the whole HUD; 1 the weapon selection (OpenBL's).");
         // autosave (engine.dll): the autosave, as trigger_autosave asks it.
         console.add_command("autosave", "Saves the game as the autosave.", [&](const game::Console::Args&) {
             if (session) {

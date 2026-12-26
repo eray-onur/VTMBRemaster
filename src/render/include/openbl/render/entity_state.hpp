@@ -23,6 +23,9 @@ struct EntityState {
     std::optional<std::array<float, 12>> transform;
     // How opaque it is drawn: 1 solid, below it fading (a gib going), 0 not at all.
     float alpha = 1.0f;
+    // Models: what lights it is multiplied by this (its rendercolor;
+    // docs/RENDERING.md#render-keys).
+    std::array<float, 3> color{1.0f, 1.0f, 1.0f};
     // Sprites: the colour (0 to 1) and amount the Color and Alpha inputs
     // gave it; none keeps the map's.
     std::optional<std::array<float, 4>> tint;

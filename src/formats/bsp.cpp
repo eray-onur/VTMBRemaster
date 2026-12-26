@@ -658,6 +658,7 @@ private:
         }
         detail::BinaryReader dir(bytes, "BSP game lump");
         const std::int32_t count = dir.i32();
+        bool details = true;
         for (std::int32_t i = 0; i < count; ++i) {
             const std::uint32_t id = dir.u32();
             dir.u16(); // flags
@@ -669,8 +670,16 @@ private:
             }
             const auto sub = data_.subspan(static_cast<std::size_t>(offset), static_cast<std::size_t>(length));
             if (id == 0x64707270u) { // 'dprp'
+                // The game reads version 2 alone; a map with another (two of
+                // the Antitribu mod's have 4, a later compiler's) loads
+                // without its detail props and their light styles, as the
+                // original's does (client.dll 0x100e0700: "Map uses old
+                // detail prop file format.. ignoring detail props").
                 if (version != 2) {
-                    in_.fail("unsupported detail prop version " + std::to_string(version));
+                    details = false;
+                    bsp.notes.push_back("detail props of version " + std::to_string(version) +
+                                        " left out (the game reads version 2)");
+                    continue;
                 }
                 parse_detail_props(bsp, sub);
                 continue;
@@ -702,6 +711,9 @@ private:
                 bsp.static_prop_models.push_back(normalize_game_path(name));
             }
             bsp.static_props = std::move(lump.props);
+        }
+        if (!details) {
+            bsp.detail_light_styles.clear();
         }
     }
 
@@ -1256,6 +1268,32 @@ std::vector<BspEntityBlock> parse_bsp_entity_blocks(std::string_view text) {
         }
         throw FormatError("BSP entities: unterminated string");
     };
+    // A token that is no quoted string is a word, as the original reads one
+    // (MapEntity_ParseToken, vampire.dll 0x10136ce0): to the next white
+    // space or one of {}()', quotes in it and all. The Antitribu mod's
+    // la_library_1 has `]"OnTrigger" "downstairsbttn,SetState,..."`: a key
+    // of `]"OnTrigger"`, which no class reads, so that output is lost there
+    // as it is here. False at an entity's closing brace.
+    auto token = [&](std::string& value, bool& word) {
+        if (quoted(value)) {
+            word = false;
+            return true;
+        }
+        if (pos >= text.size() || text[pos] == '}') {
+            return false;
+        }
+        word = true;
+        value.clear();
+        const auto ends = [](char c) {
+            return static_cast<unsigned char>(c) <= ' ' || c == '{' || c == '}' || c == '(' || c == ')' || c == '\'';
+        };
+        // (One of those characters is a token by itself.)
+        const bool single = ends(text[pos]);
+        do {
+            value.push_back(text[pos++]);
+        } while (!single && pos < text.size() && !ends(text[pos]));
+        return true;
+    };
     for (;;) {
         skip_space();
         if (pos >= text.size()) {
@@ -1278,8 +1316,19 @@ std::vector<BspEntityBlock> parse_bsp_entity_blocks(std::string_view text) {
             }
             std::string key;
             std::string value;
-            if (!quoted(key) || !quoted(value)) {
-                throw FormatError("BSP entities: expected quoted key and value");
+            bool key_word = false, value_word = false;
+            if (!token(key, key_word) || !token(value, value_word)) {
+                // A key with nothing after it but the closing brace: the
+                // entity ends there (the original's "closing brace without data").
+                if (pos < text.size() && text[pos] == '}') {
+                    continue;
+                }
+                throw FormatError("BSP entities: expected key and value");
+            }
+            // A word with a quote in it names nothing, and could not be
+            // written back as a key or a value: left out.
+            if ((key_word && key.find('"') != std::string::npos) || (value_word && value.find('"') != std::string::npos)) {
+                continue;
             }
             // Text glued to a closing quote is an editing slip (the Unofficial
             // Patch's sp_giovanni_2b has `"...,"mop`); skip it to the end of the line.

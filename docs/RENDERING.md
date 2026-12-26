@@ -147,6 +147,43 @@ OpenBL builds every model of every part into a character's geometry, notes each 
 
 **Decals.** `StudioRender`'s `AddDecal` (0x2c016920) projects a decal onto the models the body value shows when it is added (it sets each part up through 0x2c014980 with the body it is given), and OpenBL does the same (`CharacterRenderer::add_decal`). The original's decal draw (0x2c017f90) does not look at the body value again, so a decal on a model the body later hides stays drawn where that model was. *OpenBL's:* each decal's triangles are kept by the part and model they lie on, and those on a model the body no longer shows are not drawn. A blood decal on one of Ming Xiao's tentacles goes with the tentacle.
 
+### Render keys
+
+A model entity's `rendermode`, `renderfx`, `renderamt` and `rendercolor` (`m_nRenderMode`, `m_nRenderFX` and the four bytes of `m_clrRender`; the `Color` and `Alpha` inputs change the last two, [scripting/engine_census.md](scripting/engine_census.md#color-and-alpha)). Code: `sim::fx_blend`, `sim::model_look` (`src/sim/render_fx.cpp`), `render::EntityState::color`, `render::tinted` (`src/render/prop_lighting.cpp`); tests: "Render keys" (`tests/test_render_fx.cpp`).
+
+**Who uses them.** In the game's own 101 maps no model does: two carry a key that changes nothing (Nines in `la_expipe_1` a `rendermode` 3 at full amount, E at the pier a `renderamt` 100 in the normal mode). The Unofficial Patch's maps have 51 models with such a key (two of them of a class that does not exist, `prop_dynamic-wesp`, and three with an amount alone, which changes nothing) and each Prelude one:
+
+| Keys | What | In the original |
+|---|---|---|
+| `renderfx` 6, normal mode | 7 `prop_dynamic` (`hw_warrens_2`'s folding tables), 2 `prop_switch` (`ch_temple_1`'s `gong_switch`, `la_bradbury_1`'s `plus_switch`), an NPC (`la_malkavian_3`'s `plus_wife`) | never drawn: things to use or to block the way that are not to be seen |
+| `renderfx` 6 and `rendermode` 10 | `sp_observatory_2`'s `door_block` | fades out in 64 frames and is gone |
+| `renderfx` 13, normal mode | 3 light bulbs named `light-fix` (`la_malkavian_3`, `sm_tattoo`) | there and gone many times a second |
+| `rendercolor` | 26 `prop_dynamic`: black ones that stand for holes and dark places (`hw_hub_1`'s `plus_shortcut_hole` and `hw_warrens_2b`'s plates, ten sheets of paper in `la_ventruetower_1b`, `sp_giovanni_4`'s `plus_well`), the chateau's golden bell (218 165 32; the Preludes' too), `ch_shrekhub`'s CD cases in three colours, `hw_609_1`'s door knobs (155 55 55), `sm_hub_1` and `2`'s (200 200 200), `ch_temple_1`'s `hole_fix2` and `3`, a pebble; a `prop_doorknob`; 2 NPCs (`heather_dead` in `la_bradbury_2` and `3`: 0 0 0) | lit that much less in each channel: the plates and Heather's body black |
+| `rendermode` 4 at full amount | 2 props of `sp_giovanni_1` | drawn in the translucent pass, whole |
+
+**From the original** (`client.dll`). Every renderable is asked two things each frame it is in a drawn leaf: its blend, 0 to 255 (`C_BaseEntity`'s `GetFxBlend`, `0x100a1400`), and its colour (`GetColorModulation`, `0x100a1a20`: the three colour bytes over 255, whatever the mode). The list it is drawn from goes by `IsTransparent` (`0x1009fca0`: the model is translucent, or the `rendermode` is not 0; the list is made at `0x100d3228`).
+
+- The opaque pass (`CViewRender::DrawOpaqueRenderables`, `0x10199e1f`) sets the blend to 1 once, then leaves out every renderable whose blend is under 255 and draws the rest with their colour.
+- The translucent pass (`0x1019a223`) leaves out a blend of 0 and draws the rest at blend / 255 with their colour.
+
+So in the normal mode a model is whole or not there at all, and nothing but the effect decides: with no effect its blend is 255 whatever its `renderamt`. Out of the normal mode its blend is the `renderamt` unless an effect says otherwise. The effects (the jump table at `0x100a19ac`; `t` the time, `o` 363 times the entity's number):
+
+| `renderfx` | Blend |
+|---|---|
+| 1, 2, 3, 4 (pulses) | amount + 16 sin(2t + o), + 16 sin(8t + o), + 64 sin(2t + o), + 64 sin(8t + o) |
+| 5, 6 (fade out) | the amount byte itself taken down by 1, by 4, each asking |
+| 7, 8 (fade in) | taken up by 1, by 4, each asking |
+| 9, 10, 11 (strobes) | the amount while 20 sin(4t + o), (16t + o), (36t + o) is not under 0 as a whole number, else 0 |
+| 12, 13 (flickers) | the amount while 20 (sin 2t + sin(17t + o)), 20 (sin 16t + sin(23t + o)) is not under 0, else 0 |
+| 15, 16 | by the distance to the viewer (not read further) |
+| 28 | 255 \|sin(12t + o)\| |
+| 30, 31, 34, 35 | the game's own (not read) |
+| any other | 255 in the normal mode, the amount otherwise (after a look at a fade the entity's owner may carry, `+0x3e8` to `+0x400`, not read) |
+
+A fade out in the normal mode therefore hides a model from its first frame: the blend is under 255 at once and the opaque pass is the only one that has it. Nothing compares the `rendermode` with 10 (the later engines' "don't render"): it is one more translucent mode here.
+
+**OpenBL.** The game finds the models with such keys as a map starts and when its entities change (`sim::has_render_keys`: a `rendermode` or `renderfx` other than 0, or a `rendercolor` other than white, on an entity whose model is a `.mdl`), asks `sim::model_look` for each every frame and puts the answer into the frame's snapshot: left out (`EntityState::hidden`), see-through (`alpha`), or tinted (`color`). Props and characters multiply what lights them by the colour: the ambient cube, the two local lights (`render::tinted`) and the dynamic lights (a prop's in its shader, from its block of shader data; a character's as they are packed). *OpenBL's:* the fades count 60 steps a second from the map's start (the original one each frame the entity is in a drawn leaf, so its speed went with the frame rate and it began when first in view); every `rendermode` other than 0 is drawn as plain see-through (additive and the like are not told apart); a model that is translucent by its materials is not put with the translucent ones for this; a tinted model's reflections and glow are not tinted; the colour multiplies the light as stored (linear), which is what the SDK's model renderer does and was not read in `StudioRender.dll`. *Not built:* effects 15, 16 and 30 to 35, which no content read uses, and brush entities' effects (their `rendermode` and `renderamt` are drawn as before). Until 2026-12-26 OpenBL drew every model whole and untinted, so the patch's unseen switches, tables and stand-ins were in plain view.
+
 ### Normal maps on models
 
 94 `VertexLitGeneric` materials have a `$bumpmap`, 57 of them with an `$envmap`. They are mostly structural scenery props, monsters, furniture and weapons, plus a few characters (VV's body, the Chang brothers). The original draws them with `vertexlit_and_unlit_generic_bump`, which lights per pixel:

@@ -88,6 +88,11 @@ bool valid_set_name(std::string_view name);
 // The set's list of mods, its folder's set.txt, as resolve_mods takes them.
 // Reading throws formats::FormatError if there is none.
 std::vector<std::string> read_mod_set(const std::filesystem::path& set_dir);
+// The folder a set's mods play, in lower case: the last mod's without a
+// manifest, else the last's (GameFileSystem::played_folder, without mounting
+// anything). `set_mods` as read_mod_set gives them; one not among `known` is
+// taken for a folder of that name. Empty for no mods.
+std::string played_folder_of(const std::vector<std::string>& set_mods, const std::vector<ModInfo>& known);
 bool write_mod_set(const std::filesystem::path& set_dir, const std::vector<ModInfo>& mods);
 
 } // namespace openbl::vfs

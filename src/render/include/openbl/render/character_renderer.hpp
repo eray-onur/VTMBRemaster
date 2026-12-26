@@ -663,6 +663,7 @@ private:
         std::int32_t entity = -1;               // Its map entity.
         bool hidden = false;
         float alpha = 1.0f; // Below 1: drawn see-through (the player's body fading out).
+        std::array<float, 3> tint{1.0f, 1.0f, 1.0f}; // Its rendercolor (EntityState::color).
         std::optional<anim::AnimationPlayer> player; // Empty: bind pose.
         bool posed = false; // The skinning holds its pose (no animation, or updated once).
         std::vector<float> flex_deltas; // Per flex slot: position and normal offsets (2 float4); empty when no flex is active.

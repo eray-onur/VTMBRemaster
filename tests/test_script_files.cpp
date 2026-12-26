@@ -147,6 +147,43 @@ TEST_CASE("Script files: another set's export is found, and not written") {
     CHECK(on_disk(other / "part_one" / "characters" / "ann.txt") == "ann");
 }
 
+TEST_CASE("Script files: another set's settings stand for its folder's config.cfg") {
+    Played p;
+    write_raw(p.root / "Part_One" / "cfg" / "config.cfg", bytes("bind w shipped"));
+    const auto theirs = p.tmp.path() / "user" / "other" / "cfg" / "config.cfg";
+    auto options = p.options();
+    options.mods.push_back(vfs::read_mod(p.root / "Part_One"));
+    {
+        // Nobody has played it: the file the mod ships.
+        ScriptFiles files(options, p.game.get());
+        std::string data;
+        CHECK(files.read("Part_One/cfg/config.cfg", data) == Error::None);
+        CHECK(data == "bind w shipped");
+    }
+    write_raw(theirs, bytes("bind e mine"));
+    options.other_configs = {{"part_one", theirs}, {"elsewhere", p.tmp.path() / "user" / "none.cfg"}};
+    ScriptFiles files(options, p.game.get());
+    std::string data;
+    CHECK(files.read("Part_One/cfg/config.cfg", data) == Error::None);
+    CHECK(data == "bind e mine");
+    CHECK(files.read("Part_One/cfg/autoexec.cfg", data) == Error::NotFound); // Its settings only.
+    // Written, it is this set's copy; theirs stays.
+    CHECK(files.write("Part_One/cfg/config.cfg", "new") == Error::None);
+    CHECK(on_disk(theirs) == "bind e mine");
+
+    // The folder a set plays: the last mod without a manifest.
+    vfs::ModInfo legacy, addon;
+    legacy.id = "part_one";
+    legacy.dir = p.root / "Part_One";
+    addon.id = "some.fixes";
+    addon.dir = p.root / "fixes_folder";
+    addon.manifest = true;
+    CHECK(vfs::played_folder_of({"part_one", "some.fixes"}, {legacy, addon}) == "part_one");
+    CHECK(vfs::played_folder_of({"some.fixes"}, {legacy, addon}) == "fixes_folder");
+    CHECK(vfs::played_folder_of({"Unknown_Mod", "some.fixes"}, {legacy, addon}) == "unknown_mod");
+    CHECK(vfs::played_folder_of({}, {legacy, addon}).empty());
+}
+
 TEST_CASE("Python host: scripts use files as the mods do") {
     Played p;
     std::string out;

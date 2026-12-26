@@ -2912,6 +2912,7 @@ void CharacterRenderer::apply_state(Instance& inst, const EntityState& state, in
     inst.hidden = state.hidden;
     inst.body = state.body;
     inst.frozen = state.frozen;
+    inst.tint = state.color;
     // A body fading out (Npc::corpse_fade) is drawn at its alpha; the
     // bosses' change sets its own (set_shape_change).
     if (state.alpha < 1.0f || inst.faded) {
@@ -3683,7 +3684,7 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
         std::copy(fog.begin(), fog.end(), data.begin() + 24);
         for (std::size_t f = 0; f < 6; ++f) {
             for (std::size_t c = 0; c < 3; ++c) {
-                data[f * 4 + c] = inst.lighting.cube.color[f][c] * settings.light_scale;
+                data[f * 4 + c] = inst.lighting.cube.color[f][c] * inst.tint[c] * settings.light_scale;
             }
         }
         for (std::size_t b = 0; b < inst.skinning.size(); ++b) {
@@ -3753,13 +3754,21 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
         constexpr std::size_t kDynamicFloats = kMaxDynamicLights * kDynamicLightFloats;
         if ((data.size() + kLocalLightFloats + kDynamicFloats + 8) * sizeof(float) <= rhi::kMaxShaderDataSize) {
             pc.lights_block = static_cast<std::uint32_t>(data.size() / 4);
-            const auto lights = pack_local_lights(inst.lighting, inst.transform, settings.light_scale);
+            const auto lights = inst.tint == std::array<float, 3>{1.0f, 1.0f, 1.0f}
+                                    ? pack_local_lights(inst.lighting, inst.transform, settings.light_scale)
+                                    : pack_local_lights(tinted(inst.lighting, inst.tint), inst.transform,
+                                                        settings.light_scale);
             data.insert(data.end(), lights.begin(), lights.end());
             // The dynamic lights after them, in model space (the transposed
             // rotation: column k of the transform is model axis k).
             const auto& m = inst.transform;
-            const auto dynamic = pack_dynamic_lights(settings.dynamic_lights, settings.light_scale, {m[12], m[13], m[14]},
-                                                     {{{m[0], m[1], m[2]}, {m[4], m[5], m[6]}, {m[8], m[9], m[10]}}});
+            auto dynamic = pack_dynamic_lights(settings.dynamic_lights, settings.light_scale, {m[12], m[13], m[14]},
+                                               {{{m[0], m[1], m[2]}, {m[4], m[5], m[6]}, {m[8], m[9], m[10]}}});
+            for (std::size_t l = 0; l < kMaxDynamicLights; ++l) {
+                for (std::size_t c = 0; c < 3; ++c) {
+                    dynamic[l * kDynamicLightFloats + 4 + c] *= inst.tint[c]; // (Its rendercolor.)
+                }
+            }
             data.insert(data.end(), dynamic.begin(), dynamic.end());
             // Then the eye in model space (OpenBL's skin and eyes shading).
             const glm::vec4 eye = glm::inverse(glm::make_mat4(m.data())) *
@@ -3771,7 +3780,7 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
         } else {
             for (std::size_t f = 0; f < 6; ++f) {
                 for (std::size_t c = 0; c < 3; ++c) {
-                    data[f * 4 + c] = inst.lighting.folded.color[f][c] * settings.light_scale;
+                    data[f * 4 + c] = inst.lighting.folded.color[f][c] * inst.tint[c] * settings.light_scale;
                 }
             }
         }

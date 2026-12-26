@@ -51,6 +51,7 @@ add_executable(openbl_tests
     test_path.cpp
     test_phy.cpp
     test_physics.cpp
+    test_render_fx.cpp
     test_pickle.cpp
     test_player_view.cpp
     test_god_light.cpp

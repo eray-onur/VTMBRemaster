@@ -236,8 +236,8 @@ Wizard::Wizard(const formats::KvDocument& doc, std::uint32_t seed) : rng_(seed) 
                 }
                 Action act;
                 act.text = text(a, "Text");
-                while (act.text.ends_with('\n') || act.text.ends_with('\r')) {
-                    act.text.pop_back(); // Prelude I's "Okay".
+                while (!act.text.empty() && std::string_view("\n\r\t ").find(act.text.back()) != std::string_view::npos) {
+                    act.text.pop_back(); // Prelude I's "Okay"; Prelude II's ends in a line break and tabs.
                 }
                 act.next = text(a, "Next");
                 act.trait = a.find("Trait") ? trait_index(text(a, "Trait")) : -1;

@@ -565,7 +565,11 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     s.sky_flashes = false;
     s.wet_footsteps = false;
     s.realistic_glass = false;
-    const std::string text = game::config_text(b, s);
+    s.player_name = "Jack \"the\" Hunter"; // A quote cannot be kept.
+    std::string text = game::config_text(b, s);
+    CHECK(text.find("name \"Jack 'the' Hunter\"") != std::string::npos);
+    s.player_name = "Jack";
+    text = game::config_text(b, s);
     CHECK(text.find("unbindall") != std::string::npos);
     CHECK(text.find("bind \"w\" \"+jump\"") != std::string::npos);
     CHECK(text.find("m_pitch \"-0.022\"") != std::string::npos);

@@ -52,6 +52,22 @@ void fold(AmbientCube& cube, const std::array<Vec3, 3>& axes, const Vec3& to_lig
 
 } // namespace
 
+ModelLighting tinted(ModelLighting lighting, const std::array<float, 3>& tint) {
+    for (AmbientCube* cube : {&lighting.cube, &lighting.folded}) {
+        for (auto& face : cube->color) {
+            for (std::size_t c = 0; c < 3; ++c) {
+                face[c] *= tint[c];
+            }
+        }
+    }
+    for (LocalLight& l : lighting.lights) {
+        for (std::size_t c = 0; c < 3; ++c) {
+            l.color[c] *= tint[c];
+        }
+    }
+    return lighting;
+}
+
 std::array<float, kLocalLightFloats> pack_local_lights(const ModelLighting& lighting,
                                                        const std::array<float, 16>& m, float scale) {
     // World to model space: the transposed rotation (column k of the matrix

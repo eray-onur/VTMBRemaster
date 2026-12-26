@@ -627,12 +627,16 @@ void DisciplineHits::cast_back(World& world, const formats::DisciplineBlock& cas
 }
 
 bool DisciplineHits::cast_on_self(World& world, std::string_view power, EntityId caster) {
+    return cast_on(world, power, caster, caster);
+}
+
+bool DisciplineHits::cast_on(World& world, std::string_view power, EntityId caster, EntityId target) {
     if (!world.rules()) {
         return false;
     }
     for (const formats::DisciplineTarget& p : world.rules()->discipline_targets) {
         if (formats::iequals(p.internal_name, power)) {
-            land(world, p, caster, caster, true);
+            land(world, p, caster, target, true);
             return true;
         }
     }

@@ -8,7 +8,7 @@ Prelude I's funeral never ended because OpenBL had no `camera_kill`, a console c
 
 A name the content uses and the original does not take is the content's own mistake, and OpenBL does nothing with it either ([below](#the-original-takes-none-of-these-either)).
 
-A second round, on 2026-12-25 and 26, built what the first left for gameplay that was missing ([below](#built-in-the-second-round)).
+A second round, on 2026-12-25 and 26, built what the first left for gameplay that was missing ([below](#built-in-the-second-round)). A third, on 2026-12-26, went through what was still left ([below](#built-in-the-third-round)) and found a list the census had not crossed: the render keys the maps give their models.
 
 ## Counts
 
@@ -17,7 +17,8 @@ A second round, on 2026-12-25 and 26, built what the first left for gameplay tha
 | Entity inputs, by class | 883 pairs | 92 (21 more could not be sent: `!activator` targets and the like) | 32, then 11 | 46: 43 the original does not take, 3 it takes to no effect |
 | Entity outputs | | | 26 names nothing fired, then `OnUnknownVisionPlayer` | those of fights not built |
 | Console commands and cvars | 722 names | 259, of them some 40 run by scripts, keys or maps, the rest cvars of config files | 21, then 15 and `hidehud`'s 1 | below |
-| Python methods | | 3 (`React`, `SetGesture`, `DialogDiscipline`; the content calls the second alone) | `SetGesture` | 2, which nothing calls |
+| Python methods | | 3 (`React`, `SetGesture`, `DialogDiscipline`; the content calls the second alone) | `SetGesture`, then `DialogDiscipline` | none: `React` is taken and does nothing, as in the original |
+| Render keys on models | 48 entities of the mods' maps | all | all but effects no content uses | [RENDERING.md](../RENDERING.md#render-keys) |
 
 ## Built in this round
 
@@ -50,7 +51,7 @@ Every entity takes them (`CBaseEntity`, `vampire.dll` `0x100ad030`, `0x100ad100`
 
 ### `Color` and `Alpha`
 
-Every entity takes them (`CBaseEntity`, `vampire.dll` `0x100ac920`, `0x100ac810`): `Color R G B` sets the three bytes of its render colour, `Alpha N` the fourth, held to 0 to 255. OpenBL keeps them as the entity's `rendercolor` and `renderamt`, which a save holds, and draws a sprite by them from then on (`World::recolored`, `render::EntityState::tint`). Models and beams keep the colour they had: OpenBL draws no model by its render colour. Classes with a `Color` of their own keep it.
+Every entity takes them (`CBaseEntity`, `vampire.dll` `0x100ac920`, `0x100ac810`): `Color R G B` sets the three bytes of its render colour, `Alpha N` the fourth, held to 0 to 255. OpenBL keeps them as the entity's `rendercolor` and `renderamt`, which a save holds, and draws a sprite by them from then on (`World::recolored`, `render::EntityState::tint`). A model is drawn by them too, with its `rendermode` and `renderfx` ([RENDERING.md](../RENDERING.md#render-keys); since the third round), and a beam takes a new colour (`sim::EnvBeam::view`). Classes with a `Color` of their own keep it.
 
 ## Built in the second round
 
@@ -75,6 +76,21 @@ What the first round left for gameplay that was not built, each read at its plac
 
 Three of the inputs the content sends turned out to change nothing in the original either, and OpenBL takes them to no effect: `SetFallToGround` (`0x102c3470` sets two flags nothing in the game's play reads; `Bach_2`, `sp_soc_4`), `DisableHint` to `ch_zhaos_1`'s `shoot_at_me` (the hints are hidden, and a hidden hint hears neither input), and the urn's `SetDebris` (above).
 
+## Built in the third round
+
+What the second round's Left table still held, each read at its place in the original first, and what turned up on the way.
+
+| What | Used by | Page |
+|---|---|---|
+| A model's `rendermode`, `renderfx`, `renderamt` and `rendercolor`, and with them `Color` and `Alpha` on models and beams | 51 props and NPCs of the Unofficial Patch's maps (ten never to be seen: the Golden Temple's gong switch, the Warrens' tables, Grout's wife's stand-in; black plates and papers that stand for holes; flickering bulbs; tinted knobs and CD cases), the bell of each Prelude's chateau. The census had crossed inputs, outputs and console names, not keys, so the first two rounds found no user for this | [RENDERING.md](../RENDERING.md#render-keys) |
+| The shot at a shoot-at hint from behind cover (`SCHED_TROIKA_TAKE_COVER_HINT_SHOOT_AT_HINT`) | no map of the game or the mods read has both kinds of hint in one fight | [melee.md](melee.md#shooting-at-a-hint) |
+| Python's `DialogDiscipline`; `React` taken to no effect | nothing calls them | [characters.md](characters.md) |
+| Maps a later compiler or a slip of the hand made unreadable: a detail props lump of another version, words without quotes in the entity lump | the Antitribu mod's `la_library_1`, `la_library_2` and `la_malkavian_3b`, which did not load and now run | [formats/maps.md](../formats/maps.md) |
+| `LoopSequence` of a sequence that is in one of the model's include files | Prelude I's funeral: its mourners are props that pray | [props.md](props.md) |
+| Another mod's `cfg/config.cfg` read by a script: the settings of the set that plays that mod | Prelude II's import copies Prelude I's key bindings | [README.md](README.md) |
+
+`hidehud` was looked at again: in the original only its 4 does anything, since every part of the HUD is made with no bits of its own to hide by (`CHudElement`'s hidden bits are 0 in each constructor). The 1 that hides the weapon selection is OpenBL's ([UI.md](../UI.md)); there is nothing else to build.
+
 ## The original takes none of these either
 
 The content sends these, and the class that gets them has no such input in `vampire.dll`, so nothing happens in the original; OpenBL leaves them. The maps' authors seem to have written most of them for other classes or earlier builds.
@@ -97,10 +113,7 @@ Each of these the original takes and OpenBL does not.
 
 | What | Used by | What it needs |
 |---|---|---|
-| `Color` and `Alpha` on models and beams | none in the content read | Models drawn by their render colour |
-| Python: `React`, `DialogDiscipline` | nothing: no script or dialogue of the game or the mods read calls them | `React` (`0x10197b40`) sets an NPC's reaction to a character, `DialogDiscipline` (`0x10198330`) has one character use a discipline on another |
-| Shooting at a hint from behind cover (`SCHED_TROIKA_TAKE_COVER_HINT_SHOOT_AT_HINT`) | the same hints | NPCs that take cover at hints |
+| `renderfx` 15, 16 and 30 to 35 on models; brush entities' `renderfx` | none in the content read | The effects' rules, which were not read |
 | The grenade's throw | `slot4`'s menu lists it; no map of the game gives one | Thrown weapons that are no shots |
-| `hidehud`'s bits other than 4 and 1 | none read | Which parts of the HUD carry which bit (each part's are set in its constructor) |
 | The debug overlays' "selected NPCs" for `npc_freeze`, and what `picker` and `ai_show_interesting` draw | the Antitribu mod's debug function | The original's debug overlays |
 | Some 220 cvars of the mods' config files | `cfg/config.cfg`, `autoexec.cfg` | The original renderer's, network's and sound card's settings; a script that sets one gets "Unknown command" |

@@ -592,9 +592,19 @@ bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const Foe& p
         return false;
     }
 
-    // There it keeps facing the player (TASK_FACE_ENEMY, TASKS_FACE_ENEMY).
+    // There it keeps facing the player (TASK_FACE_ENEMY, TASKS_FACE_ENEMY);
+    // out for a shot at a hint, the hint (OpenBL's: the original's
+    // TASK_SET_SHOOT_TARGET_OVERRIDE, how it turns there not read).
     const formats::Vec3 here = e.position();
-    const float off = std::remainder(std::atan2(aim[1] - here[1], aim[0] - here[0]) * kDegrees - e.yaw(), 360.0f);
+    const sim::ShootAtHint* shot_at = nullptr;
+    formats::Vec3 look = aim;
+    if (c.plan == Cover::Plan::Hint && (c.step == Cover::Step::Aim || c.step == Cover::Step::Fire)) {
+        shot_at = dynamic_cast<const sim::ShootAtHint*>(world.entity(f.shoot_hint));
+        if (shot_at) {
+            look = shot_at->position();
+        }
+    }
+    const float off = std::remainder(std::atan2(look[1] - here[1], look[0] - here[0]) * kDegrees - e.yaw(), 360.0f);
     if (const float turn = std::clamp(off, -kTurnRate * dt, kTurnRate * dt); turn != 0.0f) {
         e.face(world, e.yaw() + turn);
     }
@@ -649,12 +659,33 @@ bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const Foe& p
     case Cover::Step::Fire: {
         // TASK_ANNOUNCE_ATTACK, TASK_RANGE_ATTACK1: the shot, from where it
         // stands; its pause to the next is the gun's.
+        const std::string attack =
+            first_had(world, actions, id, then(gun_activity(acts.attack, f.suffix), {"ACT_RANGE_ATTACK_" + f.suffix}));
+        if (c.plan == Cover::Plan::Hint) {
+            // At the hint, whether or not it has a shot at its enemy; a
+            // hint that passes no longer ends it (COND_HINT_INVALID).
+            if (!shot_at || !shot_at->open_to(e.targetname(), player.feet(), true)) {
+                f.shoot_hint = sim::kNoEntity;
+                play(acts.in);
+                c.step = Cover::Step::Hide;
+                c.hide_for = 0.0f;
+                c.plan = Cover::Plan::Return;
+                return true;
+            }
+            if (std::abs(off) > 10.0f) {
+                aiming();
+                return true;
+            }
+            const formats::Vec3 p = shot_at->position();
+            shoot(world, actions, player, id, f, e, {attack}, time, rng, blows, &p);
+            log_.push_back(name_of(e) + " fires from cover at " + std::string(shot_at->targetname()));
+            c.step = Cover::Step::In;
+            return true;
+        }
         if (!can_shoot) {
             c.step = Cover::Step::Choose;
             break;
         }
-        const std::string attack =
-            first_had(world, actions, id, then(gun_activity(acts.attack, f.suffix), {"ACT_RANGE_ATTACK_" + f.suffix}));
         shoot(world, actions, player, id, f, e, {attack}, time, rng, blows);
         log_.push_back(name_of(e) + " fires from cover");
         // Against a fighter without a gun it stays out: the attack time and
@@ -673,7 +704,8 @@ bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const Foe& p
     case Cover::Step::Hide:
         hidden();
         if (c.until < 0) {
-            const bool shot = c.plan == Cover::Plan::Attack || c.plan == Cover::Plan::Fire;
+            const bool shot =
+                c.plan == Cover::Plan::Attack || c.plan == Cover::Plan::Fire || c.plan == Cover::Plan::Hint;
             c.until = (shot ? std::max(time, f.next_attack) : time) + c.hide_for;
         }
         if (time < c.until) {
@@ -727,6 +759,22 @@ bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const Foe& p
         f.reload_due = false;
         f.reloading = false;
         c.step = Cover::Step::Choose;
+    }
+    // A hint to shoot at in place of its enemy, before the rest
+    // (SCHED_TROIKA_TAKE_COVER_HINT_SHOOT_AT_HINT, 0x102b78f0: the one it
+    // has, or FindShootAtHint's): out, aim up to half a second, the shot at
+    // the hint, back in, hidden for the gun's pause and up to 2 s more.
+    if (shoot_hint_of(world, player, id, f, e, time, rng)) {
+        const bool out = c.after_wait || c.melee_mode; // Out of cover already.
+        c.after_wait = false;
+        c.melee_mode = false;
+        c.plan = Cover::Plan::Hint;
+        c.step = Cover::Step::Aim;
+        c.until = -1;
+        if (!out) {
+            play(acts.out);
+        }
+        return true;
     }
     const bool after_wait = std::exchange(c.after_wait, false);
     if (can_shoot) {

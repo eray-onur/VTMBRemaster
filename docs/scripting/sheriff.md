@@ -92,4 +92,6 @@ The DLL also holds a swarm of bats that would fly from the one place to the othe
 - His flight passes through what he carries, and a move that ends against something stops half a unit off it. Ended on the face of a brush entity, the next move began inside it and he hung there until the half second's rule put him at a dive point: the fence at the roof's north edge, on his way up from a landing point.
 - The HUD's boss bar shows him while his schedules run. The bystanders' reactions leave him alone: no noise turns him, and a cop's shot does not make him flee.
 
-Not built: `SCHED_MANBAT_FLY_END` (nothing chooses it), the cvar `manbat_screech_always`, his not colliding with the beams (`lbeam*`: a flier here collides with the map alone).
+Not built: `SCHED_MANBAT_FLY_END` (nothing chooses it), the debug cvars `manbat_screech_always` and `sheriff_force_teleport`, his not colliding with the beams (`lbeam*`: a flier here collides with the map alone).
+
+**Checked in scripted game runs** (2026-12-26, after the fight's own): his death, whose `OnDeath` runs `logic_zap_to_chambers` (the fade, `RemoveDisciplinesNow` on the player, and `ending_a_or_b` showing the `trigger_changelevel` the player stands in), loads the ending's map (`sp_endsequences_a` for a story state that is not the other ending's); a save made 24 s in, the bat in flight, loads with him flying and attacking on (`sim::ManBatState`); the change's scene for a woman (`Manbat_Trans_Female.mdl`) plays and leaves her on the roof as it leaves a man. Not tried: play in real time.

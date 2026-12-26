@@ -348,7 +348,7 @@ It then waits 1 to 2 s before its first shot. So does one whose first weapon is 
 
 ## Shooting at a hint
 
-A gunman shoots at a point the map marks, in place of its enemy, while the enemy stands where the mark asks. Code: `sim::ShootAtHint` (`src/sim/cover_hint.cpp`), `NpcCombat::shoot_hint_think` (`src/game/npc_combat.cpp`); test: "Yukie shoots the coolant tank he stands by" (`tests/test_hengeyokai.cpp`).
+A gunman shoots at a point the map marks, in place of its enemy, while the enemy stands where the mark asks. Code: `sim::ShootAtHint` (`src/sim/cover_hint.cpp`), `NpcCombat::shoot_hint_of` and `shoot_hint_think` (`src/game/npc_combat.cpp`), `cover_think`'s `Plan::Hint` (`src/game/npc_cover.cpp`); tests: "Yukie shoots the coolant tank he stands by" (`tests/test_hengeyokai.cpp`), "a gunman in cover shoots at a hint" (`tests/test_melee.cpp`).
 
 **In the maps.** 22 hints of type 10400: the class `info_node_shoot_at` (its type whatever the map says, `0x102d8124`), or an `info_node_hint` with that `hinttype`.
 
@@ -367,9 +367,9 @@ A gunman shoots at a point the map marks, in place of its enemy, while the enemy
 - the enemy is within half its `target_angle_range` (10 if 0: 5 degrees either way) of the hint's facing;
 - for one it does not shoot at yet, the line from its eyes to the hint is clear.
 
-From behind cover the same hint gives `SCHED_TROIKA_TAKE_COVER_HINT_SHOOT_AT_HINT` (`0x102b78f0`): out of cover, aim, fire, back in.
+From behind cover the same hint gives `SCHED_TROIKA_TAKE_COVER_HINT_SHOOT_AT_HINT` (schedule `0xa2`), the first choice of an NPC at a med, low or corner cover hint (`0x102b78f0`, before the shot at its enemy and the peeks): the hint it has, or one from `FindShootAtHint`, and then out of cover, aim up to half a second, the shot at the hint, back in, hidden for the gun's pause and up to 2 s more (`TASK_SET_SHOOT_TARGET_OVERRIDE`, `TASK_SNAP_TO_HINT`, `TASK_PLAY_COVER_OUTOF`, `_AIM`, `TASK_WAIT_RANDOM 0.5`, `TASK_RANGE_ATTACK1`, `TASK_PLAY_COVER_INTO`, `_IDLE`, `TASK_WAIT_ATTACK_TIME1`, `TASK_WAIT_RANDOM 2`; a new enemy or a hint gone bad ends it).
 
-**OpenBL.** As above for a gunman standing: `NpcCombat::shoot` takes the point to aim at, and what the shot or bolt meets on its line is damaged as any shot's ([physics.md](physics.md#damage)). *OpenBL's:* the nearest hint is taken (every map's hints have one rating); the eyes are 56 units up, as its muzzle. *Not built:* the shot from behind cover (an NPC in cover does not look for a shoot-at hint).
+**OpenBL.** As above, standing and from cover: `NpcCombat::shoot` takes the point to aim at, and what the shot or bolt meets on its line is damaged as any shot's ([physics.md](physics.md#damage)). *OpenBL's:* the nearest hint is taken (every map's hints have one rating); the eyes are 56 units up, as its muzzle; from cover it turns to the hint while it is out for that shot (how the original turns there was not read), and a reload in cover comes before the shot (as the fake reload and the empty gun come before the other choices there); one that shoots at a hint in the open does not look for cover meanwhile (the original's hint schedule choice, which looks for cover, comes before its ranged choice: `0x103862c1`, `0x1038658c`). No map of the game brings the two together (the three maps with shoot-at hints that are ever shown have Yukie alone using them, and she takes no cover); a mod's may.
 
 A tank is round: a bolt aimed at its hint from far to one side goes by it, in the original too by its shape.
 

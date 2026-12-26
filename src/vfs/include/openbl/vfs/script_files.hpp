@@ -41,6 +41,11 @@ public:
         // The settings in force, which stand for <played>/cfg/config.cfg.
         std::string played; // The folder played.
         std::filesystem::path config;
+        // The other sets' settings, each with the folder its set plays (lower
+        // case): they stand for that folder's cfg/config.cfg, where the
+        // original keeps a mod's settings (read only). Prelude II copies the
+        // player's key bindings from Prelude I's.
+        std::vector<std::pair<std::string, std::filesystem::path>> other_configs;
     };
     // `game`, if any, sees what is written in the folder played
     // (GameFileSystem::set_written), what was written before included; it

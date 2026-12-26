@@ -150,7 +150,15 @@ This was verified by colour continuity across all 12 cube edges of the `santamon
 
 ## Entities
 
-The entity lump is plain text without the KeyValues extras: no comments and no nesting. One Bloodlines-specific detail matters: values containing Python code escape quotes as `\"`, for example `"python_script" "IsDead(\"Mandarin\")"` in `ch_fulab_1`. The parser turns `\"` into `"` and keeps all other backslashes literal, because paths use them as separators.
+The entity lump is plain text without the KeyValues extras: no nesting. One Bloodlines-specific detail matters: values containing Python code escape quotes as `\"`, for example `"python_script" "IsDead(\"Mandarin\")"` in `ch_fulab_1`. The parser turns `\"` into `"` and keeps all other backslashes literal, because paths use them as separators.
+
+The original reads it token by token (`MapEntity_ParseToken`, `vampire.dll` `0x10136ce0`), and mods' maps lean on what that lets through:
+
+- `//` to the end of the line is skipped (the Unofficial Patch comments outputs out so, `la_bradbury_2`; the Antitribu mod whole keys, `la_library_1`).
+- A token that is no quoted string is a word: to the next white space or one of `{}()'`, each of which is a token by itself. `la_library_1` has a stray bracket before a key, `]"OnTrigger" "downstairsbttn,SetState,1,0,-1,,"`: the word `]"OnTrigger"` is the key, no class reads it, and that output is lost. OpenBL reads words the same way and leaves out a pair whose word has a quote in it. Until 2026-12-26 it refused the map ("expected quoted key and value").
+- A key with nothing after it but the closing brace ends the entity (the original warns "closing brace without data").
+- Inside quotes the original takes `\n` as a line break and drops a backslash before any other character but keeps the character; a token ends at 255 characters. *OpenBL's:* only `\"` is an escape and a value is as long as it is written.
+- Text glued to a closing quote (`"...,"mop`, the Unofficial Patch's `sp_giovanni_2b`) is skipped to the end of its line. *OpenBL's:* the original reads it as the next key and takes the following key for its value, so the rest of that entity's pairs shift by one.
 
 Keys can repeat: an entity has one `OnTrigger` line per connection of that output. `BspFile::entity_pairs` keeps every key/value in file order; `BspFile::entities` keeps the last value of each key.
 
@@ -198,7 +206,7 @@ All 193,957 leafs of the Steam release have valid ranges, boxes and areas.
 
 ## Detail props (`dprp` v2, `dplt`)
 
-`dprp`: `i32` model count, then 128-byte model names, then `i32` prop count and 40-byte props. Unlike later versions there is no sprite dictionary.
+`dprp`: `i32` model count, then 128-byte model names, then `i32` prop count and 40-byte props. Unlike later versions there is no sprite dictionary. The game reads version 2 alone: a map whose `dprp` has another version loads without its detail props and their light styles (`client.dll` `0x100e0700`: "Map uses old detail prop file format.. ignoring detail props"). Two of the Antitribu mod's maps (`la_library_2`, `la_malkavian_3b`) carry version 4 with no props in it, a later compiler's; OpenBL leaves it out as the original does and says so in the log (`BspFile::notes`). Until 2026-12-26 it refused such a map.
 
 | Offset | Field |
 |---|---|

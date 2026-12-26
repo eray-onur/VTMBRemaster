@@ -98,6 +98,10 @@ struct StyledLighting {
     bool update(const std::array<float, LightStyles::kCount>& styles, ModelLighting& lighting);
 };
 
+// The lighting times a colour: a model's rendercolor scales all that lights
+// it (Source's colour modulation; docs/RENDERING.md#render-keys).
+ModelLighting tinted(ModelLighting lighting, const std::array<float, 3>& tint);
+
 // Floats per instance for the shaders: pack_local_lights' 8 float4.
 constexpr std::size_t kLocalLightFloats = 32;
 

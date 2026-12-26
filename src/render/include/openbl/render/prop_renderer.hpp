@@ -263,6 +263,7 @@ private:
         std::vector<std::uint32_t> leaves;  // World leaves its bounds touch.
         formats::Vec3 mins{}, maxs{};       // Its world-space box.
         float alpha = 1.0f;                 // This frame's fade: 0 hidden, 1 solid.
+        std::array<float, 3> tint{1.0f, 1.0f, 1.0f}; // Its rendercolor (EntityState::color).
         std::uint8_t lod = 0;               // This frame's level of detail,
         float lod_next = 0.0f;              // and the share of the next one drawn over it (LodBlend).
     };
@@ -350,7 +351,7 @@ private:
     // A model's vertices and indices, made on any thread (build_geometry),
     // and those prepare_models made for load_model to take, by model_key.
     struct Geometry;
-    static void build_geometry(Geometry& geometry, const std::string& pose);
+    static void build_geometry(const AssetSource& assets, Geometry& geometry, const std::string& pose);
     static std::string model_key(const std::string& path, const std::string& pose);
     // Reads and builds the models (path, pose) on every thread at once, for
     // load_model to finish in its own order.

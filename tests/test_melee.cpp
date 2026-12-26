@@ -2368,6 +2368,111 @@ TEST_CASE("Melee integration: a gunman takes cover at a hint and fights from it"
     }
 }
 
+TEST_CASE("Melee integration: a gunman in cover shoots at a hint") {
+    // SCHED_TROIKA_TAKE_COVER_HINT_SHOOT_AT_HINT (docs/scripting/melee.md#shooting-at-a-hint):
+    // the first choice of one at its cover hint. No map of the game has both,
+    // so the tutorial's thug gets a shoot-at hint over his head once he is in cover.
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    sim::Player& player = world.spawn_player();
+    world.advance(0.1);
+    const sim::EntityId thug = world.find_by_name("thug_3").at(0);
+    world.fire_input(thug, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+    const formats::Vec3 at = world.entity(thug)->position();
+    std::vector<std::pair<sim::EntityId, formats::Vec3>> hints;
+    for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+        if (const auto* h = dynamic_cast<const sim::CoverHint*>(world.entity(id))) {
+            hints.emplace_back(id, h->position());
+        }
+    }
+    bool placed = false;
+    for (float r = 300.0f; r <= 600.0f && !placed; r += 50.0f) {
+        for (float yaw = 0.0f; yaw < 360.0f && !placed; yaw += 15.0f) {
+            const float a = yaw / 57.29578f;
+            const formats::Vec3 to{at[0] + r * std::cos(a), at[1] + r * std::sin(a), at[2]};
+            const sim::Trace clear = world.trace({at[0], at[1], at[2] + 56}, {to[0], to[1], to[2] + 56}, {-16, -16, -16},
+                                                 {16, 16, 16}, sim::contents::Solid, thug);
+            if (clear.fraction < 1.0f) {
+                continue;
+            }
+            bool cover = false;
+            for (const auto& [id, p] : hints) {
+                const auto* h = dynamic_cast<const sim::CoverHint*>(world.entity(id));
+                cover = cover || (std::hypot(p[0] - at[0], p[1] - at[1]) < 1000.0f &&
+                                  game::cover_hint_valid(world, thug, 0xffffffffu, at, 1400.0f, *h, p, to,
+                                                         {to[0], to[1], to[2] + 64}, false, false, true));
+            }
+            placed = cover && player.teleport(world, to);
+        }
+    }
+    REQUIRE(placed);
+    player.move(world, {}, 1.0f / 60.0f);
+    game::NpcCombat combat(fs);
+    combat.reset(game::NavGraph::load(fs, "sp_tutorial_1"));
+    game::NpcActions actions(fs);
+    combat.set_player_gun(true);
+    std::mt19937 rng(5);
+    REQUIRE(combat.armed(world, thug));
+    combat.provoke(world, thug);
+    sim::EntityId mark = sim::kNoEntity;
+    int at_hint = 0, at_player = 0, found = 0;
+    float gone_at = -1;
+    for (int i = 1; i <= 60 * 40; ++i) {
+        const float t = i / 60.0f;
+        world.advance(1.0 / 60.0);
+        combat.update(world, actions, player, t, rng);
+        for (const std::string& line : combat.take_log()) {
+            if (line.find("fires from cover at mark") != std::string::npos) {
+                ++at_hint;
+            } else if (line.find("fires from cover") != std::string::npos) {
+                ++at_player;
+            } else if (line.find("shoots at mark") != std::string::npos) {
+                ++found;
+            }
+        }
+        actions.update(world, t);
+        if (mark == sim::kNoEntity && combat.in_cover(thug) && !combat.out_of_cover(thug)) {
+            // Open while the player is anywhere round it.
+            const formats::Vec3 p = world.entity(thug)->position();
+            const formats::Vec3 q = player.position();
+            char origin[96], angles[64];
+            std::snprintf(origin, sizeof origin, "%g %g %g", p[0], p[1], p[2] + 110.0f);
+            std::snprintf(angles, sizeof angles, "0 %g 0", std::atan2(q[1] - p[1], q[0] - p[0]) * 57.29578f);
+            mark = world.create({{"classname", "info_node_shoot_at"},
+                                 {"targetname", "mark"},
+                                 {"origin", origin},
+                                 {"angles", angles},
+                                 {"target_angle_range", "360"}});
+            world.spawn(mark);
+            at_player = 0;
+        }
+        if (mark != sim::kNoEntity && gone_at < 0 && at_hint >= 3) {
+            world.fire_input(mark, "DisableHint", {}, sim::kNoEntity, sim::kNoEntity);
+            gone_at = t;
+            at_player = 0;
+        }
+    }
+    MESSAGE("found " << found << ", shots at the hint " << at_hint << ", at the player after it went " << at_player);
+    REQUIRE(mark != sim::kNoEntity);
+    // He finds it from his cover and shoots at it from there, not at the
+    // player; with the hint gone the fight from cover goes on.
+    CHECK(found >= 1);
+    CHECK(at_hint >= 3);
+    REQUIRE(gone_at > 0);
+    CHECK(at_hint <= 4);
+    CHECK(at_player >= 1);
+}
+
 TEST_CASE("Melee integration: a Chang brother throws energy balls at the player from afar") {
     const auto dir = test::game_dir();
     if (!dir) {

@@ -49,7 +49,9 @@ static const uint kLodNext = 1u << 23;
 // instance blocks start), the dynamic lights (4 x 2 elements, world space,
 // colours scaled), then the material params table: 8 elements per row
 // (MaterialParams), then one block per instance: its local lights (8
-// elements), then its model-to-world rows (3 elements). A skinned instance's
+// elements), then its model-to-world rows (3 elements), its bend in the wind
+// and its tint (its rendercolor; the cube and the local lights come tinted,
+// the dynamic lights are tinted here). A skinned instance's
 // block is followed by its bones' skinning matrices (3 elements each),
 // padded to whole blocks; its vertices' tangent w is the binormal's sign
 // times 1 + the bone each follows.
@@ -58,7 +60,7 @@ static const uint kEye = 2;
 static const uint kDynamicLights = 3;
 static const uint kWindNow = 19;    // The wind (wind.hlsli).
 static const uint kParamsStart = 20;
-static const uint kBlockSize = 12;  // The last: its bend (render/wind.hpp's WindBend).
+static const uint kBlockSize = 13;  // The last two: its bend (render/wind.hpp's WindBend), its tint.
 
 float4 material_param(uint k) {
     return material_params[kParamsStart + (pc.params_index & 0xFFFF) * 8 + k];
@@ -125,12 +127,14 @@ float3 model_light(float3 position, float3 n) {
         const float3x4 m = model_to_world();
         const float3 world = mul(m, float4(position, 1.0));
         const float3 world_n = normalize(mul(m, float4(n, 0.0)));
+        float3 dynamic = 0.0;
         [unroll] for (uint d = 0; d < 4; ++d) {
-            light += dynamic_model_light(material_params[kDynamicLights + d * 4],
-                                         material_params[kDynamicLights + d * 4 + 1],
-                                         material_params[kDynamicLights + d * 4 + 2],
-                                         material_params[kDynamicLights + d * 4 + 3], world, world_n);
+            dynamic += dynamic_model_light(material_params[kDynamicLights + d * 4],
+                                           material_params[kDynamicLights + d * 4 + 1],
+                                           material_params[kDynamicLights + d * 4 + 2],
+                                           material_params[kDynamicLights + d * 4 + 3], world, world_n);
         }
+        light += dynamic * material_params[b + 12].rgb;
     }
     return light;
 }

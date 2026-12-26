@@ -214,6 +214,11 @@ CharacterSheet::Action CharacterSheet::click(float x, float y) {
     }
     typing_name = in(215, 22, 640, 52);
     if (typing_name) {
+        // OpenBL's: the field's "unnamed" goes at the click (the original
+        // leaves it for the player to erase).
+        if (formats::iequals(name, "unnamed")) {
+            name.clear();
+        }
         return Action::None;
     }
     const int gender = creation->character().current("Gender");
@@ -331,7 +336,8 @@ void CharacterSheet::type(std::string_view text, bool backspace, bool enter) {
         name.pop_back();
     }
     for (const char c : text) {
-        if (static_cast<unsigned char>(c) >= 32 && static_cast<unsigned char>(c) < 128 && name.size() < 24) {
+        // (32 characters: the field's SetMaximumCharCount, client.dll 0x10171d68.)
+        if (static_cast<unsigned char>(c) >= 32 && static_cast<unsigned char>(c) < 128 && name.size() < 32) {
             name.push_back(c);
         }
     }

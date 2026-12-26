@@ -358,6 +358,9 @@ struct BspFile {
     std::vector<std::string> detail_prop_models;
     std::vector<BspDetailProp> detail_props;
     std::vector<BspDetailLightStyle> detail_light_styles;
+    // What the reader left out of the map, each a line for the program's log
+    // (detail props of a version the game does not read).
+    std::vector<std::string> notes;
     std::vector<BspCollisionModel> collision;
     // One normal index per face corner, in face order (faces' surfedges concatenated).
     std::vector<Vec3> vertex_normals;

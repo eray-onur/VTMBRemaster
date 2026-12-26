@@ -210,7 +210,14 @@ std::optional<EnvBeam::View> EnvBeam::view(const World& world) const {
     const bool struck = number("life") != 0.0f;
     v.width = struck ? number("BoltWidth") : width_;
     v.noise = struck ? number("NoiseAmplitude") : noise_;
-    v.color = {color_[0], color_[1], color_[2], std::clamp(number("renderamt", 255.0f), 0.0f, 255.0f) / 255.0f};
+    std::array<float, 3> color = color_;
+    if (value("_recolored") == "1") {
+        // The Color input changed it (World::send_input keeps it as rendercolor).
+        int r = 255, g = 255, b = 255;
+        std::sscanf(std::string(value("rendercolor")).c_str(), "%d %d %d", &r, &g, &b);
+        color = {std::clamp(r, 0, 255) / 255.0f, std::clamp(g, 0, 255) / 255.0f, std::clamp(b, 0, 255) / 255.0f};
+    }
+    v.color = {color[0], color[1], color[2], std::clamp(number("renderamt", 255.0f), 0.0f, 255.0f) / 255.0f};
     std::string material = formats::normalize_game_path(value("texture"));
     if (material.starts_with("materials/")) {
         material = material.substr(10);
