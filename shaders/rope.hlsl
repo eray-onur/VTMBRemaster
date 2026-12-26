@@ -19,8 +19,9 @@ struct PushConstants {
 static const uint kAlphaTest = 1;
 static const uint kUnlit = 2;
 static const uint kShake = 4; // rope_shake: eye.w is the time.
+static const uint kLive = 8;  // A rope that moves: its nodes follow the fog's two elements.
 
-// The fog (2 elements; see color.hlsli).
+// The fog (2 elements; see color.hlsli), then a moving rope's nodes.
 [[vk::binding(0, 1)]] StructuredBuffer<float4> fog_data;
 
 struct VSInput {
@@ -53,7 +54,31 @@ float3 node_shake(float node, float last, float time) {
     return (lerp(a, b, frac(time * 25.0)) * 2.0 - 1.0) * kShakeReach;
 }
 
+// A moving rope's node; past either end, the end link mirrored (as anim::rope_curve).
+float3 live_node(int i, int last) {
+    if (i < 0) {
+        return 2.0 * fog_data[2].xyz - fog_data[3].xyz;
+    }
+    if (i > last) {
+        return 2.0 * fog_data[2 + last].xyz - fog_data[1 + last].xyz;
+    }
+    return fog_data[2 + i].xyz;
+}
+
 VSOutput vs_main(VSInput input) {
+    if (pc.flags & kLive) {
+        // On the Catmull-Rom curve through its nodes as they are now.
+        const int last = int(fmod(input.node.y, 16.0) + 0.5);
+        const float along = fmod(input.node.x, 16.0);
+        const int i = min(int(along), last - 1);
+        const float s = along - float(i);
+        const float3 p0 = live_node(i - 1, last), p1 = live_node(i, last), p2 = live_node(i + 1, last), p3 = live_node(i + 2, last);
+        const float3 c1 = p2 - p0, c2 = 2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3, c3 = 3.0 * p1 - p0 - 3.0 * p2 + p3;
+        input.position = 0.5 * (2.0 * p1 + c1 * s + c2 * s * s + c3 * s * s * s);
+        const float3 along_it = c1 + 2.0 * c2 * s + 3.0 * c3 * s * s;
+        input.tangent = dot(along_it, along_it) > 1e-8 ? along_it : p2 - p1 + float3(0, 0, 1e-3);
+        input.swing = 0.0;
+    }
     const float3 t = normalize(input.tangent);
     // Swung across itself, its ends held; a little up as it goes.
     const float2 push = wind_push(input.position.xy, float3(pc.wind, pc.eye.w)) * input.swing;

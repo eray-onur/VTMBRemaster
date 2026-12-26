@@ -283,7 +283,8 @@ TEST_CASE("Werewolf hints and zones: the map's 132 hints by type; the platform z
         }
     }
     CHECK(hints == 132);
-    CHECK(disabled == 44);
+    // (44 by StartHintDisabled; 32 start hidden, 16 of them not among the 44.)
+    CHECK(disabled == 60);
     REQUIRE(death);
     CHECK(death->type() == WerewolfHintType::DeathSequence);
     CHECK(death->target_name() == "death_hint_endpoint");

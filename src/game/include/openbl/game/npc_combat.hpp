@@ -594,6 +594,12 @@ public:
         const auto it = fighters_.find(id);
         return it != fighters_.end() && std::exchange(it->second.brain.blocked, false);
     }
+    // COND_ENEMY_UNREACHABLE for NPC `id` now: no way led it to the player at
+    // `feet` (the Sheriff teleports then, docs/scripting/sheriff.md).
+    bool out_of_reach(sim::EntityId id, const formats::Vec3& feet, float time) {
+        const auto it = fighters_.find(id);
+        return it != fighters_.end() && unreachable(it->second, feet, time);
+    }
     // debug_melee_advance_combatmove_dist: how near the player a melee is
     // moved about in.
     static constexpr float kCombatMove = 100.0f;
@@ -806,6 +812,11 @@ private:
         formats::Vec3 kick_spot{};
         NpcWalk kick_walk;
         float kick_until = 0, next_kick_look = 0;
+        // The hint a gunman shoots at in place of its enemy
+        // (docs/scripting/melee.md#shooting-at-a-hint; kNoEntity: none),
+        // and when it next looks for one.
+        sim::EntityId shoot_hint = sim::kNoEntity;
+        float next_shoot_hint_look = 0;
     };
     Fighter* fighter(sim::World& world, sim::EntityId id);
     // The melee (npc_brawl.cpp). brawl_think: its conditions, the end of
@@ -881,9 +892,17 @@ private:
                          const MeleeStrike& s);
     // A shot at the player: `activities` played, the gun's sound, the
     // magazine, the pause to the next, and the bullet's way.
+    // `aim_at`: the point the shot goes at in place of the enemy's chest (a
+    // shoot-at hint: TASK_SET_SHOOT_TARGET_OVERRIDE).
     void shoot(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
                sim::Entity& e, const std::vector<std::string>& activities, float time, std::mt19937& rng,
-               std::vector<NpcBlow>& blows);
+               std::vector<NpcBlow>& blows, const formats::Vec3* aim_at = nullptr);
+    // A gunman's shoot-at hint (SCHED_TROIKA_RANGE_ATTACK1_SHOOT_AT_HINT):
+    // the one it has checked, one looked for every 2 to 2.5 s without, and
+    // with one the standing, facing and firing at it. True while the frame
+    // is the hint's.
+    bool shoot_hint_think(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
+                          sim::Entity& e, float time, float dt, std::mt19937& rng, std::vector<NpcBlow>& blows);
     const MeleeAttack* pick_attack(sim::World& world, sim::EntityId id, const Fighter& f, const sim::Entity& e,
                                    const formats::Vec3& target, std::mt19937& rng) const;
     // Another fighter between `e` and `target`, within `length` of `e`.

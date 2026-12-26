@@ -1641,6 +1641,29 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker, con
             return false;
         }
     }
+    // The Sheriff (CNPC_VSheriffMan::OnTakeDamage_Alive, 0x103b0ea0): the
+    // blow his health would not outlast is taken as none and marks him dead,
+    // and he takes no more (m_takedamage 0); game::Sheriff then triggers the
+    // map's relay (docs/scripting/sheriff.md). *OpenBL's:* tested with the
+    // points the blow deals, as hw_609_1's Andrei above.
+    if (auto* npc = dynamic_cast<Npc*>(e); npc && npc->sheriff()) {
+        SheriffState& s = *npc->sheriff();
+        if (s.dead) {
+            return false;
+        }
+        if (static_cast<float>(c->health()) + points >= static_cast<float>(c->max_health())) {
+            s.dead = true;
+            touch();
+            return false;
+        }
+    }
+    // The bat (CNPC_VManBat::OnTakeDamage_Alive, 0x1038e880): under 25
+    // health only the player's blow counts.
+    if (auto* npc = dynamic_cast<Npc*>(e); npc && npc->manbat()) {
+        if (hit_points(*c) < 25 && !(player_ && attacker == player_->id())) {
+            return false;
+        }
+    }
     // A ghoul croucher (CNPC_VGhoulCroucher::OnTakeDamage_Alive, 0x1037bc90):
     // disturbed by whoever struck it, and out of its pose at once, with no
     // get-out (docs/scripting/ghoul_crouchers.md#waking).
@@ -1721,6 +1744,13 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker, con
         // not, that leaves it alive is its death there all the same
         // (game::NpcPlaces plays it). A killing blow kills it as anywhere.
         if (auto* npc = dynamic_cast<Npc*>(e); npc && points > 0) {
+            if (npc->one_hit_kill()) {
+                // ONE_HIT_KILL (0x102bee93): Event_Killed at once (one
+                // knocked out, docs/scripting/reactions.md#the-knockout).
+                take_damage(*c, static_cast<float>(hit_points(*c)) + 1.0f, 0);
+                die(id, *e, *c, attacker);
+                return true;
+            }
             npc->strike_place_death(attacker);
         }
         return false;

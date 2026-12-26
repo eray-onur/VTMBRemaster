@@ -123,6 +123,8 @@ void NpcPlaces::reset(const NavGraph* graph, const NavGraph* rat_graph) {
     rat_graph_ = rat_graph;
     npcs_.clear();
     counted_ = 0;
+    crosswalks_.clear();
+    crosswalks_known_ = false;
     visitors_.clear();
     log_.clear();
 }
@@ -349,6 +351,10 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
             npcs_.push_back(static_cast<sim::EntityId>(counted_));
         }
     }
+    if (!crosswalks_known_) {
+        crosswalks_known_ = true;
+        crosswalks_ = world.find_by_class("info_node_crosswalk");
+    }
     // Animation event 1003 in what an NPC plays (CAI_BaseNPC::HandleAnimEvent,
     // 0x10274e30), its option n from 1 to 8: its scripted_sequence's
     // OnScriptEvent0n if one has it (FireScriptEvent, 0x101a7230: the
@@ -562,7 +568,14 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
             break;
         }
         case Stage::Walk: {
+            // Its goal is the original's type 8 (TASK_GET_PATH_TO_INTERESTING_PLACE, 0x102a1fc3),
+            // the one whose ways stop at crossings (0x102a0bc0).
+            const bool waited = v.walk.waiting;
+            v.walk.crosswalks = rat || crosswalks_.empty() ? nullptr : &crosswalks_;
             const auto arrived = npc_walk_to(world, actions, graph, *e, v.walk, v.spot, "ACT_WALK", kReach, time, dt);
+            if (v.walk.waiting != waited) {
+                log_.push_back(name_of(*e) + (waited ? " crosses" : " waits at a crossing"));
+            }
             if (!arrived) {
                 // No way there: it stands, and looks for another. (A rat's
                 // walk fails straight back to its setup, with no pause: at

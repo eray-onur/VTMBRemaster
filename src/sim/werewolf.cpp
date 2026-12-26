@@ -30,6 +30,11 @@ bool WerewolfHint::input(World& world, std::string_view name, std::string_view p
     } else if (iequals(name, "SetUserData")) {
         user_data_ = static_cast<float>(std::atof(std::string(parameter).c_str()));
     } else {
+        if (iequals(name, "ScriptHide") || iequals(name, "ScriptUnhide")) {
+            // CAI_Hint's ScriptHide and ScriptUnhide (0x102d0860,
+            // 0x102d0890): disabled with the one, enabled with the other.
+            enabled_ = iequals(name, "ScriptUnhide");
+        }
         return Entity::input(world, name, parameter, activator, caller);
     }
     world.touch();

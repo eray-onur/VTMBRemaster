@@ -99,6 +99,10 @@ Vec3 inv_inertia_world(const PhysicsProps::Body& b, const Vec3& v) {
 // is inside vphysics.dll and was not read): a body sleeps once its corners
 // have stayed within kStillReach for half a second.
 constexpr float kStillReach = 1.5f;
+// A hanging body a thruster sways must stay there for this long: at the end
+// of a swing it is within that reach for more than half a second, and would
+// stop there askew (OpenBL's).
+constexpr float kStillHanging = 2.5f;
 // How near a surface it touched a corner counts as resting on it.
 constexpr float kSkin = 0.25f;
 // A push on a body asleep smaller than this (units) treats it as fixed and
@@ -113,6 +117,10 @@ constexpr float kEaseOut = 60.0f;
 constexpr float kRollDrag = 1.5f;
 // The speed and spin a constrained body loses each second (OpenBL's).
 constexpr float kConstraintDrag = 6.0f;
+// The same for one a phys_thruster pushes: little, so that pushes in step
+// with a hanging cage's swing build one up (sp_soc_3;
+// docs/scripting/physics.md#thrusters).
+constexpr float kThrustDrag = 0.25f;
 // Below this closing speed nothing bounces (twice what gravity adds in a
 // substep: resting contacts stay at rest).
 constexpr float kBounceSpeed = 2.0f * PhysicsProps::kGravity * static_cast<float>(PhysicsProps::kTick) /
@@ -492,6 +500,12 @@ void PhysicsProps::wake(EntityId id) {
     if (auto it = bodies_.find(id); it != bodies_.end() && !it->second.frozen) {
         it->second.asleep = false;
         it->second.still = 0;
+    }
+}
+
+void PhysicsProps::set_thrust(EntityId id) {
+    if (auto it = bodies_.find(id); it != bodies_.end()) {
+        it->second.thrust = true;
     }
 }
 
@@ -1819,7 +1833,7 @@ void PhysicsProps::advance(World& world, double seconds) {
                 // Held by a constraint, a body's swing dies away: OpenBL's
                 // stand-in for Ipion's air drag (air_density, not read),
                 // without which a hanging lantern swings for ever.
-                const float drag = held_by_constraint(id) ? kConstraintDrag : 0.0f;
+                const float drag = !held_by_constraint(id) ? 0.0f : b.thrust ? kThrustDrag : kConstraintDrag;
                 b.v = scale(b.v, std::max(0.0f, 1.0f - (b.damping + drag) * h));
                 b.w = scale(b.w, std::max(0.0f, 1.0f - (b.rot_damping + drag + (touching ? kRollDrag : 0.0f)) * h));
                 // Nothing faster than 4,000 units/s.
@@ -1861,7 +1875,8 @@ void PhysicsProps::advance(World& world, double seconds) {
                     b.anchor[i] = corner(b, i);
                 }
             }
-            if ((b.still > 0.5f && !(carry_ && carry_->body == id) && !links_.count(id)) || b.x[2] < floor) {
+            const float still_for = b.thrust && held_by_constraint(id) ? kStillHanging : 0.5f;
+            if ((b.still > still_for && !(carry_ && carry_->body == id) && !links_.count(id)) || b.x[2] < floor) {
                 b.asleep = true;
                 b.v = b.w = {};
                 b.anchor.clear();
@@ -2267,6 +2282,9 @@ void PhysicsProps::save_state(formats::KvNode& out) const {
         formats::KvNode& n = formats::add_block(out, std::to_string(id));
         formats::add_value(n, "asleep", b.asleep ? "1" : "0");
         formats::add_value(n, "frozen", b.frozen ? "1" : "0");
+        if (b.thrust) {
+            formats::add_value(n, "thrust", "1");
+        }
         if (b.debris) {
             formats::add_value(n, "debris", "1");
         }
@@ -2287,6 +2305,7 @@ void PhysicsProps::load_state(const World& world, const formats::KvNode* in) {
         }
         b.asleep = formats::value_of(*n, "asleep") == "1";
         b.frozen = formats::value_of(*n, "frozen") == "1";
+        b.thrust = formats::value_of(*n, "thrust") == "1";
         b.debris = formats::value_of(*n, "debris") == "1";
         if (b.debris) {
             debris_.insert(id);

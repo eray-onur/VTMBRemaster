@@ -200,6 +200,24 @@ void ChoreoScenes::update(sim::World& world, NpcActions& actions, float time) {
     held_ = std::move(held);
 }
 
+ChoreoScenes::RootEnd ChoreoScenes::root_end(const formats::MdlMatrix& m, const formats::MdlMatrix& own) {
+    RootEnd end;
+    // The model's origin, carried (0x1008ef79): pose_to_bone's place is the
+    // bind's inverse's.
+    formats::Vec3 inverse{};
+    for (int i = 0; i < 3; ++i) {
+        inverse[i] = -(own[0][i] * own[0][3] + own[1][i] * own[1][3] + own[2][i] * own[2][3]);
+    }
+    for (int i = 0; i < 3; ++i) {
+        end.origin[i] = m[i][0] * inverse[0] + m[i][1] * inverse[1] + m[i][2] * inverse[2] + m[i][3];
+    }
+    // The model's -y, carried (0x1008efab), and its yaw.
+    end.yaw = std::atan2(-(m[1][0] * own[1][0] + m[1][1] * own[1][1] + m[1][2] * own[1][2]),
+                         -(m[0][0] * own[1][0] + m[0][1] * own[1][1] + m[0][2] * own[1][2])) *
+              57.29577951308232f;
+    return end;
+}
+
 void ChoreoScenes::match_root(sim::World& world, NpcActions& actions, const sim::SceneEntity& scene, const Playing& p,
                               sim::EntityId actor) {
     sim::Entity* e = world.entity(actor);
@@ -238,27 +256,65 @@ void ChoreoScenes::match_root(sim::World& world, NpcActions& actions, const sim:
     } catch (const formats::FormatError&) {
         return;
     }
-    // Its facing: the root's own -y, posed against as it binds (the model
-    // facing +x); its place: the root's, then on the floor under it. The
-    // original moves only across and leaves the height to the NPC's step
-    // physics, under which it falls, or steps up, to the floor; here it is
-    // put there at once (OpenBL's, as Npc::settle). Jack's alley fight
-    // ends him 9 units over the alley, which falls away from where it began.
+    // MatchOriginAnglesToAnimation (0x1008eec0) asks where the root has
+    // carried the actor's model from its bind pose: the root's matrix as
+    // posed, times its pose_to_bone. The pose_to_bone is the actor's own
+    // model's root's ("bip01" looked up in it), not the animation model's,
+    // whose bind is some pose of the scene (the animation model's is used
+    // only for an actor whose model has no such bone).
     const auto& m = posed[bone];
-    const auto& b = bind[bone];
-    const float yaw_posed = std::atan2(-m[1][1], -m[0][1]), yaw_bind = std::atan2(-b[1][1], -b[0][1]);
-    const float turn = (yaw_posed - yaw_bind) * 57.29577951308232f;
+    formats::MdlMatrix own = bind[bone];
+    if (const auto model = actions.model(std::string(e->value("model")))) {
+        for (std::size_t i = 0; i < model->bones.size(); ++i) {
+            if (formats::iequals(model->bones[i].name, "Bip01")) {
+                try {
+                    own = formats::mdl_bind_transforms(model->bones)[i];
+                } catch (const formats::FormatError&) {
+                }
+                break;
+            }
+        }
+    }
+    // Its place, height and all (set through SetLocalOrigin and
+    // SetAbsOrigin), and its facing (pitch and roll stay).
+    const RootEnd end = root_end(m, own);
+    const formats::Vec3 carried = end.origin;
+    const float turn = end.yaw;
     const formats::Vec3 at = e->position();
     const float y = e->yaw() / 57.29577951308232f, c = std::cos(y), s = std::sin(y);
-    const float x = m[0][3], ly = m[1][3];
-    e->place(world, {at[0] + c * x - s * ly, at[1] + s * x + c * ly, at[2]}, e->yaw() + turn);
+    // *OpenBL's:* a root that ends a little under where the actor stood
+    // (seated, lying: less than a body's height) keeps the actor's height,
+    // so that it is not looked for under the floor it is on; then an NPC is
+    // put on the floor under it at once (as Npc::settle), where the
+    // original leaves that to its step physics. Jack's alley fight ends
+    // him 9 units over the alley, which falls away from where it began;
+    // the Sheriff's change (la_ventruetower_3) ends the bat in the sky and
+    // the player's puppet on the roof, 190 units over the office.
+    constexpr float kBody = 48.0f;
+    const float height = carried[2] < 0.0f && carried[2] > -kBody ? 0.0f : carried[2];
+    e->place(world, {at[0] + c * carried[0] - s * carried[1], at[1] + s * carried[0] + c * carried[1], at[2] + height},
+             e->yaw() + turn);
     if (dynamic_cast<sim::Npc*>(e)) {
         if (const auto floor = sim::Npc::floor_under(world, *e, 256.0f, true)) {
             const formats::Vec3 now = e->position();
             e->place(world, {now[0], now[1], *floor}, e->yaw());
         }
     }
-    log_.push_back(name_of(*e) + " ends on its animation's root");
+    // The player's puppet, which the scene's OnCompletion has taken away by
+    // now (RemoveControllerNPC): in the original position_end comes first,
+    // so the player is left where the animation left the puppet.
+    if (e->removed() && formats::iequals(e->classname(), "npc_VPlayerController") &&
+        world.player_controller() == sim::kNoEntity) {
+        if (sim::Player* player = world.player()) {
+            player->follow(world, e->position(), e->yaw());
+            player->teleport(world, player->feet());
+            world.update_touches();
+        }
+    }
+    const formats::Vec3 now = e->position();
+    log_.push_back(name_of(*e) + " ends on its animation's root, at " + std::to_string(static_cast<int>(now[0])) + " " +
+                   std::to_string(static_cast<int>(now[1])) + " " + std::to_string(static_cast<int>(now[2])) +
+                   ", turned " + std::to_string(static_cast<int>(std::lround(turn))));
 }
 
 } // namespace openbl::game

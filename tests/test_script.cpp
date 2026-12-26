@@ -616,6 +616,37 @@ TEST_CASE("Python host: followers (IsFollowerOf, SetFollowerBoss) and HasWeaponE
     CHECK(host.eval("not pc.HasWeaponEquipped('item_w_fists') and not pc.HasWeaponEquipped('item_w_unarmed')") == "1");
 }
 
+TEST_CASE("Python host: SetGesture hands the game a sequence to play over a character") {
+    Files files;
+    std::string out;
+    PythonHost host(files.reader(), [&](std::string_view text) { out += text; });
+    const sim::Rules rules = test::character_rules();
+    sim::World world(map_from(R"({ "classname" "worldspawn" }
+{ "classname" "npc_VHuman" "targetname" "girl" "origin" "64 0 0" "stattemplate" "Player_Malkavian" }
+{ "classname" "prop_dynamic" "targetname" "urn" "origin" "0 64 0" })"),
+                     &host);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Malkavian", 0));
+    host.bind(&world);
+    world.start();
+    world.spawn_player();
+    REQUIRE(host.exec("girl = FindEntityByName('girl')"));
+    REQUIRE(host.exec("girl.SetGesture('howl')"));
+    auto gestures = world.take_script_gestures();
+    REQUIRE(gestures.size() == 1);
+    CHECK(gestures[0].entity == world.find("girl").front());
+    CHECK(gestures[0].sequence == "howl");
+    CHECK(world.take_script_gestures().empty());
+    // Only a combat character's; and the name is asked for.
+    CHECK_FALSE(host.exec("FindEntityByName('urn').SetGesture('howl')"));
+    CHECK_FALSE(host.exec("girl.SetGesture()"));
+    CHECK(world.take_script_gestures().empty());
+    // The game's own two uses never run (tourette.dlg, lines 901 and 911):
+    // SetDisposition gives None, and `and` stops there.
+    REQUIRE(host.exec("girl.SetDisposition('sad', 2) and girl.SetGesture('SM_Huddle')"));
+    CHECK(world.take_script_gestures().empty());
+}
+
 TEST_CASE("Python host: the game's level scripts load, and every map's statements run") {
     const auto dir = test::game_dir();
     if (!dir) {

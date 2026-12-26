@@ -10,6 +10,7 @@
 #include "openbl/sim/world.hpp"
 
 #include <cstdlib>
+#include <random>
 
 namespace openbl::game {
 namespace {
@@ -38,6 +39,9 @@ struct Chain {
     // TASK_MAKE_OBLIVIOUS TRUE: the victim oblivious until the schedule
     // changes (sim::Npc::make_oblivious). All but Mass Hallucination's.
     bool oblivious = true;
+    // The loop ends by itself: TASK_WAIT's seconds and TASK_WAIT_RANDOM's
+    // (0 to that many more). 0: it lasts while its hit does.
+    float wait = 0, wait_random = 0;
 };
 constexpr Chain kChains[] = {
     {"SCHED_TROIKA_D_TRANCE", "", "ACT_DISPOSITION_MESMERIZED", "", false, true, 0, "entranced"},
@@ -75,6 +79,12 @@ constexpr Chain kChains[] = {
     {"SCHED_TROIKA_DO_MADNESS_ACTIVITY", "ACT_MADNESS_INTO", "ACT_MADNESS_IDLE", "ACT_MADNESS_GETOUT", false, true, 0,
      "maddened"},
     {"SCHED_TROIKA_DO_DANCE_ACTIVITY", "", "ACT_DANCE", "", false, false, 0, "dances", false, false},
+    // The knockout (schedule 250; the Faint input, 0x1029f250): TASK_KNOCKOUT
+    // (0x102a3339) falls asleep, ACT_SLEEP_IDLE for TASK_WAIT 60 and
+    // TASK_WAIT_RANDOM 120, TASK_UNKNOCKOUT (0x102a3364, 0x102ab045) gets up
+    // and then plays ACT_DISORIENTED. No interrupts.
+    {"SCHED_TROIKA_KNOCKOUT", "ACT_SLEEP_FALL_INTO", "ACT_SLEEP_IDLE", "ACT_SLEEP_GETUP", false, true, 0,
+     "knocked out", false, true, 60.0f, 120.0f},
 };
 
 // The chains with summoned creatures copying the victim (game::CopyProps):
@@ -292,6 +302,13 @@ bool DisciplineVictims::start_chain(sim::World& world, NpcActions& actions, NpcC
         v.getout_activity = chain.getout;
         // Pestilence's TASK_BURN_MODEL and TASK_DROP_ALL_WEAPONS after the way in.
         v.burns = formats::iequals(schedule, "SCHED_TROIKA_D_PESTILENCE");
+        if (chain.wait > 0) {
+            v.lasts = chain.wait +
+                      std::uniform_real_distribution<float>(0.0f, chain.wait_random)(world.sound_rng());
+        }
+        // TASK_KNOCKOUT's flags (0x440a0000: SLEEPING, NO_DIALOG,
+        // DONT_INVESTIGATE, ONE_HIT_KILL), until TASK_UNKNOCKOUT is over.
+        v.knockout = formats::iequals(schedule, "SCHED_TROIKA_KNOCKOUT");
         combat.interrupt(hit.target);
         if (chain.act > 0 && p) {
             world.reactions().add_static_act(
@@ -319,6 +336,7 @@ bool DisciplineVictims::start_chain(sim::World& world, NpcActions& actions, NpcC
             }
         } else if (*chain.loop != 0) {
             v.phase = Phase::Loop;
+            v.loop_until = v.lasts >= 0 ? time + v.lasts : -1.0f;
             if (!actions.loop(world, hit.target, chain.loop, time)) {
                 actions.stop(world, hit.target);
             }
@@ -333,6 +351,12 @@ bool DisciplineVictims::start_chain(sim::World& world, NpcActions& actions, NpcC
             copies_.spawn(world, hit.target, {c->model, c->count, c->random, c->forward, c->colour}, time);
         } else {
             copies_.clear(hit.target);
+        }
+        if (v.knockout) {
+            if (auto* npc = dynamic_cast<sim::Npc*>(world.entity(hit.target))) {
+                npc->set_one_hit_kill(true);
+                knocked_out_.insert(hit.target);
+            }
         }
         victims_[hit.target] = std::move(v);
         // Its TASK_MAKE_OBLIVIOUS TRUE. A chain after another keeps the
@@ -503,6 +527,7 @@ void DisciplineVictims::update(sim::World& world, NpcActions& actions, NpcCombat
                 }
                 if (!v.loop_activity.empty() && !v.ended) {
                     v.phase = Phase::Loop;
+                    v.loop_until = v.lasts >= 0 ? time + v.lasts : -1.0f;
                     if (!actions.loop(world, id, v.loop_activity, time)) {
                         actions.stop(world, id);
                     }
@@ -517,6 +542,11 @@ void DisciplineVictims::update(sim::World& world, NpcActions& actions, NpcCombat
             }
             break;
         case Phase::Loop:
+            // A loop with a length of its own (the knockout's sleep) is over.
+            if (v.loop_until >= 0 && time >= v.loop_until) {
+                v.ended = true;
+                leave(world, actions, combat, id, v, time);
+            }
             break;
         case Phase::GetOut:
             if (!actions.reacting(id) || time >= v.until) {
@@ -549,6 +579,19 @@ void DisciplineVictims::update(sim::World& world, NpcActions& actions, NpcCombat
             npc->make_not_oblivious(world);
         }
         it = chain_held_.erase(it);
+    }
+    // The knockout's flags off once its chain is gone (the end of
+    // TASK_UNKNOCKOUT, 0x102ab072) or another has taken its place.
+    for (auto it = knocked_out_.begin(); it != knocked_out_.end();) {
+        const auto v = victims_.find(*it);
+        if (v != victims_.end() && v->second.knockout) {
+            ++it;
+            continue;
+        }
+        if (auto* npc = dynamic_cast<sim::Npc*>(world.entity(*it))) {
+            npc->set_one_hit_kill(false);
+        }
+        it = knocked_out_.erase(it);
     }
     for (auto it = knocked_.begin(); it != knocked_.end();) {
         if (actions.reacting(it->first) && time < it->second) {

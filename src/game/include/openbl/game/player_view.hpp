@@ -114,6 +114,11 @@ public:
     }
 
     const ThirdPersonSettings& settings() const { return settings_; }
+    // cam_idealdist and cam_targetangle, as the console has them.
+    void set_arm(float ideal_distance, float target_angle) {
+        settings_.ideal_distance = ideal_distance;
+        settings_.target_angle = target_angle;
+    }
 
 private:
     struct Smoothed {

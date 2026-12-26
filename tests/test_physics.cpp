@@ -276,7 +276,8 @@ TEST_CASE("Physics integration: every map's props come to rest as the map starts
         // (Not the pushes some maps keep up: la_dane_1's timers sway its
         // cargo and hooks with env_physexplosions, sp_soc's bang the shutters
         // in the wind with env_physimpacts, every few seconds.)
-        for (const char* cls : {"env_physimpact", "env_physexplosion"}) {
+        // (Nor sp_soc_3's thrusters, which sway its cages for good.)
+        for (const char* cls : {"env_physimpact", "env_physexplosion", "phys_thruster"}) {
             for (const EntityId id : world.find_by_class(cls)) {
                 world.remove(id);
             }
@@ -1865,4 +1866,76 @@ TEST_CASE("Physics integration: la_hospital_1's boarded doorways, prop_dynamics 
     for (const EntityId id : boards) {
         CHECK(world->entity(id)->removed());
     }
+}
+
+TEST_CASE("Physics integration: the Society's cave cages swing under their thrusters, a push of two seconds each "
+          "time the map's timer says Activate") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/sp_soc_3.bsp"));
+    World world(bsp);
+    world.load_prop_collision(fs);
+    world.set_files(&fs);
+    world.start();
+    PhysicsProps& physics = world.physics();
+    const EntityId cage = world.find_by_name("cage1").front();
+    REQUIRE(physics.body(cage));
+    const PhysicsProps::Body& b = *physics.body(cage);
+    // The thrusters start on (spawnflag 1) for their two seconds: the cage
+    // is pushed along the thruster's yaw of 232 degrees (down both axes),
+    // by 3 units a second each second (spawnflag 16: whatever it weighs).
+    const formats::Vec3 hung = b.x;
+    world.advance(1.0);
+    const float along = b.v[0] * std::cos(232.0f * 0.017453292f) + b.v[1] * std::sin(232.0f * 0.017453292f);
+    CHECK(along > 0.5f);
+    CHECK(along < 6.0f);
+    // It hangs from its ball socket 312 units over it: it swings out, no
+    // further off the socket. The map's timer says Activate every 4 seconds,
+    // near the time of the cage's swing: the pushes add up to a sway of some
+    // units each way that goes on as long as the timer does.
+    const formats::Vec3 socket{476, -764, 332};
+    const float reach = distance(hung, socket);
+    float low = 0, high = 0;
+    for (int i = 0; i < 240; ++i) {
+        world.advance(0.25);
+        if (i >= 160) {
+            const float off = (b.x[0] - hung[0]) * std::cos(232.0f * 0.017453292f) + (b.x[1] - hung[1]) * std::sin(232.0f * 0.017453292f);
+            low = std::min(low, off);
+            high = std::max(high, off);
+            CHECK_FALSE(b.asleep);
+        }
+    }
+    CHECK(distance(b.x, socket) == doctest::Approx(reach).epsilon(0.02));
+    MESSAGE("the cage sways from " << low << " to " << high << " units along its thruster");
+    CHECK(high - low > 3.0f);
+    CHECK(high - low < 40.0f);
+    // Deactivate stops a push under way; Activate while one is on changes nothing.
+    const auto thrusters = world.find_by_name("cageimpact_1");
+    REQUIRE(thrusters.size() == 2);
+    world.fire_input(thrusters[0], "Activate", "", kNoEntity, kNoEntity);
+    world.advance(0.1);
+    REQUIRE(world.entity(thrusters[0])->next_think());
+    world.fire_input(thrusters[0], "Activate", "", kNoEntity, kNoEntity);
+    world.fire_input(thrusters[0], "Deactivate", "", kNoEntity, kNoEntity);
+    world.advance(0.1);
+    CHECK_FALSE(world.entity(thrusters[0])->next_think());
+    // A save in the middle of a push goes on pushing, and stops at the same time.
+    world.fire_input(thrusters[0], "Activate", "", kNoEntity, kNoEntity);
+    world.advance(0.5);
+    formats::KvNode saved;
+    saved.is_block = true;
+    world.save_state(saved);
+    World again(bsp);
+    again.load_prop_collision(fs);
+    again.set_files(&fs);
+    again.start();
+    again.load_state(saved);
+    REQUIRE(again.entity(thrusters[0])->next_think());
+    again.advance(2.0);
+    world.advance(2.0);
+    CHECK_FALSE(again.entity(thrusters[0])->next_think());
+    CHECK_FALSE(world.entity(thrusters[0])->next_think());
 }

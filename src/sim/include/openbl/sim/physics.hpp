@@ -127,6 +127,9 @@ public:
         // OpenBL does not build yet: kept as the map has it.
         bool held = false;
         bool began_buried = false; // Some corner began deep inside something (as the map places it).
+        // A phys_thruster pushes it: hung from a constraint, its swing is
+        // left to it (docs/scripting/physics.md#thrusters).
+        bool thrust = false;
         // Debris (COLLISION_GROUP_DEBRIS: spawnflag 4, a broken prop's
         // gibs, SetDebris): the player, NPCs and other debris pass through it.
         bool debris = false;
@@ -165,6 +168,14 @@ public:
     // The body of a prop removed (broken, faded out) goes with it.
     void remove(EntityId id);
     void set_debris(EntityId id, bool debris);
+    // The same of an entity that has no body (a prop_dynamic's SetDebris).
+    void set_debris_entity(EntityId id, bool debris) {
+        if (debris) {
+            debris_.insert(id);
+        } else {
+            debris_.erase(id);
+        }
+    }
     bool debris(EntityId id) const { return debris_.count(id) != 0; }
     bool any_debris() const { return !debris_.empty(); }
     // Its velocity at a point in the world (that of its mass centre, and
@@ -223,6 +234,8 @@ public:
     std::size_t awake(const World& world) const;
     void wake(EntityId id);
     void sleep(EntityId id);
+    // A phys_thruster pushes this body from now on.
+    void set_thrust(EntityId id);
     void set_frozen(EntityId id, bool frozen);
     // An impulse (kilograms × units/s) at a point in the world: it wakes.
     void push(EntityId id, const formats::Vec3& at, const formats::Vec3& impulse);

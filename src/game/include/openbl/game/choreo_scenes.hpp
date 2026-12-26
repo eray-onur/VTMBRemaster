@@ -70,6 +70,19 @@ public:
 
     std::vector<std::string> take_log() { return std::exchange(log_, {}); }
 
+    // Where a root bone has carried its model from the bind pose
+    // (MatchOriginAnglesToAnimation, vampire.dll 0x1008eec0), in the model's
+    // space: `posed` the root as the animation has it, `bind` the same bone
+    // as the actor's own model binds it. The origin is the posed matrix
+    // times the bind's inverse's place; the yaw, degrees, that of the
+    // model's -y carried the same way, which is where the body looks (a
+    // model faces -y as it binds, +x as it is animated).
+    struct RootEnd {
+        formats::Vec3 origin{};
+        float yaw = 0;
+    };
+    static RootEnd root_end(const formats::MdlMatrix& posed, const formats::MdlMatrix& bind);
+
 private:
     struct Playing {
         std::uint32_t number = 0;

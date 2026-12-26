@@ -529,6 +529,28 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
         }
         return true;
     }
+    if (iequals(name, "Break") && (classname() == "keyframe_rope" || classname() == "move_rope")) {
+        // CRopeKeyframe::Break (0x1019ee40): its own rope's start is let go
+        // (DetachPoint(0)), and the end of every rope whose NextKey names it
+        // (DetachPoint(1)). Kept as bits of "_rope_free" (1: start, 2: end),
+        // which the client draws by (docs/RENDERING.md#ropes-and-cables).
+        const auto let_go = [&](Entity& rope, int bit) {
+            rope.set_value("_rope_free", std::to_string(static_cast<int>(rope.number("_rope_free", 0.0f)) | bit));
+        };
+        let_go(*this, 1);
+        if (!targetname().empty()) {
+            for (EntityId id = 0; id < static_cast<EntityId>(world.entity_count()); ++id) {
+                Entity* other = world.entity(id);
+                if (other && !other->removed() &&
+                    (other->classname() == "keyframe_rope" || other->classname() == "move_rope") &&
+                    iequals(other->value("NextKey"), targetname())) {
+                    let_go(*other, 2);
+                }
+            }
+        }
+        world.touch();
+        return true;
+    }
     if (iequals(name, "Kill") || iequals(name, "KillHierarchy")) {
         world.remove(id_);
         return true;
@@ -603,6 +625,20 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
         set_value("is_bossmonster", std::atoi(std::string(parameter).c_str()) != 0 ? "1" : "0");
         return true;
     }
+    if (iequals(name, "AllowOpenDoors") && world.character(id_)) {
+        // 0x102c3540: its capabilities gain or lose 0xd00 (using things,
+        // doors that open by themselves, doors it opens), without all of
+        // which no door opens for it (0x1027f550). Nadia in the Giovanni
+        // crypts (docs/scripting/reactions.md#schedules-from-scripts).
+        set_value("allow_open_doors", std::atoi(std::string(parameter).c_str()) != 0 ? "1" : "0");
+        return true;
+    }
+    if (iequals(name, "SetFallToGround") && world.character(id_)) {
+        // 0x102c3470 sets or clears the NPC flag DONT_FALL_TO_GROUND, whose
+        // one reader (0x10293311) calls a function that does nothing
+        // (0x102bfdf0): taken, to no effect.
+        return true;
+    }
     if (iequals(name, "StayEntrenched")) {
         // m_bStayEntrenched (stay_entrenched, 0x102c2bd0): it keeps to its cover.
         set_value("stay_entrenched", std::atoi(std::string(parameter).c_str()) != 0 ? "1" : "0");
@@ -616,12 +652,16 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
         set_value("movement_multiplier", std::to_string(scale < 0 ? 1.0f : std::max(scale, 0.001f)));
         return true;
     }
-    if ((iequals(name, "FleeAndDie") || iequals(name, "ChangeSchedule")) && world.character(id_)) {
+    if ((iequals(name, "FleeAndDie") || iequals(name, "ChangeSchedule") || iequals(name, "Faint")) &&
+        world.character(id_)) {
         // FleeAndDie (0x1029f210): away until the player cannot see it, and
-        // gone. ChangeSchedule (0x102c33f0): the schedule of that name at
+        // gone. Faint (0x1029f250): schedule 250, SCHED_TROIKA_KNOCKOUT.
+        // ChangeSchedule (0x102c33f0): the schedule of that name at
         // once; a name starting with '-' none. The game's loop carries them
         // out (docs/scripting/reactions.md#schedules-from-scripts).
-        const std::string schedule = iequals(name, "FleeAndDie") ? "SCHED_TROIKA_FLEE_AND_DIE" : std::string(parameter);
+        const std::string schedule = iequals(name, "FleeAndDie") ? "SCHED_TROIKA_FLEE_AND_DIE"
+                                     : iequals(name, "Faint")    ? "SCHED_TROIKA_KNOCKOUT"
+                                                                 : std::string(parameter);
         if (!schedule.empty() && schedule.front() != '-') {
             world.change_schedule(id_, schedule);
         }

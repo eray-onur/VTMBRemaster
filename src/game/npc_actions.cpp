@@ -19,6 +19,9 @@ namespace {
 // SetMovementMultiplier's scale on an NPC (sim::Entity::common_input): its
 // animations' rate and the ground they cover.
 float movement_multiplier(const sim::Entity& e) {
+    if (e.value("npc_frozen") == "1") {
+        return 0.001f; // npc_freeze: its playback rate 0 (sim::npc_toggle_freeze).
+    }
     const std::string_view v = e.value("movement_multiplier");
     return v.empty() ? 1.0f : std::max(static_cast<float>(std::atof(std::string(v).c_str())), 0.001f);
 }

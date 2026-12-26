@@ -310,6 +310,95 @@ void fight_standing(unsigned seed, float seconds, std::optional<formats::Vec3> a
 
 } // namespace
 
+TEST_CASE("Hengeyokai integration: Yukie shoots the coolant tank he stands by") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/ch_fishmarket_1.bsp"));
+    sim::World world(bsp);
+    world.load_prop_collision(fs);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    sim::Player& player = world.spawn_player();
+    player.unkillable = true;
+    world.advance(0.1);
+    const sim::EntityId id = world.find("Zygaena").front(), yukie = world.find("Yukie").front();
+    game::NpcCombat combat(fs);
+    combat.reset(game::NavGraph::load(fs, "ch_fishmarket_1"));
+    game::NpcActions actions(fs);
+    std::mt19937 rng(7);
+    float t = 1.0f;
+    std::string said;
+    const auto run = [&](float seconds, const std::function<bool()>& until = {}) {
+        for (const float end = t + seconds; t < end; t += 1.0f / 60.0f) {
+            world.advance(1.0 / 60.0);
+            combat.update(world, actions, player, t, rng);
+            actions.update(world, t);
+            for (const std::string& line : combat.take_log()) {
+                said += line + "\n";
+            }
+            if (until && until()) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    // The tanks' hints start hidden: disabled, and deaf to EnableHint
+    // (a hidden entity hears nothing but ScriptUnhide).
+    const sim::EntityId target = world.find("Coolant_Target1").front();
+    const sim::EntityId tank = world.find("Coolant_MDL1").front();
+    const auto* hint = dynamic_cast<const sim::ShootAtHint*>(world.entity(target));
+    REQUIRE(hint);
+    CHECK(hint->disabled());
+    world.fire_input(target, "EnableHint", {}, sim::kNoEntity, sim::kNoEntity);
+    CHECK(hint->disabled());
+    // She hates him, and he stands by the tank, far across the hall: she
+    // runs at him with her katana, and some seconds on takes her crossbow
+    // out. No hint, no shot at it.
+    const formats::Vec3 by_tank{576.0f, 450.0f, 9.0f};
+    world.set_origin(id, by_tank);
+    const formats::Vec3 from = world.entity(yukie)->position();
+    world.entity(yukie)->face(world, std::atan2(by_tank[1] - from[1], by_tank[0] - from[0]) * 57.29578f);
+    world.fire_input(yukie, "SetRelationship", "Zygaena D_HT 5", sim::kNoEntity, sim::kNoEntity);
+    run(3.0f);
+    CHECK(combat.fighting(yukie));
+    REQUIRE(run(20.0f, [&] { return world.entity(yukie)->value("additionalequipment") == "item_w_crossbow"; }));
+    run(4.0f);
+    CHECK(said.find("shoots at") == std::string::npos);
+    // The fight's start enables the tanks' triggers: with him in the first
+    // one's box its hint is shown, for Yukie alone, wherever he stands.
+    for (const sim::EntityId trigger : world.find("Coolant_Trigger1")) {
+        world.fire_input(trigger, "Enable", {}, sim::kNoEntity, sim::kNoEntity);
+    }
+    world.set_origin(id, {by_tank[0] + 8.0f, by_tank[1], by_tank[2]});
+    // (She stops as far from him as her crossbow reaches, the hint a little
+    // further: put nearer, as the fight would bring her, and before the
+    // tank: it is round, and a bolt from far to one side goes by it.)
+    world.set_origin(yukie, {600.0f, 150.0f, 9.0f});
+    world.advance(0.1);
+    INFO(said);
+    REQUIRE_FALSE(hint->disabled());
+    CHECK(hint->open_to("Yukie", by_tank, false));
+    CHECK(hint->open_to("yukie", {0.0f, 0.0f, 0.0f}, false));
+    CHECK_FALSE(hint->open_to("Zygaena", by_tank, false));
+    // She shoots at it: the tank breaks, which takes the hint away and
+    // sets the cold off.
+    CHECK(run(30.0f, [&] {
+        const sim::Entity* whole = world.entity(tank);
+        return !whole || whole->removed();
+    }));
+    INFO(said);
+    CHECK(said.find("Yukie shoots at Coolant_Target1") != std::string::npos);
+    const sim::Entity* gone = world.entity(target);
+    CHECK((!gone || gone->removed()));
+}
+
 TEST_CASE("Hengeyokai integration: his blows come often enough") {
     int struck = 0, thrown = 0;
     fight_standing(5, 60.0f, std::nullopt, struck, thrown);

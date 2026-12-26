@@ -34,6 +34,9 @@ struct PushConstants {
 constexpr std::uint32_t kAlphaTest = 1;
 constexpr std::uint32_t kUnlit = 2;
 constexpr std::uint32_t kShake = 4;
+constexpr std::uint32_t kLive = 8; // Its nodes come with the fog (a rope that moves).
+// A rope let go at both ends is drawn falling for this long, then no more.
+constexpr float kGone = 6.0f;
 
 struct Vertex {
     float position[3];
@@ -103,7 +106,7 @@ RopeRenderer::RopeRenderer(rhi::Device& device, MaterialSystem& materials, const
     // Vertices and indices per (material, skybox), batched afterwards.
     std::map<std::pair<const RenderMaterial*, bool>, std::pair<std::vector<Vertex>, std::vector<std::uint32_t>>> groups;
     // The ropes, their shapes settled and their nodes' light traced afterwards.
-    struct Rope {
+    struct Built {
         const RenderMaterial* material;
         V3 a, b;
         float slack;
@@ -112,8 +115,10 @@ RopeRenderer::RopeRenderer(rhi::Device& device, MaterialSystem& materials, const
         std::vector<V3> nodes;
         // Each node's light: the mean of its ambient cube's faces with every light folded in.
         std::vector<std::array<float, 3>> mean_light;
+        std::int32_t from = -1, to = -1;
+        bool resize = false;
     };
-    std::vector<Rope> ropes;
+    std::vector<Built> ropes;
     for (const auto& e : bsp.entities) {
         const std::string cls = value(e, "classname");
         if (cls != "keyframe_rope" && cls != "move_rope") {
@@ -130,11 +135,14 @@ RopeRenderer::RopeRenderer(rhi::Device& device, MaterialSystem& materials, const
         }
         ropes.push_back({&m, vec3(value(e, "origin")), vec3(value(*next->second, "origin")),
                          number(e, "Slack", 25.0f) * kSlackFraction, static_cast<int>(number(e, "Subdiv", 2.0f)),
-                         number(e, "Width", 2.0f), std::max(number(e, "TextureScale", 1.0f), 1e-3f), {}, {}});
+                         number(e, "Width", 2.0f), std::max(number(e, "TextureScale", 1.0f), 1e-3f), {}, {},
+                         static_cast<std::int32_t>(&e - bsp.entities.data()),
+                         static_cast<std::int32_t>(next->second - bsp.entities.data()),
+                         (static_cast<int>(number(e, "spawnflags", 0.0f)) & 1) != 0});
     }
     // Settled and traced on every thread: each rope is its own.
     core::JobPool::shared().parallel_for(ropes.size(), [&](std::size_t r) {
-        Rope& rope = ropes[r];
+        Built& rope = ropes[r];
         rope.nodes = anim::rope_rest_nodes(rope.a, rope.b, rope.slack, rope.subdiv);
         for (const V3& p : rope.nodes) {
             const ModelLighting l = lighting.sample(p, kIdentity);
@@ -148,7 +156,9 @@ RopeRenderer::RopeRenderer(rhi::Device& device, MaterialSystem& materials, const
         }
     });
 
-    for (const Rope& rope : ropes) {
+    // Each rope's indices within its group, for drawing it alone or leaving it out.
+    std::vector<std::pair<std::pair<const RenderMaterial*, bool>, std::pair<std::uint32_t, std::uint32_t>>> ranges;
+    for (const Built& rope : ropes) {
         const RenderMaterial& m = *rope.material;
         const V3& a = rope.a;
         const std::vector<V3>& nodes = rope.nodes;
@@ -171,6 +181,7 @@ RopeRenderer::RopeRenderer(rhi::Device& device, MaterialSystem& materials, const
 
         const bool skybox = sky_area && bsp.leafs[bsp.leaf_at({a[0], a[1], a[2]})].area == *sky_area;
         auto& [vertices, indices] = groups[{&m, skybox}];
+        const auto first_index = static_cast<std::uint32_t>(indices.size());
         float v = 0.0f;
         // The wind blows outdoors (leaf contents 0x800), as rain falls there.
         const V3 middle = curve[curve.size() / 2];
@@ -208,6 +219,18 @@ RopeRenderer::RopeRenderer(rhi::Device& device, MaterialSystem& materials, const
                 indices.insert(indices.end(), {base - 2, base - 1, base + 1, base - 2, base + 1, base});
             }
         }
+        ranges.push_back({{&m, skybox}, {first_index, static_cast<std::uint32_t>(indices.size()) - first_index}});
+        Rope kept;
+        kept.from = rope.from;
+        kept.to = rope.to;
+        kept.a = rope.a;
+        kept.b = rope.b;
+        kept.slack = rope.slack;
+        kept.resize = rope.resize;
+        kept.rest = rope.nodes;
+        kept.at_a = rope.a;
+        kept.at_b = rope.b;
+        ropes_.push_back(std::move(kept));
         ++stats_.ropes;
     }
 
@@ -245,6 +268,14 @@ RopeRenderer::RopeRenderer(rhi::Device& device, MaterialSystem& materials, const
         vertices.insert(vertices.end(), group.first.begin(), group.first.end());
         const rhi::Texture* textures[] = {key.first->base, key.first->bumpmap ? key.first->bumpmap : materials.white()};
         batch.bind_group = device.create_bind_group(*pipeline_, *sampler_, textures);
+        for (std::size_t r = 0; r < ranges.size(); ++r) {
+            if (ranges[r].first == key) {
+                ropes_[r].batch = batches_.size();
+                ropes_[r].first_index = batch.first_index + ranges[r].second.first;
+                ropes_[r].index_count = ranges[r].second.second;
+                batch.ropes.push_back(static_cast<std::uint32_t>(r));
+            }
+        }
         batches_.push_back(std::move(batch));
     }
     if (!vertices.empty()) {
@@ -257,6 +288,85 @@ RopeRenderer::RopeRenderer(rhi::Device& device, MaterialSystem& materials, const
 
 RopeRenderer::~RopeRenderer() = default;
 
+void RopeRenderer::set_entity_states(const std::vector<EntityState>& states,
+                                     const std::vector<std::pair<std::int32_t, std::uint8_t>>& let_go) {
+    changed_ = 0;
+    const auto state = [&](std::int32_t i) {
+        return i >= 0 && static_cast<std::size_t>(i) < states.size() ? &states[static_cast<std::size_t>(i)] : nullptr;
+    };
+    const auto moved = [](const EntityState* s, const V3& p) {
+        if (!s || !s->transform) {
+            return p;
+        }
+        const std::array<float, 12>& m = *s->transform;
+        return V3{m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3], m[4] * p[0] + m[5] * p[1] + m[6] * p[2] + m[7],
+                  m[8] * p[0] + m[9] * p[1] + m[10] * p[2] + m[11]};
+    };
+    for (Rope& r : ropes_) {
+        const EntityState* from = state(r.from);
+        r.hidden = from && from->hidden;
+        r.at_a = moved(from, r.a);
+        r.at_b = moved(state(r.to), r.b);
+        std::uint8_t bits = 0;
+        for (const auto& [id, b] : let_go) {
+            if (id == r.from) {
+                bits = b;
+            }
+        }
+        const bool free_a = (bits & 1) != 0, free_b = (bits & 2) != 0;
+        const bool off = distance(r.at_a, r.a) > 0.05f || distance(r.at_b, r.b) > 0.05f;
+        // Held again after it was let go (a save from before loaded): as the map has it.
+        const bool held_again = (r.free_a && !free_a) || (r.free_b && !free_b);
+        if (held_again || (!r.live && (off || free_a || free_b))) {
+            r.chain.nodes = r.rest;
+            r.chain.previous = r.rest;
+            r.chain.carry = 0;
+            r.live = off || free_a || free_b;
+        }
+        r.free_a = free_a;
+        r.free_b = free_b;
+        if (free_a && free_b) {
+            if (r.free_since < 0) {
+                r.free_since = time_;
+            }
+        } else {
+            r.free_since = -1;
+            r.gone = false;
+        }
+        if (r.hidden || r.live) {
+            ++changed_;
+        }
+    }
+}
+
+void RopeRenderer::update(float time) {
+    const float dt = time_ < 0 ? 0.0f : std::clamp(time - time_, 0.0f, 0.1f);
+    time_ = time;
+    if (changed_ == 0 || dt <= 0.0f) {
+        return;
+    }
+    for (Rope& r : ropes_) {
+        if (!r.live || r.gone) {
+            continue;
+        }
+        // Its links: as long as the map hung it, or as its ends now ask (spawnflag 1).
+        const float span = r.resize ? distance(r.at_a, r.at_b) : distance(r.a, r.b);
+        r.chain.link = (span + r.slack) / static_cast<float>(r.rest.size() - 1);
+        r.chain.step(dt, r.at_a, r.at_b, r.free_a, r.free_b);
+        if (r.free_a && r.free_b && time - r.free_since > kGone) {
+            r.gone = true;
+        }
+    }
+}
+
+std::size_t RopeRenderer::live() const {
+    return static_cast<std::size_t>(std::count_if(ropes_.begin(), ropes_.end(), [](const Rope& r) { return r.live && !r.gone && !r.hidden; }));
+}
+
+std::size_t RopeRenderer::hidden() const {
+    return static_cast<std::size_t>(std::count_if(ropes_.begin(), ropes_.end(), [](const Rope& r) { return r.hidden || r.gone; }));
+}
+
 void RopeRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                                const std::array<float, 3>& eye, const Fog& fog, bool skybox,
                                const std::array<float, 3>& wind, float shake) {
@@ -264,14 +374,15 @@ void RopeRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<float, 16
         return;
     }
     bool bound = false;
+    const auto fog_rows = fog.rows();
+    rhi::ShaderDataRef fog_ref;
     for (const Batch& batch : batches_) {
         if (batch.skybox != skybox) {
             continue;
         }
         if (!bound) {
             cmd.set_pipeline(*pipeline_);
-            const auto fog_rows = fog.rows();
-            cmd.set_shader_data(fog_rows.data(), sizeof(fog_rows));
+            fog_ref = cmd.set_shader_data(fog_rows.data(), sizeof(fog_rows));
             cmd.set_vertex_buffer(*vertices_);
             cmd.set_index_buffer(*indices_);
             bound = true;
@@ -289,7 +400,54 @@ void RopeRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<float, 16
         pc.alpha_ref = m.alpha_ref;
         cmd.set_bind_group(*batch.bind_group);
         cmd.push_constants(&pc, sizeof(pc));
-        cmd.draw_indexed(batch.index_count, batch.first_index);
+        if (changed_ == 0) {
+            cmd.draw_indexed(batch.index_count, batch.first_index);
+            continue;
+        }
+        // As the map has them, in runs between those hidden or moving.
+        std::uint32_t first = 0, count = 0;
+        bool any_live = false;
+        for (const std::uint32_t index : batch.ropes) {
+            const Rope& r = ropes_[index];
+            any_live = any_live || (r.live && !r.hidden && !r.gone);
+            if (r.hidden || r.live) {
+                continue;
+            }
+            if (count != 0 && first + count == r.first_index) {
+                count += r.index_count;
+                continue;
+            }
+            if (count != 0) {
+                cmd.draw_indexed(count, first);
+            }
+            first = r.first_index;
+            count = r.index_count;
+        }
+        if (count != 0) {
+            cmd.draw_indexed(count, first);
+        }
+        if (!any_live) {
+            continue;
+        }
+        // Those that move, each with its nodes after the fog's two rows.
+        pc.flags |= kLive;
+        cmd.push_constants(&pc, sizeof(pc));
+        for (const std::uint32_t index : batch.ropes) {
+            const Rope& r = ropes_[index];
+            if (!r.live || r.hidden || r.gone) {
+                continue;
+            }
+            std::array<float, 8 + 4 * kNodesPerRope> data{};
+            std::copy(fog_rows.begin(), fog_rows.end(), data.begin());
+            for (std::size_t n = 0; n < r.chain.nodes.size() && n < kNodesPerRope; ++n) {
+                for (std::size_t k = 0; k < 3; ++k) {
+                    data[8 + n * 4 + k] = r.chain.nodes[n][k];
+                }
+            }
+            cmd.set_shader_data(data.data(), sizeof(data));
+            cmd.draw_indexed(r.index_count, r.first_index);
+        }
+        cmd.bind_shader_data(fog_ref);
     }
 }
 

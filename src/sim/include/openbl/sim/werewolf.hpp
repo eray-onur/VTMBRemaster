@@ -57,7 +57,11 @@ public:
     void load_state(World& world, const formats::KvNode& in) override;
 
     WerewolfHintType type() const { return type_; }
-    bool enabled() const { return enabled_ && !removed(); }
+    // (Hidden, it is disabled: StartHidden runs CAI_Hint's ScriptHide,
+    // 0x102d0860, and a hidden entity hears no EnableHint. sp_observatory_2
+    // starts 32 of its door and wall hints so, the ones from the side:
+    // the werewolf never uses them.)
+    bool enabled() const { return enabled_ && !hidden() && !removed(); }
     std::string_view target_name() const { return value("target_name"); }
     float user_data() const { return user_data_; }
     int group() const { return group_; }

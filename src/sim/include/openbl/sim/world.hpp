@@ -1229,6 +1229,16 @@ public:
     // The player begins to read `sign`, stopping the one read before.
     void begin_sign_use(EntityId sign, EntityId player);
     std::vector<InfobarMessage> take_infobars() { return std::exchange(infobars_, {}); }
+    // A sequence a script plays over a character as a gesture (Python's
+    // SetGesture), for the game to play.
+    struct ScriptGesture {
+        EntityId entity = kNoEntity;
+        std::string sequence;
+    };
+    void script_gesture(EntityId entity, std::string sequence) {
+        script_gestures_.push_back({entity, std::move(sequence)});
+    }
+    std::vector<ScriptGesture> take_script_gestures() { return std::exchange(script_gestures_, {}); }
     // The HUD's progress bar as the last of the original's ProgBar messages
     // left it (docs/UI.md#the-progress-bar; vampire.dll's lock sends it at
     // 0x102252f0 and 0x10225140, client.dll's handler 0x1005fe40): its flags
@@ -1643,6 +1653,7 @@ private:
     DisciplineHits discipline_hits_;
     double masquerade_grace_until_ = -1;
     std::vector<InfobarMessage> infobars_;
+    std::vector<ScriptGesture> script_gestures_;
     std::optional<ProgressBarMessage> progress_bar_;
     EntityId lockpicking_ = kNoEntity;
     EntityId bomb_site_ = kNoEntity;

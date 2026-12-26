@@ -92,9 +92,10 @@ public:
     // what it plays (CAI_BaseNPCTroika::NPCThink leaves at once, 0x10292e58).
     // Read once until the keyvalues change: loops over every entity ask it
     // first, and the miss scans all of an entity's keyvalues.
+    // (Frozen by the console's npc_freeze, it does not think either.)
     bool think_disabled() const {
         if (!think_disabled_) {
-            think_disabled_ = value("think_disabled") == "1";
+            think_disabled_ = value("think_disabled") == "1" || value("npc_frozen") == "1";
         }
         return *think_disabled_;
     }

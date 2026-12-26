@@ -20,6 +20,7 @@ add_library(openbl_sim
     filters.cpp
     logic.cpp
     bach.cpp
+    sheriff.cpp
     ming_xiao.cpp
     movers.cpp
     npc.cpp

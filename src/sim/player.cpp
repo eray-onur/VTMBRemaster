@@ -1666,6 +1666,9 @@ int Player::player_dsp(const World& world) const {
     if (world.frenzy().frenzying()) {
         return 140;
     }
+    if (deafened_) {
+        return 16; // (0x10175233: the bat's screech, the player's +0x2454 bit 1.)
+    }
     if (character_ && character_->current("Active_Obfuscate") >= 1 && world.perception().cover()) {
         return 40;
     }

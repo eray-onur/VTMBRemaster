@@ -1,8 +1,10 @@
+#include "openbl/game/discipline_victims.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_combat.hpp"
 #include "openbl/game/npc_reactions.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/perception.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/reactions.hpp"
@@ -500,6 +502,108 @@ TEST_CASE("Reactions integration: FleeAndDie and ChangeSchedule: away, and gone 
     CHECK_FALSE(seen);
 }
 
+TEST_CASE("Reactions integration: Faint knocks an NPC out: asleep for one to three minutes and then up again, "
+          "and any blow meanwhile is its death") {
+    const auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    for (const bool struck : {false, true}) {
+        Scene s(*game);
+        sim::World& w = *s.w;
+        game::NpcActions actions(s.gfs);
+        game::NpcCombat combat(s.gfs);
+        combat.reset(game::NavGraph::load(s.gfs, "sm_hub_1"));
+        game::DisciplineVictims victims;
+        const sim::EntityId npc = s.pedestrian;
+        auto* n = dynamic_cast<sim::Npc*>(w.entity(npc));
+        REQUIRE(n);
+        CHECK_FALSE(n->one_hit_kill());
+        w.fire_input(npc, "Faint", "", sim::kNoEntity, sim::kNoEntity);
+        w.advance(0.01);
+        const auto schedules = w.take_schedules();
+        REQUIRE(schedules.size() == 1);
+        CHECK(schedules[0].schedule == "SCHED_TROIKA_KNOCKOUT");
+        float t = 0;
+        REQUIRE(victims.schedule(w, actions, combat, npc, schedules[0].schedule, t));
+        CHECK(n->one_hit_kill());
+        CHECK(n->oblivious());
+        CHECK(victims.held(npc));
+        REQUIRE(actions.playing(npc));
+        CHECK(actions.playing(npc)->activity == "ACT_SLEEP_FALL_INTO");
+        const auto run = [&](float until) {
+            while (t < until) {
+                t += 0.1f;
+                w.advance(0.1);
+                victims.update(w, actions, combat, t);
+                actions.update(w, t);
+            }
+        };
+        run(30.0f);
+        REQUIRE(actions.playing(npc));
+        CHECK(actions.playing(npc)->activity == "ACT_SLEEP_IDLE");
+        CHECK(n->one_hit_kill());
+        if (struck) {
+            // A blow that would not kill it (one point): it dies of it at once.
+            REQUIRE_FALSE(sim::dead(*w.character(npc)));
+            CHECK(w.hurt_npc(npc, 1.0f, 0, s.player->id()));
+            CHECK(sim::dead(*w.character(npc)));
+            continue;
+        }
+        // Asleep the first minute whatever the draw; up within three and a little (its getting up and its daze).
+        run(59.0f);
+        CHECK(actions.playing(npc)->activity == "ACT_SLEEP_IDLE");
+        float woke = -1;
+        while (t < 240.0f && woke < 0) {
+            run(t + 0.5f);
+            if (!n->one_hit_kill()) {
+                woke = t;
+            }
+        }
+        CHECK(woke > 60.0f);
+        CHECK(woke < 200.0f);
+        CHECK_FALSE(victims.held(npc));
+        CHECK_FALSE(n->oblivious());
+        CHECK_FALSE(sim::dead(*w.character(npc)));
+        // And a blow is a blow again: it does not die of one point.
+        CHECK_FALSE(w.hurt_npc(npc, 1.0f, 0, s.player->id()));
+        CHECK_FALSE(sim::dead(*w.character(npc)));
+    }
+}
+
+TEST_CASE("Doors integration: an NPC told AllowOpenDoors 0 has no door opened for it, and 1 gives it back") {
+    const auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Scene s(*game);
+    sim::World& w = *s.w;
+    const sim::EntityId npc = s.pedestrian;
+    // A door of the map that opens for it.
+    sim::Entity* door = nullptr;
+    for (const char* cls : {"func_door_rotating", "func_door"}) {
+        for (const sim::EntityId id : w.find_by_class(cls)) {
+            sim::Entity* d = w.entity(id);
+            if (!door && d && !d->removed() && d->open_for(w, npc)) {
+                door = d;
+            }
+        }
+    }
+    REQUIRE(door);
+    w.advance(0.1);
+    w.fire_input(npc, "AllowOpenDoors", "0", sim::kNoEntity, sim::kNoEntity);
+    w.advance(0.01);
+    CHECK_FALSE(door->open_for(w, npc));
+    CHECK(door->open_for(w, s.cop)); // Another NPC's as before.
+    w.fire_input(npc, "AllowOpenDoors", "1", sim::kNoEntity, sim::kNoEntity);
+    w.advance(0.01);
+    CHECK(door->open_for(w, npc));
+    // SetFallToGround is taken and changes nothing (as in the original).
+    CHECK(w.fire_input(npc, "SetFallToGround", "0", sim::kNoEntity, sim::kNoEntity));
+}
+
 TEST_CASE("Actions integration: SetMovementMultiplier slows an NPC's walk, and 1 sets it back") {
     const auto game = test::game_dir();
     if (!game) {
@@ -727,4 +831,180 @@ TEST_CASE("Reactions integration: a gunshot heard is heightened at once and run 
     run(s, actions, combat, reactions, t, 0.3f, rng);
     CHECK(reactions.state(s.pedestrian) == State::None);
     CHECK(reactions.alert_level(s.pedestrian) == 0);
+}
+
+namespace {
+
+// sm_warehouse_1's office thug whose OnUnknownVisionPlayer sharpens the
+// others' senses (perception_office_thugs): it hates the player, looks into
+// any player (investigate_mode 3), and never lets one be (full_investigate).
+// Its sight shortened to 200 units to fit the room (an unknown from 140),
+// the player in the light at 180, before its eyes.
+struct Office {
+    vfs::GameFileSystem gfs;
+    game::Session session;
+    sim::World* w = nullptr;
+    sim::Player* player = nullptr;
+    sim::EntityId thug = sim::kNoEntity;
+    sim::Entity* e = nullptr;
+    float seek = 0;
+    explicit Office(const std::filesystem::path& game) : gfs(game), session(gfs, {}) {
+        session.start("sm_warehouse_1");
+        w = &session.world();
+        player = w->player();
+        REQUIRE(player);
+        const auto thugs = w->find("Office_Thugs_JDA");
+        REQUIRE_FALSE(thugs.empty());
+        thug = thugs.front();
+        e = w->entity(thug);
+        REQUIRE(e->value("investigate_mode") == "3");
+        REQUIRE(e->value("full_investigate") == "1");
+        w->fire_input(thug, "TweakParam", "VISION 200", sim::kNoEntity, sim::kNoEntity);
+        seek = sim::npc_senses(session.rules(), *e).seek;
+        REQUIRE(seek == 200.0f);
+        w->perception().set_player_light(1.0f);
+        const formats::Vec3 at = e->position();
+        float toward = -1;
+        for (const float yaw : {90.0f, 0.0f, 180.0f, 270.0f, 45.0f, 135.0f, 225.0f, 315.0f}) {
+            const float r = yaw / 57.29578f;
+            const formats::Vec3 to{at[0] + 0.9f * seek * std::cos(r), at[1] + 0.9f * seek * std::sin(r), at[2]};
+            const sim::Trace clear = w->trace({at[0], at[1], at[2] + 56}, {to[0], to[1], to[2] + 40}, {0, 0, 0},
+                                              {0, 0, 0}, sim::contents::Solid | sim::contents::Moveable, thug);
+            if (clear.fraction == 1.0f && player->teleport(*w, to)) {
+                toward = yaw;
+                break;
+            }
+        }
+        REQUIRE(toward >= 0);
+        e->face(*w, toward);
+    }
+    float distance() const {
+        const formats::Vec3 a = e->position(), b = player->feet();
+        return std::hypot(a[0] - b[0], a[1] - b[1]);
+    }
+};
+
+} // namespace
+
+TEST_CASE("Reactions integration: the player seen far off is an unknown: OnUnknownVisionPlayer, a look, the walk "
+          "over, and a sighting only from near") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Office o(*game);
+    sim::World& w = *o.w;
+    const sim::EntityId thug = o.thug;
+    const float seek = o.seek;
+    const sim::EntityId other = w.find("thug_s_office_1").front();
+    CHECK(sim::npc_senses(o.session.rules(), *w.entity(other)).seek != 3000.0f);
+    game::NpcActions actions(o.gfs);
+    game::NpcCombat combat(o.gfs);
+    combat.reset(game::NavGraph::load(o.gfs, "sm_warehouse_1"));
+    game::NpcReactions reactions;
+    reactions.reset(combat.graph());
+    using State = game::NpcReactions::State;
+    using Errand = game::NpcReactions::Errand;
+    float t = 0;
+    std::mt19937 rng(3);
+    const auto run = [&](float seconds) {
+        for (float end = t + seconds; t < end - 1e-4f;) {
+            t += 0.05f;
+            w.advance(0.05);
+            reactions.update(w, actions, combat, *o.player, t, 0.05f, rng);
+            actions.update(w, t);
+        }
+    };
+    run(0.3f);
+    // Seen beyond 70% of its sight: an unknown, no sighting.
+    const sim::Awareness* a = w.perception().awareness(thug);
+    REQUIRE(a);
+    CHECK(a->unknown);
+    CHECK_FALSE(a->sees);
+    CHECK(a->seen_at < 0);
+    // The output fired (the others' sight raised to 3000), and it looks
+    // into it: stopped, turned to it, then on its way.
+    w.advance(0.1);
+    CHECK(sim::npc_senses(o.session.rules(), *w.entity(other)).seek == 3000.0f);
+    REQUIRE(reactions.state(thug) == State::Investigating);
+    CHECK(reactions.errand(thug) == Errand::Sight);
+    auto log = reactions.take_log();
+    REQUIRE_FALSE(log.empty());
+    CHECK(log.back() == "Office_Thugs_JDA sees something far off and looks into it");
+    const float before = o.distance();
+    CHECK(before > 0.7f * seek);
+    // It walks over; from within 70% it sees the player for what it is.
+    bool seen = false;
+    for (int i = 0; i < 200 && !seen; ++i) {
+        run(0.05f);
+        seen = w.perception().awareness(thug)->sees;
+    }
+    REQUIRE(seen);
+    CHECK(o.distance() < before - 10.0f);
+    CHECK(o.distance() <= 0.7f * seek + 24.0f);
+    CHECK_FALSE(w.perception().awareness(thug)->unknown);
+}
+
+TEST_CASE("Reactions integration: an unknown seen is let be half the first times, until it comes nearer") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    using State = game::NpcReactions::State;
+    using Errand = game::NpcReactions::Errand;
+    // Without full_investigate. (A new world each time: its first sighting.)
+    int let_be = 0, looked_into = 0;
+    for (unsigned seed = 1; seed <= 8; ++seed) {
+        Office o(*game);
+        sim::World& w = *o.w;
+        o.e->set_value("full_investigate", "0");
+        game::NpcActions actions(o.gfs);
+        game::NpcCombat combat(o.gfs);
+        combat.reset(game::NavGraph::load(o.gfs, "sm_warehouse_1"));
+        game::NpcReactions reactions;
+        reactions.reset(combat.graph());
+        std::mt19937 rng(seed);
+        float t = 0;
+        const auto run = [&](float seconds) {
+            for (float end = t + seconds; t < end - 1e-4f;) {
+                t += 0.05f;
+                w.advance(0.05);
+                reactions.update(w, actions, combat, *o.player, t, 0.05f, rng);
+                actions.update(w, t);
+            }
+        };
+        run(0.3f);
+        if (reactions.state(o.thug) == State::Investigating) {
+            ++looked_into;
+            continue;
+        }
+        ++let_be;
+        // A look and its line, and as it was.
+        REQUIRE(reactions.state(o.thug) == State::Alert);
+        CHECK(reactions.take_log().back() == "Office_Thugs_JDA sees something far off and lets it be");
+        const formats::Vec3 stood = o.e->position();
+        run(4.0f);
+        CHECK(reactions.state(o.thug) == State::None);
+        CHECK(std::hypot(o.e->position()[0] - stood[0], o.e->position()[1] - stood[1]) < 2.0f);
+        CHECK(w.perception().awareness(o.thug)->unknown);
+        CHECK_FALSE(w.perception().awareness(o.thug)->sees);
+        if (let_be > 1) {
+            continue;
+        }
+        // The player coming nearer at more than 20 units a second, once its
+        // timer (5 to 10 s) is past: looked into after all.
+        run(7.0f);
+        CHECK(reactions.state(o.thug) == State::None);
+        const formats::Vec3 feet = o.player->feet();
+        const float d = std::hypot(stood[0] - feet[0], stood[1] - feet[1]);
+        o.player->set_velocity({(stood[0] - feet[0]) / d * 30.0f, (stood[1] - feet[1]) / d * 30.0f, 0});
+        reactions.update(w, actions, combat, *o.player, t, 0.05f, rng);
+        CHECK(reactions.state(o.thug) == State::Investigating);
+        CHECK(reactions.errand(o.thug) == Errand::Sight);
+    }
+    MESSAGE("first sightings let be: " << let_be << " of 8");
+    CHECK(let_be >= 1);
+    CHECK(looked_into >= 1);
 }

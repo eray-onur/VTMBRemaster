@@ -35,6 +35,16 @@ The framing matches the tutorial footage of the original (the player seen from b
 
 Not yet: the leap's distance (in the footage a running jump carries the player well ahead of the camera, which catches up after the landing; the original's jump seems to add speed over the ground, `Jump skill: Horiz` in its debug text, not yet read), the vertical smoothing of the eyes over steps, the seduction and death cameras (`camseduct_*`, `camdead_*`; the feeding camera is in [scripting/feeding.md](scripting/feeding.md#the-feeding-camera)), and `cl_meleefaceattack`. The crosshair is drawn in the screen's very middle, as the client puts it (`0x100648c0`: (W − w) / 2, (H − h) / 2, its size scaled as a 1024x768 layout's); the 18 pixels above the middle once read from footage were not the client's (its art is centred in its texture). The camera's traces see brushes but not NPCs or props.
 
+## The camera's cvars and keys
+
+The console has `cam_idealdist` (85), `cam_targetangle` (15) and `cam_yaw` (0), read each frame. The game's own content never sets them; the Unofficial Patch binds keys to them and the Antitribu mod's scripts set `cam_idealdist` and `cam_yaw` for its companions' views.
+
+- **`cam_yaw`** turns the camera about the player: `client.dll` adds it to the view's yaw before the aim point and the arm are worked out (`0x100ff27d`), so at 180 the camera looks at the player's face. The player's facing and shots are as before; *OpenBL's* aim at the crosshair (below) is left out while it is not 0, as the crosshair then covers something else. OpenBL brings the turn in with the views' blend, so that the view does not jump as first person is left or reached. The patch's `cam_rotateleft` and `cam_rotateright` are aliases of `incrementvar cam_yaw -180 180 ∓15`, and its `cam_restore` sets the three back.
+- **`+camin`** and **`+camout`** (the camera's think, `0x100fc669`) shorten and lengthen the arm while held and write the length to `cam_idealdist`: a unit a frame in the original, no shorter than 30 and with no most. *OpenBL's:* 60 units a second, the original's pace at 60 frames a second, at any frame rate.
+- **`+lookup`** and **`+lookdown`** (`AdjustPitch`, `0x101026b0`) tilt the view at `cl_pitchspeed`, 225° a second, times 0.67 while `+speed` is held, as `+left` and `+right` turn it at 210.
+
+Code: the program's map scene (`ViewCvars`), `game::ThirdPersonCamera::set_arm`. Checked in game runs in `sm_pawnshop_1`: `cam_yaw 90` shows the player from the side, `+camout` held for 1.5 s takes `cam_idealdist` from 85 to 175, `+camin` then stops it at 30. No test; `+lookup` and `+lookdown` were not looked at.
+
 ## Aiming in third person
 
 The original fires a gun from the eyes along the view's angles (`0x10176520`) in third person as in first, and the crosshair stays in the screen's middle (above). The camera looks halfway between the eyes and the aim point 2000 units out, from 82 units behind the eyes and 23 above them, 8° down when the player looks level. So the middle of the screen crosses the eyes' line about 80 units ahead of them, and beyond that the shots pass over the crosshair: about 30 units over it at 300 units, over 120 at 1000. What the crosshair covers at range is missed overhead.

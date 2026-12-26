@@ -2118,6 +2118,55 @@ TEST_CASE("Cover hints: their defaults, the test a hint must pass, where an NPC 
     CHECK(game::gun_family("SUBMACHINEGUN").empty());
 }
 
+TEST_CASE("Cover hints integration: a hidden hint is disabled, and hears only ScriptUnhide") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/la_hub_1.bsp"));
+    sim::World world(bsp);
+    world.start();
+    // The hub's cover nodes start hidden: none is to be used.
+    sim::EntityId hidden = sim::kNoEntity, shown = sim::kNoEntity;
+    int hints = 0, disabled = 0;
+    for (const char* cls : {"info_node_cover_med", "info_node_cover_low", "info_node_cover_corner"}) {
+        for (const sim::EntityId id : world.find_by_class(cls)) {
+            const auto* h = dynamic_cast<const sim::CoverHint*>(world.entity(id));
+            REQUIRE(h);
+            ++hints;
+            disabled += h->disabled() ? 1 : 0;
+            CHECK(h->disabled() == (h->value("StartHidden") == "1" || h->number("StartHintDisabled") != 0));
+            (h->value("StartHidden") == "1" ? hidden : shown) = id;
+        }
+    }
+    MESSAGE(disabled << " of la_hub_1's " << hints << " cover hints are disabled");
+    REQUIRE(hidden != sim::kNoEntity);
+    const auto& h = *dynamic_cast<const sim::CoverHint*>(world.entity(hidden));
+    world.fire_input(hidden, "EnableHint", {}, sim::kNoEntity, sim::kNoEntity);
+    CHECK(h.disabled());
+    world.fire_input(hidden, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+    CHECK_FALSE(h.disabled());
+    world.fire_input(hidden, "ScriptHide", {}, sim::kNoEntity, sim::kNoEntity);
+    CHECK(h.disabled());
+    // Hidden with StartHintDisabled set, it is enabled once shown.
+    world.fire_input(hidden, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+    world.fire_input(hidden, "DisableHint", {}, sim::kNoEntity, sim::kNoEntity);
+    CHECK(h.disabled());
+    // (OpenBL's: EnableHint brings back what DisableHint took.)
+    world.fire_input(hidden, "EnableHint", {}, sim::kNoEntity, sim::kNoEntity);
+    CHECK_FALSE(h.disabled());
+    // Saved hidden or shown, it is the same again.
+    world.fire_input(hidden, "ScriptHide", {}, sim::kNoEntity, sim::kNoEntity);
+    formats::KvNode saved;
+    saved.is_block = true;
+    world.save_state(saved);
+    sim::World again(bsp);
+    again.start();
+    again.load_state(saved);
+    CHECK(dynamic_cast<const sim::CoverHint*>(again.entity(hidden))->disabled());
+}
+
 TEST_CASE("Melee integration: a gunman kicks the beach house's table over at its kick hint") {
     const auto dir = test::game_dir();
     if (!dir) {

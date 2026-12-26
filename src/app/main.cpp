@@ -112,6 +112,7 @@
 #include "openbl/game/damage_floaters.hpp"
 #include "openbl/game/player_view.hpp"
 #include "openbl/game/session.hpp"
+#include "openbl/game/sheriff.hpp"
 #include "openbl/game/screen_shake.hpp"
 #include "openbl/game/sound_player.hpp"
 #include "openbl/game/terminal.hpp"
@@ -1012,8 +1013,20 @@ public:
         float torchlight_min = 190, torchlight_max = 240, torchlight_fast = 17, torchlight_slow = 7;
         game::ViewModelCycle* wpn_anims = nullptr; // vdebug_wpn_anims_cycle's list, while it is on.
         int infinite_ammo = 0; // debug_infinite_ammo: from 1 reloads use up nothing, from 2 shots neither.
+        // The third-person camera's arm, the angle it keeps and its turn
+        // about the player (docs/CAMERA.md).
+        float cam_idealdist = 85, cam_targetangle = 15, cam_yaw = 0;
+        int hidehud = 0; // Its 1: no weapon selection.
     };
     virtual void set_view_cvars(const ViewCvars&) {}
+    // How far +camin and +camout moved the camera's arm since asked (units,
+    // out positive).
+    virtual float take_camera_pull() { return 0.0f; }
+    // toggleuiside since asked: the side the wheel now goes through (true:
+    // the weapons).
+    virtual std::optional<bool> take_side_change() { return std::nullopt; }
+    // cancelselect: the weapon menu closed, if one was open.
+    virtual bool close_item_menu() { return false; }
     // First or third person, less what a call, a feeding and the like hold
     // for a while: kept over level changes.
     virtual bool third_person() const { return false; }
@@ -1518,6 +1531,9 @@ public:
         scripted_.reset(npc_combat_.graph());
         chang_.reset();
         bach_.reset();
+        sheriff_.reset();
+        manbat_.reset();
+        manbat_fx_.clear();
         andrei_.reset();
         andrei_blood_.reset();
         andrei_blood_fx_.clear(); // (The map's particles are new.)
@@ -1569,6 +1585,7 @@ public:
             const auto* npc = dynamic_cast<const sim::Npc*>(simulation_->entity(id));
             const sim::Player* p = simulation_->player();
             return chang_.busy(id) || bach_.busy(id) || andrei_.busy(id) || andrei_blood_.busy(id) || hengeyokai_.busy(id) ||
+                   sheriff_.busy(id) || manbat_.busy(id) ||
                    still_speaking_ == id ||
                    discipline_victims_.held(id) || stealth_kill_.victim() == id || feed_animation_.victim() == id ||
                    (p && p->feeding() == id) || npc_fires_.burning(id) ||
@@ -1585,6 +1602,7 @@ public:
             return andrei_.choose(*simulation_, npc_actions_, npc_combat_, *p, id, fight_clock_, melee_rng_) ||
                    chang_.choose(*simulation_, npc_actions_, npc_combat_, *p, id, fight_clock_) ||
                    bach_.choose(*simulation_, npc_actions_, npc_combat_, id, fight_clock_) ||
+                   sheriff_.choose(*simulation_, npc_actions_, npc_combat_, *p, id, fight_clock_) ||
                    hengeyokai_.choose(*simulation_, npc_actions_, npc_combat_, *p, id, fight_clock_, melee_rng_);
         });
         // Bach without his MOVE_GROUND (docs/scripting/bach.md#where-he-stands).
@@ -1596,7 +1614,8 @@ public:
             return talking(id) || (p && p->feeding() == id) || feed_animation_.victim() == id ||
                    stealth_kill_.victim() == id || discipline_victims_.held(id) ||
                    discipline_victims_.possessed(id) || scripted_.possessed(id) || choreo_.held(id) ||
-                   andrei_blood_.busy(id) || crouchers_.driving(id) || npc_fires_.burning(id);
+                   andrei_blood_.busy(id) || crouchers_.driving(id) || npc_fires_.burning(id) ||
+                   sheriff_.busy(id) || sheriff_.engaged(id); // (His enemy is the player from StartAttacking on.)
         });
         // NPCs fighting, talking, fed on, being killed or held by a power do
         // not react to the player's acts; nor those in a script that cannot
@@ -1607,7 +1626,7 @@ public:
                    feed_animation_.victim() == id || stealth_kill_.victim() == id ||
                    discipline_victims_.held(id) || discipline_victims_.possessed(id) ||
                    scripted_.shielded(id) || andrei_blood_.busy(id) || crouchers_.driving(id) ||
-                   npc_fires_.burning(id);
+                   npc_fires_.burning(id) || sheriff_.busy(id) || sheriff_.engaged(id);
         });
         // A scripted_sequence that does not override takes no NPC that
         // fights, flees, talks or is held (CanPlaySequence).
@@ -2177,6 +2196,20 @@ public:
             camera.yaw += turn * 210.0f * (cmd.walk ? 0.67f : 1.0f) * dt;
             cmd.yaw = camera.yaw;
         }
+        // +lookup and +lookdown tilt it at cl_pitchspeed, 225 degrees a
+        // second, slowed by +speed alike (AdjustPitch, client.dll 0x101026b0).
+        if (const float tilt =
+                (command_down(input, "+lookup") ? 1.0f : 0.0f) - (command_down(input, "+lookdown") ? 1.0f : 0.0f);
+            tilt != 0.0f) {
+            camera.pitch = std::clamp(camera.pitch + tilt * 225.0f * (cmd.walk ? 0.67f : 1.0f) * dt, -89.0f, 89.0f);
+            cmd.pitch = -camera.pitch;
+        }
+        // +camin and +camout pull the third-person camera in and out: a unit
+        // a frame in the original's camera think (client.dll 0x100fc669),
+        // written back to cam_idealdist; OpenBL moves it 60 units a second,
+        // the original's pace at 60 frames a second, at any frame rate.
+        camera_pull_ += ((command_down(input, "+camout") ? 1.0f : 0.0f) - (command_down(input, "+camin") ? 1.0f : 0.0f)) *
+                        60.0f * dt;
         sim::Player& player = simulation_->spawn_player();
         // A teleport that turns the view (point_teleport): level, along its facing.
         if (const auto yaw = player.take_view_yaw()) {
@@ -2239,40 +2272,50 @@ public:
             // button wields the highlighted one and closes the menu; F1 again
             // closes it. (The claws are no menu's: is_visible_in_hud 0; and
             // while they are out the fists are not carried.)
-            const int asked = command_pressed(input, "slot2")   ? 1
+            // slotN opens the panel's bucket N - 1 (CHudWeaponSelection::
+            // SelectSlot, client.dll 0x101a7a60), the buckets vdata/system/
+            // items.txt's inventory sections (vampire.dll 0x10340180: None,
+            // Weapon_Melee, Weapon_Ranged, Weapon_Thrown, Armor), bucket 0
+            // the panel's own for the disciplines. The game binds F1 to F3
+            // (slot2, slot3, slot5); slot4 and slot1 are for those who bind
+            // them (the Unofficial Patch: F5 and F6).
+            // hidehud's 1 (the SDK's HIDEHUD_WEAPONSELECTION) hides the
+            // panel, and the slot keys then do nothing: the command asks
+            // the panel whether it may show first (CHudElement::ShouldDraw,
+            // 0x100f05b0, from SelectSlot). The Antitribu mod sets it while
+            // its scripts change the player's weapon.
+            const bool no_selection = (view_cvars_.hidehud & 1) != 0;
+            if (no_selection && !item_menu_.empty()) {
+                item_menu_.clear();
+                menu_kind_ = 0;
+            }
+            const int asked = no_selection                      ? 0
+                              : command_pressed(input, "slot2") ? 1
                               : command_pressed(input, "slot3") ? 2
                               : command_pressed(input, "slot5") ? 3
+                              : command_pressed(input, "slot4") ? 4
+                              : command_pressed(input, "slot1") ? 5
                                                                 : 0;
+            // toggleuiside: the wheel goes through the weapons instead of
+            // the disciplines, or back (client.dll 0x100aa460).
+            if (command_pressed(input, "toggleuiside")) {
+                weapon_side_ = !weapon_side_;
+                side_changed_ = true;
+            }
             if (asked != 0 && !knockdown_ && !beast) {
                 if (asked == menu_kind_) {
                     item_menu_.clear(); // Its key again: closed.
                     menu_kind_ = 0;
                 } else {
-                    // F1: the fists and melee weapons; F2: guns; F3: armour.
-                    const auto& defs = simulation_->rules()->item_defs;
-                    item_menu_.clear();
-                    if (asked == 1 && c.can_wield("item_w_fists")) {
-                        item_menu_.push_back("item_w_fists");
-                    }
-                    for (const auto& [name, count] : c.items) {
-                        const auto item = defs.find(name);
-                        if (count <= 0 || item == defs.end() || formats::iequals(name, "item_w_fists") ||
-                            !item->second.visible_in_hud) {
-                            continue;
-                        }
-                        const bool fits = asked == 1   ? sim::melee_item(item->second)
-                                          : asked == 2 ? sim::ranged_item(item->second)
-                                                       : item->second.type.starts_with("armor");
-                        if (fits) {
-                            item_menu_.push_back(name);
-                        }
-                    }
-                    // In their places in the menu (bucket_position).
-                    std::stable_sort(item_menu_.begin(), item_menu_.end(), [&](const std::string& a, const std::string& b) {
-                        return defs.at(a).bucket_position < defs.at(b).bucket_position;
-                    });
+                    // F1: the fists and melee weapons; F2: guns; F3: armour;
+                    // slot4: the thrown weapons; slot1: the disciplines.
+                    item_menu_ = menu_items(asked, c);
                     const std::string worn = worn_armor();
-                    const std::string& current = asked == 1 ? wielded_ : asked == 2 ? readied_gun_ : worn;
+                    const auto shown = c.shown_discipline();
+                    const std::string& current = asked == 1               ? wielded_
+                                                 : asked == 2 || asked == 4 ? readied_gun_
+                                                 : asked == 5             ? (shown ? shown->discipline : worn)
+                                                                          : worn;
                     menu_pick_ = 0;
                     for (std::size_t i = 0; i < item_menu_.size(); ++i) {
                         menu_pick_ = formats::iequals(item_menu_[i], current) ? i : menu_pick_;
@@ -2284,8 +2327,12 @@ public:
                         // the shipped game lacks (a mod's would play).
                         simulation_->play_sound(player.id(), "player/ui/selectionframe.wav");
                     }
-                    std::cout << (asked == 1 ? "melee" : asked == 2 ? "ranged" : "armour") << " menu: "
-                              << item_menu_.size() << " items\n";
+                    std::cout << (asked == 1   ? "melee"
+                                  : asked == 2 ? "ranged"
+                                  : asked == 4 ? "thrown"
+                                  : asked == 5 ? "disciplines"
+                                               : "armour")
+                              << " menu: " << item_menu_.size() << " items\n";
                 }
             } else if (!item_menu_.empty()) {
                 const bool next = command_pressed(input, "invnext"), previous = command_pressed(input, "invprev");
@@ -2299,7 +2346,28 @@ public:
                 }
                 if (input.pressed(platform::MouseButton::Left)) {
                     menu_click = true;
-                    hold(menu_kind_, item_menu_[menu_pick_], player);
+                    const std::string& picked = item_menu_[menu_pick_];
+                    if (menu_kind_ == 5) {
+                        // A discipline: the one the right button uses, at
+                        // its first power (the one shown keeps its power).
+                        if (sim::Character* mine = player.character()) {
+                            const auto shown = mine->shown_discipline();
+                            if (!shown || !formats::iequals(shown->discipline, picked)) {
+                                mine->selected_discipline = picked;
+                                mine->selected_level = mine->has_powers(picked) ? 1 : 0;
+                            }
+                            std::cout << "discipline: " << picked << "\n";
+                        }
+                    } else if (menu_kind_ == 4) {
+                        // A thrown weapon whose throw is a shot is readied as
+                        // the guns are (the grenade's throw is not built).
+                        const auto def = simulation_->rules()->item_defs.find(picked);
+                        if (def != simulation_->rules()->item_defs.end() && sim::ranged_item(def->second)) {
+                            hold(2, picked, player);
+                        }
+                    } else {
+                        hold(menu_kind_, picked, player);
+                    }
                     item_menu_.clear();
                     menu_kind_ = 0;
                 }
@@ -3079,8 +3147,16 @@ public:
         // stand for the original's), the body is drawn whole or not at all.
         const bool whole_fade = session_.dialogue() != nullptr || simulation_->camera_override().has_value();
         third_person_.set_whole_fade(whole_fade);
+        // The console's cam_idealdist and cam_targetangle; cam_yaw turns the
+        // camera about the player (client.dll adds it to the view's yaw
+        // before the camera's place is worked out, 0x100ff27d). OpenBL
+        // brings the turn in with the view's blend, so that it does not jump
+        // as first person is left or reached.
+        third_person_.set_arm(std::max(view_cvars_.cam_idealdist, 1.0f),
+                              std::clamp(view_cvars_.cam_targetangle, 0.0f, 89.0f));
         const game::CameraView view = third_person_.update(
-            eye, camera.pitch, camera.yaw, camera_mode_.third_person(), dt,
+            eye, camera.pitch, camera.yaw + view_cvars_.cam_yaw * third_person_.transition(),
+            camera_mode_.third_person(), dt,
             [&](const formats::Vec3& from, const formats::Vec3& to, float r) {
                 constexpr std::int32_t mask =
                     sim::contents::Solid | sim::contents::Window | sim::contents::Grate | sim::contents::Moveable;
@@ -3416,7 +3492,35 @@ public:
         // button is for attacking.
         if (sim::Character* c = player.character()) {
             const bool next = command_pressed(input, "invnext"), previous = command_pressed(input, "invprev");
-            if ((next || previous) && !menu_wheel) {
+            if ((next || previous) && !menu_wheel && weapon_side_) {
+                // On the weapons' side (toggleuiside) the wheel takes the
+                // next or previous weapon carried: the melee weapons, then
+                // the guns, each in its menu's order, around the ends
+                // (client.dll 0x100aa738: buckets 0 to 2, places 0 to 6,
+                // from the place after the one in hand).
+                if (!knockdown_ && !beast) {
+                    std::vector<std::pair<int, std::string>> all;
+                    for (const int kind : {1, 2}) {
+                        for (std::string& item : menu_items(kind, *c)) {
+                            all.emplace_back(kind, std::move(item));
+                        }
+                    }
+                    const auto held = in_hand();
+                    std::size_t at = all.size();
+                    for (std::size_t i = 0; i < all.size(); ++i) {
+                        if (all[i].first == held.first && formats::iequals(all[i].second, held.second)) {
+                            at = i;
+                        }
+                    }
+                    if (!all.empty()) {
+                        const std::size_t n = all.size();
+                        const std::size_t to = at == n ? (previous ? n - 1 : 0) : (at + (previous ? n - 1 : 1)) % n;
+                        if (to != at) {
+                            hold(all[to].first, all[to].second, player);
+                        }
+                    }
+                }
+            } else if ((next || previous) && !menu_wheel) {
                 // Down: the next; up: the previous. No panel opens: with none
                 // open, client.dll's invnext and invprev (0x100aa720) only
                 // send VLastDiscipline_Next or _Prev; the selected one shows
@@ -3860,6 +3964,20 @@ public:
                     static_cast<float>(r) / 255.0f, static_cast<float>(g) / 255.0f, static_cast<float>(b) / 255.0f, amount};
             }
             sprites_->set_entity_states(states);
+            if (ropes_) {
+                // The ropes' keys hidden or moved, and the ends the Break
+                // input let go (docs/RENDERING.md#ropes-and-cables).
+                std::vector<std::pair<std::int32_t, std::uint8_t>> let_go;
+                for (std::size_t i = 0; i < states.size(); ++i) {
+                    const sim::Entity* e = simulation_->entity(static_cast<sim::EntityId>(i));
+                    if (e && (e->classname() == "keyframe_rope" || e->classname() == "move_rope")) {
+                        if (const int bits = static_cast<int>(e->number("_rope_free", 0.0f)); bits != 0) {
+                            let_go.emplace_back(static_cast<std::int32_t>(i), static_cast<std::uint8_t>(bits));
+                        }
+                    }
+                }
+                ropes_->set_entity_states(states, let_go);
+            }
             if (props_) {
                 props_->set_entity_states(states);
             }
@@ -3903,6 +4021,9 @@ public:
                 }
                 props_->set_entity_pose(static_cast<std::int32_t>(id), std::string(sequence), cycle);
             }
+        }
+        if (ropes_) {
+            ropes_->update(static_cast<float>(simulation_->time())); // The ropes that move take their steps.
         }
         lap("draw: entity states");
         settings_.time = time;
@@ -10513,6 +10634,38 @@ private:
         }
     }
     // What is in hand now: 1 a melee weapon (its item), 2 a gun, 0 the hands.
+    // What a weapon menu offers of what the character carries: 1 the fists
+    // and melee weapons, 2 the guns, 3 the armour, 4 the thrown weapons, each
+    // in its places (bucket_position); 5 the disciplines, in the wheel's
+    // order.
+    std::vector<std::string> menu_items(int kind, const sim::Character& c) const {
+        if (kind == 5) {
+            return sim::usable_disciplines(c);
+        }
+        const auto& defs = simulation_->rules()->item_defs;
+        std::vector<std::string> list;
+        if (kind == 1 && c.can_wield("item_w_fists")) {
+            list.push_back("item_w_fists");
+        }
+        for (const auto& [name, count] : c.items) {
+            const auto item = defs.find(name);
+            if (count <= 0 || item == defs.end() || formats::iequals(name, "item_w_fists") ||
+                !item->second.visible_in_hud) {
+                continue;
+            }
+            const bool fits = kind == 1   ? sim::melee_item(item->second)
+                              : kind == 2 ? sim::ranged_item(item->second)
+                              : kind == 4 ? item->second.type.starts_with("weapon_thrown")
+                                          : item->second.type.starts_with("armor");
+            if (fits) {
+                list.push_back(name);
+            }
+        }
+        std::stable_sort(list.begin(), list.end(), [&](const std::string& a, const std::string& b) {
+            return defs.at(a).bucket_position < defs.at(b).bucket_position;
+        });
+        return list;
+    }
     std::pair<int, std::string> in_hand() const {
         return gun_ready_ ? std::pair{2, readied_gun_} : fists_ ? std::pair{1, wielded_} : std::pair{0, std::string()};
     }
@@ -10813,6 +10966,7 @@ public:
         return true;
     }
     void set_view_cvars(const ViewCvars& cvars) override { view_cvars_ = cvars; }
+    float take_camera_pull() override { return std::exchange(camera_pull_, 0.0f); }
 
     void reset_cloth() override {
         if (characters_) {
@@ -11341,8 +11495,11 @@ private:
         const float y = glm::radians(camera.yaw + camera.punch_yaw);
         const float p = glm::radians(camera.pitch + camera.punch_pitch);
         const formats::Vec3 along{std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), std::sin(p)};
+        // (A camera turned about the player, cam_yaw, looks elsewhere: the
+        // shot goes where the player faces, as in the original.)
         if ((options_ && !options_->third_person_crosshair_aim) || !camera_mode_.third_person() || !player_view_ ||
-            third_person_.transition() < 1.0f || feed_blend_ > 0.0f || simulation_->camera_override()) {
+            third_person_.transition() < 1.0f || feed_blend_ > 0.0f || simulation_->camera_override() ||
+            view_cvars_.cam_yaw != 0.0f) {
             return along;
         }
         const float vy = glm::radians(player_view_->yaw + camera.punch_yaw);
@@ -12240,7 +12397,9 @@ private:
     std::string body_activities_model_;
     bool was_on_ladder_ = false;         // For the console's ladder lines.
     std::vector<std::string> item_menu_; // The weapon menu open: what it offers (empty: closed).
-    int menu_kind_ = 0;                  // Which: 1 melee (F1), 2 ranged (F2), 3 armour (F3).
+    int menu_kind_ = 0;                  // Which: 1 melee (F1), 2 ranged (F2), 3 armour (F3), 4 thrown, 5 disciplines.
+    bool weapon_side_ = false;           // toggleuiside: the wheel goes through the weapons.
+    bool side_changed_ = false;          // Until main takes it for the HUD.
     std::string readied_gun_;            // The F2 menu's pick (F3's is the character's armour).
     std::size_t menu_pick_ = 0;          // Its highlighted one.
 
@@ -12250,8 +12409,36 @@ public:
         // when readied), or the armour worn.
         const std::string worn = worn_armor();
         const std::string& active = menu_kind_ == 3 ? worn : gun_ready_ ? readied_gun_ : fists_ ? wielded_ : worn;
-        return {item_menu_, menu_pick_, menu_kind_ == 2 ? "rangedweapons" : menu_kind_ == 3 ? "armors" : "meleeweapons",
+        if (menu_kind_ == 5) {
+            // The disciplines: the clan's emblem (Category_0_<clan>,
+            // hud/catagory_icons/d_<clan>); the HUD frames each one in use.
+            const sim::Player* p = simulation_->player();
+            std::string clan = p && p->character() ? p->character()->clan() : std::string();
+            std::transform(clan.begin(), clan.end(), clan.begin(),
+                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            return {item_menu_, menu_pick_, "d_" + clan, std::string()};
+        }
+        return {item_menu_, menu_pick_,
+                menu_kind_ == 2   ? "rangedweapons"
+                : menu_kind_ == 3 ? "armors"
+                : menu_kind_ == 4 ? "thrownweapons"
+                                  : "meleeweapons",
                 menu_kind_ == 3 || gun_ready_ || fists_ ? active : std::string()};
+    }
+    bool close_item_menu() override {
+        if (item_menu_.empty()) {
+            return false;
+        }
+        item_menu_.clear();
+        menu_kind_ = 0;
+        // Closed with the panel's sound (client.dll 0x100a7f55).
+        if (const sim::Player* p = simulation_->player()) {
+            simulation_->play_sound(p->id(), "player/ui/selectionframe.wav");
+        }
+        return true;
+    }
+    std::optional<bool> take_side_change() override {
+        return std::exchange(side_changed_, false) ? std::optional(weapon_side_) : std::nullopt;
     }
 
 private:
@@ -12608,6 +12795,97 @@ private:
                 shake_.start({25.0f, 150.0f, 1.0f, game::Bach::kGrenadeRadius}, at, player->eye(), fight_clock_);
             }
             lap("npcs: bach");
+            // The Sheriff's fight (docs/scripting/sheriff.md): the man in
+            // the office,
+            sheriff_.update(*simulation_, npc_actions_, npc_combat_, *player, time, dt);
+            for (const game::Sheriff::Effect& fx : sheriff_.take_effects()) {
+                if (const auto index = particles_ ? particles_->add(fx.name, fx.at) : std::nullopt) {
+                    timed_effects_.push_back(CharacterEffect{*index, 0, {}, false, CharacterEffect::Screen::No,
+                                                             {0, 0, 0}, time + fx.seconds});
+                    timed_effects_.back().fixed = {fx.at[0], fx.at[1], fx.at[2]};
+                }
+            }
+            for (const std::string& line : sheriff_.take_log()) {
+                std::cout << "combat: " << line << "\n";
+            }
+            for (const game::NpcBlow& blow : sheriff_.take_blows()) {
+                resolve_npc_blow(*player, blow);
+            }
+            for (const sim::EntityId id : sheriff_.take_disarmed()) {
+                // KillSheriff (0x103b10f0): his sword put away and removed.
+                if (characters_) {
+                    characters_->set_weapon(static_cast<std::int32_t>(id), "");
+                }
+                npc_actions_.arm(id, "");
+                holstered_.insert(id);
+            }
+            // and the bat on the roof.
+            for (const game::NpcBlow& blow : manbat_.update(
+                     *simulation_, npc_actions_, *player, time, dt, melee_rng_,
+                     [this](sim::EntityId id, std::string_view bone) {
+                         return characters_
+                                    ? characters_.peek()->bone_position(static_cast<std::int32_t>(id), bone)
+                                    : std::nullopt;
+                     })) {
+                resolve_npc_blow(*player, blow);
+            }
+            for (const game::ManBat::Effect& fx : manbat_.take_effects()) {
+                if (const auto index = particles_ ? particles_->add(fx.name, fx.at) : std::nullopt) {
+                    timed_effects_.push_back(CharacterEffect{*index, 0, {}, false, CharacterEffect::Screen::No,
+                                                             {0, 0, 0}, time + fx.seconds});
+                    timed_effects_.back().fixed = {fx.at[0], fx.at[1], fx.at[2]};
+                }
+            }
+            for (const std::string& line : manbat_.take_log()) {
+                std::cout << "combat: " << line << "\n";
+            }
+            if (const auto screech = manbat_.take_screech()) {
+                // Screech (0x1038e9c0): UTIL_ScreenShake (2.5 units, 0.2 a
+                // second, 3 s, everywhere); the knockback away from him (the
+                // flying one, 0x10344f80 with kind 2); the cone on his jaw,
+                // Manbat_player_emitter on the player's spine and
+                // HUD_Manbat_emitter at the middle of the screen while it
+                // holds. (Manbat_blast_player names an emitter the game
+                // does not ship.)
+                shake_.start({2.5f, 0.2f, 3.0f, 0.0f}, screech->from, player->eye(), fight_clock_);
+                if (!player->dead() && can_be_knocked(*player)) {
+                    static constexpr const char* kSides[] = {"BACK", "LEFT", "FORWARD", "RIGHT"};
+                    const formats::Vec3 at = player->feet();
+                    const game::StruckSide side = game::struck_side(at, player->facing(), screech->from);
+                    const float dx = at[0] - screech->from[0], dy = at[1] - screech->from[1];
+                    const float length = std::max(std::hypot(dx, dy), 1e-3f);
+                    const auto [ground, up] = game::NpcActions::launch_speed(0.0f);
+                    throw_player(*player, {dx / length * ground, dy / length * ground, up}, screech->from,
+                                 std::string("ACT_KNOCKBACK_FLYING_INTO_") + kSides[static_cast<std::size_t>(side)]);
+                }
+                if (auto fx = start_effect("Manbat_screechcone_emitter", static_cast<std::int32_t>(screech->bat),
+                                           "Bip01 Jaw", false, {}, time + 3.0f, CharacterEffect::Screen::No,
+                                           CharacterEffect::Fit::Bone)) {
+                    timed_effects_.push_back(std::move(*fx));
+                }
+                const float until = time + screech->seconds;
+                if (auto fx = start_effect("Manbat_player_emitter", render::CharacterRenderer::kPlayerBody,
+                                           "Bip01 Spine", false, {}, until, CharacterEffect::Screen::No,
+                                           CharacterEffect::Fit::Bone)) {
+                    manbat_fx_.push_back(fx->index);
+                    timed_effects_.push_back(std::move(*fx));
+                }
+                if (auto fx = start_effect("HUD_Manbat_emitter", render::CharacterRenderer::kPlayerBody, {}, false, {},
+                                           until, CharacterEffect::Screen::Center)) {
+                    manbat_fx_.push_back(fx->index);
+                    timed_effects_.push_back(std::move(*fx));
+                }
+            }
+            if (manbat_.take_screech_end()) {
+                // 0x1038f020: its emitters end with it (at his death, early).
+                for (CharacterEffect& fx : timed_effects_) {
+                    if (std::find(manbat_fx_.begin(), manbat_fx_.end(), fx.index) != manbat_fx_.end()) {
+                        fx.until = std::min(fx.until, time);
+                    }
+                }
+                manbat_fx_.clear();
+            }
+            lap("npcs: sheriff");
             // Andrei's beast (docs/scripting/andrei.md).
             for (const game::NpcBlow& blow :
                  andrei_.update(*simulation_, npc_actions_, npc_combat_, *player, time, dt, melee_rng_)) {
@@ -12934,6 +13212,13 @@ private:
         for (const std::string& line : choreo_.take_log()) {
             std::cout << "scene: " << line << "\n";
         }
+        // A script's gesture (Python's SetGesture): the same layer, at the
+        // sequence's own length.
+        for (const sim::World::ScriptGesture& g : simulation_->take_script_gestures()) {
+            if (characters_) {
+                characters_->play_gesture(static_cast<std::int32_t>(g.entity), g.sequence, time, 0.0f);
+            }
+        }
         lap("npcs: choreo");
         simulation_->follow_controller(); // The player goes with its controller NPC.
         // The bosses fought, for the HUD's bars.
@@ -12941,7 +13226,7 @@ private:
         // form, whose fight is his own (game::AndreiBlood).
         boss_bars_.update(*simulation_, time, [this](sim::EntityId id) {
             return npc_combat_.fighting(id) || game::AndreiBlood::fighting(*simulation_, id) ||
-                   ming_xiao_.fighting(id);
+                   ming_xiao_.fighting(id) || manbat_.fighting(id);
         });
         lap("npcs: boss bars");
         // Patrols (docs/scripting/patrols.md), for the NPCs nothing else has.
@@ -13415,6 +13700,11 @@ private:
     game::ChoreoScenes choreo_;
     game::ChangBrothers chang_;
     game::Bach bach_; // Bach's fight (docs/scripting/bach.md).
+    // The Sheriff's fight (docs/scripting/sheriff.md): the man and the bat,
+    // and the particle effects the bat's screech holds on the player.
+    game::Sheriff sheriff_{gfs_};
+    game::ManBat manbat_{gfs_};
+    std::vector<std::size_t> manbat_fx_;
     game::Andrei andrei_{gfs_};
     // Andrei in hw_609_1 (docs/scripting/andrei_blood.md), and his emitters
     // by his id and kind (the summon's, or the vanishing's and coming back's).
@@ -13532,6 +13822,7 @@ private:
     bool seduced_ = false;      // The embrace is the seductive one: the seduction camera.
     game::NpcWalk approach_walk_; // The way of the NPC walking up to talk.
     ViewCvars view_cvars_;
+    float camera_pull_ = 0.0f; // +camin and +camout, until main takes it.
     float feed_blend_ = 0;        // The feeding camera's share of the view (eased in and out).
     bool feed_view_held_ = false; // Third person forced for it; restored once it has eased out.
     std::optional<float> died_at_; // The player died then (the fight clock).
@@ -13886,6 +14177,9 @@ private:
         if (!weapon && e && sim::tzimisce_headclaw_class(e->classname())) {
             weapon = tzimisce_headclaw_.weapon(blow.attacker); // Its head's for a bolt and the charge.
         }
+        if (!weapon && manbat_.mine(blow.attacker)) {
+            weapon = manbat_.weapon(); // item_w_manbat_claw.
+        }
         if (!weapon && e && sim::ming_xiao_class(e->classname())) {
             // Her tentacles', or her spit's for the charge and a spit.
             weapon = blow.attack ? ming_xiao_.weapon(blow.attacker) : ming_xiao_.spit_weapon();
@@ -14032,6 +14326,8 @@ private:
                                           ? tzimisce_headclaw_.item(blow.attacker)
                                       : sim::ming_xiao_class(e->classname())
                                           ? ming_xiao_.item(blow.attacker)
+                                      : manbat_.mine(blow.attacker)
+                                          ? std::string(game::ManBat::kWeaponItem)
                                           : std::string(e->value("additionalequipment"));
         std::cout << (e->targetname().empty() ? e->classname() : e->targetname()) << " hits you with "
                   << blow.attack->label << ": attack " << roll.attack << " - defence " << roll.defense << " - soak "
@@ -15708,6 +16004,35 @@ int run(const Options& given, Display& kept, Run& state) {
                 session->world().kill_cameras();
             }
         });
+        // npc_freeze (vampire.dll 0x10086fb0, no flags: no cheat): the NPC
+        // under the crosshair freezes, or goes on. (The original first
+        // takes the NPCs marked by its debug overlays, which OpenBL lacks.)
+        console.add_command(
+            "npc_freeze",
+            "Selected NPC(s) will freeze in place (or unfreeze). If there are no selected NPCs, uses the NPC under "
+            "the crosshair.\n\tArguments:\t-none-",
+            [&](const game::Console::Args& args) {
+                sim::Player* p = session && !creating ? session->world().player() : nullptr;
+                if (!p || args.size() > 1) {
+                    return;
+                }
+                const glm::vec3 f = camera.forward();
+                const sim::EntityId id =
+                    sim::picker_entity(session->world(), p->eye(), {f.x, f.y, f.z}, p->id());
+                if (id != sim::kNoEntity) {
+                    sim::npc_toggle_freeze(session->world(), id);
+                }
+            });
+        // picker and ai_show_interesting draw the original's debug overlays
+        // (the entity under the crosshair's box and text; the interesting
+        // places), which OpenBL has not: taken, to no effect.
+        console.add_command("picker",
+                            "Toggles 'picker' mode.  When picker is on, the bounding box, pivot and debugging text "
+                            "of the entity under the crosshair is shown.",
+                            [](const game::Console::Args&) {});
+        console.add_command("ai_show_interesting", "", [](const game::Console::Args&) {});
+        console.add_command("snapshot", "Take a screenshot.",
+                            [&](const game::Console::Args&) { snapshot_pending = true; });
         console.add_command("quit", "Exit the engine.", [&](const game::Console::Args&) { quit_requested = true; });
         console.add_command("exit", "Exit the engine.", [&](const game::Console::Args&) { quit_requested = true; });
         // While the cfgs run at the start are being run (below).
@@ -15837,9 +16162,10 @@ int run(const Options& given, Display& kept, Run& state) {
         console.add_cvar("sv_gravity", "800", "World gravity.");
         // draw_hud 0 draws no HUD (client.dll reads it at each of the HUD's
         // paints, 0x100f1ab1); hidehud's 4 hides it all too (CHud::IsHidden,
-        // 0x100f10d0; its other bits hide single parts, not built).
+        // 0x100f10d0), its 1 the weapon selection (the scene's); the other
+        // bits' parts were not found.
         console.add_cvar("draw_hud", "1", "Whether the HUD is drawn.");
-        console.add_cvar("hidehud", "0", "4 hides the whole HUD.");
+        console.add_cvar("hidehud", "0", "4 hides the whole HUD, 1 the weapon selection.");
         // autosave (engine.dll): the autosave, as trigger_autosave asks it.
         console.add_command("autosave", "Saves the game as the autosave.", [&](const game::Console::Args&) {
             if (session) {
@@ -16035,7 +16361,7 @@ int run(const Options& given, Display& kept, Run& state) {
         // the game reads by these names.
         for (const char* name : {"forward", "back", "moveleft", "moveright", "left", "right", "strafe", "moveup",
                                  "movedown", "jump", "duck", "speed", "use", "attack", "wpn_secondaryatk", "reload",
-                                 "feed", "mlook"}) {
+                                 "feed", "mlook", "lookup", "lookdown", "camin", "camout"}) {
             const std::string down = std::string("+") + name;
             polled_commands.insert(down);
             console.add_command(down, "", [&, down](const game::Console::Args&) {
@@ -16047,7 +16373,8 @@ int run(const Options& given, Display& kept, Run& state) {
                                 [&, down](const game::Console::Args&) { held_commands.erase(down); });
         }
         for (const char* name : {"holster", "dropitem", "lastinv", "togglecamera", "invnext", "invprev",
-                                 "vdiscipline_endall", "slot2", "slot3", "slot5", "slot6", "showhotkeys", "dlghist",
+                                 "vdiscipline_endall", "slot1", "slot2", "slot3", "slot4", "slot5", "slot6",
+                                 "toggleuiside", "cancelselect", "showhotkeys", "dlghist",
                                  "dlgscrlup", "dlgscrldn", "+chareditor", "+questlog"}) {
             polled_commands.insert(name);
             console.add_command(name, "", [&, command = std::string(name)](const game::Console::Args&) {
@@ -16159,6 +16486,11 @@ int run(const Options& given, Display& kept, Run& state) {
               std::pair{"torchlight_fast", "17"}, std::pair{"torchlight_slow", "7"}}) {
             console.add_cvar(name, value, "The light in a torch held: on, its strength (a power of 2), radii and flicker.");
         }
+        // The third-person camera's (client.dll; docs/CAMERA.md): the
+        // Unofficial Patch's keys and the Antitribu mod's scripts set them.
+        console.add_cvar("cam_idealdist", "85", "The third-person camera's distance from the eyes.");
+        console.add_cvar("cam_targetangle", "15", "The angle the third-person camera keeps between the eyes and the aim.");
+        console.add_cvar("cam_yaw", "0", "The third-person camera's turn about the player, in degrees.");
         console.add_cvar("default_clan", "player_brujah", "The template character creation starts from, with no questions answered.");
         console.add_cvar("default_gender", "1", "And its sex: 1 male, 0 female.");
         console.add_cvar("vchar_edit_histories", "0", "Character creation offers histories.");
@@ -16755,8 +17087,11 @@ int run(const Options& given, Display& kept, Run& state) {
             const platform::Input& input = held_input;
             // Escape closes a screen; otherwise it opens and closes the main
             // menu over the game (not while talking). Without game data (the
-            // test cube) it quits.
-            if (input.pressed(platform::Key::Escape)) {
+            // test cube) it quits. The game binds Escape to cancelselect
+            // (client.dll 0x101a7ac0: the selection panel closed if one is
+            // open, else togglemainmenu), which any other key bound to it
+            // does too.
+            if (input.pressed(platform::Key::Escape) || command_pressed(input, "cancelselect")) {
                 if (!main_menu) {
                     break;
                 }
@@ -16780,6 +17115,8 @@ int run(const Options& given, Display& kept, Run& state) {
                     // Dead, before the sign is clicked away: the menu's Dead
                     // form (Reload, Load Game, Main Menu), which stays open.
                     menu_open = true;
+                } else if (!menu_open && scene && scene->close_item_menu()) {
+                    // The weapon menu: closed, and nothing more.
                 } else if (session && !session->dialogue()) {
                     menu_open = !menu_open;
                 }
@@ -18370,6 +18707,17 @@ int run(const Options& given, Display& kept, Run& state) {
                 const auto number = [&](const char* name) {
                     return static_cast<float>(std::atof(console.cvar(name).value_or("0").c_str()));
                 };
+                // +camin and +camout: the arm no shorter than 30 (the
+                // original's stop), written to cam_idealdist as there.
+                if (const float pull = scene->take_camera_pull(); pull != 0.0f) {
+                    std::ostringstream arm;
+                    arm << std::max(30.0f, number("cam_idealdist") + pull);
+                    console.set_cvar("cam_idealdist", arm.str());
+                }
+                view_cvars.cam_idealdist = number("cam_idealdist");
+                view_cvars.cam_targetangle = number("cam_targetangle");
+                view_cvars.cam_yaw = number("cam_yaw");
+                view_cvars.hidehud = static_cast<int>(number("hidehud"));
                 view_cvars.feedvision = number("feedvision");
                 view_cvars.rope_shake = number("rope_shake") != 0;
                 view_cvars.fullbright = number("mat_fullbright") != 0;
@@ -19219,6 +19567,9 @@ int run(const Options& given, Display& kept, Run& state) {
                     ui_renderer->set_opacity(hud_opacity);
                     const auto [menu_items, menu_pick, menu_icon, menu_active] = scene->item_menu();
                     hud->set_item_menu(menu_items, menu_pick, menu_icon, menu_active);
+                    if (const auto side = scene->take_side_change()) {
+                        hud->flash_side(*side, hud_clock);
+                    }
                     hud->set_magazines(scene->magazines());
                     const auto [gun, gun_rounds, gun_size] = scene->readied_gun();
                     const sim::Player* holder = world.player();

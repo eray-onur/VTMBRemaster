@@ -45,6 +45,7 @@ add_library(openbl_game
     andrei.cpp
     andrei_blood.cpp
     bach.cpp
+    sheriff.cpp
     chang_brothers.cpp
     npc_walk.cpp
     choreo_scenes.cpp

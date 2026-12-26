@@ -109,6 +109,19 @@ std::string upper(std::string s) {
     return s;
 }
 
+// A melee weapon's activities are its class's table in the original, and
+// the item's anim_prefix in capitals names them in every class but the
+// Sheriff's sword: its file says sheriff_sword, its class's table
+// (vampire.dll 0x10670110, 111 rows) turns ACT_MELEE_ATTACK into
+// ACT_MELEE_ATTACK_SHERIFFSWORD, ACT_AIM into ACT_READY_SHERIFFSWORD and
+// so on, which is what his model names (docs/scripting/sheriff.md).
+std::string melee_class(std::string_view item, std::string_view anim_prefix) {
+    if (formats::iequals(item, "item_w_sheriff_sword")) {
+        return "SHERIFFSWORD";
+    }
+    return upper(std::string(anim_prefix));
+}
+
 } // namespace
 
 std::string NpcCombat::weapon_suffix(const sim::Rules& rules, std::string_view item) {
@@ -117,7 +130,7 @@ std::string NpcCombat::weapon_suffix(const sim::Rules& rules, std::string_view i
         return {};
     }
     if (sim::melee_item(def->second)) {
-        return upper(def->second.anim_prefix);
+        return melee_class(def->first, def->second.anim_prefix);
     }
     return gun_class(rules.weapon_kind(def->first), def->second.anim_prefix);
 }
@@ -444,7 +457,7 @@ std::optional<std::pair<MeleeMoves, std::string>> NpcCombat::melee_moves(std::st
     // 0x103e5b40: ACT_MELEE_ATTACK is ACT_MELEE_ATTACK_FISTS), whatever the
     // item's file says: Bloodlines Prelude's leaves it blank (Ash's).
     const std::string prefix =
-        formats::iequals(item, "item_w_zombie_fists") ? std::string("FIST") : upper(anim_prefix);
+        formats::iequals(item, "item_w_zombie_fists") ? std::string("FIST") : melee_class(item, anim_prefix);
     const std::vector<std::string> suffixes =
         prefix.empty() ? std::vector<std::string>{std::string()}
                        : std::vector<std::string>{prefix, prefix + "S", std::string()};
@@ -1692,6 +1705,11 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         if (kick_think(world, actions, foe, id, f, *e, time, dt, kick_may_look)) {
             continue;
         }
+        // A gunman's shoot-at hint, before the rest of the ranged choice
+        // (CNPC_VHuman's, 0x1038658c).
+        if (shoot_hint_think(world, actions, foe, id, f, *e, time, dt, rng, blows)) {
+            continue;
+        }
         // One with a melee weapon besides its gun turns to it when its enemy
         // comes too close (the ranged choice, 0x103865d7:
         // COND_TOO_CLOSE_FOR_RANGED, HasMeleeWeapon and CanEnterMelee,
@@ -2141,9 +2159,96 @@ bool NpcCombat::shoot_thing(sim::World& world, sim::EntityId attacker, sim::Enti
     return world.damage(thing, {points, gun->damage.bits, middle, attacker, line, lethality});
 }
 
+bool NpcCombat::shoot_hint_think(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
+                                 sim::Entity& e, float time, float dt, std::mt19937& rng,
+                                 std::vector<NpcBlow>& blows) {
+    if (!f.ranged) {
+        return false;
+    }
+    const formats::Vec3 at = e.position();
+    const formats::Vec3 eye{at[0], at[1], at[2] + 56.0f};
+    // IsValidShootAtHint (0x102961a0): the hint's own test, and for one it
+    // does not shoot at yet a clear line from its eyes to it.
+    const auto open = [&](sim::EntityId h, bool current) -> const sim::ShootAtHint* {
+        const auto* hint = dynamic_cast<const sim::ShootAtHint*>(world.entity(h));
+        if (!hint || !hint->open_to(e.targetname(), foe.feet(), current)) {
+            return nullptr;
+        }
+        if (!current) {
+            const sim::Trace line = world.trace(eye, hint->position(), {0, 0, 0}, {0, 0, 0},
+                                                sim::contents::Solid | sim::contents::Moveable | sim::contents::Monster, id);
+            if (line.fraction < 1.0f || line.start_solid) {
+                return nullptr;
+            }
+        }
+        return hint;
+    };
+    // (Checked as its conditions are gathered, 0x10293177.)
+    const sim::ShootAtHint* hint = f.shoot_hint != sim::kNoEntity ? open(f.shoot_hint, true) : nullptr;
+    // COND_NO_PRIMARY_AMMO: not while it must reload.
+    const bool loaded = !f.reload_due && f.reload.kind == Fighter::Reload::Kind::None &&
+                        !(f.fake_reload_count && *f.fake_reload_count <= 0);
+    if (!hint) {
+        f.shoot_hint = sim::kNoEntity;
+        if (!loaded || time < f.next_shoot_hint_look) {
+            return false;
+        }
+        // FindShootAtHint (0x102b6b50): the nearest within its gun's range,
+        // looked for again 2 to 2.5 s on. (All of a map's have one rating:
+        // the original's score is the distance times it.)
+        f.next_shoot_hint_look = time + std::uniform_real_distribution<float>(2.0f, 2.5f)(rng);
+        float best = f.range > 0.0f ? f.range : 1024.0f;
+        for (const char* cls : {"info_node_shoot_at", "info_node_hint"}) {
+            for (const sim::EntityId h : world.find_by_class(cls)) {
+                const sim::Entity* o = world.entity(h);
+                if (!o || o->removed()) {
+                    continue;
+                }
+                const formats::Vec3 p = o->position();
+                const float d = std::hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]);
+                if (d >= best) {
+                    continue;
+                }
+                if (const sim::ShootAtHint* found = open(h, false)) {
+                    best = d;
+                    hint = found;
+                    f.shoot_hint = h;
+                }
+            }
+        }
+        if (!hint) {
+            return false;
+        }
+        log_.push_back(name_of(e) + " shoots at " + std::string(hint->targetname()));
+    }
+    if (!loaded) {
+        return false; // Its reload first; the hint is kept.
+    }
+    // It stands, faces the hint and fires at it as it would at its enemy.
+    const formats::Vec3 p = hint->position();
+    const float want = std::atan2(p[1] - at[1], p[0] - at[0]) * kDegrees;
+    const float off = std::remainder(want - e.yaw(), 360.0f);
+    const float turn = std::clamp(off, -kTurnRate * dt, kTurnRate * dt);
+    if (turn != 0.0f) {
+        e.face(world, e.yaw() + turn);
+    }
+    f.path.clear();
+    if (!actions.loop(world, id, "ACT_IDLE_" + f.suffix, time)) {
+        actions.loop(world, id, "ACT_IDLE", time);
+    }
+    if (!f.aiming) {
+        f.aiming = true;
+        f.next_attack = std::max(f.next_attack, time + std::uniform_real_distribution<float>(0.5f, 1.0f)(rng));
+    }
+    if (time >= f.next_attack && std::abs(off) <= 10.0f) {
+        shoot(world, actions, foe, id, f, e, {"ACT_RANGE_ATTACK_" + f.suffix}, time, rng, blows, &p);
+    }
+    return true;
+}
+
 void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
                       sim::Entity& e, const std::vector<std::string>& activities, float time, std::mt19937& rng,
-                      std::vector<NpcBlow>& blows) {
+                      std::vector<NpcBlow>& blows, const formats::Vec3* aim_at) {
     const formats::Vec3 at = e.position(), target = foe.feet();
     // The player's box as before (16 across, 72 tall); an NPC's its hull.
     const formats::Vec3 box_lo = foe.player ? formats::Vec3{target[0] - 16, target[1] - 16, target[2]}
@@ -2153,7 +2258,8 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, si
                                             : formats::Vec3{target[0] + foe.maxs()[0], target[1] + foe.maxs()[1],
                                                             target[2] + foe.maxs()[2]};
     const sim::EntityId victim = foe.player ? sim::kNoEntity : foe.id();
-    const float distance = std::hypot(target[0] - at[0], target[1] - at[1]);
+    const formats::Vec3 chest = aim_at ? *aim_at : formats::Vec3{target[0], target[1], target[2] + 40.0f};
+    const float distance = std::hypot(chest[0] - at[0], chest[1] - at[1]);
     actions.play(world, id, activities, time, std::nullopt, false);
     sim::play_item_sound(world, e.value("additionalequipment"), "attack_npc", id);
     shooters_.push_back(id);
@@ -2165,10 +2271,9 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, si
     }
     const float pause = std::uniform_real_distribution<float>(f.npc_rate_min, f.npc_rate_max)(rng);
     f.next_attack = time + npc_shot_pause(f.attack_rate, pause, distance, f.npc_rate_range);
-    // The shot: at the player's chest, each of its Ammo_Fired pellets off
-    // by up to half the spread.
+    // The shot: at the player's chest (or the point given), each of its
+    // Ammo_Fired pellets off by up to half the spread.
     const formats::Vec3 muzzle{at[0], at[1], at[2] + 56.0f};
-    const formats::Vec3 chest{target[0], target[1], target[2] + 40.0f};
     formats::Vec3 aim{chest[0] - muzzle[0], chest[1] - muzzle[1], chest[2] - muzzle[2]};
     const float len = std::max(std::sqrt(aim[0] * aim[0] + aim[1] * aim[1] + aim[2] * aim[2]), 1e-3f);
     aim = {aim[0] / len, aim[1] / len, aim[2] / len};

@@ -266,7 +266,31 @@ It is a crush's damage (`DMG_CRUSH`) from the striker, so it pushes as well. Cod
 - **Tethers:** a body hanging from the world through two links or more is kept, after the passes, no further from the world's point than the rigid links above it reach (moving it alone; the force counts on each link). `la_dane_1`'s ten-ton cargo hangs from the crane by a 20 kg hook: the passes alone moved the hook nearly all the way each time, and the cargo sagged 220 units while the hook flailed.
 - **Overlaps:** a body a constraint holds is not eased out of what it overlaps ([OpenBL's solver](#openbls-solver)); it stays where the constraint holds it. `sp_soc_2`'s `shutter11` is hinged half a unit into its window frame: eased out each substep and pulled back by its hinge, it never came to rest.
 
-Not built: `hingefriction` (3 hinges set it), `phys_thruster` (3), `phys_animlink` as a map entity (1), `phys_constraintsystem`. The animlink Ming Xiao makes for a prop she carries is `PhysicsProps::link`, and the collisions she ignores with it are `ignore_collisions` ([ming_xiao.md](ming_xiao.md#her-throws)).
+Not built: `hingefriction` (3 hinges set it), `phys_animlink` as a map entity (1), `phys_constraintsystem`. The animlink Ming Xiao makes for a prop she carries is `PhysicsProps::link`, and the collisions she ignores with it are `ignore_collisions` ([ming_xiao.md](ming_xiao.md#her-throws)).
+
+## Thrusters
+
+`phys_thruster` (`CPhysThruster`, on `CPhysForce`; 3 in the maps) pushes the object its `attach1` names, as a rocket fixed to it would. `sp_soc_3`'s two (`cageimpact_1`) sway the cave's hanging cages `cage1` and `cage2`: a `logic_timer` says `Activate` every 4 seconds, each push lasts 2, and the cages hang 312 units under their ball sockets, a swing of about 4 seconds, so the pushes add up. `sm_warehouse_1`'s one is only ever killed.
+
+**From the original** (`vampire.dll`):
+- **Keys:** `attach1` the object, `force` the push, `forcetime` how many seconds a push lasts (0: until told to stop), `angles` its direction.
+- **Inputs:** `Activate` (`0x10027850`) turns the push on (`ForceOn`, `0x100278e0`): nothing if it is on already; with a `forcetime` it thinks `ForceOff` that many seconds later. `Deactivate` turns it off (`0x10027a70`). `scale` (`0x10027890`) turns it on if it is off and multiplies the push.
+- **The push** (`SetupForces`, `0x10027de0`): the forward direction of its angles times `force`, kept as the object carries it (the thruster turns with the object).
+
+| Spawnflag | Meaning |
+|---|---|
+| 1 | on as the map starts |
+| 2 | pushes the object (without it, no push along a line) |
+| 4 | turns the object (without it, no turning) |
+| 8 | the push is along the object's own axes |
+| 16 | `force` is times the object's mass: an acceleration |
+| 32 | applied at the object's origin, not at the thruster's place |
+
+**OpenBL** (`PhysThruster`, [props.cpp](../../src/sim/props.cpp)): an impulse on the object every 0.015 s while it is on (`PhysicsProps::push`): at the thruster's place on the object with flags 2 and 4, at the mass centre with 2 alone, as a couple with 4 alone. A push under way is saved and goes on after a load.
+
+*OpenBL's:* a body a thruster pushes loses a quarter of its speed and spin a second while a constraint holds it, not the 6 of other hanging things ([Constraints](#constraints)), and sleeps only after 2.5 seconds in place: under 6 the cage crept half a unit and back. The cages sway about 4 units each way; by its own damping of 0.1 a second (Source's default for an object without a `.phy`) the original's would sway about twice as far, not measured in the game. The lighter drag is not given to every hanging thing: a hook struck under it swung for 25 seconds and was then thrown about by the solver.
+
+Tests: `tests/test_physics.cpp` ("the Society's cave cages swing under their thrusters").
 
 ## Characters
 

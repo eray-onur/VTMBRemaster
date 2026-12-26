@@ -9,6 +9,7 @@
 #include "openbl/sim/entity.hpp"
 #include "openbl/sim/follower.hpp"
 #include "openbl/sim/bach.hpp"
+#include "openbl/sim/sheriff.hpp"
 #include "openbl/sim/ming_xiao.hpp"
 #include "openbl/sim/patrol.hpp"
 
@@ -133,6 +134,14 @@ public:
     void make_not_oblivious(World& world, bool by_task = true);
     bool oblivious() const { return oblivious_ > 0; }
 
+    // ONE_HIT_KILL (the troika's NPC flag 0x40000000): a blow of any damage
+    // that leaves it alive is its death (CAI_BaseNPCTroika::
+    // OnTakeDamage_Alive, vampire.dll 0x102bee93; World::hurt_npc). The
+    // knockout sets it while the NPC lies there (TASK_KNOCKOUT, 0x102a3339;
+    // game::DisciplineVictims). Not saved: what sets it is not either.
+    bool one_hit_kill() const { return one_hit_kill_; }
+    void set_one_hit_kill(bool on) { one_hit_kill_ = on; }
+
     // What a map has its eyes on (LookAtEntityEye, LookAtEntityCenter,
     // LookAtEntityOrigin, LookAtEntityDefault; docs/ANIMATION.md#eyes): the
     // entity, and 1 for its eyes, 3 for its origin, 0 for none (its own
@@ -235,6 +244,13 @@ public:
     // with him. game::Bach changes it, on the simulation thread.
     BachState* bach() { return bach_ ? &*bach_ : nullptr; }
     const BachState* bach() const { return bach_ ? &*bach_ : nullptr; }
+    // The Sheriff's fight (npc_VSheriffMan, then npc_VManBat;
+    // docs/scripting/sheriff.md): their fields, saved with them.
+    // game::Sheriff and game::ManBat change them, on the simulation thread.
+    SheriffState* sheriff() { return sheriff_ ? &*sheriff_ : nullptr; }
+    const SheriffState* sheriff() const { return sheriff_ ? &*sheriff_ : nullptr; }
+    ManBatState* manbat() { return manbat_ ? &*manbat_ : nullptr; }
+    const ManBatState* manbat() const { return manbat_ ? &*manbat_ : nullptr; }
 
     // A trigger_small_hull's touch starting and ending
     // (docs/scripting/andrei_blood.md#the-pipes). A runner
@@ -305,6 +321,7 @@ private:
     ScriptState script_state_ = ScriptState::None;
     std::uint32_t script_epoch_ = 0;
     int oblivious_ = 0;
+    bool one_hit_kill_ = false;
     EntityId look_at_ = kNoEntity;
     int look_at_mode_ = 0;
     std::vector<std::string> sold_goods_;
@@ -330,6 +347,8 @@ private:
     std::optional<Croucher> croucher_; // A ghoul croucher's; none for every other class.
     std::optional<MingXiaoState> ming_; // npc_VMingXiao's; none for every other class.
     std::optional<BachState> bach_;     // npc_VBach's.
+    std::optional<SheriffState> sheriff_; // npc_VSheriffMan's.
+    std::optional<ManBatState> manbat_;   // npc_VManBat's.
     std::optional<MingXiaoTentacleState> ming_tentacle_; // npc_VMingXiaoTentacle's.
 };
 
@@ -364,6 +383,20 @@ bool hengeyokai_class(std::string_view classname);
 bool tzimisce_headclaw_class(std::string_view classname);
 // npc_VGhoulCroucher: the Malkavian mansion's ghouls (la_malkavian_2 to _4).
 bool ghoul_croucher_class(std::string_view classname);
+
+// What the console's picker commands act on (FindPickerEntity, vampire.dll
+// 0x10172710): what a line from `eye` along `forward` meets within 16384
+// units (FindEntityForward, 0x10172410: solid, windows, grates, moving
+// things and NPCs); failing that the entity most nearly straight ahead,
+// within the cone of cosine 0.95 (FindEntityNearestFacing). kNoEntity: none.
+// *OpenBL's:* the second looks only among the entities shown that have a model.
+EntityId picker_entity(World& world, const formats::Vec3& eye, const formats::Vec3& forward, EntityId ignore);
+// npc_freeze's toggle (CAI_BaseNPC::ToggleFreeze, 0x1027c1f0): frozen, an
+// NPC neither thinks nor moves and its animation stands still (its
+// playback rate 0, which scripts read as `npc.playbackrate`); toggled
+// again, it goes on. False for what is no NPC.
+bool npc_toggle_freeze(World& world, EntityId id);
+bool npc_frozen(const Entity& e);
 
 // The ghoul crouchers' share of World::advance, once its squads have merged
 // their reports: each croucher in the order of the ids (its think every

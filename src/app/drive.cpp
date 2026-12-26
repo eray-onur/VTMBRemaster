@@ -245,7 +245,10 @@ void Drive::update(float dt, game::Session* session, Camera& camera, platform::I
             return fail("no such entity");
         }
         const sim::Entity* e = world.entity(found.front());
-        const formats::Vec3 p = e->use_point(), o = e->position();
+        // Where it is now: its use point is its map place's (an NPC that has
+        // walked, the bat in flight), carried with it.
+        const formats::Vec3 o = e->position(), was = e->origin(), u = e->use_point();
+        const formats::Vec3 p{u[0] + o[0] - was[0], u[1] + o[1] - was[1], u[2] + o[2] - was[2]};
         if (s.verb == "talk") {
             if (talking_ && !first) {
                 return next();

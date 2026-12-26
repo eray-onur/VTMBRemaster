@@ -43,6 +43,8 @@ Any damage from a `point_explosion` (`0x103801d0`) freezes him. The market's eig
 
 NPCs hate one another where `SetRelationship` names another NPC ([reactions.md](reactions.md#relationships)): she fights beside the player, and he fights whichever of the two is nearer.
 
+**She shoots the tanks.** Each coolant tank has a hint before it for her alone (`info_node_shoot_at`, `Coolant_Target1` to `8`), shown while an NPC stands in the tank's trigger. With her crossbow out (she starts with the katana and changes as any NPC with two weapons, [melee.md](melee.md#the-second-weapon)) and a shown hint within its reach and in her sight, she turns from him and shoots the tank: one bolt breaks it (20 points against its health of 10), and its cold freezes him if he is still by it ([melee.md](melee.md#shooting-at-a-hint)). Until 2026-12-25 OpenBL's Yukie never did.
+
 ## A mod's
 
 An NPC of the class whose model has the monster's pickup (`ACT_PICKUP_LIGHT`) from the start is the monster at once: Bloodlines Prelude I's beast on the oil rig ([MODS.md](../MODS.md#bloodlines-prelude-i)). Never having changed, it keeps the human hull and its steps do not shake the ground, as in the original. It fights once it sees the player, as any hater does, where Zygaena, fresh from his change, is on the player at once: the beast of the vision under Prelude II's church waits below, and knows nothing of the player upstairs.

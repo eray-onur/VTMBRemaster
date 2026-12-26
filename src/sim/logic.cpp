@@ -51,6 +51,29 @@ public:
 };
 
 // logic_relay: Trigger fires OnTrigger, unless disabled. Spawnflag 1: only once.
+// ai_changetarget (CAI_ChangeTarget; Activate, vampire.dll 0x101c99c0): each
+// entity its `target` names gets `m_iszNewTarget` for its own `target`, and
+// an NPC among them forgets the goal it had. The original reads an NPC's
+// target once, as it is made ready (ReadyNPC, 0x10273b9c), so nothing more
+// follows there; nor here.
+class AiChangeTarget final : public Entity {
+public:
+    using Entity::Entity;
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        if (!iequals(name, "Activate")) {
+            return Entity::input(world, name, parameter, activator, caller);
+        }
+        const std::string to(value("m_iszNewTarget"));
+        for (const EntityId id : world.find(value("target"))) {
+            if (Entity* e = world.entity(id)) {
+                e->set_value("target", to);
+            }
+        }
+        return true;
+    }
+};
+
 class LogicRelay final : public Entity {
 public:
     LogicRelay(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)), enabled_(number("StartDisabled") == 0) {}
@@ -1676,6 +1699,7 @@ void add_logic_classes(EntityClasses& classes) {
     classes["events_world"] = make<EventsWorld>();
     classes["logic_auto"] = make<LogicAuto>();
     classes["logic_relay"] = make<LogicRelay>();
+    classes["ai_changetarget"] = make<AiChangeTarget>();
     classes["logic_timer"] = make<LogicTimer>();
     classes["logic_case"] = make<LogicCase>();
     classes["logic_case_toggle"] = make<LogicCaseToggle>();

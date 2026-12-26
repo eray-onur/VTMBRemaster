@@ -55,8 +55,9 @@ public:
     enum class Cue { Flee, Fear };
     std::vector<std::pair<sim::EntityId, Cue>> take_cues() { return std::exchange(cues_, {}); }
     // What an investigation is after: the player's act in a zone (as before);
-    // a noise, a step towards it (two seconds' walk) or all the way.
-    enum class Errand { Zone, Step, Sound };
+    // a noise, a step towards it (two seconds' walk) or all the way; an
+    // unknown seen far off (the player), to where it stands.
+    enum class Errand { Zone, Step, Sound, Sight };
     // The original's m_eAlertLevel: idle (0) to heightened (3), raised by
     // each noise looked into, never lowered until the map is left.
     static constexpr int kHeightened = 3;
@@ -137,6 +138,13 @@ private:
         bool said = false;
         float best_distance = 0;                  // The nearest it has got to its goal, and when.
         float moved_at = 0;
+        // An unknown seen (the player far off, Awareness::unknown).
+        bool unknown = false;         // It has one now: seen within the last second and a half.
+        bool unknown_known = false;   // Its last unknown was the player: OnUnknownVisionPlayer has fired.
+        int unknown_repeats = 0;      // Times it has seen that one anew (m_iSeeUnknownRepeatSightings).
+        bool unknown_ignored = false; // It lets this sighting be (IGNORE_UNKNOWN) ...
+        bool unknown_shrugged = false; // ... and has had its look at it (FINISHED_IGNORE_UNKNOWN).
+        float unknown_run_at = 0;     // m_flSeeUnknownRunTimer: an ignored one walking up is looked into from then.
     };
     // Moves `e` towards `goal` along the graph at its `activity`'s speed;
     // true once within `reach`.
@@ -147,6 +155,9 @@ private:
     bool vanish_unseen(sim::World& world, const sim::Player& player, sim::Entity& e);
     // The noises heard this update: what each NPC does about them.
     void hear(sim::World& world, NpcActions& actions, NpcCombat& combat, float time, std::mt19937& rng);
+    // The player seen far off as an unknown: what each NPC does about it.
+    void see_unknowns(sim::World& world, NpcActions& actions, NpcCombat& combat, const sim::Player& player, float time,
+                      std::mt19937& rng);
     // Looking about where it stands: the alert fidget if its model has it,
     // else its idle, turning now and then.
     void look_about(sim::World& world, NpcActions& actions, sim::Entity& e, Npc& n, std::string_view fidget,

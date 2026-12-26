@@ -4,6 +4,8 @@
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_patrols.hpp"
 #include "openbl/game/npc_places.hpp"
+#include "openbl/game/npc_walk.hpp"
+#include "openbl/sim/cover_hint.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/interesting_place.hpp"
 #include "openbl/sim/npc.hpp"
@@ -649,4 +651,163 @@ TEST_CASE("Interesting places integration: struck at a place with no death of it
     m.run(0.1f);
     CHECK(sim::dead(*c));
     CHECK(m.places.stage(jack) != game::NpcPlaces::Stage::Dying);
+}
+
+TEST_CASE("Crossings integration: a walker waits at a crossing the map has told DontWalk, facing across, and "
+          "crosses when told Walk; the last told of a crossing's two ends holds, and a save keeps it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/hw_hub_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    world.spawn_player();
+    world.advance(0.1);
+    const auto graph = game::NavGraph::load(fs, "hw_hub_1");
+    REQUIRE(graph);
+    const std::vector<sim::EntityId> nodes = world.find_by_class("info_node_crosswalk");
+    REQUIRE(nodes.size() == 6);
+    const auto node = [&](sim::EntityId id) { return dynamic_cast<const sim::Crosswalk*>(world.entity(id)); };
+    for (const sim::EntityId id : nodes) {
+        REQUIRE(node(id));
+        CHECK(node(id)->told() == 0);
+    }
+    // Nothing told: every crossing is walked.
+    CHECK_FALSE(sim::crossing_shut(*node(nodes[0]), *node(nodes[1])));
+    // A walker of the map, and a crossing: two crosswalk nodes it can walk
+    // straight between, and a node beyond that is not in a straight line
+    // from the first (else it would walk straight there, by no node).
+    sim::EntityId walker = sim::kNoEntity;
+    for (const sim::EntityId id : world.find_by_class("npc_VPedestrian")) {
+        const sim::Entity* e = world.entity(id);
+        if (walker == sim::kNoEntity && e && !e->hidden() && !e->removed()) {
+            walker = id;
+        }
+    }
+    REQUIRE(walker != sim::kNoEntity);
+    sim::EntityId a = sim::kNoEntity, b = sim::kNoEntity;
+    formats::Vec3 beyond{};
+    for (const sim::EntityId x : nodes) {
+        for (const sim::EntityId y : nodes) {
+            if (a != sim::kNoEntity || x == y) {
+                continue;
+            }
+            const formats::Vec3 from = world.entity(x)->position(), to = world.entity(y)->position();
+            if (!game::NavGraph::clear(world, walker, from, to)) {
+                continue;
+            }
+            for (const formats::Vec3& n : graph->nodes()) {
+                if (std::hypot(n[0] - to[0], n[1] - to[1]) > 64.0f && game::NavGraph::clear(world, walker, to, n) &&
+                    !game::NavGraph::clear(world, walker, from, n)) {
+                    a = x;
+                    b = y;
+                    beyond = n;
+                    break;
+                }
+            }
+        }
+    }
+    REQUIRE(a != sim::kNoEntity);
+    const formats::Vec3 pa = world.entity(a)->position(), pb = world.entity(b)->position();
+    CHECK(sim::crosswalk_at(world, nodes, pa) == node(a));
+    CHECK(sim::crosswalk_at(world, nodes, {pa[0] + 40.0f, pa[1], pa[2]}) == nullptr);
+
+    // The inputs: DontWalk at one end shuts the crossing, Walk at the other opens it (the later telling).
+    world.fire_input(a, "DontWalk", "", sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.01);
+    CHECK(node(a)->dont_walk());
+    CHECK(sim::crossing_shut(*node(a), *node(b)));
+    world.fire_input(b, "Walk", "", sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.01);
+    CHECK_FALSE(sim::crossing_shut(*node(a), *node(b)));
+    CHECK(node(b)->told() > node(a)->told());
+    world.fire_input(b, "DontWalk", "", sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.01);
+    CHECK(sim::crossing_shut(*node(a), *node(b)));
+    // A save keeps what they were told.
+    {
+        formats::KvNode saved;
+        saved.is_block = true;
+        world.save_state(saved);
+        sim::World again(bsp);
+        again.set_rules(&rules);
+        again.start();
+        again.load_state(saved);
+        const auto* a2 = dynamic_cast<const sim::Crosswalk*>(again.entity(a));
+        const auto* b2 = dynamic_cast<const sim::Crosswalk*>(again.entity(b));
+        REQUIRE(a2);
+        REQUIRE(b2);
+        CHECK(a2->told() == node(a)->told());
+        CHECK(b2->dont_walk());
+        CHECK(sim::crossing_shut(*a2, *b2));
+    }
+
+    // The walker at the near end, its way over the crossing and on: it stands and turns to the far end.
+    sim::Entity& e = *world.entity(walker);
+    e.place(world, pa, 0.0f);
+    world.advance(0.1);
+    game::NpcActions actions(fs);
+    game::NpcWalk walk;
+    walk.path = {pa, pb, beyond};
+    walk.planned_for = beyond;
+    walk.crosswalks = &nodes;
+    float t = 0;
+    const auto step = [&](float seconds) {
+        std::optional<bool> last = false;
+        for (int i = 0; i < static_cast<int>(seconds * 60) && last && !*last; ++i) {
+            t += 1.0f / 60.0f;
+            world.advance(1.0 / 60.0);
+            last = game::npc_walk_to(world, actions, &*graph, e, walk, beyond, "ACT_WALK", 4.0f, t, 1.0f / 60.0f);
+            actions.update(world, t);
+        }
+        return last;
+    };
+    const auto away = [&](const formats::Vec3& p) {
+        const formats::Vec3 at = e.position();
+        return std::hypot(at[0] - p[0], at[1] - p[1]);
+    };
+    REQUIRE(step(3.0f) == std::optional<bool>(false));
+    CHECK(walk.waiting);
+    CHECK(away(pa) < 16.0f);
+    const float across = std::atan2(pb[1] - e.position()[1], pb[0] - e.position()[0]) * 57.29578f;
+    CHECK(std::abs(std::remainder(e.yaw() - across, 360.0f)) < 1.0f);
+    CHECK_FALSE(actions.playing(walker)); // Standing, not walking on the spot.
+    // Told Walk, it crosses: no more waiting, and past the far end to the node beyond.
+    world.fire_input(a, "Walk", "", sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.01);
+    const float crossing = std::hypot(pb[0] - pa[0], pb[1] - pa[1]);
+    bool waited = false, came = false;
+    for (int i = 0; i < 60 * 60 && !came; ++i) {
+        const auto there = step(1.0f / 60.0f);
+        REQUIRE(there);
+        waited = waited || walk.waiting;
+        came = *there;
+    }
+    CHECK_FALSE(waited);
+    CHECK(came);
+    CHECK(away(beyond) < 24.0f);
+    CHECK(crossing > 32.0f);
+    // One with no crosswalks given (anyone not on its way to a place) does not wait.
+    world.fire_input(a, "DontWalk", "", sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.01);
+    e.place(world, pa, 0.0f);
+    world.advance(0.1);
+    game::NpcWalk other;
+    other.path = {pa, pb, beyond};
+    other.planned_for = beyond;
+    t += 1.0f;
+    for (int i = 0; i < 120; ++i) {
+        t += 1.0f / 60.0f;
+        world.advance(1.0 / 60.0);
+        REQUIRE(game::npc_walk_to(world, actions, &*graph, e, other, beyond, "ACT_WALK", 4.0f, t, 1.0f / 60.0f));
+        actions.update(world, t);
+    }
+    CHECK_FALSE(other.waiting);
+    CHECK(away(pa) > 32.0f);
 }

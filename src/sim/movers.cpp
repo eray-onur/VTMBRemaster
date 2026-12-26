@@ -238,6 +238,10 @@ public:
         if (!(spawnflags() & kUseOpens) || locked_for(world, activator)) {
             return false;
         }
+        // Not for an NPC told AllowOpenDoors 0 (0x1027f550).
+        if (const Entity* who = world.entity(activator); who && who->value("allow_open_doors") == "0") {
+            return false;
+        }
         if (target_ < 0.5) {
             move(world, 1.0, activator);
         }

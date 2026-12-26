@@ -71,6 +71,59 @@ std::vector<Vec3> rope_rest_nodes(const Vec3& a, const Vec3& b, float slack, int
     return nodes;
 }
 
+void RopeChain::step(float seconds, const Vec3& a, const Vec3& b, bool free_a, bool free_b) {
+    const std::size_t count = nodes.size();
+    if (count < 2 || previous.size() != count) {
+        return;
+    }
+    constexpr float kStep = 1.0f / 60.0f;
+    constexpr float kGravity = 800.0f; // The game's sv_gravity.
+    constexpr float kKept = 0.98f;     // Of its speed, each step.
+    constexpr int kPasses = 8;
+    carry += seconds;
+    for (int steps = 0; carry >= kStep && steps < 8; ++steps) {
+        carry -= kStep;
+        for (std::size_t i = 0; i < count; ++i) {
+            if ((i == 0 && !free_a) || (i + 1 == count && !free_b)) {
+                previous[i] = nodes[i];
+                nodes[i] = i == 0 ? a : b;
+                continue;
+            }
+            Vec3 next{};
+            for (int k = 0; k < 3; ++k) {
+                next[k] = nodes[i][k] + (nodes[i][k] - previous[i][k]) * kKept;
+            }
+            next[2] -= kGravity * kStep * kStep;
+            previous[i] = nodes[i];
+            nodes[i] = next;
+        }
+        for (int pass = 0; pass < kPasses; ++pass) {
+            for (std::size_t i = 0; i + 1 < count; ++i) {
+                Vec3& p = nodes[i];
+                Vec3& q = nodes[i + 1];
+                const float d = distance(p, q);
+                if (d < 1e-6f) {
+                    continue;
+                }
+                const float error = (d - link) / d;
+                const float wp = i == 0 && !free_a ? 0.0f : 1.0f;
+                const float wq = i + 2 == count && !free_b ? 0.0f : 1.0f;
+                if (wp + wq == 0.0f) {
+                    continue;
+                }
+                for (int k = 0; k < 3; ++k) {
+                    const float delta = (q[k] - p[k]) * error / (wp + wq);
+                    p[k] += delta * wp;
+                    q[k] -= delta * wq;
+                }
+            }
+        }
+    }
+    if (carry > kStep) {
+        carry = 0; // A long frame: what it could not step is dropped.
+    }
+}
+
 std::vector<Vec3> rope_curve(const std::vector<Vec3>& nodes, int steps) {
     if (nodes.size() < 2 || steps < 1) {
         return nodes;

@@ -1,6 +1,7 @@
 #include "openbl/game/npc_walk.hpp"
 
 #include "openbl/game/npc_combat.hpp"
+#include "openbl/sim/cover_hint.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -138,8 +139,27 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
             w.next_plan = time + 1.0f;
             w.planned_for = goal;
         }
-        while (w.path.size() > 1 && (std::hypot(w.path[0][0] - at[0], w.path[0][1] - at[1]) < 16.0f ||
-                                     (look && NavGraph::clear(world, e.id(), at, w.path[1])))) {
+        w.waiting = false;
+        while (w.path.size() > 1) {
+            const bool reached = std::hypot(w.path[0][0] - at[0], w.path[0][1] - at[1]) < 16.0f;
+            // A crossing next on its way (two crosswalk nodes one after the
+            // other): it goes by its near end, and stands there facing
+            // across while the map says DontWalk (the original's check as
+            // it comes to a node, 0x102a0bc0, and
+            // SCHED_TROIKA_WAIT_AT_CROSSWALK).
+            const sim::Crosswalk* near_end = w.crosswalks ? sim::crosswalk_at(world, *w.crosswalks, w.path[0]) : nullptr;
+            const sim::Crosswalk* far_end = near_end ? sim::crosswalk_at(world, *w.crosswalks, w.path[1]) : nullptr;
+            if (reached && far_end && sim::crossing_shut(*near_end, *far_end)) {
+                actions.stop(world, e.id());
+                npc_turn_to(world, e, std::atan2(w.path[1][1] - at[1], w.path[1][0] - at[0]) * kDegrees, dt, w.turn_rate);
+                w.waiting = true;
+                w.next = w.path[0];
+                w.blocked = 0;
+                return false;
+            }
+            if (!reached && !(look && !far_end && NavGraph::clear(world, e.id(), at, w.path[1]))) {
+                break;
+            }
             w.path.erase(w.path.begin());
         }
         if (w.path.empty()) {

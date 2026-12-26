@@ -72,6 +72,10 @@ Code: `game::NpcPatrols` rolls and hands the stop to `game::NpcPlaces::stop_at`.
 
 - *OpenBL's:* a stop cut short by a fight fires the place's `OnNPCLeft` and the NPC's `OnInterestingPlaceLeft`, so they pair with the arrival. The original's interrupted task was not followed that far.
 
+## `ai_changetarget`
+
+`Activate` gives each entity its `target` key names the `target` of its `m_iszNewTarget`, and an NPC among them forgets the goal entity it had (`CAI_ChangeTarget::InputActivate`, `vampire.dll` `0x101c99c0`). An NPC reads its `target` once, as it is made ready (`0x10273b9c`), so on an NPC already standing nothing follows, in the original either. The only use read is the Unofficial Patch's `la_bradbury_1`, which gives Evelyn and Mabellene `!player` beside the `SetRelationship` that makes them hostile. OpenBL sets the key (`AiChangeTarget`, `src/sim/logic.cpp`; test "ai_changetarget" in `tests/test_sim.cpp`).
+
 ## Not built
 
 - Ten patrols are broken in the shipped maps and stay so. Among them `la_malkavian_3`'s `malk3_MapLoad`, which names a ghoul that does not exist (the Python error OpenBL prints is the original's too).

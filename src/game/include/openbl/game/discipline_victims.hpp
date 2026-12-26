@@ -113,6 +113,9 @@ private:
         std::string then;   // After::Then: the OnEnd's schedule, a chain of its own.
         bool explode = false; // After::Die by bursting (Blood Boil).
         bool timed = false;   // The way in ends at `until` alone, not when nothing plays.
+        float lasts = -1;     // The loop's own length, from when it begins (the knockout's); under 0 none.
+        float loop_until = -1; // When such a loop ends.
+        bool knockout = false; // ONE_HIT_KILL while the chain is on (TASK_KNOCKOUT to TASK_UNKNOCKOUT).
         bool burns = false;   // Pestilence's: burnt away and disarmed as the way in ends.
         float copy_fade = 0;  // Its creatures' fade before the way out (seconds; 0 none).
     };
@@ -130,6 +133,8 @@ private:
     // Made oblivious by its chain's schedule (sim::Npc::make_oblivious),
     // until that is over or on to the disoriented end (update).
     std::set<sim::EntityId> chain_held_;
+    // Knocked out: sim::Npc::one_hit_kill set, until the chain is gone.
+    std::set<sim::EntityId> knocked_out_;
     // Made oblivious by a knockback, until its recoil or flinch has played
     // or this time has come.
     std::map<sim::EntityId, float> knocked_;

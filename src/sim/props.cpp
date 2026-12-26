@@ -370,6 +370,15 @@ public:
             wait_for_fade();
             return true;
         }
+        // SetDebris, CBreakableProp's (0x1018f920): its collision group
+        // debris (1) for a number that is not 0, else none (0): the player
+        // and NPCs pass through debris.
+        if (iequals(name, "SetDebris")) {
+            const bool debris = std::atoi(std::string(parameter).c_str()) != 0;
+            set_value("debris", debris ? "1" : "0");
+            world.physics().set_debris_entity(id(), debris);
+            return true;
+        }
         if (!iequals(name, "SetAnimation")) {
             return false;
         }
@@ -456,6 +465,7 @@ public:
         }
         breaking_ = in.find("breaker") != nullptr;
         breaker_ = breaking_ ? static_cast<EntityId>(formats::number_of(in, "breaker")) : kNoEntity;
+        world.physics().set_debris_entity(id(), value("debris") == "1"); // (SetDebris.)
         fade_.reset();
         if (in.find("fade_start")) {
             fade_ = Fade{formats::number_of(in, "fade_start"), formats::number_of(in, "fade_seconds", 1.0)};
@@ -1395,6 +1405,170 @@ private:
 // line goes on far (56,756 units), no falloff; spawnflag 8 (with a
 // direction entity): no line, that entity pushed at its middle, back
 // along the direction, as the code has it.
+// phys_thruster (CPhysThruster over CPhysForce; docs/scripting/physics.md#thrusters):
+// a steady push on the physics object "attach1" names, along the thruster's
+// angles, at the thruster's place on the object. Activate (ForceOn,
+// 0x100278e0) starts it, unless it is on already, and "forcetime" seconds
+// later it stops by itself (0: it stays on); Deactivate (ForceOff,
+// 0x10027a70) stops it; scale multiplies it, starting it if it is off.
+// The push (SetupForces, 0x10027de0) is "force" along the angles, times the
+// object's mass with spawnflag 16; spawnflag 2 gives its push on the mass
+// centre and 4 its turn about it; with 32 it acts at the object's own
+// origin. Spawnflag 1 starts it on.
+class PhysThruster final : public Entity {
+public:
+    using Entity::Entity;
+
+    void activate(World& world) override {
+        Entity::activate(world);
+        if (spawnflags() & 1) {
+            // On from the start: at its first think, once the objects have their bodies.
+            starting_ = true;
+            set_next_think(world.time());
+        }
+    }
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        if (iequals(name, "Activate")) {
+            force_on(world);
+        } else if (iequals(name, "Deactivate")) {
+            force_off();
+        } else if (iequals(name, "scale")) {
+            if (!on_) {
+                force_on(world);
+            }
+            scale_ = static_cast<float>(std::atof(std::string(parameter).c_str()));
+        } else {
+            return Entity::input(world, name, parameter, activator, caller);
+        }
+        return true;
+    }
+    void think(World& world) override {
+        if (starting_) {
+            starting_ = false;
+            force_on(world);
+            return;
+        }
+        if (!on_) {
+            return;
+        }
+        const double now = world.time();
+        if (off_at_ >= 0 && now >= off_at_) {
+            push(world, static_cast<float>(off_at_ - last_));
+            force_off();
+            return;
+        }
+        push(world, static_cast<float>(now - last_));
+        last_ = now;
+        set_next_think(now + kTick);
+    }
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        if (on_) {
+            formats::add_number(out, "on_since", last_);
+            formats::add_number(out, "off_at", off_at_);
+            formats::add_number(out, "scale", scale_);
+            formats::add_number(out, "object", object_);
+            char text[128];
+            std::snprintf(text, sizeof(text), "%.9g %.9g %.9g %.9g %.9g %.9g", force_[0], force_[1], force_[2], at_[0],
+                          at_[1], at_[2]);
+            formats::add_value(out, "push", text);
+        }
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        on_ = false;
+        if (const std::string_view text = formats::value_of(in, "push"); !text.empty()) {
+            on_ = true;
+            last_ = formats::number_of(in, "on_since", 0.0);
+            off_at_ = formats::number_of(in, "off_at", -1.0);
+            scale_ = static_cast<float>(formats::number_of(in, "scale", 1.0));
+            object_ = static_cast<EntityId>(formats::number_of(in, "object", kNoEntity));
+            std::sscanf(std::string(text).c_str(), "%f %f %f %f %f %f", &force_[0], &force_[1], &force_[2], &at_[0],
+                        &at_[1], &at_[2]);
+        }
+    }
+    bool on() const { return on_; }
+
+private:
+    using Vec3 = formats::Vec3;
+    static Vec3 turned(const PhysicsProps::Quat& q, const Vec3& v) {
+        const Vec3 u{q[0], q[1], q[2]};
+        const Vec3 t{2 * (u[1] * v[2] - u[2] * v[1]), 2 * (u[2] * v[0] - u[0] * v[2]), 2 * (u[0] * v[1] - u[1] * v[0])};
+        return {v[0] + q[3] * t[0] + (u[1] * t[2] - u[2] * t[1]), v[1] + q[3] * t[1] + (u[2] * t[0] - u[0] * t[2]),
+                v[2] + q[3] * t[2] + (u[0] * t[1] - u[1] * t[0])};
+    }
+    void force_on(World& world) {
+        if (on_) {
+            return;
+        }
+        const auto found = world.find_by_name(value("attach1"));
+        const PhysicsProps::Body* body = found.empty() ? nullptr : world.physics().body(found.front());
+        if (!body) {
+            return; // (No physics object: ActivateForce makes nothing.)
+        }
+        object_ = found.front();
+        Vec3 angles{};
+        std::sscanf(std::string(value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
+        const float pitch = angles[0] * 0.017453292f, yaw = angles[1] * 0.017453292f;
+        float size = number("force", 0.0f);
+        if (spawnflags() & 16) {
+            size *= body->mass; // It is an acceleration.
+        }
+        const Vec3 push{std::cos(pitch) * std::cos(yaw) * size, std::cos(pitch) * std::sin(yaw) * size,
+                        -std::sin(pitch) * size};
+        // Kept as the object carries them: the thruster turns with it.
+        const PhysicsProps::Quat back{-body->q[0], -body->q[1], -body->q[2], body->q[3]};
+        force_ = turned(back, push);
+        const Vec3 p = position();
+        // Spawnflag 32: at the object's own origin (its place less its mass centre's part).
+        at_ = spawnflags() & 32 ? Vec3{-body->com[0], -body->com[1], -body->com[2]}
+                                : turned(back, {p[0] - body->x[0], p[1] - body->x[1], p[2] - body->x[2]});
+        on_ = true;
+        scale_ = 1.0f;
+        last_ = world.time();
+        const float seconds = number("forcetime", 0.0f);
+        off_at_ = seconds != 0.0f ? last_ + seconds : -1.0;
+        world.physics().set_thrust(object_);
+        world.physics().wake(object_);
+        set_next_think(last_ + kTick);
+    }
+    void force_off() {
+        on_ = false;
+        set_next_think(std::nullopt);
+    }
+    void push(World& world, float seconds) {
+        PhysicsProps& physics = world.physics();
+        const PhysicsProps::Body* body = physics.body(object_);
+        if (!body || seconds <= 0.0f) {
+            return;
+        }
+        const Vec3 f = turned(body->q, force_);
+        const Vec3 impulse{f[0] * scale_ * seconds, f[1] * scale_ * seconds, f[2] * scale_ * seconds};
+        const Vec3 arm = turned(body->q, at_);
+        const Vec3 middle{body->x[0], body->x[1], body->x[2]};
+        const Vec3 point{middle[0] + arm[0], middle[1] + arm[1], middle[2] + arm[2]};
+        const bool pushes = (spawnflags() & 2) != 0, turns = (spawnflags() & 4) != 0;
+        if (pushes && turns) {
+            physics.push(object_, point, impulse);
+        } else if (pushes) {
+            physics.push(object_, middle, impulse);
+        } else if (turns) {
+            // The turn alone: the push at its place, and its opposite at the mass centre.
+            physics.push(object_, point, impulse);
+            physics.push(object_, middle, {-impulse[0], -impulse[1], -impulse[2]});
+        }
+    }
+
+    static constexpr double kTick = 0.015; // How often it pushes (the original's tick).
+    bool on_ = false;
+    bool starting_ = false;
+    EntityId object_ = kNoEntity;
+    Vec3 force_{}, at_{}; // Along the object's axes: the push, and where from its mass centre.
+    float scale_ = 1.0f;
+    double last_ = 0, off_at_ = -1;
+};
+
 class PhysImpact final : public Entity {
 public:
     using Entity::Entity;
@@ -2141,6 +2315,7 @@ void add_prop_classes(EntityClasses& classes) {
     classes["phys_ballsocket"] = make<PhysConstraint>();
     classes["phys_constraint"] = make<PhysConstraint>();
     classes["phys_hinge"] = make<PhysConstraint>();
+    classes["phys_thruster"] = make<PhysThruster>();
 }
 
 } // namespace openbl::sim

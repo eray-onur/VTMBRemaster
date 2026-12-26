@@ -238,7 +238,14 @@ struct Noise {
 struct Awareness {
     bool sees = false;      // Sees the player now.
     bool close = false;     // Within 70% of the distance it can see it at.
+    bool far = false;       // Beyond that, by its stealth-shrunk sight (not in a fight's clear sight).
     double seen_at = -1;    // World time it last saw the player.
+    // An unknown: the player seen far off by an NPC that looks into what it
+    // sees (docs/scripting/reactions.md#an-unknown-seen). Not a sighting:
+    // `sees` stays false. When it last was one, and where the player stood.
+    bool unknown = false;
+    double unknown_at = -1;
+    formats::Vec3 unknown_from{};
     double heard_at = -1;   // World time it last heard a noise: what, where, and whose.
     formats::Vec3 heard_from{};
     NoiseType heard{};

@@ -1,4 +1,6 @@
+#include "openbl/anim/animation.hpp"
 #include "openbl/formats/keyvalues.hpp"
+#include "openbl/formats/path.hpp"
 #include "openbl/game/choreo_scenes.hpp"
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
@@ -752,6 +754,63 @@ TEST_CASE("Choreographed scenes integration: a cinematic's actors play its model
           }) == 2);
     const formats::Vec3 after = world.entity(muddy)->position();
     MESSAGE("Muddy moved " << std::hypot(after[0] - before[0], after[1] - before[1]) << " units");
+}
+
+TEST_CASE("Choreographed scenes integration: a root carries its model from the bind pose: an idle keeps the place and the facing") {
+    // position_end 3's rule (MatchOriginAnglesToAnimation, 0x1008eec0) on a
+    // pose whose answer is known: the cop standing idle is where his model
+    // is and looks where it looks (+x), though his root is a quarter turn
+    // from where it binds (a model faces -y as it binds).
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto model = fs.model("models/character/npc/common/swat/swat.mdl");
+    REQUIRE(model);
+    const auto root_of = [](const formats::MdlFile& file) {
+        for (std::size_t b = 0; b < file.bones.size(); ++b) {
+            if (formats::iequals(file.bones[b].name, "Bip01")) {
+                return b;
+            }
+        }
+        return file.bones.size();
+    };
+    const std::size_t own_root = root_of(*model);
+    REQUIRE(own_root < model->bones.size());
+    const formats::MdlMatrix bind = formats::mdl_bind_transforms(model->bones)[own_root];
+    // The idle, wherever the model's includes keep it.
+    std::vector<std::string> stack{model->include_models.begin(), model->include_models.end()};
+    bool found = false;
+    for (std::size_t n = 0; n < stack.size() && n < 32 && !found; ++n) {
+        const auto file = fs.model(formats::normalize_game_path(stack[n]));
+        if (!file) {
+            continue;
+        }
+        stack.insert(stack.end(), file->include_models.begin(), file->include_models.end());
+        for (std::size_t s = 0; s < file->sequences.size() && !found; ++s) {
+            if (file->sequences[s].label != "idle01") {
+                continue;
+            }
+            const std::size_t root = root_of(*file);
+            REQUIRE(root < file->bones.size());
+            const std::vector<float> params(file->pose_parameters.size(), 0.0f);
+            const auto posed =
+                formats::mdl_world_transforms(file->bones, anim::sample_sequence(*file, s, 0.0f, params));
+            const game::ChoreoScenes::RootEnd end = game::ChoreoScenes::root_end(posed[root], bind);
+            MESSAGE("idle01: origin " << end.origin[0] << " " << end.origin[1] << " " << end.origin[2] << ", yaw "
+                                      << end.yaw);
+            CHECK(std::abs(end.yaw) < 15.0f);
+            CHECK(std::hypot(end.origin[0], end.origin[1]) < 8.0f);
+            CHECK(std::abs(end.origin[2]) < 4.0f);
+            // The bind pose itself: the model has not moved, and looks down -y.
+            const game::ChoreoScenes::RootEnd still = game::ChoreoScenes::root_end(bind, bind);
+            CHECK(std::hypot(still.origin[0], still.origin[1], still.origin[2]) < 0.01f);
+            CHECK(still.yaw == doctest::Approx(-90.0f).epsilon(0.01));
+            found = true;
+        }
+    }
+    CHECK(found);
 }
 
 TEST_CASE("Choreographed scenes integration: the Nines intro's inactive puppet plays, and part 2 takes its actors from part 1 on its own spot") {

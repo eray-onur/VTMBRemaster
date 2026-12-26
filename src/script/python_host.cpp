@@ -422,6 +422,28 @@ PyObject* entity_SetExpression(PyObject* self, PyObject* args) {
     return none();
 }
 
+// npc.SetGesture(sequence): that sequence of its model played once over
+// what it is doing, at its own length (vampire.dll 0x10197f70: LookupSequence,
+// then AddGestureSequence with the sequence's duration, 0x10099140, as a
+// scene's gesture event). A name its model has not does nothing. Only a
+// combat character takes it.
+PyObject* entity_SetGesture(PyObject* self, PyObject* args) {
+    char* name = nullptr;
+    if (!PyArg_ParseTuple(args, cs("s:SetGesture"), &name)) {
+        return nullptr;
+    }
+    sim::Entity* e = live(self);
+    if (!e) {
+        return nullptr;
+    }
+    if (!g_host->world->character(e->id())) {
+        PyErr_SetString(PyExc_TypeError, "SetGesture needs to be called by a combat character.");
+        return nullptr;
+    }
+    g_host->world->script_gesture(e->id(), name);
+    return none();
+}
+
 // npc.StartBarter(stage, restrict_flags=0, vendor_state=0): the vendor's
 // barter screen (vampire.dll 0x101993c0, "Oiii" or "Oii"). Its arguments go
 // to SyncVendorInventory (0x10323cc0) in that order: the story stage and
@@ -506,6 +528,8 @@ PyMethodDef entity_methods[] = {
     {cs("SewerMap"), entity_SewerMap, METH_VARARGS, cs("SewerMap(state=0): the sewers' travel map")},
     {cs("SetDisposition"), entity_SetDisposition, METH_VARARGS,
      cs("SetDisposition(name, level=1): its mood (dispositiontable.txt)")},
+    {cs("SetGesture"), entity_SetGesture, METH_VARARGS,
+     cs("SetGesture(sequence): plays that sequence of its model once, over what it is doing")},
     {cs("IsFollowerOf"), character_IsFollowerOf, METH_VARARGS, cs("char1.IsFollowerOf(char2) -> 1 if char2 is char1's boss")},
     {cs("HasWeaponEquipped"), character_HasWeaponEquipped, METH_VARARGS,
      cs("HasWeaponEquipped(weapon_name) -> 1 if that item is in hand")},
@@ -916,6 +940,12 @@ PyObject* entity_getattr(PyObject* self, char* name) {
     }
     if (has_value(*e, name)) {
         return to_python(e->value(name));
+    }
+    // m_flPlaybackRate, which every animating entity has: 1 unless set (a
+    // frozen NPC's is 0, sim::npc_toggle_freeze: the Antitribu mod finds
+    // what the crosshair is on by freezing it and looking for the 0).
+    if (std::strcmp(name, "playbackrate") == 0 && (!e->value("model").empty() || g_host->world->character(e->id()))) {
+        return PyFloat_FromDouble(1.0);
     }
     // An NPC's sheet: its fields as the player's (base_vhealth, the damage it
     // has taken; base_bloodpool), and BumpStat; the frenzy's shadow's too.

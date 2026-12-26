@@ -2,13 +2,16 @@
 
 #include "openbl/sim/collision.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/ming_xiao.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/npc_camera.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/reactions.hpp"
 #include "openbl/sim/security_camera.hpp"
+#include "openbl/sim/sheriff.hpp"
 #include "openbl/sim/stealth_kill.hpp"
 #include "openbl/sim/world.hpp"
+#include "openbl/sim/zombie.hpp"
 
 #include <algorithm>
 #include <array>
@@ -813,6 +816,21 @@ const NpcSenses& Perception::senses_of(World& world, EntityId npc) {
     return senses_.emplace(npc, npc_senses(*world.rules(), *world.entity(npc))).first->second;
 }
 
+// Whether an NPC looks into the player seen far off, by its investigate_mode
+// (ShouldInvestigate, 0x102b3270, as OnSeeEntity asks it). OpenBL's: only
+// the NPCs whose reactions OpenBL runs (not the creatures with fights of
+// their own, nor one with no alert state).
+static bool looks_into_sights(const Entity& e) {
+    const std::string_view c = e.classname();
+    if (!npc_character_class(c) || zombie_class(c) || scurrying_class(c) || werewolf_class(c) ||
+        tzimisce_creation_class(c) || tzimisce_headclaw_class(c) || ming_xiao_class(c) ||
+        ming_xiao_tentacle_class(c) || andrei_blood_class(c) || manbat_class(c) ||
+        e.number("no_alert_state") != 0) {
+        return false;
+    }
+    return investigate_mode_allows(static_cast<int>(e.number("investigate_mode", 0.0f)), true, player_disposition(e));
+}
+
 bool Perception::sees_player(World& world, EntityId npc, bool line_of_sight) {
     Player* p = world.player();
     if (!p || p->dead() || p->unnoticed() || !world.rules() || (!alive_npc(world, npc) && !looking_camera(world, npc))) {
@@ -837,12 +855,14 @@ bool Perception::sees_player(World& world, EntityId npc, bool line_of_sight) {
                                  (lately != sees_until_.end() && world.time() < lately->second);
     Awareness& a = awareness_[npc];
     a.close = false;
+    a.far = false;
     if (!through_stealth) {
         const float seek = s.seek * stealth_.vision;
         if (distance > seek) {
             return false;
         }
         a.close = distance <= 0.7f * seek;
+        a.far = !a.close; // (0x102b4857: the NPC's byte +0x6081.)
     }
     // An npc_VCameraSecurity sees through its security camera: in that
     // one's cone (its FInViewCone, 0x10369fb0), and only once that has
@@ -962,6 +982,15 @@ void Perception::sense(World& world) {
         const bool senses = !npc || (!npc->oblivious() && !npc->unaware());
         if (senses) {
             a.sees = p && sees_player(world, id);
+            // Seen far off by one that looks into what it sees: an unknown,
+            // which its look passes by (CAI_BaseNPC::OnLooked skips its best
+            // unknown, 0x1026a362: no enemy of it yet).
+            a.unknown = a.sees && a.far && looks_into_sights(*world.entity(id));
+            if (a.unknown) {
+                a.sees = false;
+                a.unknown_at = now;
+                a.unknown_from = p->feet();
+            }
             if (a.sees) {
                 a.seen_at = now;
             }

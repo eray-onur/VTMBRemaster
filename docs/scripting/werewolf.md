@@ -78,7 +78,7 @@ Its only death is [the trap](#the-trap): closing the telescope doors on it while
 ### Its hints
 
 `info_node_werewolf_hint`s are the werewolf's ways round what its hull cannot pass (132 in the map).
-- **What a hint is:** each has a type (15000 to 18), a `target_name` (the hint it opens, or the `point_target` it leads to) and a `UserData`. `EnableHint` and `DisableHint` switch it.
+- **What a hint is:** each has a type (15000 to 18), a `target_name` (the hint it opens, or the `point_target` it leads to) and a `UserData`. `EnableHint` and `DisableHint` switch it. A hidden hint is disabled and hears neither ([melee.md](melee.md#taking-cover), hidden hints): the map starts 32 of its door, wall and archway hints hidden, those from the side (`door_b_1_squeeze_left`, `fulldoor_a_1_breakthrough_l`, ...) and six doors' `breakthrough`, and shows none, so the werewolf never uses them; until 2026-12-25 OpenBL's used the 16 of them that are not also `StartHintDisabled`.
 - **What the game makes of it:** the original turns each into an `ai_hint` carrying the node's keys (`CNodeEnt::Spawn`, `0x102d78d0`). OpenBL keeps the map's class.
 - **Firing the map's breaks:** animation event 1003 in what the werewolf plays at a hint fires the hint's `OnAnimEventN` (`0x102d09b0`). The map wires `OnAnimEvent1` to break doors, walls, skylights and stairs.
 

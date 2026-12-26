@@ -49,8 +49,16 @@ public:
     // the items offered, by class, `highlighted` framed, under the menu's
     // emblem (`icon`: hud/catagory_icons/meleeweapons...), `active` the one
     // in use (in hand, or worn) on its own frame; empty: no menu.
+    // An `icon` of "d_<clan>" makes it the disciplines' (slot1): `items`
+    // their names, each one in use on the frame of its own.
     void set_item_menu(std::vector<std::string> items, std::size_t highlighted, std::string icon = "meleeweapons",
                        std::string active = {});
+    // toggleuiside: the side the wheel now goes through (`weapons`, else the
+    // disciplines) lights its bar's ring for four seconds.
+    void flash_side(bool weapons, double now) {
+        side_weapons_ = weapons;
+        side_flash_ = now;
+    }
     // The gun readied (empty: none), shown in the health bar's emblem with
     // the rounds in its magazine over its size, and those carried below.
     void set_readied_gun(std::string item, int rounds, int size, int carried) {
@@ -196,6 +204,8 @@ private:
     float shown_blood_ = -1; // The blood bar's level, in points (-1: not drawn yet).
     int last_blood_ = 0;
     double blood_spent_ = -10; // When blood last went down.
+    bool side_weapons_ = false; // toggleuiside's side and when it was taken.
+    double side_flash_ = -10;
     std::optional<sim::World::UseIcon> use_icon_; // The one shown (fading out once gone).
     float use_alpha_ = 0;
     sim::EntityId stealth_target_ = sim::kNoEntity;

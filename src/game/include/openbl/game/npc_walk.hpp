@@ -43,6 +43,11 @@ struct NpcWalk {
     // and steps along its way to the side or back, its gait's move_yaw the
     // way against its facing. None: it faces its way.
     std::optional<float> facing;
+    // The map's crosswalk nodes, for one that waits at crossings (an NPC on
+    // its way to an interesting place,
+    // docs/scripting/interesting_places.md#crossings); null: it waits at none.
+    const std::vector<sim::EntityId>* crosswalks = nullptr;
+    bool waiting = false; // At a crossing told DontWalk, this step.
 };
 
 // A step of `dt` seconds towards `goal`, looping `activity` (ACT_RUN where

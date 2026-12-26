@@ -3581,6 +3581,50 @@ TEST_CASE("Colours: Color and Alpha are every entity's, kept as its rendercolor 
     CHECK(again.entity(light)->value("rendercolor") == "0 192 0");
 }
 
+TEST_CASE("Ropes: Break lets a rope's start go, and the end of every rope that leads to it; a save keeps it") {
+    const auto bsp = map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "keyframe_rope" "targetname" "rope_a" "NextKey" "rope_b" "origin" "0 0 100" }
+{ "classname" "keyframe_rope" "targetname" "rope_b" "NextKey" "rope_c" "origin" "0 0 50" }
+{ "classname" "keyframe_rope" "targetname" "rope_c" "origin" "0 0 0" }
+{ "classname" "move_rope" "targetname" "other_a" "NextKey" "other_b" "origin" "64 0 100" }
+{ "classname" "keyframe_rope" "targetname" "other_b" "origin" "64 0 0" }
+{ "classname" "info_target" "targetname" "plain" "origin" "0 0 0" }
+)");
+    World world(bsp);
+    world.start();
+    const auto free_of = [](const World& w, std::string_view name) {
+        return static_cast<int>(w.entity(named(w, name))->number("_rope_free", 0.0f));
+    };
+    CHECK(free_of(world, "rope_a") == 0);
+    // CRopeKeyframe::Break (vampire.dll 0x1019ee40) on the middle key: its
+    // own rope's start (bit 1), and the end of the rope from rope_a (bit 2).
+    REQUIRE(world.fire_input(named(world, "rope_b"), "Break", "", kNoEntity, kNoEntity));
+    CHECK(free_of(world, "rope_a") == 2);
+    CHECK(free_of(world, "rope_b") == 1);
+    CHECK(free_of(world, "rope_c") == 0);
+    CHECK(free_of(world, "other_a") == 0);
+    // On every key of a rope (the tower's "rope_1*"): all of it is let go.
+    for (const char* key : {"rope_a", "rope_c"}) {
+        REQUIRE(world.fire_input(named(world, key), "Break", "", kNoEntity, kNoEntity));
+    }
+    CHECK(free_of(world, "rope_a") == 3);
+    CHECK(free_of(world, "rope_b") == 3);
+    CHECK(free_of(world, "rope_c") == 1); // No rope starts there; nothing reads it.
+    CHECK(free_of(world, "other_a") == 0);
+    // Not an input of anything else.
+    CHECK_FALSE(world.fire_input(named(world, "plain"), "Break", "", kNoEntity, kNoEntity));
+
+    formats::KvNode saved;
+    saved.is_block = true;
+    world.save_state(saved);
+    World again(bsp);
+    again.start();
+    again.load_state(saved);
+    CHECK(free_of(again, "rope_a") == 3);
+    CHECK(free_of(again, "other_a") == 0);
+}
+
 TEST_CASE("Locks: every roll fires OnSkillAttemptCycle, then OnSkillSuccess or OnSkillFail") {
     const auto dir = test::game_dir();
     if (!dir) {
@@ -3752,4 +3796,78 @@ TEST_CASE("Masquerade: a step tells events_world its level and that it changed; 
     CHECK(fired() == "fight();calm_over();");
     world.advance(16.0);
     CHECK(fired() == "calm();fight_over();");
+}
+
+TEST_CASE("ai_changetarget: Activate gives what it names another target") {
+    World world(map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "ai_changetarget" "targetname" "change" "target" "walker" "m_iszNewTarget" "corner_b" }
+{ "classname" "info_target" "targetname" "walker" "target" "corner_a" }
+{ "classname" "info_target" "targetname" "walker" "target" "corner_a" }
+{ "classname" "info_target" "targetname" "other" "target" "corner_a" }
+)"));
+    world.start();
+    // CAI_ChangeTarget::InputActivate (vampire.dll 0x101c99c0): each entity
+    // of that name.
+    REQUIRE(world.fire_input(named(world, "change"), "Activate", "", kNoEntity, kNoEntity));
+    for (const EntityId id : world.find("walker")) {
+        CHECK(world.entity(id)->value("target") == "corner_b");
+    }
+    CHECK(world.entity(named(world, "other"))->value("target") == "corner_a");
+}
+
+TEST_CASE("SetDebris: a dynamic prop becomes debris, or solid to characters again; a save keeps it") {
+    const auto bsp = map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "prop_dynamic" "targetname" "urn" "origin" "0 0 0" }
+{ "classname" "prop_dynamic" "targetname" "vase" "origin" "64 0 0" }
+)");
+    World world(bsp);
+    world.start();
+    const EntityId urn = named(world, "urn"), vase = named(world, "vase");
+    CHECK_FALSE(world.physics().debris(urn));
+    // CBreakableProp::InputSetDebris (vampire.dll 0x1018f920): a number that
+    // is not 0 makes it debris; 0, or no number at all, takes that away.
+    REQUIRE(world.fire_input(urn, "SetDebris", "1", kNoEntity, kNoEntity));
+    CHECK(world.physics().debris(urn));
+    CHECK_FALSE(world.physics().debris(vase));
+    formats::KvNode saved;
+    saved.is_block = true;
+    world.save_state(saved);
+    World again(bsp);
+    again.start();
+    again.load_state(saved);
+    CHECK(again.physics().debris(named(again, "urn")));
+    CHECK_FALSE(again.physics().debris(named(again, "vase")));
+    REQUIRE(world.fire_input(urn, "SetDebris", "", kNoEntity, kNoEntity));
+    CHECK_FALSE(world.physics().debris(urn));
+}
+
+TEST_CASE("npc_freeze: the NPC the view is on stops where it is, and goes on at the next") {
+    World world(map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "npc_VHuman" "targetname" "ahead" "origin" "200 0 0" "model" "models/character/npc/common/thug/thug.mdl" }
+{ "classname" "npc_VHuman" "targetname" "aside" "origin" "0 200 0" "model" "models/character/npc/common/thug/thug.mdl" }
+{ "classname" "info_target" "targetname" "plain" "origin" "300 0 0" }
+)"));
+    world.start();
+    const EntityId ahead = named(world, "ahead"), aside = named(world, "aside");
+    // FindPickerEntity (vampire.dll 0x10172710): what the line of sight
+    // meets, else what is nearest to it (within 18 degrees or so).
+    CHECK(picker_entity(world, {0, 0, 36}, {1, 0, 0}, kNoEntity) == ahead);
+    CHECK(picker_entity(world, {0, 0, 36}, {0, 1, 0}, kNoEntity) == aside);
+    // ToggleFreeze (0x1027c1f0): no thinking, its animation's rate 0 (what
+    // the Antitribu mod's scripts look for); again: as before.
+    REQUIRE(npc_toggle_freeze(world, ahead));
+    CHECK(npc_frozen(*world.entity(ahead)));
+    CHECK(world.entity(ahead)->think_disabled());
+    CHECK(world.entity(ahead)->number("playbackrate", 1.0f) == 0.0f);
+    CHECK_FALSE(npc_frozen(*world.entity(aside)));
+    CHECK_FALSE(world.entity(aside)->think_disabled());
+    REQUIRE(npc_toggle_freeze(world, ahead));
+    CHECK_FALSE(npc_frozen(*world.entity(ahead)));
+    CHECK_FALSE(world.entity(ahead)->think_disabled());
+    CHECK(world.entity(ahead)->number("playbackrate", 0.0f) == 1.0f);
+    // Only an NPC's.
+    CHECK_FALSE(npc_toggle_freeze(world, named(world, "plain")));
 }

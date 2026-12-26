@@ -213,10 +213,13 @@ public:
     int room_dsp(const World& world) const;
     // dsp_player as the player sends it each update (0x10175220): 140 in a
     // frenzy (driven by the frenzy's npc_VFrenzyShadow), 16 while the
-    // Sheriff's bat screech holds it (+0x2454 bit 1; not built), 40 while
+    // Sheriff's bat screech holds it (+0x2454 bit 1: set_deafened, which
+    // game::ManBat keeps while its screech lasts; not saved), 40 while
     // Obfuscate is on and its cover holds (0x10146a80:
     // m_bMeetsObfuscateRules), 15 with its eyes under water; else 0.
     int player_dsp(const World& world) const;
+    void set_deafened(bool on) { deafened_ = on; }
+    bool deafened() const { return deafened_; }
     // The eyes: 64 above the feet standing and 28 in sneak mode, eased from
     // one to the other while the stance changes.
     formats::Vec3 eye() const { return {feet_[0], feet_[1], feet_[2] + 64.0f - 36.0f * duck_fraction_}; }
@@ -527,6 +530,7 @@ private:
     bool base_set_ = false;         // FL_BASEVELOCITY.
     int room_type_ = -1;
     std::uint64_t room_frame_ = 0;
+    bool deafened_ = false;
     bool on_ground_ = false;
     // Sneak mode (Duck, vampire.dll 0x10126fd0).
     void update_stance(World& world, bool key, float dt);
