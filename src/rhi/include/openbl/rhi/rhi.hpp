@@ -313,6 +313,21 @@ public:
     // as v ^ exponent, by a last pass over the whole frame; 1 shows it as
     // drawn (no pass). Screenshots take the frame as shown.
     virtual void set_output_gamma(float exponent) { (void)exponent; }
+    // The output gamma of a view finer than the window's levels (OpenBL's
+    // Smooth Gradients: docs/RENDERING.md#smooth-gradients). output_view():
+    // the device's own float target of the window's size, in a frame that
+    // goes through the gamma pass; nullptr in one that does not (the view is
+    // put on the window as it is, and that is all). A frame that draws its
+    // view into it (in the window's range: tone mapped), then puts the same
+    // view on the window before anything else and calls
+    // show_output_view(dither), is shown so: where the finished frame still
+    // holds the view's level, nothing was drawn over it, and the pass raises
+    // the finer value to the exponent and brings it to the window's levels
+    // through the noise at `dither` (shaders/output.hlsli); everywhere else
+    // (the HUD, the menus) it shows the frame's own value, as without.
+    // For the frame being recorded only.
+    virtual const RenderTarget* output_view() { return nullptr; }
+    virtual void show_output_view(float dither) { (void)dither; }
 
     // Anti-aliasing (OpenBL's): the window is drawn with this many samples a
     // pixel (1: none; as many as the device takes, up to 8) and resolved.

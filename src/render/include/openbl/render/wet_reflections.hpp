@@ -71,7 +71,7 @@ public:
 
     static constexpr std::size_t kSteps = 8;   // wet_reflections.hlsl's kFootsteps.
     static constexpr float kCellSize = 16.0f;  // game::RainCover::kCellSize.
-    static constexpr float kDarkening = 0.22f; // How much darker wet ground gets, fully wet.
+    static constexpr float kDarkening = 0.12f; // How much darker wet ground gets, fully wet.
     static constexpr float kStreak = 0.035f;   // How far down the screen the blur reaches (of its height).
 
 private:

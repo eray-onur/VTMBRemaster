@@ -33,6 +33,9 @@ static const float kDropAlpha = 0.55;
 // a ripple on the ground and the strike's glint.
 static const float kSplashReach = 450.0;
 static const float kSplashLife = 0.35;
+// The ring's light, of the strike's: the strike is what is seen of a drop
+// landing, its ring a trace round it.
+static const float kSplashRing = 0.25;
 // Curtains: kCurtainLayers cylinders of kCurtainSegments quads about the eye.
 static const uint kCurtainSegments = 64;
 static const float kCurtainRadius[3] = {600.0, 1000.0, 1400.0};
@@ -215,7 +218,7 @@ VSOutput vs_splash(VSInput input) {
     // At least a pixel across, its light spread over it.
     const float4 clip_at = mul(pc.view_projection, float4(p, 1.0));
     const float pixel = max(clip_at.w, 1.0) * asfloat(data[7].x);
-    const float true_size = 3.0 + 3.0 * hash_f(seed + 2u);
+    const float true_size = 1.5 + 2.0 * hash_f(seed + 2u);
     const float size = max(true_size, pixel);
     const float spread = (true_size / size) * (true_size / size);
     const float3 world = p + float3(input.corner.x * size, input.corner.y * size, 0.4);
@@ -238,7 +241,7 @@ float4 ps_splash(VSOutput input) : SV_Target {
     const float ring = exp(-d * d) * (1.0 - a) * (1.0 - a);
     // The strike: a soft glint, gone in its first third.
     const float strike = exp(-r * r / 0.03) * (1.0 - smoothstep(0.0, 0.35, a));
-    return input.color * saturate(ring * 0.8 + strike);
+    return input.color * saturate(ring * kSplashRing + strike);
 }
 
 // ---- Curtains ----

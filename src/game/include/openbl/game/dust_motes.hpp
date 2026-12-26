@@ -1,12 +1,14 @@
 #pragma once
 
 // OpenBL's dust in the light (docs/RENDERING.md#dust-in-the-light): motes
-// of dust drifting in the light of the lamps indoors, near the eye: in a
-// spot light's cone, or about a bulb. Each mote's place is a function of
-// the time alone (a slow wander about a place of its own, which itself
-// creeps through the light and comes round again), so nothing is kept
-// from frame to frame. A mote is lit by where it is in its lamp's light,
-// glints as it turns, and is seen only near the eye.
+// of dust in the light of the lamps indoors, near the eye: in a spot
+// light's cone, or about a bulb. A mote is made as the original's own are
+// (func_dustmotes; client.dll's C_Func_Dust): it lives a few seconds,
+// drifting slowly, fading in and out once, as large on the screen wherever
+// it is, in the pale colour of the maps' dust; its next life is at another
+// place. Each is a function of the time alone, so nothing is kept from
+// frame to frame. OpenBL's: where they are (the original's fill the maps'
+// volumes, lit or not), and that each is as clear as its lamp lights it.
 
 #include "openbl/formats/bsp.hpp"
 
@@ -36,9 +38,18 @@ inline constexpr int kMotesPerLamp = 450;
 inline constexpr float kDustBulbReach = 72.0f;   // A bulb's motes, about it.
 inline constexpr float kDustSpotReach = 170.0f;  // A spot's, down its cone.
 inline constexpr float kDustSeen = 420.0f;       // Past this from the eye, none (fading from 0.5 of it).
-inline constexpr float kDustFinest = 0.04f;      // Half a mote's width: most are near this,
-inline constexpr float kDustLargest = 0.13f;     // a few near this.
+// The original's motes, as nearly all of the game's 82 func_dustmotes have
+// them (64 of them these very values):
+inline constexpr float kDustOpacity = 100.0f / 255.0f; // Alpha 100: the clearest a mote gets.
+inline constexpr formats::Vec3 kDustColour{205.0f / 255.0f, 201.0f / 255.0f, 182.0f / 255.0f}; // Color, encoded.
+inline constexpr float kDustLifeMin = 3.0f;      // LifetimeMin and LifetimeMax, seconds.
+inline constexpr float kDustLifeMax = 5.0f;
+inline constexpr float kDustSpeed = 2.0f;        // SpeedMax: units a second each way, at the most.
+inline constexpr float kDustSizeMin = 7.0e-4f;   // SizeMin and SizeMax over 10,000: half a mote's width,
+inline constexpr float kDustSizeMax = 12.0e-4f;  // a unit from the eye.
 inline constexpr float kDustPixels = 1.1f;       // Half its width on the screen at the least, in pixels.
+inline constexpr float kDustFaintest = 0.01f;    // Fainter than this, a mote is left out.
+inline constexpr float kDustLit = 3.0f;          // A third of its lamp's light makes a mote as clear as it gets.
 
 // The motes `lamp` lights at `time`, seen from `eye`, added to `out`; those
 // too dim to see are left out. `pixel`: a pixel's width in the world, one

@@ -2,8 +2,8 @@
 
 #include "openbl_bloom_ps.h"
 #include "openbl_bloom_vs.h"
-#include "openbl_tone_map_ps.h"
-#include "openbl_tone_map_vs.h"
+#include "openbl_present_ps.h"
+#include "openbl_present_vs.h"
 
 #include <algorithm>
 #include <span>
@@ -16,6 +16,12 @@ struct PushConstants {
     float threshold = 0;
     float strength = 0;
     std::uint32_t mode = 0;
+};
+
+struct PresentConstants {
+    float glow = 0;
+    float tone = 0;
+    float dither = 0;
 };
 
 } // namespace
@@ -37,12 +43,12 @@ Bloom::Bloom(rhi::Device& device) : device_(device) {
     pd.blend = rhi::BlendMode::Premultiplied;
     premultiplied_ = device_.create_pipeline(pd);
     rhi::PipelineDesc td = pd;
-    td.vertex.spirv = openbl_tone_map_vs;
-    td.pixel.spirv = openbl_tone_map_ps;
+    td.vertex.spirv = openbl_present_vs;
+    td.pixel.spirv = openbl_present_ps;
     td.texture_count = 2;
-    td.push_constant_size = sizeof(float);
+    td.push_constant_size = sizeof(PresentConstants);
     td.blend = rhi::BlendMode::Opaque;
-    tone_ = device_.create_pipeline(td);
+    present_ = device_.create_pipeline(td);
     rhi::SamplerDesc sd;
     sd.address = rhi::AddressMode::Clamp;
     sd.max_anisotropy = 1.0f;
@@ -60,7 +66,7 @@ const rhi::RenderTarget& Bloom::scene(bool sampled_depth, bool float_target) {
     if (!scene_ || scene_->texture().desc().width != w || scene_->texture().desc().height != h ||
         scene_samples_ != samples || scene_sampled_depth_ != sampled_depth || scene_float_ != float_target) {
         groups_.clear();
-        tone_groups_.clear();
+        present_groups_.clear();
         scene_ = device_.create_render_target(w, h, samples, sampled_depth,
                                               float_target ? rhi::Format::RGBA16_Float : rhi::Format::Undefined);
         scene_samples_ = samples;
@@ -97,7 +103,7 @@ void Bloom::prepare(rhi::CommandList& cmd, const rhi::Texture& frame, float thre
         auto& level = levels_[i];
         if (!level || level->texture().desc().width != w || level->texture().desc().height != h) {
             groups_.clear();
-            tone_groups_.clear();
+            present_groups_.clear();
             level = device_.create_render_target(w, h);
         }
         w = std::max(w / 2, 1u);
@@ -118,24 +124,20 @@ void Bloom::prepare(rhi::CommandList& cmd, const rhi::Texture& frame, float thre
     }
 }
 
-void Bloom::present_scene(rhi::CommandList& cmd, bool tone, float glow) {
-    if (!tone) {
-        pass(cmd, *opaque_, scene_->texture(), 3u, 0.0f, 0.0f);
-        return;
-    }
+void Bloom::present_scene(rhi::CommandList& cmd, bool tone, float glow, bool dither) {
     // No glow: the scene read twice, the second time at nothing.
     const rhi::Texture& scene = scene_->texture();
     const rhi::Texture* const made = glow > 0.0f ? this->glow() : nullptr;
     const rhi::Texture& second = made ? *made : scene;
-    auto& group = tone_groups_[{&scene, &second}];
+    auto& group = present_groups_[{&scene, &second}];
     if (!group) {
         const rhi::Texture* textures[] = {&scene, &second};
-        group = device_.create_bind_group(*tone_, *sampler_, textures);
+        group = device_.create_bind_group(*present_, *sampler_, textures);
     }
-    cmd.set_pipeline(*tone_);
+    cmd.set_pipeline(*present_);
     cmd.set_bind_group(*group);
-    const float strength = made ? glow : 0.0f;
-    cmd.push_constants(&strength, sizeof(strength));
+    const PresentConstants pc{made ? glow : 0.0f, tone ? 1.0f : 0.0f, dither ? 1.0f : 0.0f};
+    cmd.push_constants(&pc, sizeof(pc));
     cmd.set_vertex_buffer(*corners_);
     cmd.set_index_buffer(*indices_);
     cmd.draw_indexed(6);

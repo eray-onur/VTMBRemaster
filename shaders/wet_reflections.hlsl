@@ -72,7 +72,12 @@ static const float kFirstStep = 3.0;
 static const float kGrowth = 1.26;
 static const uint kRefine = 5;       // Halvings between the last step missed and the one hit.
 static const float kMaxLength = 3000.0; // How far a ray goes, in world units.
-static const float kPuddleDarkening = 0.4;
+static const float kPuddleDarkening = 0.25;
+// How much of the ground under it a street's reflection hides, of what a
+// puddle's does: a wet street is rough, its film broken by its grit, and
+// the lit ground still shows through what it mirrors (a lamp's pool keeps
+// its colour).
+static const float kStreetCover = 0.5;
 // Polished floors: their blur's narrowing (of the wet street's), strength
 // (times the material's), the share of it looking straight down (Fresnel's
 // rise past it along the floor), and how much of what is under it it dims.
@@ -398,7 +403,7 @@ float4 ps_apply(VSOutput input) : SV_Target {
     const float dark = lerp(darkening(), kPuddleDarkening, o.puddle);
     // Premultiplied: the reflection added, what is under it dimmed by it and
     // by the water's darkening.
-    const float4 wet = float4(mirrored.rgb * fresnel * k, saturate(k * (dark + shown)));
+    const float4 wet = float4(mirrored.rgb * fresnel * k, saturate(k * (dark + shown * lerp(kStreetCover, 1.0, o.puddle))));
     // A polished floor: as much as its material mirrors its cubemap, more
     // along it; what is under it (its cubemap's glint too) dimmed by part
     // of that, as the reflection takes the cubemap's place.

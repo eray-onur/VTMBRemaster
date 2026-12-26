@@ -52,7 +52,7 @@ private:
         std::string label;
         bool* check = nullptr;
         bool inverted = false; // Ticked when *check is false.
-        bool dimmed = false;   // Drawn dim, and takes no click (under Original Look).
+        bool dimmed = false;   // Drawn dim, and takes no click (under Original Look, or without what it works on).
         float* value = nullptr;
         float lo = 0, hi = 1;
         std::string lo_label, hi_label;

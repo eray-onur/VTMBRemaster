@@ -88,6 +88,12 @@ struct RenderMaterial {
     // $envmaptint and the mask (docs/RENDERING.md). Null if none.
     const rhi::Texture* envmap = nullptr;
     bool envmap_nearest = false; // "env_cubemap": models use the cubemap nearest to them instead of `envmap`.
+    // OpenBL's: the mips a weak reflection is read down by in a cubemap drawn
+    // again from the map (docs/RENDERING.md#cubemaps-drawn-from-the-map; the
+    // shaders' envmap_blur): log2 of the size they are drawn at over the
+    // stored 32. 0 with the cubemaps as stored, and for a cubemap that is not
+    // the map's.
+    float envmap_soften = 0.0f;
     const rhi::Texture* envmap_mask = nullptr; // $envmapmask (raw values), or the bump map with normal-alpha masks; white otherwise.
     enum class EnvmapMask : std::uint8_t {
         None,       // Full strength.
@@ -149,7 +155,7 @@ struct MaterialParams {
     std::array<float, 4> transform2_u{1, 0, 0, 0}; // $texture2transform (UnlitTwoTexture); eyes: the iris's rows.
     std::array<float, 4> transform2_v{0, 1, 0, 0};
     std::array<float, 4> envmap_tint{1, 1, 1, 0};   // $envmaptint (encoded, as authored); w: $envmapcontrast.
-    std::array<float, 4> envmap_tone{1, 4, 0, 0};   // x: $envmapsaturation; y: $detailscale.
+    std::array<float, 4> envmap_tone{1, 4, 0, 0};   // x: $envmapsaturation; y: $detailscale; z: RenderMaterial::envmap_soften.
 };
 static_assert(sizeof(MaterialParams) == 128);
 

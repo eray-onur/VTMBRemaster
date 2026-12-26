@@ -25,9 +25,9 @@ TEST_CASE("Dust in the light: motes about a bulb and down a spot's cone, driftin
     REQUIRE(!motes.empty());
     CHECK(motes.size() <= static_cast<std::size_t>(game::kMotesPerLamp));
     for (const auto& m : motes) {
-        CHECK(distance(m.at, bulb.origin) < game::kDustBulbReach + 8.0f); // Its wander's few units past.
+        CHECK(distance(m.at, bulb.origin) < game::kDustBulbReach + 9.0f); // Its drift's few units past.
         CHECK(m.opacity > 0.0f);
-        CHECK(m.opacity <= 1.0f);
+        CHECK(m.opacity <= game::kDustOpacity);
     }
     // They move, and the same time gives the same motes.
     std::vector<game::DustMote> again, later;
@@ -61,28 +61,62 @@ TEST_CASE("Dust in the light: motes about a bulb and down a spot's cone, driftin
         CHECK(m.at[2] < spot.origin[2] + 6.0f);
         CHECK(m.at[2] > spot.origin[2] - game::kDustSpotReach - 6.0f);
         const float down = spot.origin[2] - m.at[2];
-        CHECK(std::hypot(m.at[0], m.at[1]) < std::max(down, 0.0f) * std::tan(0.5f) + 6.0f);
+        CHECK(std::hypot(m.at[0], m.at[1]) < std::max(down, 0.0f) * std::tan(0.5f) + 10.0f);
     }
 }
 
-TEST_CASE("Dust in the light: mostly fine specks, as small on any screen as its pixels allow") {
+TEST_CASE("Dust in the light: a mote as large on the screen as the original's, and no smaller than its pixels allow") {
     game::DustLamp bulb;
     bulb.seed = 3;
     const formats::Vec3 eye{-200, 0, 0};
     std::vector<game::DustMote> fine, coarse;
     game::dust_motes(bulb, 10.0f, eye, kPixel, fine);
     game::dust_motes(bulb, 10.0f, eye, 3.0f * kPixel, coarse);
-    REQUIRE(fine.size() > 50);
+    REQUIRE(fine.size() > 20);
     REQUIRE(fine.size() == coarse.size());
-    std::size_t small = 0;
     for (std::size_t i = 0; i < fine.size(); ++i) {
-        const float half = distance(fine[i].right, {});
-        const float pixels = half / (distance(fine[i].at, eye) * kPixel);
-        CHECK(pixels >= game::kDustPixels * 0.84f); // Never so small that it flickers.
-        CHECK(half <= game::kDustLargest * 1.6f);
-        small += pixels < 1.5f;
-        // A third of the pixels: larger in the world, as on the screen.
-        CHECK(distance(coarse[i].right, {}) >= half);
+        // Half its width a unit from the eye: the same wherever it is.
+        const float half = distance(fine[i].right, {}) / distance(fine[i].at, eye);
+        CHECK(half >= game::kDustSizeMin * 0.99f);
+        CHECK(half <= game::kDustSizeMax * 1.01f);
+        CHECK(half >= kPixel * game::kDustPixels * 0.99f); // Never so small that it flickers.
+        // A third of the pixels: none under their floor.
+        const float coarse_half = distance(coarse[i].right, {}) / distance(coarse[i].at, eye);
+        CHECK(coarse_half >= 3.0f * kPixel * game::kDustPixels * 0.99f);
+        CHECK(coarse_half >= half);
     }
-    CHECK(small * 2 > fine.size());
+}
+
+TEST_CASE("Dust in the light: a mote fades in and out once over a life of a few seconds, drifting slowly") {
+    game::DustLamp bulb;
+    bulb.seed = 3;
+    const formats::Vec3 eye{-100, 0, 0};
+    // The first mote the lamp shows, followed through a twentieth of a second: it moves no faster than the
+    // original's motes may, and its light changes smoothly.
+    std::vector<game::DustMote> a, b;
+    game::dust_motes(bulb, 20.0f, eye, kPixel, a);
+    game::dust_motes(bulb, 20.05f, eye, kPixel, b);
+    REQUIRE(!a.empty());
+    std::size_t followed = 0;
+    for (const auto& m : a) {
+        for (const auto& n : b) {
+            const float moved = distance(m.at, n.at);
+            if (moved < 0.5f) { // The same mote: no other is so near.
+                CHECK(moved <= game::kDustSpeed * 1.7321f * 0.05f * 1.05f);
+                CHECK(std::abs(m.opacity - n.opacity) < 0.03f);
+                ++followed;
+                break;
+            }
+        }
+    }
+    CHECK(followed * 10 >= a.size() * 8); // The rest began or ended a life meanwhile.
+    // None is clearer than the original's, and over many seconds each place is left for another.
+    std::vector<game::DustMote> later;
+    game::dust_motes(bulb, 20.0f + 2.0f * game::kDustLifeMax, eye, kPixel, later);
+    for (const auto& m : later) {
+        CHECK(m.opacity <= game::kDustOpacity);
+        for (const auto& n : a) {
+            CHECK(distance(m.at, n.at) > 0.01f);
+        }
+    }
 }

@@ -42,11 +42,11 @@ const char* const kTabTokens[][2] = {{"GameUI_Keyboard", "Keyboard"}, {"GameUI_M
                                      {"", "Remaster"}}; // The last is OpenBL's.
 
 // The Remaster page (OpenBL's): Original Look and its note on a line of
-// their own, then game::kOwnVisualOptions in columns, kOwnRows boxes each.
-// A box takes clicks to kOwnW units, short of the next column.
+// their own, then game::kOwnVisualOptions in columns of
+// game::kOwnVisualColumns boxes. A box takes clicks to kOwnW units, short of
+// the next column.
 constexpr float kOwnX = 40, kOwnPitchX = 255, kOwnW = 240;
 constexpr float kOwnLookY = 12, kOwnY = 52, kOwnPitchY = 24;
-constexpr std::size_t kOwnRows = 7;
 
 // A frame rate limit as the Video page lists it: "60"; 0 is Unlimited.
 std::string fps_label(float fps) {
@@ -192,18 +192,23 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
         // OpenBL's own visual options, apart from the original's pages.
         // Original Look first: while it is ticked the others are not drawn
         // in the game, so they show dim here, keep their ticks for when it
-        // is cleared, and take no click.
+        // is cleared, and take no click. So does Smooth Gradients while
+        // Tone Mapping is cleared: it works on the view that one draws.
         std::vector<Control> out;
         Control look = check(kOwnX, kOwnLookY, "", "Original Look", s.original_look);
         look.w = kOwnW;
         out.push_back(std::move(look));
         out.push_back(Control{K::Note, kOwnX + kOwnPitchX, kOwnLookY, 480, 28, "Draws the game without the options below."});
-        for (std::size_t i = 0; i < std::size(game::kOwnVisualOptions); ++i) {
-            const game::OwnVisualOption& option = game::kOwnVisualOptions[i];
-            Control c = check(kOwnX + kOwnPitchX * static_cast<float>(i / kOwnRows),
-                              kOwnY + kOwnPitchY * static_cast<float>(i % kOwnRows), "", option.label, s.*option.value);
+        std::size_t column = 0, row = 0;
+        for (const game::OwnVisualOption& option : game::kOwnVisualOptions) {
+            if (row == game::kOwnVisualColumns[column]) {
+                ++column;
+                row = 0;
+            }
+            Control c = check(kOwnX + kOwnPitchX * static_cast<float>(column),
+                              kOwnY + kOwnPitchY * static_cast<float>(row++), "", option.label, s.*option.value);
             c.w = kOwnW;
-            c.dimmed = s.original_look;
+            c.dimmed = s.original_look || (option.value == &game::Settings::smooth_gradients && !s.tone_mapping);
             out.push_back(std::move(c));
         }
         return out;

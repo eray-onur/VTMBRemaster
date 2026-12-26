@@ -239,12 +239,14 @@ float4 ps_colour(VSOutput input) {
         // About the bumped normal, masked by the normal map's alpha before the
         // tint and contrast, as for bump-mapped world surfaces.
         const float3 normal = mul(model_to_world(), float4(bumped, 0.0));
-        const float3 env = envmap_reflection(normal, material_params[kEye].xyz - input.world, envmap, texture_sampler);
-        encoded = saturate(encoded + envmap_term(env * bump.a, material_param(6), material_param(7).x));
+        const float4 tone = material_param(6);
+        const float blur = envmap_blur(envmap, material_param(7).z, saturate(bump.a * max(tone.r, max(tone.g, tone.b))));
+        const float3 env = envmap_reflection(normal, material_params[kEye].xyz - input.world, envmap, texture_sampler, blur);
+        encoded = saturate(encoded + envmap_term(env * bump.a, tone, material_param(7).x));
     } else if (pc.flags & kEnvmap) {
         encoded = add_envmap(encoded, input.world_normal, material_params[kEye].xyz - input.world, envmap, envmap_mask,
                              texture_sampler, input.uv, base.a, (pc.flags >> kEnvmapMaskShift) & 3, material_param(6),
-                             material_param(7).x);
+                             material_param(7).x, material_param(7).z);
     }
     const float3 result = (pc.flags & kAdditive) ? encoded * (1.0 - fog) : fogged(encoded, material_params[0], fog);
     const float fade = 1.0 - (float)(pc.flags >> kFadeShift) / 255.0;
@@ -261,7 +263,7 @@ float4 ps_refract(VSOutput input) {
         const float3 to_eye = material_params[kEye].xyz - input.world;
         const float fog = fog_amount(input.depth_z.x, input.depth_z.y, material_params[0], material_params[1]);
         // At full strength, as the original adds it.
-        const float3 env = envmap_reflection(input.world_normal, to_eye, envmap, texture_sampler);
+        const float3 env = envmap_reflection(input.world_normal, to_eye, envmap, texture_sampler, 0.0);
         seen = saturate(seen + envmap_term(env, material_param(6), material_param(7).x) * (1.0 - fog));
     }
     return float4(seen, 1.0 - (float)(pc.flags >> kFadeShift) / 255.0);

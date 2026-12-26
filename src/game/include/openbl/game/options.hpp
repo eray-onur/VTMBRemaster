@@ -120,6 +120,13 @@ struct Settings {
     // instead of being clipped (saved as mat_tone_mapping;
     // docs/RENDERING.md#tone-mapping).
     bool tone_mapping = true;
+    // OpenBL's: the float view brought to the screen's 256 levels through a
+    // fixed noise of at most one level, so that dark skies, fog and the
+    // lamps' falloff shade smoothly instead of in bands (saved as
+    // mat_smooth_gradients; docs/RENDERING.md#smooth-gradients). It works
+    // on the view Tone Mapping draws: without that one the view is drawn
+    // at the screen's levels, as the original's, and stays as it is.
+    bool smooth_gradients = true;
     // OpenBL's: rain-wet streets and paving mirror the lamps, signs and
     // buildings over them (saved as mat_wet_reflections;
     // docs/RENDERING.md#wet-reflections).
@@ -193,8 +200,9 @@ inline float output_gamma(const Settings& s) {
 }
 
 // OpenBL's own visual options: the Remaster page's boxes, in its order
-// (seven a column; docs/UI.md#options), and what Original look turns off
-// together. A new one goes here to get its box and to come under the switch.
+// (kOwnVisualColumns of them a column; docs/UI.md#options), and what
+// Original look turns off together. A new one goes here to get its box and
+// to come under the switch.
 struct OwnVisualOption {
     bool Settings::* value;
     const char* label;
@@ -202,6 +210,7 @@ struct OwnVisualOption {
 inline constexpr OwnVisualOption kOwnVisualOptions[] = {
     // Light.
     {&Settings::tone_mapping, "Tone Mapping"},
+    {&Settings::smooth_gradients, "Smooth Gradients"},
     {&Settings::bloom, "Bloom"},
     {&Settings::light_shafts, "Light Shafts"},
     {&Settings::ambient_occlusion, "Ambient Occlusion"},
@@ -225,6 +234,9 @@ inline constexpr OwnVisualOption kOwnVisualOptions[] = {
     {&Settings::wet_footsteps, "Wet Footsteps"},
     {&Settings::sky_flashes, "Sky Flashes"},
 };
+// The boxes in each of the page's columns: the groups above.
+inline constexpr std::size_t kOwnVisualColumns[] = {8, 7, 7};
+static_assert(kOwnVisualColumns[0] + kOwnVisualColumns[1] + kOwnVisualColumns[2] == std::size(kOwnVisualOptions));
 
 // The settings a frame is drawn with: these, and with Original look set,
 // every one of OpenBL's own visual options off. The display's (the screen,

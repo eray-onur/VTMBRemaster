@@ -12,7 +12,7 @@ struct PushConstants {
     float2 texel;    // One texel of the texture read, in its uv.
     float threshold; // Mode 0: where the soft knee starts (the brightest channel, 0..1).
     float strength;  // Mode 4: how much of the glow is added; 5: how far the view has come.
-    uint mode;       // 0 bright parts, 1 down, 2 up, 3 copy, 4 glow, 5 the feeding view.
+    uint mode;       // 0 bright parts, 1 down, 2 up, 4 glow, 5 the feeding view.
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
@@ -63,9 +63,6 @@ float4 ps_main(VSOutput input) : SV_Target {
                          (at(uv + float2(-t.x, -t.y)) + at(uv + float2(t.x, -t.y)) + at(uv + float2(-t.x, t.y)) +
                           at(uv + float2(t.x, t.y))) * 2.0;
         return float4(c / 12.0, 1.0);
-    }
-    if (pc.mode == 3) {
-        return float4(at(uv), 1.0);
     }
     if (pc.mode == 5) {
         // A view over the window (a premultiplied pipeline), `strength` of

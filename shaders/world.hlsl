@@ -522,12 +522,14 @@ float4 ps_colour(VSOutput input, uint flags) {
         // normal). The normal map's alpha is the mask, whatever the material
         // names, applied before the tint and contrast (lightmappedgeneric_ps20).
         const float3 normal = bump.x * input.tangent_s + bump.y * input.tangent_t + bump.z * normalize(input.normal);
-        const float3 env = envmap_reflection(normal, style_values[kEye].xyz - input.world, envmap, texture_sampler);
-        encoded = saturate(encoded + envmap_term(env * bump.a, material_param(6), material_param(7).x));
+        const float4 tone = material_param(6);
+        const float blur = envmap_blur(envmap, material_param(7).z, saturate(bump.a * max(tone.r, max(tone.g, tone.b))));
+        const float3 env = envmap_reflection(normal, style_values[kEye].xyz - input.world, envmap, texture_sampler, blur);
+        encoded = saturate(encoded + envmap_term(env * bump.a, tone, material_param(7).x));
     } else if (flags & kEnvmap) {
         encoded = add_envmap(encoded, input.normal, style_values[kEye].xyz - input.world, envmap, envmap_mask,
                              texture_sampler, input.uv, base.a, (flags >> kEnvmapMaskShift) & 3, material_param(6),
-                             material_param(7).x);
+                             material_param(7).x, material_param(7).z);
     }
     // Additive surfaces fade out in fog; the rest blend towards its colour.
     const float3 result = (flags & kAdditive) ? encoded * (1.0 - fog) : fogged(encoded, fog_color, fog);

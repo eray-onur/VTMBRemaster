@@ -109,21 +109,54 @@ float4 with_coverage(float4 colour) {
     return kAlphaToCoverage ? float4(colour.rgb, g_coverage) : colour;
 }
 
+// OpenBL's (docs/RENDERING.md#cubemaps-drawn-from-the-map): how many mips
+// down a reflection of `strength` (its mask times its tint, 0 to 1) is read
+// in a cubemap drawn again from the map. The stored cubemaps are 32 a side,
+// everything in them a smear, and the maps' materials were given their
+// reflections over that smear: drawn at 256, the sheen of vinyl, plaster and
+// wood turns into a mirror's picture. A strong reflection (glass, chrome:
+// from kCrispReflection) is read as drawn; a weak one (up to
+// kSoftReflection) as many mips down as bring it to the stored size and
+// kSoftBeyond more (a clean picture at the stored size still shows more
+// than the compiler's smear did), so it is a sheen, as the original shows.
+// `soften`: MaterialParams' (the mips between the drawn size and the stored;
+// 0 for a cubemap as stored), held to the size the cube bound really has (a
+// model with no cubemap near it takes the stored default).
+static const float kSoftReflection = 0.35;
+static const float kCrispReflection = 0.7;
+static const float kSoftBeyond = 1.0;
+static const float kStoredCubemapSize = 32.0;
+
+float envmap_blur(TextureCube cube, float soften, float strength) {
+    if (soften <= 0.0) {
+        return 0.0;
+    }
+    uint width, height;
+    cube.GetDimensions(width, height);
+    const float mips = min(soften, log2(max(float(width) / kStoredCubemapSize, 1.0)));
+    if (mips <= 0.0) {
+        return 0.0;
+    }
+    return (mips + kSoftBeyond) * (1.0 - smoothstep(kSoftReflection, kCrispReflection, strength));
+}
+
 // The cube map's encoded colour seen along the eye vector reflected about
-// `normal` (both world space; `normal` need not be unit length).
-float3 envmap_reflection(float3 normal, float3 to_eye, TextureCube cube, SamplerState s) {
+// `normal` (both world space; `normal` need not be unit length), `blur`
+// mips down (envmap_blur).
+float3 envmap_reflection(float3 normal, float3 to_eye, TextureCube cube, SamplerState s, float blur) {
     const float3 n = normalize(normal);
     const float3 r = 2.0 * dot(n, to_eye) * n - to_eye;
-    return cube.Sample(s, r).rgb;
+    return cube.SampleBias(s, r, blur).rgb;
 }
 
 // Adds the environment map to encoded colour: the eye vector reflected about
 // `normal` (both world space) samples the cube map; the mask comes from
 // `mask_mode` (0 none, 1 mask texture colour, 2 1 - base alpha, 3 mask
-// texture alpha). `tone`: $envmaptint rgb and contrast; `saturation`.
+// texture alpha). `tone`: $envmaptint rgb and contrast; `saturation`;
+// `soften`: envmap_blur's.
 float3 add_envmap(float3 encoded, float3 normal, float3 to_eye, TextureCube cube, Texture2D mask_texture,
-                  SamplerState s, float2 uv, float base_alpha, uint mask_mode, float4 tone, float saturation) {
-    const float3 env = envmap_reflection(normal, to_eye, cube, s);
+                  SamplerState s, float2 uv, float base_alpha, uint mask_mode, float4 tone, float saturation,
+                  float soften) {
     float3 mask = float3(1, 1, 1);
     if (mask_mode == 1) {
         mask = mask_texture.Sample(s, uv).rgb;
@@ -132,6 +165,8 @@ float3 add_envmap(float3 encoded, float3 normal, float3 to_eye, TextureCube cube
     } else if (mask_mode == 3) {
         mask = mask_texture.Sample(s, uv).aaa;
     }
+    const float strength = saturate(max(mask.r, max(mask.g, mask.b)) * max(tone.r, max(tone.g, tone.b)));
+    const float3 env = envmap_reflection(normal, to_eye, cube, s, envmap_blur(cube, soften, strength));
     return saturate(encoded + envmap_term(env, tone, saturation) * mask);
 }
 

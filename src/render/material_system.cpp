@@ -502,7 +502,8 @@ void MaterialSystem::register_dynamic(RenderMaterial& material, const formats::M
         }
         (normal ? normal_var : base_var) = frame_var;
     }
-    const MaterialParams initial = params_from(proxies);
+    MaterialParams initial = params_from(proxies);
+    initial.envmap_tone[2] = material.envmap_soften;
     if (proxies.empty() && is_default(initial)) {
         return;
     }
@@ -584,6 +585,7 @@ void MaterialSystem::update(const formats::ProxyContext& context) {
     for (Dynamic& d : dynamic_) {
         d.proxies.evaluate(context);
         params_[d.material->params_index] = params_from(d.proxies);
+        params_[d.material->params_index].envmap_tone[2] = d.material->envmap_soften;
         auto frame = [&](const std::string& var, std::size_t count) -> std::uint32_t {
             const auto* v = var.empty() ? nullptr : d.proxies.var(var);
             if (!v || count == 0) {
@@ -726,6 +728,10 @@ RenderMaterial MaterialSystem::load(const std::string& name, std::optional<forma
             if (t && t->desc().cube) {
                 out.envmap = t;
                 out.envmap_nearest = formats::normalize_game_path(*env) == "env_cubemap";
+                constexpr float kStoredSize = 32.0f; // A side of the cubemaps the map compiler drew.
+                if (static_cast<float>(cubemap_size_) > kStoredSize && (out.envmap_nearest || cubemap_paths_.contains(path))) {
+                    out.envmap_soften = std::log2(static_cast<float>(cubemap_size_) / kStoredSize);
+                }
             }
         }
     }

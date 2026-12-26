@@ -379,7 +379,8 @@ float4 ps_colour(VSOutput input) {
         if ((pc.flags & kEnvmap) && pc.envmap_block != 0) {
             refracted = add_envmap(refracted, input.world_normal, shader_data[pc.envmap_block].xyz - input.world,
                                    envmap, envmap_mask, texture_sampler, input.uv, 1.0, 0,
-                                   shader_data[pc.params_row + 6], shader_data[pc.params_row + 7].x);
+                                   shader_data[pc.params_row + 6], shader_data[pc.params_row + 7].x,
+                                   shader_data[pc.params_row + 7].z);
         }
         if (tint.a < 1.0) {
             // Partly there: the rest is the frame as it is (what is drawn to starts as its copy).
@@ -474,14 +475,17 @@ float4 ps_colour(VSOutput input) {
     if ((pc.flags & kEnvmap) && pc.envmap_block != 0 && (pc.flags & kBump)) {
         // About the bumped normal, masked by the normal map's alpha before the
         // tint and contrast, as for bump-mapped world surfaces.
+        const float4 tone = shader_data[pc.params_row + 6];
+        const float blur = envmap_blur(envmap, shader_data[pc.params_row + 7].z,
+                                       saturate(bump.a * max(tone.r, max(tone.g, tone.b))));
         const float3 env = envmap_reflection(direction_to_world(bumped), shader_data[pc.envmap_block].xyz - input.world,
-                                             envmap, texture_sampler);
-        encoded = saturate(encoded + envmap_term(env * bump.a, shader_data[pc.params_row + 6],
-                                                 shader_data[pc.params_row + 7].x));
+                                             envmap, texture_sampler, blur);
+        encoded = saturate(encoded + envmap_term(env * bump.a, tone, shader_data[pc.params_row + 7].x));
     } else if ((pc.flags & kEnvmap) && pc.envmap_block != 0) {
         encoded = add_envmap(encoded, input.world_normal, shader_data[pc.envmap_block].xyz - input.world, envmap,
                              envmap_mask, texture_sampler, input.uv, base.a, (pc.flags >> kEnvmapMaskShift) & 3,
-                             shader_data[pc.params_row + 6], shader_data[pc.params_row + 7].x);
+                             shader_data[pc.params_row + 6], shader_data[pc.params_row + 7].x,
+                             shader_data[pc.params_row + 7].z);
     }
     if (pc.flags & kOverlay) {
         return float4(encoded * pc.overlay.rgb * (1.0 - fog), 1.0);

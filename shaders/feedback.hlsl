@@ -10,9 +10,12 @@
 // the frame with its alpha 1, so in its place). `tone`: the frame is a float
 // view, tone mapped as it is shown, with `glow` of the bloom's glow (passed
 // as `previous`, unused then) added before the curve (OpenBL's:
-// docs/RENDERING.md#tone-mapping).
+// docs/RENDERING.md#tone-mapping). `dither`: shown on the window through the
+// noise of OpenBL's Smooth Gradients (docs/RENDERING.md#smooth-gradients,
+// output.hlsli), as render::Bloom::present_scene shows a view.
 
 #include "tone.hlsli"
+#include "output.hlsli"
 
 struct PushConstants {
     float inset;
@@ -21,6 +24,7 @@ struct PushConstants {
     float red;
     float tone;
     float glow;
+    float dither; // How much of the noise before the window's levels; 0: none.
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
@@ -66,6 +70,9 @@ float4 ps_main(VSOutput input) : SV_Target {
         // white stay.
         const float3 s = c * c * (3.0 - 2.0 * c);
         c = float3(s.r * (2.0 - c.r * c.r * c.r), s.g * s.g, s.b * s.b);
+    }
+    if (pc.dither > 0.0) {
+        c = dithered(saturate(c), input.position.xy, pc.dither);
     }
     return float4(c, 1.0);
 }

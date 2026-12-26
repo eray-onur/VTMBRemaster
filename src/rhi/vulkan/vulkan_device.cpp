@@ -683,6 +683,8 @@ public:
             vkDeviceWaitIdle(device_);
             flush_uploads();
             gamma_group_.reset();
+            gamma_view_group_.reset();
+            gamma_view_.reset();
             gamma_source_.reset();
             gamma_pipeline_.reset();
             gamma_sampler_.reset();
@@ -1225,6 +1227,19 @@ public:
 
     void set_output_gamma(float exponent) override { output_gamma_ = exponent; }
 
+    const RenderTarget* output_view() override {
+        if (!gamma_frame_) {
+            return nullptr;
+        }
+        if (!gamma_view_) { // Of gamma_source_'s size: prepare_gamma() drops it with that one.
+            gamma_view_ = create_render_target(extent_.width, extent_.height, 1, false, Format::RGBA16_Float);
+            const Texture* textures[] = {&gamma_source_->texture(), &gamma_view_->texture()};
+            gamma_view_group_ = create_bind_group(*gamma_pipeline_, *gamma_sampler_, textures);
+        }
+        return gamma_view_.get();
+    }
+    void show_output_view(float dither) override { gamma_dither_ = gamma_frame_ && gamma_view_ ? dither : 0.0f; }
+
     void set_msaa(std::uint32_t samples) override {
         // Taken at the next frame's start, with the swapchain made again (and
         // its multisampled images), not in the middle of a frame.
@@ -1290,6 +1305,7 @@ public:
         // The output gamma: the frame is drawn into a copy of the window's
         // size, and shown through the gamma pass at end_frame().
         gamma_frame_ = std::abs(output_gamma_ - 1.0f) > 1e-4f;
+        gamma_dither_ = 0.0f;
         if (gamma_frame_) {
             prepare_gamma();
         }
@@ -1524,12 +1540,14 @@ public:
 
 private:
     // The output gamma's resources: its copy of the frame (the window's
-    // size) and the pipeline that shows it.
+    // size) and the pipeline that shows it, from that copy and, when the
+    // frame gives one, the finer view under it (output_view()).
     void prepare_gamma() {
         if (!gamma_pipeline_) {
             PipelineDesc pd;
             pd.vertex.spirv = openbl_gamma_vs;
             pd.pixel.spirv = openbl_gamma_ps;
+            pd.texture_count = 2;
             pd.push_constant_size = 16;
             pd.cull = CullMode::None;
             pd.depth_test = false;
@@ -1546,8 +1564,11 @@ private:
         if (!gamma_source_ || gamma_source_->texture().desc().width != extent_.width ||
             gamma_source_->texture().desc().height != extent_.height) {
             gamma_group_.reset();
+            gamma_view_group_.reset();
+            gamma_view_.reset();
             gamma_source_ = create_render_target(extent_.width, extent_.height, 1, false, Format::Undefined);
-            const Texture* textures[] = {&gamma_source_->texture()};
+            // Without a finer view, the frame twice (the second unread).
+            const Texture* textures[] = {&gamma_source_->texture(), &gamma_source_->texture()};
             gamma_group_ = create_bind_group(*gamma_pipeline_, *gamma_sampler_, textures);
         }
     }
@@ -1593,10 +1614,12 @@ private:
         vkCmdSetScissor(cmd, 0, 1, &scissor);
         const auto& pipeline = static_cast<const VulkanPipeline&>(*gamma_pipeline_);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle(VK_SAMPLE_COUNT_1_BIT));
-        const VkDescriptorSet set = static_cast<const VulkanBindGroup&>(*gamma_group_).handle();
+        const bool fine = gamma_dither_ > 0.0f && gamma_view_group_;
+        const VkDescriptorSet set =
+            static_cast<const VulkanBindGroup&>(fine ? *gamma_view_group_ : *gamma_group_).handle();
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.layout(), 0, 1, &set, 0, nullptr);
         vkCmdBindIndexBuffer(cmd, static_cast<const VulkanBuffer&>(*gamma_indices_).handle(), 0, VK_INDEX_TYPE_UINT32);
-        const float push[4] = {output_gamma_, 0.0f, 0.0f, 0.0f};
+        const float push[4] = {output_gamma_, fine ? gamma_dither_ : 0.0f, 0.0f, 0.0f};
         vkCmdPushConstants(cmd, pipeline.layout(), VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                            sizeof(push), push);
         vkCmdDrawIndexed(cmd, 3, 1, 0, 0, 0);
@@ -2311,6 +2334,12 @@ private:
     float output_gamma_ = 1.0f;
     bool gamma_frame_ = false; // This frame goes through the gamma pass.
     std::unique_ptr<RenderTarget> gamma_source_;
+    // The finer view under the frame (output_view()) and the group that
+    // reads both, and this frame's noise over it (show_output_view; 0: the
+    // frame alone).
+    std::unique_ptr<RenderTarget> gamma_view_;
+    std::unique_ptr<BindGroup> gamma_view_group_;
+    float gamma_dither_ = 0.0f;
     std::unique_ptr<Pipeline> gamma_pipeline_;
     std::unique_ptr<Sampler> gamma_sampler_;
     std::unique_ptr<BindGroup> gamma_group_;

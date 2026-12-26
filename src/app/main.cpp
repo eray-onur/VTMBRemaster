@@ -203,7 +203,7 @@ namespace {
 constexpr double kSessionStartHush = 2.0;
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off] [--original-look on|off] [--as-played]\n"
+    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--smooth-gradients on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off] [--original-look on|off] [--as-played]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--loading-screenshot out.png[,PROGRESS]] [--screenshot out.png [--frames N | --capture-at SECONDS | --drive FILE] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -370,6 +370,7 @@ struct Options {
     std::optional<bool> enhanced_water; // --enhanced-water on|off: enhanced water, likewise.
     std::optional<bool> enhanced_rain;  // --enhanced-rain on|off: enhanced rain, likewise.
     std::optional<bool> tone_mapping;   // --tone-mapping on|off: tone mapping, likewise.
+    std::optional<bool> smooth_gradients; // --smooth-gradients on|off: smooth gradients, likewise.
     std::optional<bool> wet_reflections; // --wet-reflections on|off: wet reflections, likewise.
     std::optional<bool> puddles;         // --puddles on|off: puddles, likewise.
     std::optional<bool> lamp_shadows;    // --lamp-shadows on|off: lamp shadows, likewise.
@@ -703,6 +704,8 @@ Options parse_args(const std::vector<std::string>& argv) {
             o.enhanced_rain = next() != "off";
         } else if (a == "--tone-mapping") {
             o.tone_mapping = next() != "off";
+        } else if (a == "--smooth-gradients") {
+            o.smooth_gradients = next() != "off";
         } else if (a == "--wet-reflections") {
             o.wet_reflections = next() != "off";
         } else if (a == "--puddles") {
@@ -3718,6 +3721,8 @@ public:
         record_.enhanced_water = options_ && options_->enhanced_water;
         record_.enhanced_rain = options_ && options_->enhanced_rain;
         record_.tone_mapping = options_ && options_->tone_mapping;
+        // Smooth Gradients works on the float view Tone Mapping draws.
+        record_.smooth_gradients = record_.tone_mapping && options_->smooth_gradients;
         record_.wet_reflections = options_ && options_->wet_reflections;
         record_.puddles = options_ && options_->puddles;
         record_.lamp_shadows = options_ && options_->lamp_shadows;
@@ -4666,8 +4671,15 @@ public:
             // the first overlay that draws, then DrawRedVision).
             // Tone mapped, the glow goes in before the curve (OpenBL's).
             cmd.gpu_scope("tone mapping, to the window");
-            feedback_->present(cmd, r.red, r.bloom && r.tone_mapping ? bloom().glow() : nullptr,
-                               kBloomStrengthToneMapped);
+            const rhi::Texture* const glow = r.bloom && r.tone_mapping ? bloom().glow() : nullptr;
+            const rhi::RenderTarget* const fine = finer_output(r);
+            if (fine) {
+                cmd.begin_render_target(*fine, black);
+                feedback_->present(cmd, r.red, glow, kBloomStrengthToneMapped);
+                cmd.end_render_target();
+                device_.show_output_view(1.0f);
+            }
+            feedback_->present(cmd, r.red, glow, kBloomStrengthToneMapped, r.smooth_gradients && !fine);
             if (r.bloom && !r.tone_mapping) {
                 cmd.gpu_scope("bloom");
                 bloom().add_glow(cmd, kBloomStrength);
@@ -4682,7 +4694,8 @@ public:
             // The view into a target (whose depth ambient occlusion, the
             // light shafts and the wet reflections read; a float one for
             // tone mapping), its glow made from it, then both onto the
-            // window, the view tone mapped.
+            // window in one step, the view tone mapped and brought to the
+            // window's levels (Smooth Gradients).
             const float black[4] = {0, 0, 0, 1};
             const bool sampled = r.occlusion || main.shafts || main.wet > 0.0f || main.floors || main.soft || main.glass;
             const rhi::RenderTarget& scene = bloom().scene(sampled, r.tone_mapping);
@@ -4697,11 +4710,15 @@ public:
                 bloom().prepare(cmd, scene.texture(), kBloomThreshold);
             }
             cmd.gpu_scope("tone mapping, to the window");
-            bloom().present_scene(cmd, r.tone_mapping, r.bloom ? kBloomStrengthToneMapped : 0.0f);
-            if (r.bloom && !r.tone_mapping) {
-                cmd.gpu_scope("bloom");
-                bloom().add_glow(cmd, kBloomStrength);
+            const float glow = !r.bloom ? 0.0f : r.tone_mapping ? kBloomStrengthToneMapped : kBloomStrength;
+            const rhi::RenderTarget* const fine = finer_output(r);
+            if (fine) {
+                cmd.begin_render_target(*fine, black);
+                bloom().present_scene(cmd, r.tone_mapping, glow);
+                cmd.end_render_target();
+                device_.show_output_view(1.0f);
             }
+            bloom().present_scene(cmd, r.tone_mapping, glow, r.smooth_gradients && !fine);
             lap("draw: main view");
             return;
         }
@@ -5447,6 +5464,7 @@ private:
         bool enhanced_water = false; // The options' Enhanced Water (OpenBL's).
         bool enhanced_rain = false;  // The options' Enhanced Rain (OpenBL's).
         bool tone_mapping = false;   // The options' Tone Mapping (OpenBL's).
+        bool smooth_gradients = false; // The options' Smooth Gradients (OpenBL's), of a tone mapped view.
         bool wet_reflections = false; // The options' Wet Reflections (OpenBL's).
         bool puddles = false;         // The options' Puddles (OpenBL's).
         bool lamp_shadows = false;    // The options' Lamp Shadows (OpenBL's).
@@ -5635,7 +5653,7 @@ private:
     game::ShaftLights rain_lamp_picks_;
     game::ShaftLights dust_lamp_picks_; // Dust in the light's (draw_dust).
     float dust_clock_ = -1.0f;
-    std::vector<std::int8_t> lamp_indoors_; // Each world light's: 1 indoors, 0 not, -1 not known yet.
+    std::vector<std::int8_t> lamp_under_; // Each world light's lamp_under; -1 not known yet.
     float rain_lamp_clock_ = -1.0f;
     render::RainRenderer& rain_renderer() {
         if (!rain_) {
@@ -6102,15 +6120,30 @@ private:
         const float pixel_scale = 2.0f / (std::abs(v.clip_projection[1][1]) * static_cast<float>(device_.frame_height()));
         rain_renderer().draw(cmd, m, {eye.x, eye.y, eye.z}, pixel_scale, fog, f);
     }
+    // What the world has straight above a world light (found once a lamp):
+    // kUnderSky, kUnderCeiling (a lit face before any sky) or kUnderNeither
+    // (a ceiling that holds no light, and no sky). OpenBL's: dust in the
+    // light has its motes under a ceiling, and the light shafts send rays
+    // only from the lamps under the sky.
+    static constexpr std::int8_t kUnderSky = 0, kUnderCeiling = 1, kUnderNeither = 2;
+    std::int8_t lamp_under(const formats::BspWorldLight& l) {
+        if (lamp_under_.size() != bsp_.world_lights.size()) {
+            lamp_under_.assign(bsp_.world_lights.size(), -1);
+        }
+        std::int8_t& under = lamp_under_[static_cast<std::size_t>(&l - bsp_.world_lights.data())];
+        if (under < 0) {
+            bool sky = false;
+            const auto ceiling = bsp_.trace_lightmap(l.origin, {l.origin[0], l.origin[1], l.origin[2] + 4096.0f}, &sky);
+            under = sky ? kUnderSky : ceiling ? kUnderCeiling : kUnderNeither;
+        }
+        return under;
+    }
     // Dust in the light (OpenBL's; docs/RENDERING.md#dust-in-the-light)
     // over view `v`: motes in the light of the lamps indoors near the eye
     // in its PVS, as game::ShaftLights picks and fades them. A lamp is
     // indoors when straight above it the world has a ceiling before any sky.
     void draw_dust(rhi::CommandList& cmd, const View& v, const std::array<float, 16>& m, const render::Fog& fog) {
         const glm::vec3& eye = v.eye;
-        if (lamp_indoors_.size() != bsp_.world_lights.size()) {
-            lamp_indoors_.assign(bsp_.world_lights.size(), -1);
-        }
         const formats::ViewVisibility* seen = settings_.visibility;
         const auto near = [&](const formats::BspWorldLight& l) {
             const float dx = l.origin[0] - eye.x, dy = l.origin[1] - eye.y, dz = l.origin[2] - eye.z;
@@ -6118,13 +6151,7 @@ private:
             if (dx * dx + dy * dy + dz * dz > kReach * kReach || (seen && !seen->cluster(l.cluster))) {
                 return false;
             }
-            std::int8_t& indoors = lamp_indoors_[static_cast<std::size_t>(&l - bsp_.world_lights.data())];
-            if (indoors < 0) {
-                bool sky = false;
-                const auto ceiling = bsp_.trace_lightmap(l.origin, {l.origin[0], l.origin[1], l.origin[2] + 4096.0f}, &sky);
-                indoors = ceiling && !sky ? 1 : 0;
-            }
-            return indoors == 1;
+            return lamp_under(l) == kUnderCeiling;
         };
         const std::span<const float> styles =
             settings_.style_values ? std::span<const float>(*settings_.style_values) : std::span<const float>{};
@@ -6174,7 +6201,9 @@ private:
     bool update_shafts(const glm::mat4& view_projection, const glm::vec3& eye, float time) {
         const formats::ViewVisibility* seen = view_visibility({eye.x, eye.y, eye.z}, to_array(view_projection));
         // On the screen or near its edge (render::LightShafts fades those
-        // past it), in front of the eye, in its PVS.
+        // past it), in front of the eye, in its PVS, and under the sky: a
+        // room's air is clear, and rays through it lay a veil over its
+        // dark (docs/RENDERING.md#light-shafts).
         const auto in_view = [&](const formats::BspWorldLight& l) {
             const glm::vec4 clip = view_projection * glm::vec4(l.origin[0], l.origin[1], l.origin[2], 1.0f);
             if (clip.w < 8.0f) {
@@ -6182,7 +6211,7 @@ private:
             }
             const float margin = 1.0f + 2.0f * render::LightShafts::kOffScreen;
             return std::abs(clip.x / clip.w) < margin && std::abs(clip.y / clip.w) < margin &&
-                   (!seen || seen->cluster(l.cluster));
+                   (!seen || seen->cluster(l.cluster)) && lamp_under(l) == kUnderSky;
         };
         const std::span<const float> styles =
             settings_.style_values ? std::span<const float>(*settings_.style_values) : std::span<const float>{};
@@ -6213,6 +6242,14 @@ private:
         }
         return *bloom_;
     }
+    // Smooth Gradients (OpenBL's) under the options' Gamma, whose exponent
+    // goes over the finished frame in a last pass (rhi::Device::
+    // set_output_gamma): the device's float target for the view as it is
+    // put on the window, from which that pass works out the view's pixels
+    // and brings them to the window's levels itself (the view goes onto
+    // the window unsmoothed then); null when the Gamma is at its default or
+    // the option is off, and the view is smoothed as it goes onto the window.
+    const rhi::RenderTarget* finer_output(const FrameRecord& r) { return r.smooth_gradients ? device_.output_view() : nullptr; }
     static constexpr float kBloomThreshold = 0.7f; // What the brightest channel has past this glows.
     static constexpr float kBloomStrength = 0.6f;
     // Tone mapped (OpenBL's), the glow is added before the curve, so none of
@@ -19485,6 +19522,7 @@ int run(const Options& given, Display& kept, Run& state) {
                     shown(options.enhanced_water, drawn.enhanced_water);
                     shown(options.enhanced_rain, drawn.enhanced_rain);
                     shown(options.tone_mapping, drawn.tone_mapping);
+                    shown(options.smooth_gradients, drawn.smooth_gradients);
                     shown(options.wet_reflections, drawn.wet_reflections);
                     shown(options.puddles, drawn.puddles);
                     shown(options.lamp_shadows, drawn.lamp_shadows);
