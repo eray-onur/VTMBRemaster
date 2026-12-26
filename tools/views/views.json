@@ -1,0 +1,79 @@
+{
+  "at": 5,
+  "moving": {"lead": 60, "frames": 40, "fps": 30, "turn": 20},
+  "views": [
+    {"name": "hw_hub_1_marquee", "map": "hw_hub_1", "pos": [1400, -180, -60], "angles": [22, 165], "python": ["FindEntityByName('Sweeper').Kill()"],
+     "regions": {
+       "marquee":         {"rect": [0.722, 0.356, 0.244, 0.133], "kind": "sign"},
+       "neon":            {"rect": [0.706, 0.231, 0.2, 0.133], "kind": "neon"},
+       "fetish_sign":     {"rect": [0.085, 0.115, 0.11, 0.14], "kind": "sign"},
+       "sky":             {"rect": [0.29, 0.01, 0.2, 0.08], "kind": "dark"},
+       "tall_building":   {"rect": [0.39, 0.18, 0.16, 0.35], "kind": "dark"},
+       "road":            {"rect": [0.33, 0.855, 0.25, 0.12]},
+       "windows":         {"rect": [0.7, 0.62, 0.28, 0.23]}
+     }},
+    {"name": "sm_diner_1_booths", "map": "sm_diner_1", "pos": [440, 150, 80], "angles": [-45, 250],
+     "regions": {
+       "vinyl":           {"rect": [0.285, 0.29, 0.1, 0.3]},
+       "floor":           {"rect": [0.42, 0.7, 0.36, 0.27]},
+       "table":           {"rect": [0.47, 0.22, 0.18, 0.22], "kind": "lit"},
+       "under_table":     {"rect": [0.69, 0.535, 0.07, 0.07], "kind": "dark"},
+       "window":          {"rect": [0.28, 0.02, 0.3, 0.14]}
+     }},
+    {"name": "sm_pier_1_road", "map": "sm_pier_1", "pos": [4150, -780, -235], "angles": [-3, 200],
+     "regions": {
+       "lamp_pool":       {"rect": [0.53, 0.55, 0.17, 0.2], "kind": "lit"},
+       "road_near":       {"rect": [0.28, 0.84, 0.28, 0.14]},
+       "sky":             {"rect": [0.05, 0.02, 0.4, 0.18], "kind": "dark"},
+       "arcade":          {"rect": [0.81, 0.18, 0.18, 0.28], "kind": "lit"}
+     }},
+    {"name": "sm_pier_1_sea", "map": "sm_pier_1", "pos": [5800, -1900, -400], "angles": [-10, 140],
+     "regions": {
+       "sea":             {"rect": [0.45, 0.75, 0.5, 0.23]},
+       "pier":            {"rect": [0.2, 0.25, 0.7, 0.13], "kind": "lit"},
+       "sky":             {"rect": [0.1, 0.02, 0.5, 0.16], "kind": "dark"},
+       "rock":            {"rect": [0.01, 0.3, 0.17, 0.3], "kind": "dark"}
+     }},
+    {"name": "sm_diner_1_doris", "map": "sm_diner_1", "args": ["--walk", "--talk", "Doris"], "still": true,
+     "regions": {
+       "face":            {"rect": [0.4, 0.42, 0.16, 0.26]},
+       "eyes":            {"rect": [0.4, 0.44, 0.18, 0.08]},
+       "hair":            {"rect": [0.38, 0.16, 0.22, 0.2]},
+       "dress":           {"rect": [0.3, 0.62, 0.3, 0.33]},
+       "wall":            {"rect": [0.02, 0.03, 0.28, 0.25], "kind": "lit"},
+       "oven_glass":      {"rect": [0.0, 0.33, 0.19, 0.22], "kind": "dark"}
+     }},
+    {"name": "la_chantry_1_hall", "map": "la_chantry_1",
+     "regions": {
+       "ceiling":         {"rect": [0.42, 0.25, 0.18, 0.13], "kind": "lit"},
+       "air":             {"rect": [0.44, 0.4, 0.12, 0.26]},
+       "wall":            {"rect": [0.02, 0.3, 0.18, 0.4]},
+       "carpet":          {"rect": [0.42, 0.85, 0.18, 0.14]},
+       "wainscot":        {"rect": [0.2, 0.82, 0.2, 0.13], "kind": "dark"}
+     }},
+    {"name": "ch_hub_1_street", "map": "ch_hub_1",
+     "regions": {
+       "neon":            {"rect": [0.29, 0.02, 0.37, 0.11], "kind": "neon"},
+       "far_street":      {"rect": [0.42, 0.3, 0.16, 0.2]},
+       "lanterns":        {"rect": [0.36, 0.33, 0.08, 0.13], "kind": "lit"},
+       "road":            {"rect": [0.3, 0.62, 0.4, 0.1], "kind": "lit"},
+       "brick_wall":      {"rect": [0.0, 0.3, 0.06, 0.2], "kind": "dark"}
+     }},
+    {"name": "la_ventruetower_1_lobby", "map": "la_ventruetower_1", "angles": [-12, 180],
+     "regions": {
+       "sign":            {"rect": [0.4, 0.245, 0.13, 0.055], "kind": "neon"},
+       "floor":           {"rect": [0.2, 0.75, 0.6, 0.22], "kind": "dark"},
+       "wall":            {"rect": [0.1, 0.05, 0.25, 0.2], "kind": "dark"},
+       "desk":            {"rect": [0.33, 0.33, 0.27, 0.09]}
+     }},
+    {"name": "sm_asylum_1_bar", "map": "sm_asylum_1", "extra": true},
+    {"name": "sm_hub_1_bum", "map": "sm_hub_1", "pos": [-1839.87, -2179.87, -40], "angles": [9.22, 325.05], "extra": true, "still": true,
+     "at": 14},
+    {"name": "hw_warrens_5_water", "map": "hw_warrens_5", "pos": [-3250, 1036, 170], "angles": [-3, 0],
+     "regions": {
+       "left_edge":       {"rect": [0.0, 0.66, 0.04, 0.34]},
+       "right_edge":      {"rect": [0.96, 0.66, 0.04, 0.34]},
+       "water":           {"rect": [0.3, 0.7, 0.4, 0.25]}
+     }}
+  ]
+}

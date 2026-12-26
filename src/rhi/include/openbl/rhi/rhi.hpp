@@ -12,6 +12,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace openbl::rhi {
@@ -227,6 +228,20 @@ public:
             part(i, *this);
         }
     }
+
+    // GPU pass times (OpenBL's; docs/RENDERING.md#gpu-pass-times): what the
+    // GPU does with the commands from here to the next gpu_scope, or to the
+    // frame's end, is timed under `name` while the device times its frames
+    // (Device::set_gpu_timing); scopes of one name in a frame add up. It may
+    // be called inside a pass or between passes, but not from a part
+    // recorded in parallel, where it does nothing.
+    virtual void gpu_scope(std::string_view name) { (void)name; }
+};
+
+// The GPU's time in one scope (CommandList::gpu_scope): the mean a frame.
+struct GpuTime {
+    std::string name;
+    double seconds = 0.0;
 };
 
 struct FrameDesc {
@@ -313,6 +328,21 @@ public:
     // Vertical sync (OpenBL's option): frames are shown at the display's
     // refresh, else as soon as they are done; from the next frame.
     virtual void set_vsync(bool on) { (void)on; }
+
+    // GPU pass times (OpenBL's): while on, each frame's scopes
+    // (CommandList::gpu_scope) are timed by the GPU's own clock, at the cost
+    // of a timestamp a scope; what the frame does before its first scope is
+    // timed as "other". gpu_times() gives each scope's mean time a frame
+    // over the frames read back so far (a frame's times arrive a few frames
+    // after it), in the order the scopes first came, and how many frames
+    // that is. Off, and empty, where the device cannot time.
+    virtual void set_gpu_timing(bool on) { (void)on; }
+    virtual std::vector<GpuTime> gpu_times(std::uint64_t* frames = nullptr) {
+        if (frames) {
+            *frames = 0;
+        }
+        return {};
+    }
 
     // Screenshots: the next end_frame() copies the back buffer, and
     // take_capture() waits for that frame and returns the pixels.

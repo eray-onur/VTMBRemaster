@@ -23,3 +23,6 @@ CMakeUserPresets.json
 
 # Gameplay reference footage is stored separately, never committed.
 docs/gameplay_footages/
+
+# The test views' pictures (tools/views/views.py).
+/tools/views/views_out/

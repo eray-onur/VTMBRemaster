@@ -38,7 +38,15 @@ constexpr UiRect kDefaults{12, 278, 160, 24}, kSetKey{182, 278, 140, 24}, kClear
 
 const char* const kTabTokens[][2] = {{"GameUI_Keyboard", "Keyboard"}, {"GameUI_Mouse", "Mouse"},
                                      {"GameUI_Audio", "Audio"},       {"GameUI_Video", "Video"},
-                                     {"GameUI_Visual", "Visual"},     {"GameUI_Gameplay", "Gameplay"}};
+                                     {"GameUI_Visual", "Visual"},     {"GameUI_Gameplay", "Gameplay"},
+                                     {"", "Remaster"}}; // The last is OpenBL's.
+
+// The Remaster page (OpenBL's): Original Look and its note on a line of
+// their own, then game::kOwnVisualOptions in columns, kOwnRows boxes each.
+// A box takes clicks to kOwnW units, short of the next column.
+constexpr float kOwnX = 40, kOwnPitchX = 255, kOwnW = 240;
+constexpr float kOwnLookY = 12, kOwnY = 52, kOwnPitchY = 24;
+constexpr std::size_t kOwnRows = 7;
 
 // A frame rate limit as the Video page lists it: "60"; 0 is Unlimited.
 std::string fps_label(float fps) {
@@ -148,8 +156,7 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
         // OpenBL's: the whole screen or a window (ticked: not windowed),
         // vertical sync and the field of view, under Bump Mapping;
         // anti-aliasing and the frame rate limit under Resolution (where the
-        // .res places the Image Quality slider the footage lacks); sharp
-        // reflections under the field of view, from the next map loaded.
+        // .res places the Image Quality slider the footage lacks).
         Control fullscreen = check(340, 100, "", "Fullscreen", s.windowed);
         fullscreen.inverted = true;
         std::vector<std::string> limits;
@@ -164,11 +171,7 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
                 slider(340, 164, 180, "", "Field of View", s.fov, game::kMinFov, game::kMaxFov,
                        std::to_string(static_cast<int>(game::kMinFov)), std::to_string(static_cast<int>(game::kMaxFov))),
                 combo(40, 140, "", "Anti-aliasing", s.antialias, {"Off", "2x", "4x", "8x"}),
-                combo(40, 204, "", "Frame rate limit", fps_choice_, std::move(limits)),
-                check(340, 228, "", "Sharp reflections", s.sharp_reflections),
-                check(340, 252, "", "Floor reflections", s.floor_reflections), // OpenBL's.
-                check(600, 76, "", "Lasting blood", s.lasting_blood),           // OpenBL's, a third column.
-                check(600, 100, "", "Dust in the light", s.dust_in_light)};    // OpenBL's.
+                combo(40, 204, "", "Frame rate limit", fps_choice_, std::move(limits))};
     }
     case Tab::Visual:
         return {note("GameUI_NotifyVisual", "Changes to visual settings will take\neffect immediately."),
@@ -178,23 +181,6 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
                 slider(40, 140, 180, "GameUI_GeometricDetail", "Geometric Detail", s.geometric_detail, 0, 5,
                        text("GameUI_GeomDetailLow", "Low"), text("GameUI_GeomDetailHigh", "High")),
                 check(340, 160, "GameUI_CombatEffects", "Combat Effects", s.combat_effects),
-                check(340, 76, "", "Bloom", s.bloom), // OpenBL's, beside Shadows.
-                check(340, 100, "", "Ambient Occlusion", s.ambient_occlusion), // OpenBL's.
-                check(340, 124, "", "Light Shafts", s.light_shafts),            // OpenBL's.
-                check(340, 184, "", "Enhanced Water", s.enhanced_water),        // OpenBL's, below Combat Effects.
-                check(40, 112, "", "Enhanced Rain", s.enhanced_rain),           // OpenBL's, under Shadows.
-                check(600, 52, "", "Wet Characters", s.wet_characters),         // OpenBL's, atop the third column.
-                check(600, 76, "", "Tone Mapping", s.tone_mapping),             // OpenBL's, a third column.
-                check(600, 100, "", "Wet Reflections", s.wet_reflections),      // OpenBL's.
-                check(600, 124, "", "Puddles", s.puddles),                      // OpenBL's.
-                check(600, 148, "", "Lamp Shadows", s.lamp_shadows),            // OpenBL's.
-                check(600, 172, "", "Skin and Eyes", s.skin_shading),           // OpenBL's.
-                check(600, 196, "", "Smooth Lighting", s.smooth_lighting),      // OpenBL's.
-                check(600, 220, "", "Soft Particles", s.soft_particles),        // OpenBL's.
-                check(600, 244, "", "Wind", s.wind),                            // OpenBL's.
-                check(600, 268, "", "Sky Flashes", s.sky_flashes),              // OpenBL's.
-                check(340, 274, "", "Wet Footsteps", s.wet_footsteps),          // OpenBL's, below Particles.
-                check(40, 274, "", "Realistic Glass", s.realistic_glass),       // OpenBL's, below Gamma.
                 slider(40, 216, 180, "GameUI_Gamma", "Gamma", s.gamma, 1, 3, "1.00", "3.00"),
                 slider(340, 216, 180, "GameUI_Particles", "Particles", s.particles, 0.2f, 1,
                        text("GameUI_ParticlesMin", "Min"), text("GameUI_ParticlesMax", "Normal"))};
@@ -202,6 +188,26 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
         return {check(40, 32, "GameUI_AutoDisc", "Auto Renew Disciplines", s.auto_renew_disciplines),
                 check(40, 60, "GameUI_DamageFloaters", "Show Damage Floaters", s.damage_floaters),
                 check(40, 88, "", "Aim at the Crosshair in Third Person", s.third_person_crosshair_aim)}; // OpenBL's.
+    case Tab::Remaster: {
+        // OpenBL's own visual options, apart from the original's pages.
+        // Original Look first: while it is ticked the others are not drawn
+        // in the game, so they show dim here, keep their ticks for when it
+        // is cleared, and take no click.
+        std::vector<Control> out;
+        Control look = check(kOwnX, kOwnLookY, "", "Original Look", s.original_look);
+        look.w = kOwnW;
+        out.push_back(std::move(look));
+        out.push_back(Control{K::Note, kOwnX + kOwnPitchX, kOwnLookY, 480, 28, "Draws the game without the options below."});
+        for (std::size_t i = 0; i < std::size(game::kOwnVisualOptions); ++i) {
+            const game::OwnVisualOption& option = game::kOwnVisualOptions[i];
+            Control c = check(kOwnX + kOwnPitchX * static_cast<float>(i / kOwnRows),
+                              kOwnY + kOwnPitchY * static_cast<float>(i % kOwnRows), "", option.label, s.*option.value);
+            c.w = kOwnW;
+            c.dimmed = s.original_look;
+            out.push_back(std::move(c));
+        }
+        return out;
+    }
     }
     return {};
 }
@@ -288,7 +294,7 @@ OptionsDialog::Action OptionsDialog::click(float x, float y) {
         dropped_.reset();
         return Action::None;
     }
-    for (std::size_t i = 0; i < 6; ++i) {
+    for (std::size_t i = 0; i < std::size(kTabTokens); ++i) {
         if (inside(px(kTabX + kTabPitch * static_cast<float>(i), kTabY, kTabW, kTabH), x, y)) {
             tab_ = static_cast<Tab>(i);
             return Action::None;
@@ -306,7 +312,9 @@ OptionsDialog::Action OptionsDialog::click(float x, float y) {
         switch (c.kind) {
         case Control::Kind::Check:
             if (inside(r, x, y)) {
-                *c.check = !*c.check;
+                if (!c.dimmed) {
+                    *c.check = !*c.check;
+                }
                 return Action::None;
             }
             break;
@@ -460,7 +468,7 @@ void OptionsDialog::draw() {
     }
     const UiRect sheet = px(kSheet.x, kSheet.y, kSheet.w, kSheet.h);
     box(ui_, sheet);
-    for (std::size_t i = 0; i < 6; ++i) {
+    for (std::size_t i = 0; i < std::size(kTabTokens); ++i) {
         const UiRect t = px(kTabX + kTabPitch * static_cast<float>(i), kTabY, kTabW, kTabH);
         const bool active = static_cast<std::size_t>(tab_) == i;
         // A tab: dark above and to the left, bright to the right; the active
@@ -510,8 +518,9 @@ void OptionsDialog::draw() {
             // tick when set; the label after it, lit when set.
             const UiRect b = px(0, 0, 7, 14);
             const UiRect cb{r.x + b.w, r.y + std::floor((r.h - b.h) / 2), b.h, b.h};
-            // Light inside, the tick black (footage).
-            box(ui_, cb, UiColor::rgba8(160, 166, 150));
+            // Light inside, the tick black (footage); a dimmed one's darker
+            // (OpenBL's).
+            box(ui_, cb, c.dimmed ? UiColor::rgba8(96, 99, 90) : UiColor::rgba8(160, 166, 150));
             const bool ticked = *c.check != c.inverted;
             if (ticked) {
                 const float u = cb.w / 14.0f;
@@ -524,7 +533,7 @@ void OptionsDialog::draw() {
             }
             if (caps) {
                 ui_.text(*caps, r.x + px(0, 0, 33, 0).w, r.y + px(0, 0, 0, 19).h, c.label,
-                         ticked ? kHighlight : kBright);
+                         c.dimmed ? UiColor::rgba8(112, 108, 96) : ticked ? kHighlight : kBright);
             }
             break;
         }

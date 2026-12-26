@@ -2,7 +2,9 @@
 
 // The options menu (docs/UI.md#options): gameui.dll's COptionsDialog over
 // the main menu, a tab per page (Keyboard, Mouse, Audio, Video, Visual,
-// Gameplay) laid out by resource/OptionsSub*.res, then OK and Cancel. The
+// Gameplay) laid out by resource/OptionsSub*.res, then OK and Cancel.
+// OpenBL's: a seventh page, Remaster, with OpenBL's own visual options and
+// the Original Look box that draws the game without them. The
 // pages' check boxes, sliders and drop-down lists edit a copy of the
 // settings, and the Keyboard page a copy of the key bindings (Set New Key,
 // Clear Key, Use Defaults), which OK keeps and Cancel drops.
@@ -24,7 +26,7 @@ public:
     OptionsDialog(render::UiRenderer& ui, const formats::Localization& strings, game::KeyTable keys,
                   game::Bindings defaults, std::vector<std::string> resolutions);
 
-    enum class Tab { Keyboard, Mouse, Audio, Video, Visual, Gameplay };
+    enum class Tab { Keyboard, Mouse, Audio, Video, Visual, Gameplay, Remaster };
     void open(const game::Settings& settings, const game::Bindings& bindings, Tab tab = Tab::Keyboard);
     const game::Settings& settings() const { return edited_; }
     const game::Bindings& bindings() const { return bindings_; }
@@ -50,6 +52,7 @@ private:
         std::string label;
         bool* check = nullptr;
         bool inverted = false; // Ticked when *check is false.
+        bool dimmed = false;   // Drawn dim, and takes no click (under Original Look).
         float* value = nullptr;
         float lo = 0, hi = 1;
         std::string lo_label, hi_label;

@@ -152,10 +152,12 @@ VSOutput vs_drop(VSInput input) {
     const float3 at = head ? p : p - trail;
     float3 across = cross(trail, eye - at);
     across = dot(across, across) > 1e-8 ? normalize(across) : float3(1, 0, 0);
-    // At least a pixel wide, its light spread over the pixel.
+    // At least two pixels wide, its light spread over them: a streak one
+    // pixel wide covers the pixels' centres on and off where it slants,
+    // and shows as a dotted line.
     const float4 clip_at = mul(pc.view_projection, float4(p, 1.0));
     const float pixel = max(clip_at.w, 1.0) * asfloat(data[7].x);
-    const float half_width = max(kDropRadius, pixel * 0.5);
+    const float half_width = max(kDropRadius, pixel);
     const float thin = kDropRadius / half_width;
     const float3 world = at + across * (input.corner.x * half_width);
     VSOutput o;
@@ -164,12 +166,17 @@ VSOutput vs_drop(VSInput input) {
     const float alpha = kDropAlpha * fade * thin * (1.0 - fog_of(clip_at.w, p.z));
     o.color = float4(to_gamma(rain_light(p, eye)) * alpha, 0.0);
     o.world = world;
-    o.extra = 0;
+    // How near its least width it is drawn (1 at it, 0 from twice as wide).
+    o.extra = float4(smoothstep(0.5, 1.0, pixel / kDropRadius), 0, 0, 0);
     return o;
 }
 
 float4 ps_drop(VSOutput input) : SV_Target {
-    const float across = 1.0 - input.uv.x * input.uv.x;
+    // Across: round near the eye; at its least width a tent, whose sum over
+    // the two pixels it covers is the same wherever it lies between them
+    // (times 4/3: as much light as the round one's).
+    const float x = abs(input.uv.x);
+    const float across = lerp(saturate(1.0 - x * x), saturate(1.0 - x) * (4.0 / 3.0), input.extra.x);
     const float along = 1.0 - smoothstep(0.5, 1.0, abs(input.uv.y));
     // Brighter at the head, where the drop is now.
     const float head = 0.55 + 0.45 * (input.uv.y * 0.5 + 0.5);
@@ -274,8 +281,10 @@ float4 ps_curtain(VSOutput input) : SV_Target {
     if (floor_z >= kNone || p.z < floor_z) {
         discard;
     }
-    const uint layer = (uint)input.extra.x;
-    const float radius = input.extra.y;
+    // Rounded: a whole number carried across a quad can arrive a hair under
+    // itself, and cut short it would be the layer before, pixel by pixel.
+    const uint layer = (uint)(input.extra.x + 0.5);
+    const float radius = kCurtainRadius[min(layer, 2u)];
     // Falling: the pattern moves up the z it is read at as time goes on, so
     // its streaks come down; leaning with the wind.
     const float fall = fall_speed() * 0.95;

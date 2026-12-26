@@ -161,6 +161,11 @@ struct Settings {
     // OpenBL's: the sky and the rain flash with the maps' lightning (part of
     // the enhanced rain; saved as mat_sky_flashes).
     bool sky_flashes = true;
+    // OpenBL's: Original look, the Remaster page's first box: while set,
+    // none of OpenBL's own visual options above is drawn, whatever each is
+    // set to (drawn_settings); they keep their values for when it is cleared
+    // (saved as mat_original_look; docs/UI.md#original-look).
+    bool original_look = false;
     float gamma = 1.5f;            // 1..3.
     float particles = 1.0f;        // 0.2..1: Min..Normal (particle_scale).
     // Gameplay.
@@ -185,6 +190,53 @@ inline float degrees_per_pixel(const Settings& s) { return 0.022f * s.sensitivit
 inline float output_gamma(const Settings& s) {
     const float g = 2.45f - 0.5f * std::clamp(s.gamma - 1.0f, 0.0f, 3.0f);
     return g / 2.2f;
+}
+
+// OpenBL's own visual options: the Remaster page's boxes, in its order
+// (seven a column; docs/UI.md#options), and what Original look turns off
+// together. A new one goes here to get its box and to come under the switch.
+struct OwnVisualOption {
+    bool Settings::* value;
+    const char* label;
+};
+inline constexpr OwnVisualOption kOwnVisualOptions[] = {
+    // Light.
+    {&Settings::tone_mapping, "Tone Mapping"},
+    {&Settings::bloom, "Bloom"},
+    {&Settings::light_shafts, "Light Shafts"},
+    {&Settings::ambient_occlusion, "Ambient Occlusion"},
+    {&Settings::smooth_lighting, "Smooth Lighting"},
+    {&Settings::lamp_shadows, "Lamp Shadows"},
+    {&Settings::dust_in_light, "Dust in the Light"},
+    // Surfaces and characters.
+    {&Settings::sharp_reflections, "Sharp Reflections"},
+    {&Settings::floor_reflections, "Floor Reflections"},
+    {&Settings::realistic_glass, "Realistic Glass"},
+    {&Settings::skin_shading, "Skin and Eyes"},
+    {&Settings::lasting_blood, "Lasting Blood"},
+    {&Settings::soft_particles, "Soft Particles"},
+    {&Settings::wind, "Wind"},
+    // Water and weather.
+    {&Settings::enhanced_water, "Enhanced Water"},
+    {&Settings::enhanced_rain, "Enhanced Rain"},
+    {&Settings::wet_reflections, "Wet Reflections"},
+    {&Settings::puddles, "Puddles"},
+    {&Settings::wet_characters, "Wet Characters"},
+    {&Settings::wet_footsteps, "Wet Footsteps"},
+    {&Settings::sky_flashes, "Sky Flashes"},
+};
+
+// The settings a frame is drawn with: these, and with Original look set,
+// every one of OpenBL's own visual options off. The display's (the screen,
+// the field of view, anti-aliasing, vertical sync) and the sound's are not
+// its to change.
+inline Settings drawn_settings(Settings s) {
+    if (s.original_look) {
+        for (const OwnVisualOption& option : kOwnVisualOptions) {
+            s.*option.value = false;
+        }
+    }
+    return s;
 }
 
 // The samples a pixel the Anti-aliasing choice asks for: 1, 2, 4 or 8.

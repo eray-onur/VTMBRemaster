@@ -95,6 +95,17 @@ float refraction_distance(float2 ndc, float depth) {
     return row.w / max(divisor, 1e-7);
 }
 
+// Where a warped lookup of the reflection or the refraction reads when the
+// warp pushes it past the picture's edge. The original reads the edge's own
+// texel: its pixel shaders pass the warped coordinate straight to the lookup
+// and its targets clamp (docs/RENDERING.md#water-water), so every pixel
+// within the warp's reach of the screen's side shows the side's column,
+// drawn out in streaks. Enhanced water folds the picture back at the edge
+// instead, so the waves there show what lies just inside it.
+float2 warped(float2 uv, bool enhanced) {
+    return saturate(enhanced ? 1.0 - abs(1.0 - abs(uv)) : uv);
+}
+
 float4 ps_main(VSOutput input) : SV_Target {
     const uint flags = (uint)pc.bump_u.w;
     const float3 to_eye = water_data[0].xyz - input.world;
@@ -160,13 +171,13 @@ float4 ps_main(VSOutput input) : SV_Target {
         shift *= deep;
         expensive = pc.refract.rgb; // The fog colour when there is no refraction.
         if (flags & kRefract) {
-            const float2 uv = saturate(screen + shift * pc.refract.a);
+            const float2 uv = warped(screen + shift * pc.refract.a, enhanced);
             expensive = refraction.Sample(texture_sampler, uv).rgb * lerp(float3(1, 1, 1), pc.refract.rgb, deep);
         }
         // Fresnel: (1 - cos)^4 between the view direction and the normal-mapped normal.
         if (flags & kReflect) {
             const float c = 1.0 - cos_view;
-            float2 uv = saturate(screen + shift * pc.reflect.a);
+            float2 uv = warped(screen + shift * pc.reflect.a, enhanced);
             uv.x = 1.0 - uv.x;
             reflected = reflection.Sample(texture_sampler, uv).rgb * (c * c) * (c * c) * deep;
         }

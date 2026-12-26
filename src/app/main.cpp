@@ -203,7 +203,7 @@ namespace {
 constexpr double kSessionStartHush = 2.0;
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off]\n"
+    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off] [--original-look on|off] [--as-played]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--loading-screenshot out.png[,PROGRESS]] [--screenshot out.png [--frames N | --capture-at SECONDS | --drive FILE] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -320,7 +320,7 @@ struct Options {
     bool create = false;    // --create: start with character creation (New Game).
     std::vector<int> wizard_picks; // --wizard-picks N[,N...]: then answer its pop-ups so (1-based).
     std::optional<std::string> accept; // --accept NAME: then name the character and accept it.
-    std::optional<std::string> options_menu; // --options [keyboard|mouse|audio|video|visual|gameplay]: open the options.
+    std::optional<std::string> options_menu; // --options [keyboard|mouse|audio|video|visual|gameplay|remaster]: open the options.
     std::optional<glm::vec3> position;
     std::optional<glm::vec2> angles; // pitch, yaw
     float light_scale = 1.0f;
@@ -383,6 +383,13 @@ struct Options {
     std::optional<bool> wind;            // --wind on|off: wind, likewise.
     std::optional<bool> wet_footsteps;   // --wet-footsteps on|off: wet footprints and splashes, likewise.
     std::optional<bool> realistic_glass; // --realistic-glass on|off: realistic glass, likewise.
+    // --original-look on|off: Original look (none of OpenBL's own visual
+    // options drawn), over the options' for this run.
+    std::optional<bool> original_look;
+    // --as-played: a capture run drawn with the saved options (OpenBL's
+    // visual options, anti-aliasing, the cubemaps' size, the field of view)
+    // in place of the plain picture capture runs take.
+    bool as_played = false;
     bool hud = true; // false: --no-hud.
     bool dialogue_npc_lines = false; // --dialogue-npc-lines: always show the NPC's line (the original's option).
     std::optional<std::string> sheet; // --sheet [sheet|info|quests]: open the character screen at that tab.
@@ -720,6 +727,10 @@ Options parse_args(const std::vector<std::string>& argv) {
             o.wind = next() != "off";
         } else if (a == "--wet-footsteps") {
             o.wet_footsteps = next() != "off";
+        } else if (a == "--original-look") {
+            o.original_look = next() != "off";
+        } else if (a == "--as-played") {
+            o.as_played = true;
         } else if (a == "--realistic-glass") {
             o.realistic_glass = next() != "off";
         } else if (a == "--enhanced-water") {
@@ -4425,6 +4436,7 @@ public:
     void record(rhi::CommandList& cmd) override {
         record_frame(cmd);
         if (record_.feeding > 0.0f) {
+            cmd.gpu_scope("feeding view");
             bloom().present_feeding_view(cmd, record_.feeding);
         }
     }
@@ -4434,11 +4446,16 @@ public:
         settings_.fullbright = r.fullbright;
         frame_moving_receivers_.reset(); // This frame's, when a view first asks (draw_view).
         Profile::Lap lap;
+        // The GPU's time by pass (docs/RENDERING.md#gpu-pass-times): each
+        // gpu_scope names what the GPU does from there on. The main view's
+        // parts are named in draw_view; the other views are timed whole.
         if (cubemaps_pending_) {
+            cmd.gpu_scope("cubemaps");
             cubemaps_pending_ = draw_cubemaps(cmd, r.lod);
             lap("draw: cubemaps");
         }
         // Character shadows' silhouettes, for the shadows the main view can see.
+        cmd.gpu_scope("character shadows");
         if (characters_) {
             render::CharacterDrawSettings shadow_settings{settings_.light_scale, settings_.fullbright,
                                                           &materials_->params()};
@@ -4456,6 +4473,7 @@ public:
         // 0x101919e0) too. (The Mandarin, 1,500 units from Johnny, is about 60
         // from the camera that shows him on Johnny's TV.)
         const bool monitor_lods = r.lod.enabled && !world_->monitors().empty();
+        cmd.gpu_scope("monitors");
         for (const render::MonitorView& monitor : world_->monitors()) {
             const glm::vec3 eye(monitor.origin[0], monitor.origin[1], monitor.origin[2]);
             const glm::vec3 at(monitor.look_at[0], monitor.look_at[1], monitor.look_at[2]);
@@ -4496,6 +4514,7 @@ public:
         // map drawn once even with the option off, so every bind group's
         // holds a depth).
         settings_.lamp_shadows = nullptr;
+        cmd.gpu_scope("lamp shadows");
         if (world_ && props_) {
             if (!lamp_shadows_) {
                 lamp_shadows_ = std::make_unique<render::LampShadows>(device_, world_->lamp_shadow_targets());
@@ -4512,10 +4531,12 @@ public:
             }
         }
         lap("draw: lamp shadows");
+        cmd.gpu_scope("panel");
         draw_panel(cmd, r.time); // A UI panel's model (the inventory's, the character screen's).
         if (r.feeding > 0.0f) {
             // Into its own target first; record() puts it over the window.
             const float black[4] = {0, 0, 0, 1};
+            cmd.gpu_scope("feeding view");
             cmd.begin_render_target(bloom().feeding_view(), black);
             View v{r.projection, r.projection, r.view, r.viewpoint};
             v.monitors = v.water = v.sky = false;
@@ -4531,10 +4552,12 @@ public:
             }
         }
         settings_.enhanced_water = r.enhanced_water;
+        cmd.gpu_scope("water views");
         settings_.water_targets =
             water_targets_ && draw_water_targets(cmd, r.projection, r.view, r.viewpoint, r.time);
         lap("draw: panel, water");
         View main{r.projection, r.projection, r.view, r.viewpoint};
+        main.timed = true;
         main.holy_light = r.holy_light ? &*r.holy_light : nullptr;
         main.occlusion = r.occlusion;
         main.shafts = r.shafts && !main.holy_light && world_ && update_shafts(r.projection * r.view, r.viewpoint, r.time);
@@ -4569,7 +4592,9 @@ public:
             main.depth_target = sampled ? &scene : nullptr;
             cmd.begin_render_target(scene, black);
             draw_view(cmd, main);
+            cmd.gpu_scope("resolve");
             cmd.end_render_target();
+            cmd.gpu_scope("screen effects");
             particles_refracting_ = particles_->has_refracting();
             // What refracts the frame: it is copied, and they are drawn on
             // into the scene (which keeps its depth) from the copy, in the
@@ -4634,14 +4659,17 @@ public:
                 feedback_->combine(cmd, (0.005f + 0.025f * x) * 0.5f, (0.5f + 0.2f * x) * 0.3f);
             }
             if (r.bloom) {
+                cmd.gpu_scope("bloom");
                 bloom().prepare(cmd, scene.texture(), kBloomThreshold);
             }
             // The red after them all (client.dll 0x1019e000-0x1019e069:
             // the first overlay that draws, then DrawRedVision).
             // Tone mapped, the glow goes in before the curve (OpenBL's).
+            cmd.gpu_scope("tone mapping, to the window");
             feedback_->present(cmd, r.red, r.bloom && r.tone_mapping ? bloom().glow() : nullptr,
                                kBloomStrengthToneMapped);
             if (r.bloom && !r.tone_mapping) {
+                cmd.gpu_scope("bloom");
                 bloom().add_glow(cmd, kBloomStrength);
             }
             return;
@@ -4661,13 +4689,17 @@ public:
             main.depth_target = sampled ? &scene : nullptr;
             cmd.begin_render_target(scene, black);
             draw_view(cmd, main);
+            cmd.gpu_scope("resolve");
             cmd.end_render_target();
             particles_refracting_ = particles_->has_refracting();
             if (r.bloom) {
+                cmd.gpu_scope("bloom");
                 bloom().prepare(cmd, scene.texture(), kBloomThreshold);
             }
+            cmd.gpu_scope("tone mapping, to the window");
             bloom().present_scene(cmd, r.tone_mapping, r.bloom ? kBloomStrengthToneMapped : 0.0f);
             if (r.bloom && !r.tone_mapping) {
+                cmd.gpu_scope("bloom");
                 bloom().add_glow(cmd, kBloomStrength);
             }
             lap("draw: main view");
@@ -4697,6 +4729,8 @@ private:
         // A cubemap's face (draw_cubemaps): what stays put, without
         // characters, particles, beams or breaking glass.
         bool cubemap = false;
+        // The main view: its parts are named for the GPU's times (view_scope).
+        bool timed = false;
         // The render target being drawn into, made with sampled depth:
         // ambient occlusion goes over the opaque pass, and the light shafts
         // over the view (OpenBL's), as these say.
@@ -4966,6 +5000,8 @@ private:
         settings_.draw_water = v.water;
         drawing_reflection_ = v.reflection;
         drawing_cubemap_ = v.cubemap;
+        timing_view_ = v.timed;
+        view_scope(cmd, "sky");
         if (v.holy_light) {
             // Blinded by Bach's holy light: client.dll's view render
             // (0x1019dde2) skips the 3D skybox, the visibility, the scene
@@ -5118,6 +5154,7 @@ private:
         }
         // The opaque renderers, each recorded on a thread of its own, run in
         // this order. The shadows go on the world and the static props, under characters.
+        view_scope(cmd, "opaque");
         record_parallel(cmd, {[&](rhi::CommandList& c) { world_->draw_opaque(c, m, settings_); },
                               [&](rhi::CommandList& c) {
                                   if (props_) {
@@ -5150,14 +5187,20 @@ private:
         const bool shafts = v.shafts && v.depth_target && v.depth_target->depth_texture();
         const bool soft = v.soft && v.depth_target && v.depth_target->depth_texture();
         if (v.depth_target && v.depth_target->depth_texture() && (v.occlusion || shafts || soft)) {
+            // (The target ended and taken up again: its samples resolved,
+            // stored and loaded, timed apart as "resolve".)
+            view_scope(cmd, "resolve");
             cmd.end_render_target();
             if (v.occlusion) {
+                view_scope(cmd, "ambient occlusion");
                 if (!occlusion_) {
                     occlusion_ = std::make_unique<render::AmbientOcclusion>(device_);
                 }
-                occlusion_->prepare(cmd, *v.depth_target->depth_texture(), v.clip_projection, fog);
+                occlusion_->prepare(cmd, *v.depth_target->depth_texture(), v.depth_target->texture(), v.clip_projection,
+                                    fog);
             }
             if (shafts) {
+                view_scope(cmd, "light shafts");
                 if (!light_shafts_) {
                     light_shafts_ = std::make_unique<render::LightShafts>(device_);
                 }
@@ -5165,11 +5208,14 @@ private:
                                        view, eye, shaft_draw_,
                                        fog);
             }
+            view_scope(cmd, "resolve");
             cmd.resume_render_target(*v.depth_target);
             if (v.occlusion) {
+                view_scope(cmd, "ambient occlusion");
                 occlusion_->apply(cmd);
             }
         }
+        view_scope(cmd, "translucent");
         // The beams shown now: added to what is behind, so drawn before the
         // translucent pass in any order (OpenBL's: the original sorts them
         // with the translucent entities).
@@ -5213,7 +5259,9 @@ private:
                 const game::RainCover::Grid& g = *record_.rain.grid;
                 cover = {g.corner, g.halves, g.surfaces, g.gloss};
             }
+            view_scope(cmd, "resolve");
             cmd.end_render_target();
+            view_scope(cmd, "wet and floor reflections");
             const rhi::Texture* floors =
                 v.floors ? world_->draw_floor_gloss(cmd, m, *v.depth_target->depth_texture(),
                                                     {v.clip_projection[2][2], v.clip_projection[3][2]})
@@ -5222,9 +5270,12 @@ private:
                                       v.clip_projection, view, eye, fog, cover,
                                       {wet_view ? v.wet : 0.0f, record_.rain.intensity, record_.rain.time,
                                        record_.wet_reflections, record_.puddles, record_.puddle_steps, floors});
+            view_scope(cmd, "resolve");
             cmd.resume_render_target(*v.depth_target);
+            view_scope(cmd, "wet and floor reflections");
             wet_reflections_->apply(cmd);
         }
+        view_scope(cmd, "dust, rain, splashes");
         if (!v.cubemap && !record_.splashes.empty()) {
             footstep_renderer().draw(cmd, m, fog, record_.splashes);
         }
@@ -5235,7 +5286,18 @@ private:
             draw_rain(cmd, v, m, fog);
         }
         if (shafts && light_shafts_) {
+            view_scope(cmd, "light shafts");
             light_shafts_->apply(cmd);
+        }
+        timing_view_ = false;
+    }
+
+    // GPU pass times (docs/RENDERING.md#gpu-pass-times): names what the main
+    // view draws from here on; in another view, nothing (it is timed whole).
+    bool timing_view_ = false;
+    void view_scope(rhi::CommandList& cmd, std::string_view name) const {
+        if (timing_view_) {
+            cmd.gpu_scope(name);
         }
     }
 
@@ -5299,9 +5361,13 @@ private:
             if (!glass_scene_) {
                 glass_scene_ = std::make_unique<render::GlassScene>(device_);
             }
+            view_scope(cmd, "resolve");
             cmd.end_render_target();
+            view_scope(cmd, "glass's copy of the view");
             glass_scene_->copy(cmd, glass->texture(), *glass->depth_texture(), glass_view_);
+            view_scope(cmd, "resolve");
             cmd.resume_render_target(*glass);
+            view_scope(cmd, "translucent");
             last = UINT32_MAX;
         };
         // Broken glass's pieces, before the rest as the original's shards
@@ -15355,23 +15421,32 @@ int run(const Options& given, Display& kept, Run& state) {
         // Sharp reflections (OpenBL's; docs/RENDERING.md#cubemaps-drawn-from-the-map):
         // the options' size for the next map loaded. Capture runs keep the
         // stored cubemaps (as the shots were made), or take --cubemaps'.
+        // A plain capture: a capture run draws without OpenBL's own visual
+        // options and single-sampled, as its shots were made, unless given
+        // --as-played (the saved options) or an option's own switch.
+        const bool plain_capture = (options.screenshot || options.shots) && !options.as_played;
+        // The options as drawn (docs/UI.md#original-look): Original look, or
+        // --original-look for this run, takes OpenBL's own visual options off.
+        auto look = [&]() {
+            game::Settings s = settings;
+            s.original_look = options.original_look.value_or(s.original_look);
+            return game::drawn_settings(std::move(s));
+        };
         auto map_cubemap_size = [&]() -> std::uint32_t {
-            return options.cubemaps                        ? *options.cubemaps
-                   : options.screenshot || options.shots ? 0u
-                                                         : game::cubemap_size(settings);
+            return options.cubemaps ? *options.cubemaps : plain_capture ? 0u : game::cubemap_size(look());
         };
         auto apply_msaa = [&]() {
             render_thread.join();
-            device->set_msaa(options.msaa                         ? *options.msaa
-                             : options.screenshot || options.shots ? 1u
-                                                                   : game::msaa_samples(settings));
+            device->set_msaa(options.msaa ? *options.msaa : plain_capture ? 1u : game::msaa_samples(settings));
             // Tone mapping's float views: their pipelines' variants made with
             // the pipelines (the next map's, at its load).
             device->prepare_float_targets(options.tone_mapping ? *options.tone_mapping
-                                                               : !(options.screenshot || options.shots) &&
-                                                                     settings.tone_mapping);
+                                                               : !plain_capture && look().tone_mapping);
         };
         apply_msaa();
+        // The GPU's time by pass, printed with a capture's profile
+        // (docs/RENDERING.md#gpu-pass-times): timed in capture runs only.
+        device->set_gpu_timing(options.screenshot || options.shots);
         // The screen (OpenBL's): the Resolution list is the display's
         // full-screen sizes (as the original's lists its adapter's modes),
         // with the window's own if it is not one of them. --size and capture
@@ -15436,9 +15511,10 @@ int run(const Options& given, Display& kept, Run& state) {
             // and capture runs keep it on, as they were made.
             device->set_vsync(options.vsync && (settings.vsync || options.screenshot || options.shots));
             // The field of view (OpenBL's), horizontal at 4:3 as --fov's;
-            // --fov and capture runs keep theirs. A shot's and a track's
+            // --fov and capture runs keep theirs (a capture run with
+            // --as-played takes the options'). A shot's and a track's
             // lenses are their own: the view they give back gets it.
-            if (fov_cheat > 0 || (!options.fov_given && !options.screenshot && !options.shots)) {
+            if (fov_cheat > 0 || (!options.fov_given && !plain_capture)) {
                 const float horizontal = fov_cheat > 0 ? static_cast<float>(fov_cheat) : settings.fov;
                 const float fov =
                     glm::degrees(2.0f * std::atan(std::tan(glm::radians(horizontal) * 0.5f) * 0.75f));
@@ -16718,7 +16794,7 @@ int run(const Options& given, Display& kept, Run& state) {
             }
         }
         if (gfs && options.options_menu) {
-            const std::string names[] = {"keyboard", "mouse", "audio", "video", "visual", "gameplay"};
+            const std::string names[] = {"keyboard", "mouse", "audio", "video", "visual", "gameplay", "remaster"};
             const auto at = std::find(std::begin(names), std::end(names), *options.options_menu);
             menu_open = true;
             options_open = true;
@@ -19394,61 +19470,34 @@ int run(const Options& given, Display& kept, Run& state) {
                 }
                 scene->set_panel(panel);
                 {
-                    // Bloom, ambient occlusion, light shafts and enhanced
-                    // water (OpenBL's): capture runs draw without them, as
-                    // their shots were made, unless given --bloom, --ao,
-                    // --shafts or --enhanced-water.
-                    game::Settings drawn = settings;
-                    drawn.bloom = options.bloom ? *options.bloom
-                                                : !(options.screenshot || options.shots) && settings.bloom;
-                    drawn.ambient_occlusion = options.occlusion ? *options.occlusion
-                                                                : !(options.screenshot || options.shots) &&
-                                                                      settings.ambient_occlusion;
-                    drawn.light_shafts = options.shafts ? *options.shafts
-                                                        : !(options.screenshot || options.shots) && settings.light_shafts;
-                    drawn.enhanced_water = options.enhanced_water ? *options.enhanced_water
-                                                                  : !(options.screenshot || options.shots) &&
-                                                                        settings.enhanced_water;
-                    drawn.enhanced_rain = options.enhanced_rain ? *options.enhanced_rain
-                                                                : !(options.screenshot || options.shots) &&
-                                                                      settings.enhanced_rain;
-                    drawn.tone_mapping = options.tone_mapping ? *options.tone_mapping
-                                                              : !(options.screenshot || options.shots) &&
-                                                                    settings.tone_mapping;
-                    drawn.wet_reflections = options.wet_reflections ? *options.wet_reflections
-                                                                    : !(options.screenshot || options.shots) &&
-                                                                          settings.wet_reflections;
-                    drawn.puddles = options.puddles ? *options.puddles
-                                                    : !(options.screenshot || options.shots) && settings.puddles;
-                    drawn.lamp_shadows = options.lamp_shadows ? *options.lamp_shadows
-                                                              : !(options.screenshot || options.shots) &&
-                                                                    settings.lamp_shadows;
-                    drawn.skin_shading = options.skin ? *options.skin
-                                                      : !(options.screenshot || options.shots) && settings.skin_shading;
-                    drawn.floor_reflections = options.floor_reflections ? *options.floor_reflections
-                                                                        : !(options.screenshot || options.shots) &&
-                                                                              settings.floor_reflections;
-                    drawn.lasting_blood = options.lasting_blood ? *options.lasting_blood
-                                                                : !(options.screenshot || options.shots) &&
-                                                                      settings.lasting_blood;
-                    drawn.dust_in_light = options.dust ? *options.dust
-                                                       : !(options.screenshot || options.shots) && settings.dust_in_light;
-                    drawn.wet_characters = options.wet_characters ? *options.wet_characters
-                                                                  : !(options.screenshot || options.shots) &&
-                                                                        settings.wet_characters;
-                    drawn.smooth_lighting = options.smooth_lighting ? *options.smooth_lighting
-                                                                    : !(options.screenshot || options.shots) &&
-                                                                          settings.smooth_lighting;
-                    drawn.soft_particles = options.soft_particles ? *options.soft_particles
-                                                                  : !(options.screenshot || options.shots) &&
-                                                                        settings.soft_particles;
-                    drawn.wet_footsteps = options.wet_footsteps ? *options.wet_footsteps
-                                                                : !(options.screenshot || options.shots) &&
-                                                                      settings.wet_footsteps;
-                    drawn.realistic_glass = options.realistic_glass ? *options.realistic_glass
-                                                                    : !(options.screenshot || options.shots) &&
-                                                                          settings.realistic_glass;
-                    drawn.wind = options.wind ? *options.wind : !(options.screenshot || options.shots) && settings.wind;
+                    // OpenBL's own visual options: Original look takes them
+                    // all off; capture runs draw without them, as their
+                    // shots were made, unless given --as-played; and an
+                    // option's own switch (--bloom, --ao, --shafts...) goes
+                    // over both.
+                    game::Settings drawn = look();
+                    auto shown = [&](const std::optional<bool>& given, bool& option) {
+                        option = given ? *given : !plain_capture && option;
+                    };
+                    shown(options.bloom, drawn.bloom);
+                    shown(options.occlusion, drawn.ambient_occlusion);
+                    shown(options.shafts, drawn.light_shafts);
+                    shown(options.enhanced_water, drawn.enhanced_water);
+                    shown(options.enhanced_rain, drawn.enhanced_rain);
+                    shown(options.tone_mapping, drawn.tone_mapping);
+                    shown(options.wet_reflections, drawn.wet_reflections);
+                    shown(options.puddles, drawn.puddles);
+                    shown(options.lamp_shadows, drawn.lamp_shadows);
+                    shown(options.skin, drawn.skin_shading);
+                    shown(options.floor_reflections, drawn.floor_reflections);
+                    shown(options.lasting_blood, drawn.lasting_blood);
+                    shown(options.dust, drawn.dust_in_light);
+                    shown(options.wet_characters, drawn.wet_characters);
+                    shown(options.smooth_lighting, drawn.smooth_lighting);
+                    shown(options.soft_particles, drawn.soft_particles);
+                    shown(options.wet_footsteps, drawn.wet_footsteps);
+                    shown(options.realistic_glass, drawn.realistic_glass);
+                    shown(options.wind, drawn.wind);
                     scene->set_options(drawn);
                 }
                 if (map_frame) {
@@ -19862,6 +19911,7 @@ int run(const Options& given, Display& kept, Run& state) {
                     }
                     if (ui) {
                         const Profile::Scope profile("ui draw");
+                        cmd->gpu_scope("hud and menus");
                         ui->draw(*cmd);
                     }
                     const Profile::Scope profile("end_frame");
@@ -19913,6 +19963,21 @@ int run(const Options& given, Display& kept, Run& state) {
                 std::cout << "frames: " << frame << " in " << run_time << " s\n";
                 for (const auto& [name, seconds] : Profile::snapshot()) {
                     std::cout << "  " << name << ": " << 1000.0 * seconds / std::max(frame, 1) << " ms a frame\n";
+                }
+                // What the GPU spent, by pass (docs/RENDERING.md#gpu-pass-times).
+                {
+                    std::uint64_t timed = 0;
+                    const std::vector<rhi::GpuTime> passes = device->gpu_times(&timed);
+                    if (timed > 0) {
+                        double all = 0.0;
+                        for (const rhi::GpuTime& pass : passes) {
+                            all += pass.seconds;
+                        }
+                        std::cout << "gpu: " << 1000.0 * all << " ms a frame over " << timed << " frames\n";
+                        for (const rhi::GpuTime& pass : passes) {
+                            std::cout << "  " << pass.name << ": " << 1000.0 * pass.seconds << " ms\n";
+                        }
+                    }
                 }
                 if (scene) {
                     if (const std::string feet = scene->footsteps_report(); !feet.empty()) {

@@ -4,7 +4,8 @@
 // (McGuire, Mara and Luebke 2012: taps on a spiral turned per pixel, within
 // a radius in world units), blurred across and down by depth-aware taps,
 // and multiplied over the view (a Modulate pipeline) before what is
-// translucent is drawn.
+// translucent is drawn. On the shade only: where the view is brightly lit,
+// or lit from within (a sign, a lamp's globe, neon), it is left out.
 
 struct PushConstants {
     float2 texel;      // One pixel, in uv.
@@ -15,7 +16,8 @@ struct PushConstants {
     float fade_start;  // View distance where it starts to fade out (fog or far), and is gone.
     float fade_end;
     uint mode;         // 0 occlusion, 1 blur across, 2 blur down over the view.
-    float pad;
+    float lit_start;   // The view's brightness (encoded, its largest channel) where the
+    float lit_end;     // occlusion starts to be left out, and is gone.
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
@@ -38,6 +40,7 @@ VSOutput vs_main(VSInput input) {
 [[vk::binding(0, 0)]] SamplerState unused_sampler;
 [[vk::binding(1, 0)]] Texture2D<float> depth_texture;
 [[vk::binding(2, 0)]] Texture2D occlusion_texture; // Modes 1 and 2: the occlusion so far, in .r.
+[[vk::binding(3, 0)]] Texture2D scene_texture;     // Mode 1: the view so far (what is opaque), encoded.
 
 static const uint kTaps = 16;
 static const float kTurns = 7.0;
@@ -129,16 +132,27 @@ float blur(int2 p, int2 step) {
     return sum / total;
 }
 
+// How much of the occlusion the view's pixel p is spared, 0 to 1: what is
+// brightly lit is mostly lit straight from its lamp, which nothing near the
+// pixel hides, and what is lit from within is not lit from outside at all.
+// By its largest channel, so that a red tube counts as a white one does.
+float lit(int2 p) {
+    const float3 c = scene_texture.Load(int3(p, 0)).rgb;
+    return smoothstep(pc.lit_start, pc.lit_end, max(c.r, max(c.g, c.b)));
+}
+
 float4 ps_main(VSOutput input) : SV_Target {
     const int2 p = int2(input.position.xy);
     if (pc.mode == 0) {
         return float4(occlusion(p), 0.0, 0.0, 1.0);
     }
     if (pc.mode == 1) {
-        return float4(blur(p, int2(1, 0)), 0.0, 0.0, 1.0);
+        // .g: read by the last pass, which is drawn into the view and
+        // cannot read it.
+        return float4(blur(p, int2(1, 0)), lit(p), 0.0, 1.0);
     }
     // Over the view, whose colours are encoded: the encoded factor, halved
     // for the Modulate blend (destination x source x 2).
-    const float a = blur(p, int2(0, 1));
+    const float a = lerp(blur(p, int2(0, 1)), 1.0, occlusion_texture.Load(int3(p, 0)).g);
     return float4((pow(a, 1.0 / 2.2) * 0.5).xxx, 1.0);
 }

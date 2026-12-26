@@ -14,7 +14,7 @@ AmbientOcclusion::AmbientOcclusion(rhi::Device& device) : device_(device) {
     pd.pixel.spirv = openbl_ambient_occlusion_ps;
     pd.vertex_stride = 2 * sizeof(float);
     pd.attributes = {{0, rhi::Format::RG32_Float, 0}};
-    pd.texture_count = 2;
+    pd.texture_count = 3;
     pd.push_constant_size = sizeof(PushConstants);
     pd.cull = rhi::CullMode::None;
     pd.depth_test = false;
@@ -36,10 +36,10 @@ AmbientOcclusion::AmbientOcclusion(rhi::Device& device) : device_(device) {
 AmbientOcclusion::~AmbientOcclusion() = default;
 
 void AmbientOcclusion::pass(rhi::CommandList& cmd, const rhi::Pipeline& pipeline, const rhi::Texture& occlusion,
-                            std::uint32_t mode) {
-    auto& group = groups_[{depth_, &occlusion}];
+                            const rhi::Texture& scene, std::uint32_t mode) {
+    auto& group = groups_[{depth_, &occlusion, &scene}];
     if (!group) {
-        const rhi::Texture* textures[] = {depth_, &occlusion};
+        const rhi::Texture* textures[] = {depth_, &occlusion, &scene};
         group = device_.create_bind_group(pipeline, *sampler_, textures);
     }
     cmd.set_pipeline(pipeline);
@@ -52,8 +52,8 @@ void AmbientOcclusion::pass(rhi::CommandList& cmd, const rhi::Pipeline& pipeline
     cmd.draw_indexed(6);
 }
 
-void AmbientOcclusion::prepare(rhi::CommandList& cmd, const rhi::Texture& depth, const glm::mat4& projection,
-                               const Fog& fog) {
+void AmbientOcclusion::prepare(rhi::CommandList& cmd, const rhi::Texture& depth, const rhi::Texture& scene,
+                               const glm::mat4& projection, const Fog& fog) {
     const std::uint32_t w = depth.desc().width, h = depth.desc().height;
     if (!occlusion_ || occlusion_->texture().desc().width != w || occlusion_->texture().desc().height != h) {
         groups_.clear();
@@ -80,18 +80,22 @@ void AmbientOcclusion::prepare(rhi::CommandList& cmd, const rhi::Texture& depth,
         pc.fade_end = std::clamp(fog.start + 0.5f * (fog.end - fog.start), 64.0f, kFadeEnd);
     }
     pc.fade_start = std::min(kFadeStart, 0.5f * pc.fade_end);
+    pc.lit_start = kLitStart;
+    pc.lit_end = kLitEnd;
     const float clear[4] = {1, 1, 1, 1};
     cmd.begin_render_target(*occlusion_, clear);
-    pass(cmd, *opaque_, depth, 0u); // The occlusion texture is not read here.
+    pass(cmd, *opaque_, depth, depth, 0u); // Neither the occlusion nor the scene texture is read here.
     cmd.end_render_target();
+    // With how brightly the view is lit, for the last pass: that one is
+    // drawn into the view, whose colour it cannot read.
     cmd.begin_render_target(*across_, clear);
-    pass(cmd, *opaque_, occlusion_->texture(), 1u);
+    pass(cmd, *opaque_, occlusion_->texture(), scene, 1u);
     cmd.end_render_target();
 }
 
 void AmbientOcclusion::apply(rhi::CommandList& cmd) {
     if (across_ && depth_) {
-        pass(cmd, *modulate_, across_->texture(), 2u);
+        pass(cmd, *modulate_, across_->texture(), *depth_, 2u);
     }
 }
 

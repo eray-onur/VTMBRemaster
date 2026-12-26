@@ -33,6 +33,9 @@ namespace openbl::rhi {
 namespace {
 
 constexpr std::uint32_t kFramesInFlight = 2;
+// GPU pass times: the most timestamps a frame writes (its scopes, and one
+// that closes the last).
+constexpr std::uint32_t kMaxGpuMarks = 256;
 constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
 constexpr float kFarDepth = 0.0f; // Depth is reversed: 1 near, 0 far, the greater kept (render/projection.hpp).
 // Float render targets (create_render_target: RGBA16_Float), for OpenBL's tone mapping.
@@ -586,6 +589,7 @@ public:
     }
 
     void record_parallel(std::size_t count, const std::function<void(std::size_t, CommandList&)>& part) override;
+    void gpu_scope(std::string_view name) override;
 
     // Starts the window pass on first use, unless a render target is active
     // (a part is always in its caller's pass).
@@ -694,6 +698,9 @@ public:
                 }
                 vkDestroyFence(device_, f.fence, nullptr);
                 vkDestroySemaphore(device_, f.image_available, nullptr);
+                if (f.gpu_queries) {
+                    vkDestroyQueryPool(device_, f.gpu_queries, nullptr);
+                }
                 vkDestroyCommandPool(device_, f.pool, nullptr);
                 for (const PartPool& part : f.parts) {
                     vkDestroyCommandPool(device_, part.pool, nullptr);
@@ -738,6 +745,33 @@ public:
     Format color_format() const override { return from_vk(swapchain_format_); }
     Format depth_format() const override { return Format::D32_Float; }
     void wait_idle() override { vkDeviceWaitIdle(device_); }
+
+    // GPU pass times: a timestamp where each scope starts, in a query pool
+    // of the frame's own, read back when the frame's slot comes round again
+    // (its fence waited for), the time between two timestamps going to the
+    // scope the first one started.
+    void set_gpu_timing(bool on) override { gpu_timing_ = on && timestamp_bits_ != 0; }
+    std::vector<GpuTime> gpu_times(std::uint64_t* frames) override {
+        const std::lock_guard lock(gpu_mutex_);
+        if (frames) {
+            *frames = gpu_frames_;
+        }
+        std::vector<GpuTime> out = gpu_totals_;
+        for (GpuTime& t : out) {
+            t.seconds /= static_cast<double>(std::max<std::uint64_t>(gpu_frames_, 1));
+        }
+        return out;
+    }
+    // A scope starts in `cmd` (the frame's primary, or a pass's segment).
+    void gpu_mark(VkCommandBuffer cmd, std::string_view name, bool closing = false) {
+        Frame& frame = frames_[frame_index_];
+        if (!frame.gpu_timed || frame.gpu_scopes.size() >= kMaxGpuMarks - (closing ? 0 : 1)) {
+            return;
+        }
+        vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, frame.gpu_queries,
+                            static_cast<std::uint32_t>(frame.gpu_scopes.size()));
+        frame.gpu_scopes.emplace_back(name);
+    }
     void begin_uploads() override { batching_ = true; }
     void end_uploads() override {
         flush_uploads();
@@ -1226,6 +1260,7 @@ public:
         }
         Frame& frame = frames_[frame_index_];
         check(vkWaitForFences(device_, 1, &frame.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+        collect_gpu_times(frame);
         run_deletions(false);
         submit_batch(); // A batch's transfers before the frame that may draw with them.
 
@@ -1262,6 +1297,17 @@ public:
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         check(vkBeginCommandBuffer(frame.cmd, &begin), "vkBeginCommandBuffer");
+        frame.gpu_timed = gpu_timing_;
+        if (frame.gpu_timed) {
+            if (!frame.gpu_queries) {
+                VkQueryPoolCreateInfo queries{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+                queries.queryType = VK_QUERY_TYPE_TIMESTAMP;
+                queries.queryCount = kMaxGpuMarks;
+                check(vkCreateQueryPool(device_, &queries, nullptr, &frame.gpu_queries), "vkCreateQueryPool");
+            }
+            vkCmdResetQueryPool(frame.cmd, frame.gpu_queries, 0, kMaxGpuMarks);
+            gpu_mark(frame.cmd, "other"); // Until the frame's first scope.
+        }
 
         ring_.chunks = &frame.data;
         ring_.chunk_count.store(frame.data_chunks);
@@ -1400,6 +1446,7 @@ public:
         command_list_.end_rendering();
         const VkImage image = swapchain_images_[image_index_];
         if (gamma_frame_) {
+            gpu_mark(frame.cmd, "output gamma");
             draw_gamma(frame.cmd, image);
         }
         if (capture_requested_) {
@@ -1409,6 +1456,7 @@ public:
                           VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                           VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_NONE, 0);
         }
+        gpu_mark(frame.cmd, "", true); // Closes the last scope.
         check(vkEndCommandBuffer(frame.cmd), "vkEndCommandBuffer");
         const VkDeviceSize used = ring_.cursor.load();
         for (std::size_t k = 0; k < frame.data_chunks && used > k * kShaderDataPerFrame; ++k) {
@@ -1594,6 +1642,11 @@ private:
         VkCommandBuffer cmd = VK_NULL_HANDLE;
         VkFence fence = VK_NULL_HANDLE;
         VkSemaphore image_available = VK_NULL_HANDLE;
+        // GPU pass times: the frame's timestamps, one where each scope
+        // starts and one that closes the last, and the scopes' names.
+        VkQueryPool gpu_queries = VK_NULL_HANDLE;
+        std::vector<std::string> gpu_scopes;
+        bool gpu_timed = false;
         // Per-draw shader data written by the CPU during the frame.
         std::array<ShaderDataRing::Chunk, ShaderDataRing::kMaxChunks> data{};
         std::size_t data_chunks = 0;
@@ -1718,6 +1771,8 @@ private:
                     adapter_name_ = props.deviceName;
                     max_anisotropy_ = f2.features.samplerAnisotropy ? props.limits.maxSamplerAnisotropy : 1.0f;
                     storage_alignment_ = std::max<VkDeviceSize>(props.limits.minStorageBufferOffsetAlignment, 16);
+                    timestamp_period_ = props.limits.timestampPeriod;
+                    timestamp_bits_ = families[q].timestampValidBits;
                     anisotropy_supported_ = f2.features.samplerAnisotropy;
                     msaa_counts_ = props.limits.framebufferColorSampleCounts & props.limits.framebufferDepthSampleCounts;
                 }
@@ -2213,6 +2268,40 @@ private:
     VkDescriptorPool shader_data_pool_ = VK_NULL_HANDLE;
     VkDeviceSize storage_alignment_ = 256;
     VkFence upload_fence_ = VK_NULL_HANDLE;
+
+    // GPU pass times: the clock's nanoseconds a tick and how many bits of a
+    // timestamp count (0: the queue cannot time); the scopes' summed times.
+    float timestamp_period_ = 1.0f;
+    std::uint32_t timestamp_bits_ = 0;
+    bool gpu_timing_ = false;
+    std::mutex gpu_mutex_;
+    std::vector<GpuTime> gpu_totals_;
+    std::uint64_t gpu_frames_ = 0;
+    // Reads back the timestamps of the frame last recorded in this slot (it
+    // has finished: its fence was waited for) and adds its scopes' times.
+    void collect_gpu_times(Frame& frame) {
+        const auto count = static_cast<std::uint32_t>(frame.gpu_scopes.size());
+        if (count >= 2) {
+            std::array<std::uint64_t, kMaxGpuMarks> ticks{};
+            if (vkGetQueryPoolResults(device_, frame.gpu_queries, 0, count, count * sizeof(std::uint64_t), ticks.data(),
+                                      sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+                const std::uint64_t mask = timestamp_bits_ >= 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << timestamp_bits_) - 1;
+                const std::lock_guard lock(gpu_mutex_);
+                for (std::uint32_t i = 0; i + 1 < count; ++i) {
+                    const double seconds =
+                        static_cast<double>((ticks[i + 1] - ticks[i]) & mask) * static_cast<double>(timestamp_period_) * 1e-9;
+                    auto at = std::find_if(gpu_totals_.begin(), gpu_totals_.end(),
+                                           [&](const GpuTime& t) { return t.name == frame.gpu_scopes[i]; });
+                    if (at == gpu_totals_.end()) {
+                        at = gpu_totals_.insert(at, GpuTime{frame.gpu_scopes[i], 0.0});
+                    }
+                    at->seconds += seconds;
+                }
+                ++gpu_frames_;
+            }
+        }
+        frame.gpu_scopes.clear();
+    }
     std::vector<VkDescriptorPool> descriptor_pools_;
     std::vector<std::pair<std::uint64_t, std::function<void()>>> deletions_;
     std::recursive_mutex mutex_; // See mutex().
@@ -2232,6 +2321,12 @@ void VulkanCommandList::open_segment() {
     cmd = device->take_segment();
     begin_secondary(cmd);
     pipeline = nullptr;
+}
+
+void VulkanCommandList::gpu_scope(std::string_view name) {
+    if (!part_) {
+        device->gpu_mark(cmd, name);
+    }
 }
 
 // OPENBL_PARALLEL_RECORDING=0: parts recorded one after another on the

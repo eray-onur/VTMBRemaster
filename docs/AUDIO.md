@@ -282,7 +282,7 @@ While the player frenzies, `dsp_player` is 140, `scripts/dsp_presets.txt`'s "Fre
 <a id="breaking-glass"></a>
 ## Breaking glass
 
-*OpenBL's:* in the original a breakable window makes a sound only where the map plays one as it breaks: 11 of the 49 (`la_museum_1`'s seven, `hw_netcafe_1`'s four). With the Visual page's [Realistic Glass](RENDERING.md#breaking-glass) on, the rest are heard too. Every sound is one the game ships. They are for the ear alone: no NPC hears them, as the original's silent windows alert nobody. Code: `openbl/game/glass_sounds.hpp`. Tests: `tests/test_glass_sounds.cpp`.
+*OpenBL's:* in the original a breakable window makes a sound only where the map plays one as it breaks: 11 of the 49 (`la_museum_1`'s seven, `hw_netcafe_1`'s four). With the Remaster page's [Realistic Glass](RENDERING.md#breaking-glass) on, the rest are heard too. Every sound is one the game ships. They are for the ear alone: no NPC hears them, as the original's silent windows alert nobody. Code: `openbl/game/glass_sounds.hpp`. Tests: `tests/test_glass_sounds.cpp`.
 
 - **The first glass out of a window** plays `environmental/city/glass breaks.wav`, what the maps' own windows play, louder the more glass goes. A window whose `OnBreak` sends a `PlaySound` is left to it.
 - **A `func_breakable` of glass** is heard as a window is; the original gives it no sound of its own.

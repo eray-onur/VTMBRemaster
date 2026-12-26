@@ -565,6 +565,7 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     s.sky_flashes = false;
     s.wet_footsteps = false;
     s.realistic_glass = false;
+    s.original_look = true;
     s.player_name = "Jack \"the\" Hunter"; // A quote cannot be kept.
     std::string text = game::config_text(b, s);
     CHECK(text.find("name \"Jack 'the' Hunter\"") != std::string::npos);
@@ -677,6 +678,10 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     CHECK(game::Settings{}.wet_footsteps);
     CHECK(text.find("mat_realistic_glass \"0\"") != std::string::npos);
     CHECK(game::Settings{}.realistic_glass);
+    // Original look (OpenBL's): off by default.
+    CHECK(text.find("mat_original_look \"1\"") != std::string::npos);
+    CHECK(read.original_look);
+    CHECK_FALSE(game::Settings{}.original_look);
     CHECK(game::frame_interval(game::Settings{}) == doctest::Approx(1.0 / 300.0));
     back.run("fps_max \"5000\"", &read);
     CHECK(game::frame_interval(read) == doctest::Approx(0.001));
@@ -695,6 +700,44 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     CHECK(game::lod_scale(game::Settings{}) == doctest::Approx(1.0f));
     s.geometric_detail = 0.0f;
     CHECK(game::lod_scale(s) == doctest::Approx(2.0f));
+}
+
+TEST_CASE("Options: Original look draws none of OpenBL's own visual options") {
+    // The Remaster page's boxes: 21 options, each once, each on by default.
+    const game::Settings defaults;
+    std::set<std::string> labels;
+    for (const game::OwnVisualOption& option : game::kOwnVisualOptions) {
+        CAPTURE(option.label);
+        CHECK(defaults.*option.value);
+        CHECK(labels.insert(option.label).second);
+        std::size_t same = 0;
+        for (const game::OwnVisualOption& other : game::kOwnVisualOptions) {
+            same += other.value == option.value;
+        }
+        CHECK(same == 1);
+    }
+    CHECK(labels.size() == 21);
+    // Without it, the settings are drawn as they are.
+    game::Settings s;
+    s.bloom = false;
+    s.fov = 90.0f;
+    CHECK(game::drawn_settings(s) == s);
+    // With it, none of them is drawn, and nothing else changes: the
+    // settings themselves keep each one for when it is cleared.
+    s.original_look = true;
+    const game::Settings drawn = game::drawn_settings(s);
+    for (const game::OwnVisualOption& option : game::kOwnVisualOptions) {
+        CAPTURE(option.label);
+        CHECK_FALSE(drawn.*option.value);
+    }
+    CHECK(game::cubemap_size(drawn) == 0);
+    CHECK(s.tone_mapping);
+    CHECK_FALSE(s.bloom);
+    game::Settings back = drawn;
+    for (const game::OwnVisualOption& option : game::kOwnVisualOptions) {
+        back.*option.value = s.*option.value;
+    }
+    CHECK(back == s);
 }
 
 TEST_CASE("Geometric detail: StudioRender's level of detail") {

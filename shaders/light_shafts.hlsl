@@ -1,10 +1,12 @@
 // OpenBL's light shafts (render/light_shafts.hpp; docs/RENDERING.md#light-shafts):
 // screen-space god rays. ps_source: at half the view's size, what of the
 // scene drawn so far is bright and at a lamp (its fixture: the lantern, the
-// bulb, the window it lights), nothing else. ps_centre: two pixels a lamp,
-// where on the screen its fixture's middle is and how much light it shows,
-// summed. ps_march: rays from each fixture's middle with that light, in a
-// pattern fixed for the lamp, falling off with distance.
+// bulb, the window it lights), nothing else. ps_centre: three pixels a lamp,
+// where on the screen its fixture's middle is, how much light it shows,
+// summed, and how much of the disc round that middle shines: a lit face (a
+// marquee, a sign's panel) fills it and is no point for rays to come from.
+// ps_march: rays from each fixture's middle with that light, in a pattern
+// fixed for the lamp, falling off with distance.
 // ps_composite: that added over the view.
 
 #include "color.hlsli"
@@ -29,9 +31,10 @@ struct PushConstants {
 [[vk::binding(0, 0)]] SamplerState linear_sampler;
 [[vk::binding(1, 0)]] Texture2D<float> depth_texture;
 // ps_source's: the scene drawn so far; ps_centre's and ps_march's:
-// ps_source's; ps_composite's: ps_march's.
+// ps_source's (its alpha: what shines at all, whether or not at a lamp);
+// ps_composite's: ps_march's.
 [[vk::binding(2, 0)]] Texture2D input_texture;
-// ps_march's: ps_centre's, two pixels a lamp (encode_middle).
+// ps_march's: ps_centre's, three pixels a lamp (encode_middle).
 [[vk::binding(3, 0)]] Texture2D centre_texture;
 
 struct VSInput {
@@ -76,7 +79,7 @@ float4 ps_source(VSOutput input) : SV_Target {
     const float bright = max(max(c.r, c.g), c.b);
     const float shine = saturate((bright - pc.threshold) / (1.0 - pc.threshold));
     if (shine <= 0.0) {
-        return float4(0.0, 0.0, 0.0, 1.0);
+        return float4(0.0, 0.0, 0.0, 0.0);
     }
     const float z = distance_at(uv);
     // Only near a lamp, on the screen and in depth: the lamp's fixture, not
@@ -92,8 +95,9 @@ float4 ps_source(VSOutput input) : SV_Target {
         const float far = 1.0 - smoothstep(a.z + 0.5 * kBeyond, a.z + kBeyond, z);
         at = max(at, (1.0 - smoothstep(0.5 * a.w, a.w, d)) * near * far);
     }
-    // Linear, so the march sums light.
-    return float4(to_linear(c) * shine * shine * at, 1.0);
+    // Linear, so the march sums light. The alpha: that it shines, wherever
+    // it is (ps_centre's measure of a lit face).
+    return float4(to_linear(c) * shine * shine * at, saturate(shine * 4.0));
 }
 
 // Brighter and darker rays round a fixture, fixed for the lamp: an even
@@ -118,10 +122,11 @@ float ray_pattern(float2 dir, float seed) {
 
 static const int kGrid = 24; // ps_centre's samples across the radius looked in.
 
-// ps_centre's two pixels a lamp: its fixture's middle as an offset from it
+// ps_centre's three pixels a lamp: its fixture's middle as an offset from it
 // (0.5 + 0.5 * offset / the radius looked in), x and y to 16 bits each, so
 // it moves smoothly; then its light (rgb, linear: what of it is drawn, over
-// a disc of its radius; 0: none).
+// a disc of its radius; 0: none); then how much of the disc round the
+// middle shines (r; face_at).
 float4 encode_middle(float2 middle) {
     const float2 v = round(saturate(0.5 + 0.5 * middle) * 65535.0);
     const float2 hi = floor(v / 256.0);
@@ -133,9 +138,41 @@ float2 decode_middle(float4 c) {
     return (float2(b.x * 256.0 + b.y, b.z * 256.0 + b.w) / 65535.0) * 2.0 - 1.0;
 }
 
+// How much of a disc round a fixture's middle shines, 0 to 1: the disc
+// kFaceRadius of the radius looked in (24 of its 40 world units), what is
+// drawn in the lamp's depth alone, as ps_source takes it (a lit shop front
+// far behind a street lamp is not round it). Measured: a lantern fills 0.07
+// of it, a street lamp's two globes 0.1 to 0.15, neon lettering 0.13 to
+// 0.22, a wall lamp with the wall it lights 0.24 to 0.3; a marquee's face
+// 0.8, and 0.6 where the middle lies at its lower edge.
+static const float kFaceRadius = 0.6;
+static const int kFaceGrid = 16;
+
+float face_at(float2 middle, float lamp_z, float radius) {
+    float shining = 0.0, samples = 0.0;
+    [loop] for (int y = 0; y < kFaceGrid; ++y) {
+        [loop] for (int x = 0; x < kFaceGrid; ++x) {
+            const float2 off = (float2(x, y) + 0.5) / float(kFaceGrid) * 2.0 - 1.0;
+            if (dot(off, off) > 1.0) {
+                continue;
+            }
+            const float2 uv = middle + off * kFaceRadius * radius / pc.size;
+            samples += 1.0;
+            if (any(uv < 0.0) || any(uv > 1.0)) {
+                continue;
+            }
+            const float z = distance_at(uv);
+            const float near = smoothstep(lamp_z - kBehind, lamp_z - 0.5 * kBehind, z);
+            const float far = 1.0 - smoothstep(lamp_z + 0.5 * kBeyond, lamp_z + kBeyond, z);
+            shining += input_texture.SampleLevel(linear_sampler, uv, 0).a * near * far;
+        }
+    }
+    return shining / max(samples, 1.0);
+}
+
 float4 ps_centre(VSOutput input) : SV_Target {
-    const uint i = (uint)input.position.x / 2;
-    const bool middle_part = ((uint)input.position.x & 1u) == 0u;
+    const uint i = (uint)input.position.x / 3;
+    const uint part = (uint)input.position.x % 3;
     if (i >= (uint)pc.count) {
         return float4(0.0, 0.0, 0.0, 1.0);
     }
@@ -165,14 +202,29 @@ float4 ps_centre(VSOutput input) : SV_Target {
         }
     }
     const bool found = sum.z > 1e-4;
-    if (middle_part) {
+    if (part == 0) {
         return encode_middle(found ? sum.xy / sum.z : 0.0);
+    }
+    if (part == 2) {
+        return float4(found ? face_at(a.xy + sum.xy / sum.z * radius / pc.size, a.z, radius) : 0.0, 0.0, 0.0, 1.0);
     }
     // Each sample stands for (2 radius / kGrid)^2 pixels; over a disc of
     // the fixture's radius.
     const float area = (2.0 * radius / float(kGrid)) * (2.0 * radius / float(kGrid));
     const float disc = 3.14159265 * b.y * b.y;
     return float4(found ? saturate(light * area / disc) : 0.0, 1.0);
+}
+
+// Whether what shines near a lamp is a fixture, 0 to 1, from ps_centre's
+// third pixel: all of its rays while up to kFace.x of the disc round its
+// middle shines, none from kFace.y. Rays from the middle of a lit face would
+// lie over its own lettering and over the neon beside it, and a face is no
+// point for rays to come from: the maps hang lamps before their marquees and
+// under their awnings with no fixture of their own.
+static const float2 kFace = float2(0.4, 0.6);
+
+float fixture_of(float4 shape) {
+    return 1.0 - smoothstep(kFace.x, kFace.y, shape.r);
 }
 
 float4 ps_march(VSOutput input) : SV_Target {
@@ -184,9 +236,9 @@ float4 ps_march(VSOutput input) : SV_Target {
     float3 lights[8];
     for (uint j = 0; j < count; ++j) {
         const float4 a = data[j * 2];
-        lights[j] = centre_texture.Load(int3(j * 2 + 1, 0, 0)).rgb;
+        lights[j] = centre_texture.Load(int3(j * 3 + 1, 0, 0)).rgb * fixture_of(centre_texture.Load(int3(j * 3 + 2, 0, 0)));
         middles[j] = any(lights[j] > 0.0)
-                         ? a.xy + decode_middle(centre_texture.Load(int3(j * 2, 0, 0))) * a.w / pc.size
+                         ? a.xy + decode_middle(centre_texture.Load(int3(j * 3, 0, 0))) * a.w / pc.size
                          : float2(-1.0, -1.0);
     }
     float3 sum = 0.0;
