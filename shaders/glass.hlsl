@@ -65,7 +65,7 @@ float scene_distance(float2 uv) {
     scene_depth.GetDimensions(w, h);
     const float d = scene_depth.Load(int3(clamp(int2(uv * float2(w, h)), int2(0, 0), int2(w - 1, h - 1)), 0));
     const float2 t = style_values[kGlassView + 4].xy;
-    return d <= 0.1 ? 1e9 : t.y / (d + t.x);
+    return d >= 0.9 ? 1e9 : t.y / (d + t.x);
 }
 
 // What the ray from `p` along `r` meets in the view (rgb), and how surely (a).

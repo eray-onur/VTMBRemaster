@@ -27,6 +27,7 @@
 #include "openbl/render/particle_renderer.hpp"
 #include "openbl/render/rain_renderer.hpp"
 #include "openbl/render/texture_upload.hpp"
+#include "openbl/render/projection.hpp"
 #include "openbl/render/prop_renderer.hpp"
 #include "openbl/render/sky_renderer.hpp"
 #include "openbl/render/detail_prop_renderer.hpp"
@@ -807,22 +808,6 @@ std::array<float, 16> to_array(const glm::mat4& m) {
     return out;
 }
 
-// Moves a projection's near plane onto `plane` (view space; points with
-// dot(plane, (p, 1)) >= 0 are kept) while keeping its far plane: oblique
-// near-plane clipping (Lengyel), for depth 0..1. Used to draw only what is
-// above or below a water surface.
-glm::mat4 oblique_projection(glm::mat4 projection, const glm::vec4& plane) {
-    const glm::mat4 inverse = glm::inverse(projection);
-    const glm::vec4 clip_plane = glm::transpose(inverse) * plane;
-    const glm::vec4 corner = inverse * glm::vec4(clip_plane.x >= 0 ? 1.0f : -1.0f, clip_plane.y >= 0 ? 1.0f : -1.0f, 1.0f, 1.0f);
-    const glm::vec4 w_row(projection[0][3], projection[1][3], projection[2][3], projection[3][3]);
-    const glm::vec4 z_row = plane * (glm::dot(w_row, corner) / glm::dot(plane, corner));
-    for (int c = 0; c < 4; ++c) {
-        projection[c][2] = z_row[c];
-    }
-    return projection;
-}
-
 // A world-space plane (normal, offset) in the space of `view`.
 glm::vec4 plane_in_view(const glm::mat4& view, const glm::vec4& plane) {
     return glm::transpose(glm::inverse(view)) * plane;
@@ -1127,14 +1112,15 @@ render::CharacterRenderer* characters_ = &characters;
     const float r = 2.0f * std::sqrt(ex * ex + ey * ey);
     const auto wide = static_cast<int>(panel_->width), tall = static_cast<int>(panel_->height);
     // The D3DX matrices the material system builds (right-handed, looking
-    // down -z, depth 0..1; column vectors, glm's [column][row]).
+    // down -z; column vectors, glm's [column][row]), but for the depth,
+    // which is reversed as all of OpenBL's (render/projection.hpp).
     const auto perspective_rh = [](float w, float h, float zn, float zf) {
         glm::mat4 m(0.0f);
         m[0][0] = 2.0f * zn / w;
         m[1][1] = 2.0f * zn / h;
-        m[2][2] = zf / (zn - zf);
+        m[2][2] = zn / (zf - zn);
         m[2][3] = -1.0f;
-        m[3][2] = zn * zf / (zn - zf);
+        m[3][2] = zn * zf / (zf - zn);
         return m;
     };
     const auto off_centre_rh = [](float l, float rr, float b, float t, float zn, float zf) {
@@ -1143,9 +1129,9 @@ render::CharacterRenderer* characters_ = &characters;
         m[1][1] = 2.0f * zn / (t - b);
         m[2][0] = (l + rr) / (rr - l);
         m[2][1] = (t + b) / (t - b);
-        m[2][2] = zf / (zn - zf);
+        m[2][2] = zn / (zf - zn);
         m[2][3] = -1.0f;
-        m[3][2] = zn * zf / (zn - zf);
+        m[3][2] = zn * zf / (zf - zn);
         return m;
     };
     // glRotate's turns (the material system's Rotate: degrees, counter-clockwise).
@@ -4102,7 +4088,7 @@ public:
                 const render::MonitorView& m = monitors[i];
                 const glm::vec3 eye(m.origin[0], m.origin[1], m.origin[2]);
                 const glm::vec3 at(m.look_at[0], m.look_at[1], m.look_at[2]);
-                glm::mat4 p = glm::perspective(glm::radians(m.fov), 1.0f, 2.0f, 65536.0f);
+                glm::mat4 p = render::perspective(glm::radians(m.fov), 1.0f, 2.0f, 65536.0f);
                 p[1][1] *= -1.0f;
                 monitor_visibility_[i]->update(m.origin, to_array(p * glm::lookAt(eye, at, glm::vec3(0, 0, 1))));
                 monitor_seen_.push_back(monitor_visibility_[i].get());
@@ -4473,7 +4459,7 @@ public:
         for (const render::MonitorView& monitor : world_->monitors()) {
             const glm::vec3 eye(monitor.origin[0], monitor.origin[1], monitor.origin[2]);
             const glm::vec3 at(monitor.look_at[0], monitor.look_at[1], monitor.look_at[2]);
-            glm::mat4 monitor_projection = glm::perspective(glm::radians(monitor.fov), 1.0f, 2.0f, 65536.0f);
+            glm::mat4 monitor_projection = render::perspective(glm::radians(monitor.fov), 1.0f, 2.0f, 65536.0f);
             monitor_projection[1][1] *= -1.0f; // Vulkan clip space has +Y down.
             if (monitor_lods) {
                 render::LodView lod = r.lod;
@@ -4757,7 +4743,7 @@ private:
                                                                           {glm::vec3(0, -1, 0), glm::vec3(0, 0, 1)},
                                                                           {glm::vec3(0, 0, 1), glm::vec3(0, 1, 0)},
                                                                           {glm::vec3(0, 0, -1), glm::vec3(0, 1, 0)}}};
-        glm::mat4 projection = glm::perspective(glm::radians(90.0f), 1.0f, 2.0f, 65536.0f);
+        glm::mat4 projection = render::perspective(glm::radians(90.0f), 1.0f, 2.0f, 65536.0f);
         projection[1][1] *= -1.0f; // Vulkan clip space has +Y down.
         const bool lods = main_lod.enabled;
         const auto start = std::chrono::steady_clock::now();
@@ -4893,7 +4879,7 @@ private:
             const glm::mat4 flipped = glm::scale(glm::mat4(1.0f), glm::vec3(-1, 1, 1)) * projection;
             const glm::mat4 mirrored_view = view * mirror;
             const glm::vec4 keep = above ? glm::vec4(0, 0, 1, -plane.z) : glm::vec4(0, 0, -1, plane.z);
-            View v{flipped, oblique_projection(flipped, plane_in_view(mirrored_view, keep)), mirrored_view,
+            View v{flipped, render::oblique_projection(flipped, plane_in_view(mirrored_view, keep)), mirrored_view,
                    glm::vec3(eye.x, eye.y, 2.0f * plane.z - eye.z)};
             v.monitors = v.water = false;
             v.sky = above;
@@ -4913,7 +4899,7 @@ private:
         // What lies past the surface: below it from above, above it from below.
         // A unit of overlap keeps the shore line closed.
         const glm::vec4 keep = above ? glm::vec4(0, 0, -1, plane.z + 1.0f) : glm::vec4(0, 0, 1, 1.0f - plane.z);
-        const glm::mat4 refraction_projection = oblique_projection(projection, plane_in_view(view, keep));
+        const glm::mat4 refraction_projection = render::oblique_projection(projection, plane_in_view(view, keep));
         View v{projection, refraction_projection, view, eye};
         v.monitors = v.water = false;
         v.sky = !above;

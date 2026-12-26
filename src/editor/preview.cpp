@@ -11,6 +11,7 @@
 #include "openbl/formats/vmt.hpp"
 #include "openbl/formats/vtf.hpp"
 #include "openbl/render/particle_renderer.hpp"
+#include "openbl/render/projection.hpp"
 #include "openbl/render/translucent.hpp"
 
 #include <glm/glm.hpp>
@@ -159,7 +160,7 @@ public:
     glm::mat4 view() const { return glm::lookAtRH(eye(), centre_, glm::vec3(0, 0, 1)); }
     glm::mat4 projection() const {
         const float near = std::max(distance_ * 0.02f, 0.25f);
-        glm::mat4 p = glm::perspectiveRH_ZO(glm::radians(kFov), static_cast<float>(width_) / static_cast<float>(height_), near,
+        glm::mat4 p = render::perspective(glm::radians(kFov), static_cast<float>(width_) / static_cast<float>(height_), near,
                                             distance_ * 4 + 8000.0f);
         for (int c = 0; c < 4; ++c) {
             p[c][1] = -p[c][1]; // Vulkan's clip space has +Y down.

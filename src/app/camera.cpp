@@ -1,5 +1,7 @@
 #include "camera.hpp"
 
+#include "openbl/render/projection.hpp"
+
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
@@ -36,7 +38,7 @@ glm::mat4 Camera::view() const {
 }
 
 glm::mat4 Camera::projection(float aspect) const {
-    glm::mat4 p = glm::perspective(glm::radians(fov), aspect, 2.0f, 65536.0f);
+    glm::mat4 p = render::perspective(glm::radians(fov), aspect, 2.0f, 65536.0f);
     p[1][1] *= -1.0f; // Vulkan clip space has +Y down.
     return p;
 }

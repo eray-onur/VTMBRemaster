@@ -32,7 +32,7 @@ float4 ps_soft(SoftOutput input) : SV_Target {
         return colour;
     }
     const float depth = depth_texture.Load(int3(input.base.position.xy, 0));
-    const float behind = input.soft.y / min(depth - input.soft.x, -1e-7);
+    const float behind = input.soft.y / max(depth - input.soft.x, 1e-7);
     // Over water in half the stretch: mist keeps low on it.
     const float over = (input.base.depth_z.y - input.soft.w) * 2.0;
     const float near = saturate(min(behind - input.base.depth_z.x, over) / input.soft.z);

@@ -11,6 +11,7 @@
 #include "openbl/game/nav_build.hpp"
 #include "openbl/render/light_styles.hpp"
 #include "openbl/render/map_materials.hpp"
+#include "openbl/render/projection.hpp"
 #include "openbl/render/prop_renderer.hpp"
 #include "openbl/render/sky_renderer.hpp"
 #include "openbl/render/translucent.hpp"
@@ -541,7 +542,7 @@ glm::vec3 MapView::forward() const {
 glm::mat4 MapView::view() const { return glm::lookAtRH(eye_, eye_ + forward(), glm::vec3(0, 0, 1)); }
 
 glm::mat4 MapView::projection(ImVec2 size) const {
-    glm::mat4 p = glm::perspectiveRH_ZO(glm::radians(kFov), size.x / std::max(size.y, 1.0f), 4.0f, 40000.0f);
+    glm::mat4 p = render::perspective(glm::radians(kFov), size.x / std::max(size.y, 1.0f), 4.0f, 40000.0f);
     for (int c = 0; c < 4; ++c) {
         p[c][1] = -p[c][1]; // Vulkan's clip space has +Y down.
     }
@@ -551,7 +552,7 @@ glm::mat4 MapView::projection(ImVec2 size) const {
 MapView::Ray MapView::ray_at(ImVec2 pixel, ImVec2 size) const {
     const glm::mat4 inverse = glm::inverse(projection(size) * view());
     const float x = pixel.x / size.x * 2 - 1, y = pixel.y / size.y * 2 - 1;
-    glm::vec4 a = inverse * glm::vec4(x, y, 0, 1), b = inverse * glm::vec4(x, y, 1, 1);
+    glm::vec4 a = inverse * glm::vec4(x, y, 1, 1), b = inverse * glm::vec4(x, y, 0, 1); // Near, far (projection.hpp).
     a /= a.w;
     b /= b.w;
     return {glm::vec3(a), glm::normalize(glm::vec3(b) - glm::vec3(a))};

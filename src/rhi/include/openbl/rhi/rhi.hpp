@@ -147,7 +147,7 @@ struct PipelineDesc {
     bool shader_data = false;
     CullMode cull = CullMode::Back;
     bool front_counter_clockwise = false;
-    bool depth_test = true;
+    bool depth_test = true; // Drawn where no farther than what is there: depth is 1 near and 0 far, cleared to 0.
     bool depth_write = true;
     BlendMode blend = BlendMode::Opaque;
     // OpenBL's: an opaque pipeline drawn multisampled turns its pixel

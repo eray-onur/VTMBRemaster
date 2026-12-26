@@ -89,10 +89,10 @@ static const float kGlintStrength = 4.0;
 float refraction_distance(float2 ndc, float depth) {
     const float4 row = water_data[8];
     const float2 p = water_data[9].xy;
-    // Both terms are negative (depth 0..1 on a right-handed view): keep the
-    // divisor's sign away from zero.
+    // Both terms are positive (the depth is reversed, render/projection.hpp):
+    // keep the divisor away from zero.
     const float divisor = depth - row.x * ndc.x / p.x - row.y * ndc.y / p.y + row.z;
-    return row.w / (abs(divisor) > 1e-7 ? divisor : -1e-7);
+    return row.w / max(divisor, 1e-7);
 }
 
 float4 ps_main(VSOutput input) : SV_Target {
@@ -151,7 +151,7 @@ float4 ps_main(VSOutput input) : SV_Target {
             refraction_depth.GetDimensions(width, height);
             const int2 texel = int2(min(screen * float2(width, height), float2(width - 1, height - 1)));
             const float depth = refraction_depth.Load(int3(texel, 0));
-            if (depth < 0.999999) {
+            if (depth > 0.000001) {
                 const float thickness = refraction_distance(ndc, depth) - input.clip.w;
                 deep = saturate(thickness / kShoreDepth);
                 rim = smoothstep(0.0, 2.0, thickness) * (1.0 - smoothstep(2.0, 10.0, thickness));

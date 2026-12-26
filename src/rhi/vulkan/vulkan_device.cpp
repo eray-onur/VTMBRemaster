@@ -34,6 +34,7 @@ namespace {
 
 constexpr std::uint32_t kFramesInFlight = 2;
 constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
+constexpr float kFarDepth = 0.0f; // Depth is reversed: 1 near, 0 far, the greater kept (render/projection.hpp).
 // Float render targets (create_render_target: RGBA16_Float), for OpenBL's tone mapping.
 constexpr VkFormat kFloatTargetFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 
@@ -435,7 +436,7 @@ public:
         depth_info.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
         depth_info.loadOp = clear_color ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
         depth_info.storeOp = VK_ATTACHMENT_STORE_OP_STORE; // Kept for resume_render_target.
-        depth_info.clearValue.depthStencil = {1.0f, 0};
+        depth_info.clearValue.depthStencil = {kFarDepth, 0};
         if (depth_resolving) {
             depth_info.resolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT; // Every device takes it (Vulkan 1.2).
             depth_info.resolveImageView = target->depth_copy()->view();
@@ -513,7 +514,7 @@ public:
                                          : window_extent;
         VkClearAttachment clear{};
         clear.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-        clear.clearValue.depthStencil = {1.0f, 0};
+        clear.clearValue.depthStencil = {kFarDepth, 0};
         VkClearRect rect{};
         rect.rect = {{0, 0}, extent};
         rect.layerCount = 1;
@@ -985,7 +986,7 @@ public:
                 image_barrier(cmd, depth_copy->image(), VK_IMAGE_ASPECT_DEPTH_BIT, 1, VK_IMAGE_LAYOUT_UNDEFINED,
                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0,
                               VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-                const VkClearDepthStencilValue far{1.0f, 0};
+                const VkClearDepthStencilValue far{kFarDepth, 0};
                 const VkImageSubresourceRange depth_range{VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
                 vkCmdClearDepthStencilImage(cmd, depth_copy->image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &far, 1,
                                             &depth_range);
@@ -1089,7 +1090,7 @@ public:
         VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
         depth.depthTestEnable = desc.depth_test;
         depth.depthWriteEnable = desc.depth_write;
-        depth.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+        depth.depthCompareOp = VK_COMPARE_OP_GREATER_OR_EQUAL; // Reversed (kFarDepth).
 
         VkPipelineColorBlendAttachmentState blend{};
         blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
@@ -1330,7 +1331,7 @@ public:
         depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
         depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        depth.clearValue.depthStencil = {1.0f, 0};
+        depth.clearValue.depthStencil = {kFarDepth, 0};
         VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
         rendering.renderArea = {{0, 0}, extent_};
         rendering.layerCount = 1;

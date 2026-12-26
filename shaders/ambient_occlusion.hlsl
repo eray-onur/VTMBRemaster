@@ -59,7 +59,7 @@ float3 point_at(int2 p) {
 }
 
 // Neither the sky (cleared far), nor the view model (the nearest tenth).
-bool occludable(float depth) { return depth > 0.1 && depth < 0.999999; }
+bool occludable(float depth) { return depth < 0.9 && depth > 0.000001; }
 
 float occlusion(int2 p) {
     const float depth = depth_at(p);

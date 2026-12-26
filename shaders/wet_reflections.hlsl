@@ -103,7 +103,7 @@ float depth_at(int2 p) {
 
 float distance_of(float depth) { return depth_to_z().y / (depth + depth_to_z().x); }
 
-bool sky(float depth) { return depth >= 0.999999; }
+bool sky(float depth) { return depth <= 0.000001; }
 
 // The view-space point drawn at full-size pixel p (x right, y down, z
 // ahead), as ambient occlusion reads it.
@@ -223,7 +223,7 @@ Wet wet_at(int2 p) {
     o.n = float3(0.0, 0.0, -1.0);
     o.w = 0.0;
     const float depth = depth_at(p);
-    if (depth <= 0.1 || sky(depth)) {
+    if (depth >= 0.9 || sky(depth)) {
         return o; // The view model, or the sky.
     }
     o.c = point_at(p);
@@ -303,7 +303,7 @@ float4 ps_march(VSOutput input) : SV_Target {
             const float scene = distance_of(depth);
             const float behind = q.z - scene;
             const float thickness = max(8.0, step * 1.5) + q.z * 0.01;
-            if (behind > 0.0 && behind < thickness && depth > 0.1) {
+            if (behind > 0.0 && behind < thickness && depth < 0.9) {
                 // Between the last step and this one, to within a few units.
                 float lo = last, hi = t;
                 for (uint k = 0; k < kRefine; ++k) {

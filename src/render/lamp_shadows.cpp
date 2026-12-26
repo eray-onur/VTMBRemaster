@@ -1,5 +1,6 @@
 #include "openbl/render/lamp_shadows.hpp"
 
+#include "openbl/render/projection.hpp"
 #include "openbl_lamp_shadow_ps.h"
 #include "openbl_lamp_shadow_vs.h"
 
@@ -79,7 +80,7 @@ void LampShadows::draw(rhi::CommandList& cmd, std::span<const Lamp> lamps, const
         }
         const glm::vec3 up = std::abs(along.z) < 0.99f ? glm::vec3(0, 0, 1) : glm::vec3(1, 0, 0);
         const glm::mat4 view = glm::lookAt(from, from + along, up);
-        glm::mat4 projection = glm::perspective(glm::radians(fov), 1.0f, 4.0f, far);
+        glm::mat4 projection = perspective(glm::radians(fov), 1.0f, 4.0f, far);
         projection[1][1] *= -1.0f; // As the other views (Vulkan clip space has +Y down).
         const glm::mat4 vp = projection * view;
         std::array<float, 16> m{};

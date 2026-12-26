@@ -222,7 +222,7 @@ float3 lamp_blocked(uint i, Texture2D<float> map, float3 world, float3 n, float3
         [unroll] for (int x = 0; x < 4; ++x) {
             const int2 q = clamp(base + int2(x - 1, y - 1), int2(0, 0), int2(1023, 1023));
             const float depth = map.Load(int3(q, 0));
-            const float caster = depth >= 1.0 ? 1e9 : depth_to_z.y / (depth + depth_to_z.x);
+            const float caster = depth <= 0.0 ? 1e9 : depth_to_z.y / (depth + depth_to_z.x);
             shadow += (caster < clip.w - bias ? 1.0 : 0.0) * wx[x] * wy[y];
         }
     }

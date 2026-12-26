@@ -66,7 +66,7 @@ float3 source_at(float2 uv) {
 float distance_at(float2 uv) {
     const int2 p = clamp(int2(uv * pc.size), int2(0, 0), int2(pc.size) - 1);
     const float depth = depth_texture.Load(int3(p, 0));
-    return depth >= 0.999999 ? 1e9 : pc.depth_to_z.y / (depth + pc.depth_to_z.x);
+    return depth <= 0.000001 ? 1e9 : pc.depth_to_z.y / (depth + pc.depth_to_z.x);
 }
 
 float4 ps_source(VSOutput input) : SV_Target {

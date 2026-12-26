@@ -343,9 +343,19 @@ A `func_breakable_surf` ([scripting/props.md](scripting/props.md#func_breakable_
 
 **The shards** (`game::GlassShards`; `render::ShardRenderer`, `shard.hlsl`) are drawn as quads of `effects/fleck_glass1` or `2`, colour × texture, alpha-blended, fogged, both sides, back to front. They come after the beams and before the translucent pass. *OpenBL's:* the original sorts them with the translucent entities.
 
+## Depth
+
+A view's depth is a 32-bit float, reversed: 1 at the near plane (2 units), 0 at the far one (65,536), cleared to 0, the greater kept (`render/projection.hpp`, whose `perspective` every view, monitor, lamp shadow and model panel is made with; the device's compare and clears in `vulkan_device.cpp`). *OpenBL's:* the original's is Direct3D's 0 near, 1 far, and it offsets a decal's depth instead.
+
+**Why.** Graffiti, posters and stains blinked in and out on their walls as the view turned, in the game and in every mod. A decal lies 0.1 units off its face. With 1 at the far plane, all that is farther than some 100 units has a depth so close to 1 that a float tells two of them apart by hundredths or tenths of a unit, and the rounding of the view's matrix, worse far from the map's origin, adds as much: the decal and the wall, whose corners are not the same points, were rounded apart anew each frame. Near 0 a float keeps its precision, and the rounding is left at some thousandths of a unit at any distance.
+
+**What reads the depth** gets a distance from it as before, *P*[3][2] / (depth + *P*[2][2]). The sky is a depth of 0 (0.000001 or less), and the view model has the nearest tenth, 0.9 to 1. The 3D skybox's depths are still those of the world it stands for (*P*[3][2] over its scale). The water views' near plane is moved onto the water (`oblique_projection`), which takes some of the precision back.
+
+Tests: `tests/test_projection.cpp`.
+
 ## Decal materials on brush faces
 
-A material with `$decal 1` is drawn over the surface it lies on: Source offsets its depth wherever it is used. Maps rely on it with brush faces laid in the very plane of the ground: the fallen leaves of `ch_temple_1`'s garden are `decals/details/leaves` on `func_illusionary` slabs a unit thick, one of them with its top exactly at the ground's height. Drawn as any translucent face, such a face and the ground fight for each pixel, and the whole face comes and goes with the view. OpenBL lifts a brush face of a `$decal` material 0.1 units off its plane as the map loads (`kDecalFaceLift`, as the infodecals' pieces are lifted), which holds to about 1,500 units from the eye with the 2-unit near plane.
+A material with `$decal 1` is drawn over the surface it lies on: Source offsets its depth wherever it is used. Maps rely on it with brush faces laid in the very plane of the ground: the fallen leaves of `ch_temple_1`'s garden are `decals/details/leaves` on `func_illusionary` slabs a unit thick, one of them with its top exactly at the ground's height. Drawn as any translucent face, such a face and the ground fight for each pixel, and the whole face comes and goes with the view. OpenBL lifts a brush face of a `$decal` material 0.1 units off its plane as the map loads (`kDecalFaceLift`, as the infodecals' pieces and the decals made in play are lifted), which holds at any distance now that the [depth](#depth) is reversed.
 
 ## Detail props
 

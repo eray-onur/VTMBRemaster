@@ -1,4 +1,5 @@
 #include "openbl/render/character_renderer.hpp"
+#include "openbl/render/projection.hpp"
 
 #include "openbl/anim/flex.hpp"
 #include "openbl/core/jobs.hpp"
@@ -2441,7 +2442,7 @@ bool CharacterRenderer::update_shadow(Instance& inst, float time) {
         }
         const glm::vec3 up = std::abs(along.z) < 0.99f ? glm::vec3(0, 0, 1) : glm::vec3(1, 0, 0);
         const glm::mat4 view = glm::lookAt(from, c, up);
-        glm::mat4 projection = glm::perspective(2.0f * std::asin(kShadowRadius / distance), 1.0f,
+        glm::mat4 projection = perspective(2.0f * std::asin(kShadowRadius / distance), 1.0f,
                                                 distance - kShadowRadius, distance + kShadowRadius);
         projection[1][1] *= -1.0f; // As the other views (Vulkan clip space has +Y down).
         const glm::mat4 vp = projection * view;
@@ -3810,11 +3811,12 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
         glm::mat4 mvp = view_projection * glm::make_mat4(inst.transform.data());
         if (view_ && (&inst == &instances_[view_->instance] || (inst.owner && *inst.owner == view_->instance))) {
             // The view model and its hands in the nearest tenth of the depth,
-            // as Source draws view models (its depth range 0 to 0.1): over
+            // as Source draws view models (its depth range 0 to 0.1;
+            // 0.9 to 1 here, reversed: projection.hpp): over
             // the world, never into a wall (the lockpick's left hand lies
             // flat on the door, as footage of the original shows it).
             for (int c = 0; c < 4; ++c) {
-                mvp[c][2] *= 0.1f;
+                mvp[c][2] = 0.9f * mvp[c][3] + 0.1f * mvp[c][2];
             }
         }
         std::memcpy(pc.mvp, glm::value_ptr(mvp), sizeof(pc.mvp));
