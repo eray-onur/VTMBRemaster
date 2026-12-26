@@ -453,6 +453,14 @@ Its own changes to the original's program, which OpenBL does not run:
 - `client.dll` `0x1018539c`: the inventory's figures show any Brawl weapon by the Brawl feat, not only `item_w_fists`. OpenBL does the same.
 - `stats.txt`, a developer's log, is not written.
 
+Its start was gone through in the original on 2026-12-26 (the game with the mod, each of its wizard's three choices taken) and set against OpenBL's, frame by frame:
+
+- **Import a character from Prelude I.** A pop-up says a blank sheet comes and that the character's name is to be typed on it. The sheet reads "NAME: unnamed", every attribute and ability empty, the feats at 1, with the buttons "Auto-Level is Off", Reset Stats, Accept and Cancel. Accept with "unnamed" is refused; with the name of a character Prelude I exported (`Bloodlines_Prelude_I/PlayerCharacterData/<name>.txt`), the intro plays and the game starts with that character's clan, stats, money and quests. Nothing on the sheet shows the import: it happens in the mod's script after Accept.
+- **A new character of the seven clans.** The clan list, the gender, then the sheet with the clan's points to spend (the mod's answer resets what the wizard spent).
+- **Caitiff Mode.** A pop-up, then a sheet with points to spend and Auto-Spend Points; Accept with points left is refused ("Points Remaining"). The disciplines are picked in the game, on the wheel that comes after the intro.
+
+OpenBL does the three the same way. What differed on the sheet was put right that day ([UI.md](UI.md#character-creation), [scripting/characters.md](scripting/characters.md#the-character-sheet)): the feats of a sheet without attributes, the buttons' words, Reset Stats on the import's sheet, Accept taken with points left, the blue of a feat an effect changes, and the mod's passive Presence, which no feat counted (its `stats.txt` puts effect groups on the discipline's own stat: [stat actions](scripting/characters.md#the-character-sheet)). Left as it is, and not looked into: in the original's frames with the mod (1280 across) the header's Humanity bubbles sit 59 pixels further right, the name is in a box that starts 29 pixels further left, the groups' headings are a little larger, and the body behind the sheet stands smaller and darker than OpenBL draws them from footage of the game without the mod.
+
 Its four nights and its ending have been played through with [`--drive`](#playing-a-mod-through), in parts, with the story's state set by hand between them. Not tried: the sewer's bum and its side rooms, and the quests of the caitiff, the magazine and the jade statues to their ends.
 
 Faults in its own files, which show in OpenBL as they do in the original ([fixes](#fixes-for-the-preludes)):

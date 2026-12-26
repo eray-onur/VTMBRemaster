@@ -15730,6 +15730,7 @@ int run(const Options& given, Display& kept, Run& state) {
             // 0x10172d4c, as the sheet opens): "unnamed" (cfg/default.cfg),
             // or the name of the last character made, which config.cfg keeps.
             sheet->name = settings.player_name;
+            sheet->forget_points();
             const auto on = [&](const char* cvar) { return std::atoi(console.cvar(cvar).value_or("0").c_str()) != 0; };
             sheet->edit_histories = on("vchar_edit_histories");
             sheet->skip_intro.reset();
@@ -15782,6 +15783,11 @@ int run(const Options& given, Display& kept, Run& state) {
                 if (const formats::LevelingTemplate* t = creation->chargen_template()) {
                     creation->auto_level(*t);
                 }
+                // And what the template left goes (the dialog's 0x10173200,
+                // flagged by the wizard's "vclan", 0x10144bb0: "[CharGenWiz]:
+                // Spending Player Stat Points", then 0x1017dbc0); an answer
+                // with PerformResetStats gives every point back below.
+                creation->spend_rest();
                 sheet->creation = creation.get();
                 sheet->tab = ui::CharacterSheet::Tab::Sheet;
             }
@@ -15826,7 +15832,23 @@ int run(const Options& given, Display& kept, Run& state) {
         // (client.dll 0x1017432c) puts the player in the genesis map's
         // trigger under the box, which changes the level to sp_theatre: the
         // Embrace.
+        // Auto-Spend Points, for a run that accepts by itself: the clan's
+        // template spends what it lists and the rest goes.
+        auto spend_points = [&]() {
+            if (creation && creation->points_left() > 0) {
+                if (const formats::LevelingTemplate* t = creation->chargen_template()) {
+                    creation->auto_level(*t);
+                }
+                creation->spend_rest();
+            }
+        };
         auto accept_creation = [&]() {
+            // Points left: the sheet says so and marks their groups, and
+            // nothing is accepted (the panel's Accept, client.dll 0x10181092,
+            // before the name is looked at).
+            if (sheet->points_left(*creation)) {
+                return;
+            }
             // No name yet: the field still reads "Unnamed" (client.dll
             // 0x10174370, a comparison without case). OpenBL's: an empty one
             // is refused too, which the original takes.
@@ -16697,6 +16719,7 @@ int run(const Options& given, Display& kept, Run& state) {
             }
             if (options.accept && creation && !wizard) {
                 sheet->name = *options.accept;
+                spend_points();
                 accept_creation();
             }
         }
@@ -17046,6 +17069,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 hooks.accept = [&](const std::string& name) {
                     if (creation && !wizard) {
                         sheet->name = name;
+                        spend_points();
                         accept_creation();
                     }
                 };
@@ -17656,6 +17680,7 @@ int run(const Options& given, Display& kept, Run& state) {
                             if (const formats::LevelingTemplate* t = creation->chargen_template()) {
                                 creation->auto_level(*t);
                             }
+                            creation->spend_rest(); // What it left goes (0x1018131c).
                             break;
                         case ui::CharacterSheet::Action::AutoLevel:
                             creation->set_autolevel(!creation->autolevel());

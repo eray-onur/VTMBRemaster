@@ -36,6 +36,8 @@ const UiColor kQuestSeen = UiColor::rgba8(255, 255, 255);
 const UiColor kText = UiColor::rgba8(236, 236, 236);
 // What a stat lights and what lights a stat (the scheme's VReferencedText).
 const UiColor kReferenced = UiColor::rgba8(255, 210, 50);
+// A feat an effect has changed (measured in the original: 0, 0, 255).
+const UiColor kChanged = UiColor::rgba8(0, 0, 255);
 
 // The tabs: their names' left edges and baseline.
 struct TabPlace {
@@ -280,7 +282,7 @@ CharacterSheet::Action CharacterSheet::click(float x, float y) {
         return Action::AutoLevel;
     }
     if (in(kButtonsX0, kResetY, kButtonsX1, kResetY + kButtonH)) {
-        return creation->spent() > 0 ? Action::ResetStats : Action::AutoSpend;
+        return creation->offers_reset() ? Action::ResetStats : Action::AutoSpend;
     }
     if (in(kButtonsX0, kAcceptY, kAcceptX1, kAcceptY + kButtonH)) {
         return Action::Accept;
@@ -466,6 +468,10 @@ void CharacterSheet::draw_description(const sim::Character& character) {
         }
     } else if (kind == Kind::Help) {
         top_text = name_of("UIMiscStrs", described_->help);
+    } else if (kind == Kind::Points) {
+        // In the box's lower part, as the original shows it (seen in the game).
+        low_title = misc(character, 17, "Points Remaining");
+        low_text = misc(character, 18, "You must spend all points to continue.");
     } else if (group >= 6 && level >= 1 && def) {
         const auto at = [&](const std::vector<std::string>& texts) {
             return static_cast<std::size_t>(level) <= texts.size() ? texts[static_cast<std::size_t>(level - 1)] : std::string();
@@ -520,7 +526,32 @@ void CharacterSheet::draw_description(const sim::Character& character) {
     }
 }
 
-void CharacterSheet::title(float cx, float x0, float x1, float y, std::string_view text) {
+std::string CharacterSheet::misc(const sim::Character& character, int index, std::string_view otherwise) const {
+    const auto& tables = character.rules().name_tables;
+    const auto it = tables.find("UIMiscStrs");
+    if (it != tables.end() && index >= 0 && static_cast<std::size_t>(index) < it->second.size() &&
+        !it->second[static_cast<std::size_t>(index)].empty()) {
+        return it->second[static_cast<std::size_t>(index)];
+    }
+    return std::string(otherwise);
+}
+
+bool CharacterSheet::points_left(const sim::Creation& made) {
+    bool any = false;
+    for (std::size_t p = 0; p < sim::kPoolCount; ++p) {
+        marked_[p] = made.points(static_cast<sim::Pool>(p)) > 0;
+        any = any || marked_[p];
+    }
+    if (any) {
+        Described d;
+        d.kind = Described::Kind::Points;
+        described_ = d;
+        tab = Tab::Sheet;
+    }
+    return any;
+}
+
+void CharacterSheet::title(float cx, float x0, float x1, float y, std::string_view text, bool marked) {
     // The divider (its art's line between rows 11 and 25 of 32), the title
     // on a black patch over its middle.
     // (Its curls sit 26 pixels in from the art's ends at this stretch.)
@@ -531,7 +562,7 @@ void CharacterSheet::title(float cx, float x0, float x1, float y, std::string_vi
     }
     const float w = ui_.text_width(*f, text);
     ui_.fill({X(cx) - w * 0.5f - X(6), Y(y) - Y(12), w + X(12), Y(22)}, UiColor{0, 0, 0, 1});
-    ui_.text(*f, std::round(X(cx) - w * 0.5f), std::round(Y(y + 6)), text, kTitle);
+    ui_.text(*f, std::round(X(cx) - w * 0.5f), std::round(Y(y + 6)), text, marked ? kReferenced : kTitle);
 }
 
 void CharacterSheet::art(std::string_view file, float x, float y) {
@@ -681,7 +712,9 @@ void CharacterSheet::draw_sheet(const sim::Character& character) {
             const std::string heading = with_points(groups[c].title, current_group, 1);
             const float w = ui_.text_width(*column, heading);
             // Lit while one of its stats is pointed at (SetHoverCategory, 0x10182100).
-            const bool lit = hovered_ && hovered_->kind == Described::Kind::Stat && hovered_->group == current_group;
+            // Or marked by an Accept that found points in it (0x10182230).
+            const bool lit = (hovered_ && hovered_->kind == Described::Kind::Stat && hovered_->group == current_group) ||
+                             (creation && marked_[static_cast<std::size_t>(current_group)]);
             ui_.text(*column, std::round(X(kColumns[c] + 152) - w * 0.5f), Y(columns_y), heading,
                      lit ? kReferenced : kTitle);
             for (int r = 0; r < 4 && groups[c].stats[r]; ++r) {
@@ -694,7 +727,7 @@ void CharacterSheet::draw_sheet(const sim::Character& character) {
     group(kAttributes, 110, 140, 156.5f);
     title(502, 52, 968, 251, with_points("Abilities", 3, 3));
     group(kAbilities, 251, 281, 296);
-    title(502, 52, 968, 417, with_points("Disciplines", 6, 1));
+    title(502, 52, 968, 417, with_points("Disciplines", 6, 1), creation && marked_[6]);
     // The disciplines it has, three to a row.
     std::vector<std::string> disciplines;
     for (const auto& category : rules.stats) {
@@ -758,11 +791,20 @@ void CharacterSheet::draw_sheet(const sim::Character& character) {
                  kTitle);
         for (std::size_t i = 0; i < groups[g].feats.size(); ++i) {
             const auto& [shown, internal] = groups[g].feats[i];
-            const std::string text = shown + " ~ " + std::to_string(character.shown_trait(internal).value_or(0));
+            // "%s ~ %d", or "%s ~ %d (+%d)" with the sum of the feat's
+            // Display2nd stats, Potence's and Fortitude's automatic successes
+            // (client.dll 0x10181de0); a feat that is not what its stats'
+            // base values make it, or has such a sum, in blue (the label's
+            // flag at +0xc3, 0x10181e64: pure blue in the original's frames).
+            const int value = character.shown_trait(internal).value_or(0), second = character.feat_second(internal);
+            const std::string text = shown + " ~ " + std::to_string(value) +
+                                     (second != 0 ? " (+" + std::to_string(second) + ")" : std::string());
+            const bool changed = second != 0 || character.feat_base(internal).value_or(value) != value;
             const float w = ui_.text_width(*label, text), baseline = ty + 20 + feat_step * static_cast<float>(i);
             // Lit while a stat it is made of is pointed at (0x1017cc04).
             const bool lit = hovered_ && hovered_->kind == Described::Kind::Stat && feeds(character, internal, hovered_->name);
-            ui_.text(*label, std::round(X(1117) - w * 0.5f), Y(baseline), text, lit ? kReferenced : kLabel);
+            ui_.text(*label, std::round(X(1117) - w * 0.5f), Y(baseline), text,
+                     lit ? kReferenced : changed ? kChanged : kLabel);
             spots_.push_back({std::round(X(1117) - w * 0.5f) - X(4), Y(baseline - 13), std::round(X(1117) + w * 0.5f) + X(4),
                               Y(baseline + 4), Described::Kind::Feat, internal});
         }
@@ -775,7 +817,7 @@ void CharacterSheet::draw_sheet(const sim::Character& character) {
         // once every point is spent. The numbers are UIMiscStrs' help texts.
         if (skip_intro) {
             // A box to tick and UIMiscStrs' 31, "Skip Intro" (32 its help).
-            const std::string label = "Skip Intro";
+            const std::string label = misc(character, 31, "Skip Intro");
             const render::UiFont* f = font("Vamp_Small", 14);
             const float size = 13, x = kButtonsX0 + 4, y = kSkipIntroY + 5;
             ui_.fill({X(x), Y(y), X(size), Y(size)}, kListEdge);
@@ -792,15 +834,17 @@ void CharacterSheet::draw_sheet(const sim::Character& character) {
         }
         if (creation->points_left() <= 0) {
             button(kButtonsX0, kAutoLevelY, kButtonsX1, kAutoLevelY + kButtonH,
-                   creation->autolevel() ? "Turn AutoLevel Off" : "Turn AutoLevel On", creation->autolevel() ? 23 : 24);
+                   creation->autolevel() ? misc(character, 21, "Turn AutoLevel Off")
+                                         : misc(character, 20, "Turn AutoLevel On"),
+                   creation->autolevel() ? 23 : 24);
         }
-        if (creation->spent() > 0) {
-            button(kButtonsX0, kResetY, kButtonsX1, kResetY + kButtonH, "Reset Stats", 26);
+        if (creation->offers_reset()) {
+            button(kButtonsX0, kResetY, kButtonsX1, kResetY + kButtonH, misc(character, 16, "Reset Stats"), 26);
         } else {
-            button(kButtonsX0, kResetY, kButtonsX1, kResetY + kButtonH, "Auto-Spend Points", 25);
+            button(kButtonsX0, kResetY, kButtonsX1, kResetY + kButtonH, misc(character, 22, "Auto-Spend Points"), 25);
         }
-        button(kButtonsX0, kAcceptY, kAcceptX1, kAcceptY + kButtonH, "Accept", 29);
-        button(kCancelX0, kAcceptY, kButtonsX1, kAcceptY + kButtonH, "Cancel", 28);
+        button(kButtonsX0, kAcceptY, kAcceptX1, kAcceptY + kButtonH, misc(character, 6, "Accept"), 29);
+        button(kCancelX0, kAcceptY, kButtonsX1, kAcceptY + kButtonH, misc(character, 5, "Cancel"), 28);
         return;
     }
     // Experience and the buttons.
@@ -815,9 +859,11 @@ void CharacterSheet::draw_sheet(const sim::Character& character) {
     }
     // strings.txt UIMiscStrs 20 and 21, by the switch.
     const bool autolevel = advancement && advancement->autolevel;
-    button(1000, 650, 1259, 673, autolevel ? "Turn AutoLevel Off" : "Turn AutoLevel On", autolevel ? 23 : 24);
-    button(1000, 680, 1122, 703, "Accept", 29);
-    button(1136, 680, 1259, 703, "Cancel", 27);
+    button(1000, 650, 1259, 673,
+           autolevel ? misc(character, 21, "Turn AutoLevel Off") : misc(character, 20, "Turn AutoLevel On"),
+           autolevel ? 23 : 24);
+    button(1000, 680, 1122, 703, misc(character, 6, "Accept"), 29);
+    button(1136, 680, 1259, 703, misc(character, 5, "Cancel"), 27);
 }
 
 void CharacterSheet::button(float x0, float y0, float x1, float y1, std::string_view text, int help) {
@@ -1022,7 +1068,7 @@ void CharacterSheet::draw_base(const sim::Character& character) {
             ui_.fill({X(cx - half), Y(kBarBottom - 9 + r), X(2 * half), Y(1) + 1}, kListText);
         }
     }
-    button(1126, 675, 1262, 699, "Next");
+    button(1126, 675, 1262, 699, misc(character, 15, "Next"));
     // An open list, over the rest.
     if (open_list_ && item) {
         const std::vector<Choice> choices = list_choices(*open_list_, character);

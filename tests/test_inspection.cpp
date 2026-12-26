@@ -26,8 +26,10 @@ void set_inspection(const sim::Rules& rules, sim::Character& c, int level) {
     for (std::size_t i = 1; i < feat->bases.size(); ++i) {
         c.set(feat->bases[i], 0);
     }
-    c.set(feat->bases[0], 0);
-    const int rest = c.trait("Inspection").value_or(0) - std::max(0, c.current(feat->bases[0]));
+    // Measured with the first at 1: an attribute at nothing counts as 1
+    // (Feats::FeatValue), so 0 would tell nothing.
+    c.set(feat->bases[0], 1);
+    const int rest = c.trait("Inspection").value_or(0) - c.current(feat->bases[0]);
     c.set(feat->bases[0], level - rest);
     REQUIRE(c.trait("Inspection").value_or(-1) == level);
 }
@@ -87,16 +89,19 @@ TEST_CASE("Inspection glints: nodes by the player's Inspection and distance, ite
                                 (watch_box->first[1] + watch_box->second[1]) * 0.5f,
                                 (watch_box->first[2] + watch_box->second[2]) * 0.5f};
         player->teleport(world, {mid[0] + 60.0f, mid[1] + 60.0f, mid[2] - 64.0f});
-        set_inspection(rules, *c, 2);
+        // A Malkavian's is never under 3: Perception counts as 1 at the
+        // least (Feats::FeatValue) and the clan adds 2, so she sees the
+        // watch's node from the start.
+        const bool malkavian = std::string_view(clan) == "Player_Malkavian";
+        set_inspection(rules, *c, malkavian ? 3 : 2);
         auto glints = sim::inspection_glints(world);
         REQUIRE(glint_of(glints, pills_node));
         CHECK(glint_of(glints, pills_node)->on == pills);
         CHECK(glint_of(glints, pills));
         REQUIRE(glint_of(glints, watch));
-        CHECK_FALSE(glint_of(glints, watch_node));
+        CHECK((glint_of(glints, watch_node) != nullptr) == malkavian);
         // The key's node starts hidden.
         CHECK_FALSE(glint_of(glints, key_node));
-        const bool malkavian = std::string_view(clan) == "Player_Malkavian";
         for (const auto& g : glints) {
             CHECK(g.insight == malkavian);
             CHECK_FALSE(g.brush);

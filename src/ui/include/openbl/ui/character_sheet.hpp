@@ -87,6 +87,14 @@ public:
     // stat is under it the feats it feeds are lit, and its group's heading;
     // while a feat is, the stats it is made of.
     void point(float x, float y);
+    // Accept in creation with points left (the panel's Accept, client.dll
+    // 0x10181092): the box says "Points Remaining" and that every point must
+    // be spent (strings.txt's UIMiscStrs 17 and 18) and each group that has
+    // some gets its heading marked, until Accept is pressed again
+    // (0x10182230 for each of the seven). True if any is left.
+    bool points_left(const sim::Creation& made);
+    // A new creation: no heading marked.
+    void forget_points() { marked_.fill(false); }
 
     void draw(const sim::Character& character);
 
@@ -100,7 +108,7 @@ private:
     // it is under the pointer (-1: none).
     void button(float x0, float y0, float x1, float y1, std::string_view text, int help = -1);
     // A section title over a divider, centred on `cx`, the divider from x0 to x1.
-    void title(float cx, float x0, float x1, float y, std::string_view text);
+    void title(float cx, float x0, float x1, float y, std::string_view text, bool marked = false);
     void bubbles(float x, float y, int count, int filled, int base);
     // A texture at its own size in the 1024x768 layout (x1.25, x0.9375 at
     // 1280x720), its corner at (x, y).
@@ -135,7 +143,7 @@ private:
     // Or a feat (its internal name), Humanity, the Masquerade, or a
     // button's help (UIMiscStrs `help`).
     struct Described {
-        enum class Kind { Stat, Feat, Humanity, Masquerade, Help };
+        enum class Kind { Stat, Feat, Humanity, Masquerade, Help, Points };
         std::string stat;
         int group = 0;
         int level = -1;
@@ -143,6 +151,12 @@ private:
         int help = -1;
     };
     std::optional<Described> described_;
+    // The groups Accept found points in (points_left).
+    std::array<bool, sim::kPoolCount> marked_{};
+    // A text of strings.txt's UIMiscStrs, the buttons' labels among them
+    // (16 Reset Stats, 20 and 21 the AutoLevel switch, 22 Auto-Spend Points:
+    // 0x1017ef90, 0x1017f22f, 0x1017f25f, 0x1017efd8), or `otherwise`.
+    std::string misc(const sim::Character& character, int index, std::string_view otherwise) const;
     // The other things the pointer can describe, as last drawn.
     struct Spot {
         float x0, y0, x1, y1;

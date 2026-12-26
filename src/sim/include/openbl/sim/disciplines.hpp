@@ -190,5 +190,7 @@ std::string_view activation_message(Activation a);
 // Whether `value` meets a stat action's "Value": ">0", "<3", ">=2", "==1",
 // "!=0" or a number (equal).
 bool action_value_holds(std::string_view condition, int value);
+// Whether a stat action's Predependency keys all hold for the character.
+bool action_predependencies_hold(const Character& character, const formats::StatAction& action);
 
 } // namespace openbl::sim

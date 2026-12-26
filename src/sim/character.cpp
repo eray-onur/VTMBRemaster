@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <limits>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 
 namespace openbl::sim {
@@ -602,6 +603,21 @@ const formats::StatDef* Rules::stat(std::string_view internal_name) const {
     return nullptr;
 }
 
+bool Rules::among_first_stats(std::string_view internal_name, std::size_t count) const {
+    std::size_t at = 0;
+    for (const auto& category : stats) {
+        for (const auto& s : category.stats) {
+            if (at++ >= count) {
+                return false;
+            }
+            if (iequals(s.internal_name, internal_name)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 std::shared_ptr<const Rules::StatLayout> Rules::stat_layout(bool again) const {
     std::size_t count = 0;
     for (const auto& category : stats) {
@@ -1022,6 +1038,7 @@ Character Character::from_template(const Rules& rules, std::string_view template
             }
         }
     }
+    std::vector<std::tuple<std::string, int, int>> changed;
     for (const auto* fields : {&t.attributes, &t.abilities, &t.disciplines}) {
         for (const auto& [key, value] : *fields) {
             const formats::StatDef* s = rules.stat(key);
@@ -1029,7 +1046,11 @@ Character Character::from_template(const Rules& rules, std::string_view template
                 continue; // CharGen_AutoLevel_Template and other non-stats.
             }
             if (const auto v = parse_int(value) ? parse_int(value) : rules.value_of_name(*s, value)) {
-                c.stat_entry(s->internal_name) = {*v, *v};
+                Value& entry = c.stat_entry(s->internal_name);
+                if (!s->actions.empty() && entry.current != *v) {
+                    changed.emplace_back(s->internal_name, entry.current, *v);
+                }
+                entry = {*v, *v};
             }
         }
     }
@@ -1046,6 +1067,12 @@ Character Character::from_template(const Rules& rules, std::string_view template
         c.add_effect(group);
     }
     c.set("Gender", gender);
+    // What the template's values put in force by their stats' actions (a
+    // mod's: Bloodlines Prelude II's Presence), once all of them, the clan
+    // and the gender are in.
+    for (const auto& [name, was, now] : changed) {
+        c.stat_actions(name, was, now);
+    }
     if (const std::string_view k = formats::vdata_field(t.general, "Kindred"); !k.empty()) {
         c.kindred = parse_int(k).value_or(1) != 0;
     }
@@ -1140,15 +1167,64 @@ void note_lowered(Character& c, std::string_view stat, int value) {
 
 } // namespace
 
+// The update the original's stat system calls with a stat's old and new
+// value (vampire.dll 0x1022ec20). From the last action back, a group whose
+// Value held and no longer does comes off (0x1022f140; not an "Enter"
+// action's, its bit 0x10); from the first on, one whose Value newly holds
+// goes on (0x1022ee50), if its Triggers let it (Inc: not as the stat falls;
+// Dec: not as it rises; Set: not at 0; Exit: never) and its Predependency
+// holds. Vanilla has such actions on active disciplines only, which
+// sim::activate and end_discipline see to; Bloodlines Prelude II puts them
+// on the Presence discipline itself (its social feats) and on Level.
+void Character::stat_actions(std::string_view internal_name, int was, int now) {
+    const formats::StatDef* def = rules_->stat(internal_name);
+    if (was == now || !def || def->actions.empty()) {
+        return;
+    }
+    if (const auto slot = layout_->slots.find(internal_name);
+        slot != layout_->slots.end() &&
+        std::find(layout_->active_disciplines.begin(), layout_->active_disciplines.end(), slot->second) !=
+            layout_->active_disciplines.end()) {
+        return;
+    }
+    const auto has = [](const formats::StatAction& a, std::string_view trigger) {
+        const auto at = std::search(a.triggers.begin(), a.triggers.end(), trigger.begin(), trigger.end(),
+                                    [](char x, char y) { return std::tolower(static_cast<unsigned char>(x)) ==
+                                                                std::tolower(static_cast<unsigned char>(y)); });
+        return at != a.triggers.end();
+    };
+    for (auto a = def->actions.rbegin(); a != def->actions.rend(); ++a) {
+        if (!a->effect.empty() && action_value_holds(a->value, was) && !action_value_holds(a->value, now) &&
+            !has(*a, "Enter")) {
+            remove_effect(a->effect);
+        }
+    }
+    for (const formats::StatAction& a : def->actions) {
+        if (a.effect.empty() || action_value_holds(a.value, was) || !action_value_holds(a.value, now)) {
+            continue;
+        }
+        if ((has(a, "Dec") && was < now) || (has(a, "Inc") && was > now) || (has(a, "Set") && now == 0) ||
+            has(a, "Exit") || !action_predependencies_hold(*this, a)) {
+            continue;
+        }
+        add_effect(a.effect);
+    }
+}
+
 void Character::set(std::string_view internal_name, int value) {
-    if (const formats::StatDef* s = rules_->stat(internal_name); s && s->max > s->min) {
+    const formats::StatDef* const s = rules_->stat(internal_name);
+    if (s && s->max > s->min) {
         value = std::clamp(value, s->min, s->max);
     }
     const Value* had = find_stat(internal_name);
     const bool lowered = had && value < had->current;
+    const std::optional<int> was = had ? std::optional<int>(had->current) : std::nullopt;
     stat_entry(internal_name) = {value, value};
     if (lowered) {
         note_lowered(*this, internal_name, value);
+    }
+    if (was && s && !s->actions.empty()) {
+        stat_actions(internal_name, *was, value);
     }
 }
 
@@ -1175,7 +1251,9 @@ int Character::add(std::string_view internal_name, int amount) {
     if (it->current < was) {
         note_lowered(*this, internal_name, it->current);
     }
-    return it->current;
+    const int now = it->current;
+    stat_actions(internal_name, was, now);
+    return now;
 }
 
 namespace {
@@ -1550,7 +1628,15 @@ std::optional<int> Character::feat_or_stat(std::string_view name, bool stealth_v
                 const auto slash = base.find('/');
                 const std::string stat = base.substr(0, base.find_last_not_of(' ', slash - 1) + 1);
                 const int divisor = slash == std::string::npos ? 1 : std::atoi(base.c_str() + slash + 1);
-                sum += std::max(0, current(stat)) / std::max(divisor, 1);
+                // An attribute at nothing or less counts as 1 (Feats::FeatValue:
+                // a base stat of the first ten, the Attributes category, whose
+                // value is not above 0; vampire.dll 0x101e5601, client.dll
+                // 0x1014b4f5). A mod's blank template shows its feats at 1 so.
+                int value = current(stat);
+                if (value <= 0 && rules_->among_first_stats(stat, 10)) {
+                    value = 1;
+                }
+                sum += std::max(0, value) / std::max(divisor, 1);
             }
             // Presence about it, on the three feats blows and shots are
             // made with; and no feat is less than nothing (the original
@@ -1572,6 +1658,51 @@ std::optional<int> Character::feat_or_stat(std::string_view name, bool stealth_v
 
 std::optional<int> Character::trait(std::string_view name) const {
     return feat_or_stat(name, true);
+}
+
+namespace {
+
+// A feat's base, "Armor_Rating / 2": the stat and what it is divided by.
+std::pair<std::string, int> base_of(const std::string& base) {
+    const auto slash = base.find('/');
+    return {base.substr(0, base.find_last_not_of(' ', slash - 1) + 1),
+            slash == std::string::npos ? 1 : std::max(std::atoi(base.c_str() + slash + 1), 1)};
+}
+
+} // namespace
+
+std::optional<int> Character::feat_base(std::string_view name) const {
+    for (const auto& feat : rules_->feats) {
+        if (!iequals(feat.internal_name, name)) {
+            continue;
+        }
+        int sum = 0;
+        for (const std::string& base : feat.bases) {
+            const auto [stat_name, divisor] = base_of(base);
+            const auto v = stat(stat_name);
+            int value = v ? v->base : 0;
+            // The attribute at nothing counts as 1 here too (0x1014b33d).
+            if (value <= 0 && rules_->among_first_stats(stat_name, 10)) {
+                value = 1;
+            }
+            sum += value / divisor;
+        }
+        return feat.max_value > 0 ? std::min(sum, feat.max_value) : sum;
+    }
+    return std::nullopt;
+}
+
+int Character::feat_second(std::string_view name) const {
+    int sum = 0;
+    for (const auto& feat : rules_->feats) {
+        if (iequals(feat.internal_name, name)) {
+            for (const std::string& base : feat.second) {
+                const auto [stat_name, divisor] = base_of(base);
+                sum += current(stat_name) / divisor;
+            }
+        }
+    }
+    return sum;
 }
 
 std::optional<int> Character::shown_trait(std::string_view name) const {

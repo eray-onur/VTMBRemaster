@@ -675,6 +675,10 @@ std::vector<std::string> usable_disciplines(const Character& character) {
     return out;
 }
 
+bool action_predependencies_hold(const Character& character, const formats::StatAction& action) {
+    return action_allowed(character, action);
+}
+
 bool action_value_holds(std::string_view condition, int value) {
     return value_holds(condition, value);
 }

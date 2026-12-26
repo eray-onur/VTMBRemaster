@@ -474,6 +474,7 @@ std::vector<FeatDef> parse_feats(const KvDocument& doc) {
                 d.internal_name = text(f, "InternalName");
                 d.help_text = text(f, "HelpText");
                 d.bases = numbered(f, "Base");
+                d.second = numbered(f, "Display2nd");
                 d.pc_weighting = text(f, "PCWeighting");
                 d.npc_weighting = text(f, "NPCWeighting");
                 d.max_value = number(f, "MaxValue");

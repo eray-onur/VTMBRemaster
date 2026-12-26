@@ -214,6 +214,10 @@ struct Rules {
     static Rules load(const vfs::GameFileSystem& files);
 
     const formats::StatDef* stat(std::string_view internal_name) const;
+    // Whether a stat is one of the first `count` of stats.txt, in the file's
+    // order through its categories (the original's stat numbers: 0 is
+    // Attrib_Order, 1 to 9 the attributes).
+    bool among_first_stats(std::string_view internal_name, std::size_t count) const;
 
     // Where a character keeps each stat: the stats' distinct names (without
     // case, the first of a name taken) in the categories' order, each to its
@@ -419,6 +423,12 @@ public:
     // A feat as the character sheet shows it (the client's Feats::FeatValue):
     // as trait, less the stealth volumes' bonus on Sneaking.
     std::optional<int> shown_trait(std::string_view name) const;
+    // A feat from its stats' base values alone, no effect counted, at most
+    // its MaxValue (client.dll 0x1014b200): the sheet writes a feat that
+    // differs from it in blue. nullopt for what is no feat.
+    std::optional<int> feat_base(std::string_view name) const;
+    // The sum of a feat's Display2nd stats (0x1014b590), the sheet's "(+N)".
+    int feat_second(std::string_view name) const;
 
     // The hotkeys, keys 1 to 9 and 0 (docs/UI.md#hotkeys; the player's
     // m_iHotkeyTypes and m_iHotkeyData, vampire.dll): what each runs. The
@@ -632,6 +642,9 @@ private:
     // trait and shown_trait: `stealth_volumes`, whether Sneaking takes
     // stealth_bonus.
     std::optional<int> feat_or_stat(std::string_view name, bool stealth_volumes) const;
+    // A stat went from `was` to `now`: its actions' effect groups come off
+    // and go on (docs/scripting/characters.md, stat actions).
+    void stat_actions(std::string_view internal_name, int was, int now);
 
     // The stat of that name, nullptr if none.
     Value* find_stat(std::string_view internal_name);

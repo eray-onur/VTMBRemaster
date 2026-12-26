@@ -147,9 +147,18 @@ int Creation::points_left() const {
     return left;
 }
 
+void Creation::spend_rest() {
+    for (int& p : points_) {
+        spent_ += p;
+        p = 0;
+    }
+    wizard_spent_ = true;
+}
+
 void Creation::reset() {
     character_ = start_;
     spent_ = 0;
+    wizard_spent_ = false;
     const int clan = character_.current("Clan");
     for (std::size_t p = 0; p < kPoolCount; ++p) {
         points_[p] = static_cast<int>(rules_->table(kPoolTables[p], clan, 0.0f));

@@ -104,6 +104,9 @@ struct RuleTable {
 struct FeatDef {
     std::string name, internal_name, help_text;
     std::vector<std::string> bases; // Stats the feat is derived from (Base0, Base1, ...).
+    // Display2nd0, ...: stats the sheet adds after the feat's value, "(+2)":
+    // the automatic successes of Potence and Fortitude.
+    std::vector<std::string> second;
     std::string pc_weighting, npc_weighting; // Dice-roll tables.
     int max_value = 0;
     bool disabled = false;

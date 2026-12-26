@@ -66,8 +66,20 @@ public:
     int points_left() const;
     // Points spent since the start or the last reset, less those given back
     // (the panel's +0x2e4, counted by its buy and sell, 0x10180af2 and
-    // 0x10180ba0): the sheet offers Reset Stats once it is above 0.
+    // 0x10180ba0, and by spend_rest).
     int spent() const { return spent_; }
+    // What is left in every pool goes, counted as spent (0x1017dbc0): as the
+    // wizard ends on a clan without resetting the stats ("[CharGenWiz]:
+    // Spending Player Stat Points", 0x10144be0, from the dialog's 0x10173200)
+    // and after Auto-Spend Points (0x1018131c), whatever the leveling
+    // template left unspent.
+    void spend_rest();
+    // Whether the sheet offers Reset Stats in Auto-Spend Points' place
+    // (0x1017f290): once a point is spent; and from the wizard's end until
+    // the first reset even with nothing spent, since the panel is made with
+    // Reset Stats shown (0x1017f034) and looks again only when a point moves
+    // or the stats are reset (Prelude II's blank sheet for an import).
+    bool offers_reset() const { return spent_ > 0 || wizard_spent_; }
     // Raises a stat by one with a point of its pool; false if it cannot.
     bool raise(std::string_view stat);
     // Lowers it by one and gives the point back; false below the template's value.
@@ -109,6 +121,7 @@ private:
     Character start_; // As the template made it.
     std::array<int, kPoolCount> points_{};
     int spent_ = 0;
+    bool wizard_spent_ = false;
     bool autolevel_ = false;
     int autolevel_template_ = -1;
 };
