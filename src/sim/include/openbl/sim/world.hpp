@@ -1179,6 +1179,13 @@ public:
     // (Obfuscate's failures, UIHudObfFeedbackStrs' "Level Two Obfuscate
     // Failed: " before the type's string).
     void infobar_text(std::string_view name, std::string text);
+    // OpenBL's: for the next `seconds` of this map's time the centred
+    // notices (the types that are not HudMsg) are neither shown nor heard.
+    // The game asks it as a session begins, a new game's Accept or a loaded
+    // save: what a start script hands the character it sets up (Prelude
+    // II's import: humanity, money, experience, four quests) would stand in
+    // a row over the game's first minute, as it does in the original.
+    void hush_notices(double seconds) { notices_hushed_until_ = time_ + seconds; }
     // A prop entity's box in the world (the bounds of its collision hulls,
     // posed where it is now); a brush entity's, the bounds of its brush
     // model where it is now (what melee swings and blasts find a
@@ -1653,6 +1660,7 @@ private:
     DisciplineHits discipline_hits_;
     double masquerade_grace_until_ = -1;
     std::vector<InfobarMessage> infobars_;
+    double notices_hushed_until_ = -1; // hush_notices.
     std::vector<ScriptGesture> script_gestures_;
     std::optional<ProgressBarMessage> progress_bar_;
     EntityId lockpicking_ = kNoEntity;

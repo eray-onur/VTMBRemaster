@@ -338,10 +338,15 @@ public:
     // and its CritterScope, "ALL()" or the clans of "Kindred(...)".
     bool history_allowed(int index) const;
     // Another clan's template taken on ("Player_Ventrue"), as vclan does
-    // (vampire.dll 0x100d6210, 0x10206aa0): each attribute, ability and
-    // discipline moves by what the new template has over the old one's, so
-    // what was bought stays; the clan's trait effects change; the history
-    // goes. Throws std::invalid_argument if there is no such template.
+    // (vampire.dll 0x100d6210, 0x10206aa0): each stat becomes what the new
+    // template has (0x10206da0 sets it: the flag at 0x105a9230 that would
+    // move it by the difference instead is cleared only around the player's
+    // own setting up, 0x10206c70), so what was bought goes, and Humanity,
+    // experience and the rest are the template's again; the clan's trait
+    // effects change; the history goes; the clan it already is changes
+    // nothing. OpenBL's: what is in force over a stat stays over it, the sex
+    // is kept, and the active powers are left alone. Throws
+    // std::invalid_argument if there is no such template.
     void change_clan(std::string_view template_name);
 
     // Fields by the original's keyvalue names, as scripts read and write

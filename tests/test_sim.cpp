@@ -84,6 +84,51 @@ TEST_CASE("Entity outputs: Bloodlines' seven fields") {
     CHECK(ents[0].size() == 2);
 }
 
+TEST_CASE("Entity I/O: a logic_auto that starts hidden waits until it is shown") {
+    // DispatchSpawn's PostSpawn hides it after Spawn armed its think, and
+    // ScriptHide puts that think off for good (vampire.dll 0x100aaf30,
+    // 0x100a8710); ScriptUnhide sets it to now (0x100a8990), and the restore
+    // hook arms it whether hidden or not (0x10130d40). Prelude II's start
+    // maps have one that calls PrepareDisciplineSelection().
+    RecordingScriptHost scripts;
+    World world(map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "logic_auto" "StartHidden" "1" "spawnflags" "1" "OnMapLoad" ",,,0,-1,nameless()," }
+{ "classname" "logic_auto" "targetname" "later" "StartHidden" "1" "spawnflags" "1" "OnMapLoad" ",,,0,-1,shown()," }
+{ "classname" "logic_auto" "targetname" "again" "StartHidden" "1" "OnMapLoad" ",,,0,-1,again()," }
+{ "classname" "logic_auto" "OnMapLoad" ",,,0,-1,plain()," }
+)"),
+                &scripts);
+    world.start();
+    world.advance(1.0);
+    REQUIRE(scripts.calls.size() == 1);
+    CHECK(scripts.calls[0].statement == "plain()");
+    CHECK(world.find("logic_auto").size() == 4); // None fired, so none is removed.
+
+    // Shown: it fires then, and spawnflag 1 removes it.
+    world.queue_input("later", "ScriptUnhide", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.1);
+    REQUIRE(scripts.calls.size() == 2);
+    CHECK(scripts.calls[1].statement == "shown()");
+    CHECK(world.find("later").empty());
+    // Shown when it was not hidden: nothing more.
+    world.queue_input("again", "ScriptUnhide", "", 0, kNoEntity, kNoEntity);
+    world.queue_input("again", "ScriptUnhide", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.1);
+    REQUIRE(scripts.calls.size() == 3);
+    CHECK(scripts.calls[2].statement == "again()");
+
+    // Entered again by a level change: the hidden ones fire too.
+    world.queue_input("again", "ScriptHide", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.1);
+    world.revisit();
+    world.advance(0.1);
+    REQUIRE(scripts.calls.size() == 6);
+    CHECK(scripts.calls[3].statement == "nameless()");
+    CHECK(scripts.calls[4].statement == "again()");
+    CHECK(scripts.calls[5].statement == "plain()");
+}
+
 TEST_CASE("Entity I/O: map load, relays, delays, scripts, lights") {
     RecordingScriptHost scripts;
     World world(map_from(R"(
@@ -2074,6 +2119,20 @@ TEST_CASE("Infobar messages: their types' colours, and which are centred") {
     CHECK(said[2].hud);
     CHECK(said[2].r == 25);
     CHECK(said[2].g == 250);
+
+    // A session's first moments (OpenBL's): the centred ones raised in them
+    // are dropped, the lines are not; after them all show again.
+    world.hush_notices(2.0);
+    world.infobar("Quest_Log_Updated", 8);
+    world.infobar("Need_Lockpicks", 15);
+    world.advance(1.0);
+    world.infobar("Experience_Rewarded", "16");
+    const auto hushed = world.take_infobars();
+    REQUIRE(hushed.size() == 1);
+    CHECK(hushed[0].type == "Need_Lockpicks");
+    world.advance(1.1);
+    world.infobar("Quest_Log_Updated", 8);
+    CHECK(world.take_infobars().size() == 1);
 }
 
 TEST_CASE("Computers integration: using one asks for its terminal") {

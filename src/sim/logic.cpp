@@ -29,20 +29,47 @@ namespace {
 // only with spawnflag 2 (the restore hook, 0x10130d40): the tutorial's,
 // without, would silence Jack again (its "Jack,WillTalk,0"). OnMapSpawn and
 // OnNewGame are Source's, kept by OpenBL. Spawnflag 1 removes it after firing.
+//
+// One that starts hidden does not fire as the map spawns: DispatchSpawn
+// (0x101d1280) runs PostSpawn (0x100aaf30) after Spawn, whose ScriptHide
+// (0x100a8710) for StartHidden puts the next think off for good (+0x17c =
+// FLT_MAX), and nothing thinks for it before then. ScriptUnhide (0x100a8990)
+// sets the next think to now, so it fires as it is shown; and the restore
+// hook arms the think without asking whether it is hidden, so entering the
+// map again fires it all the same. Prelude II's two start maps hold such a
+// one (PrepareDisciplineSelection(), which its Embrace's end is to call),
+// its opium den a test left in, sm_asylum_1 its argument_save_logic.
 class LogicAuto final : public Entity {
 public:
     using Entity::Entity;
     void activate(World& world) override {
+        if (script_hidden()) {
+            return;
+        }
         fire_output(world, "OnMapSpawn", id());
         if (world.new_game()) {
             fire_output(world, "OnNewGame", id());
         }
-        revisit(world, true);
+        fire(world);
     }
     void revisit(World& world, bool level_change) override {
         if (!level_change && !(spawnflags() & 2)) {
             return;
         }
+        fire(world);
+    }
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        if (script_hidden() && iequals(name, "ScriptUnhide")) {
+            show(world, true);
+            fire(world);
+            return true;
+        }
+        return Entity::input(world, name, parameter, activator, caller);
+    }
+
+private:
+    void fire(World& world) {
         fire_output(world, "OnMapLoad", id());
         if (spawnflags() & 1) {
             world.remove(id());

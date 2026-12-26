@@ -106,14 +106,20 @@ TEST_CASE("Player commands: vclan, vgender_int and vhistory") {
     CHECK(g.run("vclan Player_Brujah").empty());
     CHECK(g.c().current("Clan") == *sim::clan_number("Brujah"));
     CHECK(g.c().history() == -1);
-    CHECK(g.c().stat("Strength")->base == 4); // The clan's 3, and the one bought.
-    CHECK(g.c().current("Strength") == 4);
+    // Each stat is the template's (vampire.dll 0x10206da0 sets them): what
+    // was bought is gone, and so is what a script added before.
+    CHECK(g.c().stat("Strength")->base == 3); // The clan's.
+    CHECK(g.c().current("Strength") == 3);
     CHECK(g.c().current("Celerity") == 1);
-    CHECK(g.c().current("Auspex") == 2); // 3, less the Malkavian's 1.
+    CHECK(g.c().current("Auspex") == 0); // The template's own 0; the 3 it had is gone.
     CHECK(g.c().current("Obfuscate") == -1);
+    g.c().add("Humanity", 2);
+    CHECK(g.run("vclan Player_Brujah").empty()); // The clan it is: nothing.
+    CHECK(g.c().current("Humanity") == 9);
     CHECK(g.run("vclan nobody").starts_with("Unknown clan"));
     CHECK(g.run("vclan Malkavian").empty());
-    CHECK(g.c().stat("Strength")->base == 3);
+    CHECK(g.c().stat("Strength")->base == 2);
+    CHECK(g.c().current("Humanity") == 7);
 
     CHECK(g.run("vgender_int 0").empty());
     CHECK_FALSE(g.c().male());
@@ -124,7 +130,7 @@ TEST_CASE("Player commands: vclan, vgender_int and vhistory") {
     g.run("vhistory 0");
     g.run("vhistory -1");
     CHECK(g.c().history() == -1);
-    CHECK(g.c().current("Strength") == 3);
+    CHECK(g.c().current("Strength") == 2); // The Malkavian's own, the history's 1 off again.
 }
 
 TEST_CASE("Player commands: the infobar, NPCs' notice, entities removed, damage") {

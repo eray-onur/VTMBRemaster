@@ -282,6 +282,7 @@ TEST_CASE("Python host: scripts find entities, call their inputs and read their 
 { "classname" "info_target" "targetname" "spot" }
 { "classname" "trigger_changelevel" "targetname" "trig" "map" "other_map" "landmark" "door" "spawnflags" "2"
   "StartHidden" "1" }
+{ "classname" "info_landmark" "targetname" "land" "origin" "0 0 0" }
 )");
     sim::World world(bsp, &host);
     host.bind(&world);
@@ -355,6 +356,16 @@ TEST_CASE("Python host: scripts find entities, call their inputs and read their 
     CHECK(host.exec("Find('trig').ChangeLevel('land')"));
     world.advance(0.0);
     CHECK_FALSE(world.take_level_change());
+    // Without the trigger or the landmark in the map the original says so
+    // and does nothing (0x1023c889): the screen does not fade, the map stays.
+    out.clear();
+    CHECK(host.exec("ChangeMap(0.5, 'land', 'no_such')"));
+    CHECK(out.find("could not find teleport point: no_such!") != std::string::npos);
+    CHECK(host.exec("ChangeMap(0.5, 'nowhere', 'trig')"));
+    CHECK(out.find("could not find teleport point: nowhere!") != std::string::npos);
+    world.advance(1.0);
+    CHECK_FALSE(world.take_level_change());
+    CHECK(world.screen_fade() == 0.0f);
     CHECK(host.exec("ChangeMap(2.5, 'land', 'trig')"));
     world.advance(2.0);
     CHECK_FALSE(world.take_level_change());

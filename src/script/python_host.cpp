@@ -1475,8 +1475,22 @@ PyObject* vampire_ChangeMap(PyObject*, PyObject* args) {
     if (!world) {
         return nullptr;
     }
-    // CBasePlayer's side of it (0x1023c760): the screen fades to black over
-    // the delay, kept within 0.1 and 10 s, and the map changes when it has.
+    // CBasePlayer's side of it (0x1023c760) first finds both by name, the
+    // landmark as a CBaseLandmark and the trigger as a CChangeLevel, and
+    // without either says so and does nothing: no fade, no change. Prelude
+    // II's bp_intro_1 can ask for a trigger only its start map has.
+    bool has_trigger = false;
+    for (const sim::EntityId id : world->find(trigger)) {
+        const sim::Entity* e = world->entity(id);
+        has_trigger = has_trigger || (e && sim::iequals(e->classname(), "trigger_changelevel"));
+    }
+    if (const bool has_landmark = world->landmark(landmark).has_value(); !has_landmark || !has_trigger) {
+        g_host->write("FadoutLevelChange could not find teleport point: " +
+                      std::string(has_landmark ? trigger : landmark) + "!\n");
+        return none();
+    }
+    // The screen fades to black over the delay, kept within 0.1 and 10 s,
+    // and the map changes when it has.
     delay = std::clamp(delay, 0.1, 10.0);
     world->fade_out(static_cast<float>(delay));
     // Then the player finds the trigger by name and calls its ChangeLevelNow

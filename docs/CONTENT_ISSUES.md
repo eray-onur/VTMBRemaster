@@ -139,7 +139,7 @@ Each one keeps a branch permanently on or permanently off.
 | `sp_giovanni_2b` `guard_8`, `guard_9`, `npc_maker guard_2` (OnHearPlayer / OnDamaged / OnFoundEnemy) | `gio2_npcCheckNosferatu()`, `gio2_npcAggroAll()`, `gio2_setAlarm()` | Undefined; `giovanni.py` has `checkNosferatu`, `gio2_aggroInside` and `gio1_setAlarm`. These guards never raise the mansion alarm or check for a Nosferatu PC. |
 | `sp_giovanni_3` logic_auto OnMapLoad | `changeLevelCheck()` | Undefined in vanilla. UP adds it to `vamputil`. |
 | `sp_taxiride` trigger_multiple OnStartTouch | `enterPawnshop()` | Undefined. |
-| `sp_tutorial_1` `trig_popup_obfuscate`, `trig_popup_melee`, `trig_popup_rats`, `trig_popup_physicsdisc` | `OnApproachThug1()`, `OnPreMelee()`, `OnPreRats()`, `OnPostPhysics()` | Undefined in `tutorial.py`. Suspect: these triggers are `StartHidden 1`, so they may never fire. |
+| `sp_tutorial_1` `trig_popup_obfuscate`, `trig_popup_melee`, `trig_popup_rats`, `trig_popup_physicsdisc` | `OnApproachThug1()`, `OnPreMelee()`, `OnPreRats()`, `OnPostPhysics()` | Undefined in `tutorial.py`. These triggers are `StartHidden 1`: hidden, they are not touched, so they never fire unless a script shows them. |
 | `usescript` keys: `la_hub_1` igor_buddy_1/2 (`igor_buddy`), `sm_bailbonds_1` Arthur (`KilpatrickDlg()`), `sm_medical_1` Nurse (`heatherDlg()`) | undefined names | They run only when no starting condition matches. That can happen for the Nurse on a first talk (none of `nurse.dlg`'s 7 starting rows is true); it gives a console error and the default line. Low. |
 
 ### 2.2 Undefined names inside called script functions. Confirmed (UP fixes the first three)

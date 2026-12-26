@@ -1495,11 +1495,9 @@ bool Character::history_allowed(int index) const {
 void Character::change_clan(std::string_view template_name) {
     const int gender = current("Gender");
     const Character next = from_template(*rules_, template_name, gender);
-    std::optional<Character> last;
-    try {
-        last = from_template(*rules_, clan_template(), gender);
-    } catch (const std::invalid_argument&) {
-        // No template of the clan it is of: nothing of one to take off.
+    // The same clan: nothing (0x10206ad1).
+    if (next.current("Clan") == current("Clan")) {
+        return;
     }
     set_history(-1);
     const auto clan_group = [&](int clan) { return rules_->clan_effect(clan); };
@@ -1511,18 +1509,15 @@ void Character::change_clan(std::string_view template_name) {
         }
         for (const auto& s : category.stats) {
             const auto to = next.stat(s.internal_name);
-            const auto from = last ? last->stat(s.internal_name) : to;
-            if (!to || !from || to->base == from->base || iequals(s.internal_name, "Clan") ||
-                iequals(s.internal_name, "Gender")) {
+            if (!to || iequals(s.internal_name, "Clan") || iequals(s.internal_name, "Gender")) {
                 continue;
             }
-            // (A discipline neither had nor given is -1.)
-            const int delta = to->base - from->base, least = disciplines ? -1 : s.min;
+            // The template's value, whatever the stat was (a discipline the
+            // clan has not is -1); what is in force over it stays over it.
             Value& v = stat_entry(s.internal_name);
-            const auto moved = [&](int value) {
-                return s.max > s.min ? std::clamp(value + delta, least, s.max) : value + delta;
-            };
-            v = {moved(v.base), moved(v.current)};
+            const int was = v.current;
+            v = {to->base, to->base + (v.current - v.base)};
+            stat_actions(s.internal_name, was, v.current);
         }
     }
     set("Clan", next.current("Clan"));

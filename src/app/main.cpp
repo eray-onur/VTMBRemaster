@@ -196,6 +196,11 @@ using namespace openbl;
 
 namespace {
 
+// A session's first seconds, a new game's from its Accept or a loaded save's:
+// the centred notices raised in them are not shown (sim::World::hush_notices;
+// docs/UI.md#messages). OpenBL's.
+constexpr double kSessionStartHush = 2.0;
+
 constexpr const char* kUsage =
     "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--loading-screenshot out.png[,PROGRESS]] [--screenshot out.png [--frames N | --capture-at SECONDS | --drive FILE] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
@@ -15679,6 +15684,7 @@ int run(const Options& given, Display& kept, Run& state) {
             try {
                 new_session();
                 view = own ? session->load_game(text) : session->load_save(std::as_bytes(std::span(bytes)));
+                session->world().hush_notices(kSessionStartHush);
                 begin_map(true);
             } catch (...) {
                 end_loading(false);
@@ -15876,6 +15882,8 @@ int run(const Options& given, Display& kept, Run& state) {
             if (sheet->skip_intro.value_or(false)) {
                 session->skip_intro(); // The dialog's vskip_intro (client.dll 0x1017344a).
             }
+            // A session's start: its first notices are not shown (OpenBL's).
+            session->world().hush_notices(kSessionStartHush);
             session->world().teleport_player("firetrans");
             last_save.reset();
         };

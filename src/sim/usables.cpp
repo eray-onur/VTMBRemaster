@@ -1042,6 +1042,9 @@ void World::infobar(std::string_view name, int index, std::string_view detail) {
     if (type && type->disabled) {
         return;
     }
+    if (type && !type->hud_msg && time_ < notices_hushed_until_) {
+        return; // A session's first moments (hush_notices; OpenBL's).
+    }
     if (player_) {
         play_sound(player_->id(), "Interface/Infobar/" + std::string(name) + ".wav", 1.0f, 0);
     }
