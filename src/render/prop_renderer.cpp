@@ -10,10 +10,10 @@
 #include "openbl/formats/path.hpp"
 #include "openbl/formats/vtx.hpp"
 #include "openbl/render/lamp_shadows.hpp"
+#include "openbl/render/mesh_util.hpp"
 #include "openbl/render/prop_lighting.hpp"
 
 #include "half.hpp"
-#include "mesh_util.hpp"
 #include "model_materials.hpp"
 
 #include "openbl_prop_ps.h"

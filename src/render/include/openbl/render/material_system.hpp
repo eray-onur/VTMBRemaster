@@ -43,6 +43,14 @@ struct RenderMaterial {
     // OpenBL's (docs/RENDERING.md#wet-characters): a character's hair or
     // beard, not see-through, wet darker and glossier than cloth.
     bool hair = false;
+    // OpenBL's (docs/RENDERING.md#hair-in-two-parts): a character's hair or
+    // beard that is see-through ($translucent, by name as `hair`). With Skin
+    // and Eyes its solid part is drawn as a cut-out with the opaque things
+    // and the rest blended (render/hair_parts.hpp).
+    bool hair_blended = false;
+    // OpenBL's (docs/RENDERING.md#the-conversation-face): a character's lens
+    // or shades, by name (render/face_shadow.hpp's lens_name).
+    bool lens = false;
     bool alpha_test = false;
     float alpha_ref = 0.5f;
     // The base texture has no alpha channel (found for LightmappedGeneric

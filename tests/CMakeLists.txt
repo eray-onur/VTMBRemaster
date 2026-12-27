@@ -66,6 +66,8 @@ add_executable(openbl_tests
     test_lasting_blood.cpp
     test_dust_motes.cpp
     test_eye_glint.cpp
+    test_hair_parts.cpp
+    test_face_shadow.cpp
     test_glow.cpp
     test_lamp_shadows.cpp
     test_model_lighting.cpp

@@ -8,6 +8,8 @@
 #include "openbl/formats/tth.hpp"
 #include "openbl/formats/vmt.hpp"
 #include "openbl/formats/vtf.hpp"
+#include "openbl/render/face_shadow.hpp"
+#include "openbl/render/hair_parts.hpp"
 #include "openbl/render/texture_upload.hpp"
 
 #include <algorithm>
@@ -915,13 +917,17 @@ RenderMaterial MaterialSystem::load(const std::string& name, std::optional<forma
             out.skin = 1;
         }
     }
-    if (!out.translucent && !out.additive && !out.unlit && !out.self_illum) {
+    if (!out.additive && !out.unlit && !out.self_illum) {
         std::string lower = name;
         std::transform(lower.begin(), lower.end(), lower.begin(),
                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         std::replace(lower.begin(), lower.end(), '\\', '/');
-        out.hair = lower.rfind("models/character/", 0) == 0 &&
-                   (lower.find("hair") != std::string::npos || lower.find("beard") != std::string::npos);
+        const bool hair = hair_name(lower);
+        out.hair = hair && !out.translucent;
+        // See-through hair, for its two parts: plainly blended and nothing else.
+        out.hair_blended = hair && out.translucent && !out.alpha_test && !out.refract && !out.modulate &&
+                           !out.decal && !out.water;
+        out.lens = lens_name(lower, out.translucent) && !out.refract && !out.modulate && !out.decal && !out.water;
     }
     return out;
 }

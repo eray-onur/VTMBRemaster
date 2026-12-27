@@ -106,6 +106,13 @@ struct CharacterDrawSettings {
     // OpenBL's: skin lit through its edge with a sheen, eyes catching the
     // light (docs/RENDERING.md#skin-and-eyes).
     bool skin = false;
+    // OpenBL's: see-through hair in two parts, what is solid of it drawn as
+    // a cut-out with the opaque things, the rest blended after it
+    // (docs/RENDERING.md#hair-in-two-parts).
+    bool solid_hair = false;
+    // OpenBL's: the conversation face (set_face_subject) is shaded in this
+    // view (docs/RENDERING.md#the-conversation-face).
+    bool face = false;
     // OpenBL's: skin, clothes and hair wet from the rain (update_wetness;
     // docs/RENDERING.md#wet-characters).
     bool wet = false;
@@ -239,6 +246,12 @@ public:
     // update(): each character's light is read along the world's axes, kept
     // through its turns, and eased from one reading to the next.
     void set_eased_lighting(bool on) { eased_lighting_ = on; }
+    // OpenBL's conversation face (docs/RENDERING.md#the-conversation-face,
+    // render/face_shadow.hpp): whose head is shaded by its key light's own
+    // depth map, with its eyes shaded under their lids and its lenses as
+    // glass, in the views whose settings ask for it; -1: nobody's. It comes
+    // and goes over kFaceEase.
+    void set_face_subject(std::int32_t entity) { face_.wanted = entity; }
     // OpenBL's wet characters (docs/RENDERING.md#wet-characters): each
     // character's wetness (render::Wetness) moved on to `time`. `rain`: how
     // hard rain falls on a point (the top of a head), 0..1, 0 under cover;
@@ -877,6 +890,34 @@ private:
     // Its lighting as it is drawn by, at once.
     static void show_lighting(Instance& inst);
     bool eased_lighting_ = false; // set_eased_lighting's.
+    // The conversation face (set_face_subject).
+    struct Face {
+        std::int32_t wanted = -1; // set_face_subject's.
+        std::int32_t entity = -1; // Whose it shows (one fades out before the next's comes).
+        float weight = 0.0f;      // How much of it shows, 0 to 1.
+        LocalLight key;           // The light the map is drawn from; Type::None: none.
+        float shade = 0.0f;       // How much of that light its shadow takes now (FaceKey::shade, eased).
+        std::array<float, 16> view_projection{};
+        std::unique_ptr<rhi::RenderTarget> depth; // The head as the key light sees it; made when first needed.
+        const void* model = nullptr;              // The model `groups` are of.
+        // A mesh's textures with the map among them (face_group), made as each is first drawn.
+        struct Group {
+            const Mesh* mesh = nullptr;
+            const rhi::Texture* cube = nullptr;
+            int map = 0;
+            std::unique_ptr<rhi::BindGroup> group;
+        };
+        std::vector<Group> groups;
+        float time = -1.0f; // update()'s time when last updated; below 0: never.
+        bool drawn = false; // The map was drawn this frame (draw_shadow_textures).
+    };
+    Face face_;
+    void update_face(float time);
+    // A mesh's textures as its own bind group has them, but `cube` its cube
+    // map and the face's map in the second texture's place (`map` 1: the
+    // iris's, which only eyes use) or the last one's (2: the detail's, for
+    // an eye); 0: without the map (a lens).
+    const rhi::BindGroup* face_group(const Mesh& mesh, const rhi::Texture* cube, int map);
     float eased_time_ = -1.0f;    // update()'s time when the lighting was last eased; below 0: never.
     // The middle of the box round its posed hitboxes (the first set's; its
     // bones' if it has none), in the world: where the original lights a

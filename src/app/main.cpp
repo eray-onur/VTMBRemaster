@@ -203,7 +203,7 @@ namespace {
 constexpr double kSessionStartHush = 2.0;
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--smooth-gradients on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off|solid] [--model-lighting on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off] [--original-look on|off] [--as-played]\n"
+    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--smooth-gradients on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off|solid] [--model-lighting on|off] [--skin on|off|blended] [--conversation-face on|off] [--face-of NAME] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off] [--original-look on|off] [--as-played]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--loading-screenshot out.png[,PROGRESS]] [--screenshot out.png [--frames N | --capture-at SECONDS | --drive FILE] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -337,6 +337,7 @@ struct Options {
     bool bumpmaps = true; // --no-bump: normal maps ignored (world: flat lightmap; models: vertex lighting).
     bool sprites = true; // --no-sprites: no env_sprite glows and cones.
     bool lamp_cutouts = true; // --lamp-shadows solid: the props' solid meshes alone cast (to compare).
+    bool hair_parts = true;   // --skin blended: see-through hair blended whole, as the original's (to compare).
     bool ropes = true;   // --no-ropes: no keyframe_rope / move_rope cables.
     bool detail_props = true; // --no-detail-props: no grass and debris from the detail-prop lump.
     bool cull = true;    // --no-cull: draw the whole map in every view.
@@ -377,6 +378,8 @@ struct Options {
     std::optional<bool> lamp_shadows;    // --lamp-shadows on|off|solid: lamp shadows, likewise.
     std::optional<bool> model_lighting;  // --model-lighting on|off: models lit per pixel, likewise.
     std::optional<bool> skin;            // --skin on|off: skin and eyes shading, likewise.
+    std::optional<bool> conversation_face; // --conversation-face on|off: the conversation face, likewise.
+    std::optional<std::string> face_of;    // --face-of NAME: for captures, that NPC shaded as the one talked to.
     std::optional<bool> wet_characters;  // --wet-characters on|off: characters wet in the rain, likewise.
     std::optional<bool> floor_reflections; // --floor-reflections on|off: polished floors mirroring, likewise.
     std::optional<bool> lasting_blood;     // --lasting-blood on|off: pools under the dead, likewise.
@@ -718,8 +721,14 @@ Options parse_args(const std::vector<std::string>& argv) {
             o.lamp_cutouts = value != "solid";
         } else if (a == "--model-lighting") {
             o.model_lighting = next() != "off";
+        } else if (a == "--conversation-face") {
+            o.conversation_face = next() != "off";
+        } else if (a == "--face-of") {
+            o.face_of = next();
         } else if (a == "--skin") {
-            o.skin = next() != "off";
+            const std::string value = next();
+            o.skin = value != "off";
+            o.hair_parts = value != "blended";
         } else if (a == "--wet-characters") {
             o.wet_characters = next() != "off";
         } else if (a == "--floor-reflections") {
@@ -1410,6 +1419,8 @@ public:
         sprites_ = std::make_unique<render::SpriteRenderer>(device, *materials_, bsp_, options.shown);
         draw_sprites_ = options.sprites;
         lamp_cutouts_ = options.lamp_cutouts;
+        hair_parts_ = options.hair_parts;
+        face_of_ = options.face_of;
         if (options.detail_props) {
             detail_props_ = std::make_unique<render::DetailPropRenderer>(device, *materials_, *assets_, bsp_);
             const auto& d = detail_props_->stats();
@@ -1466,7 +1477,8 @@ public:
         }
         const auto& s = world_->stats();
         std::cout << path << ": " << s.faces << " faces, " << s.triangles << " triangles, " << s.batches
-                  << " batches, lightmap " << s.lightmap_width << "x" << s.lightmap_height << ", "
+                  << " batches, lightmap " << s.lightmap_width << "x" << s.lightmap_height << " ("
+                  << s.lightmap_luxels_left_out << " luxels of undrawn faces left out), "
                   << s.missing_materials << " missing materials, " << materials_->missing_textures()
                   << " missing textures, " << s.skipped_faces << " faces skipped, " << s.hidden_entities
                   << " hidden brush entities, " << s.monitors << " monitors, " << s.skybox_faces << " skybox faces, "
@@ -3736,6 +3748,7 @@ public:
         record_.lamp_shadows = options_ && options_->lamp_shadows;
         record_.model_lighting = options_ && options_->model_lighting;
         record_.skin = options_ && options_->skin_shading;
+        record_.conversation_face = options_ && options_->conversation_face;
         record_.wet_characters = options_ && options_->wet_characters;
         record_.floor_reflections = options_ && options_->floor_reflections;
         record_.dust = options_ && options_->dust_in_light;
@@ -4268,6 +4281,17 @@ public:
             characters_->set_blink_centre(simulation_->player() ? std::optional(simulation_->player()->origin())
                                                                 : std::nullopt);
             characters_->set_eased_lighting(record_.model_lighting);
+            {
+                // OpenBL's conversation face: the one the player talks to.
+                const game::Dialogue* talk = record_.conversation_face ? session_.dialogue() : nullptr;
+                std::int32_t subject = talk ? static_cast<std::int32_t>(talk->npc()) : -1;
+                if (record_.conversation_face && face_of_) {
+                    // --face-of: a capture's subject, with no conversation.
+                    const auto found = session_.world().find_by_name(*face_of_);
+                    subject = found.empty() ? -1 : static_cast<std::int32_t>(found.front());
+                }
+                characters_->set_face_subject(subject);
+            }
             characters_->update(time, main_visibility_.get(), monitor_seen_);
             lap("draw: characters update");
             update_gaze(time);
@@ -4528,6 +4552,9 @@ public:
             render::CharacterDrawSettings shadow_settings{settings_.light_scale, settings_.fullbright,
                                                           &materials_->params()};
             shadow_settings.visibility = main_visibility_.get();
+            shadow_settings.solid_hair = r.skin && hair_parts_; // See-through hair's solid part casts too.
+            shadow_settings.face = r.conversation_face;         // The conversation face's map is drawn here.
+            shadow_settings.pixel_light = r.model_lighting;
             characters_->draw_shadow_textures(cmd, shadow_settings);
         }
         lap("draw: shadow textures");
@@ -5224,6 +5251,8 @@ private:
         character_settings.bumpmaps = settings_.bumpmaps;
         character_settings.pixel_light = record_.model_lighting;
         character_settings.skin = record_.skin;
+        character_settings.solid_hair = record_.skin && hair_parts_;
+        character_settings.face = record_.conversation_face && !v.cubemap;
         character_settings.wet = record_.wet_characters;
         if (fog.feeding != render::Fog::Feeding::None) {
             // The feeding view (docs/RENDERING.md#feeding-view): the world,
@@ -5553,6 +5582,7 @@ private:
         bool lamp_shadows = false;    // The options' Lamp Shadows (OpenBL's).
         bool model_lighting = false;  // The options' Model Lighting (OpenBL's).
         bool skin = false;            // The options' Skin and Eyes (OpenBL's).
+        bool conversation_face = false; // The options' Conversation Face (OpenBL's).
         bool wet_characters = false;  // The options' Wet Characters (OpenBL's).
         bool floor_reflections = false; // The options' Floor reflections (OpenBL's).
         bool dust = false;              // The options' Dust in the light (OpenBL's).
@@ -6788,6 +6818,8 @@ private:
     app::Drawn<render::DetailPropRenderer> detail_props_;
     bool draw_sprites_ = true; // false: --no-sprites.
     bool lamp_cutouts_ = true; // false: --lamp-shadows solid.
+    bool hair_parts_ = true;   // false: --skin blended.
+    std::optional<std::string> face_of_; // --face-of.
     bool prop_fade_ = true;    // false: --no-prop-fade.
     bool area_portals_ = true; // false: --no-area-portals (every portal stays open).
     formats::BspDrawOrder draw_order_{bsp_}, sky_draw_order_{bsp_};
@@ -19684,6 +19716,7 @@ int run(const Options& given, Display& kept, Run& state) {
                     shown(options.lamp_shadows, drawn.lamp_shadows);
                     shown(options.model_lighting, drawn.model_lighting);
                     shown(options.skin, drawn.skin_shading);
+                    shown(options.conversation_face, drawn.conversation_face);
                     shown(options.floor_reflections, drawn.floor_reflections);
                     shown(options.lasting_blood, drawn.lasting_blood);
                     shown(options.dust, drawn.dust_in_light);

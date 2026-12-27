@@ -553,6 +553,7 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     s.lamp_shadows = false;
     s.model_lighting = false;
     s.skin_shading = false;
+    s.conversation_face = true;
     s.wet_characters = false;
     s.smooth_lighting = false;
     s.soft_particles = false;
@@ -647,6 +648,9 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     // Skin and eyes (OpenBL's): on by default.
     CHECK(text.find("mat_skin_shading \"0\"") != std::string::npos);
     CHECK(game::Settings{}.skin_shading);
+    // The conversation face (OpenBL's): off until asked for.
+    CHECK(text.find("mat_conversation_face \"1\"") != std::string::npos);
+    CHECK_FALSE(game::Settings{}.conversation_face);
     // Wet characters (OpenBL's): on by default.
     CHECK(text.find("mat_wet_characters \"0\"") != std::string::npos);
     CHECK(game::Settings{}.wet_characters);
@@ -710,12 +714,13 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
 }
 
 TEST_CASE("Options: Original look draws none of OpenBL's own visual options") {
-    // The Remaster page's boxes: 23 options, each once, each on by default.
+    // The Remaster page's boxes: 24 options, each once, each on by default
+    // but the conversation face, which waits for its owner's word.
     const game::Settings defaults;
     std::set<std::string> labels;
     for (const game::OwnVisualOption& option : game::kOwnVisualOptions) {
         CAPTURE(option.label);
-        CHECK(defaults.*option.value);
+        CHECK((defaults.*option.value) == (option.value != &game::Settings::conversation_face));
         CHECK(labels.insert(option.label).second);
         std::size_t same = 0;
         for (const game::OwnVisualOption& other : game::kOwnVisualOptions) {
@@ -723,7 +728,7 @@ TEST_CASE("Options: Original look draws none of OpenBL's own visual options") {
         }
         CHECK(same == 1);
     }
-    CHECK(labels.size() == 23);
+    CHECK(labels.size() == 24);
     // Without it, the settings are drawn as they are.
     game::Settings s;
     s.bloom = false;

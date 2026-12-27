@@ -45,6 +45,10 @@ static const uint kSmoothLight = 65536; // OpenBL's: the lightmap filtered by a 
 // takes none.
 static const uint kLampCaster = 4096;
 
+// A face's light styles: the eight a Bloodlines face stores, all summed as
+// the original sums them (engine.dll 0x200704d0).
+static const uint kFaceStyles = 8;
+
 struct VSInput {
     [[vk::location(0)]] float3 position : POSITION;
     [[vk::location(1)]] float2 uv : TEXCOORD0;
@@ -56,6 +60,7 @@ struct VSInput {
     [[vk::location(7)]] float bump_step : TEXCOORD5; // 0 unless the face has directional lightmaps.
     [[vk::location(8)]] float3 tangent_s : TANGENT;  // Texture u axis, perpendicular to the normal.
     [[vk::location(9)]] float3 tangent_t : BINORMAL; // Texture v axis.
+    [[vk::location(10)]] uint4 more_styles : TEXCOORD6; // The face's fifth to eighth styles.
 };
 
 struct VSOutput {
@@ -73,6 +78,7 @@ struct VSOutput {
     [[vk::location(10)]] float2 bump_uv : TEXCOORD9; // Untransformed, as the original's bump coordinates.
     [[vk::location(11)]] float3 tangent_s : TANGENT;
     [[vk::location(12)]] float3 tangent_t : BINORMAL;
+    [[vk::location(13)]] nointerpolation uint4 more_styles : TEXCOORD10;
 };
 
 // Brightness of each of the 64 light styles (4 per element), the fog (2
@@ -136,6 +142,7 @@ VSOutput vs_main(VSInput input) {
     output.normal = normal;
     output.blend = input.blend;
     output.styles = input.styles;
+    output.more_styles = input.more_styles;
     output.style_step = input.style_step;
     output.bump_step = input.bump_step;
     output.bump_uv = (pc.flags & kShattered) ? input.tangent_s.xy : input.uv;
@@ -431,8 +438,8 @@ float4 ps_colour(VSOutput input, uint flags) {
             const float3 w = saturate(float3(dot(n, kBumpBasis[0]), dot(n, kBumpBasis[1]), dot(n, kBumpBasis[2])));
             float3 flat_light = float3(0, 0, 0);
             float3 direction[3] = {float3(0, 0, 0), float3(0, 0, 0), float3(0, 0, 0)};
-            [unroll] for (uint k = 0; k < 4; ++k) {
-                const uint style = input.styles[k];
+            [unroll] for (uint k = 0; k < kFaceStyles; ++k) {
+                const uint style = k < 4 ? input.styles[k] : input.more_styles[k - 4];
                 if (style < 64) {
                     const float value = style_value(style);
                     const float2 uv = input.lightmap_uv + float2(input.style_step * k, 0);
@@ -476,8 +483,8 @@ float4 ps_colour(VSOutput input, uint flags) {
             light = pow(encoded_light / max(w.x + w.y + w.z, 1e-4), 2.2) * pc.light_scale;
         } else {
             light = float3(0, 0, 0);
-            [unroll] for (uint k = 0; k < 4; ++k) {
-                const uint style = input.styles[k];
+            [unroll] for (uint k = 0; k < kFaceStyles; ++k) {
+                const uint style = k < 4 ? input.styles[k] : input.more_styles[k - 4];
                 if (style < 64) {
                     const float2 uv = input.lightmap_uv + float2(input.style_step * k, 0);
                     const float value = style_value(style);

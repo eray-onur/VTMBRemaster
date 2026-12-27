@@ -3,6 +3,7 @@
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/mdl.hpp"
 #include "openbl/formats/vtx.hpp"
+#include "openbl/render/mesh_util.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
 
@@ -1094,4 +1095,69 @@ TEST_CASE("MDL integration: every model in the real install loads") {
     CHECK(non_unit == 0);
     CHECK(models > 4000);
     CHECK(vtx_files >= 2 * models - 1);
+}
+
+TEST_CASE("Generated normals: a triangle wound as the game's models are faces its front") {
+    // Clockwise seen from +z, as a model's triangles are seen from outside.
+    const std::vector<std::array<float, 3>> positions{{0, 0, 0}, {0, 1, 0}, {1, 0, 0}};
+    const auto normals = render::detail::smooth_normals(positions, {0, 1, 2});
+    REQUIRE(normals.size() == 3);
+    for (const auto& n : normals) {
+        CHECK(n[0] == doctest::Approx(0.0f));
+        CHECK(n[1] == doctest::Approx(0.0f));
+        CHECK(n[2] == doctest::Approx(1.0f));
+    }
+}
+
+TEST_CASE("Generated normals integration: they lie along the normals the game's models store") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    // A prop with float vertices, one with quantized ones, a character.
+    for (const char* path : {"models/scenery/furniture/toilet2/toilet_hightank.mdl",
+                             "models/scenery/furniture/3leg_table/3leg_table.mdl",
+                             "models/character/npc/unique/Downtown/Sheriff/Sheriff.mdl"}) {
+        const std::string name = path;
+        INFO(name);
+        const auto mdl_data = gfs.read(name);
+        const auto vtx_data = gfs.read(name.substr(0, name.size() - 4) + ".dx80.vtx");
+        REQUIRE(mdl_data);
+        REQUIRE(vtx_data);
+        const MdlFile mdl = parse_mdl(*mdl_data);
+        const VtxFile vtx = parse_vtx(*vtx_data);
+        std::size_t along = 0, against = 0;
+        for (std::size_t b = 0; b < mdl.body_parts.size() && b < vtx.body_parts.size(); ++b) {
+            for (std::size_t m = 0; m < mdl.body_parts[b].models.size(); ++m) {
+                const auto& model = mdl.body_parts[b].models[m];
+                const auto& lods = vtx.body_parts[b].models[m].lods;
+                if (lods.empty()) {
+                    continue;
+                }
+                std::vector<std::array<float, 3>> positions;
+                for (const auto& v : model.vertices) {
+                    positions.push_back(v.position);
+                }
+                std::vector<std::uint32_t> indices;
+                for (std::size_t me = 0; me < model.meshes.size() && me < lods[0].meshes.size(); ++me) {
+                    for (const std::uint32_t t : lods[0].meshes[me].triangles()) {
+                        indices.push_back(model.meshes[me].vertex_offset + t);
+                    }
+                }
+                const auto normals = render::detail::smooth_normals(positions, indices);
+                for (std::size_t v = 0; v < model.vertices.size(); ++v) {
+                    const auto& stored = model.vertices[v].normal;
+                    const float dot = stored[0] * normals[v][0] + stored[1] * normals[v][1] + stored[2] * normals[v][2];
+                    along += dot > 0.0f;
+                    against += dot < 0.0f;
+                }
+            }
+        }
+        // (The props: every vertex. The Sheriff: 8,808 of 11,284. Wound the other
+        // way round, the counts are the other way round.)
+        CHECK(along > 3 * against);
+        CHECK(along > 8);
+    }
 }

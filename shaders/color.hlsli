@@ -105,6 +105,14 @@ void alpha_test(float alpha, float reference) {
         clip(alpha - reference);
     }
 }
+// The rest of a material whose solid part alpha_test drew at `reference`
+// (OpenBL's hair in two parts; render/hair_parts.hpp): every pixel where that
+// draw's cover may not be whole, so that the two leave no gap. This draw is
+// blended, so it is never alpha to coverage itself and takes the wider edge
+// always; where both draw, the blend lies over its own colour.
+void fringe_test(float alpha, float reference) {
+    clip(reference + 0.5 * max(fwidth(alpha), 1e-4) - alpha);
+}
 float4 with_coverage(float4 colour) {
     return kAlphaToCoverage ? float4(colour.rgb, g_coverage) : colour;
 }

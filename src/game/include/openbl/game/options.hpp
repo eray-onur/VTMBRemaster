@@ -148,6 +148,12 @@ struct Settings {
     // and eyes that catch the light (saved as mat_skin_shading;
     // docs/RENDERING.md#skin-and-eyes).
     bool skin_shading = true;
+    // OpenBL's: the one the player talks to has their head shaded by its
+    // key light's own depth map (under the chin, beside the nose, under the
+    // hair), their eyes shaded under the lids and their lenses giving light
+    // back as glass does; off until asked for (saved as
+    // mat_conversation_face; docs/RENDERING.md#the-conversation-face).
+    bool conversation_face = false;
     // OpenBL's: characters out in the rain get wet, their skin glistening
     // and their clothes and hair soaking dark, then dry under cover (saved
     // as mat_wet_characters; docs/RENDERING.md#wet-characters).
@@ -230,6 +236,7 @@ inline constexpr OwnVisualOption kOwnVisualOptions[] = {
     {&Settings::realistic_glass, "Realistic Glass"},
     {&Settings::model_lighting, "Model Lighting"},
     {&Settings::skin_shading, "Skin and Eyes"},
+    {&Settings::conversation_face, "Conversation Face"},
     {&Settings::lasting_blood, "Lasting Blood"},
     {&Settings::soft_particles, "Soft Particles"},
     {&Settings::wind, "Wind"},
@@ -243,7 +250,7 @@ inline constexpr OwnVisualOption kOwnVisualOptions[] = {
     {&Settings::sky_flashes, "Sky Flashes"},
 };
 // The boxes in each of the page's columns: the groups above.
-inline constexpr std::size_t kOwnVisualColumns[] = {8, 8, 7};
+inline constexpr std::size_t kOwnVisualColumns[] = {8, 8, 8};
 static_assert(kOwnVisualColumns[0] + kOwnVisualColumns[1] + kOwnVisualColumns[2] == std::size(kOwnVisualOptions));
 
 // The settings a frame is drawn with: these, and with Original look set,

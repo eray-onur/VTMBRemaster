@@ -41,7 +41,7 @@ struct Vertex {
     float uv[2];
     float lightmap_uv[2]; // Style 0's block; further styles follow at style_step intervals.
     float blend;
-    std::uint8_t styles[4]; // Light styles of the face; 255 = unused.
+    std::uint8_t styles[4]; // Light styles of the face, its first four; 255 = unused.
     float style_step;       // U distance between consecutive style blocks in the atlas.
     float normal[3];        // Smoothed over the face's triangles (displacements curve).
     // Bump-lit faces: U distance from a style's flat lightmap to its first of
@@ -51,11 +51,15 @@ struct Vertex {
     // normal: the tangent frame of $bumpmap normals (docs/RENDERING.md).
     float tangent_s[3];
     float tangent_t[3];
+    // The face's fifth to eighth styles (253 faces of the game's maps have
+    // more than four); unused wherever a vertex is made without them.
+    std::uint8_t more_styles[4] = {255, 255, 255, 255};
 };
-static_assert(sizeof(Vertex) == 80);
+static_assert(sizeof(Vertex) == 84);
 
-// Lightmap styles drawn per face (faces store up to 8; the Steam release uses at most 4).
-constexpr std::size_t kMaxFaceStyles = 4;
+// Lightmap styles drawn per face: all eight a Bloodlines face stores, as the
+// original sums them (engine.dll 0x200704d0, to the first unused of 8).
+constexpr std::size_t kMaxFaceStyles = 8;
 constexpr float kDecalFaceLift = 0.1f; // Units a brush face of a $decal material is lifted off its plane.
 constexpr std::int32_t kSurfBumpLight = formats::surf_flags::BumpLight;
 
@@ -656,7 +660,8 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
     auto light_vertex = [this, &bsp, &lightmap_offsets, inv_w, inv_h](Vertex& out, std::size_t f,
                                                                       const std::array<float, 2>& luxel) {
         const BspFace& face = bsp.faces[f];
-        const bool lit = face_has_lightmap(bsp, face);
+        // (A face that is never drawn has no place in the atlas: build_lightmap_atlas.)
+        const bool lit = face_has_lightmap(bsp, face) && lightmap_offsets[f][0] >= 0.0f;
         if (lit) {
             // Clamp to the face's luxels so bilinear filtering never reads a neighbour.
             const float s = std::clamp(luxel[0], 0.0f, static_cast<float>(face.lightmap_size[0]));
@@ -678,10 +683,11 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
         }
         for (std::size_t k = 0; k < 4; ++k) {
             out.styles[k] = 255;
+            out.more_styles[k] = 255;
         }
         if (lit) {
             for (std::size_t k = 0; k < face_styles(face); ++k) {
-                out.styles[k] = face.styles[k];
+                (k < 4 ? out.styles[k] : out.more_styles[k - 4]) = face.styles[k];
             }
             // Bump-lit faces store four lightmaps per style: flat, then the three directions.
             const float block = static_cast<float>(face.lightmap_size[0] + 3) * inv_w;
@@ -1091,7 +1097,8 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
                      {6, rhi::Format::RGB32_Float, 40},
                      {7, rhi::Format::R32_Float, 52},
                      {8, rhi::Format::RGB32_Float, 56},
-                     {9, rhi::Format::RGB32_Float, 68}};
+                     {9, rhi::Format::RGB32_Float, 68},
+                     {10, rhi::Format::RGBA8_UInt, 80}};
     // Base, second base, lightmap, envmap (cube), envmap mask, bump map,
     // detail, then the lamp shadows' depth maps (OpenBL's).
     pd.texture_count = 7 + kLampShadowMaps;
@@ -2056,7 +2063,20 @@ const rhi::BindGroup& WorldRenderer::Batch::current_bind_group() const {
 }
 
 void WorldRenderer::build_lightmap_atlas(const BspFile& bsp, std::vector<std::array<float, 2>>& offsets) {
-    offsets.assign(bsp.faces.size(), {0, 0});
+    // (-1: no place in the atlas.)
+    offsets.assign(bsp.faces.size(), {-1.0f, -1.0f});
+    // Only what is drawn: the faces of triggers and of the other brush
+    // entities that are never drawn have lightmaps in the file too (a tenth
+    // of the luxels over the game's maps, trigger_changelevel's and
+    // trigger_hurt's most of them).
+    std::vector<std::uint8_t> drawn(bsp.faces.size(), 0);
+    for (const ModelInstance& inst : model_instances(bsp)) {
+        const auto& model = bsp.models[inst.model];
+        for (std::int32_t i = 0; i < model.num_faces; ++i) {
+            const std::size_t f = static_cast<std::size_t>(model.first_face + i);
+            drawn[f] = f < bsp.faces.size() && face_drawn(bsp, bsp.faces[f]);
+        }
+    }
     struct Rect {
         std::size_t face;
         std::uint32_t w, h;
@@ -2066,6 +2086,11 @@ void WorldRenderer::build_lightmap_atlas(const BspFile& bsp, std::vector<std::ar
     for (std::size_t f = 0; f < bsp.faces.size(); ++f) {
         const BspFace& face = bsp.faces[f];
         if (!face_has_lightmap(bsp, face)) {
+            continue;
+        }
+        if (!drawn[f]) {
+            stats_.lightmap_luxels_left_out += static_cast<std::uint64_t>(face.lightmap_size[0] + 1) *
+                                               static_cast<std::uint64_t>(face.lightmap_size[1] + 1) * face_styles(face);
             continue;
         }
         // Bump-lit faces: four blocks per style (flat, then the three directions).

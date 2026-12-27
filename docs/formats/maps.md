@@ -121,7 +121,7 @@ Faces whose texinfo has `SURF_BUMPLIGHT` (`0x800`) store **four** lightmaps per 
 
 ## Light styles
 
-A face stores one lightmap per used style, in the order of its `styles` slots; bump-lit faces store four per style, of which the first is the flat one. Style 0 is always on. Styles 1–12 are the classic animated patterns. Styles 32 and up are switchable lights: the compiler writes the assigned style into each light entity's `style` key, next to its `targetname`, and spawnflag 1 means the light starts off. In the Steam release, `sm_pier_1` has `houselights` (style 32, starting on), and `ch_lotus_1` has `ovenlight` (style 32, starting off) plus animated styles 2, 6 and 10. Faces use at most 4 of their 8 style slots.
+A face stores one lightmap per used style, in the order of its `styles` slots; bump-lit faces store four per style, of which the first is the flat one. Style 0 is always on. Styles 1–12 are the classic animated patterns. Styles 32 and up are switchable lights: the compiler writes the assigned style into each light entity's `style` key, next to its `targetname`, and spawnflag 1 means the light starts off. In the Steam release, `sm_pier_1` has `houselights` (style 32, starting on), and `ch_lotus_1` has `ovenlight` (style 32, starting off) plus animated styles 2, 6 and 10. Of the lit faces 361,131 use one of their 8 style slots, 25,129 two, 5,416 three and 1,036 four; 253 faces in 8 maps use five to eight (the Asylum's dance floor, the end sequences' rooms), and the original sums all eight ([RENDERING.md](../RENDERING.md#world-surfaces-lightmappedgeneric)).
 
 ## World lights (lump 15, 88 bytes)
 

@@ -44,6 +44,7 @@ struct WorldStats {
     std::size_t missing_materials = 0;
     std::uint32_t lightmap_width = 0;
     std::uint32_t lightmap_height = 0;
+    std::uint64_t lightmap_luxels_left_out = 0; // Of faces that are never drawn (a style's flat block each).
 };
 
 // A lamp glinting off enhanced water (OpenBL's; docs/RENDERING.md#enhanced-water).

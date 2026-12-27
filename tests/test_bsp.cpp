@@ -1108,7 +1108,7 @@ TEST_CASE("BSP integration: every map in the real install loads") {
                 missing_props = 0;
     std::size_t brushes = 0, clusters = 0, bad_vis = 0, detail_props = 0, bad_detail_styles = 0, cubemaps = 0,
                 collision_models = 0, collision_triangles = 0, world_collision = 0, primitive_faces = 0,
-                bad_primitive_area = 0, disp_samples = 0;
+                bad_primitive_area = 0, disp_samples = 0, late_style_faces = 0, late_style_maps = 0;
     for (const auto& path : gfs.list_files()) {
         if (!path.ends_with(".bsp")) {
             continue;
@@ -1158,6 +1158,13 @@ TEST_CASE("BSP integration: every map in the real install loads") {
             }
         }
         faces += bsp.faces.size();
+        // A face has eight style slots and some use more than four of them: a
+        // renderer that reads four drops a light from each (the Asylum's dance
+        // floor under its four stage lights).
+        const auto late = static_cast<std::size_t>(std::count_if(
+            bsp.faces.begin(), bsp.faces.end(), [](const BspFace& face) { return face.style_count() > 4; }));
+        late_style_faces += late;
+        late_style_maps += late > 0;
         props += bsp.static_props.size();
         for (const auto& m : bsp.static_prop_models) {
             missing_props += !gfs.exists(m);
@@ -1203,6 +1210,8 @@ TEST_CASE("BSP integration: every map in the real install loads") {
     MESSAGE(primitive_faces << " faces triangulated from primitives, " << bad_primitive_area
                             << " whose area differs from the polygon");
     CHECK(bad_primitive_area == 0);
+    MESSAGE(late_style_faces << " faces in " << late_style_maps << " maps use more than four light styles");
+    CHECK(late_style_faces > 0);
 }
 
 TEST_CASE("BSP integration: the blood on Mercurio's door lies on the door's faces, so it moves with it") {
