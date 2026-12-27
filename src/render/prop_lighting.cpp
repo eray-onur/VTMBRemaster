@@ -68,34 +68,36 @@ ModelLighting tinted(ModelLighting lighting, const std::array<float, 3>& tint) {
     return lighting;
 }
 
-std::array<float, kLocalLightFloats> pack_local_lights(const ModelLighting& lighting,
-                                                       const std::array<float, 16>& m, float scale) {
+std::array<float, kLocalLightRowFloats> pack_local_light(const LocalLight& l, const std::array<float, 16>& m,
+                                                         float scale) {
+    if (l.type == LocalLight::Type::None) {
+        return {};
+    }
     // World to model space: the transposed rotation (column k of the matrix
     // is model axis k in world space).
     auto to_model_direction = [&](const Vec3& d) {
         return Vec3{m[0] * d[0] + m[1] * d[1] + m[2] * d[2], m[4] * d[0] + m[5] * d[1] + m[6] * d[2],
                     m[8] * d[0] + m[9] * d[1] + m[10] * d[2]};
     };
+    Vec3 p;
+    if (l.type == LocalLight::Type::Directional) {
+        p = to_model_direction({-l.direction[0], -l.direction[1], -l.direction[2]});
+    } else {
+        p = to_model_direction({l.position[0] - m[12], l.position[1] - m[13], l.position[2] - m[14]});
+    }
+    const Vec3 spot = to_model_direction(l.direction);
+    return {p[0], p[1], p[2], l.range * l.range,
+            l.color[0] * scale, l.color[1] * scale, l.color[2] * scale, static_cast<float>(l.type),
+            l.attenuation[0], l.attenuation[1], l.attenuation[2], l.exponent,
+            spot[0] * l.spot_scale, spot[1] * l.spot_scale, spot[2] * l.spot_scale, -l.stopdot2 * l.spot_scale};
+}
+
+std::array<float, kLocalLightFloats> pack_local_lights(const ModelLighting& lighting,
+                                                       const std::array<float, 16>& m, float scale) {
     std::array<float, kLocalLightFloats> out{};
     for (std::size_t i = 0; i < lighting.lights.size(); ++i) {
-        const LocalLight& l = lighting.lights[i];
-        float* r = out.data() + i * 16;
-        if (l.type == LocalLight::Type::None) {
-            continue;
-        }
-        Vec3 p;
-        if (l.type == LocalLight::Type::Directional) {
-            p = to_model_direction({-l.direction[0], -l.direction[1], -l.direction[2]});
-        } else {
-            p = to_model_direction({l.position[0] - m[12], l.position[1] - m[13], l.position[2] - m[14]});
-        }
-        const Vec3 spot = to_model_direction(l.direction);
-        const float values[16] = {p[0], p[1], p[2], l.range * l.range,
-                                  l.color[0] * scale, l.color[1] * scale, l.color[2] * scale, static_cast<float>(l.type),
-                                  l.attenuation[0], l.attenuation[1], l.attenuation[2], l.exponent,
-                                  spot[0] * l.spot_scale, spot[1] * l.spot_scale, spot[2] * l.spot_scale,
-                                  -l.stopdot2 * l.spot_scale};
-        std::copy(std::begin(values), std::end(values), r);
+        const auto row = pack_local_light(lighting.lights[i], m, scale);
+        std::copy(row.begin(), row.end(), out.begin() + i * kLocalLightRowFloats);
     }
     return out;
 }

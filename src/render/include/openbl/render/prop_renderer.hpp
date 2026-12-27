@@ -63,6 +63,9 @@ struct PropDrawSettings {
     std::array<float, 3> eye{}; // Camera position, for environment maps.
     bool envmaps = true;
     bool bumpmaps = true; // Light and reflect $bumpmap materials about the bumped normal.
+    // OpenBL's Model Lighting: every lit material's light worked out at each
+    // pixel, not at each vertex (docs/RENDERING.md#model-lighting).
+    bool pixel_light = false;
     // What this view can see (docs/RENDERING.md#visibility); null: everything.
     const formats::ViewVisibility* visibility = nullptr;
     // The wind and the time (render/wind.hpp; OpenBL's); zero: none.

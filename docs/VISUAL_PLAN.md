@@ -69,8 +69,8 @@ Guardrails for an on/off pair (from the audit's captures at 1600x900 and 4x, to 
 
 ## Phase E: models sit in the baked world
 
-- **E1. Per-pixel light on every model material.** The same ambient cube and two lights, evaluated per pixel as normal-mapped materials already are; includes the first-person hands. Average brightness held to the measured parity ratios. Size S. Source: characters, techniques.
-- **E2. Eased lighting state.** The cube kept in world space and rotated instead of regathered; old to new light blended over about 0.15 s; no more steps as an NPC passes a lamp. Size S. Source: world-lighting, characters.
+- **E1. Per-pixel light on every model material.** The same ambient cube and two lights, evaluated per pixel as normal-mapped materials already are; includes the first-person hands. Average brightness held to the measured parity ratios. Size S. Source: characters, techniques. *Done 2026-12-27 under the Remaster page's Model Lighting, on by default ([RENDERING.md](RENDERING.md#model-lighting)), with the lights' range cuts eased. The formula and its scale are the same; a prop with few vertices near a lamp is brighter where the lamp is (the diner's table tops, mean 108.8 to 134.2), which is for the owner's eye. The comparison with the original near strong lights (D4) is still open.*
+- **E2. Eased lighting state.** The cube kept in world space and rotated instead of regathered; old to new light blended over about 0.15 s; no more steps as an NPC passes a lamp. Size S. Source: world-lighting, characters. *Done 2026-12-27 under Model Lighting, for characters (the first-person hands with them): the cube is gathered along the world's axes and the shader turns the normal, which is exact where turning the cube's six colours is not; the cubes are blended and the local lights cross-faded, 95% of the way in 0.15 s; a light style's change is taken at once. The original does not ease (no such variable in engine.dll). Props are not eased.*
 - **E3. Ambient cubes on a grid, baked at load.** The existing 162-ray gather run on the workers at points over walkable ground, cubes blended by line of sight at run time; smoother, and fewer gathers per frame. Size M. Source: world-lighting, techniques.
 - **E4. Lamp shadows, second round.** Cut-out casters (fences, grates, railings, fire escapes), characters and doors as casters, a second map for bulbs, and props and characters receiving the lamps' shadows. Keeps the half-second fades. Size L, in slices. Source: world-lighting, visual-audit, characters.
 - **E5. Body-shaped ambient shadow.** 8 to 12 capsules per character from the posed hitboxes in place of the contact disc: seated and lying bodies and characters against walls are grounded in rooms with no strong lamp. No darker than today's disc. Size M. Source: characters, techniques.
@@ -126,7 +126,7 @@ Guardrails for an on/off pair (from the audit's captures at 1600x900 and 4x, to 
 - D3: with Skin and Eyes on, the original's glint replaces OpenBL's sharp highlight and the catchlight is scaled to it; the read of how the original draws lens materials goes here.
 - D4: add the pure-black rocks at the Ocean House (there with every option off: trace to content or engine) and the unticked comparison of model lighting near strong lights (barrel fire, lamp posts), which E1 rests on. The six alpha-tested heads move to Phase F.
 - New in D: a glow's brightness by the visible fraction of the original's occlusion proxy (already read and recorded in RENDERING.md), in place of one trace; G1 keeps only the soft fade where a glow meets geometry.
-- E1, E2: first check the shader-data cap (a busy view may already drop lights silently). They are small and low risk and belong in the round after A and B.
+- E1, E2: first check the shader-data cap (a busy view may already drop lights silently). They are small and low risk and belong in the round after A and B. *Checked 2026-12-27: no prop lost its lights in any map tried, but sm_hub_1 as played filled 99.4% of the room (1,100 props); the room is doubled.*
 - E4: its first slices finish an item the owner already picked ("props, railings, characters onto walls and floors"): cut-out casters and characters first, each slice with a measured cost.
 - E8: per-pixel evaluation and stopping at walls first; shadows only for light_dynamic and long flashes, as a later pick.
 - E9: measured seconds per hub first; ask before adding a disk cache.
@@ -155,7 +155,7 @@ Guardrails for an on/off pair (from the audit's captures at 1600x900 and 4x, to 
 4. B2a, B3a, B5, then B1 after its two separating captures.
 5. B2b, B2c, B3b, B3c, B4 as the owner's answers allow.
 
-Suggested next round: C1 (dither; done 2026-12-27), then E1 and E2.
+Suggested next round: C1 (dither; done 2026-12-27), then E1 and E2 (done 2026-12-27).
 
 ## Still open
 

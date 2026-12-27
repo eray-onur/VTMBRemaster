@@ -723,6 +723,8 @@ void CharacterRenderer::draw_panel(rhi::CommandList& cmd, const std::array<float
         return;
     }
     panel_->inst.lighting = lighting;
+    panel_->inst.lit_world = false; // (Along the panel's model, as it is given.)
+    show_lighting(panel_->inst);
     draw_instance(cmd, view_projection, settings, panel_->inst, false);
     draw_instance(cmd, view_projection, settings, panel_->inst, true);
 }
@@ -1153,6 +1155,7 @@ constexpr float kClothPlayerAhead = 10.0f;
 constexpr std::uint64_t kClothDropFrames = 3;
 
 constexpr std::uint32_t kAlphaTest = 1;
+constexpr std::uint32_t kPixelLight = 2; // Lit at each pixel (skinned.hlsl; OpenBL's Model Lighting).
 constexpr std::uint32_t kUnlit = 4;
 constexpr std::uint32_t kSelfIllum = 8;
 constexpr std::uint32_t kTranslucent = 16;
@@ -1803,8 +1806,16 @@ void CharacterRenderer::light_instance(Instance& inst, const formats::Vec3& orig
     light_instance_at(inst, {origin[0], origin[1], origin[2] + kLightingHeight}, yaw);
 }
 
+void CharacterRenderer::show_lighting(Instance& inst) {
+    inst.shown.set(inst.lighting);
+    inst.shown_world = inst.lit_world;
+}
+
 void CharacterRenderer::light_instance_at(Instance& inst, const formats::Vec3& point, float yaw) {
-    const glm::mat4 m = glm::rotate(glm::mat4(1.0f), glm::radians(yaw), glm::vec3(0, 0, 1));
+    // With Model Lighting the cube lies along the world's axes (draw_instance
+    // gives the shader the model's turn), else along the model's.
+    const glm::mat4 m = eased_lighting_ ? glm::mat4(1.0f)
+                                        : glm::rotate(glm::mat4(1.0f), glm::radians(yaw), glm::vec3(0, 0, 1));
     std::array<std::array<float, 3>, 3> rotation{};
     for (int r = 0; r < 3; ++r) {
         for (int k = 0; k < 3; ++k) {
@@ -1816,6 +1827,16 @@ void CharacterRenderer::light_instance_at(Instance& inst, const formats::Vec3& p
     inst.styled.reset();
     if (inputs.styled()) {
         inst.styled = std::make_unique<StyledLighting>(StyledLighting{std::move(inputs), lighting_->default_styles()});
+    }
+    inst.lit_world = eased_lighting_;
+    // Drawn by it at once when first lit and after a jump (a teleport, a
+    // scene's cut); else update() eases to it.
+    constexpr float kJump = 96.0f;
+    const bool jumped = !inst.lit_point || std::hypot(point[0] - (*inst.lit_point)[0], point[1] - (*inst.lit_point)[1],
+                                                      point[2] - (*inst.lit_point)[2]) > kJump;
+    inst.lit_point = point;
+    if (jumped || !eased_lighting_) {
+        show_lighting(inst);
     }
 }
 
@@ -1958,7 +1979,7 @@ void CharacterRenderer::set_view_model(const std::optional<ViewModel>& view, flo
     inst.mins = {eye[0] - 48, eye[1] - 48, eye[2] - 48};
     inst.maxs = {eye[0] + 48, eye[1] + 48, eye[2] + 48};
     const float dx = eye[0] - state.lit_at[0], dy = eye[1] - state.lit_at[1], dz = eye[2] - state.lit_at[2];
-    if (dx * dx + dy * dy + dz * dz > 16.0f) {
+    if (dx * dx + dy * dy + dz * dz > 16.0f || inst.lit_world != eased_lighting_) {
         light_instance(inst, {eye[0], eye[1], eye[2] - kLightingHeight}, view->yaw);
         state.lit_at = eye;
         if (inst.envmapped) {
@@ -2149,8 +2170,10 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
     }
     // Lit again as it moves or turns (sampling the lighting traces rays).
     const float dx = feet[0] - state.lit_at[0], dy = feet[1] - state.lit_at[1], dz = feet[2] - state.lit_at[2];
-    const float turned = std::abs(std::remainder(body->yaw - state.lit_yaw, 360.0f));
-    if (!inst.cinematic && (dx * dx + dy * dy + dz * dz > 16.0f || turned > 5.0f)) {
+    // (A reading along the world's axes holds through a turn.)
+    const float turned = inst.lit_world ? 0.0f : std::abs(std::remainder(body->yaw - state.lit_yaw, 360.0f));
+    if (!inst.cinematic &&
+        (dx * dx + dy * dy + dz * dz > 16.0f || turned > 5.0f || inst.lit_world != eased_lighting_)) {
         light_instance(inst, feet, body->yaw);
         state.lit_at = feet;
         state.lit_yaw = body->yaw;
@@ -2262,6 +2285,9 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
             twin.mins = own.mins;
             twin.maxs = own.maxs;
             twin.lighting = own.lighting;
+            twin.shown = own.shown;
+            twin.lit_world = own.lit_world;
+            twin.shown_world = own.shown_world;
             twin.cubemap = twin.envmapped ? materials_.nearest_cubemap({feet[0], feet[1], feet[2] + kLightingHeight})
                                           : nullptr;
             twin.alpha = body->alpha * morph;
@@ -2935,7 +2961,9 @@ void CharacterRenderer::apply_state(Instance& inst, const EntityState& state, in
         const formats::Vec3 at{inst.transform[12], inst.transform[13], inst.transform[14]};
         const float yaw = glm::degrees(std::atan2(inst.transform[1], inst.transform[0]));
         const float dx = at[0] - inst.lit_at[0], dy = at[1] - inst.lit_at[1], dz = at[2] - inst.lit_at[2];
-        if (dx * dx + dy * dy + dz * dz > 256.0f || std::abs(std::remainder(yaw - inst.lit_yaw, 360.0f)) > 10.0f) {
+        // (A reading along the world's axes holds through a turn.)
+        const bool turned = !inst.lit_world && std::abs(std::remainder(yaw - inst.lit_yaw, 360.0f)) > 10.0f;
+        if (dx * dx + dy * dy + dz * dz > 256.0f || turned || inst.lit_world != eased_lighting_) {
             light_instance(inst, at, yaw);
             inst.lit_at = at;
             inst.lit_yaw = yaw;
@@ -2999,8 +3027,8 @@ void CharacterRenderer::update_lods(const LodView& view) {
 
 void CharacterRenderer::update_lighting(const std::array<float, LightStyles::kCount>& styles) {
     for (Instance& inst : instances_) {
-        if (inst.styled) {
-            inst.styled->update(styles, inst.lighting);
+        if (inst.styled && inst.styled->update(styles, inst.lighting)) {
+            show_lighting(inst); // A flicker is not eased.
         }
     }
 }
@@ -3008,6 +3036,22 @@ void CharacterRenderer::update_lighting(const std::array<float, LightStyles::kCo
 void CharacterRenderer::update(float time, const formats::ViewVisibility* visible,
                                std::span<const formats::ViewVisibility* const> monitors) {
     ++frame_;
+    // What each is drawn lit by: with OpenBL's Model Lighting eased to its
+    // latest reading, else the reading itself. (What one holds takes its
+    // holder's, below.)
+    const float share =
+        light_ease_share(eased_time_ < 0.0f ? 0.0f : std::clamp(time - eased_time_, 0.0f, 0.1f));
+    eased_time_ = time;
+    for (Instance& inst : instances_) {
+        if (inst.owner) {
+            continue;
+        }
+        if (!eased_lighting_ || inst.shown_world != inst.lit_world) {
+            show_lighting(inst);
+        } else {
+            inst.shown.ease(inst.lighting, share);
+        }
+    }
     constexpr int kPosedRelightsPerFrame = 4;
     int posed_relights = 0;
     // A ragdoll's bones are the world's (set_ragdoll), once it has them all.
@@ -3187,6 +3231,9 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
             inst.shadow_only = owner.shadow_only;
             inst.alpha = owner.alpha; // Seen through as its holder is.
             inst.lighting = owner.lighting;
+            inst.shown = owner.shown;
+            inst.lit_world = owner.lit_world;
+            inst.shown_world = owner.shown_world;
             inst.leaves = owner.leaves;
             inst.mins = owner.mins;
             inst.maxs = owner.maxs;
@@ -3685,8 +3732,23 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
         std::copy(fog.begin(), fog.end(), data.begin() + 24);
         for (std::size_t f = 0; f < 6; ++f) {
             for (std::size_t c = 0; c < 3; ++c) {
-                data[f * 4 + c] = inst.lighting.cube.color[f][c] * inst.tint[c] * settings.light_scale;
+                data[f * 4 + c] = inst.shown.cube.color[f][c] * inst.tint[c] * settings.light_scale;
             }
+        }
+        // The cube's axes over the model's, in its faces' fourth floats: the
+        // x and y rows of the model's turn when the cube lies along the
+        // world's axes, the model's own x and y when along its own (the
+        // shader takes the third from the two).
+        if (inst.shown_world) {
+            const auto& t = inst.transform;
+            for (std::size_t c = 0; c < 3; ++c) {
+                const float length = std::hypot(t[c * 4], t[c * 4 + 1], t[c * 4 + 2]);
+                data[c * 4 + 3] = length > 0.0f ? t[c * 4] / length : (c == 0 ? 1.0f : 0.0f);
+                data[(3 + c) * 4 + 3] = length > 0.0f ? t[c * 4 + 1] / length : (c == 1 ? 1.0f : 0.0f);
+            }
+        } else {
+            data[0 * 4 + 3] = 1.0f;
+            data[4 * 4 + 3] = 1.0f;
         }
         for (std::size_t b = 0; b < inst.skinning.size(); ++b) {
             std::memcpy(&data[32 + b * 12], inst.skinning[b].data(), 12 * sizeof(float));
@@ -3753,13 +3815,18 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
         PushConstants pc{};
         pc.flex_base = flex_base;
         constexpr std::size_t kDynamicFloats = kMaxDynamicLights * kDynamicLightFloats;
-        if ((data.size() + kLocalLightFloats + kDynamicFloats + 8) * sizeof(float) <= rhi::kMaxShaderDataSize) {
+        if ((data.size() + kEasedLights * kLocalLightRowFloats + kDynamicFloats + 8) * sizeof(float) <=
+            rhi::kMaxShaderDataSize) {
             pc.lights_block = static_cast<std::uint32_t>(data.size() / 4);
-            const auto lights = inst.tint == std::array<float, 3>{1.0f, 1.0f, 1.0f}
-                                    ? pack_local_lights(inst.lighting, inst.transform, settings.light_scale)
-                                    : pack_local_lights(tinted(inst.lighting, inst.tint), inst.transform,
-                                                        settings.light_scale);
-            data.insert(data.end(), lights.begin(), lights.end());
+            // The local lights, each at its weight (EasedLighting) and tinted.
+            for (const EasedLighting::Light& l : inst.shown.lights) {
+                LocalLight light = l.light;
+                for (std::size_t c = 0; c < 3; ++c) {
+                    light.color[c] *= l.weight * inst.tint[c];
+                }
+                const auto row = pack_local_light(light, inst.transform, settings.light_scale);
+                data.insert(data.end(), row.begin(), row.end());
+            }
             // The dynamic lights after them, in model space (the transposed
             // rotation: column k of the transform is model axis k).
             const auto& m = inst.transform;
@@ -3781,7 +3848,7 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
         } else {
             for (std::size_t f = 0; f < 6; ++f) {
                 for (std::size_t c = 0; c < 3; ++c) {
-                    data[f * 4 + c] = inst.lighting.folded.color[f][c] * inst.tint[c] * settings.light_scale;
+                    data[f * 4 + c] = inst.shown.folded.color[f][c] * inst.tint[c] * settings.light_scale;
                 }
             }
         }
@@ -3862,6 +3929,9 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
                        (m.self_illum ? kSelfIllum : 0) | (m.translucent ? kTranslucent : 0) | (m.eyes ? kEyes : 0) |
                        (m.additive ? kAdditive : 0) | (m.bumpmap && settings.bumpmaps ? kBump : 0) |
                        (m.detail ? kDetail : 0) | (fading ? kFade : 0) | (m.eyes && projected ? kIrisProjected : 0);
+            if (settings.pixel_light && !(m.unlit || settings.fullbright)) {
+                pc.flags |= kPixelLight;
+            }
             if (settings.skin && pc.lights_block != 0 && !m.translucent && (m.skin != 0 || m.eyes)) {
                 pc.flags |= kSkin | (m.skin == 2 ? kSkinHead : 0);
             }

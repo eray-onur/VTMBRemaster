@@ -13,7 +13,7 @@ namespace {
 
 constexpr std::size_t kFogFloats = 8;
 constexpr std::size_t kShardFloats = 16;
-// Per draw, within the shader data's 256 KB with the fog.
+// Per draw: 256 KB with the fog, within the shader data's size (rhi::kMaxShaderDataSize).
 constexpr std::size_t kMaxShards = 4000;
 
 struct PushConstants {

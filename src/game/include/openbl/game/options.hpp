@@ -139,6 +139,11 @@ struct Settings {
     // benches, cars) onto the world (saved as mat_lamp_shadows;
     // docs/RENDERING.md#lamp-shadows).
     bool lamp_shadows = true;
+    // OpenBL's: props and characters lit at each pixel where the original
+    // lights them at each vertex, and a character's light eased from one
+    // reading to the next (saved as mat_model_lighting;
+    // docs/RENDERING.md#model-lighting).
+    bool model_lighting = true;
     // OpenBL's: skin lit through its edge, reddened, with a faint sheen,
     // and eyes that catch the light (saved as mat_skin_shading;
     // docs/RENDERING.md#skin-and-eyes).
@@ -221,6 +226,7 @@ inline constexpr OwnVisualOption kOwnVisualOptions[] = {
     {&Settings::sharp_reflections, "Sharp Reflections"},
     {&Settings::floor_reflections, "Floor Reflections"},
     {&Settings::realistic_glass, "Realistic Glass"},
+    {&Settings::model_lighting, "Model Lighting"},
     {&Settings::skin_shading, "Skin and Eyes"},
     {&Settings::lasting_blood, "Lasting Blood"},
     {&Settings::soft_particles, "Soft Particles"},
@@ -235,7 +241,7 @@ inline constexpr OwnVisualOption kOwnVisualOptions[] = {
     {&Settings::sky_flashes, "Sky Flashes"},
 };
 // The boxes in each of the page's columns: the groups above.
-inline constexpr std::size_t kOwnVisualColumns[] = {8, 7, 7};
+inline constexpr std::size_t kOwnVisualColumns[] = {8, 8, 7};
 static_assert(kOwnVisualColumns[0] + kOwnVisualColumns[1] + kOwnVisualColumns[2] == std::size(kOwnVisualOptions));
 
 // The settings a frame is drawn with: these, and with Original look set,

@@ -2,7 +2,8 @@
 // six colours for +X, -X, +Y, -Y, +Z, -Z in model space, blended by the
 // squared components of the vertex normal, plus up to two local lights
 // (local_light in color.hlsli). With a $bumpmap both are evaluated per pixel
-// with the bumped normal instead.
+// with the bumped normal instead, and with OpenBL's Model Lighting
+// (kPixelLight) per pixel on every lit material.
 
 #include "color.hlsli"
 #include "wind.hlsli"
@@ -20,6 +21,7 @@ struct PushConstants {
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
 static const uint kAlphaTest = 1;
+static const uint kPixelLight = 2;      // OpenBL's Model Lighting: lit at each pixel, the lights' ranges eased.
 static const uint kUnlit = 4;
 static const uint kSelfIllum = 8;
 static const uint kTranslucent = 16;
@@ -114,14 +116,15 @@ float3x4 model_to_world() {
     return float3x4(material_params[block], material_params[block + 1], material_params[block + 2]);
 }
 
-// The ambient cube and the local lights at a model-space point, unit normal.
-float3 model_light(float3 position, float3 n) {
+// The ambient cube and the local lights at a model-space point, unit normal;
+// `eased`: within_range's.
+float3 model_light(float3 position, float3 n, bool eased) {
     float3 light = cube_light(n);
     if (pc.flags & kLights) {
         const uint b = instance_block();
         [unroll] for (uint i = 0; i < 2; ++i) {
             light += local_light(material_params[b + i * 4], material_params[b + i * 4 + 1],
-                                 material_params[b + i * 4 + 2], material_params[b + i * 4 + 3], position, n);
+                                 material_params[b + i * 4 + 2], material_params[b + i * 4 + 3], position, n, eased);
         }
         // Dynamic lights, in the world.
         const float3x4 m = model_to_world();
@@ -132,7 +135,7 @@ float3 model_light(float3 position, float3 n) {
             dynamic += dynamic_model_light(material_params[kDynamicLights + d * 4],
                                            material_params[kDynamicLights + d * 4 + 1],
                                            material_params[kDynamicLights + d * 4 + 2],
-                                           material_params[kDynamicLights + d * 4 + 3], world, world_n);
+                                           material_params[kDynamicLights + d * 4 + 3], world, world_n, eased);
         }
         light += dynamic * material_params[b + 12].rgb;
     }
@@ -183,7 +186,7 @@ VSOutput vs_main(VSInput input) {
     output.uv = float2(dot(tu.xyz, float3(input.uv, 1.0)), dot(tv.xyz, float3(input.uv, 1.0)));
     output.detail_uv = input.uv * material_param(7).y;
     output.uv2 = float2(dot(material_param(4).xyz, float3(input.uv, 1.0)), dot(material_param(5).xyz, float3(input.uv, 1.0)));
-    output.light = model_light(input.position, normalize(input.normal));
+    output.light = model_light(input.position, normalize(input.normal), false);
     return output;
 }
 
@@ -222,7 +225,10 @@ float4 ps_colour(VSOutput input) {
     if (pc.flags & kBump) {
         bump = bumpmap.Sample(texture_sampler, input.uv);
         bumped = bumped_normal(bump.xyz * 2.0 - 1.0, input.model_normal, input.model_tangent);
-        light = model_light(input.model_position, bumped);
+    }
+    if (pc.flags & (kBump | kPixelLight)) {
+        light = model_light(input.model_position, (pc.flags & kBump) ? bumped : direction_of(input.model_normal),
+                            (pc.flags & kPixelLight) != 0);
     }
     const float4 tint = material_param(2); // $color, $alpha.
     const float3 albedo = to_linear(base.rgb);

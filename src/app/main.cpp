@@ -203,7 +203,7 @@ namespace {
 constexpr double kSessionStartHush = 2.0;
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--smooth-gradients on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off] [--original-look on|off] [--as-played]\n"
+    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--smooth-gradients on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--model-lighting on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off] [--original-look on|off] [--as-played]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--loading-screenshot out.png[,PROGRESS]] [--screenshot out.png [--frames N | --capture-at SECONDS | --drive FILE] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -374,6 +374,7 @@ struct Options {
     std::optional<bool> wet_reflections; // --wet-reflections on|off: wet reflections, likewise.
     std::optional<bool> puddles;         // --puddles on|off: puddles, likewise.
     std::optional<bool> lamp_shadows;    // --lamp-shadows on|off: lamp shadows, likewise.
+    std::optional<bool> model_lighting;  // --model-lighting on|off: models lit per pixel, likewise.
     std::optional<bool> skin;            // --skin on|off: skin and eyes shading, likewise.
     std::optional<bool> wet_characters;  // --wet-characters on|off: characters wet in the rain, likewise.
     std::optional<bool> floor_reflections; // --floor-reflections on|off: polished floors mirroring, likewise.
@@ -712,6 +713,8 @@ Options parse_args(const std::vector<std::string>& argv) {
             o.puddles = next() != "off";
         } else if (a == "--lamp-shadows") {
             o.lamp_shadows = next() != "off";
+        } else if (a == "--model-lighting") {
+            o.model_lighting = next() != "off";
         } else if (a == "--skin") {
             o.skin = next() != "off";
         } else if (a == "--wet-characters") {
@@ -3726,6 +3729,7 @@ public:
         record_.wet_reflections = options_ && options_->wet_reflections;
         record_.puddles = options_ && options_->puddles;
         record_.lamp_shadows = options_ && options_->lamp_shadows;
+        record_.model_lighting = options_ && options_->model_lighting;
         record_.skin = options_ && options_->skin_shading;
         record_.wet_characters = options_ && options_->wet_characters;
         record_.floor_reflections = options_ && options_->floor_reflections;
@@ -4205,6 +4209,7 @@ public:
             lap("draw: characters before update");
             characters_->set_blink_centre(simulation_->player() ? std::optional(simulation_->player()->origin())
                                                                 : std::nullopt);
+            characters_->set_eased_lighting(record_.model_lighting);
             characters_->update(time, main_visibility_.get(), monitor_seen_);
             lap("draw: characters update");
             update_gaze(time);
@@ -5061,6 +5066,7 @@ private:
             sky_->draw(cmd, to_array(projection * glm::mat4(glm::mat3(view))));
         }
         render::PropDrawSettings prop_settings{settings_.light_scale, settings_.fullbright, &materials_->params()};
+        prop_settings.pixel_light = record_.model_lighting;
         prop_settings.wind = record_.wind;
         // The 3D skybox: its area seen from the sky camera plus the eye / scale,
         // same orientation, with its own fog. As client.dll's
@@ -5147,6 +5153,7 @@ private:
         character_settings.eye = {eye.x, eye.y, eye.z};
         character_settings.envmaps = settings_.envmaps;
         character_settings.bumpmaps = settings_.bumpmaps;
+        character_settings.pixel_light = record_.model_lighting;
         character_settings.skin = record_.skin;
         character_settings.wet = record_.wet_characters;
         if (fog.feeding != render::Fog::Feeding::None) {
@@ -5468,6 +5475,7 @@ private:
         bool wet_reflections = false; // The options' Wet Reflections (OpenBL's).
         bool puddles = false;         // The options' Puddles (OpenBL's).
         bool lamp_shadows = false;    // The options' Lamp Shadows (OpenBL's).
+        bool model_lighting = false;  // The options' Model Lighting (OpenBL's).
         bool skin = false;            // The options' Skin and Eyes (OpenBL's).
         bool wet_characters = false;  // The options' Wet Characters (OpenBL's).
         bool floor_reflections = false; // The options' Floor reflections (OpenBL's).
@@ -19526,6 +19534,7 @@ int run(const Options& given, Display& kept, Run& state) {
                     shown(options.wet_reflections, drawn.wet_reflections);
                     shown(options.puddles, drawn.puddles);
                     shown(options.lamp_shadows, drawn.lamp_shadows);
+                    shown(options.model_lighting, drawn.model_lighting);
                     shown(options.skin, drawn.skin_shading);
                     shown(options.floor_reflections, drawn.floor_reflections);
                     shown(options.lasting_blood, drawn.lasting_blood);

@@ -65,6 +65,7 @@ add_executable(openbl_tests
     test_rain_cover.cpp
     test_lasting_blood.cpp
     test_dust_motes.cpp
+    test_model_lighting.cpp
     test_signs.cpp
     test_squads.cpp
     test_script.cpp

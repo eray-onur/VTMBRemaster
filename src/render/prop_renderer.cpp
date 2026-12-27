@@ -57,6 +57,7 @@ static_assert(sizeof(PushConstants) == 128);
 constexpr std::array<float, 3> kNoTint{1.0f, 1.0f, 1.0f};
 
 constexpr std::uint32_t kAlphaTest = 1;
+constexpr std::uint32_t kPixelLight = 2; // Lit at each pixel (prop.hlsl; OpenBL's Model Lighting).
 constexpr std::uint32_t kUnlit = 4;
 constexpr std::uint32_t kSelfIllum = 8;
 constexpr std::uint32_t kTranslucent = 16;
@@ -1158,7 +1159,9 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
             // about three times as bright as the little light that reaches them
             // would make them (docs/RENDERING.md#additive-surfaces).
             const bool glows = m.additive && m.self_illum;
-            pc.flags = (m.alpha_test ? kAlphaTest : 0) | ((m.unlit || glows || settings.fullbright) ? kUnlit : 0) |
+            const bool lit = !(m.unlit || glows || settings.fullbright);
+            pc.flags = (m.alpha_test ? kAlphaTest : 0) | (lit ? 0 : kUnlit) |
+                       (lit && settings.pixel_light ? kPixelLight : 0) |
                        (m.self_illum ? kSelfIllum : 0) | (m.translucent ? kTranslucent : 0) |
                        (m.multiply_layers ? kMultiplyLayers : 0) | (m.additive ? kAdditive : 0) |
                        (m.bumpmap && settings.bumpmaps ? kBump : 0) | (m.detail ? kDetail : 0) | light_bits | fade_bits |
@@ -1256,7 +1259,9 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
         cmd.set_index_buffer(*decal.indices);
         bound.model = nullptr;
         pc.alpha_ref = m.alpha_ref;
-        pc.flags = (m.alpha_test ? kAlphaTest : 0) | ((m.unlit || settings.fullbright) ? kUnlit : 0) |
+        const bool lit = !(m.unlit || settings.fullbright);
+        pc.flags = (m.alpha_test ? kAlphaTest : 0) | (lit ? 0 : kUnlit) |
+                   (lit && settings.pixel_light ? kPixelLight : 0) |
                    (m.self_illum ? kSelfIllum : 0) | kTranslucent | (m.modulate ? kModulate : 0) | light_bits |
                    fade_bits | (blown ? kWind : 0u);
         pc.params_index = (m.params_index < rows ? m.params_index : 0) | block_bits;

@@ -187,14 +187,32 @@ float3 bumped_normal(float3 texel, float3 normal, float4 tangent) {
     return dot(bumped, bumped) > 1e-8 ? normalize(bumped) : n;
 }
 
+// A vector's direction; (0, 0, 1) for one of no length (an interpolated
+// normal between two opposed ones).
+float3 direction_of(float3 v) {
+    const float l2 = dot(v, v);
+    return l2 > 1e-12 ? v * rsqrt(l2) : float3(0, 0, 1);
+}
+
+// What is left of a model's light at the squared distance `d2` of a range's
+// square `range2`. A light stops at its range, a step that lies across a
+// surface lit at each pixel: `eased` (OpenBL's Model Lighting) brings it to
+// nothing over the last tenth of the range.
+float within_range(float d2, float range2, bool eased) {
+    if (d2 > range2) {
+        return 0.0;
+    }
+    return eased ? saturate((1.0 - d2 / range2) / 0.19) : 1.0;
+}
+
 // One of a model's two local lights (4 float4, packed by pack_local_lights in
 // prop_lighting.hpp) at a model-space point with unit normal `n`, as the
 // original's model vertex shaders light it: colour x max(n.l, 0) /
 // (constant + linear d + quadratic d^2), times saturate(cos x scale - outer x
 // scale)^exponent for spots, and nothing beyond the light's range (r0.w, its
-// square), as the original's static-prop bake has it. Plain Lambert:
-// half-Lambert is a per-material switch that no shipped material sets.
-float3 local_light(float4 r0, float4 r1, float4 r2, float4 r3, float3 position, float3 n) {
+// square; within_range), as the original's static-prop bake has it. Plain
+// Lambert: half-Lambert is a per-material switch that no shipped material sets.
+float3 local_light(float4 r0, float4 r1, float4 r2, float4 r3, float3 position, float3 n, bool eased) {
     if (r1.w < 0.5) {
         return float3(0, 0, 0);
     }
@@ -203,12 +221,13 @@ float3 local_light(float4 r0, float4 r1, float4 r2, float4 r3, float3 position, 
     }
     float3 to_light = r0.xyz - position;
     const float d2 = dot(to_light, to_light);
-    if (r0.w > 0.0 && d2 > r0.w) {
+    const float within = r0.w > 0.0 ? within_range(d2, r0.w, eased) : 1.0;
+    if (within <= 0.0) {
         return float3(0, 0, 0);
     }
     to_light /= max(sqrt(d2), 1e-3);
     const float d = max(sqrt(d2), 1.0);
-    float scale = 1.0 / max(dot(r2.xyz, float3(1.0, d, d * d)), 1.0);
+    float scale = within / max(dot(r2.xyz, float3(1.0, d, d * d)), 1.0);
     if (r1.w > 2.5) {
         scale *= pow(saturate(dot(r3.xyz, -to_light) + r3.w), r2.w);
     }
@@ -239,21 +258,23 @@ float3 dynamic_world_light(float4 r0, float4 r1, float3 position) {
 // quadratic attenuation is 1 / (radius^2 x minlight), its minlight 20/256
 // (the least it takes), lit as a local light is (local_light: divided by the
 // attenuation, at most 1; by how much the normal faces it), nothing beyond
-// the radius (the light's range). A spot (cone.y, the cosine of half its
-// outer cone, over -2; a light_dynamic's) lights only within its cone along
-// spot.xyz, fully within the inner one (cone.x), fading between the two.
-float3 dynamic_model_light(float4 r0, float4 r1, float4 spot, float4 cone, float3 position, float3 n) {
+// the radius (the light's range; within_range). A spot (cone.y, the cosine
+// of half its outer cone, over -2; a light_dynamic's) lights only within its
+// cone along spot.xyz, fully within the inner one (cone.x), fading between
+// the two.
+float3 dynamic_model_light(float4 r0, float4 r1, float4 spot, float4 cone, float3 position, float3 n, bool eased) {
     if (r0.w <= 0.0 || ((uint)r1.w & 2u) != 0u) { // None, or not on the models (r1.w: 2).
         return float3(0, 0, 0);
     }
     float3 to_light = r0.xyz - position;
     const float d2 = dot(to_light, to_light);
     const float r2 = r0.w * r0.w;
-    if (d2 >= r2) {
+    const float within = within_range(d2, r2, eased);
+    if (d2 >= r2 || within <= 0.0) {
         return float3(0, 0, 0);
     }
     to_light /= max(sqrt(d2), 1e-3);
-    float scale = 1.0 / max(max(d2, 1.0) / (r2 * (20.0 / 256.0)), 1.0);
+    float scale = within / max(max(d2, 1.0) / (r2 * (20.0 / 256.0)), 1.0);
     if (cone.y > -1.5) {
         scale *= saturate((dot(spot.xyz, -to_light) - cone.y) / max(cone.x - cone.y, 1e-4));
     }

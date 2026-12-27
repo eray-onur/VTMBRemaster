@@ -1,5 +1,5 @@
-// Skinned (animated) studio models. Per-draw shader data holds the model-space
-// ambient cube (6 float4), the fog (2), one 3x4 skinning matrix per bone (3
+// Skinned (animated) studio models. Per-draw shader data holds the ambient
+// cube (6 float4; cube_light), the fog (2), one 3x4 skinning matrix per bone (3
 // float4 rows each), then a material params row per mesh (8 float4: texture
 // transform u and v rows, colour and alpha, self-illumination tint, ...;
 // MaterialParams), then the optional blocks named in the push constants.
@@ -16,9 +16,9 @@ struct PushConstants {
     uint cloth_base;  // Element of cloth particle 0's position (float4 per particle); 0: no cloth.
     uint cloth_count; // Particles; their normals follow the positions.
     uint envmap_block; // Element of the eye (xyz), then the model-to-world rows (3); 0: none.
-    uint lights_block; // Element of the two local lights (8 float4; local_light in color.hlsli), then the
-                       // dynamic lights (4 x 4 float4, model space; dynamic_model_light), then the eye
-                       // in model space (1); 0: none.
+    uint lights_block; // Element of the local lights (kLocalLights x 4 float4; local_light in color.hlsli),
+                       // then the dynamic lights (4 x 4 float4, model space; dynamic_model_light), then
+                       // the eye in model space (1) and the wetness (1); 0: none.
     float4 overlay;    // kOverlay: with a 1, the colour drawn, whatever the material; with a 0, the
                        // material's own lit colour times it.
 };
@@ -27,6 +27,7 @@ struct PushConstants {
 [[vk::binding(0, 1)]] StructuredBuffer<float4> shader_data;
 
 static const uint kAlphaTest = 1;
+static const uint kPixelLight = 2;      // OpenBL's Model Lighting: lit at each pixel, the lights' ranges eased.
 static const uint kUnlit = 4;
 static const uint kSelfIllum = 8;
 static const uint kTranslucent = 16;
@@ -63,6 +64,13 @@ static const uint kHair = 16777216;    // With kWet: hair.
 static const float kIrisSize = 0.58;
 static const uint kFogStart = 6;
 static const uint kBoneBase = 8;
+// In the lights block: the local lights (the lighting's two; with OpenBL's
+// Model Lighting also those fading out as others take their place, each at
+// its weight: render::EasedLighting), the dynamic lights, the eye, the wetness.
+static const uint kLocalLights = 4;
+static const uint kDynamicRow = kLocalLights * 4;
+static const uint kEyeRow = kDynamicRow + 16;
+static const uint kWetRow = kEyeRow + 1;
 
 struct VSInput {
     [[vk::location(0)]] float3 position : POSITION;
@@ -89,25 +97,34 @@ struct VSOutput {
     [[vk::location(8)]] float2 detail_uv : TEXCOORD5;
 };
 
-// The model-space ambient cube's light for a unit normal.
+// The ambient cube's light for a unit model-space normal. The cube lies
+// along the axes its faces' fourth floats give over the model's (x in the
+// first three, y in the last three, z their cross product): the model's own,
+// or with OpenBL's Model Lighting the world's, so that the light stays where
+// it is as the model turns.
 float3 cube_light(float3 n) {
-    const float3 n2 = n * n;
-    return n2.x * shader_data[n.x >= 0 ? 0 : 1].rgb + n2.y * shader_data[n.y >= 0 ? 2 : 3].rgb +
-           n2.z * shader_data[n.z >= 0 ? 4 : 5].rgb;
+    const float3 x = float3(shader_data[0].w, shader_data[1].w, shader_data[2].w);
+    const float3 y = float3(shader_data[3].w, shader_data[4].w, shader_data[5].w);
+    const float3 a = float3(dot(x, n), dot(y, n), dot(cross(x, y), n));
+    const float3 a2 = a * a;
+    return a2.x * shader_data[a.x >= 0 ? 0 : 1].rgb + a2.y * shader_data[a.y >= 0 ? 2 : 3].rgb +
+           a2.z * shader_data[a.z >= 0 ? 4 : 5].rgb;
 }
 
-// The ambient cube and the local lights at a model-space point, unit normal.
-float3 model_light(float3 position, float3 n) {
+// The ambient cube and the local lights at a model-space point, unit normal;
+// `eased`: within_range's.
+float3 model_light(float3 position, float3 n, bool eased) {
     float3 light = cube_light(n);
     if (pc.lights_block != 0) {
         const uint b = pc.lights_block;
-        [unroll] for (uint i = 0; i < 2; ++i) {
+        [unroll] for (uint i = 0; i < kLocalLights; ++i) {
             light += local_light(shader_data[b + i * 4], shader_data[b + i * 4 + 1], shader_data[b + i * 4 + 2],
-                                 shader_data[b + i * 4 + 3], position, n);
+                                 shader_data[b + i * 4 + 3], position, n, eased);
         }
+        const uint dl = b + kDynamicRow;
         [unroll] for (uint d = 0; d < 4; ++d) {
-            light += dynamic_model_light(shader_data[b + 8 + d * 4], shader_data[b + 8 + d * 4 + 1],
-                                         shader_data[b + 8 + d * 4 + 2], shader_data[b + 8 + d * 4 + 3], position, n);
+            light += dynamic_model_light(shader_data[dl + d * 4], shader_data[dl + d * 4 + 1],
+                                         shader_data[dl + d * 4 + 2], shader_data[dl + d * 4 + 3], position, n, eased);
         }
     }
     return light;
@@ -135,7 +152,7 @@ static const float kEyeCatchRise = 0.35; // How far above the view it comes from
 static const float2 kEyeFade = float2(150.0, 400.0);
 
 float3 model_eye() {
-    return shader_data[pc.lights_block + 24].xyz;
+    return shader_data[pc.lights_block + kEyeRow].xyz;
 }
 
 // A local light's colour at a point before its angle to the surface, and
@@ -151,12 +168,10 @@ float3 local_radiance(float4 r0, float4 r1, float4 r2, float4 r3, float3 positio
     }
     to_light = r0.xyz - position;
     const float d2 = dot(to_light, to_light);
-    if (r0.w > 0.0 && d2 > r0.w) {
-        return float3(0, 0, 0);
-    }
+    const float within = r0.w > 0.0 ? within_range(d2, r0.w, (pc.flags & kPixelLight) != 0) : 1.0;
     to_light /= max(sqrt(d2), 1e-3);
     const float d = max(sqrt(d2), 1.0);
-    float scale = 1.0 / max(dot(r2.xyz, float3(1.0, d, d * d)), 1.0);
+    float scale = within / max(dot(r2.xyz, float3(1.0, d, d * d)), 1.0);
     if (r1.w > 2.5) {
         scale *= pow(saturate(dot(r3.xyz, -to_light) + r3.w), r2.w);
     }
@@ -197,11 +212,15 @@ float3 skin_light(float3 position, float3 n, float3 v, float amount, out float3 
     const uint b = pc.lights_block;
     const float3 scatter = kSkinScatter * amount;
     const float fresnel = schlick(0.04, n, v);
+    // (Written out: glslang has lost such calls in a loop.)
     skin_local(b, position, n, v, scatter, fresnel, diffuse, sheen);
     skin_local(b + 4, position, n, v, scatter, fresnel, diffuse, sheen);
+    skin_local(b + 8, position, n, v, scatter, fresnel, diffuse, sheen);
+    skin_local(b + 12, position, n, v, scatter, fresnel, diffuse, sheen);
+    const uint dl = b + kDynamicRow;
     [unroll] for (uint d = 0; d < 4; ++d) {
-        diffuse += dynamic_model_light(shader_data[b + 8 + d * 4], shader_data[b + 8 + d * 4 + 1],
-                                       shader_data[b + 8 + d * 4 + 2], shader_data[b + 8 + d * 4 + 3], position, n);
+        diffuse += dynamic_model_light(shader_data[dl + d * 4], shader_data[dl + d * 4 + 1], shader_data[dl + d * 4 + 2],
+                                       shader_data[dl + d * 4 + 3], position, n, (pc.flags & kPixelLight) != 0);
     }
     sheen += cube_light(reflect(-v, n)) * (fresnel * kSkinAround);
     return diffuse;
@@ -218,7 +237,9 @@ float3 eye_local(uint row, float3 position, float3 n, float3 v) {
 // What a wet eye gives back: the local lights' small highlights, a
 // catchlight, and its surroundings mirrored, more at its edge.
 float3 eye_shine(float3 position, float3 n, float3 v, float depth) {
-    float3 shine = eye_local(pc.lights_block, position, n, v) + eye_local(pc.lights_block + 4, position, n, v);
+    const uint b = pc.lights_block;
+    float3 shine = eye_local(b, position, n, v) + eye_local(b + 4, position, n, v) + eye_local(b + 8, position, n, v) +
+                   eye_local(b + 12, position, n, v);
     const float3 l = normalize(v + float3(0.0, 0.0, kEyeCatchRise));
     shine += cube_light(l) * (pow(saturate(dot(n, normalize(l + v))), kEyeGloss) * kEyeCatch);
     return shine * (1.0 - smoothstep(kEyeFade.x, kEyeFade.y, depth)) + cube_light(reflect(-v, n)) * (schlick(0.02, n, v) * kEyeAround);
@@ -257,8 +278,9 @@ float3 wet_local(uint row, float3 position, float3 n, float3 v, float gloss) {
 // What the water on a character gives back (film: sharpness, strength, surroundings).
 float3 wet_shine(float3 position, float3 n, float3 v, float3 film, float depth) {
     const float fresnel = schlick(0.02, n, v);
-    const float3 shine = (wet_local(pc.lights_block, position, n, v, film.x) +
-                          wet_local(pc.lights_block + 4, position, n, v, film.x)) *
+    const uint b = pc.lights_block;
+    const float3 shine = (wet_local(b, position, n, v, film.x) + wet_local(b + 4, position, n, v, film.x) +
+                          wet_local(b + 8, position, n, v, film.x) + wet_local(b + 12, position, n, v, film.x)) *
                          (film.y * (0.1 + fresnel));
     return shine * (1.0 - smoothstep(kWetFade.x, kWetFade.y, depth)) + cube_light(reflect(-v, n)) * (fresnel * film.z);
 }
@@ -323,7 +345,7 @@ VSOutput vs_main(VSInput input) {
     const float4 tv = shader_data[pc.params_row + 1];
     output.uv = float2(dot(tu.xyz, float3(input.uv, 1.0)), dot(tv.xyz, float3(input.uv, 1.0)));
     output.detail_uv = input.uv * shader_data[pc.params_row + 7].y;
-    output.light = model_light(position, normalize(normal));
+    output.light = model_light(position, normalize(normal), false);
     return output;
 }
 
@@ -419,7 +441,10 @@ float4 ps_colour(VSOutput input) {
     if (pc.flags & kBump) {
         bump = bumpmap.Sample(texture_sampler, input.uv);
         bumped = bumped_normal(bump.xyz * 2.0 - 1.0, input.model_normal, input.model_tangent);
-        light = model_light(input.model_position, bumped);
+    }
+    if (pc.flags & (kBump | kPixelLight)) {
+        light = model_light(input.model_position, (pc.flags & kBump) ? bumped : direction_of(input.model_normal),
+                            (pc.flags & kPixelLight) != 0);
     }
     // OpenBL's skin and eyes (docs/RENDERING.md#skin-and-eyes).
     float3 shine = float3(0, 0, 0);
@@ -442,7 +467,7 @@ float4 ps_colour(VSOutput input) {
     float3 albedo = to_linear(base.rgb);
     // OpenBL's wet characters (docs/RENDERING.md#wet-characters).
     if ((pc.flags & kWet) && !(pc.flags & kUnlit) && pc.lights_block != 0) {
-        const float4 w = shader_data[pc.lights_block + 25]; // Skin, cloth; top and height (model z).
+        const float4 w = shader_data[pc.lights_block + kWetRow]; // Skin, cloth; top and height (model z).
         const float down = w.w > 0.0 ? saturate((w.z - input.model_position.z) / w.w) : 0.0;
         const float skin_wet = wet_reach(w.x, down), cloth_wet = wet_reach(w.y, down);
         if (skin_wet + cloth_wet > 0.0) {

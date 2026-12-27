@@ -551,6 +551,7 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     s.wet_reflections = false;
     s.puddles = false;
     s.lamp_shadows = false;
+    s.model_lighting = false;
     s.skin_shading = false;
     s.wet_characters = false;
     s.smooth_lighting = false;
@@ -640,6 +641,9 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     // Lamp shadows (OpenBL's): on by default.
     CHECK(text.find("mat_lamp_shadows \"0\"") != std::string::npos);
     CHECK(game::Settings{}.lamp_shadows);
+    // Model lighting (OpenBL's): on by default.
+    CHECK(text.find("mat_model_lighting \"0\"") != std::string::npos);
+    CHECK(game::Settings{}.model_lighting);
     // Skin and eyes (OpenBL's): on by default.
     CHECK(text.find("mat_skin_shading \"0\"") != std::string::npos);
     CHECK(game::Settings{}.skin_shading);
@@ -706,7 +710,7 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
 }
 
 TEST_CASE("Options: Original look draws none of OpenBL's own visual options") {
-    // The Remaster page's boxes: 22 options, each once, each on by default.
+    // The Remaster page's boxes: 23 options, each once, each on by default.
     const game::Settings defaults;
     std::set<std::string> labels;
     for (const game::OwnVisualOption& option : game::kOwnVisualOptions) {
@@ -719,7 +723,7 @@ TEST_CASE("Options: Original look draws none of OpenBL's own visual options") {
         }
         CHECK(same == 1);
     }
-    CHECK(labels.size() == 22);
+    CHECK(labels.size() == 23);
     // Without it, the settings are drawn as they are.
     game::Settings s;
     s.bloom = false;

@@ -16,6 +16,7 @@
 #include "openbl/render/asset_source.hpp"
 #include "openbl/render/material_system.hpp"
 #include "openbl/render/model_lod.hpp"
+#include "openbl/render/eased_lighting.hpp"
 #include "openbl/render/prop_lighting.hpp"
 #include "openbl/render/shadow_receiver.hpp"
 #include "openbl/formats/draw_order.hpp"
@@ -99,6 +100,9 @@ struct CharacterDrawSettings {
     std::array<float, 3> eye{}; // Camera position, for environment maps.
     bool envmaps = true;
     bool bumpmaps = true; // Light and reflect $bumpmap materials about the bumped normal.
+    // OpenBL's Model Lighting: every lit material's light worked out at each
+    // pixel, not at each vertex (docs/RENDERING.md#model-lighting).
+    bool pixel_light = false;
     // OpenBL's: skin lit through its edge with a sheen, eyes catching the
     // light (docs/RENDERING.md#skin-and-eyes).
     bool skin = false;
@@ -231,6 +235,10 @@ public:
     // This frame's light styles (LightStyles::values): characters lit by
     // styled lights choose their lights again when one changes.
     void update_lighting(const std::array<float, LightStyles::kCount>& styles);
+    // OpenBL's Model Lighting (docs/RENDERING.md#model-lighting), before
+    // update(): each character's light is read along the world's axes, kept
+    // through its turns, and eased from one reading to the next.
+    void set_eased_lighting(bool on) { eased_lighting_ = on; }
     // OpenBL's wet characters (docs/RENDERING.md#wet-characters): each
     // character's wetness (render::Wetness) moved on to `time`. `rain`: how
     // hard rain falls on a point (the top of a head), 0..1, 0 under cover;
@@ -653,6 +661,15 @@ private:
         std::array<float, 16> map_transform{}; // Its pose in the map; transform adds the entity's motion.
         ModelLighting lighting;
         std::unique_ptr<StyledLighting> styled; // Set when styled lights reach it.
+        // What it is drawn lit by: `lighting`, eased from one reading to the
+        // next with OpenBL's Model Lighting and else as it is (show_lighting,
+        // update). With Model Lighting a reading's cubes lie along the
+        // world's axes, not the model's, so that a turn needs no new one:
+        // `lighting`'s (lit_world) and `shown`'s (shown_world).
+        EasedLighting shown;
+        bool lit_world = false;
+        bool shown_world = false;
+        std::optional<formats::Vec3> lit_point; // Where `lighting` was read.
         formats::Vec3 lit_at{};                 // Where (its feet) and facing what its lighting was sampled.
         float lit_yaw = 0.0f;
         // Playing a sequence of a choreographed scene's model, not its own:
@@ -853,6 +870,10 @@ private:
     void light_instance(Instance& inst, const formats::Vec3& origin, float yaw);
     // Its lighting sampled at `point` itself.
     void light_instance_at(Instance& inst, const formats::Vec3& point, float yaw);
+    // Its lighting as it is drawn by, at once.
+    static void show_lighting(Instance& inst);
+    bool eased_lighting_ = false; // set_eased_lighting's.
+    float eased_time_ = -1.0f;    // update()'s time when the lighting was last eased; below 0: never.
     // The middle of the box round its posed hitboxes (the first set's; its
     // bones' if it has none), in the world: where the original lights a
     // scene's actor (update).

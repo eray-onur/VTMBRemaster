@@ -177,6 +177,8 @@ void Bindings::run(std::string_view text, Settings* settings) {
                 s.puddles = on;
             } else if (w[0] == "mat_lamp_shadows") {
                 s.lamp_shadows = on;
+            } else if (w[0] == "mat_model_lighting") {
+                s.model_lighting = on;
             } else if (w[0] == "mat_skin_shading") {
                 s.skin_shading = on;
             } else if (w[0] == "mat_wet_characters") {
@@ -306,6 +308,7 @@ std::string config_text(const Bindings& bindings, const Settings& s) {
     cvar("mat_wet_reflections", s.wet_reflections ? "1" : "0");
     cvar("mat_puddles", s.puddles ? "1" : "0");
     cvar("mat_lamp_shadows", s.lamp_shadows ? "1" : "0");
+    cvar("mat_model_lighting", s.model_lighting ? "1" : "0");
     cvar("mat_skin_shading", s.skin_shading ? "1" : "0");
     cvar("mat_wet_characters", s.wet_characters ? "1" : "0");
     cvar("mat_smooth_lightmaps", s.smooth_lighting ? "1" : "0");
