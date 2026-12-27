@@ -377,6 +377,7 @@ void ScriptedSequences::drive(sim::World& world, NpcActions& actions, sim::Scrip
                                       from[1] + (mark[1] - from[1]) / across * step, from[2]}, npc.yaw());
                 }
             } else {
+                p.walk.pass.through_all = script.has(sim::script_flags::ThroughOthers);
                 arrived = npc_walk_to(world, actions, graph_, npc, p.walk, mark, activity, kReach, time, dt);
             }
             p.number = Shown::of(actions, id);

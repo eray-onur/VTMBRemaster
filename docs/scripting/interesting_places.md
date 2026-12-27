@@ -35,7 +35,7 @@ Read from `vampire.dll`: the entity `CAI_InterestingPlace` (its spawn `0x102d9c2
 ## Going there
 
 1. **The pick** (`SCHED_TROIKA_WALK_TO_INTERESTING_PLACE_SETUP`). Of the places that are enabled, hold fewer than `max_npcs`, share a group with the NPC and lie within 10,000 units, those of the best rating any has, the place it was last at left out; one of them at random. With none but the last, the last again. With none at all it stands 5 to 10 s and looks again.
-2. **The walk** (`..._WALK_TO_INTERESTING_PLACE`): `ACT_WALK` by the node graph to its spot. No way there: it stands 5 to 10 s and picks again (that place counted as its last).
+2. **The walk** (`..._WALK_TO_INTERESTING_PLACE`): `ACT_WALK` by the node graph to its spot. No way there: it stands 5 to 10 s and picks again (that place counted as its last). Held up for 3 s by someone standing in a narrow part of its way, it first takes another way that is not much longer, or goes through them (*OpenBL's*: [the walk](scripted_sequences.md#the-walk), "Held up for good").
 3. **The turn** (`TASK_FACE_INTEREST`): to the place's yaw, if `match_orientation`.
 4. **The stay** (`..._DO_INTEREST_ACTIVITY`): `OnNPCArrived` and `OnInterestingPlaceArrived` fire, and its time there, between `min_time` and `max_time`, runs from now.
    - A type with `Into_Activities` plays one first (sitting down, leaning back).

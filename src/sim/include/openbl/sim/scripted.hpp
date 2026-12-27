@@ -24,6 +24,9 @@ constexpr int NoInterrupt = 32;
 constexpr int OverrideState = 64;  // Takes an NPC whatever it is doing.
 constexpr int LoopPostIdle = 256;
 constexpr int Priority = 512;      // Cannot be put out of an NPC's queue.
+// Its NPC is stopped by no NPC nor by the player on its way to the mark
+// (PossessEntity, 0x101a7ce3 and 0x101a91f9, sets its flag NAV_IGNORE_NPC).
+constexpr int ThroughOthers = 0x1000;
 constexpr int MoveToBody = 0x2000; // Its end puts the NPC where the action took its body (Bip01).
 } // namespace script_flags
 

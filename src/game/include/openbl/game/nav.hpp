@@ -29,13 +29,25 @@ public:
     explicit NavGraph(formats::AinGraph graph, std::size_t hull = 0);
 
     // What an NPC found it could not walk, kept off its next ways: links
-    // between two nodes (by their places, in the order walked) and nodes it
-    // could not reach as a way's first.
+    // between two nodes (by their places, in the order walked), nodes it
+    // could not reach as a way's first, and spots where someone stood in
+    // its way: no part of a way comes into one (its walk to the first
+    // node, a link, its walk from the last node to the end).
     struct Avoid {
+        struct Spot {
+            formats::Vec3 at{};
+            float radius = 0;
+        };
         std::vector<std::pair<formats::Vec3, formats::Vec3>> links;
         std::vector<formats::Vec3> starts;
-        bool empty() const { return links.empty() && starts.empty(); }
+        std::vector<Spot> spots;
+        bool empty() const { return links.empty() && starts.empty() && spots.empty(); }
     };
+    // Whether the straight walk from `a` to `b` comes into one of `spots`:
+    // within its radius (across the floor, and within 64 units of its
+    // height) at a point past where it starts. One that starts inside a
+    // spot and leads out of it does not.
+    static bool into_spot(const std::vector<Avoid::Spot>& spots, const formats::Vec3& a, const formats::Vec3& b);
 
     // A way from `from` to `to` for NPC `id`: the nodes to walk through,
     // then `to`. From the node nearest `from` that it can walk to in a
@@ -131,8 +143,10 @@ public:
                                                  std::mt19937& rng) const;
 
   private:
+    // `spots`: not a node the walk to (or, `from_node`, from) comes into one of them by.
     std::optional<std::size_t> nearest(const sim::World& world, sim::EntityId id, const formats::Vec3& at,
-                                       const std::vector<formats::Vec3>* not_these = nullptr) const;
+                                       const std::vector<formats::Vec3>* not_these = nullptr,
+                                       const std::vector<Avoid::Spot>* spots = nullptr, bool from_node = false) const;
 
     using Links = std::vector<std::vector<std::pair<std::size_t, float>>>; // Per node: neighbour, length.
     // The links NPC `id` takes: a runner's, or the graph's hull's.

@@ -572,9 +572,21 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
             // the one whose ways stop at crossings (0x102a0bc0).
             const bool waited = v.walk.waiting;
             v.walk.crosswalks = rat || crosswalks_.empty() ? nullptr : &crosswalks_;
+            // Held up on its way (someone at a place in a narrow part of
+            // it), it gets on all the same: by another way, or through them.
+            v.walk.reroute = !rat;
+            const int rerouted = v.walk.reroutes, through = v.walk.throughs;
             const auto arrived = npc_walk_to(world, actions, graph, *e, v.walk, v.spot, "ACT_WALK", kReach, time, dt);
             if (v.walk.waiting != waited) {
                 log_.push_back(name_of(*e) + (waited ? " crosses" : " waits at a crossing"));
+            }
+            if (v.walk.reroutes != rerouted) {
+                log_.push_back(name_of(*e) + " goes another way to " + name_of(*place));
+            }
+            if (v.walk.throughs != through) {
+                const sim::Entity* by = world.entity(v.walk.pass.through);
+                log_.push_back(name_of(*e) + " goes through " + (by ? name_of(*by) : std::string("someone")) + " to " +
+                               name_of(*place));
             }
             if (!arrived) {
                 // No way there: it stands, and looks for another. (A rat's

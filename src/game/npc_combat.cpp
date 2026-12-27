@@ -1002,7 +1002,7 @@ std::optional<float> line_box(const formats::Vec3& from, const formats::Vec3& di
     return t0 <= t1 ? std::optional(t0) : std::nullopt;
 }
 
-void npc_step(sim::World& world, sim::Entity& e, float dx, float dy, bool aside) {
+void npc_step(sim::World& world, sim::Entity& e, float dx, float dy, bool aside, NpcPass* pass) {
     // Its class's hull (a rat's is small); the player never blocks a rat
     // (CNPC_VRat's slot 0x110, 0x103ad6d0, true for the player).
     const sim::NpcHull hull = sim::npc_hull(e);
@@ -1010,8 +1010,26 @@ void npc_step(sim::World& world, sim::Entity& e, float dx, float dy, bool aside)
     const sim::EntityId passes = player && sim::scurrying_class(e.classname()) ? player->id() : sim::kNoEntity;
     const formats::Vec3 p = e.position();
     const formats::Vec3 lifted{p[0], p[1], p[2] + 1.0f};
+    // No character stops one whose scripted sequence says so
+    // (`pass->through_all`: the original's NAV_IGNORE_NPC, which its slot
+    // 0x110, 0x1029afc0, answers to the move's trace filter with, for
+    // every NPC and the player), nor one whose walker goes through whoever
+    // held it up (`pass->through`, OpenBL's); the latter still stops
+    // before the player, where the player is the first in its way. (One
+    // that stands in another character is stopped by that one in no case:
+    // World::trace's sweep of a character's box leaves out a box it starts in.)
+    std::int32_t mask = kMask;
+    if (pass && pass->through_all) {
+        mask &= ~sim::contents::Monster;
+    } else if (pass && pass->through != sim::kNoEntity) {
+        const sim::Trace first = world.trace(lifted, {lifted[0] + dx, lifted[1] + dy, lifted[2]}, hull.mins, hull.maxs,
+                                             sim::contents::Monster, e.id(), pass->through);
+        if (!player || first.entity != static_cast<std::int32_t>(player->id())) {
+            mask &= ~sim::contents::Monster;
+        }
+    }
     sim::Trace t = world.trace(lifted, {lifted[0] + dx, lifted[1] + dy, lifted[2]}, hull.mins,
-                               hull.maxs, kMask, e.id(), passes);
+                               hull.maxs, mask, e.id(), passes);
     if (t.start_solid) {
         // In something (a door's leaf that swung against it, a wall it
         // touches): out of it by the nearest free spot, a few units off at
@@ -1020,7 +1038,7 @@ void npc_step(sim::World& world, sim::Entity& e, float dx, float dy, bool aside)
             for (int k = 0; k < 8; ++k) {
                 const float a = static_cast<float>(k) * 0.7853982f;
                 const formats::Vec3 spot{lifted[0] + std::cos(a) * r, lifted[1] + std::sin(a) * r, lifted[2]};
-                if (!world.trace(spot, spot, hull.mins, hull.maxs, kMask, e.id(), passes).start_solid) {
+                if (!world.trace(spot, spot, hull.mins, hull.maxs, mask, e.id(), passes).start_solid) {
                     e.place(world, {spot[0], spot[1], p[2]}, e.yaw());
                     return;
                 }
@@ -1042,30 +1060,78 @@ void npc_step(sim::World& world, sim::Entity& e, float dx, float dy, bool aside)
         // and the other way at the next, and an NPC shook from side to
         // side before a standing one for two seconds to get past it.)
         float along_x = 0, along_y = 0;
+        int way = 0;      // Along the side met: 1, to the right of its heading; -1, to the left.
+        bool slant = false; // Met at a slant: the other way along the side leads back.
         if (const float flat = std::hypot(t.normal[0], t.normal[1]); flat > 0.5f && t.entity >= 0) {
             if (const sim::Entity* other = world.entity(static_cast<sim::EntityId>(t.entity))) {
                 const formats::Vec3 o = other->position();
+                // The side's direction to the right of a heading into it.
                 const float tx = -t.normal[1] / flat, ty = t.normal[0] / flat;
-                // The way its heading leans; met square on, away from the other's middle.
-                const float lean = tx * dx + ty * dy, length = std::hypot(dx, dy);
-                const float way = std::abs(lean) > 0.05f * length ? lean : tx * (p[0] - o[0]) + ty * (p[1] - o[1]);
-                const float step = length * (way < 0 ? -1.0f : 1.0f);
-                along_x = tx * step;
-                along_y = ty * step;
+                const float length = std::max(std::hypot(dx, dy), 1e-6f);
+                // Which way along it. Met at a slant (its heading more
+                // than 30 degrees off square), the way the heading leans:
+                // it slides by. Met squarely, away from the other's middle,
+                // the short way round, which sends two that meet head-on
+                // to opposite sides; middle to middle, by its right. One
+                // whose walker keeps the choice (`pass`) holds to it while
+                // the same one is in its way, until its heading is 45
+                // degrees off square the other way; and it turns to the
+                // other side, the first not clear, once: with no room on
+                // either it stands before them (it went from wall to wall
+                // along them, for as long as they stood). (Until 2026-12-28 the
+                // lean decided from 3 degrees off square, with nothing
+                // kept: with the point it headed for close behind the
+                // other, the lean pulled it back before the other's middle
+                // and the middle sent it out again, at every other step,
+                // and two pedestrians who met on a pavement stood face to
+                // face for good.)
+                const float lean = (tx * dx + ty * dy) / length;
+                const float off = tx * (p[0] - o[0]) + ty * (p[1] - o[1]);
+                const int leans = lean < 0 ? -1 : 1;
+                slant = std::abs(lean) >= 0.7f;
+                const int kept = pass && pass->whom == other->id() ? pass->way : 0;
+                if (kept != 0) {
+                    way = slant ? leans : kept;
+                } else if (std::abs(lean) >= 0.5f) {
+                    way = leans;
+                } else {
+                    way = off < -1.0f ? -1 : 1;
+                }
+                along_x = tx * length;
+                along_y = ty * length;
+                if (pass) {
+                    if (pass->whom != other->id()) {
+                        pass->turned = 0;
+                    }
+                    pass->whom = other->id();
+                    pass->way = way;
+                    pass->met = true;
+                }
             }
         }
-        for (const float turn : {0.0f, 60.0f, -60.0f, 90.0f, -90.0f}) {
-            if (turn == 0.0f && along_x == 0.0f && along_y == 0.0f) {
+        // Along that side the way chosen, then (met squarely) the other
+        // way, a wall on the first; then turned off its heading. One that
+        // has turned to the other side already tries no more than the way
+        // it is on.
+        const bool settled = pass && way != 0 && pass->turned > 0;
+        for (const int go : {0, 1, 2, 3, 4, 5}) {
+            if ((go < 2 && way == 0) || (go == 1 && slant) || (go > 0 && settled)) {
                 continue;
             }
+            const float turn = go == 2 ? 60.0f : go == 3 ? -60.0f : go == 4 ? 90.0f : -90.0f;
             const float c = std::cos(turn / kDegrees), s = std::sin(turn / kDegrees);
-            const float ax = turn == 0.0f ? along_x : c * dx - s * dy, ay = turn == 0.0f ? along_y : s * dx + c * dy;
+            const float sign = static_cast<float>(go == 0 ? way : -way);
+            const float ax = go < 2 ? along_x * sign : c * dx - s * dy, ay = go < 2 ? along_y * sign : s * dx + c * dy;
             const sim::Trace aside = world.trace(lifted, {lifted[0] + ax, lifted[1] + ay, lifted[2]}, hull.mins,
-                                                 hull.maxs, kMask, e.id(), passes);
+                                                 hull.maxs, mask, e.id(), passes);
             if (!aside.start_solid && aside.fraction >= 1.0f) {
                 dx = ax;
                 dy = ay;
                 t = aside;
+                if (pass && go == 1) {
+                    pass->way = -way; // The side it goes by after all.
+                    ++pass->turned;
+                }
                 break;
             }
         }
@@ -1074,9 +1140,9 @@ void npc_step(sim::World& world, sim::Entity& e, float dx, float dy, bool aside)
     if (t.fraction < 1.0f) {
         // Up a step and on, if that gets further.
         const sim::Trace up = world.trace(lifted, {lifted[0], lifted[1], lifted[2] + kStepSize}, hull.mins,
-                                          hull.maxs, kMask, e.id(), passes);
+                                          hull.maxs, mask, e.id(), passes);
         const sim::Trace over = world.trace(up.end, {up.end[0] + dx, up.end[1] + dy, up.end[2]}, hull.mins,
-                                            hull.maxs, kMask, e.id(), passes);
+                                            hull.maxs, mask, e.id(), passes);
         // Only onto something it can stand on (or off a ledge). Against a
         // tapering pole the move a step up gets a hair further, and the
         // sweep down then stops at once on the pole's side: taken, the NPC
@@ -1087,7 +1153,7 @@ void npc_step(sim::World& world, sim::Entity& e, float dx, float dy, bool aside)
         bool lands = false;
         if (!over.start_solid && over.fraction > t.fraction) {
             const sim::Trace landing = world.trace(over.end, {over.end[0], over.end[1], over.end[2] - kStepSize - 1.0f - 8.0f},
-                                                   hull.mins, hull.maxs, kMask, e.id(), passes);
+                                                   hull.mins, hull.maxs, mask, e.id(), passes);
             lands = !landing.start_solid && (landing.fraction >= 1.0f || landing.normal[2] >= kFloorNormal);
         }
         if (lands) {
@@ -1097,7 +1163,7 @@ void npc_step(sim::World& world, sim::Entity& e, float dx, float dy, bool aside)
             const float into = dx * t.normal[0] + dy * t.normal[1];
             const float sx = dx - into * t.normal[0], sy = dy - into * t.normal[1];
             const sim::Trace slide = world.trace(t.end, {t.end[0] + sx * (1 - t.fraction), t.end[1] + sy * (1 - t.fraction), t.end[2]},
-                                                 hull.mins, hull.maxs, kMask, e.id(), passes);
+                                                 hull.mins, hull.maxs, mask, e.id(), passes);
             if (!slide.start_solid) {
                 to = slide.end;
             }
@@ -1108,7 +1174,7 @@ void npc_step(sim::World& world, sim::Entity& e, float dx, float dy, bool aside)
     // into the floor at every step, and a rat under a sewer's curving wall
     // could then find no way out at all); else the lift taken off.
     const sim::Trace down = world.trace(to, {to[0], to[1], to[2] - kStepSize - 1.0f - 8.0f}, hull.mins,
-                                        hull.maxs, kMask, e.id(), passes);
+                                        hull.maxs, mask, e.id(), passes);
     if (!down.start_solid && down.fraction < 1.0f) {
         e.place(world, down.end, e.yaw());
         return;

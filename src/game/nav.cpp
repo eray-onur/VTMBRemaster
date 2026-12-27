@@ -379,11 +379,34 @@ bool NavGraph::clear(const sim::World& world, const sim::NpcHull& hull, std::int
     return true;
 }
 
+bool NavGraph::into_spot(const std::vector<Avoid::Spot>& spots, const formats::Vec3& a, const formats::Vec3& b) {
+    const float dx = b[0] - a[0], dy = b[1] - a[1];
+    const float length2 = dx * dx + dy * dy;
+    for (const Avoid::Spot& s : spots) {
+        const float t =
+            length2 > 1e-6f ? std::clamp(((s.at[0] - a[0]) * dx + (s.at[1] - a[1]) * dy) / length2, 0.0f, 1.0f) : 0.0f;
+        if (t <= 0.0f) {
+            continue; // Nowhere nearer it than at its start.
+        }
+        const float x = a[0] + dx * t - s.at[0], y = a[1] + dy * t - s.at[1];
+        const float z = a[2] + (b[2] - a[2]) * t - s.at[2];
+        if (x * x + y * y < s.radius * s.radius && std::abs(z) < 64.0f) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::optional<std::size_t> NavGraph::nearest(const sim::World& world, sim::EntityId id, const formats::Vec3& at,
-                                             const std::vector<formats::Vec3>* not_these) const {
+                                             const std::vector<formats::Vec3>* not_these,
+                                             const std::vector<Avoid::Spot>* spots, bool from_node) const {
     std::vector<std::pair<float, std::size_t>> near;
     for (std::size_t i = 0; i < nodes_.size(); ++i) {
         if (not_these && std::find(not_these->begin(), not_these->end(), nodes_[i]) != not_these->end()) {
+            continue;
+        }
+        if (spots && !spots->empty() &&
+            (from_node ? into_spot(*spots, nodes_[i], at) : into_spot(*spots, at, nodes_[i]))) {
             continue;
         }
         if (const float d = distance(nodes_[i], at); d <= kNearest) {
@@ -489,8 +512,8 @@ std::optional<std::size_t> NavGraph::los_node(const sim::World& world, sim::Enti
 
 std::vector<formats::Vec3> NavGraph::path(const sim::World& world, sim::EntityId id, const formats::Vec3& from,
                                           const formats::Vec3& to, const Avoid* avoid) const {
-    const auto start = nearest(world, id, from, avoid ? &avoid->starts : nullptr);
-    const auto goal = nearest(world, id, to);
+    const auto start = nearest(world, id, from, avoid ? &avoid->starts : nullptr, avoid ? &avoid->spots : nullptr);
+    const auto goal = nearest(world, id, to, nullptr, avoid ? &avoid->spots : nullptr, true);
     if (!start || !goal) {
         return {};
     }
@@ -503,7 +526,7 @@ std::vector<formats::Vec3> NavGraph::path(const sim::World& world, sim::EntityId
                 return true;
             }
         }
-        return false;
+        return !avoid->spots.empty() && into_spot(avoid->spots, nodes_[a], nodes_[b]);
     };
     // A* over the links, by their lengths.
     const Links& links = links_for(world, id);

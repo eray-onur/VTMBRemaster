@@ -196,8 +196,9 @@ formats::Vec3 cover_stand(const sim::CoverHint& hint, const formats::Vec3& floor
 // stepping aside from someone in the way, up steps, sliding along walls,
 // down to the floor (NpcCombat's and NpcReactions' walking). Without
 // aside, it stops where it meets an NPC or the player (an attack's own
-// movement: Source's AutoMovement stops at whoever it meets).
-void npc_step(sim::World& world, sim::Entity& e, float dx, float dy, bool aside = true);
+// movement: Source's AutoMovement stops at whoever it meets). `pass`: the
+// side it goes round them by, kept by its walker from step to step.
+void npc_step(sim::World& world, sim::Entity& e, float dx, float dy, bool aside = true, NpcPass* pass = nullptr);
 
 // Where along `dir` (a unit vector) from `from`, within `length`, the
 // segment enters the box [lo, hi]; nothing if it misses (a projectile

@@ -16,6 +16,21 @@
 
 namespace openbl::game {
 
+// The side an NPC goes round someone in its way by, kept from one step to
+// the next (npc_step): choosing afresh at every step, it could change its
+// mind halfway and shuffle before them.
+struct NpcPass {
+    sim::EntityId whom = sim::kNoEntity; // Who was in its way.
+    int way = 0;      // 1: round them by its right; -1: by its left; 0: not chosen.
+    int turned = 0;   // How often it has turned to the other side, the first not clear.
+    bool met = false; // Set by a step that met someone.
+    // One character its steps are not stopped by (npc_walk_to: who held it
+    // up where no way leads round them), and whether none stops them (a
+    // scripted sequence with spawnflag 4096: the original's NAV_IGNORE_NPC).
+    sim::EntityId through = sim::kNoEntity;
+    bool through_all = false;
+};
+
 // One walker's way, kept between steps.
 struct NpcWalk {
     std::vector<formats::Vec3> path;
@@ -27,6 +42,31 @@ struct NpcWalk {
     std::optional<formats::Vec3> detour;
     float detour_until = 0;
     float blocked = 0; // Seconds it has not got on.
+    float still = 0;   // Seconds its steps have not moved it: it stands (npc_walk_to).
+    // How little of its way has been left to walk so far (to where it
+    // heads and on along its nodes), and of its way to the point it goes
+    // round by: getting on is leaving less (npc_walk_to); < 0: not measured.
+    float left = -1, detour_left = -1;
+    formats::Vec3 left_goal{}; // The goal `left` was measured to.
+    // The node it last came by (or left out), so that a way found again
+    // does not send it back there.
+    std::optional<formats::Vec3> passed;
+    // Whether, held up for good (someone standing in a narrow place), it
+    // gets on all the same before it gives up (npc_walk_to): by another
+    // way round by the graph, if one is no more than `round_about` longer
+    // (whatever its length, held up by the world), and else through
+    // whoever holds it up (`pass.through`, until it is clear of them or
+    // `through_until`). What it found no way past is kept off its ways
+    // until `avoid_until`, and until `no_straight_until` it goes by the
+    // graph though its goal is straight ahead.
+    bool reroute = false;
+    float round_about = 384.0f;
+    NavGraph::Avoid avoid;
+    float avoid_until = 0, no_straight_until = 0, through_until = 0;
+    int reroutes = 0; // How often it has taken another way so.
+    int throughs = 0; // How often it has gone through someone so.
+    NpcPass pass;         // Whom it goes round, and by which side.
+    float pass_until = 0; // When that is forgotten.
     // Its look along the way (npc_walk_to): when it is next taken, and
     // whether the goal was then straight ahead with nothing between.
     float next_look = 0;
