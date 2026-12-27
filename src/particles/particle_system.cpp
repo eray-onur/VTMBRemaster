@@ -44,6 +44,45 @@ float at0(const Curve& c, float fallback, float pick = 0.5f) {
     return c ? c->at(0.0f, 1.0f, pick) : fallback;
 }
 
+// Whether every key's time lies in the particle's `frames`. The original's
+// parser refuses a curve with one that does not, whole (engine.dll
+// 0x200c9736), and the property keeps its default: two shipped curves,
+// flameblur's and flametrailup2's `z_speed` with a key at frame 70 of 60, so
+// those flames do not rise.
+bool keys_fit(const formats::ParticleCurve& curve, float frames) {
+    for (const formats::ParticleKey& key : curve.keys) {
+        if (key.time) {
+            const float t = *key.time / frames;
+            if (t > 1.0f || t < -1.0f) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// Where a particle is in its curves: keys without times are spread over
+// `frames`, and a looping particle goes through them again and again.
+template <typename P>
+float curve_age(const P& p) {
+    return p.loop ? std::fmod(p.age, p.key_frames) : p.age;
+}
+
+// What a particle reads one of its curves with: a seed of the particle, the
+// property and, for a curve of several keys in a looping particle, the pass.
+// A curve of one key is drawn at birth and not again (the original keeps
+// those apart and starts a new pass past them, engine.dll 0x200ce415).
+template <typename P>
+formats::ParticleDraws draws(const P& p, const formats::ParticleCurve& curve, std::uint32_t property, bool angle) {
+    formats::ParticleDraws d;
+    const std::uint32_t pass =
+        p.loop && curve.keys.size() > 1 ? static_cast<std::uint32_t>(p.age / std::max(p.key_frames, 1e-6f)) : 0;
+    d.seed = static_cast<std::uint32_t>(p.id) * 0x9e3779b1u ^ (property + 1) * 0x85ebca6bu ^ (pass + 1) * 0xc2b2ae35u;
+    d.loops = p.loop;
+    d.angle = angle;
+    return d;
+}
+
 } // namespace
 
 std::string ParticleLibrary::path_of(std::string_view name) {
@@ -92,6 +131,12 @@ const Definition* ParticleLibrary::find(std::string_view name) {
     }
     def.fps = block.curve("fps");
     def.frames = block.curve("frames");
+    const float frames = std::max(at0(def.frames, std::max(at0(def.fps, 30.0f), 1.0f)), 1.0f);
+    for (Curve& curve : def.curves) {
+        if (curve && !keys_fit(*curve, frames)) {
+            curve.reset();
+        }
+    }
     def.min_frames = block.curve("min_frames");
     def.max_frames = block.curve("max_frames");
     def.loop = block.curve("loop");
@@ -107,6 +152,9 @@ const Definition* ParticleLibrary::find(std::string_view name) {
         SpawnDefinition spawn;
         for (std::size_t k = 0; k < kSpawnKeyNames.size(); ++k) {
             spawn.curves[k] = child.curve(kSpawnKeyNames[k]);
+            if (spawn.curves[k] && !keys_fit(*spawn.curves[k], frames)) {
+                spawn.curves[k].reset();
+            }
         }
         def.spawns.push_back(std::move(spawn));
     }
@@ -209,11 +257,6 @@ void ParticleSystem::move_to(const Vec3& origin) {
     }
 }
 
-float ParticleSystem::initial(const SpawnDefinition& spawn, SpawnKey key, float fallback) {
-    const Curve& c = spawn.curves[static_cast<std::size_t>(key)];
-    return c ? c->at(0.0f, 1.0f, std::uniform_real_distribution<float>(0.0f, 1.0f)(rng_)) : fallback;
-}
-
 float volume_rate(const std::array<Vec3, 2>& box) {
     const float volume = (box[1][0] - box[0][0]) * (box[1][1] - box[0][1]) * (box[1][2] - box[0][2]);
     return std::clamp(std::abs(volume) / (128.0f * 128.0f * 128.0f), 0.01f, 100.0f);
@@ -300,33 +343,40 @@ ParticleSystem::Particle* ParticleSystem::spawn(const Definition& def, const Par
     if (spawn && parent) {
         // Placement around the parent: offsets along the system's axes plus
         // world-up `elevation`, and a spherical position.
-        const Vec3 xyz = to_world({initial(*spawn, SpawnKey::X, 0), initial(*spawn, SpawnKey::Y, 0),
-                                   initial(*spawn, SpawnKey::Z, 0)});
-        p.offset = {xyz[0], xyz[1], xyz[2] + initial(*spawn, SpawnKey::Elevation, 0)};
-        p.radius = initial(*spawn, SpawnKey::Radius, 0);
-        p.theta = initial(*spawn, SpawnKey::Theta, 0);
-        p.phi = initial(*spawn, SpawnKey::Phi, 0);
+        // Each value is drawn for this child between the range's two ends
+        // as they are at the parent's age (engine.dll 0x200cdfe0 to
+        // 0x200ce09a). Until 2026-12-27 OpenBL read the placement at the
+        // parent's birth, so a `radius` of "0,0~50,0" never left 0, and
+        // gave every child of one parent the same share of the other ranges.
+        auto drawn = [&](SpawnKey key, float fallback) {
+            return spawn_value(*parent, *spawn, key, fallback, uniform(rng_));
+        };
+        const float x = drawn(SpawnKey::X, 0), y = drawn(SpawnKey::Y, 0), z = drawn(SpawnKey::Z, 0);
+        const Vec3 xyz = to_world({x, y, z});
+        p.offset = {xyz[0], xyz[1], xyz[2] + drawn(SpawnKey::Elevation, 0)};
+        p.radius = drawn(SpawnKey::Radius, 0);
+        p.theta = drawn(SpawnKey::Theta, 0);
+        p.phi = drawn(SpawnKey::Phi, 0);
         // The spawn block modulates its children (values at the parent's age).
         // What the parent itself was given does not reach them (engine.dll
         // 0x200cdfca): the placement scales the root's children only.
-        p.rgb_scale = {spawn_value(*parent, *spawn, SpawnKey::Red, 255) / 255,
-                       spawn_value(*parent, *spawn, SpawnKey::Green, 255) / 255,
-                       spawn_value(*parent, *spawn, SpawnKey::Blue, 255) / 255};
-        p.color_scale = spawn_value(*parent, *spawn, SpawnKey::Color, 255) / 255;
+        const float red = drawn(SpawnKey::Red, 255), green = drawn(SpawnKey::Green, 255);
+        p.rgb_scale = {red / 255, green / 255, drawn(SpawnKey::Blue, 255) / 255};
+        p.color_scale = drawn(SpawnKey::Color, 255) / 255;
         if (parent->parent_id == 0) {
             p.color_scale *= placement_.color_scale;
         }
-        p.mask_scale = spawn_value(*parent, *spawn, SpawnKey::Mask, 255) / 255;
-        p.size_scale = spawn_value(*parent, *spawn, SpawnKey::Size, 1);
+        p.mask_scale = drawn(SpawnKey::Mask, 255) / 255;
+        p.size_scale = drawn(SpawnKey::Size, 1);
         if (parent->parent_id == 0) {
             p.mask_scale *= placement_.mask_scale;
             p.size_scale *= placement_.size_scale;
         }
-        p.width_scale = spawn_value(*parent, *spawn, SpawnKey::Width, 1);
-        p.height_scale = spawn_value(*parent, *spawn, SpawnKey::Height, 1);
-        p.rotation_add = spawn_value(*parent, *spawn, SpawnKey::Rotation, 0);
+        p.width_scale = drawn(SpawnKey::Width, 1);
+        p.height_scale = drawn(SpawnKey::Height, 1);
+        p.rotation_add = drawn(SpawnKey::Rotation, 0);
         // `timescale` stretches the children's lifetimes (2: twice as long).
-        const float timescale = spawn_value(*parent, *spawn, SpawnKey::Timescale, 1);
+        const float timescale = drawn(SpawnKey::Timescale, 1);
         if (timescale > 0) {
             p.fps /= timescale;
         }
@@ -347,19 +397,28 @@ float ParticleSystem::value(const Particle& p, Key key, float fallback) const {
     if (!c) {
         return fallback;
     }
-    // Keys without times spread over `frames`; looping particles repeat them.
-    const float age = p.loop ? std::fmod(p.age, p.key_frames) : p.age;
-    return c->at(age, p.key_frames, p.pick);
+    return c->at(curve_age(p), p.key_frames, draws(p, *c, static_cast<std::uint32_t>(key), key == Key::Rotation));
 }
 
-float ParticleSystem::spawn_value(const Particle& parent, const SpawnDefinition& spawn, SpawnKey key,
-                                  float fallback) const {
+float ParticleSystem::spawn_value(const Particle& parent, const SpawnDefinition& spawn, SpawnKey key, float fallback,
+                                  float share) const {
     const Curve& c = spawn.curves[static_cast<std::size_t>(key)];
     if (!c) {
         return fallback;
     }
-    const float age = parent.loop ? std::fmod(parent.age, parent.key_frames) : parent.age;
-    return c->at(age, parent.key_frames, parent.pick);
+    // The spawn block's angles, by the original's table (engine.dll 0x201a84a8).
+    const bool angle = key == SpawnKey::Rotation || key == SpawnKey::Theta || key == SpawnKey::Phi;
+    return c->between(curve_age(parent), parent.key_frames, share, parent.loop, angle);
+}
+
+float ParticleSystem::spawn_rate(const Particle& parent, const SpawnDefinition& spawn, std::size_t index) const {
+    const Curve& c = spawn.curves[static_cast<std::size_t>(SpawnKey::Rate)];
+    if (!c) {
+        return 0.0f;
+    }
+    // A property number past the particle's own, one for each spawn block.
+    const std::uint32_t property = static_cast<std::uint32_t>(Key::Count) + static_cast<std::uint32_t>(index);
+    return c->at(curve_age(parent), parent.key_frames, draws(parent, *c, property, false));
 }
 
 // The way `theta` (azimuth from forward towards left) and `phi`
@@ -517,7 +576,7 @@ void ParticleSystem::step(float dt) {
             if (sd.curves[static_cast<std::size_t>(SpawnKey::Rate)]) {
                 const float scale =
                     particles_[i].parent_id == 0 ? placement_.rate_scale * placement_.volume_rate : 1.0f;
-                em.accumulator += std::max(spawn_value(particles_[i], sd, SpawnKey::Rate, 0), 0.0f) * scale * dt;
+                em.accumulator += std::max(spawn_rate(particles_[i], sd, e), 0.0f) * scale * dt;
                 const int whole = static_cast<int>(em.accumulator);
                 em.accumulator -= static_cast<float>(whole);
                 n += whole;

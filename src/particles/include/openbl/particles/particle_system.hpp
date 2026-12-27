@@ -255,7 +255,7 @@ private:
         // Set by the spawn block that emitted this particle.
         std::array<float, 3> rgb_scale{1, 1, 1};
         float color_scale = 1, mask_scale = 1, size_scale = 1, width_scale = 1, height_scale = 1, rotation_add = 0;
-        float pick = 0.5f;    // One random draw per particle for curve ranges.
+        float pick = 0.5f;    // The particle's draw for its `fps`.
         Vec3 anchor{};        // Spawn position (plus inherited parent motion).
         Vec3 offset{};        // Accumulated Cartesian motion.
         float radius = 0, theta = 0, phi = 0; // Spherical position around the anchor (degrees).
@@ -279,10 +279,15 @@ private:
     // Null if not spawned (the cap, or precipitation with no open sky).
     Particle* spawn(const Definition& def, const Particle* parent, const SpawnDefinition* spawn);
     float uniform(float lo, float hi) { return std::uniform_real_distribution<float>(lo, hi)(rng_); }
+    // A particle's own value now: each key of the curve has a draw of its
+    // own, as in the original (formats::ParticleDraws).
     float value(const Particle& p, Key key, float fallback) const;
-    // A spawn block's value at its parent's current age.
-    float spawn_value(const Particle& parent, const SpawnDefinition& spawn, SpawnKey key, float fallback) const;
-    float initial(const SpawnDefinition& spawn, SpawnKey key, float fallback);
+    // A spawn block's value for a child born at its parent's current age: the
+    // range's two ends as they are then, and `share` of what lies between.
+    float spawn_value(const Particle& parent, const SpawnDefinition& spawn, SpawnKey key, float fallback,
+                      float share) const;
+    // A spawn block's `rate` now, drawn key by key as a particle's own values are.
+    float spawn_rate(const Particle& parent, const SpawnDefinition& spawn, std::size_t index) const;
     Vec3 to_world(const Vec3& system) const; // System axes to world.
     static Vec3 spherical(const Particle& p); // Its theta and phi's direction, in world space.
     Vec3 along_segments(float distance) const; // The point that far along the placement's segments.

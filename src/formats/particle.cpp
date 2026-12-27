@@ -1,6 +1,8 @@
 #include "openbl/formats/particle.hpp"
 
+#include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstdlib>
 
 namespace openbl::formats {
@@ -92,31 +94,109 @@ std::optional<ParticleCurve> parse_particle_curve(std::string_view text) {
     }
 }
 
-float ParticleCurve::at(float frame, float lifetime, float pick) const {
+float ParticleDraws::draw(std::size_t key) const {
+    if (pick) {
+        return *pick;
+    }
+    // An integer hash of the seed and the key.
+    std::uint32_t x = seed ^ (static_cast<std::uint32_t>(key) * 0x9e3779b9u + 0x7f4a7c15u);
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return static_cast<float>(x >> 8) * (1.0f / 16777216.0f);
+}
+
+float ParticleCurve::at(float frame, float lifetime, const ParticleDraws& draws) const {
     if (keys.empty()) {
         return 0.0f;
     }
-    auto value = [&](const ParticleKey& k) { return k.min + (k.max - k.min) * pick; };
-    if (keys.size() == 1) {
-        return value(keys.front());
+    const std::size_t stored = keys.size();
+    // Key `i`'s value; the key past the stored ones is the first again.
+    auto value = [&](std::size_t i) {
+        const ParticleKey& k = keys[i < stored ? i : 0];
+        return k.min + (k.max - k.min) * draws.draw(i);
+    };
+    if (stored == 1) {
+        return value(0);
     }
-    // Key times: explicit, or spread evenly over the lifetime.
-    const float step = keys.size() > 1 ? lifetime / static_cast<float>(keys.size() - 1) : 0.0f;
-    auto time = [&](std::size_t i) { return keys[i].time.value_or(step * static_cast<float>(i)); };
-    if (frame <= time(0)) {
-        return value(keys.front());
-    }
-    for (std::size_t i = 0; i + 1 < keys.size(); ++i) {
-        const float t0 = time(i), t1 = time(i + 1);
-        if (frame < t1) {
-            if (keys[i].hold || t1 <= t0) {
-                return value(keys[i]);
-            }
-            const float u = (frame - t0) / (t1 - t0);
-            return value(keys[i]) + (value(keys[i + 1]) - value(keys[i])) * u;
+    const float span = lifetime > 0.0f ? lifetime : 1.0f;
+    // A key's own time as a share of the span.
+    auto given = [&](std::size_t i) -> std::optional<float> {
+        if (i >= stored) {
+            return 1.0f;
         }
+        if (!keys[i].time) {
+            return std::nullopt;
+        }
+        const float t = *keys[i].time / span;
+        return std::clamp(t < 0.0f ? t + 1.0f : t, 0.0f, 1.0f);
+    };
+    const std::size_t count = stored + (draws.loops && given(stored - 1) != 1.0f ? 1 : 0);
+    const float now = std::max(frame / span, 0.0f);
+    // Where a blend to `target` starts from and how far it goes.
+    struct Turn {
+        float from, by;
+    };
+    auto turn = [&](float from, float target) {
+        if (!draws.angle) {
+            return Turn{from, target - from};
+        }
+        const float whole = from - 360.0f * std::floor(from / 360.0f);
+        const float by = target - whole + 180.0f;
+        return Turn{whole, by - 360.0f * std::floor(by / 360.0f) - 180.0f};
+    };
+    float current = value(0); // The first key, at the start.
+    float before = 0.0f;      // The time of the key before.
+    for (std::size_t i = 1; i < count;) {
+        // The next key with a time of its own; the last has the end.
+        std::size_t next = i;
+        std::optional<float> own = given(next);
+        while (!own && next + 1 < count) {
+            own = given(++next);
+        }
+        const float to = std::max(own.value_or(1.0f), before);
+        const float from = before;
+        const float step = (to - from) / static_cast<float>(next - i + 1);
+        for (std::size_t k = i; k <= next; ++k) {
+            const float time = k == next ? to : from + step * static_cast<float>(k - i + 1);
+            const bool stepped = k < stored && keys[k].hold;
+            if (now < time) {
+                if (stepped) {
+                    return current;
+                }
+                const Turn t = turn(current, value(k));
+                return t.from + t.by * (now - before) / (time - before);
+            }
+            if (stepped || time <= before) {
+                current = value(k);
+            } else {
+                const Turn t = turn(current, value(k));
+                current = t.from + t.by;
+            }
+            before = time;
+        }
+        i = next + 1;
     }
-    return value(keys.back());
+    return current;
+}
+
+float ParticleCurve::at(float frame, float lifetime, float pick) const {
+    ParticleDraws draws;
+    draws.pick = pick;
+    return at(frame, lifetime, draws);
+}
+
+float ParticleCurve::between(float frame, float lifetime, float share, bool loops, bool angle) const {
+    ParticleDraws draws;
+    draws.loops = loops;
+    draws.angle = angle;
+    draws.pick = 0.0f;
+    const float low = at(frame, lifetime, draws);
+    draws.pick = 1.0f;
+    const float high = at(frame, lifetime, draws);
+    return low + (high - low) * share;
 }
 
 std::string_view ParticleBlock::text(std::string_view key) const {

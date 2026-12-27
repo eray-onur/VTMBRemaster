@@ -33,16 +33,22 @@ Numeric values are **keyframe curves**: comma-separated keys, each written as
 
 - `n`, a number, or `min~max`, a random range;
 - optionally followed by `(t)`, the key's time in frames;
-- optionally followed by `!`, hold: step to the next key instead of blending.
+- optionally followed by `!`: the value steps to this key at its time, where it would blend toward it from the key before.
 
 Examples: `"0,200(10),0(60)"`, `"0~360"`, `"-4,-4,4"`, `"255!,0!,255!,0!"`, `"40,0(15)!"`. One shipped value ends with a stray comma. Two are typos, both reported as diagnostics: `smoke2` `"Rotation" "0,~180~180,360"` and `d_potence_1bp_bodyglow2-normal` `"refract" "0,~1,0"`.
 
-`ParticleCurve::at` evaluates a curve:
+How a curve is read, from `engine.dll` (the parser `0x200c9460`, the definition's loader that calls it for each property at `0x200c8e80` and `0x200c9050`, the stepper `0x200ce380`, a child's birth `0x200cde50`); read in the code, not seen running:
 
-- **Key times:** keys without `(t)` are spread evenly over the particle's lifetime.
-- **Ranges:** one random draw per particle chooses within every range, so a particle's curve stays coherent.
+- **Key times** are shares of the particle's `frames`. The first key is at the start, and the last, without a time, at the end. `(t)` is t over the frames, and a t under 0 counts back from the end (`0x200c959e`). The keys between two that have times lie evenly between them (`0x200c9850`): in `"0,155(5),155,0"` over 45 frames the keys are at 0, 5, 25 and 45. A curve with a time past the frames is refused whole (`0x200c9736`) and its property keeps its default: two shipped curves, `flameblur`'s and `flametrailup2`'s `z_speed`, with a key at frame 70 of 60, so those flames do not rise.
+- **Blending.** The value goes in a straight line from one key's to the next's between their two times. A key with `!` is stepped to at its own time, the value keeping the key before's until then (`0x200c994c`): Blood Healing's ring, `size` `"0,15~30(20)!,0(25)"`, is nothing for 20 frames, comes whole and shrinks away in 5; its second ring's `"0,0(20)!,15~30(25)"` uses the stepped key to keep the growth from starting before frame 20. The key after a stepped one blends from it.
+- **Ranges.** A key's value is drawn inside its range as the particle comes to the key (`RandomFloat` at `0x200ce5f2`): every key has its own draw, and so has every property. A curve of several ranged keys therefore wanders: the stars of the 3D skyboxes (`StaryNight_Stars`: `color` `"255~100"` fifteen times, over a loop of 30 frames) go to a new brightness between 100 and 255 fifteen times a second, each on its own, which is their twinkle. 1,133 of the 3,742 shipped curves of several keys have a range, in 539 of the 1,594 files.
+- **Looping particles** (`loop`). A curve of several keys that does not end at the end gets its first key again there, drawn anew (`0x200c97ed`), and each pass goes through the keys again from the first with new draws. A curve of one key is drawn at birth and kept through the passes: the loader keeps those apart (`0x200c9160`) and a new pass starts past them (`0x200ce415`).
+- **Angles.** `rotation`, and a spawn block's `theta` and `phi`, blend the shorter way round (the flag in the property tables `0x201a83d0` and `0x201a84a8`, the arithmetic at `0x200ce66c`): `"350,10"` goes on through 360, and `"0,360"` or `"0,1000"` do not spin a sprite: the first turns nothing, the second goes 80 degrees back. 69 shipped curves have a step of more than half a turn between two keys.
+- **A spawn block's values** (where its children start, and the scales and `timescale` it gives them) are ranges whose two ends blend each on its own over the parent's life; each child takes a draw between the ends as they are when it is born (`0x200cdfe0` to `0x200ce09a`). `rate` is drawn key by key as a particle's own values are. `burst` adds its draw at each of its keys' times (`0x200ce8c6`); no shipped burst has several keys.
 
-This reading fits every value in the release, but the timing rules are inferred from the data. They still need confirming against the original (see below).
+OpenBL: `formats::ParticleCurve::at` with `formats::ParticleDraws`, `ParticleCurve::between` for a spawn block's ranges, `particles::ParticleSystem::value`, `spawn_value` and `spawn_rate`. *OpenBL's:* no value is kept from frame to frame. A key's draw is worked out from the particle, the property, the pass and the key, so a particle reads the same value again within a frame and the sequence does not depend on the frame rate; the original's draws come from the engine's one random stream. A time past the frames aside, a curve the original's parser would refuse (a time on the first key, times out of order) is read as written. Tests: `tests/test_particle.cpp`, `tests/test_particle_system.cpp`.
+
+Until 2026-12-28 OpenBL read curves by rules inferred from the data: one draw a particle chose within every range of every property (so a star kept its brightness, and the larger a star the dimmer it was), a `!` key kept its own value until the next key's time, keys without times were spread over the whole life whatever times stood between them, a looping particle's curve jumped back to its first key, angles blended the long way, a spawn block's placement was read at the parent's birth and its other ranges with one draw for all of a parent's children.
 
 ## Properties
 
@@ -76,4 +82,4 @@ OpenBL: `particles::Definition::collide_vdecals`, `particles::decal_range` (*inf
 ## Still open
 
 - **Simulation and rendering** in OpenBL: done, see [PARTICLES.md](../PARTICLES.md).
-- **Confirming the semantics** against captures from the original: lifetime and key timing, units of the speeds, the spherical axes, blending (additive or alpha), and sorting.
+- **Confirming the semantics** against captures from the original: units of the speeds, blending (additive or alpha), and sorting. The curves' timing and draws are read from the code ([above](#values)) and not seen running.

@@ -1470,7 +1470,14 @@ public:
                   << " following the viewer, " << particles_->stats().missing_definitions << " with a missing definition)\n";
         if (auto sky = bsp_.entities.at(0).find("skyname"); sky != bsp_.entities.at(0).end()) {
             try {
-                sky_ = std::make_unique<render::SkyRenderer>(device, *materials_, sky->second);
+                sky_ = std::make_unique<render::SkyRenderer>(device, *materials_, sky->second, true);
+                if (const auto& repair = sky_->repair(); repair.made) {
+                    std::cout << "sky: " << sky->second << ", " << repair.size << " texels a side, repaired in "
+                              << static_cast<int>(repair.seconds * 1000.0 + 0.5) << " ms (a channel moved by "
+                              << repair.mean_move << " levels on average, " << repair.max_move << " at most)\n";
+                } else {
+                    std::cout << "sky: " << sky->second << ", not repaired\n";
+                }
             } catch (const std::exception& e) {
                 std::cerr << "sky: " << e.what() << "\n";
             }
@@ -5158,8 +5165,14 @@ private:
             const std::size_t leaf = bsp_.leaf_at({from.x, from.y, from.z});
             sky_seen = leaf < sky_leaves_.size() && sky_leaves_[leaf];
         }
+        // Lightning (enhanced rain's, OpenBL's). With the sky's repaired
+        // pictures the sky's own draw takes it, each place by its brightness,
+        // and what is drawn on the sky after it stands dark against it.
+        const bool sky_lights_itself = sky_ && sky_seen && sky_->lights_itself(record_.smooth_gradients);
         if (sky_ && sky_seen) {
-            sky_->draw(cmd, to_array(projection * glm::mat4(glm::mat3(view))));
+            // OpenBL's, with Smooth Gradients: the sky's repaired pictures.
+            sky_->draw(cmd, to_array(projection * glm::mat4(glm::mat3(view))), record_.smooth_gradients,
+                       sky_lights_itself ? v.flash : 0.0f);
         }
         render::PropDrawSettings prop_settings{settings_.light_scale, settings_.fullbright, &materials_->params()};
         prop_settings.pixel_light = record_.model_lighting;
@@ -5213,9 +5226,9 @@ private:
             settings_.skybox = false;
             prop_settings.skybox = false;
         }
-        // Lightning (enhanced rain's, OpenBL's): the sky as drawn so far
-        // lit up; what is drawn on it from here on covers it.
-        if (v.flash > 0.0f && sky_seen) {
+        // Without them: the sky as drawn so far lit up evenly; what is
+        // drawn on it from here on covers it.
+        if (v.flash > 0.0f && sky_seen && !sky_lights_itself) {
             rain_renderer().draw_flash(cmd, v.flash);
         }
         const render::Fog fog = v.fog.value_or(record_.world_fog);

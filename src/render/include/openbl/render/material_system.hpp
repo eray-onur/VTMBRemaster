@@ -194,6 +194,17 @@ public:
     const RenderMaterial& material(std::string_view name);
     // `path` is a texture game path without extension, e.g. materials/brick/wall. Null if missing.
     const rhi::Texture* texture(const std::string& path);
+    // The largest picture of a material's $basetexture read again from its
+    // file, for work on its texels (the sky's repair): its colours as
+    // floats, three a texel in levels of 255, rows from the top
+    // (formats::decode_to_rgb_float). Nullopt if the material or the texture
+    // is missing or cannot be decoded. `name` as material() takes it.
+    struct Pixels {
+        std::uint32_t width = 0, height = 0;
+        bool compressed = false; // Stored block-compressed (DXT).
+        std::vector<float> rgb;
+    };
+    std::optional<Pixels> base_pixels(std::string_view name) const;
     // OpenBL's own material, made here rather than read from the game
     // (lasting blood's pools, docs/RENDERING.md#lasting-blood): kept under
     // `name` (as material() takes it), its base texture `width` x `height`

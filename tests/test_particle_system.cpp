@@ -68,6 +68,107 @@ TEST_CASE("Particle emission by rate and burst") {
     CHECK(n <= 32);
 }
 
+TEST_CASE("A looping particle's ranged keys are drawn one by one: the stars twinkle, each on its own") {
+    // The 3D skyboxes' stars as shipped (particles/starynight_stars.txt).
+    auto lib = library({
+        {"particles/emitter.txt", R"(Particle { loop "0" spawn { particle "star" burst "40" radius "1000" theta "0~360" phi "100~180" } })"},
+        {"particles/star.txt",
+         R"(Particle { loop "1" frames "30" fps "30" sprite "Ember" size "2~4" red "255" green "255" blue "255"
+            color "255~100,255~100,255~100,255~100,255~100,255~100,255~100,255~100,255~100,255~100,255~100,255~100,255~100,255~100,255~100" mask "0" })"},
+    });
+    ParticleSystem s(lib, "Emitter", {0, 0, 0});
+    REQUIRE(s.valid());
+    s.advance(1.0f / 60.0f);
+    auto before = quads(s);
+    REQUIRE(before.size() == 40);
+    // Each star's size is its own and stays; its brightness moves.
+    std::size_t moved = 0, sizes = 0;
+    float least = 1.0f, most = 0.0f;
+    for (int step = 0; step < 240; ++step) {
+        s.advance(1.0f / 60.0f);
+        const auto now = quads(s);
+        REQUIRE(now.size() == 40);
+        for (std::size_t i = 0; i < now.size(); ++i) {
+            CHECK(now[i].width == before[i].width);
+            CHECK(now[i].color[0] >= 99.0f / 255.0f);
+            CHECK(now[i].color[0] <= 1.0f);
+            moved += now[i].color[0] != before[i].color[0];
+            least = std::min(least, now[i].color[0]);
+            most = std::max(most, now[i].color[0]);
+        }
+        before = now;
+    }
+    CHECK(moved > 240 * 40 * 9 / 10);
+    CHECK(least < 120.0f / 255.0f);
+    CHECK(most > 235.0f / 255.0f);
+    // A star's size does not go by its brightness: both were one draw until 2026-12-27.
+    double size_sum = 0.0, light_sum = 0.0, both = 0.0;
+    for (const ParticleQuad& q : before) {
+        size_sum += q.width;
+        light_sum += q.color[0];
+        sizes += q.width != before[0].width;
+    }
+    CHECK(sizes > 30);
+    for (const ParticleQuad& q : before) {
+        both += (q.width - size_sum / 40.0) * (q.color[0] - light_sum / 40.0);
+    }
+    // Sizes span 2 and brightnesses 155 levels of 255: one draw for both
+    // gave -2 * 0.61 / 12, about -0.1.
+    CHECK(std::abs(both / 40.0) < 0.05);
+}
+
+TEST_CASE("A spawn block's range is read at its parent's age, each child's draw its own") {
+    auto lib = library({
+        {"particles/emitter.txt",
+         R"x(Particle { frames "60" spawn { particle "drop" rate "600" radius "0,0~50(30),0" size "1~3" } })x"},
+        {"particles/drop.txt", R"(Particle { frames "600" sprite "furball" })"},
+    });
+    ParticleSystem s(lib, "Emitter", {0, 0, 0});
+    REQUIRE(s.valid());
+    // The first tenth of a second: the radius has hardly opened.
+    s.advance(0.1f);
+    float far = 0.0f;
+    for (const ParticleQuad& q : quads(s)) {
+        far = std::max(far, std::hypot(q.position[0], q.position[1], q.position[2]));
+    }
+    CHECK(far < 6.0f);
+    // By a second it has been to 50 and back.
+    for (int i = 0; i < 9; ++i) {
+        s.advance(0.1f);
+    }
+    far = 0.0f;
+    float small = 1e9f, large = 0.0f;
+    for (const ParticleQuad& q : quads(s)) {
+        far = std::max(far, std::hypot(q.position[0], q.position[1], q.position[2]));
+        small = std::min(small, q.width);
+        large = std::max(large, q.width);
+    }
+    CHECK(far > 40.0f);
+    CHECK(far <= 50.01f);
+    // The children's sizes differ: one parent's children shared a draw before.
+    CHECK(small < 1.3f);
+    CHECK(large > 2.7f);
+}
+
+TEST_CASE("A curve with a key past the particle's frames is refused whole") {
+    // flameblur's z_speed as shipped, a key at frame 70 of 60: the original's
+    // parser drops the curve, and the flame stays where it is.
+    auto lib = library({
+        {"particles/emitter.txt", R"(Particle { loop "1" spawn { particle "late" burst "1" } spawn { particle "fits" burst "1" x "50" } })"},
+        {"particles/late.txt", R"x(Particle { frames "60" sprite "furball" z_speed "0(0),30(70)" })x"},
+        {"particles/fits.txt", R"x(Particle { frames "60" sprite "furball" z_speed "0(0),30(60)" })x"},
+    });
+    ParticleSystem s(lib, "Emitter", {0, 0, 0});
+    REQUIRE(s.valid());
+    s.advance(1.0f);
+    const auto q = quads(s);
+    REQUIRE(q.size() == 2);
+    const ParticleQuad& late = q[0].position[0] < 25.0f ? q[0] : q[1];
+    const ParticleQuad& fits = q[0].position[0] < 25.0f ? q[1] : q[0];
+    CHECK(late.position[2] == 0.0f);
+    CHECK(fits.position[2] > 3.0f);
+}
+
 TEST_CASE("Particle colours over 255: clamped once the tint and the strength are multiplied") {
     auto lib = library({
         {"particles/emitter.txt", R"(Particle { loop "1" spawn { particle "glow" burst "1" } })"},

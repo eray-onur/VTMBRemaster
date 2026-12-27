@@ -193,6 +193,64 @@ bool can_decode_to_rgba8(VtfFormat format) {
     }
 }
 
+std::vector<float> decode_to_rgb_float(VtfFormat format, std::span<const std::byte> data, std::uint32_t width,
+                                       std::uint32_t height) {
+    const std::size_t pixels = static_cast<std::size_t>(width) * height;
+    std::vector<float> out(pixels * 3);
+    if (!can_decode_to_rgba8(format) || !vtf_format_is_compressed(format)) {
+        const std::vector<std::uint8_t> bytes = decode_to_rgba8(format, data, width, height);
+        for (std::size_t i = 0; i < pixels; ++i) {
+            for (std::size_t c = 0; c < 3; ++c) {
+                out[i * 3 + c] = static_cast<float>(bytes[i * 4 + c]);
+            }
+        }
+        return out;
+    }
+    if (data.size() < vtf_image_size(format, width, height)) {
+        throw FormatError("image data too short for " + std::to_string(width) + "x" + std::to_string(height) + " " +
+                          std::string(vtf_format_name(format)));
+    }
+    const bool dxt1 = format == VtfFormat::DXT1 || format == VtfFormat::DXT1_OneBitAlpha;
+    const std::uint32_t bx = (width + 3) / 4;
+    const std::uint32_t by = (height + 3) / 4;
+    const std::size_t block_size = dxt1 ? 8 : 16;
+    for (std::uint32_t y = 0; y < by; ++y) {
+        for (std::uint32_t x = 0; x < bx; ++x) {
+            const std::byte* block =
+                data.data() + (static_cast<std::size_t>(y) * bx + x) * block_size + (dxt1 ? 0 : 8);
+            const std::uint16_t c0 = load_u16(block);
+            const std::uint16_t c1 = load_u16(block + 2);
+            // The two ends as whole levels, their bits repeated, which is
+            // what a GPU's decoder makes of them too.
+            const Rgba ends[2] = {from_565(c0), from_565(c1)};
+            float palette[4][3];
+            for (std::size_t c = 0; c < 3; ++c) {
+                const auto a = static_cast<float>(ends[0][c]), b = static_cast<float>(ends[1][c]);
+                palette[0][c] = a;
+                palette[1][c] = b;
+                if (c0 > c1 || !dxt1) {
+                    palette[2][c] = (2.0f * a + b) / 3.0f;
+                    palette[3][c] = (a + 2.0f * b) / 3.0f;
+                } else {
+                    palette[2][c] = (a + b) * 0.5f;
+                    palette[3][c] = 0.0f;
+                }
+            }
+            const std::uint32_t indices = load_u32(block + 4);
+            for (std::uint32_t py = 0; py < 4 && y * 4 + py < height; ++py) {
+                for (std::uint32_t qx = 0; qx < 4 && x * 4 + qx < width; ++qx) {
+                    const float* p = palette[(indices >> (2 * (py * 4 + qx))) & 3];
+                    float* to = out.data() + ((static_cast<std::size_t>(y) * 4 + py) * width + x * 4 + qx) * 3;
+                    to[0] = p[0];
+                    to[1] = p[1];
+                    to[2] = p[2];
+                }
+            }
+        }
+    }
+    return out;
+}
+
 std::vector<std::uint8_t> decode_to_rgba8(VtfFormat format, std::span<const std::byte> data, std::uint32_t width,
                                           std::uint32_t height) {
     if (!can_decode_to_rgba8(format)) {

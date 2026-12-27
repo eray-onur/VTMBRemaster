@@ -212,6 +212,38 @@ const rhi::Texture* MaterialSystem::nearest_cubemap(const std::array<float, 3>& 
     return t && t->desc().cube ? t : nullptr;
 }
 
+std::optional<MaterialSystem::Pixels> MaterialSystem::base_pixels(std::string_view name) const {
+    const std::string key = formats::normalize_game_path(name);
+    try {
+        const auto mat = read_material(assets_, "materials/" + key + ".vmt");
+        if (!mat) {
+            return std::nullopt;
+        }
+        const auto path = mat->texture_path("$basetexture");
+        if (!path) {
+            return std::nullopt;
+        }
+        const auto vtf = load_vtf(assets_, *path);
+        if (!vtf) {
+            return std::nullopt;
+        }
+        const formats::VtfFormat format = vtf->header().format;
+        const std::uint32_t mip = vtf->largest_available_mip();
+        if (!vtf->has_mip(mip) || !formats::can_decode_to_rgba8(format)) {
+            return std::nullopt;
+        }
+        Pixels out;
+        out.width = vtf->mip_width(mip);
+        out.height = vtf->mip_height(mip);
+        out.compressed = formats::vtf_format_is_compressed(format);
+        out.rgb = formats::decode_to_rgb_float(format, vtf->image(mip, 0, 0), out.width, out.height);
+        return out;
+    } catch (const formats::FormatError& e) {
+        std::fprintf(stderr, "material %s: %s\n", key.c_str(), e.what());
+    }
+    return std::nullopt;
+}
+
 std::optional<formats::VtfTexture> MaterialSystem::read_vtf(const std::string& path) {
     if (auto it = prefetched_textures_.find(path); it != prefetched_textures_.end()) {
         auto vtf = std::move(it->second);

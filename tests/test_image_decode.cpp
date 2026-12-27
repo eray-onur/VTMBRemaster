@@ -71,6 +71,30 @@ TEST_CASE("Uncompressed formats") {
     CHECK(decode_to_rgba8(VtfFormat::UVWQ8888, raw({0, 255, 127, 128}), 1, 1) == Px{128, 127, 255, 0});
 }
 
+TEST_CASE("DXT colours as floats keep a block's in-between colours at their thirds") {
+    // c0 = 24 24 24 (0x18C3), c1 = 16 16 16 (0x1082): a block of a dark sky.
+    const auto block = raw({0xC3, 0x18, 0x82, 0x10, 0b11100100, 0, 0, 0});
+    const auto bytes = decode_to_rgba8(VtfFormat::DXT1, block, 4, 4);
+    const auto rgb = decode_to_rgb_float(VtfFormat::DXT1, block, 4, 4);
+    REQUIRE(rgb.size() == 48);
+    // The bytes round the two between down; the floats do not.
+    CHECK(pixel(bytes, 2) == Px{21, 21, 21, 255});
+    CHECK(pixel(bytes, 3) == Px{18, 18, 18, 255});
+    for (std::size_t c = 0; c < 3; ++c) {
+        CHECK(rgb[0 * 3 + c] == 24.0f);
+        CHECK(rgb[1 * 3 + c] == 16.0f);
+        CHECK(rgb[2 * 3 + c] == doctest::Approx(64.0 / 3.0));
+        CHECK(rgb[3 * 3 + c] == doctest::Approx(56.0 / 3.0));
+    }
+    // The ends the other way round: one colour half way, and black.
+    const auto three = decode_to_rgb_float(VtfFormat::DXT1, raw({0x82, 0x10, 0xC3, 0x18, 0b11100100, 0, 0, 0}), 4, 4);
+    CHECK(three[2 * 3] == 20.0f);
+    CHECK(three[3 * 3] == 0.0f);
+    // A picture stored whole: its bytes.
+    CHECK(decode_to_rgb_float(VtfFormat::BGR888, raw({1, 2, 3}), 1, 1) == std::vector<float>{3.0f, 2.0f, 1.0f});
+    CHECK_THROWS_AS(decode_to_rgb_float(VtfFormat::DXT1, raw({0, 0, 0}), 4, 4), FormatError);
+}
+
 TEST_CASE("Decode rejects short input and unsupported formats") {
     CHECK_THROWS_AS(decode_to_rgba8(VtfFormat::DXT1, raw({0, 0, 0}), 4, 4), FormatError);
     CHECK_THROWS_AS(decode_to_rgba8(VtfFormat::RGBA8888, raw({0, 0, 0, 0}), 2, 1), FormatError);
