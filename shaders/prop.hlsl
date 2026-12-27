@@ -275,29 +275,9 @@ float4 ps_refract(VSOutput input) {
     return float4(seen, 1.0 - (float)(pc.flags >> kFadeShift) / 255.0);
 }
 
-// The samples this draw covers in a LOD blend: each pixel's noise
-// (interleaved gradient noise, steady from frame to frame), offset for each
-// sample by bit-reversed eighths, so the first two, four or eight samples
-// spread evenly whatever the anti-aliasing. The next LOD takes the samples
-// whose value is under its share, the other the rest: never both, never
-// neither. Single-sampled, the pixel as a whole.
+// The samples this draw covers in a LOD blend (color.hlsli's lod_samples).
 uint lod_blend_mask(float2 position) {
-    const uint share = (pc.flags >> kLodBlendShift) & 63u;
-    if (share == 0) {
-        return 0xFFFFFFFFu;
-    }
-    const float t = (float)share / 64.0;
-    const float2 pixel = floor(position);
-    const float noise = frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
-    const bool next = (pc.flags & kLodNext) != 0;
-    static const float kOrder[8] = {0.0, 0.5, 0.25, 0.75, 0.125, 0.625, 0.375, 0.875};
-    uint mask = 0;
-    for (uint k = 0; k < 8; ++k) {
-        if ((frac(noise + kOrder[k]) < t) == next) {
-            mask |= 1u << k;
-        }
-    }
-    return mask;
+    return lod_samples(position, (pc.flags >> kLodBlendShift) & 63u, (pc.flags & kLodNext) != 0);
 }
 
 struct PSOutput {

@@ -4583,6 +4583,7 @@ public:
                        : 0.0f;
         main.floors = r.floor_reflections && !main.holy_light && world_ && world_->has_floor_gloss();
         main.dust = r.dust && !main.holy_light && world_;
+        main.map_dust = !main.holy_light && world_ && !map_dust_volumes().empty();
         // An eye under water sees everything through the water's fog.
         if (const auto water = underwater(r.viewpoint)) {
             const render::RenderMaterial& m = *water->material;
@@ -4772,7 +4773,8 @@ private:
         // Floor reflections (OpenBL's): polished floors mirror what is over
         // them (WorldRenderer::draw_floor_gloss's mask), wet or not.
         bool floors = false;
-        bool dust = false; // Dust in the light (OpenBL's; draw_dust).
+        bool dust = false;     // Dust in the light (OpenBL's; draw_dust).
+        bool map_dust = false; // The map's own dust volumes (func_dustmotes; draw_dust).
         // Bach's holy light's rays: the holylight sky box and these in place of the scene.
         const std::vector<game::GodLightRay>* holy_light = nullptr;
     };
@@ -5303,7 +5305,7 @@ private:
         if (!v.cubemap && !record_.splashes.empty()) {
             footstep_renderer().draw(cmd, m, fog, record_.splashes);
         }
-        if (v.dust && !v.cubemap) {
+        if ((v.dust || v.map_dust) && !v.cubemap) {
             draw_dust(cmd, v, m, fog);
         }
         if (v.rain) {
@@ -5661,6 +5663,9 @@ private:
     game::ShaftLights rain_lamp_picks_;
     game::ShaftLights dust_lamp_picks_; // Dust in the light's (draw_dust).
     float dust_clock_ = -1.0f;
+    std::optional<std::vector<game::DustVolume>> dust_volumes_; // The map's func_dustmotes, once asked for.
+    std::vector<game::DustBirths> dust_births_;                 // Each one's motes as last drawn (draw_dust).
+    std::vector<std::int8_t> lamp_at_dust_;                     // Each world light's lamp_at_dust; -1 not known yet.
     std::vector<std::int8_t> lamp_under_; // Each world light's lamp_under; -1 not known yet.
     float rain_lamp_clock_ = -1.0f;
     render::RainRenderer& rain_renderer() {
@@ -6146,30 +6151,82 @@ private:
         }
         return under;
     }
-    // Dust in the light (OpenBL's; docs/RENDERING.md#dust-in-the-light)
-    // over view `v`: motes in the light of the lamps indoors near the eye
-    // in its PVS, as game::ShaftLights picks and fades them. A lamp is
-    // indoors when straight above it the world has a ceiling before any sky.
+    // The map's func_dustmotes (game::dust_volumes).
+    const std::vector<game::DustVolume>& map_dust_volumes() {
+        if (!dust_volumes_) {
+            dust_volumes_ = game::dust_volumes(bsp_);
+        }
+        return *dust_volumes_;
+    }
+    // True for a world light with one of the map's dust volumes in its own
+    // dust's reach (found once a lamp): such a lamp has the map's dust.
+    bool lamp_at_dust(const formats::BspWorldLight& l) {
+        if (lamp_at_dust_.size() != bsp_.world_lights.size()) {
+            lamp_at_dust_.assign(bsp_.world_lights.size(), -1);
+        }
+        std::int8_t& at = lamp_at_dust_[static_cast<std::size_t>(&l - bsp_.world_lights.data())];
+        if (at < 0) {
+            at = game::near_dust_volume(map_dust_volumes(), game::kDustInsideAny, l.origin,
+                                        l.type == formats::BspLightType::Spot, l.normal)
+                     ? 1
+                     : 0;
+        }
+        return at == 1;
+    }
+    // The dust in the air over view `v` (docs/RENDERING.md#dust-in-the-light).
+    // The map's own, with v.map_dust: its func_dustmotes volumes, as the
+    // original draws them; those whose brushes make no mote in the original
+    // only with v.dust. And OpenBL's, with v.dust: motes in the light of
+    // the lamps indoors near the eye in its PVS, as game::ShaftLights picks
+    // and fades them; a lamp is indoors when straight above it the world
+    // has a ceiling before any sky, and one at a volume of the map's has
+    // that volume's dust and none of its own.
     void draw_dust(rhi::CommandList& cmd, const View& v, const std::array<float, 16>& m, const render::Fog& fog) {
         const glm::vec3& eye = v.eye;
+        const float time = record_.time;
+        const float pixel = 2.0f / (std::abs(v.clip_projection[1][1]) * static_cast<float>(device_.frame_height()));
+        std::vector<game::DustMote> motes;
         const formats::ViewVisibility* seen = settings_.visibility;
+        if (v.map_dust) {
+            // A point's depth in the view is its clip w.
+            const glm::vec3 forward = glm::normalize(glm::vec3(m[3], m[7], m[11]));
+            const std::vector<game::DustVolume>& volumes = map_dust_volumes();
+            dust_births_.resize(volumes.size());
+            for (std::size_t i = 0; i < volumes.size(); ++i) {
+                const game::DustVolume& d = volumes[i];
+                // Those in the eye's PVS and in the view, as far out as
+                // their motes drift.
+                const float drift = d.speed * std::max(d.life_min, d.life_max);
+                if (seen && !d.clusters.empty() &&
+                    std::none_of(d.clusters.begin(), d.clusters.end(), [&](std::int32_t c) { return seen->cluster(c); })) {
+                    continue;
+                }
+                if (seen && !seen->box({d.mins[0] - drift, d.mins[1] - drift, d.mins[2] - drift},
+                                       {d.maxs[0] + drift, d.maxs[1] + drift, d.maxs[2] + drift})) {
+                    continue;
+                }
+                game::volume_motes(bsp_, d, v.dust ? game::kDustInsideAny : game::kDustInsideOriginal, time,
+                                   {eye.x, eye.y, eye.z}, {forward.x, forward.y, forward.z}, pixel, motes,
+                                   &dust_births_[i]);
+            }
+        }
         const auto near = [&](const formats::BspWorldLight& l) {
             const float dx = l.origin[0] - eye.x, dy = l.origin[1] - eye.y, dz = l.origin[2] - eye.z;
             constexpr float kReach = game::kDustSeen + game::kDustSpotReach;
             if (dx * dx + dy * dy + dz * dz > kReach * kReach || (seen && !seen->cluster(l.cluster))) {
                 return false;
             }
-            return lamp_under(l) == kUnderCeiling;
+            return lamp_under(l) == kUnderCeiling && !lamp_at_dust(l);
         };
         const std::span<const float> styles =
             settings_.style_values ? std::span<const float>(*settings_.style_values) : std::span<const float>{};
-        const float time = record_.time;
-        dust_lamp_picks_.update(bsp_.world_lights, {eye.x, eye.y, eye.z}, styles, near,
-                                dust_clock_ >= 0.0f ? std::clamp(time - dust_clock_, 0.0f, 0.25f) : 0.0f);
-        dust_clock_ = time;
-        const float pixel = 2.0f / (std::abs(v.clip_projection[1][1]) * static_cast<float>(device_.frame_height()));
-        std::vector<game::DustMote> motes;
-        for (const game::ShaftLight& s : dust_lamp_picks_.lights()) {
+        if (v.dust) {
+            dust_lamp_picks_.update(bsp_.world_lights, {eye.x, eye.y, eye.z}, styles, near,
+                                    dust_clock_ >= 0.0f ? std::clamp(time - dust_clock_, 0.0f, 0.25f) : 0.0f);
+            dust_clock_ = time;
+        }
+        static const std::vector<game::ShaftLight> kNoLamps;
+        for (const game::ShaftLight& s : v.dust ? dust_lamp_picks_.lights() : kNoLamps) {
             game::DustLamp lamp;
             lamp.origin = s.origin;
             const formats::BspWorldLight& w = bsp_.world_lights[s.light];

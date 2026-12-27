@@ -389,6 +389,13 @@ struct BspFile {
 
     // Index of the world leaf containing `point`.
     std::size_t leaf_at(const Vec3& point) const;
+    // The contents of `point` in brush model `model`'s own tree: its leaf's,
+    // as the map stores them (what the original's point query of one brush
+    // entity answers: engine.dll 0x20030450 walks from the model's head
+    // node, the back child where the point is behind the plane, and returns
+    // the leaf's contents, which its loader at 0x20033228 copies from the
+    // map). 0 for a model the map has not.
+    std::int32_t model_contents(std::size_t model, const Vec3& point) const;
     // Per leaf: whether the sky can be seen from it, as engine.dll works it
     // out when a map loads (0x200bbc00; the leaf's contents bit 0x400 there,
     // read by CVRenderView::IsSkyboxVisible): the PVS rows of every cluster

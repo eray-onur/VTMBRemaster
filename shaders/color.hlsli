@@ -109,6 +109,31 @@ float4 with_coverage(float4 colour) {
     return kAlphaToCoverage ? float4(colour.rgb, g_coverage) : colour;
 }
 
+// The samples a draw covers in a LOD blend (OpenBL's; render/model_lod.hpp's
+// LodBlend): `share` is the next LOD's part of them in 64ths (0: no blend,
+// all of them), `next` whether this draw is that LOD. Each pixel's noise
+// (interleaved gradient noise, steady from frame to frame) is offset for
+// each sample by bit-reversed eighths, so the first two, four or eight
+// samples spread evenly whatever the anti-aliasing. The next LOD takes the
+// samples whose value is under its share, the other the rest: never both,
+// never neither. Single-sampled, the pixel as a whole.
+uint lod_samples(float2 position, uint share, bool next) {
+    if (share == 0) {
+        return 0xFFFFFFFFu;
+    }
+    const float t = (float)share / 64.0;
+    const float2 pixel = floor(position);
+    const float noise = frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
+    static const float kOrder[8] = {0.0, 0.5, 0.25, 0.75, 0.125, 0.625, 0.375, 0.875};
+    uint mask = 0;
+    for (uint k = 0; k < 8; ++k) {
+        if ((frac(noise + kOrder[k]) < t) == next) {
+            mask |= 1u << k;
+        }
+    }
+    return mask;
+}
+
 // OpenBL's (docs/RENDERING.md#cubemaps-drawn-from-the-map): how many mips
 // down a reflection of `strength` (its mask times its tint, 0 to 1) is read
 // in a cubemap drawn again from the map. The stored cubemaps are 32 a side,

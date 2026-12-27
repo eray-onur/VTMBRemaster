@@ -58,6 +58,11 @@ static const uint kSkin = 2097152;
 static const uint kSkinHead = 4194304; // A head or face: skin all over.
 static const uint kWet = 8388608;      // OpenBL's wet characters: a character's skin, clothes or hair.
 static const uint kHair = 16777216;    // With kWet: hair.
+// The LOD blend (OpenBL's; render/model_lod.hpp's LodBlend), as the props'
+// (prop.hlsl): 6 bits, the next LOD's share of the samples in 64ths (0: no
+// blend); kLodNext: this draw is that LOD's.
+static const uint kLodBlendShift = 25;
+static const uint kLodNext = 1u << 31;
 
 // Iris size as a fraction of the eye mesh's UV square, measured on the
 // original (the iris spans about 0.58 of the eye opening; docs/RENDERING.md).
@@ -521,4 +526,22 @@ float4 ps_colour(VSOutput input) {
 
 float4 ps_main(VSOutput input) : SV_Target {
     return with_coverage(ps_colour(input));
+}
+
+// A body turning into its next LOD: the same, over this draw's share of the
+// pixel's samples. A shader of its own (CharacterRenderer's lod_pipelines_),
+// so that every other body is drawn by ps_main, which writes no sample mask.
+struct LodOutput {
+    float4 colour : SV_Target;
+    uint coverage : SV_Coverage;
+};
+
+LodOutput ps_lod(VSOutput input) {
+    LodOutput output;
+    output.coverage = lod_samples(input.position.xy, (pc.flags >> kLodBlendShift) & 63u, (pc.flags & kLodNext) != 0);
+    if (output.coverage == 0) {
+        discard;
+    }
+    output.colour = with_coverage(ps_colour(input));
+    return output;
 }

@@ -1027,6 +1027,23 @@ std::size_t BspFile::leaf_at(const Vec3& point) const {
     return node < 0 ? static_cast<std::size_t>(-static_cast<std::int64_t>(node) - 1) : 0;
 }
 
+std::int32_t BspFile::model_contents(std::size_t model, const Vec3& point) const {
+    if (model >= models.size()) {
+        return 0;
+    }
+    std::int32_t node = models[model].head_node;
+    // A tree is no deeper than it has nodes: a file with a loop in it ends.
+    for (std::size_t steps = 0; node >= 0 && static_cast<std::size_t>(node) < nodes.size() && steps <= nodes.size();
+         ++steps) {
+        const BspNode& n = nodes[static_cast<std::size_t>(node)];
+        const BspPlane& p = planes[static_cast<std::size_t>(n.plane)];
+        const float d = p.normal[0] * point[0] + p.normal[1] * point[1] + p.normal[2] * point[2] - p.dist;
+        node = n.children[d >= 0 ? 0 : 1];
+    }
+    const auto leaf = static_cast<std::size_t>(-static_cast<std::int64_t>(node) - 1);
+    return node < 0 && leaf < leafs.size() ? leafs[leaf].contents : 0;
+}
+
 std::vector<bool> BspFile::sky_visible_leaves() const {
     std::vector<bool> out(leafs.size(), visibility.clusters <= 0);
     if (visibility.clusters <= 0) {

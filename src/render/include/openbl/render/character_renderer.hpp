@@ -718,7 +718,8 @@ private:
         const rhi::Texture* cubemap = nullptr; // Nearest cubemap, for "env_cubemap" materials.
         std::vector<std::uint32_t> leaves;     // World leaves around it.
         formats::Vec3 mins{}, maxs{};          // A box around it, for culling.
-        std::uint8_t lod = 0;                  // This frame's level of detail.
+        std::uint8_t lod = 0;                  // This frame's level of detail,
+        float lod_next = 0.0f;                 // and the share of the next one drawn over it (LodBlend).
         bool shadow_only = false;              // Not drawn, but casting its shadow (PlayerBody::shadow_only).
         // OpenBL's wet characters (update_wetness): how wet, when last moved
         // on, and the top of it and its height (model z) for the water to run down.
@@ -904,6 +905,12 @@ private:
     std::vector<std::pair<std::string, float>> flex_controllers_; // CharacterOptions::flex_controllers.
     std::unique_ptr<rhi::Sampler> sampler_;
     std::array<std::array<std::unique_ptr<rhi::Pipeline>, 2>, 3> pipelines_; // [blend][cull]
+    // The same with skinned.hlsl's ps_lod, for a body turning into its next
+    // LOD (OpenBL's), and set_overlay's first pass so; lod_pipeline() gives
+    // the one for a plain one, or none.
+    std::array<std::array<std::unique_ptr<rhi::Pipeline>, 2>, 3> lod_pipelines_;
+    std::unique_ptr<rhi::Pipeline> lod_overlay_modulate_;
+    const rhi::Pipeline* lod_pipeline(const rhi::Pipeline& plain) const;
     std::unique_ptr<rhi::Pipeline> shadow_pipeline_;
     std::unique_ptr<rhi::Pipeline> shadow_skinned_pipeline_; // Shadows on other characters (OpenBL's).
     std::unique_ptr<rhi::Pipeline> shadow_model_pipeline_;   // And on prop entities.

@@ -17,6 +17,7 @@
 #include "openbl_shadow_model_vs.h"
 #include "openbl_shadow_skinned_vs.h"
 #include "openbl_shadow_vs.h"
+#include "openbl_skinned_lod_ps.h"
 #include "openbl_skinned_ps.h"
 #include "openbl_skinned_vs.h"
 
@@ -1176,6 +1177,11 @@ constexpr std::uint32_t kSkin = 2097152;        // OpenBL's skin or eyes shading
 constexpr std::uint32_t kSkinHead = 4194304;    // With kSkin or kWet: a head or face, skin all over.
 constexpr std::uint32_t kWet = 8388608;         // OpenBL's wet characters (skinned.hlsl; update_wetness).
 constexpr std::uint32_t kHair = 16777216;       // With kWet: hair (RenderMaterial::hair).
+// The LOD blend (OpenBL's; render/model_lod.hpp's LodBlend), as the props':
+// 6 bits, the next LOD's share of the samples in 64ths (0: no blend), and
+// which of the two this draw is.
+constexpr std::uint32_t kLodBlendShift = 25;
+constexpr std::uint32_t kLodNext = 1u << 31;
 
 // Height above an NPC's origin at which its lighting is sampled (roughly chest height).
 constexpr float kLightingHeight = 40.0f;
@@ -1510,6 +1516,18 @@ CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materi
     pd.depth_write = false;
     pd.cull = rhi::CullMode::Back;
     overlay_modulate_ = device.create_pipeline(pd);
+    // And each for a body turning into its next LOD.
+    pd.pixel.spirv = openbl_skinned_lod_ps;
+    pd.pixel_entry = "ps_lod";
+    lod_overlay_modulate_ = device.create_pipeline(pd);
+    for (std::size_t b = 0; b < 3; ++b) {
+        for (std::size_t c = 0; c < 2; ++c) {
+            pd.blend = blends[b];
+            pd.depth_write = b == 0;
+            pd.cull = c == 0 ? rhi::CullMode::Back : rhi::CullMode::None;
+            lod_pipelines_[b][c] = device.create_pipeline(pd);
+        }
+    }
     sampler_ = device.create_sampler({});
 
     rhi::PipelineDesc sd;
@@ -3018,10 +3036,26 @@ void CharacterRenderer::apply_state(Instance& inst, const EntityState& state, in
     }
 }
 
+const rhi::Pipeline* CharacterRenderer::lod_pipeline(const rhi::Pipeline& plain) const {
+    if (&plain == overlay_modulate_.get()) {
+        return lod_overlay_modulate_.get();
+    }
+    for (std::size_t b = 0; b < pipelines_.size(); ++b) {
+        for (std::size_t c = 0; c < pipelines_[b].size(); ++c) {
+            if (&plain == pipelines_[b][c].get()) {
+                return lod_pipelines_[b][c].get();
+            }
+        }
+    }
+    return nullptr;
+}
+
 void CharacterRenderer::update_lods(const LodView& view) {
     for (Instance& inst : instances_) {
-        inst.lod = inst.model ? static_cast<std::uint8_t>(studio_lod(view, inst.model->lod_switch, inst.mins, inst.maxs))
-                              : 0;
+        const LodBlend blend = inst.model ? studio_lod_blend(view, inst.model->lod_switch, inst.mins, inst.maxs)
+                                          : LodBlend{};
+        inst.lod = static_cast<std::uint8_t>(blend.lod);
+        inst.lod_next = blend.next;
     }
 }
 
@@ -3903,6 +3937,15 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
                 placed = cmd.set_shader_data(data.data(), data.size() * sizeof(float));
             }
         };
+        // Turning into its next LOD (OpenBL's, as the props do): both
+        // drawn, each over the samples the other leaves, in every pass that
+        // draws the body over itself, so that they agree, by the pipelines
+        // whose shader writes the samples (lod_pipeline). Not for its
+        // shadow's depth, nor while it fades (it is drawn whole then).
+        const std::uint32_t lod_share =
+            shadow_build || inst.alpha < 1.0f || inst.lod_next <= 0.0f
+                ? 0u
+                : std::clamp(static_cast<std::uint32_t>(inst.lod_next * 64.0f + 0.5f), 1u, 63u);
         std::size_t mesh_index = 0;
         for (const Mesh& mesh : inst.model->skins[inst.skin]) {
             const RenderMaterial& m = forced ? *forced : *mesh.material;
@@ -3913,10 +3956,13 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             }
             const std::size_t blend_mode = burning ? 0 : !m.translucent ? (fading ? 1 : 0) : (m.additive ? 2 : 1);
             // Silhouettes: opaque and two-sided (the original's ShadowBuild material is $nocull).
-            const rhi::Pipeline& pipeline = overlay        ? *overlay_pipeline
-                                            : shadow_build ? *pipelines_[0][1]
-                                            : refraction   ? *pipelines_[0][m.no_cull ? 1 : 0]
-                                                           : *pipelines_[blend_mode][m.no_cull ? 1 : 0];
+            const rhi::Pipeline& plain = overlay        ? *overlay_pipeline
+                                         : shadow_build ? *pipelines_[0][1]
+                                         : refraction   ? *pipelines_[0][m.no_cull ? 1 : 0]
+                                                        : *pipelines_[blend_mode][m.no_cull ? 1 : 0];
+            const rhi::Pipeline* const turning = lod_share ? lod_pipeline(plain) : nullptr;
+            const std::uint32_t mesh_share = turning ? lod_share : 0u;
+            const rhi::Pipeline& pipeline = turning ? *turning : plain;
             if (&pipeline != bound) {
                 cmd.set_pipeline(pipeline);
                 cmd.set_vertex_buffer(*inst.model->vertices);
@@ -4016,10 +4062,20 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
                 pc.overlay[0] = inst.burn_fade;
             }
             cmd.set_bind_group(*group);
+            const std::uint32_t flags = pc.flags;
+            pc.flags = flags | (mesh_share << kLodBlendShift);
             cmd.push_constants(&pc, sizeof(pc));
             const auto [first, count] = mesh.range(inst.lod);
             if (count) {
                 cmd.draw_indexed(count, first);
+            }
+            if (mesh_share) {
+                pc.flags = flags | (mesh_share << kLodBlendShift) | kLodNext;
+                cmd.push_constants(&pc, sizeof(pc));
+                const auto [next_first, next_count] = mesh.range(inst.lod + 1u);
+                if (next_count) {
+                    cmd.draw_indexed(next_count, next_first);
+                }
             }
         }
         // Its decals over it: skinned as it is, alpha-blended or modulating.
