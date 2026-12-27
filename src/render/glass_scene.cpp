@@ -10,7 +10,8 @@
 namespace openbl::render {
 namespace {
 
-// bloom.hlsl's: its plain copy and its half-size blur.
+// bloom.hlsl's: its plain copy and its half-size blur. The two numbers
+// below are that shader's modes; it keeps them for this file.
 struct PushConstants {
     float texel[2] = {0, 0};
     float threshold = 0;
