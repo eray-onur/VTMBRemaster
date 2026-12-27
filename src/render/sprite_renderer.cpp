@@ -1,8 +1,11 @@
 #include "openbl/render/sprite_renderer.hpp"
 
 #include "openbl/formats/path.hpp"
+#include "openbl/render/glow.hpp"
 
 #include "openbl_sprite_ps.h"
+#include "openbl_sprite_soft_ps.h"
+#include "openbl_sprite_soft_vs.h"
 #include "openbl_sprite_vs.h"
 
 #include <algorithm>
@@ -24,15 +27,14 @@ struct PushConstants {
 };
 static_assert(sizeof(PushConstants) == 128);
 
-// Render modes (rendermode) and effects (renderfx) as in Source.
-constexpr int kRenderGlow = 3;
-constexpr int kRenderTransAdd = 5;
-constexpr int kRenderWorldGlow = 9; // A glow sized in the world rather than on screen.
-constexpr int kRenderFxPulseFast = 2;
+// Glows do not dim with distance in Bloodlines: its glow function works the
+// Half-Life 19000 / distance^2 out and hands it to the engine's blend, which
+// the sprite's own colours never read. Its other half is live: rendermode 3
+// is sized by distance unless renderfx is 14 (render/glow.hpp).
 
-bool is_glow(int mode) { return mode == kRenderGlow || mode == kRenderWorldGlow; }
-// Glows do not fade with distance in Bloodlines' client code (no Half-Life 1
-// style 1 / distance^2 dissipation), so renderfx 14 ("no dissipation") changes nothing.
+// Set in a TranslucentItem's index: a glow outside the view's PVS, listed for
+// its brightness to go down and not to be drawn (collect_translucent).
+constexpr std::uint32_t kUnseen = 0x80000000u;
 
 std::string value(const formats::BspEntity& e, const char* key) {
     const auto it = e.find(key);
@@ -80,8 +82,10 @@ SpriteRenderer::SpriteRenderer(rhi::Device& device, MaterialSystem& materials, c
         }
         const bool named = std::find(shown.begin(), shown.end(), value(e, "targetname")) != shown.end();
         const int flags = std::atoi(value(e, "spawnflags").c_str());
-        // "Start on" unset: a script switches it on.
-        const bool off = !named && (!(flags & 1) || value(e, "StartHidden") == "1");
+        // Off until a script switches it on: one with a name and "Start
+        // on" unset. One without a name is on whatever its flags
+        // (vampire.dll's CSprite::Spawn, 0x1042e635).
+        const bool off = !named && ((!(flags & 1) && !value(e, "targetname").empty()) || value(e, "StartHidden") == "1");
         stats_.off += off;
         // "materials/sprites/glowa.vmt" (or an old-style "sprites/x.spr") -> material "sprites/glowa".
         std::string name = formats::normalize_game_path(value(e, "model"));
@@ -118,6 +122,8 @@ SpriteRenderer::SpriteRenderer(rhi::Device& device, MaterialSystem& materials, c
         const float r = 0.5f * static_cast<float>(std::max(m.base->desc().width, m.base->desc().height)) * s.scale;
         s.leaves = formats::leaves_in_box(bsp, {s.origin[0] - r, s.origin[1] - r, s.origin[2] - r},
                                           {s.origin[0] + r, s.origin[1] + r, s.origin[2] + r});
+        s.radius = std::hypot(static_cast<float>(m.base->desc().width), static_cast<float>(m.base->desc().height)) * s.scale;
+        s.once = (flags & 2) != 0;
         s.phase = static_cast<float>(&e - bsp.entities.data()) * 363.0f; // Pulses desynchronised per entity.
         s.entity = static_cast<std::int32_t>(&e - bsp.entities.data());
         s.hidden = off;
@@ -140,6 +146,12 @@ SpriteRenderer::SpriteRenderer(rhi::Device& device, MaterialSystem& materials, c
     pd.depth_write = false;
     pd.blend = rhi::BlendMode::Premultiplied;
     pipeline_ = device.create_pipeline(pd);
+    pd.vertex.spirv = openbl_sprite_soft_vs;
+    pd.pixel.spirv = openbl_sprite_soft_ps;
+    pd.vertex_entry = "vs_soft";
+    pd.pixel_entry = "ps_soft";
+    pd.texture_count = 2;
+    soft_pipeline_ = device.create_pipeline(pd);
     rhi::SamplerDesc sd;
     sd.address = rhi::AddressMode::Clamp;
     sampler_ = device.create_sampler(sd);
@@ -153,6 +165,14 @@ SpriteRenderer::SpriteRenderer(rhi::Device& device, MaterialSystem& materials, c
 SpriteRenderer::~SpriteRenderer() = default;
 
 const rhi::BindGroup& SpriteRenderer::bind_group(const rhi::Texture* texture) {
+    if (pass_.options.depth) {
+        auto& g = soft_groups_[texture];
+        if (!g) {
+            const rhi::Texture* textures[] = {texture, pass_.options.depth};
+            g = device_.create_bind_group(*soft_pipeline_, *sampler_, textures);
+        }
+        return *g;
+    }
     auto& g = bind_groups_[texture];
     if (!g) {
         const rhi::Texture* textures[] = {texture};
@@ -161,40 +181,133 @@ const rhi::BindGroup& SpriteRenderer::bind_group(const rhi::Texture* texture) {
     return *g;
 }
 
+float SpriteRenderer::glow_level(Sprite& s, float distance, bool unseen) {
+    // The share of the original's proxy the world leaves in sight
+    // (render/glow.hpp). Props don't hide it, even a lamp globe round the
+    // glow: OpenBL traces through the map's brushes and displacements alone
+    // (and the original draws the proxy 12 to 16 units nearer the eye). The
+    // glow is depth-tested like any sprite, so the globe still covers the
+    // middle of it.
+    const auto& view = pass_.view;
+    const auto points = glow_proxy_points(pass_.eye, s.origin, {view[0], view[4], view[8]}, {view[1], view[5], view[9]},
+                                          glow_proxy_radius(s.mode, distance));
+    // The player's view traces through the brushes (set_sight), which costs
+    // some microseconds a line across a hub: so only when the eye has moved
+    // (render::glow_sight_kept), for kSightBudget glows a frame, and only
+    // the lines the map's solid leaves let through, a test that is cheap.
+    // Other views (a reflection, a monitor) have the leaves' answer alone.
+    const bool traced = pass_.options.eased && blocked_;
+    float share = 0.0f;
+    if (unseen) {
+        share = 0.0f;
+    } else if (traced && s.sight_traced && glow_sight_kept(pass_.eye, s.sight_from, distance)) {
+        share = s.sight_share;
+    } else {
+        const bool whole = traced && sight_budget_ > 0;
+        std::size_t seen = 0;
+        for (const GlowProxyPoint& p : points) {
+            if (!p.ahead || bsp_.segment_blocked({pass_.eye[0], pass_.eye[1], pass_.eye[2]},
+                                                 {p.point[0], p.point[1], p.point[2]})) {
+                continue;
+            }
+            seen += !(whole && blocked_(pass_.eye, p.point));
+        }
+        share = static_cast<float>(seen) / static_cast<float>(kGlowProxyPoints);
+        if (whole) {
+            --sight_budget_;
+            s.sight_share = share;
+            s.sight_from = pass_.eye;
+            s.sight_traced = true;
+        } else if (traced && s.sight_traced) {
+            share = std::min(share, s.sight_share); // Over the budget: no more than it had.
+        }
+    }
+    if (!pass_.options.eased) {
+        return share;
+    }
+    if (s.glow_pass != eased_pass_) {
+        // In the view in the pass before this one, seen or hidden by the
+        // world: on its way to the share. Not in it then (the view has
+        // turned to it, or it never was): the share at once, which is
+        // OpenBL's; the original brings a glow up from nothing whenever it
+        // is drawn again. Switched on since: up from nothing, as in the original.
+        if (s.glow_from_dark) {
+            s.glow_level = glow_eased(0.0f, share, eased_step_);
+        } else if (s.glow_pass != 0 && s.glow_pass + 1 == eased_pass_) {
+            s.glow_level = glow_eased(s.glow_level, share, eased_step_);
+        } else {
+            s.glow_level = share;
+        }
+        s.glow_pass = eased_pass_;
+        s.glow_from_dark = false;
+    }
+    return s.glow_level;
+}
+
 void SpriteRenderer::set_entity_states(const std::vector<EntityState>& states) {
     for (Sprite& s : sprites_) {
         const EntityState* state = s.entity >= 0 && static_cast<std::size_t>(s.entity) < states.size()
                                        ? &states[static_cast<std::size_t>(s.entity)]
                                        : nullptr;
-        s.hidden = state && state->hidden;
+        const bool hidden = state && state->hidden;
+        s.glow_from_dark = s.glow_from_dark || (states_set_ && s.hidden && !hidden);
+        s.restart = s.restart || (states_set_ && s.hidden && !hidden);
+        s.hidden = hidden;
         // The Color and Alpha inputs' (the map's again when a load takes them back).
         s.color = state && state->tint ? std::array<float, 3>{(*state->tint)[0], (*state->tint)[1], (*state->tint)[2]}
                                        : s.map_color;
         s.amount = state && state->tint ? (*state->tint)[3] : s.map_amount;
     }
+    states_set_ = true;
 }
 
 void SpriteRenderer::collect_translucent(const formats::BspDrawOrder& order, const std::array<float, 3>& eye,
                                          bool skybox, std::uint32_t source, std::vector<TranslucentItem>& out,
-                                         const formats::ViewVisibility* visibility) const {
+                                         const formats::ViewVisibility* visibility, bool eased) const {
     for (std::size_t i = 0; i < sprites_.size(); ++i) {
         const Sprite& s = sprites_[i];
-        if (s.hidden || s.skybox != skybox || (visibility && !visibility->any_leaf(s.leaves))) {
+        if (s.hidden || s.skybox != skybox) {
+            continue;
+        }
+        const bool unseen = visibility && !visibility->any_leaf(s.leaves);
+        if (unseen && !(eased && is_glow(s.mode))) {
             continue;
         }
         TranslucentItem item;
-        item.slot = order.nearest_slot(s.leaves);
         const float dx = s.origin[0] - eye[0], dy = s.origin[1] - eye[1], dz = s.origin[2] - eye[2];
         item.distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (visibility) {
+            // Outside the view's sides: not drawn, and a glow's sight lines not traced.
+            const float r = s.radius * glow_size(s.mode, s.fx, item.distance);
+            if (!visibility->box({s.origin[0] - r, s.origin[1] - r, s.origin[2] - r},
+                                 {s.origin[0] + r, s.origin[1] + r, s.origin[2] + r})) {
+                continue;
+            }
+        }
+        item.slot = order.nearest_slot(s.leaves);
         item.source = source;
-        item.index = static_cast<std::uint32_t>(i);
+        item.index = static_cast<std::uint32_t>(i) | (unseen ? kUnseen : 0u);
         out.push_back(item);
     }
 }
 
 void SpriteRenderer::begin_translucent(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                                        const std::array<float, 16>& view, const std::array<float, 3>& eye, float time,
-                                       const Fog& fog, bool skybox, float world_scale) {
+                                       const Fog& fog, bool skybox, float world_scale, const SpritePass& options) {
+    pass_.options = options;
+    if (options.depth && options.depth != soft_depth_) {
+        soft_groups_.clear(); // Made for another depth (the view's size changed).
+        soft_depth_ = options.depth;
+    }
+    if (options.eased && (eased_pass_ == 0 || time != eased_time_)) {
+        // A step back (a load) or a long one: every glow at its share at once.
+        const float step = time - eased_time_;
+        const bool follows = eased_pass_ != 0 && step > 0.0f && step < 1.0f;
+        eased_step_ = follows ? step : 0.0f;
+        eased_pass_ += follows ? 1 : 2;
+        eased_time_ = time;
+        sight_budget_ = kSightBudget;
+    }
     pass_.view_projection = view_projection;
     pass_.view = view;
     pass_.eye = eye;
@@ -202,7 +315,7 @@ void SpriteRenderer::begin_translucent(rhi::CommandList& cmd, const std::array<f
     pass_.skybox = skybox;
     pass_.world_scale = world_scale;
     const auto fog_rows = fog.rows();
-    cmd.set_pipeline(*pipeline_);
+    cmd.set_pipeline(options.depth ? *soft_pipeline_ : *pipeline_);
     pass_.data = cmd.set_shader_data(fog_rows.data(), sizeof(fog_rows));
     pass_.bound = false;
 }
@@ -211,10 +324,12 @@ void SpriteRenderer::draw_translucent_item(rhi::CommandList& cmd, std::uint32_t 
     if (rebind) {
         pass_.bound = false; // Even if this sprite turns out not to be drawn.
     }
+    const bool unseen = (index & kUnseen) != 0;
+    index &= ~kUnseen;
     if (index >= sprites_.size()) {
         return;
     }
-    const Sprite& s = sprites_[index];
+    Sprite& s = sprites_[index];
     const auto& view = pass_.view;
     const auto& eye = pass_.eye;
     const float time = pass_.time;
@@ -231,31 +346,50 @@ void SpriteRenderer::draw_translucent_item(rhi::CommandList& cmd, std::uint32_t 
     // camera (PlayerProximity light cones, LampBeam, LampHalo) set $alpha.
     const V3 to_sprite{s.origin[0] - eye[0], s.origin[1] - eye[1], s.origin[2] - eye[2]};
     const float distance = std::sqrt(to_sprite[0] * to_sprite[0] + to_sprite[1] * to_sprite[1] + to_sprite[2] * to_sprite[2]);
+    if (unseen) {
+        glow_level(s, distance, true);
+        return;
+    }
     formats::ProxyContext context;
     context.time = time;
     context.player_distance = distance * pass_.world_scale;
     context.view_direction_z = distance > 0.0f ? to_sprite[2] / distance : 0.0f;
     amount *= materials_.entity_alpha(m, context);
     if (glow) {
-        // The world hides a glow whose centre it blocks. Props don't, even
-        // a lamp globe around the centre: the original's glow visibility
-        // test only sees the world. The glow is depth-tested like any
-        // sprite, so the globe still covers the middle of it.
-        if (bsp_.segment_blocked({eye[0], eye[1], eye[2]}, {s.origin[0], s.origin[1], s.origin[2]})) {
-            return;
-        }
+        amount *= glow_level(s, distance, false);
     }
     if (amount <= 0.0f) {
         return;
     }
-    // The picture: an animated texture steps at the entity's frame rate.
+    const bool additive = glow || s.mode == kRenderTransAdd || m.additive;
+    // The picture. A plain sprite's frames are stepped by its entity, from
+    // when it was turned on; OpenBL's blended flames show the next frame
+    // over it as well. A material that steps its own frames (an
+    // AnimatedTexture proxy: the police lights, the lightning) is stepped
+    // at the entity's frame rate by the map's clock, as OpenBL had it.
     const rhi::Texture* texture = m.base;
-    if (!m.base_frames.empty()) {
+    const rhi::Texture* next = nullptr;
+    float next_share = 0.0f;
+    if (s.restart) {
+        s.started = time;
+        s.restart = false;
+    }
+    if (!m.base_frames.empty() && m.entity_frames) {
+        const bool blended = pass_.options.blended && additive && !s.once;
+        const SpriteFrames frames = sprite_frames(time - s.started, s.framerate, m.base_frames.size(), s.once, blended);
+        texture = m.base_frames[frames.first];
+        if (frames.share > 0.0f) {
+            next = m.base_frames[frames.second];
+            next_share = frames.share;
+        }
+    } else if (!m.base_frames.empty()) {
         const auto frame = static_cast<std::size_t>(std::max(0.0f, time * s.framerate));
         texture = m.base_frames[frame % m.base_frames.size()];
     }
-    const float width = static_cast<float>(texture->desc().width) * s.scale;
-    const float height = static_cast<float>(texture->desc().height) * s.scale;
+    // A rendermode 3 glow keeps one size on the screen unless its renderfx is 14.
+    const float size = s.scale * glow_size(s.mode, s.fx, distance);
+    const float width = static_cast<float>(texture->desc().width) * size;
+    const float height = static_cast<float>(texture->desc().height) * size;
     V3 right = cam_right, up = cam_up;
     switch (m.sprite_orientation) {
     case RenderMaterial::SpriteOrientation::ParallelUpright: {
@@ -283,16 +417,16 @@ void SpriteRenderer::draw_translucent_item(rhi::CommandList& cmd, std::uint32_t 
     pc.center[0] = s.origin[0];
     pc.center[1] = s.origin[1];
     pc.center[2] = s.origin[2];
-    pc.center[3] = (glow || s.mode == kRenderTransAdd || m.additive) ? 1.0f : 0.0f;
+    pc.center[3] = additive ? 1.0f : 0.0f;
     std::copy(r.begin(), r.end(), pc.right);
     pc.right[3] = m.sprite_origin[0];
     std::copy(u.begin(), u.end(), pc.up);
     pc.up[3] = m.sprite_origin[1];
     std::copy(s.color.begin(), s.color.end(), pc.color);
-    pc.color[3] = amount;
+    pc.color[3] = amount * (1.0f - next_share);
 
     if (!pass_.bound) {
-        cmd.set_pipeline(*pipeline_);
+        cmd.set_pipeline(pass_.options.depth ? *soft_pipeline_ : *pipeline_);
         cmd.set_vertex_buffer(*corners_);
         cmd.set_index_buffer(*indices_);
         cmd.bind_shader_data(pass_.data);
@@ -301,6 +435,12 @@ void SpriteRenderer::draw_translucent_item(rhi::CommandList& cmd, std::uint32_t 
     cmd.set_bind_group(bind_group(texture));
     cmd.push_constants(&pc, sizeof(pc));
     cmd.draw_indexed(6);
+    if (next) {
+        pc.color[3] = amount * next_share;
+        cmd.set_bind_group(bind_group(next));
+        cmd.push_constants(&pc, sizeof(pc));
+        cmd.draw_indexed(6);
+    }
 }
 
 } // namespace openbl::render

@@ -29,6 +29,13 @@ struct RenderMaterial {
     bool blend_layers = false;           // WorldVertexTransition: blend base -> base2 by vertex alpha.
     bool multiply_layers = false;        // UnlitTwoTexture: base x base2, each with its own transform.
     bool eyes = false;                   // Eyes: base2 is the $iris, drawn over the eyeball (docs/RENDERING.md).
+    bool eyes_vampire = false;           // Eyes with $vampire: the iris unlit over the lit eyeball.
+    // The Teeth shader (docs/RENDERING.md#mouths-teeth): lit by how far its
+    // normals face a forward. mouth_shader: $clientshader "mouthshader", the
+    // forward and the light the model's mouth's; without it the shader's
+    // defaults, the world's +x and all of the light.
+    bool teeth = false;
+    bool mouth_shader = false;
     // OpenBL's (docs/RENDERING.md#skin-and-eyes): a character's opaque
     // material, 2 its head or face, 1 another part (skin where its colour
     // is skin's); 0 not a character's, or not skin (hair, teeth, lenses).
@@ -38,6 +45,10 @@ struct RenderMaterial {
     bool hair = false;
     bool alpha_test = false;
     float alpha_ref = 0.5f;
+    // The base texture has no alpha channel (found for LightmappedGeneric
+    // and VertexLitGeneric alone): an alpha test passes all of it (metal/
+    // junkoilflr, a floor), so it is no cut-out.
+    bool base_opaque = false;
     bool translucent = false;
     bool additive = false;
     bool self_illum = false; // Base alpha masks full-bright areas.
@@ -135,6 +146,10 @@ struct RenderMaterial {
     // animated; frame 0 is also in `base` / `normal_map`). Water dudv frames
     // follow the normal map's frame.
     std::vector<const rhi::Texture*> base_frames;
+    // A Sprite material whose picture has several frames and no
+    // AnimatedTexture proxy: `base_frames` holds them and the sprite's
+    // entity chooses among them (render::sprite_frames).
+    bool entity_frames = false;
     std::vector<const rhi::Texture*> normal_frames;
     std::vector<const rhi::Texture*> dudv_frames;
     std::uint32_t base_frame = 0;

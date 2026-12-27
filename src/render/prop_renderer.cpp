@@ -9,6 +9,7 @@
 #include "openbl/formats/mdl.hpp"
 #include "openbl/formats/path.hpp"
 #include "openbl/formats/vtx.hpp"
+#include "openbl/render/lamp_shadows.hpp"
 #include "openbl/render/prop_lighting.hpp"
 
 #include "half.hpp"
@@ -1776,10 +1777,57 @@ std::vector<ShadowReceiverProp> PropRenderer::shadow_receivers() const {
 }
 
 void PropRenderer::draw_shadow_casters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
-                                       const formats::Vec3& origin, float reach) const {
+                                       const formats::Vec3& origin, float reach, LampShadows& shadows, bool cutouts,
+                                       const std::vector<MaterialParams>* params) const {
     constexpr float kFixture = 16.0f; // A prop this near the lamp is taken as its fixture.
     const glm::mat4 vp = glm::make_mat4(view_projection.data());
     const rhi::Buffer* bound = nullptr;
+    // Whether a prop whose box is that near the lamp is its fixture: one
+    // with a vertex that near. (By its box alone a tree beside a street
+    // lamp, or a long rail that passes one, was a fixture and cast nothing.)
+    // A static prop's answer is kept, by the prop and the lamp's place.
+    const auto fixture = [&](const Instance& inst) {
+        std::uint64_t key = 0;
+        if (inst.entity < 0) {
+            std::uint32_t bits[3];
+            std::memcpy(bits, origin.data(), sizeof(bits));
+            key = (static_cast<std::uint64_t>(&inst - instances_.data()) << 40) ^
+                  (static_cast<std::uint64_t>(bits[0]) * 0x9E3779B97F4A7C15ull) ^
+                  (static_cast<std::uint64_t>(bits[1]) * 0xC2B2AE3D27D4EB4Full) ^ (static_cast<std::uint64_t>(bits[2]) << 7);
+            if (const auto it = fixture_cache_.find(key); it != fixture_cache_.end()) {
+                return it->second;
+            }
+        }
+        bool near_lamp = inst.model->positions.empty(); // Unknown: as its box says.
+        if (!near_lamp) {
+            glm::mat4 model = glm::make_mat4(inst.transform.data());
+            if (inst.rigid_pose) {
+                model = model * glm::make_mat4(inst.rigid_pose->data());
+            }
+            // The lamp in the model's space, and the model's scale.
+            const glm::vec3 lamp = glm::vec3(glm::inverse(model) * glm::vec4(origin[0], origin[1], origin[2], 1.0f));
+            const float scale = std::max(glm::length(glm::vec3(model[0])), 1e-6f);
+            const float limit = (kFixture / scale) * (kFixture / scale);
+            for (const formats::Vec3& p : inst.model->positions) {
+                const glm::vec3 d = glm::vec3(p[0], p[1], p[2]) - lamp;
+                if (glm::dot(d, d) < limit) {
+                    near_lamp = true;
+                    break;
+                }
+            }
+        }
+        if (inst.entity < 0) {
+            fixture_cache_.emplace(key, near_lamp);
+        }
+        return near_lamp;
+    };
+    // The alpha-tested meshes met on the way, drawn after the solid ones.
+    struct CutOut {
+        const Instance* inst;
+        const Mesh* mesh;
+        glm::mat4 mvp;
+    };
+    std::vector<CutOut> cut;
     for (const Instance& inst : instances_) {
         if (inst.hidden || !inst.model || inst.skybox || inst.alpha < 0.5f || !inst.palette.empty() ||
             inst.skin >= inst.model->skins.size()) {
@@ -1791,25 +1839,35 @@ void PropRenderer::draw_shadow_casters(rhi::CommandList& cmd, const std::array<f
             const float d = std::max({inst.mins[k] - origin[k], 0.0f, origin[k] - inst.maxs[k]});
             d2 += d * d;
         }
-        if (d2 > reach * reach || d2 < kFixture * kFixture) {
+        if (d2 > reach * reach || (d2 < kFixture * kFixture && fixture(inst))) {
             continue;
         }
+        ++shadows.drawn().props;
         bool any = false;
+        const auto placed = [&] {
+            glm::mat4 model = glm::make_mat4(inst.transform.data());
+            if (inst.rigid_pose) {
+                model = model * glm::make_mat4(inst.rigid_pose->data());
+            }
+            return vp * model;
+        };
         for (const Mesh& mesh : inst.model->skins[inst.skin]) {
             const RenderMaterial* m = mesh.material;
-            if (!m || m->translucent || m->alpha_test || m->self_illum || m->unlit) {
+            if (!m || m->translucent || m->self_illum || m->unlit) {
                 continue;
             }
             const auto range = mesh.range(inst.lod);
             if (range[1] == 0) {
                 continue;
             }
-            if (!any) {
-                glm::mat4 model = glm::make_mat4(inst.transform.data());
-                if (inst.rigid_pose) {
-                    model = model * glm::make_mat4(inst.rigid_pose->data());
+            if (m->alpha_test && !m->base_opaque) {
+                if (cutouts && m->base) {
+                    cut.push_back({&inst, &mesh, placed()});
                 }
-                const glm::mat4 mvp = vp * model;
+                continue;
+            }
+            if (!any) {
+                const glm::mat4 mvp = placed();
                 cmd.push_constants(glm::value_ptr(mvp), sizeof(mvp));
                 if (bound != inst.model->vertices.get()) {
                     cmd.set_vertex_buffer(*inst.model->vertices);
@@ -1820,6 +1878,29 @@ void PropRenderer::draw_shadow_casters(rhi::CommandList& cmd, const std::array<f
             }
             cmd.draw_indexed(range[1], range[0]);
         }
+    }
+    shadows.drawn().cut_meshes += static_cast<std::uint32_t>(cut.size());
+    for (const CutOut& c : cut) {
+        const RenderMaterial& m = *c.mesh->material;
+        shadows.bind_cutout(cmd, LampShadows::Vertices::Prop, *m.base);
+        LampShadows::Constants pc;
+        std::memcpy(pc.mvp, glm::value_ptr(c.mvp), sizeof(pc.mvp));
+        float alpha = 1.0f;
+        if (params && m.params_index != 0 && m.params_index < params->size()) {
+            const MaterialParams& p = (*params)[m.params_index];
+            std::copy(p.transform_u.begin(), p.transform_u.end(), pc.transform_u);
+            std::copy(p.transform_v.begin(), p.transform_v.end(), pc.transform_v);
+            alpha = p.color[3];
+        }
+        pc.cover = LampShadows::cover(true, m.alpha_ref, alpha);
+        cmd.push_constants(&pc, sizeof(pc));
+        if (bound != c.inst->model->vertices.get()) {
+            cmd.set_vertex_buffer(*c.inst->model->vertices);
+            cmd.set_index_buffer(*c.inst->model->indices);
+            bound = c.inst->model->vertices.get();
+        }
+        const auto range = c.mesh->range(c.inst->lod);
+        cmd.draw_indexed(range[1], range[0]);
     }
 }
 

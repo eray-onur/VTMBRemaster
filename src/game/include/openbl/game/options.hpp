@@ -157,7 +157,9 @@ struct Settings {
     // mat_smooth_lightmaps; docs/RENDERING.md#smooth-lighting).
     bool smooth_lighting = true;
     // OpenBL's: smoke, steam and flames fade out where they meet walls and
-    // floors (saved as mat_soft_particles; docs/RENDERING.md#soft-particles).
+    // floors, glows and beams of light likewise, and candle flames turn from
+    // one frame into the next (saved as mat_soft_particles;
+    // docs/RENDERING.md#soft-particles).
     bool soft_particles = true;
     // OpenBL's: trees, weeds, hanging lanterns and cables move in the wind
     // outdoors (saved as mat_wind; docs/RENDERING.md#wind).

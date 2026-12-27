@@ -14,6 +14,9 @@
 #include "openbl_world_ps.h"
 #include "openbl_world_vs.h"
 
+#include <glm/geometric.hpp>
+#include <glm/vec3.hpp>
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -55,6 +58,31 @@ static_assert(sizeof(Vertex) == 80);
 constexpr std::size_t kMaxFaceStyles = 4;
 constexpr float kDecalFaceLift = 0.1f; // Units a brush face of a $decal material is lifted off its plane.
 constexpr std::int32_t kSurfBumpLight = formats::surf_flags::BumpLight;
+
+// Whether `point` is inside the world's solid: in a solid leaf, or in a
+// solid brush of its leaf (a detail brush makes no leaf of its own).
+bool in_solid(const BspFile& bsp, const formats::Vec3& point) {
+    const std::size_t at = bsp.leaf_at(point);
+    if (at >= bsp.leafs.size()) {
+        return false;
+    }
+    const formats::BspLeaf& leaf = bsp.leafs[at];
+    if (leaf.contents & formats::contents::Solid) {
+        return true;
+    }
+    for (std::size_t i = 0; i < leaf.num_leaf_brushes; ++i) {
+        const std::size_t listed = std::size_t{leaf.first_leaf_brush} + i;
+        if (listed >= bsp.leaf_brushes.size()) {
+            break;
+        }
+        const std::size_t brush = bsp.leaf_brushes[listed];
+        if (brush < bsp.brushes.size() && (bsp.brushes[brush].contents & formats::contents::Solid) &&
+            bsp.point_in_brush(brush, point)) {
+            return true;
+        }
+    }
+    return false;
+}
 
 struct PushConstants {
     float mvp[16];
@@ -103,6 +131,7 @@ constexpr std::uint32_t kAdditive = 128;
 constexpr std::uint32_t kEnvmap = 256;
 constexpr std::uint32_t kEnvmapMaskShift = 9; // 2 bits: RenderMaterial::EnvmapMask.
 constexpr std::uint32_t kSmoothLight = 65536;  // The lightmap filtered by a cubic B-spline (OpenBL's).
+constexpr std::uint32_t kLampCaster = 4096;    // Casts in the lamps' maps (casts_cutout), and takes no lamp shadow.
 constexpr std::uint32_t kBump = 2048;         // A normal map lit by the directional lightmaps.
 constexpr std::uint32_t kDetail = 8192;       // $detail.
 constexpr std::uint32_t kOpacityOnly = 16384; // Alpha is the opacity alone (an opaque material fading).
@@ -722,6 +751,12 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
         }
         std::stable_sort(prepared.begin(), prepared.end(),
                          [](const Prepared& a, const Prepared& b) { return a.clusters < b.clusters; });
+        // OpenBL's lamp shadows: how much of a cut-out material's faces lies
+        // on something solid (Batch::resting), by what is kRestingDepth
+        // behind each face's middle.
+        constexpr float kRestingDepth = 3.0f;
+        const bool cut_out = (mat.alpha_test || mat.translucent) && !mat.water && owner != kEntity;
+        float area = 0.0f, area_resting = 0.0f;
         for (const Prepared& p : prepared) {
             const FaceRef& ref = *p.ref;
             const auto& mesh = p.mesh;
@@ -742,6 +777,30 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
             }
             const auto base = static_cast<std::uint32_t>(vertices.size());
             const auto normals = face_normals(bsp, ref.face, mesh);
+            if (cut_out && !mesh.positions.empty()) {
+                glm::vec3 middle(0.0f), normal(0.0f);
+                for (std::size_t v = 0; v < mesh.positions.size(); ++v) {
+                    middle += glm::vec3(mesh.positions[v][0], mesh.positions[v][1], mesh.positions[v][2]);
+                    normal += glm::vec3(normals[v][0], normals[v][1], normals[v][2]);
+                }
+                middle = middle / static_cast<float>(mesh.positions.size()) +
+                         glm::vec3(ref.origin[0], ref.origin[1], ref.origin[2]);
+                float face_area = 0.0f;
+                for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+                    const auto at = [&](std::size_t k) {
+                        const auto& q = mesh.positions[mesh.indices[i + k]];
+                        return glm::vec3(q[0], q[1], q[2]);
+                    };
+                    face_area += 0.5f * glm::length(glm::cross(at(1) - at(0), at(2) - at(0)));
+                }
+                area += face_area;
+                if (glm::length(normal) > 1e-4f) {
+                    const glm::vec3 behind = middle - glm::normalize(normal) * kRestingDepth;
+                    if (in_solid(bsp, {behind.x, behind.y, behind.z})) {
+                        area_resting += face_area;
+                    }
+                }
+            }
             for (std::size_t v = 0; v < mesh.positions.size(); ++v) {
                 Vertex out{};
                 // A brush face of a $decal material lies in the plane of
@@ -771,6 +830,7 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
             ++stats_.faces;
         }
         batch.index_count = static_cast<std::uint32_t>(indices.size()) - batch.first_index;
+        batch.resting = area > 0.0f && area_resting > 0.5f * area;
         stats_.triangles += batch.index_count / 3;
         std::array<float, 3> lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
         for (std::size_t v = first_vertex; v < vertices.size(); ++v) {
@@ -1572,6 +1632,98 @@ std::array<rhi::RenderTarget*, WorldRenderer::kLampShadowMaps> WorldRenderer::la
     return out;
 }
 
+bool WorldRenderer::casts_cutout(const Batch& batch) {
+    const RenderMaterial& m = *batch.material;
+    // (metal/metalbarsa, alpha-tested bars, has glass's $surfaceprop.)
+    return (m.alpha_test || (m.translucent && !m.glass && !m.glass_only)) && !batch.resting && !m.base_opaque && m.base &&
+           !m.additive && !m.unlit &&
+           !m.self_illum && !m.water && !m.painted_water && !m.decal && !m.skip && !m.camera_feed && !batch.decal &&
+           !batch.skybox && batch.monitor < 0 && !batch.portal_fade && batch.pool == 0 && batch.index_count > 0;
+}
+
+void WorldRenderer::draw_shadow_casters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
+                                        const formats::Vec3& origin, float reach, LampShadows& shadows) const {
+    const std::vector<MaterialParams>& params = materials_->params();
+    const auto within = [&](const formats::Vec3& lo, const formats::Vec3& hi) {
+        float d2 = 0.0f;
+        for (std::size_t k = 0; k < 3; ++k) {
+            const float d = std::max({lo[k] - origin[k], 0.0f, origin[k] - hi[k]});
+            d2 += d * d;
+        }
+        return d2 <= reach * reach;
+    };
+    bool buffers = false;
+    std::vector<std::array<std::uint32_t, 2>> ranges; // A batch's draws: first index, count.
+    for (const std::vector<Batch>* batches : {&opaque_, &translucent_}) {
+        for (const Batch& batch : *batches) {
+            if (!casts_cutout(batch) || hidden(batch) ||
+                (batch.entity_index >= 0 && !glass_.empty() && broken_glass(batch.entity_index))) {
+                continue;
+            }
+            // What of it is in the lamp's reach: its runs, or all of it
+            // (a translucent batch has none; a moved brush is not where
+            // its runs were found).
+            const auto moved = moved_box(batch);
+            ranges.clear();
+            if (moved || batch.runs.empty()) {
+                if (moved ? within(moved->first, moved->second) : within(batch.mins, batch.maxs)) {
+                    ranges.push_back({batch.first_index, batch.index_count});
+                }
+            } else {
+                for (const Batch::Run& run : batch.runs) {
+                    if (!within(run.mins, run.maxs)) {
+                        continue;
+                    }
+                    if (!ranges.empty() && ranges.back()[0] + ranges.back()[1] == run.first_index) {
+                        ranges.back()[1] += run.index_count;
+                    } else {
+                        ranges.push_back({run.first_index, run.index_count});
+                    }
+                }
+            }
+            if (ranges.empty()) {
+                continue;
+            }
+            ++shadows.drawn().world_batches;
+            const RenderMaterial& m = *batch.material;
+            const rhi::Texture* base = m.base_frames.empty() ? m.base : m.base_frames[m.base_frame % m.base_frames.size()];
+            shadows.bind_cutout(cmd, LampShadows::Vertices::World, *base);
+            if (!buffers) {
+                cmd.set_vertex_buffer(*vertices_);
+                cmd.set_index_buffer(*indices_);
+                buffers = true;
+            }
+            LampShadows::Constants pc;
+            std::memcpy(pc.mvp, view_projection.data(), sizeof(pc.mvp));
+            std::copy(origin.begin(), origin.end(), pc.lamp);
+            if (moved) {
+                const std::array<float, 12>& t = *entity_transforms_[static_cast<std::size_t>(batch.entity_index)];
+                const auto mvp = multiply(view_projection, transform_matrix(t));
+                std::memcpy(pc.mvp, mvp.data(), sizeof(pc.mvp));
+                // The lamp in the brush's own space: its transform is a turn and a move.
+                for (std::size_t k = 0; k < 3; ++k) {
+                    pc.lamp[k] = t[k] * (origin[0] - t[3]) + t[4 + k] * (origin[1] - t[7]) + t[8 + k] * (origin[2] - t[11]);
+                }
+            }
+            float alpha = 1.0f;
+            if (m.params_index != 0 && m.params_index < params.size()) {
+                const MaterialParams& p = params[m.params_index];
+                std::copy(p.transform_u.begin(), p.transform_u.end(), pc.transform_u);
+                std::copy(p.transform_v.begin(), p.transform_v.end(), pc.transform_v);
+                alpha = p.color[3];
+            }
+            pc.cover = LampShadows::cover(m.alpha_test, m.alpha_ref, alpha * batch.opacity);
+            pc.nearest = kCasterNear;
+            pc.push = kCasterPush;
+            pc.push_share = kCasterPushShare;
+            cmd.push_constants(&pc, sizeof(pc));
+            for (const auto& range : ranges) {
+                cmd.draw_indexed(range[1], range[0]);
+            }
+        }
+    }
+}
+
 std::array<const rhi::Texture*, 7 + WorldRenderer::kLampShadowMaps>
 WorldRenderer::with_lamp_maps(const std::array<const rhi::Texture*, 7>& textures) const {
     std::array<const rhi::Texture*, 7 + kLampShadowMaps> out{};
@@ -2167,7 +2319,8 @@ void WorldRenderer::draw_batch(rhi::CommandList& cmd, const Batch& batch, const 
                ((m.translucent || batch.decal) ? kTranslucent : 0) | ((batch.decal && m.modulate) ? kModulate : 0) |
                (m.multiply_layers ? kMultiplyLayers : 0) | ((m.additive && !batch.decal) ? kAdditive : 0) |
                (m.envmap && settings.envmaps ? kEnvmap | (static_cast<std::uint32_t>(m.envmap_mask_mode) << kEnvmapMaskShift) : 0) |
-               (m.bumpmap && settings.bumpmaps && !batch.decal ? kBump : 0) | (m.detail && !m.modulate ? kDetail : 0);
+               (m.bumpmap && settings.bumpmaps && !batch.decal ? kBump : 0) | (m.detail && !m.modulate ? kDetail : 0) |
+               (settings.lamp_cutouts && casts_cutout(batch) ? kLampCaster : 0);
     // An additive material whose base alpha is its self-illumination or
     // envmap mask adds its colour whole (ONE, ONE): the alpha is no opacity
     // (Source's SetAdditiveBlendingShadowState, by TextureIsTranslucent).

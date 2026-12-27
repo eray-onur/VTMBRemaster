@@ -245,6 +245,7 @@ TEST_CASE("Entity I/O: sprites and model skins") {
     World world(map_from(R"(
 { "classname" "env_sprite" "targetname" "lit" "spawnflags" "1" }
 { "classname" "env_sprite" "targetname" "dark" }
+{ "classname" "env_sprite" "spawnflags" "4" "model" "sprites/nameless.vmt" }
 { "classname" "prop_dynamic" "targetname" "lamp" "model" "models/a/lamp.mdl" "skin" "1" }
 { "classname" "logic_relay" "targetname" "r" "skin" "3" }
 )"));
@@ -252,6 +253,12 @@ TEST_CASE("Entity I/O: sprites and model skins") {
     const EntityId lit = named(world, "lit"), dark = named(world, "dark"), lamp = named(world, "lamp");
     CHECK_FALSE(world.entity(lit)->hidden()); // "Start on".
     CHECK(world.entity(dark)->hidden());
+    // Without a name nothing could turn it on, and the original starts it on whatever its flags.
+    for (const EntityId id : world.find_by_class("env_sprite")) {
+        if (world.entity(id)->value("model") == "sprites/nameless.vmt") {
+            CHECK_FALSE(world.entity(id)->hidden());
+        }
+    }
     CHECK(world.entity(lamp)->skin() == 1);
     CHECK(world.entity(named(world, "r"))->skin() == -1); // Not a model.
     const auto before = world.revision();

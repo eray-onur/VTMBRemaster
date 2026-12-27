@@ -75,7 +75,9 @@ int sprite_frame_count(const vfs::GameFileSystem* files, std::string_view model)
 class EnvSprite final : public Entity {
 public:
     EnvSprite(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
-        set_hidden(!(spawnflags() & 1) || value("StartHidden") == "1");
+        // CSprite::Spawn (vampire.dll 0x1042e635): off only with a name and
+        // "Start on" unset; a sprite without a name is on whatever its flags.
+        set_hidden((!(spawnflags() & 1) && !value("targetname").empty()) || value("StartHidden") == "1");
     }
     void activate(World& world) override {
         Entity::activate(world);

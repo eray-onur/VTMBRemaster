@@ -40,6 +40,10 @@ static const uint kDetail = 8192; // $detail, at the untransformed coordinates t
 // its alpha times the crack's.
 static const uint kShattered = 32768;
 static const uint kSmoothLight = 65536; // OpenBL's: the lightmap filtered by a cubic B-spline.
+// OpenBL's lamp shadows: a face that casts in the lamps' maps through its
+// texture's holes (a fence, a railing). It would find itself there, so it
+// takes none.
+static const uint kLampCaster = 4096;
 
 struct VSInput {
     [[vk::location(0)]] float3 position : POSITION;
@@ -235,8 +239,9 @@ float3 lamp_blocked(uint i, Texture2D<float> map, float3 world, float3 n, float3
 // terms), left with at least a tenth of it (the light it gathers from
 // everywhere else).
 float3 lamp_shadowed(float3 world, float3 n, float3 light) {
-    if (style_values[kLampShadows + 5].w <= 0.0 && style_values[kLampShadows + 14].w <= 0.0 &&
-        style_values[kLampShadows + 23].w <= 0.0 && style_values[kLampShadows + 32].w <= 0.0) {
+    if ((pc.flags & kLampCaster) ||
+        (style_values[kLampShadows + 5].w <= 0.0 && style_values[kLampShadows + 14].w <= 0.0 &&
+         style_values[kLampShadows + 23].w <= 0.0 && style_values[kLampShadows + 32].w <= 0.0)) {
         return light;
     }
     // Written out: glslang drops calls made in an [unroll] loop (as shadow.hlsl found).

@@ -34,6 +34,7 @@
 namespace openbl::render {
 
 class PropLighting;
+class LampShadows;
 
 struct PropStats {
     std::size_t instances = 0;
@@ -186,9 +187,15 @@ public:
     // pipeline (the position at 0; push constants: the 64-byte mvp from
     // `view_projection`). Their opaque, lit, solid meshes; not those posed
     // bone by bone in the shader, in the 3D skybox, fading out, or holding
-    // the lamp (its fixture), nor glowing meshes.
+    // the lamp (its fixture: some vertex of it lies within 16 units of the
+    // lamp), nor glowing meshes. With `cutouts`, their
+    // alpha-tested meshes too (a tree's leaves, a handrail's bars), drawn
+    // after the solid ones by `shadows`' cut-out pipeline; `params`: the
+    // materials' rows (MaterialSystem::params), for a texture transform and
+    // $alpha.
     void draw_shadow_casters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
-                             const formats::Vec3& origin, float reach) const;
+                             const formats::Vec3& origin, float reach, LampShadows& shadows, bool cutouts,
+                             const std::vector<MaterialParams>* params) const;
 
 private:
     struct Mesh {
@@ -363,6 +370,8 @@ private:
     std::unordered_map<std::string, std::uint32_t> pose_steps_;      // By "path|sequence".
     std::unordered_map<std::int32_t, std::vector<std::size_t>> entity_instances_; // Built when first asked.
     std::vector<Instance> instances_;
+    // draw_shadow_casters: whether a static prop is a lamp's fixture, by the prop and the lamp's place.
+    mutable std::unordered_map<std::uint64_t, bool> fixture_cache_;
     std::vector<float> shader_data_; // Fog rows, eye, material params table, envmap blocks.
     std::vector<std::uint32_t> instance_blocks_; // Per instance, this pass: its block, or UINT32_MAX.
     // The translucent pass under way (begin_translucent).

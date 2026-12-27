@@ -3,15 +3,18 @@
 // OpenBL's lamp shadows (docs/RENDERING.md#lamp-shadows; the Visual page's
 // Lamp Shadows): the map's lamps near the eye cast the shadows of props
 // (railings, benches, bins, cars, poles) onto the world. The lightmaps hold
-// what the world's own brushes shadow, not what the props do. Each lamp's
-// depth map holds the props as it sees them (a spot along its cone, a bulb
-// looking down); the world's shader takes the light the props keep from a
+// what the world's own brushes shadow, not what the props do, nor what a
+// brush drawn through its texture's holes does (a fence, a railing, a
+// grate). Each lamp's depth map holds both as it sees them (a spot along
+// its cone, a bulb looking down); the world's shader takes the light they
+// keep from a
 // surface out of its lightmap's light, in the lightmaps' own terms (the
 // lamp's intensity over its attenuation), so a shadow is as dark as that
 // lamp's share of the light there, and none falls where the lightmap shows
 // the lamp does not reach (behind a wall, under a roof).
 
 #include "openbl/formats/bsp.hpp"
+#include "openbl/render/lamp_caster.hpp"
 #include "openbl/rhi/rhi.hpp"
 
 #include <array>
@@ -19,6 +22,7 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 namespace openbl::render {
@@ -39,10 +43,35 @@ public:
         float style = 1.0f;  // Its style's brightness now.
         float weight = 1.0f; // How far it has faded in, 0..1.
     };
-    // Draws what casts shadows (PropRenderer::draw_shadow_casters) for a
-    // lamp's view and projection, from `origin`, within `reach`.
+    // Draws what casts shadows (PropRenderer::draw_shadow_casters,
+    // WorldRenderer::draw_shadow_casters) for a lamp's view and projection,
+    // from `origin`, within `reach`. It begins with bind_solid's pipeline.
     using Casters = std::function<void(rhi::CommandList&, const std::array<float, 16>& view_projection,
                                        const formats::Vec3& origin, float reach)>;
+
+    using Constants = LampCasterConstants; // The casters' push constants.
+    // Whose vertices a cut-out caster has. Both hold the position first and
+    // the texture coordinate at 12 bytes; their sizes differ.
+    enum class Vertices : std::uint8_t { Prop, World };
+    // From inside Casters. bind_solid: PropRenderer's vertices drawn whole,
+    // no texture read. bind_cutout: a caster drawn where `base`'s alpha
+    // covers it, a share of the map's texels for a share of cover (the
+    // shader's ps_cutout), so a fence casts its bars and a mesh too fine for
+    // the map a shade of its own share.
+    void bind_solid(rhi::CommandList& cmd);
+    void bind_cutout(rhi::CommandList& cmd, Vertices vertices, const rhi::Texture& base);
+    // Constants::cover for a material (lamp_cutout_cover).
+    static float cover(bool alpha_test, float alpha_ref, float alpha) {
+        return lamp_cutout_cover(alpha_test, alpha_ref, alpha);
+    }
+    // What the maps of the last draw() with a lamp held, for a capture's report: the
+    // lamps that cast, and over them all the props drawn, their cut-out
+    // meshes, and the world's cut-out batches. The casters add theirs.
+    struct Drawn {
+        std::uint32_t lamps = 0, props = 0, cut_meshes = 0, world_batches = 0;
+    };
+    Drawn& drawn() { return drawn_; }
+    const Drawn& drawn() const { return drawn_; }
 
     // `maps`: the depth maps' targets (WorldRenderer::lamp_shadow_targets),
     // made with sampled depth.
@@ -62,9 +91,15 @@ private:
     rhi::Device& device_;
     std::array<rhi::RenderTarget*, kMaps> maps_;
     std::unique_ptr<rhi::Pipeline> pipeline_;
+    std::array<std::unique_ptr<rhi::Pipeline>, 2> cutout_; // By Vertices.
     std::unique_ptr<rhi::Sampler> sampler_;
     std::unique_ptr<rhi::Texture> white_;
     std::unique_ptr<rhi::BindGroup> group_;
+    // A cut-out's bind group, by its texture (the map's, which outlive this).
+    std::unordered_map<const rhi::Texture*, std::unique_ptr<rhi::BindGroup>> cutout_groups_;
+    Drawn drawn_;
+    const rhi::Pipeline* bound_ = nullptr; // In the map being drawn.
+    const rhi::BindGroup* bound_group_ = nullptr;
     std::array<float, kMaps * kRows * 4> rows_{};
     bool cleared_ = false; // Every map drawn once, so each holds a depth to read.
 };

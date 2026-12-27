@@ -385,6 +385,17 @@ const RenderMaterial& MaterialSystem::material(std::string_view name) {
     RenderMaterial& out = materials_.emplace(key, load(key, source)).first->second;
     if (source) {
         register_dynamic(out, *source);
+        if (out.shader == "sprite" && out.base_frames.empty()) {
+            // A sprite's picture of several frames (a candle's flame): its
+            // entity steps it, with no proxy in the material.
+            if (const auto path = source->texture_path("$basetexture")) {
+                auto frames = texture_frames(*path);
+                if (frames.size() > 1) {
+                    out.base_frames = std::move(frames);
+                    out.entity_frames = true;
+                }
+            }
+        }
         // After `out` is cached, so materials naming themselves (or each other) resolve.
         if (out.water) {
             if (const auto bottom = source->param("$bottommaterial"); bottom && !bottom->empty()) {
@@ -643,6 +654,16 @@ RenderMaterial MaterialSystem::load(const std::string& name, std::optional<forma
                 out.eyes = true;
             }
         }
+        // The Eyes_Vampire pixel shaders (stdshader_dx8.dll 0x10005473: $vampire's integer value).
+        out.eyes_vampire = out.eyes && flag(*mat, "$vampire");
+    }
+    if (out.shader == "teeth") {
+        out.teeth = true;
+        // StudioRender.dll sets the mouth's values on a material of this
+        // client shader alone (0x2c013a03: $clientShader, "MouthShader",
+        // whatever its case).
+        const auto client = mat->param("$clientshader");
+        out.mouth_shader = client && formats::iequals(*client, "mouthshader");
     }
     if (out.shader == "unlittwotexture") {
         if (auto path = mat->texture_path("$texture2")) {
@@ -676,6 +697,7 @@ RenderMaterial MaterialSystem::load(const std::string& name, std::optional<forma
     if (!base_alpha) {
         out.self_illum = false;
     }
+    out.base_opaque = !base_alpha;
     // The Eyes shader never reads $selfillum (stdshader_dx8.dll's Eyes,
     // 0x100053f0: its shaders and textures only, no flag tested). Ming
     // Xiao's eyeball_r.vmt sets it and eyeball_l.vmt does not; drawn, her

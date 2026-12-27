@@ -947,6 +947,7 @@ std::vector<std::string> CharacterRenderer::hitbox_bones(std::int32_t entity) co
 
 void CharacterRenderer::apply_flex(Instance& inst, const std::map<std::string, float>& face) const {
     inst.flex_deltas.clear();
+    inst.mouth_open = 0.0f;
     const Model* model = inst.model;
     if ((flex_controllers_.empty() && face.empty() && inst.flexes.empty()) || !model || !model->mdl ||
         model->flexes.empty()) {
@@ -965,6 +966,10 @@ void CharacterRenderer::apply_flex(Instance& inst, const std::map<std::string, f
     }
     const auto weights = anim::evaluate_flex_rules(mdl, controllers, inst.gaze_up);
     inst.flex_dirty = false;
+    if (!mdl.mouths.empty()) {
+        const std::int32_t flex = mdl.mouths.front().flex;
+        inst.mouth_open = flex >= 0 && static_cast<std::size_t>(flex) < weights.size() ? weights[static_cast<std::size_t>(flex)] : 0.0f;
+    }
     inst.flex_deltas.assign(std::size_t{model->flex_slots} * 8, 0.0f);
     bool any = false;
     for (const ModelFlex& f : model->flexes) {
@@ -1132,6 +1137,38 @@ std::pair<std::array<float, 4>, std::array<float, 4>> iris_rows(const EyeballPos
     return {{u.x, u.y, u.z, 0.5f - glm::dot(u, eye.origin)}, {v.x, v.y, v.z, 0.5f - glm::dot(v, eye.origin)}};
 }
 
+// The Teeth shader's row for a mesh (skinned.hlsl's teeth_light): the
+// forward its normals are lit by, in model space, then how lit the mouth is.
+// StudioRender.dll sets both for each draw of a material of the client's
+// mouth shader (R_MouthSetupVertexShader, 0x2c051590): the model's first
+// mouth's forward turned by its bone and reversed, and that mouth's flex
+// held to 0..1. Any other Teeth material keeps the shader's own values
+// (stdshader_dx8.dll 0x1000f5df, 0x1000f51f): the world's +x, whichever way
+// the character stands, and 1. `to_world`: the model's transform, column-major.
+std::array<float, 4> teeth_row(const RenderMaterial& material, const formats::MdlFile& mdl,
+                               const std::vector<formats::MdlMatrix>& skinning, const std::array<float, 16>& to_world,
+                               float mouth_open) {
+    if (material.mouth_shader && !mdl.mouths.empty()) {
+        const formats::MdlMouth& mouth = mdl.mouths.front();
+        const auto b = static_cast<std::size_t>(mouth.bone);
+        if (mouth.bone >= 0 && b < skinning.size() && b < mdl.bones.size()) {
+            const formats::MdlMatrix m = concat(skinning[b], invert(mdl.bones[b].pose_to_bone));
+            const auto& f = mouth.forward;
+            const glm::vec3 forward(m[0][0] * f[0] + m[0][1] * f[1] + m[0][2] * f[2],
+                                    m[1][0] * f[0] + m[1][1] * f[1] + m[1][2] * f[2],
+                                    m[2][0] * f[0] + m[2][1] * f[1] + m[2][2] * f[2]);
+            if (glm::length(forward) > 1e-6f) {
+                const glm::vec3 out = -glm::normalize(forward);
+                return {out.x, out.y, out.z, std::clamp(mouth_open, 0.0f, 1.0f)};
+            }
+        }
+    }
+    // The world's x axis over model space: the transform's x row.
+    const glm::vec3 x(to_world[0], to_world[4], to_world[8]);
+    const glm::vec3 out = glm::length(x) > 1e-6f ? glm::normalize(x) : glm::vec3(1.0f, 0.0f, 0.0f);
+    return {out.x, out.y, out.z, 1.0f};
+}
+
 // A cloth piece's particles as skinned now, in the world (StudioRender.dll
 // simulates cloth in the world: its bone matrices are pose to world).
 std::vector<anim::Vec3> world_particles(const std::vector<formats::MdlMatrix>& skinning,
@@ -1161,14 +1198,18 @@ constexpr std::uint32_t kUnlit = 4;
 constexpr std::uint32_t kSelfIllum = 8;
 constexpr std::uint32_t kTranslucent = 16;
 constexpr std::uint32_t kEyes = 32;
+constexpr std::uint32_t kTeeth = 64; // The Teeth shader (skinned.hlsl's teeth_light; RenderMaterial::teeth).
 constexpr std::uint32_t kAdditive = 128;
 constexpr std::uint32_t kEnvmap = 256;
 constexpr std::uint32_t kEnvmapMaskShift = 9;
 constexpr std::uint32_t kBump = 2048;
+constexpr std::uint32_t kVampire = 4096; // Eyes with $vampire: the iris unlit (RenderMaterial::eyes_vampire).
 constexpr std::uint32_t kDetail = 8192; // $detail.
 constexpr std::uint32_t kShadowBuild = 16384;
 constexpr std::uint32_t kFade = 32768;
-constexpr std::uint32_t kIrisProjected = 65536; // Eyes: the iris from MaterialParams::transform2_u/v.
+// Eyes: the eyeball in the mesh's MaterialParams (the iris's rows in
+// transform2_u/v, the ball and its aim in envmap_tint and envmap_tone).
+constexpr std::uint32_t kIrisProjected = 65536;
 constexpr std::uint32_t kOverlay = 131072;      // One colour, whatever the material (set_overlay).
 constexpr std::uint32_t kModulate = 262144;     // A DecalModulate decal (skinned.hlsl).
 constexpr std::uint32_t kRefract = 524288;      // A Refract material over the body (skinned.hlsl; draw_refraction).
@@ -3814,6 +3855,17 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
                                   : std::nullopt;
             if (pose) {
                 std::tie(p.transform2_u, p.transform2_v) = iris_rows(*pose, *mesh.eyeball, target);
+                // The eyeball itself, for its lighting and its glints
+                // (skinned.hlsl's eye_glint): its centre and radius, and the
+                // way it looks, in the rows of the environment map's tint
+                // and tone (which the eyes shader has not either).
+                const EyeAim aim = aim_eye(*pose, mesh.eyeball->z_offset, target);
+                p.envmap_tint = {pose->origin.x, pose->origin.y, pose->origin.z,
+                                 mesh.eyeball->radius > 0.0f ? mesh.eyeball->radius : 0.5f};
+                p.envmap_tone = {aim.forward.x, aim.forward.y, aim.forward.z, 0.0f};
+            }
+            if (material.teeth) {
+                p.transform2_u = teeth_row(material, *inst.model->mdl, inst.skinning, inst.transform, inst.mouth_open);
             }
             iris_projected.push_back(pose.has_value());
             params_rows.push_back(static_cast<std::uint32_t>(data.size() / 4));
@@ -3974,7 +4026,8 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             pc.flags = (m.alpha_test ? kAlphaTest : 0) | ((m.unlit || settings.fullbright) ? kUnlit : 0) |
                        (m.self_illum ? kSelfIllum : 0) | (m.translucent ? kTranslucent : 0) | (m.eyes ? kEyes : 0) |
                        (m.additive ? kAdditive : 0) | (m.bumpmap && settings.bumpmaps ? kBump : 0) |
-                       (m.detail ? kDetail : 0) | (fading ? kFade : 0) | (m.eyes && projected ? kIrisProjected : 0);
+                       (m.detail ? kDetail : 0) | (fading ? kFade : 0) | (m.eyes && projected ? kIrisProjected : 0) |
+                       (m.teeth ? kTeeth : 0) | (m.eyes_vampire ? kVampire : 0);
             if (settings.pixel_light && !(m.unlit || settings.fullbright)) {
                 pc.flags |= kPixelLight;
             }

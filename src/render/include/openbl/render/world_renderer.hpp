@@ -27,6 +27,8 @@
 
 namespace openbl::render {
 
+class LampShadows;
+
 struct WorldStats {
     std::size_t faces = 0;
     std::size_t triangles = 0;
@@ -100,6 +102,9 @@ struct WorldDrawSettings {
     // OpenBL's lamp shadows (render/lamp_shadows.hpp): LampShadows::rows()
     // for the lamps casting now; null: none.
     const std::array<float, 4 * 9 * 4>* lamp_shadows = nullptr;
+    // Whether the world's cut-out faces were drawn into the lamps' maps
+    // (draw_shadow_casters): such a face then takes no lamp shadow.
+    bool lamp_cutouts = true;
     // OpenBL's: the lightmaps filtered by a cubic B-spline in place of
     // bilinear (docs/RENDERING.md#smooth-lighting).
     bool smooth_lightmaps = false;
@@ -178,6 +183,25 @@ public:
     // every bind group binds them.
     static constexpr std::size_t kLampShadowMaps = 4;
     std::array<rhi::RenderTarget*, kLampShadowMaps> lamp_shadow_targets();
+    // The world's faces a lamp at `origin` casts shadows of within `reach`,
+    // into the map being drawn (LampShadows::Casters): those drawn through
+    // their texture's holes, which the bake let the light through whole. A
+    // fence, a railing, a grate, a fire escape: alpha-tested materials, and
+    // translucent ones that are lit and are not glass, water or additive.
+    // Each is drawn by `shadows`' cut-out pipeline where its texture covers
+    // it, a brush entity where it is now. Not what lies within kCasterNear
+    // of the lamp along its view (its own cage), the 3D skybox, decals, a
+    // hidden or broken brush, a material whose texture has no alpha, or
+    // faces that lie on something solid (Batch::resting: a rug, a road
+    // marking). A face that casts takes no lamp shadow itself
+    // (it would find itself in the map), and is drawn into the map a little
+    // behind where it is, kCasterPush units and kCasterPushShare of its
+    // distance from the lamp, for what lies on it (a poster on a fence).
+    static constexpr float kCasterNear = 16.0f;
+    static constexpr float kCasterPush = 2.0f;
+    static constexpr float kCasterPushShare = 0.012f;
+    void draw_shadow_casters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
+                             const formats::Vec3& origin, float reach, LampShadows& shadows) const;
 
     // `view_projection` is a column-major 4x4 matrix. Callers mixing in other
     // geometry draw all opaque passes before the translucent pass.
@@ -320,6 +344,11 @@ private:
         // A named brush entity's own batch: its map entity, whose visibility
         // scripts can change (-1: world faces and unnamed entities).
         std::int32_t entity_index = -1;
+        // OpenBL's lamp shadows: most of its faces (by area) lie on
+        // something solid, the world's or their own brush's: a rug, a road
+        // marking, a wall's skin. Found for materials drawn through their
+        // texture's holes alone; such a batch casts nothing (casts_cutout).
+        bool resting = false;
         // OpenBL's lasting blood: a pool's decal (its key), drawn so opaque.
         std::uint64_t pool = 0;
         float opacity = 1.0f;
@@ -337,6 +366,8 @@ private:
         const rhi::BindGroup& current_bind_group() const;
     };
 
+    // Whether a batch's faces cast lamp shadows through their texture.
+    static bool casts_cutout(const Batch& batch);
     void build_lightmap_atlas(const formats::BspFile& bsp, std::vector<std::array<float, 2>>& face_offsets);
     // The box of a batch whose brush entity the simulation has moved, where it is now; none if it has not.
     std::optional<std::pair<formats::Vec3, formats::Vec3>> moved_box(const Batch& batch) const;

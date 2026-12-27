@@ -684,6 +684,9 @@ private:
         std::optional<anim::AnimationPlayer> player; // Empty: bind pose.
         bool posed = false; // The skinning holds its pose (no animation, or updated once).
         std::vector<float> flex_deltas; // Per flex slot: position and normal offsets (2 float4); empty when no flex is active.
+        // The model's mouth's flex as last applied (MdlMouth::flex): how lit a
+        // material of the client's mouth shader is (RenderMaterial::mouth_shader).
+        float mouth_open = 0.0f;
         std::map<std::string, float> face; // set_face()'s controllers.
         // EntityState::flexes, as last given: under the face's.
         std::vector<std::pair<std::string, float>> flexes;

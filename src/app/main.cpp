@@ -203,7 +203,7 @@ namespace {
 constexpr double kSessionStartHush = 2.0;
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--smooth-gradients on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--model-lighting on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off] [--original-look on|off] [--as-played]\n"
+    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--smooth-gradients on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off|solid] [--model-lighting on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off] [--original-look on|off] [--as-played]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--loading-screenshot out.png[,PROGRESS]] [--screenshot out.png [--frames N | --capture-at SECONDS | --drive FILE] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -336,6 +336,7 @@ struct Options {
     bool envmaps = true; // --no-envmap: no environment-map reflections.
     bool bumpmaps = true; // --no-bump: normal maps ignored (world: flat lightmap; models: vertex lighting).
     bool sprites = true; // --no-sprites: no env_sprite glows and cones.
+    bool lamp_cutouts = true; // --lamp-shadows solid: the props' solid meshes alone cast (to compare).
     bool ropes = true;   // --no-ropes: no keyframe_rope / move_rope cables.
     bool detail_props = true; // --no-detail-props: no grass and debris from the detail-prop lump.
     bool cull = true;    // --no-cull: draw the whole map in every view.
@@ -373,7 +374,7 @@ struct Options {
     std::optional<bool> smooth_gradients; // --smooth-gradients on|off: smooth gradients, likewise.
     std::optional<bool> wet_reflections; // --wet-reflections on|off: wet reflections, likewise.
     std::optional<bool> puddles;         // --puddles on|off: puddles, likewise.
-    std::optional<bool> lamp_shadows;    // --lamp-shadows on|off: lamp shadows, likewise.
+    std::optional<bool> lamp_shadows;    // --lamp-shadows on|off|solid: lamp shadows, likewise.
     std::optional<bool> model_lighting;  // --model-lighting on|off: models lit per pixel, likewise.
     std::optional<bool> skin;            // --skin on|off: skin and eyes shading, likewise.
     std::optional<bool> wet_characters;  // --wet-characters on|off: characters wet in the rain, likewise.
@@ -712,7 +713,9 @@ Options parse_args(const std::vector<std::string>& argv) {
         } else if (a == "--puddles") {
             o.puddles = next() != "off";
         } else if (a == "--lamp-shadows") {
-            o.lamp_shadows = next() != "off";
+            const std::string value = next();
+            o.lamp_shadows = value != "off";
+            o.lamp_cutouts = value != "solid";
         } else if (a == "--model-lighting") {
             o.model_lighting = next() != "off";
         } else if (a == "--skin") {
@@ -919,6 +922,7 @@ struct PanelRequest {
 class Scene {
 public:
     virtual std::string footsteps_report() const { return {}; }
+    virtual std::string lamp_shadows_report() const { return {}; }
     virtual ~Scene() = default;
     virtual void draw(rhi::CommandList& cmd, const glm::mat4& projection, const glm::mat4& view,
                       const app::Camera& camera, float time) = 0;
@@ -1405,6 +1409,7 @@ public:
         });
         sprites_ = std::make_unique<render::SpriteRenderer>(device, *materials_, bsp_, options.shown);
         draw_sprites_ = options.sprites;
+        lamp_cutouts_ = options.lamp_cutouts;
         if (options.detail_props) {
             detail_props_ = std::make_unique<render::DetailPropRenderer>(device, *materials_, *assets_, bsp_);
             const auto& d = detail_props_->stats();
@@ -4018,6 +4023,59 @@ public:
                     static_cast<float>(r) / 255.0f, static_cast<float>(g) / 255.0f, static_cast<float>(b) / 255.0f, amount};
             }
             sprites_->set_entity_states(states);
+            if (!sight_collision_) {
+                // What hides a glow (docs/RENDERING.md#sprites-env_sprite):
+                // the map's opaque brushes and its displacements, in a copy
+                // of the world's collision, since the sprites are drawn
+                // while the simulation runs. Not the props: a lamp's own
+                // hull would hide its glow.
+                sight_collision_ = std::make_unique<sim::Collision>(simulation_->collision());
+                // Faces drawn cut out or translucent (a fence, a pane that is
+                // solid to walk into): a glow is seen through them, as
+                // through the holes of the original's depth.
+                auto see_through = std::make_shared<std::vector<bool>>(bsp_.texinfos.size(), false);
+                for (const formats::BspFace& face : bsp_.faces) {
+                    if (face.texinfo >= bsp_.texinfos.size()) {
+                        continue;
+                    }
+                    const std::int32_t texdata = bsp_.texinfos[face.texinfo].texdata;
+                    if (texdata >= 0 && static_cast<std::size_t>(texdata) < bsp_.texdatas.size()) {
+                        const render::RenderMaterial& m =
+                            materials_->material(bsp_.texdatas[static_cast<std::size_t>(texdata)].material);
+                        (*see_through)[face.texinfo] = m.alpha_test || m.translucent;
+                    }
+                }
+                sprites_->set_sight([c = sight_collision_.get(), see_through](const std::array<float, 3>& from,
+                                                                              const std::array<float, 3>& to) {
+                    formats::Vec3 a{from[0], from[1], from[2]};
+                    const formats::Vec3 b{to[0], to[1], to[2]};
+                    // Past a few such faces at most (a fence's two sides, a second fence).
+                    for (int met = 0; met < 4; ++met) {
+                        const sim::Trace t = c->trace(0, a, b, {0, 0, 0}, {0, 0, 0},
+                                                      sim::contents::Solid | sim::contents::Opaque |
+                                                          sim::contents::SkipProps);
+                        if (t.all_solid) {
+                            return met == 0;
+                        }
+                        if (t.fraction >= 1.0f) {
+                            return false;
+                        }
+                        if (t.texinfo < 0 || static_cast<std::size_t>(t.texinfo) >= see_through->size() ||
+                            !(*see_through)[static_cast<std::size_t>(t.texinfo)]) {
+                            return true;
+                        }
+                        // On from half a unit inside what it met.
+                        const formats::Vec3 rest{b[0] - t.end[0], b[1] - t.end[1], b[2] - t.end[2]};
+                        const float length = std::sqrt(rest[0] * rest[0] + rest[1] * rest[1] + rest[2] * rest[2]);
+                        if (length < 1.0f) {
+                            return false;
+                        }
+                        const float step = 0.5f / length;
+                        a = {t.end[0] + rest[0] * step, t.end[1] + rest[1] * step, t.end[2] + rest[2] * step};
+                    }
+                    return true;
+                });
+            }
             if (ropes_) {
                 // The ropes' keys hidden or moved, and the ends the Break
                 // input let go (docs/RENDERING.md#ropes-and-cables).
@@ -4531,14 +4589,23 @@ public:
             }
             std::vector<render::LampShadows::Lamp> lamps;
             if (r.lamp_shadows && !r.holy_light) {
-                lamps = pick_shadow_lamps(r.viewpoint, r.time);
+                lamps = pick_shadow_lamps(r.viewpoint, r.projection * r.view, r.time);
             }
+            // The props, then what the world draws through its textures'
+            // holes (fences, railings, grates).
             lamp_shadows_->draw(cmd, lamps,
                                 [&](rhi::CommandList& c, const std::array<float, 16>& vp, const formats::Vec3& origin,
-                                    float reach) { props_->draw_shadow_casters(c, vp, origin, reach); });
+                                    float reach) {
+                                    props_->draw_shadow_casters(c, vp, origin, reach, *lamp_shadows_, lamp_cutouts_,
+                                                                &materials_->params());
+                                    if (lamp_cutouts_) {
+                                        world_->draw_shadow_casters(c, vp, origin, reach, *lamp_shadows_);
+                                    }
+                                });
             if (!lamps.empty()) {
                 settings_.lamp_shadows = &lamp_shadows_->rows();
             }
+            settings_.lamp_cutouts = lamp_cutouts_;
         }
         lap("draw: lamp shadows");
         cmd.gpu_scope("panel");
@@ -5341,7 +5408,7 @@ private:
                           const glm::vec3& eye, const render::Fog& fog, bool skybox, float world_scale,
                           const render::PropDrawSettings& prop_settings,
                           const render::CharacterDrawSettings* character_settings,
-                          const rhi::Texture* depth = nullptr, // For soft particles; null: none.
+                          const rhi::Texture* depth = nullptr, // For soft particles and sprites; null: none.
                           const rhi::RenderTarget* glass = nullptr) { // What glass_view_ is copied from; null: none.
         enum Source : std::uint32_t { kWorld, kProps, kCharacters, kSprites, kParticles };
         world_->draw_water_surfaces(cmd, m, settings_);
@@ -5362,7 +5429,7 @@ private:
         }
         if (draw_sprites_) {
             sprites_->collect_translucent(draw_order, {eye.x, eye.y, eye.z}, skybox, kSprites, translucent_,
-                                          settings_.visibility);
+                                          settings_.visibility, timing_view_);
         }
         if (!drawing_cubemap_) {
             particles_->collect_translucent(draw_order, {eye.x, eye.y, eye.z}, skybox, kParticles, translucent_,
@@ -5377,7 +5444,14 @@ private:
             characters_->begin_translucent(m, *character_settings);
         }
         if (draw_sprites_) {
-            sprites_->begin_translucent(cmd, m, view, {eye.x, eye.y, eye.z}, settings_.time, fog, skybox, world_scale);
+            // Glows eased over time in the player's view alone; the soft
+            // edge and the blended flames are Soft Particles' (OpenBL's).
+            render::SpritePass pass;
+            pass.eased = timing_view_;
+            pass.depth = depth;
+            pass.blended = record_.soft_particles;
+            sprites_->begin_translucent(cmd, m, view, {eye.x, eye.y, eye.z}, settings_.time, fog, skybox, world_scale,
+                                        pass);
         }
         // Camera axes in world space are the rows of the view rotation.
         particles_->begin_translucent(m, {view[0], view[4], view[8]}, {view[1], view[5], view[9]}, {eye.x, eye.y, eye.z},
@@ -5567,8 +5641,13 @@ private:
     // maps' lamps and the lights hung by them) that bring the most light
     // where the player is, in its PVS, at most LampShadows::kMaps; one
     // dropped fades out while a slot is free.
-    std::vector<render::LampShadows::Lamp> pick_shadow_lamps(const glm::vec3& eye, float time) {
-        const formats::ViewVisibility* seen = settings_.visibility;
+    std::vector<render::LampShadows::Lamp> pick_shadow_lamps(const glm::vec3& eye, const glm::mat4& view_projection,
+                                                            float time) {
+        // The eye's own PVS, found here: what settings_.visibility holds is
+        // the last view drawn's (a monitor's camera in this frame, or
+        // nothing yet in a map's first frame), by which no lamp near the
+        // player was seen.
+        const formats::ViewVisibility* seen = view_visibility({eye.x, eye.y, eye.z}, to_array(view_projection));
         const std::span<const float> styles =
             settings_.style_values ? std::span<const float>(*settings_.style_values) : std::span<const float>{};
         const auto style_of = [&](const formats::BspWorldLight& w) {
@@ -5650,6 +5729,7 @@ private:
     // lightning's glow sprites. The render thread's: the renderer and the
     // lamps lighting the rain.
     std::unique_ptr<sim::Collision> rain_collision_;
+    std::unique_ptr<sim::Collision> sight_collision_; // The glows' (SpriteRenderer::set_sight).
     std::unique_ptr<game::RainCover> rain_cover_;
     game::RainCover::Grid rain_grid_;
     std::shared_ptr<const game::RainCover::Grid> rain_grid_shared_;
@@ -5675,6 +5755,16 @@ private:
         return *rain_;
     }
 public:
+    // What the lamps' maps held in the last frame, for a capture's report (empty: none).
+    std::string lamp_shadows_report() const override {
+        if (!lamp_shadows_ || lamp_shadows_->drawn().lamps == 0) {
+            return {};
+        }
+        const render::LampShadows::Drawn& d = lamp_shadows_->drawn();
+        return "lamp shadows: " + std::to_string(d.lamps) + " lamps; in their maps " + std::to_string(d.props) +
+               " props, " + std::to_string(d.cut_meshes) + " of their meshes cut-outs, and " +
+               std::to_string(d.world_batches) + " cut-out batches of the world";
+    }
     // The wet footsteps so far, for a capture's report (empty: none).
     std::string footsteps_report() const override {
         const auto& l = player_landings_;
@@ -6697,6 +6787,7 @@ private:
     }
     app::Drawn<render::DetailPropRenderer> detail_props_;
     bool draw_sprites_ = true; // false: --no-sprites.
+    bool lamp_cutouts_ = true; // false: --lamp-shadows solid.
     bool prop_fade_ = true;    // false: --no-prop-fade.
     bool area_portals_ = true; // false: --no-area-portals (every portal stays open).
     formats::BspDrawOrder draw_order_{bsp_}, sky_draw_order_{bsp_};
@@ -20086,6 +20177,9 @@ int run(const Options& given, Display& kept, Run& state) {
                 if (scene) {
                     if (const std::string feet = scene->footsteps_report(); !feet.empty()) {
                         std::cout << feet << "\n";
+                    }
+                    if (const std::string lamps = scene->lamp_shadows_report(); !lamps.empty()) {
+                        std::cout << lamps << "\n";
                     }
                 }
                 if (world_sounds && session) {
