@@ -253,7 +253,11 @@ TEST_CASE("Third-person camera: the views blend over half a second") {
     CHECK(camera.transition() == doctest::Approx(0.5f));
     const formats::Vec3 arm = minus(v.position, eye);
     CHECK(-arm[0] == doctest::Approx(42.5f * std::cos(15.63f / kDegrees)).epsilon(2e-3));
-    // And back.
+    // And back: the body to the end of the way in, and no first-person gun
+    // before it (the program asks body_visible, the original
+    // CAM_IsThirdPerson).
+    v = camera.update(eye, 0, 0, false, 0.2f, open);
+    CHECK(camera.body_visible());
     for (int i = 0; i < 40; ++i) {
         v = camera.update(eye, 0, 0, false, 0.016f, open);
     }

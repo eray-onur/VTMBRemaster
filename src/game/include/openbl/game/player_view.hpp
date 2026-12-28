@@ -96,7 +96,9 @@ public:
     // How far the view is into third person, 0 to 1 (before easing).
     float transition() const { return transition_; }
     // The player's model is drawn while the view is not wholly first person,
-    // this opaque (0 to 1): it fades out as the camera closes in.
+    // this opaque (0 to 1): it fades out as the camera closes in. The gun of
+    // the first-person view is not drawn meanwhile (CAM_IsThirdPerson,
+    // client.dll 0x100ffa20, is true while any of the blend is left).
     bool body_visible() const { return transition_ > 0.0f; }
     float body_alpha() const { return body_alpha_; }
     // camera_body_fade's `whole`, for the frames from the next update.

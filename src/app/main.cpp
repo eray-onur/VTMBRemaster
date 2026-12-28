@@ -2642,8 +2642,12 @@ public:
                 switch_from_empty(player);
             }
         }
-        // The gun in first person: at the eyes, facing the view.
-        if (gun_ready_ && !gun_view_model_.empty() && !camera_mode_.third_person() && zoom_fov() == 0) {
+        // The gun in first person: at the eyes, facing the view. Not before
+        // the camera has come all the way in from third person
+        // (CViewRender::DrawViewModel's test, client.dll 0x10198f34:
+        // docs/CAMERA.md#the-gun-waits-for-the-camera).
+        if (gun_ready_ && !gun_view_model_.empty() && !camera_mode_.third_person() && !third_person_.body_visible() &&
+            zoom_fov() == 0) {
             // vdebug_wpn_anims_cycle: each idle gives way to the list's next.
             if (view_cvars_.wpn_anims && !reloading_ && fight_clock_ >= draw_until_ && fight_clock_ >= next_shot_ &&
                 fight_clock_ >= vm_started_ + view_seconds(vm_activity_.c_str(), player.character())) {
