@@ -14,6 +14,7 @@
 #include "openbl/formats/visibility.hpp"
 #include "openbl/render/fog.hpp"
 #include "openbl/render/lamp_receiver.hpp"
+#include "openbl/render/body_shade.hpp"
 #include "openbl/render/self_shadow.hpp"
 #include "openbl/formats/mdl.hpp"
 #include "openbl/render/asset_source.hpp"
@@ -129,6 +130,13 @@ struct CharacterDrawSettings {
     // For looking at them: such a character is drawn in the grey of what its
     // own shadows leave of its lights (the least of them), white for all.
     bool self_shadows_shown = false;
+    // OpenBL's: the lamps' highlights on latex, leather and metal, by the
+    // artists' masks (docs/RENDERING.md#lamp-highlights). It needs pixel_light.
+    bool lamp_highlights = false;
+    // OpenBL's: under a body and beside it, its ambient shadow in the
+    // contact shadow's place (render/body_shade.hpp;
+    // docs/RENDERING.md#the-bodys-ambient-shadow).
+    bool body_shade = false;
     // OpenBL's: skin, clothes and hair wet from the rain (update_wetness;
     // docs/RENDERING.md#wet-characters).
     bool wet = false;
@@ -675,9 +683,17 @@ private:
     // world and static-prop triangles around it they fall on, and the
     // lights it casts them from, each with its depth as that light sees it.
     struct ShadowReceivers {
-        std::unique_ptr<rhi::Buffer> vertices; // Position and normal, world space.
+        std::unique_ptr<rhi::Buffer> vertices; // Position and normal, world space, and a texture coordinate.
         std::unique_ptr<rhi::Buffer> indices;
-        std::uint32_t index_count = 0;
+        std::uint32_t index_count = 0; // Of what is lit all over; the rest is in `glowing`.
+        // The world's faces that glow in part (a wall with its lit window in
+        // one texture): what of them is lit takes the shadows, by the
+        // texture's alpha. A run of indices for each texture.
+        struct Glowing {
+            const rhi::Texture* texture = nullptr;
+            std::uint32_t first = 0, count = 0;
+        };
+        std::vector<Glowing> glowing;
         std::vector<std::uint32_t> leaves; // Around them, for culling.
         formats::Vec3 mins{}, maxs{};
     };
@@ -714,7 +730,13 @@ private:
         // made again when a depth map is made.
         std::unique_ptr<rhi::BindGroup> bind_group;
         std::array<const rhi::Texture*, kShadowLights> bound{};
+        std::vector<std::unique_ptr<rhi::BindGroup>> glowing; // One for each of the receivers' textures.
         std::array<float, 4> feet{}; // The contact shadow: where (xyz) and how dark (w).
+        // The body's ambient shadow (render/body_shade.hpp), in the contact
+        // shadow's place: the posed body, a box round it, and how dark.
+        std::vector<BodyCapsule> body;
+        formats::Vec3 body_mins{}, body_maxs{};
+        float body_dark = 0.0f;
         // OpenBL's: the body shaded by these maps in its own draw
         // (render/self_shadow.hpp). Its meshes' textures with the maps
         // among them, made as each is first drawn so (own_group), for
@@ -941,6 +963,11 @@ private:
     // used up (shadow_gathers_left_); it waits with what it has, or with no
     // shadow yet.
     bool update_shadow(Instance& inst, float time);
+    // Its posed body as capsules, for its ambient shadow, and shadow.hlsl's
+    // rows for them, put after the lights' and a receiver's in `data` (how
+    // many capsules: 0, and `data` as it was, without a body to shade).
+    void take_body(const Instance& inst, Shadow& s);
+    static std::size_t body_rows(const Shadow& s, std::vector<float>& data);
     int shadow_gathers_left_ = 0;
     std::size_t shadow_first_ = 0; // Whose turn it is first, the next frame.
     // OpenBL's: each shadow on the other characters near it, over their

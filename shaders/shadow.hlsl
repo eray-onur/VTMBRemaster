@@ -11,7 +11,9 @@
 struct PushConstants {
     float4x4 mvp;
     float4 params; // x: 0 soft, 1 hard (the options' Complex), 2 the blob (Simple); y: depth texels per side;
-                   // z: 1 on another character (vs_skinned; no contact shadow).
+                   // z: 1 on another character or a prop entity (no contact shadow),
+                   // -1 on the world's faces that glow in part (glowing);
+                   // w: how many capsules the body's ambient shadow has (0: none).
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
@@ -45,6 +47,61 @@ static const float kBlobGain = 1.5;
 static const float kContactRadius = 20.0;
 static const float kContactHeight = 20.0;
 
+// OpenBL's: the body's ambient shadow (render/body_shade.hpp, which has the
+// same under the same names; docs/RENDERING.md#the-bodys-ambient-shadow), in
+// the contact shadow's place. After the rows of the lights and a receiver's
+// three: the middle of the body and how far from it any of this reaches;
+// (how dark it is, 0, 0, 0); then two rows a capsule: an end and the radius,
+// the other end.
+static const uint kBodyBase = 3 + 3 * 5 + 3;
+static const float kBodyGain = 2.5;
+static const float kBodyReach = 48.0;
+
+float capsule_hides(float3 p, float3 n, float4 a, float3 b) {
+    const float3 v = a.xyz - p;
+    const float len = max(length(b - a.xyz), 1e-3);
+    const float3 u = (b - a.xyz) / len;
+    const float r2 = a.w * a.w;
+    const float along = dot(v, u);
+    const float height = dot(n, v), rise = dot(n, u);
+    const float3 w = v + u * clamp(-along, 0.0, len);
+    const float d2 = dot(w, w), near2 = max(d2, r2);
+    const float left = saturate(1.0 - sqrt(d2) / kBodyReach);
+    if (left <= 0.0) {
+        return 0.0;
+    }
+    const float ball = max(dot(n, w), 0.0) * r2 / (near2 * sqrt(near2));
+    float s0 = 0.0, s1 = len;
+    if (rise > 1e-4) {
+        s0 = max(s0, -height / rise);
+    } else if (rise < -1e-4) {
+        s1 = min(s1, -height / rise);
+    }
+    float strip = 0.0;
+    if (s1 > s0 && height + rise * 0.5 * (s0 + s1) > 0.0) {
+        const float h2 = max(dot(v, v) - along * along, r2), h = sqrt(h2);
+        const float at = height - rise * along;
+        const float2 t = float2(s0, s1) + along;
+        const float2 q = 1.0 / (t * t + h2);
+        const float2 f = (at * (t * q + atan(t / h) / h) / h2 - rise * q) * 0.5;
+        strip = 2.0 * a.w * h * 0.31830989 * (f.y - f.x);
+    }
+    return max(ball, strip) * left * left * (3.0 - 2.0 * left);
+}
+
+float body_shade(float3 p, float3 n, uint count) {
+    const float4 bounds = shader_data[kBodyBase];
+    const float3 off = p - bounds.xyz;
+    if (dot(off, off) > bounds.w * bounds.w) {
+        return 0.0;
+    }
+    float sum = 0.0;
+    for (uint k = 0; k < count; ++k) {
+        sum += capsule_hides(p, n, shader_data[kBodyBase + 2 + 2 * k], shader_data[kBodyBase + 3 + 2 * k].xyz);
+    }
+    return (1.0 - exp(-kBodyGain * sum)) * shader_data[kBodyBase + 1].x;
+}
+
 // A 16-tap Poisson disc, for the soft shadow's filter.
 static const float2 kDisc[16] = {
     float2(-0.94201624, -0.39906216), float2(0.94558609, -0.76890725), float2(-0.09418410, -0.92938870),
@@ -59,11 +116,18 @@ struct VSInput {
     [[vk::location(1)]] float3 normal : NORMAL;
 };
 
+struct WorldInput {
+    [[vk::location(0)]] float3 position : POSITION;
+    [[vk::location(1)]] float3 normal : NORMAL;
+    [[vk::location(2)]] float2 uv : TEXCOORD0;
+};
+
 struct VSOutput {
     float4 position : SV_Position;
     [[vk::location(0)]] float3 world : TEXCOORD0;
     [[vk::location(1)]] float3 normal : NORMAL;
     [[vk::location(2)]] float depth : TEXCOORD1;
+    [[vk::location(3)]] float2 uv : TEXCOORD2; // The world's faces' alone.
 };
 
 // OpenBL's: another character in the shadow (docs/RENDERING.md#character-shadows),
@@ -106,6 +170,7 @@ VSOutput vs_skinned(SkinnedInput input) {
     output.world = world;
     output.normal = n;
     output.depth = output.position.w;
+    output.uv = float2(0.0, 0.0);
     return output;
 }
 
@@ -123,15 +188,17 @@ VSOutput vs_model(VSInput input) {
     output.world = world;
     output.normal = n;
     output.depth = output.position.w;
+    output.uv = float2(0.0, 0.0);
     return output;
 }
 
-VSOutput vs_main(VSInput input) {
+VSOutput vs_main(WorldInput input) {
     VSOutput output;
     output.position = mul(pc.mvp, float4(input.position, 1.0));
     output.world = input.position;
     output.normal = input.normal;
     output.depth = output.position.w;
+    output.uv = input.uv;
     return output;
 }
 
@@ -140,6 +207,8 @@ VSOutput vs_main(VSInput input) {
 [[vk::binding(2, 0)]] Texture2D depth1;
 [[vk::binding(3, 0)]] Texture2D depth2;
 [[vk::binding(4, 0)]] Texture2D blob; // engine/simpleshadow: its encoded brightness is the shadow.
+
+[[vk::binding(5, 0)]] Texture2D glowing; // Such a face's own texture: how much of it glows is its alpha.
 
 // Light `light`'s depths at the four texels around `uv` (Gather's order:
 // (0, 1), (1, 1), (1, 0), (0, 0)).
@@ -243,6 +312,9 @@ float4 ps_main(VSOutput input) : SV_Target {
                               saturate(1.0 - abs(below) / kContactHeight) * saturate(n.z * 2.0);
         factor *= lerp(float3(1.0, 1.0, 1.0), kShadowColor, contact * feet.w);
     }
+    if (pc.params.w > 0.5) {
+        factor *= lerp(float3(1.0, 1.0, 1.0), kShadowColor, body_shade(input.world, n, uint(pc.params.w)));
+    }
     // Each light by name: glslang lost the shadows when this was a loop.
     const float s0 = light_shadow(0, input.world, n, pc.params.x, pc.params.y);
     const float s1 = light_shadow(1, input.world, n, pc.params.x, pc.params.y);
@@ -250,6 +322,11 @@ float4 ps_main(VSOutput input) : SV_Target {
     factor *= lerp(float3(1.0, 1.0, 1.0), kShadowColor, s0);
     factor *= lerp(float3(1.0, 1.0, 1.0), kShadowColor, s1);
     factor *= lerp(float3(1.0, 1.0, 1.0), kShadowColor, s2);
+    if (pc.params.z < -0.5) {
+        // What glows keeps its glow. (The texture repeats, the sampler does not.)
+        factor = lerp(factor, float3(1.0, 1.0, 1.0),
+                      glowing.SampleGrad(shadow_sampler, frac(input.uv), ddx(input.uv), ddy(input.uv)).a);
+    }
     // 0.5 is neutral for the x2 modulate blend; fog fades the shadow to it.
     const float fog = fog_amount(input.depth, input.world.z, shader_data[0], shader_data[1]);
     return float4(lerp(factor * 0.5, float3(0.5, 0.5, 0.5), fog), 1.0);

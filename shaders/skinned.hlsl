@@ -551,6 +551,26 @@ float3 wet_shine(float3 position, float3 n, float3 v, float3 film, float depth) 
     return shine * (1.0 - smoothstep(kWetFade.x, kWetFade.y, depth)) + cube_light(reflect(-v, n)) * (fresnel * film.z);
 }
 
+// OpenBL's lamp highlights (docs/RENDERING.md#lamp-highlights): what the
+// local lights leave on latex, leather and metal, where the artists' own
+// environment-map mask says the surface shines, by that mask and the map's
+// tint. Never more than a share of the light that lies on the pixel, so
+// nothing shines in the dark.
+static const float kGlossSharp = 40.0;   // How sharp a highlight is,
+static const float kGlossStrength = 1.2; // how strong under a full mask,
+static const float kGlossShare = 0.6;    // and the most of it, of the pixel's own light.
+float3 lamp_highlights(float3 position, float3 n, float3 v, float3 mask, float3 light) {
+    const uint b = pc.lights_block;
+    const float3 shine = (wet_local(b, position, n, v, kGlossSharp) * light_keep(0) +
+                          wet_local(b + 4, position, n, v, kGlossSharp) * light_keep(1) +
+                          wet_local(b + 8, position, n, v, kGlossSharp) * light_keep(2) +
+                          wet_local(b + 12, position, n, v, kGlossSharp) * light_keep(3)) *
+                         mask * kGlossStrength;
+    const float3 kLuma = float3(0.2126, 0.7152, 0.0722);
+    const float bright = dot(shine, kLuma), most = dot(light, kLuma) * kGlossShare;
+    return shine * (most / max(bright + most, 1e-5)); // (Bends towards the most, without a corner.)
+}
+
 // Model-space direction to world space (envmapped instances only).
 float3 direction_to_world(float3 d) {
     return float3(dot(shader_data[pc.envmap_block + 1].xyz, d), dot(shader_data[pc.envmap_block + 2].xyz, d),
@@ -1093,6 +1113,19 @@ float4 ps_colour(VSOutput input) {
             shine += wet_shine(input.model_position, n, v, film, input.depth_z.x) * (k + c);
         }
     }
+    if ((pc.flags & kEnvmap) && (pc.flags & kPixelLight) && pc.envmap_block != 0 && pc.lights_block != 0 &&
+        shader_data[pc.envmap_block].w > 0.5) {
+        const uint mode = (pc.flags >> kEnvmapMaskShift) & 3;
+        if ((pc.flags & kBump) || mode != 0) {
+            const float3 mask = ((pc.flags & kBump) ? bump.aaa
+                                 : mode == 2        ? (1.0 - base.a).xxx
+                                 : mode == 1        ? envmap_mask.Sample(texture_sampler, input.uv).rgb
+                                                    : envmap_mask.Sample(texture_sampler, input.uv).aaa) *
+                                shader_data[pc.params_row + 6].rgb;
+            shine += lamp_highlights(input.model_position, (pc.flags & kBump) ? bumped : normalize(input.model_normal),
+                                     normalize(model_eye() - input.model_position), mask, light);
+        }
+    }
     const float4 tint = shader_data[pc.params_row + 2]; // $color, $alpha.
     float3 color = albedo * tint.rgb * ((pc.flags & kUnlit) ? float3(1, 1, 1) : light);
     if (pc.flags & kVampire) {
@@ -1143,6 +1176,9 @@ float4 ps_colour(VSOutput input) {
         return float4(encoded * pc.overlay.rgb * (1.0 - fog), 1.0);
     }
     const float3 result = (pc.flags & kAdditive) ? encoded * (1.0 - fog) : fogged(encoded, fog_color, fog);
+    if (!(pc.flags & (kTranslucent | kFade | kAdditive | kUnlit))) {
+        gives_back(result, (pc.flags & kSelfIllum) ? base.a : (pc.flags & kVampire) ? iris.a : 0.0);
+    }
     return float4(result, alpha);
 }
 

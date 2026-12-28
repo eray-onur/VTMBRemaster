@@ -97,7 +97,7 @@ void Bloom::pass(rhi::CommandList& cmd, const rhi::Pipeline& pipeline, const rhi
     cmd.draw_indexed(6);
 }
 
-void Bloom::prepare(rhi::CommandList& cmd, const rhi::Texture& frame, float threshold) {
+void Bloom::prepare(rhi::CommandList& cmd, const rhi::Texture& frame, float threshold, float held) {
     std::uint32_t w = std::max(frame.desc().width / 2, 1u), h = std::max(frame.desc().height / 2, 1u);
     for (std::size_t i = 0; i < kLevels; ++i) {
         auto& level = levels_[i];
@@ -113,7 +113,7 @@ void Bloom::prepare(rhi::CommandList& cmd, const rhi::Texture& frame, float thre
     // Down: the bright parts at half size, then each level from the one above.
     for (std::size_t i = 0; i < kLevels; ++i) {
         cmd.begin_render_target(*levels_[i], black);
-        pass(cmd, *opaque_, i == 0 ? frame : levels_[i - 1]->texture(), i == 0 ? 0u : 1u, threshold, 0.0f);
+        pass(cmd, *opaque_, i == 0 ? frame : levels_[i - 1]->texture(), i == 0 ? 0u : 1u, threshold, held);
         cmd.end_render_target();
     }
     // Up: each level added into the one above it, which keeps its own.

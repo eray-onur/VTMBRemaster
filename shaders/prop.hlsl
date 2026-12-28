@@ -321,6 +321,9 @@ float4 ps_colour(VSOutput input) {
     }
     const float3 result = (pc.flags & kAdditive) ? encoded * (1.0 - fog) : fogged(encoded, material_params[0], fog);
     const float fade = 1.0 - (float)(pc.flags >> kFadeShift) / 255.0;
+    if (!(pc.flags & (kTranslucent | kAdditive | kUnlit)) && fade >= 1.0) {
+        gives_back(result, (pc.flags & kSelfIllum) ? base.a : 0.0);
+    }
     return float4(result, ((pc.flags & kTranslucent) ? base.a * tint.a : 1.0) * fade);
 }
 

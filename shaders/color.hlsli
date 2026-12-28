@@ -140,8 +140,27 @@ void alpha_test(float alpha, float reference, float minify) {
 void fringe_test(float alpha, float reference) {
     clip(reference + 0.5 * max(fwidth(alpha), 1e-4) - alpha);
 }
+// OpenBL's glow from what lights itself (docs/RENDERING.md#what-glows): what an
+// opaque surface only gives back of the light on it (`glows`: the share of it
+// that lights itself, by its self-illumination mask) is brightness the bloom
+// may hold back. In a float target it is written as alpha over 1, as much as
+// the bloom would take of it (the program's kBloomThreshold, bloom.hlsl's kBloomCap): what is
+// blended over the surface covers it by its own alpha, and light added over it
+// (a flame, a lamp's halo) leaves it, and so glows whole.
+static const float kGlowStart = 0.7;
+static const float kGlowMost = 0.6;
+static float g_held = 0.0;
+void gives_back(float3 encoded, float glows) {
+    if (kFloatTarget) {
+        g_held = clamp(max(encoded.r, max(encoded.g, encoded.b)) - kGlowStart, 0.0, kGlowMost) * saturate(1.0 - glows);
+    }
+}
 float4 with_coverage(float4 colour) {
-    return kAlphaToCoverage ? float4(colour.rgb, g_coverage) : colour;
+    if (kAlphaToCoverage) {
+        // (Over 1 covers every sample, as 1 does.)
+        return float4(colour.rgb, g_coverage >= 1.0 ? 1.0 + g_held : g_coverage);
+    }
+    return float4(colour.rgb, colour.a + g_held);
 }
 
 // The samples a draw covers in a LOD blend (OpenBL's; render/model_lod.hpp's

@@ -28,8 +28,10 @@ public:
     const rhi::RenderTarget& scene(bool sampled_depth = false, bool float_target = false);
     // The glow of `frame` (the view as drawn, the window's size): its
     // brightest channel past `threshold` (0..1, with a soft knee to 1)
-    // blurred down and up the chain. Before the window's pass.
-    void prepare(rhi::CommandList& cmd, const rhi::Texture& frame, float threshold);
+    // blurred down and up the chain. Before the window's pass. `held`: the
+    // share kept back, in a float frame, of the brightness of what only gives
+    // back the light on it (docs/RENDERING.md#what-glows).
+    void prepare(rhi::CommandList& cmd, const rhi::Texture& frame, float threshold, float held = 0.0f);
     // Onto the window: scene() as drawn, before anything over it, with the
     // glow prepare() made added at `glow` (0: none; add_glow is not used
     // then). If `tone` (OpenBL's: docs/RENDERING.md#tone-mapping), tone

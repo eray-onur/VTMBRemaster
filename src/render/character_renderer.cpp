@@ -1253,6 +1253,8 @@ constexpr int kShadowGathersPerFrame = 2;
 constexpr float kShadowLift = 0.25f;           // Receivers are drawn this far off their surfaces.
 constexpr float kCharacterCentre = 36.0f;      // Above the origin; the standing box is 32 x 32 x 72.
 constexpr float kContactShadow = 0.5f;         // How dark the contact shadow's middle is (of the shadow colour).
+// Of it (OpenBL's body shade), what the light's rows, a receiver's three and the body's two leave before its capsules.
+constexpr std::size_t kBodyFloats = 12 + 20 * 3 + 12;
 // Simple's blob reaches this far up and down the body from its middle, seen
 // side on; foreshortened as the light rises, never under shadow.hlsl's
 // kBlobHalfWidth (24, round from straight above).
@@ -1262,7 +1264,7 @@ static_assert(kSunDistance + kShadowRadius < kShadowDepthRange);
 
 struct ShadowPushConstants {
     float mvp[16];
-    float params[4]; // shaders/shadow.hlsl: the mode; depth texels per side.
+    float params[4]; // shaders/shadow.hlsl: the mode; depth texels per side; not the ground; the body's capsules.
 };
 
 float luminance(const std::array<float, 3>& c) {
@@ -1275,16 +1277,22 @@ bool same_light(const LocalLight& a, const LocalLight& b) {
 
 // What a shadow can fall on in the box: the triangles of the world faces in
 // the leaves overlapping it, and of displacements, that are drawn lit and
-// opaque (not self-illuminated: a glowing surface keeps its glow), and of
-// the static props overlapping it. As position and normal, lifted off their
-// surfaces so they draw over them; whether one faces a light is for the
-// shader.
+// opaque, and of the static props overlapping it (not the self-illuminated
+// ones: a glowing surface keeps its glow). As position, normal and texture
+// coordinate, lifted off their surfaces so they draw over them; whether one
+// faces a light is for the shader. A self-illuminated face of the world, which
+// may be a wall with its window lit, goes to `glowing` by its texture, for
+// the shader to tell the two apart.
+constexpr std::size_t kReceiverFloats = 8;
 std::vector<float> shadow_receivers(const formats::BspFile& bsp, MaterialSystem& materials, const formats::Vec3& mins,
                                     const formats::Vec3& maxs, const std::vector<std::size_t>& disp_faces,
-                                    const std::vector<ShadowReceiverProp>& props) {
-    std::vector<float> out;
+                                    const std::vector<ShadowReceiverProp>& props,
+                                    std::map<const rhi::Texture*, std::vector<float>>& glowing) {
+    std::vector<float> plain;
+    std::vector<float>* out = &plain;
     // `n`: which side is the front (the triangle's normal is turned to it); zero: the winding's.
-    const auto add = [&](const glm::vec3& a, const glm::vec3& b, const glm::vec3& c, const glm::vec3& front) {
+    const auto add = [&](const glm::vec3& a, const glm::vec3& b, const glm::vec3& c, const glm::vec3& front,
+                         const std::array<std::array<float, 2>, 3>& uv = {}) {
         for (std::size_t k = 0; k < 3; ++k) {
             const auto i = static_cast<glm::length_t>(k);
             const float lo = std::min({a[i], b[i], c[i]}), hi = std::max({a[i], b[i], c[i]});
@@ -1301,9 +1309,10 @@ std::vector<float> shadow_receivers(const formats::BspFile& bsp, MaterialSystem&
         if (glm::dot(n, front) < 0.0f) {
             n = -n;
         }
-        for (const glm::vec3& p : {a, b, c}) {
-            const glm::vec3 lifted = p + n * kShadowLift;
-            out.insert(out.end(), {lifted.x, lifted.y, lifted.z, n.x, n.y, n.z});
+        const std::array<glm::vec3, 3> corners{a, b, c};
+        for (std::size_t k = 0; k < 3; ++k) {
+            const glm::vec3 lifted = corners[k] + n * kShadowLift;
+            out->insert(out->end(), {lifted.x, lifted.y, lifted.z, n.x, n.y, n.z, uv[k][0], uv[k][1]});
         }
     };
     constexpr std::int32_t kSurfSky = 0x4, kSurfWarp = 0x8, kSurfTrans = 0x10, kSurfNoDraw = 0x80;
@@ -1334,9 +1343,10 @@ std::vector<float> shadow_receivers(const formats::BspFile& bsp, MaterialSystem&
             continue;
         }
         const RenderMaterial& m = materials.material(bsp.texdatas[static_cast<std::size_t>(ti.texdata)].material);
-        if (m.skip || m.translucent || m.water || m.unlit || m.alpha_test || m.self_illum) {
+        if (m.skip || m.translucent || m.water || m.unlit || m.alpha_test || (m.self_illum && !m.base)) {
             continue;
         }
+        out = m.self_illum ? &glowing[m.base] : &plain;
         // Its front: the face's own plane faces out of its front; `side` tells only how it lies against its node's plane (docs/formats/maps.md).
         const formats::Vec3 pn = bsp.planes[face.plane].normal;
         const glm::vec3 front(pn[0], pn[1], pn[2]);
@@ -1345,9 +1355,14 @@ std::vector<float> shadow_receivers(const formats::BspFile& bsp, MaterialSystem&
             const auto& a = mesh.positions[mesh.indices[t]];
             const auto& b = mesh.positions[mesh.indices[t + 1]];
             const auto& c = mesh.positions[mesh.indices[t + 2]];
-            add(glm::vec3(a[0], a[1], a[2]), glm::vec3(b[0], b[1], b[2]), glm::vec3(c[0], c[1], c[2]), front);
+            std::array<std::array<float, 2>, 3> uv{};
+            for (std::size_t k = 0; k < 3; ++k) {
+                uv[k] = mesh.uvs[mesh.indices[t + k]];
+            }
+            add(glm::vec3(a[0], a[1], a[2]), glm::vec3(b[0], b[1], b[2]), glm::vec3(c[0], c[1], c[2]), front, uv);
         }
     }
+    out = &plain;
     for (const ShadowReceiverProp& prop : props) {
         bool overlaps = prop.positions && prop.indices;
         for (std::size_t k = 0; k < 3; ++k) {
@@ -1374,7 +1389,7 @@ std::vector<float> shadow_receivers(const formats::BspFile& bsp, MaterialSystem&
             add(a, b, c, glm::cross(c - a, b - a));
         }
     }
-    return out;
+    return plain;
 }
 
 formats::Vec3 parse_vec3(const formats::BspEntity& e, const char* key) {
@@ -1581,9 +1596,9 @@ CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materi
     rhi::PipelineDesc sd;
     sd.vertex.spirv = openbl_shadow_vs;
     sd.pixel.spirv = openbl_shadow_ps;
-    sd.vertex_stride = 6 * sizeof(float);
-    sd.attributes = {{0, rhi::Format::RGB32_Float, 0}, {1, rhi::Format::RGB32_Float, 12}};
-    sd.texture_count = 4; // Each light's depth map, and the blob (Simple).
+    sd.vertex_stride = kReceiverFloats * sizeof(float);
+    sd.attributes = {{0, rhi::Format::RGB32_Float, 0}, {1, rhi::Format::RGB32_Float, 12}, {2, rhi::Format::RG32_Float, 24}};
+    sd.texture_count = 5; // Each light's depth map, the blob (Simple), and a glowing face's own texture.
     sd.push_constant_size = sizeof(ShadowPushConstants);
     sd.shader_data = true;
     sd.cull = rhi::CullMode::None;
@@ -2407,16 +2422,24 @@ std::unique_ptr<CharacterRenderer::ShadowReceivers> CharacterRenderer::gather_re
     // take the shadows of lights below the character).
     r->mins = {feet[0] - kShadowReach, feet[1] - kShadowReach, feet[2] - 64.0f};
     r->maxs = {feet[0] + kShadowReach, feet[1] + kShadowReach, feet[2] + kShadowReach};
-    const std::vector<float> vertices =
-        shadow_receivers(bsp_, materials_, r->mins, r->maxs, disp_faces_, receiver_props_);
+    std::map<const rhi::Texture*, std::vector<float>> glowing;
+    std::vector<float> vertices =
+        shadow_receivers(bsp_, materials_, r->mins, r->maxs, disp_faces_, receiver_props_, glowing);
+    r->index_count = static_cast<std::uint32_t>(vertices.size() / kReceiverFloats);
+    for (const auto& [texture, own] : glowing) {
+        if (!own.empty()) {
+            r->glowing.push_back({texture, static_cast<std::uint32_t>(vertices.size() / kReceiverFloats),
+                                  static_cast<std::uint32_t>(own.size() / kReceiverFloats)});
+            vertices.insert(vertices.end(), own.begin(), own.end());
+        }
+    }
     if (vertices.empty()) {
         return nullptr;
     }
-    std::vector<std::uint32_t> indices(vertices.size() / 6);
+    std::vector<std::uint32_t> indices(vertices.size() / kReceiverFloats);
     for (std::size_t i = 0; i < indices.size(); ++i) {
         indices[i] = static_cast<std::uint32_t>(i);
     }
-    r->index_count = static_cast<std::uint32_t>(indices.size());
     r->vertices = device_.create_buffer({vertices.size() * sizeof(float), rhi::BufferUsage::Vertex},
                                         std::as_bytes(std::span(vertices)));
     r->indices = device_.create_buffer({indices.size() * sizeof(std::uint32_t), rhi::BufferUsage::Index},
@@ -2433,6 +2456,64 @@ const rhi::Texture* CharacterRenderer::blob_texture() {
         }
     }
     return blob_;
+}
+
+// The posed body as capsules, for its ambient shadow (render/body_shade.hpp).
+void CharacterRenderer::take_body(const Instance& inst, Shadow& s) {
+    s.body.clear();
+    s.body_dark = 0.0f;
+    // What it holds is no body of its own, and stands where the body does.
+    if (inst.owner || !inst.posed || !inst.model || !inst.model->mdl || inst.model->mdl->hitbox_sets.empty()) {
+        return;
+    }
+    const formats::MdlFile& mdl = *inst.model->mdl;
+    for (const formats::MdlHitbox& box : mdl.hitbox_sets.front().hitboxes) {
+        if (box.bone < 0 || static_cast<std::size_t>(box.bone) >= mdl.bones.size()) {
+            continue;
+        }
+        const auto at = [&](float x, float y, float z) {
+            const std::array<float, 3> p = point_at(inst, static_cast<std::size_t>(box.bone), {x, y, z});
+            return glm::vec3(p[0], p[1], p[2]);
+        };
+        const float x = 0.5f * (box.min[0] + box.max[0]), y = 0.5f * (box.min[1] + box.max[1]),
+                    z = 0.5f * (box.min[2] + box.max[2]);
+        const glm::vec3 middle = at(x, y, z);
+        s.body.push_back(body_capsule(
+            middle, {at(box.max[0], y, z) - middle, at(x, box.max[1], z) - middle, at(x, y, box.max[2]) - middle}));
+    }
+    if (s.body.size() > kBodyCapsules) {
+        std::stable_sort(s.body.begin(), s.body.end(), [](const BodyCapsule& a, const BodyCapsule& b) {
+            return a.radius * (glm::length(a.b - a.a) + a.radius) > b.radius * (glm::length(b.b - b.a) + b.radius);
+        });
+        s.body.resize(kBodyCapsules);
+    }
+    if (s.body.empty()) {
+        return;
+    }
+    glm::vec3 lo(1e30f), hi(-1e30f);
+    for (const BodyCapsule& c : s.body) {
+        lo = glm::min(lo, glm::min(c.a, c.b));
+        hi = glm::max(hi, glm::max(c.a, c.b));
+    }
+    s.body_mins = {lo.x, lo.y, lo.z};
+    s.body_maxs = {hi.x, hi.y, hi.z};
+    s.body_dark = kContactShadow * std::clamp(inst.alpha, 0.0f, 1.0f) *
+                  (inst.burn_start ? std::clamp(inst.burn_fade, 0.0f, 1.0f) : 1.0f);
+}
+
+std::size_t CharacterRenderer::body_rows(const Shadow& s, std::vector<float>& data) {
+    if (s.body.empty() || s.body_dark <= 0.0f) {
+        return 0;
+    }
+    data.resize(kBodyFloats, 0.0f);
+    const glm::vec3 lo(s.body_mins[0], s.body_mins[1], s.body_mins[2]), hi(s.body_maxs[0], s.body_maxs[1], s.body_maxs[2]);
+    const glm::vec3 middle = 0.5f * (lo + hi);
+    data.insert(data.end(), {middle.x, middle.y, middle.z, 0.5f * glm::length(hi - lo) + kBodyReach, //
+                             s.body_dark, 0.0f, 0.0f, 0.0f});
+    for (const BodyCapsule& c : s.body) {
+        data.insert(data.end(), {c.a.x, c.a.y, c.a.z, c.radius, c.b.x, c.b.y, c.b.z, 0.0f});
+    }
+    return s.body.size();
 }
 
 bool CharacterRenderer::update_shadow(Instance& inst, float time) {
@@ -2469,8 +2550,13 @@ bool CharacterRenderer::update_shadow(Instance& inst, float time) {
         }
         s.receivers = gather_receivers(ground);
         s.gathered_at = ground;
+        for (auto& g : s.glowing) {
+            retired_shadows_.emplace_back(RetiredShadow{nullptr, std::move(g)}, draws_);
+        }
+        s.glowing.clear();
     }
     s.feet = {ground[0], ground[1], ground[2], ragdolled ? 0.0f : kContactShadow};
+    take_body(inst, s);
 
     // Each of its two local lights casts a shadow as dark as that light's
     // share of all the light reaching it, fading in above kShadowMinLight.
@@ -2597,9 +2683,19 @@ bool CharacterRenderer::update_shadow(Instance& inst, float time) {
             retired_shadows_.emplace_back(RetiredShadow{nullptr, std::move(g.group)}, draws_);
         }
         s.groups.clear();
-        const rhi::Texture* group[] = {textures[0], textures[1], textures[2], blob_texture()};
+        for (auto& g : s.glowing) {
+            retired_shadows_.emplace_back(RetiredShadow{nullptr, std::move(g)}, draws_);
+        }
+        s.glowing.clear();
+        const rhi::Texture* group[] = {textures[0], textures[1], textures[2], blob_texture(), materials_.white()};
         s.bind_group = device_.create_bind_group(*shadow_pipeline_, *shadow_sampler_, group);
         s.bound = textures;
+    }
+    if (s.receivers && s.glowing.size() != s.receivers->glowing.size()) {
+        for (const ShadowReceivers::Glowing& g : s.receivers->glowing) {
+            const rhi::Texture* group[] = {textures[0], textures[1], textures[2], blob_texture(), g.texture};
+            s.glowing.push_back(device_.create_bind_group(*shadow_pipeline_, *shadow_sampler_, group));
+        }
     }
     return !waits;
 }
@@ -2782,6 +2878,7 @@ void CharacterRenderer::draw_shadows(rhi::CommandList& cmd, const std::array<flo
     }
     const auto fog = settings.fog.rows();
     bool bound = false;
+    std::vector<float> data;
     for (const Instance& inst : instances_) {
         if (!inst.shadow || !inst.shadow->ready) {
             continue;
@@ -2792,10 +2889,15 @@ void CharacterRenderer::draw_shadows(rhi::CommandList& cmd, const std::array<flo
             continue;
         }
         // shaders/shadow.hlsl's: the fog, the contact shadow, five rows per light.
-        std::array<float, 12 + 20 * kShadowLights> data{};
+        data.assign(12 + 20 * kShadowLights, 0.0f);
         std::copy(fog.begin(), fog.end(), data.begin());
-        std::copy(s.feet.begin(), s.feet.end(), data.begin() + 8);
-        bool any = s.feet[3] > 0.0f;
+        // The body's own shape, or the disc at its feet (Simple's too).
+        const bool shaped = settings.body_shade && shadow_mode_ != ShadowMode::Simple && !inst.owner;
+        if (!shaped || s.body.empty()) {
+            std::copy(s.feet.begin(), s.feet.end(), data.begin() + 8);
+        }
+        const std::size_t capsules = shaped ? body_rows(s, data) : 0;
+        bool any = data[11] > 0.0f || capsules > 0;
         for (std::size_t k = 0; k < kShadowLights; ++k) {
             const ShadowLight& l = s.lights[k];
             if (l.weight > 0.0f && (shadow_mode_ == ShadowMode::Simple || l.drawn)) {
@@ -2816,11 +2918,20 @@ void CharacterRenderer::draw_shadows(rhi::CommandList& cmd, const std::array<flo
         // shadow.hlsl's mode: 0 soft, 1 hard, 2 the blob.
         pc.params[0] = shadow_mode_ == ShadowMode::Soft ? 0.0f : shadow_mode_ == ShadowMode::Complex ? 1.0f : 2.0f;
         pc.params[1] = static_cast<float>(kShadowSize);
+        pc.params[3] = static_cast<float>(capsules);
         cmd.set_bind_group(*s.bind_group);
         cmd.set_vertex_buffer(*r.vertices);
         cmd.set_index_buffer(*r.indices);
         cmd.push_constants(&pc, sizeof(pc));
-        cmd.draw_indexed(r.index_count);
+        if (r.index_count) {
+            cmd.draw_indexed(r.index_count);
+        }
+        pc.params[2] = -1.0f;
+        for (std::size_t g = 0; g < r.glowing.size() && g < s.glowing.size(); ++g) {
+            cmd.set_bind_group(*s.glowing[g]);
+            cmd.push_constants(&pc, sizeof(pc));
+            cmd.draw_indexed(r.glowing[g].count, r.glowing[g].first);
+        }
     }
 }
 
@@ -4305,7 +4416,9 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
         if (settings.envmaps && (inst.envmapped || (forced && forced->envmap) || face_weight > 0.0f) &&
             (data.size() + 16) * sizeof(float) <= rhi::kMaxShaderDataSize) {
             pc.envmap_block = static_cast<std::uint32_t>(data.size() / 4);
-            data.insert(data.end(), {settings.eye[0], settings.eye[1], settings.eye[2], 0.0f});
+            // (Its fourth: whether the lamps leave highlights on what shines, OpenBL's.)
+            data.insert(data.end(), {settings.eye[0], settings.eye[1], settings.eye[2],
+                                     settings.lamp_highlights && settings.pixel_light ? 1.0f : 0.0f});
             for (std::size_t r = 0; r < 3; ++r) {
                 for (std::size_t c = 0; c < 4; ++c) {
                     data.push_back(inst.transform[c * 4 + r]); // Column-major.
@@ -4656,11 +4769,12 @@ void CharacterRenderer::draw_shadows_on_characters(rhi::CommandList& cmd, const 
                 any = true;
             }
         }
-        if (!any) {
+        const bool shaped = settings.body_shade && !s.body.empty() && s.body_dark > 0.0f; // (On the prop entities.)
+        if (!any && !shaped) {
             continue;
         }
         const float cx = caster.transform[12], cy = caster.transform[13], cz = caster.transform[14];
-        for (std::size_t r = 0; r < instances_.size(); ++r) {
+        for (std::size_t r = 0; any && r < instances_.size(); ++r) {
             const Instance& inst = instances_[r];
             // Not on itself (it is in its own depth maps), nor on what is
             // hidden, fading, burning or not yet posed.
@@ -4721,7 +4835,12 @@ void CharacterRenderer::draw_shadows_on_characters(rhi::CommandList& cmd, const 
             const float nx = std::clamp(cx, r.mins[0], r.maxs[0]) - cx;
             const float ny = std::clamp(cy, r.mins[1], r.maxs[1]) - cy;
             const float nz = std::clamp(cz, r.mins[2], r.maxs[2]) - cz;
-            if (nx * nx + ny * ny + nz * nz > kReach * kReach || !r.vertices || !r.indices ||
+            // Whether the body itself is near enough for its ambient shadow.
+            bool beside = shaped;
+            for (std::size_t k = 0; k < 3; ++k) {
+                beside = beside && s.body_mins[k] - kBodyReach < r.maxs[k] && s.body_maxs[k] + kBodyReach > r.mins[k];
+            }
+            if ((!beside && (!any || nx * nx + ny * ny + nz * nz > kReach * kReach)) || !r.vertices || !r.indices ||
                 (settings.visibility && !settings.visibility->object(r.leaves, r.mins, r.maxs))) {
                 continue;
             }
@@ -4731,6 +4850,7 @@ void CharacterRenderer::draw_shadows_on_characters(rhi::CommandList& cmd, const 
                     data.push_back(r.transform[col * 4 + row]); // Column-major.
                 }
             }
+            const std::size_t capsules = beside ? body_rows(s, data) : 0;
             if (bound != shadow_model_pipeline_.get()) {
                 cmd.set_pipeline(*shadow_model_pipeline_);
                 bound = shadow_model_pipeline_.get();
@@ -4744,6 +4864,7 @@ void CharacterRenderer::draw_shadows_on_characters(rhi::CommandList& cmd, const 
             pc.params[0] = shadow_mode_ == ShadowMode::Soft ? 0.0f : 1.0f;
             pc.params[1] = static_cast<float>(kShadowSize);
             pc.params[2] = 1.0f;
+            pc.params[3] = static_cast<float>(capsules);
             cmd.push_constants(&pc, sizeof(pc));
             for (const auto& [first, count] : r.ranges) {
                 cmd.draw_indexed(count, first);

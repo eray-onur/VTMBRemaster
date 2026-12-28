@@ -1156,6 +1156,12 @@ public:
             blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
             blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             blend.alphaBlendOp = VK_BLEND_OP_ADD;
+            if (float_target && desc.blend == BlendMode::Additive) {
+                // Light added over a float view leaves its alpha, which says how much
+                // of what is under it only gives back light (shaders/color.hlsli's gives_back).
+                blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+                blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            }
         }
         VkPipelineColorBlendStateCreateInfo blend_state{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
         blend_state.attachmentCount = 1;

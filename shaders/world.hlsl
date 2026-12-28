@@ -651,6 +651,9 @@ float4 ps_colour(VSOutput input, uint flags) {
     }
     // Additive surfaces fade out in fog; the rest blend towards its colour.
     const float3 result = (flags & kAdditive) ? encoded * (1.0 - fog) : fogged(encoded, fog_color, fog);
+    if (!(flags & (kTranslucent | kAdditive | kUnlit))) {
+        gives_back(result, (flags & kSelfIllum) ? base.a : 0.0);
+    }
     // Opaque materials drawn translucent (area portal windows) fade by opacity alone.
     const float alpha = (flags & kOpacityOnly) ? 1.0 : base.a * tint.a * crack_alpha;
     return float4(result, (flags & kTranslucent) ? alpha * pc.opacity : 1.0);

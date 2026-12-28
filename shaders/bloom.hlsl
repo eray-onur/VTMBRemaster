@@ -11,7 +11,8 @@ static const float kBloomCap = 0.6;
 struct PushConstants {
     float2 texel;    // One texel of the texture read, in its uv.
     float threshold; // Mode 0: where the soft knee starts (the brightest channel, 0..1).
-    float strength;  // Mode 4: how much of the glow is added; 5: how far the view has come.
+    float strength;  // Mode 4: how much of the glow is added; 5: how far the view has come;
+                     // 0: how much is held back of what only gives back light (color.hlsli's gives_back).
     uint mode;       // 0 bright parts, 1 down, 2 up, 3 copy, 4 glow, 5 the feeding view.
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
@@ -45,10 +46,13 @@ float4 ps_main(VSOutput input) : SV_Target {
         // only what its brightest channel has past the threshold (the
         // colour kept), so a light-coloured surface adds little and only
         // what is near white glows.
-        const float3 c = (at(uv + float2(-t.x, -t.y)) + at(uv + float2(t.x, -t.y)) + at(uv + float2(-t.x, t.y)) +
-                          at(uv + float2(t.x, t.y))) * 0.25;
+        const float4 c = (source.Sample(texture_sampler, uv + float2(-t.x, -t.y)) +
+                          source.Sample(texture_sampler, uv + float2(t.x, -t.y)) +
+                          source.Sample(texture_sampler, uv + float2(-t.x, t.y)) +
+                          source.Sample(texture_sampler, uv + float2(t.x, t.y))) * 0.25;
         const float m = max(c.r, max(c.g, c.b));
-        return float4(c * (clamp(m - pc.threshold, 0.0, kBloomCap) / max(m, 1e-4)), 1.0);
+        const float held = max(c.a - 1.0, 0.0) * pc.strength;
+        return float4(c.rgb * (max(clamp(m - pc.threshold, 0.0, kBloomCap) - held, 0.0) / max(m, 1e-4)), 1.0);
     }
     if (pc.mode == 1) {
         // Down (half size): the middle and four diagonal half texels.

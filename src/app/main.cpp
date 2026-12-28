@@ -206,7 +206,7 @@ namespace {
 constexpr double kSessionStartHush = 2.0;
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--smooth-gradients on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off|solid|world] [--model-lighting on|off] [--skin on|off|blended] [--conversation-face on|off] [--face-of NAME] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--dynamic-lights luxels|open] [--dynamic-light X Y Z RADIUS] [--thin-things on|off] [--self-shadows on|off|show] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off] [--original-look on|off] [--as-played]\n"
+    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--smooth-gradients on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off|solid|world] [--model-lighting on|off] [--skin on|off|blended] [--conversation-face on|off] [--face-of NAME] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--dynamic-lights luxels|open] [--dynamic-light X Y Z RADIUS] [--thin-things on|off] [--self-shadows on|off|show] [--body-shade on|off] [--lamp-highlights on|off] [--self-lit-glow on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off] [--original-look on|off] [--as-played]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--loading-screenshot out.png[,PROGRESS]] [--screenshot out.png [--frames N | --capture-at SECONDS | --drive FILE] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -358,6 +358,15 @@ struct Options {
     // (docs/RENDERING.md#characters-shade-themselves); --self-shadows off to compare.
     bool self_shadows = true;
     bool self_shadows_shown = false; // --self-shadows show: bodies drawn as what their own shadows leave.
+    // OpenBL's: the body's ambient shadow, with Ambient Occlusion
+    // (docs/RENDERING.md#the-bodys-ambient-shadow); --body-shade off to compare.
+    bool body_shade = true;
+    // OpenBL's: the lamps' highlights on latex, leather and metal, with Model
+    // Lighting (docs/RENDERING.md#lamp-highlights); --lamp-highlights off to compare.
+    bool lamp_highlights = true;
+    // The bloom from what lights itself, and little from lit surfaces
+    // (docs/RENDERING.md#what-glows); --self-lit-glow off to compare.
+    bool self_lit_glow = true;
     bool hair_parts = true;   // --skin blended: see-through hair blended whole, as the original's (to compare).
     bool ropes = true;   // --no-ropes: no keyframe_rope / move_rope cables.
     bool detail_props = true; // --no-detail-props: no grass and debris from the detail-prop lump.
@@ -463,6 +472,18 @@ Options parse_args(const std::vector<std::string>& argv) {
         }
         if (a == "--sky-layers") {
             o.sky_layers = next() != "off";
+            continue;
+        }
+        if (a == "--self-lit-glow") {
+            o.self_lit_glow = next() != "off";
+            continue;
+        }
+        if (a == "--lamp-highlights") {
+            o.lamp_highlights = next() != "off";
+            continue;
+        }
+        if (a == "--body-shade") {
+            o.body_shade = next() != "off";
             continue;
         }
         if (a == "--self-shadows") {
@@ -1438,6 +1459,9 @@ public:
         sky_layers_ = options.sky_layers;
         self_shadows_ = options.self_shadows;
         self_shadows_shown_ = options.self_shadows_shown;
+        body_shade_ = options.body_shade;
+        lamp_highlights_ = options.lamp_highlights;
+        self_lit_glow_ = options.self_lit_glow;
         materials_->set_cover_by_share(thin_things_);
         materials_->set_map(std::filesystem::path(path).stem().string(), bsp_.cubemaps);
         if (cubemap_size && !bsp_.cubemaps.empty()) {
@@ -4959,7 +4983,7 @@ public:
             }
             if (r.bloom) {
                 cmd.gpu_scope("bloom");
-                bloom().prepare(cmd, scene.texture(), kBloomThreshold);
+                bloom().prepare(cmd, scene.texture(), kBloomThreshold, held_glow(r));
             }
             // The red after them all (client.dll 0x1019e000-0x1019e069:
             // the first overlay that draws, then DrawRedVision).
@@ -5001,7 +5025,7 @@ public:
             particles_refracting_ = particles_->has_refracting();
             if (r.bloom) {
                 cmd.gpu_scope("bloom");
-                bloom().prepare(cmd, scene.texture(), kBloomThreshold);
+                bloom().prepare(cmd, scene.texture(), kBloomThreshold, held_glow(r));
             }
             cmd.gpu_scope("tone mapping, to the window");
             const float glow = !r.bloom ? 0.0f : r.tone_mapping ? kBloomStrengthToneMapped : kBloomStrength;
@@ -5475,6 +5499,8 @@ private:
         character_settings.self_shadows = record_.model_lighting && self_shadows_ && !v.cubemap;
         character_settings.self_zoom = render::self_zoom(record_.projection[1][1]); // (The main view's, as the maps'.)
         character_settings.self_shadows_shown = self_shadows_shown_;
+        character_settings.lamp_highlights = lamp_highlights_ && !v.cubemap;
+        character_settings.body_shade = record_.occlusion && body_shade_ && !v.cubemap;
         character_settings.wet = record_.wet_characters;
         if (fog.feeding != render::Fog::Feeding::None) {
             // The feeding view (docs/RENDERING.md#feeding-view): the world,
@@ -6701,6 +6727,9 @@ private:
     const rhi::RenderTarget* finer_output(const FrameRecord& r) { return r.smooth_gradients ? device_.output_view() : nullptr; }
     static constexpr float kBloomThreshold = 0.7f; // What the brightest channel has past this glows.
     static constexpr float kBloomStrength = 0.6f;
+    // How much of a lit surface's brightness gives no glow (OpenBL's).
+    static constexpr float kBloomHeld = 0.75f;
+    float held_glow(const FrameRecord& r) const { return self_lit_glow_ && r.tone_mapping ? kBloomHeld : 0.0f; }
     // Tone mapped (OpenBL's), the glow is added before the curve, so none of
     // it is lost to clipping over bright parts: less of it gives as much glow.
     static constexpr float kBloomStrengthToneMapped = 0.4f;
@@ -8265,6 +8294,9 @@ private:
     bool sky_layers_ = true;     // false: --sky-layers off.
     bool self_shadows_ = true;   // false: --self-shadows off.
     bool self_shadows_shown_ = false; // --self-shadows show.
+    bool body_shade_ = true;     // false: --body-shade off.
+    bool lamp_highlights_ = true; // false: --lamp-highlights off.
+    bool self_lit_glow_ = true;   // false: --self-lit-glow off.
     std::optional<std::array<float, 4>> held_light_; // --dynamic-light: its place and radius.
     // A frame's new tables being traced (update to record_frame). After all it reads and writes:
     // the lists above and the tables' cache, so that it has ended before they go.
