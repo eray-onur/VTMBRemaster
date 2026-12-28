@@ -523,6 +523,23 @@ public:
     void recoil(sim::World& world, NpcActions& actions, sim::EntityId id, float time);
     // Struck: its attack under way is cut short (its knockback plays).
     void interrupt(sim::EntityId id);
+    // The blows struck at an NPC, landed, dodged or blocked, by anyone, since
+    // a swing of its own was last most of the way through
+    // (m_iHitBuildupCount, +0x6064: counted at the end of MeleeHit,
+    // 0x1029f800; cleared at 0x10346e43). After more than kHitBuildup of
+    // them only a blow that throws knocks it back (0x1029fec0): it stands the
+    // others and goes on with what it was doing
+    // (docs/scripting/melee.md#hits-in-a-row).
+    static constexpr int kHitBuildup = 2;      // npc_hit_buildup_amount.
+    static constexpr float kSwingDone = 0.8f;  // melee_swing_completion_percent.
+    // Whether a blow with these reactions (null: none, a light one) may knock
+    // it back; asked before count_blow() counts it.
+    bool may_knock_back(sim::EntityId id, const std::array<std::vector<std::string>, 4>* reactions) const;
+    void count_blow(sim::EntityId id) { ++hit_buildup_[id]; }
+    // `fighter`'s swing at `time`, NPC `id`'s own: far enough through, the
+    // count starts anew. For its fighters NpcCombat asks itself; a class that
+    // swings by a fighter of its own calls it.
+    void note_swing(sim::EntityId id, const MeleeFighter& fighter, float time);
     // Warned of the player's blow (the troika's notice, vampire.dll
     // 0x1029fa50, from MeleeRollAndSendNotice), which the roll made then
     // says it dodges (docs/scripting/melee.md#the-npcs-dodge):
@@ -972,6 +989,7 @@ private:
     float slow_bullets_ = 0;
     bool throws_elsewhere_ = false;
     std::map<sim::EntityId, bool> unarmed_; // Looked at, and cannot fight.
+    std::map<sim::EntityId, int> hit_buildup_; // count_blow()'s.
     // The other weapon looked at (its item, and what it is), those to change
     // to it once this step's fights are done, and those changed.
     std::map<sim::EntityId, std::pair<std::string, Spare>> spares_;

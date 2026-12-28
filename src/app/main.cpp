@@ -7340,6 +7340,23 @@ private:
         show_impact(hit, wielded_, took ? sim::ImpactOutcome::Crit : sim::ImpactOutcome::Soak);
     }
     std::uint32_t wall_impact_attack_ = 0; // The attack whose swing has struck a wall's impact.
+    // OpenBL's (docs/scripting/melee.md#a-throw-is-won): whether a blow made
+    // to throw, struck with `item`, throws whom it lands on, by the chance
+    // sim::throw_chance gives it; never one thrown a moment ago
+    // (`last_thrown`, on the world's clock). It staggers where it does not.
+    // In the original each one that lands on an NPC throws it, and none the
+    // player.
+    bool wins_throw(const std::string& item, const sim::Character& attacker, const sim::Character& victim,
+                    std::optional<float> last_thrown) {
+        const auto& items = simulation_->rules()->item_defs;
+        const auto def = items.find(item);
+        const float chance = sim::throw_chance(def != items.end() ? def->second.knockback_chance : 0.0f, attacker, victim);
+        const bool again = last_thrown && fight_clock_ - *last_thrown < sim::kThrowAgain;
+        const bool wins = !again && std::uniform_real_distribution<float>(0.0f, 1.0f)(melee_rng_) < chance;
+        std::cout << ", throw " << (again ? std::string("too soon again") : std::to_string(std::lround(chance * 100)) + "%")
+                  << (wins ? ": thrown" : ": staggered");
+        return wins;
+    }
     void resolve_blow(sim::Player& player, sim::EntityId id, const game::MeleeStrike& strike, const formats::Vec3& at) {
         simulation_->note_combat();
         const sim::Entity* e = simulation_->entity(id);
@@ -7437,6 +7454,7 @@ private:
             }
             std::cout << "\n";
             show_impact(blow_hit, wielded_, sim::ImpactOutcome::Soak);
+            npc_combat_.count_blow(id); // Dodged and blocked count too.
             return;
         }
         float points = sim::melee_damage(*victim, roll, melee_weapon_.damage);
@@ -7471,15 +7489,27 @@ private:
         }
         // Knocked back, unless its template has Disallow_Knockbacks (vt+0x518,
         // 0x103482e0, as MeleeHit asks it, 0x102579f0): the tutorial's Jack
-        // stands as he stood (docs/scripting/melee.md#reactions).
-        const bool knocked = victim->knockbacks || killed;
+        // stands as he stood (docs/scripting/melee.md#reactions); nor after
+        // three blows with no swing of its own since, but by one that throws
+        // (docs/scripting/melee.md#hits-in-a-row).
+        const bool stands = victim->knockbacks && !npc_combat_.may_knock_back(id, reactions);
+        const bool knocked = (victim->knockbacks && !stands) || killed;
+        npc_combat_.count_blow(id);
         if (knocked) {
             npc_combat_.interrupt(id);
+        }
+        // A blow made to throw may only stagger (OpenBL's: wins_throw).
+        std::array<std::vector<std::string>, 4> staggered;
+        const std::array<std::vector<std::string>, 4>* plays = reactions;
+        if (knocked && !killed && !zombie && reactions && game::blow_throws(*reactions) &&
+            !wins_throw(wielded_, *me, *victim, npc_actions_.last_thrown(id))) {
+            staggered = game::staggers(*reactions);
+            plays = &staggered;
         }
         const std::string played =
             zombie || !knocked
                 ? std::string()
-                : npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit, reactions, {}, killed,
+                : npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit, plays, {}, killed,
                                      raw_attack, fight_clock_, melee_rng_);
         if (headclaw && !played.empty()) {
             tzimisce_headclaw_.interrupt(id);
@@ -7507,7 +7537,7 @@ private:
         }
         std::cout << ", " << static_cast<int>(points) << " damage, " << sim::hit_points(*victim) << " of "
                   << victim->current("Max_Health") << " left" << (killed ? ": dead" : "")
-                  << (played.empty() ? "" : " (" + played + ")") << "\n";
+                  << (played.empty() ? "" : " (" + played + ")") << (stands && !killed ? " (stands it)" : "") << "\n";
         if (const sim::Entity* last = simulation_->entity(static_cast<sim::EntityId>(simulation_->entity_count() - 1));
             killed && last && last->classname().starts_with("item_") && !last->removed()) {
             const formats::Vec3 laid = last->position();
@@ -11106,6 +11136,7 @@ private:
         player.launch(velocity);
         fighter_.stop();
         knockdown_ = Knockdown{fight_clock_, ++knockdown_number_, into, idle, land, game::struck_yaw(at, from, side)};
+        player_thrown_at_ = fight_clock_;
         return true;
     }
     // An attack with `item` as onlookers see it (docs/scripting/reactions.md):
@@ -13717,6 +13748,7 @@ private:
             // The second creations (docs/scripting/tzimisce.md#the-second-creation),
             // in the melee's places with those fighting the player.
             tzimisce_headclaw_.set_slow_bullets(kSlowBullets[level]);
+            tzimisce_headclaw_.note_swings(npc_combat_, time);
             for (const game::NpcBlow& blow :
                  tzimisce_headclaw_.update(*simulation_, npc_actions_, *player, time, dt, melee_rng_,
                                            [this](sim::EntityId id) { return zombie_taken(id); })) {
@@ -13900,6 +13932,9 @@ private:
         update_bodies(time);
         lap("npcs: bodies");
         npc_actions_.update(*simulation_, time);
+        for (const game::NpcActions::Bowled& b : npc_actions_.take_bowled()) {
+            bowl_over(b, time);
+        }
         lap("npcs: actions");
     }
 
@@ -14156,8 +14191,9 @@ private:
                          crouchers_.driving(id) || ming_xiao_.driving(id) || ming_tentacles_.driving(id);
             // (What an NPC plays at its interesting place is no reaction.)
             f.visiting = places_.driving(id);
+            // (A knockback or a throw is one, wherever it stands.)
             f.reacting = npc_reactions_.handling(id) || rats_.driving(id) || (npc_actions_.reacting(id) && !f.visiting) ||
-                         comfort_.comforting(id);
+                         npc_actions_.knocked(id) || comfort_.comforting(id);
             f.patrolling = patrols_.driving(id);
             f.following = followers_.driving(id);
             f.scripted = scripted_.possessed(id) || choreo_.held(id); // (A scene's actor too.)
@@ -14214,7 +14250,7 @@ private:
                reaction == game::NpcReactions::State::Cowering ||
                reaction == game::NpcReactions::State::Sheltering || talking(id) || discipline_victims_.held(id) ||
                feed_animation_.victim() == id || stealth_kill_.victim() == id ||
-               (p && p->feeding() == id) || npc_fires_.burning(id);
+               (p && p->feeding() == id) || npc_fires_.burning(id) || npc_actions_.thrown(id);
     }
     // What its SCHED_TROIKA_ONFIRE gives way to (the original's forced
     // schedule refuses an NPC a script holds, 0x102ae780; OpenBL's: also one
@@ -14625,6 +14661,7 @@ private:
                 }
                 std::cout << "\n";
                 show_impact(hit, item, sim::ImpactOutcome::Soak);
+                npc_combat_.count_blow(blow.victim);
                 npc_combat_.provoke(*simulation_, blow.victim, blow.attacker);
                 return;
             }
@@ -14657,9 +14694,16 @@ private:
             }
         }
         // A shot knocks it back only as near as the gun's knockback
-        // distances (0x1029fbe0, from the shot's source to its middle); a
-        // blow, always; neither one whose template has Disallow_Knockbacks.
-        sim::ShotKnockback knockback = victim->knockbacks ? sim::ShotKnockback::Small : sim::ShotKnockback::None;
+        // distances (0x1029fbe0, from the shot's source to its middle; it
+        // asks nothing of the blows before it); a blow, always, but a light
+        // one after three with no swing of its own since; neither one whose
+        // template has Disallow_Knockbacks.
+        const bool stands = !blow.shot && victim->knockbacks && !npc_combat_.may_knock_back(blow.victim, reactions);
+        if (!blow.shot) {
+            npc_combat_.count_blow(blow.victim);
+        }
+        sim::ShotKnockback knockback =
+            victim->knockbacks && !stands ? sim::ShotKnockback::Small : sim::ShotKnockback::None;
         std::array<std::vector<std::string>, 4> kinds;
         if (blow.shot) {
             knockback = sim::ShotKnockback::None;
@@ -14689,6 +14733,14 @@ private:
         if (knocked) {
             npc_combat_.interrupt(blow.victim);
         }
+        // A blow made to throw may only stagger (OpenBL's: wins_throw); a shot
+        // from near enough throws.
+        std::array<std::vector<std::string>, 4> staggered;
+        if (blow.attack && knocked && !killed && !zombie && reactions && game::blow_throws(*reactions) &&
+            !throws_by_nature(*e) && !wins_throw(item, *attacker, *victim, npc_actions_.last_thrown(blow.victim))) {
+            staggered = game::staggers(*reactions);
+            reactions = &staggered;
+        }
         const std::string played =
             zombie || !knocked
                 ? std::string()
@@ -14714,7 +14766,41 @@ private:
         }
         std::cout << ", " << static_cast<int>(points) << " damage, " << sim::hit_points(*victim) << " of "
                   << victim->current("Max_Health") << " left" << (killed ? ": dead" : "")
-                  << (played.empty() ? "" : " (" + played + ")") << "\n";
+                  << (played.empty() ? "" : " (" + played + ")") << (stands && !killed ? " (stands it)" : "") << "\n";
+    }
+    // Bosses whose every throwing blow throws, as in the original: the Sheriff
+    // with his sword, and the bat he becomes.
+    static bool throws_by_nature(const sim::Entity& e) {
+        return sim::sheriff_man_class(e.classname()) || sim::manbat_class(e.classname());
+    }
+    // Someone a thrown NPC flew into goes flying in turn, unhurt and with no
+    // grudge (0x102a0870; docs/scripting/melee.md#knocked-over): one alive
+    // and free to act (0x1028a190, 0x102c1170), not one whose template has
+    // Disallow_Knockbacks, whom no blow moves either (OpenBL's: the original
+    // does not ask it here).
+    void bowl_over(const game::NpcActions::Bowled& b, float time) {
+        const sim::Entity* e = simulation_->entity(b.struck);
+        const sim::Entity* by = simulation_->entity(b.thrown);
+        const sim::Character* c = simulation_->character(b.struck);
+        if (!e || !by || !c || sim::dead(*c) || !c->knockbacks || !sim::npc_character_class(e->classname()) ||
+            sim::zombie_class(e->classname()) || sim::werewolf_class(e->classname()) ||
+            sim::tzimisce_creation_class(e->classname()) || sim::ming_xiao_class(e->classname()) ||
+            sim::ming_xiao_tentacle_class(e->classname()) || dying_.count(b.struck) != 0 ||
+            ragdolls_.count(b.struck) != 0 || places_.dying(b.struck) || fire_cannot_take(b.struck)) {
+            return;
+        }
+        const std::string played = npc_actions_.bowl(*simulation_, b.struck, by->position(), b.way, time);
+        if (played.empty()) {
+            return;
+        }
+        npc_combat_.interrupt(b.struck);
+        crouchers_.interrupt(b.struck);
+        hengeyokai_.interrupt(b.struck);
+        if (sim::tzimisce_headclaw_class(e->classname())) {
+            tzimisce_headclaw_.interrupt(b.struck);
+        }
+        const auto name = [](const sim::Entity& x) { return x.targetname().empty() ? x.classname() : x.targetname(); };
+        std::cout << name(*by) << " flies into " << name(*e) << " (" << played << ")\n";
     }
     // A bullet's hole where a shot met a surface (docs/scripting/damage.md#impact-effects):
     // only the bullet impact group leaves one, by the surface's own material,
@@ -14977,6 +15063,11 @@ private:
                 knockback = slot[std::uniform_int_distribution<std::size_t>(0, slot.size() - 1)(melee_rng_)];
             }
         }
+        // One made to throw may only stagger (OpenBL's: wins_throw).
+        if (std::string_view(knockback).starts_with("ACT_KNOCKBACK_FLYING_INTO") && !player.dead() &&
+            !throws_by_nature(*e) && !wins_throw(blow_item, *attacker, *me, player_thrown_at_)) {
+            knockback = game::stagger_for(knockback);
+        }
         // A flying knockback throws the player as it throws NPCs (away from
         // the attacker, harder for a higher attack value): the throw, the
         // flight's loop in the air, the landing once down.
@@ -15026,6 +15117,7 @@ private:
     float frenzy_leg_best_ = 0;                  // the nearest it has come to it,
     float frenzy_leg_at_ = 0;                    // and when, by 4 units or more.
     float frenzy_replan_ = 0;
+    std::optional<float> player_thrown_at_; // When the player was last thrown, on fight_clock_.
     float fight_clock_ = 0; // Seconds walked on the world's clock (slowed by Celerity): NPCs, feeding.
     float player_clock_ = 0; // Seconds walked on the player's: their attacks.
     // The world's clock against the scene's: slower by the player's

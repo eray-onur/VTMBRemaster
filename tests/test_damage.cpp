@@ -17,6 +17,7 @@
 #include <optional>
 #include <cmath>
 #include <cstdlib>
+#include <map>
 #include <string>
 
 using namespace openbl;
@@ -470,6 +471,61 @@ TEST_CASE("Damage: melee blows, as the original rolls them") {
     const Trace through = world.trace({g[0] - 60, g[1], g[2] + 36}, {g[0] + 60, g[1], g[2] + 36}, {-16, -16, 0},
                                       {16, 16, 36}, contents::Monster);
     CHECK(through.fraction == 1.0f);
+}
+
+TEST_CASE("Damage: a throw is won by the weapon's chance, Strength against Stamina") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const auto chance = [&](const char* item) {
+        const auto def = rules.item_defs.find(item);
+        REQUIRE(def != rules.item_defs.end());
+        return def->second.knockback_chance;
+    };
+    // The items' own, which the original reads and does not use.
+    CHECK(chance("item_w_sledgehammer") == doctest::Approx(0.9f));
+    CHECK(chance("item_w_bush_hook") == doctest::Approx(0.6f));
+    CHECK(chance("item_w_baseball_bat") == doctest::Approx(0.4f));
+    CHECK(chance("item_w_fists") == doctest::Approx(0.3f));
+    CHECK(chance("item_w_tire_iron") == doctest::Approx(0.1f));
+    CHECK(chance("item_w_fireaxe") == doctest::Approx(0.05f));
+    CHECK(chance("item_w_katana") == 0.0f);
+    CHECK(chance("item_w_knife") == 0.0f);
+
+    Character a = Character::from_template(rules, "Player_Brujah", 1), v = Character::from_template(rules, "DowntownThug", 0);
+    const auto with = [&](int strength, int stamina, const char* item) {
+        a.set("Strength", strength);
+        v.set("Stamina", stamina);
+        return throw_chance(chance(item), a, v);
+    };
+    CHECK(with(3, 3, "item_w_fists") == doctest::Approx(0.3f));
+    CHECK(with(5, 3, "item_w_fists") == doctest::Approx(0.5f));
+    CHECK(with(2, 4, "item_w_fists") == doctest::Approx(0.1f));
+    CHECK(with(1, 5, "item_w_fists") == 0.0f);
+    CHECK(with(5, 1, "item_w_sledgehammer") == 1.0f);
+    CHECK(with(3, 3, "item_w_katana") == doctest::Approx(0.1f)); // None of its own.
+
+    // The game's NPCs, struck by a new character's Strength of 2: how
+    // often the fists throw them.
+    std::map<int, int> stamina;
+    float sum = 0;
+    int count = 0;
+    a.set("Strength", 2);
+    for (const auto& t : rules.templates) {
+        const Character c = Character::from_template(rules, t.template_name, 0);
+        ++stamina[c.current("Stamina")];
+        sum += throw_chance(0.3f, a, c);
+        ++count;
+    }
+    std::string spread;
+    for (const auto& [value, n] : stamina) {
+        spread += " " + std::to_string(value) + ": " + std::to_string(n);
+    }
+    MESSAGE("Stamina over " << count << " templates:" << spread << "; the fists at Strength 2 throw "
+                            << 100.0f * sum / static_cast<float>(std::max(count, 1)) << "% on average");
 }
 
 TEST_CASE("Damage: a blast throws at its damage times 50, within 200 and 1000") {

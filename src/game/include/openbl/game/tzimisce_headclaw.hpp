@@ -56,6 +56,9 @@ class TzimisceHeadClaw {
     // A blow knocked it back (NpcActions::react): what it was doing is cut
     // short, and it picks anew once the reaction is over.
     void interrupt(sim::EntityId id);
+    // Its swings under way told to `combat` (NpcCombat::note_swing), which
+    // counts the blows struck at it.
+    void note_swings(NpcCombat& combat, float time) const;
     // It has the creature: nothing else moves, turns or animates it.
     bool driving(sim::EntityId id) const;
     // It fights the player (the combat music).

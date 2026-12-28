@@ -7,6 +7,7 @@
 #include "openbl/game/melee.hpp"
 #include "openbl/sim/collision.hpp"
 #include "openbl/sim/npc.hpp"
+#include "openbl/sim/player.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -464,11 +465,18 @@ bool NpcActions::launch(sim::World& world, sim::EntityId id, const formats::Vec3
     f.last = time;
     Actor actor;
     actor.hold = hold;
+    actor.knocked = actor.thrown = true;
     actor.flight = std::move(f);
     show(actor, *first, time);
     actors_[id] = std::move(actor);
+    last_thrown_[id] = time;
     world.touch();
     return true;
+}
+
+std::optional<float> NpcActions::last_thrown(sim::EntityId id) const {
+    const auto it = last_thrown_.find(id);
+    return it == last_thrown_.end() ? std::nullopt : std::optional(it->second);
 }
 
 bool NpcActions::fly(sim::World& world, sim::Entity& e, Actor& a, float time) {
@@ -500,6 +508,32 @@ bool NpcActions::fly(sim::World& world, sim::Entity& e, Actor& a, float time) {
         e.place(world, {t.end[0], t.end[1], t.end[2] - 1.0f}, e.yaw());
         if (t.fraction >= 1.0f) {
             continue;
+        }
+        const sim::Player* player = world.player();
+        const auto who = static_cast<sim::EntityId>(std::max(t.entity, 0));
+        const bool into_player = player && player->id() == who;
+        if ((t.contents & sim::contents::Monster) && t.entity > 0 && (into_player || world.character(who))) {
+            // Into someone, who is no wall: they are thrown in turn
+            // (take_bowled), and it goes on with what is left of its speed
+            // past them, as Source's step clips it (OpenBL's: what the
+            // original leaves it was not traced). On top of one who stays
+            // where they are, it lands.
+            const bool first = std::find(f.met.begin(), f.met.end(), who) == f.met.end();
+            if (first) {
+                f.met.push_back(who);
+                const float ground = std::hypot(f.velocity[0], f.velocity[1]);
+                if (!a.hold && !f.walled && ground > 1.0f && !into_player) {
+                    bowled_.push_back({e.id(), who, {f.velocity[0] / ground, f.velocity[1] / ground, 0.0f}});
+                }
+            }
+            if (first || t.normal[2] <= 0.7f) {
+                const float into =
+                    f.velocity[0] * t.normal[0] + f.velocity[1] * t.normal[1] + f.velocity[2] * t.normal[2];
+                for (int k = 0; k < 3 && into < 0.0f; ++k) {
+                    f.velocity[k] -= t.normal[k] * into;
+                }
+                continue;
+            }
         }
         if (t.normal[2] > 0.7f && f.velocity[2] <= 0.0f) {
             // Down: the landing (on its back, or slid down a wall).
@@ -610,6 +644,40 @@ std::vector<NpcActions::ActivityChange> NpcActions::take_activity_changes() {
 bool NpcActions::reacting(sim::EntityId id) const {
     const auto it = actors_.find(id);
     return it != actors_.end() && it->second.looping.empty();
+}
+
+bool NpcActions::knocked(sim::EntityId id) const {
+    const auto it = actors_.find(id);
+    return it != actors_.end() && it->second.knocked;
+}
+
+bool NpcActions::thrown(sim::EntityId id) const {
+    const auto it = actors_.find(id);
+    return it != actors_.end() && it->second.thrown;
+}
+
+std::string NpcActions::bowl(sim::World& world, sim::EntityId id, const formats::Vec3& from, const formats::Vec3& way,
+                             float time) {
+    sim::Entity* e = world.entity(id);
+    if (!e || thrown(id) || (unmoved_ && unmoved_(id))) {
+        return {};
+    }
+    const formats::Vec3 at = e->position();
+    // GetKnockbackActivity with no hit record (0x10344afb): the forward
+    // throw, and it faces the one that struck it, whichever side that is.
+    const float yaw = struck_yaw(at, from, StruckSide::Front);
+    if (sim::tzimisce_runner_class(e->classname())) {
+        // A runner's every knockback is its uppercut (react()).
+        if (!play(world, id, {"ACT_KNOCKBACK_BIGUPPERCUT"}, time)) {
+            return {};
+        }
+        actors_[id].knocked = true;
+    } else if (!launch(world, id, {at[0] - way[0], at[1] - way[1], at[2]}, "ACT_KNOCKBACK_FLYING_INTO_FORWARD", 1.0f,
+                       time)) {
+        return {};
+    }
+    e->face(world, yaw);
+    return playing(id)->sequence;
 }
 
 bool NpcActions::play(sim::World& world, sim::EntityId id, const std::vector<std::string>& activities,
@@ -745,6 +813,11 @@ std::string NpcActions::react(sim::World& world, sim::EntityId id, const formats
     if (!e || (!killed && unmoved_ && unmoved_(id))) {
         return {};
     }
+    // Thrown, it neither dodges nor blocks until it is up (no flying
+    // knockback is among what a dodge cuts into, 0x1029f940).
+    if (!killed && reaction != sim::DefenderReaction::Hit && thrown(id)) {
+        return {};
+    }
     const formats::Vec3 at = e->position();
     const auto first = [&](const std::vector<std::string>& chain, std::optional<float> hold = std::nullopt) {
         const auto played = play(world, id, chain, time, hold);
@@ -761,9 +834,7 @@ std::string NpcActions::react(sim::World& world, sim::EntityId id, const formats
         }
         return {};
     }
-    // The side struck, and the NPC square to it.
     const StruckSide side = struck_side(at, e->yaw(), from);
-    e->face(world, struck_yaw(at, from, side));
     std::string knockback;
     if (reactions) {
         // A side without reactions takes the front's (GetKnockbackActivity).
@@ -777,6 +848,14 @@ std::string NpcActions::react(sim::World& world, sim::EntityId id, const formats
         static constexpr const char* kAway[] = {"BACK", "LEFT", "FORWARD", "RIGHT"};
         knockback = std::string("ACT_KNOCKBACK_SMALL_HIGH_") + kAway[static_cast<int>(side)];
     }
+    // In the air, only another throw changes its flight (OpenBL's: a lighter
+    // knockback would leave it standing there).
+    if (const auto it = actors_.find(id); !killed && it != actors_.end() && it->second.flight &&
+                                          !std::string_view(knockback).starts_with("ACT_KNOCKBACK_FLYING_INTO")) {
+        return {};
+    }
+    // Square to the side struck.
+    e->face(world, struck_yaw(at, from, side));
     const auto thrown = [&](const std::string& into, std::optional<float> hold) {
         return launch(world, id, from, into, attack_value, time, hold) ? playing(id)->sequence : std::string();
     };
@@ -803,7 +882,11 @@ std::string NpcActions::react(sim::World& world, sim::EntityId id, const formats
     // (ACT_KNOCKBACK_BIGUPPERCUTLEFT_MELEESHARED_ONEHAND).
     for (const std::string& name : {knockback, knockback + "_MELEESHARED_ONEHAND", knockback + "_MELEESHARED_TWOHAND"}) {
         if (has(world, id, name)) {
-            return first({name});
+            const std::string played = first({name});
+            if (!played.empty()) {
+                actors_[id].knocked = true;
+            }
+            return played;
         }
     }
     return {};

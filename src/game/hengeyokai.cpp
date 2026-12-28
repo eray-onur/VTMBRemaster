@@ -668,6 +668,7 @@ void Hengeyokai::run(sim::World& world, NpcActions& actions, NpcCombat& combat, 
         if (const auto v = m.fighter.root_velocity(time, e.yaw()); v[0] != 0.0f || v[1] != 0.0f) {
             npc_step(world, e, v[0] * dt, v[1] * dt, false);
         }
+        combat.note_swing(id, m.fighter, time);
         const formats::Vec3 p = m.enemy.feet();
         const formats::Vec3 lo{p[0] + m.enemy.mins()[0], p[1] + m.enemy.mins()[1], p[2] + m.enemy.mins()[2]};
         const formats::Vec3 hi{p[0] + m.enemy.maxs()[0], p[1] + m.enemy.maxs()[1], p[2] + m.enemy.maxs()[2]};

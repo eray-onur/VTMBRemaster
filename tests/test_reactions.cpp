@@ -489,6 +489,24 @@ TEST_CASE("Reactions integration: struck by one it does not hate, an NPC that is
     CHECK(playing->sequence.find("run") != std::string::npos);
     reactions.struck(w, actions, combat, id, player.id(), t);
     CHECK(reactions.take_log().empty());
+    // Knocked back by that blow: it plays out, then he runs on.
+    const std::string knocked =
+        actions.react(w, id, player.feet(), sim::DefenderReaction::Hit, nullptr, {}, false, 3.0f, t, rng);
+    REQUIRE_FALSE(knocked.empty());
+    REQUIRE(actions.knocked(id));
+    for (int i = 0; i < 4; ++i) {
+        step();
+        REQUIRE(actions.playing(id));
+        CHECK(actions.playing(id)->sequence == knocked);
+    }
+    for (int i = 0; i < 60 && actions.knocked(id); ++i) {
+        step();
+    }
+    CHECK_FALSE(actions.knocked(id));
+    step();
+    CHECK(reactions.state(id) == State::Sheltering);
+    REQUIRE(actions.playing(id));
+    CHECK(actions.playing(id)->sequence.find("run") != std::string::npos);
     float farthest = 0;
     formats::Vec3 there = home;
     const float struck_at = t;

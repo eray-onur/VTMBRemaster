@@ -132,6 +132,17 @@ bool ranged_item(const formats::ItemDef& item);
 // Obf_StealthAtk_Bonus_Percent over 100, 1 where it is 0 (OpenBL's).
 float stealth_attack_scale(const HealthRules& rules, int obfuscate_level);
 
+// OpenBL's: the chance, 0 to 1, that a blow made to throw whom it strikes
+// does, once it lands (docs/scripting/melee.md#a-throw-is-won): its weapon's
+// knockback_chance (`weapon_chance`; the original reads it from the item's
+// file and never uses it), kThrowChance for a weapon with none, and
+// kThrowPerPoint more for each point the attacker's Strength (Potence's with
+// it) is over the victim's Stamina, less for each under. A blow that does not
+// throw staggers. One thrown is not thrown by a blow again for kThrowAgain
+// seconds.
+inline constexpr float kThrowChance = 0.1f, kThrowPerPoint = 0.1f, kThrowAgain = 5.0f;
+float throw_chance(float weapon_chance, const Character& attacker, const Character& victim);
+
 // The attacker's attack value: the weapon's lethality plus the attacker's
 // value of its feat (Brawl + Strength for the fists) less the skill it asks
 // for, not below 0 (GetRawAttackValue, 0x10258290). No dice are rolled.

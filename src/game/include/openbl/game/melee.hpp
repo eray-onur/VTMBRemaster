@@ -50,6 +50,18 @@ struct MeleeHitWindow {
     std::array<std::vector<std::string>, 4> reactions;
 };
 
+// Whether a hit record with these reactions throws whom it strikes: it names
+// an ACT_KNOCKBACK_FLYING_INTO_*. The original reads a byte of the record for
+// it (+0xba, 2; asked at 0x1029fec0): over all the game's models, the 104
+// records with flying reactions have 2 there and no other has.
+bool blow_throws(const std::array<std::vector<std::string>, 4>& reactions);
+// A throw as the stagger on the ground it is when it does not come off:
+// ACT_KNOCKBACK_FLYING_INTO_BACK is ACT_KNOCKBACK_NORMAL_HIGH_BACK, each
+// other activity itself. The original's TranslateFlyingKnockbackActivity
+// (0x10344c80), which it does for the player alone.
+std::string stagger_for(std::string_view activity);
+std::array<std::vector<std::string>, 4> staggers(std::array<std::vector<std::string>, 4> reactions);
+
 struct MeleeAttack {
     std::string label;
     // The movement buttons it answers (MdlSequence::attack_directions): 0 for

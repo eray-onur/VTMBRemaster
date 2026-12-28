@@ -487,6 +487,29 @@ void MeleeFighter::mark_struck(const MeleeStrike& strike, std::uint32_t victim, 
     }
 }
 
+bool blow_throws(const std::array<std::vector<std::string>, 4>& reactions) {
+    return std::any_of(reactions.begin(), reactions.end(), [](const std::vector<std::string>& side) {
+        return std::any_of(side.begin(), side.end(), [](const std::string& activity) {
+            return std::string_view(activity).starts_with("ACT_KNOCKBACK_FLYING_INTO");
+        });
+    });
+}
+
+std::string stagger_for(std::string_view activity) {
+    constexpr std::string_view kThrow = "ACT_KNOCKBACK_FLYING_INTO";
+    return activity.starts_with(kThrow) ? "ACT_KNOCKBACK_NORMAL_HIGH" + std::string(activity.substr(kThrow.size()))
+                                        : std::string(activity);
+}
+
+std::array<std::vector<std::string>, 4> staggers(std::array<std::vector<std::string>, 4> reactions) {
+    for (std::vector<std::string>& side : reactions) {
+        for (std::string& activity : side) {
+            activity = stagger_for(activity);
+        }
+    }
+    return reactions;
+}
+
 std::optional<formats::Vec3> strike_meets_box(const MeleeStrike& strike, const formats::Vec3& mins,
                                               const formats::Vec3& maxs) {
     for (const auto& [from, to] : strike.rays) {

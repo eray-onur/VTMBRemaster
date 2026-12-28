@@ -108,6 +108,31 @@ public:
     // (ACT_KNOCKBACK_FLYING_WALL_HIT, _FALL, _LAND).
     bool launch(sim::World& world, sim::EntityId id, const formats::Vec3& from, std::string_view into,
                 float attack_value, float time, std::optional<float> hold = std::nullopt);
+    // Someone a thrown NPC flew into (CAI_BaseNPCTroikaKnockbackTouch,
+    // 0x1029ff40, and the flight's task, 0x102a0870;
+    // docs/scripting/melee.md#knocked-over): each once a flight, never the
+    // player; not of a dead one's flight, nor of one that struck a wall and
+    // drops. `way`: how the thrown one flew, over the ground, 1 long.
+    struct Bowled {
+        sim::EntityId thrown = sim::kNoEntity, struck = sim::kNoEntity;
+        formats::Vec3 way{};
+    };
+    std::vector<Bowled> take_bowled() { return std::exchange(bowled_, {}); }
+    // Throws NPC `id`, flown into by one that is at `from` and flew `way`:
+    // turned to it, along its way at a launch's speed for an attack value of
+    // 1 (0x102a02cf), unless it is in the air or lying from a throw already.
+    // Its damage: none. Returns what it plays; empty if nothing.
+    std::string bowl(sim::World& world, sim::EntityId id, const formats::Vec3& from, const formats::Vec3& way,
+                     float time);
+    // Playing a knockback, a flying one too: nothing it decides for itself
+    // cuts it short (the original's knockback schedules have no interrupts).
+    bool knocked(sim::EntityId id) const;
+    // Thrown: in the air, or landed and not up yet (the original's
+    // activities 0x8b to 0x93, 0x10344da0).
+    bool thrown(sim::EntityId id) const;
+    // When it was last thrown, by whatever threw it (the time given to
+    // launch); nullopt: never.
+    std::optional<float> last_thrown(sim::EntityId id) const;
     // Where a launch sends an NPC: its speed over the ground and upwards.
     static std::array<float, 2> launch_speed(float attack_value);
     // How fast `activity`'s sequence moves over the ground (its root
@@ -256,12 +281,14 @@ private:
         float last = 0; // Time of the last step.
         enum class Phase { Into, Air, WallHit } phase = Phase::Into;
         bool walled = false;
+        std::vector<sim::EntityId> met; // Whom it flew into.
         std::optional<Sequence> idle, land, wall_hit, wall_fall, wall_land;
     };
     struct Actor {
         std::optional<Flight> flight;
         std::string looping; // The activity looped (loop()); empty: a chain.
         bool moving = true;  // Its root motion moves it.
+        bool knocked = false, thrown = false; // A knockback's; a flying one's.
         std::vector<Sequence> chain;
         std::size_t step = 0;
         float started = 0;     // Of the step.
@@ -286,6 +313,8 @@ private:
     // loop's run past 1): their footsteps.
     void footsteps(sim::World& world, sim::EntityId id, const Sequence& s, float from, float to);
     std::vector<ScriptEvent> script_events_;
+    std::vector<Bowled> bowled_;
+    std::map<sim::EntityId, float> last_thrown_;
     std::set<sim::EntityId> watched_;
     std::vector<ModelEvent> model_events_;
     void start(Actor& actor, std::size_t step, float time);

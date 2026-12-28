@@ -207,7 +207,9 @@ void NpcReactions::begin(sim::World& world, NpcActions& actions, sim::EntityId i
         world.perception().set_alert(id, true);
         break;
     case State::Cowering:
-        actions.play(world, id, {"ACT_COWER_INTO"}, time, std::nullopt, false);
+        if (!actions.knocked(id)) {
+            actions.play(world, id, {"ACT_COWER_INTO"}, time, std::nullopt, false);
+        }
         n.until = time + kCowerSeconds;
         break;
     case State::Suspicion:
@@ -230,7 +232,7 @@ void NpcReactions::begin(sim::World& world, NpcActions& actions, sim::EntityId i
         if (n.errand == Errand::Zone) {
             n.line_at = n.move_at = time;
         } else {
-            if (n.run) {
+            if (n.run && !actions.knocked(id)) {
                 actions.play(world, id, {"ACT_COWER_INTO"}, time, std::nullopt, false);
             }
             world.perception().set_alert(id, true);
@@ -258,7 +260,9 @@ void NpcReactions::begin(sim::World& world, NpcActions& actions, sim::EntityId i
         world.perception().set_alert(id, true);
         break;
     case State::None:
-        actions.stop(world, id);
+        if (!actions.knocked(id)) {
+            actions.stop(world, id);
+        }
         world.perception().set_alert(id, false);
         n.noise_owner = sim::kNoEntity;
         break;
@@ -835,6 +839,13 @@ void NpcReactions::update(sim::World& world, NpcActions& actions, NpcCombat& com
         }
         if (n.state == State::None) {
             ++it; // Its alert level kept.
+            continue;
+        }
+        if (actions.knocked(id)) {
+            // Knocked back or thrown: that plays out first (its schedule has
+            // no interrupts), and is not a way it cannot get on.
+            n.moved_at = time;
+            ++it;
             continue;
         }
         if (combat.fighting(id) && !n.vanishes) {

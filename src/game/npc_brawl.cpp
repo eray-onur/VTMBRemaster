@@ -1042,8 +1042,8 @@ bool NpcCombat::blocked(sim::World& world, NpcActions& actions, sim::EntityId id
                         sim::DefenderReaction reaction, float time) {
     const auto it = fighters_.find(id);
     sim::Entity* e = world.entity(id);
-    if (it == fighters_.end() || it->second.ranged || !e || !fighting(id)) {
-        return false;
+    if (it == fighters_.end() || it->second.ranged || !e || !fighting(id) || actions.thrown(id)) {
+        return false; // (OpenBL's: one in the air is left to its flight.)
     }
     Fighter& f = it->second;
     Brain& b = f.brain;

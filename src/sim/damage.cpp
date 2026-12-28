@@ -282,6 +282,12 @@ int blow_dice(const Character* attacker, const MeleeWeapon& weapon) {
     return weapon.damage.dice + stat;
 }
 
+float throw_chance(float weapon_chance, const Character& attacker, const Character& victim) {
+    const int over = attacker.current("Strength") - victim.current("Stamina");
+    return std::clamp((weapon_chance > 0.0f ? weapon_chance : kThrowChance) + kThrowPerPoint * static_cast<float>(over),
+                      0.0f, 1.0f);
+}
+
 int melee_attack_value(const Character& attacker, const MeleeWeapon& weapon) {
     const int skill = attacker.trait(weapon.feat).value_or(0);
     return std::max(0, weapon.base_lethality + skill - weapon.skill_requirement);

@@ -171,6 +171,12 @@ void TzimisceHeadClaw::provoke(sim::EntityId id) {
     }
 }
 
+void TzimisceHeadClaw::note_swings(NpcCombat& combat, float time) const {
+    for (const auto& [id, c] : creatures_) {
+        combat.note_swing(id, c.fighter, time);
+    }
+}
+
 void TzimisceHeadClaw::interrupt(sim::EntityId id) {
     const auto it = creatures_.find(id);
     if (it == creatures_.end() || it->second.dead_seen) {

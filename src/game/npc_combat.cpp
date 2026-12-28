@@ -649,6 +649,7 @@ void NpcCombat::reset(std::optional<NavGraph> graph) {
     next_join_ = 0;
     no_attack_until_ = 0;
     fighters_.clear();
+    hit_buildup_.clear();
     unarmed_.clear();
     spares_.clear();
     changing_.clear();
@@ -979,6 +980,19 @@ void NpcCombat::interrupt(sim::EntityId id) {
         // Struck, its reaction's schedule begins: SetSchedule (0x10280e50)
         // clears its conditions, the notice's too.
         b.dodge_due = b.block_due = false;
+    }
+}
+
+bool NpcCombat::may_knock_back(sim::EntityId id, const std::array<std::vector<std::string>, 4>* reactions) const {
+    const auto it = hit_buildup_.find(id);
+    return it == hit_buildup_.end() || it->second <= kHitBuildup || (reactions && blow_throws(*reactions));
+}
+
+void NpcCombat::note_swing(sim::EntityId id, const MeleeFighter& fighter, float time) {
+    const MeleeAttack* swing = fighter.current();
+    // (A blocked reaction, played as an attack, strikes nothing: no swing.)
+    if (swing && !swing->hits.empty() && (time - fighter.started()) * fighter.rate() >= kSwingDone * swing->duration) {
+        hit_buildup_.erase(id);
     }
 }
 
@@ -1701,6 +1715,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         // An attack under way: its strikes on the player. It turns to
         // keep facing them through it (the attack task's run, 0x102ab2b2).
         if (f.fighter.current()) {
+            note_swing(id, f.fighter, time);
             if (sees && !f.ranged) {
                 const float want = std::atan2(target[1] - at[1], target[0] - at[0]) * kDegrees;
                 const float turn = std::clamp(std::remainder(want - e->yaw(), 360.0f), -kTurnRate * dt, kTurnRate * dt);
