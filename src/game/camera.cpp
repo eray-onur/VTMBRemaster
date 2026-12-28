@@ -47,7 +47,9 @@ std::array<float, 2> angles_of(const formats::Vec3& d) {
 
 ShotCamera::ShotCamera(formats::CameraShot shot, CameraView from, float shot_fov)
     : shot_(std::move(shot)), view_(from), before_(from), from_(from), shot_fov_(shot_fov),
-      snap_(shot_.snap_on_shot_change) {}
+      snap_(shot_.snap_on_shot_change),
+      aims_(std::any_of(shot_.targets.begin(), shot_.targets.end(),
+                        [](const formats::ShotPoint& p) { return p.anchor == formats::ShotAnchor::DialogTarget; })) {}
 
 CameraView ShotCamera::drawn_view() const {
     const float t = std::clamp(accumulator_ / kStep, 0.0f, 1.0f);
@@ -147,6 +149,12 @@ void ShotCamera::turn_towards(const formats::Vec3& look, float remaining) {
     // camera arrives; otherwise its rate rises at TurnAccel to MaxTurnRate
     // and falls again to stop on the angle. (The original's clamp snaps a
     // turn crossing 0/360 and lets the rate dip below 0; OpenBL's does not.)
+    // OpenBL's: a conversation's shot does not settle on its way. The
+    // original's settles wherever its angle first comes within a degree of
+    // the look, still moving, and holds it there while the look turns by up
+    // to the tolerance, so the close-up could end up to 10 degrees off the
+    // face, most of all begun in third person, from above. And an angle held
+    // off by more than a sway of the head for a second comes back.
     const formats::Vec3 to = minus(look, view_.position);
     if (length(to) < 1e-3f) {
         return;
@@ -155,11 +163,16 @@ void ShotCamera::turn_towards(const formats::Vec3& look, float remaining) {
     float* angle[2] = {&view_.pitch, &view_.yaw};
     for (std::size_t k = 0; k < 2; ++k) {
         const float diff = wrap(want[k] - *angle[k]);
-        if (std::abs(diff) <= (settled_[k] ? shot_.angular_tolerance[k] : 1.0f)) {
+        off_for_[k] = aims_ && settled_[k] && std::abs(diff) > kAimSlack ? off_for_[k] + kStep : 0.0f;
+        if ((!aims_ || near_) && off_for_[k] <= kAimPatience &&
+            std::abs(diff) <= (settled_[k] ? shot_.angular_tolerance[k] : 1.0f)) {
             settled_[k] = true;
+            coming_back_[k] = false;
             turn_rate_[k] = 0.0f;
             continue;
         }
+        coming_back_[k] = (coming_back_[k] || off_for_[k] > kAimPatience) && near_ &&
+                          std::abs(diff) <= shot_.angular_tolerance[k];
         settled_[k] = false;
         float& rate = turn_rate_[k];
         if (shot_.sync_rotate_on_move && !near_) {
@@ -167,9 +180,10 @@ void ShotCamera::turn_towards(const formats::Vec3& look, float remaining) {
             rate = t > 0.0f ? std::abs(diff / t) : shot_.max_turn_rate[k];
         } else {
             const float a = std::max(shot_.turn_accel, 1e-3f);
-            const float top = std::abs(diff) > rate * rate / (2.0f * a) ? shot_.max_turn_rate[k] : 0.0f;
+            const float most = coming_back_[k] ? std::min(shot_.max_turn_rate[k], kAimRate) : shot_.max_turn_rate[k];
+            const float top = std::abs(diff) > rate * rate / (2.0f * a) ? most : 0.0f;
             rate += rate > top ? -a * kStep : rate < top ? a * kStep : 0.0f;
-            rate = std::clamp(rate, 0.0f, shot_.max_turn_rate[k]);
+            rate = std::clamp(rate, 0.0f, most);
         }
         const float step = std::min(rate * kStep, std::abs(diff));
         *angle[k] += diff > 0.0f ? step : -step;

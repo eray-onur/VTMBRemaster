@@ -90,6 +90,10 @@ public:
     // turned by the facing for Follow and FollowEntAngles, in world axes for
     // None and FollowNoAngles (CBaseCineCam, 0x1006f43c).
     static formats::Vec3 place(const formats::ShotPoint& point, const ShotPlacement& at);
+    // How far a held angle of a conversation's shot may be off for longer
+    // than kAimPatience before it is brought back, no faster than kAimRate
+    // (OpenBL's; degrees, seconds, degrees a second).
+    static constexpr float kAimSlack = 3.0f, kAimPatience = 1.0f, kAimRate = 12.0f;
     // What a SyncRotateOnMove turn spreads itself over: the client's time
     // to cover `distance` from `speed` (0x100010f0, as coded).
     static float time_to_arrive(float speed, float top, float accel, float distance);
@@ -126,6 +130,12 @@ private:
     float speed_ = 0.0f;
     std::array<float, 2> turn_rate_{};     // Pitch, yaw.
     std::array<bool, 2> settled_{};
+    // A shot of the one talked to (a DialogTarget among its targets) ends up
+    // aimed at them (OpenBL's; turn_towards): how long each angle, held, has
+    // been off by more than kAimSlack.
+    bool aims_ = false;
+    std::array<float, 2> off_for_{};
+    std::array<bool, 2> coming_back_{}; // Being brought back so.
     bool near_ = true; // The client's "arrived": true at a restart (0x10002210).
     bool stepped_ = false;
     bool reached_ = false;
