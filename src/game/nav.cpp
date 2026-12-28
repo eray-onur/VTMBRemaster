@@ -237,12 +237,29 @@ bool NavGraph::clear(const sim::World& world, sim::EntityId id, const formats::V
                                      : sim::npc_hull(std::string_view());
     const std::int32_t clip_mask =
         player ? sim::contents::MonsterClip | sim::contents::PlayerClip : sim::contents::MonsterClip;
-    return clear(world, hull, clip_mask, id, from, to);
+    return clear(world, hull, clip_mask, id, from, to, 0, true);
 }
 
 bool NavGraph::clear(const sim::World& world, const sim::NpcHull& hull, std::int32_t clip_mask, sim::EntityId id,
-                     const formats::Vec3& from, const formats::Vec3& to) {
-    const std::int32_t mask = kMask | clip_mask;
+                     const formats::Vec3& from, const formats::Vec3& to, std::int32_t skip, bool off) {
+    if (off) {
+        // Standing against something: stopped within a unit of the start by
+        // a wall or a prop's side (not a floor or a step). From a unit and
+        // a half off it instead, if the hull can step there.
+        const float length = std::hypot(to[0] - from[0], to[1] - from[1]);
+        const formats::Vec3 a{from[0], from[1], from[2] + 1.0f};
+        const sim::Trace t = world.trace(a, {to[0], to[1], from[2] + 1.0f}, hull.mins, hull.maxs,
+                                         kMask | clip_mask | skip, id);
+        const float flat = std::hypot(t.normal[0], t.normal[1]);
+        if (!t.start_solid && t.fraction < 1.0f && t.fraction * length < 1.0f && flat > 0.7f) {
+            const formats::Vec3 beside{a[0] + t.normal[0] / flat * 1.5f, a[1] + t.normal[1] / flat * 1.5f, a[2]};
+            const sim::Trace step = world.trace(a, beside, hull.mins, hull.maxs, kMask | clip_mask | skip, id);
+            if (!step.start_solid && step.fraction >= 1.0f) {
+                return clear(world, hull, clip_mask, id, {beside[0], beside[1], from[2]}, to, skip, false);
+            }
+        }
+    }
+    const std::int32_t mask = kMask | clip_mask | skip;
     constexpr float kStep = 18.0f, kEvery = 32.0f, kDrop = 128.0f;
     constexpr int kHalvings = 3; // 32 units down to 4.
     // Starting inside monster clip, the brushes that stop NPCs alone, is no
@@ -263,7 +280,7 @@ bool NavGraph::clear(const sim::World& world, const sim::NpcHull& hull, std::int
     const auto in_clip = [&] {
         if (!clip) {
             clip = world.trace({from[0], from[1], from[2] + 2.0f}, {from[0], from[1], from[2] + 1.0f}, {0, 0, 0},
-                               {0, 0, 0}, clip_mask, id)
+                               {0, 0, 0}, clip_mask | skip, id)
                        .start_solid;
         }
         return *clip;
@@ -510,6 +527,29 @@ std::optional<std::size_t> NavGraph::los_node(const sim::World& world, sim::Enti
     return std::nullopt;
 }
 
+bool NavGraph::boxed(const sim::World& world, const sim::NpcHull& hull, std::size_t a, std::size_t k) const {
+    std::vector<std::vector<std::int8_t>>& asked = boxed_[{hull.maxs[0] - hull.mins[0], hull.maxs[2] - hull.mins[2]}];
+    if (asked.size() != links_.size()) {
+        asked.assign(links_.size(), {});
+    }
+    if (asked[a].size() != links_[a].size()) {
+        asked[a].assign(links_[a].size(), -1);
+    }
+    std::int8_t& is = asked[a][k];
+    if (is < 0) {
+        // Stopped as the world is, and not without the props that are
+        // boxes. (A link the walk test fails for another reason, which the
+        // original made all the same, is left as it is.)
+        const formats::Vec3& p = nodes_[a];
+        const formats::Vec3& q = nodes_[links_[a][k].first];
+        is = !clear(world, hull, sim::contents::MonsterClip, sim::kNoEntity, p, q) &&
+                     clear(world, hull, sim::contents::MonsterClip, sim::kNoEntity, p, q, sim::contents::SkipBoxProps)
+                 ? 1
+                 : 0;
+    }
+    return is == 1;
+}
+
 std::vector<formats::Vec3> NavGraph::path(const sim::World& world, sim::EntityId id, const formats::Vec3& from,
                                           const formats::Vec3& to, const Avoid* avoid) const {
     const auto start = nearest(world, id, from, avoid ? &avoid->starts : nullptr, avoid ? &avoid->spots : nullptr);
@@ -528,8 +568,11 @@ std::vector<formats::Vec3> NavGraph::path(const sim::World& world, sim::EntityId
         }
         return !avoid->spots.empty() && into_spot(avoid->spots, nodes_[a], nodes_[b]);
     };
-    // A* over the links, by their lengths.
+    // A* over the links, by their lengths (a boxed one's with kBoxedLink).
     const Links& links = links_for(world, id);
+    const sim::Entity* walker = world.entity(id);
+    const bool walks = &links == &links_ && walker;
+    const sim::NpcHull hull = walker ? sim::npc_hull(*walker) : sim::NpcHull{sim::kNpcHullMins, sim::kNpcHullMaxs};
     const float inf = std::numeric_limits<float>::infinity();
     std::vector<float> cost(nodes_.size(), inf);
     std::vector<std::size_t> came(nodes_.size(), nodes_.size());
@@ -543,9 +586,14 @@ std::vector<formats::Vec3> NavGraph::path(const sim::World& world, sim::EntityId
         if (n == *goal) {
             break;
         }
-        for (const auto& [m, length] : links[n]) {
+        for (std::size_t k = 0; k < links[n].size(); ++k) {
+            const std::size_t m = links[n][k].first;
             if (kept_off(n, m)) {
                 continue;
+            }
+            float length = links[n][k].second;
+            if (cost[n] + length < cost[m] && walks && boxed(world, hull, n, k)) {
+                length += kBoxedLink;
             }
             if (cost[n] + length < cost[m]) {
                 cost[m] = cost[n] + length;

@@ -1080,3 +1080,344 @@ TEST_CASE("Walkers integration: a walker goes to a node itself where the next is
         }
     }
 }
+
+TEST_CASE("Walkers integration: a link through a prop the graph's builder passes through counts as longer, a "
+          "walker goes round the bums' barrel, and one pressed against it has a way on") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/hw_hub_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.load_prop_collision(fs); // The barrel is a static prop.
+    world.start();
+    world.spawn_player();
+    world.advance(0.1);
+    const auto graph = game::NavGraph::load(fs, "hw_hub_1");
+    const auto rat_graph = game::NavGraph::load(fs, "hw_hub_1", sim::kRatHull);
+    REQUIRE(graph);
+    REQUIRE(rat_graph);
+    const auto apart = [](const formats::Vec3& a, const formats::Vec3& b) {
+        return std::hypot(a[0] - b[0], a[1] - b[1]);
+    };
+    // The alley of the bums' fire: the barrel (barrelf.mdl, SOLID_VPHYSICS
+    // in the lump and no collision model, so a box) stands on the link
+    // between the nodes south and north of it.
+    const formats::BspStaticProp* barrel = nullptr;
+    for (const formats::BspStaticProp& prop : bsp.static_props) {
+        if (apart(prop.origin, {-1915.4f, -1744.6f, 0.0f}) < 4.0f) {
+            barrel = &prop;
+        }
+    }
+    REQUIRE(barrel);
+    CHECK(barrel->solid == 6);
+    CHECK_FALSE(fs.read("models/scenery/trash/barrels/barrelf.phy"));
+    const auto node = [&](const game::NavGraph& g, const formats::Vec3& near) {
+        std::optional<formats::Vec3> best;
+        for (const formats::Vec3& n : g.nodes()) {
+            if (apart(n, near) < 4.0f) {
+                best = n;
+            }
+        }
+        return best;
+    };
+    const auto south = node(*graph, {-1904.0f, -1920.0f, 0.0f}), north = node(*graph, {-1888.0f, -1510.0f, 0.0f});
+    REQUIRE(south);
+    REQUIRE(north);
+    // A pedestrian from elsewhere, and a rat.
+    sim::Entity* walker = nullptr;
+    for (const sim::EntityId id : world.find_by_class("npc_VPedestrian")) {
+        sim::Entity* e = world.entity(id);
+        if (!walker && e && !e->hidden() && !e->removed() && apart(e->position(), barrel->origin) > 400.0f) {
+            walker = e;
+        }
+    }
+    REQUIRE(walker);
+    const sim::NpcHull hull = sim::npc_hull(*walker);
+
+    // The builder's test (the original's mask, which a box prop is not
+    // in) passes along the link; a walker's own does not.
+    CHECK(game::NavGraph::clear(world, hull, sim::contents::MonsterClip, sim::kNoEntity, *south, *north,
+                                sim::contents::SkipBoxProps));
+    CHECK_FALSE(game::NavGraph::clear(world, hull, sim::contents::MonsterClip, sim::kNoEntity, *south, *north));
+    // So the way from the one node to the other is not the link (it would
+    // be: the two are linked), but round by the alley's west side.
+    const auto way = graph->path(world, walker->id(), *south, *north);
+    REQUIRE(way.size() >= 3);
+    bool round = false;
+    for (const formats::Vec3& p : way) {
+        round = round || p[0] < barrel->origin[0] - 40.0f;
+    }
+    CHECK(round);
+    // A rat's, by its own graph and its own hull, likewise where its link
+    // runs through the barrel.
+    sim::Entity* rat = nullptr;
+    for (const sim::EntityId id : world.find_by_class("npc_VRat")) {
+        if (sim::Entity* e = world.entity(id); !rat && e && !e->hidden() && !e->removed()) {
+            rat = e;
+        }
+    }
+    REQUIRE(rat);
+    const sim::NpcHull small = sim::npc_hull(*rat);
+    const auto rat_south = node(*rat_graph, *south), rat_north = node(*rat_graph, *north);
+    if (rat_south && rat_north &&
+        !game::NavGraph::clear(world, small, sim::contents::MonsterClip, sim::kNoEntity, *rat_south, *rat_north)) {
+        const auto rat_way = rat_graph->path(world, rat->id(), *rat_south, *rat_north);
+        CHECK(rat_way.size() != 2); // (Not the two nodes and nothing between: empty, or round.)
+        MESSAGE("the rat's way past the barrel has " << rat_way.size() << " points");
+    }
+
+    // The walk, both ways: it arrives without standing against the barrel
+    // and without going through anyone. (The three bums stand round the
+    // fire. Until 2026-12-28 the walker went up the link, was held between
+    // a bum and the barrel for three seconds, went through the bum and
+    // ended against the barrel with no way.)
+    game::NpcActions actions(fs);
+    float t = 0;
+    for (const bool up : {true, false}) {
+        const formats::Vec3 from = up ? *south : *north, to = up ? *north : *south;
+        // (Whoever stands at the far node is put aside: it is not what is asked here.)
+        for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+            sim::Entity* e = world.entity(id);
+            if (e && e != walker && e->classname().starts_with("npc_") && apart(e->position(), to) < 40.0f) {
+                e->place(world, {to[0] + 600.0f, to[1], to[2]}, 0.0f);
+            }
+        }
+        walker->place(world, from, up ? 90.0f : -90.0f);
+        world.advance(0.1);
+        game::NpcWalk walk;
+        walk.reroute = true;
+        std::optional<bool> came = false;
+        float longest = 0;
+        const float start = t;
+        while (t - start < 30.0f && came && !*came) {
+            t += 1.0f / 60.0f;
+            world.advance(1.0 / 60.0);
+            came = game::npc_walk_to(world, actions, &*graph, *walker, walk, to, "ACT_WALK", 4.0f, t, 1.0f / 60.0f);
+            actions.update(world, t);
+            longest = std::max(longest, walk.blocked);
+        }
+        CAPTURE(up);
+        REQUIRE(came);
+        CHECK(*came);
+        CHECK(t - start < 16.0f); // (Some 450 units round, at 40 a second.)
+        CHECK(longest < 1.5f);
+        CHECK(walk.throughs == 0);
+    }
+
+    // Pressed against the barrel's side: stopped by it within a unit, a
+    // line along that side that leans half a unit into it is no way by the
+    // plain test, and is one for a walker, asked from a unit and a half off.
+    const formats::Vec3 below{barrel->origin[0], barrel->origin[1] - 80.0f, (*south)[2]};
+    const std::int32_t mask = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
+                              sim::contents::Moveable | sim::contents::MonsterClip;
+    const sim::Trace met = world.trace({below[0], below[1], below[2] + 1.0f},
+                                       {barrel->origin[0], barrel->origin[1], below[2] + 1.0f}, hull.mins, hull.maxs,
+                                       mask, walker->id());
+    REQUIRE(met.fraction < 1.0f);
+    REQUIRE(std::hypot(met.normal[0], met.normal[1]) > 0.7f);
+    const formats::Vec3 pressed{met.end[0], met.end[1], below[2]};
+    float ax = -met.normal[1], ay = met.normal[0]; // Along the side, to the west.
+    if (ax > 0) {
+        ax = -ax;
+        ay = -ay;
+    }
+    const formats::Vec3 on{pressed[0] + ax * 62.0f - met.normal[0] * 0.5f, pressed[1] + ay * 62.0f - met.normal[1] * 0.5f,
+                           pressed[2]};
+    CHECK_FALSE(game::NavGraph::clear(world, hull, sim::contents::MonsterClip, walker->id(), pressed, on));
+    CHECK(game::NavGraph::clear(world, walker->id(), pressed, on));
+}
+
+TEST_CASE("Walkers integration: a sign stops nobody who walks, a walker slides along a side that leans, and the "
+          "point it goes round someone by is not in them") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/ch_hub_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.load_prop_collision(fs);
+    world.start();
+    world.spawn_player();
+    world.advance(0.1);
+    const auto graph = game::NavGraph::load(fs, "ch_hub_1");
+    REQUIRE(graph);
+    const auto apart = [](const formats::Vec3& a, const formats::Vec3& b) {
+        return std::hypot(a[0] - b[0], a[1] - b[1]);
+    };
+    // The pavement before the Red Dragon: a bench with a newspaper on it
+    // (a prop_sign set down at a tilt, 19 units over the ground), and a bus
+    // stop's sign.
+    sim::EntityId paper = sim::kNoEntity, bus_stop = sim::kNoEntity;
+    for (const sim::EntityId id : world.find_by_class("prop_sign")) {
+        const formats::Vec3 o = world.entity(id)->position();
+        if (apart(o, {-213.4f, 1128.0f, 0.0f}) < 2.0f) {
+            paper = id;
+        } else if (apart(o, {-134.0f, 1147.0f, 0.0f}) < 2.0f) {
+            bus_stop = id;
+        }
+    }
+    REQUIRE(paper != sim::kNoEntity);
+    REQUIRE(bus_stop != sim::kNoEntity);
+    // In the original's debris group: what a shot or the use search
+    // traces with meets them, what the player or an NPC moves with does not.
+    CHECK(world.physics().debris(paper));
+    CHECK(world.physics().debris(bus_stop));
+    // (A line straight down on the newspaper, into the bench under it.)
+    const formats::Vec3 over{-213.371f, 1128.0f, -220.0f}, under{-213.371f, 1128.0f, -252.0f};
+    const std::int32_t npc_mask = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
+                                  sim::contents::Moveable | sim::contents::MonsterClip | sim::contents::Monster;
+    const sim::Trace shot = world.trace(over, under, {0, 0, 0}, {0, 0, 0}, sim::contents::Shot);
+    CHECK(shot.fraction < 1.0f);
+    CHECK(shot.entity == static_cast<std::int32_t>(paper));
+    CHECK(world.trace(over, under, {0, 0, 0}, {0, 0, 0}, sim::contents::Use).entity == static_cast<std::int32_t>(paper));
+    const sim::Trace player_move = world.trace(over, under, {0, 0, 0}, {0, 0, 0}, sim::contents::PlayerSolid);
+    CHECK(player_move.entity != static_cast<std::int32_t>(paper));
+    CHECK(player_move.fraction > shot.fraction);
+    CHECK(world.trace(over, under, {0, 0, 0}, {0, 0, 0}, npc_mask).entity != static_cast<std::int32_t>(paper));
+
+    sim::Entity* cop = nullptr;
+    for (const sim::EntityId id : world.find_by_class("npc_VCop")) {
+        cop = world.entity(id);
+    }
+    REQUIRE(cop);
+    sim::Entity* other = nullptr;
+    for (const sim::EntityId id : world.find_by_class("npc_VPedestrian")) {
+        if (sim::Entity* e = world.entity(id); !other && e && !e->hidden() && !e->removed()) {
+            other = e;
+        }
+    }
+    REQUIRE(other);
+    // Nobody else about.
+    for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+        sim::Entity* e = world.entity(id);
+        if (e && e != cop && e->classname().starts_with("npc_") && apart(e->position(), {-190.0f, 1150.0f, 0.0f}) < 300.0f) {
+            e->place(world, {e->position()[0] + 900.0f, e->position()[1], e->position()[2]}, 0.0f);
+        }
+    }
+    game::NpcActions actions(fs);
+    float t = 0;
+    const formats::Vec3 point{-192.0f, 1259.0f, -256.0f}; // The beat cop's patrol point.
+    struct Walked {
+        std::optional<bool> came;
+        float seconds;
+    };
+    const auto walked = [&](const formats::Vec3& from, float limit) {
+        cop->place(world, from, 90.0f);
+        world.advance(0.1);
+        game::NpcWalk walk;
+        Walked w{false, 0};
+        const float start = t;
+        while (t - start < limit && w.came && !*w.came) {
+            t += 1.0f / 60.0f;
+            world.advance(1.0 / 60.0);
+            w.came = game::npc_walk_to(world, actions, &*graph, *cop, walk, point, "ACT_WALK", 4.0f, t, 1.0f / 60.0f);
+            actions.update(world, t);
+        }
+        w.seconds = t - start;
+        return w;
+    };
+
+    SUBCASE("along a side that leans") {
+        // The newspaper made solid to it, as it was until 2026-12-28: the
+        // cop's way up the pavement meets its side, which leans 4 degrees,
+        // and slides along it. (He stood against it then, for as long as
+        // his way led into it: the slide kept a little of the move into
+        // the side, and the sweep along it was stopped at once.)
+        world.physics().set_debris_entity(paper, false);
+        for (const float x : {-194.0f, -190.0f, -186.0f}) {
+            const Walked w = walked({x, 1096.0f, -256.0f}, 12.0f);
+            CAPTURE(x);
+            REQUIRE(w.came);
+            CHECK(*w.came);
+            CHECK(w.seconds < 6.0f); // (163 units.)
+        }
+        world.physics().set_debris_entity(paper, true);
+        const Walked w = walked({-194.0f, 1096.0f, -256.0f}, 12.0f);
+        REQUIRE(w.came);
+        CHECK(*w.came);
+        CHECK(w.seconds < 4.5f); // Straight through where it lies.
+    }
+
+    SUBCASE("round one who stands in the way") {
+        // A pedestrian at the pavement's waiting place, the bench to the
+        // cop's left: the only way past is to the right, by a point clear
+        // of them. (Until 2026-12-28 a point 24 units to the side, in the
+        // pedestrian, was taken, since a sweep from inside a character
+        // meets nobody: the cop walked at them and had no way after four
+        // seconds, at every try of his patrol.)
+        const formats::Vec3 waits{-180.0f, 1096.0f, -256.0f};
+        other->place(world, waits, 0.0f);
+        world.advance(0.1);
+        CHECK(game::npc_standing_at(world, *cop, {-168.0f, 1087.0f, -256.0f}) == other);
+        CHECK(game::npc_standing_at(world, *cop, {-140.0f, 1087.0f, -256.0f}) == nullptr);
+        CHECK(game::npc_standing_at(world, *cop, {-140.0f, 1087.0f, -256.0f}, 16.0f) == other);
+        const Walked w = walked({-192.0f, 1055.0f, -256.0f}, 20.0f);
+        REQUIRE(w.came);
+        CHECK(*w.came);
+        CHECK(w.seconds < 9.0f); // (204 units, and the way round.)
+        CHECK(apart(other->position(), waits) < 0.5f);
+    }
+}
+
+TEST_CASE("Interesting places integration: a place someone stands on is left out while another is to be had") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    // The first picks of a run: a pedestrian bound for a place for one,
+    // with another place of that rating open to it.
+    sim::EntityId who = sim::kNoEntity, place = sim::kNoEntity;
+    {
+        PlacesRun m(fs, rules, "hw_hub_1");
+        m.run(0.25f);
+        for (const sim::EntityId id : m.world.find_by_class("npc_VPedestrian")) {
+            const sim::Entity* e = m.world.entity(id);
+            const auto* p = dynamic_cast<const sim::InterestingPlace*>(m.world.entity(m.places.place(id)));
+            if (who != sim::kNoEntity || !e || !p || p->capacity() != 1 || m.places.stage(id) != game::NpcPlaces::Stage::Walk ||
+                game::npc_standing_at(m.world, *e, p->position())) {
+                continue;
+            }
+            const std::uint32_t groups = sim::place_groups(e->value("interesting_place_groups"));
+            int others = 0;
+            for (sim::EntityId k = 0; k < m.world.entity_count(); ++k) {
+                const auto* q = dynamic_cast<const sim::InterestingPlace*>(m.world.entity(k));
+                others += q && q != p && q->rating() == p->rating() && m.places.types().find(q->type()) &&
+                          q->open_to(groups, e->position());
+            }
+            if (others > 0) {
+                who = id;
+                place = m.places.place(id);
+            }
+        }
+    }
+    REQUIRE(who != sim::kNoEntity);
+    // The same run with someone standing on that place: the pedestrian
+    // picks another.
+    PlacesRun m(fs, rules, "hw_hub_1");
+    sim::Entity* stander = nullptr;
+    for (const sim::EntityId id : m.world.find_by_class("npc_VHumanCombatant")) {
+        if (sim::Entity* e = m.world.entity(id); !stander && e && !e->hidden() && !e->removed()) {
+            stander = e;
+        }
+    }
+    REQUIRE(stander);
+    stander->place(m.world, m.world.entity(place)->position(), 0.0f);
+    m.run(0.25f);
+    CHECK(m.places.stage(who) == game::NpcPlaces::Stage::Walk);
+    CHECK(m.places.place(who) != sim::kNoEntity);
+    CHECK(m.places.place(who) != place);
+}

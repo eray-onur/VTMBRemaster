@@ -289,16 +289,29 @@ sim::EntityId NpcPlaces::find_place(sim::World& world, const sim::Entity& npc, c
         const auto* p = dynamic_cast<const sim::InterestingPlace*>(world.entity(id));
         return p && types_.find(p->type()) && p->open_to(groups, at) ? p : nullptr;
     };
+    // *OpenBL's:* a place for one that someone else stands on is left out
+    // while another of its rating is to be had. The original counts a
+    // place free from the moment its visitor's time is up, and that one
+    // stands on it until the player could see it go (TASK_WAIT_PVS): one
+    // sent there meanwhile walks up to it and finds no way. (The player
+    // counts too.)
+    const auto stood_on = [&](const sim::InterestingPlace& p) {
+        return p.capacity() == 1 && npc_standing_at(world, npc, p.position()) != nullptr;
+    };
     for (int rating = 5; rating >= 0; --rating) {
-        std::vector<sim::EntityId> found;
+        std::vector<sim::EntityId> found, free;
         for (sim::EntityId id = 0; id < world.entity_count() && found.size() < 256; ++id) {
             const sim::InterestingPlace* p = id != v.last ? usable(id) : nullptr;
             if (p && p->rating() == rating) {
                 found.push_back(id);
+                if (!stood_on(*p)) {
+                    free.push_back(id);
+                }
             }
         }
         if (!found.empty()) {
-            return found[std::uniform_int_distribution<std::size_t>(0, found.size() - 1)(rng)];
+            const std::vector<sim::EntityId>& of = free.empty() ? found : free;
+            return of[std::uniform_int_distribution<std::size_t>(0, of.size() - 1)(rng)];
         }
     }
     return v.last != sim::kNoEntity && usable(v.last) ? v.last : sim::kNoEntity;

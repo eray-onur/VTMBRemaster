@@ -9,6 +9,7 @@
 #include "openbl/vfs/game_filesystem.hpp"
 
 #include <functional>
+#include <map>
 #include <optional>
 #include <random>
 #include <string_view>
@@ -53,18 +54,32 @@ public:
     // then `to`. From the node nearest `from` that it can walk to in a
     // straight line, to the one nearest `to` likewise, along the links its
     // hull can take, less what `avoid` keeps
-    // off; the shortest by A*. Empty if there is none.
+    // off; the shortest by A*. Empty if there is none. *OpenBL's:* a link
+    // with a prop solid as a box standing in the NPC's way counts as
+    // kBoxedLink units longer than it is (the graph's builder does not see
+    // those props, contents::SkipBoxProps, and the walker does: Hollywood's
+    // pavement by the bums' fire runs through their barrel), so a way round
+    // it that is not much longer is taken. (Not asked of the Tzimisce
+    // runners' own links.)
+    static constexpr float kBoxedLink = 384.0f;
     std::vector<formats::Vec3> path(const sim::World& world, sim::EntityId id, const formats::Vec3& from,
                                     const formats::Vec3& to, const Avoid* avoid = nullptr) const;
 
     // Whether NPC `id`'s hull (sim::npc_hull) can walk straight from `from` to `to`: not
     // stopped by brushes or props (NPCs and the player do not count), and
     // on a floor all the way that ends on the floor `to` stands on.
+    // *OpenBL's:* one that stands against something (stopped within a unit
+    // of where it starts) is asked again from a unit and a half off what
+    // it met, if it can step there: a line that grazes the prop or the wall
+    // an NPC was pressed against is no reason it cannot go.
     static bool clear(const sim::World& world, sim::EntityId id, const formats::Vec3& from, const formats::Vec3& to);
     // The same for a hull by its size, stopped by `clip_mask`'s clip
     // brushes; `id` is what the traces pass through (none: nothing).
+    // `skip`: what the traces leave out besides (contents::SkipBoxProps, as
+    // the original's graph builder does). `off`: asked again from beside
+    // what it stands against, as above.
     static bool clear(const sim::World& world, const sim::NpcHull& hull, std::int32_t clip_mask, sim::EntityId id,
-                      const formats::Vec3& from, const formats::Vec3& to);
+                      const formats::Vec3& from, const formats::Vec3& to, std::int32_t skip = 0, bool off = false);
 
     // The node nearest `at` that NPC `id` can walk to straight; nullopt if none.
     std::optional<formats::Vec3> nearest_node(const sim::World& world, sim::EntityId id, const formats::Vec3& at) const {
@@ -155,6 +170,11 @@ public:
     std::vector<formats::Vec3> nodes_;
     Links links_;
     Links runner_links_; // In a human's graph.
+    // Whether a prop solid as a box stands in the way of a hull along a
+    // link (path), asked once for a hull's width and height: per node and
+    // neighbour as links_, -1 not asked.
+    mutable std::map<std::pair<float, float>, std::vector<std::vector<std::int8_t>>> boxed_;
+    bool boxed(const sim::World& world, const sim::NpcHull& hull, std::size_t a, std::size_t k) const;
 };
 
 } // namespace openbl::game

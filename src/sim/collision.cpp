@@ -494,9 +494,10 @@ void Collision::build_hull_cells() const {
 }
 
 void Collision::add_hull(std::span<const Vec3> points, std::span<const std::array<std::uint32_t, 3>> triangles,
-                         bool shadow) {
+                         bool shadow, bool box) {
     if (auto h = make_hull(points, triangles)) {
         h->shadow = shadow;
+        h->box = box;
         hulls_.push_back(std::move(*h));
     }
 }
@@ -628,7 +629,7 @@ std::optional<Collision::Hull> Collision::make_hull(std::span<const Vec3> points
 
 // A hull as a brush: the box against each plane pushed out by its reach.
 void Collision::trace_hull(Sweep& s, const Hull& hull) const {
-    if (!hull.shadow && (s.mask & contents::SkipShadowless)) {
+    if ((!hull.shadow && (s.mask & contents::SkipShadowless)) || (hull.box && (s.mask & contents::SkipBoxProps))) {
         return;
     }
     float enter = -1.0f, leave = 1.0f;

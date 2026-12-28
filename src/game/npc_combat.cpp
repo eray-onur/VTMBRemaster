@@ -1064,7 +1064,10 @@ void npc_step(sim::World& world, sim::Entity& e, float dx, float dy, bool aside,
         bool slant = false; // Met at a slant: the other way along the side leads back.
         if (const float flat = std::hypot(t.normal[0], t.normal[1]); flat > 0.5f && t.entity >= 0) {
             if (const sim::Entity* other = world.entity(static_cast<sim::EntityId>(t.entity))) {
-                const formats::Vec3 o = other->position();
+                // (The player's feet: until 2026-12-28 the spot the map made
+                // the player at was taken, and the short way round the
+                // player was the same side wherever they stood.)
+                const formats::Vec3 o = player && player->id() == other->id() ? player->feet() : other->position();
                 // The side's direction to the right of a heading into it.
                 const float tx = -t.normal[1] / flat, ty = t.normal[0] / flat;
                 const float length = std::max(std::hypot(dx, dy), 1e-6f);
@@ -1159,9 +1162,17 @@ void npc_step(sim::World& world, sim::Entity& e, float dx, float dy, bool aside,
         if (lands) {
             to = over.end;
         } else {
-            // Slide along what it hit.
-            const float into = dx * t.normal[0] + dy * t.normal[1];
-            const float sx = dx - into * t.normal[0], sy = dy - into * t.normal[1];
+            // Slide along what it hit: along the side's level line, so by
+            // the level part of its normal at full length. (Until 2026-12-28
+            // the normal was used as it came: a side that leans, a prop set
+            // down at a tilt, has a level part shorter than 1, the slide
+            // kept a little of the move into the side, the sweep along it
+            // was stopped at once, and the NPC stood against the prop for
+            // as long as its way led into it.)
+            const float flat = std::hypot(t.normal[0], t.normal[1]);
+            const float nx = flat > 1e-3f ? t.normal[0] / flat : 0.0f, ny = flat > 1e-3f ? t.normal[1] / flat : 0.0f;
+            const float into = dx * nx + dy * ny;
+            const float sx = dx - into * nx, sy = dy - into * ny;
             const sim::Trace slide = world.trace(t.end, {t.end[0] + sx * (1 - t.fraction), t.end[1] + sy * (1 - t.fraction), t.end[2]},
                                                  hull.mins, hull.maxs, mask, e.id(), passes);
             if (!slide.start_solid) {

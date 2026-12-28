@@ -65,6 +65,13 @@ struct NpcWalk {
     float avoid_until = 0, no_straight_until = 0, through_until = 0;
     int reroutes = 0; // How often it has taken another way so.
     int throughs = 0; // How often it has gone through someone so.
+    // Who held it up as it last looked for a way round and found none,
+    // where they stood, and how often running it has been the same one in
+    // the same place: the second time, they stand, and one that gets on
+    // all the same (`reroute`) does not wait three seconds out.
+    sim::EntityId held_by = sim::kNoEntity;
+    formats::Vec3 held_at{};
+    int held = 0;
     NpcPass pass;         // Whom it goes round, and by which side.
     float pass_until = 0; // When that is forgotten.
     // Its look along the way (npc_walk_to): when it is next taken, and
@@ -97,6 +104,18 @@ struct NpcWalk {
 std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const NavGraph* graph, sim::Entity& e,
                                 NpcWalk& walk, const formats::Vec3& goal, std::string_view activity, float reach,
                                 float time, float dt);
+
+// Where a character stands: an NPC's place, the player's feet (the player's
+// entity keeps the spot the map made it at).
+formats::Vec3 npc_stands(const sim::World& world, const sim::Entity& e);
+
+// The character (an NPC or the player) in whose box `e`'s hull, wider by
+// `pad` to every side, would be at `at`, on its floor (within a step and a
+// crouch of its height); null for none. (World::trace's sweep of a
+// character's box leaves out one the hull starts in, so no sweep along the
+// ground from `at` finds them: the hull is let down on the spot from above.)
+const sim::Entity* npc_standing_at(const sim::World& world, const sim::Entity& e, const formats::Vec3& at,
+                                   float pad = 0.0f);
 
 // Turns it towards `yaw` at the walkers' rate (or `turn_rate` degrees a
 // second); true once it faces it.

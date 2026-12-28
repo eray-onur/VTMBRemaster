@@ -53,6 +53,15 @@ constexpr std::int32_t Shot = Solid | Window | Moveable | Monster | Debris;
 // shadow (their flag 0x10, Source's STATIC_PROP_NO_SHADOW), as the
 // engine's light at a point traces (engine.dll 0x200a55d0).
 constexpr std::int32_t SkipShadowless = static_cast<std::int32_t>(0x80000000u);
+// Not contents: a mask with it leaves out the static props that are solid
+// as a box (their lump's solid 2, or 6 with no collision model), as the
+// original's traces without CONTENTS_MONSTER do: its box for a SOLID_BBOX
+// collideable is a brush of those contents (engine.dll's CM_InitBoxHull,
+// 0x2002f943), so the mask a map's node graph is built with
+// (MASK_NPCWORLDSTATIC, 0x2000b) passes through such a prop, and what an
+// NPC or the player moves with does not. (No brush of the game's maps has
+// this bit, Quake 2's CONTENTS_CURRENT_UP.)
+constexpr std::int32_t SkipBoxProps = 0x400000;
 // Every brush, whatever its contents (trigger volumes).
 constexpr std::int32_t Any = -1;
 } // namespace contents
@@ -91,8 +100,9 @@ public:
     // with contents::Solid in their mask stop at it as at a brush (its
     // faces' planes, with the axial planes of its bounds as bevels).
     // `shadow` false: one that casts no shadow (contents::SkipShadowless).
+    // `box`: a prop solid as a box (contents::SkipBoxProps).
     void add_hull(std::span<const formats::Vec3> points, std::span<const std::array<std::uint32_t, 3>> triangles,
-                  bool shadow = true);
+                  bool shadow = true, bool box = false);
     std::size_t hull_count() const { return hulls_.size(); }
 
     // Hull groups: the convex pieces of a model that moves (a prop entity's
@@ -192,6 +202,7 @@ private:
         std::vector<std::pair<formats::Vec3, float>> planes; // Outward normal, distance.
         formats::Vec3 mins, maxs;
         bool shadow = true;
+        bool box = false;
     };
     void trace_hull(Sweep& s, const Hull& hull) const;
     std::vector<Hull> hulls_;

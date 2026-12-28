@@ -3310,6 +3310,31 @@ constexpr std::array<std::uint32_t, 3> kBoxTriangles[] = {{0, 1, 3}, {0, 3, 2}, 
 // alley the Sabbat charge down.
 bool solid_vphysics(const Entity& e) { return e.value("solid") == "6"; }
 
+// The props that stop nothing that walks: prop_sign, prop_button and
+// prop_radio, a prop_switch without spawnflag 32768 and a prop_model_state
+// without spawnflag 4. Their Spawn (CPropSign's 0x10211b40, CPropButton's
+// 0x10215750, CPropRadio's 0x1022c220, CPropSwitch's 0x1020d850,
+// CPropModelState's 0x10216610) puts each in collision group 1, Source's
+// COLLISION_GROUP_DEBRIS, and the game rules' ShouldCollide (0x1042df70,
+// asked for every entity a trace meets, CTraceFilterSimple::ShouldHitEntity
+// 0x101d31c0) lets no group but 0 meet that one: the player moves with
+// group 6 (taken as 3, 0x1042c0c0) and an NPC with 7 (0x1027c646), a shot
+// or the use search with 0. So a walker goes through a bus stop's sign and
+// over a newspaper on a bench, and a shot is stopped by them
+// (contents::Debris). (The shape a shot meets is OpenBL's, the model's
+// collision model where it has one: the original's is the model's hull
+// turned with it, SOLID_OBB.)
+bool debris_prop(const Entity& e) {
+    const std::string_view cls = e.classname();
+    if (cls == "prop_sign" || cls == "prop_button" || cls == "prop_radio") {
+        return true;
+    }
+    if (cls == "prop_switch") {
+        return (e.spawnflags() & 0x8000) == 0;
+    }
+    return cls == "prop_model_state" && (e.spawnflags() & 4) == 0;
+}
+
 PropShape read_prop_shape(const vfs::GameFileSystem& files, const std::string& path, bool vphysics) {
     PropShape shape;
     shape.loaded = true;
@@ -3392,8 +3417,13 @@ std::size_t World::load_prop_collision(const vfs::GameFileSystem& files) {
         }
         // Flag 0x10, STATIC_PROP_NO_SHADOW: no shade on the light at a point.
         const bool shadow = (prop.flags & 0x10) == 0;
+        // Solid as a box: its lump says so (2), or says SOLID_VPHYSICS (6)
+        // of a model with no collision model, which the original makes
+        // SOLID_BBOX (CStaticProp, engine.dll 0x200e8234). The graph's
+        // builder passes through these (contents::SkipBoxProps).
+        const bool box = shape.pieces.empty();
         emit(shape, angle_pose(prop.origin, prop.angles), [&](const auto& points, const auto& triangles) {
-            collision_->add_hull(points, triangles, shadow);
+            collision_->add_hull(points, triangles, shadow, box);
         });
         ++solid;
     }
@@ -3453,6 +3483,11 @@ std::size_t World::load_prop_collision(const vfs::GameFileSystem& files) {
     physics_.clear();
     brush_bodies_.clear();
     converted_.clear();
+    for (const auto& [id, group] : solid_props_) {
+        if (debris_prop(*entities_[id])) {
+            physics_.set_debris_entity(id, true);
+        }
+    }
     begin_trace_focus(); // (Nothing moves while the bodies are made.)
     for (const auto& [id, group] : solid_props_) {
         const Entity& e = *entities_[id];
@@ -3514,6 +3549,9 @@ bool World::add_prop_collision(EntityId id) {
     solid_props_.emplace_back(id, group);
     prop_groups_[id] = group;
     lay_out_solids();
+    if (debris_prop(*e)) {
+        physics_.set_debris_entity(id, true);
+    }
     if (e->classname() == "prop_physics") {
         if (const PhysicsShape* body = physics_shape(e->value("model"))) {
             physics_.add(*this, id, *body);

@@ -65,6 +65,11 @@ constexpr std::size_t kOtherWays = 3;
 // of them, for this long at most.
 constexpr float kThroughClear = 8.0f, kThroughSeconds = 6.0f;
 constexpr float kBeside = 8.0f; // How near its hull one it stands against is.
+// Looks for a way round, half a second apart, that found none with the same
+// one holding it up in the same place (within kStoodStill units): from the
+// second, what is in its way stands.
+constexpr int kStandsFast = 2;
+constexpr float kStoodStill = 4.0f;
 
 // How far apart two characters' hulls are, along the axis they are
 // furthest apart on (under 0: one is in the other).
@@ -143,6 +148,28 @@ bool npc_turn_to(sim::World& world, sim::Entity& e, float yaw, float dt, float t
     }
     e.face(world, e.yaw() + std::copysign(rate * dt, off));
     return false;
+}
+
+formats::Vec3 npc_stands(const sim::World& world, const sim::Entity& e) {
+    const sim::Player* player = world.player();
+    return player && player->id() == e.id() ? player->feet() : e.position();
+}
+
+const sim::Entity* npc_standing_at(const sim::World& world, const sim::Entity& e, const formats::Vec3& at, float pad) {
+    constexpr float kOver = 24.0f; // A step up, and some: one who stands higher than this is on another floor.
+    const sim::NpcHull hull = sim::npc_hull(e);
+    const sim::Trace t = world.trace({at[0], at[1], at[2] + hull.maxs[2] + kOver}, {at[0], at[1], at[2] + 1.0f},
+                                     {hull.mins[0] - pad, hull.mins[1] - pad, hull.mins[2]},
+                                     {hull.maxs[0] + pad, hull.maxs[1] + pad, hull.maxs[2]}, sim::contents::Monster,
+                                     e.id());
+    if (t.fraction >= 1.0f || t.entity < 0) {
+        return nullptr;
+    }
+    const sim::Entity* by = world.entity(static_cast<sim::EntityId>(t.entity));
+    if (!by) {
+        return nullptr;
+    }
+    return std::abs(npc_stands(world, *by)[2] - at[2]) <= kOver ? by : nullptr;
 }
 
 std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const NavGraph* graph, sim::Entity& e,
@@ -355,6 +382,7 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
         }
         if (on) {
             w.blocked = 0;
+            w.held = 0;
             return false;
         }
         if (round) {
@@ -369,8 +397,49 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
         // from it. After three, there is no way.
         const float before = w.blocked;
         w.blocked += dt;
-        if (w.blocked >= kNoWay) {
+        // Who holds it up: the first character its hull meets within 64
+        // units on its way, or with nobody there one it stands against
+        // (within 8 units of its hull: stepping round them has brought it
+        // up against a wall or into a corner beside them). Nobody: the
+        // world.
+        const auto holder = [&]() -> const sim::Entity* {
+            const sim::NpcHull hull = sim::npc_hull(e);
+            const float tx = target[0] - now[0], ty = target[1] - now[1];
+            const float length = std::max(std::hypot(tx, ty), 1e-3f), far = std::min(length, 64.0f);
+            const sim::Trace held = world.trace({now[0], now[1], now[2] + 1.0f},
+                                                {now[0] + tx / length * far, now[1] + ty / length * far, now[2] + 1.0f},
+                                                hull.mins, hull.maxs, sim::contents::Monster, e.id());
+            if ((held.start_solid || held.fraction < 1.0f) && held.entity >= 0) {
+                return world.entity(static_cast<sim::EntityId>(held.entity));
+            }
+            return npc_standing_at(world, e, now, kBeside);
+        };
+        // Whether one stands where it is going: its hull at the goal would
+        // be in theirs.
+        const auto on_goal = [&](const sim::Entity& by) {
+            const sim::NpcHull mine = sim::npc_hull(e), theirs = sim::npc_hull(by);
+            const formats::Vec3 o = npc_stands(world, by);
+            return std::abs(goal[0] - o[0]) < mine.maxs[0] + theirs.maxs[0] &&
+                   std::abs(goal[1] - o[1]) < mine.maxs[1] + theirs.maxs[1];
+        };
+        const auto no_way = [&]() -> std::optional<bool> {
             w.blocked = 0;
+            w.held = 0;
+            w.detour.reset();
+            w.left = -1;
+            w.path.clear();
+            w.passed.reset();
+            w.avoid = {};
+            w.no_straight_until = 0;
+            w.pass.through = sim::kNoEntity;
+            return std::nullopt;
+        };
+        // No way: after three seconds, or for one that gets on all the same
+        // as soon as what holds it up has stood through two looks for a
+        // way round (kStandsFast).
+        if (w.blocked >= kNoWay || (w.reroute && w.held >= kStandsFast)) {
+            w.blocked = 0;
+            w.held = 0;
             w.detour.reset();
             w.left = -1;
             // One that gets on all the same (NpcWalk::reroute; OpenBL's:
@@ -396,36 +465,14 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
                     w.avoid = {};
                 }
                 const sim::NpcHull hull = sim::npc_hull(e);
-                const float tx = target[0] - now[0], ty = target[1] - now[1];
-                const float length = std::max(std::hypot(tx, ty), 1e-3f), far = std::min(length, 64.0f);
-                const sim::Trace held =
-                    world.trace({now[0], now[1], now[2] + 1.0f},
-                                {now[0] + tx / length * far, now[1] + ty / length * far, now[2] + 1.0f}, hull.mins,
-                                hull.maxs, sim::contents::Monster, e.id());
-                const sim::Entity* by = (held.start_solid || held.fraction < 1.0f) && held.entity >= 0
-                                            ? world.entity(static_cast<sim::EntityId>(held.entity))
-                                            : nullptr;
-                if (!by) {
-                    // Nobody on its way: one it stands against (within 8
-                    // units of its hull). Stepping round them has brought
-                    // it up against a wall or into a corner beside them.
-                    const formats::Vec3 pad{kBeside, kBeside, 0.0f};
-                    const formats::Vec3 here{now[0], now[1], now[2] + 1.0f};
-                    const sim::Trace beside =
-                        world.trace(here, here, {hull.mins[0] - pad[0], hull.mins[1] - pad[1], hull.mins[2]},
-                                    {hull.maxs[0] + pad[0], hull.maxs[1] + pad[1], hull.maxs[2]}, sim::contents::Monster,
-                                    e.id());
-                    if (beside.start_solid && beside.entity >= 0) {
-                        by = world.entity(static_cast<sim::EntityId>(beside.entity));
-                    }
-                }
+                const sim::Entity* by = holder();
                 const bool npc = by && !(world.player() && world.player()->id() == by->id());
                 std::vector<formats::Vec3> other;
                 if (graph && w.avoid.links.size() + w.avoid.starts.size() + w.avoid.spots.size() < kOtherWays) {
                     NavGraph::Avoid avoid = w.avoid;
                     bool kept_off = true;
                     if (by) {
-                        avoid.spots.push_back({by->position(), hull.maxs[0] - hull.mins[0] + 4.0f});
+                        avoid.spots.push_back({npc_stands(world, *by), hull.maxs[0] - hull.mins[0] + 4.0f});
                     } else if (w.path.size() > 1 && w.passed) {
                         avoid.links.emplace_back(*w.passed, w.path.front());
                     } else if (w.path.size() > 1) {
@@ -437,11 +484,11 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
                         other = graph->path(world, e.id(), now, goal, &avoid);
                     }
                     if (by && !other.empty()) {
-                        float round = std::hypot(other[0][0] - now[0], other[0][1] - now[1]);
+                        float around = std::hypot(other[0][0] - now[0], other[0][1] - now[1]);
                         for (std::size_t k = 1; k < other.size(); ++k) {
-                            round += std::hypot(other[k][0] - other[k - 1][0], other[k][1] - other[k - 1][1]);
+                            around += std::hypot(other[k][0] - other[k - 1][0], other[k][1] - other[k - 1][1]);
                         }
-                        if (round > left_from(now) + w.round_about) {
+                        if (around > left_from(now) + w.round_about) {
                             other.clear();
                         }
                     }
@@ -458,11 +505,7 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
                     }
                 }
                 if (npc && !w.pass.through_all && w.pass.through == sim::kNoEntity) {
-                    const sim::NpcHull theirs = sim::npc_hull(*by);
-                    const formats::Vec3 o = by->position();
-                    const bool on_goal = std::abs(goal[0] - o[0]) < hull.maxs[0] + theirs.maxs[0] &&
-                                         std::abs(goal[1] - o[1]) < hull.maxs[1] + theirs.maxs[1];
-                    if (!on_goal) {
+                    if (!on_goal(*by)) {
                         w.pass.through = by->id();
                         w.through_until = time + kThroughSeconds;
                         ++w.throughs;
@@ -473,17 +516,22 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
                     }
                 }
             }
-            w.path.clear();
-            w.passed.reset();
-            w.avoid = {};
-            w.no_straight_until = 0;
-            w.pass.through = sim::kNoEntity;
-            return std::nullopt;
+            return no_way();
         }
         if (std::floor(w.blocked / kHeldUp) > std::floor(before / kHeldUp)) {
             w.detour.reset();
             w.detour_left = -1;
             const sim::NpcHull hull = sim::npc_hull(e);
+            // Held up by one who stands where it is going, with the goal
+            // next (no node left to come by): there is no way there, and
+            // one that gets on all the same says so at once (OpenBL's; it
+            // went round and round them for as long as each point to their
+            // side brought it a little nearer).
+            if (w.reroute && w.path.size() <= 1) {
+                if (const sim::Entity* by = holder(); by && on_goal(*by)) {
+                    return no_way();
+                }
+            }
             // (One that goes through whoever is there has nobody in its
             // way: stepping round them it may have come up against a wall
             // or a pole beside them, and the way round that is through
@@ -496,6 +544,15 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
                 const sim::Trace t = world.trace({a[0], a[1], a[2] + 1.0f}, {b[0], b[1], b[2] + 1.0f}, hull.mins,
                                                  hull.maxs, sim::contents::Monster, e.id());
                 return !t.start_solid && t.fraction >= 1.0f;
+            };
+            // (And nobody at the point itself: the sweep on from it leaves
+            // out one the hull starts in. Until 2026-12-28 a point in the
+            // one who stood in the way was taken, the NPC walked at them
+            // again, and had no way after its three seconds: Chinatown's
+            // beat cop before a pedestrian at the waiting place by the
+            // bench, at every try of his patrol.)
+            const auto free = [&](const formats::Vec3& apex) {
+                return through || !npc_standing_at(world, e, apex);
             };
             // (Not past the near end of a crossing: it waits there for the light.)
             if (w.path.size() > 1 && !(w.crosswalks && sim::crosswalk_at(world, *w.crosswalks, w.path[0]) &&
@@ -523,7 +580,8 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
                         // On from it: as far as the other's hull could reach.
                         const float ax = to[0] - apex[0], ay = to[1] - apex[1];
                         const float on_from = std::max(std::hypot(ax, ay), 1e-3f), far = std::min(on_from, 96.0f);
-                        if (!nobody(apex, {apex[0] + ax / on_from * far, apex[1] + ay / on_from * far, apex[2]})) {
+                        if (!free(apex) ||
+                            !nobody(apex, {apex[0] + ax / on_from * far, apex[1] + ay / on_from * far, apex[2]})) {
                             continue;
                         }
                         w.detour = apex;
@@ -537,6 +595,20 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
                 if (w.detour) {
                     break;
                 }
+            }
+            // None: who holds it up, and whether they are where they were
+            // at the last look. (Held up by the world it waits the three
+            // seconds out: a door it has opened is still swinging.)
+            const sim::Entity* by = w.reroute && !w.detour ? holder() : nullptr;
+            if (!by) {
+                w.held = 0;
+            } else {
+                const formats::Vec3 where = npc_stands(world, *by);
+                const bool same = w.held > 0 && by->id() == w.held_by &&
+                                  std::hypot(where[0] - w.held_at[0], where[1] - w.held_at[1]) < kStoodStill;
+                w.held = same ? w.held + 1 : 1;
+                w.held_by = by->id();
+                w.held_at = where;
             }
         }
     }

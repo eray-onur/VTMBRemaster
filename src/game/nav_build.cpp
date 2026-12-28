@@ -165,8 +165,10 @@ NavBuildWorld::~NavBuildWorld() = default;
 float nav_hull_offset(const sim::World& world, const sim::NpcHull& hull, const formats::Vec3& origin) {
     const formats::Vec3 top{origin[0], origin[1], origin[2] + 1.0f};
     const formats::Vec3 bottom{origin[0], origin[1], origin[2] - 128.0f};
-    const std::int32_t mask =
-        sim::contents::Solid | sim::contents::Window | sim::contents::Grate | sim::contents::MonsterClip;
+    // (The builder's mask, MASK_NPCWORLDSTATIC, passes through the props
+    // that are solid as a box: contents::SkipBoxProps.)
+    const std::int32_t mask = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
+                              sim::contents::MonsterClip | sim::contents::SkipBoxProps;
     sim::Trace down = world.trace(top, bottom, hull.mins, hull.maxs, mask);
     if (down.start_solid) {
         down = world.trace(top, bottom, {0, 0, 0}, {0, 0, 0}, mask);
@@ -186,8 +188,8 @@ std::vector<std::uint8_t> nav_neighbours(const sim::World& world, const std::vec
     // places, or between both 70 units up, or from either 70 units up to the
     // other, gets all the way (mask 0x2000b). A ground node's place is its
     // origin and its offset for hull 2.
-    constexpr std::int32_t kSight =
-        sim::contents::Solid | sim::contents::Window | sim::contents::Grate | sim::contents::MonsterClip;
+    constexpr std::int32_t kSight = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
+                                    sim::contents::MonsterClip | sim::contents::SkipBoxProps;
     constexpr float kUp = 70.0f;
     const auto place = [](const formats::AinNode& n) {
         formats::Vec3 p = n.origin;
@@ -427,7 +429,7 @@ NavRebuild rebuild_nav_graph(const sim::World& world, const std::vector<NavNode>
                 for (std::size_t h = 0; h < kept.hull_moves.size(); ++h) {
                     if ((kept.hull_moves[h] & kWalked) && h < kNavHulls &&
                         !NavGraph::clear(world, hulls[h], sim::contents::MonsterClip, sim::kNoEntity, g.nodes[a].origin,
-                                         g.nodes[b].origin)) {
+                                         g.nodes[b].origin, sim::contents::SkipBoxProps)) {
                         kept.hull_moves[h] &= ~kWalked;
                     }
                     any = any || kept.hull_moves[h] != 0;
@@ -485,7 +487,7 @@ NavRebuild rebuild_nav_graph(const sim::World& world, const std::vector<NavNode>
             bool any = false;
             for (std::size_t h = 0; h < kNavHulls; ++h) {
                 if (used(h) && NavGraph::clear(world, hulls[h], sim::contents::MonsterClip, sim::kNoEntity,
-                                               g.nodes[a].origin, g.nodes[b].origin)) {
+                                               g.nodes[a].origin, g.nodes[b].origin, sim::contents::SkipBoxProps)) {
                     l.hull_moves[h] = kWalked;
                     any = true;
                 }
