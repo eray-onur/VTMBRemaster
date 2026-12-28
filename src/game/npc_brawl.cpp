@@ -299,6 +299,17 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
         // the way of each blocked: it closes in, unless all but touching.
         cond = distance < b.middle * 0.25f ? Cond::TooClose : Cond::TooFarToAttack;
     }
+    // The Gargoyle's GatherConditions (0x10378df0): within 50 units on the
+    // ground nobody is too close for him, nor does he step back from them; he
+    // asks for no place in the melee and never leaves it
+    // (docs/scripting/gargoyle.md#his-fight).
+    const bool stone = sim::gargoyle_class(e.classname());
+    if (stone) {
+        b.placed = true;
+        if (flat < 50.0f && cond == Cond::TooClose) {
+            cond = Cond::None;
+        }
+    }
     const bool can = cond == Cond::CanAttack;
     const bool far = cond == Cond::TooFarForMelee || cond == Cond::TooFarToAttack;
 
@@ -319,7 +330,7 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
         // while the player is too close, or a time in eleven with nothing
         // to do in reach.
         b.stepback = false;
-        if (b.placed && !stepback.empty() && (b.last_stepback < b.last_attack || time > b.last_stepback + 3.0f)) {
+        if (b.placed && !stepback.empty() && !(stone && flat < 50.0f) && (b.last_stepback < b.last_attack || time > b.last_stepback + 3.0f)) {
             if ((cond == Cond::TooClose && whole(rng, 0, 99) < 20) || (!far && !can && whole(rng, 0, 10) == 0)) {
                 b.stepback = true;
             }
@@ -610,7 +621,7 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
                 }
             }
         }
-    } else if (!brother && !runner && !gun &&
+    } else if (!brother && !runner && !gun && !stone &&
                ((distance >= kCombatMove * 2.0f && !places_of(f).has_room()) || !places_of(f).member(id))) {
         // MustLeaveMelee (0x10385d70), for one with no gun to turn to: 200
         // units off with the places full, or its place taken.
@@ -787,7 +798,16 @@ void NpcCombat::brawl_act(sim::World& world, NpcActions& actions, const Foe& pla
         const formats::Vec3 at = e.position(), target = player.feet();
         const float off = std::remainder(std::atan2(target[1] - at[1], target[0] - at[0]) * kDegrees - e.yaw(), 360.0f);
         if (std::abs(off) < 90.0f && std::hypot(target[0] - at[0], target[1] - at[1]) > kTouching) {
-            step(0.0f);
+            if (sim::gargoyle_class(e.classname())) {
+                // The Gargoyle's model has no combat move: he walks up
+                // (*OpenBL's:* the original's schedule would fail).
+                const std::string name = loop_first(world, actions, id, time, {"ACT_WALK"});
+                const float speed = std::max(actions.ground_speed(world, id, name, 0.0f), 20.0f);
+                const float heading = e.yaw() / kDegrees;
+                walk(world, e, std::cos(heading) * speed * dt, std::sin(heading) * speed * dt);
+            } else {
+                step(0.0f);
+            }
         }
         break;
     }
@@ -997,6 +1017,9 @@ bool NpcCombat::warn_dodge(sim::World& world, NpcActions& actions, sim::EntityId
     if (it == fighters_.end() || it->second.ranged || !e) {
         return false;
     }
+    if (sim::gargoyle_class(e->classname())) {
+        return true; // COND_SHOULD_DODGE is cleared as it comes (0x10378df0).
+    }
     Fighter& f = it->second;
     Brain& b = f.brain;
     // The notice (0x1029fa50): COND_BEING_ATTACKED; able to dodge (vt+0x514,
@@ -1020,6 +1043,9 @@ bool NpcCombat::warn_block(sim::World& world, sim::EntityId id, const formats::V
     const auto it = fighters_.find(id);
     if (it == fighters_.end() || it->second.ranged || !world.entity(id)) {
         return false;
+    }
+    if (sim::gargoyle_class(world.entity(id)->classname())) {
+        return true; // COND_SHOULD_BLOCK too.
     }
     Brain& b = it->second.brain;
     // The notice (0x1029fa50): able to block (vt+0x510, the troika's

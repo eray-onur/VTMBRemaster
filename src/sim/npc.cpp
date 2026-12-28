@@ -108,6 +108,17 @@ Npc::Npc(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
         }
         croucher_ = c;
     }
+    if (gargoyle_class(classname())) {
+        // His fists: his template's starting kit (items.txt's StartingEquip
+        // Gargoyle) is item_w_gargoyle_fist alone. The map gives him
+        // nothing; as the runner's claws, they are put where OpenBL's NPCs
+        // look for their weapon.
+        stone_.emplace();
+        const std::string_view held = value("additionalequipment");
+        if (held.empty() || held == "0" || formats::iequals(held, "item_w_unarmed")) {
+            set_value("additionalequipment", "item_w_gargoyle_fist");
+        }
+    }
     if (ming_xiao_class(classname())) {
         ming_.emplace();
     }
@@ -802,6 +813,9 @@ void Npc::save_state(formats::KvNode& out) const {
     if (manbat_) {
         manbat_->save(formats::add_block(out, "manbat"));
     }
+    if (stone_) {
+        formats::add_number(formats::add_block(out, "stone"), "dying", stone_->dying);
+    }
     if (ming_tentacle_) {
         formats::KvNode& t = formats::add_block(out, "ming_tentacle");
         const MingXiaoTentacleState& m = *ming_tentacle_;
@@ -942,6 +956,9 @@ void Npc::load_state(World& world, const formats::KvNode& in) {
     if (const formats::KvNode* b = formats::block_of(in, "manbat"); b && manbat_) {
         manbat_->load(*b);
     }
+    if (const formats::KvNode* b = formats::block_of(in, "stone"); b && stone_) {
+        stone_->dying = formats::number_of(*b, "dying", 0) != 0;
+    }
     if (const formats::KvNode* t = formats::block_of(in, "ming_tentacle"); t && ming_tentacle_) {
         MingXiaoTentacleState& m = *ming_tentacle_;
         m.mother = static_cast<EntityId>(formats::number_of(*t, "mother", kNoEntity));
@@ -1032,6 +1049,8 @@ bool tzimisce_runner_class(std::string_view classname) {
 }
 
 bool hengeyokai_class(std::string_view classname) { return formats::iequals(classname, "npc_VHengeyokai"); }
+
+bool gargoyle_class(std::string_view classname) { return formats::iequals(classname, "npc_VGargoyle"); }
 
 void Npc::set_hates(EntityId other, bool hate) {
     std::erase(hated_, other);

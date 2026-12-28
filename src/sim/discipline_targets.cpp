@@ -773,7 +773,8 @@ void DisciplineHits::update_presence(World& world) {
         next = now + std::uniform_real_distribution<double>(0.2, 0.4)(rng_);
         const Entity* e = world.entity(id);
         Character* c = world.character(id);
-        if (!e || e->removed() || !c || dead(*c)) {
+        // (The Gargoyle's UpdatePresenceEffect only clears its marks.)
+        if (!e || e->removed() || !c || dead(*c) || gargoyle_class(e->classname())) {
             unmark(id); // (Its hit goes with it, in advance().)
             presence_marked_.erase(id);
             continue;

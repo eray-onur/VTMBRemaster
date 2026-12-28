@@ -6,6 +6,7 @@
 #include "openbl/formats/state_tree.hpp"
 #include "openbl/formats/vdata.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -2059,6 +2060,9 @@ void PhysicsProps::impact_damage(World& world, const std::map<EntityId, std::pai
         Player* player = world.player();
         const bool is_player = player && player->id() == victim;
         Character* sheet = is_player ? player->character() : world.character(victim);
+        if (const Entity* struck = world.entity(victim); struck && gargoyle_class(struck->classname())) {
+            continue; // Stone: no impact hurts him (docs/scripting/gargoyle.md#what-does-not-touch-him).
+        }
         if (!be || bb == bodies_.end() || !be->causes_impact_damage() || !sheet || dead(*sheet)) {
             continue;
         }

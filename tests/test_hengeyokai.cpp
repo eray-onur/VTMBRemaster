@@ -8,6 +8,7 @@
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
+#include "openbl/sim/sound.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
 
@@ -147,6 +148,10 @@ TEST_CASE("Hengeyokai integration: Zygaena changes, throws fish at the player, a
     player.move(world, {}, 1.0f / 60.0f);
     run(0.5f);
     CHECK(log.empty());
+    // Nor do his steps shake the ground, or sound, before it.
+    (void)world.take_shakes();
+    CHECK(sim::play_npc_footstep(world, id, 2050) == 0);
+    CHECK(world.take_shakes().empty());
     world.fire_input(id, "SetRelationship", "player D_HT 6", sim::kNoEntity, sim::kNoEntity);
     REQUIRE(world.fire_input(id, "StartTransformation", {}, sim::kNoEntity, sim::kNoEntity));
     CHECK(sim::npc_hull(*zygaena).maxs[0] == 30.0f);
@@ -160,6 +165,11 @@ TEST_CASE("Hengeyokai integration: Zygaena changes, throws fish at the player, a
     REQUIRE(run(60.0f, [&] { return fight.carrying(id) != sim::kNoEntity; }));
     const sim::EntityId fish = fight.carrying(id);
     CHECK(world.entity(fish)->targetname() == "fish");
+    int stomps = 0; // His way to it shook the ground.
+    for (const sim::World::Shake& shake : world.take_shakes()) {
+        stomps += shake.amplitude == 2.0f && shake.radius == 1024.0f;
+    }
+    CHECK(stomps > 0);
     run(0.1f);
     CHECK(world.physics().linked(fish));
     CHECK(world.entity(fish)->position()[2] > zygaena->position()[2] + 60.0f);

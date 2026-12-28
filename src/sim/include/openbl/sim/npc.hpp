@@ -50,7 +50,7 @@ public:
     // CorpseFade (CBaseCombatCharacter, 0x10326040), as Event_Gibbed
     // (0x102658f0) leaves a body blown apart into explosive gibs: it stops
     // where it is, frozen in its pose (StopAnimation), stops nothing, and
-    // fades out from 10 s on (SUB_StartFadeOut, 0x102695d0; SUB_FadeOut,
+    // fades out, unseen (it is hidden first: World::die), from 10 s on (SUB_StartFadeOut, 0x102695d0; SUB_FadeOut,
     // 0x10269960: its alpha 7 less every 0.1 s, once 7 or less 0, and
     // removed 0.2 s later). corpse_fade_start: when it began; -1 never.
     void corpse_fade(World& world);
@@ -251,6 +251,14 @@ public:
     const SheriffState* sheriff() const { return sheriff_ ? &*sheriff_ : nullptr; }
     ManBatState* manbat() { return manbat_ ? &*manbat_ : nullptr; }
     const ManBatState* manbat() const { return manbat_ ? &*manbat_ : nullptr; }
+    // The Gargoyle's (npc_VGargoyle; docs/scripting/gargoyle.md), saved with
+    // him: the blow that kills him begins his death, which game::Gargoyle
+    // plays out (CNPC_VGargoyle::Event_Killed sets SCHED_VGARGOYLE_DEATH).
+    struct Stone {
+        bool dying = false;
+    };
+    Stone* stone() { return stone_ ? &*stone_ : nullptr; }
+    const Stone* stone() const { return stone_ ? &*stone_ : nullptr; }
 
     // A trigger_small_hull's touch starting and ending
     // (docs/scripting/andrei_blood.md#the-pipes). A runner
@@ -349,6 +357,7 @@ private:
     std::optional<BachState> bach_;     // npc_VBach's.
     std::optional<SheriffState> sheriff_; // npc_VSheriffMan's.
     std::optional<ManBatState> manbat_;   // npc_VManBat's.
+    std::optional<Stone> stone_;          // npc_VGargoyle's.
     std::optional<MingXiaoTentacleState> ming_tentacle_; // npc_VMingXiaoTentacle's.
 };
 
@@ -378,6 +387,8 @@ bool tzimisce_runner_class(std::string_view classname);
 bool tzimisce_creation_class(std::string_view classname);
 // npc_VHengeyokai: Zygaena (docs/scripting/zygaena.md).
 bool hengeyokai_class(std::string_view classname);
+// npc_VGargoyle: the Gargoyle of the Chinese theatre (docs/scripting/gargoyle.md).
+bool gargoyle_class(std::string_view classname);
 // npc_VTzimisceHeadClaw: its second (creation2_full.mdl), the Hollywood
 // warrens and la_bradbury_2 (docs/scripting/tzimisce.md#the-second-creation).
 bool tzimisce_headclaw_class(std::string_view classname);

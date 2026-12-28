@@ -64,6 +64,7 @@
 #include "openbl/game/npc_places.hpp"
 #include "openbl/game/followers.hpp"
 #include "openbl/game/ghoul_crouchers.hpp"
+#include "openbl/game/gargoyle.hpp"
 #include "openbl/game/hengeyokai.hpp"
 #include "openbl/game/ming_xiao.hpp"
 #include "openbl/game/ming_xiao_tentacle.hpp"
@@ -1660,6 +1661,7 @@ public:
         crouchers_.reset();
         ming_xiao_.reset(session.map());
         hengeyokai_.reset(session.map());
+        gargoyle_.reset(session.map());
         ming_tentacles_.reset(session.map());
         ming_tentacles_.link(ming_xiao_);
         grab_view_held_ = false;
@@ -1678,8 +1680,8 @@ public:
         // (SCHED_TROIKA_ONFIRE, docs/scripting/damage.md#catching-fire).
         npc_actions_.set_unmoved(
             [this](sim::EntityId id) {
-                return discipline_victims_.doomed(id) || npc_fires_.burning(id) ||
-                       hengeyokai_.refuses_knockback(id, melee_rng_);
+                return discipline_victims_.doomed(id) || npc_fires_.burning(id) || hengeyokai_.stunned(id) ||
+                       gargoyle_.schedule(id) == game::Gargoyle::Sched::Death;
             });
         // Fleeing, cowering or suspicious (NPC_STATE_FLEEING, _COWERING,
         // _CRIMINAL_SUSPICION): states whose mask refuses talk (CanTalk);
@@ -1689,7 +1691,7 @@ public:
         simulation_->set_npc_refuses_talk([this](sim::EntityId id) {
             const auto s = npc_reactions_.state(id);
             return s == game::NpcReactions::State::Fleeing || s == game::NpcReactions::State::Cowering ||
-                   s == game::NpcReactions::State::Suspicion || discipline_victims_.held(id) ||
+                   s == game::NpcReactions::State::Suspicion || discipline_victims_.held(id) || gargoyle_.busy(id) ||
                    comfort_.comforting(id); // SCHED_TROIKA_COMFORT sets NO_DIALOG.
         });
         // The same schedules set D_IS_BUSY (IsBusyWithDiscipline), which
@@ -1708,7 +1710,7 @@ public:
             const auto* npc = dynamic_cast<const sim::Npc*>(simulation_->entity(id));
             const sim::Player* p = simulation_->player();
             return chang_.busy(id) || bach_.busy(id) || andrei_.busy(id) || andrei_blood_.busy(id) || hengeyokai_.busy(id) ||
-                   sheriff_.busy(id) || manbat_.busy(id) ||
+                   sheriff_.busy(id) || manbat_.busy(id) || gargoyle_.busy(id) ||
                    still_speaking_ == id ||
                    discipline_victims_.held(id) || stealth_kill_.victim() == id || feed_animation_.victim() == id ||
                    (p && p->feeding() == id) || npc_fires_.burning(id) ||
@@ -1726,7 +1728,8 @@ public:
                    chang_.choose(*simulation_, npc_actions_, npc_combat_, *p, id, fight_clock_) ||
                    bach_.choose(*simulation_, npc_actions_, npc_combat_, id, fight_clock_) ||
                    sheriff_.choose(*simulation_, npc_actions_, npc_combat_, *p, id, fight_clock_) ||
-                   hengeyokai_.choose(*simulation_, npc_actions_, npc_combat_, *p, id, fight_clock_, melee_rng_);
+                   hengeyokai_.choose(*simulation_, npc_actions_, npc_combat_, *p, id, fight_clock_, melee_rng_) ||
+                   gargoyle_.choose(*simulation_, npc_actions_, npc_combat_, *p, id, fight_clock_);
         });
         // Bach without his MOVE_GROUND (docs/scripting/bach.md#where-he-stands).
         npc_combat_.set_rooted([this](sim::EntityId id) { return bach_.rooted(*simulation_, id); });
@@ -1738,6 +1741,7 @@ public:
                    stealth_kill_.victim() == id || discipline_victims_.held(id) ||
                    discipline_victims_.possessed(id) || scripted_.possessed(id) || choreo_.held(id) ||
                    andrei_blood_.busy(id) || crouchers_.driving(id) || npc_fires_.burning(id) ||
+                   gargoyle_.busy(id) ||
                    sheriff_.busy(id) || sheriff_.engaged(id); // (His enemy is the player from StartAttacking on.)
         });
         // NPCs fighting, talking, fed on, being killed or held by a power do
@@ -7559,10 +7563,6 @@ private:
             npc_combat_.count_blow(id); // Dodged and blocked count too.
             return;
         }
-        {
-            const formats::Vec3 o = e->position(), f = player.feet();
-            simulation_->flinch(id, {o[0] - f[0], o[1] - f[1], o[2] - f[2]});
-        }
         float points = sim::melee_damage(*victim, roll, melee_weapon_.damage);
         // A swing that broke Obfuscate's cover: its level's stealth attack
         // bonus (MeleeHit, vampire.dll 0x10257eba; docs/scripting/perception.md#obfuscate).
@@ -7570,6 +7570,10 @@ private:
             const float scale = sim::stealth_attack_scale(me->rules().health, me->current("Active_Obfuscate"));
             points *= scale;
             std::cout << "; from Obfuscate's cover, x" << scale;
+        }
+        {
+            const formats::Vec3 o = e->position(), f = player.feet();
+            simulation_->flinch(id, {o[0] - f[0], o[1] - f[1], o[2] - f[2]}, melee_weapon_.damage.bits, points);
         }
         // (Dice from a melee weapon, its swing's trace meeting the box, no
         // hitbox: hit group 0.)
@@ -7598,7 +7602,8 @@ private:
         // stands as he stood (docs/scripting/melee.md#reactions); nor after
         // three blows with no swing of its own since, but by one that throws
         // (docs/scripting/melee.md#hits-in-a-row).
-        const bool stands = victim->knockbacks && !npc_combat_.may_knock_back(id, reactions);
+        const bool stands = victim->knockbacks && (!npc_combat_.may_knock_back(id, reactions) ||
+                                                   stands_firm(id, melee_weapon_.damage.bits));
         const bool knocked = (victim->knockbacks && !stands) || killed;
         npc_combat_.count_blow(id);
         if (knocked) {
@@ -7623,6 +7628,7 @@ private:
         if (!played.empty()) {
             crouchers_.interrupt(id); // (A ghoul croucher's madness is over.)
             hengeyokai_.interrupt(id);
+            gargoyle_.interrupt(id);
         }
         if (killed && characters_ && simulation_->entity(id)->number("cantdropweapons") == 0) {
             characters_->set_weapon(static_cast<std::int32_t>(id), {}); // Dropped.
@@ -7950,7 +7956,7 @@ private:
         if (!e || !c || e->removed() || (player && id == player->id()) || c->burning_death ||
             simulation_->npc_on_fire(id) || sim::zombie_class(e->classname()) ||
             sim::werewolf_class(e->classname()) || sim::ming_xiao_class(e->classname()) ||
-            sim::ming_xiao_tentacle_class(e->classname()) || formats::iequals(e->classname(), "npc_VGargoyle")) {
+            sim::ming_xiao_tentacle_class(e->classname()) || sim::gargoyle_class(e->classname())) {
             return 0.0f;
         }
         if (const auto* npc = dynamic_cast<const sim::Npc*>(e); npc && npc->corpse_fade_start() >= 0) {
@@ -10012,6 +10018,7 @@ private:
                 tzimisce_headclaw_.interrupt(h.target);
                 crouchers_.interrupt(h.target);
                 hengeyokai_.interrupt(h.target);
+                gargoyle_.interrupt(h.target);
             }
             // Killed as it lands (Blood Strike's bolt): such a hit never
             // ends, so it falls now, knocked back from the caster as a
@@ -12795,7 +12802,24 @@ private:
             // (CNPC_VZombie::TraceAttack, 0x103e0430), and blood bursts from
             // its head. *OpenBL's:* the head is the last pellet's on it (the
             // original's, the volley's last pellet's line).
-            float multiplier = static_cast<float>(hits) / pellet_count;
+            // *OpenBL's:* each pellet counts for what its way leaves of its
+            // damage, and one in the head for more (docs/scripting/melee.md#headshots,
+            // #range; a bolt's gun has no range, so its last stretch does).
+            float counted = 0.0f, far_share = 1.0f;
+            int heads = 0;
+            const float in_head = sim::headshot_scale(*victim, e->number("is_bossmonster") != 0);
+            for (const Pellet& p : pellets) {
+                if (p.id != id || p.victim != victim) {
+                    continue;
+                }
+                const formats::Vec3 met = p.at ? *p.at : p.t.end;
+                far_share = shot_weapon.range.share(
+                    std::hypot(met[0] - p.from[0], met[1] - p.from[1], met[2] - p.from[2]));
+                const bool head = p.group == 1 && !zombie && sim::headshots(shot_weapon);
+                heads += head;
+                counted += far_share * (head ? in_head : 1.0f);
+            }
+            float multiplier = counted / pellet_count;
             if (zombie && last.group == 1) {
                 multiplier = sim::kZombieHeadshotMod;
                 const formats::Vec3 zat = e->position();
@@ -12805,14 +12829,20 @@ private:
                 fx.particle_seconds = 2.0f;
                 simulation_->request_explosion_effect(std::move(fx));
             }
-            simulation_->flinch(id, last.dir); // (Once, however many pellets met it.)
             const sim::RangedHit h = sim::ranged_damage(*me, *victim, shot_weapon, multiplier, melee_rng_);
             const float points = h.damage;
+            simulation_->flinch(id, last.dir, shot_weapon.damage.bits, points); // (Once, however many pellets met it.)
             static const char* const kGroups[] = {"", " in the head", " in the chest", " in the stomach", " in the left arm",
                                                   " in the right arm", " in the left leg", " in the right leg"};
             std::cout << ": hits " << (e->targetname().empty() ? e->classname() : e->targetname());
             if (last.group > 0 && last.group < 8) {
                 std::cout << kGroups[last.group];
+            }
+            if (heads > 0) {
+                std::cout << " (" << heads << " in the head, x" << in_head << ")";
+            }
+            if (far_share < 1.0f) {
+                std::cout << " (" << std::lround(far_share * 100.0f) << "% from so far)";
             }
             // (Dice; the last pellet's hit group and place, as TraceAttack
             // leaves them for the damage.)
@@ -12850,7 +12880,10 @@ private:
             const float far = std::hypot(at[0] + (hull.mins[0] + hull.maxs[0]) * 0.5f - eye[0],
                                          at[1] + (hull.mins[1] + hull.maxs[1]) * 0.5f - eye[1],
                                          at[2] + (hull.mins[2] + hull.maxs[2]) * 0.5f - eye[2]);
-            const sim::ShotKnockback knockback = victim->knockbacks ? gun_knockback.at(far) : sim::ShotKnockback::None;
+            sim::ShotKnockback knockback = victim->knockbacks ? gun_knockback.at(far) : sim::ShotKnockback::None;
+            if (knockback != sim::ShotKnockback::None && stands_firm(id, shot_weapon.damage.bits)) {
+                knockback = sim::ShotKnockback::None;
+            }
             if (knockback != sim::ShotKnockback::None || killed) {
                 npc_combat_.interrupt(id);
             }
@@ -12875,6 +12908,7 @@ private:
                 if (!played.empty()) {
                     crouchers_.interrupt(id);
                     hengeyokai_.interrupt(id);
+                    gargoyle_.interrupt(id);
                 }
             }
             if (killed && !werewolf && (!zombie || game::Zombies::ragdolls(*e))) {
@@ -13712,11 +13746,6 @@ private:
                     resolve_npc_blow(*player, blow);
                 }
             }
-            for (const game::Hengeyokai::Stomp& s : hengeyokai_.take_stomps()) {
-                shake_.start({game::Hengeyokai::kStompShake, game::Hengeyokai::kStompFrequency,
-                              game::Hengeyokai::kStompSeconds, game::Hengeyokai::kStompRadius},
-                             s.at, player->eye(), fight_clock_);
-            }
             for (const game::Hengeyokai::Effect& fx : hengeyokai_.take_effects()) {
                 if (auto started = start_effect(fx.name, static_cast<std::int32_t>(fx.on), "Bip01", true, {},
                                                 time + fx.seconds)) {
@@ -13727,6 +13756,20 @@ private:
                 std::cout << "hengeyokai: " << line << "\n";
             }
             lap("npcs: hengeyokai");
+            // The Gargoyle's (docs/scripting/gargoyle.md).
+            for (const game::NpcBlow& blow :
+                 gargoyle_.update(*simulation_, npc_actions_, npc_combat_, *player, time, dt,
+                                  [this](sim::EntityId id) { return zombie_taken(id); })) {
+                if (blow.victim != sim::kNoEntity) {
+                    resolve_blow_on_npc(blow);
+                } else {
+                    resolve_npc_blow(*player, blow);
+                }
+            }
+            for (const std::string& line : gargoyle_.take_log()) {
+                std::cout << "gargoyle: " << line << "\n";
+            }
+            lap("npcs: gargoyle");
             // Ming Xiao's fight (docs/scripting/ming_xiao.md).
             // (Her bones as last drawn, read without waiting for the drawing.)
             ming_xiao_.set_slow_bullets(kSlowBullets[level]);
@@ -14462,6 +14505,7 @@ private:
     game::GhoulCrouchers crouchers_;
     game::MingXiao ming_xiao_{gfs_};
     game::Hengeyokai hengeyokai_{gfs_};
+    game::Gargoyle gargoyle_{gfs_};
     game::MingXiaoTentacle ming_tentacles_{gfs_}; // Her severed tentacles and grubs.
     game::Rats rats_{gfs_};
     game::Werewolf werewolf_{gfs_};
@@ -14749,8 +14793,10 @@ private:
         std::optional<sim::RangedHit> shot_hit;
         const formats::Vec3 along{at[0] - from[0], at[1] - from[1], at[2] - from[2]};
         if (blow.shot) {
-            const float multiplier = blow.share * static_cast<float>(1 + blow.pellets.size());
-            simulation_->flinch(blow.victim, along);
+            const float way = blow.flown + std::hypot(point[0] - (*blow.shot)[0][0], point[1] - (*blow.shot)[0][1],
+                                                      point[2] - (*blow.shot)[0][2]);
+            const float multiplier =
+                blow.share * static_cast<float>(1 + blow.pellets.size()) * weapon->range.share(way);
             shot_hit = sim::ranged_damage(*attacker, *victim, *weapon, multiplier, melee_rng_, true,
                                           simulation_->special_damage(blow.victim, blow.attacker));
             std::cout << ": lethality " << shot_hit->lethality << " - soak " << shot_hit->soak << " - defence "
@@ -14782,12 +14828,10 @@ private:
                 return;
             }
         }
-        if (!shot_hit) {
-            simulation_->flinch(blow.victim, along);
-        }
         const float points = shot_hit ? shot_hit->damage
                                       : sim::melee_damage(*victim, roll, weapon->damage, 1.0f,
                                                           simulation_->special_damage(blow.victim, blow.attacker));
+        simulation_->flinch(blow.victim, along, weapon->damage.bits, points);
         // (Dice; a blow's or a shot's through the hull: hit group 0.)
         const bool bleeds = !blow.shot && bleeding_size(blow.victim) > 0.0f;
         const bool killed = simulation_->hurt_npc(blow.victim, points, weapon->damage.bits, blow.attacker,
@@ -14819,7 +14863,9 @@ private:
         // asks nothing of the blows before it); a blow, always, but a light
         // one after three with no swing of its own since; neither one whose
         // template has Disallow_Knockbacks.
-        const bool stands = !blow.shot && victim->knockbacks && !npc_combat_.may_knock_back(blow.victim, reactions);
+        const bool stands = !blow.shot && victim->knockbacks &&
+                            (!npc_combat_.may_knock_back(blow.victim, reactions) ||
+                             stands_firm(blow.victim, weapon->damage.bits));
         if (!blow.shot) {
             npc_combat_.count_blow(blow.victim);
         }
@@ -14841,6 +14887,9 @@ private:
                                      : sim::KnockbackDistances::from_activation(
                                            def->second.activations[def->second.primary()]))
                                 .at(far);
+            }
+            if (knockback != sim::ShotKnockback::None && stands_firm(blow.victim, weapon->damage.bits)) {
+                knockback = sim::ShotKnockback::None;
             }
             if (knockback != sim::ShotKnockback::None) {
                 static constexpr const char* kSides[] = {"BACK", "LEFT", "FORWARD", "RIGHT"};
@@ -14870,6 +14919,7 @@ private:
                                      fight_clock_, melee_rng_);
         if (!played.empty()) {
             hengeyokai_.interrupt(blow.victim);
+            gargoyle_.interrupt(blow.victim);
         }
         if (killed && characters_ && simulation_->entity(blow.victim)->number("cantdropweapons") == 0) {
             characters_->set_weapon(static_cast<std::int32_t>(blow.victim), {}); // Dropped.
@@ -14889,6 +14939,14 @@ private:
                   << victim->current("Max_Health") << " left" << (killed ? ": dead" : "")
                   << (played.empty() ? "" : " (" + played + ")") << (stands && !killed ? " (stands it)" : "") << "\n";
     }
+    // Whether one struck stands a blow or a shot (its damage `bits`) that
+    // would knock it back, and goes on with what it does: Zygaena and the
+    // Gargoyle, half the time (their Knockback, 0x10380320, 0x10378d30).
+    // Asked once for each.
+    bool stands_firm(sim::EntityId id, int bits) {
+        return hengeyokai_.refuses_knockback(id, melee_rng_) ||
+               gargoyle_.refuses_knockback(*simulation_, id, bits, melee_rng_);
+    }
     // Bosses whose every throwing blow throws, as in the original: the Sheriff
     // with his sword, and the bat he becomes.
     static bool throws_by_nature(const sim::Entity& e) {
@@ -14907,7 +14965,8 @@ private:
             sim::zombie_class(e->classname()) || sim::werewolf_class(e->classname()) ||
             sim::tzimisce_creation_class(e->classname()) || sim::ming_xiao_class(e->classname()) ||
             sim::ming_xiao_tentacle_class(e->classname()) || dying_.count(b.struck) != 0 ||
-            ragdolls_.count(b.struck) != 0 || places_.dying(b.struck) || fire_cannot_take(b.struck)) {
+            ragdolls_.count(b.struck) != 0 || places_.dying(b.struck) || fire_cannot_take(b.struck) ||
+            stands_firm(b.struck, 0)) {
             return;
         }
         const std::string played = npc_actions_.bowl(*simulation_, b.struck, by->position(), b.way, time);
@@ -14917,6 +14976,7 @@ private:
         npc_combat_.interrupt(b.struck);
         crouchers_.interrupt(b.struck);
         hengeyokai_.interrupt(b.struck);
+        gargoyle_.interrupt(b.struck);
         if (sim::tzimisce_headclaw_class(e->classname())) {
             tzimisce_headclaw_.interrupt(b.struck);
         }
@@ -15083,7 +15143,11 @@ private:
                 std::cout << who << "'s shot passes you by" << std::endl;
                 return;
             }
-            const float multiplier = blow.share * static_cast<float>(met.size());
+            // (By its way to the player, as the player's own shots: sim::DamageRange.)
+            const formats::Vec3 source = met.back().line[0], body = met.back().at.value_or(player.eye());
+            const float left = weapon->range.share(
+                blow.flown + std::hypot(body[0] - source[0], body[1] - source[1], body[2] - source[2]));
+            const float multiplier = blow.share * static_cast<float>(met.size()) * left;
             {
                 const auto& [s0, s1] = met.back().line;
                 simulation_->flinch(player.id(), {s1[0] - s0[0], s1[1] - s0[1], s1[2] - s0[2]});
@@ -15117,6 +15181,7 @@ private:
                               ? " (" + std::to_string(met.size()) + " of " +
                                     std::to_string(static_cast<int>(std::lround(1.0f / blow.share))) + " pellets)"
                               : std::string())
+                      << (left < 1.0f ? " (" + std::to_string(std::lround(left * 100.0f)) + "% from so far)" : std::string())
                       << ": lethality " << h.lethality << " - soak " << h.soak << " - defence " << h.defense << " = "
                       << h.through << ", " << special_note(special) << taken << " damage, " << sim::hit_points(*me)
                       << " left" << std::endl;

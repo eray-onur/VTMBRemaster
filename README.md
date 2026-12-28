@@ -4,7 +4,7 @@ OpenBL is an open-source, clean-room engine reimplementation that runs *Vampire:
 
 The goals:
 
-- **Faithful.** Reproduce the original game's behaviour 1:1, verified against the original executable.
+- **Faithful.** Reproduce the original game's behaviour 1:1, verified against the original executable. The few places where it plays differently on purpose are listed in [docs/GAMEPLAY_DIFFERENCES.md](docs/GAMEPLAY_DIFFERENCES.md).
 - **Modern.** 64-bit, Vulkan and Direct3D 12 renderers, modern lighting.
 - **Moddable without limits.** Clans, items, disciplines and other content live in open registries. Mods add new entries instead of overwriting existing ones.
 - **Complete.** Restore Troika's cut multiplayer mode, including hunter abilities and a human faction.

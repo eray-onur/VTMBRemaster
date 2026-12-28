@@ -1378,11 +1378,12 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         const auto t = segment_box(b.position, b.direction, step, lo, hi);
         if (t && *t <= wall.fraction * step) {
             blows.push_back({b.attacker, nullptr, nullptr, std::nullopt, std::array<formats::Vec3, 2>{b.position, to},
-                             b.victim, {}, b.share});
+                             b.victim, {}, b.share, b.flown});
             it = bullets_.erase(it);
             continue;
         }
         b.left -= step;
+        b.flown += step;
         if (wall.fraction < 1.0f || b.left <= 0) {
             if (wall.fraction < 1.0f && !wall.start_solid) {
                 world_hits_.push_back({b.attacker, wall});
@@ -1793,6 +1794,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             sees && !throwing && !may_throw && !(f.ranged && (f.reload_due || f.reload.kind != Fighter::Reload::Kind::None ||
                                                        (f.fake_reload_count && *f.fake_reload_count <= 0))) &&
             e->value("allow_kick_hint_use") == "1" &&
+            !sim::gargoyle_class(e->classname()) && // (COND_SHOULD_KICK is cleared, 0x10378df0.)
             (f.ranged ? !shooting : distance > kReach + 8.0f && !way_clear(world, id, foe));
         if (kick_think(world, actions, foe, id, f, *e, time, dt, kick_may_look)) {
             continue;

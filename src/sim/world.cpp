@@ -1569,13 +1569,18 @@ World::StruckFlash World::struck_flash(EntityId id) const {
     return still ? it->second.second : StruckFlash::None;
 }
 
-void World::flinch(EntityId id, const formats::Vec3& along) {
+void World::flinch(EntityId id, const formats::Vec3& along, int bits, float points) {
     Entity* e = entity(id);
     const Character* c = e ? e->character() : nullptr;
     if (!c) {
         c = character(id);
     }
     if (!e || !c || dead(*c) || ming_xiao_class(e->classname())) {
+        return;
+    }
+    if (const auto* npc = dynamic_cast<const Npc*>(e);
+        npc && npc->stone() &&
+        (npc->stone()->dying || (bits & (damage_bits::Bullet | damage_bits::Buckshot)) != 0 || points < 1.0f)) {
         return;
     }
     const float facing = player_ && player_->id() == id ? player_->facing() : e->yaw();
@@ -1770,6 +1775,22 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker, con
     if (auto* npc = dynamic_cast<Npc*>(e); npc && npc->ming_xiao()) {
         dying = ming_xiao_take_killing_blow(*this, *npc, points, attacker);
     }
+    // The Gargoyle (CNPC_VGargoyle::OnTakeDamage_Alive, 0x10378c10): any
+    // damage, whoever's, makes him hate the player (AddClassRelationship
+    // CLASS_PLAYER D_HT 10); and Event_Killed only begins his death
+    // (docs/scripting/gargoyle.md#his-death). *OpenBL's:* nothing more
+    // counts while he dies.
+    if (auto* npc = dynamic_cast<Npc*>(e); npc && npc->stone()) {
+        if (!e->hates_player()) {
+            e->set_value("player_reaction", "D_HT 10");
+            touch();
+        }
+        if (points > 0 && static_cast<int>(points) >= hit_points(*c)) {
+            npc->stone()->dying = dying = true;
+            e->set_value("invincible", "1");
+            touch();
+        }
+    }
     note_struck(id);
     // Its points float over it (the base's, 0x1033058b), unless a boss's
     // code floated its own in their place; a blow soaked to nothing floats
@@ -1903,15 +1924,21 @@ void World::end_burning(EntityId id) {
     fire_cooldowns_[id] = time_ + 15.0;
 }
 
-bool World::kill_npc(EntityId id, EntityId attacker) {
+bool World::kill_npc(EntityId id, EntityId attacker, bool gibbed) {
     Character* c = character(id);
     Entity* e = entity(id);
     if (!c || !e || dead(*c)) {
         return false;
     }
+    if (auto* npc = dynamic_cast<Npc*>(e); npc && npc->stone() && !gibbed) {
+        npc->stone()->dying = true;
+        e->set_value("invincible", "1");
+        touch();
+        return false;
+    }
     // Dead on its sheet: its hit points taken as plain damage, no more.
     take_damage(*c, static_cast<float>(hit_points(*c)) + 1.0f, 0);
-    die(id, *e, *c, attacker);
+    die(id, *e, *c, attacker, gibbed);
     return true;
 }
 
@@ -1949,15 +1976,16 @@ void World::die(EntityId id, Entity& entity, const Character& character, EntityI
         // flag Allow_Thaum_Exp, and the table's third entry (0x1053e4c8 +
         // 72), a disc_particle of D_Thaum_Bld_Cauldron_Explode_Tgt_Emitter
         // at Bip01 Spine2 (attach type 2), for 5 s (0x10054613).
-        if (!iequals(e->classname(), "npc_VGargoyle")) {
+        if (!gargoyle_class(e->classname())) {
             if (Character* mutable_character = this->character(id)) {
                 mutable_character->misc_flags |= 1u << 3; // Allow_Thaum_Exp.
             }
             bone_particles_.push_back({id, "D_Thaum_Bld_Cauldron_Explode_Tgt_Emitter", "Bip01 Spine2", 5.0f});
         }
-        // Then its UpdateOnRemove (vtable 0x134; not modelled: its squad
-        // and its followers let it go as they do the dead) and CorpseFade.
+        // Then its ScriptHide (vtable 0x134, 0x102c1ce0 for an NPC): only
+        // the pieces are seen. And CorpseFade, which removes it in the end.
         if (Npc* npc = dynamic_cast<Npc*>(e)) {
+            npc->show(*this, false);
             npc->corpse_fade(*this);
         } else {
             remove(id);
@@ -3966,7 +3994,8 @@ std::optional<int> World::radius_damage(const Blast& blast, bool hurt_player) {
                 }
                 // (Dice, struck where it went off: RadiusDamage's damage
                 // position. Its TraceAttack makes them flinch.)
-                flinch(id, {at[0] - origin[0], at[1] - origin[1], at[2] - origin[2]});
+                flinch(id, {at[0] - origin[0], at[1] - origin[1], at[2] - origin[2]}, blast.bits,
+                       static_cast<float>(taken));
                 hurt_npc(id, static_cast<float>(taken), blast.bits, blast.attacker, {true, false, std::nullopt, origin});
             }
             continue;
@@ -4322,6 +4351,9 @@ NpcHull npc_hull(std::string_view classname) {
     }
     if (tzimisce_headclaw_class(classname)) {
         return {kTzimisce2HullMins, kTzimisce2HullMaxs};
+    }
+    if (gargoyle_class(classname)) {
+        return {kGargoyleHullMins, kGargoyleHullMaxs};
     }
     return scurrying_class(classname) ? NpcHull{kRatHullMins, kRatHullMaxs} : NpcHull{kNpcHullMins, kNpcHullMaxs};
 }

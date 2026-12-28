@@ -96,17 +96,16 @@ Hull 13 in the maps' node graphs: a link is the pathfinder's when the NPC's capa
 
 Its gibs are explosive (`HasExplosiveGibs`, vtable `0x638`, `0x10348a60`: yes for every class), so `Event_Gibbed` does not remove the runner. Instead:
 1. `CreateSecondaryDiscParticles` (`0x100544f0`) by the character's `+0xfd0`, which is 2 for every class but `npc_VGargoyle` (3, nothing played). Type 2 sets the misc flag `Allow_Thaum_Exp` and plays the table's third entry (`0x1053e4c8`): a `disc_particle` of `D_Thaum_Bld_Cauldron_Explode_Tgt_Emitter` at `Bip01 Spine2` (attach type 2), for 5 s. That is Blood Boil's burst: a red spray, ten blood clouds, and 400 drops that stain the walls and floor ([disciplines.md](disciplines.md#blood-boil)).
-2. Its `UpdateOnRemove` (vtable `0x134`).
-3. `CorpseFade` (`0x10326040`). The body stops where it is, frozen in its pose (`StopAnimation`), with no motion, and stops nothing. After 10 s it fades out (`SUB_StartFadeOut`, `0x102695d0`; `SUB_FadeOut`, `0x10269960`): its alpha drops by 7 every tenth of a second, goes to 0 once it is 7 or less (3.6 s), and the body is removed 0.2 s later.
+2. Its `ScriptHide` (vtable `0x134`; an NPC's is `0x102c1ce0`, which ends a conversation it is in, hides it by the entity's own `0x100a8710`, whose effects, `0xe0`, have `EF_NODRAW` in them, and hides its weapon). So **the body is not seen again**: only the pieces are.
+3. `CorpseFade` (`0x10326040`). The body, unseen, stops where it is, frozen in its pose (`StopAnimation`), with no motion, and stops nothing. After 10 s it fades out (`SUB_StartFadeOut`, `0x102695d0`; `SUB_FadeOut`, `0x10269960`): its alpha drops by 7 every tenth of a second, goes to 0 once it is 7 or less (3.6 s), and the body is removed 0.2 s later.
 
-So the head and arms fly off in a cloud of blood while what is left of the body stands frozen, then fades.
+So the head and arms fly off in a cloud of blood and nothing else is left. (Until 2026-12-28 this page took the second step for `UpdateOnRemove`, and OpenBL drew the whole body standing among its pieces for those ten seconds.)
 
 **`glenn`, behind the bedroom door.** The first runner's (`delgadp`'s) `OnDeath` fires `beddoor-logic_relay`. That relay shows the door's gibs, starts `glenn`'s scripted roll (`glenn_first_move`) and, 0.03 s on, sets off the `env_physexplosion` `boom` (magnitude 600, radius 128). `Explode` hurts every NPC it reaches but not the player ([physics.md](physics.md#env_physexplosion)), and `glenn` stands some 100 units off (113 in the test). He takes about 560 plain points against his 56 and is blown apart before he can roll. *Inferred from the code;* not seen in the running game. Test: "the bedroom door's env_physexplosion reaches the runner glenn behind it" in `tests/test_runners.cpp`.
 
 The base's `ShouldGib` says no (`0x1014fa30`), and the other Tzimisce creations keep it. Any NPC is blown apart the same way when the killing damage carries `DMG_ALWAYSGIB` (`0x2000`) without `DMG_NEVERGIB` (`0x1000`, `0x1032f1b5`).
 
-OpenBL: `sim::gibs_on_death` holds the rule, and `World::die` blows the NPC apart (`sim::gib_corpse`, as for zombies and Blood Boil) in place of the body and its burning. It asks for the burst (`World::take_bone_particles`, which the program plays at the bone) and fades the body (`Npc::corpse_fade`: drawn at `Npc::alpha`, frozen through `EntityState::frozen`, never a ragdoll). Until 2026-12-19 a runner fell limp and burned to a skeleton like any Kindred. Until 2026-12-20 it was removed as it was blown apart, with no burst. Test: `tests/test_runners.cpp`.
-- *Not modelled:* the troika's `UpdateOnRemove` here (OpenBL's squads and followers already let the dead go).
+OpenBL: `sim::gibs_on_death` holds the rule, and `World::die` blows the NPC apart (`sim::gib_corpse`, as for zombies and Blood Boil) in place of the body and its burning. It asks for the burst (`World::take_bone_particles`, which the program plays at the bone) hides the body and has it fade and go (`Npc::corpse_fade`: `Npc::alpha`, frozen through `EntityState::frozen`, never a ragdoll). Until 2026-12-19 a runner fell limp and burned to a skeleton like any Kindred. Until 2026-12-20 it was removed as it was blown apart, with no burst. Test: `tests/test_runners.cpp`.
 
 ## Damage and death
 

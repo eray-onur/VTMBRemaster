@@ -4,6 +4,7 @@
 #include "openbl/formats/vdata.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 
@@ -45,6 +46,9 @@ void gib_corpse(World& world, std::uint32_t zombie, bool remove) {
     std::mt19937& rng = world.sound_rng();
     const formats::Vec3 at = e->position();
     const Character* c = world.character(zombie);
+    // (*OpenBL's:* a gargoyle has no skull to throw, where the original
+    // throws a man's out of the stone: HasHumanGibs is every class's.)
+    const bool stone = gargoyle_class(e->classname());
     // The head gib (HL2's SpawnHeadGib): from the eyes; one time in twenty
     // at the player, else up and anywhere; slower the less it was overkilled.
     formats::Vec3 velocity{std::uniform_real_distribution<float>(-100.0f, 100.0f)(rng),
@@ -59,11 +63,13 @@ void gib_corpse(World& world, std::uint32_t zombie, bool remove) {
     }
     const int health = c ? hit_points(*c) : 0;
     const float scale = health > -50 ? 0.7f : health > -200 ? 2.0f : 4.0f;
-    throw_point_gib(world, "models/gibs/hgibs.mdl", head,
-                    {velocity[0] * scale, velocity[1] * scale, velocity[2] * scale},
-                    {std::uniform_real_distribution<float>(100.0f, 200.0f)(rng),
-                     std::uniform_real_distribution<float>(100.0f, 300.0f)(rng), 0.0f},
-                    25.0f);
+    if (!stone) {
+        throw_point_gib(world, "models/gibs/hgibs.mdl", head,
+                        {velocity[0] * scale, velocity[1] * scale, velocity[2] * scale},
+                        {std::uniform_real_distribution<float>(100.0f, 200.0f)(rng),
+                         std::uniform_real_distribution<float>(100.0f, 300.0f)(rng), 0.0f},
+                        25.0f);
+    }
     // The template's DeathGib, broken where the zombie stood.
     std::string model = "models/gibs/hgibs.mdl";
     std::string collide = "0";
@@ -87,8 +93,8 @@ void gib_corpse(World& world, std::uint32_t zombie, bool remove) {
                                         {"collideable_gibs", collide}});
     world.spawn(prop);
     world.fire_input(prop, "Break", "", zombie, zombie);
-    // A severed arm (IsKine, one in twenty).
-    if (std::uniform_int_distribution<int>(1, 20)(rng) == 20) {
+    // A severed arm (IsKine, one in twenty; the gargoyle's says no).
+    if (!stone && std::uniform_int_distribution<int>(1, 20)(rng) == 20) {
         std::snprintf(angles_text, sizeof angles_text, "0 %g 0", std::uniform_real_distribution<float>(0.0f, 359.0f)(rng));
         std::snprintf(origin_text, sizeof origin_text, "%g %g %g", at[0], at[1], at[2] + 36.0f);
         const EntityId arm =

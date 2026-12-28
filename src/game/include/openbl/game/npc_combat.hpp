@@ -95,6 +95,7 @@ struct NpcBlow {
     // sim::ranged_damage).
     std::vector<std::array<formats::Vec3, 2>> pellets;
     float share = 1.0f;
+    float flown = 0.0f; // How far a bullet had come before that stretch (sim::DamageRange).
     // A blast's knockback, which it always gives the player (a boss's
     // CausePlayerAOEDamage, 0x103c7230): their activity; empty, none.
     std::string knockback;
@@ -307,6 +308,7 @@ public:
         float share = 1.0f; // One over its volley's pellets (FireBullets' projectiles).
         std::string model;  // What is drawn of it (projectile_model: bullet01.mdl unless the gun says).
         bool weapon_projectile = false; // Its gun fires projectiles (not a bullet Celerity slowed).
+        float flown = 0; // How far it has come.
     };
     const std::vector<Bullet>& bullets() const { return bullets_; }
     // While the player's Celerity is 3 or more, others' bullets fly as

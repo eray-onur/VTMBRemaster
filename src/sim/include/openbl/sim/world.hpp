@@ -89,11 +89,14 @@ constexpr std::size_t kMingXiaoHull = 15; // Its index in the node graphs' hulls
 // HENGEYOKAI_HULL, hull 18, 60 by 60 by 100 (0x102d5be0).
 constexpr formats::Vec3 kHengeyokaiHullMins{-30, -30, 0}, kHengeyokaiHullMaxs{30, 30, 100};
 constexpr std::size_t kHengeyokaiHull = 18; // Its index in the node graphs' hulls.
+// The Gargoyle's (npc_VGargoyle): GARGOYLE_HULL, hull 14, 30 by 30 by 100.
+constexpr formats::Vec3 kGargoyleHullMins{-15, -15, 0}, kGargoyleHullMaxs{15, 15, 100};
+constexpr std::size_t kGargoyleHull = 14; // Its index in the node graphs' hulls.
 struct NpcHull {
     formats::Vec3 mins, maxs;
 };
 // The hull an NPC of `classname` moves with: a rat's, the werewolf's, a
-// runner's, the first Tzimisce creation's, else a human's.
+// runner's, a Tzimisce creation's, the Gargoyle's, else a human's.
 NpcHull npc_hull(std::string_view classname);
 class Entity;
 // The hull NPC `e` moves with now: its class's, or the werewolf's or a
@@ -796,8 +799,10 @@ public:
     // Every blow neither dodged nor blocked, every shot that meets one (once,
     // however many of its pellets do) and every blast makes one (their
     // TraceAttacks), hurting or not, and a discipline's hit with a Flinch.
-    // The dead do not, nor does Ming Xiao (m_bNoFlinch, 0x10390f92). Three
-    // at once; one more takes the oldest's place.
+    // The dead do not, nor does Ming Xiao (m_bNoFlinch, 0x10390f92); nor
+    // the Gargoyle for a bullet or a shotgun's (`bits`), a blow of no points
+    // or as he dies (his DamageFlinch, 0x10378cb0). Three at once; one more
+    // takes the oldest's place.
     struct Flinch {
         bool head = false;  // ACT_HIT_HEAD, else ACT_HIT_TORSO.
         float yaw = 0;      // hit_yaw: the way struck against the facing, up to 30 degrees off (degrees).
@@ -806,7 +811,7 @@ public:
     };
     static constexpr std::size_t kFlinches = 3;
     static constexpr double kFlinchSeconds = 0.4; // 0.1 in, 0.3 out.
-    void flinch(EntityId id, const formats::Vec3& along);
+    void flinch(EntityId id, const formats::Vec3& along, int bits = 0, float points = 1.0f);
     // Those `id` shows now.
     std::vector<Flinch> flinches(EntityId id) const;
     // Before `attacker` does `victim` damage by dice: what is carried against
@@ -1096,8 +1101,10 @@ public:
     // TakeDamage): its death as hurt_npc's (OnDeath, the death sound, the
     // body's act, the player's kill, its weapon dropped, its loot, a
     // burning death), but no damage (no OnDamaged, no pain, no damage
-    // event, no noise of it). False for one already dead or not an NPC.
-    bool kill_npc(EntityId id, EntityId attacker);
+    // event, no noise of it). False for one already dead or not an NPC,
+    // and for the Gargoyle, whose death it only begins (Npc::Stone), but
+    // `gibbed`, as that death ends: he bursts (Event_Gibbed).
+    bool kill_npc(EntityId id, EntityId attacker, bool gibbed = false);
     // An NPC dead: the weapon it held ("additionalequipment"), when one to
     // drop (droppable, a weapon not hidden, with a world model), made to lie
     // on the floor by it, an item_* the player picks up; a gun with 1 to its
@@ -1752,8 +1759,8 @@ private:
 // CanBeSetOnFire is the troika's (0x102ad0c0). *OpenBL's* choice of
 // classes: the bosses, zombies and Tzimisce creations, whose classes take
 // it too, are left out, as are those that refuse it (the werewolf's and the
-// rat's 0x103ca6b0, 0x103ad790 return false; the ghoul croucher's,
-// gargoyle's and hengeyokai's own are not read).
+// rat's 0x103ca6b0, 0x103ad790 return false, and so does the gargoyle's; the
+// ghoul croucher's and hengeyokai's own are not read).
 bool catches_fire_class(std::string_view classname);
 
 // Builds the entity for one map entity; the class registry maps classnames

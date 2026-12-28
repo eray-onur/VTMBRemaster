@@ -31,9 +31,9 @@ He runs to within 80 units, turns to it and picks it up (`ACT_PICKUP_LIGHT`; eve
 
 After a fish (`0x10382f60`): farther than 400 units he runs at the enemy 70 times in 100, farther than 200, 40; else he walks. He strikes from where one of his two attacks is made: `Claw_Attack01` (50 to 128 units) or `Hengeyokai_ChargeAttack` (314 to 432). Between the two he runs up ([melee.md](melee.md), the attack condition).
 
-Half the blows that would knock him back do not (`0x10380320`). He cannot be set on fire (`0x1037e7f0`). He pushes props in his way aside, as the first Tzimisce creation does ([tzimisce.md](tzimisce.md)), but steps over those he clears.
+Half the blows that would knock him back do not (`0x10380320`), and one he stands does not stop what he is doing (until 2026-12-28 OpenBL's cut his swing off). He cannot be set on fire (`0x1037e7f0`). He pushes props in his way aside, as the first Tzimisce creation does ([tzimisce.md](tzimisce.md)), but steps over those he clears.
 
-His steps (events 2050 and 2051) shake the screen (amplitude 2, frequency 0.2, 0.2 s, within 1024 units) and play `stomp_1` to `_4.wav`, only once he has changed.
+His steps (events 2050 and 2051) shake the screen (amplitude 2, frequency 0.2, 0.2 s, within 1024 units) and play `stomp_1` to `_4.wav`, only once he has changed; until then they are nothing, not even an ordinary step (`HandleAnimEvent`, `0x1037fb60`). Until 2026-12-28 OpenBL gave him ordinary steps throughout and never shook the ground: the events did not reach his fight. Code: `sim::play_npc_footstep`.
 
 ## Frozen
 
@@ -47,7 +47,7 @@ NPCs hate one another where `SetRelationship` names another NPC ([reactions.md](
 
 ## A mod's
 
-An NPC of the class whose model has the monster's pickup (`ACT_PICKUP_LIGHT`) from the start is the monster at once: Bloodlines Prelude I's beast on the oil rig ([MODS.md](../MODS.md#bloodlines-prelude-i)). Never having changed, it keeps the human hull and its steps do not shake the ground, as in the original. It fights once it sees the player, as any hater does, where Zygaena, fresh from his change, is on the player at once: the beast of the vision under Prelude II's church waits below, and knows nothing of the player upstairs.
+An NPC of the class whose model has the monster's pickup (`ACT_PICKUP_LIGHT`) from the start is the monster at once: Bloodlines Prelude I's beast on the oil rig ([MODS.md](../MODS.md#bloodlines-prelude-i)). Never having changed, it keeps the human hull, and its steps neither shake the ground nor sound, as in the original. It fights once it sees the player, as any hater does, where Zygaena, fresh from his change, is on the player at once: the beast of the vision under Prelude II's church waits below, and knows nothing of the player upstairs.
 
 ## OpenBL's
 

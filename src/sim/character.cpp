@@ -307,6 +307,38 @@ std::vector<int> Rules::playable_clans() const {
     return out;
 }
 
+namespace {
+
+// *OpenBL's:* how far the game's guns keep their damage, in units, some 39 to
+// a metre (docs/scripting/melee.md#range): the .38's and the Anaconda's from
+// their own WeaponRanges, which the original reads and never uses (its
+// neutral distance, and its last); the others' WeaponRanges are placeholders,
+// or, in mods, copies of another gun's, so theirs are chosen. A file's own
+// DamageRange (a mod's) goes before.
+void give_damage_range(std::string_view item, formats::ItemDef& def) {
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 7> kRanges{{
+        {"item_w_thirtyeight", "750 1200"},
+        {"item_w_colt_anaconda", "700 1500"},
+        {"item_w_glock_17c", "600 1200"},
+        {"item_w_deserteagle", "600 1200"},
+        {"item_w_mac_10", "500 1000"},
+        {"item_w_uzi", "500 1000"},
+        {"item_w_steyr_aug", "1600 3200"},
+    }};
+    for (const auto& [name, range] : kRanges) {
+        if (name != item) {
+            continue;
+        }
+        for (formats::VdataFields& a : def.activations) {
+            if (formats::vdata_field(a, "DamageRange").empty()) {
+                a.emplace_back("DamageRange", range);
+            }
+        }
+    }
+}
+
+} // namespace
+
 Rules Rules::load(const vfs::GameFileSystem& files) {
     auto text = [&](const std::string& path) {
         const auto data = files.read(path);
@@ -378,6 +410,7 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
             const std::string name = path.substr(12, path.size() - 16);
             formats::ItemDef def = formats::parse_item_def(doc(path));
             def.equip_mask = formats::equip_mask(name, def.equip_mask_text);
+            give_damage_range(name, def);
             if (name == "item_w_throwing_star") {
                 // Cut content, built by OpenBL (docs/scripting/melee.md#throwing-stars):
                 // its file names models with no .mdl, and of them only the
@@ -1106,6 +1139,7 @@ Character Character::from_template(const Rules& rules, std::string_view template
         };
         c.burning_death = flag("Has_Burning_Death") || (c.kindred && !flag("Disallow_Kindred_Death"));
         c.supernatural = flag("Supernatural");
+        c.boss = flag("Boss");
         c.firearms_to_bashing = !flag("Disallow_FirearmsToBashing");
         c.knockbacks = !flag("Disallow_Knockbacks");
         c.knockback_ranged_player = flag("KnockbackRangedPlayer");
@@ -1551,6 +1585,7 @@ void Character::change_clan(std::string_view template_name) {
     kindred = next.kindred;
     burning_death = next.burning_death;
     supernatural = next.supernatural;
+    boss = next.boss;
     firearms_to_bashing = next.firearms_to_bashing;
     knockbacks = next.knockbacks;
     knockback_ranged_player = next.knockback_ranged_player;

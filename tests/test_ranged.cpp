@@ -15,7 +15,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <random>
+#include <string>
 
 using namespace openbl;
 
@@ -288,6 +291,122 @@ TEST_CASE("Shots: a gun's damage, as RangedDamage reckons it") {
     // The shotguns fire 8 pellets a shot; the other guns one, at a round each.
     CHECK(formats::vdata_field(rules.item_defs.at("item_w_ithaca_m_37").activations.front(), "Ammo_Fired") == "8");
     CHECK(formats::vdata_field(rules.item_defs.at("item_w_glock_17c").activations.front(), "Ammo_Cost") == "1");
+}
+
+TEST_CASE("Shots: a gun's damage falls with distance by its DamageRange") {
+    // Full as far as the first distance, half from the second, evenly between.
+    const sim::DamageRange r{750.0f, 1200.0f};
+    CHECK(r.share(0.0f) == 1.0f);
+    CHECK(r.share(750.0f) == 1.0f);
+    CHECK(r.share(975.0f) == doctest::Approx(0.75f));
+    CHECK(r.share(1200.0f) == doctest::Approx(0.5f));
+    CHECK(r.share(9000.0f) == doctest::Approx(0.5f));
+    CHECK(sim::DamageRange{}.share(50000.0f) == 1.0f); // None given: no less.
+    const auto read = [](const char* text) {
+        return sim::MeleeWeapon::from_activation({{"DamageRange", text}}).range;
+    };
+    CHECK(read("600 1200").full == 600.0f);
+    CHECK(read("600 1200").half == 1200.0f);
+    CHECK(read("0 400").share(200.0f) == doctest::Approx(0.75f)); // From the muzzle on.
+    for (const char* none : {"", "0 0", "600", "600 600", "1200 600", "-5 600", "far"}) {
+        CAPTURE(none);
+        CHECK(read(none).half == 0.0f);
+    }
+
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto range = [&](const char* item, std::size_t activation) {
+        return sim::MeleeWeapon::from_activation(rules.item_defs.at(item).activations.at(activation)).range;
+    };
+    struct Gun {
+        const char* item;
+        float full, half;
+    };
+    for (const Gun& g : {Gun{"item_w_thirtyeight", 750, 1200}, Gun{"item_w_colt_anaconda", 700, 1500},
+                         Gun{"item_w_glock_17c", 600, 1200}, Gun{"item_w_deserteagle", 600, 1200},
+                         Gun{"item_w_mac_10", 500, 1000}, Gun{"item_w_uzi", 500, 1000},
+                         Gun{"item_w_steyr_aug", 1600, 3200}}) {
+        CAPTURE(g.item);
+        for (std::size_t a = 0; a < rules.item_defs.at(g.item).activations.size(); ++a) { // Each of its modes.
+            CHECK(range(g.item, a).full == g.full);
+            CHECK(range(g.item, a).half == g.half);
+        }
+    }
+    // The rifle, the bows, the shotguns (their pellets spread) and the
+    // flamethrower lose nothing; nor does a blade.
+    for (const char* item : {"item_w_remington_m_700", "item_w_crossbow", "item_w_crossbow_flaming",
+                             "item_w_ithaca_m_37", "item_w_supershotgun", "item_w_flamethrower", "item_w_katana"}) {
+        CAPTURE(item);
+        for (std::size_t a = 0; a < rules.item_defs.at(item).activations.size(); ++a) {
+            CHECK(range(item, a).half == 0.0f);
+        }
+    }
+}
+
+TEST_CASE("Shots: a mod's gun has its own DamageRange, and may take the game's away") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const auto root = std::filesystem::temp_directory_path() / "openbl_test_damage_range";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root / "vdata" / "items");
+    // The game's own file, each activation given the line.
+    const auto item = [&](const std::string& name, const std::string& line) {
+        const vfs::GameFileSystem game(*dir);
+        const auto data = game.read("vdata/items/" + name + ".txt");
+        REQUIRE(data);
+        std::string text(reinterpret_cast<const char*>(data->data()), data->size());
+        int activations = 0;
+        for (std::size_t at = 0; (at = text.find("\"Dmg\"", at)) != std::string::npos; at += line.size() + 5) {
+            text.insert(at, line);
+            ++activations;
+        }
+        REQUIRE(activations > 0);
+        std::ofstream(root / "vdata" / "items" / (name + ".txt"), std::ios::binary) << text;
+    };
+    item("item_w_glock_17c", "\"DamageRange\" \"300 900\"\n");
+    item("item_w_uzi", "\"DamageRange\" \"0 0\"\n");
+    item("item_w_remington_m_700", "\"DamageRange\" \"4000 8000\"\n");
+    const sim::Rules rules = sim::Rules::load(vfs::GameFileSystem(*dir, {root.string()}));
+    const auto range = [&](const char* name) {
+        return sim::MeleeWeapon::from_activation(rules.item_defs.at(name).activations.front()).range;
+    };
+    CHECK(range("item_w_glock_17c").full == 300.0f);
+    CHECK(range("item_w_glock_17c").half == 900.0f);
+    CHECK(range("item_w_uzi").half == 0.0f);
+    CHECK(range("item_w_remington_m_700").full == 4000.0f);
+    CHECK(range("item_w_thirtyeight").full == 750.0f); // Not the mod's: OpenBL's.
+    std::filesystem::remove_all(root);
+}
+
+TEST_CASE("Shots: a headshot counts for more, by what the victim is") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto scale = [&](const char* name) { return sim::headshot_scale(sim::Character::from_template(rules, name, 1)); };
+    CHECK(scale("TutorialThug") == 2.0f);   // A mortal.
+    CHECK(scale("Tutorial_Jack") == 1.5f);  // A Kindred.
+    CHECK(scale("Gargoyle") == 1.25f);      // A boss (its template's Boss), supernatural too.
+    // Bach's and Andrei's templates do not say Boss; their maps mark them
+    // (is_bossmonster).
+    const sim::Character bach = sim::Character::from_template(rules, "Bach", 1);
+    CHECK_FALSE(bach.boss);
+    CHECK(sim::headshot_scale(bach, true) == 1.25f);
+    const auto gun = [&](const char* name) {
+        return sim::MeleeWeapon::from_activation(rules.item_defs.at(name).activations.front());
+    };
+    CHECK(sim::headshots(gun("item_w_thirtyeight")));
+    CHECK(sim::headshots(gun("item_w_ithaca_m_37")));
+    CHECK(sim::headshots(gun("item_w_crossbow")));
+    CHECK_FALSE(sim::headshots(gun("item_w_flamethrower")));
 }
 
 TEST_CASE("Shots: knocked back by how near they came from, as the template allows") {

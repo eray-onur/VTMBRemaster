@@ -142,6 +142,8 @@ bool npc_female(const World& world, EntityId npc);
 // the step at once, as the original's engine has it. The first Tzimisce
 // creation's too (docs/scripting/tzimisce.md#its-voice-and-steps): the
 // screen shakes, and one of its six spi_footstep_indiv on its body channel.
+// The Gargoyle and Zygaena shake it as well, each with stomps of his own
+// (docs/scripting/gargoyle.md#his-fight, zygaena.md#his-blows).
 SoundId play_npc_footstep(World& world, EntityId npc, int event);
 // The original's body channel (CHAN_BODY): an entity's sounds on it cut
 // each other short (World::play_on_channel).

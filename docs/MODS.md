@@ -298,7 +298,7 @@ A mod without one, as those made for the original, goes by its folder's name in 
 
 ### The format
 
-`"format"` says which version of the mod format a mod is made for: what the manifest, the patches and OpenBL's own keys in the tables may hold. This OpenBL reads up to **1.4**.
+`"format"` says which version of the mod format a mod is made for: what the manifest, the patches and OpenBL's own keys in the tables may hold. This OpenBL reads up to **1.5**.
 
 | | |
 | --- | --- |
@@ -307,6 +307,7 @@ A mod without one, as those made for the original, goes by its folder's name in 
 | 1.2 | an item's [`Like`](#a-new-item) |
 | 1.3 | [changes to maps](#maps) (`patches/maps/<map>.ent`) |
 | 1.4 | [changes to maps' static props](#static-props) (`patches/maps/<map>.props`) |
+| 1.5 | an item's [`DamageRange`](#a-new-item) |
 
 - Name the lowest version that has all the mod uses, so that it loads in as many versions of OpenBL as it can.
 - A mod made for a later format than the program reads is not loaded: the mod menu, `mods list` and the console say it needs a newer OpenBL. A program from before 1.1 does not know the key and loads the mod without what it cannot read.
@@ -359,6 +360,8 @@ A `Feat` added by a patch to `feats.txt` is worked out from the stats its `Base0
 An item is a file of its own, `vdata/items/<class>.txt`, and its name there is its class: `item_w_` begins a weapon's, `item_a_` clothes', `item_g_` the rest's. Scripts give it with `pc.GiveItem("item_g_example")`, and a vendor sells it once it is in their stock in the tables.
 
 `"Like" "item_w_katana"` (OpenBL's, format 1.2) says which of the game's weapons a new one is held, swung or fired as. The game goes by the weapon's class for its stances, the hands' animations and the marks it leaves, so a new weapon without `Like` has those of none. The figures, models, pictures and sounds are the item's own.
+
+`"DamageRange" "600 1200"` in an activation (OpenBL's, format 1.5) says how far a gun keeps its damage, in units, some 39 to a metre: all of it as far as the first distance, half of it from the second on, and evenly less between. OpenBL gives seven of the game's guns theirs ([scripting/melee.md](scripting/melee.md#range)); a file's own goes before, and `"0 0"` takes it away. A gun without one, as every new gun, loses nothing over distance. The items' `WeaponRanges` are not used: in the original they do nothing.
 
 Code: `sim::Rules::weapon_kind`.
 

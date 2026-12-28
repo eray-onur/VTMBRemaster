@@ -310,7 +310,8 @@ TEST_CASE("Runners integration: a runner killed is blown apart into its template
     REQUIRE(m.world.hurt_npc(runner, 10000.0f, 0, sim::kNoEntity));
     m.world.advance(0.05);
     // Event_Gibbed's explosive gibs: the burst at its spine for 5 s, and
-    // CorpseFade: the body kept, whole until 10 s, then fading.
+    // CorpseFade: the body kept, whole until 10 s, then fading; but hidden
+    // (its ScriptHide), so that only the pieces are seen.
     const std::vector<sim::World::BoneParticle> bursts = m.world.take_bone_particles();
     REQUIRE(bursts.size() == 1);
     CHECK(bursts[0].entity == runner);
@@ -321,6 +322,7 @@ TEST_CASE("Runners integration: a runner killed is blown apart into its template
     const auto* body = dynamic_cast<const sim::Npc*>(m.world.entity(runner));
     REQUIRE(body);
     CHECK_FALSE(body->removed());
+    CHECK(body->script_hidden());
     REQUIRE(body->corpse_fade_start() >= 0);
     const double faded = body->corpse_fade_start();
     CHECK(body->alpha(faded + 9.9) == doctest::Approx(1.0f));

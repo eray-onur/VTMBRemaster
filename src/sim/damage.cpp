@@ -193,6 +193,21 @@ int roll_damage(const Character& target, const DiceDamage& damage, std::mt19937&
                             damage_filter(target, damage.kind, damage.bits));
 }
 
+float DamageRange::share(float distance) const {
+    if (half <= 0.0f || distance <= full) {
+        return 1.0f;
+    }
+    return distance >= half ? 0.5f : 1.0f - 0.5f * (distance - full) / (half - full);
+}
+
+float headshot_scale(const Character& victim, bool marked) {
+    return victim.boss || marked ? 1.25f : victim.kindred || victim.supernatural ? 1.5f : 2.0f;
+}
+
+bool headshots(const MeleeWeapon& gun) {
+    return (gun.damage.bits & damage_bits::Burn) == 0;
+}
+
 MeleeWeapon MeleeWeapon::from_activation(const formats::VdataFields& activation) {
     MeleeWeapon w;
     const auto integer = [&](std::string_view key, int fallback) {
@@ -201,6 +216,15 @@ MeleeWeapon MeleeWeapon::from_activation(const formats::VdataFields& activation)
     };
     w.base_lethality = integer("BaseLethality", w.base_lethality);
     w.skill_requirement = integer("SkillRequirement", w.skill_requirement);
+    {
+        const std::string text(formats::vdata_field(activation, "DamageRange"));
+        char* end = nullptr;
+        w.range.full = std::strtof(text.c_str(), &end);
+        w.range.half = std::strtof(end, nullptr);
+        if (!(w.range.full >= 0.0f) || !(w.range.half > w.range.full)) {
+            w.range = {};
+        }
+    }
     // "<dice> <kind> <feat> <damage names...>"
     std::vector<std::string> words;
     const std::string_view dmg = formats::vdata_field(activation, "Dmg");

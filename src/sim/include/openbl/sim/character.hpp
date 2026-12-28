@@ -365,6 +365,7 @@ public:
     // lethal on it (the template's bytes +0x8f, +0x9f; sim::ranged_damage).
     bool supernatural = false;
     bool firearms_to_bashing = true;
+    bool boss = false; // The template's Boss.
     // Knocked back at all (not the template's "Disallow_Knockbacks",
     // CanBeKnockedBack, 0x103482e0), and whether its blows knock back the
     // player with a gun in hand ("KnockbackRangedPlayer"; the player's

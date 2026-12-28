@@ -276,6 +276,30 @@ SoundId play_npc_footstep(World& world, EntityId npc, int event) {
         return world.play_on_channel(npc, kBodyChannel, folder + "Breath" + std::to_string(breath) + ".wav",
                                      1.0f, 75);
     }
+    // The Gargoyle's (CNPC_VGargoyle::HandleAnimEvent, 0x103786c0, its step
+    // 0x10379f90) and Zygaena's (CNPC_VHengeyokai's, 0x1037fb60): the screen
+    // shakes as under the first creation, and one of his four stomps.
+    // Zygaena's only once he has changed (+0x6694, which his change's end
+    // sets); till then, and so for one that never does (Prelude I's beast),
+    // his steps are nothing at all.
+    const bool gargoyle = gargoyle_class(e->classname());
+    if (!heavy && (gargoyle || hengeyokai_class(e->classname()))) {
+        if (const auto* npc = dynamic_cast<const Npc*>(e); !gargoyle && !(npc && npc->hengeyokai_changed())) {
+            return 0;
+        }
+        World::Shake shake;
+        shake.origin = e->position();
+        shake.amplitude = 2.0f;
+        shake.frequency = 0.2f;
+        shake.duration = 0.2f;
+        shake.radius = 1024.0f;
+        world.request_shake(shake);
+        const int n = std::uniform_int_distribution<int>(1, 4)(world.sound_rng());
+        return world.play_sound(npc,
+                                std::string("character/monster/") + (gargoyle ? "gargoyle" : "hengeyokai") + "/stomp_" +
+                                    std::to_string(n) + ".wav",
+                                1.0f, 75);
+    }
     // Andrei's (CNPC_VSabbatLeader::HandleAnimEvent, 0x103a7000: events 2050
     // and 2051 to his FootstepSound, 0x103aa5e0, whatever his form): one of
     // his beast's seven steps at random, volume 1, 75 dB.

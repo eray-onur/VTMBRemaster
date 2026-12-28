@@ -95,6 +95,15 @@ inline float blast_throw_speed(float points) {
 
 // --- Melee (docs/scripting/melee.md#resolution) ------------------------------
 
+// *OpenBL's:* how a gun's damage falls with the way its shot went
+// (docs/scripting/melee.md#range): all of it as far as `full` units, half of
+// it from `half` on, evenly between; `half` 0, no less however far.
+struct DamageRange {
+    float full = 0, half = 0;
+    // The share of the damage left after `distance` units, 0.5 to 1.
+    float share(float distance) const;
+};
+
 // A melee weapon's attack, from its item's activation.
 struct MeleeWeapon {
     int base_lethality = 5;    // BaseLethality (vampire.dll's default when absent).
@@ -106,6 +115,9 @@ struct MeleeWeapon {
     // the attacker adds to the dice (CVDmg_t::SetSrc, 0x101fa960). Empty
     // for most.
     std::string dice_stat;
+    // OpenBL's: a gun's DamageRange "600 1200" (Rules::load gives the game's
+    // guns theirs).
+    DamageRange range;
     // From an activation's fields ("Dmg" "2 Bashing Close_Combat_Brawl
     // DMG_FIST"), as CVDmg_t::Parse (0x101fb010) reads it: a first word
     // that is not a number is a stat (dice_stat), then the number and the
@@ -181,7 +193,7 @@ float melee_damage(const Character& defender, const MeleeRoll& roll, const DiceD
 
 // What the things a character carries make of the damage a critter of class
 // `attacker` does them (GetSpecialDamageModifier, vampire.dll 0x1033d9d0;
-// docs/scripting/damage.md#what-is-carried-against-a-foe): the highest
+// docs/scripting/damage.md#carried-against-a-foe): the highest
 // percent among the items whose DmgSpecialInfo names the class; 0, none does.
 int special_damage(const Character& carrier, std::string_view attacker);
 
@@ -203,6 +215,14 @@ struct RangedHit {
 // melee_damage's, on what is past the soak, before the defence.
 RangedHit ranged_damage(const Character& attacker, const Character& victim, const MeleeWeapon& gun, float multiplier,
                         std::mt19937& rng, bool firearm = true, int special = 0);
+// *OpenBL's:* what the damage of the player's shot in the head is multiplied
+// by (docs/scripting/melee.md#headshots): a boss's (its template's Boss, or
+// `marked`: the map's is_bossmonster, Bach's and Andrei's) 1.25, a Kindred's
+// or another supernatural's 1.5, anyone else's 2. A zombie's head is the
+// original's (kZombieHeadshotMod).
+float headshot_scale(const Character& victim, bool marked = false);
+// Whether a gun's shots can be headshots: all but the flamethrower's.
+bool headshots(const MeleeWeapon& gun);
 // A gun's hit on what is not a character (a prop, a breakable): no soak nor
 // defence, the lethality times the Dmg's number times the multiplier.
 // RangedDamage (0x10268330) does this for whatever a volley struck: it puts

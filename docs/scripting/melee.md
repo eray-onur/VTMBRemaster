@@ -688,13 +688,55 @@ A new Brujah (Ranged 1) does 5 × 2 = 10 with the Brokk to the tutorial's thug, 
 
 **NPCs' shots and swings at props.** An NPC's shot is the same `FireBullets`, so a pellet whose line meets a prop or a breakable before the foe strikes it, each thing once a volley by its share of the pellets, as the player's shots do. A flying bullet that meets one strikes it with its pellet's share. An NPC's swing runs the same `MeleeSwingStep` (`UpdateCharacter` runs `MeleeSwingUpdate` for every character), so a physics body or a breakable whose box its strike overlaps takes the weapon's dice in points, once a stretch. OpenBL's shots and swings went through props or past them, hurting only their foe. Code: `game::NpcCombat::shoot_thing`, `swing_at_things`. Tests: "an NPC's shot that meets a prop strikes it" and "an NPC's swing strikes a breakable prop" in `tests/test_melee.cpp`. *Not drawn:* a swing's impact on a prop (the shot's is). *OpenBL's:* the scripted gunmen of `stray_shot` (the tutorial's raid) still hurt nothing. Their gun is not one a fighter holds.
 
-**The hit groups do not count.** The NPCs' and the player's `TraceAttack` (`0x10266780`, `0x10162c60`) scale the hit by `sk_npc_head` (2) and the like. They scale the damage info's plain float, which the dice damage then overrides (`AddMultiDamage`, `0x101c2d20`, takes the `CVDmg_t`'s result when there is one). So a headshot does what a body shot does, apart from the zombie's own head ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)). The scale only decides whether a hit in the head kills (and so leaves no blood behind).
+**The hit groups do not count.** The NPCs' and the player's `TraceAttack` (`0x10266780`, `0x10162c60`) scale the hit by `sk_npc_head` (2) and the like. They scale the damage info's plain float, which the dice damage then overrides (`AddMultiDamage`, `0x101c2d20`, takes the `CVDmg_t`'s result when there is one). So in the original a headshot does what a body shot does, apart from the zombie's own head ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)). The scale only decides whether a hit in the head kills (and so leaves no blood behind). OpenBL's headshots count: [below](#headshots).
 
 **Pellets.** A shot fires its activation's `Ammo_Fired` pellets (the reader's default is its `Ammo_Cost`, at least 1; `0x10259378`). The Ithaca and the super shotgun fire 8, every other gun 1. Each pellet scatters on its own: the player's by the [ranged accuracy](#ranged-accuracy), an NPC's within its `SpreadAngle`. `FireBullets` (`0x10268900`) traces each pellet and counts what each meets. Then it strikes each thing once, with the share of the pellets that met it as the multiplier. A shot takes its `Ammo_Cost` of rounds (every gun's is 1), and its line reaches 56,755.84 units (the bullet function, `0x102387b0`). Projectiles (the crossbows, and every NPC bullet while the player's Celerity slows them) carry a pellet's share each.
 
 *OpenBL's:* every pellet makes its own impact, hole and tracer on what it meets. The original makes one impact for each thing struck, on the volley's last pellet's line ([damage.md](damage.md#original-oddities), oddity 7). A zombie's head is decided by the last pellet that struck it. The original uses the volley's last pellet's line, whatever that one met.
 
-**Read but unused.** An activation's `Accuracy`, `WeaponRanges` (nine squared distances) and `GrossPointBlank` (ten values, 50 by default) are parsed and copied with the weapon. Neither DLL reads them again, so range does not change a shot's damage.
+**Read but unused.** An activation's `Accuracy`, `WeaponRanges` (nine squared distances) and `GrossPointBlank` (ten values, 50 by default) are parsed and copied with the weapon. Neither DLL reads them again, so in the original range does not change a shot's damage. OpenBL's does: [below](#range).
+
+### Headshots
+
+*OpenBL's*, agreed by the user on 2026-12-28; nothing of it is the original's. The player's shot in the head does more, by what the victim is:
+
+| Victim | A headshot does |
+|---|---|
+| A person | 2 times |
+| A vampire, or anything else supernatural (the template's `Kindred` or `Supernatural`) | 1.5 times |
+| A boss (the template's `Boss`, or the map's `is_bossmonster`) | 1.25 times |
+| A zombie | 10 times, as in the original (`zombie_headshot_mod`) |
+
+- The head is the hit group 1 of the hitbox the shot meets. The other groups count for nothing, as before.
+- Each pellet counts by itself: of a shotgun's eight, only those that met the head are worth more.
+- The factor is on the pellet's share, so after the soak and the defence.
+- Not a flamethrower's or any other burn's.
+- Nobody's shots at the player, nor an NPC's at another, have headshots.
+
+Bosses are marked in two places. Some templates have `Boss` (the Sheriff's, the Gargoyle's, Ming Xiao's, the werewolf's); Bach, Andrei, the Chang brothers and others have only the map's `is_bossmonster`. Either makes a boss here.
+
+Code: `sim::headshot_scale`, `sim::headshots`, the program's `resolve_shot`. Test: "Shots: a headshot counts for more, by what the victim is" in `tests/test_ranged.cpp`.
+
+### Range
+
+*OpenBL's*, agreed by the user on 2026-12-28. A handgun's or a submachine gun's damage falls with the distance the bullet has flown: whole up to the first distance, half from the second on, evenly in between. It is the same for the player's shots and NPCs'.
+
+| Gun | Whole up to | Half from |
+|---|---|---|
+| The .38 (`item_w_thirtyeight`) | 750 units (19 m) | 1200 (30 m) |
+| The Anaconda (`item_w_colt_anaconda`) | 700 (18 m) | 1500 (38 m) |
+| The Brokk 17c (`item_w_glock_17c`), the McLusky (`item_w_deserteagle`) | 600 (15 m) | 1200 (30 m) |
+| The Braddock (`item_w_mac_10`), the Lassiter (`item_w_uzi`) | 500 (13 m) | 1000 (25 m) |
+| The Steyr Aug (`item_w_steyr_aug`) | 1600 (41 m) | 3200 (81 m) |
+
+- The rifle, the crossbows and the flamethrower are as they were. So are the shotguns: their spread already leaves few pellets on a far target.
+- Every pellet by its own way; a bullet slowed by Celerity by the whole way it has flown.
+- What is not a character (a prop, a lock) takes the whole damage from any distance.
+- A gun's accuracy is not touched.
+
+**Why not the game's own table.** The activations' `WeaponRanges` and `GrossPointBlank` look made for this, but they cannot be used as they are: several mods' pistols carry a copy of the shotgun's table, and the Anaconda's second mode has one that contradicts its first. A new key, `DamageRange "full half"`, in an activation of an item's file sets both distances, and `0 0` takes a gun's away ([MODS.md](../MODS.md)).
+
+Code: `sim::DamageRange`, `MeleeWeapon::range`, `give_damage_range` (character.cpp, where the seven guns are listed), `NpcBlow::flown`. Tests: "Shots: a gun's damage falls with distance by its DamageRange", "Shots: a mod's gun has its own DamageRange, and may take the game's away" in `tests/test_ranged.cpp`.
 
 ### A shot's knockback
 

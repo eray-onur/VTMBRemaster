@@ -58,6 +58,8 @@ public:
     // A blow that would knock him back does not: frozen, or half the time
     // (0x10380320). Asked once a blow.
     bool refuses_knockback(sim::EntityId id, std::mt19937& rng) const;
+    // Frozen: nothing moves him.
+    bool stunned(sim::EntityId id) const;
     // Knocked back: what he was doing is over (what he holds he keeps).
     void interrupt(sim::EntityId id);
 
@@ -68,11 +70,6 @@ public:
         float seconds = 5.0f;
     };
     std::vector<Effect> take_effects() { return std::exchange(effects_, {}); }
-    // The ground shaking under his steps (UTIL_ScreenShake).
-    struct Stomp {
-        formats::Vec3 at{};
-    };
-    std::vector<Stomp> take_stomps() { return std::exchange(stomps_, {}); }
     std::vector<std::string> take_log() { return std::exchange(log_, {}); }
 
     // His schedules (SCHED_VHENGEYOKAI_*), and the melee's (None).
@@ -110,7 +107,6 @@ public:
     static constexpr float kChaseFor = 3.0f;         // CHASE_ENEMY_LKP_FISH runs this long at most.
     static constexpr float kStunned = 10.0f;
     static constexpr float kMeleeIdle = 0.25f;
-    static constexpr float kStompShake = 2.0f, kStompFrequency = 0.2f, kStompSeconds = 0.2f, kStompRadius = 1024.0f;
     // OpenBL's.
     static constexpr float kStuck = 2.0f;            // Seconds a run gets nowhere: it fails.
     static constexpr float kAttackFor = 6.0f;        // His way to a swing given up after this.
@@ -193,7 +189,6 @@ private:
     std::size_t counted_ = 0; // Entities looked at.
     std::map<sim::EntityId, Monster> monsters_;
     std::vector<Effect> effects_;
-    std::vector<Stomp> stomps_;
     std::vector<std::string> log_;
 };
 

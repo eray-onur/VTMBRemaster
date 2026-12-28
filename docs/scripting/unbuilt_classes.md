@@ -8,7 +8,7 @@ Every class the census found is now built or read.
 
 ## Found since
 
-**`npc_VGargoyle`** (1, `hw_chinese_1`: the theatre's boss) does not fight. The census did not see it, for it is a character like the others: it breaks through the skylight, lands and talks, and then, as an enemy, only stands there. In the original its fists (`item_w_gargoyle_fist`) come from its template's `Starting_Equipment` (`Gargoyle`, in `items.txt`), which OpenBL's NPCs do not read, and it has schedules of its own (`SCHED_VGARGOYLE_START_COMBAT`, `_MELEE_ATTACK1`, `_FIND_PILLAR`, `_REPEAT_FIND_PILLAR`, `_WATCH`, `_INVESTIGATE_UNKNOWN_ATTACK`, `_DEATH`) and stone gibs. None of it is read yet. Given the fists by a patch of the map (`additionalequipment`), it fights as any NPC does, with its own swings, charge and stomps (a run of 2026-12-28).
+**`npc_VGargoyle`** (1, `hw_chinese_1`: the theatre's boss) did not fight until 2026-12-28. The census did not see it, for it is a character like the others: it broke through the skylight, landed and talked, and then only stood there. Now built: [gargoyle.md](gargoyle.md). Its fists come from its template's `Starting_Equipment`, which OpenBL's NPCs do not read. A look through the maps (2026-12-28) found two more armed by their template alone, bosses with code of their own aside: Chunk (`sm_hub_1`) and the clinic's guard (`clinic_guard`, `sm_medical_1`), whose kit `ChunkGuard` is a Colt Anaconda (`item_w_colt_anaconda`). In OpenBL they have no gun; what they do with it in the original is not read yet.
 
 ## Read and left inert
 
