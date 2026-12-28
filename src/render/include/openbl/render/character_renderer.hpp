@@ -14,6 +14,7 @@
 #include "openbl/formats/visibility.hpp"
 #include "openbl/render/fog.hpp"
 #include "openbl/render/lamp_receiver.hpp"
+#include "openbl/render/self_shadow.hpp"
 #include "openbl/formats/mdl.hpp"
 #include "openbl/render/asset_source.hpp"
 #include "openbl/render/material_system.hpp"
@@ -119,6 +120,15 @@ struct CharacterDrawSettings {
     // OpenBL's: the conversation face (set_face_subject) is shaded in this
     // view (docs/RENDERING.md#the-conversation-face).
     bool face = false;
+    // OpenBL's: characters shade themselves, by the depth maps their
+    // shadows are cast from (render/self_shadow.hpp;
+    // docs/RENDERING.md#characters-shade-themselves). It needs pixel_light.
+    bool self_shadows = false;
+    // The view's zoom for their reach (self_zoom of its projection).
+    float self_zoom = 1.0f;
+    // For looking at them: such a character is drawn in the grey of what its
+    // own shadows leave of its lights (the least of them), white for all.
+    bool self_shadows_shown = false;
     // OpenBL's: skin, clothes and hair wet from the rain (update_wetness;
     // docs/RENDERING.md#wet-characters).
     bool wet = false;
@@ -261,6 +271,10 @@ public:
     // update(): each character's light is read along the world's axes, kept
     // through its turns, and eased from one reading to the next.
     void set_eased_lighting(bool on) { eased_lighting_ = on; }
+    // OpenBL's (render/self_shadow.hpp), before update(): characters shade
+    // themselves, so a light's depth map is kept for the body's own sake
+    // too, where it casts no shadow on the floor.
+    void set_self_shadows(bool on) { self_shadows_ = on; }
     // OpenBL's conversation face (docs/RENDERING.md#the-conversation-face,
     // render/face_shadow.hpp): whose head is shaded by its key light's own
     // depth map, with its eyes shaded under their lids and its lenses as
@@ -323,6 +337,16 @@ public:
     // How many characters have one of the casting lamps among the local lights
     // they show (render/lamp_receiver.hpp), for a capture's report.
     std::size_t lit_by_lamps(const LampRows& lamps) const;
+    // OpenBL's (render/self_shadow.hpp): the characters whose shadow lights'
+    // depth maps were drawn this frame and are among the lights they are
+    // drawn by, so that they shade themselves; how many such lights in
+    // all; and the most of a light a shadowed pixel of theirs loses.
+    struct SelfShaded {
+        std::size_t characters = 0;
+        std::size_t lights = 0;
+        float most = 0.0f;
+    };
+    SelfShaded self_shaded() const;
     // The entity number for the player's body (set_player_body) in
     // bone_position and the hitbox queries.
     static constexpr std::int32_t kPlayerBody = -2;
@@ -657,16 +681,31 @@ private:
         std::vector<std::uint32_t> leaves; // Around them, for culling.
         formats::Vec3 mins{}, maxs{};
     };
+    // A mesh's textures with depth maps among them: the conversation face's
+    // (`map` 1: in the second texture's place; 2: in the last one's; 0:
+    // nowhere) and, for a character that shades itself, its shadow lights'
+    // (own_group), with `cube` its cube map.
+    struct OwnGroup {
+        const Mesh* mesh = nullptr;
+        const rhi::Texture* cube = nullptr;
+        int map = 0;
+        std::unique_ptr<rhi::BindGroup> group;
+    };
     struct ShadowLight {
         LocalLight light;                          // Type None: unused.
         float weight = 0.0f;                       // How dark its shadow is now, easing to `target`.
         float target = 0.0f;
+        // How much of it a pixel of the body in its own shadow loses now
+        // (self_strength), easing to `self_target`.
+        float self = 0.0f;
+        float self_target = 0.0f;
         std::array<float, 16> view_projection{};   // From the light onto the character.
         std::array<float, 20> rows{};              // shadow.hlsl's five rows for it.
         std::unique_ptr<rhi::RenderTarget> depth;  // Made when first needed.
         bool drawn = false;                        // Its depth was drawn this frame.
+        bool own = false;                          // And for the body's own sake too (within the reach of that).
     };
-    static constexpr std::size_t kShadowLights = 3;
+    static constexpr std::size_t kShadowLights = kSelfMaps;
     struct Shadow {
         std::unique_ptr<ShadowReceivers> receivers;    // Null: none near.
         formats::Vec3 gathered_at{0.0f, 0.0f, -1e9f}; // Where its feet were when they were gathered.
@@ -676,6 +715,12 @@ private:
         std::unique_ptr<rhi::BindGroup> bind_group;
         std::array<const rhi::Texture*, kShadowLights> bound{};
         std::array<float, 4> feet{}; // The contact shadow: where (xyz) and how dark (w).
+        // OpenBL's: the body shaded by these maps in its own draw
+        // (render/self_shadow.hpp). Its meshes' textures with the maps
+        // among them, made as each is first drawn so (own_group), for
+        // the model they are of.
+        std::vector<OwnGroup> groups;
+        const void* model = nullptr;
         float time = -1.0f;          // update()'s time when last updated; below 0: never.
         bool ready = false;          // Drawn this frame.
     };
@@ -911,6 +956,7 @@ private:
     // Its lighting as it is drawn by, at once.
     static void show_lighting(Instance& inst);
     bool eased_lighting_ = false; // set_eased_lighting's.
+    bool self_shadows_ = false;   // set_self_shadows'.
     // The conversation face (set_face_subject).
     struct Face {
         std::int32_t wanted = -1; // set_face_subject's.
@@ -921,13 +967,8 @@ private:
         std::array<float, 16> view_projection{};
         std::unique_ptr<rhi::RenderTarget> depth; // The head as the key light sees it; made when first needed.
         const void* model = nullptr;              // The model `groups` are of.
-        // A mesh's textures with the map among them (face_group), made as each is first drawn.
-        struct Group {
-            const Mesh* mesh = nullptr;
-            const rhi::Texture* cube = nullptr;
-            int map = 0;
-            std::unique_ptr<rhi::BindGroup> group;
-        };
+        // A mesh's textures with the map among them (own_group), made as each is first drawn.
+        using Group = OwnGroup;
         std::vector<Group> groups;
         float time = -1.0f; // update()'s time when last updated; below 0: never.
         bool drawn = false; // The map was drawn this frame (draw_shadow_textures).
@@ -937,8 +978,10 @@ private:
     // A mesh's textures as its own bind group has them, but `cube` its cube
     // map and the face's map in the second texture's place (`map` 1: the
     // iris's, which only eyes use) or the last one's (2: the detail's, for
-    // an eye); 0: without the map (a lens).
-    const rhi::BindGroup* face_group(const Mesh& mesh, const rhi::Texture* cube, int map);
+    // an eye); 0: without the map (a lens, or one that is not the face's).
+    // `self`: the character whose shadow lights' depth maps go with them
+    // (it shades itself; it has a shadow); null: none do.
+    const rhi::BindGroup* own_group(const Instance* self, const Mesh& mesh, const rhi::Texture* cube, int map);
     float eased_time_ = -1.0f;    // update()'s time when the lighting was last eased; below 0: never.
     // The middle of the box round its posed hitboxes (the first set's; its
     // bones' if it has none), in the world: where the original lights a
@@ -971,7 +1014,9 @@ private:
     std::unique_ptr<rhi::Sampler> sampler_;
     std::array<const rhi::Texture*, kLampMaps> lamp_maps_{}; // The casting lamps' depth maps.
     // A bind group for the characters' pipelines: a material's six textures, then the lamps' maps.
-    std::unique_ptr<rhi::BindGroup> material_group(std::span<const rhi::Texture* const> textures) const;
+    // (`self`: a character's own shadow lights' depth maps, kSelfMaps of them; none: white.)
+    std::unique_ptr<rhi::BindGroup> material_group(std::span<const rhi::Texture* const> textures,
+                                                   std::span<const rhi::Texture* const> self = {}) const;
     std::array<std::array<std::unique_ptr<rhi::Pipeline>, 2>, 3> pipelines_; // [blend][cull]
     // The same with skinned.hlsl's ps_lod, for a body turning into its next
     // LOD (OpenBL's), and set_overlay's first pass so; lod_pipeline() gives

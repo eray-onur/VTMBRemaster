@@ -205,7 +205,7 @@ namespace {
 constexpr double kSessionStartHush = 2.0;
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--smooth-gradients on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off|solid|world] [--model-lighting on|off] [--skin on|off|blended] [--conversation-face on|off] [--face-of NAME] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--dynamic-lights luxels|open] [--dynamic-light X Y Z RADIUS] [--thin-things on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off] [--original-look on|off] [--as-played]\n"
+    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--smooth-gradients on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off|solid|world] [--model-lighting on|off] [--skin on|off|blended] [--conversation-face on|off] [--face-of NAME] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--dynamic-lights luxels|open] [--dynamic-light X Y Z RADIUS] [--thin-things on|off] [--self-shadows on|off|show] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off] [--original-look on|off] [--as-played]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--loading-screenshot out.png[,PROGRESS]] [--screenshot out.png [--frames N | --capture-at SECONDS | --drive FILE] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -350,6 +350,13 @@ struct Options {
     // --thin-things off: with anti-aliasing, every rope at its own width and every cut-out's edge
     // sharpened at every distance (to compare; docs/RENDERING.md#thin-things).
     bool thin_things = true;
+    // --sky-layers off: the 3D skybox's cloud layers drawn from their stored pictures under
+    // Smooth Gradients too (to compare; docs/RENDERING.md#the-sky).
+    bool sky_layers = true;
+    // OpenBL's: characters shade themselves, with Model Lighting
+    // (docs/RENDERING.md#characters-shade-themselves); --self-shadows off to compare.
+    bool self_shadows = true;
+    bool self_shadows_shown = false; // --self-shadows show: bodies drawn as what their own shadows leave.
     bool hair_parts = true;   // --skin blended: see-through hair blended whole, as the original's (to compare).
     bool ropes = true;   // --no-ropes: no keyframe_rope / move_rope cables.
     bool detail_props = true; // --no-detail-props: no grass and debris from the detail-prop lump.
@@ -451,6 +458,16 @@ Options parse_args(const std::vector<std::string>& argv) {
         }
         if (a == "--thin-things") {
             o.thin_things = next() != "off";
+            continue;
+        }
+        if (a == "--sky-layers") {
+            o.sky_layers = next() != "off";
+            continue;
+        }
+        if (a == "--self-shadows") {
+            const std::string mode = next();
+            o.self_shadows = mode != "off";
+            o.self_shadows_shown = mode == "show";
             continue;
         }
         if (a == "--game") {
@@ -966,6 +983,7 @@ public:
     virtual std::string footsteps_report() const { return {}; }
     virtual std::string lamp_shadows_report() const { return {}; }
     virtual std::string light_walls_report() const { return {}; }
+    virtual std::string self_shadows_report() const { return {}; }
     virtual ~Scene() = default;
     virtual void draw(rhi::CommandList& cmd, const glm::mat4& projection, const glm::mat4& view,
                       const app::Camera& camera, float time) = 0;
@@ -1416,6 +1434,9 @@ public:
         // covers a pixel by the share of it they fill, and thin ropes are
         // widened (draw_view).
         thin_things_ = options.thin_things;
+        sky_layers_ = options.sky_layers;
+        self_shadows_ = options.self_shadows;
+        self_shadows_shown_ = options.self_shadows_shown;
         materials_->set_cover_by_share(thin_things_);
         materials_->set_map(std::filesystem::path(path).stem().string(), bsp_.cubemaps);
         if (cubemap_size && !bsp_.cubemaps.empty()) {
@@ -1552,6 +1573,17 @@ public:
                       << " lit by styled lights; " << bsp_.world_lights.size()
                       << " world lights; " << p.decals << " decals on props, " << p.unplaced_decals
                       << " decals placed nowhere\n";
+            if (const auto& r = materials_->repaired_stats(); p.sky_layers > 0 || r.left > 0) {
+                std::cout << "sky layers: " << p.sky_layers << " meshes, " << r.pictures << " pictures repaired and "
+                          << r.left << " left as stored in " << static_cast<int>(r.seconds * 1000.0 + 0.5)
+                          << " ms (a channel moved by " << r.mean_move << " levels on average, " << r.max_move
+                          << " at most), " << static_cast<int>(static_cast<double>(r.bytes) / 1048576.0 * 10.0 + 0.5) / 10.0
+                          << " MB:";
+                for (const std::string& name : p.sky_layer_materials) {
+                    std::cout << " " << name;
+                }
+                std::cout << "\n";
+            }
         }
         core::LoadProgress::enter(core::LoadProgress::Stage::People);
         // The local server: the map's entities and their I/O. The renderers
@@ -4381,6 +4413,7 @@ public:
             characters_->set_blink_centre(simulation_->player() ? std::optional(simulation_->player()->origin())
                                                                 : std::nullopt);
             characters_->set_eased_lighting(record_.model_lighting);
+            characters_->set_self_shadows(record_.model_lighting && self_shadows_);
             {
                 // OpenBL's conversation face: the one the player talks to.
                 const game::Dialogue* talk = record_.conversation_face ? session_.dialogue() : nullptr;
@@ -4706,6 +4739,10 @@ public:
             shadow_settings.solid_hair = r.skin && hair_parts_; // See-through hair's solid part casts too.
             shadow_settings.face = r.conversation_face;         // The conversation face's map is drawn here.
             shadow_settings.pixel_light = r.model_lighting;
+            // The bodies that shade themselves have their lights' maps drawn here too.
+            shadow_settings.self_shadows = r.model_lighting && self_shadows_;
+            shadow_settings.self_zoom = render::self_zoom(r.projection[1][1]);
+            shadow_settings.eye = {r.viewpoint.x, r.viewpoint.y, r.viewpoint.z};
             characters_->draw_shadow_textures(cmd, shadow_settings);
         }
         lap("draw: shadow textures");
@@ -5360,6 +5397,8 @@ private:
             sky_fog.end /= sky->scale;
             settings_.fog = sky_fog;
             prop_settings.skybox = true;
+            // The cloud layers' repaired pictures, as the sky's own (OpenBL's).
+            prop_settings.sky_layers = record_.smooth_gradients && sky_layers_;
             prop_settings.fog = sky_fog;
             prop_settings.eye = {sky_eye.x, sky_eye.y, sky_eye.z};
             prop_settings.envmaps = settings_.envmaps;
@@ -5429,6 +5468,9 @@ private:
         character_settings.skin = record_.skin;
         character_settings.solid_hair = record_.skin && hair_parts_;
         character_settings.face = record_.conversation_face && !v.cubemap;
+        character_settings.self_shadows = record_.model_lighting && self_shadows_ && !v.cubemap;
+        character_settings.self_zoom = render::self_zoom(record_.projection[1][1]); // (The main view's, as the maps'.)
+        character_settings.self_shadows_shown = self_shadows_shown_;
         character_settings.wet = record_.wet_characters;
         if (fog.feeding != render::Fog::Feeding::None) {
             // The feeding view (docs/RENDERING.md#feeding-view): the world,
@@ -5988,6 +6030,20 @@ public:
         return "lamp shadows: " + std::to_string(d.lamps) + " lamps" + at + "; in their maps " +
                std::to_string(d.props) + " props, " + std::to_string(d.cut_meshes) + " of their meshes cut-outs, and " +
                std::to_string(d.world_batches) + " cut-out batches of the world" + lit;
+    }
+    // The characters that shaded themselves in the last frame, for a capture's report (empty: none).
+    std::string self_shadows_report() const override {
+        if (!characters_ || !self_shadows_) {
+            return {};
+        }
+        const render::CharacterRenderer::SelfShaded s = characters_->self_shaded();
+        if (s.characters == 0) {
+            return {};
+        }
+        char text[160];
+        std::snprintf(text, sizeof(text), "own shadows: %zu characters from %zu lights, at most %.2f of a light",
+                      s.characters, s.lights, static_cast<double>(s.most));
+        return text;
     }
     // The dynamic lights' tables of walls traced so far, for a capture's report (empty: none).
     std::string light_walls_report() const override {
@@ -8200,6 +8256,9 @@ private:
     bool dynamic_smooth_ = true; // false: --dynamic-lights luxels.
     bool dynamic_walls_ = true;  // false: --dynamic-lights luxels or open.
     bool thin_things_ = true;    // false: --thin-things off.
+    bool sky_layers_ = true;     // false: --sky-layers off.
+    bool self_shadows_ = true;   // false: --self-shadows off.
+    bool self_shadows_shown_ = false; // --self-shadows show.
     std::optional<std::array<float, 4>> held_light_; // --dynamic-light: its place and radius.
     // A frame's new tables being traced (update to record_frame). After all it reads and writes:
     // the lists above and the tables' cache, so that it has ended before they go.
@@ -20685,6 +20744,9 @@ int run(const Options& given, Display& kept, Run& state) {
                     }
                     if (const std::string walls = scene->light_walls_report(); !walls.empty()) {
                         std::cout << walls << "\n";
+                    }
+                    if (const std::string own = scene->self_shadows_report(); !own.empty()) {
+                        std::cout << own << "\n";
                     }
                 }
                 if (world_sounds && session) {

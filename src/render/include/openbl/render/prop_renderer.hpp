@@ -51,6 +51,10 @@ struct PropStats {
     std::size_t unplaced_decals = 0;    // infodecals on neither the world nor a prop.
     std::size_t fading = 0;             // Static props with a distance fade.
     std::size_t styled_lighting = 0;    // Lit by lights with a style, rebuilt when it changes.
+    // OpenBL's: meshes in the 3D skybox with a repaired picture to draw
+    // (PropDrawSettings::sky_layers), and their materials' names.
+    std::size_t sky_layers = 0;
+    std::vector<std::string> sky_layer_materials;
 };
 
 struct PropDrawSettings {
@@ -66,6 +70,10 @@ struct PropDrawSettings {
     const LightWallsList* light_walls = nullptr;
 
     bool skybox = false; // true: only props in the 3D skybox's area; false: the rest.
+    // OpenBL's, with `skybox` (docs/RENDERING.md#the-sky): the see-through
+    // layers there (a cloud dome) are drawn from their repaired pictures,
+    // where they have one (MaterialSystem::repaired_base).
+    bool sky_layers = false;
     std::array<float, 3> eye{}; // Camera position, for environment maps.
     bool envmaps = true;
     bool bumpmaps = true; // Light and reflect $bumpmap materials about the bumped normal.
@@ -202,9 +210,8 @@ public:
     // `origin` casts shadows of within `reach`, drawn with the bound
     // pipeline (the position at 0; push constants: the 64-byte mvp from
     // `view_projection`). Their opaque, lit, solid meshes; not those posed
-    // bone by bone in the shader, in the 3D skybox, fading out, or holding
-    // the lamp (its fixture: some vertex of it lies within 16 units of the
-    // lamp), nor glowing meshes. With `cutouts`, their
+    // bone by bone in the shader, in the 3D skybox, fading out, or the
+    // lamp's own (lamps_own: its fixture, its post), nor glowing meshes. With `cutouts`, their
     // alpha-tested meshes too (a tree's leaves, a handrail's bars), drawn
     // after the solid ones by `shadows`' cut-out pipeline; `params`: the
     // materials' rows (MaterialSystem::params), for a texture transform and
@@ -222,6 +229,10 @@ private:
         std::vector<std::unique_ptr<rhi::BindGroup>> frame_bind_groups; // Animated base texture.
         // For "env_cubemap" materials: one bind group per cubemap an instance uses.
         mutable std::unordered_map<const rhi::Texture*, std::unique_ptr<rhi::BindGroup>> cubemap_groups;
+        // For a see-through layer of a model in the 3D skybox: the group with
+        // its base texture repaired (repair_sky_layers); null: none.
+        mutable std::unique_ptr<rhi::BindGroup> sky_group;
+        mutable bool sky_asked = false;
         // LOD 1 on: its first index and count (0: nothing at that LOD).
         std::vector<std::array<std::uint32_t, 2>> lods;
         std::array<std::uint32_t, 2> range(std::size_t lod) const {
@@ -361,6 +372,9 @@ private:
     std::unique_ptr<PropLighting> lighting_; // For models added later.
     std::optional<std::uint16_t> sky_area_;  // The 3D skybox's area (the sky_camera's).
     PropStats stats_;
+    // Gives the see-through layers of a model that stands in the 3D skybox
+    // their repaired pictures (Mesh::sky_group), once a model.
+    void repair_sky_layers(const Model& model);
     std::unique_ptr<rhi::Sampler> sampler_;
     std::array<const rhi::Texture*, kLampMaps> lamp_maps_{}; // The casting lamps' depth maps.
     // A bind group for the props' pipelines: a material's six textures, then the lamps' maps.
@@ -390,7 +404,7 @@ private:
     std::unordered_map<std::string, std::uint32_t> pose_steps_;      // By "path|sequence".
     std::unordered_map<std::int32_t, std::vector<std::size_t>> entity_instances_; // Built when first asked.
     std::vector<Instance> instances_;
-    // draw_shadow_casters: whether a static prop is a lamp's fixture, by the prop and the lamp's place.
+    // draw_shadow_casters: whether a static prop is a lamp's own, by the prop and the lamp's place.
     mutable std::unordered_map<std::uint64_t, bool> fixture_cache_;
     std::vector<float> shader_data_; // Fog rows, eye, material params table, envmap blocks.
     std::vector<std::uint32_t> instance_blocks_; // Per instance, this pass: its block, or UINT32_MAX.

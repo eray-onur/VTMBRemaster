@@ -24,7 +24,6 @@ copy of the player's config.cfg in the set's folder.
 
 import argparse
 import collections
-import ctypes
 import json
 import os
 import shutil
@@ -57,43 +56,56 @@ def load_views(only):
 
 # Capturing.
 
-def lower_windows(pid):
-    """Puts the process's windows at the bottom of the desktop's order, unactivated."""
-    if os.name != "nt":
-        return True
-    from ctypes import wintypes
-    user32 = ctypes.windll.user32
-    found = []
-
-    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-    def each(handle, _):
-        owner = wintypes.DWORD()
-        user32.GetWindowThreadProcessId(handle, ctypes.byref(owner))
-        if owner.value == pid and user32.IsWindowVisible(handle):
-            found.append(handle)
-        return True
-
-    user32.EnumWindows(each, 0)
-    for handle in found:
-        user32.SetWindowPos(handle, 1, 0, 0, 0, 0, 0x0010 | 0x0002 | 0x0001)  # HWND_BOTTOM; no activate, move or size.
-    return bool(found)
-
-
 def run_quiet(command, log, timeout):
     """Runs the game without it taking the screen or the speakers; True if it ended by itself with 0."""
     env = dict(os.environ, SDL_WINDOW_ACTIVATE_WHEN_SHOWN="0", SDL_AUDIO_DRIVER="dummy")
+    if os.name == "nt":
+        return run_hidden(command, log, timeout, env)
     with open(log, "wb") as out:
-        process = subprocess.Popen(command, stdout=out, stderr=subprocess.STDOUT, env=env)
-        started, lowered = time.time(), 0
-        while process.poll() is None:
-            if lowered < 40 and lower_windows(process.pid):
-                lowered += 1
-            if time.time() - started > timeout:
-                process.kill()
-                process.wait()
-                return False
-            time.sleep(0.02 if lowered < 40 else 0.25)
-    return process.returncode == 0
+        try:
+            return subprocess.run(command, stdout=out, stderr=subprocess.STDOUT, env=env, timeout=timeout).returncode == 0
+        except subprocess.TimeoutExpired:
+            return False
+
+
+def run_hidden(command, log, timeout, env):
+    """run_quiet on Windows: on a desktop of its own, which is never shown (and never on the user's instead)."""
+    import ctypes as c
+    import msvcrt
+    from ctypes import wintypes as w
+    k = c.WinDLL("kernel32", use_last_error=True); u = c.WinDLL("user32", use_last_error=True)
+    class _StartupInfo(c.Structure):
+        _fields_ = [("cb", w.DWORD), ("r", w.LPWSTR), ("lpDesktop", w.LPWSTR), ("lpTitle", w.LPWSTR)] + \
+            [(n, w.DWORD) for n in ("x", "y", "xs", "ys", "xc", "yc", "fill", "flags")] + \
+            [("show", w.WORD), ("cb2", w.WORD), ("r2", c.c_void_p), ("i", w.HANDLE), ("o", w.HANDLE), ("e", w.HANDLE)]
+    class _ProcessInfo(c.Structure):
+        _fields_ = [("p", w.HANDLE), ("t", w.HANDLE), ("pid", w.DWORD), ("tid", w.DWORD)]
+    u.CreateDesktopW.restype = w.HANDLE
+    u.CreateDesktopW.argtypes = [w.LPCWSTR, w.LPCWSTR, c.c_void_p, w.DWORD, w.DWORD, c.c_void_p]
+    u.CloseDesktop.argtypes = [w.HANDLE]
+    k.CreateProcessW.argtypes = [w.LPCWSTR, w.LPWSTR, c.c_void_p, c.c_void_p, w.BOOL, w.DWORD, c.c_void_p, w.LPCWSTR, c.POINTER(_StartupInfo), c.POINTER(_ProcessInfo)]
+    k.WaitForSingleObject.argtypes = [w.HANDLE, w.DWORD]; k.TerminateProcess.argtypes = [w.HANDLE, w.UINT]
+    k.GetExitCodeProcess.argtypes = [w.HANDLE, c.POINTER(w.DWORD)]; k.CloseHandle.argtypes = [w.HANDLE]
+    name = "OpenBLCapture%d" % os.getpid()
+    desk = u.CreateDesktopW(name, None, None, 0, 0x01FF, None)
+    if not desk:
+        raise OSError("no hidden desktop: %d" % c.get_last_error())  # Never falls back to the user's own.
+    try:
+        with open(log, "wb") as out:
+            h = msvcrt.get_osfhandle(out.fileno()); os.set_handle_inheritable(h, True)
+            si = _StartupInfo(); si.cb = c.sizeof(_StartupInfo); si.lpDesktop = name; si.flags = 0x100; si.o = si.e = h
+            block = c.create_unicode_buffer("".join("%s=%s\0" % kv for kv in sorted(env.items())) + "\0")
+            pi = _ProcessInfo(); line = c.create_unicode_buffer(subprocess.list2cmdline([str(a) for a in command]))
+            # Unicode environment, no console window, below-normal priority.
+            if not k.CreateProcessW(None, line, None, None, True, 0x400 | 0x08000000 | 0x4000, block, None, c.byref(si), c.byref(pi)):
+                raise OSError("not started: %d" % c.get_last_error())
+            done = k.WaitForSingleObject(pi.p, int(timeout * 1000)) == 0
+            if not done:
+                k.TerminateProcess(pi.p, 1); k.WaitForSingleObject(pi.p, 5000)
+            code = w.DWORD(); k.GetExitCodeProcess(pi.p, c.byref(code)); k.CloseHandle(pi.p); k.CloseHandle(pi.t)
+            return done and code.value == 0
+    finally:
+        u.CloseDesktop(desk)
 
 
 def player_config():

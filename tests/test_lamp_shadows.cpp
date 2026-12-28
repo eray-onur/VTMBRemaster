@@ -155,3 +155,37 @@ TEST_CASE("a character's lamp rows give the lamp's view from the model's own spa
     CHECK(length3(out.data() + 2 * 16) == doctest::Approx(length3(vp.data())));
     CHECK(length3(out.data() + 2 * 16 + 8) == doctest::Approx(length3(vp.data() + 12)));
 }
+
+TEST_CASE("a lamp's distance to a prop is to its surface") {
+    const glm::vec3 a(0.0f, 0.0f, 0.0f), b(10.0f, 0.0f, 0.0f), c(0.0f, 10.0f, 0.0f);
+    const auto is = [&](const glm::vec3& p, const glm::vec3& want) {
+        const glm::vec3 got = p + render::to_triangle(p, a, b, c);
+        INFO(p.x, " ", p.y, " ", p.z, " to ", got.x, " ", got.y, " ", got.z);
+        CHECK(glm::length(got - want) < 1e-4f);
+    };
+    is({2.0f, 3.0f, 5.0f}, {2.0f, 3.0f, 0.0f});  // Its face.
+    is({4.0f, -3.0f, 1.0f}, {4.0f, 0.0f, 0.0f}); // Its edges.
+    is({-3.0f, 6.0f, 1.0f}, {0.0f, 6.0f, 0.0f});
+    is({8.0f, 8.0f, 2.0f}, {5.0f, 5.0f, 0.0f});
+    is({-1.0f, -2.0f, 3.0f}, a); // Its corners.
+    is({14.0f, -1.0f, 0.0f}, b);
+    is({-1.0f, 14.0f, 0.0f}, c);
+    // One of no area gives a number still.
+    const glm::vec3 flat = render::to_triangle({1.0f, 2.0f, 2.0f}, a, a, a);
+    CHECK(glm::length(flat) == doctest::Approx(3.0f));
+    const glm::vec3 line = render::to_triangle({5.0f, 4.0f, 3.0f}, a, b, a);
+    CHECK(std::isfinite(glm::length(line)));
+}
+
+TEST_CASE("a lamp's own post casts nothing from it, and what lies before it does") {
+    const glm::vec3 down(0.0f, 0.0f, -1.0f), out(0.0f, 1.0f, 0.0f);
+    CHECK(render::lamps_own({0.0f, 0.0f, -15.0f}, down));       // Its fixture, on whichever side.
+    CHECK(render::lamps_own({15.0f, -13.0f, 0.0f}, down));      // The tutorial's telegraph pole, level with the lamp.
+    CHECK(render::lamps_own({0.0f, 40.0f, 10.0f}, down));       // Above it, to one side.
+    CHECK_FALSE(render::lamps_own({0.0f, 0.0f, -20.0f}, down)); // A table under its bulb.
+    CHECK_FALSE(render::lamps_own({20.0f, 0.0f, -30.0f}, down)); // A rail below and to one side.
+    CHECK_FALSE(render::lamps_own({50.0f, 0.0f, 0.0f}, down));  // Farther off.
+    // Beside it is by the way the lamp's map looks.
+    CHECK_FALSE(render::lamps_own({0.0f, 30.0f, 0.0f}, out));
+    CHECK(render::lamps_own({0.0f, 0.0f, -30.0f}, out));
+}

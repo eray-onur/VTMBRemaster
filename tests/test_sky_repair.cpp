@@ -7,6 +7,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -290,5 +291,280 @@ TEST_CASE("The game's skies integration: each loses its colour squares and keeps
                      << " at most; the sky above the horizon " << render::sky_mean_light(stored) << " to "
                      << render::sky_mean_light(faces) << "; colour strays " << colour_before << " to " << colour_after
                      << ", a texel's step " << step_before << " to " << step_after);
+    }
+}
+
+namespace {
+
+// A flat picture of `width` by `height` texels, each from `colour(x, y)`.
+template <class Colour>
+render::FlatPicture flat(std::uint32_t width, std::uint32_t height, bool compressed, Colour&& colour) {
+    render::FlatPicture picture;
+    picture.width = width;
+    picture.height = height;
+    picture.compressed = compressed;
+    picture.rgb.resize(std::size_t{width} * height * 3);
+    for (std::uint32_t y = 0; y < height; ++y) {
+        for (std::uint32_t x = 0; x < width; ++x) {
+            const std::array<float, 3> c = colour(x, y);
+            for (std::size_t k = 0; k < 3; ++k) {
+                picture.rgb[(std::size_t{y} * width + x) * 3 + k] = c[k];
+            }
+        }
+    }
+    return picture;
+}
+
+// How much the colour (red, and blue, less the brightness) of one block of
+// 4 x 4 texels differs from the next one's along a row, on average: the
+// squares a 5:6:5 compression leaves in a dark picture.
+double squares(const render::FlatPicture& picture) {
+    const std::size_t bw = picture.width / 4, bh = picture.height / 4;
+    std::vector<std::array<double, 2>> blocks(bw * bh);
+    for (std::size_t by = 0; by < bh; ++by) {
+        for (std::size_t bx = 0; bx < bw; ++bx) {
+            std::array<double, 2> sum{};
+            for (std::size_t y = 0; y < 4; ++y) {
+                for (std::size_t x = 0; x < 4; ++x) {
+                    const float* c = picture.rgb.data() + ((by * 4 + y) * picture.width + bx * 4 + x) * 3;
+                    sum[0] += c[0] - brightness(c);
+                    sum[1] += c[2] - brightness(c);
+                }
+            }
+            blocks[by * bw + bx] = {sum[0] / 16.0, sum[1] / 16.0};
+        }
+    }
+    double steps = 0.0;
+    for (std::size_t by = 0; by < bh; ++by) {
+        for (std::size_t bx = 0; bx + 1 < bw; ++bx) {
+            const auto& a = blocks[by * bw + bx];
+            const auto& b = blocks[by * bw + bx + 1];
+            steps += (std::abs(a[0] - b[0]) + std::abs(a[1] - b[1])) * 0.5;
+        }
+    }
+    return steps / static_cast<double>(bh * (bw - 1));
+}
+
+} // namespace
+
+TEST_CASE("Sky layers: a flat picture's squares go, whatever its shape") {
+    const std::array<float, 3> grey{20.0f, 20.0f, 20.0f};
+    render::FlatPicture picture = flat(64, 16, true, [&](std::uint32_t x, std::uint32_t y) {
+        const float way = ((x / 4 + y / 4) & 1) ? 4.0f : -4.0f;
+        return std::array<float, 3>{grey[0] + way, grey[1], grey[2] - way};
+    });
+    const double before = squares(picture);
+    render::SkyRepairStats stats;
+    REQUIRE(render::flat_repair(picture, &stats));
+    CHECK(stats.max_move <= render::kSkyColourReach + 0.001f);
+    CHECK(stats.mean_move > 2.0f);
+    for (std::size_t i = 0; i < picture.rgb.size(); i += 3) {
+        CHECK(std::abs(picture.rgb[i] - grey[0]) < 1.0f);
+        CHECK(std::abs(picture.rgb[i + 1] - grey[1]) < 1.0f);
+        CHECK(std::abs(picture.rgb[i + 2] - grey[2]) < 1.0f);
+    }
+    CHECK(before > 5.0);
+    CHECK(squares(picture) < 0.5);
+    // Under two texels either way: left alone.
+    render::FlatPicture strip = flat(8, 1, true, [&](std::uint32_t, std::uint32_t) { return grey; });
+    CHECK_FALSE(render::flat_repair(strip));
+}
+
+TEST_CASE("Sky layers: a flat picture repeats, so its edges take the far side's texels") {
+    // One block's width at the left edge, and one's height at the top, a
+    // little redder than the rest: the far edges are drawn up as the texels
+    // just inside are.
+    // (Wide and tall enough that the middle is out of the smoothing's reach of both.)
+    const std::uint32_t w = 96, h = 96;
+    render::FlatPicture left = flat(w, h, true, [](std::uint32_t x, std::uint32_t) {
+        return std::array<float, 3>{x < 4 ? 24.0f : 20.0f, 20.0f, 20.0f};
+    });
+    REQUIRE(render::flat_repair(left));
+    for (std::uint32_t y = 0; y < h; ++y) {
+        const float* row = left.rgb.data() + std::size_t{y} * w * 3;
+        CHECK(row[(w - 1) * 3] > 20.2f);
+        CHECK(row[(w - 1) * 3] == doctest::Approx(row[4 * 3]).epsilon(0.001));
+        CHECK(row[(w / 2) * 3] == doctest::Approx(20.0f).epsilon(0.001));
+    }
+    render::FlatPicture top = flat(w, h, true, [](std::uint32_t, std::uint32_t y) {
+        return std::array<float, 3>{y < 4 ? 24.0f : 20.0f, 20.0f, 20.0f};
+    });
+    REQUIRE(render::flat_repair(top));
+    for (std::uint32_t x = 0; x < w; ++x) {
+        const float last = top.rgb[(std::size_t{h - 1} * w + x) * 3];
+        CHECK(last > 20.2f);
+        CHECK(last == doctest::Approx(top.rgb[(std::size_t{4} * w + x) * 3]).epsilon(0.001));
+        CHECK(top.rgb[(std::size_t{h / 2} * w + x) * 3] == doctest::Approx(20.0f).epsilon(0.001));
+    }
+}
+
+TEST_CASE("Sky layers: what is painted stays, within the sky's reaches") {
+    auto painted = [](std::uint32_t x, std::uint32_t y) {
+        if (y < 8) {
+            return std::array<float, 3>{90.0f, 120.0f, 100.0f};
+        }
+        if (x >= 8 && x < 12 && y >= 16 && y < 20) {
+            return std::array<float, 3>{0.0f, 0.0f, 60.0f};
+        }
+        return std::array<float, 3>{0.0f, 0.0f, 0.0f};
+    };
+    const render::FlatPicture stored = flat(64, 32, true, painted);
+    render::FlatPicture picture = stored;
+    render::SkyRepairStats stats;
+    REQUIRE(render::flat_repair(picture, &stats));
+    CHECK(stats.max_move <= render::kSkyColourReach + 0.001f);
+    for (std::size_t i = 0; i < picture.rgb.size(); ++i) {
+        CHECK(std::abs(picture.rgb[i] - stored.rgb[i]) <= render::kSkyColourReach + 0.001f);
+        CHECK(picture.rgb[i] >= 0.0f);
+        CHECK(picture.rgb[i] <= 255.0f);
+    }
+    // Black away from anything painted: black.
+    const float* apart = picture.rgb.data() + (std::size_t{20} * 64 + 40) * 3;
+    CHECK(apart[0] == 0.0f);
+    CHECK(apart[1] == 0.0f);
+    CHECK(apart[2] == 0.0f);
+    // Black beside the cloud gains no more than the brightness's reach.
+    const float* beside = picture.rgb.data() + (std::size_t{8} * 64 + 40) * 3;
+    CHECK(brightness(beside) <= render::kSkyLightReach + 0.001f);
+    // The square in the black keeps its blue.
+    const float* square = picture.rgb.data() + (std::size_t{17} * 64 + 9) * 3;
+    CHECK(square[2] >= 60.0f - render::kSkyColourReach - 0.001f);
+    // A picture stored whole moves by half a level at most.
+    render::FlatPicture whole = flat(64, 32, false, painted);
+    REQUIRE(render::flat_repair(whole, &stats));
+    CHECK(stats.max_move <= render::kSkyWholeReach + 0.001f);
+}
+
+TEST_CASE("Sky layers: a picture of fine lights on black, or of one even colour, is left as stored") {
+    // A slow dark shade with the compression's squares: its mean brightness stays.
+    render::FlatPicture shade = flat(128, 64, true, [](std::uint32_t x, std::uint32_t y) {
+        const float way = ((x / 4 + y / 4) & 1) ? 4.0f : -4.0f;
+        const float light = 12.0f + static_cast<float>(x) * 0.125f;
+        return std::array<float, 3>{light + way, light, light - way};
+    });
+    render::SkyRepairStats stats;
+    REQUIRE(render::flat_repair(shade, &stats));
+    CHECK(render::flat_kept(stats.light_move));
+    // Lit windows a texel wide, every fourth texel of every fourth row, on
+    // black: the black beside each takes some of its light, so the whole
+    // comes out brighter.
+    render::FlatPicture city = flat(128, 64, true, [](std::uint32_t x, std::uint32_t y) {
+        return (x % 4 == 1 && y % 4 == 1) ? std::array<float, 3>{200.0f, 150.0f, 60.0f} : std::array<float, 3>{0.0f, 0.0f, 0.0f};
+    });
+    REQUIRE(render::flat_repair(city, &stats));
+    CHECK(stats.light_move > render::kFlatLightKept);
+    CHECK_FALSE(render::flat_kept(stats.light_move));
+    CHECK(render::flat_kept(0.1f));
+    CHECK(render::flat_kept(-0.1f));
+    CHECK_FALSE(render::flat_kept(-0.11f));
+    // One even colour has nothing to repair: it is left as stored too.
+    render::FlatPicture even = flat(64, 64, true, [](std::uint32_t, std::uint32_t) {
+        return std::array<float, 3>{208.0f, 200.0f, 152.0f};
+    });
+    REQUIRE(render::flat_repair(even, &stats));
+    CHECK(stats.mean_move < 0.001f);
+    CHECK_FALSE(render::flat_worth(stats.mean_move));
+    CHECK(render::flat_worth(0.05f));
+}
+
+TEST_CASE("Sky layers: which materials are layers, and a picture's smaller mips") {
+    // Unlit and see-through (or additive), not a cut-out, not animated.
+    CHECK(render::sky_layer(true, true, false, false));
+    CHECK_FALSE(render::sky_layer(false, true, false, false)); // A lit model's glass.
+    CHECK_FALSE(render::sky_layer(true, false, false, false)); // A far building's unlit wall.
+    CHECK_FALSE(render::sky_layer(true, true, true, false));   // A cut-out.
+    CHECK_FALSE(render::sky_layer(true, true, false, true));   // One with frames.
+    // 4 x 2 texels of two channels: 2 x 1, then 1 x 1, each the mean of what is under it.
+    const std::vector<float> top{0, 8, 2, 8, 4, 0, 6, 0, /* second row */ 2, 8, 4, 8, 8, 0, 10, 0};
+    const auto mips = render::flat_mips(top, 4, 2, 2);
+    REQUIRE(mips.size() == 2);
+    REQUIRE(mips[0].size() == 4);
+    CHECK(mips[0][0] == doctest::Approx(2.0f));
+    CHECK(mips[0][1] == doctest::Approx(8.0f));
+    CHECK(mips[0][2] == doctest::Approx(7.0f));
+    CHECK(mips[0][3] == doctest::Approx(0.0f));
+    REQUIRE(mips[1].size() == 2);
+    CHECK(mips[1][0] == doctest::Approx(4.5f));
+    CHECK(mips[1][1] == doctest::Approx(4.0f));
+    CHECK(render::flat_mips(top, 1, 1, 2).empty());
+}
+
+TEST_CASE("The game's cloud layers integration: each loses its colour squares and keeps its brightness") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*dir);
+    // The three cloud domes' pictures, and the two other layers the maps
+    // have: the lit city round the Ventrue tower and the Ocean House
+    // lighthouse's beam (docs/RENDERING.md#the-sky).
+    for (const char* path :
+         {"materials/models/scenery/structural/santamonica/clouds", "materials/models/scenery/structural/hollywood/clouds",
+          "materials/effects/cloudsla", "materials/models/scenery/structural/ventrue_tower/skyline",
+          "materials/models/scenery/structural/oceanhouse/lighthouseglow"}) {
+        CAPTURE(std::string(path));
+        const auto tth = gfs.read(std::string(path) + ".tth");
+        const auto ttz = gfs.read(std::string(path) + ".ttz");
+        REQUIRE(tth);
+        const auto vtf = formats::VtfTexture::parse(
+            formats::assemble_vtf(*tth, ttz ? std::optional(std::span<const std::byte>(*ttz)) : std::nullopt).data);
+        const std::uint32_t mip = vtf.largest_available_mip();
+        render::FlatPicture picture;
+        picture.width = vtf.mip_width(mip);
+        picture.height = vtf.mip_height(mip);
+        picture.compressed = formats::vtf_format_is_compressed(vtf.header().format);
+        REQUIRE(picture.compressed);
+        CHECK(vtf.header().frame_count <= 1);
+        picture.rgb =
+            formats::decode_to_rgb_float(vtf.header().format, vtf.image(mip, 0, 0), picture.width, picture.height);
+        const render::FlatPicture stored = picture;
+        render::SkyRepairStats stats;
+        REQUIRE(render::flat_repair(picture, &stats));
+        CHECK(stats.max_move <= render::kSkyColourReach + 0.001f);
+        double light_before = 0.0, light_after = 0.0;
+        for (std::size_t i = 0; i < picture.rgb.size(); i += 3) {
+            light_before += brightness(stored.rgb.data() + i);
+            light_after += brightness(picture.rgb.data() + i);
+        }
+        const double texels = static_cast<double>(picture.rgb.size() / 3);
+        const double before = squares(stored), after = squares(picture);
+        // What is painted keeps its light: the brightest hundredth of the texels.
+        auto brightest = [](const render::FlatPicture& of) {
+            std::vector<float> lights(of.rgb.size() / 3);
+            for (std::size_t i = 0; i < lights.size(); ++i) {
+                lights[i] = brightness(of.rgb.data() + i * 3);
+            }
+            const std::size_t top = std::max<std::size_t>(lights.size() / 100, 1);
+            std::nth_element(lights.begin(), lights.end() - static_cast<std::ptrdiff_t>(top), lights.end());
+            double sum = 0.0;
+            for (std::size_t i = lights.size() - top; i < lights.size(); ++i) {
+                sum += lights[i];
+            }
+            return sum / static_cast<double>(top);
+        };
+        const double top_before = brightest(stored), top_after = brightest(picture);
+        MESSAGE(std::string(path) << ": " << picture.width << " x " << picture.height << ", squares " << before << " -> " << after
+                     << ", brightness " << light_before / texels << " -> " << light_after / texels
+                     << ", its brightest hundredth " << top_before << " -> " << top_after << ", moved "
+                     << stats.mean_move << " on average, " << stats.max_move << " at most");
+        CHECK(stats.light_move == doctest::Approx((light_after - light_before) / texels).epsilon(0.01));
+        CHECK(top_after > top_before - render::kSkyLightReach);
+        if (std::string(path).ends_with("skyline")) {
+            // Fine lights on black: each is spread into the black beside it,
+            // so the picture is not one the repair keeps and is drawn as stored.
+            CHECK(stats.light_move > 0.3f);
+            CHECK_FALSE(render::flat_kept(stats.light_move));
+            continue;
+        }
+        CHECK(render::flat_kept(stats.light_move));
+        CHECK(std::abs(stats.light_move) < 0.01f);
+        if (std::string(path).ends_with("lighthouseglow")) {
+            // One even colour, its shape in its alpha: nothing to repair.
+            CHECK_FALSE(render::flat_worth(stats.mean_move));
+            continue;
+        }
+        CHECK(render::flat_worth(stats.mean_move));
+        CHECK(after < before * 0.6);
     }
 }

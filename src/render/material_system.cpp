@@ -10,11 +10,15 @@
 #include "openbl/formats/vtf.hpp"
 #include "openbl/render/face_shadow.hpp"
 #include "openbl/render/hair_parts.hpp"
+#include "openbl/render/sky_repair.hpp"
 #include "openbl/render/texture_upload.hpp"
+
+#include "half.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -242,6 +246,91 @@ std::optional<MaterialSystem::Pixels> MaterialSystem::base_pixels(std::string_vi
         std::fprintf(stderr, "material %s: %s\n", key.c_str(), e.what());
     }
     return std::nullopt;
+}
+
+const rhi::Texture* MaterialSystem::repaired_base(std::string_view name) {
+    const std::string key = formats::normalize_game_path(name);
+    try {
+        const auto mat = read_material(assets_, "materials/" + key + ".vmt");
+        if (!mat) {
+            return nullptr;
+        }
+        const auto path = mat->texture_path("$basetexture");
+        if (!path) {
+            return nullptr;
+        }
+        const std::string kept = *path + "#repaired";
+        if (const auto it = textures_.find(kept); it != textures_.end()) {
+            return it->second.get();
+        }
+        auto& texture = textures_[kept]; // Null from here on if it cannot be made.
+        const auto start = std::chrono::steady_clock::now();
+        const auto vtf = load_vtf(assets_, *path);
+        if (!vtf) {
+            return nullptr;
+        }
+        const formats::VtfFormat format = vtf->header().format;
+        const std::uint32_t mip = vtf->largest_available_mip();
+        if (!vtf->has_mip(mip) || !formats::can_decode_to_rgba8(format) || !formats::vtf_format_is_compressed(format) ||
+            vtf->header().frame_count > 1) {
+            return nullptr;
+        }
+        FlatPicture picture;
+        picture.width = vtf->mip_width(mip);
+        picture.height = vtf->mip_height(mip);
+        picture.compressed = true;
+        picture.rgb = formats::decode_to_rgb_float(format, vtf->image(mip, 0, 0), picture.width, picture.height);
+        SkyRepairStats stats;
+        core::JobPool& pool = core::JobPool::shared();
+        if (!flat_repair(
+                picture, [&](std::size_t count, const auto& body) { pool.parallel_for(count, body); }, &stats)) {
+            return nullptr;
+        }
+        if (!flat_kept(stats.light_move) || !flat_worth(stats.mean_move)) {
+            ++repaired_stats_.left;
+            repaired_stats_.seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+            return nullptr;
+        }
+        const std::vector<std::uint8_t> stored =
+            formats::decode_to_rgba8(format, vtf->image(mip, 0, 0), picture.width, picture.height);
+        const std::size_t texels = std::size_t{picture.width} * picture.height;
+        std::vector<float> top(texels * 4);
+        constexpr float kLevel = 1.0f / 255.0f;
+        for (std::size_t i = 0; i < texels; ++i) {
+            top[i * 4 + 0] = picture.rgb[i * 3 + 0] * kLevel;
+            top[i * 4 + 1] = picture.rgb[i * 3 + 1] * kLevel;
+            top[i * 4 + 2] = picture.rgb[i * 3 + 2] * kLevel;
+            top[i * 4 + 3] = static_cast<float>(stored[i * 4 + 3]) * kLevel;
+        }
+        const std::vector<std::vector<float>> smaller = flat_mips(top, picture.width, picture.height, 4);
+        std::vector<std::vector<std::uint16_t>> levels(smaller.size() + 1);
+        std::size_t bytes = 0;
+        for (std::size_t l = 0; l < levels.size(); ++l) {
+            const std::vector<float>& from = l == 0 ? top : smaller[l - 1];
+            levels[l].resize(from.size());
+            for (std::size_t i = 0; i < from.size(); ++i) {
+                levels[l][i] = detail::to_half(from[i]);
+            }
+            bytes += levels[l].size() * sizeof(std::uint16_t);
+        }
+        std::vector<std::span<const std::byte>> mips;
+        for (const auto& level : levels) {
+            mips.push_back(std::as_bytes(std::span(level)));
+        }
+        texture = device_.create_texture(
+            {picture.width, picture.height, static_cast<std::uint32_t>(mips.size()), rhi::Format::RGBA16_Float}, mips);
+        ++repaired_stats_.pictures;
+        repaired_stats_.bytes += bytes;
+        repaired_stats_.seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        repaired_moved_ += static_cast<double>(stats.mean_move) * static_cast<double>(texels * 3);
+        repaired_channels_ += static_cast<double>(texels * 3);
+        repaired_stats_.mean_move = static_cast<float>(repaired_moved_ / repaired_channels_);
+        repaired_stats_.max_move = std::max(repaired_stats_.max_move, stats.max_move);
+        return texture.get();
+    } catch (const formats::FormatError& e) {
+        std::fprintf(stderr, "material %s: %s\n", key.c_str(), e.what());
+    }
+    return nullptr;
 }
 
 std::optional<formats::VtfTexture> MaterialSystem::read_vtf(const std::string& path) {

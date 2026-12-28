@@ -4,7 +4,61 @@
 // what a caster is drawn into a lamp's map by, apart from the renderer so
 // that the tests reach it.
 
+#include <glm/geometric.hpp>
+#include <glm/vec3.hpp>
+
 namespace openbl::render {
+
+// From a point to the nearest point of a triangle (on its face, an edge or a corner).
+inline glm::vec3 to_triangle(const glm::vec3& p, const glm::vec3& a, const glm::vec3& b, const glm::vec3& c) {
+    const glm::vec3 ab = b - a, ac = c - a, ap = p - a;
+    const float d1 = glm::dot(ab, ap), d2 = glm::dot(ac, ap);
+    if (d1 <= 0.0f && d2 <= 0.0f) {
+        return a - p;
+    }
+    const glm::vec3 bp = p - b;
+    const float d3 = glm::dot(ab, bp), d4 = glm::dot(ac, bp);
+    if (d3 >= 0.0f && d4 <= d3) {
+        return b - p;
+    }
+    const float vc = d1 * d4 - d3 * d2;
+    if (vc <= 0.0f && d1 >= 0.0f && d3 <= 0.0f && d1 > d3) {
+        return a + ab * (d1 / (d1 - d3)) - p;
+    }
+    const glm::vec3 cp = p - c;
+    const float d5 = glm::dot(ab, cp), d6 = glm::dot(ac, cp);
+    if (d6 >= 0.0f && d5 <= d6) {
+        return c - p;
+    }
+    const float vb = d5 * d2 - d1 * d6;
+    if (vb <= 0.0f && d2 >= 0.0f && d6 <= 0.0f && d2 > d6) {
+        return a + ac * (d2 / (d2 - d6)) - p;
+    }
+    const float va = d3 * d6 - d5 * d4;
+    if (va <= 0.0f && d4 >= d3 && d5 >= d6 && (d4 - d3) + (d5 - d6) > 0.0f) {
+        return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6))) - p;
+    }
+    const float sum = va + vb + vc;
+    if (sum <= 0.0f) {
+        return a - p; // No area.
+    }
+    return a + ab * (vb / sum) + ac * (vc / sum) - p;
+}
+
+// Whether a prop belongs to the lamp and casts nothing from it, by where
+// the prop's nearest point lies from the lamp (`nearest`) and which way the
+// lamp's map looks (`along`, unit): its fixture, within kLampFixture units;
+// or what stands beside it within kLampBeside, the nearest point 60 degrees
+// or more off that way: a street lamp's own post, the telegraph pole it
+// hangs by. So near the lamp such a thing would lay a fan of shadow over
+// half the street, and the maps' own light has none. What lies before the
+// lamp, a table under its bulb, casts however near it is.
+inline constexpr float kLampFixture = 16.0f;
+inline constexpr float kLampBeside = 48.0f;
+inline bool lamps_own(const glm::vec3& nearest, const glm::vec3& along) {
+    const float d = glm::length(nearest);
+    return d < kLampFixture || (d < kLampBeside && glm::dot(nearest, along) <= 0.5f * d);
+}
 
 // The casters' push constants (shaders/lamp_shadow.hlsl). The solid
 // pipeline reads the first 64 bytes alone.

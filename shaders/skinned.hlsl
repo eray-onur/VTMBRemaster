@@ -23,7 +23,8 @@ struct PushConstants {
     uint lights_block; // Element of the local lights (kLocalLights x 4 float4; local_light in color.hlsli),
                        // then the dynamic lights (4 x 4 float4, model space; dynamic_model_light), then
                        // the eye in model space (1), the wetness (1), the conversation
-                       // face (4; kFaceRow) and the lamps' shadows (17; kLampRow); 0: none.
+                       // face (4; kFaceRow), the lamps' shadows (17; kLampRow) and the
+                       // body's own (12; kSelfRow); 0: none.
     float4 overlay;    // kOverlay: with a 1, the colour drawn, whatever the material; with a 0, the
                        // material's own lit colour times it. In the plain passes of the one the
                        // player talks to (the eye row's fourth float over 0): x a lens, w where
@@ -110,9 +111,24 @@ static const uint kLampRow = kFaceRow + 4;
 // pixel (lamp_keeps): set by the pixel shader before it lights the pixel;
 // all of it in the vertex shader.
 static float4 g_lamp_keep = float4(1.0, 1.0, 1.0, 1.0);
-// What is left of local light `light` after both.
+// OpenBL's: characters shade themselves (docs/RENDERING.md#characters-shade-themselves;
+// render/self_shadow.hpp has the same arithmetic under the same names). For
+// each of the character's shadow lights four rows: a point's clip x, y and w
+// in that light's view from model space, then (how much of the light a
+// wholly shadowed pixel loses, 0 for none; which of the local lights it is;
+// 0; the map's texels a side). The first's third float over a half: the
+// body is drawn in the grey of what its lights keep, for looking at.
+static const uint kSelfRow = kLampRow + 17;
+// How much of each local light the body's own depth maps let through to
+// the pixel (self_keeps): set by the pixel shader before it lights the
+// pixel; all of it in the vertex shader.
+static float4 g_self_keep = float4(1.0, 1.0, 1.0, 1.0);
+// How far the conversation face's own map stands in for those at the
+// pixel, 0 to 1 (face_shadow): the head keeps the finer map's shadow alone.
+static float g_face_takes = 0.0;
+// What is left of local light `light` after all three.
 float light_keep(uint light) {
-    return face_keep(light) * g_lamp_keep[light];
+    return face_keep(light) * g_lamp_keep[light] * g_self_keep[light];
 }
 
 struct VSInput {
@@ -138,6 +154,8 @@ struct VSOutput {
     [[vk::location(6)]] float4 model_tangent : TANGENT;
     [[vk::location(7)]] float3 model_position : TEXCOORD4; // Skinned; for bump-mapped materials.
     [[vk::location(8)]] float2 detail_uv : TEXCOORD5;
+    // How far the vertex's normal faces each of the local lights: local_light's max(n.l, 0).
+    [[vk::location(9)]] float4 facing : TEXCOORD6;
 };
 
 // The ambient cube's light for a unit model-space normal. The cube lies
@@ -176,6 +194,19 @@ float3 model_light(float3 position, float3 n, bool eased) {
         }
     }
     return light;
+}
+
+// How far a unit normal at a model-space point faces one of the local
+// lights (its first two rows): local_light's max(n.l, 0).
+float local_facing(float4 r0, float4 r1, float3 position, float3 n) {
+    if (r1.w < 0.5) {
+        return 0.0;
+    }
+    if (r1.w < 1.5) {
+        return max(dot(n, r0.xyz), 0.0);
+    }
+    const float3 to_light = r0.xyz - position;
+    return max(dot(n, to_light) / max(length(to_light), 1e-3), 0.0);
 }
 
 // OpenBL's skin and eyes (docs/RENDERING.md#skin-and-eyes).
@@ -223,6 +254,37 @@ float3 local_radiance(float4 r0, float4 r1, float4 r2, float4 r3, float3 positio
         scale *= pow(saturate(dot(r3.xyz, -to_light) + r3.w), r2.w);
     }
     return r1.rgb * scale;
+}
+
+// model_light at a pixel of a material without a normal map under OpenBL's
+// Model Lighting (docs/RENDERING.md#model-lighting): the ambient cube and
+// the dynamic lights by the pixel's normal, and each local light as it is
+// at the pixel's place (its distance, its range, its cone, what is kept of
+// it) by how far the vertices' normals face it (`facing`, VSOutput's), as
+// the original's models take it. By the pixel's own normal a light's edge on
+// a body of few vertices is a hard line that follows its triangles, where
+// the vertices' blend is the soft shade these models were built for.
+float3 model_light_faced(float3 position, float3 n, float4 facing) {
+    float3 light = cube_light(n);
+    if (pc.lights_block != 0) {
+        const uint b = pc.lights_block;
+        float3 to_light;
+        // (Written out: glslang has lost calls made in an [unroll] loop.)
+        light += local_radiance(shader_data[b], shader_data[b + 1], shader_data[b + 2], shader_data[b + 3], position,
+                                true, to_light) * (facing.x * light_keep(0));
+        light += local_radiance(shader_data[b + 4], shader_data[b + 5], shader_data[b + 6], shader_data[b + 7],
+                                position, true, to_light) * (facing.y * light_keep(1));
+        light += local_radiance(shader_data[b + 8], shader_data[b + 9], shader_data[b + 10], shader_data[b + 11],
+                                position, true, to_light) * (facing.z * light_keep(2));
+        light += local_radiance(shader_data[b + 12], shader_data[b + 13], shader_data[b + 14], shader_data[b + 15],
+                                position, true, to_light) * (facing.w * light_keep(3));
+        const uint dl = b + kDynamicRow;
+        [unroll] for (uint d = 0; d < 4; ++d) {
+            light += dynamic_model_light(shader_data[dl + d * 4], shader_data[dl + d * 4 + 1],
+                                         shader_data[dl + d * 4 + 2], shader_data[dl + d * 4 + 3], position, n, true);
+        }
+    }
+    return light;
 }
 
 // How much a base colour (gamma) looks like skin, 0 to 1: its chroma in
@@ -561,6 +623,15 @@ VSOutput vs_main(VSInput input) {
     if (pc.flags & kTeeth) {
         output.light *= teeth_light(normalize(normal));
     }
+    output.facing = float4(0.0, 0.0, 0.0, 0.0);
+    if (pc.lights_block != 0) {
+        const uint b = pc.lights_block;
+        const float3 n = normalize(normal);
+        output.facing = float4(local_facing(shader_data[b], shader_data[b + 1], position, n),
+                               local_facing(shader_data[b + 4], shader_data[b + 5], position, n),
+                               local_facing(shader_data[b + 8], shader_data[b + 9], position, n),
+                               local_facing(shader_data[b + 12], shader_data[b + 13], position, n));
+    }
     return output;
 }
 
@@ -571,6 +642,12 @@ VSOutput vs_main(VSInput input) {
 [[vk::binding(4, 0)]] Texture2D envmap_mask; // Raw values.
 [[vk::binding(5, 0)]] Texture2D bumpmap;     // Tangent-space normal map, raw values.
 [[vk::binding(6, 0)]] Texture2D detail;      // Raw values (or, for an eye, the face's map).
+// (7 to 10: the casting lamps' depth maps, lamp_receive.hlsli.) The
+// character's own shadow lights' depth maps (encode_shadow_depth); white
+// for one that does not shade itself.
+[[vk::binding(11, 0)]] Texture2D self_map0;
+[[vk::binding(12, 0)]] Texture2D self_map1;
+[[vk::binding(13, 0)]] Texture2D self_map2;
 
 #include "lamp_receive.hlsli"
 
@@ -605,6 +682,7 @@ void lamp_keeps(float3 position, float3 normal, float3 face) {
 
 // OpenBL's conversation face (docs/RENDERING.md#the-conversation-face), the
 // numbers as render/face_shadow.hpp's.
+static const float kFaceShade = 0.85;  // The most of the key light a shadowed pixel loses (the face's row holds what it loses now).
 static const float kFaceOffset = 0.15; // The point looked up lies this far off the surface along its normal.
 static const float kFaceBias = 0.08;   // What is this much nearer the light than the surface's own plane shades it.
 static const int kFaceTent = 3;        // The answers are weighed by a tent 2 x this many texels wide.
@@ -655,6 +733,8 @@ float face_shadow(float3 position, float3 normal, bool eye) {
     // (Nothing at the map's rim: the sampler repeats.)
     const float2 from_edge = min(uv, 1.0 - uv);
     const float inside = saturate(min(from_edge.x, from_edge.y) * 12.0 - 0.3);
+    // Where this map holds the head, the body's own coarser maps give way to it.
+    g_face_takes = depth > 1.0 ? inside * saturate(info.x / kFaceShade) : 0.0;
     if (facing * inside <= 0.0 || depth <= 1.0) {
         return 0.0;
     }
@@ -683,6 +763,113 @@ float face_shadow(float3 position, float3 normal, bool eye) {
         }
     }
     return sum / float(kFaceTent * kFaceTent) * facing * inside;
+}
+
+// OpenBL's: characters shade themselves (docs/RENDERING.md#characters-shade-themselves),
+// the numbers as render/self_shadow.hpp's.
+static const float kSelfOffset = 0.2; // The point looked up lies this far off the surface along its normal.
+static const float kSelfBias = 0.25;   // What is this much nearer the light than the surface's own plane shades it.
+static const int kSelfTent = 2;       // The answers are weighed by a tent 2 x this many texels wide.
+static const float kSelfSlope = 2.5;  // The most the surface's own depth is taken to change from a texel to the next.
+static const float2 kSelfFacing = float2(0.1, 0.5); // The cosine to the light: no shadow under, all of it from.
+
+// A point of the body in one of its shadow lights' depth maps: where (in
+// texels, less a half), how deep from the light, how the surface's own
+// depth changes from a texel to the next, and how much of that light the
+// point loses if all of its way is shut (0: none, and the map is not asked).
+struct SelfPoint {
+    float2 st;
+    float2 slope;
+    float depth;
+    float texels;
+    float takes;
+    uint light; // Which of the local lights it is.
+};
+
+// The point for map `map`. It takes the screen's derivatives, so it is
+// worked out before anything is cut out; the map itself is asked after.
+// The point is looked up a little off its surface, and a surface turned
+// from the light has none of it to lose.
+SelfPoint self_none() {
+    SelfPoint p;
+    p.st = float2(0.0, 0.0);
+    p.slope = float2(0.0, 0.0);
+    p.depth = 0.0;
+    p.texels = 1.0;
+    p.takes = 0.0;
+    p.light = 0;
+    return p;
+}
+SelfPoint self_point(uint map, float3 position, float3 normal) {
+    SelfPoint p = self_none();
+    const uint b = pc.lights_block + kSelfRow + map * 4;
+    const float4 info = shader_data[b + 3];
+    if (info.x <= 0.0) {
+        return p;
+    }
+    p.light = (uint)info.y;
+    p.texels = info.w;
+    const uint row = pc.lights_block + p.light * 4;
+    const float3 n = direction_of(normal);
+    const float3 to_light = shader_data[row + 1].w < 1.5 ? normalize(shader_data[row].xyz)
+                                                         : normalize(shader_data[row].xyz - position);
+    const float4 q = float4(position + n * kSelfOffset, 1.0);
+    const float depth = dot(shader_data[b + 2], q);
+    const float2 uv = float2(dot(shader_data[b], q), dot(shader_data[b + 1], q)) / max(depth, 1.0) * 0.5 + 0.5;
+    const float2 uv_x = ddx(uv), uv_y = ddy(uv);
+    const float depth_x = ddx(depth), depth_y = ddy(depth);
+    const float facing = smoothstep(kSelfFacing.x, kSelfFacing.y, dot(n, to_light));
+    // (Nothing at the map's rim: the sampler repeats.)
+    const float2 from_edge = min(uv, 1.0 - uv);
+    const float inside = saturate(min(from_edge.x, from_edge.y) * 12.0 - 0.3);
+    if (facing * inside <= 0.0 || depth <= 1.0) {
+        return p;
+    }
+    // The surface's own depth a texel on, across and down the map.
+    const float det = uv_x.x * uv_y.y - uv_x.y * uv_y.x;
+    if (abs(det) > 1e-12) {
+        p.slope = float2(uv_y.y * depth_x - uv_x.y * depth_y, uv_x.x * depth_y - uv_y.x * depth_x) / (det * p.texels);
+        p.slope = clamp(p.slope, -kSelfSlope, kSelfSlope);
+    }
+    p.st = uv * p.texels - 0.5;
+    p.depth = depth;
+    p.takes = info.x * facing * inside;
+    return p;
+}
+
+// How much of the light's way to the point `map` shuts, 0 to 1: each texel
+// round the point is asked whether it holds something nearer the light
+// than the surface's own plane there, and the answers are weighed by a
+// tent, which leaves no steps as the body moves over the texels.
+float self_shut(Texture2D map, SelfPoint p) {
+    const float2 first = floor(p.st);
+    const float2 f = p.st - first;
+    float sum = 0.0;
+    [unroll] for (int j = 1 - kSelfTent; j < kSelfTent; j += 2) {
+        [unroll] for (int i = 1 - kSelfTent; i < kSelfTent; i += 2) {
+            // The texels (i, j) to (i + 1, j + 1) from the point's own, in Gather's order.
+            const float2 o = float2(i, j) - f;
+            const float2 uv = (first + float2(i, j) + 1.0) / p.texels;
+            const float4 d = decode_shadow_depth(map.GatherRed(texture_sampler, uv), map.GatherGreen(texture_sampler, uv),
+                                                 map.GatherBlue(texture_sampler, uv));
+            const float2 wx = max(1.0 - abs(float2(o.x, o.x + 1.0)) / kSelfTent, 0.0);
+            const float2 wy = max(1.0 - abs(float2(o.y, o.y + 1.0)) / kSelfTent, 0.0);
+            const float4 own = p.depth - kSelfBias + float4(dot(p.slope, o + float2(0.0, 1.0)), dot(p.slope, o + 1.0),
+                                                            dot(p.slope, o + float2(1.0, 0.0)), dot(p.slope, o));
+            sum += dot(step(d, own), float4(wx.x * wy.y, wx.y * wy.y, wx.y * wy.x, wx.x * wy.x));
+        }
+    }
+    return sum / float(kSelfTent * kSelfTent);
+}
+
+// What a point's own shadow leaves of its light, into g_self_keep.
+void self_keep(Texture2D map, SelfPoint p) {
+    const float takes = p.takes * (1.0 - g_face_takes);
+    if (takes > 0.0) {
+        const float4 which = float4(p.light == 0 ? 1.0 : 0.0, p.light == 1 ? 1.0 : 0.0, p.light == 2 ? 1.0 : 0.0,
+                                    p.light == 3 ? 1.0 : 0.0);
+        g_self_keep *= 1.0 - which * (takes * self_shut(map, p));
+    }
 }
 
 // How much of an eye's light the upper lid leaves `height` up the eyeball
@@ -732,6 +919,16 @@ float4 ps_colour(VSOutput input) {
             g_face_slot = (uint)info.y;
             g_face_cut = info.x * face_shadow(input.model_position, input.model_normal, pc.overlay.w > 1.5);
         }
+    }
+    // OpenBL's: the body's own shadows from its lights. The points here,
+    // before anything is cut out; the maps are asked once the pixel is
+    // known to be drawn.
+    const bool self_pass = face_pass && (pc.flags & kPixelLight) != 0;
+    SelfPoint self0 = self_none(), self1 = self_none(), self2 = self_none();
+    if (self_pass) {
+        self0 = self_point(0, input.model_position, input.model_normal);
+        self1 = self_point(1, input.model_position, input.model_normal);
+        self2 = self_point(2, input.model_position, input.model_normal);
     }
     if (pc.flags & kBurn) {
         const float4 burn = detail.Sample(texture_sampler, input.uv);
@@ -829,9 +1026,21 @@ float4 ps_colour(VSOutput input) {
         // OpenBL's lamp shadows: what stands between the lamps and the body.
         lamp_keeps(input.model_position, input.model_normal, lamp_face);
     }
+    if (self_pass) {
+        // And what of the body itself stands between each of its lights and the pixel.
+        self_keep(self_map0, self0);
+        self_keep(self_map1, self1);
+        self_keep(self_map2, self2);
+        if (shader_data[pc.lights_block + kSelfRow + 3].z > 0.5) {
+            const float kept = min(min(g_self_keep.x, g_self_keep.y), min(g_self_keep.z, g_self_keep.w));
+            return float4(kept, kept, kept, 1.0) * float4(0.5, 0.5, 0.5, 1.0);
+        }
+    }
     if (pc.flags & (kBump | kPixelLight)) {
         const float3 lit_normal = (pc.flags & kBump) ? bumped : direction_of(input.model_normal);
-        light = model_light(input.model_position, lit_normal, (pc.flags & kPixelLight) != 0);
+        // (A normal map's light is the original's, by the pixel's normal throughout.)
+        light = (pc.flags & kBump) ? model_light(input.model_position, lit_normal, (pc.flags & kPixelLight) != 0)
+                                   : model_light_faced(input.model_position, lit_normal, input.facing);
         if (pc.flags & kTeeth) {
             light *= teeth_light(lit_normal);
         }

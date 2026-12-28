@@ -9,9 +9,11 @@
 #include "openbl/formats/mdl.hpp"
 #include "openbl/formats/path.hpp"
 #include "openbl/formats/vtx.hpp"
+#include "openbl/render/lamp_caster.hpp"
 #include "openbl/render/lamp_shadows.hpp"
 #include "openbl/render/mesh_util.hpp"
 #include "openbl/render/prop_lighting.hpp"
+#include "openbl/render/sky_repair.hpp"
 
 #include "half.hpp"
 #include "model_materials.hpp"
@@ -475,6 +477,9 @@ bool PropRenderer::add_instance(const formats::BspFile& bsp, const PropLighting&
     inst.path = path;
     inst.pose = pose;
     inst.skybox = sky_area_ && bsp.leafs[bsp.leaf_at(origin)].area == *sky_area_;
+    if (inst.skybox) {
+        repair_sky_layers(*model);
+    }
     inst.skin = skin < model->skins.size() ? skin : 0;
     const glm::mat4 m = prop_transform(origin, angles);
     std::memcpy(inst.transform.data(), glm::value_ptr(m), sizeof(inst.transform));
@@ -589,6 +594,38 @@ void PropRenderer::trace_light(Instance& inst, const PropLighting& lighting) con
 }
 
 PropRenderer::~PropRenderer() = default;
+
+void PropRenderer::repair_sky_layers(const Model& model) {
+    for (const std::vector<Mesh>& skin : model.skins) {
+        for (const Mesh& mesh : skin) {
+            if (mesh.sky_asked) {
+                continue;
+            }
+            mesh.sky_asked = true;
+            const RenderMaterial& m = *mesh.material;
+            if (!sky_layer(m.unlit, m.translucent || m.additive, m.alpha_test,
+                           !m.base_frames.empty() || m.multiply_layers || m.camera_feed)) {
+                continue;
+            }
+            const rhi::Texture* repaired = materials_.repaired_base(m.name);
+            if (!repaired) {
+                continue;
+            }
+            const rhi::Texture* textures[] = {repaired,
+                                              m.base2 == m.base ? repaired : m.base2,
+                                              m.envmap ? m.envmap : materials_.black_cube(),
+                                              m.envmap_mask ? m.envmap_mask : materials_.white(),
+                                              m.bumpmap ? m.bumpmap : materials_.white(),
+                                              m.detail ? m.detail : materials_.white()};
+            mesh.sky_group = material_group(textures);
+            ++stats_.sky_layers;
+            if (std::find(stats_.sky_layer_materials.begin(), stats_.sky_layer_materials.end(), m.name) ==
+                stats_.sky_layer_materials.end()) {
+                stats_.sky_layer_materials.push_back(m.name);
+            }
+        }
+    }
+}
 
 std::unique_ptr<rhi::BindGroup> PropRenderer::material_group(std::span<const rhi::Texture* const> textures) const {
     std::array<const rhi::Texture*, 6 + kLampMaps> all{};
@@ -1235,6 +1272,9 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
             const rhi::BindGroup* group = mesh.frame_bind_groups.empty()
                                               ? mesh.bind_group.get()
                                               : mesh.frame_bind_groups[m.base_frame % mesh.frame_bind_groups.size()].get();
+            if (settings.skybox && settings.sky_layers && mesh.sky_group) {
+                group = mesh.sky_group.get();
+            }
             if (m.envmap && settings.envmaps && block != UINT32_MAX) {
                 pc.flags |= kEnvmap | (static_cast<std::uint32_t>(m.envmap_mask_mode) << kEnvmapMaskShift);
                 if (m.envmap_nearest && inst.cubemap && inst.cubemap != m.envmap) {
@@ -1843,13 +1883,15 @@ std::vector<ShadowReceiverProp> PropRenderer::shadow_receivers() const {
 void PropRenderer::draw_shadow_casters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                                        const formats::Vec3& origin, float reach, LampShadows& shadows, bool cutouts,
                                        const std::vector<MaterialParams>* params) const {
-    constexpr float kFixture = 16.0f; // A prop this near the lamp is taken as its fixture.
     const glm::mat4 vp = glm::make_mat4(view_projection.data());
     const rhi::Buffer* bound = nullptr;
-    // Whether a prop whose box is that near the lamp is its fixture: one
-    // with a vertex that near. (By its box alone a tree beside a street
-    // lamp, or a long rail that passes one, was a fixture and cast nothing.)
-    // A static prop's answer is kept, by the prop and the lamp's place.
+    // Whether a prop whose box is near the lamp is the lamp's own
+    // (lamps_own), by its surface: a post's vertices lie far apart, and its
+    // lamp between them. (By its box, a tree beside a street lamp or a long
+    // rail that passes one was a fixture and cast nothing.) A static prop's
+    // answer is kept, by the prop and the lamp's place.
+    glm::vec3 along(vp[0][3], vp[1][3], vp[2][3]); // The way the lamp's map looks.
+    along = glm::normalize(along);
     const auto fixture = [&](const Instance& inst) {
         std::uint64_t key = 0;
         if (inst.entity < 0) {
@@ -1862,28 +1904,33 @@ void PropRenderer::draw_shadow_casters(rhi::CommandList& cmd, const std::array<f
                 return it->second;
             }
         }
-        bool near_lamp = inst.model->positions.empty(); // Unknown: as its box says.
-        if (!near_lamp) {
+        const auto& corners = inst.model->triangle_indices;
+        bool own = corners.empty(); // Unknown: as its box says.
+        if (!own) {
             glm::mat4 model = glm::make_mat4(inst.transform.data());
             if (inst.rigid_pose) {
                 model = model * glm::make_mat4(inst.rigid_pose->data());
             }
-            // The lamp in the model's space, and the model's scale.
             const glm::vec3 lamp = glm::vec3(glm::inverse(model) * glm::vec4(origin[0], origin[1], origin[2], 1.0f));
-            const float scale = std::max(glm::length(glm::vec3(model[0])), 1e-6f);
-            const float limit = (kFixture / scale) * (kFixture / scale);
-            for (const formats::Vec3& p : inst.model->positions) {
-                const glm::vec3 d = glm::vec3(p[0], p[1], p[2]) - lamp;
-                if (glm::dot(d, d) < limit) {
-                    near_lamp = true;
-                    break;
+            const auto corner = [&](std::size_t k) {
+                const formats::Vec3& p = inst.model->positions[corners[k]];
+                return glm::vec3(p[0], p[1], p[2]);
+            };
+            float best = 1e30f;
+            glm::vec3 nearest(0.0f);
+            for (std::size_t k = 0; k + 2 < corners.size(); k += 3) {
+                const glm::vec3 to = to_triangle(lamp, corner(k), corner(k + 1), corner(k + 2));
+                if (const float d = glm::dot(to, to); d < best) {
+                    best = d;
+                    nearest = to;
                 }
             }
+            own = lamps_own(glm::mat3(model) * nearest, along);
         }
         if (inst.entity < 0) {
-            fixture_cache_.emplace(key, near_lamp);
+            fixture_cache_.emplace(key, own);
         }
-        return near_lamp;
+        return own;
     };
     // The alpha-tested meshes met on the way, drawn after the solid ones.
     struct CutOut {
@@ -1903,7 +1950,7 @@ void PropRenderer::draw_shadow_casters(rhi::CommandList& cmd, const std::array<f
             const float d = std::max({inst.mins[k] - origin[k], 0.0f, origin[k] - inst.maxs[k]});
             d2 += d * d;
         }
-        if (d2 > reach * reach || (d2 < kFixture * kFixture && fixture(inst))) {
+        if (d2 > reach * reach || (d2 < kLampBeside * kLampBeside && fixture(inst))) {
             continue;
         }
         ++shadows.drawn().props;

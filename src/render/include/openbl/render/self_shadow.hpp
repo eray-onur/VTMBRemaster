@@ -1,0 +1,120 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+
+#include <glm/common.hpp>
+#include <glm/mat4x4.hpp>
+#include <glm/vec2.hpp>
+
+namespace openbl::render {
+
+// OpenBL's: characters shade themselves (docs/RENDERING.md#characters-shade-themselves);
+// the original has none of it. A character is lit by the ambient cube and
+// its local lights with nothing in their way, so an arm held before the
+// chest is lit as the chest behind it, and a neck as the chin over it. Each
+// light a character casts a shadow from already has a depth map of the
+// character as that light sees it (docs/RENDERING.md#character-shadows);
+// with Model Lighting on, the character's own draw asks those maps, and
+// what lies behind something in one loses a part of that one light, softly.
+// The ambient cube and the other lights are not touched. Header-only, for
+// the tests; shaders/skinned.hlsl has the shader's side under the same names.
+
+// A character's shadow lights (CharacterRenderer::kShadowLights): a map each.
+inline constexpr std::size_t kSelfMaps = 3;
+// A light shades the body by its share of all the light at the character
+// (the lighting's two lights and the ambient cube's mean), as the
+// conversation face's key light does, and not by how bright it is, as the
+// shadow on the floor goes: none under the first share, whole from the
+// second, and then a wholly shadowed pixel loses kSelfShade of that light.
+// So in a room of even light nobody shades themselves, as there.
+inline constexpr float kSelfShareStart = 0.12f;
+inline constexpr float kSelfShareFull = 0.35f;
+inline constexpr float kSelfShade = 0.8f;
+inline float self_strength(float share) {
+    const float t = std::clamp((share - kSelfShareStart) / (kSelfShareFull - kSelfShareStart), 0.0f, 1.0f);
+    return kSelfShade * t * t * (3.0f - 2.0f * t);
+}
+// And by how far the body is from the eye: whole to kSelfNear, none from
+// kSelfFar, where a limb's shadow is a few pixels of a body a fifth of the
+// picture tall; a map is drawn for the body's own sake only within that.
+// The distances are a view's that is 60 degrees tall: a view zoomed in
+// (self_zoom over 1, from its projection's y scale) reaches as much
+// further, a wider one less far.
+inline constexpr float kSelfNear = 300.0f;
+inline constexpr float kSelfFar = 500.0f;
+inline constexpr float kSelfZoomOne = 1.7320508f; // The y scale of a projection 60 degrees tall.
+inline float self_zoom(float projection_y) {
+    return std::max(std::abs(projection_y), 0.01f) / kSelfZoomOne;
+}
+inline float self_reach(float distance, float zoom = 1.0f) {
+    const float t = std::clamp((kSelfFar - distance / zoom) / (kSelfFar - kSelfNear), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+// The lookup (the shader's): the point looked up lies kSelfOffset off the
+// surface along its normal; what is nearer the light than the surface's own
+// plane by kSelfBias shades it (a texel of the map is about three eighths of
+// a unit, and a limb's roundness within the filter must not shade itself);
+// the answers are weighed by a tent 2 x kSelfTent texels wide; the surface's
+// own depth is taken to change by kSelfSlope a texel at most; a surface
+// takes none of the shadow where the cosine to the light is under the first
+// of kSelfFacing and all of it from the second.
+inline constexpr float kSelfOffset = 0.2f;
+inline constexpr float kSelfBias = 0.25f;
+inline constexpr int kSelfTent = 2;
+inline constexpr float kSelfSlope = 2.5f;
+inline constexpr float kSelfFacing[2] = {0.1f, 0.5f};
+
+// The shader's rows for one map: a point's clip x, y and w in the light's
+// view from the model's space, then (how much of the light a wholly shadowed
+// pixel loses, 0 for none; which of the local lights it is; 0; the map's
+// texels a side).
+inline constexpr std::size_t kSelfRowFloats = 16;
+inline constexpr std::size_t kSelfFloats = kSelfMaps * kSelfRowFloats;
+inline std::array<float, kSelfRowFloats> self_rows(const glm::mat4& to_light, float strength, int light,
+                                                   std::uint32_t texels) {
+    std::array<float, kSelfRowFloats> rows{};
+    for (int k = 0; k < 4; ++k) {
+        rows[static_cast<std::size_t>(k)] = to_light[k][0];
+        rows[4 + static_cast<std::size_t>(k)] = to_light[k][1];
+        rows[8 + static_cast<std::size_t>(k)] = to_light[k][3];
+    }
+    rows[12] = strength;
+    rows[13] = static_cast<float>(light);
+    rows[15] = static_cast<float>(texels);
+    return rows;
+}
+
+// A tent's weight for the texel `texel` texels from the point.
+inline float self_tent(float texel) {
+    return std::max(1.0f - std::abs(texel) / static_cast<float>(kSelfTent), 0.0f);
+}
+
+// How much of the light's way to a point the map shuts, 0 to 1, as the
+// shader works it out: `at` the point in the map's texels (a texel's middle
+// at a whole number and a half), `depth` its depth from the light, `slope`
+// the change of the surface's own depth from a texel to the next across and
+// down; `map(x, y)` a texel's depth.
+template <typename Map>
+float self_shadow_share(const Map& map, const glm::vec2& at, float depth, glm::vec2 slope) {
+    slope = glm::clamp(slope, glm::vec2(-kSelfSlope), glm::vec2(kSelfSlope));
+    const glm::vec2 st = at - 0.5f;
+    const glm::vec2 first = glm::floor(st);
+    const glm::vec2 f = st - first;
+    float sum = 0.0f;
+    for (int j = 1 - kSelfTent; j <= kSelfTent; ++j) {
+        for (int i = 1 - kSelfTent; i <= kSelfTent; ++i) {
+            const glm::vec2 o = glm::vec2(static_cast<float>(i), static_cast<float>(j)) - f;
+            const float own = depth - kSelfBias + slope.x * o.x + slope.y * o.y;
+            if (map(static_cast<int>(first.x) + i, static_cast<int>(first.y) + j) <= own) {
+                sum += self_tent(o.x) * self_tent(o.y);
+            }
+        }
+    }
+    return sum / static_cast<float>(kSelfTent * kSelfTent);
+}
+
+} // namespace openbl::render

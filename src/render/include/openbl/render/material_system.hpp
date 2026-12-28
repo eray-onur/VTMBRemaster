@@ -216,6 +216,25 @@ public:
         std::vector<float> rgb;
     };
     std::optional<Pixels> base_pixels(std::string_view name) const;
+    // OpenBL's (render/sky_repair.hpp's flat_repair; docs/RENDERING.md#the-sky):
+    // a material's $basetexture with its block compression's squares smoothed
+    // out, for a see-through layer stretched over the sky. Half floats, the
+    // colours as stored (0 to 1) and the alpha as stored, mipped by halving.
+    // Null if the picture is not block-compressed, has frames, cannot be
+    // read, is not one the repair keeps (render::flat_kept: fine lights on
+    // black) or has nothing to repair (render::flat_worth: one even colour);
+    // made once a texture. `name` as material() takes it.
+    const rhi::Texture* repaired_base(std::string_view name);
+    // What repaired_base has made so far.
+    struct RepairedStats {
+        std::size_t pictures = 0;
+        std::size_t left = 0;   // Repaired and left as stored (render::flat_kept, flat_worth).
+        std::size_t bytes = 0;  // Of the textures made, mips included.
+        double seconds = 0.0;
+        float mean_move = 0.0f; // A channel's, in levels of 255, over all of them.
+        float max_move = 0.0f;
+    };
+    const RepairedStats& repaired_stats() const { return repaired_stats_; }
     // OpenBL's own material, made here rather than read from the game
     // (lasting blood's pools, docs/RENDERING.md#lasting-blood): kept under
     // `name` (as material() takes it), its base texture `width` x `height`
@@ -308,6 +327,9 @@ private:
     // The textures loaded that have an alpha channel (VTF flags ONEBITALPHA
     // or EIGHTBITALPHA: Source's ITexture::IsTranslucent).
     std::unordered_map<std::string, bool> texture_alpha_;
+    RepairedStats repaired_stats_;
+    double repaired_moved_ = 0.0;    // The sum of every channel's move, and how many channels.
+    double repaired_channels_ = 0.0;
     std::unordered_map<std::string, std::vector<const rhi::Texture*>> frames_;
     std::unordered_map<std::string, RenderMaterial> materials_;
     std::vector<Dynamic> dynamic_;

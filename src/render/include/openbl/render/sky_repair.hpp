@@ -180,31 +180,31 @@ inline void sky_bordered(const float* face, std::size_t n, std::size_t pad, floa
     }
 }
 
-// The mean of the (2 pad + 1)^2 texels round each texel of a face, from its
-// bordered picture, kept within `reach` of `was`. `rows` holds
-// (n + 2 pad) * n values and `sum` n.
-inline void sky_means(const float* OPENBL_SKY_APART bordered, std::size_t n, std::size_t pad, float reach,
-                      const float* OPENBL_SKY_APART was, float* OPENBL_SKY_APART out, float* OPENBL_SKY_APART rows,
-                      float* OPENBL_SKY_APART sum) {
-    const std::size_t whole = n + 2 * pad, span = 2 * pad + 1;
+// The mean of the (2 pad + 1)^2 texels round each texel of a picture `w`
+// texels wide and `h` high, from its bordered picture, kept within `reach`
+// of `was`. `rows` holds (h + 2 pad) * w values and `sum` w.
+inline void sky_means(const float* OPENBL_SKY_APART bordered, std::size_t w, std::size_t h, std::size_t pad,
+                      float reach, const float* OPENBL_SKY_APART was, float* OPENBL_SKY_APART out,
+                      float* OPENBL_SKY_APART rows, float* OPENBL_SKY_APART sum) {
+    const std::size_t wide = w + 2 * pad, high_rows = h + 2 * pad, span = 2 * pad + 1;
     // Along the rows, then down the columns.
-    for (std::size_t y = 0; y < whole; ++y) {
-        const float* from = bordered + y * whole;
-        float* row = rows + y * n;
-        std::copy_n(from, n, row);
+    for (std::size_t y = 0; y < high_rows; ++y) {
+        const float* from = bordered + y * wide;
+        float* row = rows + y * w;
+        std::copy_n(from, w, row);
         for (std::size_t k = 1; k < span; ++k) {
-            sky_add(row, from + k, n);
+            sky_add(row, from + k, w);
         }
     }
     const float scale = 1.0f / static_cast<float>(span * span);
-    for (std::size_t y = 0; y < n; ++y) {
-        std::copy_n(rows + y * n, n, sum);
+    for (std::size_t y = 0; y < h; ++y) {
+        std::copy_n(rows + y * w, w, sum);
         for (std::size_t k = 1; k < span; ++k) {
-            sky_add(sum, rows + (y + k) * n, n);
+            sky_add(sum, rows + (y + k) * w, w);
         }
-        const float* stored = was + y * n;
-        float* to = out + y * n;
-        for (std::size_t x = 0; x < n; ++x) {
+        const float* stored = was + y * w;
+        float* to = out + y * w;
+        for (std::size_t x = 0; x < w; ++x) {
             const float mean = sum[x] * scale;
             const float low = stored[x] - reach, high = stored[x] + reach;
             to[x] = mean < low ? low : mean > high ? high : mean;
@@ -212,6 +212,33 @@ inline void sky_means(const float* OPENBL_SKY_APART bordered, std::size_t n, std
     }
 }
 #undef OPENBL_SKY_APART
+
+// A flat picture that repeats, `w` by `h` texels, smoothed as a sky's face
+// is (sky_smooth): `passes` times over each texel becomes the mean of the
+// (2 radius + 1)^2 round it, those past an edge read from the far side, and
+// is kept within `reach` of what is `stored`.
+inline void flat_smooth(std::vector<float>& plane, const std::vector<float>& stored, std::size_t w, std::size_t h,
+                        int radius, int passes, float reach) {
+    const auto pad = static_cast<std::size_t>(radius);
+    const std::size_t wide = w + 2 * pad, high_rows = h + 2 * pad;
+    std::vector<float> bordered(wide * high_rows), rows(high_rows * w), sum(w);
+    // (A border no wider than the picture: one of fewer texels reads round it more than once.)
+    const auto wrapped = [](std::size_t at, std::size_t pad_, std::size_t size) {
+        return (at + size * (pad_ / size + 1) - pad_) % size;
+    };
+    for (int pass = 0; pass < passes; ++pass) {
+        for (std::size_t y = 0; y < high_rows; ++y) {
+            const float* from = plane.data() + wrapped(y, pad, h) * w;
+            float* to = bordered.data() + y * wide;
+            for (std::size_t x = 0; x < pad; ++x) {
+                to[x] = from[wrapped(x, pad, w)];
+                to[pad + w + x] = from[wrapped(pad + w + x, pad, w)];
+            }
+            std::copy_n(from, w, to + pad);
+        }
+        sky_means(bordered.data(), w, h, pad, reach, stored.data(), plane.data(), rows.data(), sum.data());
+    }
+}
 
 // `passes` times over: every texel of every face of each of the `planes`
 // becomes the mean of the (2 radius + 1)^2 texels round it, those past its
@@ -246,8 +273,8 @@ void sky_smooth(std::span<SkyPlanes* const> planes, std::span<const SkyPlanes* c
         });
         each(count, [&](std::size_t i) {
             const std::size_t f = i % 6;
-            sky_means(bordered[i].data(), n, pad, reach[f], (*stored[i / 6])[f].data(), (*planes[i / 6])[f].data(),
-                      rows[i].data(), sums[i].data());
+            sky_means(bordered[i].data(), n, n, pad, reach[f], (*stored[i / 6])[f].data(),
+                      (*planes[i / 6])[f].data(), rows[i].data(), sums[i].data());
         });
     }
 }
@@ -258,6 +285,7 @@ void sky_smooth(std::span<SkyPlanes* const> planes, std::span<const SkyPlanes* c
 struct SkyRepairStats {
     float mean_move = 0.0f;
     float max_move = 0.0f;
+    float light_move = 0.0f; // flat_repair: how far the picture's mean brightness went, in levels.
 };
 
 // Repairs the six pictures in place, as the top of this file says. False,
@@ -349,6 +377,147 @@ inline bool sky_repair(std::array<SkyPicture, 6>& faces, SkyRepairStats* stats =
             }
         },
         stats);
+}
+
+// ---- A cloud layer's picture ----
+
+// OpenBL's repair of a flat picture that repeats, as a sky's six are
+// repaired above (docs/RENDERING.md#the-sky): a cloud layer drawn over the
+// sky in a map's 3D skybox is stored the same way, as dark, and stretched as
+// far over the screen. `width` by `height` texels, rows from the top, three
+// floats a texel in levels of 255, encoded as stored.
+struct FlatPicture {
+    std::uint32_t width = 0, height = 0;
+    bool compressed = false; // Stored block-compressed (DXT).
+    std::vector<float> rgb;
+};
+
+// A layer is drawn from its repaired picture only if the repair left the
+// picture's mean brightness within this many levels (SkyRepairStats::light_move),
+// as it leaves every sky's and every cloud layer's. A picture of fine lights
+// on black (the lit city round the Ventrue tower) is not a slow shade: there
+// each light is spread into the black beside it, the whole comes out
+// brighter, and it is drawn as stored.
+inline constexpr float kFlatLightKept = 0.1f;
+constexpr bool flat_kept(float light_move) {
+    return light_move <= kFlatLightKept && light_move >= -kFlatLightKept;
+}
+// Nor is one drawn repaired that the repair hardly moved, a channel by under
+// this many levels on average (SkyRepairStats::mean_move): a picture of one
+// even colour whose shape is all in its alpha (the Ocean House lighthouse's
+// beam) has nothing to repair, and the stored one costs no memory more.
+inline constexpr float kFlatWorth = 0.05f;
+constexpr bool flat_worth(float mean_move) {
+    return mean_move >= kFlatWorth;
+}
+
+// Repairs the picture in place: every texel moves toward its neighbours by
+// the reaches at the top of this file, those past an edge being the texels
+// at the far side. False, and nothing done, for a picture under two texels
+// either way. `each` as sky_smooth's.
+template <class Each>
+bool flat_repair(FlatPicture& picture, Each&& each, SkyRepairStats* stats = nullptr) {
+    const std::size_t w = picture.width, h = picture.height, texels = w * h;
+    if (w < 2 || h < 2 || picture.rgb.size() != texels * 3) {
+        return false;
+    }
+    const float colour_reach = picture.compressed ? kSkyColourReach : kSkyWholeReach;
+    const float light_reach = picture.compressed ? kSkyLightReach : kSkyWholeReach;
+    std::array<std::vector<float>, 3> planes, stored; // Brightness; red and blue less it.
+    for (std::vector<float>& plane : planes) {
+        plane.resize(texels);
+    }
+    {
+        const float* c = picture.rgb.data();
+        for (std::size_t i = 0; i < texels; ++i, c += 3) {
+            const float y = kSkyLuma[0] * c[0] + kSkyLuma[1] * c[1] + kSkyLuma[2] * c[2];
+            planes[0][i] = y;
+            planes[1][i] = c[0] - y;
+            planes[2][i] = c[2] - y;
+        }
+    }
+    stored = planes;
+    each(std::size_t{3}, [&](std::size_t k) {
+        if (k == 0) {
+            detail::flat_smooth(planes[0], stored[0], w, h, kSkyLightRadius, kSkyLightPasses, light_reach);
+        } else {
+            detail::flat_smooth(planes[k], stored[k], w, h, kSkyColourRadius, kSkyColourPasses, colour_reach);
+        }
+    });
+    // No channel farther than the colour's reach, whatever the two moves add up to.
+    double sum = 0.0, light = 0.0;
+    float far_move = 0.0f;
+    float* out = picture.rgb.data();
+    for (std::size_t i = 0; i < texels; ++i, out += 3) {
+        const std::array<float, 3> c = sky_colour(planes[0][i], planes[1][i], planes[2][i]);
+        for (std::size_t k = 0; k < 3; ++k) {
+            const float to =
+                std::clamp(c[k], std::max(out[k] - colour_reach, 0.0f), std::min(out[k] + colour_reach, 255.0f));
+            const float move = std::abs(to - out[k]);
+            sum += move;
+            light += static_cast<double>(kSkyLuma[k] * (to - out[k]));
+            far_move = std::max(far_move, move);
+            out[k] = to;
+        }
+    }
+    if (stats) {
+        stats->mean_move = static_cast<float>(sum / static_cast<double>(texels * 3));
+        stats->max_move = far_move;
+        stats->light_move = static_cast<float>(light / static_cast<double>(texels));
+    }
+    return true;
+}
+
+// The same, one plane after another on the calling thread.
+inline bool flat_repair(FlatPicture& picture, SkyRepairStats* stats = nullptr) {
+    return flat_repair(
+        picture,
+        [](std::size_t count, const auto& body) {
+            for (std::size_t i = 0; i < count; ++i) {
+                body(i);
+            }
+        },
+        stats);
+}
+
+// Whether a material of a model in the 3D skybox is such a layer: unlit and
+// see-through or added to what is behind it, so the sky shows through it and
+// its own rounding shows on the sky; not a cut-out, whose texels are whole or
+// gone, and not one with frames, which would each need their own.
+constexpr bool sky_layer(bool unlit, bool see_through, bool cut_out, bool animated) {
+    return unlit && see_through && !cut_out && !animated;
+}
+
+// A picture's smaller mips, each texel the mean of the four under it: the
+// levels after the first, down to one texel, `channels` floats a texel.
+inline std::vector<std::vector<float>> flat_mips(std::span<const float> top, std::uint32_t width, std::uint32_t height,
+                                                 std::uint32_t channels) {
+    std::vector<std::vector<float>> levels;
+    std::uint32_t w = width, h = height;
+    std::span<const float> from = top;
+    while (w > 1 || h > 1) {
+        const std::uint32_t nw = std::max(w / 2, 1u), nh = std::max(h / 2, 1u);
+        std::vector<float> to(std::size_t{nw} * nh * channels);
+        for (std::uint32_t y = 0; y < nh; ++y) {
+            for (std::uint32_t x = 0; x < nw; ++x) {
+                for (std::uint32_t c = 0; c < channels; ++c) {
+                    float sum = 0.0f;
+                    for (std::uint32_t dy = 0; dy < 2; ++dy) {
+                        for (std::uint32_t dx = 0; dx < 2; ++dx) {
+                            const std::uint32_t sx = std::min(x * 2 + dx, w - 1), sy = std::min(y * 2 + dy, h - 1);
+                            sum += from[(std::size_t{sy} * w + sx) * channels + c];
+                        }
+                    }
+                    to[(std::size_t{y} * nw + x) * channels + c] = sum * 0.25f;
+                }
+            }
+        }
+        levels.push_back(std::move(to));
+        from = levels.back();
+        w = nw;
+        h = nh;
+    }
+    return levels;
 }
 
 // A face's picture for the cubic filter (shaders/sky.hlsl), which reads two
