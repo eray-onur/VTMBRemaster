@@ -10,12 +10,16 @@
 // (brainwipe), following the caster (possession). A hit's OnEnd schedule
 // follows when it ends by its time (the suicides after possession,
 // berserk and Bedlam; the ravens' disoriented end).
+//
+// The one the player has fed on stands dazed the same way with no power
+// behind it (let_go; docs/scripting/feeding.md#the-daze).
 
 #include "openbl/game/copy_props.hpp"
 #include "openbl/sim/discipline_targets.hpp"
 
 #include "openbl/sim/entity.hpp"
 
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -55,6 +59,21 @@ public:
                   const std::string& schedule, float time) {
         return start_chain(world, actions, combat, id, schedule, "ChangeSchedule", time);
     }
+    // The player has let go of `id`, which has blood left
+    // (CBaseCombatCharacter::FeedInterrupt, 0x1033a9e0): unless it hates
+    // them, SCHED_TROIKA_MESMERIZED from the end of the embrace on
+    // (`grappled`), dazed for 30 to 150 s or until it is hurt
+    // (docs/scripting/feeding.md#the-daze).
+    void let_go(const sim::World& world, const NpcCombat& combat, sim::EntityId id);
+    // Whether an NPC is still in the embrace: its schedule waits (NPCThink,
+    // 0x1026ca80, runs no AI on a grapple's victim).
+    void set_grappled(std::function<bool(sim::EntityId)> grappled) { grappled_ = std::move(grappled); }
+    // `id` has been hurt (COND_LIGHT_DAMAGE, any damage over 0, _HEAVY_ and
+    // _REPEATED_DAMAGE): a chain these interrupt ends at once.
+    void hurt(sim::World& world, NpcActions& actions, sim::EntityId id);
+    // Another schedule has been forced on `id` (ForceScheduleChange,
+    // 0x102ae750): the chain it was in is no more.
+    void replaced(sim::EntityId id);
     // To `time`: the chains' phases and ends, and the victims made oblivious
     // by them or by a knockback let go once that is over.
     void update(sim::World& world, NpcActions& actions, NpcCombat& combat, float time);
@@ -116,6 +135,7 @@ private:
         float lasts = -1;     // The loop's own length, from when it begins (the knockout's); under 0 none.
         float loop_until = -1; // When such a loop ends.
         bool knockout = false; // ONE_HIT_KILL while the chain is on (TASK_KNOCKOUT to TASK_UNKNOCKOUT).
+        bool wakes = false;   // Hurt, it is over (hurt()).
         bool burns = false;   // Pestilence's: burnt away and disarmed as the way in ends.
         float copy_fade = 0;  // Its creatures' fade before the way out (seconds; 0 none).
     };
@@ -126,6 +146,9 @@ private:
     void finish(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id, Victim& v, float time);
     void burn_and_drop(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id);
     std::map<sim::EntityId, Victim> victims_;
+    // Let go by the player, the embrace not over yet.
+    std::set<sim::EntityId> let_go_;
+    std::function<bool(sim::EntityId)> grappled_;
     std::set<sim::EntityId> possessed_;
     std::set<sim::EntityId> calm_;
     // Cut off from its squad by its hit (D_DISCONNECT_SQUAD), until the hit ends.

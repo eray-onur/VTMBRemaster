@@ -778,6 +778,44 @@ TEST_CASE("Reactions integration: noises heard, the alert level rising from a tu
     CHECK(reactions.alert_level(s.pedestrian) == 3);
 }
 
+TEST_CASE("Reactions integration: a noise heard while held or talked to is not acted on once that is over") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Scene s(*game);
+    sim::World& w = *s.w;
+    s.face(s.pedestrian);
+    sim::Entity* ped = w.entity(s.pedestrian);
+    game::NpcActions actions(s.gfs);
+    game::NpcCombat combat(s.gfs);
+    combat.reset(game::NavGraph::load(s.gfs, "sm_hub_1"));
+    game::NpcReactions reactions;
+    reactions.reset(combat.graph());
+    std::mt19937 rng(5);
+    float t = 0;
+    using State = game::NpcReactions::State;
+    ped->set_value("allow_alert_lookaround", "0");
+    ped->set_value("investigate_mode", "3"); // Any player's noise.
+    bool held = true;
+    reactions.set_skip([&](sim::EntityId id) { return held && id == s.pedestrian; });
+    footstep(w, *s.player);
+    run(s, actions, combat, reactions, t, 0.3f, rng);
+    const sim::Awareness* a = w.perception().awareness(s.pedestrian);
+    REQUIRE(a);
+    REQUIRE(a->heard_at >= 0); // It heard it.
+    CHECK(reactions.state(s.pedestrian) == State::None);
+    held = false;
+    run(s, actions, combat, reactions, t, 1.0f, rng);
+    CHECK(reactions.state(s.pedestrian) == State::None);
+    CHECK(reactions.alert_level(s.pedestrian) == 0);
+    // Free, the next one turns it.
+    footstep(w, *s.player);
+    run(s, actions, combat, reactions, t, 0.2f, rng);
+    CHECK(reactions.state(s.pedestrian) == State::Alert);
+}
+
 TEST_CASE("Reactions integration: a gunshot heard is heightened at once and run to; no_alert_state hears nothing") {
     auto game = test::game_dir();
     if (!game) {

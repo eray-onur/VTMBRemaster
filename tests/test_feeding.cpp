@@ -1,4 +1,5 @@
 #include "openbl/formats/keyvalues.hpp"
+#include "openbl/game/discipline_victims.hpp"
 #include "openbl/game/feed_animation.hpp"
 #include "openbl/game/payphone_call.hpp"
 #include "openbl/game/npc_combat.hpp"
@@ -7,6 +8,7 @@
 #include "openbl/game/session.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/feeding.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/triggers.hpp"
 #include "openbl/sim/world.hpp"
@@ -217,6 +219,127 @@ TEST_CASE("Seduction integration: SeductiveFeed's embrace, face to face, no acts
     CHECK_FALSE(feed.active());
     CHECK(feed.take_drained() == sim::kNoEntity);
     CHECK_FALSE(sim::dead(*w.character(victim)));
+}
+
+TEST_CASE("Feeding integration: the one let go of stands dazed for half a minute to two and a half, or until hurt") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    sim::Character& me = *player.character();
+    me.set("BloodPool", 1);
+    std::mt19937 rng(5);
+    player.teleport(w, {-953.0f, -2267.35f, -106.0f});
+    const sim::EntityId victim = w.find("pedestrian_male").front();
+    auto& npc = dynamic_cast<sim::Npc&>(*w.entity(victim));
+    sim::Character& them = *w.character(victim);
+    game::NpcActions actions(gfs);
+    game::FeedAnimation feed(actions);
+    game::NpcCombat combat(gfs);
+    game::DisciplineVictims victims;
+    victims.set_grappled([&](sim::EntityId id) { return feed.victim() == id; });
+    const std::string body = game::player_body_model(*w.rules(), me);
+    // What the program does each frame: those let go, then the chains.
+    const auto step = [&](float t) {
+        for (const sim::EntityId id : w.take_let_go()) {
+            victims.let_go(w, combat, id);
+        }
+        for (const sim::World::DamageEvent& d : w.take_damage_events()) {
+            victims.hurt(w, actions, d.victim);
+        }
+        victims.update(w, actions, combat, t);
+    };
+    const auto dazed = [&] {
+        const auto* playing = actions.playing(victim);
+        return playing && playing->activity == "ACT_DISPOSITION_MESMERIZED";
+    };
+    // A bite and a point of blood, then let go: held all through the
+    // release, in its stance only once that is over.
+    float t = 0.0f;
+    const auto feed_and_let_go = [&](bool seductive) {
+        const int blood = them.current("BloodPool");
+        REQUIRE(blood > 1);
+        if (seductive) {
+            REQUIRE(sim::seductive_feed(w, player, victim) == sim::FeedAttempt::Fed);
+        } else {
+            REQUIRE(sim::attempt_feed(w, player, victim, false, rng) == sim::FeedAttempt::Fed);
+        }
+        REQUIRE(feed.start(w, actions, player, body, victim, t, seductive));
+        bool early = false, unheld = false;
+        for (int i = 0; i < 600 && feed.active(); ++i) {
+            w.advance(0.05);
+            t += 0.05f;
+            if (player.feeding() != sim::kNoEntity && them.current("BloodPool") < blood) {
+                player.stop_feeding(w);
+                CHECK_FALSE(victims.held(victim)); // (The program asks the embrace till now.)
+            }
+            feed.update(w, actions, player.feeding() != sim::kNoEntity, t);
+            step(t);
+            early = early || (feed.active() && dazed());
+            unheld = unheld || (player.feeding() == sim::kNoEntity && !victims.held(victim));
+        }
+        CHECK_FALSE(feed.active());
+        CHECK_FALSE(early);
+        CHECK_FALSE(unheld);
+    };
+    feed_and_let_go(false);
+    CHECK(dazed());
+    CHECK(npc.oblivious());
+    const float began = t;
+    for (; t < began + 200.0f && victims.held(victim); t += 0.1f) {
+        step(t);
+    }
+    MESSAGE("dazed for " << t - began << " s");
+    CHECK(t - began > 29.9f);
+    CHECK(t - began < 150.3f);
+    // Nothing after it: back to its idle, no disoriented end.
+    CHECK_FALSE(npc.oblivious());
+    CHECK(actions.playing(victim) == nullptr);
+
+    // The seductive embrace ends the same way. A blow wakes it, one soaked
+    // to nothing does not.
+    feed_and_let_go(true);
+    CHECK(dazed());
+    w.hurt_npc(victim, 0.0f, 0, player.id());
+    step(t += 1.0f);
+    CHECK(victims.held(victim));
+    w.hurt_npc(victim, 1.0f, 0, player.id());
+    step(t += 1.0f);
+    CHECK_FALSE(victims.held(victim));
+    CHECK_FALSE(npc.oblivious());
+    CHECK_FALSE(dazed());
+
+    // A script's schedule in its place (ForceScheduleChange).
+    w.note_let_go(victim);
+    step(t += 1.0f);
+    REQUIRE(victims.held(victim));
+    victims.replaced(victim);
+    step(t += 1.0f);
+    CHECK_FALSE(victims.held(victim));
+    CHECK_FALSE(npc.oblivious());
+
+    // One that hates the player is not dazed: it goes on fighting.
+    npc.set_value("player_reaction", "D_HT 5");
+    REQUIRE(combat.hates_player(w, victim));
+    REQUIRE(sim::attempt_feed(w, player, victim, false, rng) == sim::FeedAttempt::Fed);
+    player.stop_feeding(w);
+    step(t += 1.0f);
+    CHECK_FALSE(victims.held(victim));
+    npc.set_value("player_reaction", "D_NU 0");
+
+    // Drained to death, there is no one to daze.
+    REQUIRE(sim::attempt_feed(w, player, victim, false, rng) == sim::FeedAttempt::Fed);
+    for (int i = 0; i < 400 && player.feeding() != sim::kNoEntity; ++i) {
+        w.advance(0.1);
+    }
+    CHECK(sim::dead(them));
+    CHECK(w.take_let_go().empty());
 }
 
 TEST_CASE("The seduction camera, as client.dll's camseduct_ ConVars move it") {

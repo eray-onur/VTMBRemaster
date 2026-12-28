@@ -42,6 +42,9 @@ struct Chain {
     // The loop ends by itself: TASK_WAIT's seconds and TASK_WAIT_RANDOM's
     // (0 to that many more). 0: it lasts while its hit does.
     float wait = 0, wait_random = 0;
+    // COND_LIGHT_DAMAGE, _HEAVY_DAMAGE and _REPEATED_DAMAGE interrupt it. (A
+    // hit's chain is broken by its hit: ShouldRemove_OnTakeDamage.)
+    bool wakes = false;
 };
 constexpr Chain kChains[] = {
     {"SCHED_TROIKA_D_TRANCE", "", "ACT_DISPOSITION_MESMERIZED", "", false, true, 0, "entranced"},
@@ -85,6 +88,13 @@ constexpr Chain kChains[] = {
     // and then plays ACT_DISORIENTED. No interrupts.
     {"SCHED_TROIKA_KNOCKOUT", "ACT_SLEEP_FALL_INTO", "ACT_SLEEP_IDLE", "ACT_SLEEP_GETUP", false, true, 0,
      "knocked out", false, true, 60.0f, 120.0f},
+    // The one fed on, let go with blood left (schedule 251, forced by
+    // FeedInterrupt at 0x1033abf0; the game's code uses it nowhere else):
+    // TASK_MAKE_OBLIVIOUS TRUE, D_IS_BUSY, DONT_INVESTIGATE, NO_DIALOG,
+    // ACT_DISPOSITION_MESMERIZED for TASK_WAIT 30 and TASK_WAIT_RANDOM 120.
+    // Nothing follows: no disoriented end, as the powers' trances have.
+    {"SCHED_TROIKA_MESMERIZED", "", "ACT_DISPOSITION_MESMERIZED", "", false, false, 0, "dazed", false, true, 30.0f,
+     120.0f, true},
 };
 
 // The chains with summoned creatures copying the victim (game::CopyProps):
@@ -298,6 +308,7 @@ bool DisciplineVictims::start_chain(sim::World& world, NpcActions& actions, NpcC
         v.oblivious = true;
         v.after = chain.die ? After::Die : chain.disoriented ? After::Disoriented : After::None;
         v.explode = chain.explode;
+        v.wakes = chain.wakes;
         v.loop_activity = chain.loop;
         v.getout_activity = chain.getout;
         // Pestilence's TASK_BURN_MODEL and TASK_DROP_ALL_WEAPONS after the way in.
@@ -505,7 +516,52 @@ void DisciplineVictims::finish(sim::World& world, NpcActions& actions, NpcCombat
     }
 }
 
+void DisciplineVictims::let_go(const sim::World& world, const NpcCombat& combat, sim::EntityId id) {
+    // Its IRelationType to the feeder (vt+0x650) anything but D_HT: an
+    // indifferent one, a friend, one that fears them.
+    if (!combat.hates_player(world, id)) {
+        let_go_.insert(id);
+    }
+}
+
+void DisciplineVictims::hurt(sim::World& world, NpcActions& actions, sim::EntityId id) {
+    // (Not begun yet, the blow still counts as it begins: its conditions
+    // are gathered first, DELAY_INTERRUPTS.)
+    let_go_.erase(id);
+    const auto it = victims_.find(id);
+    if (it == victims_.end() || !it->second.wakes) {
+        return;
+    }
+    log_.push_back(name_of(world, id) + " woken by a blow");
+    // Out of the stance, not out of what the blow has it play.
+    if (const NpcActions::Playing* playing = actions.playing(id);
+        playing && formats::iequals(playing->activity, it->second.loop_activity)) {
+        actions.stop(world, id);
+    }
+    victims_.erase(it);
+}
+
+void DisciplineVictims::replaced(sim::EntityId id) {
+    let_go_.erase(id);
+    if (doomed(id)) {
+        return; // It dies all the same.
+    }
+    copies_.clear(id);
+    victims_.erase(id);
+}
+
 void DisciplineVictims::update(sim::World& world, NpcActions& actions, NpcCombat& combat, float time) {
+    for (auto it = let_go_.begin(); it != let_go_.end();) {
+        const sim::EntityId id = *it;
+        if (grappled_ && grappled_(id)) {
+            ++it;
+            continue;
+        }
+        it = let_go_.erase(it);
+        if (const sim::Character* c = world.character(id); c && !sim::dead(*c)) {
+            start_chain(world, actions, combat, id, "SCHED_TROIKA_MESMERIZED", "fed on", time);
+        }
+    }
     for (auto it = victims_.begin(); it != victims_.end();) {
         Victim& v = it->second;
         const sim::EntityId id = it->first;
@@ -628,6 +684,9 @@ bool DisciplineVictims::doomed(sim::EntityId id) const {
 }
 
 bool DisciplineVictims::held(sim::EntityId id) const {
+    if (let_go_.contains(id)) {
+        return true;
+    }
     const auto it = victims_.find(id);
     return it != victims_.end() && it->second.oblivious;
 }

@@ -599,6 +599,11 @@ public:
     };
     void change_schedule(EntityId npc, std::string schedule) { schedules_.push_back({npc, std::move(schedule)}); }
     std::vector<NamedSchedule> take_schedules() { return std::exchange(schedules_, {}); }
+    // An NPC the player fed on and let go of with blood left (or a blow
+    // parted them), for the game's loop; until taken
+    // (docs/scripting/feeding.md#the-daze).
+    void note_let_go(EntityId npc) { let_go_.push_back(npc); }
+    std::vector<EntityId> take_let_go() { return std::exchange(let_go_, {}); }
     void detach_particle(std::uint32_t key, float linger) {
         attached_particles_.push_back({key, kNoEntity, {}, true, linger});
     }
@@ -1604,6 +1609,7 @@ private:
     std::vector<Shake> shakes_;
     std::vector<ExplosionEffect> explosion_effects_;
     std::vector<NamedSchedule> schedules_;
+    std::vector<EntityId> let_go_;
     std::vector<EntityId> hud_texts_;
     std::optional<std::string> credits_;
     std::vector<AttachedParticle> attached_particles_;

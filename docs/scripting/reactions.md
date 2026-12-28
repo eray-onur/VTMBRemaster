@@ -69,6 +69,8 @@ What NPCs hear is in [perception.md](perception.md#noises); what they do about i
 
 **Whose noise it looks into** (`0x102b1cd0`, `0x102b3270`). A danger is always looked into (`COND_INVESTIGATE_SOUND`). For the rest the NPC's `investigate_mode` decides, `investigate_mode_combat` for combat sounds and impacts: 0 never; 1 a player it hates (`player_reaction` `D_HT`); 2 a player it is not neutral to; 3 any player; 4 anyone it hates; 5 anyone it is not neutral to; 6 anyone; over 6 nothing ("bad investigate mode"). The shipped NPCs are mostly 4 (1696; 57 are 3, 10 are 6, 89 never), so a pedestrian's footsteps are nobody's business until it hates the player, while the Santa Monica cop's `investigate_mode_combat` 6 sends it to any gunshot. OpenBL counts other NPCs' and the world's noises neutral (NPCs have no relationships among themselves here). Also not looked into: anything while the NPC's ignore timer runs (two seconds after a combat sound sent it, `SCHED_TROIKA_IGNORE_SOUNDS_FOR_A_WHILE`), and further noises of a maker it is already looking into (the original's ignored entity, `m_hIgnore...` at `0x647c`), so one burst of footsteps is one reaction. `no_alert_state` keeps the NPC out of the alert state altogether: it hears nothing.
 
+A noise counts for the think it is heard in: one that reaches an NPC talked to, held by a power, fed on or in a script is not acted on once it is free again (until 2026-12-28 OpenBL kept it, and the one fed on turned to the sound of the feed after it).
+
 **The alert level** (`m_eAlertLevel`, 0 to 3, `0x102b8980`): each noise of the player's or a danger it looks into raises it one, and the level says how far it goes:
 
 - 0 → 1, `ALERT_TURN_TO_SOUND`: it stops, looks at the noise, after 0.1–0.5 s says its `Target_Suspect` line, and 0.1–1.5 s later is done;
@@ -145,6 +147,7 @@ Three inputs put an NPC on an AI schedule at once (`World::change_schedule`, tak
 - `SCHED_TROIKA_FLEE_AND_COWER`: the fleeing [above](#what-they-do).
 - `SCHED_VCOP_WANDER_AND_VANISH`: it walks to a random node within 2048 units and is gone if unseen there, else it stands 3 to 6 seconds and is let go.
 - The disciplines' own (`SCHED_TROIKA_SWAT_INSECTS`, `SCHED_TROIKA_D_SUICIDE`, ...; [disciplines.md](disciplines.md)).
+- `SCHED_TROIKA_MESMERIZED`: the daze a feed leaves its victim in ([feeding.md](feeding.md#the-daze)).
 
 `SetInvestigateMode` and `SetInvestigateModeCombat` (`0x102c2ab0`, `0x102c2b20`) set an NPC's `investigate_mode` and `investigate_mode_combat` from a whole number 0 to 6; anything else is refused with the original's "SetInvestigateMode requires integer from 0 to 6".
 

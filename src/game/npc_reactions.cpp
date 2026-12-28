@@ -365,8 +365,7 @@ void NpcReactions::hear(sim::World& world, NpcActions& actions, NpcCombat& comba
             sim::scurrying_class(e->classname()) || sim::werewolf_class(e->classname()) ||
             sim::tzimisce_creation_class(e->classname()) || sim::tzimisce_headclaw_class(e->classname()) ||
             sim::ming_xiao_class(e->classname()) || sim::ming_xiao_tentacle_class(e->classname()) ||
-            sim::manbat_class(e->classname()) || combat.fighting(id) || e->number("no_alert_state") != 0 ||
-            (skip_ && skip_(id))) {
+            sim::manbat_class(e->classname()) || combat.fighting(id) || e->number("no_alert_state") != 0) {
             continue;
         }
         const sim::Character* c = world.character(id);
@@ -378,6 +377,13 @@ void NpcReactions::hear(sim::World& world, NpcActions& actions, NpcCombat& comba
             continue;
         }
         Npc& n = npcs_[id];
+        if (skip_ && skip_(id)) {
+            // Talked to, held, fed on, in a script: a noise is for the think
+            // it is heard in (its conditions are gathered anew each time), so
+            // what it hears meanwhile is not kept for after.
+            n.last_noise = a->heard_at;
+            continue;
+        }
         if (a->heard_at == n.last_noise) {
             continue; // Weighed already.
         }

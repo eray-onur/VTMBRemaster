@@ -1609,6 +1609,10 @@ public:
         // The same schedules set D_IS_BUSY (IsBusyWithDiscipline), which
         // also drops a StartPlayerDialog sent the victim.
         simulation_->set_npc_busy_with_discipline([this](sim::EntityId id) { return discipline_victims_.held(id); });
+        discipline_victims_.set_grappled([this](sim::EntityId id) {
+            const sim::Player* p = simulation_->player();
+            return feed_animation_.victim() == id || (p && p->feeding() == id);
+        });
         // Held by a power (entranced, choking), it does not fight either; nor
         // one fed on, the grapple its schedule till the release.
         npc_combat_.set_busy([this](sim::EntityId id) {
@@ -9413,6 +9417,7 @@ private:
         for (const sim::World::DamageEvent& d : simulation_->take_damage_events()) {
             const bool mine = player && d.victim == player->id();
             comfort_.interrupt(d.victim); // COND_LIGHT_DAMAGE, COND_HEAVY_DAMAGE.
+            discipline_victims_.hurt(*simulation_, npc_actions_, d.victim); // A daze ends by the same.
             const std::int32_t body =
                 mine ? render::CharacterRenderer::kPlayerBody : static_cast<std::int32_t>(d.victim);
             auto effect = [&](const char* definition, float seconds, CharacterEffect::Screen screen) {
@@ -9695,11 +9700,18 @@ private:
                 }
             }
         }
-        // Schedules scripts put NPCs on (docs/scripting/reactions.md#schedules-from-scripts).
+        // Those the player has let go of, dazed (docs/scripting/feeding.md#the-daze);
+        // then the schedules scripts put NPCs on
+        // (docs/scripting/reactions.md#schedules-from-scripts), in its place too.
+        for (const sim::EntityId id : simulation_->take_let_go()) {
+            discipline_victims_.let_go(*simulation_, npc_combat_, id);
+        }
         for (const sim::World::NamedSchedule& s : simulation_->take_schedules()) {
-            if (!npc_reactions_.schedule(*simulation_, npc_actions_, npc_combat_, s.npc, s.schedule, fight_clock_,
-                                         melee_rng_) &&
-                !discipline_victims_.schedule(*simulation_, npc_actions_, npc_combat_, s.npc, s.schedule, fight_clock_)) {
+            if (npc_reactions_.schedule(*simulation_, npc_actions_, npc_combat_, s.npc, s.schedule, fight_clock_,
+                                        melee_rng_)) {
+                discipline_victims_.replaced(s.npc);
+            } else if (!discipline_victims_.schedule(*simulation_, npc_actions_, npc_combat_, s.npc, s.schedule,
+                                                     fight_clock_)) {
                 std::cout << "schedule: " << s.schedule << " is not built\n";
             }
         }

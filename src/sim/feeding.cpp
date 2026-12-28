@@ -343,6 +343,13 @@ void Player::stop_feeding(World& world) {
     }
     const Feeding f = *feeding_;
     feeding_.reset();
+    // FeedInterrupt (0x1033a9e0), which every feed ends by, the seductive
+    // one too: with blood left the victim is put on its daze
+    // (game::DisciplineVictims::let_go).
+    if (const Character* them = world.character(f.victim);
+        them && !sim::dead(*them) && them->current("BloodPool") > 0) {
+        world.note_let_go(f.victim);
+    }
     // The victim's OnFedUponEnd as the feed ends, drained or let go
     // (vampire.dll 0x1026d00c), the feeder its activator.
     if (Entity* e = world.entity(f.victim)) {
