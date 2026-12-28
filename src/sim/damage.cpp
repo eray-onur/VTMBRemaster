@@ -330,18 +330,34 @@ bool avoids(DefenderReaction reaction) {
     return reaction != DefenderReaction::Hit;
 }
 
-float melee_damage(const Character& defender, const MeleeRoll& roll, const DiceDamage& damage, float scale) {
+int special_damage(const Character& carrier, std::string_view attacker) {
+    int percent = 0;
+    for (const auto& [name, count] : carrier.items) {
+        const auto def = carrier.rules().item_defs.find(name);
+        if (count > 0 && def != carrier.rules().item_defs.end() && !def->second.special_damage.critter.empty() &&
+            formats::iequals(def->second.special_damage.critter, attacker)) {
+            percent = std::max(percent, def->second.special_damage.percent);
+        }
+    }
+    return percent;
+}
+
+float melee_damage(const Character& defender, const MeleeRoll& roll, const DiceDamage& damage, float scale, int special) {
     const float hits = static_cast<float>(std::max(1, roll.margin())) * scale;
     float soak = static_cast<float>(defender.current("Automatic_Soak_Successes"));
     if (!(damage.bits & damage_bits::Aggravated)) {
         soak += static_cast<float>(roll.soak);
     }
     soak = std::min(soak, hits);
-    return (hits - soak) * damage_filter(defender, damage.kind, damage.bits);
+    float points = hits - soak;
+    if (special > 0) {
+        points = static_cast<float>(static_cast<int>(points) * special / 100); // (0x1022fcf9: whole points.)
+    }
+    return points * damage_filter(defender, damage.kind, damage.bits);
 }
 
 RangedHit ranged_damage(const Character& attacker, const Character& victim, const MeleeWeapon& gun, float multiplier,
-                        std::mt19937& rng, bool firearm) {
+                        std::mt19937& rng, bool firearm, int special) {
     RangedHit h;
     // RangedDamage: the attack value as a CVDmg_t's hits, rolled ahead
     // (flag 8), at least 1 (0x10268474).
@@ -361,7 +377,10 @@ RangedHit ranged_damage(const Character& attacker, const Character& victim, cons
         soak = std::min(soak + roll_dice(pool, soak_difficulty(victim), rng).net(), h.lethality);
     }
     h.soak = soak;
-    const int left = std::max(0, h.lethality - soak);
+    int left = std::max(0, h.lethality - soak);
+    if (special > 0) {
+        left = left * special / 100;
+    }
     // RangedDamage (0x10268568): a kindred victim then rolls its defence,
     // Defensive_Maneuvers at Defense_Difficulty_PC or _NPC.
     if (victim.kindred) {

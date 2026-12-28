@@ -313,6 +313,12 @@ ItemDef parse_item_def(const KvDocument& doc) {
         d.wield_model_m = text(root, "wieldmodel_m");
         d.wield_model_f = text(root, "wieldmodel_f");
         d.worth = number(root, "item_worth");
+        d.player_sell = root.find("player_sell") ? static_cast<int>(number(root, "player_sell")) : d.worth;
+        if (const KvNode* s = root.find("DmgSpecialInfo"); s && s->is_block) {
+            d.special_damage = {text(*s, "CritterClass"),
+                                s->find("DmgModifier") ? static_cast<int>(number(*s, "DmgModifier")) : 50,
+                                text(*s, "SoundFX")};
+        }
         d.restrict_flags = number(root, "restrict_flags");
         d.anim_prefix = text(root, "anim_prefix");
         d.like = text(root, "Like");

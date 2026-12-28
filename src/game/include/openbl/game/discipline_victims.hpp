@@ -47,8 +47,12 @@ void possess(sim::World& world, NpcCombat& combat, sim::EntityId victim, sim::En
 
 class DisciplineVictims {
 public:
-    // A hit begun: its schedule starts on the victim at `time`.
-    void begin(sim::World& world, NpcActions& actions, NpcCombat& combat, NpcReactions& reactions,
+    // A hit begun: its schedule starts on the victim at `time`. With a Flinch
+    // the victim jerks away from the caster; with a Knockback, or one of the
+    // schedules that are one (BLOODSHOT_KNOCKBACK, BURROWING_BEETLE), it is
+    // knocked back a step first (docs/scripting/disciplines.md#knocked-back).
+    // True if it was.
+    bool begin(sim::World& world, NpcActions& actions, NpcCombat& combat, NpcReactions& reactions,
                const sim::DisciplineHit& hit, float time);
     // A hit over, by its time or broken: the way out and the end's schedule.
     void end(sim::World& world, NpcActions& actions, NpcCombat& combat, const sim::DisciplineHit& hit, float time);
@@ -139,6 +143,9 @@ private:
         bool burns = false;   // Pestilence's: burnt away and disarmed as the way in ends.
         float copy_fade = 0;  // Its creatures' fade before the way out (seconds; 0 none).
     };
+    void start(sim::World& world, NpcActions& actions, NpcCombat& combat, NpcReactions& reactions,
+               const sim::DisciplineHit& hit, float time);
+    bool knock_back(sim::World& world, NpcActions& actions, NpcCombat& combat, const sim::DisciplineHit& hit, float time);
     // The chain of `schedule` on `target` begun; false if it names none.
     bool start_chain(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId target,
                      const std::string& schedule, const std::string& name, float time);

@@ -117,6 +117,14 @@ What the NPC does, on screen (code: `game::NpcActions`; tests: `tests/test_melee
 - **A thrown NPC that flies into another** throws that one too ([below](#knocked-over)).
 - **The player is never thrown by a blow in the original.** `TranslateFlyingKnockbackActivity` (`0x10344c80`) gives the player `ACT_KNOCKBACK_NORMAL_HIGH_*` for each `FLYING_INTO_*`: a stagger on the ground. Only a blast lifts the player ([damage.md](damage.md)). *OpenBL's, and kept on purpose (the owner prefers it, 2026-12-28):* a throwing blow throws the player as it throws an NPC, with the tumble, the fall and the getting up. Do not change it to match. Since the same day it is no longer every one of them, for the player or an NPC: next.
 
+<a id="the-flinch"></a>**The flinch** (read, not seen running). Besides any knockback, whoever is struck jerks for a moment, over whatever else their body is doing (`CBaseCombatCharacter::DamageFlinch`, `0x103229d0`; code: `sim::World::flinch`, `anim::AnimationPlayer::flinch`; tests: "a character struck jerks, three times at once, but not the dead" in `tests/test_damage.cpp`, "a jerk from a hit, up in a tenth of a second and down in three, three at once" in `tests/test_animation.cpp`):
+
+- **When.** At the end of every `TraceAttack` (an NPC's `0x10266780`, at `0x102669f2`; the player's `0x10162c60`, at `0x10162e68`): each blow neither dodged nor blocked, each shot (once, however many of its pellets met them) and each blast, whether it hurts or not and whether or not they may be knocked back; and each discipline's hit with a [`Flinch`](disciplines.md#knocked-back). Not the dead, nor Ming Xiao (`m_bNoFlinch`, `+0x730`, set by her constructor alone, `0x10390f92`).
+- **Which.** `ACT_HIT_HEAD` or `ACT_HIT_TORSO`, evenly, wherever the hit was, with the pose parameter `hit_yaw` at the way it came against the way they face, up to 30 degrees off. The people's shared models have both, men's and women's; a model without them shows nothing.
+- **How.** Three at a time (`m_Flinch`, `0x10099690`); one more takes the place of the first to end. The client (`client.dll` `0x10097be8` to `0x10097d84`) lays each one's first frame over the finished pose, by the sequence's bone weights, up in 0.1 s and down again in 0.3 s.
+
+Until 2026-12-28 OpenBL had none, this page saying that the models lacked the sequences: whoever may not be knocked back, Jack for one, stood a blow or a shot without moving.
+
 <a id="a-throw-is-won"></a>**A throw is won** (*OpenBL's*, by rules the owner agreed to on 2026-12-28, having found throwing people about too easy). In the original each throwing blow that lands on an NPC throws it, and the fists' `W2` is there for whoever holds forward and right as they click. In OpenBL a throwing blow that lands throws by a chance, the same for the player and NPCs, whichever strikes (`sim::throw_chance`, the program's `wins_throw`):
 - **The weapon's `knockback_chance`.** Item files give it to 17 weapons: the sledgehammer 0.9, the bush hook 0.6, the bat, the torch, the severed arm and the zombies' fists 0.4, the fists 0.3, the tire iron, the baton and the claws 0.1, the fire axe 0.05. The original reads it into the item's data (`0x1025a41f`, `+0x50370`) and nothing more was found that uses it, only its copying (`0x1025c20c`). A weapon with none (the knife, the katana) has 0.1.
 - **Strength against Stamina.** 0.1 more for each point the attacker's Strength is over the victim's Stamina, 0.1 less for each under. Potence counts, being Strength.
@@ -417,7 +425,7 @@ Each is cut short by a blow of 20 or more (`COND_HEAVY_DAMAGE`); `_HIDE_AND_RELO
 
 *Lead, not built for gunmen:* the troika's ranged choice (`0x102b7fc0`) checks every gunman's line of fire, as built for the second Tzimisce creation ([tzimisce.md](tzimisce.md#its-line-of-fire)). The check is `WeaponLOSCondition` (`0x1024f3d0`): a line from the muzzle to the enemy's body, through `MASK_SHOT`. A character on it that the gunman does not hate blocks his shot for 1.5 s. Blocked 2.5 s without a break, he moves for a clear shot (`SCHED_TROIKA_MOVE_FOR_CLEAR_SHOT_NOEX`, whose circling a man, unlike the creation, really does). OpenBL's gunmen shoot regardless. Their shots, bullets and projectiles alike, also pass through every NPC but the one they are aimed at. In the original a bullet's line (`MASK_SHOT`) and a projectile's touch (`0x101eec30`) stop at the first character they meet.
 
-The guns define no tracers. The characters' models have no flinch sequences for the original's flinch layers (`m_Flinch`), so being shot shows on the player as its damage effects alone.
+The guns define no tracers. Being shot shows on the player as the damage effects and [a jerk of the body](#the-flinch).
 
 ## Taking cover
 

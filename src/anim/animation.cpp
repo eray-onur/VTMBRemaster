@@ -586,7 +586,41 @@ std::vector<MdlBonePose> AnimationPlayer::pose(float time) {
         gesture_.reset(); // Source's autokill: done at its cycle's end.
     }
     std::erase_if(added_, [&](const Gesture& g) { return !overlay(g, time, out); });
+    // The jerks last, the oldest first.
+    std::erase_if(flinches_, [&](const Flinch& f) { return time - f.start >= kFlinchIn + kFlinchOut; });
+    for (const Flinch& f : flinches_) {
+        const float weight = flinch_weight(time - f.start);
+        if (weight <= 0.0f) {
+            continue;
+        }
+        std::vector<float> params = pose_values(*f.file);
+        for (std::size_t p = 0; p < params.size(); ++p) {
+            if (formats::iequals(f.file->pose_parameters[p].name, "hit_yaw")) {
+                params[p] = f.yaw;
+            }
+        }
+        lay(*f.file, f.sequence, sample_sequence(*f.file, f.sequence, 0.0f, params), weight, out);
+    }
     return out;
+}
+
+float AnimationPlayer::flinch_weight(float since) {
+    if (since < 0.0f || since >= kFlinchIn + kFlinchOut) {
+        return 0.0f;
+    }
+    return since < kFlinchIn ? since / kFlinchIn : (kFlinchIn + kFlinchOut - since) / kFlinchOut;
+}
+
+void AnimationPlayer::flinch(std::shared_ptr<const MdlFile> file, std::size_t sequence, float time, float yaw) {
+    if (!file || sequence >= file->sequences.size()) {
+        return;
+    }
+    if (flinches_.size() >= kFlinches) {
+        flinches_.erase(flinches_.begin());
+    }
+    const auto after = std::upper_bound(flinches_.begin(), flinches_.end(), time,
+                                        [](float t, const Flinch& f) { return t < f.start; });
+    flinches_.insert(after, Flinch{std::move(file), sequence, time, yaw});
 }
 
 bool AnimationPlayer::overlay(const Gesture& g, float time, std::vector<MdlBonePose>& out) {
@@ -599,24 +633,27 @@ bool AnimationPlayer::overlay(const Gesture& g, float time, std::vector<MdlBoneP
         return true;
     }
     const float weight = gesture_weight(cycle, g.blend) * std::min(faded, 1.0f);
-    const auto sampled = sample_sequence(*g.file, g.sequence, cycle, pose_values(*g.file));
-    const auto& map = bone_map(*g.file);
+    lay(*g.file, g.sequence, sample_sequence(*g.file, g.sequence, cycle, pose_values(*g.file)), weight, out);
+    return true;
+}
+
+void AnimationPlayer::lay(const MdlFile& file, std::size_t sequence, const std::vector<MdlBonePose>& sampled,
+                          float weight, std::vector<MdlBonePose>& out) {
+    const auto& map = bone_map(file);
     // As an overlay layer (Source's AccumulatePose through SlerpBones):
     // each bone by its weight in the gesture, a delta gesture added.
-    const MdlSequence& seq = g.file->sequences[g.sequence];
+    const MdlSequence& seq = file.sequences[sequence];
     for (std::size_t b = 0; b < bones_.size(); ++b) {
         if (map[b] >= 0) {
             const auto fb = static_cast<std::size_t>(map[b]);
-            const float w = seq.animation < 0 ? 0.0f : g.file->bone_weight(static_cast<std::size_t>(seq.animation), fb);
+            const float w = seq.animation < 0 ? 0.0f : file.bone_weight(static_cast<std::size_t>(seq.animation), fb);
             // (A delta gesture's positions are added as they are.)
             const bool delta = (seq.flags & formats::sequence_flags::Delta) != 0;
             overlay_bone(out[b],
-                         delta || renames_.count(g.file.get()) ? sampled[fb]
-                                                               : on_own_bone(sampled[fb], g.file->bones[fb], bones_[b]),
+                         delta || renames_.count(&file) ? sampled[fb] : on_own_bone(sampled[fb], file.bones[fb], bones_[b]),
                          seq, weight * w);
         }
     }
-    return true;
 }
 
 bool AnimationPlayer::add_gesture(std::shared_ptr<const MdlFile> file, std::size_t sequence, float time) {

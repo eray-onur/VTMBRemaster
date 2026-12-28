@@ -3595,6 +3595,7 @@ public:
                 body_->layer_start = body_layer_->start;
                 body_->layer_seconds = body_layer_->seconds;
             }
+            body_->flinches = drawn_flinches(player.id());
         }
         // A screen shake (a Potence killing blow's) moves the view.
         const game::ShakeOffset shake = shake_.update(fight_clock_, dt);
@@ -4012,6 +4013,7 @@ public:
                         }
                     }
                 }
+                states[i].flinches = drawn_flinches(static_cast<sim::EntityId>(i));
                 // The gestures a power's end played over its victim
                 // (DisciplineVictims::gestures: Blood Strike's flinch).
                 for (const game::DisciplineVictims::Gesture& g : discipline_victims_.gestures()) {
@@ -7388,6 +7390,19 @@ private:
                   << (wins ? ": thrown" : ": staggered");
         return wins;
     }
+    // What the log says of something carried against the attacker
+    // (World::special_damage).
+    static std::string special_note(int percent) {
+        return percent > 0 ? std::to_string(percent) + "% of it by what is carried, " : std::string();
+    }
+    // The jerks a character shows now (docs/scripting/melee.md#the-flinch).
+    std::vector<render::EntityState::Flinch> drawn_flinches(sim::EntityId id) const {
+        std::vector<render::EntityState::Flinch> out;
+        for (const sim::World::Flinch& f : simulation_->flinches(id)) {
+            out.push_back({f.head, f.yaw, static_cast<float>(simulation_->time() - f.start), f.serial});
+        }
+        return out;
+    }
     void resolve_blow(sim::Player& player, sim::EntityId id, const game::MeleeStrike& strike, const formats::Vec3& at) {
         simulation_->note_combat();
         const sim::Entity* e = simulation_->entity(id);
@@ -7487,6 +7502,10 @@ private:
             show_impact(blow_hit, wielded_, sim::ImpactOutcome::Soak);
             npc_combat_.count_blow(id); // Dodged and blocked count too.
             return;
+        }
+        {
+            const formats::Vec3 o = e->position(), f = player.feet();
+            simulation_->flinch(id, {o[0] - f[0], o[1] - f[1], o[2] - f[2]});
         }
         float points = sim::melee_damage(*victim, roll, melee_weapon_.damage);
         // A swing that broke Obfuscate's cover: its level's stealth attack
@@ -9929,7 +9948,12 @@ private:
             }
         }
         for (const sim::DisciplineHit& h : simulation_->discipline_hits().take_begun()) {
-            discipline_victims_.begin(*simulation_, npc_actions_, npc_combat_, npc_reactions_, h, fight_clock_);
+            if (discipline_victims_.begin(*simulation_, npc_actions_, npc_combat_, npc_reactions_, h, fight_clock_)) {
+                // Knocked back: what it was at is over, as after a blow.
+                tzimisce_headclaw_.interrupt(h.target);
+                crouchers_.interrupt(h.target);
+                hengeyokai_.interrupt(h.target);
+            }
             // Killed as it lands (Blood Strike's bolt): such a hit never
             // ends, so it falls now, knocked back from the caster as a
             // fist's killing blow knocks it (OpenBL's push; the original's
@@ -12722,6 +12746,7 @@ private:
                 fx.particle_seconds = 2.0f;
                 simulation_->request_explosion_effect(std::move(fx));
             }
+            simulation_->flinch(id, last.dir); // (Once, however many pellets met it.)
             const sim::RangedHit h = sim::ranged_damage(*me, *victim, shot_weapon, multiplier, melee_rng_);
             const float points = h.damage;
             static const char* const kGroups[] = {"", " in the head", " in the chest", " in the stomach", " in the left arm",
@@ -14663,9 +14688,12 @@ private:
         // A shot (docs/scripting/melee.md#a-shots-damage): the share of the
         // volley's pellets through its hull.
         std::optional<sim::RangedHit> shot_hit;
+        const formats::Vec3 along{at[0] - from[0], at[1] - from[1], at[2] - from[2]};
         if (blow.shot) {
             const float multiplier = blow.share * static_cast<float>(1 + blow.pellets.size());
-            shot_hit = sim::ranged_damage(*attacker, *victim, *weapon, multiplier, melee_rng_);
+            simulation_->flinch(blow.victim, along);
+            shot_hit = sim::ranged_damage(*attacker, *victim, *weapon, multiplier, melee_rng_, true,
+                                          simulation_->special_damage(blow.victim, blow.attacker));
             std::cout << ": lethality " << shot_hit->lethality << " - soak " << shot_hit->soak << " - defence "
                       << shot_hit->defense << " = " << shot_hit->through;
         } else {
@@ -14695,7 +14723,12 @@ private:
                 return;
             }
         }
-        const float points = shot_hit ? shot_hit->damage : sim::melee_damage(*victim, roll, weapon->damage);
+        if (!shot_hit) {
+            simulation_->flinch(blow.victim, along);
+        }
+        const float points = shot_hit ? shot_hit->damage
+                                      : sim::melee_damage(*victim, roll, weapon->damage, 1.0f,
+                                                          simulation_->special_damage(blow.victim, blow.attacker));
         // (Dice; a blow's or a shot's through the hull: hit group 0.)
         const bool bleeds = !blow.shot && bleeding_size(blow.victim) > 0.0f;
         const bool killed = simulation_->hurt_npc(blow.victim, points, weapon->damage.bits, blow.attacker,
@@ -14992,7 +15025,12 @@ private:
                 return;
             }
             const float multiplier = blow.share * static_cast<float>(met.size());
-            const sim::RangedHit h = sim::ranged_damage(*attacker, *me, *weapon, multiplier, melee_rng_);
+            {
+                const auto& [s0, s1] = met.back().line;
+                simulation_->flinch(player.id(), {s1[0] - s0[0], s1[1] - s0[1], s1[2] - s0[2]});
+            }
+            const int special = simulation_->special_damage(player.id(), blow.attacker);
+            const sim::RangedHit h = sim::ranged_damage(*attacker, *me, *weapon, multiplier, melee_rng_, true, special);
             const int taken = player.hurt(*simulation_, h.damage, weapon->damage.bits);
             // Each line's impact on the hitbox it met: norm with damage, else soak.
             ImpactHit last = player_blow_hit(player, e->position());
@@ -15021,7 +15059,8 @@ private:
                                     std::to_string(static_cast<int>(std::lround(1.0f / blow.share))) + " pellets)"
                               : std::string())
                       << ": lethality " << h.lethality << " - soak " << h.soak << " - defence " << h.defense << " = "
-                      << h.through << ", " << taken << " damage, " << sim::hit_points(*me) << " left" << std::endl;
+                      << h.through << ", " << special_note(special) << taken << " damage, " << sim::hit_points(*me)
+                      << " left" << std::endl;
             return;
         }
         // Every blow that reaches the player, blocked or not, is one more
@@ -15070,7 +15109,9 @@ private:
             show_impact(blow_hit, blow_item, sim::ImpactOutcome::Soak);
             return;
         }
-        const float points = sim::melee_damage(*me, roll, weapon->damage);
+        simulation_->flinch(player.id(), {at[0] - from[0], at[1] - from[1], at[2] - from[2]});
+        const int special = simulation_->special_damage(player.id(), blow.attacker);
+        const float points = sim::melee_damage(*me, roll, weapon->damage, 1.0f, special);
         const int taken = player.hurt(*simulation_, points, weapon->damage.bits);
         show_impact(blow_hit, blow_item, taken > 0 ? sim::ImpactOutcome::Crit : sim::ImpactOutcome::Soak);
         if (points >= 1.0f) {
@@ -15106,7 +15147,8 @@ private:
             const auto [ground, up] =
                 game::NpcActions::launch_speed(static_cast<float>(attacker->trait(weapon->feat).value_or(0)));
             if (throw_player(player, {dx / length * ground, dy / length * ground, up}, from, knockback)) {
-                std::cout << ", " << taken << " damage, " << sim::hit_points(*me) << " left (thrown: "
+                std::cout << ", " << special_note(special) << taken << " damage, " << sim::hit_points(*me)
+                          << " left (thrown: "
                           << knockdown_->into->label << ")\n";
                 return;
             }
@@ -15121,8 +15163,8 @@ private:
             // second more.
             npc_combat_.player_knocked(fight_clock_ + r->duration);
         }
-        std::cout << ", " << taken << " damage, " << sim::hit_points(*me) << " left" << (r ? " (" + r->label + ")" : "")
-                  << "\n";
+        std::cout << ", " << special_note(special) << taken << " damage, " << sim::hit_points(*me) << " left"
+                  << (r ? " (" + r->label + ")" : "") << "\n";
     }
     bool fists_ = false;    // Readied.
     // The frenzy's prey (docs/scripting/frenzy.md), when it last tried to

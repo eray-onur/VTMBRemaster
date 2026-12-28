@@ -7,6 +7,7 @@
 #include "openbl/sim/camera_track.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/feeding.hpp"
+#include "openbl/sim/ming_xiao.hpp"
 #include "openbl/sim/npc_camera.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/sound.hpp"
@@ -1566,6 +1567,71 @@ World::StruckFlash World::struck_flash(EntityId id) const {
     // clears the render fx, 0x101f92fe; Fx_Bloodshield's, 0x101f931d).
     const bool still = it->second.second == StruckFlash::Fortitude ? impact_fortitude_soak(*c) : impact_blood_shield(*c);
     return still ? it->second.second : StruckFlash::None;
+}
+
+void World::flinch(EntityId id, const formats::Vec3& along) {
+    Entity* e = entity(id);
+    const Character* c = e ? e->character() : nullptr;
+    if (!c) {
+        c = character(id);
+    }
+    if (!e || !c || dead(*c) || ming_xiao_class(e->classname())) {
+        return;
+    }
+    const float facing = player_ && player_->id() == id ? player_->facing() : e->yaw();
+    // (The original works the angle out only for one with an x or a y above
+    // 0, meant as "not 0": a quarter of the ways round count as from behind.)
+    const float way = std::hypot(along[0], along[1]) > 1e-4f
+                          ? std::atan2(along[1], along[0]) * 57.29577951308232f - facing
+                          : 0.0f;
+    Flinch f;
+    f.head = std::uniform_int_distribution<int>(0, 1)(sound_rng_) == 0;
+    f.yaw = std::remainder(way + std::uniform_real_distribution<float>(-30.0f, 30.0f)(sound_rng_), 360.0f);
+    f.start = time_;
+    f.serial = ++flinch_serial_;
+    auto& kept = flinches_[id];
+    *std::min_element(kept.begin(), kept.end(),
+                      [](const Flinch& a, const Flinch& b) { return a.start < b.start; }) = f;
+}
+
+std::vector<World::Flinch> World::flinches(EntityId id) const {
+    std::vector<Flinch> out;
+    if (const auto it = flinches_.find(id); it != flinches_.end()) {
+        for (const Flinch& f : it->second) {
+            if (f.serial != 0 && f.start <= time_ && time_ - f.start < kFlinchSeconds) {
+                out.push_back(f);
+            }
+        }
+    }
+    return out;
+}
+
+int World::special_damage(EntityId victim, EntityId attacker) {
+    Entity* e = entity(victim);
+    Character* c = e ? e->character() : nullptr;
+    if (!c) {
+        c = character(victim);
+    }
+    const Entity* by = entity(attacker);
+    if (!c) {
+        return 0;
+    }
+    const int percent = by ? sim::special_damage(*c, by->classname()) : 0;
+    if (percent <= 0) {
+        c->misc_flags &= ~Character::kSpecialHit;
+        return 0;
+    }
+    c->misc_flags |= Character::kSpecialHit;
+    // Each that names the attacker is heard.
+    for (const auto& [name, count] : c->items) {
+        const auto def = c->rules().item_defs.find(name);
+        if (count > 0 && def != c->rules().item_defs.end() && !def->second.special_damage.sound.empty() &&
+            def->second.special_damage.percent > 0 &&
+            iequals(def->second.special_damage.critter, by->classname())) {
+            play_sound(victim, def->second.special_damage.sound, 1.0f, 75);
+        }
+    }
+    return percent;
 }
 
 std::vector<EntityId> World::struck_flashing() const {
@@ -3862,6 +3928,9 @@ std::optional<int> World::radius_damage(const Blast& blast, bool hurt_player) {
             // by the view's height times 0.5 to 1.
             const float view = player_->eye()[2] - feet[2];
             taken_by_player = dice_at({feet[0], feet[1], feet[2] + view * uniform(0.5f, 1.0f)}, player_->water_level());
+            if (taken_by_player) {
+                flinch(player_->id(), {feet[0] - origin[0], feet[1] - origin[1], feet[2] - origin[2]});
+            }
             if (taken_by_player && hurt_player) {
                 player_->hurt(*this, DiceDamage{blast.kind, *taken_by_player, blast.bits}, blast.attacker);
             }
@@ -3896,7 +3965,8 @@ std::optional<int> World::radius_damage(const Blast& blast, bool hurt_player) {
                     npc->freeze();
                 }
                 // (Dice, struck where it went off: RadiusDamage's damage
-                // position.)
+                // position. Its TraceAttack makes them flinch.)
+                flinch(id, {at[0] - origin[0], at[1] - origin[1], at[2] - origin[2]});
                 hurt_npc(id, static_cast<float>(taken), blast.bits, blast.attacker, {true, false, std::nullopt, origin});
             }
             continue;

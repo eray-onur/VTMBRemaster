@@ -45,10 +45,11 @@ void bought_from(const formats::Vendor& vendor, const sim::Rules& rules, std::ve
 // carry gives nothing (GiveAmmo turns down a weapon without ammunition).
 bool buys_ammo(const sim::Character& character, const std::string& item);
 
-// Prices with the character's Haggle: the item's worth, or its magazine's
-// ammo_worth (`ammo`: buys_ammo; 0x102573a0), times rules_tables.txt's
-// Barter_Buy_Adjustment or Barter_Sell_Adjustment at Haggle - 1 (1.8 and
-// 0.5 at the lowest Haggle, 1 at 10).
+// Prices with the character's Haggle, whole dollars, cut short. Buying
+// (0x102573a0): the item's worth, or its magazine's ammo_worth (`ammo`:
+// buys_ammo), times rules_tables.txt's Barter_Buy_Adjustment at Haggle - 1
+// (1.8 at the lowest Haggle, 1 at 10). Selling (0x10257280): its player_sell
+// times Barter_Sell_Adjustment (0.5 to 1).
 int buy_price(const sim::Character& character, const formats::ItemDef& item, bool ammo = false);
 int sell_price(const sim::Character& character, const formats::ItemDef& item);
 

@@ -79,6 +79,10 @@ struct DisciplineHit {
     EntityId target = kNoEntity, caster = kNoEntity;
     std::string schedule;     // Its AI_Schedule, the victim's state for the game.
     std::string npc_flag;     // Its AI_NPCFlag (D_CALM: Presence's mesmerize), set on the victim.
+    // Flinch and Knockback, "50%" where they are given: the original rolls
+    // neither, so either is there or not (0x101dea40, 0x101dec33). The victim
+    // jerks (World::flinch); it is knocked back a step (game::DisciplineVictims).
+    bool flinch = false, knockback = false;
     // DoPossession (Possession's) and DoFrenzy (Berserk's and Bedlam's;
     // read at 0x101dfb00): the victim is possessed (0x102c5200) or frenzies
     // (0x102c5310), either way cut off from its squad until the hit ends.

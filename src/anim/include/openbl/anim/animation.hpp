@@ -204,6 +204,16 @@ public:
     // nothing is added (AddLayeredSequence's -1). False if not added.
     static constexpr std::size_t kLayers = 4;
     bool add_gesture(std::shared_ptr<const formats::MdlFile> file, std::size_t sequence, float time);
+    // A jerk from a hit (the client's m_Flinch layers, client.dll
+    // 0x10097be8 to 0x10097d84; docs/scripting/melee.md#the-flinch): the
+    // first frame of `sequence` (hit_head, hit_torso), its hit_yaw at `yaw`
+    // for this alone, laid over everything else from `time` on, its weight
+    // rising straight over kFlinchIn seconds and falling over kFlinchOut.
+    // Three at once; one more takes the place of the one begun first.
+    static constexpr std::size_t kFlinches = 3;
+    static constexpr float kFlinchIn = 0.1f, kFlinchOut = 0.3f;
+    void flinch(std::shared_ptr<const formats::MdlFile> file, std::size_t sequence, float time, float yaw);
+    static float flinch_weight(float since);
     // The gestures playing at `time` (gesture()'s first, then those added),
     // for their animation events (CBaseAnimatingOverlay::DispatchAnimEvents
     // runs each layer's).
@@ -253,6 +263,16 @@ private:
     // Lays `g` over `out` at `time`; false once it is over (its cycle's end
     // or its fade's).
     bool overlay(const Gesture& g, float time, std::vector<formats::MdlBonePose>& out);
+    // Lays `sampled`, a pose of `sequence` of `file`, over `out` at `weight`,
+    // each bone by its weight in the sequence.
+    void lay(const formats::MdlFile& file, std::size_t sequence, const std::vector<formats::MdlBonePose>& sampled,
+             float weight, std::vector<formats::MdlBonePose>& out);
+    struct Flinch {
+        std::shared_ptr<const formats::MdlFile> file;
+        std::size_t sequence = 0;
+        float start = 0, yaw = 0;
+    };
+    std::vector<Flinch> flinches_; // flinch()'s, by when they began.
     std::vector<float> pose_values(const formats::MdlFile& file) const;
     std::unordered_map<std::string, float> params_; // Lowercase name -> value.
     std::unordered_map<const formats::MdlFile*, std::vector<int>> bone_maps_;

@@ -2225,6 +2225,7 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
     inst.shadow_only = body->alpha <= 0.0f && body->shadow_only;
     inst.hidden = body->alpha <= 0.0f && !inst.shadow_only;
     inst.alpha = body->alpha;
+    inst.flinches = body->flinches; // (Given to its player in update.)
     const formats::Vec3& feet = body->feet;
     glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(feet[0], feet[1], feet[2]));
     m = glm::rotate(m, glm::radians(body->yaw), glm::vec3(0, 0, 1));
@@ -3180,6 +3181,7 @@ void CharacterRenderer::apply_state(Instance& inst, const EntityState& state, in
         inst.flex_dirty = true;
     }
     inst.layers = state.layers;
+    inst.flinches = state.flinches;
     // Moved away (knocked back): the leaves and box it stands in again.
     const formats::Vec3 at{inst.transform[12], inst.transform[13], inst.transform[14]};
     const float dx = at[0] - inst.placed[0], dy = at[1] - inst.placed[1], dz = at[2] - inst.placed[2];
@@ -3385,6 +3387,24 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
                     inst.player->add_gesture(found->file, found->sequence, time - l.age);
                 }
             }
+        }
+        // The jerks of the hits it has just taken, each once, where its
+        // model has the pose.
+        if (inst.player && !inst.path.empty()) {
+            std::uint32_t newest = inst.flinched;
+            for (const EntityState::Flinch& f : inst.flinches) {
+                if (f.serial <= inst.flinched) {
+                    continue;
+                }
+                newest = std::max(newest, f.serial);
+                const std::string_view activity = f.head ? "ACT_HIT_HEAD" : "ACT_HIT_TORSO";
+                const auto found = library_.find_sequence(
+                    inst.path, [&](const formats::MdlSequence& s) { return formats::iequals(s.activity_name, activity); });
+                if (found) {
+                    inst.player->flinch(found->file, found->sequence, time - f.age, f.yaw);
+                }
+            }
+            inst.flinched = newest;
         }
         if (!inst.owner && (ragdolled(inst) || inst.player)) {
             posing.push_back(static_cast<std::size_t>(&inst - instances_.data()));

@@ -338,7 +338,23 @@ Code: `sim::DisciplineHits::update_presence` (the list is the player: OpenBL's N
 
 *OpenBL's:* a friend, for the hits, is a follower of the bearer (its `follower_boss`); for the numbers also an NPC whose `player_reaction` is `D_LI`. An enemy that leaves the radius loses the penalty at its next look; the original's keeps it until no one has Presence on ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)). When Presence ends the hits end at once, not at each victim's next look.
 
-Not built: a hit's `Flinch` and `Knockback` chances (no power's are); the shake and punch of a player under an NPC's Presence; the help text's "reduced rate of attack", for which no code of its own was found.
+Not built: the shake and punch of a player under an NPC's Presence; the help text's "reduced rate of attack", for which no code of its own was found.
+
+<a id="knocked-back"></a>
+## Hits that jerk and knock back
+
+Read in `vampire.dll`, not seen running.
+
+- **`Flinch`** in a hit table makes the victim [jerk](melee.md#the-flinch) as a blow does (`0x101dec21`). Every hit of the five Presence powers has it, on all they affect.
+- **`Knockback`** knocks the victim back a step by the side it was struck from (`0x10344f80`, with 0 and 1): `ACT_KNOCKBACK_SMALL_LOW_BACK` from in front, `_SMALL_HIGH_LEFT`, `_FORWARD` and `_RIGHT` from the others. Not a template with `Disallow_Knockbacks`. Presence 2 to 5 have it on those they mesmerize, Brainwipe on all it works on, the Burrowing Beetle and Blood Strike on the tougher supernaturals (their strata 3 to 6; people get the schedules below).
+- Both are written as chances (`50%`), and neither is rolled: any number but 0 always does it (`0x101dea40`, `0x101dec33`).
+- **Two schedules are a knockback themselves**, whoever it is: `SCHED_TROIKA_D_BLOODSHOT_KNOCKBACK` and `SCHED_TROIKA_D_BURROWING_BEETLE` run `TASK_SET_KNOCKBACK_ACTIVITY` with `ACT_KNOCKBACK_SMALLLOW` and then `TASK_MELEE_KNOCKBACK`.
+
+Until 2026-12-28 OpenBL did neither: Presence's mesmerized fell into their trance where they stood, and whom Blood Strike hit ran off as if untouched.
+
+*OpenBL's:* the trance follows the step back. In the original the knockback's schedule (`0x14c`, set through `0x102a01b0`) takes the place of the hit's own, set just before (`0x101de9bd`), so whom Presence mesmerizes would never be seen in the trance their table asks for ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)).
+
+Code: `sim::DisciplineHit::flinch`, `knockback`, `game::DisciplineVictims::knock_back`. Tests: "a hit's Flinch jerks its victim, its Knockback knocks it back a step" and "the hits that knock back, and those that make their victim jerk" in `tests/test_discipline_targets.cpp`.
 
 ## Blood Boil
 

@@ -851,6 +851,13 @@ Made add_item(ModProject& project, const NewItem& what) {
     KvNode& item = entries.front();
     set(item, "printname", what.name);
     set(item, "description", what.description);
+    // What a vendor gives for it (player_sell, on six weapons far under
+    // their worth) keeps its share of the worth.
+    if (item.find("player_sell")) {
+        const int worth = std::atoi(value_of(item, "item_worth").c_str());
+        const int sells = std::atoi(value_of(item, "player_sell").c_str());
+        set(item, "player_sell", number(worth > 0 ? sells * what.worth / worth : what.worth));
+    }
     set(item, "item_worth", number(what.worth));
     if (like.starts_with("item_w_") && !item.find("Like")) {
         item.children.push_back(leaf("Like", like));

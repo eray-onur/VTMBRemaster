@@ -188,6 +188,7 @@ struct PlayerBody {
     // plays the new one.
     std::string layer;
     float layer_start = 0.0f, layer_seconds = 0.0f;
+    std::vector<EntityState::Flinch> flinches; // EntityState::flinches, the player's.
     // OpenBL's (docs/RENDERING.md#character-shadows): at alpha 0, posed all
     // the same and casting its shadow, unseen (first person), its
     // animation's events left unfired.
@@ -830,6 +831,9 @@ private:
         // (by sequence and key), so each is added once.
         std::vector<EntityState::Layer> layers;
         std::vector<std::pair<std::string, double>> layers_added;
+        // EntityState::flinches as last given, and the last given to its player.
+        std::vector<EntityState::Flinch> flinches;
+        std::uint32_t flinched = 0;
         std::vector<BodyDecal> decals; // add_decal's.
         const Model* decals_model = nullptr; // The model they were made on.
     };

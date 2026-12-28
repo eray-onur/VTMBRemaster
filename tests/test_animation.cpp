@@ -340,6 +340,77 @@ TEST_CASE("Animation integration: a gun's shot laid over the player's aim moves 
     CHECK_FALSE(shooting.gesturing());
 }
 
+// client.dll 0x10097be8 to 0x10097d84: the last things in the pose.
+TEST_CASE("Animation: a jerk from a hit, up in a tenth of a second and down in three, three at once") {
+    using Player = anim::AnimationPlayer;
+    CHECK(Player::flinch_weight(-0.01f) == 0.0f);
+    CHECK(Player::flinch_weight(0.05f) == doctest::Approx(0.5f));
+    CHECK(Player::flinch_weight(0.1f) == doctest::Approx(1.0f));
+    CHECK(Player::flinch_weight(0.25f) == doctest::Approx(0.5f));
+    CHECK(Player::flinch_weight(0.4f) == doctest::Approx(0.0f).epsilon(1e-4));
+    CHECK(Player::flinch_weight(2.0f) == 0.0f);
+
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    // The people's shared models have the two, of both sexes; both here.
+    for (const char* body : {"models/character/npc/common/cop/cop.mdl",
+                             "models/character/pc/female/brujah/armor0/brujah_female_armor_0.mdl"}) {
+        CAPTURE(body);
+        std::shared_ptr<const MdlFile> file;
+        std::vector<std::string> stack{body};
+        std::size_t head = 0, torso = 0;
+        while (!stack.empty() && !file) {
+            const auto f = gfs.model(stack.back());
+            stack.pop_back();
+            if (!f) {
+                continue;
+            }
+            bool both[2] = {false, false};
+            for (std::size_t s = 0; s < f->sequences.size(); ++s) {
+                if (iequals(f->sequences[s].activity_name, "ACT_HIT_HEAD")) {
+                    head = s;
+                    both[0] = true;
+                } else if (iequals(f->sequences[s].activity_name, "ACT_HIT_TORSO")) {
+                    torso = s;
+                    both[1] = true;
+                }
+            }
+            if (both[0] && both[1]) {
+                file = f;
+            }
+            for (const std::string& inc : f->include_models) {
+                stack.push_back(inc);
+            }
+        }
+        REQUIRE(file);
+        std::size_t idle = 0;
+        while (idle < file->sequences.size() && (idle == head || idle == torso)) {
+            ++idle;
+        }
+        REQUIRE(idle < file->sequences.size());
+        for (const std::size_t hit : {head, torso}) {
+            anim::AnimationPlayer still(file->bones), struck(file->bones), turned(file->bones);
+            still.play(file, idle, 0.0f);
+            struck.play(file, idle, 0.0f);
+            turned.play(file, idle, 0.0f);
+            struck.flinch(file, hit, 1.0f, 0.0f);
+            turned.flinch(file, hit, 1.0f, 120.0f);
+            CHECK(pose_distance(struck.pose(0.99f), still.pose(0.99f)) < 1e-4f); // Not yet.
+            const float half = pose_distance(struck.pose(1.05f), still.pose(1.05f));
+            const float most = pose_distance(struck.pose(1.1f), still.pose(1.1f));
+            CHECK(half > 1e-4f);
+            CHECK(most > half);
+            // From another side another way.
+            CHECK(pose_distance(struck.pose(1.1f), turned.pose(1.1f)) > 1e-4f);
+            CHECK(pose_distance(struck.pose(1.41f), still.pose(1.41f)) < 1e-4f); // Over.
+        }
+    }
+}
+
 // Source's SelectWeightedSequence, as NPCs pick their idle among misc.mdl's
 // ACT_IDLE sequences (fidget01..03 weight 1, idle01 weight 30).
 TEST_CASE("Animation: sequences picked by weight") {

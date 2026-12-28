@@ -8,7 +8,9 @@
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/reactions.hpp"
 #include "openbl/sim/world.hpp"
+#include "openbl/sim/zombie.hpp"
 
+#include <array>
 #include <cstdlib>
 #include <random>
 
@@ -177,7 +179,64 @@ void possess(sim::World& world, NpcCombat& combat, sim::EntityId victim, sim::En
     npc->set_value("will_talk", "0");
 }
 
-void DisciplineVictims::begin(sim::World& world, NpcActions& actions, NpcCombat& combat, NpcReactions& reactions,
+bool DisciplineVictims::begin(sim::World& world, NpcActions& actions, NpcCombat& combat, NpcReactions& reactions,
+                              const sim::DisciplineHit& hit, float time) {
+    start(world, actions, combat, reactions, hit, time);
+    if (hit.flinch) {
+        const sim::Entity* e = world.entity(hit.target);
+        const sim::Entity* by = world.entity(hit.caster);
+        if (e && by && hit.caster != hit.target) {
+            const formats::Vec3 at = e->position(), from = by->position();
+            world.flinch(hit.target, {at[0] - from[0], at[1] - from[1], at[2] - from[2]});
+        }
+    }
+    return knock_back(world, actions, combat, hit, time);
+}
+
+bool DisciplineVictims::knock_back(sim::World& world, NpcActions& actions, NpcCombat& combat,
+                                   const sim::DisciplineHit& hit, float time) {
+    // The two schedules set the knockback themselves
+    // (TASK_SET_KNOCKBACK_ACTIVITY ACT_KNOCKBACK_SMALLLOW,
+    // TASK_MELEE_KNOCKBACK), whatever side it was struck from; a hit's
+    // Knockback picks it by the side (0x10344f80, with 0 and 1: the table at
+    // 0x10579690), and not for a template with Disallow_Knockbacks.
+    const bool scheduled = formats::iequals(hit.schedule, "SCHED_TROIKA_D_BLOODSHOT_KNOCKBACK") ||
+                           formats::iequals(hit.schedule, "SCHED_TROIKA_D_BURROWING_BEETLE");
+    const sim::Entity* e = world.entity(hit.target);
+    const sim::Entity* by = world.entity(hit.caster);
+    const sim::Character* c = world.character(hit.target);
+    if ((!scheduled && !hit.knockback) || !e || !by || hit.caster == hit.target || !c || sim::dead(*c) ||
+        (!scheduled && !c->knockbacks) || (world.player() && world.player()->id() == hit.target) ||
+        sim::zombie_class(e->classname()) || sim::werewolf_class(e->classname()) ||
+        sim::tzimisce_creation_class(e->classname()) || sim::ming_xiao_tentacle_class(e->classname())) {
+        return false;
+    }
+    static const std::array<std::vector<std::string>, 4> kLow = {
+        {{"ACT_KNOCKBACK_SMALLLOW"}, {"ACT_KNOCKBACK_SMALLLOW"}, {"ACT_KNOCKBACK_SMALLLOW"}, {"ACT_KNOCKBACK_SMALLLOW"}}};
+    static const std::array<std::vector<std::string>, 4> kBySide = {{{"ACT_KNOCKBACK_SMALL_LOW_BACK"},
+                                                                     {"ACT_KNOCKBACK_SMALL_HIGH_LEFT"},
+                                                                     {"ACT_KNOCKBACK_SMALL_HIGH_FORWARD"},
+                                                                     {"ACT_KNOCKBACK_SMALL_HIGH_RIGHT"}}};
+    combat.interrupt(hit.target);
+    if (actions.react(world, hit.target, by->position(), sim::DefenderReaction::Hit, scheduled ? &kLow : &kBySide, {},
+                      false, 0.0f, time, world.sound_rng())
+            .empty()) {
+        return false;
+    }
+    // Its chain's loop (Presence's trance) after it. OpenBL's: the
+    // original's knockback takes the schedule's place (0x102a0230 after
+    // 0x101de9bd), and the trance it asked for is not seen.
+    if (const auto v = victims_.find(hit.target); v != victims_.end() && v->second.phase == Phase::Loop) {
+        v->second.phase = Phase::Into;
+        v->second.until = time + kKnockedMost;
+    }
+    if (!scheduled) {
+        log_.push_back(name_of(world, hit.target) + " knocked back (" + hit.name + ")");
+    }
+    return true;
+}
+
+void DisciplineVictims::start(sim::World& world, NpcActions& actions, NpcCombat& combat, NpcReactions& reactions,
                               const sim::DisciplineHit& hit, float time) {
     const std::string& s = hit.schedule;
     const std::string who = name_of(world, hit.target);
@@ -245,10 +304,9 @@ void DisciplineVictims::begin(sim::World& world, NpcActions& actions, NpcCombat&
         // Struck by the player: as by a blow (docs/scripting/reactions.md#struck).
         const sim::EntityId by = world.player() ? world.player()->id() : sim::kNoEntity;
         combat.struck(world, hit.target, by);
-        combat.recoil(world, actions, hit.target, time);
         reactions.struck(world, actions, combat, hit.target, by, time);
         // Oblivious for the knockback (its TASK_MAKE_OBLIVIOUS TRUE): while
-        // the recoil or the flinch plays (update).
+        // it plays (knock_back, update).
         if (auto* npc = dynamic_cast<sim::Npc*>(world.entity(hit.target))) {
             if (knocked_.emplace(hit.target, 0.0f).second) {
                 npc->make_oblivious(world);

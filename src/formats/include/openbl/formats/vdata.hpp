@@ -252,6 +252,19 @@ struct ItemDef {
     int stack_limit = 10;
     int blood_points = 0;   // bloodpoints_restored: a blood pack's points of blood.
     int worth = 0;          // item_worth: barter prices start from it.
+    // player_sell: what the price a vendor gives for it starts from; its
+    // worth when the file does not say (vampire.dll 0x1025a914).
+    int player_sell = 0;
+    // DmgSpecialInfo (0x1025a997): carried, it takes the damage a critter of
+    // class `critter` does its carrier down to `percent` of it, with a sound
+    // (the Rune of the Third Eye against gargoyles; sim::special_damage).
+    // `percent` 0: the item has no such block.
+    struct SpecialDamage {
+        std::string critter; // CritterClass, an entity's classname.
+        int percent = 0;     // DmgModifier ("50%" when the block has none).
+        std::string sound;   // SoundFX.
+    };
+    SpecialDamage special_damage;
     // restrict_flags: a vendor buys it only if its StartBarter restrict
     // flags share a bit with these (0: any vendor; client.dll 0x1007d790).
     // No vanilla item sets them.

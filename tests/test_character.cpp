@@ -515,6 +515,19 @@ TEST_CASE("Barter: what a vendor sells, and at what price") {
     CHECK(gangrel.trait("Haggle") == 1);
     CHECK(game::buy_price(gangrel, rules.item_defs.at("item_w_colt_anaconda")) == 450);
     CHECK(game::sell_price(gangrel, rules.item_defs.at("item_w_colt_anaconda")) == 125);
+    // Six weapons name what they sell for (player_sell, 0x10257280), below
+    // their worth; the rest sell from it.
+    const auto sells = [&](const char* item) { return game::sell_price(gangrel, rules.item_defs.at(item)); };
+    CHECK(rules.item_defs.at("item_w_colt_anaconda").player_sell == rules.item_defs.at("item_w_colt_anaconda").worth);
+    CHECK(rules.item_defs.at("item_w_katana").player_sell == 20);
+    CHECK(rules.item_defs.at("item_w_katana").worth > 20);
+    CHECK(sells("item_w_katana") == 10);
+    CHECK(sells("item_w_knife") == 5);
+    for (const char* item : {"item_w_thirtyeight", "item_w_mac_10", "item_w_ithaca_m_37", "item_w_crossbow"}) {
+        CAPTURE(item);
+        CHECK(rules.item_defs.at(item).player_sell == 15);
+        CHECK(sells(item) == 7); // 15 x 0.5, cut short.
+    }
     // Later in the story, more.
     CHECK(game::stock(*slater, 65, 0).size() == 7);
 
@@ -536,7 +549,7 @@ TEST_CASE("Barter: what a vendor sells, and at what price") {
     CHECK(glock.ammo_print_name == "9mm Magazine");
     CHECK(game::buys_ammo(buyer, "item_w_glock_17c"));
     CHECK_FALSE(game::buys_ammo(buyer, "item_w_thirtyeight"));
-    CHECK(game::buy_price(buyer, glock, true) == 13); // 7 x 1.8, rounded.
+    CHECK(game::buy_price(buyer, glock, true) == 12); // 7 x 1.8, cut short (_ftol, 0x10431320).
     const int cap = rules.ammo_cap("item_w_glock_17c");
     REQUIRE(cap > 18);
     CHECK(buyer.give_ammo("item_w_glock_17c", 18) == 18);

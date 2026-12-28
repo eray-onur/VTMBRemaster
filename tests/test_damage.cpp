@@ -13,6 +13,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <optional>
 #include <cmath>
@@ -636,6 +637,129 @@ TEST_CASE("Damage: a burning body's fade and BurnPeel's pixels") {
     CHECK(render::burn_pixel(0.3f, 1.0f, 0.1f) == P::Charred);
     // Wholly faded, the noise alone (at most 33/255) never shows.
     CHECK(render::burn_pixel(0.0f, 1.0f, 33.0f / 255.0f) == P::Gone);
+}
+
+// DmgSpecialInfo (GetSpecialDamageModifier 0x1033d9d0, 0x1022fcda,
+// ApplySpecialDamageModifier 0x1033db30).
+TEST_CASE("Damage: Strauss's talisman halves what a gargoyle does, and nothing else's") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const auto& talisman = rules.item_defs.at("item_p_gargoyle_talisman").special_damage;
+    CHECK(talisman.critter == "npc_VGargoyle");
+    CHECK(talisman.percent == 50);
+    CHECK_FALSE(talisman.sound.empty());
+
+    Character me = Character::from_template(rules, "Player_Ventrue", 1);
+    CHECK(sim::special_damage(me, "npc_VGargoyle") == 0);
+    me.items["item_p_gargoyle_talisman"] = 1;
+    CHECK(sim::special_damage(me, "npc_VGargoyle") == 50);
+    CHECK(sim::special_damage(me, "npc_VHuman") == 0);
+
+    // Of what is left after the soak, in whole points: 10 less 3 is 7, of
+    // which 3.
+    MeleeRoll roll;
+    roll.attack = 10;
+    roll.defense = 0;
+    roll.soak = 3;
+    const DiceDamage damage{DamageKind::Lethal, 1, 0};
+    const float whole = melee_damage(me, roll, damage);
+    REQUIRE(whole > 1.0f);
+    CHECK(melee_damage(me, roll, damage, 1.0f, 100) == doctest::Approx(whole));
+    CHECK(melee_damage(me, roll, damage, 1.0f, 50) ==
+          doctest::Approx(static_cast<float>(static_cast<int>(whole) * 50 / 100)));
+
+    // In a world: heard on the carrier, and marked for the impact, until a
+    // blow it is no good against.
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    World world(bsp);
+    world.set_rules(&rules);
+    world.set_files(&fs);
+    world.set_player_character(me);
+    world.start();
+    Player& player = world.spawn_player();
+    world.advance(0.1);
+    Character& c = *player.character();
+    const EntityId gargoyle = world.create({{"classname", "npc_VGargoyle"}, {"origin", "0 0 0"}});
+    const EntityId other = world.create({{"classname", "npc_VHumanCombatant"}, {"origin", "0 0 0"}});
+    REQUIRE(gargoyle != kNoEntity);
+    REQUIRE(other != kNoEntity);
+    const auto heard = [&] {
+        std::size_t n = 0;
+        for (const auto& [id, s] : world.sounds()) {
+            n += formats::normalize_game_path(s.path).find("bloodhealing_activate") != std::string::npos &&
+                 s.source == player.id();
+        }
+        return n;
+    };
+    CHECK(world.special_damage(player.id(), other) == 0);
+    CHECK((c.misc_flags & Character::kSpecialHit) == 0);
+    CHECK(heard() == 0);
+    CHECK(world.special_damage(player.id(), gargoyle) == 50);
+    CHECK((c.misc_flags & Character::kSpecialHit) != 0);
+    CHECK(heard() == 1);
+    CHECK(impact_material('F', ImpactOutcome::Crit, &c) == 'Q');
+    CHECK(world.special_damage(player.id(), other) == 0);
+    CHECK((c.misc_flags & Character::kSpecialHit) == 0);
+    CHECK(impact_material('F', ImpactOutcome::Crit, &c) == 'F');
+}
+
+// DamageFlinch (0x103229d0), its three slots (0x10099690).
+TEST_CASE("Damage: a character struck jerks, three times at once, but not the dead") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    World world(bsp);
+    world.set_rules(&rules);
+    world.set_files(&fs);
+    world.set_player_character(Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    Player& player = world.spawn_player();
+    world.advance(0.1);
+    const EntityId npc = world.create({{"classname", "npc_VHumanCombatant"},
+                                       {"origin", "0 0 0"},
+                                       {"angles", "0 90 0"},
+                                       {"model", "models/character/npc/common/cop/cop.mdl"},
+                                       {"stattemplate", "Nobody"}});
+    REQUIRE(npc != kNoEntity);
+    REQUIRE(world.character(npc));
+    CHECK(world.flinches(npc).empty());
+    // Struck from behind (it faces +y, the blow goes +y): 0 degrees, 30 off
+    // at most; the head and the body about as often.
+    int heads = 0;
+    for (int k = 0; k < 200; ++k) {
+        world.flinch(npc, {0.0f, 10.0f, 0.0f});
+        const auto now = world.flinches(npc);
+        REQUIRE_FALSE(now.empty());
+        const auto last = std::max_element(now.begin(), now.end(),
+                                           [](const auto& a, const auto& b) { return a.serial < b.serial; });
+        CHECK(std::abs(last->yaw) <= 30.0f);
+        heads += last->head;
+    }
+    CHECK(heads > 60);
+    CHECK(heads < 140);
+    CHECK(world.flinches(npc).size() == World::kFlinches);
+    // From its left side to its right: -90.
+    world.advance(0.5);
+    CHECK(world.flinches(npc).empty()); // Over in 0.4 s.
+    world.flinch(npc, {10.0f, 0.0f, 0.0f});
+    REQUIRE(world.flinches(npc).size() == 1);
+    CHECK(world.flinches(npc)[0].yaw == doctest::Approx(-90.0f).epsilon(0.34));
+    // The player too; the dead no more.
+    world.flinch(player.id(), {1.0f, 0.0f, 0.0f});
+    CHECK(world.flinches(player.id()).size() == 1);
+    world.advance(0.5);
+    world.hurt_npc(npc, 1000.0f, 0, player.id());
+    REQUIRE(dead(*world.character(npc)));
+    world.flinch(npc, {10.0f, 0.0f, 0.0f});
+    CHECK(world.flinches(npc).empty());
 }
 
 TEST_CASE("Damage: a Dmg naming a stat adds the attacker's value of it to a blow's dice") {

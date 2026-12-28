@@ -123,8 +123,9 @@ bool impact_blood_shield(const Character& c) {
 }
 
 char impact_material(char material, ImpactOutcome outcome, const Character* victim) {
+    const bool special = victim && (victim->misc_flags & Character::kSpecialHit) != 0;
     if (outcome != ImpactOutcome::Soak) {
-        return material; // (F to Q with Has_Special_Hit_Mod: never set.)
+        return material == 'F' && special ? 'Q' : material;
     }
     if (material == 'A') {
         return 'B';
@@ -138,7 +139,7 @@ char impact_material(char material, ImpactOutcome outcome, const Character* vict
     if (victim && impact_blood_shield(*victim)) {
         return 'Z';
     }
-    return 'K';
+    return special ? 'Q' : 'K';
 }
 
 std::string impact_particle(const World& world, char material, std::string_view item) {

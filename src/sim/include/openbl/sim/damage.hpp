@@ -173,9 +173,17 @@ bool avoids(DefenderReaction reaction);
 // less the defender's Automatic_Soak_Successes and, unless aggravated, the
 // soak rolled (at most the hits; the soak counts against both the margin and
 // the damage, as in the original); times the defender's damage filter. The
-// hits are first scaled by `scale`, before the soak. (A gun's hit is
-// ranged_damage's.)
-float melee_damage(const Character& defender, const MeleeRoll& roll, const DiceDamage& damage, float scale = 1.0f);
+// hits are first scaled by `scale`, before the soak. `special`, when over 0,
+// is the percent of the whole points past the soak that count
+// (special_damage). (A gun's hit is ranged_damage's.)
+float melee_damage(const Character& defender, const MeleeRoll& roll, const DiceDamage& damage, float scale = 1.0f,
+                   int special = 0);
+
+// What the things a character carries make of the damage a critter of class
+// `attacker` does them (GetSpecialDamageModifier, vampire.dll 0x1033d9d0;
+// docs/scripting/damage.md#what-is-carried-against-a-foe): the highest
+// percent among the items whose DmgSpecialInfo names the class; 0, none does.
+int special_damage(const Character& carrier, std::string_view attacker);
 
 // A gun's hit on a character, as RangedDamage (vampire.dll 0x10268330) and
 // the damage callback (0x1022f640) reckon it (docs/scripting/melee.md#a-shots-damage):
@@ -191,9 +199,10 @@ struct RangedHit {
 // (1 for a single bullet), or what replaces it (a zombie's head:
 // zombie_headshot_mod). The hit groups' sk_npc_* and sk_player_* scales do
 // not enter it: the original's TraceAttacks scale a damage the dice damage
-// overrides. `firearm`: the attacker's weapon is a weapon_firearm.
+// overrides. `firearm`: the attacker's weapon is a weapon_firearm. `special`:
+// melee_damage's, on what is past the soak, before the defence.
 RangedHit ranged_damage(const Character& attacker, const Character& victim, const MeleeWeapon& gun, float multiplier,
-                        std::mt19937& rng, bool firearm = true);
+                        std::mt19937& rng, bool firearm = true, int special = 0);
 // A gun's hit on what is not a character (a prop, a breakable): no soak nor
 // defence, the lethality times the Dmg's number times the multiplier.
 // RangedDamage (0x10268330) does this for whatever a volley struck: it puts

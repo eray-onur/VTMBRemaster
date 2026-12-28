@@ -64,6 +64,16 @@ struct EntityState {
         bool operator==(const Layer&) const = default;
     };
     std::vector<Layer> layers;
+    // NPCs: the jerks of the hits it takes (sim::World::flinches), over all
+    // it plays, each begun `age` seconds ago; a new `serial` is a new one
+    // (AnimationPlayer::flinch).
+    struct Flinch {
+        bool head = false; // ACT_HIT_HEAD, else ACT_HIT_TORSO.
+        float yaw = 0;     // hit_yaw, degrees.
+        float age = 0;
+        std::uint32_t serial = 0;
+    };
+    std::vector<Flinch> flinches;
     // NPCs: its animation stopped where it is (a body left to fade,
     // StopAnimation), whatever it is asked to play.
     bool frozen = false;

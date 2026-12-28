@@ -789,6 +789,32 @@ public:
     StruckFlash struck_flash(EntityId id) const;
     // Those showing one now.
     std::vector<EntityId> struck_flashing() const;
+    // A character struck jerks (CBaseCombatCharacter::DamageFlinch,
+    // vampire.dll 0x103229d0; docs/scripting/melee.md#the-flinch): the pose
+    // of a hit to the head or to the body, picked evenly, by the way it was
+    // struck, `along` (from what struck it to it), over whatever it plays.
+    // Every blow neither dodged nor blocked, every shot that meets one (once,
+    // however many of its pellets do) and every blast makes one (their
+    // TraceAttacks), hurting or not, and a discipline's hit with a Flinch.
+    // The dead do not, nor does Ming Xiao (m_bNoFlinch, 0x10390f92). Three
+    // at once; one more takes the oldest's place.
+    struct Flinch {
+        bool head = false;  // ACT_HIT_HEAD, else ACT_HIT_TORSO.
+        float yaw = 0;      // hit_yaw: the way struck against the facing, up to 30 degrees off (degrees).
+        double start = -1;  // World time.
+        std::uint32_t serial = 0; // Its own number, from 1.
+    };
+    static constexpr std::size_t kFlinches = 3;
+    static constexpr double kFlinchSeconds = 0.4; // 0.1 in, 0.3 out.
+    void flinch(EntityId id, const formats::Vec3& along);
+    // Those `id` shows now.
+    std::vector<Flinch> flinches(EntityId id) const;
+    // Before `attacker` does `victim` damage by dice: what is carried against
+    // its like (sim::special_damage) makes itself heard on the carrier (its
+    // SoundFX) and marks them for the impact (Character::kSpecialHit), or the
+    // mark is taken off (0x1022fcda, ApplySpecialDamageModifier 0x1033db30).
+    // Returns the percent of the damage that counts; 0, all of it.
+    int special_damage(EntityId victim, EntityId attacker);
     std::optional<double> last_combat() const { return last_combat_; }
     // Surfaces (scripts/surfaceproperties.txt): what a trace's texinfo is
     // made of, by its material's "$surfaceprop" ("default" if it has none,
@@ -1707,6 +1733,8 @@ private:
     std::vector<Shatter> shatters_;
     std::vector<BreakModel> break_models_;
     std::map<EntityId, std::pair<double, StruckFlash>> struck_; // When, and how (note_struck).
+    std::map<EntityId, std::array<Flinch, kFlinches>> flinches_;
+    std::uint32_t flinch_serial_ = 0;
     std::map<EntityId, double> refused_at_; // An invincible NPC: when a blow last had it fire OnDamaged.
     mutable std::optional<formats::SurfaceProperties> surface_properties_;
     mutable std::optional<formats::ParticleImpactTable> particle_impact_table_;

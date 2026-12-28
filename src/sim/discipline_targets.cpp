@@ -454,6 +454,8 @@ void DisciplineHits::land(World& world, const formats::DisciplineTarget& power, 
     h.caster = caster;
     h.schedule = hit->field("AI_Schedule");
     h.npc_flag = hit->field("AI_NPCFlag");
+    h.flinch = std::atoi(std::string(hit->field("Flinch")).c_str()) != 0;
+    h.knockback = std::atoi(std::string(hit->field("Knockback")).c_str()) != 0;
     h.possession = std::atoi(std::string(hit->field("DoPossession")).c_str()) != 0;
     h.frenzy = std::atoi(std::string(hit->field("DoFrenzy")).c_str()) != 0;
     h.comfort = std::atoi(std::string(hit->field("AddToComfort")).c_str()) != 0;

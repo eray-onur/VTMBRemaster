@@ -72,14 +72,17 @@ bool buys_ammo(const sim::Character& character, const std::string& item) {
            had != character.items.end() && had->second > 0;
 }
 
+// (Both cut short to whole dollars: _ftol, 0x10431320.)
 int buy_price(const sim::Character& character, const formats::ItemDef& item, bool ammo) {
-    return static_cast<int>(std::lround((ammo ? item.ammo_worth : item.worth) *
-                                        character.rules().table("Barter_Buy_Adjustment", haggle_index(character), 1.0f)));
+    const float worth = static_cast<float>(ammo ? item.ammo_worth : item.worth);
+    const float price = worth * character.rules().table("Barter_Buy_Adjustment", haggle_index(character), 1.0f);
+    return static_cast<int>(price);
 }
 
 int sell_price(const sim::Character& character, const formats::ItemDef& item) {
-    return static_cast<int>(
-        std::lround(item.worth * character.rules().table("Barter_Sell_Adjustment", haggle_index(character), 1.0f)));
+    const float worth = static_cast<float>(item.player_sell);
+    const float price = worth * character.rules().table("Barter_Sell_Adjustment", haggle_index(character), 1.0f);
+    return static_cast<int>(price);
 }
 
 } // namespace openbl::game

@@ -18,6 +18,8 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <cstdlib>
+#include <map>
 #include <random>
 #include <string>
 
@@ -1239,6 +1241,121 @@ TEST_CASE("Discipline targets integration: a projectile stopped by the world lan
     CHECK(stopped[0].broken == sim::DisciplineFlight::Broken::Blocked);
     CHECK(stopped[0].at[2] < at[2] + 64.0f);
     CHECK(sim::hit_points(*w.character(other)) == health);
+}
+
+// Knockback (0x10344f80) and Flinch (0x101dec21) of a hit; the two schedules
+// that are a knockback (TASK_SET_KNOCKBACK_ACTIVITY ACT_KNOCKBACK_SMALLLOW).
+TEST_CASE("Discipline targets integration: a hit's Flinch jerks its victim, its Knockback knocks it back a step") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    vfs::GameFileSystem gfs(*dir);
+    game::Session session(gfs, {});
+    session.start("sm_warehouse_1");
+    sim::World& w = session.world();
+    w.advance(0.5);
+    sim::Player& player = *w.player();
+    sim::DisciplineHit hit;
+    for (const sim::EntityId id : w.find_by_class("npc_VHumanCombatant")) {
+        const sim::Entity* e = w.entity(id);
+        if (e && !e->hidden() && !e->removed()) {
+            hit.target = id;
+            break;
+        }
+    }
+    REQUIRE(hit.target != sim::kNoEntity);
+    hit.caster = player.id();
+    hit.name = "Mass Hysteria";
+    hit.schedule = "SCHED_TROIKA_D_MESMERIZE";
+    game::NpcActions actions(gfs);
+    game::NpcCombat combat(gfs);
+    game::NpcReactions reactions;
+    const auto activity = [&] {
+        const auto* p = actions.playing(hit.target);
+        return p ? (p->activity.empty() ? p->sequence : p->activity) : std::string();
+    };
+    // Neither: its schedule alone.
+    {
+        game::DisciplineVictims victims;
+        CHECK_FALSE(victims.begin(w, actions, combat, reactions, hit, 0.0f));
+        CHECK(w.flinches(hit.target).empty());
+        CHECK(activity().find("KNOCKBACK") == std::string::npos);
+        CHECK(activity().find("knockback") == std::string::npos);
+    }
+    // A jerk; still no step back.
+    hit.flinch = true;
+    {
+        game::DisciplineVictims victims;
+        CHECK_FALSE(victims.begin(w, actions, combat, reactions, hit, 1.0f));
+        CHECK(w.flinches(hit.target).size() == 1);
+    }
+    // The step back, then the trance (OpenBL's order).
+    hit.knockback = true;
+    {
+        game::DisciplineVictims victims;
+        REQUIRE(victims.begin(w, actions, combat, reactions, hit, 2.0f));
+        const std::string back = activity();
+        CAPTURE(back);
+        CHECK((back.find("KNOCKBACK") != std::string::npos || back.find("knockback") != std::string::npos));
+        CHECK(victims.held(hit.target));
+        actions.stop(w, hit.target); // It is over.
+        victims.update(w, actions, combat, 2.8f);
+        victims.update(w, actions, combat, 2.9f);
+        REQUIRE(actions.playing(hit.target));
+        CAPTURE(activity());
+        CHECK(activity().find("KNOCKBACK") == std::string::npos);
+        CHECK(activity().find("knockback") == std::string::npos);
+        CHECK(victims.held(hit.target));
+        actions.stop(w, hit.target);
+    }
+    // A template with Disallow_Knockbacks stands, but the schedules that are
+    // a knockback ask nobody.
+    w.character(hit.target)->knockbacks = false;
+    {
+        game::DisciplineVictims victims;
+        CHECK_FALSE(victims.begin(w, actions, combat, reactions, hit, 5.0f));
+        actions.stop(w, hit.target);
+        hit.flinch = hit.knockback = false;
+        hit.name = "Blood Strike";
+        hit.schedule = "SCHED_TROIKA_D_BLOODSHOT_KNOCKBACK";
+        CHECK(victims.begin(w, actions, combat, reactions, hit, 6.0f));
+        CAPTURE(activity());
+        CHECK((activity().find("KNOCKBACK") != std::string::npos || activity().find("knockback") != std::string::npos));
+    }
+}
+
+TEST_CASE("Discipline targets: the hits that knock back, and those that make their victim jerk") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto number = [](const formats::DisciplineBlock& hit, const char* key) {
+        return std::atoi(std::string(hit.field(key)).c_str());
+    };
+    std::map<std::string, int> back, jerk;
+    for (const formats::DisciplineTarget& t : rules.discipline_targets) {
+        for (const auto& [name, hit] : t.hits) {
+            back[t.internal_name] += number(hit, "Knockback") != 0;
+            jerk[t.internal_name] += number(hit, "Flinch") != 0;
+        }
+    }
+    std::erase_if(back, [](const auto& p) { return p.second == 0; });
+    std::erase_if(jerk, [](const auto& p) { return p.second == 0; });
+    std::string backs, jerks;
+    for (const auto& [name, n] : back) {
+        backs += name + " " + std::to_string(n) + ", ";
+    }
+    for (const auto& [name, n] : jerk) {
+        jerks += name + " " + std::to_string(n) + ", ";
+    }
+    CHECK(backs == "Animalism_Burrowing_Beetle 4, Dominate_BrainWipe 4, Presence_Level2 1, Presence_Level3 1, "
+                   "Presence_Level4 2, Presence_Level5 2, Thaumaturgy_BloodShot 5, ");
+    CHECK(jerks == "Presence_Level1 9, Presence_Level2 10, Presence_Level3 11, Presence_Level4 13, "
+                   "Presence_Level5 13, ");
 }
 
 TEST_CASE("Discipline targets integration: a hit's own Trigger_Casting is cast back as it lands") {

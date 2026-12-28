@@ -596,6 +596,9 @@ public:
     // "MiscFlag" sets them (0x101de6b5); OpenBL keeps only those it reads.
     std::uint32_t misc_flags = 0;
     static constexpr std::uint32_t kForcedBloodShield = 1u << 17;
+    // Has_Special_Hit_Mod (0x400): something carried softened the damage
+    // last taken (World::special_damage), until the next.
+    static constexpr std::uint32_t kSpecialHit = 1u << 10;
     // Experience awards and quest states already paid out ("Museum04",
     // "Quest/State"), so each pays once.
     std::set<std::string, ILess> awarded;

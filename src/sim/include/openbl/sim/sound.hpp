@@ -98,8 +98,8 @@ SoundId play_impact_sound(World& world, const formats::SurfaceProperty& surface,
 // 0x100a6c50) for a hit on `material` (a surface's gamematerial): soaked,
 // flesh (F) shows flesh_soak (K), or on a `victim` with Fortitude's soak up
 // fortitude_soak (R), with Blood Shield up bloodshield_soak (Z); and A shows
-// B. (Flesh would show special_dmg_soak, Q, on a victim with the MiscFlag
-// Has_Special_Hit_Mod, which no shipped file sets.)
+// B. Flesh otherwise shows special_dmg_soak (Q), soaked or not, on a victim
+// whose damage something carried has just softened (Character::kSpecialHit).
 char impact_material(char material, ImpactOutcome outcome, const Character* victim);
 // IsFortitudeSoak (0x103300c0): a Kindred with Fortitude active, anyone
 // else with Shield of Faith active (whether it soaked anything or not).
