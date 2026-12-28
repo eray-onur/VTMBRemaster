@@ -151,9 +151,9 @@ struct Settings {
     // OpenBL's: the one the player talks to has their head shaded by its
     // key light's own depth map (under the chin, beside the nose, under the
     // hair), their eyes shaded under the lids and their lenses giving light
-    // back as glass does; off until asked for (saved as
-    // mat_conversation_face; docs/RENDERING.md#the-conversation-face).
-    bool conversation_face = false;
+    // back as glass does (saved as mat_conversation_face;
+    // docs/RENDERING.md#the-conversation-face).
+    bool conversation_face = true;
     // OpenBL's: characters out in the rain get wet, their skin glistening
     // and their clothes and hair soaking dark, then dry under cover (saved
     // as mat_wet_characters; docs/RENDERING.md#wet-characters).
