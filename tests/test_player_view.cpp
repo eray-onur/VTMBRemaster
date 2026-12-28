@@ -16,6 +16,7 @@
 #include <cmath>
 #include <memory>
 #include <utility>
+#include <vector>
 
 using namespace openbl;
 using game::CameraClass;
@@ -44,6 +45,32 @@ formats::Vec3 looking(const game::CameraView& v) {
 // Nothing in the way.
 game::CameraHit open(const formats::Vec3&, const formats::Vec3&, float) {
     return {};
+}
+
+// A flat surface: the points p with n . p > d are in front of it.
+struct Plane {
+    formats::Vec3 normal{};
+    float distance = 0;
+};
+float in_front(const Plane& p, const formats::Vec3& at) {
+    return at[0] * p.normal[0] + at[1] * p.normal[1] + at[2] * p.normal[2] - p.distance;
+}
+// A box's trace against such surfaces, the nearest hit.
+game::CameraTrace against(std::vector<Plane> planes) {
+    return [planes = std::move(planes)](const formats::Vec3& from, const formats::Vec3& to, float r) {
+        game::CameraHit hit;
+        for (const Plane& p : planes) {
+            const float reach = r * (std::abs(p.normal[0]) + std::abs(p.normal[1]) + std::abs(p.normal[2]));
+            const float a = in_front(p, from) - reach, b = in_front(p, to) - reach;
+            if (b < 0 && b < a) {
+                const float f = std::max(0.0f, a / (a - b));
+                if (f < hit.fraction) {
+                    hit = {f, p.normal};
+                }
+            }
+        }
+        return hit;
+    };
 }
 
 } // namespace
@@ -214,9 +241,7 @@ TEST_CASE("Third-person camera: its spring, as client.dll's") {
     const formats::Vec3 across = minus(camera->update(eye, 0, 0, true, 1.0f / 60.0f, open).position, eye);
     CHECK(std::abs(across[1] - rest[1]) < 0.5f);
     // Against a wall the stiffer spring: 15.
-    auto wall = [](const formats::Vec3&, const formats::Vec3&, float r) {
-        return r > 0 ? game::CameraHit{0.5f, {1, 0, 0}} : game::CameraHit{};
-    };
+    const game::CameraTrace wall = against({{{1, 0, 0}, -40}});
     game::ThirdPersonCamera walled;
     walled.settle(true);
     formats::Vec3 at{0, 0, 64};
@@ -235,6 +260,112 @@ TEST_CASE("Third-person camera: its spring, as client.dll's") {
     stiff.update(eye, 0, 0, true, 1.0f / 60.0f, open);
     eye[2] += 10;
     CHECK(stiff.update(eye, 0, 0, true, 1.0f / 60.0f, open).position[2] == doctest::Approx(eye[2] + rest[2]).epsilon(1e-4));
+}
+
+TEST_CASE("Third-person camera: trailing a player who moves, it stays out of the walls") {
+    // OpenBL's: the original traces the arm and not the camera on its
+    // spring. The trace's box is 9 units each way, so the camera keeps that
+    // far from every surface, the view held still throughout.
+    for (const float fps : {20.0f, 60.0f, 240.0f}) {
+        CAPTURE(fps);
+        const float dt = 1.0f / fps;
+        // Away from a wall at the player's back.
+        {
+            const Plane back{{1, 0, 0}, -20};
+            const game::CameraTrace trace = against({back});
+            game::ThirdPersonCamera camera;
+            camera.settle(true);
+            formats::Vec3 eye{0, 0, 64};
+            float nearest = 1e9f, last = 0, most = 0;
+            for (float t = 0; t < 3; t += dt) {
+                eye[0] += 205.0f * dt;
+                const game::CameraView v = camera.update(eye, 0, 0, true, dt, trace);
+                nearest = std::min(nearest, in_front(back, v.position));
+                if (t > 0) {
+                    most = std::max(most, std::abs(v.position[0] - last));
+                }
+                last = v.position[0];
+            }
+            CHECK(nearest >= 9.0f - 1e-2f);
+            // It moves on as the player does, with no jump.
+            CHECK(most < 205.0f * dt * 1.5f);
+            // And trails as ever once the wall is far behind.
+            CHECK(eye[0] - last == doctest::Approx(82 + 205.0f * (0.25f - dt)).epsilon(0.01));
+        }
+        // Slantwise along a wall behind the left shoulder, as W and A held
+        // take one, the arm clear of it and the trailing camera not: without
+        // the trace it runs on some 7 units inside the wall.
+        {
+            const float h = std::sqrt(0.5f);
+            const Plane beside{{h, -h, 0}, -75};
+            const game::CameraTrace trace = against({beside});
+            game::ThirdPersonCamera camera;
+            camera.settle(true);
+            formats::Vec3 eye{0, 0, 64};
+            float nearest = 1e9f;
+            for (float t = 0; t < 3; t += dt) {
+                eye[0] += 205.0f * h * dt;
+                eye[1] += 205.0f * h * dt;
+                nearest = std::min(nearest, in_front(beside, camera.update(eye, 0, 0, true, dt, trace).position));
+            }
+            CHECK(nearest >= 9.0f - 1e-2f);
+        }
+        // Looking up, the camera low behind the player: a jump leaves it
+        // behind, and not under the floor.
+        {
+            const Plane floor{{0, 0, 1}, 0};
+            const game::CameraTrace trace = against({floor});
+            game::ThirdPersonCamera camera;
+            camera.settle(true);
+            formats::Vec3 eye{0, 0, 64};
+            float nearest = 1e9f;
+            for (float t = 0; t < 2; t += dt) {
+                eye[2] = t > 1 && t < 1.2f ? eye[2] + 185.0f * dt : eye[2];
+                nearest = std::min(nearest, in_front(floor, camera.update(eye, 30, 0, true, dt, trace).position));
+            }
+            CHECK(nearest >= 9.0f - 1e-2f);
+        }
+        // Down through a floor's opening, the camera high above: the ceiling
+        // of the room fallen into comes between.
+        {
+            game::ThirdPersonCamera camera;
+            camera.settle(true);
+            formats::Vec3 eye{0, 0, 64};
+            float nearest = 1e9f;
+            for (float t = 0; t < 1; t += dt) {
+                eye[2] -= 600.0f * dt;
+                const Plane ceiling{{0, 0, -1}, 0}; // The floor's underside, at 0.
+                const bool below = eye[2] < -9.0f;
+                const game::CameraView v =
+                    camera.update(eye, 0, 0, true, dt, below ? against({ceiling}) : game::CameraTrace(open));
+                if (below) {
+                    nearest = std::min(nearest, in_front(ceiling, v.position));
+                }
+            }
+            CHECK(nearest >= 9.0f - 1e-2f);
+        }
+    }
+    // Held in close to the eyes by that alone, the arm itself clear: the
+    // body fades by where the camera is.
+    {
+        game::ThirdPersonCamera camera;
+        camera.settle(true);
+        formats::Vec3 eye{0, 0, 64};
+        for (int i = 0; i < 60; ++i) {
+            eye[0] += 205.0f / 60.0f;
+            camera.update(eye, 0, 0, true, 1.0f / 60.0f, open);
+        }
+        CHECK(camera.body_alpha() == 1.0f);
+        // Stops a trace longer than the arm, 20 units out.
+        const auto late = [](const formats::Vec3& from, const formats::Vec3& to, float) {
+            const formats::Vec3 d = minus(to, from);
+            const float l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            return l > 90 ? game::CameraHit{20 / l, {1, 0, 0}} : game::CameraHit{};
+        };
+        const formats::Vec3 arm = minus(camera.update(eye, 0, 0, true, 1.0f / 60.0f, late).position, eye);
+        CHECK(std::sqrt(arm[0] * arm[0] + arm[1] * arm[1] + arm[2] * arm[2]) == doctest::Approx(20).epsilon(1e-3));
+        CHECK(camera.body_alpha() == doctest::Approx(game::camera_body_fade(20, camera.settings())).epsilon(1e-2));
+    }
 }
 
 TEST_CASE("Third-person camera: the views blend over half a second") {

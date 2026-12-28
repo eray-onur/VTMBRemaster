@@ -222,13 +222,30 @@ CameraView ThirdPersonCamera::update(const formats::Vec3& eye, float pitch, floa
             camera[i] = b[i] + seconds * ((1.0f - d) * (b[i] - dm.camera[i]) - k * (b[i] - place[i]));
         }
     }
+    // OpenBL's: the spring leaves the camera behind a player who moves,
+    // where the arm's trace has not looked, so the way from the eyes to it
+    // is traced as the arm is and the camera stops at what is met. The
+    // original places it with no further trace, and running slantwise along
+    // a wall takes it inside (docs/CAMERA.md).
+    float gap = distance * t;
+    const formats::Vec3 lag{camera[0] - place[0], camera[1] - place[1], camera[2] - place[2]};
+    if (length(lag) > 0.01f) {
+        const CameraHit met = trace(eye, camera, s.trace_radius);
+        if (met.fraction < 1.0f) {
+            for (int i = 0; i < 3; ++i) {
+                camera[i] = eye[i] + (camera[i] - eye[i]) * met.fraction;
+            }
+            gap = std::min(gap, length({camera[0] - eye[0], camera[1] - eye[1], camera[2] - eye[2]}));
+        }
+    }
     damp_ = Damp{{eye[0] + camera[0] - place[0], eye[1] + camera[1] - place[1], eye[2] + camera[2] - place[2]},
                  camera};
     view.position = camera;
     view.pitch = -angle_normalize(camera_pitch);
     view.yaw = camera_yaw;
-    // Measured from the eyes along the arm, as eased (client.dll 0x100ff4f2: the arm's length).
-    body_alpha_ = camera_body_fade(distance * t, s, whole_fade_);
+    // Measured from the eyes along the arm, as eased (client.dll 0x100ff4f2:
+    // the arm's length), or to the camera where a wall stopped it nearer.
+    body_alpha_ = camera_body_fade(gap, s, whole_fade_);
     return view;
 }
 
