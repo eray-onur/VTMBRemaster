@@ -101,6 +101,7 @@ public:
         std::vector<std::uint32_t> static_seen; // The static acts it has taken in.
     };
     void set_busy(std::function<bool(EntityId)> busy) { busy_ = std::move(busy); }
+    bool busy(EntityId id) const { return busy_ && busy_(id); }
     // Run by World::advance.
     void advance(World& world, double seconds);
     // The reactions since last taken.

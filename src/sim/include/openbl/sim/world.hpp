@@ -1032,7 +1032,8 @@ public:
     // rules, or for an entity that is not one (npc_character_class).
     Character* character(EntityId id);
     // Damage done to an NPC: its whole points onto its sheet (take_damage).
-    // Hurt, the NPC fires OnDamaged; killed, OnDeath (`attacker` the activator)
+    // Hurt, the NPC fires OnDamaged (itself the activator); an invincible one
+    // takes nothing and fires it all the same; killed, OnDeath (`attacker` the activator)
     // and drops its weapon (drop_weapon).
     // Returns whether it died of it; nothing happens to an NPC already dead.
     // `from` says how it came, for Ming Xiao's damage code (HurtFrom).
@@ -1706,6 +1707,7 @@ private:
     std::vector<Shatter> shatters_;
     std::vector<BreakModel> break_models_;
     std::map<EntityId, std::pair<double, StruckFlash>> struck_; // When, and how (note_struck).
+    std::map<EntityId, double> refused_at_; // An invincible NPC: when a blow last had it fire OnDamaged.
     mutable std::optional<formats::SurfaceProperties> surface_properties_;
     mutable std::optional<formats::ParticleImpactTable> particle_impact_table_;
     mutable std::optional<std::map<std::string, GameSound, std::less<>>> game_sounds_; // By lowercase name.

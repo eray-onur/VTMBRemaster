@@ -813,8 +813,8 @@ void NpcCombat::brawl_act(sim::World& world, NpcActions& actions, const Foe& pla
 // The NPC's dodge (docs/scripting/melee.md#the-npcs-dodge).
 
 bool NpcCombat::dodge_cuts_in(const sim::World& world, NpcActions& actions, sim::EntityId id, const Fighter& f) {
-    // vt+0x938 (0x1029f940): fighting (0x1028a190: NPC_STATE_COMBAT, an
-    // enemy), and its activity one of these (m_Activity, the activity
+    // vt+0x938 (0x1029f940): free to act (0x1028a190: alive, in no scene and
+    // no script that cannot be interrupted), and its activity one of these (m_Activity, the activity
     // asked for before its weapon's translation: ACT_IDLE for
     // ACT_IDLE_KNIFE). Others (a block, a blocked recoil, a counter, a
     // flying knockback, a kick, a fidget) leave the dodge to its next
@@ -1047,7 +1047,7 @@ bool NpcCombat::blocked(sim::World& world, NpcActions& actions, sim::EntityId id
     }
     Fighter& f = it->second;
     Brain& b = f.brain;
-    // vt+0x4f8 (0x1029fcf0): fighting (0x1028a190), the block now, heavy on
+    // vt+0x4f8 (0x1029fcf0): free to act (0x1028a190), the block now, heavy on
     // a staggering block (the roll's reaction 3); it lasts until 0.3 s
     // on (+0x1564). TASK_STOP_MOVING, TASK_MELEE_BLOCK (ACT_BLOCK,
     // 0x10384966) or TASK_MELEE_BLOCK_HEAVY (ACT_BLOCK_HEAVY, 0x10384978),

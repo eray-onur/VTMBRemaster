@@ -75,6 +75,11 @@ NavGraph::NavGraph(formats::AinGraph graph, std::size_t hull) {
     }
 }
 
+// What a place is hidden from (IsCoverPosition): its eyes over the place
+// (EyeOffset: standing, its cover activity at a plain node), and whether the
+// enemy's eyes see them, by the sight mask, characters left out.
+static constexpr std::int32_t kCoverSight = 0x2804091 & ~sim::contents::Monster;
+
 std::optional<formats::Vec3> NavGraph::cover_node(const sim::World& world, sim::EntityId id,
                                                   const formats::Vec3& from, const formats::Vec3& threat,
                                                   const formats::Vec3& eye, float reach) const {
@@ -82,14 +87,10 @@ std::optional<formats::Vec3> NavGraph::cover_node(const sim::World& world, sim::
     if (!e) {
         return std::nullopt;
     }
-    // Its eyes over a place (EyeOffset: standing, its cover activity at a
-    // plain node), and whether the enemy's eyes see them (IsCoverPosition:
-    // the sight mask, characters left out).
-    constexpr std::int32_t kSight = 0x2804091 & ~sim::contents::Monster;
     const float eye_height = sim::npc_eye(world, *e)[2] - e->position()[2];
     const auto hidden = [&](const formats::Vec3& at) {
         const formats::Vec3 eyes{at[0], at[1], at[2] + eye_height};
-        return world.trace(eye, eyes, {0, 0, 0}, {0, 0, 0}, kSight, id).fraction < 1.0f;
+        return world.trace(eye, eyes, {0, 0, 0}, {0, 0, 0}, kCoverSight, id).fraction < 1.0f;
     };
 
     // FindLateralCover: steps of 48 across the line from the threat.
@@ -110,6 +111,21 @@ std::optional<formats::Vec3> NavGraph::cover_node(const sim::World& world, sim::
         }
     }
 
+    return cover_by_node(world, id, from, threat, eye, 0.0f, reach);
+}
+
+std::optional<formats::Vec3> NavGraph::cover_by_node(const sim::World& world, sim::EntityId id,
+                                                     const formats::Vec3& from, const formats::Vec3& threat,
+                                                     const formats::Vec3& eye, float nearest_off, float reach) const {
+    const sim::Entity* e = world.entity(id);
+    if (!e) {
+        return std::nullopt;
+    }
+    const float eye_height = sim::npc_eye(world, *e)[2] - e->position()[2];
+    const auto hidden = [&](const formats::Vec3& at) {
+        const formats::Vec3 eyes{at[0], at[1], at[2] + eye_height};
+        return world.trace(eye, eyes, {0, 0, 0}, {0, 0, 0}, kCoverSight, id).fraction < 1.0f;
+    };
     // FindCoverNode: outward from its node, nearest first.
     const auto start = nearest(world, id, from);
     if (!start) {
@@ -126,7 +142,7 @@ std::optional<formats::Vec3> NavGraph::cover_node(const sim::World& world, sim::
         const formats::Vec3 across{-seen[1] / len * half, seen[0] / len * half, 0.0f};
         for (const float s : {-1.0f, 1.0f}) {
             const formats::Vec3 to{at[0] + across[0] * s, at[1] + across[1] * s, at[2] + eye_height};
-            if (world.trace(eye, to, {0, 0, 0}, {0, 0, 0}, kSight, id).fraction >= 1.0f) {
+            if (world.trace(eye, to, {0, 0, 0}, {0, 0, 0}, kCoverSight, id).fraction >= 1.0f) {
                 return false;
             }
         }
@@ -144,7 +160,7 @@ std::optional<formats::Vec3> NavGraph::cover_node(const sim::World& world, sim::
     while (!open.empty()) {
         const auto [d, n] = open.top();
         open.pop();
-        if (d < reach * reach && hidden(nodes_[n]) && sides_hidden(nodes_[n])) {
+        if (d >= nearest_off * nearest_off && d < reach * reach && hidden(nodes_[n]) && sides_hidden(nodes_[n])) {
             return nodes_[n];
         }
         for (const auto& [m, length] : links[n]) {

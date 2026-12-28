@@ -1036,6 +1036,31 @@ TEST_CASE("Invincible NPCs refuse all damage; MakeInvincible sets it from its pa
         CHECK_FALSE(world.hurt_npc(jack.front(), 1000.0f, 0, kNoEntity));
         CHECK(sheet->current("Health") == 0);
         CHECK(world.take_floaters().empty());
+        // But his OnDamaged fires, once a moment, he the activator: two
+        // blows in one moment run the map's logic_hit_jack once, and it one
+        // of his two lines ("I'd be pissed if this wasn't so cute").
+        int hits = 0;
+        std::vector<std::string> scenes;
+        world.set_trace([&](const TraceEntry& entry) {
+            if (entry.target == "logic_hit_jack" && entry.input == "Trigger") {
+                ++hits;
+                CHECK(entry.caller == jack.front());
+            }
+            if (entry.target.starts_with("logic_jack_hit_")) {
+                scenes.emplace_back(entry.target);
+            }
+        });
+        CHECK_FALSE(world.hurt_npc(jack.front(), 1.0f, 0, kNoEntity));
+        world.advance(0.1);
+        CHECK(hits == 1);
+        CHECK_FALSE(world.hurt_npc(jack.front(), 1.0f, 0, kNoEntity));
+        world.advance(0.5);
+        CHECK(hits == 2);
+        REQUIRE_FALSE(scenes.empty());
+        CHECK((scenes.front() == "logic_jack_hit_1001" || scenes.front() == "logic_jack_hit_1006"));
+        // Nothing else comes of it, and a blow does not move him.
+        CHECK_FALSE(sheet->knockbacks);
+        world.set_trace({});
     }
     const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/ch_temple_4.bsp"));
     World world(bsp);

@@ -1944,6 +1944,7 @@ public:
         case game::NpcReactions::State::Investigating:
         case game::NpcReactions::State::Alert:
         case game::NpcReactions::State::LookAround:
+        case game::NpcReactions::State::Sheltering:
             return game::NpcFaceState::Alert;
         case game::NpcReactions::State::Leaving:
         case game::NpcReactions::State::None:
@@ -7361,7 +7362,7 @@ private:
             return character_hit(id, static_cast<std::int32_t>(id), std::string(e->value("model")), at,
                                  box_face_normal(at, lo, hi));
         }();
-        npc_combat_.provoke(*simulation_, id);
+        npc_combat_.struck(*simulation_, id, player.id()); // (Its enemy only if it hates them.)
         zombies_.provoke(id);
         tzimisce_.provoke(id);
         tzimisce_headclaw_.provoke(id);
@@ -7395,6 +7396,9 @@ private:
         } else {
             roll = sim::roll_melee(*me, *victim, melee_weapon_, melee_rng_);
         }
+        // The crime it is (0x10257b03), dodged, blocked or landed: before
+        // MeleeHit asks which.
+        criminal_attack(wielded_);
         const sim::DefenderReaction reaction = sim::defender_reaction(me->rules().health, roll.margin());
         static constexpr const char* kReactions[] = {"dodges and counters", "dodges", "blocks", "blocks, staggered",
                                                      "is hit"};
@@ -7452,9 +7456,8 @@ private:
             blood_on(player.id(), id, BloodOn::Blow,
                      wielded_.find("fists") != std::string::npos || wielded_.find("claws") != std::string::npos);
         }
-        criminal_attack(wielded_);
-        if (!killed && !zombie && !headclaw && !npc_combat_.armed(*simulation_, id)) {
-            npc_reactions_.struck(*simulation_, npc_actions_, id, fight_clock_);
+        if (!killed && !zombie && !headclaw) {
+            npc_reactions_.struck(*simulation_, npc_actions_, npc_combat_, id, player.id(), fight_clock_);
         }
         show_impact(blow_hit, wielded_, points > 0 ? sim::ImpactOutcome::Crit : sim::ImpactOutcome::Soak);
         if (points >= 1.0f) {
@@ -7466,11 +7469,18 @@ private:
         if (const int potence = sim::potence_hit(*me, points, killed); potence > 0) {
             potence_blow(player, id, at, potence);
         }
-        npc_combat_.interrupt(id);
+        // Knocked back, unless its template has Disallow_Knockbacks (vt+0x518,
+        // 0x103482e0, as MeleeHit asks it, 0x102579f0): the tutorial's Jack
+        // stands as he stood (docs/scripting/melee.md#reactions).
+        const bool knocked = victim->knockbacks || killed;
+        if (knocked) {
+            npc_combat_.interrupt(id);
+        }
         const std::string played =
-            zombie ? std::string()
-                   : npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit, reactions, {}, killed,
-                                        raw_attack, fight_clock_, melee_rng_);
+            zombie || !knocked
+                ? std::string()
+                : npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit, reactions, {}, killed,
+                                     raw_attack, fight_clock_, melee_rng_);
         if (headclaw && !played.empty()) {
             tzimisce_headclaw_.interrupt(id);
         }
@@ -12623,7 +12633,7 @@ private:
             }
             npc_hit = true;
             simulation_->perception().note_player_action(sim::kObfuscateAttackingNotStealth);
-            npc_combat_.provoke(*simulation_, id);
+            npc_combat_.struck(*simulation_, id, player.id());
             zombies_.provoke(id);
             tzimisce_.provoke(id);
             tzimisce_headclaw_.provoke(id);
@@ -12667,9 +12677,8 @@ private:
             const bool killed = simulation_->hurt_npc(id, points, shot_weapon.damage.bits, player.id(),
                                                       {true, false, last.group, last.at ? *last.at : last.t.end});
             criminal_attack(gun);
-            if (!killed && !zombie && !werewolf && !creation && !headclaw && !ming && !tentacle &&
-                !npc_combat_.armed(*simulation_, id)) {
-                npc_reactions_.struck(*simulation_, npc_actions_, id, fight_clock_);
+            if (!killed && !zombie && !werewolf && !creation && !headclaw && !ming && !tentacle) {
+                npc_reactions_.struck(*simulation_, npc_actions_, npc_combat_, id, player.id(), fight_clock_);
             }
             // Each pellet's impact on the hitbox it met (RangedDamage,
             // 0x10268330): norm with damage done, soak with none.
@@ -13874,7 +13883,8 @@ private:
             senses.calm = [this](sim::EntityId id) { return discipline_victims_.calm(id); };
             senses.alert = [this](sim::EntityId id) {
                 const auto s = npc_reactions_.state(id);
-                return s == game::NpcReactions::State::Investigating || s == game::NpcReactions::State::Alert;
+                return s == game::NpcReactions::State::Investigating || s == game::NpcReactions::State::Alert ||
+                       s == game::NpcReactions::State::Sheltering;
             };
             senses.suspicious = [this](sim::EntityId id) {
                 return npc_reactions_.state(id) == game::NpcReactions::State::Suspicion;
@@ -14201,8 +14211,9 @@ private:
         const sim::Player* p = simulation_->player();
         const auto reaction = npc_reactions_.state(id);
         return npc_combat_.fighting(id) || reaction == game::NpcReactions::State::Fleeing ||
-               reaction == game::NpcReactions::State::Cowering || talking(id) ||
-               discipline_victims_.held(id) || feed_animation_.victim() == id || stealth_kill_.victim() == id ||
+               reaction == game::NpcReactions::State::Cowering ||
+               reaction == game::NpcReactions::State::Sheltering || talking(id) || discipline_victims_.held(id) ||
+               feed_animation_.victim() == id || stealth_kill_.victim() == id ||
                (p && p->feeding() == id) || npc_fires_.burning(id);
     }
     // What its SCHED_TROIKA_ONFIRE gives way to (the original's forced
@@ -14468,7 +14479,7 @@ private:
                 const auto item = me->rules().item_defs.find(e->value("additionalequipment"));
                 const std::string weapon = item != me->rules().item_defs.end() ? item->second.anim_prefix : std::string();
                 const float raw = static_cast<float>(me->trait(melee_weapon_.feat).value_or(0));
-                npc_combat_.provoke(*simulation_, id);
+                npc_combat_.struck(*simulation_, id, player.id());
                 // A dodge or a block is the fighter's own (its notice: the
                 // dodge now or at its next choice, the guard at its next).
                 // (The swing's end on the world's clock as on the
@@ -14641,15 +14652,14 @@ private:
             npc_combat_.provoke(*simulation_, blow.victim, blow.attacker);
             zombies_.provoke(blow.victim);
             tzimisce_.provoke(blow.victim);
-            if (!zombie && !sim::tzimisce_headclaw_class(v->classname()) &&
-                !npc_combat_.armed(*simulation_, blow.victim)) {
-                npc_reactions_.struck(*simulation_, npc_actions_, blow.victim, fight_clock_);
+            if (!zombie && !sim::tzimisce_headclaw_class(v->classname())) {
+                npc_reactions_.struck(*simulation_, npc_actions_, npc_combat_, blow.victim, blow.attacker, fight_clock_);
             }
         }
         // A shot knocks it back only as near as the gun's knockback
-        // distances (0x1029fbe0, from the shot's source to its middle), and
-        // never one whose template has Disallow_Knockbacks; a blow, always.
-        sim::ShotKnockback knockback = sim::ShotKnockback::Small;
+        // distances (0x1029fbe0, from the shot's source to its middle); a
+        // blow, always; neither one whose template has Disallow_Knockbacks.
+        sim::ShotKnockback knockback = victim->knockbacks ? sim::ShotKnockback::Small : sim::ShotKnockback::None;
         std::array<std::vector<std::string>, 4> kinds;
         if (blow.shot) {
             knockback = sim::ShotKnockback::None;

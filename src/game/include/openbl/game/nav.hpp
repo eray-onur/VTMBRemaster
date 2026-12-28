@@ -104,6 +104,12 @@ public:
     std::optional<formats::Vec3> cover_node(const sim::World& world, sim::EntityId id, const formats::Vec3& from,
                                             const formats::Vec3& threat, const formats::Vec3& eye,
                                             float reach) const;
+    // Its second half alone, the node, at least `nearest` units off: what
+    // TASK_FIND_COVER_FROM_SAVEPOSITION asks (StartTask 0x102a2231, by
+    // 0x102edc80), with no look to its side first.
+    std::optional<formats::Vec3> cover_by_node(const sim::World& world, sim::EntityId id, const formats::Vec3& from,
+                                               const formats::Vec3& threat, const formats::Vec3& eye, float nearest_off,
+                                               float reach) const;
 
     // Where an enemy last seen at `lkp`, moving at `velocity`, would be
     // after `seconds`, along the graph (TASK_GET_DIRECTED_PATH_TO_ENEMY_LKP,

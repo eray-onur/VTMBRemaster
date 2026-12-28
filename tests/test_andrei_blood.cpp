@@ -167,7 +167,7 @@ TEST_CASE("Andrei in 609 King's Way integration: he vanishes, summons runners, a
     {
         REQUIRE(!combat.armed(world, id));
         game::NpcReactions reactions;
-        reactions.struck(world, actions, id, t);
+        reactions.struck(world, actions, combat, id, player.id(), t);
         CHECK(reactions.state(id) == game::NpcReactions::State::None);
     }
     run(15.0f);

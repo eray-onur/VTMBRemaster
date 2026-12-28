@@ -1587,10 +1587,21 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker, con
     // An invincible NPC (m_bInvincible: the "invincible" key, its
     // MakeInvincible input) refuses all damage: every NPC class's
     // OnTakeDamage is the troika's (0x102bed30) or calls it (the werewolf's,
-    // the zombie's, the taxi driver's), which returns 0 before the base's
-    // (docs/scripting/damage.md#invincible). (It also fires an output of
-    // its own at most once a frame, its name not found: not built.)
+    // the zombie's), which returns 0 before the base's: no points, pain,
+    // memory of who struck or condition, so it does nothing about it either
+    // (docs/scripting/damage.md#invincible). First it fires its OnDamaged,
+    // itself the activator, once a moment (+0x5d98, the time it last did):
+    // what the tutorial's Jack answers a blow by. The taxi driver's own
+    // (0x103b3910) returns 0 and fires nothing.
+    if (iequals(e->classname(), "npc_VTaxiDriver")) {
+        return false;
+    }
     if (e->number("invincible") != 0) {
+        double& last = refused_at_.try_emplace(id, -1.0).first->second;
+        if (last != time_) {
+            last = time_;
+            e->fire_output(*this, "OnDamaged", id);
+        }
         return false;
     }
     // Catching fire (CBaseCombatCharacter::CreateDamageEffects, 0x10330d00,
@@ -1725,7 +1736,8 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker, con
     const float taken = dying ? std::min(points, static_cast<float>(hit_points(*c) - 1)) : points;
     const bool hurt = take_damage(*c, taken, bits) > 0 || dying;
     if (hurt) {
-        e->fire_output(*this, "OnDamaged", attacker);
+        // Its own activator (0x10265f1c), whoever struck it.
+        e->fire_output(*this, "OnDamaged", id);
         // CAI_BaseNPC::OnTakeDamage_Alive (0x10265f2b): at half its health
         // or under, at every hurt, the killing one too; its own activator.
         if (hit_points(*c) <= c->max_health() / 2) {

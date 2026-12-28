@@ -388,6 +388,13 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
                     def.view_model.clear();
                 }
             }
+            // The baton's file says "baton", which no model has a sequence
+            // for: its class's activity table (CWeaponMelee_Baton's, vampire.dll
+            // 0x10673b48) is the tire iron's (ACT_MELEE_ATTACK is
+            // ACT_MELEE_ATTACK_TIREIRON, required), row for row.
+            if (name == "item_w_baton" && formats::iequals(def.anim_prefix, "baton")) {
+                def.anim_prefix = "tireiron";
+            }
             if (!def.equip_effect.empty()) {
                 r.equip_effects.insert(def.equip_effect);
             }

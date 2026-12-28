@@ -36,10 +36,11 @@ A shot is traced against the NPC's hitboxes (its model's first hitbox set, each 
 
 ## Invincible
 
-An NPC with `m_bInvincible` set takes no damage at all. Every NPC class's `OnTakeDamage` is the troika NPC's (`0x102bed30`) or calls it (the werewolf's, the zombie's, the taxi driver's), and it returns 0 before the base's while the flag is set. So nothing floats, no pain plays and no output fires. The flag is the keyvalue `invincible`, and the input `MakeInvincible` sets it from its parameter (1 or 0; none clears it, `0x102c2a30`). Jack in the tutorial, Bruno, Mandarin, Beckett, the cabbies and others are invincible in the shipped maps. Ming Xiao's severed tentacles are invincible but as grubs ([ming_xiao.md](ming_xiao.md#the-severed-tentacle)).
+An NPC with `m_bInvincible` set takes no damage at all. Every NPC class's `OnTakeDamage` is the troika NPC's (`0x102bed30`) or calls it (the werewolf's, the zombie's), and it returns 0 before the base's while the flag is set. So nothing floats, no pain plays, and the NPC neither remembers who struck it nor has a condition to act on: it does nothing about the blow. First, though, it fires its **`OnDamaged`** (`m_OnDamaged`, `+0x5e0c`, the output the base fires for a real hurt at `0x10265f1c`), itself the activator, at most once a moment (`+0x5d98` holds the time it last did). That is how the tutorial's Jack answers a blow: his `OnDamaged` triggers `logic_hit_jack`, which picks one of two lines ("I'd be pissed if this wasn't so cute") and shuts itself off for 12 seconds. He does not move either, since his template has `Disallow_Knockbacks` ([melee.md](melee.md#reactions)). Two others in the shipped maps do something by it: Ox (`ch_cloud_1`) and the diner's Killer (`sm_diner_1`), whose blow turns him to hate. The flag is the keyvalue `invincible`, and the input `MakeInvincible` sets it from its parameter (1 or 0; none clears it, `0x102c2a30`). Jack in the tutorial, Bruno, Mandarin, Beckett, the cabbies and others are invincible in the shipped maps. Ming Xiao's severed tentacles are invincible but as grubs ([ming_xiao.md](ming_xiao.md#the-severed-tentacle)).
 
-OpenBL: `World::hurt_npc` refuses the damage, and `sim::Npc` takes the input. Test: "Invincible NPCs refuse all damage…" in `tests/test_ming_xiao.cpp`.
-- Not built: the output it fires on refusing, at most once a frame (`+0x5e0c`). Its name was not found.
+The cabbies' class has an `OnTakeDamage` of its own (`npc_VTaxiDriver`, `0x103b3910`), which returns 0 and fires nothing, whatever the flag.
+
+OpenBL: `World::hurt_npc` refuses the damage and fires the output, and `sim::Npc` takes the input. Test: "Invincible NPCs refuse all damage…" in `tests/test_ming_xiao.cpp`. Until 2026-12-28 the output was not built (its name had not been found), and one struck ran off as any unarmed NPC did: Jack fled the player's fists.
 
 ## Falls
 

@@ -242,12 +242,11 @@ void DisciplineVictims::begin(sim::World& world, NpcActions& actions, NpcCombat&
     // The ones that are no chain.
     if (formats::iequals(s, "SCHED_TROIKA_D_BLOODSHOT_KNOCKBACK") ||
         formats::iequals(s, "SCHED_TROIKA_D_BURROWING_BEETLE")) {
-        // Struck by the player: a fighter turns on them, the rest flee.
-        combat.provoke(world, hit.target);
+        // Struck by the player: as by a blow (docs/scripting/reactions.md#struck).
+        const sim::EntityId by = world.player() ? world.player()->id() : sim::kNoEntity;
+        combat.struck(world, hit.target, by);
         combat.recoil(world, actions, hit.target, time);
-        if (!combat.fighting(hit.target)) {
-            reactions.struck(world, actions, hit.target, time);
-        }
+        reactions.struck(world, actions, combat, hit.target, by, time);
         // Oblivious for the knockback (its TASK_MAKE_OBLIVIOUS TRUE): while
         // the recoil or the flinch plays (update).
         if (auto* npc = dynamic_cast<sim::Npc*>(world.entity(hit.target))) {
@@ -260,7 +259,7 @@ void DisciplineVictims::begin(sim::World& world, NpcActions& actions, NpcCombat&
         return;
     }
     if (formats::iequals(s, "SCHED_TROIKA_D_AFRAID")) {
-        reactions.struck(world, actions, hit.target, time);
+        reactions.frighten(world, actions, hit.target, time);
         log_.push_back(who + " afraid (" + hit.name + ")");
         return;
     }

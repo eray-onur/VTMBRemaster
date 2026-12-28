@@ -25,6 +25,17 @@ bool own_fight(const sim::Entity& e) {
            sim::ming_xiao_tentacle_class(c) || sim::manbat_class(c);
 }
 
+// Those that flee any blow: the pedestrians (CNPC_VPedestrian's
+// SelectIdealState, 0x103a2e30, idle or alert: light, heavy or repeated
+// damage puts them in NPC_STATE_FLEEING), and, *OpenBL's*, the animals,
+// whose own rules (CNPC_VAnimal's 0x1035fe80, CNPC_VDog's 0x103743c0) are
+// read only so far as that they are others.
+bool flees_blows(const sim::Entity& e) {
+    const std::string_view c = e.classname();
+    return formats::iequals(c, "npc_VPedestrian") || formats::iequals(c, "npc_VDialogPedestrian") ||
+           sim::scurrying_class(c) || formats::iequals(c, "npc_VAnimal") || formats::iequals(c, "npc_VDog");
+}
+
 constexpr float kDegrees = 57.29577951308232f;
 constexpr float kTurnRate = 360.0f;
 constexpr float kCowerSeconds = 20.0f; // m_flCriminalWitnessedTimer: 20 s.
@@ -42,6 +53,13 @@ constexpr double kUnknownLost = 1.5;       // An unknown unseen that long is los
 constexpr float kIgnoreAfterCombat = 2.0f; // A gun heard: no more sounds for 2 s (0x102b9209).
 constexpr float kFlinchSeconds = 1.0f;     // The cower-into before a combat sound's investigation.
 constexpr float kLookAroundSeconds = 3.0f; // ALERT_LOOK_AROUND_NI: 3 s plus up to 3, then up to 2 idle.
+// SCHED_TROIKA_SHOT_BY_UNKNOWN (0x105f68c8).
+constexpr float kShelterNearest = 32.0f;   // The cover's least distance (0x102a2253) ...
+constexpr float kShelterReach = 1024.0f;   // ... and its most (CoverRadius, vt+0x898).
+constexpr float kShelterTolerance = 12.0f; // TASK_SET_TOLERANCE_DISTANCE 12.
+constexpr float kShelterLook = 5.0f;       // Each look about, and the first idle: 5 s and up to 5 more;
+constexpr float kShelterLastIdle = 20.0f;  // the last idle 20 s and up to 5 more.
+constexpr float kShelterRandom = 5.0f;
 constexpr float kFleeRadius = 1500.0f;     // Nodes considered when running away.
 constexpr float kFleeStraight = 400.0f;    // Without a graph: this far straight away.
 constexpr float kFleeBlocked = 1.5f;       // Seconds a fleeing NPC gets no nearer before it cowers (OpenBL's)
@@ -76,8 +94,8 @@ std::string NpcReactions::describe(sim::EntityId id) const {
         return "none";
     }
     static constexpr const char* kStates[] = {"none", "fleeing", "cowering", "suspicion", "investigating", "alert",
-                                              "look-around", "leaving"};
-    static constexpr const char* kErrands[] = {"zone", "step", "sound"};
+                                              "look-around", "leaving", "sheltering"};
+    static constexpr const char* kErrands[] = {"zone", "step", "sound", "sight"};
     const Npc& n = it->second;
     return std::string(kStates[static_cast<int>(n.state)]) + " " + kErrands[static_cast<int>(n.errand)] +
            (n.arrived ? " arrived" : "") + (n.returning ? " returning" : "") + (n.said ? " said" : "") +
@@ -171,6 +189,7 @@ void NpcReactions::begin(sim::World& world, NpcActions& actions, sim::EntityId i
         const sim::Player* p = world.player();
         e->fire_output(world, "OnStateFleeing", p ? p->id() : id);
     }
+    const State was = n.state;
     n.state = state;
     n.path.clear();
     n.next_plan = 0;
@@ -196,8 +215,10 @@ void NpcReactions::begin(sim::World& world, NpcActions& actions, sim::EntityId i
         world.perception().set_alert(id, true);
         break;
     case State::Investigating:
-        n.start = at;
-        n.start_yaw = e->yaw();
+        if (was != State::Sheltering) { // (From its shelter, its place is still the one it left.)
+            n.start = at;
+            n.start_yaw = e->yaw();
+        }
         n.best_distance = 1e9f;
         n.moved_at = time;
         n.until = 0;
@@ -225,6 +246,17 @@ void NpcReactions::begin(sim::World& world, NpcActions& actions, sim::EntityId i
         n.moved_at = time;
         n.until = 0;
         break;
+    case State::Sheltering:
+        // (Struck on its way to or from a noise: back to where it stood.)
+        if (was != State::Investigating && was != State::Sheltering) {
+            n.start = at;
+            n.start_yaw = e->yaw();
+        }
+        n.phase = 0;
+        n.best_distance = 1e9f;
+        n.moved_at = time;
+        world.perception().set_alert(id, true);
+        break;
     case State::None:
         actions.stop(world, id);
         world.perception().set_alert(id, false);
@@ -233,7 +265,74 @@ void NpcReactions::begin(sim::World& world, NpcActions& actions, sim::EntityId i
     }
 }
 
-void NpcReactions::struck(sim::World& world, NpcActions& actions, sim::EntityId id, float time) {
+void NpcReactions::struck(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id,
+                          sim::EntityId by, float time) {
+    sim::Entity* e = world.entity(id);
+    const sim::Character* c = e ? world.character(id) : nullptr;
+    if (!c || sim::dead(*c) || own_fight(*e) || combat.fighting(id)) {
+        return;
+    }
+    // No damage to it, no conditions (docs/scripting/damage.md#invincible).
+    if (e->number("invincible") != 0 || formats::iequals(e->classname(), "npc_VTaxiDriver")) {
+        return;
+    }
+    // A follower its boss strikes: what it does was not read (*OpenBL's:* nothing).
+    if (const auto* npc = dynamic_cast<const sim::Npc*>(e); npc && by != sim::kNoEntity && npc->follower_boss(world) == by) {
+        return;
+    }
+    const auto it = npcs_.find(id);
+    const State was = it == npcs_.end() ? State::None : it->second.state;
+    if (flees_blows(*e) || combat.hates(world, id, by) || was == State::Fleeing || was == State::Cowering) {
+        frighten(world, actions, id, time);
+        return;
+    }
+    const sim::Player* p = world.player();
+    if (was == State::Suspicion) {
+        // By whom it suspects: NPC_STATE_COMBAT (0x102adceb). Unarmed, it runs (OpenBL's).
+        if (!p || by != p->id()) {
+            return;
+        }
+        if (!combat.armed(world, id)) {
+            frighten(world, actions, id, time);
+            return;
+        }
+        e->set_value("player_reaction", "D_HT 5");
+        combat.provoke(world, id);
+        begin(world, actions, id, npcs_[id], State::None, time);
+        log_.push_back(name_of(*e) + " attacks (struck, suspicious already)");
+        return;
+    }
+    // Talked to, held, in a script that cannot be interrupted; with no alert
+    // state; walking off: nothing more.
+    if (world.reactions().busy(id) || e->number("no_alert_state") != 0 || was == State::Leaving) {
+        return;
+    }
+    Npc& n = npcs_[id];
+    if (was == State::Sheltering && !n.returning) {
+        return; // Its schedule is not interrupted by damage; the walk back is.
+    }
+    begin(world, actions, id, n, State::Sheltering, time);
+    // Where the blow came from (m_vecLastDamageAttackPos, 0x10265fb0: the
+    // attacker's middle), and the nearest node its eyes are hidden from
+    // there. None: it stays (*OpenBL's:* and looks about there; the
+    // original's schedule fails, what follows was not read).
+    const sim::Entity* attacker = world.entity(by);
+    n.struck_by = by;
+    n.blow_from = p && by == p->id() ? p->feet() : attacker ? attacker->position() : e->position();
+    n.blow_from[2] += 36.0f;
+    const auto cover = graph_ && (attacker || (p && by == p->id()))
+                           ? graph_->cover_by_node(world, id, e->position(), n.blow_from, n.blow_from, kShelterNearest,
+                                                   kShelterReach)
+                           : std::nullopt;
+    if (cover) {
+        n.goal = *cover;
+    } else {
+        n.phase = 1;
+    }
+    log_.push_back(name_of(*e) + (cover ? " takes shelter (struck)" : " looks about (struck)"));
+}
+
+void NpcReactions::frighten(sim::World& world, NpcActions& actions, sim::EntityId id, float time) {
     const sim::Entity* e = world.entity(id);
     const sim::Character* c = e ? world.character(id) : nullptr;
     if (!c || sim::dead(*c) || own_fight(*e)) {
@@ -389,8 +488,8 @@ void NpcReactions::hear(sim::World& world, NpcActions& actions, NpcCombat& comba
         }
         n.last_noise = a->heard_at;
         if (time < n.ignore_until || n.state == State::Fleeing || n.state == State::Cowering ||
-            n.state == State::Suspicion) {
-            continue;
+            n.state == State::Suspicion || (n.state == State::Sheltering && !n.arrived)) {
+            continue; // (On its way to shelter: DONT_INVESTIGATE.)
         }
         // Whether its investigate_mode has it look into whose noise this is
         // (0x102b1cd0: danger always; a gun or an impact by the combat mode).
@@ -477,7 +576,8 @@ void NpcReactions::see_unknowns(sim::World& world, NpcActions& actions, NpcComba
         }
         Npc& n = npcs_[id];
         if (n.state == State::Fleeing || n.state == State::Cowering || n.state == State::Suspicion ||
-            n.state == State::Leaving || (n.state == State::Investigating && n.errand == Errand::Zone)) {
+            n.state == State::Leaving || (n.state == State::Investigating && n.errand == Errand::Zone) ||
+            (n.state == State::Sheltering && !n.arrived)) {
             continue;
         }
         if (!n.unknown) {
@@ -562,6 +662,107 @@ void NpcReactions::see_unknowns(sim::World& world, NpcActions& actions, NpcComba
     }
 }
 
+// Struck by one it does not hate: SCHED_TROIKA_SHOT_BY_UNKNOWN (0x105f68c8)
+// task by task, then SCHED_TROIKA_IDLE_RETURN_TO_INITIAL (0x10600a48), which
+// an NPC that was alert runs when it is idle again (m_bReturnToInitialPos,
+// set at 0x102ae140).
+void NpcReactions::shelter(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::Entity& e, Npc& n,
+                           float time, float dt, std::mt19937& rng) {
+    const sim::EntityId id = e.id();
+    if (world.reactions().busy(id)) {
+        begin(world, actions, id, n, State::None, time); // Talked to, fed on, held: no longer its own.
+        return;
+    }
+    // Turned to hate since (the map's OnDamaged, SetRelationship), with
+    // nothing to fight with (Hollywood's thugs): it runs, as one that hated
+    // already does (OpenBL's). Armed, it fights as it sees them.
+    if (combat.hates(world, id, n.struck_by) && !combat.armed(world, id)) {
+        frighten(world, actions, id, time);
+        return;
+    }
+    // Held up (someone in its way, a wall): no nearer for that long, this is
+    // as far as it gets.
+    const auto held_up = [&](const formats::Vec3& goal, float seconds) {
+        const formats::Vec3 now = e.position();
+        const float left = std::hypot(goal[0] - now[0], goal[1] - now[1]);
+        if (left < n.best_distance - 1.0f) {
+            n.best_distance = left;
+            n.moved_at = time;
+        }
+        return time - n.moved_at > seconds;
+    };
+    const auto wait = [&](int phase, float seconds) {
+        n.phase = phase;
+        n.until = time + seconds + wait_random(rng, kShelterRandom);
+        n.look_yaw = e.yaw();
+        n.next_turn = time;
+    };
+    if (n.returning) {
+        if (!go(world, actions, e, n, n.start, "ACT_WALK", kReturnReach, time, dt) && !held_up(n.start, 3.0f)) {
+            return;
+        }
+        actions.loop(world, id, "ACT_IDLE", time);
+        turn(world, e, n.start_yaw, dt);
+        if (std::abs(std::remainder(n.start_yaw - e.yaw(), 360.0f)) < 5.0f) {
+            begin(world, actions, id, n, State::None, time);
+        }
+        return;
+    }
+    switch (n.phase) {
+    case 0: // TASK_RUN_PATH to the cover.
+        if (go(world, actions, e, n, n.goal, "ACT_RUN", kShelterTolerance, time, dt) || held_up(n.goal, 1.0f)) {
+            n.phase = 1;
+        }
+        break;
+    case 1: { // TASK_GET_PATH_TO_SAVEPOSITION, TASK_FACE_PATH: the way back to where the blow came from.
+        if (n.path.empty()) {
+            const formats::Vec3 at = e.position();
+            formats::Vec3 look{n.blow_from[0], n.blow_from[1], n.blow_from[2] - 36.0f};
+            if (graph_ && !NavGraph::clear(world, id, at, look)) {
+                for (const formats::Vec3& p : graph_->path(world, id, at, look)) {
+                    if (std::hypot(p[0] - at[0], p[1] - at[1]) > 16.0f) {
+                        look = p;
+                        break;
+                    }
+                }
+            }
+            n.path = {look};
+            n.look_yaw = yaw_to(at, look);
+        }
+        actions.loop(world, id, "ACT_IDLE", time);
+        turn(world, e, n.look_yaw, dt);
+        if (std::abs(std::remainder(n.look_yaw - e.yaw(), 360.0f)) < 5.0f) {
+            n.arrived = true; // DONT_INVESTIGATE cleared: a noise or a sight takes it from here.
+            n.path.clear();
+            wait(2, kShelterLook);
+        }
+        break;
+    }
+    case 2:
+    case 4:
+        look_about(world, actions, e, n, "ACT_ALERT_FIDGET_AGRO_LOOKAROUND", time, dt, rng);
+        if (time >= n.until) {
+            wait(n.phase + 1, n.phase == 2 ? kShelterLook : kShelterLastIdle);
+        }
+        break;
+    case 3:
+        actions.loop(world, id, "ACT_IDLE", time);
+        if (time >= n.until) {
+            wait(4, kShelterLook);
+        }
+        break;
+    default:
+        actions.loop(world, id, "ACT_IDLE", time);
+        if (time >= n.until) {
+            n.returning = true;
+            n.path.clear();
+            n.best_distance = 1e9f;
+            n.moved_at = time;
+        }
+        break;
+    }
+}
+
 void NpcReactions::update(sim::World& world, NpcActions& actions, NpcCombat& combat, const sim::Player& player,
                           float time, float dt, std::mt19937& rng) {
     // The new reactions.
@@ -602,7 +803,7 @@ void NpcReactions::update(sim::World& world, NpcActions& actions, NpcCombat& com
                     log_.push_back(who + " attacks (" + act + ", suspected already)");
                 }
             } else if (n.state == State::None || n.state == State::Alert || n.state == State::Investigating ||
-                       n.state == State::LookAround) {
+                       n.state == State::LookAround || n.state == State::Sheltering) {
                 begin(world, actions, r.npc, n, State::Suspicion, time);
                 log_.push_back(who + " suspects (" + act + ")");
             }
@@ -805,6 +1006,9 @@ void NpcReactions::update(sim::World& world, NpcActions& actions, NpcCombat& com
             if (time >= n.until) {
                 begin(world, actions, id, n, State::None, time);
             }
+            break;
+        case State::Sheltering:
+            shelter(world, actions, combat, *e, n, time, dt, rng);
             break;
         case State::None:
             break;

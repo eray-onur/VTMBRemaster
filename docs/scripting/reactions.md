@@ -53,13 +53,40 @@ OpenBL (`sim::Reactions`): the same, each perception tick, for NPCs the percepti
 `game::NpcReactions`, on the fight clock, as the original's schedules have it:
 
 - **Fleeing** (`SCHED_TROIKA_FLEE_AND_COWER` and kin): it runs (`ACT_PANIC_RUN`, else `ACT_RUN`) by the node graph to the node farthest from the player within 1500 units (without a graph, 400 units straight away), then cowers (`ACT_COWER_INTO`, then `ACT_COWER`, facing the player) until the fright is 20 seconds old (the witnessed timer; a new one starts it over), and gets up (`ACT_COWER_OUTOF`). Not yet: the scream, the stall when cornered, dying of fright (`FLEE_AND_DIE`). *OpenBL's:* held up on the way (another character standing where it runs, as at the end of a Santa Monica alley), it cowers where it is once it has got no nearer, by 8 units, for 1.5 s; until 2026-12-20 it ran on the spot, stepping from side to side, until its fright was over. How the original's flee ends when its way is blocked was not traced. Test: "Reactions integration: a pedestrian runs from the player and cowers" in `tests/test_reactions.cpp`.
-- **Struck** by the player (a blow, a shot), an NPC that cannot fight back runs the same way (`NpcReactions::struck`; the original's damage conditions); an armed one fights ([melee.md](melee.md#npcs-fighting-back)). One whose fight is its own code's never runs, whatever it is struck by or sees: Andrei's blood form (which holds no weapon, and ran), zombies, the werewolf, the Tzimisce creations, Ming Xiao and her tentacles. The original's choice for an NPC in a fight with no weapon it can use is `SCHED_TROIKA_TAKE_COVER_NO_AMMO` (`0x102b88b4`), after a gun or a melee weapon it carries besides (`SWITCH_TO_RANGED`, `SWITCH_TO_MELEE`: `alternateequipment`); OpenBL's NPCs change weapons for other reasons ([melee.md](melee.md#the-second-weapon)), never for want of ammunition.
+- **Struck** (a blow, a shot): by its class and its feelings, [below](#struck). One whose fight is its own code's never runs, whatever it is struck by or sees: Andrei's blood form (which holds no weapon, and ran), zombies, the werewolf, the Tzimisce creations, Ming Xiao and her tentacles.
 - **Attacking**: its relationship becomes hate (`player_reaction` `D_HT 5`) and it fights ([melee.md](melee.md#npcs-fighting-back), `NpcCombat::provoke`); unarmed, it flees instead.
 - **Suspicion** (`NPC_STATE_CRIMINAL_SUSPICION`): it walks up to within 96 units of the player and faces them for 10 seconds; caught at another crime meanwhile, it attacks. Not yet: its lines ("Hey, what are you doing?"), the original's wait at the last known place (`CRIMSUSP_WAIT_AT_LKP`).
 - **Investigating a zone** (`COND_INVESTIGATE_LEVEL`): it walks to where the player was, looks about for 4 seconds, and walks back to where it stood.
 - **Noises**: what an NPC does about a noise it hears, by its alert level, is the next section; what it does about the player seen far off, the one after.
 
 The program prints each ("reaction: pedestrian_male flees (criminal 3)", "pedestrian_male steps towards a noise (alert 2)").
+
+## Struck
+
+What a blow or a shot makes of an NPC, read from `vampire.dll` (not seen running). The damage (`OnTakeDamage_Alive`, `0x10265ed0`, `0x102beda0`) keeps where it came from (`m_vecLastDamageAttackPos`, `+0x5b9c`: the attacker's middle, if the NPC can see it), puts that place in the NPC's enemy memory if it did not see them (`0x1026613d`: under the attacker's name if it remembers them already, else under no one's), and sets `COND_LIGHT_DAMAGE` (any), `COND_HEAVY_DAMAGE` (over 20) and `COND_REPEATED_DAMAGE`. What follows is its class's `SelectIdealState` (vt+0x734):
+
+- **A blow makes no enemy.** `BestEnemy` (`0x102743c0`) takes from the memory only those the NPC's relationship (`0x10299da0`) says to hate or fear, and a stranger's blow does not put them there: one the map turns to hate as it is hurt fights once it sees them, at once if it faces them. A neutral NPC fights the player for a blow only if the crime it is reaches its `pl_criminal_attack` ([who sees them](#who-sees-them); fists 1, a knife or a gun 3), or if something turns its relationship. The mappers say so: nine NPCs carry `OnDamaged` → `SetRelationship`, "player D_HT 5", to turn on the player at all (Hollywood's four `thug`s, the Killer in the diner and at the Junkyard, Yukie, Mercurio at the pier, the warehouse's first Sabbat).
+- **Pedestrians** (`npc_VPedestrian` and `npc_VDialogPedestrian`, one class; `0x103a2e30`), idle or alert, flee (`NPC_STATE_FLEEING`), as from a crime.
+- **Everyone else** (humans, vampires, combatants, guards, cops; `0x103851e0`, `0x10387380`, all through the troika's `0x102ad660`) goes from idle to `NPC_STATE_ALERT` (`0x102ad6bb`), unless it has `no_alert_state`, in which case it does nothing. A script that can be interrupted lets it go (`0x102adc48`). Alert, it looks to the damage before any noise (`0x102af8fa`, `0x102b8c40`) with `SCHED_TROIKA_SHOT_BY_UNKNOWN` (`0x105f68c8`):
+  1. It finds the nearest node of the graph hidden from where the blow came from, 32 to 1024 units off (`TASK_FIND_COVER_FROM_SAVEPOSITION`, `0x102a2231`), and runs there. Until it is there and turned it looks into nothing (`DONT_INVESTIGATE`).
+  2. It turns to the way back to where the blow came from.
+  3. It looks about (`ACT_ALERT_FIDGET_AGRO_LOOKAROUND`) 5 s and up to 5 more, idles as long, looks about as long again, and idles 20 s and up to 5 more. A noise or a sight it looks into, or an enemy, ends it; another blow does not.
+  4. Idle again, it walks back where it stood and faces as it did (`SCHED_TROIKA_IDLE_RETURN_TO_INITIAL`, which one that has been alert runs, `0x102ae140`). A blow on the way back starts it over.
+- **One that suspected the player** (`NPC_STATE_CRIMINAL_SUSPICION`) fights if it was they who struck it (`0x102adceb`).
+- **An invincible one** has no damage and no conditions, so it does nothing; its `OnDamaged` fires ([damage.md](damage.md#invincible)).
+- In a fight with no weapon it can use, it takes `SCHED_TROIKA_TAKE_COVER_NO_AMMO` (`0x102b88b4`), after a gun or a melee weapon it carries besides (`SWITCH_TO_RANGED`, `SWITCH_TO_MELEE`: `alternateequipment`); OpenBL's NPCs change weapons for other reasons ([melee.md](melee.md#the-second-weapon)), never for want of ammunition.
+
+A swing at an NPC is a crime whether it lands, is blocked or is dodged: `MeleeHit` registers it (`0x10257b03`) before it asks which.
+
+OpenBL: `NpcCombat::struck` (a fight only with one it hates) and `NpcReactions::struck` (the rest; the state is `Sheltering`), for the player's blows and shots, Blood Strike's and the beetle's knockback, and an NPC's blow on one that cannot fight. The program prints "Sweeper takes shelter (struck)", "looks about (struck)", "flees (struck)". Until 2026-12-28 any armed NPC the player struck fought at once and any unarmed one fled, whatever it was. Tests: the three cases beginning "Reactions integration: struck", "a blow makes no enemy" and "one that suspected" in `tests/test_reactions.cpp`.
+
+*OpenBL's:*
+- One that hates whoever struck it, or comes to by its `OnDamaged`, and has nothing to fight with runs and cowers, rather than taking cover.
+- Rats, dogs and other animals flee a blow. Their own rules (`0x1035fe80`, `0x103743c0`) were not read through.
+- With no hidden node in reach it looks about where it stands. The original's schedule fails there; what follows was not read.
+- A follower its boss strikes does nothing; what the original's does was not read.
+- An armed NPC another NPC strikes fights back whatever it felt ([followers.md](followers.md#their-relationships)).
+- One held up on its way for a second (3 s on the way back) goes on from where it is.
 
 ## Noises
 

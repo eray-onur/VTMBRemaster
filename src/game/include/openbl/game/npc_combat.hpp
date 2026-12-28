@@ -224,6 +224,17 @@ public:
     // NPC `id` fights `by` from now on (struck by it), if armed: the
     // player's provoke when `by` is the player; never its boss.
     void provoke(sim::World& world, sim::EntityId id, sim::EntityId by);
+    // NPC `id` struck by `by`: it fights them if it hates them, and only
+    // then. A blow makes no enemy of anyone (the original's BestEnemy,
+    // 0x102743c0, takes those its relationship says to hate or fear): the
+    // crime it is does (sim::Reactions), or the map's OnDamaged with a
+    // SetRelationship, or what it felt before
+    // (docs/scripting/reactions.md#struck).
+    void struck(sim::World& world, sim::EntityId id, sim::EntityId by) {
+        if (hates(world, id, by)) {
+            provoke(world, id, by);
+        }
+    }
     // Whom it fights: an NPC, or kNoEntity for the player (or no one).
     sim::EntityId foe(sim::EntityId id) const {
         const auto it = fighters_.find(id);
