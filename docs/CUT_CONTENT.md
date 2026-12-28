@@ -50,6 +50,26 @@ Footage of the pawnshop haven's computer confirms it: "DANG! It's big you know!!
 
 **In OpenBL.** OpenBL acted on the key until 2026-12-14, so these spams vanished once read; `51d3910` removed that. `formats::TerminalEmail` still parses the field, so it can be seen. Computers: [scripting/computers.md](scripting/computers.md).
 
+## The stake
+
+**What it would have been.** A stake as a melee weapon, to be driven through vampires' hearts, and a launcher that shoots them.
+
+**What is there:**
+
+| | |
+|---|---|
+| `models/character/shared/<sex>/stake.mdl` | A whole weapon's moves, men's and women's: standing, walking, running, five attacks and their second blows, a heavy one, blocks, dodges, and a stealth kill with its victim's part (`ACT_SNEAKATTACK_*_STAKE`). |
+| `models/weapons/stake`, `models/items/stake` | The stake on the ground and in the inventory's window; no model of it in the hand. |
+| `materials/hud/inventory_images/weapons_melee/stake`, `weapons_ranged/stake_launcher`, `hud/stakelauncher` | Their pictures. |
+| `particles/stealth_stake_emitter.txt`, `w_stakelauncher_*.txt` | The stealth kill's blood and the launcher's shot. |
+| `sndscheme_char.txt` | `Stealth_Killed_Stake`, with no sound in it. |
+| `strings_internal.txt`, `vendors.txt` | Both weapons' names, the launcher's commented out of six vendors' stock. |
+| Six items' `can_stakedmg "1"` | The crossbows and four blades. |
+
+**Why it never appears.** Neither weapon has a file in `vdata/items`; the `item_g_stake` that has one is a thing to carry. Nothing in `vampire.dll` was found to ask `can_stakedmg`. The two debug functions a frozen vampire may have been meant for, `TorporBegin` (`0x103394a0`) and `TorporEnd` (`0x10339560`), only write to the log.
+
+**In OpenBL** neither weapon is built. The six marked weapons can stake, by rules of OpenBL's own: [scripting/melee.md](scripting/melee.md#staking).
+
 ## Throwing stars
 
 **What it would have been.** A thrown weapon in the ranged menu: stars thrown one at a time, ten to a hand, sticking where they hit. The item file says how unfinished it was: "When you wish upon a throwing star, you wish you had infomodel, wieldmodels and a projectile model so you could finish implemented the damn thing."

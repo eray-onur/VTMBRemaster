@@ -411,6 +411,7 @@ void NpcActions::start(Actor& actor, std::size_t step, float time) {
     actor.playing.sequence = s.file->sequences[s.index].label;
     actor.playing.activity = s.activity;
     actor.playing.number = ++number_;
+    actor.playing.from = 0.0f;
     actor.playing.hold = step + 1 == actor.chain.size() ? actor.hold : std::nullopt;
     actor.playing.rate = actor.rate;
 }
@@ -423,6 +424,7 @@ void NpcActions::show(Actor& actor, const Sequence& s, float time) {
     actor.playing.sequence = s.file->sequences[s.index].label;
     actor.playing.activity = s.activity;
     actor.playing.number = ++number_;
+    actor.playing.from = 0.0f;
     actor.playing.hold.reset();
     actor.playing.rate = actor.rate;
 }
@@ -681,7 +683,7 @@ std::string NpcActions::bowl(sim::World& world, sim::EntityId id, const formats:
 }
 
 bool NpcActions::play(sim::World& world, sim::EntityId id, const std::vector<std::string>& activities,
-                      float time, std::optional<float> hold, bool moving, float rate) {
+                      float time, std::optional<float> hold, bool moving, float rate, float from) {
     const sim::Entity* e = world.entity(id);
     if (!e) {
         return false;
@@ -701,6 +703,10 @@ bool NpcActions::play(sim::World& world, sim::EntityId id, const std::vector<std
     actor.multiplier = movement_multiplier(*e);
     actor.rate = (rate > 0.0f ? rate : 1.0f) * actor.multiplier;
     start(actor, 0, time);
+    if (from > 0.0f) {
+        actor.playing.from = actor.last_cycle = from;
+        actor.started -= from * actor.chain[0].duration / actor.rate;
+    }
     actors_[id] = std::move(actor);
     world.touch();
     return true;

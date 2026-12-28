@@ -12,7 +12,9 @@
 // berserk and Bedlam; the ravens' disoriented end).
 //
 // The one the player has fed on stands dazed the same way with no power
-// behind it (let_go; docs/scripting/feeding.md#the-daze).
+// behind it (let_go; docs/scripting/feeding.md#the-daze), and so does one
+// with a stake through its heart, frozen (stake; OpenBL's,
+// docs/scripting/melee.md#staking).
 
 #include "openbl/game/copy_props.hpp"
 #include "openbl/sim/discipline_targets.hpp"
@@ -69,6 +71,18 @@ public:
     // (`grappled`), dazed for 30 to 150 s or until it is hurt
     // (docs/scripting/feeding.md#the-daze).
     void let_go(const sim::World& world, const NpcCombat& combat, sim::EntityId id);
+    // A stake through the heart of `id` (OpenBL's;
+    // docs/scripting/melee.md#staking): it clutches at its chest and stands
+    // so, frozen, sim::kStakedFor seconds or until sim::Npc::staked is
+    // cleared by what strikes it, its disciplines ended; then
+    // ACT_DISORIENTED, and it is itself again. Fed on meanwhile, the time
+    // waits, and the letting go ends it. False if something holds it already.
+    bool stake(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id, float time);
+    // Whether it stands so.
+    bool staked(sim::EntityId id) const {
+        const auto it = victims_.find(id);
+        return it != victims_.end() && it->second.stake;
+    }
     // Whether an NPC is still in the embrace: its schedule waits (NPCThink,
     // 0x1026ca80, runs no AI on a grapple's victim).
     void set_grappled(std::function<bool(sim::EntityId)> grappled) { grappled_ = std::move(grappled); }
@@ -140,6 +154,8 @@ private:
         float loop_until = -1; // When such a loop ends.
         bool knockout = false; // ONE_HIT_KILL while the chain is on (TASK_KNOCKOUT to TASK_UNKNOCKOUT).
         bool wakes = false;   // Hurt, it is over (hurt()).
+        bool stake = false;   // A stake through its heart (stake()).
+        bool gripped = false; // And fed on since.
         bool burns = false;   // Pestilence's: burnt away and disarmed as the way in ends.
         float copy_fade = 0;  // Its creatures' fade before the way out (seconds; 0 none).
     };
@@ -152,6 +168,8 @@ private:
     void leave(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id, Victim& v, float time);
     void finish(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id, Victim& v, float time);
     void burn_and_drop(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id);
+    // The staked `id`'s next moment; `v` may be gone after it.
+    void run_stake(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id, Victim& v, float time);
     std::map<sim::EntityId, Victim> victims_;
     // Let go by the player, the embrace not over yet.
     std::set<sim::EntityId> let_go_;
@@ -165,6 +183,8 @@ private:
     std::set<sim::EntityId> chain_held_;
     // Knocked out: sim::Npc::one_hit_kill set, until the chain is gone.
     std::set<sim::EntityId> knocked_out_;
+    // Staked: sim::Npc::staked set and its face fixed, until that is over.
+    std::set<sim::EntityId> staked_;
     // Made oblivious by a knockback, until its recoil or flinch has played
     // or this time has come.
     std::map<sim::EntityId, float> knocked_;

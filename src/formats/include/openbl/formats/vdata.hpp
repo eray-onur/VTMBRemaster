@@ -355,6 +355,10 @@ struct ItemDef {
     std::size_t activation_index(std::string_view tag) const;
     std::size_t primary(int mode = 0) const;
     float knockback_chance = 0; // Melee weapons: knockback_chance.
+    // can_stakedmg: it can go through a vampire's heart. In the shipped files
+    // the crossbows and four blades have it; the original never asks it
+    // (OpenBL does: docs/scripting/melee.md#staking).
+    bool can_stake = false;
     // Its shots as projectiles (fires_projectile; and others' bullets while
     // the player's Celerity is 3 or more): projectile_velocity (units a
     // second), projectile_model and projectile_particles, with vampire.dll's

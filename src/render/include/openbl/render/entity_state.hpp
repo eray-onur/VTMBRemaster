@@ -77,6 +77,8 @@ struct EntityState {
     // NPCs: its animation stopped where it is (a body left to fade,
     // StopAnimation), whatever it is asked to play.
     bool frozen = false;
+    // NPCs: its eyes do not blink (a stake through its heart).
+    bool unblinking = false;
 };
 
 // Which of a body part's `count` models a body value shows, the part's

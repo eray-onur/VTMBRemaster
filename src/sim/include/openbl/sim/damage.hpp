@@ -155,6 +155,17 @@ float stealth_attack_scale(const HealthRules& rules, int obfuscate_level);
 inline constexpr float kThrowChance = 0.1f, kThrowPerPoint = 0.1f, kThrowAgain = 5.0f;
 float throw_chance(float weapon_chance, const Character& attacker, const Character& victim);
 
+// OpenBL's: staking (docs/scripting/melee.md#staking). A vampire a stake can
+// hold (World::can_be_staked) has less than kStakeBelow of its health left;
+// the chance, 0 to kStakeMost, that a bolt or a heavy blow of a weapon that
+// can stake goes through its heart: kStakeChance, kStakePerPoint more for
+// each point of the attacker's `skill` (the weapon's feat) over twice the
+// victim's Stamina, less for each under, and kStakeInChest more for a bolt
+// that met the chest. It stands frozen for kStakedFor seconds.
+inline constexpr float kStakeBelow = 0.25f, kStakeChance = 0.25f, kStakePerPoint = 0.05f, kStakeInChest = 0.25f,
+                       kStakeMost = 0.9f, kStakedFor = 10.0f;
+float stake_chance(int skill, const Character& victim, bool in_chest);
+
 // The attacker's attack value: the weapon's lethality plus the attacker's
 // value of its feat (Brawl + Strength for the fists) less the skill it asks
 // for, not below 0 (GetRawAttackValue, 0x10258290). No dice are rolled.

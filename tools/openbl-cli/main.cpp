@@ -645,7 +645,8 @@ struct FoundSequence {
     formats::MdlSequence sequence;
 };
 
-// Searches a model and, recursively, its include models for a sequence label.
+// Searches a model and, recursively, its include models for a sequence by its label,
+// or by its activity (many share a label: each weapon's stealth kill).
 std::optional<FoundSequence> find_sequence(const vfs::GameFileSystem& gfs, const std::string& path,
                                            std::string_view label, int depth = 0) {
     if (depth > 8) {
@@ -657,7 +658,7 @@ std::optional<FoundSequence> find_sequence(const vfs::GameFileSystem& gfs, const
     }
     auto mdl = std::make_shared<formats::MdlFile>(formats::parse_mdl(*data));
     for (const auto& s : mdl->sequences) {
-        if (formats::iequals(s.label, label) && s.animation >= 0) {
+        if ((formats::iequals(s.label, label) || formats::iequals(s.activity_name, label)) && s.animation >= 0) {
             return FoundSequence{mdl, s};
         }
     }

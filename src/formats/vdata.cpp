@@ -347,6 +347,9 @@ ItemDef parse_item_def(const KvDocument& doc) {
         if (const KvNode* k = root.find("knockback_chance"); k && !k->is_block) {
             d.knockback_chance = static_cast<float>(std::atof(k->value.c_str()));
         }
+        if (const KvNode* k = root.find("can_stakedmg"); k && !k->is_block) {
+            d.can_stake = std::atoi(k->value.c_str()) != 0;
+        }
         if (const KvNode* k = root.find("fires_projectile"); k && !k->is_block) {
             d.fires_projectile = std::atoi(k->value.c_str()) != 0;
         }

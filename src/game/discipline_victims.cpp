@@ -4,6 +4,8 @@
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_combat.hpp"
 #include "openbl/game/npc_reactions.hpp"
+#include "openbl/sim/damage.hpp"
+#include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/ming_xiao.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/reactions.hpp"
@@ -134,6 +136,14 @@ const formats::DisciplineBlock* hit_block(const sim::World& world, const sim::Di
     return nullptr;
 }
 
+// How the staked stand (OpenBL's): the victim's part of the cut stake's
+// stealth kill, from just after the stake goes in (its event 5118 at 0.18, blood
+// at the head) until it is arched back, stopped there with its feet on the
+// floor. Men and women have it; whoever has not stands as they were.
+constexpr const char* kStakedPose = "ACT_SNEAKATTACK_SUCCESS_VICTIM_TALLATTACKER_STAKE";
+constexpr float kStakedPoseFrom = 0.19f; // Its cycles: 1.5 s of it.
+constexpr float kStakedPoseAt = 0.6f;
+
 const Copies* copies_of(std::string_view schedule) {
     for (const Copies& c : kCopies) {
         if (formats::iequals(schedule, c.schedule)) {
@@ -181,6 +191,16 @@ void possess(sim::World& world, NpcCombat& combat, sim::EntityId victim, sim::En
 
 bool DisciplineVictims::begin(sim::World& world, NpcActions& actions, NpcCombat& combat, NpcReactions& reactions,
                               const sim::DisciplineHit& hit, float time) {
+    // A power aimed at a staked one brings it to, as any hit but the
+    // finishing blow does; Presence, laid on whoever is near, does not.
+    if (staked(hit.target) && !hit.aura) {
+        if (auto* npc = dynamic_cast<sim::Npc*>(world.entity(hit.target))) {
+            npc->set_staked(false);
+        }
+        log_.push_back(name_of(world, hit.target) + " comes to (" + hit.name + ")");
+        actions.stop(world, hit.target);
+        victims_.erase(hit.target);
+    }
     start(world, actions, combat, reactions, hit, time);
     if (hit.flinch) {
         const sim::Entity* e = world.entity(hit.target);
@@ -493,8 +513,8 @@ void DisciplineVictims::end(sim::World& world, NpcActions& actions, NpcCombat& c
         return;
     }
     Victim& v = it->second;
-    if (v.phase == Phase::Dying || v.phase == Phase::Disoriented || v.phase == Phase::GetOut) {
-        return; // On its way out already.
+    if (v.stake || v.phase == Phase::Dying || v.phase == Phase::Disoriented || v.phase == Phase::GetOut) {
+        return; // On its way out already, or held by a stake and not by the hit.
     }
     log_.push_back(name_of(world, hit.target) + (hit.interrupted ? " broken out of " : " out of ") + hit.name);
     if (hit.interrupted) {
@@ -598,6 +618,57 @@ void DisciplineVictims::hurt(sim::World& world, NpcActions& actions, sim::Entity
     victims_.erase(it);
 }
 
+bool DisciplineVictims::stake(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id, float time) {
+    auto* npc = dynamic_cast<sim::Npc*>(world.entity(id));
+    sim::Character* c = world.character(id);
+    if (!npc || !c || sim::dead(*c) || held(id) || doomed(id) || knocked_.contains(id)) {
+        return false;
+    }
+    combat.interrupt(id);
+    copies_.clear(id);
+    sim::end_all_disciplines(*c);
+    Victim v;
+    v.name = "a stake";
+    v.after = After::Disoriented;
+    v.oblivious = true;
+    v.stake = true;
+    v.loop_until = time + sim::kStakedFor;
+    if (!actions.play(world, id, {kStakedPose}, time, kStakedPoseAt, false, 1.0f, kStakedPoseFrom)) {
+        actions.stop(world, id);
+    }
+    victims_[id] = std::move(v);
+    npc->set_staked(true);
+    staked_.insert(id);
+    if (chain_held_.insert(id).second) {
+        npc->make_oblivious(world);
+    }
+    expressions_[id] = {"Scared", -1.0};
+    log_.push_back(name_of(world, id) + " staked");
+    return true;
+}
+
+void DisciplineVictims::run_stake(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id,
+                                  Victim& v, float time) {
+    if (grappled_ && grappled_(id)) {
+        v.gripped = true; // The feed's, until it lets go.
+        return;
+    }
+    const auto* npc = dynamic_cast<const sim::Npc*>(world.entity(id));
+    const bool struck = !npc || !npc->staked();
+    if (!struck && !v.gripped && time < v.loop_until) {
+        return;
+    }
+    log_.push_back(name_of(world, id) + " comes to" + (struck ? " (struck)" : v.gripped ? " (let go)" : ""));
+    v.stake = false;
+    // Out of the pose, not out of what the blow has it play.
+    const NpcActions::Playing* playing = actions.playing(id);
+    if (playing && actions.reacting(id) && !formats::iequals(playing->activity, kStakedPose)) {
+        victims_.erase(id);
+        return;
+    }
+    finish(world, actions, combat, id, v, time);
+}
+
 void DisciplineVictims::replaced(sim::EntityId id) {
     let_go_.erase(id);
     if (doomed(id)) {
@@ -655,6 +726,10 @@ void DisciplineVictims::update(sim::World& world, NpcActions& actions, NpcCombat
             }
             break;
         case Phase::Loop:
+            if (v.stake) {
+                run_stake(world, actions, combat, id, v, time);
+                break;
+            }
             // A loop with a length of its own (the knockout's sleep) is over.
             if (v.loop_until >= 0 && time >= v.loop_until) {
                 v.ended = true;
@@ -705,6 +780,18 @@ void DisciplineVictims::update(sim::World& world, NpcActions& actions, NpcCombat
             npc->set_one_hit_kill(false);
         }
         it = knocked_out_.erase(it);
+    }
+    // The stake's marks off once it is over, however it ended.
+    for (auto it = staked_.begin(); it != staked_.end();) {
+        if (staked(*it)) {
+            ++it;
+            continue;
+        }
+        if (auto* npc = dynamic_cast<sim::Npc*>(world.entity(*it))) {
+            npc->set_staked(false);
+        }
+        expressions_.erase(*it);
+        it = staked_.erase(it);
     }
     for (auto it = knocked_.begin(); it != knocked_.end();) {
         if (actions.reacting(it->first) && time < it->second) {

@@ -117,6 +117,9 @@ public:
     // NPCs that take no notice of what they hear now (the one talked to, one
     // held): skipped by hear().
     void set_skip(std::function<bool(sim::EntityId)> skip) { skip_ = std::move(skip); }
+    // NPCs held by a power, a daze or a stake: what they were at (a flight,
+    // a noise looked into) waits, their body being the hold's.
+    void set_held(std::function<bool(sim::EntityId)> held) { held_ = std::move(held); }
     // An idle NPC looks around where it stands (ALERT_LOOK_AROUND_NI: 3 s
     // and up to 3 more of it, then up to 2 idle), unless something has it.
     // The idle schedule rolls for it (NpcBodies::update).
@@ -190,6 +193,7 @@ private:
     std::vector<std::string> log_;
     std::vector<std::pair<sim::EntityId, Cue>> cues_;
     std::function<bool(sim::EntityId)> skip_;
+    std::function<bool(sim::EntityId)> held_;
 };
 
 } // namespace openbl::game

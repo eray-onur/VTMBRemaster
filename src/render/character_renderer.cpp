@@ -1010,10 +1010,12 @@ void CharacterRenderer::set_face(std::int32_t entity, const std::map<std::string
 }
 
 void CharacterRenderer::update_blink(Instance& inst, float time) const {
-    if (!inst.blinks) {
-        if (inst.flex_dirty) {
-            apply_flex(inst, inst.face);
+    if (!inst.blinks || inst.unblinking) {
+        if (inst.flex_dirty || inst.blinking) {
+            apply_flex(inst, inst.face); // (A blink begun is over, its eyes open.)
+            inst.blinking = false;
         }
+        inst.blink_start = -1.0f;
         return;
     }
     const auto random = [&] {
@@ -3277,6 +3279,7 @@ void CharacterRenderer::apply_state(Instance& inst, const EntityState& state, in
     inst.hidden = state.hidden;
     inst.body = state.body;
     inst.frozen = state.frozen;
+    inst.unblinking = state.unblinking;
     inst.tint = state.color;
     // A body fading out (Npc::corpse_fade) is drawn at its alpha; the
     // bosses' change sets its own (set_shape_change).

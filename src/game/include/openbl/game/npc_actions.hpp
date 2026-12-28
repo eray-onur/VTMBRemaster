@@ -59,9 +59,10 @@ public:
     // playing. `rate` (above 0): how fast it plays, its root motion and
     // events with it (the original's m_flPlaybackRate, which each new
     // sequence resets to 1 and a class may set as its activity changes:
-    // Ming Xiao's hook, 0x103947b0).
+    // Ming Xiao's hook, 0x103947b0). `from`: the first begins at this cycle,
+    // what comes before it left out.
     bool play(sim::World& world, sim::EntityId id, const std::vector<std::string>& activities, float time,
-              std::optional<float> hold = std::nullopt, bool moving = true, float rate = 1.0f);
+              std::optional<float> hold = std::nullopt, bool moving = true, float rate = 1.0f, float from = 0.0f);
     // Keeps NPC `id` looping `activity` (running, a fighting stance) until
     // something else is played or stop(); moving it is left to the caller.
     // Unchanged if it loops that already (its rate too, as the original
@@ -203,6 +204,7 @@ public:
         std::string activity;
         std::uint32_t number = 0;
         std::optional<float> hold;
+        float from = 0; // The cycle it began at.
         // Which way it travels against its facing, degrees, to its right
         // positive (the models' move_yaw pose parameter): a combat move's
         // strafe.

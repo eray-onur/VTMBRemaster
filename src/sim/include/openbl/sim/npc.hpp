@@ -142,6 +142,14 @@ public:
     bool one_hit_kill() const { return one_hit_kill_; }
     void set_one_hit_kill(bool on) { one_hit_kill_ = on; }
 
+    // A stake through its heart (OpenBL's; docs/scripting/melee.md#staking):
+    // it stands frozen (game::DisciplineVictims::stake), can be fed on
+    // whatever its template says, dies of any melee blow of the player's, and
+    // comes to at any other damage (World::hurt_npc clears this). Not saved,
+    // as a power's hold is not.
+    bool staked() const { return staked_; }
+    void set_staked(bool on) { staked_ = on; }
+
     // What a map has its eyes on (LookAtEntityEye, LookAtEntityCenter,
     // LookAtEntityOrigin, LookAtEntityDefault; docs/ANIMATION.md#eyes): the
     // entity, and 1 for its eyes, 3 for its origin, 0 for none (its own
@@ -330,6 +338,7 @@ private:
     std::uint32_t script_epoch_ = 0;
     int oblivious_ = 0;
     bool one_hit_kill_ = false;
+    bool staked_ = false;
     EntityId look_at_ = kNoEntity;
     int look_at_mode_ = 0;
     std::vector<std::string> sold_goods_;

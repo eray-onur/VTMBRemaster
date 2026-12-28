@@ -312,6 +312,12 @@ float throw_chance(float weapon_chance, const Character& attacker, const Charact
                       0.0f, 1.0f);
 }
 
+float stake_chance(int skill, const Character& victim, bool in_chest) {
+    const int over = skill - 2 * victim.current("Stamina");
+    return std::clamp(kStakeChance + kStakePerPoint * static_cast<float>(over) + (in_chest ? kStakeInChest : 0.0f), 0.0f,
+                      kStakeMost);
+}
+
 int melee_attack_value(const Character& attacker, const MeleeWeapon& weapon) {
     const int skill = attacker.trait(weapon.feat).value_or(0);
     return std::max(0, weapon.base_lethality + skill - weapon.skill_requirement);

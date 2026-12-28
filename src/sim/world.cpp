@@ -1675,6 +1675,18 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker, con
         }
         return false;
     }
+    // One with a stake through its heart (OpenBL's;
+    // docs/scripting/melee.md#staking): the player's melee blow is its death,
+    // soaked or not; whatever else strikes it brings it to.
+    bool finished = false;
+    if (auto* npc = dynamic_cast<Npc*>(e); npc && npc->staked()) {
+        finished = from.melee && player_ && attacker == player_->id();
+        if (finished) {
+            points = std::max(points, static_cast<float>(hit_points(*c)) + 1.0f);
+        } else {
+            npc->set_staked(false);
+        }
+    }
     // Catching fire (CBaseCombatCharacter::CreateDamageEffects, 0x10330d00,
     // from the base's OnTakeDamage at 0x103304ff): a burn (DMG_BURN) on one
     // that can be set on fire lights it for 4 to 5.5 s (BurnHitbox,
@@ -1684,7 +1696,7 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker, con
     // pain or OnDamaged until the burning loop's end deals the copy
     // (end_burning). *Not read:* the original lights only a burn that names
     // a hitbox (its +0x14 above 0); OpenBL lights every burn.
-    if ((bits & 8) != 0 && can_be_set_on_fire(id)) {
+    if ((bits & 8) != 0 && !finished && can_be_set_on_fire(id)) {
         NpcFire& fire = npc_fires_[id];
         const float seconds = std::uniform_real_distribution<float>(4.0f, 5.5f)(fire_rng_);
         fire.lit = true;
@@ -1843,7 +1855,7 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker, con
         // not, that leaves it alive is its death there all the same
         // (game::NpcPlaces plays it). A killing blow kills it as anywhere.
         if (auto* npc = dynamic_cast<Npc*>(e); npc && points > 0) {
-            if (npc->one_hit_kill()) {
+            if (npc->one_hit_kill() || finished) {
                 // ONE_HIT_KILL (0x102bee93): Event_Killed at once (one
                 // knocked out, docs/scripting/reactions.md#the-knockout).
                 take_damage(*c, static_cast<float>(hit_points(*c)) + 1.0f, 0);
@@ -1885,6 +1897,25 @@ bool World::can_be_set_on_fire(EntityId id) const {
     }
     const auto cool = fire_cooldowns_.find(id);
     return !npc_on_fire(id) && (cool == fire_cooldowns_.end() || time_ > cool->second);
+}
+
+bool World::can_be_staked(EntityId id) const {
+    const Entity* e = entity(id);
+    const auto* npc = dynamic_cast<const Npc*>(e);
+    const Character* c = npc ? const_cast<World*>(this)->character(id) : nullptr;
+    if (!c || dead(*c) || e->removed() || e->hidden() || !npc_character_class(e->classname())) {
+        return false;
+    }
+    // A vampire, and not one the story needs: no boss, nobody with a
+    // conversation, nobody who takes no damage; nor one on fire, whose
+    // schedule nothing interrupts. (Its template has to say "Kindred": a
+    // character without one, an animal, passes for one on its sheet.)
+    const std::string kindred(formats::vdata_field(template_of(*this, id).general, "Kindred"));
+    if (std::atoi(kindred.c_str()) == 0 || c->boss || e->number("is_bossmonster") != 0 ||
+        !e->value("dialogname").empty() || e->number("invincible") != 0 || npc->staked() || npc_on_fire(id)) {
+        return false;
+    }
+    return static_cast<float>(hit_points(*c)) < kStakeBelow * static_cast<float>(c->max_health());
 }
 
 void World::deal_held_burns(EntityId id) {

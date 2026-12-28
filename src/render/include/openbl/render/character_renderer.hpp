@@ -846,6 +846,7 @@ private:
         std::optional<float> hold;
         bool held = false;
         bool frozen = false; // EntityState::frozen.
+        bool unblinking = false; // EntityState::unblinking.
         bool faded = false;  // Drawn at EntityState::alpha (a body fading out).
         // Idling (no sequence asked for, or ACT_IDLE): the idle picked by
         // weight is picked again each time it finishes (pick_idle).

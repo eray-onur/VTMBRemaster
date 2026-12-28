@@ -841,9 +841,10 @@ void NpcReactions::update(sim::World& world, NpcActions& actions, NpcCombat& com
             ++it; // Its alert level kept.
             continue;
         }
-        if (actions.knocked(id)) {
+        if (actions.knocked(id) || (held_ && held_(id))) {
             // Knocked back or thrown: that plays out first (its schedule has
-            // no interrupts), and is not a way it cannot get on.
+            // no interrupts), and is not a way it cannot get on. So with a
+            // power's hold, whose schedule has taken the errand's place.
             n.moved_at = time;
             ++it;
             continue;

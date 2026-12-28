@@ -148,8 +148,12 @@ FeedAttempt attempt_feed(World& world, Player& player, EntityId victim, bool fig
     const formats::CharTemplate theirs = template_of(world, victim);
     // CanBeFedUponBy, CanBeFedUpon: alive, with blood, not "NoBiting", and
     // the player not feeding already.
-    if (dead(*them) || them->current("BloodPool") <= 0 || general_flag(theirs, "NoBiting") ||
-        player.feeding() != kNoEntity || player.vomiting()) {
+    // OpenBL's: one with a stake through its heart can be, "NoBiting" or not
+    // (docs/scripting/melee.md#staking).
+    const auto* held = dynamic_cast<const Npc*>(world.entity(victim));
+    if (dead(*them) || them->current("BloodPool") <= 0 ||
+        (general_flag(theirs, "NoBiting") && !(held && held->staked())) || player.feeding() != kNoEntity ||
+        player.vomiting()) {
         return FeedAttempt::NotFeedable;
     }
     // A full pool refuses nothing: the original's AttemptFeed (0x10168a24)

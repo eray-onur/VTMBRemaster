@@ -1089,6 +1089,10 @@ public:
     // (catches_fire_class), alive, not on fire, and 15 s since its last fire
     // was put out.
     bool can_be_set_on_fire(EntityId id) const;
+    // OpenBL's (docs/scripting/melee.md#staking): a stake can hold it, being
+    // a vampire with less than kStakeBelow of its health left, neither a
+    // boss nor one with a conversation, not on fire and not staked already.
+    bool can_be_staked(EntityId id) const;
     // TASK_ON_FIRE_LOOP's end (0x102abffe): the burns held back dealt; then,
     // alive, its fire put out and 15 s before it can catch again (vtable
     // +0x9a0, 0x102ad110).

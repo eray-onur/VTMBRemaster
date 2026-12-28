@@ -1723,7 +1723,7 @@ public:
         simulation_->set_npc_busy_with_discipline([this](sim::EntityId id) { return discipline_victims_.held(id); });
         discipline_victims_.set_grappled([this](sim::EntityId id) {
             const sim::Player* p = simulation_->player();
-            return feed_animation_.victim() == id || (p && p->feeding() == id);
+            return feed_animation_.victim() == id || (p && p->feeding() == id) || stealth_kill_.victim() == id;
         });
         // Held by a power (entranced, choking), it does not fight either; nor
         // one fed on, the grapple its schedule till the release.
@@ -1759,6 +1759,7 @@ public:
         npc_combat_.set_rooted([this](sim::EntityId id) { return bach_.rooted(*simulation_, id); });
         // Nor does the NPC talked to, one held, or one in a script react to
         // what it hears.
+        npc_reactions_.set_held([this](sim::EntityId id) { return discipline_victims_.held(id); });
         npc_reactions_.set_skip([this](sim::EntityId id) {
             const sim::Player* p = simulation_->player();
             return talking(id) || (p && p->feeding() == id) || feed_animation_.victim() == id ||
@@ -4026,8 +4027,9 @@ public:
                 states[i].skin = e->skin();
                 states[i].body = e->body();
                 states[i].alpha = e->alpha(simulation_->time());
-                if (const auto* npc = dynamic_cast<const sim::Npc*>(e); npc && npc->corpse_fade_start() >= 0) {
-                    states[i].frozen = true; // CorpseFade's StopAnimation.
+                if (const auto* npc = dynamic_cast<const sim::Npc*>(e)) {
+                    states[i].frozen = npc->corpse_fade_start() >= 0; // CorpseFade's StopAnimation.
+                    states[i].unblinking = npc->staked();
                 }
                 // A boss changing shape: it and its double, until the change is over.
                 if (const auto* boss = sim::npc_character_class(e->classname()) ? dynamic_cast<const sim::Npc*>(e) : nullptr;
@@ -4048,6 +4050,7 @@ public:
                 if (const game::NpcActions::Playing* p = npc_actions_.playing(static_cast<sim::EntityId>(i))) {
                     states[i].sequence = p->activity.empty() ? p->sequence : p->activity;
                     states[i].sequence_hold = p->hold;
+                    states[i].sequence_cycle = p->from;
                     states[i].move_yaw = p->move_yaw;
                     states[i].poses = p->poses;
                     states[i].flexes = p->flexes;
@@ -7479,6 +7482,25 @@ private:
                   << (wins ? ": thrown" : ": staggered");
         return wins;
     }
+    // OpenBL's (docs/scripting/melee.md#staking): whether a bolt or a heavy
+    // blow of the player's with `item`, landed on `id` and leaving it alive,
+    // goes through its heart: a weapon with can_stakedmg, a vampire a stake
+    // can hold, and the chance sim::stake_chance gives. It then stands
+    // frozen (game::DisciplineVictims::stake).
+    bool stakes(sim::EntityId id, const std::string& item, int skill, const sim::Character& victim, bool in_chest) {
+        const auto& items = simulation_->rules()->item_defs;
+        const auto def = items.find(item);
+        if (def == items.end() || !def->second.can_stake || !simulation_->can_be_staked(id) ||
+            discipline_victims_.held(id) || npc_actions_.thrown(id) || npc_fires_.burning(id) ||
+            feed_animation_.victim() == id || stealth_kill_.victim() == id) {
+            return false;
+        }
+        const float chance = sim::stake_chance(skill, victim, in_chest);
+        const bool wins = std::uniform_real_distribution<float>(0.0f, 1.0f)(melee_rng_) < chance &&
+                          discipline_victims_.stake(*simulation_, npc_actions_, npc_combat_, id, fight_clock_);
+        std::cout << ", stake " << std::lround(chance * 100) << "%" << (wins ? ": through the heart" : ": missed the heart");
+        return wins;
+    }
     // What the log says of something carried against the attacker
     // (World::special_damage).
     static std::string special_note(int percent) {
@@ -7562,7 +7584,7 @@ private:
         const bool blocks = ming       ? ming_xiao_.blocks(*simulation_, id, player.feet())
                             : tentacle ? simulation_->can_block(id, player.feet())
                                        : !zombie && !headclaw && simulation_->can_block(id, player.feet());
-        if (blocks && sim::avoids(reaction) && !discipline_victims_.doomed(id)) {
+        if (blocks && sim::avoids(reaction) && !discipline_victims_.doomed(id) && !discipline_victims_.staked(id)) {
             // The NPC dodges or blocks with the weapon it holds; blocked, the
             // attacker recoils.
             const auto item = me->rules().item_defs.find(e->value("additionalequipment"));
@@ -7633,7 +7655,11 @@ private:
         // (docs/scripting/melee.md#hits-in-a-row).
         const bool stands = victim->knockbacks && (!npc_combat_.may_knock_back(id, reactions) ||
                                                    stands_firm(id, melee_weapon_.damage.bits));
-        const bool knocked = (victim->knockbacks && !stands) || killed;
+        // A heavy blow (one made to throw) may stake a vampire where it
+        // stands instead (OpenBL's: stakes).
+        const bool staked = !killed && reactions && game::blow_throws(*reactions) &&
+                            stakes(id, wielded_, static_cast<int>(raw_attack), *victim, false);
+        const bool knocked = (victim->knockbacks && !stands && !staked) || killed;
         npc_combat_.count_blow(id);
         if (knocked) {
             npc_combat_.interrupt(id);
@@ -7678,7 +7704,8 @@ private:
         }
         std::cout << ", " << static_cast<int>(points) << " damage, " << sim::hit_points(*victim) << " of "
                   << victim->current("Max_Health") << " left" << (killed ? ": dead" : "")
-                  << (played.empty() ? "" : " (" + played + ")") << (stands && !killed ? " (stands it)" : "") << "\n";
+                  << (played.empty() ? "" : " (" + played + ")") << (stands && !killed && !staked ? " (stands it)" : "")
+                  << "\n";
         if (const sim::Entity* last = simulation_->entity(static_cast<sim::EntityId>(simulation_->entity_count() - 1));
             killed && last && last->classname().starts_with("item_") && !last->removed()) {
             const formats::Vec3 laid = last->position();
@@ -12916,6 +12943,12 @@ private:
             if (knockback != sim::ShotKnockback::None && stands_firm(id, shot_weapon.damage.bits)) {
                 knockback = sim::ShotKnockback::None;
             }
+            // A bolt through a vampire's heart holds it where it stands
+            // (OpenBL's: stakes), with the sound of wood through flesh.
+            if (!killed && stakes(id, gun, static_cast<int>(skill), *victim, last.group == 2)) {
+                knockback = sim::ShotKnockback::None;
+                simulation_->play_sound(id, "surfaces/flesh/wood_crit_impact1.wav");
+            }
             if (knockback != sim::ShotKnockback::None || killed) {
                 npc_combat_.interrupt(id);
             }
@@ -13333,7 +13366,7 @@ private:
         for (const sim::EntityId id : eyed_npcs_) {
             const sim::Entity* e = simulation_->entity(id);
             const sim::Character* c = simulation_->character(id);
-            if (!e || e->removed() || e->hidden() || (c && sim::dead(*c))) {
+            if (!e || e->removed() || e->hidden() || (c && sim::dead(*c)) || discipline_victims_.staked(id)) {
                 if (gazes_.erase(id) != 0) {
                     characters_->set_view_target(static_cast<std::int32_t>(id), std::nullopt);
                 }
@@ -14700,7 +14733,7 @@ private:
             const sim::MeleeRoll roll = sim::roll_melee(*me, *victim, melee_weapon_, melee_rng_);
             aimed_[id] = {noticed_, roll};
             const sim::DefenderReaction reaction = sim::defender_reaction(me->rules().health, roll.margin());
-            if (sim::avoids(reaction) && !discipline_victims_.doomed(id)) {
+            if (sim::avoids(reaction) && !discipline_victims_.doomed(id) && !discipline_victims_.staked(id)) {
                 const auto item = me->rules().item_defs.find(e->value("additionalequipment"));
                 const std::string weapon = item != me->rules().item_defs.end() ? item->second.anim_prefix : std::string();
                 const float raw = static_cast<float>(me->trait(melee_weapon_.feat).value_or(0));

@@ -363,6 +363,8 @@ An item is a file of its own, `vdata/items/<class>.txt`, and its name there is i
 
 `"DamageRange" "600 1200"` in an activation (OpenBL's, format 1.5) says how far a gun keeps its damage, in units, some 39 to a metre: all of it as far as the first distance, half of it from the second on, and evenly less between. OpenBL gives seven of the game's guns theirs ([scripting/melee.md](scripting/melee.md#range)); a file's own goes before, and `"0 0"` takes it away. A gun without one, as every new gun, loses nothing over distance. The items' `WeaponRanges` are not used: in the original they do nothing.
 
+`"can_stakedmg" "1"` is the game's own key, which only OpenBL heeds: the weapon can [stake a vampire](scripting/melee.md#staking), a gun by any of its shots, a melee weapon by the blows made to throw.
+
 Code: `sim::Rules::weapon_kind`.
 
 ## A new quest

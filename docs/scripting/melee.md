@@ -738,6 +738,40 @@ Code: `sim::headshot_scale`, `sim::headshots`, the program's `resolve_shot`. Tes
 
 Code: `sim::DamageRange`, `MeleeWeapon::range`, `give_damage_range` (character.cpp, where the seven guns are listed), `NpcBlow::flown`. Tests: "Shots: a gun's damage falls with distance by its DamageRange", "Shots: a mod's gun has its own DamageRange, and may take the game's away" in `tests/test_ranged.cpp`.
 
+### Staking
+
+*OpenBL's*, by rules the user agreed to on 2026-12-28. A crossbow's bolt or a heavy blow of a blade can go through a vampire's heart and freeze them. The original has only what is left of it: six items' files say `can_stakedmg "1"`, which nothing in `vampire.dll` was found to ask, and a stake was cut ([CUT_CONTENT.md](../CUT_CONTENT.md#the-stake)).
+
+**When.** All of these have to hold:
+
+- **The weapon** has `can_stakedmg`: the two crossbows, the katana, the Sheriff's sword, `item_w_avamp_blade` and `item_w_chang_blade`. A blade stakes only with a blow [made to throw](#a-throw-is-won), such as the katana's third. A mod's weapon can have the key too ([MODS.md](../MODS.md#a-new-item)).
+- **The hit** is the player's, it lands, and it leaves the victim alive with less than a quarter of their health.
+- **The victim** is a vampire (their template's `Kindred`; among them, by the data, the office guards of the Ventrue tower, `VentrueGhouls`, and of the Sabbat's ghouls the one with the Mac-10, `SabbatGhoulMac10`), no boss (`Boss`, or the map's `is_bossmonster`), nobody with a conversation (`dialogname`) and not `invincible`. They are not in the air, not on fire, and not already held by a power, a feed or a stake.
+- **The chance** comes off: 25 in 100, and 5 more for each point the weapon's feat (Ranged or Melee; the Sheriff's sword goes by Brawl) is over twice the victim's Stamina, 5 less for each under. That is the measure of a [throw](#a-throw-is-won), a tenth for each point of difference, as a feat is an attribute and an ability together. A bolt that meets the chest (hit group 2) has 25 more. Never more than 90.
+
+| The attacker's feat | Stamina 1 | Stamina 2 | Stamina 3 |
+|---|---|---|---|
+| 4 | 35, in the chest 60 | 25, 50 | 15, 40 |
+| 7 | 50, 75 | 40, 65 | 30, 55 |
+| 10 | 65, 90 | 55, 80 | 45, 70 |
+
+A blow or a bolt that stakes neither throws nor knocks back.
+
+**Staked.** The victim throws up their arms, stiffens and arches back, and stops there, 1.5 s in, standing. They stand so for 10 s in all: they do not breathe, blink, look about, speak, move, fight, dodge or block, and the disciplines they had on are over. A bolt stays in their chest, as [bolts do](#stuck-projectiles). To the other systems they are held as by a power: [oblivious](squads.md#oblivious), and the map hears `OnIncapacitatedStart`. While an NPC is held, by a stake or by a power, what they were on their way to (a noise they went to look into) waits, and does not move their body.
+
+**How it ends:**
+
+- **The player's melee blow**, with any weapon or none, is their death, whatever they would have soaked.
+- **They can be fed on**, though every one of these vampires' templates says `NoBiting`: nobody can drink from them otherwise. They do not resist. The ten seconds wait meanwhile, and the letting go ends it.
+- **Any other hit wakes them**: a shot, a blast, fire, somebody else's blow, a power aimed at them. Presence, which is laid on whoever is near, does not.
+- **After ten seconds** they come to by themselves. Either way they play `ACT_DISORIENTED` once and fight on.
+
+**Whom it concerns.** In the unmodded maps: the Hallowbrook's Sabbat (`la_bradbury_2`), the Blood Hunt's hunters (`sm_hub_2`), the Ventrue Tower's guards (`la_ventruetower_2`), the two with claws in the warehouse (`sm_warehouse_1`), the tutorial's shovelheads, and a few more. Hunters with crossbows cannot stake the player.
+
+The pose is the victim's part of the stealth kill with the stake, which the game ships and never plays (`ACT_SNEAKATTACK_SUCCESS_VICTIM_TALLATTACKER_STAKE`, men's and women's), from 0.19 of its cycle, as the stake goes in, to 0.6, where it is held. (The katana's unused finishing move has its victim off the ground on the blade, which looks wrong on someone left standing.) A model without it stands as it stood. The stake is not kept in a save, as a power's hold is not: loaded, they are free.
+
+Code: `sim::stake_chance`, `World::can_be_staked`, `Npc::staked`, `game::DisciplineVictims::stake`, the program's `stakes`. The program prints the chance ("stake 70%: through the heart"). Tests: `tests/test_staking.cpp`.
+
 ### A shot's knockback
 
 A shot knocks an NPC back only from near enough. Before the damage is taken, the NPCs' slot `0x528` (`0x1029fbe0`, every V NPC class's: humans, vampires, zombies, the werewolf, the gargoyle ...) measures the distance from the shot's source to the NPC's middle. Within the activation's `MajorKnockbackDist` the shot throws it (`ACT_KNOCKBACK_FLYING_INTO_*`). Within `MinorKnockbackDist` it plays a small one (`ACT_KNOCKBACK_SMALL_HIGH_*`). Farther, or with both 0 (the reader's default, `0x10259518`), there is no knockback at all. The side struck picks the direction, from the table at `0x10579690` (`0x1013d900`). The knockback (`0x10344f80`) is refused for a dead NPC and for a template with `Disallow_Knockbacks` (`Tutorial_Jack`, the zombies, the Sheriff, the Sabbat leaders, the SWAT heavies, ...).
