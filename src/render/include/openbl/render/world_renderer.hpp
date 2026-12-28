@@ -6,6 +6,7 @@
 // animated styles flickering).
 
 #include "openbl/render/dynamic_light.hpp"
+#include "openbl/render/light_walls.hpp"
 #include "openbl/render/entity_state.hpp"
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/draw_order.hpp"
@@ -97,6 +98,12 @@ struct WorldDrawSettings {
     const formats::ViewVisibility* visibility = nullptr;
     // The dynamic lights this frame (DynamicLights::at); null: none.
     const std::vector<DynamicLight>* dynamic_lights = nullptr;
+    // OpenBL's (render/light_walls.hpp): what stops each of them, one a light
+    // of that list (null: nothing does), and where a light's rim starts as a
+    // share of its radius: over 0, the lights are worked out at the pixel
+    // (kDynamicLightRim); 0, at the luxels as the original's.
+    const LightWallsList* light_walls = nullptr;
+    float dynamic_rim = 0.0f;
     // Night vision (docs/RENDERING.md#night-vision; game::night_vision): each
     // lightmap colour c is drawn as c + (c - its mean) * n / 30 + n / 500.
     float night_vision = 0.0f;
@@ -184,6 +191,9 @@ public:
     // every bind group binds them.
     static constexpr std::size_t kLampShadowMaps = 4;
     std::array<rhi::RenderTarget*, kLampShadowMaps> lamp_shadow_targets();
+    // The same maps as a shader reads them, for the props' and the
+    // characters' bind groups (render/lamp_receiver.hpp).
+    std::array<const rhi::Texture*, kLampShadowMaps> lamp_shadow_depths() const;
     // The world's faces a lamp at `origin` casts shadows of within `reach`,
     // into the map being drawn (LampShadows::Casters): those drawn through
     // their texture's holes, which the bake let the light through whole. A

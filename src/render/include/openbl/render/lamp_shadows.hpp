@@ -53,6 +53,13 @@ public:
     // Whose vertices a cut-out caster has. Both hold the position first and
     // the texture coordinate at 12 bytes; their sizes differ.
     enum class Vertices : std::uint8_t { Prop, World };
+    // Those sizes, in bytes; each renderer checks its own vertex against it
+    // where the vertex is declared. (The world's grew by its faces' fifth to
+    // eighth styles on 2026-12-27 and the size written here did not, so
+    // for a day the world's cut-outs were drawn from the wrong bytes and
+    // cast nothing.)
+    static constexpr std::uint32_t kPropVertexSize = 48;
+    static constexpr std::uint32_t kWorldVertexSize = 84;
     // From inside Casters. bind_solid: PropRenderer's vertices drawn whole,
     // no texture read. bind_cutout: a caster drawn where `base`'s alpha
     // covers it, a share of the map's texels for a share of cover (the

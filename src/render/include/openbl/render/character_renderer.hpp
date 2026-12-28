@@ -5,6 +5,7 @@
 // model's include chain (e.g. models/character/shared/male/*.mdl).
 
 #include "openbl/render/dynamic_light.hpp"
+#include "openbl/render/light_walls.hpp"
 #include "openbl/render/entity_state.hpp"
 #include "openbl/anim/animation.hpp"
 #include "openbl/anim/bone_chains.hpp"
@@ -12,6 +13,7 @@
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/visibility.hpp"
 #include "openbl/render/fog.hpp"
+#include "openbl/render/lamp_receiver.hpp"
 #include "openbl/formats/mdl.hpp"
 #include "openbl/render/asset_source.hpp"
 #include "openbl/render/material_system.hpp"
@@ -89,6 +91,10 @@ struct CharacterOptions {
     bool cloth = true;
     // Character shadows on the world and static props (docs/RENDERING.md#character-shadows).
     bool shadows = true;
+    // The casting lamps' depth maps as the shader reads them
+    // (WorldRenderer::lamp_shadow_depths), which every material's bind group
+    // holds; null ones: none to read.
+    std::array<const rhi::Texture*, kLampMaps> lamp_maps{};
 };
 
 struct CharacterDrawSettings {
@@ -123,9 +129,17 @@ struct CharacterDrawSettings {
     const formats::ViewVisibility* visibility = nullptr;
     // The dynamic lights this frame (DynamicLights::at); null: none.
     const std::vector<DynamicLight>* dynamic_lights = nullptr;
+    // OpenBL's (render/light_walls.hpp): what stops each of them, one a light
+    // of that list (null: nothing does). A character takes a light by the
+    // share that reaches it, the whole of it alike.
+    const LightWallsList* light_walls = nullptr;
     // In the feeding view (Fog::feeding_view): the victim, drawn in colour
     // as the player is, with what each holds; the rest are grey.
     std::int32_t feeding_victim = -1;
+    // OpenBL's lamp shadows on the characters (render/lamp_receiver.hpp;
+    // docs/RENDERING.md#lamp-shadows): LampShadows::rows() while lamps cast;
+    // null: none. With pixel_light (or on a $bumpmap material).
+    const LampRows* lamp_shadows = nullptr;
 };
 
 // The player's body, drawn in third person (docs/CAMERA.md#the-players-body).
@@ -305,6 +319,9 @@ public:
                       const CharacterDrawSettings& settings);
 
     const CharacterStats& stats() const { return stats_; }
+    // How many characters have one of the casting lamps among the local lights
+    // they show (render/lamp_receiver.hpp), for a capture's report.
+    std::size_t lit_by_lamps(const LampRows& lamps) const;
     // The entity number for the player's body (set_player_body) in
     // bone_position and the hitbox queries.
     static constexpr std::int32_t kPlayerBody = -2;
@@ -948,6 +965,9 @@ private:
     CharacterStats stats_;
     std::vector<std::pair<std::string, float>> flex_controllers_; // CharacterOptions::flex_controllers.
     std::unique_ptr<rhi::Sampler> sampler_;
+    std::array<const rhi::Texture*, kLampMaps> lamp_maps_{}; // The casting lamps' depth maps.
+    // A bind group for the characters' pipelines: a material's six textures, then the lamps' maps.
+    std::unique_ptr<rhi::BindGroup> material_group(std::span<const rhi::Texture* const> textures) const;
     std::array<std::array<std::unique_ptr<rhi::Pipeline>, 2>, 3> pipelines_; // [blend][cull]
     // The same with skinned.hlsl's ps_lod, for a body turning into its next
     // LOD (OpenBL's), and set_overlay's first pass so; lod_pipeline() gives

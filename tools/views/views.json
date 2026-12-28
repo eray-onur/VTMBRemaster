@@ -79,6 +79,19 @@
      "regions": {
        "left_pane":       {"rect": [0.3, 0.3, 0.13, 0.3], "kind": "lit"},
        "right_pane":      {"rect": [0.52, 0.3, 0.12, 0.3], "kind": "lit"}
+     }},
+    {"name": "ch_hub_1_fire_escape", "map": "ch_hub_1", "pos": [1965, 917, -192], "angles": [-15, 301],
+     "regions": {
+       "wall_under_grate": {"rect": [0.02, 0.2, 0.12, 0.25], "kind": "dark"},
+       "dumpster":        {"rect": [0.3, 0.4, 0.15, 0.1], "kind": "dark"},
+       "cobbles":         {"rect": [0.4, 0.75, 0.3, 0.2]}
+     }},
+    {"name": "sm_apartment_1_flash", "map": "sm_apartment_1", "pos": [300, 600, 140], "angles": [-20, 185],
+     "args": ["--dynamic-light", "40", "560", "76", "200"],
+     "regions": {
+       "floor_behind_wall": {"rect": [0.26, 0.61, 0.24, 0.07], "kind": "dark"},
+       "cabinet":         {"rect": [0.27, 0.37, 0.09, 0.15], "kind": "dark"},
+       "jamb":            {"rect": [0.705, 0.2, 0.02, 0.3], "kind": "lit"}
      }}
   ]
 }

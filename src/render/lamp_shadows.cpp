@@ -1,5 +1,6 @@
 #include "openbl/render/lamp_shadows.hpp"
 
+#include "openbl/render/lamp_receiver.hpp"
 #include "openbl/render/projection.hpp"
 #include "openbl_lamp_shadow_cut_ps.h"
 #include "openbl_lamp_shadow_cut_vs.h"
@@ -22,7 +23,7 @@ LampShadows::LampShadows(rhi::Device& device, std::array<rhi::RenderTarget*, kMa
     rhi::PipelineDesc pd;
     pd.vertex.spirv = openbl_lamp_shadow_vs;
     pd.pixel.spirv = openbl_lamp_shadow_ps;
-    pd.vertex_stride = 48; // PropRenderer's vertices: the position first.
+    pd.vertex_stride = kPropVertexSize; // PropRenderer's vertices: the position first.
     pd.attributes = {{0, rhi::Format::RGB32_Float, 0}};
     pd.texture_count = 1;
     pd.push_constant_size = sizeof(Constants); // One size for the three, so a bind group serves any of them.
@@ -31,14 +32,14 @@ LampShadows::LampShadows(rhi::Device& device, std::array<rhi::RenderTarget*, kMa
     pd.depth_write = true;
     pipeline_ = device_.create_pipeline(pd);
     // The cut-outs: the same but for the texture coordinate, read at 12
-    // bytes of PropRenderer's 48-byte vertices and WorldRenderer's 80.
+    // bytes of PropRenderer's vertices and of WorldRenderer's.
     pd.vertex.spirv = openbl_lamp_shadow_cut_vs;
     pd.pixel.spirv = openbl_lamp_shadow_cut_ps;
     pd.vertex_entry = "vs_cutout";
     pd.pixel_entry = "ps_cutout";
     pd.attributes = {{0, rhi::Format::RGB32_Float, 0}, {1, rhi::Format::RG32_Float, 12}};
     cutout_[static_cast<std::size_t>(Vertices::Prop)] = device_.create_pipeline(pd);
-    pd.vertex_stride = 80;
+    pd.vertex_stride = kWorldVertexSize;
     cutout_[static_cast<std::size_t>(Vertices::World)] = device_.create_pipeline(pd);
     sampler_ = device_.create_sampler({});
     const std::uint8_t white[4] = {255, 255, 255, 255};
@@ -76,6 +77,9 @@ void LampShadows::bind_cutout(rhi::CommandList& cmd, Vertices vertices, const rh
         bound_group_ = group.get();
     }
 }
+
+// render/lamp_receiver.hpp reads the rows by these.
+static_assert(kLampMaps == LampShadows::kMaps && kLampRows == LampShadows::kRows);
 
 float LampShadows::reach(const formats::BspWorldLight& light) {
     if (light.radius > 0.0f) {

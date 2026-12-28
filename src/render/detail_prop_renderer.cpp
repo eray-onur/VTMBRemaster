@@ -292,7 +292,7 @@ void DetailPropRenderer::draw(rhi::CommandList& cmd, const std::array<float, 16>
         PushConstants pc{};
         std::memcpy(pc.view_projection, view_projection.data(), sizeof(pc.view_projection));
         pc.flags = (m.alpha_test ? kAlphaTest : 0) | (m.translucent ? kTranslucent : 0);
-        pc.alpha_ref = m.alpha_ref;
+        pc.alpha_ref = shader_alpha_ref(m);
         std::copy(wind.begin(), wind.end(), pc.wind);
         cmd.set_bind_group(*batch.bind_group);
         cmd.push_constants(&pc, sizeof(pc));

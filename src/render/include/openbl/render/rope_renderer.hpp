@@ -12,6 +12,7 @@
 #include "openbl/render/entity_state.hpp"
 #include "openbl/render/fog.hpp"
 #include "openbl/render/material_system.hpp"
+#include "openbl/render/thin_things.hpp"
 #include "openbl/rhi/rhi.hpp"
 
 #include <array>
@@ -36,10 +37,13 @@ public:
     // `eye`: camera position (the strips turn to face it); `wind`: x, y and
     // the time (render/wind.hpp; OpenBL's), zero for none. `shake`: the
     // time while the cvar rope_shake is on (docs/RENDERING.md#ropes-and-cables),
-    // negative for none.
+    // negative for none. `thin_viewport`: the target's size in pixels, where
+    // the pass is multisampled and thin ropes are widened (thin_rope); zero
+    // draws every rope at its own width.
     void draw_opaque(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                      const std::array<float, 3>& eye, const Fog& fog, bool skybox,
-                     const std::array<float, 3>& wind = {}, float shake = -1.0f);
+                     const std::array<float, 3>& wind = {}, float shake = -1.0f,
+                     const std::array<float, 2>& thin_viewport = {});
 
     // The map's entities as the simulation has them (indexed like
     // BspFile::entities): a rope is hidden with the key it starts at, and

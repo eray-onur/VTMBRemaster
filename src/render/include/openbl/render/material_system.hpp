@@ -6,6 +6,7 @@
 #include "openbl/formats/vtf.hpp"
 #include "openbl/render/asset_source.hpp"
 #include "openbl/render/texture_upload.hpp"
+#include "openbl/render/thin_things.hpp"
 #include "openbl/rhi/rhi.hpp"
 
 #include <array>
@@ -53,6 +54,10 @@ struct RenderMaterial {
     bool lens = false;
     bool alpha_test = false;
     float alpha_ref = 0.5f;
+    // OpenBL's thin things (render/thin_things.hpp): drawn smaller than its
+    // texels, the cut-out covers a pixel by the share of it they fill
+    // (MaterialSystem::set_cover_by_share; shader_alpha_ref).
+    bool cover_by_share = false;
     // The base texture has no alpha channel (found for LightmappedGeneric
     // and VertexLitGeneric alone): an alpha test passes all of it (metal/
     // junkoilflr, a floor), so it is no cut-out.
@@ -167,6 +172,12 @@ struct RenderMaterial {
     std::uint32_t params_index = 0;
 };
 
+// The alpha reference a cut-out's pixel shader takes (shaders/color.hlsli's
+// alpha_test): 1 more than the material's for one that covers by share.
+inline float shader_alpha_ref(const RenderMaterial& material) {
+    return shader_reference(material.alpha_ref, material.cover_by_share);
+}
+
 // Per-material values the shaders read from a table, one row per material
 // that needs them (row 0: defaults). Colours are linear unless noted. Shaders
 // index rows as 8 float4 each, in this order.
@@ -238,6 +249,11 @@ public:
     // (docs/RENDERING.md#cubemaps-drawn-from-the-map); 0 keeps them as stored.
     // Set before set_map.
     void set_cubemap_size(std::uint32_t size) { cubemap_size_ = size; }
+    // OpenBL's thin things (docs/RENDERING.md#thin-things): the alpha-tested
+    // materials loaded from here on cover by share (RenderMaterial::
+    // cover_by_share). Off, as at first, each has the sharpened edge at every
+    // size. Set before loading materials.
+    void set_cover_by_share(bool on) { cover_by_share_ = on; }
     struct MapCubemap {
         std::array<float, 3> origin;
         const rhi::Texture* texture; // Updatable.
@@ -286,6 +302,7 @@ private:
     std::string map_dir_; // materials/maps/<map>/
     std::vector<formats::BspCubemap> cubemaps_;
     std::uint32_t cubemap_size_ = 0;
+    bool cover_by_share_ = false;
     std::unordered_set<std::string> cubemap_paths_; // cubemap_path of each of cubemaps_.
     std::unordered_map<std::string, std::unique_ptr<rhi::Texture>> textures_; // Null entries cache misses.
     // The textures loaded that have an alpha channel (VTF flags ONEBITALPHA

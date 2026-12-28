@@ -711,6 +711,7 @@ RenderMaterial MaterialSystem::load(const std::string& name, std::optional<forma
     if (auto ref = mat->param("$alphatestreference")) {
         out.alpha_ref = static_cast<float>(std::atof(std::string(*ref).c_str()));
     }
+    out.cover_by_share = cover_by_share_ && covers_by_share(out.alpha_test, out.alpha_ref);
     out.additive = flag(*mat, "$additive");
     out.translucent = flag(*mat, "$translucent") || out.additive;
     out.self_illum = flag(*mat, "$selfillum");

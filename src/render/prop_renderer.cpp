@@ -44,6 +44,7 @@ struct Vertex {
     float normal[3];
     float tangent[4]; // Texture u axis, handedness (for $bumpmap); zero if the model has none.
 };
+static_assert(sizeof(Vertex) == LampShadows::kPropVertexSize); // The lamps' casters are drawn from these.
 
 struct PushConstants {
     float mvp[16];
@@ -210,8 +211,12 @@ struct PropRenderer::Geometry {
 };
 
 PropRenderer::PropRenderer(rhi::Device& device, MaterialSystem& materials, const AssetSource& assets,
-                           const formats::BspFile& bsp, const std::vector<std::string>& shown)
-    : device_(device), materials_(materials), assets_(assets), bsp_(bsp) {
+                           const formats::BspFile& bsp, const std::vector<std::string>& shown,
+                           const std::array<const rhi::Texture*, kLampMaps>& lamp_maps)
+    : device_(device), materials_(materials), assets_(assets), bsp_(bsp), lamp_maps_(lamp_maps) {
+    for (const rhi::Texture*& map : lamp_maps_) {
+        map = map ? map : materials_.white(); // Never read: no lamp's rows name it.
+    }
     rhi::PipelineDesc pd;
     pd.alpha_to_coverage = true; // OpenBL's: alpha-tested edges smoothed under anti-aliasing.
     pd.vertex.spirv = openbl_prop_vs;
@@ -221,7 +226,8 @@ PropRenderer::PropRenderer(rhi::Device& device, MaterialSystem& materials, const
                      {1, rhi::Format::RG32_Float, 12},
                      {2, rhi::Format::RGB32_Float, 20},
                      {3, rhi::Format::RGBA32_Float, 32}};
-    pd.texture_count = 6; // Base, second layer, envmap (cube), envmap mask, bump map, detail.
+    // Base, second layer, envmap (cube), envmap mask, bump map, detail; the casting lamps' depth maps.
+    pd.texture_count = 6 + kLampMaps;
     pd.push_constant_size = sizeof(PushConstants);
     pd.shader_data = true; // Material params table.
     pd.front_counter_clockwise = false;
@@ -412,7 +418,7 @@ bool PropRenderer::make_decal(Instance& inst, const RenderMaterial& mat, const f
     decal.material = &draw_mat;
     const rhi::Texture* textures[] = {draw_mat.base,     draw_mat.base2,    materials_.black_cube(),
                                       materials_.white(), materials_.white(), materials_.white()};
-    decal.bind_group = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
+    decal.bind_group = material_group(textures);
     inst.decals.push_back(std::move(decal));
     if (inst.decals.size() > kMaxModelDecals) {
         retired_decals_.emplace_back(std::move(inst.decals.front()), draws_);
@@ -583,6 +589,13 @@ void PropRenderer::trace_light(Instance& inst, const PropLighting& lighting) con
 }
 
 PropRenderer::~PropRenderer() = default;
+
+std::unique_ptr<rhi::BindGroup> PropRenderer::material_group(std::span<const rhi::Texture* const> textures) const {
+    std::array<const rhi::Texture*, 6 + kLampMaps> all{};
+    std::copy_n(textures.begin(), std::min<std::size_t>(textures.size(), 6), all.begin());
+    std::copy(lamp_maps_.begin(), lamp_maps_.end(), all.begin() + 6);
+    return device_.create_bind_group(*pipelines_[0][0], *sampler_, all);
+}
 
 bool PropRenderer::add_entity_model(std::int32_t entity, const std::string& path, const formats::Vec3& origin,
                                     const formats::Vec3& angles, std::int32_t body) {
@@ -972,12 +985,12 @@ const PropRenderer::Model* PropRenderer::load_model(const std::string& path, con
                     const rhi::Texture* bump = mm.bumpmap ? mm.bumpmap : materials_.white();
                     const rhi::Texture* detail_map = mm.detail ? mm.detail : materials_.white();
                     const rhi::Texture* textures[] = {mm.base, mm.base2, envmap, mask, bump, detail_map};
-                    mesh.bind_group = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
+                    mesh.bind_group = material_group(textures);
                     for (const rhi::Texture* frame : mm.base_frames) {
                         const rhi::Texture* frame_textures[] = {frame, mm.multiply_layers ? mm.base2 : frame, envmap, mask,
                                                                 bump,  detail_map};
                         mesh.frame_bind_groups.push_back(
-                            device_.create_bind_group(*pipelines_[0][0], *sampler_, frame_textures));
+                            material_group(frame_textures));
                     }
                     model->skins[f].push_back(std::move(mesh));
                 }
@@ -999,17 +1012,31 @@ const rhi::Pipeline& PropRenderer::pipeline_for(const RenderMaterial& m) const {
     return *pipelines_[blend][m.no_cull ? 1 : 0];
 }
 
+std::size_t PropRenderer::lit_by_lamps(const LampRows& lamps) const {
+    std::size_t count = 0;
+    for (const Instance& inst : instances_) {
+        count += lamp_tag(lamps, inst.lighting) != 0;
+    }
+    return count;
+}
+
 std::size_t PropRenderer::build_shader_data(const PropDrawSettings& settings) {
     static const std::vector<MaterialParams> kDefaults{MaterialParams{}};
     const std::vector<MaterialParams>& params = settings.material_params ? *settings.material_params : kDefaults;
     // Shader data: the fog (2 float4), the eye (w: where the instance blocks
-    // start), the dynamic lights (16 float4), the wind, the material params table, then a block per instance drawn in
+    // start), the dynamic lights (16 float4), the wind, the casting lamps
+    // (36 float4: LampShadows::rows, or nothing), the material params table, then a block per instance drawn in
     // this pass while room is left: its local lights (8 float4) and its
     // model-to-world rows (3 float4), its bend in the wind and its tint
     // (its rendercolor, for the dynamic lights: the cube and the local
-    // lights come tinted).
-    constexpr std::size_t kHeadFloats = 12 + kMaxDynamicLights * kDynamicLightFloats + 4;
+    // lights come tinted; the fourth float: which of the casting lamps its
+    // local lights are, lamp_tag).
+    constexpr std::size_t kHeadFloats = 12 + kMaxDynamicLights * kDynamicLightFloats + 4 + kLampFloats;
     constexpr std::size_t kBlockFloats = kLocalLightFloats + 12 + 4 + 4;
+    constexpr std::size_t kTagFloat = kBlockFloats - 1;
+    // OpenBL's lamp shadows on the props (not on the 3D skybox's).
+    const LampRows* lamps = settings.skybox ? nullptr : settings.lamp_shadows;
+    const LampPlaces places = lamp_places(lamps);
     constexpr std::size_t kRowFloats = sizeof(MaterialParams) / sizeof(float);
     const std::size_t capacity = rhi::kMaxShaderDataSize / sizeof(float) - kHeadFloats;
     const std::size_t rows = std::min({params.size(), capacity / kRowFloats, std::size_t{0xFFFF}});
@@ -1021,15 +1048,48 @@ std::size_t PropRenderer::build_shader_data(const PropDrawSettings& settings) {
     const auto lights = pack_dynamic_lights(settings.dynamic_lights, settings.light_scale);
     shader_data_.insert(shader_data_.end(), lights.begin(), lights.end());
     shader_data_.insert(shader_data_.end(), {settings.wind[0], settings.wind[1], settings.wind[2], 0.0f});
+    static const LampRows kNoLamps{};
+    const LampRows& lamp_rows = lamps ? *lamps : kNoLamps;
+    shader_data_.insert(shader_data_.end(), lamp_rows.begin(), lamp_rows.end());
     const auto* first = reinterpret_cast<const float*>(params.data());
     shader_data_.insert(shader_data_.end(), first, first + rows * kRowFloats);
 
+    // OpenBL's: what stops the dynamic lights (render/light_walls.hpp), a
+    // table a light after the instances' blocks, where it fits; the light's
+    // row in the head says where.
+    const auto append_walls = [&] {
+        if (!settings.light_walls || !settings.dynamic_lights || settings.skybox) {
+            return;
+        }
+        for (std::size_t i = 0; i < std::min(settings.dynamic_lights->size(), kMaxDynamicLights); ++i) {
+            const std::shared_ptr<const LightWalls>& walls = (*settings.light_walls)[i];
+            if (!walls ||
+                (shader_data_.size() + LightWalls::kRows * 4) * sizeof(float) > rhi::kMaxShaderDataSize) {
+                continue;
+            }
+            shader_data_[12 + i * kDynamicLightFloats + kDynamicLightWallsFloat] =
+                static_cast<float>(shader_data_.size() / 4);
+            append_light_walls(shader_data_, *walls);
+        }
+    };
     Blocks& kept = blocks_[settings.skybox ? 1 : 0];
     const std::size_t head = shader_data_.size();
     if (kept.valid && kept.light_scale == settings.light_scale && kept.head == head &&
         kept.index.size() == instances_.size()) {
+        if (lamps && kept.lamps != places) {
+            // Other lamps cast now: which of them each prop's lights are.
+            // (Without lamps the tags are left: no row above names a lamp.)
+            for (std::size_t i = 0; i < instances_.size(); ++i) {
+                if (const std::uint32_t block = kept.index[i]; block != UINT32_MAX) {
+                    kept.data[block * kBlockFloats + kTagFloat] =
+                        static_cast<float>(lamp_tag(*lamps, instances_[i].lighting));
+                }
+            }
+            kept.lamps = places;
+        }
         shader_data_.insert(shader_data_.end(), kept.data.begin(), kept.data.end());
         instance_blocks_ = kept.index;
+        append_walls();
         return rows;
     }
     instance_blocks_.assign(instances_.size(), UINT32_MAX);
@@ -1062,7 +1122,9 @@ std::size_t PropRenderer::build_shader_data(const PropDrawSettings& settings) {
             }
             shader_data_.insert(shader_data_.end(),
                                 {inst.wind.pivot, inst.wind.per_height, inst.wind.bend, inst.wind.flutter});
-            shader_data_.insert(shader_data_.end(), {inst.tint[0], inst.tint[1], inst.tint[2], 0.0f});
+            shader_data_.insert(shader_data_.end(),
+                                {inst.tint[0], inst.tint[1], inst.tint[2],
+                                 lamps ? static_cast<float>(lamp_tag(*lamps, inst.lighting)) : 0.0f});
             shader_data_.insert(shader_data_.end(), inst.palette.begin(), inst.palette.end());
             shader_data_.resize(shader_data_.size() + bone_blocks * kBlockFloats - inst.palette.size(), 0.0f);
         }
@@ -1070,8 +1132,10 @@ std::size_t PropRenderer::build_shader_data(const PropDrawSettings& settings) {
     kept.valid = true;
     kept.light_scale = settings.light_scale;
     kept.head = head;
+    kept.lamps = places;
     kept.data.assign(shader_data_.begin() + static_cast<std::ptrdiff_t>(head), shader_data_.end());
     kept.index = instance_blocks_;
+    append_walls();
     return rows;
 }
 
@@ -1153,7 +1217,7 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
                 cmd.set_index_buffer(*inst.model->indices);
                 bound.model = inst.model;
             }
-            pc.alpha_ref = m.alpha_ref;
+            pc.alpha_ref = shader_alpha_ref(m);
             // An additive, self-illuminated model (sp_giovanni_5's shafts of
             // light, beam.mdl) shows its texture's own colour, added by its
             // alpha: fitted to footage of the original, where the shafts are
@@ -1179,7 +1243,7 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
                         const rhi::Texture* textures[] = {m.base, m.base2, inst.cubemap, m.envmap_mask,
                                                           m.bumpmap ? m.bumpmap : materials_.white(),
                                                           m.detail ? m.detail : materials_.white()};
-                        g = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
+                        g = material_group(textures);
                     }
                     group = g.get();
                 }
@@ -1210,7 +1274,7 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
                 if (!g) {
                     const rhi::Texture* textures[] = {m.dudv ? m.dudv : materials_.white(), glass->scene, cube,
                                                       materials_.white(), materials_.white(), materials_.white()};
-                    g = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
+                    g = material_group(textures);
                 }
                 group = g.get();
             }
@@ -1596,7 +1660,7 @@ void PropRenderer::set_highlight(std::int32_t entity, const std::string& materia
     highlight_material_ = &materials_.material(material);
     const rhi::Texture* textures[] = {highlight_material_->base, highlight_material_->base2, materials_.black_cube(),
                                       materials_.white(), materials_.white(), materials_.white()};
-    highlight_group_ = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
+    highlight_group_ = material_group(textures);
 }
 
 void PropRenderer::set_screen(std::int32_t entity, std::span<const std::uint8_t> rgba, std::uint32_t size) {
@@ -1608,7 +1672,7 @@ void PropRenderer::set_screen(std::int32_t entity, std::span<const std::uint8_t>
     screen.texture = device_.create_texture({size, size, 1, rhi::Format::RGBA8_UNorm}, std::span(&mip, 1));
     const rhi::Texture* textures[] = {screen.texture.get(), screen.texture.get(), materials_.black_cube(),
                                       materials_.white(),   materials_.white(),   materials_.white()};
-    screen.group = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
+    screen.group = material_group(textures);
     screens_[entity] = std::move(screen);
 }
 

@@ -1,7 +1,11 @@
 #include "openbl/render/lamp_caster.hpp"
+#include "openbl/render/lamp_receiver.hpp"
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
 
 using namespace openbl;
@@ -41,4 +45,113 @@ TEST_CASE("the lamp casters' push constants are the shader's block") {
     CHECK(none.push == 0.0f); // A prop is drawn where it is.
     CHECK(none.transform_u[0] == 1.0f);
     CHECK(none.transform_v[1] == 1.0f);
+}
+
+namespace {
+// A casting lamp's rows as LampShadows::draw fills them: `vp` row-major.
+void set_lamp(render::LampRows& rows, std::size_t lamp, const std::array<float, 16>& vp, const formats::Vec3& origin,
+              float reach, float weight) {
+    float* r = rows.data() + lamp * render::kLampRows * 4;
+    std::copy(vp.begin(), vp.end(), r);
+    r[16] = origin[0];
+    r[17] = origin[1];
+    r[18] = origin[2];
+    r[19] = reach;
+    r[23] = weight;
+    r[32] = 0.25f;
+    r[33] = 4.5f;
+}
+render::LocalLight light_at(render::LocalLight::Type type, const formats::Vec3& position) {
+    render::LocalLight l;
+    l.type = type;
+    l.position = position;
+    return l;
+}
+} // namespace
+
+TEST_CASE("a model's local light is a casting lamp by its place") {
+    using render::LocalLight;
+    render::LampRows rows{};
+    const std::array<float, 16> any{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    set_lamp(rows, 1, any, {100.0f, 200.0f, 300.0f}, 600.0f, 1.0f);
+    set_lamp(rows, 2, any, {-50.0f, 0.0f, 80.0f}, 400.0f, 0.4f);
+    set_lamp(rows, 3, any, {9.0f, 9.0f, 9.0f}, 400.0f, 0.0f); // Faded out: it casts nothing.
+    CHECK(render::lamp_of(rows, light_at(LocalLight::Type::Point, {100.0f, 200.0f, 300.0f})) == 1);
+    CHECK(render::lamp_of(rows, light_at(LocalLight::Type::Spot, {-50.0f, 0.0f, 80.0f})) == 2);
+    // A light two units from a lamp is another light.
+    CHECK(render::lamp_of(rows, light_at(LocalLight::Type::Point, {100.0f, 202.0f, 300.0f})) == -1);
+    // The sun and an unused slot are no lamp, wherever their place says.
+    CHECK(render::lamp_of(rows, light_at(LocalLight::Type::Directional, {100.0f, 200.0f, 300.0f})) == -1);
+    CHECK(render::lamp_of(rows, light_at(LocalLight::Type::None, {100.0f, 200.0f, 300.0f})) == -1);
+    CHECK(render::lamp_of(rows, light_at(LocalLight::Type::Point, {9.0f, 9.0f, 9.0f})) == -1);
+    // The first slot's rows are empty: a light at the origin is not that lamp.
+    CHECK(render::lamp_of(rows, light_at(LocalLight::Type::Point, {0.0f, 0.0f, 0.0f})) == -1);
+
+    // A prop's tag: two bits a lamp, 1 + which of its two lights.
+    render::ModelLighting lighting;
+    lighting.lights[0] = light_at(LocalLight::Type::Spot, {-50.0f, 0.0f, 80.0f});
+    lighting.lights[1] = light_at(LocalLight::Type::Point, {100.0f, 200.0f, 300.0f});
+    CHECK(render::lamp_tag(rows, lighting) == ((2u << 2) | (1u << 4)));
+    lighting.lights[1] = light_at(LocalLight::Type::Point, {0.0f, 0.0f, 0.0f});
+    CHECK(render::lamp_tag(rows, lighting) == (1u << 4));
+    CHECK(render::lamp_tag(render::LampRows{}, lighting) == 0u);
+
+    // What the tags depend on: the casting lamps' places.
+    const render::LampPlaces places = render::lamp_places(&rows);
+    CHECK(places[4] == 100.0f);
+    CHECK(places[7] == 1.0f);
+    CHECK(places[11] == 1.0f);
+    CHECK(places[15] == 0.0f);
+    CHECK(render::lamp_places(nullptr) == render::LampPlaces{});
+    render::LampRows moved = rows;
+    moved[1 * render::kLampRows * 4 + 16] = 101.0f;
+    CHECK(render::lamp_places(&moved) != places);
+    // A lamp's fade alone leaves them as they are.
+    render::LampRows faded = rows;
+    faded[2 * render::kLampRows * 4 + 23] = 0.9f;
+    CHECK(render::lamp_places(&faded) == places);
+}
+
+TEST_CASE("a character's lamp rows give the lamp's view from the model's own space") {
+    using render::LocalLight;
+    render::LampRows rows{};
+    // A view and projection of no special kind, row-major.
+    const std::array<float, 16> vp{0.3f, -1.1f, 0.2f, 40.0f, 0.9f, 0.1f, -0.4f, -12.0f,
+                                   0.0f, 0.0f,  0.5f, 3.0f,  0.6f, 0.2f, 0.7f,  250.0f};
+    set_lamp(rows, 2, vp, {10.0f, 20.0f, 30.0f}, 700.0f, 0.75f);
+    // The model turned a quarter about z and moved (column-major).
+    const std::array<float, 16> model{0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 5, -7, 11, 1};
+    std::array<LocalLight, 4> lights;
+    lights[1] = light_at(LocalLight::Type::Point, {10.0f, 20.0f, 30.0f});
+    lights[3] = light_at(LocalLight::Type::Point, {10.0f, 20.0f, 30.0f}); // The same lamp again: the first counts.
+    const std::array<int, render::kLampMaps> of = render::lamps_lights(rows, lights);
+    CHECK(of == std::array<int, render::kLampMaps>{-1, -1, 1, -1});
+    const auto out = render::lamp_receiver_rows(rows, model, of);
+    const std::array<float, 3> p{3.0f, -2.0f, 6.0f};
+    const std::array<float, 4> world{-p[1] + 5.0f, p[0] - 7.0f, p[2] + 11.0f, 1.0f};
+    const std::size_t from[3] = {0, 1, 3}; // Clip x, y and w.
+    for (std::size_t k = 0; k < 3; ++k) {
+        float want = 0.0f;
+        for (std::size_t i = 0; i < 4; ++i) {
+            want += vp[from[k] * 4 + i] * world[i];
+        }
+        const float* r = out.data() + 2 * 16 + k * 4;
+        CHECK(r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3] == doctest::Approx(want));
+    }
+    // Then the projection's two, the reach and the weight; and which light it is, from 1.
+    CHECK(out[2 * 16 + 12] == 0.25f);
+    CHECK(out[2 * 16 + 13] == 4.5f);
+    CHECK(out[2 * 16 + 14] == 700.0f);
+    CHECK(out[2 * 16 + 15] == 0.75f);
+    CHECK(out[64 + 2] == 2.0f);
+    // The lamps that are none of its lights: nothing, so the shader reads no map.
+    for (std::size_t j : {std::size_t{0}, std::size_t{1}, std::size_t{3}}) {
+        CHECK(out[j * 16 + 15] == 0.0f);
+        CHECK(out[64 + j] == 0.0f);
+    }
+    // A turn leaves the rows' lengths: the shader takes a texel's width
+    // from the x row's, and the lamp's view axis from the w row's.
+    const auto length3 = [](const float* r) { return std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]); };
+    CHECK(length3(out.data() + 2 * 16) == doctest::Approx(length3(vp.data())));
+    CHECK(length3(out.data() + 2 * 16 + 8) == doctest::Approx(length3(vp.data() + 12)));
 }

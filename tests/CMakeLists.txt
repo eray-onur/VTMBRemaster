@@ -71,6 +71,8 @@ add_executable(openbl_tests
     test_sky_repair.cpp
     test_glow.cpp
     test_lamp_shadows.cpp
+    test_light_walls.cpp
+    test_thin_things.cpp
     test_model_lighting.cpp
     test_signs.cpp
     test_squads.cpp

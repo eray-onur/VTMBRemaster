@@ -13,8 +13,19 @@ struct PushConstants {
     uint flags;
     float alpha_ref;
     float2 wind;    // wind.hlsli's; 0: none (OpenBL's).
+    float2 viewport; // The target's size in pixels where thin ropes are widened (below); 0: nowhere.
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
+
+// Thin ropes (OpenBL's; docs/RENDERING.md#thin-things). A strip narrower
+// than a pixel falls between the samples of the pixels it crosses, so a far
+// cable breaks into dashes that crawl as the camera moves. Drawn
+// multisampled, a rope narrower on the screen than kLeastRopePixels is drawn
+// that wide and covers its pixels by the share its own width is of that
+// (alpha to coverage): a strip one pixel wide always takes one pixel's worth
+// of samples across the pixels it lies on, so the line is unbroken and as
+// faint as the rope is thin.
+static const float kLeastRopePixels = 1.0;
 
 static const uint kAlphaTest = 1;
 static const uint kUnlit = 2;
@@ -39,6 +50,7 @@ struct VSOutput {
     [[vk::location(0)]] float2 uv : TEXCOORD0;
     [[vk::location(1)]] float3 light : COLOR0;
     [[vk::location(2)]] float2 depth_z : TEXCOORD1; // View depth, world z (for fog).
+    [[vk::location(3)]] float cover : TEXCOORD2;    // The share of its strip a thin rope covers; 1 otherwise.
 };
 
 // How far a node is thrown (rope_shake 1): anew 25 times a second, kShakeReach
@@ -94,12 +106,27 @@ VSOutput vs_main(VSInput input) {
         side = cross(t, abs(t.z) < 0.9 ? float3(0, 0, 1) : float3(1, 0, 0));
     }
     side = normalize(side);
-    const float3 world = input.position + side * (input.uv.x - 0.5) * input.width;
+    float width = input.width;
+    float cover = 1.0;
+    if (pc.viewport.x > 0.0) {
+        // How wide the strip is on the screen here, from its two edges.
+        const float4 a = mul(pc.view_projection, float4(input.position - side * 0.5 * width, 1.0));
+        const float4 b = mul(pc.view_projection, float4(input.position + side * 0.5 * width, 1.0));
+        if (a.w > 1e-3 && b.w > 1e-3) {
+            const float pixels = length((b.xy / b.w - a.xy / a.w) * pc.viewport * 0.5);
+            if (pixels < kLeastRopePixels) {
+                cover = pixels / kLeastRopePixels;
+                width *= kLeastRopePixels / max(pixels, 1e-4);
+            }
+        }
+    }
+    const float3 world = input.position + side * (input.uv.x - 0.5) * width;
     VSOutput output;
     output.position = mul(pc.view_projection, float4(world, 1.0));
     output.uv = input.uv;
     output.light = input.light;
     output.depth_z = float2(output.position.w, world.z);
+    output.cover = cover;
     return output;
 }
 
@@ -110,7 +137,7 @@ VSOutput vs_main(VSInput input) {
 float4 ps_colour(VSOutput input) {
     const float4 base = base_texture.Sample(texture_sampler, input.uv);
     if (pc.flags & kAlphaTest) {
-        alpha_test(base.a, pc.alpha_ref);
+        alpha_test(base.a, pc.alpha_ref, minified(base_texture, input.uv));
     }
     float3 color = to_linear(base.rgb);
     if (!(pc.flags & kUnlit)) {
@@ -123,5 +150,7 @@ float4 ps_colour(VSOutput input) {
 }
 
 float4 ps_main(VSOutput input) : SV_Target {
-    return with_coverage(ps_colour(input));
+    const float4 colour = ps_colour(input);
+    g_coverage *= input.cover; // A thin rope's share of its widened strip.
+    return with_coverage(colour);
 }

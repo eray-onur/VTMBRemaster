@@ -4,7 +4,9 @@
 // and prop_* entities. Each model is loaded once; every placement is drawn
 // with its own transform, skin and light tint.
 
+#include "openbl/render/lamp_receiver.hpp"
 #include "openbl/render/dynamic_light.hpp"
+#include "openbl/render/light_walls.hpp"
 #include "openbl/render/entity_state.hpp"
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/mesh_decal.hpp"
@@ -59,6 +61,9 @@ struct PropDrawSettings {
     Fog fog;
     // The dynamic lights this frame (DynamicLights::at); null: none.
     const std::vector<DynamicLight>* dynamic_lights = nullptr;
+    // OpenBL's (render/light_walls.hpp): what stops each of them, one a light
+    // of that list (null: nothing does).
+    const LightWallsList* light_walls = nullptr;
 
     bool skybox = false; // true: only props in the 3D skybox's area; false: the rest.
     std::array<float, 3> eye{}; // Camera position, for environment maps.
@@ -74,13 +79,21 @@ struct PropDrawSettings {
     // OpenBL's realistic glass: the Refract materials bend what is behind
     // them (docs/RENDERING.md#refract-glass); null: their reflection alone.
     const GlassView* glass = nullptr;
+    // OpenBL's lamp shadows on the props (render/lamp_receiver.hpp;
+    // docs/RENDERING.md#lamp-shadows): LampShadows::rows() while lamps cast;
+    // null: none. With pixel_light (or on a $bumpmap material).
+    const LampRows* lamp_shadows = nullptr;
 };
 
 class PropRenderer {
 public:
     // `shown`: targetnames of StartHidden prop entities to draw anyway.
+    // `lamp_maps`: the casting lamps' depth maps as the shader reads them
+    // (WorldRenderer::lamp_shadow_depths), which every material's bind group
+    // holds; null ones: none to read.
     PropRenderer(rhi::Device& device, MaterialSystem& materials, const AssetSource& assets,
-                 const formats::BspFile& bsp, const std::vector<std::string>& shown = {});
+                 const formats::BspFile& bsp, const std::vector<std::string>& shown = {},
+                 const std::array<const rhi::Texture*, kLampMaps>& lamp_maps = {});
     ~PropRenderer();
 
     // The static props' distance fade for this frame. The original computes
@@ -174,6 +187,9 @@ public:
     bool set_entity_model(std::int32_t entity, const std::string& path);
 
     const PropStats& stats() const { return stats_; }
+    // How many props have one of the casting lamps among their local lights
+    // (render/lamp_receiver.hpp), for a capture's report.
+    std::size_t lit_by_lamps(const LampRows& lamps) const;
 
     // The static props character shadows can fall on (docs/RENDERING.md#character-shadows):
     // those outside the 3D skybox with no translucent mesh.
@@ -324,6 +340,7 @@ private:
         std::size_t head = 0; // The floats before them, which their room depends on.
         std::vector<float> data;
         std::vector<std::uint32_t> index; // instance_blocks_ as built.
+        LampPlaces lamps{}; // The casting lamps the blocks' tags were made for (lamp_tag).
     };
     std::array<Blocks, 2> blocks_; // [1]: the 3D skybox's.
     struct Bound {
@@ -345,6 +362,9 @@ private:
     std::optional<std::uint16_t> sky_area_;  // The 3D skybox's area (the sky_camera's).
     PropStats stats_;
     std::unique_ptr<rhi::Sampler> sampler_;
+    std::array<const rhi::Texture*, kLampMaps> lamp_maps_{}; // The casting lamps' depth maps.
+    // A bind group for the props' pipelines: a material's six textures, then the lamps' maps.
+    std::unique_ptr<rhi::BindGroup> material_group(std::span<const rhi::Texture* const> textures) const;
     std::array<std::array<std::unique_ptr<rhi::Pipeline>, 2>, 3> pipelines_; // [blend][cull]
     std::unique_ptr<rhi::Pipeline> modulate_pipeline_; // DecalModulate decals.
     // Decals gone (the oldest past the cap, a model swapped) kept a while

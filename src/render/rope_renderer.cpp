@@ -29,6 +29,7 @@ struct PushConstants {
     std::uint32_t flags;
     float alpha_ref;
     float wind[2];
+    float viewport[2]; // Thin ropes: the target's size in pixels; 0 for none.
 };
 
 constexpr std::uint32_t kAlphaTest = 1;
@@ -369,7 +370,8 @@ std::size_t RopeRenderer::hidden() const {
 
 void RopeRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                                const std::array<float, 3>& eye, const Fog& fog, bool skybox,
-                               const std::array<float, 3>& wind, float shake) {
+                               const std::array<float, 3>& wind, float shake,
+                               const std::array<float, 2>& thin_viewport) {
     if (!vertices_) {
         return;
     }
@@ -395,9 +397,11 @@ void RopeRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<float, 16
         pc.eye[3] = shake >= 0.0f ? shake : wind[2];
         pc.wind[0] = wind[0];
         pc.wind[1] = wind[1];
+        pc.viewport[0] = thin_viewport[0];
+        pc.viewport[1] = thin_viewport[1];
         const RenderMaterial& m = *batch.material;
         pc.flags = (m.alpha_test ? kAlphaTest : 0) | (m.unlit ? kUnlit : 0) | (shake >= 0.0f ? kShake : 0);
-        pc.alpha_ref = m.alpha_ref;
+        pc.alpha_ref = shader_alpha_ref(m);
         cmd.set_bind_group(*batch.bind_group);
         cmd.push_constants(&pc, sizeof(pc));
         if (changed_ == 0) {

@@ -50,7 +50,7 @@ VSOutput vs_main(VSInput input) {
 float4 ps_colour(VSOutput input) {
     const float4 base = base_texture.Sample(texture_sampler, input.uv);
     if (pc.flags & kAlphaTest) {
-        alpha_test(base.a, pc.alpha_ref);
+        alpha_test(base.a, pc.alpha_ref, minified(base_texture, input.uv));
     }
     const float fog = fog_amount(input.depth_z.x, input.depth_z.y, fog_data[0], fog_data[1]);
     const float3 color = fogged(to_gamma(to_linear(base.rgb) * input.light), fog_data[0], fog);

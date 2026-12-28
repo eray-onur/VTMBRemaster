@@ -39,6 +39,14 @@ constexpr std::size_t kMaxDynamicLights = 4;
 // does not light, 1 the world and 2 the models; the spot's direction; the
 // cosines of its inner and outer cones).
 constexpr std::size_t kDynamicLightFloats = 16;
+// OpenBL's two more of those floats, for the world's and the props' shaders
+// (the renderers set them; render/light_walls.hpp, shaders/world.hlsl's
+// smooth_world_light): the row a light's table of walls starts at (0: none),
+// and where its rim starts as a share of its radius (0: the light is worked
+// out at the luxels, as the original's).
+constexpr std::size_t kDynamicLightWallsFloat = 11;
+constexpr std::size_t kDynamicLightRimFloat = 14;
+constexpr float kDynamicLightRim = 0.75f;
 // The keys the original's client makes its lights with: te->DynamicLight's
 // one key (client.dll 0x10036163), so each takes the last one's place; a
 // muzzle flash's, its shooter's entity number plus this (0x10093421).

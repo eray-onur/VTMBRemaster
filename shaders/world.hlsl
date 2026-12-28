@@ -84,7 +84,9 @@ struct VSOutput {
 // Brightness of each of the 64 light styles (4 per element), the fog (2
 // elements; see color.hlsli), the eye position (its w: the night vision,
 // docs/RENDERING.md#night-vision), the dynamic lights (4 x 4
-// elements; dynamic_world_light in color.hlsli, add_bumped_dynamic_lights),
+// elements; dynamic_world_light in color.hlsli, add_bumped_dynamic_lights;
+// OpenBL's two more: the third row's w, where the light's table of walls
+// starts, and the fourth's z, where its rim starts: smooth_world_light),
 // the lamp shadows (4 x 9 elements; lamp_blocked), what the glass is drawn
 // with (29 elements; glass.hlsl), then the material params
 // table: 8 elements per row (MaterialParams: texture transform u and v rows,
@@ -105,6 +107,14 @@ float style_value(uint style) {
 float4 material_param(uint k) {
     return style_values[kParamsStart + pc.params_index * 8 + k];
 }
+
+// OpenBL's: what stops a dynamic light (light_walls.hlsli). A light's table
+// lies in this buffer, after everything else; the light's third row's w
+// says where (0: it has none).
+float4 light_wall_row(uint i) {
+    return style_values[i];
+}
+#include "light_walls.hlsli"
 
 // Night vision, as the original's engine builds its lightmaps under it
 // (engine.dll 0x200702e7): each luxel's colour moves away from its own mean
@@ -376,6 +386,87 @@ void add_bumped_dynamic_lights(Luxels lux, float3 s, float3 t, float3 n, inout f
     }
 }
 
+// OpenBL's, with Smooth Lighting (a light's fourth row has its z over 0:
+// where its rim starts, as a share of its radius; render/dynamic_light.hpp's
+// kDynamicLightRim). The original's arithmetic for each kind of face, worked
+// out at the pixel and not at the four luxels round it, which showed a
+// bright light's end as squares of a luxel's size. A light is held to the
+// most the lightmap holds (the original's 8-bit texture does that to each
+// luxel) times a rim that falls from 1 where it starts to 0 at the light's
+// reach, so a muzzle flash, hundreds of times past that ceiling out to its
+// radius, ends in a soft round edge; a dim light is under the rim all the
+// way and stays as it was. Through the rim that most turns from white to
+// the light's own colour: a flash whitens what is near it and ends orange,
+// as the original's does on a plain face, where its colour falls under the
+// ceiling a channel at a time. It lights a face only from in front (the
+// original lights both sides), and what the walls round it let it reach
+// (light_walls_reach).
+static const float kLightCeiling = 4.5948;
+// A light this far behind a face's plane still lights it (one just inside a wall).
+static const float kDynamicBehind = 8.0;
+
+// The most a light of `colour` adds at `x` of its reach, its rim from `start`.
+float3 dynamic_most(float3 colour, float x, float start) {
+    const float rim = 1.0 - smoothstep(start, 1.0, x);
+    const float most = max(colour.r, max(colour.g, colour.b));
+    const float3 hue = most > 0.0 ? colour / most : float3(1, 1, 1);
+    return kLightCeiling * rim * lerp(hue, float3(1, 1, 1), rim);
+}
+
+// Light `d` on a face without directional lightmaps (dynamic_world_light's
+// arithmetic), at the world point `p` of a face with unit normal `n`.
+float3 smooth_world_light(uint d, float3 p, float3 n) {
+    const float4 r0 = style_values[kDynamicLights + d * 4];
+    const float4 r1 = style_values[kDynamicLights + d * 4 + 1];
+    if (r0.w <= 0.0 || ((uint)r1.w & 1u) != 0u) {
+        return float3(0, 0, 0);
+    }
+    const float3 to_light = r0.xyz - p;
+    const float d2 = dot(to_light, to_light);
+    const float radius2 = r0.w * r0.w;
+    if (d2 >= radius2 || dot(to_light, n) < -kDynamicBehind) {
+        return float3(0, 0, 0);
+    }
+    const float x = sqrt(d2) / r0.w;
+    const float3 full = r1.rgb * (d2 > 0.0 ? min(radius2 / (256.0 * d2), 2.0) : 1.0);
+    // (Its last tenth fades whatever its strength: the original's ends at a step.)
+    const float3 lit = min(full, dynamic_most(r1.rgb, x, style_values[kDynamicLights + d * 4 + 3].z)) *
+                       saturate((1.0 - x) * 10.0);
+    return lit * light_walls_reach((uint)style_values[kDynamicLights + d * 4 + 2].w, p);
+}
+
+// Light `d` on a face with directional lightmaps (add_bumped_dynamic_lights'
+// arithmetic, the distance in the face's plane the straight one and not
+// Quake's, which made the pool an octagon along the face's axes).
+void add_bumped_smooth_light(uint d, float3 p, float3 s, float3 t, float3 n, inout float3 flat_light,
+                             inout float3 direction[3]) {
+    const float4 r0 = style_values[kDynamicLights + d * 4];
+    const float4 r1 = style_values[kDynamicLights + d * 4 + 1];
+    if (r0.w <= 0.0 || ((uint)r1.w & 1u) != 0u) {
+        return;
+    }
+    const float3 to_light = r0.xyz - p;
+    const float above = dot(to_light, n);
+    const float reach = r0.w - abs(above);
+    if (reach <= 0.0 || above < -kDynamicBehind) {
+        return;
+    }
+    const float distance = length(to_light - above * n);
+    if (distance >= reach) {
+        return;
+    }
+    const float x = distance / reach;
+    const float3 lit = min(r1.rgb * (2.0 * (1.0 - x)), dynamic_most(r1.rgb, x, style_values[kDynamicLights + d * 4 + 3].z)) *
+                       light_walls_reach((uint)style_values[kDynamicLights + d * 4 + 2].w, p);
+    flat_light += lit;
+    const float3 l = to_light * rsqrt(max(dot(to_light, to_light), 1e-6));
+    const float3 facing = float3(dot(l, s), dot(l, t), dot(l, n));
+    const float over = 1.0 / max(facing.z, 0.001);
+    direction[0] += lit * (max(dot(facing, kBumpBasis[0]), 0.0) * over);
+    direction[1] += lit * (max(dot(facing, kBumpBasis[1]), 0.0) * over);
+    direction[2] += lit * (max(dot(facing, kBumpBasis[2]), 0.0) * over);
+}
+
 // `flags`: pc.flags (glass.hlsl leaves some out).
 float4 ps_colour(VSOutput input, uint flags) {
     float4 base = base_texture.Sample(texture_sampler, input.uv);
@@ -386,7 +477,7 @@ float4 ps_colour(VSOutput input, uint flags) {
         base *= base_texture2.Sample(texture_sampler, input.uv2);
     }
     if (flags & kAlphaTest) {
-        alpha_test(base.a, pc.alpha_ref);
+        alpha_test(base.a, pc.alpha_ref, minified(base_texture, input.uv));
     }
     const float4 fog_color = style_values[kFogStart];
     const float fog = fog_amount(input.depth_z.x, input.depth_z.y, fog_color, style_values[kFogStart + 1]);
@@ -425,6 +516,7 @@ float4 ps_colour(VSOutput input, uint flags) {
         const uint read_count = cubic ? 4 : 1;
         const float3 world_dx = ddx(input.world), world_dy = ddy(input.world);
         const bool dynamic_lights = style_values[kDynamicLights].w > 0.0;
+        const bool smooth_dynamic = style_values[kDynamicLights + 3].z > 0.0; // OpenBL's: at the pixel.
         if ((flags & kBump) && input.bump_step > 0.0) {
             // The flat lightmap and each direction's, combined over the
             // styles. The original's lightmap textures hold the directions
@@ -454,7 +546,15 @@ float4 ps_colour(VSOutput input, uint flags) {
                     }
                 }
             }
-            if (dynamic_lights) {
+            if (dynamic_lights && smooth_dynamic) {
+                // (Each written out: glslang has lost calls made in an unrolled loop.)
+                const float3 ds = normalize(input.tangent_s), dt = normalize(input.tangent_t);
+                const float3 dn = normalize(input.normal);
+                add_bumped_smooth_light(0, input.world, ds, dt, dn, flat_light, direction);
+                add_bumped_smooth_light(1, input.world, ds, dt, dn, flat_light, direction);
+                add_bumped_smooth_light(2, input.world, ds, dt, dn, flat_light, direction);
+                add_bumped_smooth_light(3, input.world, ds, dt, dn, flat_light, direction);
+            } else if (dynamic_lights) {
                 add_bumped_dynamic_lights(luxels_around(input.world, lm, lm_dx, lm_dy, world_dx, world_dy),
                                           normalize(input.tangent_s), normalize(input.tangent_t),
                                           normalize(input.normal), flat_light, direction);
@@ -496,7 +596,13 @@ float4 ps_colour(VSOutput input, uint flags) {
             }
             // The dynamic lights, on the luxels before the night vision and
             // the 8-bit texture's ceiling, as the original adds them.
-            if (dynamic_lights) {
+            if (dynamic_lights && smooth_dynamic) {
+                const float3 dn = normalize(input.normal);
+                light += smooth_world_light(0, input.world, dn);
+                light += smooth_world_light(1, input.world, dn);
+                light += smooth_world_light(2, input.world, dn);
+                light += smooth_world_light(3, input.world, dn);
+            } else if (dynamic_lights) {
                 const Luxels lux = luxels_around(input.world, lm, lm_dx, lm_dy, world_dx, world_dy);
                 [unroll] for (uint k = 0; k < 4; ++k) {
                     [unroll] for (uint d = 0; d < 4; ++d) {

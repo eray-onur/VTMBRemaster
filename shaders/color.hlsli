@@ -97,12 +97,39 @@ float3 envmap_term(float3 encoded_env, float4 tint_contrast, float saturation) {
 // its alpha.
 [[vk::constant_id(0)]] const bool kAlphaToCoverage = false;
 static float g_coverage = 1.0;
-void alpha_test(float alpha, float reference) {
+// How far `picture` is drawn smaller than itself at this pixel: 0 with a
+// texel a pixel long or more, 1 from two texels a pixel on, along the longer
+// side of the pixel's footprint (render/thin_things.hpp's minified).
+float minified(Texture2D picture, float2 uv) {
+    float2 texels;
+    picture.GetDimensions(texels.x, texels.y);
+    const float2 across = ddx(uv) * texels, down = ddy(uv) * texels;
+    return saturate(sqrt(max(dot(across, across), dot(down, down))) - 1.0);
+}
+// `reference` of 1 or more: the reference is that less 1 and the cut-out
+// covers by share as well (OpenBL's thin things; docs/RENDERING.md#thin-things,
+// render/thin_things.hpp has the same arithmetic). Where its texture is drawn
+// smaller than itself (`minify`, minified's) a pixel takes in several texels
+// and the filtered alpha is the share of them that are solid; the sharpened
+// edge gives a share under the reference no cover at all, so a fence's wires
+// seen along the fence go out together. There the pixel is covered by that
+// share (half cover at the reference, so the alpha itself at a reference of
+// a half), where it is flat: beside an edge the picture resolves, where at
+// its slope the share is none within a pixel, the sharpened edge is right
+// and stands alone. The sharpened edge is never taken from.
+void alpha_test(float alpha, float reference, float minify) {
+    const bool by_share = reference >= 1.0;
+    const float at = by_share ? reference - 1.0 : reference;
     if (kAlphaToCoverage) {
-        g_coverage = saturate((alpha - reference) / max(fwidth(alpha), 1e-4) + 0.5);
+        g_coverage = saturate((alpha - at) / max(fwidth(alpha), 1e-4) + 0.5);
+        if (by_share) {
+            const float share = 0.5 * min(alpha, at) / max(at, 1e-4);
+            const float flat = saturate(share / max(fwidth(share), 1e-4) - 1.0);
+            g_coverage = max(g_coverage, share * minify * flat);
+        }
         clip(g_coverage - 1.0 / 255.0);
     } else {
-        clip(alpha - reference);
+        clip(alpha - at);
     }
 }
 // The rest of a material whose solid part alpha_test drew at `reference`

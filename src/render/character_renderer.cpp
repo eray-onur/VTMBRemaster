@@ -615,7 +615,7 @@ bool CharacterRenderer::add_decal(std::int32_t entity, const std::string& materi
     const rhi::Texture* textures[] = {draw_mat.base,     draw_mat.base2 ? draw_mat.base2 : draw_mat.base,
                                       materials_.black_cube(), materials_.white(),
                                       materials_.white(), materials_.white()};
-    decal.bind_group = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
+    decal.bind_group = material_group(textures);
     decal.key = key;
     inst->decals.push_back(std::move(decal));
     if (inst->decals.size() > kMaxModelDecals) {
@@ -1529,7 +1529,10 @@ CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materi
                                      const formats::BspFile& bsp, const CharacterOptions& options)
     : device_(device), materials_(materials), assets_(assets), bsp_(bsp),
       lighting_(std::make_unique<PropLighting>(bsp)), cloth_(options.cloth), library_(assets),
-      flex_controllers_(options.flex_controllers) {
+      flex_controllers_(options.flex_controllers), lamp_maps_(options.lamp_maps) {
+    for (const rhi::Texture*& map : lamp_maps_) {
+        map = map ? map : materials_.white(); // Never read: no lamp's rows name it.
+    }
     rhi::PipelineDesc pd;
     pd.alpha_to_coverage = true; // OpenBL's: alpha-tested edges smoothed under anti-aliasing.
     pd.vertex.spirv = openbl_skinned_vs;
@@ -1543,7 +1546,8 @@ CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materi
                      {5, rhi::Format::R32_Float, 44},
                      {6, rhi::Format::R32_Float, 48},
                      {7, rhi::Format::RGBA32_Float, 52}};
-    pd.texture_count = 6; // Base, iris, envmap (cube), envmap mask, bump map, detail.
+    // Base, iris, envmap (cube), envmap mask, bump map, detail; the casting lamps' depth maps.
+    pd.texture_count = 6 + kLampMaps;
     pd.push_constant_size = sizeof(PushConstants);
     pd.shader_data = true;
     const rhi::BlendMode blends[] = {rhi::BlendMode::Opaque, rhi::BlendMode::Alpha, rhi::BlendMode::Additive};
@@ -1862,6 +1866,14 @@ void CharacterRenderer::set_model(std::int32_t entity, const std::string& model_
 }
 
 CharacterRenderer::~CharacterRenderer() = default;
+
+std::unique_ptr<rhi::BindGroup>
+CharacterRenderer::material_group(std::span<const rhi::Texture* const> textures) const {
+    std::array<const rhi::Texture*, 6 + kLampMaps> all{};
+    std::copy_n(textures.begin(), std::min<std::size_t>(textures.size(), 6), all.begin());
+    std::copy(lamp_maps_.begin(), lamp_maps_.end(), all.begin() + 6);
+    return device_.create_bind_group(*pipelines_[0][0], *sampler_, all);
+}
 
 void CharacterRenderer::light_instance(Instance& inst, const formats::Vec3& origin, float yaw) {
     light_instance_at(inst, {origin[0], origin[1], origin[2] + kLightingHeight}, yaw);
@@ -2647,7 +2659,7 @@ const rhi::BindGroup* CharacterRenderer::face_group(const Mesh& mesh, const rhi:
                                       mm.envmap_mask ? mm.envmap_mask : materials_.white(),
                                       mm.bumpmap ? mm.bumpmap : materials_.white(),
                                       map == 2 ? depth : mm.detail ? mm.detail : materials_.white()};
-    face_.groups.push_back({&mesh, cube, map, device_.create_bind_group(*pipelines_[0][0], *sampler_, textures)});
+    face_.groups.push_back({&mesh, cube, map, material_group(textures)});
     return face_.groups.back().group.get();
 }
 
@@ -3047,12 +3059,12 @@ const CharacterRenderer::Model* CharacterRenderer::load_model(const std::string&
                     const rhi::Texture* bump = mm.bumpmap ? mm.bumpmap : materials_.white();
                     const rhi::Texture* detail_map = mm.detail ? mm.detail : materials_.white();
                     const rhi::Texture* textures[] = {mm.base, mm.base2, envmap, mask, bump, detail_map};
-                    mesh.bind_group = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
+                    mesh.bind_group = material_group(textures);
                     for (const rhi::Texture* frame : mm.base_frames) {
                         const rhi::Texture* frame_textures[] = {frame, mm.eyes ? mm.base2 : frame, envmap, mask, bump,
                                                                 detail_map};
                         mesh.frame_bind_groups.push_back(
-                            device_.create_bind_group(*pipelines_[0][0], *sampler_, frame_textures));
+                            material_group(frame_textures));
                     }
                     model->skins[f].push_back(std::move(mesh));
                 }
@@ -3200,6 +3212,30 @@ void CharacterRenderer::update_lods(const LodView& view) {
         inst.lod = static_cast<std::uint8_t>(blend.lod);
         inst.lod_next = blend.next;
     }
+}
+
+namespace {
+
+// The local lights a character shows: those of some weight (EasedLighting's).
+std::array<LocalLight, kEasedLights> shown_lights(const EasedLighting& eased) {
+    std::array<LocalLight, kEasedLights> shown;
+    for (std::size_t l = 0; l < kEasedLights; ++l) {
+        if (eased.lights[l].weight > 0.0f) {
+            shown[l] = eased.lights[l].light;
+        }
+    }
+    return shown;
+}
+
+} // namespace
+
+std::size_t CharacterRenderer::lit_by_lamps(const LampRows& lamps) const {
+    std::size_t count = 0;
+    for (const Instance& inst : instances_) {
+        const std::array<int, kLampMaps> of = lamps_lights(lamps, shown_lights(inst.shown));
+        count += std::any_of(of.begin(), of.end(), [](int light) { return light >= 0; });
+    }
+    return count;
 }
 
 void CharacterRenderer::update_lighting(const std::array<float, LightStyles::kCount>& styles) {
@@ -4017,7 +4053,8 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
                 ? face_.weight
                 : 0.0f;
         bool face_map = false; // Its key light's rows are in the lights block.
-        if ((data.size() + kEasedLights * kLocalLightRowFloats + kDynamicFloats + 24) * sizeof(float) <=
+        if ((data.size() + kEasedLights * kLocalLightRowFloats + kDynamicFloats + 24 + kLampReceiverFloats) *
+                sizeof(float) <=
             rhi::kMaxShaderDataSize) {
             pc.lights_block = static_cast<std::uint32_t>(data.size() / 4);
             // The local lights, each at its weight (EasedLighting) and tinted.
@@ -4037,6 +4074,27 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             for (std::size_t l = 0; l < kMaxDynamicLights; ++l) {
                 for (std::size_t c = 0; c < 3; ++c) {
                     dynamic[l * kDynamicLightFloats + 4 + c] *= inst.tint[c]; // (Its rendercolor.)
+                }
+            }
+            // OpenBL's: a light the walls stop (render/light_walls.hpp) lights
+            // the character by the share of it that reaches them, low or
+            // high on them, whichever gets more (their origin is at their
+            // feet, a view model's at the eye).
+            if (settings.light_walls && settings.dynamic_lights) {
+                for (std::size_t l = 0; l < std::min(settings.dynamic_lights->size(), kMaxDynamicLights); ++l) {
+                    const std::shared_ptr<const LightWalls>& walls = (*settings.light_walls)[l];
+                    const DynamicLight& light = (*settings.dynamic_lights)[l];
+                    const float dx = light.origin[0] - m[12], dy = light.origin[1] - m[13],
+                                dz = light.origin[2] - (m[14] + 36.0f);
+                    const float within = light.radius + 80.0f;
+                    if (!walls || dx * dx + dy * dy + dz * dz > within * within) {
+                        continue;
+                    }
+                    const float share = std::max(light_walls_reach(*walls, {m[12], m[13], m[14] + 8.0f}),
+                                                 light_walls_reach(*walls, {m[12], m[13], m[14] + 48.0f}));
+                    for (std::size_t c = 0; c < 3; ++c) {
+                        dynamic[l * kDynamicLightFloats + 4 + c] *= share;
+                    }
                 }
             }
             data.insert(data.end(), dynamic.begin(), dynamic.end());
@@ -4079,6 +4137,15 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
                 }
             }
             data.insert(data.end(), face_rows.begin(), face_rows.end());
+            // Then the lamps' shadows on the body (OpenBL's; render/lamp_receiver.hpp):
+            // which of the local lights above are lamps that cast, and
+            // each such lamp's view from the model's space.
+            std::array<float, kLampReceiverFloats> lamp_rows{};
+            if (settings.lamp_shadows && !shadow_build) {
+                lamp_rows = lamp_receiver_rows(*settings.lamp_shadows, m,
+                                               lamps_lights(*settings.lamp_shadows, shown_lights(inst.shown)));
+            }
+            data.insert(data.end(), lamp_rows.begin(), lamp_rows.end());
         } else {
             for (std::size_t f = 0; f < 6; ++f) {
                 for (std::size_t c = 0; c < 3; ++c) {
@@ -4176,8 +4243,10 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
                 bind_data();
                 bound = &pipeline;
             }
-            // (The blended part's reference is negated: skinned.hlsl's fringe_test.)
-            pc.alpha_ref = core ? kHairCore : two_parts ? -kHairCore : m.alpha_ref;
+            // (The blended part's reference is negated: skinned.hlsl's fringe_test.
+            // The solid part keeps the sharpened edge at every size, which
+            // the blended part's own edge is laid against.)
+            pc.alpha_ref = core ? kHairCore : two_parts ? -kHairCore : shader_alpha_ref(m);
             pc.flags = (cut_out ? kAlphaTest : 0) | ((m.unlit || settings.fullbright) ? kUnlit : 0) |
                        (m.self_illum ? kSelfIllum : 0) | (blended ? kTranslucent : 0) | (m.eyes ? kEyes : 0) |
                        (m.additive ? kAdditive : 0) | (m.bumpmap && settings.bumpmaps ? kBump : 0) |
@@ -4224,7 +4293,7 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
                                                       m.envmap_mask ? m.envmap_mask : materials_.white(),
                                                       m.bumpmap ? m.bumpmap : materials_.white(),
                                                       m.detail ? m.detail : materials_.white()};
-                    g = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
+                    g = material_group(textures);
                 }
                 group = g.get();
                 if (m.envmap && pc.envmap_block != 0) {
@@ -4238,7 +4307,7 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
                         const rhi::Texture* textures[] = {m.base, m.base2, inst.cubemap, m.envmap_mask,
                                                           m.bumpmap ? m.bumpmap : materials_.white(),
                                                           m.detail ? m.detail : materials_.white()};
-                        g = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
+                        g = material_group(textures);
                     }
                     group = g.get();
                 }
@@ -4264,7 +4333,7 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
                                                       materials_.white(),
                                                       materials_.white(),
                                                       burn_texture_ ? burn_texture_ : materials_.white()};
-                    mesh.burn_group = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
+                    mesh.burn_group = material_group(textures);
                 }
                 group = mesh.burn_group.get();
                 pc.flags = shadow_build ? (kShadowBuild | kBurn) : (kBurn | (settings.fullbright ? kUnlit : 0));
@@ -4359,7 +4428,7 @@ void CharacterRenderer::draw_refraction(rhi::CommandList& cmd, std::int32_t enti
         // The dudv map in the base slot, the frame behind in the iris slot.
         const rhi::Texture* textures[] = {m.dudv ? m.dudv : materials_.white(), &behind, cube, materials_.white(),
                                           materials_.white(), materials_.white()};
-        group = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
+        group = material_group(textures);
     }
     const Refraction r{group.get(), width, height, std::min(strength, 1.0f)};
     draw_instance(cmd, pass_view_projection_, pass_settings_, *inst, false, false, nullptr, nullptr, &m, &r);

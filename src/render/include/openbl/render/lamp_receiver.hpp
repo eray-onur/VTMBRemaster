@@ -1,0 +1,132 @@
+#pragma once
+
+// OpenBL's lamp shadows on models (docs/RENDERING.md#lamp-shadows). A prop
+// or a character is lit by an ambient cube and by local lights its shader
+// works out at each pixel (prop_lighting.hpp). Where one of those lights is
+// one of the lamps that cast shadows this frame (render/lamp_shadows.hpp),
+// the shader asks that lamp's depth map how much of the lamp's light
+// something keeps from the pixel and takes that share out of that one
+// light. The light is the shader's own and not a baked one, so nothing is
+// estimated, as it is for the world's lightmaps. Header-only: what says
+// which light is which lamp, and the rows the shaders read.
+
+#include "openbl/formats/bsp.hpp"
+#include "openbl/render/prop_lighting.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+namespace openbl::render {
+
+constexpr std::size_t kLampMaps = 4; // LampShadows::kMaps.
+constexpr std::size_t kLampRows = 9; // LampShadows::kRows: float4 rows a lamp.
+// LampShadows::rows(): a lamp's view and projection (4 rows, row-major),
+// origin and reach, intensity and weight (0: it casts nothing), attenuation
+// and inner cone, direction and outer cone, the projection's [2][2] and [3][2].
+constexpr std::size_t kLampFloats = kLampMaps * kLampRows * 4;
+using LampRows = std::array<float, kLampFloats>;
+
+// How near a local light's place must be to a lamp's to be that lamp. Both
+// are read from the map's same world light, so they are the same floats.
+constexpr float kLampSamePlace = 0.5f;
+
+// Which of the casting lamps a model's local light is; -1: none of them.
+inline int lamp_of(const LampRows& rows, const LocalLight& light) {
+    if (light.type != LocalLight::Type::Point && light.type != LocalLight::Type::Spot) {
+        return -1;
+    }
+    for (std::size_t j = 0; j < kLampMaps; ++j) {
+        const float* r = rows.data() + j * kLampRows * 4;
+        if (r[23] <= 0.0f) {
+            continue;
+        }
+        const float dx = r[16] - light.position[0], dy = r[17] - light.position[1], dz = r[18] - light.position[2];
+        if (dx * dx + dy * dy + dz * dz < kLampSamePlace * kLampSamePlace) {
+            return static_cast<int>(j);
+        }
+    }
+    return -1;
+}
+
+// For each lamp, the first of `lights` that it is, or -1.
+template <std::size_t N>
+std::array<int, kLampMaps> lamps_lights(const LampRows& rows, const std::array<LocalLight, N>& lights) {
+    std::array<int, kLampMaps> out;
+    out.fill(-1);
+    for (std::size_t l = 0; l < N; ++l) {
+        const int lamp = lamp_of(rows, lights[l]);
+        if (lamp >= 0 && out[static_cast<std::size_t>(lamp)] < 0) {
+            out[static_cast<std::size_t>(lamp)] = static_cast<int>(l);
+        }
+    }
+    return out;
+}
+
+// A prop's tag (shaders/prop.hlsl's lamp_keeps): two bits a lamp, 0 for
+// none of the prop's two local lights, else 1 + which.
+inline std::uint32_t lamp_tag(const LampRows& rows, const ModelLighting& lighting) {
+    const std::array<int, kLampMaps> of = lamps_lights(rows, lighting.lights);
+    std::uint32_t tag = 0;
+    for (std::size_t j = 0; j < kLampMaps; ++j) {
+        tag |= static_cast<std::uint32_t>(of[j] + 1) << (2 * j);
+    }
+    return tag;
+}
+
+// What the props' tags depend on: each lamp's place, and whether it casts.
+// The tags are kept from frame to frame and made again when this changes.
+using LampPlaces = std::array<float, kLampMaps * 4>;
+inline LampPlaces lamp_places(const LampRows* rows) {
+    LampPlaces out{};
+    if (rows) {
+        for (std::size_t j = 0; j < kLampMaps; ++j) {
+            const float* r = rows->data() + j * kLampRows * 4;
+            if (r[23] > 0.0f) {
+                out[j * 4] = r[16];
+                out[j * 4 + 1] = r[17];
+                out[j * 4 + 2] = r[18];
+                out[j * 4 + 3] = 1.0f;
+            }
+        }
+    }
+    return out;
+}
+
+// A character's rows (shaders/skinned.hlsl's kLampRow): for each lamp four,
+// a point's clip x, y and w in the lamp's view from the model's own space,
+// then (the projection's [2][2] and [3][2], the lamp's reach, its weight);
+// then one more: for each lamp 1 + which of the character's local lights it
+// is, 0 for none. `light_of`: lamps_lights' answer for those lights.
+constexpr std::size_t kLampReceiverFloats = (kLampMaps * 4 + 1) * 4;
+inline std::array<float, kLampReceiverFloats> lamp_receiver_rows(const LampRows& rows,
+                                                                 const std::array<float, 16>& model_to_world,
+                                                                 const std::array<int, kLampMaps>& light_of) {
+    std::array<float, kLampReceiverFloats> out{};
+    for (std::size_t j = 0; j < kLampMaps; ++j) {
+        if (light_of[j] < 0) {
+            continue;
+        }
+        const float* r = rows.data() + j * kLampRows * 4;
+        float* o = out.data() + j * 16;
+        // The lamp's row times the model's matrix (column-major).
+        const std::size_t from[3] = {0, 1, 3};
+        for (std::size_t k = 0; k < 3; ++k) {
+            for (std::size_t c = 0; c < 4; ++c) {
+                float sum = 0.0f;
+                for (std::size_t i = 0; i < 4; ++i) {
+                    sum += r[from[k] * 4 + i] * model_to_world[c * 4 + i];
+                }
+                o[k * 4 + c] = sum;
+            }
+        }
+        o[12] = r[32];
+        o[13] = r[33];
+        o[14] = r[19];
+        o[15] = r[23];
+        out[kLampMaps * 16 + j] = static_cast<float>(light_of[j] + 1);
+    }
+    return out;
+}
+
+} // namespace openbl::render

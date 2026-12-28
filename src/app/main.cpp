@@ -35,6 +35,7 @@
 #include "openbl/render/ambient_occlusion.hpp"
 #include "openbl/render/lamp_shadows.hpp"
 #include "openbl/render/light_shafts.hpp"
+#include "openbl/render/light_walls.hpp"
 #include "openbl/render/wet_reflections.hpp"
 #include "openbl/render/wind.hpp"
 #include "openbl/render/bloom.hpp"
@@ -180,6 +181,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <initializer_list>
 #include <span>
 #include <iostream>
@@ -203,7 +205,7 @@ namespace {
 constexpr double kSessionStartHush = 2.0;
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--smooth-gradients on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off|solid] [--model-lighting on|off] [--skin on|off|blended] [--conversation-face on|off] [--face-of NAME] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off] [--original-look on|off] [--as-played]\n"
+    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--smooth-gradients on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off|solid|world] [--model-lighting on|off] [--skin on|off|blended] [--conversation-face on|off] [--face-of NAME] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--dynamic-lights luxels|open] [--dynamic-light X Y Z RADIUS] [--thin-things on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off] [--original-look on|off] [--as-played]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--loading-screenshot out.png[,PROGRESS]] [--screenshot out.png [--frames N | --capture-at SECONDS | --drive FILE] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -337,6 +339,17 @@ struct Options {
     bool bumpmaps = true; // --no-bump: normal maps ignored (world: flat lightmap; models: vertex lighting).
     bool sprites = true; // --no-sprites: no env_sprite glows and cones.
     bool lamp_cutouts = true; // --lamp-shadows solid: the props' solid meshes alone cast (to compare).
+    bool lamp_receivers = true; // --lamp-shadows world: on the world alone, not on props and characters (to compare).
+    // --dynamic-lights luxels: the dynamic lights worked out at the luxels and through walls, as the
+    // original's; open: at the pixel, but nothing stops them (both to compare, with Smooth Lighting on).
+    bool dynamic_smooth = true;
+    bool dynamic_walls = true;
+    // --dynamic-light X Y Z RADIUS: for captures, a light of a muzzle flash's colour held at that place
+    // (a flash itself lasts a twentieth of a second and shrinks all the while).
+    std::optional<std::array<float, 4>> dynamic_light;
+    // --thin-things off: with anti-aliasing, every rope at its own width and every cut-out's edge
+    // sharpened at every distance (to compare; docs/RENDERING.md#thin-things).
+    bool thin_things = true;
     bool hair_parts = true;   // --skin blended: see-through hair blended whole, as the original's (to compare).
     bool ropes = true;   // --no-ropes: no keyframe_rope / move_rope cables.
     bool detail_props = true; // --no-detail-props: no grass and debris from the detail-prop lump.
@@ -375,7 +388,7 @@ struct Options {
     std::optional<bool> smooth_gradients; // --smooth-gradients on|off: smooth gradients, likewise.
     std::optional<bool> wet_reflections; // --wet-reflections on|off: wet reflections, likewise.
     std::optional<bool> puddles;         // --puddles on|off: puddles, likewise.
-    std::optional<bool> lamp_shadows;    // --lamp-shadows on|off|solid: lamp shadows, likewise.
+    std::optional<bool> lamp_shadows;    // --lamp-shadows on|off|solid|world: lamp shadows, likewise.
     std::optional<bool> model_lighting;  // --model-lighting on|off: models lit per pixel, likewise.
     std::optional<bool> skin;            // --skin on|off: skin and eyes shading, likewise.
     std::optional<bool> conversation_face; // --conversation-face on|off: the conversation face, likewise.
@@ -421,6 +434,25 @@ Options parse_args(const std::vector<std::string>& argv) {
             }
             return argv[++i];
         };
+        // (The compiler nests no more than 128 blocks, and the chain below is one a flag: these are asked first.)
+        if (a == "--dynamic-lights") {
+            const std::string value = next();
+            o.dynamic_smooth = value != "luxels";
+            o.dynamic_walls = value != "luxels" && value != "open";
+            continue;
+        }
+        if (a == "--dynamic-light") {
+            std::array<float, 4> light{};
+            for (float& value : light) {
+                value = std::stof(next());
+            }
+            o.dynamic_light = light;
+            continue;
+        }
+        if (a == "--thin-things") {
+            o.thin_things = next() != "off";
+            continue;
+        }
         if (a == "--game") {
             o.game_dir = next();
         } else if (a == "--remember-game") {
@@ -719,6 +751,7 @@ Options parse_args(const std::vector<std::string>& argv) {
             const std::string value = next();
             o.lamp_shadows = value != "off";
             o.lamp_cutouts = value != "solid";
+            o.lamp_receivers = value != "world";
         } else if (a == "--model-lighting") {
             o.model_lighting = next() != "off";
         } else if (a == "--conversation-face") {
@@ -932,6 +965,7 @@ class Scene {
 public:
     virtual std::string footsteps_report() const { return {}; }
     virtual std::string lamp_shadows_report() const { return {}; }
+    virtual std::string light_walls_report() const { return {}; }
     virtual ~Scene() = default;
     virtual void draw(rhi::CommandList& cmd, const glm::mat4& projection, const glm::mat4& view,
                       const app::Camera& camera, float time) = 0;
@@ -1374,6 +1408,12 @@ public:
         // Cubemaps for environment maps (docs/RENDERING.md), made to be drawn
         // again from the map in its first frame (OpenBL's).
         materials_->set_cubemap_size(cubemap_size);
+        // Thin things (OpenBL's; docs/RENDERING.md#thin-things), where the
+        // view is drawn multisampled: a cut-out drawn smaller than its texels
+        // covers a pixel by the share of it they fill, and thin ropes are
+        // widened (draw_view).
+        thin_things_ = options.thin_things;
+        materials_->set_cover_by_share(thin_things_);
         materials_->set_map(std::filesystem::path(path).stem().string(), bsp_.cubemaps);
         if (cubemap_size && !bsp_.cubemaps.empty()) {
             cubemap_target_ = device.create_render_target(cubemap_size, cubemap_size, kCubemapSamples);
@@ -1392,11 +1432,14 @@ public:
         bump_option_ = options.bumpmaps;
         core::LoadProgress::enter(core::LoadProgress::Stage::Props);
         if (options.props) {
-            props_ = std::make_unique<render::PropRenderer>(device, *materials_, *assets_, bsp_, options.shown);
+            props_ = std::make_unique<render::PropRenderer>(device, *materials_, *assets_, bsp_, options.shown,
+                                                            world_->lamp_shadow_depths());
         }
         core::LoadProgress::enter(core::LoadProgress::Stage::Characters);
         if (options.characters) {
-            characters_ = std::make_unique<render::CharacterRenderer>(device, *materials_, *assets_, bsp_, options.characters_options);
+            render::CharacterOptions character_options = options.characters_options;
+            character_options.lamp_maps = world_->lamp_shadow_depths(); // OpenBL's lamp shadows on the characters.
+            characters_ = std::make_unique<render::CharacterRenderer>(device, *materials_, *assets_, bsp_, character_options);
             if (props_) {
                 characters_->set_shadow_receivers(props_->shadow_receivers());
             }
@@ -1419,6 +1462,10 @@ public:
         sprites_ = std::make_unique<render::SpriteRenderer>(device, *materials_, bsp_, options.shown);
         draw_sprites_ = options.sprites;
         lamp_cutouts_ = options.lamp_cutouts;
+        lamp_receivers_ = options.lamp_receivers;
+        dynamic_smooth_ = options.dynamic_smooth;
+        dynamic_walls_ = options.dynamic_walls;
+        held_light_ = options.dynamic_light;
         hair_parts_ = options.hair_parts;
         face_of_ = options.face_of;
         if (options.detail_props) {
@@ -1513,6 +1560,10 @@ public:
         stuck_bolts_.clear();
         muzzle_shots_.clear();
         dynamic_lights_.clear();
+        if (light_walls_job_.valid()) {
+            light_walls_job_.get();
+        }
+        light_walls_.clear();
         npc_reactions_.reset(npc_combat_.graph());
         patrols_.reset(npc_combat_.graph());
         rats_.reset(session.map());
@@ -4054,6 +4105,9 @@ public:
                 // while the simulation runs. Not the props: a lamp's own
                 // hull would hide its glow.
                 sight_collision_ = std::make_unique<sim::Collision>(simulation_->collision());
+                // And one for the dynamic lights' tables of walls (light_walls_at),
+                // traced on a thread of their own while the frame is made ready.
+                light_collision_ = std::make_unique<sim::Collision>(simulation_->collision());
                 // Faces drawn cut out or translucent (a fence, a pane that is
                 // solid to walk into): a glow is seen through them, as
                 // through the holes of the original's depth.
@@ -4069,6 +4123,7 @@ public:
                         (*see_through)[face.texinfo] = m.alpha_test || m.translucent;
                     }
                 }
+                light_see_through_ = see_through; // A dynamic light shines through them too.
                 sprites_->set_sight([c = sight_collision_.get(), see_through](const std::array<float, 3>& from,
                                                                               const std::array<float, 3>& to) {
                     formats::Vec3 a{from[0], from[1], from[2]};
@@ -4342,9 +4397,57 @@ public:
         update_glass(time, {viewpoint.x, viewpoint.y, viewpoint.z});
         update_moving_lights(time);
         update_cvar_lights(time);
+        // --dynamic-light: a muzzle flash's light (fire_muzzle_flash), made again each frame; not
+        // while the map's cube maps are drawn, which would keep it.
+        if (held_light_ && !cubemaps_pending_) {
+            const std::array<float, 4>& l = *held_light_;
+            dynamic_lights_.add({l[0], l[1], l[2]}, 255, 192, 64, 10, l[3], 1.0f, 0.0f, time,
+                                render::kTempEntityLightKey - 1);
+        }
         frame_lights_ = dynamic_lights_.at(time, {viewpoint.x, viewpoint.y, viewpoint.z}, render::DynamicLights::Lit::World);
         frame_model_lights_ =
             dynamic_lights_.at(time, {viewpoint.x, viewpoint.y, viewpoint.z}, render::DynamicLights::Lit::Models);
+        // OpenBL's, with Smooth Lighting: what stops each of them (render/light_walls.hpp). A kept
+        // table is taken here; a new one is traced on a thread of its own while the rest of the
+        // frame is made ready, and waited for as the frame is recorded (record_frame).
+        if (light_walls_job_.valid()) {
+            light_walls_job_.get();
+        }
+        frame_light_walls_ = {};
+        frame_model_light_walls_ = {};
+        if (options_ && options_->smooth_lighting && dynamic_smooth_ && dynamic_walls_ && light_collision_ &&
+            (!frame_lights_.empty() || !frame_model_lights_.empty())) {
+            light_walls_.begin_frame();
+            bool missing = false;
+            const auto kept = [&](const std::vector<render::DynamicLight>& lights, render::LightWallsList& list) {
+                for (std::size_t i = 0; i < std::min(lights.size(), render::kMaxDynamicLights); ++i) {
+                    if (const auto found = light_walls_.find(lights[i])) {
+                        list[i] = *found;
+                    } else {
+                        missing = true;
+                    }
+                }
+            };
+            kept(frame_lights_, frame_light_walls_);
+            kept(frame_model_lights_, frame_model_light_walls_);
+            if (missing) {
+                light_walls_job_ = std::async(std::launch::async, [this] {
+                    const auto make = [this](const std::array<float, 3>& origin, float radius) {
+                        return light_walls_at(origin, radius);
+                    };
+                    const auto traced = [&](const std::vector<render::DynamicLight>& lights,
+                                            render::LightWallsList& list) {
+                        for (std::size_t i = 0; i < std::min(lights.size(), render::kMaxDynamicLights); ++i) {
+                            if (!list[i]) {
+                                list[i] = light_walls_.get(lights[i], make);
+                            }
+                        }
+                    };
+                    traced(frame_lights_, frame_light_walls_);
+                    traced(frame_model_lights_, frame_model_light_walls_);
+                });
+            }
+        }
         // The static props' fade follows the main camera in every view, as in the original.
         if (props_ && prop_fade_) {
             props_->update_fades({viewpoint.x, viewpoint.y, viewpoint.z});
@@ -4546,6 +4649,9 @@ public:
 
     void record_frame(rhi::CommandList& cmd) {
         const FrameRecord& r = record_;
+        if (light_walls_job_.valid()) { // The dynamic lights' new tables of walls (update).
+            light_walls_job_.get();
+        }
         settings_.fullbright = r.fullbright;
         frame_moving_receivers_.reset(); // This frame's, when a view first asks (draw_view).
         Profile::Lap lap;
@@ -4570,6 +4676,8 @@ public:
         }
         lap("draw: shadow textures");
         settings_.smooth_lightmaps = r.smooth_lighting;
+        // With it the dynamic lights are worked out at the pixel, a soft rim to each (OpenBL's).
+        settings_.dynamic_rim = r.smooth_lighting && dynamic_smooth_ ? render::kDynamicLightRim : 0.0f;
         // Monitor pictures first: each camera's view into its monitor's render
         // target, without monitor screens (a target is never drawn while sampled).
         // Each picks its models' levels of detail from its own camera, as the
@@ -5130,6 +5238,14 @@ private:
         drawing_reflection_ = v.reflection;
         drawing_cubemap_ = v.cubemap;
         timing_view_ = v.timed;
+        // Thin things (OpenBL's; docs/RENDERING.md#thin-things): in the main
+        // view drawn multisampled, a rope under a pixel wide is drawn a pixel
+        // wide at its share of cover. The other views are single-sampled.
+        const std::array<float, 2> thin_ropes =
+            v.timed && thin_things_ && device_.msaa() > 1
+                ? std::array<float, 2>{static_cast<float>(device_.frame_width()),
+                                       static_cast<float>(device_.frame_height())}
+                : std::array<float, 2>{};
         view_scope(cmd, "sky");
         if (v.holy_light) {
             // Blinded by Bach's holy light: client.dll's view render
@@ -5221,7 +5337,8 @@ private:
                 props_->draw_opaque(cmd, sm, prop_settings);
             }
             if (ropes_) {
-                ropes_->draw_opaque(cmd, sm, {sky_eye.x, sky_eye.y, sky_eye.z}, sky_fog, true, record_.wind, record_.rope_shake);
+                ropes_->draw_opaque(cmd, sm, {sky_eye.x, sky_eye.y, sky_eye.z}, sky_fog, true, record_.wind,
+                                    record_.rope_shake, thin_ropes);
             }
             draw_translucent(cmd, sm, to_array(view), sky_eye, sky_fog, true, sky->scale, prop_settings, nullptr);
             if (v.clip_projection != v.projection) {
@@ -5250,10 +5367,18 @@ private:
         prop_settings.visibility = settings_.visibility;
         settings_.dynamic_lights = &frame_lights_;
         prop_settings.dynamic_lights = &frame_model_lights_;
+        // What stops them (OpenBL's; empty without Smooth Lighting).
+        settings_.light_walls = &frame_light_walls_;
+        prop_settings.light_walls = &frame_model_light_walls_;
+        // OpenBL's lamp shadows on the props and the characters too, from
+        // the maps the world reads (not in the 3D skybox, above).
+        prop_settings.lamp_shadows = lamp_receivers_ ? settings_.lamp_shadows : nullptr;
         render::CharacterDrawSettings character_settings{settings_.light_scale, settings_.fullbright,
                                                          &materials_->params()};
+        character_settings.lamp_shadows = prop_settings.lamp_shadows;
         character_settings.visibility = settings_.visibility;
         character_settings.dynamic_lights = &frame_model_lights_;
+        character_settings.light_walls = &frame_model_light_walls_;
         // Character shadows on the prop entities too (OpenBL's): gathered
         // once for the frame's views (the props do not change while it is
         // recorded), not once a view.
@@ -5312,7 +5437,8 @@ private:
                               },
                               [&](rhi::CommandList& c) {
                                   if (ropes_) {
-                                      ropes_->draw_opaque(c, m, {eye.x, eye.y, eye.z}, fog, false, record_.wind, record_.rope_shake);
+                                      ropes_->draw_opaque(c, m, {eye.x, eye.y, eye.z}, fog, false, record_.wind,
+                                                          record_.rope_shake, thin_ropes);
                                   }
                                   if (detail_props_) {
                                       detail_props_->draw(c, m, {eye.x, eye.y, eye.z}, fog, settings_.visibility,
@@ -5808,9 +5934,36 @@ public:
             return {};
         }
         const render::LampShadows::Drawn& d = lamp_shadows_->drawn();
-        return "lamp shadows: " + std::to_string(d.lamps) + " lamps; in their maps " + std::to_string(d.props) +
-               " props, " + std::to_string(d.cut_meshes) + " of their meshes cut-outs, and " +
-               std::to_string(d.world_batches) + " cut-out batches of the world";
+        // Where the lamps are, and what has one of them among its own lights
+        // (render/lamp_receiver.hpp: those take the shadows).
+        const render::LampRows& rows = lamp_shadows_->rows();
+        std::string at;
+        for (std::size_t j = 0; j < render::kLampMaps; ++j) {
+            const float* r = rows.data() + j * render::kLampRows * 4;
+            if (r[23] > 0.0f) {
+                char place[64];
+                std::snprintf(place, sizeof(place), "%s(%.0f %.0f %.0f)", at.empty() ? " at " : ", ", r[16], r[17], r[18]);
+                at += place;
+            }
+        }
+        std::string lit;
+        if (lamp_receivers_) {
+            lit = "; lit by them " + std::to_string(props_ ? props_->lit_by_lamps(rows) : 0) + " props and " +
+                  std::to_string(characters_ ? characters_->lit_by_lamps(rows) : 0) + " characters";
+        }
+        return "lamp shadows: " + std::to_string(d.lamps) + " lamps" + at + "; in their maps " +
+               std::to_string(d.props) + " props, " + std::to_string(d.cut_meshes) + " of their meshes cut-outs, and " +
+               std::to_string(d.world_batches) + " cut-out batches of the world" + lit;
+    }
+    // The dynamic lights' tables of walls traced so far, for a capture's report (empty: none).
+    std::string light_walls_report() const override {
+        if (light_walls_.traced() == 0) {
+            return {};
+        }
+        char text[160];
+        std::snprintf(text, sizeof(text), "light walls: %zu tables traced, %.3f ms each on average",
+                      light_walls_.traced(), light_walls_ms_ / static_cast<double>(light_walls_.traced()));
+        return text;
     }
     // The wet footsteps so far, for a capture's report (empty: none).
     std::string footsteps_report() const override {
@@ -6835,6 +6988,7 @@ private:
     app::Drawn<render::DetailPropRenderer> detail_props_;
     bool draw_sprites_ = true; // false: --no-sprites.
     bool lamp_cutouts_ = true; // false: --lamp-shadows solid.
+    bool lamp_receivers_ = true; // false: --lamp-shadows world.
     bool hair_parts_ = true;   // false: --skin blended.
     std::optional<std::string> face_of_; // --face-of.
     bool prop_fade_ = true;    // false: --no-prop-fade.
@@ -7947,6 +8101,90 @@ private:
     std::vector<MuzzleShot> muzzle_shots_;
     std::vector<render::DynamicLight> frame_lights_;       // Alive this frame, lighting the world.
     std::vector<render::DynamicLight> frame_model_lights_; // And lighting the models.
+    // OpenBL's, with Smooth Lighting: what stops them (render/light_walls.hpp). The tables kept from
+    // frame to frame, this frame's for the two lists, the map's collision they are traced in (a copy
+    // of its own: they are traced on a thread of their own), and the time the tracing has taken.
+    render::LightWallsCache light_walls_;
+    render::LightWallsList frame_light_walls_;
+    render::LightWallsList frame_model_light_walls_;
+    std::unique_ptr<sim::Collision> light_collision_;
+    std::shared_ptr<const std::vector<bool>> light_see_through_; // By texinfo: a face drawn cut out or see-through.
+    double light_walls_ms_ = 0.0;
+    bool dynamic_smooth_ = true; // false: --dynamic-lights luxels.
+    bool dynamic_walls_ = true;  // false: --dynamic-lights luxels or open.
+    bool thin_things_ = true;    // false: --thin-things off.
+    std::optional<std::array<float, 4>> held_light_; // --dynamic-light: its place and radius.
+    // A frame's new tables being traced (update to record_frame). After all it reads and writes:
+    // the lists above and the tables' cache, so that it has ended before they go.
+    std::future<void> light_walls_job_;
+    // A dynamic light's table of walls: lines from its place against the map's brushes and
+    // displacements (not its props or doors, and on through a face drawn cut out or see-through: a
+    // fence, a pane), each keeping the plane it met. From beside the light's place when that is
+    // inside a wall (a muzzle against one); none when no place within 8 units is outside.
+    std::shared_ptr<const render::LightWalls> light_walls_at(const std::array<float, 3>& origin, float radius) {
+        if (!light_collision_ || radius <= 0.0f) {
+            return nullptr;
+        }
+        const auto started = std::chrono::steady_clock::now();
+        const sim::Collision& c = *light_collision_;
+        constexpr std::int32_t kMask = sim::contents::Solid | sim::contents::Opaque | sim::contents::SkipProps;
+        const auto inside = [&](const formats::Vec3& at) {
+            return c.trace(0, at, {at[0], at[1], at[2] + 0.25f}, {0, 0, 0}, {0, 0, 0}, kMask).start_solid;
+        };
+        formats::Vec3 from{origin[0], origin[1], origin[2]};
+        if (inside(from)) {
+            bool found = false;
+            for (const float step : {2.0f, 4.0f, 8.0f}) {
+                for (std::size_t side = 0; side < 6 && !found; ++side) {
+                    formats::Vec3 at = from;
+                    at[side / 2] += side % 2 ? step : -step;
+                    if (!inside(at)) {
+                        from = at;
+                        found = true;
+                    }
+                }
+                if (found) {
+                    break;
+                }
+            }
+            if (!found) {
+                return nullptr;
+            }
+        }
+        const float reach = radius + 1.0f;
+        c.focus({from[0] - reach, from[1] - reach, from[2] - reach}, {from[0] + reach, from[1] + reach, from[2] + reach});
+        auto walls = std::make_shared<render::LightWalls>(render::trace_light_walls(
+            {from[0], from[1], from[2]}, radius,
+            [&](const std::array<float, 3>& a, const std::array<float, 3>& b) -> std::optional<render::LightWallHit> {
+                formats::Vec3 at{a[0], a[1], a[2]};
+                const formats::Vec3 to{b[0], b[1], b[2]};
+                // Past a few see-through faces at most (a fence's two sides, a second fence).
+                for (int met = 0; met < 4; ++met) {
+                    const sim::Trace t = c.trace(0, at, to, {0, 0, 0}, {0, 0, 0}, kMask);
+                    if (t.fraction >= 1.0f || t.all_solid) {
+                        return std::nullopt;
+                    }
+                    if (!light_see_through_ || t.texinfo < 0 ||
+                        static_cast<std::size_t>(t.texinfo) >= light_see_through_->size() ||
+                        !(*light_see_through_)[static_cast<std::size_t>(t.texinfo)]) {
+                        return render::LightWallHit{{t.end[0], t.end[1], t.end[2]},
+                                                    {t.normal[0], t.normal[1], t.normal[2]}};
+                    }
+                    // On from half a unit inside what it met.
+                    const formats::Vec3 rest{to[0] - t.end[0], to[1] - t.end[1], to[2] - t.end[2]};
+                    const float length = std::sqrt(rest[0] * rest[0] + rest[1] * rest[1] + rest[2] * rest[2]);
+                    if (length < 1.0f) {
+                        return std::nullopt;
+                    }
+                    const float step = 0.5f / length;
+                    at = {t.end[0] + rest[0] * step, t.end[1] + rest[1] * step, t.end[2] + rest[2] * step};
+                }
+                return std::nullopt;
+            }));
+        c.unfocus();
+        light_walls_ms_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        return walls;
+    }
     // The characters' animation events this frame (docs/formats/models.md#events):
     // particle emitters at their bones, ornaments in their hands, sounds.
     // The summoned creatures (docs/scripting/disciplines.md#the-summoned-creatures):
@@ -20238,6 +20476,9 @@ int run(const Options& given, Display& kept, Run& state) {
                     }
                     if (const std::string lamps = scene->lamp_shadows_report(); !lamps.empty()) {
                         std::cout << lamps << "\n";
+                    }
+                    if (const std::string walls = scene->light_walls_report(); !walls.empty()) {
+                        std::cout << walls << "\n";
                     }
                 }
                 if (world_sounds && session) {

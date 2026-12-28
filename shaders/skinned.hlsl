@@ -22,8 +22,8 @@ struct PushConstants {
     uint envmap_block; // Element of the eye (xyz), then the model-to-world rows (3); 0: none.
     uint lights_block; // Element of the local lights (kLocalLights x 4 float4; local_light in color.hlsli),
                        // then the dynamic lights (4 x 4 float4, model space; dynamic_model_light), then
-                       // the eye in model space (1), the wetness (1) and the conversation
-                       // face (4; kFaceRow); 0: none.
+                       // the eye in model space (1), the wetness (1), the conversation
+                       // face (4; kFaceRow) and the lamps' shadows (17; kLampRow); 0: none.
     float4 overlay;    // kOverlay: with a 1, the colour drawn, whatever the material; with a 0, the
                        // material's own lit colour times it. In the plain passes of the one the
                        // player talks to (the eye row's fourth float over 0): x a lens, w where
@@ -100,6 +100,20 @@ static uint g_face_slot = kLocalLights;
 float face_keep(uint light) {
     return light == g_face_slot ? 1.0 - g_face_cut : 1.0;
 }
+// OpenBL's lamp shadows on characters (docs/RENDERING.md#lamp-shadows;
+// render/lamp_receiver.hpp's lamp_receiver_rows): for each casting lamp four
+// rows, a point's clip x, y and w in the lamp's view from model space, then
+// (the projection's [2][2] and [3][2], the lamp's reach, its weight); then
+// one row: for each lamp 1 + which of the local lights it is, 0 for none.
+static const uint kLampRow = kFaceRow + 4;
+// How much of each local light the lamps' depth maps let through to the
+// pixel (lamp_keeps): set by the pixel shader before it lights the pixel;
+// all of it in the vertex shader.
+static float4 g_lamp_keep = float4(1.0, 1.0, 1.0, 1.0);
+// What is left of local light `light` after both.
+float light_keep(uint light) {
+    return face_keep(light) * g_lamp_keep[light];
+}
 
 struct VSInput {
     [[vk::location(0)]] float3 position : POSITION;
@@ -146,10 +160,15 @@ float3 model_light(float3 position, float3 n, bool eased) {
     float3 light = cube_light(n);
     if (pc.lights_block != 0) {
         const uint b = pc.lights_block;
-        [unroll] for (uint i = 0; i < kLocalLights; ++i) {
-            light += local_light(shader_data[b + i * 4], shader_data[b + i * 4 + 1], shader_data[b + i * 4 + 2],
-                                 shader_data[b + i * 4 + 3], position, n, eased) * face_keep(i);
-        }
+        // (Written out: glslang has lost calls made in an [unroll] loop.)
+        light += local_light(shader_data[b], shader_data[b + 1], shader_data[b + 2], shader_data[b + 3], position, n,
+                             eased) * light_keep(0);
+        light += local_light(shader_data[b + 4], shader_data[b + 5], shader_data[b + 6], shader_data[b + 7], position,
+                             n, eased) * light_keep(1);
+        light += local_light(shader_data[b + 8], shader_data[b + 9], shader_data[b + 10], shader_data[b + 11],
+                             position, n, eased) * light_keep(2);
+        light += local_light(shader_data[b + 12], shader_data[b + 13], shader_data[b + 14], shader_data[b + 15],
+                             position, n, eased) * light_keep(3);
         const uint dl = b + kDynamicRow;
         [unroll] for (uint d = 0; d < 4; ++d) {
             light += dynamic_model_light(shader_data[dl + d * 4], shader_data[dl + d * 4 + 1],
@@ -221,7 +240,7 @@ float schlick(float f0, float3 n, float3 v) {
 }
 
 // One local light on skin: its light and the red at its edge into `diffuse`, its highlight into `sheen`;
-// `keep`: face_keep's.
+// `keep`: light_keep's.
 void skin_local(uint row, float keep, float3 position, float3 n, float3 v, float3 scatter, float fresnel,
                 inout float3 diffuse, inout float3 sheen) {
     float3 l;
@@ -242,10 +261,10 @@ float3 skin_light(float3 position, float3 n, float3 v, float amount, out float3 
     const float3 scatter = kSkinScatter * amount;
     const float fresnel = schlick(0.04, n, v);
     // (Written out: glslang has lost such calls in a loop.)
-    skin_local(b, face_keep(0), position, n, v, scatter, fresnel, diffuse, sheen);
-    skin_local(b + 4, face_keep(1), position, n, v, scatter, fresnel, diffuse, sheen);
-    skin_local(b + 8, face_keep(2), position, n, v, scatter, fresnel, diffuse, sheen);
-    skin_local(b + 12, face_keep(3), position, n, v, scatter, fresnel, diffuse, sheen);
+    skin_local(b, light_keep(0), position, n, v, scatter, fresnel, diffuse, sheen);
+    skin_local(b + 4, light_keep(1), position, n, v, scatter, fresnel, diffuse, sheen);
+    skin_local(b + 8, light_keep(2), position, n, v, scatter, fresnel, diffuse, sheen);
+    skin_local(b + 12, light_keep(3), position, n, v, scatter, fresnel, diffuse, sheen);
     const uint dl = b + kDynamicRow;
     [unroll] for (uint d = 0; d < 4; ++d) {
         diffuse += dynamic_model_light(shader_data[dl + d * 4], shader_data[dl + d * 4 + 1], shader_data[dl + d * 4 + 2],
@@ -371,22 +390,23 @@ float3 eye_glint(float3 position, bool steady, float depth) {
     const LightGlints g3 = light_glints(b + 12, ball, ahead, right, up, to_view, steady);
     float2 at[kGlints];
     float3 colour[kGlints];
+    // (OpenBL's: a lamp that something stands before leaves that much less of its glint.)
     at[0] = g0.at_cornea;
-    colour[0] = g0.on_cornea;
+    colour[0] = g0.on_cornea * g_lamp_keep.x;
     at[1] = g0.at_white;
-    colour[1] = g0.on_white;
+    colour[1] = g0.on_white * g_lamp_keep.x;
     at[2] = g1.at_cornea;
-    colour[2] = g1.on_cornea;
+    colour[2] = g1.on_cornea * g_lamp_keep.y;
     at[3] = g1.at_white;
-    colour[3] = g1.on_white;
+    colour[3] = g1.on_white * g_lamp_keep.y;
     at[4] = g2.at_cornea;
-    colour[4] = g2.on_cornea;
+    colour[4] = g2.on_cornea * g_lamp_keep.z;
     at[5] = g2.at_white;
-    colour[5] = g2.on_white;
+    colour[5] = g2.on_white * g_lamp_keep.z;
     at[6] = g3.at_cornea;
-    colour[6] = g3.on_cornea;
+    colour[6] = g3.on_cornea * g_lamp_keep.w;
     at[7] = g3.at_white;
-    colour[7] = g3.on_white;
+    colour[7] = g3.on_white * g_lamp_keep.w;
     at[8] = float2(0, 0);
     colour[8] = float3(0, 0, 0);
     if (steady) {
@@ -461,10 +481,10 @@ float3 wet_local(uint row, float3 position, float3 n, float3 v, float gloss) {
 float3 wet_shine(float3 position, float3 n, float3 v, float3 film, float depth) {
     const float fresnel = schlick(0.02, n, v);
     const uint b = pc.lights_block;
-    const float3 shine = (wet_local(b, position, n, v, film.x) * face_keep(0) +
-                          wet_local(b + 4, position, n, v, film.x) * face_keep(1) +
-                          wet_local(b + 8, position, n, v, film.x) * face_keep(2) +
-                          wet_local(b + 12, position, n, v, film.x) * face_keep(3)) *
+    const float3 shine = (wet_local(b, position, n, v, film.x) * light_keep(0) +
+                          wet_local(b + 4, position, n, v, film.x) * light_keep(1) +
+                          wet_local(b + 8, position, n, v, film.x) * light_keep(2) +
+                          wet_local(b + 12, position, n, v, film.x) * light_keep(3)) *
                          (film.y * (0.1 + fresnel));
     return shine * (1.0 - smoothstep(kWetFade.x, kWetFade.y, depth)) + cube_light(reflect(-v, n)) * (fresnel * film.z);
 }
@@ -551,6 +571,37 @@ VSOutput vs_main(VSInput input) {
 [[vk::binding(4, 0)]] Texture2D envmap_mask; // Raw values.
 [[vk::binding(5, 0)]] Texture2D bumpmap;     // Tangent-space normal map, raw values.
 [[vk::binding(6, 0)]] Texture2D detail;      // Raw values (or, for an eye, the face's map).
+
+#include "lamp_receive.hlsli"
+
+// What casting lamp `lamp` lets through to a model-space point of each of
+// the local lights (kLampRow's rows).
+float4 lamp_share(Texture2D<float> map, uint lamp, float3 position, float3 n, float3 face) {
+    const uint b = pc.lights_block + kLampRow;
+    const uint light = (uint)shader_data[b + 16][lamp];
+    if (light == 0u) {
+        return float4(1.0, 1.0, 1.0, 1.0);
+    }
+    const uint r = b + lamp * 4;
+    const float kept = lamp_reaches(map, shader_data[r], shader_data[r + 1], shader_data[r + 2], shader_data[r + 3],
+                                    shader_data[pc.lights_block + (light - 1u) * 4].xyz, position, n, face);
+    return float4(light == 1u ? kept : 1.0, light == 2u ? kept : 1.0, light == 3u ? kept : 1.0,
+                  light == 4u ? kept : 1.0);
+}
+
+// g_lamp_keep for a pixel.
+void lamp_keeps(float3 position, float3 normal, float3 face) {
+    const float4 which = shader_data[pc.lights_block + kLampRow + 16];
+    if (which.x + which.y + which.z + which.w <= 0.0) {
+        return;
+    }
+    const float3 n = direction_of(normal);
+    // (Written out: glslang drops calls made in an [unroll] loop.)
+    g_lamp_keep *= lamp_share(lamp_map0, 0, position, n, face);
+    g_lamp_keep *= lamp_share(lamp_map1, 1, position, n, face);
+    g_lamp_keep *= lamp_share(lamp_map2, 2, position, n, face);
+    g_lamp_keep *= lamp_share(lamp_map3, 3, position, n, face);
+}
 
 // OpenBL's conversation face (docs/RENDERING.md#the-conversation-face), the
 // numbers as render/face_shadow.hpp's.
@@ -652,10 +703,10 @@ float3 lens_shine(float3 position, float3 normal, float3 world) {
     float3 n = direction_of(normal);
     n = dot(n, v) < 0.0 ? -n : n;
     const uint b = pc.lights_block;
-    float3 shine = (wet_local(b, position, n, v, kLensGloss) * face_keep(0) +
-                    wet_local(b + 4, position, n, v, kLensGloss) * face_keep(1) +
-                    wet_local(b + 8, position, n, v, kLensGloss) * face_keep(2) +
-                    wet_local(b + 12, position, n, v, kLensGloss) * face_keep(3)) * kLensShine;
+    float3 shine = (wet_local(b, position, n, v, kLensGloss) * light_keep(0) +
+                    wet_local(b + 4, position, n, v, kLensGloss) * light_keep(1) +
+                    wet_local(b + 8, position, n, v, kLensGloss) * light_keep(2) +
+                    wet_local(b + 12, position, n, v, kLensGloss) * light_keep(3)) * kLensShine;
     if (pc.envmap_block != 0) {
         shine += to_linear(envmap_reflection(direction_to_world(n), shader_data[pc.envmap_block].xyz - world, envmap,
                                              texture_sampler, 0.0));
@@ -666,6 +717,8 @@ float3 lens_shine(float3 position, float3 normal, float3 world) {
 }
 
 float4 ps_colour(VSOutput input) {
+    // Across the triangle's own plane, for the lamps' shadows (here, before anything is cut out).
+    const float3 lamp_face = cross(ddx(input.model_position), ddy(input.model_position));
     float4 base = base_texture.Sample(texture_sampler, input.uv);
     // OpenBL's conversation face: how much of it shows on this draw (0: this is not the one, or not such a pass).
     const bool face_pass = pc.lights_block != 0 &&
@@ -738,7 +791,7 @@ float4 ps_colour(VSOutput input) {
         return float4(refracted, 1.0);
     }
     if (pc.flags & kAlphaTest) {
-        alpha_test(base.a, pc.alpha_ref);
+        alpha_test(base.a, pc.alpha_ref, minified(base_texture, input.uv));
     } else if ((pc.flags & kTranslucent) && pc.alpha_ref < 0.0) {
         // The blended part of hair in two parts: the reference negated says so.
         fringe_test(base.a, -pc.alpha_ref);
@@ -771,6 +824,10 @@ float4 ps_colour(VSOutput input) {
     if (pc.flags & kBump) {
         bump = bumpmap.Sample(texture_sampler, input.uv);
         bumped = bumped_normal(bump.xyz * 2.0 - 1.0, input.model_normal, input.model_tangent);
+    }
+    if (pc.lights_block != 0 && (pc.flags & (kBump | kPixelLight)) && !(pc.flags & kUnlit)) {
+        // OpenBL's lamp shadows: what stands between the lamps and the body.
+        lamp_keeps(input.model_position, input.model_normal, lamp_face);
     }
     if (pc.flags & (kBump | kPixelLight)) {
         const float3 lit_normal = (pc.flags & kBump) ? bumped : direction_of(input.model_normal);

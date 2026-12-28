@@ -56,6 +56,7 @@ struct Vertex {
     std::uint8_t more_styles[4] = {255, 255, 255, 255};
 };
 static_assert(sizeof(Vertex) == 84);
+static_assert(sizeof(Vertex) == LampShadows::kWorldVertexSize); // The lamps' cut-out casters are drawn from these.
 
 // Lightmap styles drawn per face: all eight a Bloodlines face stores, as the
 // original sums them (engine.dll 0x200704d0, to the first unused of 8).
@@ -1639,6 +1640,15 @@ std::array<rhi::RenderTarget*, WorldRenderer::kLampShadowMaps> WorldRenderer::la
     return out;
 }
 
+std::array<const rhi::Texture*, WorldRenderer::kLampShadowMaps> WorldRenderer::lamp_shadow_depths() const {
+    std::array<const rhi::Texture*, kLampShadowMaps> out{};
+    for (std::size_t i = 0; i < kLampShadowMaps; ++i) {
+        const rhi::Texture* depth = lamp_shadow_maps_[i]->depth_texture();
+        out[i] = depth ? depth : black_.get(); // A device without sampled depth: never read.
+    }
+    return out;
+}
+
 bool WorldRenderer::casts_cutout(const Batch& batch) {
     const RenderMaterial& m = *batch.material;
     // (metal/metalbarsa, alpha-tested bars, has glass's $surfaceprop.)
@@ -2230,7 +2240,10 @@ std::size_t WorldRenderer::build_shader_data(const WorldDrawSettings& settings) 
               shader_data_.begin() + kStyleFloats + kFogFloats);
     shader_data_[kStyleFloats + kFogFloats + 3] = settings.night_vision; // The eye's fourth.
     // The dynamic lights, in the lightmaps' terms (the shader scales them).
-    const auto lights = pack_dynamic_lights(settings.dynamic_lights, 1.0f);
+    auto lights = pack_dynamic_lights(settings.dynamic_lights, 1.0f);
+    for (std::size_t i = 0; i < kMaxDynamicLights; ++i) {
+        lights[i * kDynamicLightFloats + kDynamicLightRimFloat] = settings.dynamic_rim; // OpenBL's.
+    }
     std::copy(lights.begin(), lights.end(), shader_data_.begin() + kStyleFloats + kFogFloats + kEyeFloats);
     // The lamp shadows (OpenBL's): none unless given.
     if (settings.lamp_shadows) {
@@ -2276,6 +2289,21 @@ std::size_t WorldRenderer::build_shader_data(const WorldDrawSettings& settings) 
     for (std::size_t r = 0; r < std::max<std::size_t>(rows, 1); ++r) {
         const MaterialParams p = settings.material_params && r < rows ? (*settings.material_params)[r] : MaterialParams{};
         std::memcpy(shader_data_.data() + kHeadFloats + r * kRowFloats, &p, sizeof(p));
+    }
+    // OpenBL's: what stops the dynamic lights (render/light_walls.hpp), a
+    // table a light after everything else, where it fits; the light's row
+    // says where.
+    if (settings.light_walls && settings.dynamic_lights) {
+        for (std::size_t i = 0; i < std::min(settings.dynamic_lights->size(), kMaxDynamicLights); ++i) {
+            const std::shared_ptr<const LightWalls>& walls = (*settings.light_walls)[i];
+            if (!walls ||
+                (shader_data_.size() + LightWalls::kRows * 4) * sizeof(float) > rhi::kMaxShaderDataSize) {
+                continue;
+            }
+            shader_data_[kStyleFloats + kFogFloats + kEyeFloats + i * kDynamicLightFloats +
+                         kDynamicLightWallsFloat] = static_cast<float>(shader_data_.size() / 4);
+            append_light_walls(shader_data_, *walls);
+        }
     }
     return std::max<std::size_t>(rows, 1);
 }
@@ -2337,7 +2365,7 @@ void WorldRenderer::draw_batch(rhi::CommandList& cmd, const Batch& batch, const 
         }
     }
     pc.light_scale = settings.light_scale;
-    pc.alpha_ref = m.alpha_ref;
+    pc.alpha_ref = shader_alpha_ref(m);
     pc.flags = (m.alpha_test ? kAlphaTest : 0) | (m.blend_layers ? kBlendLayers : 0) |
                (settings.smooth_lightmaps ? kSmoothLight : 0) |
                ((m.unlit || settings.fullbright) ? kUnlit : 0) | (m.self_illum ? kSelfIllum : 0) |
