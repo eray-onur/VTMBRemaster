@@ -45,7 +45,7 @@ Every NPC's activity change (its `SetActivity`, `0x10272564`, when the new activ
 | `Crying_*`, `Snore_*`, `Comatose_*`, `EyeBleed_*`, `Madness_*` | the sobbing, sleep, nightmare, bleeding eyes and madness schedules' activities |
 | `Comfort` | `ACT_COMFORT_INTO`, `2`, `3` (comforting a friend) |
 | `Lost`, `Animal_Kened`, `Warning_Loop` | `ACT_LOST`, `ACT_SIT`, `ACT_SNARL` |
-| `Fed_Upon_*`, `Feed_On_*`, `Feed_On_Animal_*` | the feeding's activities |
+| `Fed_Upon_*`, `Feed_On_*`, `Feed_On_Animal_*` | the feeding's activities, which a grapple sets past this hook: the first two are the feed's own to play, the third never plays ([feeding.md](feeding.md#sounds)) |
 
 A file that marks a loop (the `_Loop` sounds) plays until the activity changes.
 

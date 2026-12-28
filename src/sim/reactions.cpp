@@ -16,6 +16,7 @@
 #include "openbl/sim/perception.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
+#include "openbl/sim/zombie.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -134,6 +135,18 @@ int humanity_step(const Character& c) {
 
 } // namespace
 
+namespace {
+
+// CNPC_VAnimal and what is made from it: its constructor (0x1035eba0) sets
+// the pointer IsInnocent asks for (+0xac), and only the dogs', the
+// scurriers' (rats) and the zombies' call it.
+bool animal_class(std::string_view classname) {
+    return formats::iequals(classname, "npc_VAnimal") || formats::iequals(classname, "npc_VDog") ||
+           scurrying_class(classname) || zombie_class(classname);
+}
+
+} // namespace
+
 bool innocent(World& world, EntityId npc) {
     const Entity* e = world.entity(npc);
     if (!e) {
@@ -144,7 +157,7 @@ bool innocent(World& world, EntityId npc) {
         return true;
     }
     if (template_flag(t, "NeverInnocent") || template_flag(t, "Kindred") || template_flag(t, "Supernatural") ||
-        template_flag(t, "Boss")) {
+        template_flag(t, "Boss") || animal_class(e->classname())) {
         return false;
     }
     if (player_disposition(*e) == Disposition::Hate || world.perception().alert(npc)) {

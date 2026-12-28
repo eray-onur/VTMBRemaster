@@ -160,10 +160,10 @@ Disposition player_disposition(const Entity& npc);
 // Humanity (docs/scripting/reactions.md#humanity). An innocent
 // (CBaseCombatCharacter::IsInnocent, 0x1033d580): its template
 // AlwaysInnocent, or neither NeverInnocent, Kindred, Supernatural nor Boss,
-// one that has never hated the player (here: does not now) nor fights it
-// (here: is not alert), in a safe area or Elysium. Killing one pulls the
-// player's Humanity a point towards 3 (CBasePlayer's Event_KilledOther,
-// 0x1017fb30, through 0x1022d9d0; two points with the
+// no animal (a rat, a dog, a zombie: CNPC_VAnimal), one that has never hated
+// the player (here: does not now, nor is alert), in a safe area or Elysium.
+// Killing one pulls the player's Humanity a point towards 3 (CBasePlayer's
+// Event_KilledOther, 0x1017fb30, through 0x1022d9d0; two points with the
 // Fx_Humanity_Mods_Doubled effect), telling Humanity_Loss.
 bool innocent(World& world, EntityId npc);
 void humanity_toward(World& world, int level);

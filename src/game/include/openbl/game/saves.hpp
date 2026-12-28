@@ -8,7 +8,9 @@
 
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace openbl::game {
@@ -60,5 +62,26 @@ std::string elapsed_text(double seconds);
 // A file name for a new OpenBL save in `dir`: Vampire-000.oblsave, the
 // first number free (the original names its saves Vampire-NNN.sav).
 std::filesystem::path new_save_path(const std::filesystem::path& dir);
+
+// What the player is in that keeps the game from being saved
+// (docs/formats/openbl_saves.md#when-it-cannot-be-saved).
+struct PlayerHeld {
+    bool talking = false;   // A conversation.
+    bool grappling = false; // A feed, a stealth kill, a zombie's grab.
+    bool in_use = false;    // Something in use: a lock, a computer, a sign, a bomb site, a dance floor.
+    bool frenzying = false;
+    bool cutscene = false;  // The view given to a map's camera, or a controller NPC in the player's place.
+    bool window = false;    // A shop or a loot window.
+    bool dead = false;
+};
+// Why it cannot be saved: the infobar type that says so, and its line in
+// strings.txt's Infobar_Strings.
+struct SaveRefusal {
+    std::string_view type;
+    int text = 0;
+};
+// The first reason in the original's order (vampire.dll 0x10174f80);
+// nullopt: the game can be saved.
+std::optional<SaveRefusal> save_refusal(const PlayerHeld& held);
 
 } // namespace openbl::game

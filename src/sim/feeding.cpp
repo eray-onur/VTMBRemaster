@@ -172,7 +172,8 @@ FeedAttempt attempt_feed(World& world, Player& player, EntityId victim, bool fig
         npc && !npc->enter_grapple(world, player.id())) {
         return FeedAttempt::Refused;
     }
-    // FeedBegin: the histories' bonus or penalty.
+    // The histories' bonus or penalty is FeedBegin's (the bite's), but the
+    // blood it is held to is the same now.
     player.begin_feeding(world, victim, feed_bonus(*me, *them, theirs));
     // StartGrappleAttack's criminal act (1), then Feed's (3, supernatural 2)
     // with each pulse (docs/scripting/reactions.md).
@@ -270,15 +271,21 @@ bool drink_chalice(World& world, Character& c) {
     return true;
 }
 
-// The player's side: FeedBegin, Feed's pulses, the release.
+// The player's side: the hold, the bite (FeedBegin), Feed's pulses, letting
+// go (FeedInterrupt) and the end of the hold (FeedEnd).
+
+namespace {
+
+std::string voice_folder(const Character* c) {
+    return std::string("character/") + (c && c->male() ? "male" : "female");
+}
+
+} // namespace
 
 void Player::begin_feeding(World& world, EntityId victim, int bonus, bool seductive) {
     Character* them = world.character(victim);
     if (!them) {
         return;
-    }
-    if (!seductive) {
-        world.make_noise(NoiseType::PlayerAggressiveFeed, feet(), id());
     }
     Feeding f;
     f.victim = victim;
@@ -294,14 +301,46 @@ void Player::begin_feeding(World& world, EntityId victim, int bonus, bool seduct
         f.per_pulse = 3;
         f.bonus = std::max(f.bonus, 0);
     }
+    // What the blood will cost is asked of the victim now: the hold may
+    // outlast it (end_feed).
+    const formats::CharTemplate theirs = template_of(world, victim);
+    f.commoner = general_flag(template_of(world, id()), "Is_BlueBlood") && !general_flag(theirs, "Is_BlueBlood");
+    f.tramp = general_flag(theirs, "Tramp");
+    f.bad_blood = general_flag(theirs, "Has_Badblood");
+    // The hold's sounds (StartGrappleAttack, 0x10328df0: the feeder's
+    // Feed_On_Start and the victim's Fed_Upon_Start, whose command also makes
+    // the noise the AI hears, 0x1033b336) are for the grapple types 0 and 1,
+    // so neither for the seduction nor for a rat. OpenBL's: a rat's feed has
+    // the Feed_On_Animal_ sounds the game ships and never plays.
+    const std::string mine = voice_folder(character());
+    if (f.rat) {
+        world.play_sound(id(), world.scheme_sound(mine, "feed_on_animal_start"));
+    } else if (!seductive) {
+        world.make_noise(NoiseType::PlayerAggressiveFeed, feet(), id());
+        world.play_sound(id(), world.scheme_sound(mine, "feed_on_start"));
+        play_character_sound(world, victim, "fed_upon_start");
+    }
+    fed_.reset();
+    feeding_ = f;
+}
+
+void Player::bite(World& world) {
+    if (!feeding_ || feeding_->bitten) {
+        return;
+    }
+    Feeding& f = *feeding_;
+    Character* them = world.character(f.victim);
+    if (!them || sim::dead(*them)) {
+        return;
+    }
+    f.bitten = true;
     // The victim's blood when full, against which its health falls.
     f.victim_full = std::max(them->stat("BloodPool") ? them->stat("BloodPool")->base : 0, 1);
     // The first pulse comes after (its blood + 1) x 0.15 + 0.3 seconds.
     f.interval = static_cast<float>(them->current("BloodPool") + 1) * 0.15f + 0.3f;
     f.next_pulse = world.time() + f.interval;
     // GrappleSoundCmd: the heartbeat (heard everywhere), the feeder's and
-    // the victim's start and loop (sndscheme_char.txt's Feed_On_ and
-    // Fed_Upon_).
+    // the victim's loops (sndscheme_char.txt's Feed_On_ and Fed_Upon_).
     auto loop = [&](EntityId source, const std::string& path, int soundlevel) -> SoundId {
         if (path.empty()) {
             return 0;
@@ -314,67 +353,82 @@ void Player::begin_feeding(World& world, EntityId victim, int bonus, bool seduct
         return world.start_sound(std::move(s));
     };
     f.heartbeat = loop(id(), "Interface/heartbeat_loop.wav", 0);
-    const std::string mine = std::string("character/") + (character() && character()->male() ? "male" : "female");
-    const std::string on = f.rat ? "feed_on_animal_" : "feed_on_";
-    world.play_sound(id(), world.scheme_sound(mine, on + "start"));
-    play_character_sound(world, victim, "fed_upon_start");
-    f.loop = loop(id(), world.scheme_sound(mine, on + "loop"), 75);
-    f.victim_loop = loop(victim, world.scheme_sound(character_sound_folder(world, victim), "fed_upon_loop"), 75);
-    feeding_ = f;
+    f.loop = loop(id(), world.scheme_sound(voice_folder(character()), f.rat ? "feed_on_animal_loop" : "feed_on_loop"), 75);
+    f.victim_loop = loop(f.victim, world.scheme_sound(character_sound_folder(world, f.victim), "fed_upon_loop"), 75);
     // The victim's OnFedUponBegin, the feeder its activator (vampire.dll
-    // 0x1026cf3d; not for a zombie's feed, grapple type 8). The tutorial's
-    // civilian sets G.Tutorial_Blueblood with its OnFedUponEnd.
-    if (Entity* e = world.entity(victim)) {
+    // 0x1026cf3d; not for a zombie's feed, grapple type 8).
+    if (Entity* e = world.entity(f.victim)) {
         e->fire_output(world, "OnFedUponBegin", id());
     }
+}
+
+bool Player::fed_dry(World& world) const {
+    const Character* them = feeding_ ? world.character(feeding_->victim) : nullptr;
+    return them && !sim::dead(*them) && them->current("BloodPool") <= 0;
 }
 
 void Player::stop_feeding(World& world) {
     if (!feeding_) {
         return;
     }
-    for (const SoundId s : {feeding_->heartbeat, feeding_->loop, feeding_->victim_loop}) {
-        world.stop_sound(s);
-    }
-    const std::string mine = std::string("character/") + (character() && character()->male() ? "male" : "female");
-    world.play_sound(id(), world.scheme_sound(mine, feeding_->rat ? "feed_on_animal_end" : "feed_on_end"));
-    if (const Character* them = world.character(feeding_->victim); them && !sim::dead(*them)) {
-        play_character_sound(world, feeding_->victim, "fed_upon_end");
-    }
     const Feeding f = *feeding_;
     feeding_.reset();
+    fed_ = f;
+    if (!f.bitten) {
+        // Let go before the teeth are in: nothing was begun that ends. Of an
+        // ordinary feed, a criminal act (FeedInterrupt, 0x1033a9e0).
+        if (!f.seductive && !f.rat) {
+            world.criminal_act(1, -1, "FeedInterrupt");
+        }
+        return;
+    }
+    for (const SoundId s : {f.heartbeat, f.loop, f.victim_loop}) {
+        world.stop_sound(s);
+    }
+    world.play_sound(id(), world.scheme_sound(voice_folder(character()), f.rat ? "feed_on_animal_end" : "feed_on_end"));
     // FeedInterrupt (0x1033a9e0), which every feed ends by, the seductive
-    // one too: with blood left the victim is put on its daze
-    // (game::DisciplineVictims::let_go).
-    if (const Character* them = world.character(f.victim);
-        them && !sim::dead(*them) && them->current("BloodPool") > 0) {
-        world.note_let_go(f.victim);
+    // one too: a victim drained dies of it now, by the player's hand
+    // (Event_Killed, no blow: 0x103392c0), and one with blood left is put on
+    // its daze (game::DisciplineVictims::let_go).
+    if (const Character* them = world.character(f.victim); them && !sim::dead(*them)) {
+        if (them->current("BloodPool") > 0) {
+            world.note_let_go(f.victim);
+        } else {
+            world.kill_npc(f.victim, id());
+        }
+        play_character_sound(world, f.victim, "fed_upon_end");
     }
     // The victim's OnFedUponEnd as the feed ends, drained or let go
     // (vampire.dll 0x1026d00c), the feeder its activator.
     if (Entity* e = world.entity(f.victim)) {
         e->fire_output(world, "OnFedUponEnd", id());
     }
-    // FeedEnd (0x10169660): a Ventrue (the player's template Is_Blueblood,
-    // FeedsOnBlueBloodsOnly) who drank a commoner: of a Tramp, sick one time
-    // in two; of anyone else, nothing (nor the checks below). Then bad
-    // blood; then a rat under Fx_Cannot_Rat_Feed. Vomiting asks for blood
-    // drunk.
-    const formats::CharTemplate theirs = template_of(world, f.victim);
-    if (general_flag(template_of(world, id()), "Is_BlueBlood") && !general_flag(theirs, "Is_BlueBlood")) {
-        if (general_flag(theirs, "Tramp") && std::uniform_int_distribution<int>(0, 100)(world.sound_rng()) < 50) {
+}
+
+void Player::end_feed(World& world) {
+    if (feeding_ || !fed_) {
+        return;
+    }
+    const Feeding f = *fed_;
+    fed_.reset();
+    // FeedEnd (0x10169660), called as the grapple ends (EndGrapple,
+    // 0x10329560), for blood that was drunk: a Ventrue (the player's template
+    // Is_Blueblood, FeedsOnBlueBloodsOnly) who drank a commoner: of a Tramp,
+    // sick one time in two; of anyone else, nothing (nor the checks below).
+    // Then bad blood; then a rat under Fx_Cannot_Rat_Feed.
+    if (f.drunk <= 0 || dead()) {
+        return;
+    }
+    if (f.commoner) {
+        if (f.tramp && std::uniform_int_distribution<int>(0, 100)(world.sound_rng()) < 50) {
             infobar(world, "feed_failed_was_lowborn");
-            if (f.drunk > 0) {
-                start_vomit(world, f.drunk);
-            }
+            start_vomit(world, f.drunk);
         }
         return;
     }
-    if (general_flag(theirs, "Has_Badblood")) {
+    if (f.bad_blood) {
         infobar(world, "feed_failed_badblood");
-        if (f.drunk > 0) {
-            start_vomit(world, f.drunk);
-        }
+        start_vomit(world, f.drunk);
         return;
     }
     if (f.cannot_rat) {
@@ -440,12 +494,13 @@ void Player::feed_tick(World& world) {
     }
     Character* me = character();
     Character* them = world.character(feeding_->victim);
-    // CanFeed: the victim alive with blood left.
-    if (!me || !them || sim::dead(*them) || them->current("BloodPool") <= 0 || dead()) {
+    if (!me || !them || sim::dead(*them) || dead()) {
         stop_feeding(world);
         return;
     }
-    while (feeding_ && world.time() >= feeding_->next_pulse) {
+    // Nothing is drunk before the bite; a victim that is dry gives no more
+    // (CanFeed), and is held until the release lets it fall (stop_feeding).
+    while (feeding_ && feeding_->bitten && them->current("BloodPool") > 0 && world.time() >= feeding_->next_pulse) {
         if (!feeding_->seductive) {
             world.criminal_act(3, -1, "Feed");
             world.supernatural_act(2, -1, "Feed");
@@ -476,23 +531,17 @@ void Player::feed_tick(World& world) {
             heal(*me, me->rules().health.blood_to_health);
         }
         // DecBloodPool: the victim loses it, its health falling with its
-        // blood (its damage at least Max_Health x the share drained); dry,
-        // it dies.
+        // blood (its damage at least Max_Health x the share drained).
         const int blood = them->add("BloodPool", -1);
         const int max_health = them->current("Max_Health");
         const int drained = feeding_->victim_full - std::max(blood, 0);
-        // (Alive until it is dry: the last drop's blow kills it, so its
-        // OnDeath fires: the tutorial's warehouse counts its thugs by it.)
+        // (Alive with none left: it dies as the player lets go of it, by
+        // stop_feeding, which has its OnDeath fire: the tutorial's warehouse
+        // counts its thugs by it.)
         const int damage = std::min(static_cast<int>(static_cast<float>(max_health) / feeding_->victim_full * drained),
                                     max_health - 1);
         if (them->current("Health") < damage) {
             them->set("Health", damage);
-        }
-        if (blood <= 0) {
-            const EntityId victim = feeding_->victim;
-            world.hurt_npc(victim, static_cast<float>(max_health) * 2.0f, 0, id());
-            stop_feeding(world);
-            return;
         }
         // The pulses come faster: 0.15 s sooner each, down to 0.3 s.
         if (feeding_->interval > 0.3f) {

@@ -1124,6 +1124,9 @@ public:
     virtual bool frenzying() const { return false; }
     virtual bool red_vision() const { return false; }
     virtual std::optional<ui::Hud::FeedReading> feed_reading() const { return std::nullopt; }
+    // The player holds someone, or is held: a feed until its release has
+    // played out, a stealth kill, a zombie's grab.
+    virtual bool grappling() const { return false; }
     virtual int frenzy_count() const { return 0; }
     // Held by a zombie: how much of the hold is left, 0 to 1.
     virtual std::optional<float> grab_left() const { return std::nullopt; }
@@ -2857,7 +2860,7 @@ public:
         // is down and the player is in no embrace, a feed is tried on whoever
         // is in front (IN_FEED held, 0x101728f0); once fed, it goes on by
         // itself until F, attack, jump or a movement key is pressed again, a
-        // second after it began at the earliest (0x10169960), or the victim
+        // second after the bite at the earliest (0x10169960), or the victim
         // is dry. A feed refused is not tried again before F is pressed anew
         // (OpenBL's: the original's refused grab plays out instead). While
         // the embrace lasts the player stands still, seen from behind.
@@ -2871,35 +2874,38 @@ public:
             const sim::EntityId victim = player.feeding();
             if (feed_animation_.start(*simulation_, npc_actions_, player, body_model_, victim, fight_clock_, true)) {
                 npc_combat_.interrupt(victim);
-                begin_feed_view(player, camera.yaw, true);
+                begin_feed_view(true);
                 std::cout << "feed: seduces " << victim << " at " << fight_clock_ << " s\n";
             } else {
                 player.stop_feeding(*simulation_); // No embrace in the models.
+                player.end_feed(*simulation_);
             }
         }
         if (!beast && command_down(input, "+feed") && !feed_refused_ && player.feeding() == sim::kNoEntity &&
             !feed_animation_.active() && !fighter_.current() && !knockdown_) {
             const sim::EntityId victim = sim::find_feed_victim(*simulation_, player, -camera.pitch, camera.yaw);
-            if (victim != sim::kNoEntity && !begin_feed(player, victim, camera.yaw)) {
+            if (victim != sim::kNoEntity && !begin_feed(player, victim)) {
                 feed_refused_ = true;
             }
         }
         if (simulation_->frenzy().grapple() && player.feeding() == sim::kNoEntity) {
             simulation_->frenzy().grapple_over(); // (FeedInterrupt clears its flags.)
         }
-        // (OpenBL's: never a rat's. The original asks the same of one, but
-        // its one point of blood is drunk 0.6 s in, before the keys count.)
+        // (OpenBL's: never a rat's, nor of a victim that is dry already,
+        // which the release lets go of; and not in the hold's first second,
+        // so the key that began it does not end it.)
         if (player.feeding() != sim::kNoEntity && !beast && !simulation_->frenzy().grapple() &&
-            !player.feeding_rat() && fight_clock_ - feed_started_ >= 1.0f &&
+            !player.feeding_rat() && !player.fed_dry(*simulation_) && fight_clock_ - feed_started_ >= 1.0f &&
+            (!feed_bitten_at_ || fight_clock_ - *feed_bitten_at_ >= 1.0f) &&
             (command_pressed(input, "+feed") || command_pressed(input, "+attack") || command_pressed(input, "+jump") ||
              command_pressed(input, "+forward") || command_pressed(input, "+back") ||
              command_pressed(input, "+moveleft") || command_pressed(input, "+moveright"))) {
             std::cout << "feed: let go after " << fight_clock_ - feed_started_ << " s\n";
             player.stop_feeding(*simulation_);
         }
-        // OpenBL's lasting blood: a feed of a second or more over, blood about the mouth.
+        // OpenBL's lasting blood: a second or more after the bite, blood about the mouth.
         if (const sim::EntityId feeding = player.feeding(); feeding != fed_on_) {
-            if (fed_on_ != sim::kNoEntity && fight_clock_ - feed_started_ >= 1.0f) {
+            if (fed_on_ != sim::kNoEntity && feed_bitten_at_ && fight_clock_ - *feed_bitten_at_ >= 1.0f) {
                 blood_on(player.id(), fed_on_, BloodOn::Mouth, false);
             }
             fed_on_ = feeding;
@@ -2941,7 +2947,9 @@ public:
             cmd.jump = false;
             cmd.crouch = false;
             if (!vomit_view_held_) {
-                vomit_in_third_person_ = camera_mode_.third_person();
+                // (It follows the embrace at once, whose own hold of the view it takes over.)
+                vomit_in_third_person_ = feed_view_held_ ? fed_in_third_person_ : camera_mode_.third_person();
+                feed_view_held_ = false;
                 vomit_view_held_ = true;
                 camera_mode_.set_third_person(true);
             }
@@ -3262,21 +3270,26 @@ public:
         third_person_arm_ = {view.position[0] - eye[0], view.position[1] - eye[1], view.position[2] - eye[2]};
         // The feeding camera, circling up and away from the eyes, eased in
         // from the view and back to it over half a second.
-        // (A zombie's grab is seen in the plain third-person view: the
-        // feeding camera is for the player's own feeds.)
-        feed_blend_ = std::clamp(
-            feed_blend_ + (feed_animation_.active() && !feed_animation_.zombie() ? 2.0f : -2.0f) * dt, 0.0f, 1.0f);
+        // It has the view only while the teeth are in, and for people: the
+        // hold before the bite, the release, a rat's feed and a zombie's grab
+        // are seen in the plain third-person view (the server sends
+        // m_nFeedingPartnerEntIndex, by which the client runs it, for the
+        // grapple types 0 and 2 from FeedBegin to FeedInterrupt, 0x1018b7e0).
+        const bool feed_camera = player.feed_bitten() && !player.feeding_rat() && feed_animation_.active();
+        feed_blend_ = std::clamp(feed_blend_ + (feed_camera ? 2.0f : -2.0f) * dt, 0.0f, 1.0f);
         if (feed_blend_ > 0.0f) {
-            const float since = fight_clock_ - feed_started_;
+            const float since = fight_clock_ - feed_bitten_at_.value_or(feed_started_);
             const game::CameraView fv =
                 game::blend_views(feed_eye_, view,
                                   seduced_ ? game::seduction_view(feed_eye_, feed_yaw_, since)
                                            : game::feeding_view(feed_eye_, feed_yaw_, since),
                                   feed_blend_);
             camera.render_from = app::Camera::Eye{{fv.position[0], fv.position[1], fv.position[2]}, fv.pitch, fv.yaw};
-        } else if (feed_view_held_) {
+        } else if (feed_view_held_ && !feed_animation_.active() && player.feeding() == sim::kNoEntity) {
             feed_view_held_ = false;
-            camera_mode_.set_third_person(fed_in_third_person_); // The view as it was.
+            if (!player.dead()) { // (The death camera's view is the third person's.)
+                camera_mode_.set_third_person(fed_in_third_person_); // The view as it was.
+            }
         }
         // A stealth kill over: the view as it was (it is seen from behind
         // meanwhile; the original's cinematic shot is not yet played).
@@ -3383,10 +3396,30 @@ public:
                 }
             }
         }
-        // Feeding: the body plays the embrace; a victim drained falls limp.
+        // Feeding: the body plays the embrace, whose events put the teeth in
+        // and let go; what the blood costs comes once it is over.
         const auto fed = feed_animation_.update(
             *simulation_, npc_actions_, feed_animation_.zombie() ? player.held() : player.feeding() != sim::kNoEntity,
             fight_clock_);
+        if (!feed_animation_.active()) {
+            if (player.feeding() != sim::kNoEntity && !player.feeding_seductively()) {
+                // No embrace in the models: it drinks at once, until it is dry.
+                // (A seduction waits here for its conversation to end.)
+                player.bite(*simulation_);
+                if (player.fed_dry(*simulation_)) {
+                    player.stop_feeding(*simulation_);
+                }
+            }
+            player.end_feed(*simulation_);
+        }
+        if (player.feed_bitten() && !feed_bitten_at_) {
+            // The teeth are in: the feeding camera's clock, the eyes it
+            // circles and the yaw it turns from.
+            feed_bitten_at_ = fight_clock_;
+            feed_eye_ = player.eye();
+            feed_yaw_ = camera.yaw;
+            std::cout << "feed: bites " << fight_clock_ - feed_started_ << " s in\n";
+        }
         if (!feed_animation_.active() && player.grabbed_by() != sim::kNoEntity) {
             player.end_zombie_grab(); // The release has played out.
             std::cout << "zombie: you are free\n";
@@ -3399,12 +3432,6 @@ public:
             if (!player.dead()) {
                 camera_mode_.set_third_person(grabbed_in_third_person_);
             }
-        }
-        if (const sim::EntityId drained = feed_animation_.take_drained(); drained != sim::kNoEntity) {
-            if (characters_) {
-                characters_->set_weapon(static_cast<std::int32_t>(drained), {}); // Dropped.
-            }
-            dying_[drained] = {0.0f, 0.0f, 0.0f}; // Limp where it was held.
         }
         // A stealth kill: the body plays its move; the victim dies as it ends
         // and falls from where its own sequence left it.
@@ -7733,15 +7760,12 @@ private:
         // death schedule makes every NPC a client ragdoll, whatever killed it
         // (docs/scripting/melee.md#ragdolls). Those whose own code plays
         // their deaths are left to it: the zombies (game::Zombies), the
-        // werewolf, Ming Xiao and her tentacles; and a rat drained in the
-        // player's hand, which falls once the release lets it go
-        // (FeedAnimation::take_drained).
+        // werewolf, Ming Xiao and her tentacles.
         for (const sim::EntityId id : simulation_->take_deaths()) {
             note_bleeding(id, time, false);
             const sim::Entity* e = simulation_->entity(id);
             const auto* fading = dynamic_cast<const sim::Npc*>(e);
             if (!e || e->removed() || dying_.contains(id) || ragdolls_.contains(id) ||
-                (feed_animation_.victim() == id && feed_animation_.rat()) ||
                 (fading && fading->corpse_fade_start() >= 0) || // Blown apart: frozen as it was (World::die).
                 sim::zombie_class(e->classname()) || sim::werewolf_class(e->classname()) ||
                 sim::ming_xiao_class(e->classname()) || sim::ming_xiao_tentacle_class(e->classname())) {
@@ -10852,7 +10876,7 @@ private:
     // the embrace's animation and its camera begin. A victim fighting
     // resists, unless it cowers (the original's mesmerized, disoriented and
     // lost wait for those disciplines).
-    bool begin_feed(sim::Player& player, sim::EntityId victim, float view_yaw) {
+    bool begin_feed(sim::Player& player, sim::EntityId victim) {
         // One held by a power (entranced, mesmerized) does not resist either
         // (the original's mesmerized, disoriented and lost).
         const bool resists = npc_combat_.fighting(victim) &&
@@ -10865,19 +10889,18 @@ private:
         }
         npc_combat_.interrupt(victim);
         feed_animation_.start(*simulation_, npc_actions_, player, body_model_, victim, fight_clock_);
-        begin_feed_view(player, view_yaw, false);
+        begin_feed_view(false);
         return true;
     }
-    // The embrace's camera from now on: the feeding's or the seduction's,
-    // from the eyes and the view's yaw.
-    void begin_feed_view(const sim::Player& player, float view_yaw, bool seduced) {
+    // The embrace is seen in third person, until its release is over; from
+    // the bite on by the feeding's or the seduction's camera (update()).
+    void begin_feed_view(bool seduced) {
         if (!feed_view_held_) {
             fed_in_third_person_ = camera_mode_.third_person();
         }
         feed_view_held_ = true;
         feed_started_ = fight_clock_;
-        feed_eye_ = player.eye();
-        feed_yaw_ = view_yaw;
+        feed_bitten_at_.reset();
         seduced_ = seduced;
         camera_mode_.set_third_person(true);
     }
@@ -11085,7 +11108,7 @@ private:
         // the embrace's reach for over a second and a half is lunged at too.
         if (dist <= 44.0f && fight_clock_ - frenzy_tried_ >= 1.0f) {
             frenzy_tried_ = fight_clock_;
-            if (begin_feed(player, sim::find_feed_victim(*simulation_, player, 0.0f, yaw), yaw)) {
+            if (begin_feed(player, sim::find_feed_victim(*simulation_, player, 0.0f, yaw))) {
                 // The feed ends the frenzy at once, and is the frenzy's: it
                 // cannot be let go (docs/scripting/frenzy.md#the-feed).
                 simulation_->frenzy().fed(*simulation_);
@@ -12928,24 +12951,24 @@ public:
     }
     // The feed under way, for the feeding bar: its victim's blood, its blood
     // when full (m_iClientFeedMaxBloodPool), the time between pulses. Sent
-    // while the player holds anyone, the release included (vampire.dll
-    // 0x10175b1d: the grapple partner's BloodPool), so a victim drained
-    // sends its 0, which hides the bar; until 2026-12-21 OpenBL stopped with
-    // the feed, and the bar stayed 3 s at its last sliver.
+    // from the hold on, while the player feeds (vampire.dll 0x10175b1d: the
+    // grapple partner's BloodPool, m_bFeeding set), so a victim drained,
+    // held until the release lets it fall, sends its 0, which hides the bar;
+    // sent anew at the bite (FeedBegin sets its last value, +0x1a8c, to 15).
     std::optional<ui::Hud::FeedReading> feed_reading() const override {
         const sim::Player* p = simulation_ ? simulation_->player() : nullptr;
-        const sim::EntityId held = !p                                   ? sim::kNoEntity
-                                   : p->feeding() != sim::kNoEntity     ? p->feeding()
-                                   : feed_animation_.zombie()           ? sim::kNoEntity
-                                                                        : feed_animation_.victim();
-        if (held == sim::kNoEntity) {
-            return std::nullopt;
-        }
-        const sim::Character* victim = simulation_->character(held);
+        const sim::Character* victim = p ? simulation_->character(p->feeding()) : nullptr;
         if (!victim) {
             return std::nullopt;
         }
-        return ui::Hud::FeedReading{victim->current("BloodPool"), victim->current("BloodPool_Max"), p->feed_interval()};
+        return ui::Hud::FeedReading{victim->current("BloodPool"), victim->current("BloodPool_Max"), p->feed_interval(),
+                                    p->feed_bitten()};
+    }
+    // (The original's m_GrapplePartner and m_GrappleRole.)
+    bool grappling() const override {
+        const sim::Player* p = simulation_ ? simulation_->player() : nullptr;
+        return p && (p->feeding() != sim::kNoEntity || p->grabbed_by() != sim::kNoEntity ||
+                     feed_animation_.active() || stealth_kill_.active());
     }
     // The frenzy's counter, as the FrenzyBar message sends it (10 to 0).
     int frenzy_count() const override { return simulation_ ? simulation_->frenzy().count() : 0; }
@@ -14462,7 +14485,9 @@ private:
     std::optional<std::pair<int, std::string>> carry_put_away_;
     std::string stealth_shot_; // The camera shot this kill plays (one of stealth_kill.txt's at random).
     bool fed_in_third_person_ = false;
-    float feed_started_ = 0, feed_yaw_ = 0; // When the embrace began, and the view's yaw then.
+    float feed_started_ = 0;              // When the embrace began.
+    std::optional<float> feed_bitten_at_; // When its teeth went in; empty: not yet.
+    float feed_yaw_ = 0;                  // The view's yaw then.
     bool feed_refused_ = false; // A feed tried while F is down was refused: not again before a new press.
     bool seduced_ = false;      // The embrace is the seductive one: the seduction camera.
     game::NpcWalk approach_walk_; // The way of the NPC walking up to talk.
@@ -16361,15 +16386,42 @@ int run(const Options& given, Display& kept, Run& state) {
                           << e.events << " events queued, " << e.dead << " dead\n";
             }
         };
-        // OpenBL's own save of the game being played.
+        // Why the game cannot be saved now (the player tells the engine each
+        // frame, vampire.dll 0x101755ee; docs/formats/openbl_saves.md#when-it-cannot-be-saved).
+        const auto save_refusal = [&]() {
+            const sim::World& w = session->world();
+            game::PlayerHeld held;
+            held.talking = session->dialogue() != nullptr;
+            held.grappling = scene && scene->grappling();
+            held.in_use = terminal || w.lockpicking() != sim::kNoEntity || w.planting() != sim::kNoEntity ||
+                          w.dancing() != sim::kNoEntity || w.sign_in_use() != sim::kNoEntity;
+            held.frenzying = w.frenzy().frenzying();
+            held.cutscene = w.cinematic_shot() || w.camera_override() || w.player_controller() != sim::kNoEntity;
+            held.window = inventory_open && inventory && (inventory->shopping() || inventory->looting());
+            held.dead = player_dead();
+            return game::save_refusal(held);
+        };
+        // (engine.dll's CanSaveGame.)
+        const auto can_save = [&] { return session && !save_refusal(); };
+        // OpenBL's own save of the game being played; refused, a line on the
+        // HUD says why (engine.dll 0x200957f0).
         auto write_save = [&](const std::filesystem::path& path, const std::string& title) {
+            if (const auto why = save_refusal()) {
+                std::cout << "not saved: " << why->type << '\n';
+                session->world().infobar(why->type, why->text);
+                return;
+            }
             std::error_code ec;
             std::filesystem::create_directories(path.parent_path(), ec);
             const std::string text = session->save_game({-camera.pitch, camera.yaw}, title);
             std::ofstream out(path, std::ios::binary);
             out << text;
             std::cout << (out ? "saved " : "could not save ") << path.string() << '\n';
-            hud->message(out ? "Game saved." : "Could not save the game.", hud_clock);
+            if (out) {
+                session->world().infobar("Game_Saved"); // (engine.dll 0x20098f55.)
+            } else {
+                hud->message("Could not save the game.\n", hud_clock);
+            }
         };
         // A pop-up of the wizard by name (its questions, or a warning).
         auto open_wizard = [&](const std::string& name) {
@@ -16704,7 +16756,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 std::cout << "Usage:  save <savename>\n";
                 return;
             }
-            if (!session || creating || menu_open || player_dead()) {
+            if (!session || creating || menu_open) {
                 std::cout << "Not playing a local game.\n";
                 return;
             }
@@ -17583,6 +17635,9 @@ int run(const Options& given, Display& kept, Run& state) {
             if (!talk_only && player_dead()) {
                 return waits("The game takes the changes once a save is loaded: the player is dead.");
             }
+            if (!talk_only && session && !can_save()) {
+                return waits("The game takes the changes once it can be saved: the player is busy.");
+            }
             // Tried first, beside those it plays: a mistake in them does not end the game.
             std::unique_ptr<vfs::GameFileSystem> fresh;
             try {
@@ -17948,6 +18003,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 }
                 main_menu->set_mode(!session        ? ui::MainMenu::Mode::Start
                                     : player_dead() ? ui::MainMenu::Mode::Dead
+                                    : !can_save()   ? ui::MainMenu::Mode::NoSave
                                                     : ui::MainMenu::Mode::InGame);
                 // A question over it all: OK does what it asked about.
                 const bool asking = confirm_dialog && confirm_dialog->is_open();
@@ -19820,20 +19876,23 @@ int run(const Options& given, Display& kept, Run& state) {
             }
             // Quick save and load (the original's F9 "save quick", F12 "load
             // quick"), as OpenBL's own saves in the user folder.
-            if (session && !creating && !menu_open && !session->dialogue() &&
+            // (In a conversation a save says why it is refused; a load waits: OpenBL's.)
+            if (session && !creating && !menu_open &&
                 (command_pressed(input, "save quick") || command_pressed(input, "load quick"))) {
                 const std::filesystem::path quick = user_saves / "quick.oblsave";
                 if (command_pressed(input, "save quick")) {
                     const auto it = ui_strings.tokens.find("GameUI_QuickSave");
                     write_save(quick, it != ui_strings.tokens.end() ? it->second : "Quick Save");
-                } else if (std::filesystem::exists(quick)) {
+                } else if (!session->dialogue() && std::filesystem::exists(quick)) {
                     load_game(quick);
                 }
             }
             // An autosave the map asked for (trigger_autosave; the engine's
             // "autosave" writes autosave.sav), as OpenBL's own save beside
             // the quick save. Played runs only: test runs leave the folder be.
-            if (session && session->world().take_autosave() && interactive) {
+            // Asked for while the game cannot be saved, it waits until it can
+            // (engine.dll 0x20099184, 0x20095420).
+            if (can_save() && session->world().take_autosave() && interactive) {
                 write_save(user_saves / "autosave.oblsave", "Autosave");
             }
             if (input.pressed(platform::Key::F8)) {
@@ -20298,10 +20357,13 @@ int run(const Options& given, Display& kept, Run& state) {
                     }
                     hud->draw_lines(&world, time);
                 } else if (hud_opacity <= 0.0f) {
-                    // Faded away by a conversation: the notices still show.
+                    // Faded away by a conversation: the message lines (the
+                    // original's hide for the credits and draw_hud alone,
+                    // client.dll 0x100f14d0) and the notices still show.
                     for (const sim::World::InfobarMessage& m : scene->take_infobars()) {
                         hud->infobar(m, time);
                     }
+                    hud->draw_lines(nullptr, time);
                     hud->draw_notices(time);
                 } else {
                     ui_renderer->set_opacity(hud_opacity);
@@ -20369,6 +20431,7 @@ int run(const Options& given, Display& kept, Run& state) {
                     const bool at_computer = terminal && terminal_font.has_value();
                     hud->draw(&world, conversation || at_computer ? sim::kNoEntity : target, time, !at_computer);
                     ui_renderer->set_opacity(1.0f);
+                    hud->draw_lines(&world, time);
                     hud->draw_notices(time);
                 }
                 if (sign_window) {

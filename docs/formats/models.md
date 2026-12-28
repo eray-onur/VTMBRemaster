@@ -301,7 +301,7 @@ Blend grids step evenly from the start to the end value. Andrei's `run` blends `
 | Id | Uses | Options | What |
 |---|---|---|---|
 | 2050–2053 | 567 | — | NPC footsteps: 2050 and 2051 normal, 2052 and 2053 heavy ([AUDIO.md](../AUDIO.md#footsteps); `game::NpcActions`) |
-| 4006, 4007 | 376 | — | a grapple's beats: 4006 calls the partner's feed/bite step (vtable `0x584`), 4007 its release (`0x57c`), while this side is the attacker (rats, feeding, seduction); OpenBL times the feeding's phases by the sequences' ends instead |
+| 4006, 4007 | 376 | — | a feed's beats, on the attacker's side: 4007 the teeth in (`FeedBegin`, its own vtable `0x57c`), 4006 the victim let go (`FeedInterrupt`, `0x584`); people, the seduction and rats ([scripting/feeding.md](../scripting/feeding.md#the-bite); `game::FeedAnimation`) |
 | 4050, 4051 | 80 | `Stealth_Kill` | a stealth kill's cinematic camera begins and ends ([scripting/stealth_kills.md](../scripting/stealth_kills.md)) |
 | 4100, 4102 | 61 | `models/items/Cigarette/Cigarette` | an ornament in the hand: a `prop_dynamic_ornament` of `<options>.mdl` (4102: `<options>_male.mdl` or `_female.mdl` by the character's sex) bone-merged onto it (cards, a walkie-talkie, a spray can, a bottle, a can, a cellphone, a cigarette, a wine glass); 4101 (4 uses) takes it away. `CharacterRenderer::set_ornament` |
 | 4150, 4151, 4154 | 14 | `cel_ring`, `Whistling`, `Cough` | a sound from the character: `sound/Interesting_places/<male|female>/<options>.wav` if there is one, else `Interesting_places/<options>.wav` (4152, 2 uses: a dynamic light with it, not built) |

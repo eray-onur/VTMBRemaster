@@ -13,6 +13,10 @@ namespace {
 
 constexpr float kDegrees = 57.29577951308232f;
 
+// The feeder's animation events (CBaseCombatCharacter::HandleAnimEvent,
+// 0x1032e330): the teeth in (FeedBegin), and let go (FeedInterrupt).
+constexpr std::int32_t kEventBite = 4007, kEventLetGo = 4006;
+
 float angle_diff(float a, float b) {
     float d = std::fmod(a - b, 360.0f);
     if (d > 180.0f) {
@@ -237,22 +241,30 @@ bool FeedAnimation::start(sim::World& world, NpcActions& actions, sim::Player& p
 }
 
 void FeedAnimation::release(std::string_view plain, bool dead, sim::World& world, NpcActions& actions, float time) {
-    // Drained, the victim falls where it is (the caller's ragdoll) and plays
-    // no release; alive, it stumbles off by its release's motion, or throws
-    // the player off when its back is to a wall (not a rat: it has no such
-    // sequence). A rat, drained at its one pulse within the grab, plays its
-    // side of the release all the same, held in the player's hand until the
-    // player lets it drop, and falls as it ends (OpenBL's: the original's
-    // dead rat was not read; dropped at once, it left the hand a second
-    // early).
+    // The victim stumbles off by its release's motion, or throws the player
+    // off when its back is to a wall (not a rat: it has no such sequence).
+    // One that is dry plays it too, until the event that lets go of it kills
+    // it (fire_events). Dead already (killed by someone else), it has fallen.
     phase_ = Phase::Release;
     const sim::Player* player = world.player();
     thrown_ = !dead && !rat_ && !seductive_ && player && sim::thrown_back(world, victim_, player->id()) &&
               find(player_model_, attacker("RELEASE_PC_FLYBACK")) &&
               find(victim_model_, victim_activity("RELEASE_PC_FLYBACK"));
-    begin(thrown_ ? "RELEASE_PC_FLYBACK" : plain, world, actions, time, false, !dead || rat_, true);
-    if (dead && !zombie_ && !rat_) {
-        drained_ = victim_;
+    begin(thrown_ ? "RELEASE_PC_FLYBACK" : plain, world, actions, time, false, !dead, true);
+}
+
+void FeedAnimation::fire_events(sim::World& world, float time) {
+    sim::Player* player = world.player();
+    if (!player || zombie_) {
+        return; // (A zombie's feed on the player drinks no blood: its own clock, sim::Player's.)
+    }
+    if (bite_at_ && time >= *bite_at_) {
+        bite_at_.reset();
+        player->bite(world);
+    }
+    if (let_go_at_ && time >= *let_go_at_) {
+        let_go_at_.reset();
+        player->stop_feeding(world); // (Dry, the victim dies here, and falls limp from the player's hands.)
     }
 }
 
@@ -292,6 +304,22 @@ void FeedAnimation::begin(std::string_view phase, sim::World& world, NpcActions&
     phase_length_ = mine ? mine->duration : 0.0f;
     body_ = {mine ? mine->label : std::string(), ++number_};
     body_found_ = mine;
+    bite_at_.reset();
+    let_go_at_.reset();
+    if (mine) {
+        for (const formats::MdlEvent& e : mine->file->sequences[mine->index].events) {
+            if (e.id == kEventBite && !bite_at_) {
+                bite_at_ = time + e.cycle * mine->duration;
+            } else if (e.id == kEventLetGo && !let_go_at_) {
+                let_go_at_ = time + e.cycle * mine->duration;
+            }
+        }
+    }
+    // A model whose sequences lack the events (OpenBL's: the shipped ones
+    // have them): the teeth are in once it drinks, and out as it lets go.
+    if (loop && !bite_at_) {
+        bite_at_ = time;
+    }
     if (!victim) {
         return;
     }
@@ -308,13 +336,26 @@ std::optional<FeedAnimation::Body> FeedAnimation::update(sim::World& world, NpcA
     if (!active()) {
         return std::nullopt;
     }
-    const bool done = time >= phase_start_ + phase_length_;
+    fire_events(world, time);
     const sim::Character* them = world.character(victim_);
     const bool dead = !them || sim::dead(*them);
-    const bool feeds = feeding && !dead;
-    if (!done) {
+    if (dead && phase_ != Phase::Release && !zombie_) {
+        // Killed in the player's arms by someone else: nothing left to hold.
+        release(seductive_ || rat_ || phase_ == Phase::Engage ? "RELEASE" : "FEED_RELEASE", true, world, actions, time);
         return body_;
     }
+    if (time < phase_start_ + phase_length_) {
+        return body_;
+    }
+    const bool feeds = feeding && !dead;
+    // CanFeed: some blood left.
+    const bool drinks = feeds && (zombie_ || them->current("BloodPool") > 0);
+    advance(world, actions, feeds, drinks, dead, time);
+    fire_events(world, time); // (The front bite's teeth are in at its start.)
+    return active() ? std::optional(body_) : std::nullopt;
+}
+
+void FeedAnimation::advance(sim::World& world, NpcActions& actions, bool feeds, bool drinks, bool dead, float time) {
     // vampire.dll's grapple update (0x101655b0): the next phase as a
     // sequence ends. The grab ends in the bite while the player feeds,
     // else a plain release; the bite and each round of the feed loop in
@@ -325,8 +366,9 @@ std::optional<FeedAnimation::Body> FeedAnimation::update(sim::World& world, NpcA
     // mesmerized stance with blood left in the victim (GetCurrent of its
     // stat 12, BloodPool), plain without.
     if (seductive_ && phase_ != Phase::Release) {
+        const sim::Character* them = world.character(victim_);
         const bool blood = !dead && them->current("BloodPool") > 0;
-        if (feeds && them->current("BloodPool") > 0) {
+        if (drinks) {
             if (phase_ == Phase::Loop) {
                 phase_start_ += phase_length_; // Another round of the loop.
             } else {
@@ -336,7 +378,7 @@ std::optional<FeedAnimation::Body> FeedAnimation::update(sim::World& world, NpcA
         } else {
             release(blood ? "RELEASE_TO_MEZ" : "RELEASE", dead, world, actions, time);
         }
-        return body_;
+        return;
     }
     switch (phase_) {
     case Phase::Engage:
@@ -352,7 +394,7 @@ std::optional<FeedAnimation::Body> FeedAnimation::update(sim::World& world, NpcA
         break;
     case Phase::Bite:
     case Phase::Loop:
-        if (feeds) {
+        if (drinks) {
             if (phase_ == Phase::Loop) {
                 phase_start_ += phase_length_; // Another round of the loop.
             } else {
@@ -367,15 +409,16 @@ std::optional<FeedAnimation::Body> FeedAnimation::update(sim::World& world, NpcA
         if (thrown_) {
             land(world);
         }
-        if (rat_ && dead) {
-            drained_ = victim_; // Out of the hand now.
+        if (sim::Player* player = world.player(); player && !zombie_ && player->feeding() == victim_) {
+            player->stop_feeding(world); // (No event let go of it.)
         }
         victim_ = sim::kNoEntity;
         phase_ = Phase::Engage;
         zombie_ = false;
-        return std::nullopt;
+        bite_at_.reset();
+        let_go_at_.reset();
+        break;
     }
-    return body_;
 }
 
 } // namespace openbl::game

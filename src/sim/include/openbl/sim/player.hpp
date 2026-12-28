@@ -381,28 +381,45 @@ public:
     // game keeps it (the scripts' HasWeaponEquipped reads it).
     const std::string& active_weapon() const { return active_weapon_; }
     void set_active_weapon(std::string item) { active_weapon_ = std::move(item); }
-    // FeedBegin (attempt_feed calls it): the pulses' clock, the sounds;
+    // A feed (docs/scripting/feeding.md#the-bite) in its four beats:
+    //  - begin_feeding: the victim taken hold of (StartGrappleAttack;
+    //    attempt_feed calls it), the hold's sounds, no blood yet;
+    //  - bite: the teeth in (FeedBegin, by the feeder's animation event
+    //    4007): the pulses' clock, the loops, the victim's OnFedUponBegin;
+    //  - stop_feeding: let go (FeedInterrupt: a key, a blow, or the release's
+    //    animation event 4006), the victim drained dying of it;
+    //  - end_feed: the embrace over (EndGrapple), what the blood costs.
     // `bonus` points of blood more with the first pulse. `seductive`: the
     // seductive embrace (sim::seductive_feed), which neither makes a noise
     // nor commits the pulses' acts.
     void begin_feeding(World& world, EntityId victim, int bonus = 0, bool seductive = false);
+    // Nothing if there is no hold, or the teeth are in already.
+    void bite(World& world);
+    // The feed under way has reached the bite.
+    bool feed_bitten() const { return feeding_ && feeding_->bitten; }
+    // The feed under way has no more to drink: its victim alive, its blood gone.
+    bool fed_dry(World& world) const;
     // The feed under way is the seductive embrace.
     bool feeding_seductively() const { return feeding_ && feeding_->seductive; }
     // The feed under way is on a rat (grapple type 6): no blow ends it
     // (struck_while_feeding), and OpenBL lets no key let go of it either.
     bool feeding_rat() const { return feeding_ && feeding_->rat; }
     // Seconds from one pulse of the feed under way to the next
-    // (m_flNextFeedDuration; the feeding bar drains a point over them); 0: none.
+    // (m_flNextFeedDuration; the feeding bar drains a point over them); 0:
+    // none, or not bitten yet.
     float feed_interval() const { return feeding_ ? feeding_->interval : 0.0f; }
-    // Let go (the feed key released), or the victim gone: the sounds' ends,
-    // and what the blood drunk costs (FeedEnd, 0x10169660;
-    // docs/scripting/feeding.md#after-the-feed): a Ventrue who drank a
+    // Let go, or the victim gone: the sounds' ends, the victim's daze, or its
+    // death if it is dry, its OnFedUponEnd. Before the bite, none of these.
+    void stop_feeding(World& world);
+    // The embrace over (its release played out; nothing while the player
+    // still feeds): what the blood drunk costs, if any was (FeedEnd,
+    // 0x10169660; docs/scripting/feeding.md#after-the-feed): a Ventrue who drank a
     // commoner's blood (no Is_Blueblood) of a Tramp is sick of it one time
     // in two (RandomInt(0, 100) < 50: Feed_Failed_Was_Lowborn), and bad blood
     // (Has_Badblood) sickens anyone else (Feed_Failed_BadBlood): the player
     // vomits the feed's blood. A rat drunk under Fx_Cannot_Rat_Feed says so
     // (Feed_Failed_Cannot_Rat_Feed).
-    void stop_feeding(World& world);
+    void end_feed(World& world);
     // The pulses due, and the vomiting's progress (the world calls it each
     // tick).
     void feed_tick(World& world);
@@ -587,11 +604,15 @@ private:
         bool rat = false;    // A rat: the Feed_On_Animal_ sounds.
         bool cannot_rat = false; // A rat under Fx_Cannot_Rat_Feed: its pulses give nothing.
         bool seductive = false;  // SeductiveFeed's embrace (StartGrappleAttack's type 2).
+        bool bitten = false;     // The teeth are in (FeedBegin): the pulses run.
+        // A commoner to a Ventrue; a Tramp; Has_Badblood (end_feed).
+        bool commoner = false, tramp = false, bad_blood = false;
         int drunk = 0;       // The points gained (m_iFedBlood, +0x14a0): what vomiting costs.
         int victim_full = 1; // The victim's blood when full.
         SoundId heartbeat = 0, loop = 0, victim_loop = 0;
     };
     std::optional<Feeding> feeding_;
+    std::optional<Feeding> fed_; // The feed let go of, until the embrace is over (end_feed).
     struct Grab {
         EntityId zombie = kNoEntity;
         bool held = true;

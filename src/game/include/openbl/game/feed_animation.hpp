@@ -16,6 +16,11 @@
 // player's feet follow where the body landed. A rat (grapple type 6) plays
 // ACT_RAT_FEED_ENGAGE, _LOOP and _RELEASE instead, with no bite.
 //
+// The drinking keeps to the player's sequences' events, as the original's
+// does (docs/scripting/feeding.md#the-bite): 4007 puts the teeth in
+// (sim::Player::bite), 4006 lets go (stop_feeding), a victim drained dying
+// there, partway through its release.
+//
 // A zombie's grab (docs/scripting/zombies.md#the-grab) is the same grapple,
 // type 8, the player still its "attacker" (BeFedOnByZombie, 0x10168700):
 // ACT_ZOMBIE_FEEDING_<phase>..., the phases as the feed's with "the player
@@ -88,16 +93,15 @@ public:
     bool start_zombie(sim::World& world, NpcActions& actions, sim::Player& player, const std::string& player_model,
                       sim::EntityId zombie, float time);
     // Each frame (`feeding`: the player still feeds): what the player's body
-    // plays now; empty once the release is over.
+    // plays now; empty once the release is over. The player's bite and the
+    // feed's end come of it (above); what the blood costs is left to the
+    // caller, once it is over (sim::Player::end_feed).
     struct Body {
         std::string sequence;
         std::uint32_t restart = 0;
     };
     std::optional<Body> update(sim::World& world, NpcActions& actions, bool feeding, float time);
     bool active() const { return victim_ != sim::kNoEntity; }
-    // A victim drained to death, once (for the caller to let it fall limp:
-    // it plays no release of its own); kNoEntity otherwise.
-    sim::EntityId take_drained() { return std::exchange(drained_, sim::kNoEntity); }
     sim::EntityId victim() const { return victim_; }
     // The player's facing while it lasts.
     float yaw() const { return yaw_; }
@@ -128,6 +132,11 @@ private:
     // `plain`: the release when the victim keeps its feet (RELEASE,
     // FEED_RELEASE); thrown back, RELEASE_PC_FLYBACK.
     void release(std::string_view plain, bool dead, sim::World& world, NpcActions& actions, float time);
+    // The next phase, the sequence playing being over. `drinks`: feeding on,
+    // the victim with blood left.
+    void advance(sim::World& world, NpcActions& actions, bool feeds, bool drinks, bool dead, float time);
+    // The teeth in, or let go, if their time has come.
+    void fire_events(sim::World& world, float time);
     // The fly-back over: the player stands where its body landed (the
     // sequence's last Bip01 offset from its first, turned to the facing),
     // if nothing is in the way.
@@ -135,7 +144,6 @@ private:
 
     NpcActions& models_;
     sim::EntityId victim_ = sim::kNoEntity;
-    sim::EntityId drained_ = sim::kNoEntity;
     std::string player_model_, victim_model_;
     std::string prefix_ = "FEEDING";                 // RAT_FEED for a rat, SEDUCTIVE for the seduction.
     std::string attacker_size_, victim_size_, side_; // TALLVICTIM, TALLATTACKER, BACK.
@@ -144,6 +152,7 @@ private:
     bool partner_male_ = true, player_male_ = true;
     enum class Phase { Engage, Bite, Loop, Release } phase_ = Phase::Engage;
     float phase_start_ = 0, phase_length_ = 0;
+    std::optional<float> bite_at_, let_go_at_; // When this sequence's events come; empty: none, or past.
     Body body_;
     std::optional<Found> body_found_; // The attacker's sequence playing.
     std::uint32_t number_ = 0x40000000u;

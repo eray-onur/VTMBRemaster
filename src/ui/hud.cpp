@@ -1189,8 +1189,13 @@ void Hud::set_feed(const std::optional<FeedReading>& feed, double now) {
     feed_interval_ = feed ? feed->interval : 0.0f;
     if (!feed) {
         feed_sent_ = -1; // (The next feed's first reading is sent whatever it is.)
+        feed_bitten_ = false;
         return;
     }
+    if (feed->bitten && !feed_bitten_) {
+        feed_sent_ = -1; // Sent anew at the bite (FeedBegin).
+    }
+    feed_bitten_ = feed->bitten;
     const int blood = std::max(feed->blood, 0);
     if (blood == feed_sent_) {
         return;
@@ -1270,7 +1275,6 @@ void Hud::draw(const sim::World* world, sim::EntityId use_target, double now, bo
         draw_item_menu(*world);
     }
     draw_boss_bars(now);
-    draw_messages(world, now);
 }
 
 void Hud::draw_notices(double now) {

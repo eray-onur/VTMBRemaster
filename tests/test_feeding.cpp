@@ -10,6 +10,7 @@
 #include "openbl/sim/feeding.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
+#include "openbl/sim/reactions.hpp"
 #include "openbl/sim/triggers.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -62,8 +63,17 @@ TEST_CASE("Feeding integration: a citizen drained, pulses as vampire.dll times t
     MESSAGE(w.entity(victim)->value("model") << ", " << w.entity(victim)->value("stattemplate") << ": blood " << blood);
     REQUIRE(blood > 0);
     CHECK(player.feeding() == victim);
+    // Held only: nothing is drunk until the teeth are in.
+    CHECK_FALSE(player.feed_bitten());
+    CHECK(player.feed_interval() == 0.0f);
+    w.advance(5.0);
+    CHECK(them.current("BloodPool") == blood);
+    CHECK(me.current("BloodPool") == 1);
+    player.bite(w);
+    CHECK(player.feed_bitten());
     // The first pulse after (blood + 1) x 0.15 + 0.3 s.
     const double first = (blood + 1) * 0.15 + 0.3;
+    CHECK(player.feed_interval() == doctest::Approx(first));
     w.advance(first - 0.05);
     CHECK(them.current("BloodPool") == blood);
     w.advance(0.1);
@@ -72,13 +82,18 @@ TEST_CASE("Feeding integration: a citizen drained, pulses as vampire.dll times t
     CHECK(me.current("Health") == 30); // Healed by a point's 10.
     // Its health falls with its blood.
     CHECK(them.current("Health") >= them.current("Max_Health") / blood);
-    // Fed on until dry: dead, the feeding over.
-    for (int i = 0; i < 200 && player.feeding() != sim::kNoEntity; ++i) {
+    // Fed on until dry: held on to, alive, no more drunk; dead as it is let go.
+    for (int i = 0; i < 200 && !player.fed_dry(w); ++i) {
         w.advance(0.1);
     }
+    CHECK(player.fed_dry(w));
+    w.advance(1.0);
+    CHECK(player.feeding() == victim);
+    CHECK_FALSE(sim::dead(them));
+    CHECK(them.current("BloodPool") == 0);
+    player.stop_feeding(w);
     CHECK(player.feeding() == sim::kNoEntity);
     CHECK(sim::dead(them));
-    CHECK(them.current("BloodPool") == 0);
     CHECK(me.current("BloodPool") == std::min(1 + blood, 15)); // Up to the pool's Max, 15.
     // A dead one is no victim.
     CHECK(sim::attempt_feed(w, player, victim, false, rng) == sim::FeedAttempt::NotFeedable);
@@ -87,6 +102,7 @@ TEST_CASE("Feeding integration: a citizen drained, pulses as vampire.dll times t
     me.set("BloodPool", 15);
     const sim::EntityId second = first_victim(victim);
     REQUIRE(second != sim::kNoEntity);
+    player.bite(w);
     for (int i = 0; i < 30 && w.character(second)->current("BloodPool") == blood; ++i) {
         w.advance(0.1);
     }
@@ -121,11 +137,17 @@ TEST_CASE("Feeding integration: the embrace from behind, its phases and release"
     CHECK(feed.yaw() == doctest::Approx(0.0f).epsilon(0.01));
     CHECK(std::abs(player.feet()[0] - w.entity(victim)->position()[0]) < 1.0f);
     CHECK(w.entity(victim)->yaw() == doctest::Approx(0.0f).epsilon(0.01));
-    // Engage, bite, the feed loop: from behind, a man on a man.
+    // Engage, bite, the feed loop: from behind, a man on a man. The teeth
+    // are in near the bite's end (event 4007), a second after the hold.
     std::vector<std::string> phases;
+    float bitten = -1;
     for (float t = 0.0f; t < 3.0f; t += 0.05f) {
         const auto b = feed.update(w, actions, true, t);
         REQUIRE(b);
+        if (player.feed_bitten() && bitten < 0) {
+            bitten = t;
+            CHECK(b->sequence == "feeding_attacker_tallvictim_back_bite");
+        }
         if (phases.empty() || phases.back() != b->sequence) {
             phases.push_back(b->sequence);
         }
@@ -134,6 +156,9 @@ TEST_CASE("Feeding integration: the embrace from behind, its phases and release"
     CHECK(phases[0] == "feeding_attacker_tallvictim_back_engage");
     CHECK(phases[1] == "feeding_attacker_tallvictim_back_bite");
     CHECK(phases[2] == "feeding_attacker_tallvictim_back_feed_loop");
+    MESSAGE("from behind, bitten at " << bitten << " s");
+    CHECK(bitten > 0.9f);
+    CHECK(bitten < 1.2f);
     // Let go: the loop's round ends first (61 frames at 30 fps), then the
     // feed release, then it is over, the victim alive.
     player.stop_feeding(w);
@@ -150,7 +175,6 @@ TEST_CASE("Feeding integration: the embrace from behind, its phases and release"
     CHECK(released > 3.0f);
     CHECK(released < 3.0f + 61.0f / 30.0f + 0.1f);
     CHECK_FALSE(feed.active());
-    CHECK(feed.take_drained() == sim::kNoEntity);
     CHECK_FALSE(sim::dead(*w.character(victim)));
 }
 
@@ -177,34 +201,44 @@ TEST_CASE("Seduction integration: SeductiveFeed's embrace, face to face, no acts
     REQUIRE(player.feeding() == victim);
     CHECK(player.feeding_seductively());
     CHECK(sim::seductive_feed(w, player, victim) == sim::FeedAttempt::NotFeedable);
-    // Its pulses give blood and commit no acts.
-    const int blood = w.character(victim)->current("BloodPool");
-    for (int i = 0; i < 30 && w.character(victim)->current("BloodPool") == blood; ++i) {
-        w.advance(0.1);
-    }
-    CHECK(w.character(victim)->current("BloodPool") == blood - 1);
-    CHECK(player.character()->current("BloodPool") == 2);
-    CHECK(w.acts().criminal_count == criminal);
-    CHECK(w.acts().supernatural_count == supernatural);
     // The embrace (ACT_SEDUCTIVE_...): face to face, the models having no
-    // other side; the grab, then the loop while the player feeds.
+    // other side; the grab, then the loop while the player feeds. The teeth
+    // are in at the grab's event 4007 (0.95 of its 166 frames), 5.2 s in: no
+    // blood before that, and none in the first pulse's time after it.
+    const int blood = w.character(victim)->current("BloodPool");
     game::NpcActions actions(gfs);
     game::FeedAnimation feed(actions);
     const std::string body = game::player_body_model(*w.rules(), *player.character());
     REQUIRE(feed.start(w, actions, player, body, victim, 0.0f, true));
     CHECK(feed.seductive());
     std::vector<std::string> phases;
-    float t = 0.0f;
-    for (; t < 8.0f; t += 0.05f) {
-        const auto b = feed.update(w, actions, true, t);
+    float t = 0.0f, bitten = -1, drank = -1;
+    for (; t < 9.0f; t += 0.05f) {
+        w.advance(0.05);
+        const auto b = feed.update(w, actions, player.feeding() != sim::kNoEntity, t);
         REQUIRE(b);
         if (phases.empty() || phases.back() != b->sequence) {
             phases.push_back(b->sequence);
         }
+        if (player.feed_bitten() && bitten < 0) {
+            bitten = t;
+            CHECK(b->sequence == "seductive_attacker_tallvictim_front_engage");
+        }
+        if (w.character(victim)->current("BloodPool") < blood && drank < 0) {
+            drank = t;
+        }
     }
+    MESSAGE("bitten at " << bitten << " s, the first blood at " << drank << " s");
+    CHECK(bitten > 5.1f);
+    CHECK(bitten < 5.4f);
+    CHECK(drank == doctest::Approx(bitten + static_cast<float>(blood + 1) * 0.15f + 0.3f).epsilon(0.03));
     REQUIRE(phases.size() == 2);
     CHECK(phases[0] == "seductive_attacker_tallvictim_front_engage");
     CHECK(phases[1] == "seductive_attacker_tallvictim_front_feed_loop");
+    // Its pulses give blood and commit no acts.
+    CHECK(player.character()->current("BloodPool") > 1);
+    CHECK(w.acts().criminal_count == criminal);
+    CHECK(w.acts().supernatural_count == supernatural);
     // Let go with blood left in the victim: the loop's round, then the
     // release to the mesmerized stance (release_standing); it lives.
     player.stop_feeding(w);
@@ -217,7 +251,6 @@ TEST_CASE("Seduction integration: SeductiveFeed's embrace, face to face, no acts
     }
     CHECK(released == "seductive_attacker_tallvictim_front_release_standing");
     CHECK_FALSE(feed.active());
-    CHECK(feed.take_drained() == sim::kNoEntity);
     CHECK_FALSE(sim::dead(*w.character(victim)));
 }
 
@@ -328,16 +361,25 @@ TEST_CASE("Feeding integration: the one let go of stands dazed for half a minute
     npc.set_value("player_reaction", "D_HT 5");
     REQUIRE(combat.hates_player(w, victim));
     REQUIRE(sim::attempt_feed(w, player, victim, false, rng) == sim::FeedAttempt::Fed);
+    player.bite(w);
     player.stop_feeding(w);
     step(t += 1.0f);
     CHECK_FALSE(victims.held(victim));
     npc.set_value("player_reaction", "D_NU 0");
 
+    // Let go before the teeth are in, it has nothing to be dazed by.
+    REQUIRE(sim::attempt_feed(w, player, victim, false, rng) == sim::FeedAttempt::Fed);
+    player.stop_feeding(w);
+    step(t += 1.0f);
+    CHECK_FALSE(victims.held(victim));
+
     // Drained to death, there is no one to daze.
     REQUIRE(sim::attempt_feed(w, player, victim, false, rng) == sim::FeedAttempt::Fed);
-    for (int i = 0; i < 400 && player.feeding() != sim::kNoEntity; ++i) {
+    player.bite(w);
+    for (int i = 0; i < 400 && !player.fed_dry(w); ++i) {
         w.advance(0.1);
     }
+    player.stop_feeding(w);
     CHECK(sim::dead(them));
     CHECK(w.take_let_go().empty());
 }
@@ -539,6 +581,9 @@ TEST_CASE("Feeding integration: rats in the cone, one pulse each; the Nosferatu'
     REQUIRE(w.character(rat));
     CHECK(w.character(rat)->current("BloodPool") == 1);
     CHECK(sim::rat_victim(w, rat));
+    // An animal is no innocent, in a hub either: its death costs no Humanity.
+    CHECK_FALSE(sim::innocent(w, rat));
+    const int humanity = me.current("Humanity");
     // Looked at: taken; looked away from (outside the 90 degree arc): not.
     CHECK(sim::find_feed_victim(w, player, 0.0f, 180.0f) == rat);
     CHECK(sim::find_feed_victim(w, player, 0.0f, 150.0f) == rat);
@@ -547,19 +592,25 @@ TEST_CASE("Feeding integration: rats in the cone, one pulse each; the Nosferatu'
     // is dead.
     me.set("BloodPool", 1);
     REQUIRE(sim::attempt_feed(w, player, rat, false, rng) == sim::FeedAttempt::Fed);
+    player.bite(w);
     w.advance(0.55);
     CHECK(me.current("BloodPool") == 1);
     w.advance(0.1);
     CHECK(me.current("BloodPool") == 2);
+    CHECK(player.fed_dry(w));
+    player.stop_feeding(w);
     CHECK(sim::dead(*w.character(rat)));
+    CHECK(me.current("Humanity") == humanity);
     CHECK(player.feeding() == sim::kNoEntity);
     // A Nosferatu: three points from one.
     me.add_effect("Clan (Nosferatu)");
     const sim::EntityId second = make_rat(w, player, 180.0f, 50.0f);
     me.set("BloodPool", 1);
     REQUIRE(sim::attempt_feed(w, player, second, false, rng) == sim::FeedAttempt::Fed);
+    player.bite(w);
     w.advance(0.7);
     CHECK(me.current("BloodPool") == 4);
+    player.stop_feeding(w);
     CHECK(sim::dead(*w.character(second)));
     me.remove_effect("Clan (Nosferatu)");
     // Fx_Cannot_Rat_Feed (the Ventrue's clan effect): the rat is taken, its
@@ -569,10 +620,14 @@ TEST_CASE("Feeding integration: rats in the cone, one pulse each; the Nosferatu'
     me.set("BloodPool", 1);
     w.take_infobars();
     REQUIRE(sim::attempt_feed(w, player, third, false, rng) == sim::FeedAttempt::Fed);
+    player.bite(w);
     w.advance(0.7);
     CHECK(me.current("BloodPool") == 1);
+    player.stop_feeding(w);
     CHECK(sim::dead(*w.character(third)));
     CHECK(player.feeding() == sim::kNoEntity);
+    CHECK(w.take_infobars().empty()); // Not before the embrace is over.
+    player.end_feed(w);
     const auto bars = w.take_infobars();
     CHECK(std::any_of(bars.begin(), bars.end(),
                       [](const sim::World::InfobarMessage& m) { return formats::iequals(m.type, "Feed_Failed_Cannot_Rat_Feed"); }));
@@ -586,33 +641,55 @@ TEST_CASE("Feeding integration: rats in the cone, one pulse each; the Nosferatu'
     game::FeedAnimation feed(actions);
     REQUIRE(feed.start(w, actions, player, game::player_body_model(*w.rules(), me), fourth, 0.0f));
     CHECK(feed.rat());
+    // The teeth in late in the grab (event 4007, 0.82 of 34 frames), its one
+    // point drunk in the loop, whose round is played out; then the release,
+    // where the rat dies at the event that lets go of it (4006, 0.63 of 58).
+    const sim::Character& small = *w.character(fourth);
     std::vector<std::string> phases;
-    for (float t = 0.0f; t < 2.0f; t += 0.05f) {
-        const auto b = feed.update(w, actions, true, t);
-        REQUIRE(b);
-        if (phases.empty() || phases.back() != b->sequence) {
-            phases.push_back(b->sequence);
-        }
-    }
-    player.stop_feeding(w);
-    for (float t = 2.0f; t < 8.0f; t += 0.05f) {
-        const auto b = feed.update(w, actions, false, t);
+    std::vector<float> began;
+    float t = 0.0f, bitten = -1, drank = -1, died = -1;
+    std::string bitten_in, drank_in, died_in;
+    for (; t < 8.0f; t += 0.05f) {
+        w.advance(0.05);
+        const auto b = feed.update(w, actions, player.feeding() != sim::kNoEntity, t);
         if (!b) {
             break;
         }
-        if (phases.back() != b->sequence) {
+        if (phases.empty() || phases.back() != b->sequence) {
             phases.push_back(b->sequence);
+            began.push_back(t);
+        }
+        if (player.feed_bitten() && bitten < 0) {
+            bitten = t;
+            bitten_in = b->sequence;
+        }
+        if (me.current("BloodPool") == 2 && drank < 0) {
+            drank = t;
+            drank_in = b->sequence;
+        }
+        if (sim::dead(small) && died < 0) {
+            died = t;
+            died_in = b->sequence;
         }
     }
+    MESSAGE("a rat bitten at " << bitten << " s, drunk at " << drank << " s, dead at " << died << " s, over at " << t << " s");
     REQUIRE(phases.size() == 3);
     CHECK(phases[0].starts_with("rat_feed_attacker_"));
     CHECK(phases[0].ends_with("_engage"));
     CHECK(phases[1].ends_with("_loop"));
     CHECK(phases[2].ends_with("_release"));
+    CHECK(bitten_in == phases[0]);
+    CHECK(bitten == doctest::Approx(0.93f).epsilon(0.1));
+    CHECK(drank_in == phases[1]);
+    CHECK(drank == doctest::Approx(bitten + 0.6f).epsilon(0.05));
+    CHECK(began[2] - began[1] > 1.5f); // A whole round of the loop.
+    CHECK(died_in == phases[2]);
+    CHECK(died - began[2] == doctest::Approx(0.632f * 58.0f / 30.0f).epsilon(0.08));
     CHECK_FALSE(feed.active());
+    CHECK(player.feeding() == sim::kNoEntity);
 }
 
-TEST_CASE("Feeding integration: a blow ends a feed or the seduction, not a rat's; a drained rat stays in hand") {
+TEST_CASE("Feeding integration: a blow ends a feed or the seduction, not a rat's; the drained die in the release") {
     auto game = test::game_dir();
     if (!game) {
         MESSAGE("OPENBL_GAME_DIR not set; skipping");
@@ -656,32 +733,51 @@ TEST_CASE("Feeding integration: a blow ends a feed or the seduction, not a rat's
     REQUIRE(feed.start(w, actions, player, game::player_body_model(*w.rules(), me), rat, 0.0f));
     player.hurt(w, 3.0f, 0, sim::kNoEntity);
     CHECK(player.feeding() == rat);
-    // Drained at its pulse, 0.6 s in, within the grab: it plays its side of
-    // the release in the player's hand, and is let fall only as that ends.
-    std::string release;
-    bool dropped_early = false;
-    sim::EntityId drained = sim::kNoEntity;
+    // Drained, a victim plays its side of the release in the player's hands
+    // and dies partway through, at the event that lets go of it: a rat, then
+    // a man.
     float t = 0.0f;
-    for (; t < 6.0f; t += 0.05f) {
-        w.advance(0.05);
-        const auto b = feed.update(w, actions, player.feeding() != sim::kNoEntity, t);
-        drained = feed.take_drained();
-        if (!b) {
-            break;
+    const auto drain = [&](sim::EntityId id) {
+        std::string release;
+        float released = -1, died = -1;
+        for (const float until = t + 40.0f; t < until; t += 0.05f) {
+            w.advance(0.05);
+            const auto b = feed.update(w, actions, player.feeding() != sim::kNoEntity, t);
+            if (!b) {
+                break;
+            }
+            const bool dead = sim::dead(*w.character(id));
+            if (b->sequence.ends_with("_release") && release.empty()) {
+                CHECK_FALSE(dead);
+                CHECK(w.character(id)->current("BloodPool") == 0);
+                const auto* playing = actions.playing(id);
+                REQUIRE(playing);
+                release = playing->sequence;
+                released = t;
+            }
+            if (dead && died < 0) {
+                died = t;
+            }
         }
-        dropped_early = dropped_early || drained != sim::kNoEntity;
-        if (b->sequence.ends_with("_release") && release.empty()) {
-            const auto* playing = actions.playing(rat);
-            REQUIRE(playing);
-            release = playing->sequence;
-        }
-    }
-    CHECK(sim::dead(*w.character(rat)));
-    CHECK_FALSE(dropped_early);
-    CHECK(drained == rat);
-    MESSAGE("the rat's release: " << release << ", over at " << t << " s");
-    CHECK(release.find("victim") != std::string::npos);
-    CHECK(release.ends_with("_release"));
+        MESSAGE(release << ": dead " << died - released << " s into it");
+        CHECK(sim::dead(*w.character(id)));
+        CHECK(release.find("victim") != std::string::npos);
+        CHECK(release.ends_with("_release"));
+        CHECK(released > 0);
+        CHECK(died > released + 0.4f);
+        CHECK(died < t - 0.4f);
+        CHECK_FALSE(feed.active());
+        CHECK(player.feeding() == sim::kNoEntity);
+    };
+    drain(rat);
+    w.take_deaths();
+    player.teleport(w, {-953.0f, -2267.35f, -106.0f});
+    w.character(victim)->set("BloodPool", 2);
+    REQUIRE(sim::attempt_feed(w, player, victim, false, rng) == sim::FeedAttempt::Fed);
+    REQUIRE(feed.start(w, actions, player, game::player_body_model(*w.rules(), me), victim, t));
+    drain(victim);
+    const auto deaths = w.take_deaths();
+    CHECK(std::find(deaths.begin(), deaths.end(), victim) != deaths.end()); // For the ragdoll.
 }
 
 TEST_CASE("Feeding integration: bad blood is drunk, then vomited; a Ventrue drinks a commoner") {
@@ -718,11 +814,15 @@ TEST_CASE("Feeding integration: bad blood is drunk, then vomited; a Ventrue drin
     me.set("BloodPool", 5);
     w.take_infobars();
     REQUIRE(sim::attempt_feed(w, player, zombie, false, rng) == sim::FeedAttempt::Fed);
+    player.bite(w);
     for (int i = 0; i < 200 && me.current("BloodPool") < 8 && player.feeding() != sim::kNoEntity; ++i) {
         w.advance(0.05);
     }
     REQUIRE(me.current("BloodPool") == 8);
     player.stop_feeding(w);
+    CHECK_FALSE(player.vomiting()); // Not before the embrace is over.
+    CHECK(w.take_infobars().empty());
+    player.end_feed(w);
     // As it ends: Feed_Failed_BadBlood, and the three points vomited, two a
     // loop of vomit_idle after vomit_into, one loop more, then vomit_getout.
     const auto bars = w.take_infobars();
@@ -751,10 +851,12 @@ TEST_CASE("Feeding integration: bad blood is drunk, then vomited; a Ventrue drin
     me.set("BloodPool", 5);
     w.take_infobars();
     REQUIRE(sim::attempt_feed(w, player, citizen, false, rng) == sim::FeedAttempt::Fed);
+    player.bite(w);
     for (int i = 0; i < 200 && me.current("BloodPool") < 7; ++i) {
         w.advance(0.05);
     }
     player.stop_feeding(w);
+    player.end_feed(w);
     CHECK(me.current("BloodPool") == 7);
     CHECK(w.take_infobars().empty());
     CHECK_FALSE(player.vomiting());
@@ -946,6 +1048,7 @@ TEST_CASE("Feeding integration: the victim's OnFedUponBegin and OnFedUponEnd (th
     CHECK(session.scripts().eval("G.Tutorial_Blueblood") == "0");
     player.begin_feeding(w, victim, 0, false);
     REQUIRE(player.feeding() == victim);
+    player.bite(w);
     w.advance(0.1);
     CHECK(session.scripts().eval("G.Tutorial_Blueblood") == "0");
     player.stop_feeding(w);

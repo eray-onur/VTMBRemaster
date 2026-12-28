@@ -57,4 +57,24 @@ Before 2026-12-25 the entities created while playing were created again only if 
 
 Not saved yet: the level scripts' own module variables (the shipped scripts keep their state in `G`), the random numbers' state (a random `logic_timer` draws new waits after loading), anything that only exists while a conversation, barter or menu is open.
 
+## When it cannot be saved
+
+Some of what the player is in, a save does not keep: a grapple, a conversation, a window. The original does not save during those (none of its grapple's fields is in `vampire.dll`'s save tables), and since 2026-12-28 neither does OpenBL. Each frame the player answers why the game cannot be saved now (`0x10174f80`) and the engine is told (`0x101755ee`; kept by its save object, `engine.dll` `0x20095420`). In the order it asks:
+
+| Reason | The player | In OpenBL | The line (`infobartypes.txt`, `Infobar_Strings`) |
+|---|---|---|---|
+| 2 | talks with someone (`+0xfe8`) | a conversation | "Cannot Save in Dialog" (`NoSave_Dialog`, 66) |
+| 3 | is in a grapple (`m_GrappleRole`, `m_GrapplePartner`) | a feed, from the hold until its release has played out; a stealth kill; a zombie's grab | "Cannot Save while Grappling" (`NoSave_Grappling`, 67) |
+| 4 | uses something (`+0x1040`) | a lock being picked, a computer or keypad, a sign being read, a bomb being planted, a dance | "Cannot Save while using" (`NoSave_Using`, 68) |
+| 7 | is driven by a controller of class 3 (`0x10175180`) | a frenzy | "Cannot save while frenzying" (`NoSave_Cutscene`, 70) |
+| 6 | has the view given to a camera (`+0x19c0`, `+0x19cc`, `0x1017cf90`), or is driven by any other controller (`+0x1db0`) | a `camera_track`, a `camera_cinematic`, a scene of the player's puppet (`npc_VPlayerController`, [scripted_sequences.md](../scripting/scripted_sequences.md#the-players-puppet)) | "Cannot save while in cutscene" (`NoSave_Cutscene`, 71) |
+| 1 | is in a barter or loot window (`+0x1eb8`), or changes level (the game rules' `+0x4ac`) | a shop, a loot window | "Cannot save game at this time" (`Cannot_Save_Game`, 55) |
+| 5 | is dead | dead | "Cannot save while dead (only undead)" (`NoSave_Dead`, 69) |
+
+What can be in use is what answers the player's use with a begin of its own (its virtual `0x80`): the locks, `CBaseTerminal` and the keypad, `CPropSign`, `CGameSign`, `CTriggerBombSite`, `CTriggerElectricBugaloo`, and a `CFuncMonitor`. *Fixed:* the shipped lines of the frenzy and the cutscene are the wrong way round ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)). Not counted by OpenBL: the change into or out of the war form, whose double (`npc_VWolfMorph`) is a controller in the original; a save has the form without the change.
+
+While there is a reason, `save` (F9's too) writes nothing and shows its line at the top left (`0x200957f0`), in a conversation too; in a shop or loot window, which covers it, once the window is closed; and the menu has no Save Game ([UI.md](../UI.md#main-menu)). A save that is written shows `Game_Saved`, "Game Saved" (`0x20098f55`); until 2026-12-28 OpenBL's own line for it never showed. The original's "Game Saving..." before it is not shown: OpenBL's is written at once. An autosave asked for meanwhile waits, and is written once there is none (`0x20099184`, `0x20095420`).
+
+Code: `game::save_refusal` in `openbl/game/saves.hpp`, asked by the program's `write_save` and `can_save`. The mod editor's changes, which are taken through a save, wait too. *OpenBL's:* the quick load key does nothing in a conversation. Read in both DLLs, not seen running. Test: "Saves: why the game cannot be saved" in `tests/test_session.cpp`.
+
 The save menu ([UI.md](../UI.md#save-game)) writes `Vampire-NNN.oblsave` files, and the load menu lists them with the original's saves. A save also keeps the game's play time (`play_time`, seconds), which the lists show. The program writes `save/quick.oblsave` in OpenBL's user folder (`%APPDATA%/OpenBL/OpenBL` on Windows; `--user-dir` changes it) on **F9** and loads it on **F12**, the original's quick save and quick load keys (`cfg/default.cfg`); `--load` takes either kind of save, and `--save PATH` writes one when a `--screenshot` run ends.

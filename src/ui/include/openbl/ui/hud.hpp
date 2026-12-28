@@ -41,8 +41,9 @@ public:
     // The centred notice ("Quest Log Updated"), which shows whether or not
     // a conversation has faded the rest away.
     void draw_notices(double now);
-    // The message lines at the top left alone: they show while a cutscene's
-    // camera has hidden the rest.
+    // The message lines at the top left, which draw() leaves out: they show
+    // while a cutscene's camera has hidden the rest, and through a
+    // conversation. With no world, without the status line of the powers on.
     void draw_lines(const sim::World* world, double now);
 
     // The weapon menus (F1 melee, F2 ranged, F3 clothes; docs/UI.md#weapon-menus):
@@ -105,6 +106,7 @@ public:
     struct FeedReading {
         int blood = 0, full = 0;
         float interval = 0;
+        bool bitten = false; // The teeth are in: it drains from here on.
     };
     void set_feed(const std::optional<FeedReading>& feed, double now);
     // In a zombie's grapple (docs/scripting/zombies.md#the-grab): the hold's
@@ -235,6 +237,7 @@ private:
     int feed_sent_ = -1, feed_fill_ = 0, feed_full_ = 15;
     double feed_at_ = 0, feed_until_ = -1;
     float feed_interval_ = 0;
+    bool feed_bitten_ = false;
     float feed_alpha_ = 0;     // Faded in and out (the original's 5 a paint).
     double feed_clock_ = -1;   // The last paint's time, for the fade.
     void draw_feed_bar(double now);

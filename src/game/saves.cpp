@@ -14,6 +14,35 @@
 
 namespace openbl::game {
 
+std::optional<SaveRefusal> save_refusal(const PlayerHeld& held) {
+    // The engine shows the infobar message of the reason it was given
+    // (engine.dll 0x200957f0): its number is also its line's. Fixed: the
+    // shipped lines of the two NoSave_Cutscene types are the wrong way round
+    // (70, a cutscene's, is "... while frenzying"), docs/ORIGINAL_ISSUES.md.
+    if (held.talking) {
+        return SaveRefusal{"NoSave_Dialog", 66};
+    }
+    if (held.grappling) {
+        return SaveRefusal{"NoSave_Grappling", 67};
+    }
+    if (held.in_use) {
+        return SaveRefusal{"NoSave_Using", 68};
+    }
+    if (held.frenzying) {
+        return SaveRefusal{"NoSave_Cutscene", 70};
+    }
+    if (held.cutscene) {
+        return SaveRefusal{"NoSave_Cutscene", 71};
+    }
+    if (held.window) {
+        return SaveRefusal{"Cannot_Save_Game", 55};
+    }
+    if (held.dead) {
+        return SaveRefusal{"NoSave_Dead", 69};
+    }
+    return std::nullopt;
+}
+
 namespace {
 
 std::string lower(std::string s) {

@@ -852,6 +852,47 @@ TEST_CASE("Saves as the load menu lists them") {
     }
 }
 
+TEST_CASE("Saves: why the game cannot be saved, in the original's order") {
+    CHECK_FALSE(game::save_refusal({}));
+    // vampire.dll 0x10174f80 asks in this order: with everything at once the
+    // first is told, and each once those before it are over.
+    game::PlayerHeld held{true, true, true, true, true, true, true};
+    const auto next = [&](bool& over) {
+        const auto why = game::save_refusal(held);
+        over = false;
+        return why ? std::pair(std::string(why->type), why->text) : std::pair(std::string(), 0);
+    };
+    const std::vector<std::pair<std::string, int>> told{next(held.talking),   next(held.grappling), next(held.in_use),
+                                                        next(held.frenzying), next(held.cutscene),  next(held.window),
+                                                        next(held.dead)};
+    CHECK(told == std::vector<std::pair<std::string, int>>{{"NoSave_Dialog", 66},
+                                                           {"NoSave_Grappling", 67},
+                                                           {"NoSave_Using", 68},
+                                                           {"NoSave_Cutscene", 70},
+                                                           {"NoSave_Cutscene", 71},
+                                                           {"Cannot_Save_Game", 55},
+                                                           {"NoSave_Dead", 69}});
+    CHECK_FALSE(game::save_refusal(held));
+
+    const auto root = test::game_dir();
+    if (!root) {
+        return;
+    }
+    // Each has its line in the game's strings, and is shown at the top left.
+    vfs::GameFileSystem fs(*root);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto& lines = rules.name_tables.at("Infobar_Strings");
+    const char* const words[] = {"Dialog", "Grappling", "using", "frenzying", "cutscene", "at this time", "dead"};
+    for (std::size_t i = 0; i < told.size(); ++i) {
+        CAPTURE(told[i].first);
+        CHECK(lines.at(static_cast<std::size_t>(told[i].second)).find(words[i]) != std::string::npos);
+        const formats::InfobarType* type = rules.infobar_type(told[i].first);
+        REQUIRE(type);
+        CHECK(type->hud_msg);
+        CHECK_FALSE(type->disabled);
+    }
+}
+
 TEST_CASE("Saves: OpenBL's own in the lists, their play time and file names") {
     CHECK(game::elapsed_text(0) == "00:00");
     CHECK(game::elapsed_text(425.9) == "07:05");

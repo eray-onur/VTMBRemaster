@@ -182,6 +182,7 @@ The ones found while building OpenBL's features, below; a survey of the whole of
 | 125 lines in 100 materials comment out with `\\` instead of `//`, shifting the keys after them | [formats/materials.md](formats/materials.md) |
 | 115 of 10,913 `$basetexture` references name textures that do not exist (typos, moved files) | 〃 |
 | `models/gibs/glass-gib.vmt` opens its block with `}`: the panes falling from broken glass are plain untextured `VertexLitGeneric`, not the translucent glass written | 〃 |
+| The lines for a save refused in a cutscene and in a frenzy are the wrong way round: message 70, a cutscene's, is "Cannot save while frenzying", and 71, a frenzy's, "Cannot save while in cutscene"; both types are named `NoSave_Cutscene`. *Fixed:* each has its own | [formats/openbl_saves.md](formats/openbl_saves.md#when-it-cannot-be-saved) |
 | 58 zombie makers name `item_w_fists_zombie`, which is no item (the zombie is armed anyway) | [zombies.md](scripting/zombies.md#original-bugs-openbl-leaves-out) 8 |
 | `hw_luckystar_1`'s werewolf prop is sent `dance01`; its model has `dance` | [props.md](scripting/props.md) |
 | 58 lip-sync words end before they start | [formats/lipsync.md](formats/lipsync.md) |
