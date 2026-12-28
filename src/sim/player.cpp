@@ -1888,10 +1888,16 @@ bool Player::set_quest(World& world, std::string_view title, int state) {
     if (!quest) {
         return false;
     }
+    // CBasePlayer::SetQuest (vampire.dll 0x1017cc20): a state the quest has
+    // not is let be (0x1017cc5a; Skelter gives Junky a 6th of its 4), and the
+    // one it is in is not given again, nor told of (0x1018245b).
     const auto was = c->quests.find(quest->title);
-    if (was == c->quests.end() || was->second != state) {
-        c->quests_new.insert(quest->title); // Green in the journal until seen.
+    if (std::none_of(quest->states.begin(), quest->states.end(), [&](const auto& s) { return s.id == state; }) ||
+        (was != c->quests.end() && was->second == state)) {
+        return true;
     }
+    c->quests_new.insert(quest->title); // Green in the journal until seen.
+    c->quest_region = quest->region;
     c->quests[quest->title] = state;
     c->order_quest(quest->title);
     bool done = false;

@@ -364,7 +364,7 @@ Code: `sim::Rules::weapon_kind`.
 
 ## A new quest
 
-A quest is an entry of a quest table, with numbered states. Scripts and dialogue move it on with `pc.SetQuest("Example_Quest", 1)`: that writes the log and gives the state's award. `AwardXP` may name an award of the game's or be a number, in hundredths: 201 is two points.
+A quest is an entry of a quest table, with numbered states. Scripts and dialogue move it on with `pc.SetQuest("Example_Quest", 1)`: that writes the log and gives the state's award. `AwardXP` may name an award of the game's or be a number, in hundredths: 201 is two points. The table is one of the game's four, each a page of the quest log: `quests_santamonica.txt`, `quests_downtown.txt`, `quests_hollywood.txt` and `quests_chinatown.txt`. Any other `quests_*.txt` is not read, as in the original.
 
 ## New ammunition
 
@@ -467,6 +467,7 @@ Its four nights and its ending have been played through with [`--drive`](#playin
 
 Faults in its own files, which show in OpenBL as they do in the original ([fixes](#fixes-for-the-preludes)):
 
+- "Sun Set" never says "You managed to enter the L.A. SUN building": nothing calls `la_sun.py`'s `sunQuest2`.
 - Functions called that exist nowhere: `HunterKilled` (hub), `GuardsIgnorePC` (`bp_museum_2`), `murderPaperRead` (L.A. Sun), `SabbatPackDead` (`bp_empire_2`), `FireInTheHole` (church; only `FireInTheHole_PartTwo` exists), `MafiaAttacksContintental` (misspelt, Continental); `mb.ToggleBeam` in `bp_museum_1`, where nothing is named `mb`; `cross` in `opium_den.py`'s `ScheherazadeDeath`; `church.py` uses `ccmd` without having it. `HunterKilled`, `MafiaAttacksContintental` and `FireInTheHole` are never reached: what calls them is never switched on.
 - Misspelt in dialogue: `CalcFeat("Resaerch")` (`bp_hospital_aaron_cutter.dlg` 242), `Bumstat` (`scheherazade_2.dlg`); in the church's credits, `__main__..ccmd.disconnect`.
 - `bp_chateau_1` wants a script that is not there; no map leads to it. Malkavians and Nosferatu are closed off by the mod.

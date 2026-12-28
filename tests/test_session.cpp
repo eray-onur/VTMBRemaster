@@ -924,6 +924,7 @@ TEST_CASE("Session: loading the original's saves") {
         std::vector<std::pair<formats::Vec3, std::string>> props; // Saved prop_physics places and models.
         int money = 0;
         std::string netname;                              // The player's name.
+        int quest_area = 0;                               // m_iCurrQuestLogArea.
         std::set<std::string> dirty;                      // Quests saved new (bIsDirty).
         bool has_quests = false;
         std::vector<std::pair<std::string, int>> quests; // Titles with their idxState.
@@ -997,6 +998,8 @@ TEST_CASE("Session: loading the original's saves") {
                             strength = *r.as_int();
                         } else if (r.name == "m_iMoney") {
                             money = *r.as_int();
+                        } else if (r.name == "m_iCurrQuestLogArea") {
+                            quest_area = *r.as_int();
                         } else if (r.name == "netname") {
                             netname = r.as_string();
                         } else if (r.name == "m_iAmmo") {
@@ -1085,6 +1088,7 @@ TEST_CASE("Session: loading the original's saves") {
             CHECK(player->character()->quests_new.contains(title));
         }
         CHECK(player->character()->quests.empty() == !has_quests);
+        CHECK(player->character()->quest_region == formats::kQuestRegions.at(static_cast<std::size_t>(quest_area)));
         // The hotkeys from m_Local (docs/UI.md#hotkeys): a weapon by its
         // classname's CRC32 (each found among the items), a discipline by its
         // index in stats.txt (Blood_Healing 2, Corpus_Vampirus 4, ...).

@@ -1207,8 +1207,18 @@ void CharacterSheet::draw_quests(const sim::Character& character) {
         const bool fresh = character.quests_new.contains(title_text);
         out.push_back({head, heading, 18, fresh ? kQuestNewTitle : kQuestSeen});
         if (s) {
-            for (const std::string& line : ui_.wrap(*body, s->description, X(kQuestBoxes[box].width))) {
-                out.push_back({body, line, 17, fresh ? kQuestNewText : kQuestSeen});
+            // Its own line breaks kept (Prelude II's riddle, "In the beginning").
+            for (std::string_view rest = s->description;;) {
+                const std::size_t end = rest.find('\n');
+                std::string_view part = rest.substr(0, end);
+                part = part.substr(0, part.find_last_not_of(" \t\r") + 1);
+                for (const std::string& line : ui_.wrap(*body, part, X(kQuestBoxes[box].width))) {
+                    out.push_back({body, line, 17, fresh ? kQuestNewText : kQuestSeen});
+                }
+                if (end == std::string_view::npos) {
+                    break;
+                }
+                rest.remove_prefix(end + 1);
             }
         }
         out.back().advance += 8;

@@ -362,6 +362,15 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
         r.discipline_targets.insert(r.discipline_targets.end(), std::make_move_iterator(powers.begin()),
                                     std::make_move_iterator(powers.end()));
     }
+    // The journal's four files and no other (QuestJournal::PreCache,
+    // vampire.dll 0x10221068): Prelude II also has a "quests_downtown -
+    // Kopie.txt", an old copy of its table.
+    for (const std::string_view region : formats::kQuestRegions) {
+        for (formats::Quest& quest : formats::parse_quests(doc("vdata/system/quests_" + std::string(region) + ".txt"))) {
+            quest.region = region;
+            r.quests.push_back(std::move(quest));
+        }
+    }
     int clan_templates = 0; // Read so far.
     for (const std::string& path : files.list_files()) {
         if (path.starts_with("vdata/items/") && path.ends_with(".txt")) {
@@ -424,12 +433,6 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
             std::vector<formats::DisciplineTarget> powers = formats::parse_discipline_targets(doc(path));
             r.discipline_targets.insert(r.discipline_targets.end(), std::make_move_iterator(powers.begin()),
                                         std::make_move_iterator(powers.end()));
-        } else if (file.starts_with("quests_")) {
-            auto q = formats::parse_quests(doc(path));
-            for (auto& quest : q) {
-                quest.region = file.substr(7, file.size() - 7 - 4); // quests_<region>.txt
-            }
-            r.quests.insert(r.quests.end(), q.begin(), q.end());
         } else if (file == "strings.txt" || file == "strings_internal.txt") {
             // StringData/Strings/<table>/Name0, Name1, ...
             for (const auto& root : doc(path).roots) {
@@ -708,6 +711,7 @@ std::optional<int> Rules::experience_award(std::string_view title) const {
 }
 
 void Character::see_quests(std::string_view region) {
+    quest_region = region;
     std::erase_if(quests_new, [&](const std::string& title) {
         const formats::Quest* q = rules().quest(title);
         return !q || formats::iequals(q->region, region);
@@ -749,6 +753,7 @@ void Character::save_state(formats::KvNode& out) const {
     for (const auto& [title, order] : quest_order) {
         formats::add_number(qo, title, order);
     }
+    formats::add_value(out, "quest_region", quest_region);
     formats::KvNode& qn = formats::add_block(out, "quests_new");
     for (const std::string& title : quests_new) {
         formats::add_value(qn, "quest", title);
@@ -852,6 +857,18 @@ void Character::load_state(const formats::KvNode& in) {
     counts("quest_order", quest_order);
     for (const auto& [title, state] : quests) {
         order_quest(title); // (A save from before the order was kept: after the rest.)
+    }
+    quest_region = std::string(formats::value_of(in, "quest_region"));
+    if (quest_region.empty()) {
+        // A save from before it was kept: the region of the quest given last.
+        quest_region = formats::kQuestRegions.front();
+        int newest = 0;
+        for (const auto& [title, order] : quest_order) {
+            if (const formats::Quest* quest = rules().quest(title); quest && order > newest) {
+                newest = order;
+                quest_region = quest->region;
+            }
+        }
     }
     quests_new.clear();
     if (const formats::KvNode* b = formats::block_of(in, "quests_new")) {

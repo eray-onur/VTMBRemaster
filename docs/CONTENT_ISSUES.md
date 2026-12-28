@@ -108,7 +108,7 @@ Each one keeps a branch permanently on or permanently off.
 - **`generic/doll1.dlg`–`doll4.dlg` rows 122-129**: the action field is a spreadsheet-escaped cell, `"⏎npc.SetRelationship(""player D_FR 5"")"`, which is a syntax error. The blood doll is never made friendly after the Nosferatu greeting (row 121, "Huh? AAH!"). Confirmed (UP fixes).
 - **`giovanni/christopher.dlg` 261**: `pc.GiveItem("item_g_ring_03")`. The item file is `vdata/items/item_g_ring03.txt`; no `item_g_ring_03` exists. Chris's reward ring is likely never given. Likely (UP leaves it).
 - **`hollywood/flynn.dlg` 342, 343**: `pc.GiveItem("item_g_guymag")`. No such item (the magazine is `item_g_guy_magazine`). Harmless (UP deletes the call).
-- **`downtown la/skelter.dlg` 334**: `pc.SetQuest("Junky",6)`, but Junky defines only states 1-4 (`quests_downtown.txt` ~468-491). The journal is set to an undefined state. Likely (UP adds state 8 and uses it).
+- **`downtown la/skelter.dlg` 334**: `pc.SetQuest("Junky",6)`, but Junky defines only states 1-4 (`quests_downtown.txt` ~468-491). The call does nothing (`vampire.dll` `0x1017cc5a`): the journal stays at the state before. Likely (UP adds state 8 and uses it).
 - **`giovanni/nadia.dlg` 72, 112, 262, 272**: `gio2_nadiaLeave()` is undefined; `giovanni.py` defines `nadiaLeave()`. NameError, so Nadia does not walk off after she is insulted. Confirmed.
 - **`giovanni/luca.dlg` 52, 54**: `Relay_Open_Front_Door()` calls an entity name as a function (NameError). Harmless: line 11 runs `gio1_openFront()`.
 - **`giovanni/nadia.dlg` 601, 611, 621** (placeholder "JDA im pissed JDA" lines): `Sequence_pull_lever_Nadia()`, an entity name called as a function. Suspect: the rows look unused.

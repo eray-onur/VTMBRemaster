@@ -731,6 +731,11 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
                 character.player_name = r.as_string();
             } else if (r.name == "m_iMoney") {
                 character.money = r.as_int().value_or(0);
+            } else if (r.name == "m_iCurrQuestLogArea") {
+                const int area = r.as_int().value_or(0);
+                if (area >= 0 && area < static_cast<int>(formats::kQuestRegions.size())) {
+                    character.quest_region = formats::kQuestRegions[static_cast<std::size_t>(area)];
+                }
             } else if (r.name == "m_QuestList") {
                 for (const SavedQuest& q : saved_quests(r.data, saved.tokens)) {
                     const formats::Quest* quest = rules_.quest(q.title);

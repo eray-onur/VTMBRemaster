@@ -113,8 +113,13 @@ TEST_CASE("Characters: the player's inputs, quests and experience awards") {
     CHECK(player.set_quest(world, "Knox", 2));
     CHECK(c.quests_new.contains("Knox")); // A new state: new again.
     c.quests_new.clear();
+    world.take_infobars();
     CHECK(player.set_quest(world, "Knox", 2));
-    CHECK_FALSE(c.quests_new.contains("Knox")); // The same state: not.
+    CHECK_FALSE(c.quests_new.contains("Knox")); // The same state: not,
+    CHECK(world.take_infobars().empty());       // and nothing is said of it.
+    CHECK(player.set_quest(world, "Knox", 6));  // A state it has not: let be.
+    CHECK(player.quest_state("Knox") == 2);
+    CHECK(world.take_infobars().empty());
     CHECK(c.current("Experience") == 45);
     CHECK(c.experience_hundredths == 3); // The 1 over each award, kept.
     CHECK(c.money == 100);
@@ -250,7 +255,7 @@ TEST_CASE("Character screen data: quest regions and the clans' short texts") {
     for (const auto& q : rules.quests) {
         CAPTURE(q.title);
         CHECK((q.region == "santamonica" || q.region == "downtown" || q.region == "hollywood" ||
-               q.region == "chinatown" || q.region == "main"));
+               q.region == "chinatown"));
     }
     // clandoc000.txt names each player template twice: its stats, then a
     // text-only entry with the descriptions.
@@ -1610,6 +1615,37 @@ TEST_CASE("Clans: numbered by their template's place, a mod's past the original'
     Character without = Character::from_template(others, "Player_Malkavian", 1);
     without.load_state(saved);
     CHECK(without.current("Clan") == 0);
+}
+
+TEST_CASE("Quests: the journal's four files, and no other quests_*.txt") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    // As Prelude II has it: its table, and an old copy left beside it.
+    const auto table = [](std::string_view title, std::string_view text) {
+        return test::bytes("QuestTable { Quest { \"Title\" \"" + std::string(title) +
+                           "\" CompletionState { \"ID\" \"1\" \"Type\" \"incomplete\" \"Description\" \"" +
+                           std::string(text) + "\" } } }");
+    };
+    test::TempDir tmp;
+    const auto system = tmp.path() / "vdata" / "system";
+    test::write_raw(system / "quests_downtown.txt", table("Chase", "new"));
+    test::write_raw(system / "quests_downtown - Kopie.txt", table("Chase", "old"));
+    test::write_raw(system / "quests_main.txt", table("Main", "main"));
+    // A title in two of the files: the first's in the original's order.
+    test::write_raw(system / "quests_chinatown.txt", table("Twice", "chinatown"));
+    test::write_raw(system / "quests_santamonica.txt", table("Twice", "santamonica"));
+    const vfs::GameFileSystem fs(*dir, {tmp.path().string()});
+    const Rules rules = Rules::load(fs);
+    REQUIRE(rules.quest("Chase"));
+    CHECK(rules.quest("Chase")->region == "downtown");
+    CHECK(rules.quest("Chase")->states.at(0).description == "new");
+    CHECK_FALSE(rules.quest("Main"));
+    REQUIRE(rules.quest("Twice"));
+    CHECK(rules.quest("Twice")->region == "santamonica");
+    CHECK(rules.quest("Romero")); // The game's own, where the mod has none.
 }
 
 TEST_CASE("The example mod's clan, over the game's own tables") {

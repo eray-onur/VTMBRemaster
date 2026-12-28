@@ -318,7 +318,8 @@ TEST_CASE("New things for a mod from templates: each is there, and the checker f
     CHECK(m::add_item(p, {"My_Note", "Note", "Read me.", "item_g_bach_journal", 0, ""}).name == "item_g_my_note");
     CHECK_THROWS(m::add_item(p, {"My_Note", "Note", "", "item_g_bach_journal", 0, ""}));
     m::add_quest(p, {"My_Quest", "A quest", "downtown", {{"Begin.", "incomplete", 0, 0}, {"Done.", "success", 2, 50}}});
-    CHECK_THROWS(m::add_quest(p, {"bad id", "A quest", "main", {{"Begin."}}}));
+    CHECK_THROWS(m::add_quest(p, {"bad id", "A quest", "downtown", {{"Begin."}}}));
+    CHECK_THROWS(m::add_quest(p, {"Nowhere", "A quest", "main", {{"Begin."}}})); // No page of the log.
 
     // Of the tables of the game, only patches.
     for (const auto& f : p.files()) {

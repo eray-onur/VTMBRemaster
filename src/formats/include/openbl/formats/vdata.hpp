@@ -11,6 +11,7 @@
 
 #include "openbl/formats/keyvalues.hpp"
 
+#include <array>
 #include <map>
 #include <optional>
 #include <string>
@@ -154,13 +155,15 @@ struct QuestState {
 
 struct Quest {
     std::string title;        // Used by dialogue and scripts.
-    // The journal's region tab: "santamonica", "downtown", "hollywood",
-    // "chinatown" (the quests_<region>.txt it comes from); "main" otherwise.
-    std::string region;
+    std::string region; // The journal's region tab, one of kQuestRegions.
     std::string display_name; // Journal heading.
     std::vector<QuestState> states;
 };
 std::vector<Quest> parse_quests(const KvDocument& doc);
+// The journal's regions, each with its quests in vdata/system/quests_<region>.txt:
+// the four files the original names in its code, in its order (vampire.dll
+// 0x105b1080, client.dll 0x102ccf58). It reads no other quests_*.txt.
+inline constexpr std::array<std::string_view, 4> kQuestRegions{"santamonica", "downtown", "hollywood", "chinatown"};
 
 // --- vendors.txt -------------------------------------------------------------
 

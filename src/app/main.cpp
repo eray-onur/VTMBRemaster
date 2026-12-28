@@ -20270,16 +20270,11 @@ int run(const Options& given, Display& kept, Run& state) {
                 const sim::Character* pc = world.player() ? world.player()->character() : nullptr;
                 sheet_region_picked = sheet_region_picked && sheet_open;
                 if (sheet_open && pc) {
-                    // The quest log opens on the region being played (OpenBL's:
-                    // the original's keeps the region last picked, Santa Monica
-                    // at first, on client.dll's player +0x15ec); its region
+                    // The quest log opens on the region of the quest changed
+                    // last, or the one it was closed on since; its region
                     // names switch it.
                     if (!sheet_region_picked) {
-                        const std::string& m = session->map();
-                        sheet->region = m.starts_with("la_")   ? "downtown"
-                                        : m.starts_with("hw_") ? "hollywood"
-                                        : m.starts_with("ch_") ? "chinatown"
-                                                               : "santamonica";
+                        sheet->region = pc->quest_region;
                         sheet_region_picked = true;
                     }
                     sheet->model_picture = scene->panel_texture();

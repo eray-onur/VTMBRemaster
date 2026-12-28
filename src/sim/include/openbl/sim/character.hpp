@@ -496,7 +496,11 @@ public:
     // quest_log_close: vampire.dll 0x1017ce70). OpenBL sets it on every
     // state given.
     std::set<std::string, ILess> quests_new;
-    void see_quests(std::string_view region);
+    // The region the journal opens on (m_iCurrQuestLogArea): that of the
+    // quest whose state changed last (0x10182260), or the one it was closed
+    // on since (0x1017ce7a).
+    std::string quest_region{formats::kQuestRegions.front()};
+    void see_quests(std::string_view region); // The log closed on it.
     // The journal's order (ASSIGNED_QUEST's iOrder): given when a quest is
     // first assigned, one more than the highest yet (vampire.dll 0x1017cc65),
     // kept through its later states. The journal lists each box highest

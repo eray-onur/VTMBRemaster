@@ -36,7 +36,7 @@ These tables define the game's rules. Phase 2's data-driven registries are built
 | `histories000.txt`, `history.txt` | `HistoryDataTables`, `HistoryData` | character histories |
 | `items.txt` | `ItemTypeData` | item types |
 | `vendors.txt` | `VendorData` | shop inventories |
-| `quests_*.txt` (5) | `QuestTable` | quest log text and states |
+| `quests_*.txt` (5) | `QuestTable` | quest log text and states (the game reads four: [characters.md](../scripting/characters.md)) |
 | `dispositiontable.txt` | `DispositionTable` | NPC moods: facial expressions, blinking, eyes |
 | `reaction.txt`, `reactions000.txt` | `ReactionsData` | NPC reactions |
 | `stealth.txt`, `stealthkillrules.txt` | `StealthData`, `StealthKillRules` | stealth |

@@ -127,7 +127,7 @@ const std::vector<Choice> kAbilityOrders{
     {"Skills_Talents_Knowledges", "Skills, Talents, Knowledges"}, {"Skills_Knowledges_Talents", "Skills, Knowledges, Talents"},
     {"Knowledges_Talents_Skills", "Knowledges, Talents, Skills"}, {"Knowledges_Skills_Talents", "Knowledges, Skills, Talents"}};
 const std::vector<Choice> kGroups{{"Combat", "Combat"}, {"Covert", "Covert"}, {"Mental", "Mental"}, {"Soak", "Soak"}};
-const std::vector<Choice> kRegions{{"main", "Main story"}, {"santamonica", "Santa Monica"}, {"downtown", "Downtown"}, {"hollywood", "Hollywood"}, {"chinatown", "Chinatown"}};
+const std::vector<Choice> kRegions{{"santamonica", "Santa Monica"}, {"downtown", "Downtown"}, {"hollywood", "Hollywood"}, {"chinatown", "Chinatown"}};
 const std::vector<Choice> kTypes{{"incomplete", "Goes on"}, {"success", "Success"}, {"failure", "Failure"}};
 
 } // namespace

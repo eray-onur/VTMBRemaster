@@ -2622,6 +2622,31 @@ TEST_CASE("Character: the name and the journal's new quests, kept in saves; the 
     back.see_quests(tutorial->region);
     CHECK_FALSE(back.quests_new.contains(tutorial->title));
     CHECK(back.quests_new.contains(elsewhere->title));
+
+    // The region the log opens on: Santa Monica at first, the changed
+    // quest's, then the one it was closed on; kept in saves.
+    CHECK(c.quest_region == "santamonica");
+    const auto bsp = map_from(R"({ "classname" "worldspawn" })");
+    World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    Player& player = world.spawn_player();
+    Character& pc = *player.character();
+    REQUIRE(rules.quest("Romero"));
+    CHECK(player.set_quest(world, "Romero", 1));
+    CHECK(pc.quest_region == "hollywood");
+    formats::KvNode kept;
+    pc.save_state(kept);
+    Character loaded = Character::from_template(rules, "Player_Brujah", 1);
+    loaded.load_state(kept);
+    CHECK(loaded.quest_region == "hollywood");
+    pc.see_quests("downtown");
+    CHECK(pc.quest_region == "downtown");
+    // A save from before it was kept: the quest given last says it.
+    std::erase_if(kept.children, [](const formats::KvNode& n) { return n.key == "quest_region"; });
+    loaded.load_state(kept);
+    CHECK(loaded.quest_region == "hollywood");
 }
 
 TEST_CASE("Logic: logic_case_toggle keeps its case and steps through those set") {

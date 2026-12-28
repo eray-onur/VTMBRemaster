@@ -565,7 +565,9 @@ TEST_CASE("Python host: the player's character") {
     CHECK(host.eval("pc.CurrentMoney()") == "355");
     world.advance(0);
     CHECK(host.eval("G.KnoxDone") == "1"); // The quest state's event.
-    CHECK_FALSE(host.exec("pc.SetQuest('Nobody', 1)"));
+    out.clear();
+    CHECK(host.exec("pc.SetQuest('Nobody', 1)")); // A warning: the script goes on.
+    CHECK(out.find("Could not find quest: Nobody!") != std::string::npos);
     CHECK_FALSE(host.eval("pc.GetQuestState('Nobody')"));
     CHECK(host.exec("pc.ChangeMasqueradeLevel(2)"));
     CHECK(host.eval("pc.GetMasqueradeLevel()") == "2");

@@ -874,7 +874,8 @@ Made add_quest(ModProject& project, const NewQuest& what) {
         fail("a quest has at least one step");
     }
     const std::string path = kQuests + lower(what.region) + ".txt";
-    if (!project.text(path)) {
+    if (std::ranges::find(formats::kQuestRegions, lower(what.region)) == formats::kQuestRegions.end() ||
+        !project.text(path)) {
         fail("there is no region " + what.region);
     }
     each(project, tables_of(project, kQuests), "Quest", [&](const std::string&, const KvNode& n) {

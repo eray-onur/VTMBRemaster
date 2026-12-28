@@ -288,8 +288,9 @@ public:
     bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
                EntityId caller) override;
     // Moves a quest to `state`. A state reached for the first time pays its
-    // experience and money and runs its event script. False if there is no
-    // such quest.
+    // experience and money and runs its event script. The state it is in
+    // already, or one it has not, changes nothing. False if there is no such
+    // quest.
     bool set_quest(World& world, std::string_view title, int state);
     int quest_state(std::string_view title) const;
     // Pays a named experience award once; false if unknown or already paid.

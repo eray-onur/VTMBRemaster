@@ -750,8 +750,9 @@ PyObject* character_SetQuest(PyObject* self, PyObject* args) {
     }
     auto* player = dynamic_cast<sim::Player*>(e);
     if (player && !player->set_quest(*g_host->world, quest, state)) {
-        PyErr_Format(PyExc_ValueError, "invalid quest name: %s", quest);
-        return nullptr;
+        // A warning, and the script goes on (vampire.dll 0x10221a9b); only
+        // GetQuestState raises.
+        PySys_WriteStderr(cs("Could not find quest: %.200s!\n"), quest);
     }
     return none();
 }

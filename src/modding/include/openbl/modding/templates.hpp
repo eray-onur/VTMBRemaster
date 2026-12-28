@@ -93,7 +93,7 @@ struct NewQuest {
         int experience = 0, money = 0;
     };
     std::string id, name;
-    std::string region = "main"; // Or santamonica, downtown, hollywood, chinatown.
+    std::string region = "santamonica"; // One of formats::kQuestRegions.
     std::vector<State> states;
 };
 
