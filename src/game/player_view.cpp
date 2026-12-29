@@ -71,6 +71,10 @@ CameraClass parse_camera_class(std::string_view name) {
 
 void CameraMode::toggle(CameraClass wielded) {
     third_person_ = !third_person_;
+    take_back(wielded);
+}
+
+void CameraMode::take_back(CameraClass wielded) {
     // The choice is kept for the classes that may have either view.
     const auto bit = static_cast<std::uint32_t>(wielded);
     if (wielded == CameraClass::Ranged || wielded == CameraClass::Thrown) {

@@ -68,6 +68,7 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 | **The camera and walls** (agreed) | A camera trailing a moving player can go into a wall | It stops at the wall | [CAMERA.md](CAMERA.md#out-of-the-walls) |
 | **The camera in conversations** (agreed) | It can stop with its angle on the speaker's chest | It ends up aimed at their face | [camera_shots.md](formats/camera_shots.md#ends-up-aimed) |
 | **Aiming in third person** (agreed) | A shot goes along the eyes' line, over what the crosshair covers | It goes where the crosshair points. An option of the Gameplay page brings the original's back | [CAMERA.md](CAMERA.md#aiming-in-third-person) |
+| **Holstering** (agreed) | Putting a melee weapon away goes back to first person, and a gun taken back goes to the view last chosen for guns | The view stays as it is, both ways. Only a melee weapon taken out in first person changes it, as it is fought with in third | [melee.md](scripting/melee.md#holstering) |
 | Field of view and frame rate | Fixed; a wider screen sees no more | Options, and a wider screen sees more at the sides | [UI.md](UI.md#options) |
 | Ladders | The climb slows to a crawl near 45 degrees down | Full speed, whatever the view; and the side keys do not slide the player off the edge | [movement.md](scripting/movement.md#ladders) |
 | A window or a talk opening | The player slides to a stop | They stop at once | [UI.md](UI.md#windows-and-the-game) |

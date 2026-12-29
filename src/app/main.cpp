@@ -2136,18 +2136,20 @@ public:
             select_last_item(*p);
         }
     }
-    // SelectLastItem (0x10170b50; lastinv): what was in hand before.
-    void select_last_item(sim::Player& player) {
+    // SelectLastItem (0x10170b50; lastinv): what was in hand before. OpenBL's:
+    // with `keep_view`, the player's own doing, neither putting a weapon away
+    // nor taking it back into empty hands changes the view.
+    void select_last_item(sim::Player& player, bool keep_view = false) {
         const auto [kind, item] = last_held_;
         if (kind == 0) {
-            put_away();
+            put_away(keep_view);
             return;
         }
         const sim::Character* c = player.character();
         if (const auto had = c ? c->items.find(item) : decltype(c->items.end()){}; !c || had == c->items.end() || had->second <= 0) {
             return; // Gone meanwhile.
         }
-        hold(kind, item, player);
+        hold(kind, item, player, keep_view && in_hand().first == 0);
     }
     // inven_holster (0x100d5f10): a weapon in hand is put away (SelectItem
     // item_w_unarmed). With the empty hands, a flag left by an earlier
@@ -2157,13 +2159,15 @@ public:
     // never counts it busy), and "dontunholster" sets the flag. So a shop
     // or a loot window opened with a weapon in hand puts it away and gives
     // it back as it closes, and one opened with the empty hands leaves them.
+    // OpenBL's: the view stays as it is, both ways
+    // (docs/scripting/melee.md#holstering).
     void holster_command(bool dont_unholster) override {
         sim::Player* player = simulation_->player();
         if (!player) {
             return;
         }
         if (in_hand().first != 0) {
-            put_away();
+            put_away(true);
             return;
         }
         if (std::exchange(holster_flag_, false)) {
@@ -2184,7 +2188,7 @@ public:
             if (c && (last_held_.first == 0 || had == c->items.end() || had->second <= 0)) {
                 hold(1, wielded_, *player);
             } else {
-                select_last_item(*player);
+                select_last_item(*player, true);
             }
         } else {
             std::cout << "holster: the player is busy\n";
@@ -2940,6 +2944,10 @@ public:
         } else if (gun_ready_ && (click || (autofire && !simulation_->physics().carried()))) {
             // Along the view and its punch (0x10176520), or at the crosshair in third person.
             fire(player, gun_aim(player, camera), click);
+        } else if (click && !fists_ && last_held_.first == 2 && !player.on_ladder() && take_back_gun(player)) {
+            // The empty hands' attack takes the last weapon back (item_w_unarmed's
+            // ItemPostFrame, vampire.dll 0x103f54a0): a gun comes out here, a
+            // melee weapon below, with its attack.
         } else if (click && try_stealth_kill()) {
             // Killed instead of swinging (CWeaponMelee's attack, 0x103eaca0).
         } else if (click) {
@@ -3261,7 +3269,7 @@ public:
             }
         }
         if (!beast && command_pressed(input, "lastinv")) {
-            select_last_item(player);
+            select_last_item(player, true);
         }
         if (command_pressed(input, "togglecamera") && !beast) {
             if (gun_ready_) {
@@ -11811,9 +11819,14 @@ private:
     std::pair<int, std::string> in_hand() const {
         return gun_ready_ ? std::pair{2, readied_gun_} : fists_ ? std::pair{1, wielded_} : std::pair{0, std::string()};
     }
+    // The gun held last back in the empty hands, if it is still carried.
+    bool take_back_gun(sim::Player& player) {
+        select_last_item(player, true);
+        return gun_ready_;
+    }
     // The weapon put away (holster): the hands, the view back from a melee
-    // weapon's third person.
-    void put_away() {
+    // weapon's third person unless it is kept.
+    void put_away(bool keep_view = false) {
         if (!gun_ready_ && !fists_) {
             return;
         }
@@ -11823,7 +11836,7 @@ private:
             return;
         }
         last_held_ = in_hand();
-        if (fists_) {
+        if (fists_ && !keep_view) {
             camera_mode_.set_third_person(false);
         }
         gun_ready_ = false;
@@ -11920,8 +11933,9 @@ private:
         hold(def != items.end() && def->second.type.starts_with("weapon_melee") ? 1 : 2, best, player);
     }
     // Takes `picked` in hand as its menu's pick does (1 melee, F1: wielded;
-    // 2 a gun, F2: readied; 3 clothes, F3: worn).
-    void hold(int kind, const std::string& picked, sim::Player& player) {
+    // 2 a gun, F2: readied; 3 clothes, F3: worn). `keep_view`: a gun leaves
+    // the view as it is.
+    void hold(int kind, const std::string& picked, sim::Player& player, bool keep_view = false) {
         // What the character may not wield is not taken (CBasePlayer::
         // SelectItem, vampire.dll 0x100b80b1: with the claws out, nothing else).
         if ((kind == 1 || kind == 2) && player.character() && !player.character()->can_wield(picked)) {
@@ -11943,7 +11957,11 @@ private:
             sim::play_item_sound(*simulation_, picked, "deploy", player.id());
             readied_gun_ = picked;
             fists_ = false;
-            camera_mode_.wield(game::CameraClass::Ranged);
+            if (keep_view) {
+                camera_mode_.take_back(game::CameraClass::Ranged);
+            } else {
+                camera_mode_.wield(game::CameraClass::Ranged);
+            }
             if (characters_) {
                 characters_->set_player_weapon(gun_model_);
             }

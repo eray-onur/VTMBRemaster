@@ -43,6 +43,10 @@ public:
     // A weapon readied (camera_weaponswitch 1): its class's view. NoSwitch
     // keeps the view as it is.
     void wield(CameraClass wielded);
+    // OpenBL's: a weapon taken back into empty hands (holster, lastinv, a
+    // click). It leaves the view as it is and keeps it as its class's
+    // preference; a melee weapon and a force_1st item go by their class.
+    void take_back(CameraClass wielded);
 
 private:
     std::uint32_t prefs_;

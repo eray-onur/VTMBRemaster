@@ -4,7 +4,7 @@ Fighting hand to hand, as `vampire.dll` runs it. Code: `openbl/game/melee.hpp`; 
 
 ## Readying
 
-A melee weapon's `"camera_class"` is `melee`, so readying one puts the view in third person ([CAMERA.md](../CAMERA.md)). `item_w_fists` ("Unarmed" in its print name, `anim_prefix` `fist`) is one; `item_w_unarmed`, no weapon readied, is `noswitch`. In the program, the left mouse button readies the fists and attacks; Z with them readied holsters them, back to unarmed and first person, as `client.dll`'s togglecamera does with a melee weapon of type `Weapon_Melee` (`inven_holster`; [CAMERA.md](../CAMERA.md)).
+A melee weapon's `"camera_class"` is `melee`, so readying one puts the view in third person ([CAMERA.md](../CAMERA.md)). `item_w_fists` ("Unarmed" in its print name, `anim_prefix` `fist`) is one; `item_w_unarmed`, no weapon readied, is `noswitch`. In the program, the left mouse button with empty hands takes the last weapon back, the fists at first ([Holstering](#holstering)); Z with them readied holsters them, back to unarmed and first person, as `client.dll`'s togglecamera does with a melee weapon of type `Weapon_Melee` (`inven_holster`; [CAMERA.md](../CAMERA.md)).
 
 ## Choosing the attack
 
@@ -681,6 +681,10 @@ So a window opened with a gun in hand puts it away and gives it back unzoomed. O
 #### Holstering
 
 **holster** (H in `default.cfg`) sends `inven_holster`: H puts the weapon in hand away, and H again takes it back. Z with a melee weapon runs it too, so H brings that weapon back as well.
+
+**A click with empty hands** takes the last weapon back too. The empty hands' own `ItemPostFrame` (`item_w_unarmed`, vtable `0x104e7dbc` slot 0x4fc, `0x103f54a0`; read, not seen running) does it with the attack button down: it takes the last weapon held (`m_hLastWeapon`, +0xea4) unless that is the empty hands themselves, else the last melee weapon (+0xea8), else the first carried of `item_w_fists`, `item_w_claws`, `item_w_claws_protean4` and `item_w_claws_protean5`. It then runs that weapon's own `ItemPostFrame`, so a melee weapon swings with the same click. A gun comes out, and OpenBL fires it once it is [drawn](#the-draw). Until 2026-12-29 a click in OpenBL always readied the melee weapon chosen, even with a gun put away. *OpenBL's:* not on a ladder, where the gun comes back at the end of the climb.
+
+**The view** (*OpenBL's*, agreed 2026-12-29). Putting a weapon away with H leaves the view as it is, and so does taking it back with H, with a click or with `lastinv`. A gun taken back in the other view keeps that view as the guns' choice (`camera_prefs`, as Z does). A melee weapon always comes out in third person, as it is fought with only there. In the original, a melee weapon's third person lasts only while it is in hand: the client's think sets the flag each frame from the `camera_class` of the item in hand (`client.dll` `0x100a5e5d`; cleared at `0x100a5f9b`), so H with a bat goes back to first person unless Z had chosen third. A gun taken back goes by `camera_prefs`. Z with a melee weapon still puts it away and goes to first person, as in the original: that is the key for the view. Code: `game::CameraMode::take_back`, the program's `put_away` and `hold` with `keep_view`; test: "Camera mode: a weapon taken back into empty hands keeps the view" in `tests/test_player_view.cpp`.
 
 `SelectLastItem` (`0x10170b50`) does nothing when the player has no last weapon, as in a new game. *OpenBL's:* H then takes out the melee weapon chosen, the fists at first; so it does when the last weapon is no longer carried.
 

@@ -435,6 +435,29 @@ TEST_CASE("Camera classes: togglecamera and weapon switches") {
     CHECK(mode.third_person());
 }
 
+TEST_CASE("Camera mode: a weapon taken back into empty hands keeps the view") {
+    using game::CameraClass;
+    game::CameraMode mode; // Guns in first person.
+    mode.take_back(CameraClass::Ranged);
+    CHECK_FALSE(mode.third_person());
+    CHECK(mode.prefs() == 7);
+    // Z with the empty hands, then the gun: it stays in third person, and
+    // that is the guns' view from then on.
+    mode.toggle(CameraClass::NoSwitch);
+    mode.take_back(CameraClass::Ranged);
+    CHECK(mode.third_person());
+    CHECK(mode.prefs() == 5);
+    mode.wield(CameraClass::Melee);
+    mode.wield(CameraClass::Ranged);
+    CHECK(mode.third_person());
+    // A melee weapon is fought with in third person, whatever the view was.
+    mode.toggle(CameraClass::Ranged);
+    CHECK_FALSE(mode.third_person());
+    mode.take_back(CameraClass::Melee);
+    CHECK(mode.third_person());
+    CHECK(mode.prefs() == 7);
+}
+
 TEST_CASE("Player body: sequences from movement") {
     game::BodyAnimator body;
     const float dt = 0.016f;
