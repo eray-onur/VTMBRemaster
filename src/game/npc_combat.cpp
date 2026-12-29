@@ -2033,7 +2033,9 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         // (Out of sight, a player it holds out of reach is not run at for
         // the free knowledge's 2.5 s: its run to where it last knew them
         // finds no way, ..._MELEE_ADVANCE_NR_LKP_FAILED.)
-        const bool brawls = knows && !f.ranged && !throwing && !may_throw && (sees || !unreachable(f, target, time));
+        const bool harmless = harmless_ && harmless_(id);
+        const bool brawls = knows && !f.ranged && !throwing && !may_throw && !harmless &&
+                            (sees || !unreachable(f, target, time));
         std::optional<float> run_to;
         if (brawls) {
             run_to = brawl_think(world, actions, foe, id, f, *e, time, rng);
@@ -2046,7 +2048,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         }
         const float reach = shooting || throwing || may_throw ? distance
                             : brawls ? run_to.value_or(distance)
-                            : sees ? kReach
+                            : sees ? (harmless ? kStandsBy : kReach)
                             : kKnownReach;
         // Where it heads: the aim, or the next node on its way to it (the
         // way kept while it makes progress and the aim stays, else looked
@@ -2228,6 +2230,10 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             f.hunt_walk = {};
             f.hunt = Fighter::Hunt::On;
             f.hunt_until = time + kPlanGiveUp;
+            continue;
+        }
+        if (harmless) {
+            actions.loop(world, id, "ACT_IDLE", time); // Up to them: it stands by.
             continue;
         }
         if (f.ranged && clear_shot_think(world, actions, foe, id, f, *e, time, dt, rng)) {

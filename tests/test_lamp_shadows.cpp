@@ -1,5 +1,10 @@
 #include "test_support.hpp"
+#include "openbl/formats/bsp.hpp"
+#include "openbl/formats/draw_order.hpp"
 #include "openbl/formats/mdl.hpp"
+#include "openbl/formats/path.hpp"
+#include "openbl/formats/vtx.hpp"
+#include "openbl/render/baked_props.hpp"
 #include "openbl/render/lamp_caster.hpp"
 #include "openbl/render/lamp_receiver.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -10,7 +15,9 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <string>
+#include <vector>
 
 using namespace openbl;
 
@@ -245,4 +252,157 @@ TEST_CASE("Lamp shadows integration: what scenes put in a hand is told from thei
                              "models/scenery/vehicles/paneltruck/animatic_truckclean.mdl"}) {
         CHECK_MESSAGE(!held(path), std::string(path));
     }
+}
+
+namespace {
+
+// A floor at z = 0, 256 units a side with a luxel every 16, and a lamp 200
+// units over its middle, whose light the lightmap has everywhere but within
+// `dark` units of the middle (each way).
+formats::BspFile lit_floor(float dark) {
+    formats::BspFile bsp;
+    bsp.planes.push_back({{0, 0, 1}, 0, 2});
+    bsp.vertices = {{0, 0, 0}, {256, 0, 0}, {256, 256, 0}, {0, 256, 0}};
+    bsp.edges = {{0, 0}, {0, 1}, {1, 2}, {2, 3}, {3, 0}};
+    bsp.surf_edges = {1, 2, 3, 4};
+    formats::BspTexInfo texinfo;
+    texinfo.lightmap_vecs = {{{1.0f / 16, 0, 0, 0}, {0, 1.0f / 16, 0, 0}}};
+    bsp.texinfos.push_back(texinfo);
+    formats::BspFace face;
+    face.num_edges = 4;
+    face.styles.fill(255);
+    face.styles[0] = 0;
+    face.light_offset = 0;
+    face.lightmap_size = {16, 16};
+    bsp.faces.push_back(face);
+    formats::BspNode node;
+    node.children = {-1, -2};
+    node.num_faces = 1;
+    bsp.nodes.push_back(node);
+    bsp.leafs.resize(2);
+    bsp.leafs[1].contents = formats::contents::Solid;
+    bsp.models.emplace_back();
+    formats::BspWorldLight lamp;
+    lamp.origin = {128, 128, 200};
+    lamp.intensity = {40000, 40000, 40000}; // 1 straight below it.
+    lamp.quadratic_attn = 1;
+    bsp.world_lights.push_back(lamp);
+    for (int y = 0; y < 17; ++y) {
+        for (int x = 0; x < 17; ++x) {
+            const float dx = static_cast<float>(x) * 16 - 128, dy = static_cast<float>(y) * 16 - 128;
+            const float d = std::sqrt(dx * dx + dy * dy + 200 * 200);
+            const float light = std::abs(dx) <= dark && std::abs(dy) <= dark ? 0.0f : 40000 * (200 / d) / (d * d);
+            const auto value = static_cast<std::byte>(static_cast<int>(light * 255.0f));
+            bsp.lighting.insert(bsp.lighting.end(), {value, value, value, std::byte{0}});
+        }
+    }
+    return bsp;
+}
+
+// A plate 60 units a side in its own space, and where it lies.
+const std::vector<formats::Vec3> kPlate{{-30, -30, 0}, {30, -30, 0}, {30, 30, 0}, {-30, 30, 0}};
+const std::vector<std::uint32_t> kPlateTriangles{0, 1, 2, 0, 2, 3};
+std::array<float, 16> at(float x, float y, float z) {
+    return {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1};
+}
+
+} // namespace
+
+TEST_CASE("whether the lightmap holds a prop's shadow is read from the light behind it") {
+    const auto shade = [](const formats::BspFile& bsp, float z) {
+        return render::prop_shade(bsp, bsp.world_lights[0], 600.0f, kPlate, kPlateTriangles, at(128, 128, z));
+    };
+    // Half way up it shades 60 units each way.
+    const render::PropShade lit = shade(lit_floor(-1), 100);
+    CHECK(lit.seen == 24);
+    CHECK(lit.dark == 0);
+    CHECK_FALSE(lit.baked(false));
+    const render::PropShade baked = shade(lit_floor(64), 100);
+    CHECK(baked.seen == 24);
+    CHECK(baked.dark == 24);
+    CHECK(baked.baked(false));
+    CHECK(baked.baked(true));
+    // Under the floor: a wall before it, nothing to judge by, so it casts.
+    const render::PropShade under = shade(lit_floor(64), -20);
+    CHECK(under.seen == 0);
+    CHECK_FALSE(under.baked(false));
+    // Behind it less than half of the light is a shadow, more is none.
+    formats::BspFile dim = lit_floor(-1);
+    dim.world_lights[0].intensity = {100000, 100000, 100000}; // The lamp's share: 0.4.
+    CHECK(shade(dim, 100).dark == 24);
+    dim.world_lights[0].intensity = {60000, 60000, 60000}; // 0.67.
+    CHECK(shade(dim, 100).dark == 0);
+}
+
+TEST_CASE("a prop whose shadow was to be baked needs less of it dark than one flagged to have none") {
+    const auto baked = [](std::uint32_t dark, std::uint32_t seen, bool no_shadow) {
+        render::PropShade s;
+        s.dark = dark;
+        s.seen = seen;
+        return s.baked(no_shadow);
+    };
+    CHECK(baked(12, 24, false)); // Half.
+    CHECK_FALSE(baked(11, 24, false));
+    CHECK(baked(18, 24, true)); // Three quarters.
+    CHECK_FALSE(baked(17, 24, true));
+    CHECK_FALSE(baked(3, 3, false)); // Too few to tell.
+}
+
+TEST_CASE("Lamp shadows integration: the game's maps hold some of their props' shadows and not others") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    // Over a map's props whose model's name has `name`, not flagged to have
+    // none, and its lamps: how many shadows the light holds, of how many judged.
+    const auto count = [&](const char* map, const char* name) {
+        const formats::BspFile bsp = formats::parse_bsp(*gfs.read(map));
+        std::array<int, 2> out{};
+        for (const formats::BspStaticProp& prop : bsp.static_props) {
+            const std::string path = formats::normalize_game_path(bsp.static_prop_models[prop.model]);
+            if (path.find(name) == std::string::npos || (prop.flags & formats::kStaticPropNoShadow)) {
+                continue;
+            }
+            const formats::MdlFile mdl = formats::parse_mdl(*gfs.read(path));
+            const formats::VtxFile vtx = formats::parse_vtx(*gfs.read(path.substr(0, path.size() - 4) + ".dx80.vtx"));
+            const auto& model = mdl.body_parts.at(0).models.at(0);
+            std::vector<formats::Vec3> positions;
+            for (const auto& v : model.vertices) {
+                positions.push_back(v.position);
+            }
+            std::vector<std::uint32_t> indices;
+            const auto& meshes = vtx.body_parts.at(0).models.at(0).lods.at(0).meshes;
+            for (std::size_t m = 0; m < meshes.size() && m < model.meshes.size(); ++m) {
+                for (const auto t : meshes[m].triangles()) {
+                    indices.push_back(t + model.meshes[m].vertex_offset);
+                }
+            }
+            const float yaw = prop.angles[1] * 3.14159265f / 180.0f;
+            const float c = std::cos(yaw), s = std::sin(yaw);
+            const std::array<float, 16> place{c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, prop.origin[0], prop.origin[1],
+                                              prop.origin[2], 1};
+            for (const formats::BspWorldLight& lamp : bsp.world_lights) {
+                if (lamp.type != formats::BspLightType::Point && lamp.type != formats::BspLightType::Spot) {
+                    continue;
+                }
+                const auto shade = render::prop_shade(bsp, lamp, render::light_reach(lamp), positions, indices, place);
+                if (shade.seen >= 4) {
+                    ++out[1];
+                    out[0] += shade.baked(false) ? 1 : 0;
+                }
+            }
+        }
+        return out;
+    };
+    // What stands on the diner's tables, under their lamps.
+    const auto food = count("maps/sm_diner_1.bsp", "hamburger");
+    CHECK(food[1] > 0);
+    CHECK(food[0] == food[1]);
+    // The Glaze's light holds none of its stools' shadows; a few stand
+    // where the floor is half dark by something else.
+    const auto stools = count("maps/ch_glaze_1.bsp", "stool");
+    CHECK(stools[1] > 100);
+    CHECK(stools[0] * 20 < stools[1]);
 }

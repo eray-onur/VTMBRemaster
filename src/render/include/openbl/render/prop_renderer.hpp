@@ -214,8 +214,8 @@ public:
     // on (docs/RENDERING.md#character-shadows). Those posed bone by bone
     // in the shader, translucent, fading or in the 3D skybox are left out.
     std::vector<MovingShadowReceiver> moving_shadow_receivers() const;
-    // OpenBL's lamp shadows (render/lamp_shadows.hpp): the props a lamp at
-    // `origin` casts shadows of within `reach`, drawn with the bound
+    // OpenBL's lamp shadows (render/lamp_shadows.hpp): the props `lamp` (one
+    // of the map's) casts shadows of within `reach`, drawn with the bound
     // pipeline (the position at 0; push constants: the 64-byte mvp from
     // `view_projection`). Their opaque, lit, solid meshes; not those posed
     // bone by bone in the shader, in the 3D skybox, fading out, or the
@@ -224,9 +224,11 @@ public:
     // alpha-tested meshes too (a tree's leaves, a handrail's bars), drawn
     // after the solid ones by `shadows`' cut-out pipeline; `params`: the
     // materials' rows (MaterialSystem::params), for a texture transform and
-    // $alpha.
+    // $alpha. In the layer Unbaked, without those whose shadow the map's
+    // lightmaps hold (baked_props.hpp).
     void draw_shadow_casters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
-                             const formats::Vec3& origin, float reach, LampShadows& shadows, bool cutouts,
+                             const formats::BspWorldLight& lamp, float reach, LampLayer layer,
+                             LampShadows& shadows, bool cutouts,
                              const std::vector<MaterialParams>* params, std::span<const ActorBox> actors) const;
 
 private:
@@ -417,6 +419,8 @@ private:
     std::vector<Instance> instances_;
     // draw_shadow_casters: whether a static prop is a lamp's own, by the prop and the lamp's place.
     mutable std::unordered_map<std::uint64_t, bool> fixture_cache_;
+    // The same for whether the lightmaps hold its shadow from that lamp.
+    mutable std::unordered_map<std::uint64_t, bool> baked_cache_;
     std::vector<float> shader_data_; // Fog rows, eye, material params table, envmap blocks.
     std::vector<std::uint32_t> instance_blocks_; // Per instance, this pass: its block, or UINT32_MAX.
     // The translucent pass under way (begin_translucent).

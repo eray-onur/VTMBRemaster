@@ -68,6 +68,12 @@ public:
     // does the biting: its own does no harm.
     static bool map_bites(const sim::World& world, sim::EntityId id);
 
+    // One the map bites for, with every such trigger off, hidden or gone: it
+    // can hurt nobody. Then, as the original's always, it makes no attack: it
+    // runs up to its enemy and stands by them (NpcCombat::set_harmless).
+    // Clan Quest Mod's two by Jesse are so until he is angered.
+    bool harmless(const sim::World& world, sim::EntityId id) const;
+
     std::vector<std::string> take_log() { return std::exchange(log_, {}); }
 
     // vampire.dll's figures.

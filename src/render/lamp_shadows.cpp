@@ -115,14 +115,32 @@ void LampShadows::draw(rhi::CommandList& cmd, std::span<const Lamp> lamps, const
         glm::mat4 projection = perspective(glm::radians(fov), 1.0f, 4.0f, far);
         projection[1][1] *= -1.0f; // As the other views (Vulkan clip space has +Y down).
         const glm::mat4 vp = projection * view;
-        std::array<float, 16> m{};
-        std::memcpy(m.data(), glm::value_ptr(vp), sizeof(m));
-
+        // Each layer in its half of the target: the view squeezed into it,
+        // and what would run over cut off.
+        const auto layer = [&](Layer which) {
+            const auto k = static_cast<std::uint32_t>(which);
+            glm::mat4 half(1.0f);
+            half[0][0] = 1.0f / kLayers;
+            half[3][0] = (2.0f * static_cast<float>(k) + 1.0f) / kLayers - 1.0f;
+            const glm::mat4 squeezed = half * vp;
+            std::array<float, 16> m{};
+            std::memcpy(m.data(), glm::value_ptr(squeezed), sizeof(m));
+            cmd.set_scissor(static_cast<std::int32_t>(k * kSize), 0, kSize, kSize);
+            casters(cmd, m, l, far, which);
+        };
         ++drawn_.lamps;
+        const std::uint32_t baked = drawn_.baked;
         cmd.begin_render_target(*maps_[i], clear);
         bound_ = nullptr;
         bind_solid(cmd);
-        casters(cmd, m, l.origin, far);
+        layer(Layer::All);
+        const bool two = drawn_.baked > baked;
+        if (two) {
+            const Drawn counted = drawn_; // Each caster once.
+            bind_solid(cmd);
+            layer(Layer::Unbaked);
+            drawn_ = counted;
+        }
         cmd.end_render_target();
 
         float* r = rows_.data() + i * kRows * 4;
@@ -150,6 +168,7 @@ void LampShadows::draw(rhi::CommandList& cmd, std::span<const Lamp> lamps, const
         r[31] = spot ? l.stopdot2 : -2.0f;
         r[32] = projection[2][2];
         r[33] = projection[3][2];
+        r[34] = two ? static_cast<float>(kSize) : 0.0f; // Where the world's layer begins.
     }
     if (drawn_.lamps == 0) {
         drawn_ = before; // The report is of the last frame that had lamps.

@@ -471,6 +471,11 @@ public:
     // leap): combat neither moves them, has them attack, nor counts what
     // they see meanwhile.
     void set_busy(std::function<bool(sim::EntityId)> busy) { busy_ = std::move(busy); }
+    // NPCs that fight without a means to hurt (a dog whose bite is off:
+    // Dogs::harmless): they run up to their enemy and stand by them, no
+    // attack made (SCHED_TROIKA_ATTEMPT_TO_CLOSE_WITH_ENEMY, 0x102b0142, what
+    // is left without a weapon).
+    void set_harmless(std::function<bool(sim::EntityId)> harmless) { harmless_ = std::move(harmless); }
     // Where a shot's line `from` - `to`, which enters the box of `id` (an
     // NPC, or kNoEntity for the player) at the fraction `enters`, meets their
     // body: a fraction of the line, or nullopt where it passes between their
@@ -604,6 +609,7 @@ public:
     // How close an NPC stands to attack with an attack that names no
     // distances: its centre this far from the player's.
     static constexpr float kReach = 36.0f;
+    static constexpr float kStandsBy = 64.0f; // One that can do no harm: the schedule's TASK_SET_TOLERANCE_DISTANCE.
 
     // The melee (docs/scripting/melee.md#npcs-in-a-melee): what an NPC that
     // fights hand to hand and sees the player does, as vampire.dll's melee
@@ -1037,6 +1043,7 @@ private:
     std::map<sim::EntityId, int> sightings_;
     std::function<bool(sim::EntityId)> handled_;
     std::function<bool(sim::EntityId)> busy_;
+    std::function<bool(sim::EntityId)> harmless_;
     BodyTest body_test_;
     std::function<bool(sim::EntityId)> chooser_;
     std::function<bool(sim::EntityId)> rooted_;

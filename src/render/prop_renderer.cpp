@@ -9,6 +9,7 @@
 #include "openbl/formats/mdl.hpp"
 #include "openbl/formats/path.hpp"
 #include "openbl/formats/vtx.hpp"
+#include "openbl/render/baked_props.hpp"
 #include "openbl/render/lamp_caster.hpp"
 #include "openbl/render/lamp_shadows.hpp"
 #include "openbl/render/mesh_util.hpp"
@@ -1896,11 +1897,21 @@ std::vector<ShadowReceiverProp> PropRenderer::shadow_receivers() const {
 }
 
 void PropRenderer::draw_shadow_casters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
-                                       const formats::Vec3& origin, float reach, LampShadows& shadows, bool cutouts,
+                                       const formats::BspWorldLight& lamp, float reach, LampLayer layer,
+                                       LampShadows& shadows, bool cutouts,
                                        const std::vector<MaterialParams>* params,
                                        std::span<const ActorBox> actors) const {
+    const formats::Vec3& origin = lamp.origin;
     const glm::mat4 vp = glm::make_mat4(view_projection.data());
     const rhi::Buffer* bound = nullptr;
+    // A static prop and the lamp's place, for what is kept of the two.
+    const auto pair_key = [&](const Instance& inst) {
+        std::uint32_t bits[3];
+        std::memcpy(bits, origin.data(), sizeof(bits));
+        return (static_cast<std::uint64_t>(&inst - instances_.data()) << 40) ^
+               (static_cast<std::uint64_t>(bits[0]) * 0x9E3779B97F4A7C15ull) ^
+               (static_cast<std::uint64_t>(bits[1]) * 0xC2B2AE3D27D4EB4Full) ^ (static_cast<std::uint64_t>(bits[2]) << 7);
+    };
     // Whether a prop whose box is near the lamp is the lamp's own
     // (lamps_own), by its surface: a post's vertices lie far apart, and its
     // lamp between them. (By its box, a tree beside a street lamp or a long
@@ -1911,11 +1922,7 @@ void PropRenderer::draw_shadow_casters(rhi::CommandList& cmd, const std::array<f
     const auto fixture = [&](const Instance& inst) {
         std::uint64_t key = 0;
         if (inst.entity < 0) {
-            std::uint32_t bits[3];
-            std::memcpy(bits, origin.data(), sizeof(bits));
-            key = (static_cast<std::uint64_t>(&inst - instances_.data()) << 40) ^
-                  (static_cast<std::uint64_t>(bits[0]) * 0x9E3779B97F4A7C15ull) ^
-                  (static_cast<std::uint64_t>(bits[1]) * 0xC2B2AE3D27D4EB4Full) ^ (static_cast<std::uint64_t>(bits[2]) << 7);
+            key = pair_key(inst);
             if (const auto it = fixture_cache_.find(key); it != fixture_cache_.end()) {
                 return it->second;
             }
@@ -1927,7 +1934,7 @@ void PropRenderer::draw_shadow_casters(rhi::CommandList& cmd, const std::array<f
             if (inst.rigid_pose) {
                 model = model * glm::make_mat4(inst.rigid_pose->data());
             }
-            const glm::vec3 lamp = glm::vec3(glm::inverse(model) * glm::vec4(origin[0], origin[1], origin[2], 1.0f));
+            const glm::vec3 from = glm::vec3(glm::inverse(model) * glm::vec4(origin[0], origin[1], origin[2], 1.0f));
             const auto corner = [&](std::size_t k) {
                 const formats::Vec3& p = inst.model->positions[corners[k]];
                 return glm::vec3(p[0], p[1], p[2]);
@@ -1935,7 +1942,7 @@ void PropRenderer::draw_shadow_casters(rhi::CommandList& cmd, const std::array<f
             float best = 1e30f;
             glm::vec3 nearest(0.0f);
             for (std::size_t k = 0; k + 2 < corners.size(); k += 3) {
-                const glm::vec3 to = to_triangle(lamp, corner(k), corner(k + 1), corner(k + 2));
+                const glm::vec3 to = to_triangle(from, corner(k), corner(k + 1), corner(k + 2));
                 if (const float d = glm::dot(to, to); d < best) {
                     best = d;
                     nearest = to;
@@ -1955,23 +1962,67 @@ void PropRenderer::draw_shadow_casters(rhi::CommandList& cmd, const std::array<f
         glm::mat4 mvp;
     };
     std::vector<CutOut> cut;
-    for (const Instance& inst : instances_) {
+    // Its box's distance from the lamp, squared; nothing if it never casts.
+    const auto distance2 = [&](const Instance& inst) -> std::optional<float> {
         if (inst.hidden || !inst.model || inst.skybox || inst.alpha < 0.5f || !inst.palette.empty() ||
             inst.skin >= inst.model->skins.size()) {
-            continue;
+            return std::nullopt;
         }
-        // Its box's distance from the lamp.
         float d2 = 0.0f;
         for (std::size_t k = 0; k < 3; ++k) {
             const float d = std::max({inst.mins[k] - origin[k], 0.0f, origin[k] - inst.maxs[k]});
             d2 += d * d;
         }
+        return d2;
+    };
+    // Whose shadow the lightmaps hold, found once a lamp and prop, on every
+    // thread, as the lamp first casts.
+    std::vector<std::pair<const Instance*, std::uint64_t>> unknown;
+    for (const Instance& inst : instances_) {
+        if (inst.static_prop >= 0) {
+            if (const auto d2 = distance2(inst); d2 && *d2 <= reach * reach && !baked_cache_.contains(pair_key(inst))) {
+                unknown.emplace_back(&inst, pair_key(inst));
+            }
+        }
+    }
+    if (!unknown.empty()) {
+        std::vector<std::uint8_t> found(unknown.size());
+        core::JobPool::shared().parallel_for(unknown.size(), [&](std::size_t i) {
+            const Instance& inst = *unknown[i].first;
+            std::vector<std::uint32_t> indices; // Of what casts.
+            for (const Mesh& mesh : inst.model->skins[inst.skin]) {
+                const RenderMaterial* m = mesh.material;
+                if (m && !m->translucent && !m->self_illum && !m->unlit) {
+                    const auto first = inst.model->triangle_indices.begin() + mesh.first_index;
+                    indices.insert(indices.end(), first, first + mesh.index_count);
+                }
+            }
+            const bool no_shadow =
+                (bsp_.static_props[static_cast<std::size_t>(inst.static_prop)].flags & formats::kStaticPropNoShadow) != 0;
+            found[i] = prop_shade(bsp_, lamp, reach, inst.model->positions, indices, inst.transform).baked(no_shadow);
+        });
+        for (std::size_t i = 0; i < unknown.size(); ++i) {
+            baked_cache_.emplace(unknown[i].second, found[i] != 0);
+        }
+    }
+    for (const Instance& inst : instances_) {
+        const auto near = distance2(inst);
+        if (!near) {
+            continue;
+        }
+        const float d2 = *near;
         if (d2 > reach * reach || (d2 < kLampBeside * kLampBeside && fixture(inst))) {
             continue;
         }
         if (inst.rigid_pose && held_size(inst.model->half_extent) && touches_actor(inst.mins, inst.maxs, actors)) {
             ++shadows.drawn().held;
             continue;
+        }
+        if (inst.static_prop >= 0 && baked_cache_.at(pair_key(inst))) {
+            if (layer == LampLayer::Unbaked) {
+                continue;
+            }
+            ++shadows.drawn().baked;
         }
         ++shadows.drawn().props;
         bool any = false;

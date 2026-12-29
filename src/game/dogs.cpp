@@ -6,6 +6,7 @@
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/perception.hpp"
 #include "openbl/sim/reactions.hpp"
+#include "openbl/sim/triggers.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -25,6 +26,19 @@ bool alive(sim::World& world, sim::EntityId id) {
     return e && !e->removed() && !e->hidden() && c && !sim::dead(*c);
 }
 
+// Whether `id` is what `what` is tied to, at any remove.
+bool goes_about_with(const sim::World& world, sim::EntityId what, sim::EntityId id) {
+    const sim::Entity* e = world.entity(what);
+    for (int steps = 0; e && steps < 8; ++steps) {
+        const sim::EntityId up = e->parent();
+        if (up == id) {
+            return true;
+        }
+        e = up == sim::kNoEntity ? nullptr : world.entity(up);
+    }
+    return false;
+}
+
 } // namespace
 
 void Dogs::reset() {
@@ -35,16 +49,25 @@ void Dogs::reset() {
 
 bool Dogs::map_bites(const sim::World& world, sim::EntityId id) {
     for (const sim::EntityId t : world.find_by_class("trigger_hurt")) {
-        const sim::Entity* e = world.entity(t);
-        for (int steps = 0; e && steps < 8; ++steps) {
-            const sim::EntityId up = e->parent();
-            if (up == id) {
-                return true;
-            }
-            e = up == sim::kNoEntity ? nullptr : world.entity(up);
+        if (goes_about_with(world, t, id)) {
+            return true;
         }
     }
     return false;
+}
+
+bool Dogs::harmless(const sim::World& world, sim::EntityId id) const {
+    const auto it = dogs_.find(id);
+    if (it == dogs_.end() || it->second.bites) {
+        return false;
+    }
+    for (const sim::EntityId t : world.find_by_class("trigger_hurt")) {
+        const auto* bite = dynamic_cast<const sim::Trigger*>(world.entity(t));
+        if (bite && (bite->active() || bite->active_for_npcs()) && goes_about_with(world, t, id)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 void Dogs::say(const sim::World& world, sim::EntityId id, std::string_view what) {

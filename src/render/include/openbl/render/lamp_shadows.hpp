@@ -3,7 +3,8 @@
 // OpenBL's lamp shadows (docs/RENDERING.md#lamp-shadows; the Visual page's
 // Lamp Shadows): the map's lamps near the eye cast the shadows of props
 // (railings, benches, bins, cars, poles) onto the world. The lightmaps hold
-// what the world's own brushes shadow, not what the props do, nor what a
+// what the world's own brushes shadow, not what many of the props do
+// (render/baked_props.hpp tells which), nor what a
 // brush drawn through its texture's holes does (a fence, a railing, a
 // grate). Each lamp's depth map holds both as it sees them (a spot along
 // its cone, a bulb looking down); the world's shader takes the light they
@@ -31,6 +32,9 @@ class LampShadows {
 public:
     static constexpr std::size_t kMaps = 4;      // Lamps casting at once.
     static constexpr std::uint32_t kSize = 1024; // Each depth map's side.
+    // Each map's target is two of them side by side: all that casts, and,
+    // drawn only where it differs, what the lightmaps lack (Layer).
+    static constexpr std::uint32_t kLayers = 2;
     static constexpr std::size_t kRows = 9;      // shaders/world.hlsl's float4 rows a lamp.
     static constexpr float kPointFov = 150.0f;   // Degrees: a bulb's view, straight down.
     static constexpr float kMaxSpotFov = 150.0f;
@@ -42,9 +46,12 @@ public:
     };
     // Draws what casts shadows (PropRenderer::draw_shadow_casters,
     // WorldRenderer::draw_shadow_casters) for a lamp's view and projection,
-    // from `origin`, within `reach`. It begins with bind_solid's pipeline.
+    // from `lamp`, within `reach`. It begins with bind_solid's pipeline.
+    // The layer Unbaked is drawn only if All had some of those it leaves
+    // out (Drawn::baked).
+    using Layer = LampLayer;
     using Casters = std::function<void(rhi::CommandList&, const std::array<float, 16>& view_projection,
-                                       const formats::Vec3& origin, float reach)>;
+                                       const formats::BspWorldLight& lamp, float reach, Layer layer)>;
 
     using Constants = LampCasterConstants; // The casters' push constants.
     // Whose vertices a cut-out caster has. Both hold the position first and
@@ -74,6 +81,7 @@ public:
     struct Drawn {
         std::uint32_t lamps = 0, props = 0, cut_meshes = 0, world_batches = 0;
         std::uint32_t held = 0; // Props left out as in the hands of a scene's actors.
+        std::uint32_t baked = 0; // Of the props, those whose shadow the lightmaps hold already.
     };
     Drawn& drawn() { return drawn_; }
     const Drawn& drawn() const { return drawn_; }

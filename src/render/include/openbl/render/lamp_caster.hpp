@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <span>
 
 namespace openbl::render {
@@ -93,6 +94,12 @@ inline bool touches_actor(const std::array<float, 3>& mins, const std::array<flo
         return true;
     });
 }
+
+// What a lamp's map is drawn of. All: every caster, for the props and the
+// characters, which the lightmaps do not light. Unbaked: without the static
+// props whose shadow from this lamp the lightmaps already hold
+// (render/baked_props.hpp), for the world.
+enum class LampLayer : std::uint8_t { All, Unbaked };
 
 // The casters' push constants (shaders/lamp_shadow.hlsl). The solid
 // pipeline reads the first 64 bytes alone.

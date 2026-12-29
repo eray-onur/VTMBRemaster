@@ -1812,6 +1812,7 @@ public:
                    (p && p->feeding() == id) || npc_fires_.burning(id) ||
                    (npc && npc->transform_start() >= 0) || crouchers_.driving(id);
         });
+        npc_combat_.set_harmless([this](sim::EntityId id) { return dogs_.harmless(*simulation_, id); });
         // Andrei's beast and the Chang brothers pick their own schedules
         // first at the end of each of the melee's
         // (docs/scripting/andrei.md#his-choice, chang_brothers.md#who-does-what).
@@ -4945,12 +4946,12 @@ public:
             const std::vector<render::ActorBox> actors =
                 characters_ && !lamps.empty() ? characters_->scene_actors() : std::vector<render::ActorBox>{};
             lamp_shadows_->draw(cmd, lamps,
-                                [&](rhi::CommandList& c, const std::array<float, 16>& vp, const formats::Vec3& origin,
-                                    float reach) {
-                                    props_->draw_shadow_casters(c, vp, origin, reach, *lamp_shadows_, lamp_cutouts_,
+                                [&](rhi::CommandList& c, const std::array<float, 16>& vp,
+                                    const formats::BspWorldLight& lamp, float reach, render::LampShadows::Layer layer) {
+                                    props_->draw_shadow_casters(c, vp, lamp, reach, layer, *lamp_shadows_, lamp_cutouts_,
                                                                 &materials_->params(), actors);
                                     if (lamp_cutouts_) {
-                                        world_->draw_shadow_casters(c, vp, origin, reach, *lamp_shadows_);
+                                        world_->draw_shadow_casters(c, vp, lamp.origin, reach, *lamp_shadows_);
                                     }
                                 });
             if (!lamps.empty()) {
@@ -6198,7 +6199,7 @@ public:
                   std::to_string(characters_ ? characters_->lit_by_lamps(rows) : 0) + " characters";
         }
         return "lamp shadows: " + std::to_string(d.lamps) + " lamps" + at + "; in their maps " +
-               std::to_string(d.props) + " props (" + std::to_string(d.held) + " more in actors' hands left out), " +
+               std::to_string(d.props) + " props (the light holds the shadows of " + std::to_string(d.baked) + " already; " + std::to_string(d.held) + " more in actors' hands left out), " +
                std::to_string(d.cut_meshes) + " of their meshes cut-outs, and " +
                std::to_string(d.world_batches) + " cut-out batches of the world" + lit;
     }

@@ -1158,7 +1158,7 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
     black_ = device.create_texture({1, 1, 1, rhi::Format::RGBA8_UNorm}, std::span(&black_mip, 1));
     black_cube_ = materials.black_cube();
     for (auto& map : lamp_shadow_maps_) {
-        map = device.create_render_target(LampShadows::kSize, LampShadows::kSize, 1, true);
+        map = device.create_render_target(LampShadows::kSize * LampShadows::kLayers, LampShadows::kSize, 1, true);
     }
 
     // Materials without an environment map bind stand-ins (the shader skips them).

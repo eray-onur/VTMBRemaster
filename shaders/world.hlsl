@@ -189,7 +189,9 @@ static const float kLampMapSize = 1024.0; // LampShadows::kSize.
 // lamp reaches it (OpenBL's: docs/RENDERING.md#lamp-shadows). Each lamp's
 // nine rows: its view and projection (4), origin and reach, intensity
 // times its style and its fade, attenuation and inner cone (2 for a bulb),
-// direction and outer cone, the projection's [2][2] and [3][2].
+// direction and outer cone, the projection's [2][2] and [3][2] and the
+// texel at which the map without what the lightmaps hold already begins
+// (LampShadows::Layer).
 float3 lamp_blocked(uint i, Texture2D<float> map, float3 world, float3 n, float3 light) {
     const uint r = kLampShadows + i * 9;
     const float4 color = style_values[r + 5];
@@ -238,6 +240,7 @@ float3 lamp_blocked(uint i, Texture2D<float> map, float3 world, float3 n, float3
     // Percentage-closer filtering over 4 x 4 texels, tent-weighted: what of
     // the area round the point the props are nearer the lamp than.
     const float2 depth_to_z = style_values[r + 8].xy;
+    const int layer = (int)style_values[r + 8].z;
     const float bias = 1.0 + clip.w * 0.006;
     const float2 t = uv * kLampMapSize - 0.5;
     const int2 base = (int2)floor(t);
@@ -248,7 +251,7 @@ float3 lamp_blocked(uint i, Texture2D<float> map, float3 world, float3 n, float3
     [unroll] for (int y = 0; y < 4; ++y) {
         [unroll] for (int x = 0; x < 4; ++x) {
             const int2 q = clamp(base + int2(x - 1, y - 1), int2(0, 0), int2(1023, 1023));
-            const float depth = map.Load(int3(q, 0));
+            const float depth = map.Load(int3(q.x + layer, q.y, 0));
             const float caster = depth <= 0.0 ? 1e9 : depth_to_z.y / (depth + depth_to_z.x);
             shadow += (caster < clip.w - bias ? 1.0 : 0.0) * wx[x] * wy[y];
         }

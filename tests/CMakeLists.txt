@@ -68,6 +68,7 @@ add_executable(openbl_tests
     test_lamp_streaks.cpp
     test_water_sight.cpp
     # Those of the renderer that need no device.
+    ${PROJECT_SOURCE_DIR}/src/render/baked_props.cpp
     ${PROJECT_SOURCE_DIR}/src/render/fire_lights.cpp
     ${PROJECT_SOURCE_DIR}/src/render/lamp_streaks.cpp
     ${PROJECT_SOURCE_DIR}/src/render/light_styles.cpp

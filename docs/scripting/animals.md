@@ -101,13 +101,14 @@ These look like developer slips. OpenBL keeps them, as they change little:
 
 ## The dog
 
-`CNPC_VDog` (`npc_VDog`, `0x10373400` to `0x103757f0`) is in no shipped map, though the junkyard's scripts still send three by name: `bitey_to_car`, `duke_to_stack`, `spike_to_front`. The game ships its two models (`dog_feral.mdl`, `dog_guard.mdl`) and its template (`Doggie`). The Unofficial Patch puts dogs back on two maps: Butch behind the beach house (`sm_beachhouse_1`) and one in the junkyard (`sm_junkyard_1`). It also uses the class for a pack of rats in `hw_warrens_1`, which OpenBL leaves as it was: a dog is one whose model is (`sim::dog`).
+`CNPC_VDog` (`npc_VDog`, `0x10373400` to `0x103757f0`) is in no shipped map, though the junkyard's scripts still send three by name: `bitey_to_car`, `duke_to_stack`, `spike_to_front`. The game ships its two models (`dog_feral.mdl`, `dog_guard.mdl`) and its template (`Doggie`). The Unofficial Patch puts dogs back on two maps: Butch behind the beach house (`sm_beachhouse_1`) and one in the junkyard (`sm_junkyard_1`). Clan Quest Mod has five in East Los Angeles (`el_hub_1`): two beside Jesse, neutral, and three that attack on sight. The patch also uses the class for a pack of rats in `hw_warrens_1`, which OpenBL leaves as it was: a dog is one whose model is (`sim::dog`).
 
 What follows was read from `vampire.dll`, not seen running.
 
 - **Its keys.** `warn_range`, `conflict_range` and `friendship_level`, all 0 when the map gives none. Distances are from origin to origin.
 - **The snarl** (`GatherConditions`, `0x10374b00`; `SCHED_VDOG_SNARL`). It sees or hears the player within `warn_range`: it stops, faces them and snarls (`ACT_SNARL`), waits 2 to 7 s, and again while they stay. Out of that range or its sight, it lets them be.
-- **Too close.** The player within `conflict_range` while the snarl plays: the first time it is only warned, the next think (0.1 s) it goes for them (`0x10374e50`). A dog with `friendship_level` 4 needs no first time.
+- **Too close.** The player within `conflict_range` while the snarl plays: the player becomes its enemy, in the same think (`COND_VDOG_PLAYER_TOOCLOSE`, `SetEnemy` at `0x10374e50`), whatever it thinks of them. Nothing asks whether it hates them, and the enemy stays: `ChooseEnemy` (`0x10279dd0`) looks for another only when it sees somebody it hates or this one is dead or lost (`0x10279d00`). The patch counts on it: Butch is neutral until his `OnFoundPlayer` turns him to hate. (OpenBL takes one think more, 0.1 s.)
+- **What it does then:** it runs up to within 64 units of its enemy and stands by them, again and again (`SCHED_TROIKA_ATTEMPT_TO_CLOSE_WITH_ENEMY`, `0x102b0142`). It never plays an attack: the condition for one comes from the weapon in hand (`0x1026df6d`), and it has none.
 - **Hurt by the player** (`0x103601a0`), it goes for them at once.
 - **A friend.** `friendship_level` 5: it sits before the player (`SCHED_VDOG_MADEFRIEND`: `ACT_SIT`, 3 to 5 s, again while it notices them) and never snarls. 6: it takes no notice of them.
 - **Enemies.** One it is told to hate it attacks on sight, one time in two after a snarl. One it is told to fear it runs from.
@@ -115,14 +116,16 @@ What follows was read from `vampire.dll`, not seen running.
 - **The bite** (`0x10374f40`, at the attack's event 3001). Nothing between its eyes and its enemy's, its weapon's melee hit lands. It neither dodges nor blocks.
 - **Never chosen:** the schedules for scavenging, tipping bins and playing in trash.
 
-**The original's dog cannot hurt anyone.** Its bite asks for an active weapon, and its template's starting kit, `Civilian`, has the fists commented out ("only giving this on-demand"). The patch's Butch bites by a `trigger_hurt` the map ties to him.
+**The original's dog cannot hurt anyone.** Its attack and its bite both ask for an active weapon, and its template's starting kit, `Civilian`, has the fists commented out ("only giving this on-demand"). The patch's Butch bites by a `trigger_hurt` the map ties to him, whose `OnHurtPlayer` plays the bite.
+
+**The two by Jesse** (Clan Quest Mod, `el_hub_1`; the mod's own doing, the same in the original): hurting either turns Jesse, whose guards they are. Each has `OnDamaged ,,,0,-1,angerJesse(),`, as he has, and an NPC's `OnDamaged` fires for any hurt (`0x10265f1c`). `angerJesse` (`python/eastla/eastla.py`) makes him the boss of a fight, turns the dogs to hate and enables their bites, which are off until then. While the player infiltrates the Sabbat it does nothing.
 
 Code: `game::Dogs` (`src/game/dogs.cpp`), its fight `game::NpcCombat`'s; `ChangeSchedule` takes the two schedules' names. The program prints what they do ("dog: plus_butch snarls at the player"). Tests: `tests/test_dogs.cpp`.
 
 *OpenBL's:*
 
 - A dog has the fists its kit leaves out, so it bites, for what a person of its Strength does with a punch, within 72 units of its enemy.
-- One with a `trigger_hurt` tied to it (`parentname`, at any remove) bites by that alone.
+- One with a `trigger_hurt` tied to it (`parentname`, at any remove) bites by that alone, and attacks only while one of them is on (enabled, not hidden). With them off it does as the original's: it runs up and stands by (`Dogs::harmless`, `NpcCombat::set_harmless`). Until 2026-12-29 it lunged at the player all the same, without harm.
 - Struck by somebody else than the player, it goes for them.
 - The snarl a fight begins with is played once, and ends when the dog is struck or its enemy is within 64 units (or `conflict_range`).
 - A dog that sits stays seated until its wait is over. In the original it sits down for a second and is on its feet again.

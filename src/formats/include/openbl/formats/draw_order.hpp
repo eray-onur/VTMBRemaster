@@ -57,6 +57,7 @@ std::vector<std::uint32_t> leaves_in_box(const BspFile& bsp, const Vec3& mins, c
 // from the camera to the prop's origin. Linear in the squared distance: 1 up
 // to fade_min, 0 from fade_max.
 constexpr std::uint8_t kStaticPropFades = 0x1;
+constexpr std::uint8_t kStaticPropNoShadow = 0x10; // The map's compiler was to bake no shadow of it.
 float static_prop_fade(const BspStaticProp& prop, float distance);
 
 } // namespace openbl::formats

@@ -77,7 +77,7 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 
 | What | In the original | In OpenBL | More |
 |---|---|---|---|
-| Dogs | In no map; one that a mod adds snarls and attacks, but its bite does nothing | They bite. Nobody can feed on them or kill them by stealth | [animals.md](scripting/animals.md#the-dog) |
+| Dogs | In no map; one that a mod adds snarls and runs up to whoever comes too close, but never attacks | They attack and bite, unless the map bites for them and has that switched off. Nobody can feed on them or kill them by stealth | [animals.md](scripting/animals.md#the-dog) |
 | **Giving up a chase** (agreed) | 73 recorded lines that never play; one time in four the line for losing sight of somebody | The other three times, one of the group says it is giving up | [voices.md](scripting/voices.md#barks) |
 | Crowds on the pavements | Walkers are solid to each other and can stand held up | They step round each other, look for another way round, and slip through somebody who stands in the only one | [scripted_sequences.md](scripting/scripted_sequences.md#the-walk) |
 | A place somebody stands on | May be chosen all the same | Not chosen while there is another | [interesting_places.md](scripting/interesting_places.md#where-openbl-differs) |

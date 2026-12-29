@@ -8,6 +8,7 @@ add_library(openbl_render
     rain_renderer.cpp
     lamp_streaks.cpp
     wet_reflections.cpp
+    baked_props.cpp
     lamp_shadows.cpp
     light_styles.cpp
     fire_lights.cpp

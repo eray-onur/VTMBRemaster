@@ -88,6 +88,7 @@ struct Yard {
         world.advance(0.1);
         combat.reset(game::NavGraph::load(fs, "hw_chinese_1"));
         combat.set_busy([this](sim::EntityId e) { return dogs.driving(e); });
+        combat.set_harmless([this](sim::EntityId e) { return dogs.harmless(world, e); });
         place(off);
     }
     // The way from `at` (radians) with `off` units of clear floor, level at its end.
@@ -113,6 +114,10 @@ struct Yard {
         REQUIRE(a);
         REQUIRE(player->teleport(world, {at[0] + off * std::cos(*a), at[1] + off * std::sin(*a), at[2] + 2.0f}));
         world.entity(id)->face(world, *a * 57.29578f);
+    }
+    float off() const {
+        const formats::Vec3 at = world.entity(id)->position(), to = player->feet();
+        return std::hypot(to[0] - at[0], to[1] - at[1]);
     }
     bool run(float seconds, const std::function<bool()>& until = {}) {
         for (const float end = t + seconds; t < end; t += 1.0f / 60.0f) {
@@ -186,6 +191,47 @@ TEST_CASE("Dogs: it snarls within its warn range, and goes for the player within
     CHECK(y.logged("too close"));
     // And bites.
     CHECK(y.run(12, [&] { return y.bites > 0; }));
+}
+
+TEST_CASE("Dogs: one whose map bites for it makes no attack while that bite is off") {
+    // Clan Quest Mod's two beside Jesse (el_hub_1): neutral, a disabled
+    // trigger_hurt on each, which their master's anger enables.
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Yard y(dir->string(), 160, {{"targetname", "rex"}, {"warn_range", "200"}, {"conflict_range", "100"}});
+    const sim::EntityId bite = y.world.create({{"classname", "trigger_hurt"},
+                                               {"targetname", "rex_bite"},
+                                               {"spawnflags", "1"},
+                                               {"StartDisabled", "1"},
+                                               {"origin", "0 0 0"}});
+    y.world.fire_input(bite, "SetParent", "rex", sim::kNoEntity, sim::kNoEntity);
+    REQUIRE(Dogs::map_bites(y.world, y.id));
+    REQUIRE(y.run(3, [&] { return y.dogs.doing(y.id) == Dogs::Doing::Snarl; }));
+    CHECK(y.dogs.harmless(y.world, y.id));
+    y.place(90);
+    REQUIRE(y.run(8, [&] { return y.combat.fighting(y.id); }));
+    y.combat.take_log();
+    const auto attacks = [&] {
+        const auto lines = y.combat.take_log();
+        return std::any_of(lines.begin(), lines.end(),
+                           [](const std::string& l) { return l.find("attacks from") != std::string::npos; });
+    };
+    // It comes up and stands by the player.
+    y.place(200);
+    y.run(10);
+    CHECK(y.combat.fighting(y.id));
+    CHECK_FALSE(attacks());
+    CHECK(y.off() < 80.0f);
+    CHECK(y.off() > 40.0f);
+    // The bite on, it attacks; off again or gone, no more.
+    y.world.fire_input(bite, "Enable", {}, sim::kNoEntity, sim::kNoEntity);
+    CHECK_FALSE(y.dogs.harmless(y.world, y.id));
+    CHECK(y.run(12, attacks));
+    y.world.remove(bite);
+    CHECK(y.dogs.harmless(y.world, y.id));
+    CHECK(y.bites == 0); // Its own does no harm.
 }
 
 TEST_CASE("Dogs: without the keys it neither snarls nor minds the player; hurt, it goes for them") {
