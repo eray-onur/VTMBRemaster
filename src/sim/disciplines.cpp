@@ -82,8 +82,56 @@ void remove_effects_at(Character& character, const formats::StatDef& active, int
     }
 }
 
+// Whether raising `active` to `value` heals with blood: an Inc action whose
+// function is BloodHealFunc (Active_Blood_Healing's; a mod may give it to
+// another power, as the Antitribu mod does).
+bool heals_with_blood(const Character& character, const formats::StatDef& active, int value) {
+    return std::any_of(active.actions.begin(), active.actions.end(), [&](const formats::StatAction& a) {
+        return formats::iequals(a.function, "BloodHealFunc") && formats::iequals(a.triggers, "Inc") &&
+               value_holds(a.value, value) && action_allowed(character, a);
+    });
+}
+
+// What healing with blood costs now (BloodHeal, vampire.dll 0x1033bf50, at
+// 0x1033c170): a blood point, two once only aggravated damage is left;
+// nothing unhurt.
+int blood_heal_cost(const Character& character) {
+    const int damage = character.current("Health");
+    if (damage <= 0) {
+        return 0;
+    }
+    return damage <= character.current("Health_Aggravated_Dmg") ? 2 : 1;
+}
+
+// Whether it also hurries the slow healing while it lasts: one of its
+// effects a "Duration N%" on VampHeal_Type (the Unofficial Patch's and the
+// Preludes' "Discipline (Blood_Heal)", 8%). Vanilla has no such group.
+bool hurries_healing(const Character& character, const formats::StatDef& active) {
+    return std::any_of(active.actions.begin(), active.actions.end(), [&](const formats::StatAction& a) {
+        const formats::TraitEffectGroup* g = a.effect.empty() ? nullptr : character.rules().trait_effect(a.effect);
+        return g && std::any_of(g->effects.begin(), g->effects.end(), [](const auto& e) {
+                   return formats::iequals(e.trait, "VampHeal_Type") &&
+                          formats::iequals(std::string_view(e.modifier).substr(0, 8), "Duration");
+               });
+    });
+}
+
+// The healing a use of it does by itself (docs/scripting/disciplines.md
+// #blood-healing). *OpenBL's:* where it hurries the slow healing, that
+// starts at once (Player::discipline_sounds) instead of at the next point's
+// old time; where it does not, the blood heals as a drunk point does. The
+// original heals one point, half a second later, for its blood.
+void blood_heal(Character& character, const formats::StatDef& active) {
+    if (hurries_healing(character, active)) {
+        character.heal_at_once = true;
+    } else {
+        heal(character, character.rules().health.blood_to_health);
+    }
+    character.blood_heal_began = true;
+}
+
 // Its Inc actions at the value it was raised to: "BloodPool -1" changes a
-// stat; BloodHealFunc heals (rules.txt: a blood point is 10 health).
+// stat; BloodHealFunc heals.
 void run_inc_actions(Character& character, const formats::StatDef& active, int value) {
     for (const auto& a : active.actions) {
         if (!formats::iequals(a.triggers, "Inc") || !value_holds(a.value, value) || !action_allowed(character, a)) {
@@ -105,9 +153,7 @@ void run_inc_actions(Character& character, const formats::StatDef& active, int v
             }
         }
         if (formats::iequals(a.function, "BloodHealFunc")) {
-            // A blood point's health, healed as feeding heals it.
-            heal(character, character.rules().health.blood_to_health);
-            character.blood_heal_began = true;
+            blood_heal(character, active);
         }
     }
 }
@@ -177,6 +223,27 @@ Activation activate_discipline(Character& character, std::string_view discipline
         // off the pool, without its Inc actions or IncPredependencies; Add_N
         // more seconds; the HUD's bar full again. No sound, message or
         // output; without the blood, nothing.
+        if (heals_with_blood(character, *active, now)) {
+            // *OpenBL's* (agreed): healing with blood again goes on for as
+            // long again, for its blood; the original takes the blood and
+            // gives nothing (Add_N is 0).
+            const int blood = blood_heal_cost(character);
+            if (blood == 0) {
+                return Activation::Silent; // Unhurt.
+            }
+            if (character.current("BloodPool") < blood) {
+                return Activation::Conditions;
+            }
+            character.add("BloodPool", -blood);
+            auto& time = character.discipline_time[name];
+            time.remaining = std::max(time.remaining, 0.0) +
+                             duration_for(character, def->internal_name, duration_of(active->initial_durations, now));
+            time.duration = time.remaining;
+            if (!hurries_healing(character, *active)) {
+                blood_heal(character, *active);
+            }
+            return Activation::Renewed;
+        }
         const int cost = renew_cost(def->internal_name);
         if (character.current("BloodPool") < cost) {
             return Activation::Silent;
@@ -212,6 +279,32 @@ Activation activate_discipline(Character& character, std::string_view discipline
                        : Activation::Conditions;
         }
     }
+    if (heals_with_blood(character, *active, level)) {
+        // The blood goes as it is used (*OpenBL's*: the original's at the
+        // point it heals, half a second later), less what the power's own
+        // "BloodPool -1" takes. Unhurt there is nothing to heal, and nothing
+        // happens (*OpenBL's*: the original hurries the healing all the
+        // same, for nothing).
+        int blood = blood_heal_cost(character);
+        if (blood == 0) {
+            return Activation::Silent;
+        }
+        if (character.current("BloodPool") < blood) {
+            return Activation::Conditions;
+        }
+        for (const auto& a : active->actions) {
+            std::istringstream in(a.stat);
+            std::string stat;
+            int amount = 0;
+            if (formats::iequals(a.triggers, "Inc") && value_holds(a.value, level) && in >> stat >> amount &&
+                formats::iequals(stat, "BloodPool") && action_allowed(character, a)) {
+                blood += amount;
+            }
+        }
+        if (blood > 0) {
+            character.add("BloodPool", -blood);
+        }
+    }
     auto& time = character.discipline_time[name];
     remove_effects_at(character, *active, now);
     character.set(name, level);
@@ -227,6 +320,14 @@ Activation activate_discipline(Character& character, std::string_view discipline
     time = {initial, initial, order + 1};
     character.discipline_activations.push_back(name);
     return Activation::Activated;
+}
+
+bool healing_with_blood(const Character& character) {
+    return std::any_of(character.discipline_time.begin(), character.discipline_time.end(), [&](const auto& t) {
+        const formats::StatDef* active = character.rules().stat(t.first);
+        return active && heals_with_blood(character, *active, character.own(t.first)) &&
+               hurries_healing(character, *active);
+    });
 }
 
 void end_discipline(Character& character, std::string_view discipline) {

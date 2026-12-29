@@ -77,6 +77,142 @@ TEST_CASE("Damage: rules.txt, plain and aggravated damage, healing, death") {
     CHECK(heal(c, 5) == 0); // The dead do not heal.
 }
 
+TEST_CASE("Damage: Blood Healing costs blood, heals at once and evenly, and goes on for more blood") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    Rules rules = Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    // A world for each: the player with `damage`, `aggravated` of it, and 10 blood.
+    struct Play {
+        World world;
+        Player* player;
+        Character* c;
+        Play(const formats::BspFile& bsp, const Rules& rules, int damage, int aggravated) : world(bsp) {
+            world.set_rules(&rules);
+            Character made = Character::from_template(rules, "Player_Brujah", 1);
+            made.set("Blood_Healing", 1);
+            world.set_player_character(std::move(made));
+            world.start();
+            player = &world.spawn_player();
+            world.advance(0.1);
+            c = player->character();
+            c->set("BloodPool", 10);
+            c->set("Health", damage);
+            c->set("Health_Aggravated_Dmg", aggravated);
+            // As a last blow leaves it: the next point its whole time off.
+            player->hurt(world, 0.0f, 0);
+        }
+        void run(double seconds, double frame) {
+            for (int i = 0, n = static_cast<int>(seconds / frame + 0.5); i < n; ++i) {
+                run_disciplines(*c, frame, false);
+                player->discipline_sounds(world);
+                world.advance(frame);
+            }
+        }
+        int health() const { return c->current("Health"); }
+        int blood() const { return c->current("BloodPool"); }
+    };
+
+    SUBCASE("vanilla's numbers, for a mod that gives the power: a blood point's health at once") {
+        Play p(bsp, rules, 50, 0);
+        CHECK(activate_discipline(*p.c, "Blood_Healing") == Activation::Activated);
+        CHECK(p.blood() == 9);
+        CHECK(p.health() == 40);
+        CHECK_FALSE(healing_with_blood(*p.c));
+    }
+
+    // The Unofficial Patch's and the Preludes': 5 s, the slow healing at 8%.
+    formats::StatDef* active = nullptr;
+    for (auto& category : rules.stats) {
+        for (auto& d : category.stats) {
+            if (formats::iequals(d.internal_name, "Active_Blood_Healing")) {
+                active = &d;
+            }
+        }
+    }
+    REQUIRE(active);
+    active->initial_durations.assign(5, 5.0f);
+    std::erase(active->inc_predependencies, "Health > 0");
+    formats::TraitEffectGroup group;
+    group.internal_name = "Discipline (Blood_Heal)";
+    group.effects.push_back({"VampHeal_Type", "Duration 8%", {}, {}, {}});
+    rules.trait_effects.push_back(group);
+
+    SUBCASE("at once, evenly, the same at any frame rate and wherever the slow healing was") {
+        for (const double frame : {1.0 / 30, 1.0 / 60, 1.0 / 240}) {
+            Play p(bsp, rules, 80, 0);
+            CHECK(activate_discipline(*p.c, "Blood_Healing") == Activation::Activated);
+            CHECK(p.blood() == 9);
+            CHECK(p.health() == 80); // No burst.
+            p.run(0.1, frame);
+            CHECK(p.health() == 79); // The first point at once.
+            p.run(0.9, frame);
+            CHECK(p.health() == doctest::Approx(73).epsilon(0.02)); // One each 0.16 s.
+            p.run(4.1, frame);
+            const int healed = 80 - p.health();
+            CHECK(healed >= 31);
+            CHECK(healed <= 33);
+            CHECK(p.c->own("Active_Blood_Healing") == 0);
+            CHECK(p.blood() == 9);
+        }
+    }
+    SUBCASE("aggravated damage: two blood points, 2.2 times as slowly") {
+        Play p(bsp, rules, 60, 60);
+        CHECK(activate_discipline(*p.c, "Blood_Healing") == Activation::Activated);
+        CHECK(p.blood() == 8);
+        p.run(5.1, 1.0 / 60);
+        CHECK(60 - p.health() >= 15);
+        CHECK(60 - p.health() <= 16);
+        CHECK(p.c->current("Health_Aggravated_Dmg") == p.health());
+        // One left is not enough, and goes nowhere.
+        p.c->set("BloodPool", 1);
+        CHECK(activate_discipline(*p.c, "Blood_Healing") == Activation::Conditions);
+        CHECK(p.blood() == 1);
+        CHECK(p.c->own("Active_Blood_Healing") == 0);
+    }
+    SUBCASE("again while it lasts: as long again; unhurt, nothing") {
+        Play p(bsp, rules, 90, 0);
+        CHECK(activate_discipline(*p.c, "Blood_Healing") == Activation::Activated);
+        p.run(2.0, 1.0 / 60);
+        CHECK(activate_discipline(*p.c, "Blood_Healing") == Activation::Renewed);
+        CHECK(p.blood() == 8);
+        CHECK(p.c->discipline_time["Active_Blood_Healing"].remaining == doctest::Approx(8.0));
+        p.run(8.1, 1.0 / 60);
+        CHECK(90 - p.health() >= 62);
+        CHECK(90 - p.health() <= 65);
+        CHECK(p.c->own("Active_Blood_Healing") == 0);
+
+        Play whole(bsp, rules, 0, 0);
+        CHECK(activate_discipline(*whole.c, "Blood_Healing") == Activation::Silent);
+        CHECK(whole.blood() == 10);
+        CHECK(whole.c->own("Active_Blood_Healing") == 0);
+    }
+    SUBCASE("blows do not stop it") {
+        Play p(bsp, rules, 60, 0);
+        CHECK(activate_discipline(*p.c, "Blood_Healing") == Activation::Activated);
+        for (int i = 0; i < 50; ++i) { // A blow each tenth of a second, sooner than each point.
+            p.run(0.1, 1.0 / 60);
+            p.player->hurt(p.world, 0.0f, 0);
+        }
+        CHECK(60 - p.health() >= 30);
+    }
+    SUBCASE("a power that takes blood of its own is not charged twice") {
+        active->actions.push_back({});
+        active->actions.back().triggers = "Inc";
+        active->actions.back().value = ">0";
+        active->actions.back().stat = "BloodPool -1";
+        Play p(bsp, rules, 60, 0);
+        CHECK(activate_discipline(*p.c, "Blood_Healing") == Activation::Activated);
+        CHECK(p.blood() == 9);
+        Play a(bsp, rules, 60, 60);
+        CHECK(activate_discipline(*a.c, "Blood_Healing") == Activation::Activated);
+        CHECK(a.blood() == 8);
+    }
+}
+
 TEST_CASE("Damage: dice, soak feats and falls") {
     const auto dir = test::game_dir();
     if (!dir) {

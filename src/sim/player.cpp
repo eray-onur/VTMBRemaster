@@ -1397,7 +1397,11 @@ void Player::damage_fade(World& world) {
 void Player::hurt_events(World& world, int taken) {
     // OnTakeDamage: the healing starts over (BeginVampHeal_HOT) even when
     // nothing went through; dying is Event_Killed.
-    set_next_think(world.time() + heal_delay(*character()));
+    // *OpenBL's:* never later than it was due, so that blows do not stop
+    // the healing Blood Healing hurries.
+    const Character& c = *character();
+    const double due = world.time() + heal_delay(c);
+    set_next_think(healing_with_blood(c) && next_think() ? std::min(*next_think(), due) : due);
     if (taken <= 0) {
         return;
     }
@@ -1708,6 +1712,9 @@ void Player::discipline_sounds(World& world) {
     Character* c = character();
     if (!c) {
         return;
+    }
+    if (std::exchange(c->heal_at_once, false)) {
+        set_next_think(world.time()); // Blood Healing's first point.
     }
     // The stats' functions: BloodPoolEmptyFunc (vampire.dll 0x1022ead0), the
     // blood pool emptied, has events_world fire OnPlayerHasNoBlood, the

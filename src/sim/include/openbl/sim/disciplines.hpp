@@ -38,6 +38,10 @@ enum class Activation {
 // Disciplines), under which a renewable one that is on is turned off.
 Activation activate_discipline(Character& character, std::string_view discipline, int level = 0,
                                bool allow_renewables = false);
+// Whether one in force hurries the slow healing for blood (Blood Healing in
+// the Unofficial Patch and the Preludes; docs/scripting/disciplines.md
+// #blood-healing).
+bool healing_with_blood(const Character& character);
 // Ends one (its effects come off); the original's vdiscipline_endall ends all.
 void end_discipline(Character& character, std::string_view discipline);
 // An NPC's SetScriptedDiscipline ("potence 5"; CAI_BaseNPCTroika's input,

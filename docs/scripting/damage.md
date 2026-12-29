@@ -75,10 +75,10 @@ The player falls at 600 units/s², three quarters of `sv_gravity` (`cl_showpos` 
 - **Amount:** `Percent` of `Max_Health` heals (1% of 100, at least 1). `VampHeal_Type` 1 and 2 take the percentage of the damage or of what is left instead.
 - **Delay:** each heal comes `Rate` seconds after the last (2). A `Duration N%` on `VampHeal_Type` in force makes it that percent (`0x101e90f0`, from `0x10324d7b`): the Heal Rate occult item's 80% gives 1.6 s ([characters.md](characters.md#occult-items)). With aggravated damage left, it is `Aggravated_Heal_Delay_Percent` of that (220%: 4.4 s). Unhurt, the next look is 15 s later.
 - **Order:** a heal takes the plain damage first; the aggravated count goes down with it once Health is no more than it, so aggravated damage heals last.
-- **Restart:** damage restarts the clock, so healing begins 2 s (or 4.4 s) after the last hit.
+- **Restart:** damage restarts the clock, so healing begins 2 s (or 4.4 s) after the last hit; not while Blood Healing hurries it (*OpenBL's*, [disciplines.md](disciplines.md#blood-healing)).
 - **Captured:** after the fire, the original healed 77 → 66 over 50 s (a point every 4.4 s, all of it aggravated); after falls, a point every 2 s.
 
-**Blood** heals 10 health a point (`BloodToHealthRatio`, with `UsesRatio`). Feeding and Blood Healing's `BloodHealFunc` both heal through `HealthHeal`.
+**Blood** heals 10 health a point (`BloodToHealthRatio`, with `UsesRatio`). Feeding heals so, through `HealthHeal`. Blood Healing is another matter: it hurries the slow healing ([disciplines.md](disciplines.md#blood-healing)).
 
 ## Death
 

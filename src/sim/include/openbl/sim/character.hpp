@@ -628,6 +628,10 @@ public:
     // Blood healed (BloodHealBegin, vampire.dll 0x1033bb60), until the
     // program takes it for D_BloodHealing_Emitter.
     bool blood_heal_began = false;
+    // Healing with blood hurries the slow healing (Blood Healing in the
+    // Unofficial Patch and the Preludes): its first point is due now, until
+    // the player takes it (docs/scripting/disciplines.md#blood-healing).
+    bool heal_at_once = false;
     // Powers that restarted themselves (Auto Renew), for OnActivate<X> alone.
     std::vector<std::string> discipline_restarts;
     // The "Function"s of stat actions run since the player last took them:
