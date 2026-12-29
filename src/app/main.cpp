@@ -6279,10 +6279,10 @@ public:
     }
 
 private:
-    // Whether enhanced rain stands in for an env_particle's: one that
-    // follows the player (attach type 11), with the option on.
+    // Whether enhanced rain stands in for an env_particle's (the maps' rain,
+    // EnvParticle::rain), with the option on.
     bool rain_replaced(const sim::EnvParticle& e) const {
-        return options_ && options_->enhanced_rain && e.attach_type() == 11;
+        return options_ && options_->enhanced_rain && e.rain();
     }
     // How strongly lightning lights the sky `since` seconds after it
     // struck: two flickers, then fading (OpenBL's).
@@ -6536,11 +6536,11 @@ private:
             return;
         }
         float intensity = 0.0f;
+        bool boxes = false;
         for (const sim::EntityId id : simulation_->ids_of<sim::EnvParticle>()) {
             const auto* e = static_cast<const sim::EnvParticle*>(simulation_->entity(id));
-            if (e && !e->removed() && !e->hidden() && e->on() && e->attach_type() == 11) {
-                intensity = std::max(intensity, e->rate_scale_at(simulation_->time()));
-            }
+            intensity = std::max(intensity, e->rain_at(simulation_->time()));
+            boxes = boxes || e->rain_box();
         }
         rain_falling_ = std::clamp(intensity, 0.0f, 1.0f);
         if (options_ && options_->wind) {
@@ -6588,8 +6588,19 @@ private:
                 const sim::Collision* c = rain_collision_.get();
                 const formats::BspFile* bsp = &bsp_;
                 game::RainCover::World w;
-                w.outdoors = [bsp](const std::array<float, 3>& p) {
-                    return bsp->leafs.empty() || (bsp->leafs[bsp->leaf_at({p[0], p[1], p[2]})].contents & 0x800) != 0;
+                // A map that rains by boxes and was built with no leaf marked
+                // as outdoors (the Unofficial Patch's pier): the open sky
+                // alone says where rain falls.
+                const bool marked = !boxes || std::any_of(bsp->leafs.begin(), bsp->leafs.end(), [](const auto& leaf) {
+                    return (leaf.contents & 0x800) != 0;
+                });
+                const std::int32_t wanted = marked ? 0x800 : 0;
+                w.outdoors = [bsp, wanted](const std::array<float, 3>& p) {
+                    if (bsp->leafs.empty()) {
+                        return true;
+                    }
+                    const auto contents = bsp->leafs[bsp->leaf_at({p[0], p[1], p[2]})].contents;
+                    return wanted != 0 ? (contents & wanted) != 0 : (contents & sim::contents::Solid) == 0;
                 };
                 w.open_sky = [c, bsp](const std::array<float, 3>& p) {
                     const sim::Trace t = c->trace(0, {p[0], p[1], p[2]}, {p[0], p[1], p[2] + 16384.0f}, {0, 0, 0},
@@ -9304,6 +9315,9 @@ private:
                 // SetRateScale as it changes (a ghoul croucher's fire, by
                 // the player's distance), and ScriptHide.
                 sp.fx->rate = rain_replaced(*e) ? 0.0f : e->rate_scale_at(simulation_->time());
+                if (e->classname() == "func_particle") {
+                    particles_->set_rate_scale(sp.fx->index, sp.fx->rate); // (A brush's is not placed again.)
+                }
                 // A screen effect only in first person, unless hud_draw_third
                 // (CViewRender::DrawViewModel, 0x10198fa0). Rain that
                 // enhanced rain stands in for: not at all.

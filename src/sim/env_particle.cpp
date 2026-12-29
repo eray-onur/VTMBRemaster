@@ -9,6 +9,7 @@
 #include "openbl/sim/world.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <optional>
@@ -35,6 +36,25 @@ EnvParticle::EnvParticle(EntityId id, formats::BspEntityPairs kv) : Entity(id, s
     }
     ramp_time_ = static_cast<float>(number("ramp_time"));
     ramp_from_ = rate_scale_;
+    std::string effect(value("particle_definition"));
+    std::transform(effect.begin(), effect.end(), effect.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (effect.starts_with("particles/")) {
+        effect.erase(0, 10);
+    }
+    rain_ = effect.starts_with("rain") && effect.find("nopr") == std::string::npos &&
+            (attach_type_ == 11 || this->classname() == "func_particle");
+}
+
+float EnvParticle::rain_at(double now) const {
+    if (!rain_ || removed() || hidden() || !on_) {
+        return 0.0f;
+    }
+    // Rain_Box_emitter gives 60 drops a second to each 128-unit cube of its
+    // brush; rain_follow_emitter 850 to its 1024 x 1024 x 512 units, 256 of
+    // those cubes.
+    constexpr float kBox = 60.0f / (850.0f / 256.0f);
+    return std::clamp(rate_scale_at(now) * (rain_box() ? kBox : 1.0f), 0.0f, 1.0f);
 }
 
 float EnvParticle::rate_scale_at(double now) const {

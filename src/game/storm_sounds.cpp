@@ -150,10 +150,7 @@ const StormSounds::State& StormSounds::update(const sim::World& world, const Lis
     // How hard it rains, as the enhanced rain takes it.
     float rain = 0;
     for (const sim::EntityId id : world.ids_of<sim::EnvParticle>()) {
-        const auto* e = static_cast<const sim::EnvParticle*>(world.entity(id));
-        if (e && !e->removed() && !e->hidden() && e->on() && e->attach_type() == 11) {
-            rain = std::max(rain, e->rate_scale_at(world.time()));
-        }
+        rain = std::max(rain, static_cast<const sim::EnvParticle*>(world.entity(id))->rain_at(world.time()));
     }
     // The Ocean House's inside has a storm of its own.
     for (const auto& [id, sound] : world.sounds()) {

@@ -59,6 +59,17 @@ public:
     // 1 and ramps down, so sm_hub_1's rain (ramp_scale 0, ramp_time 10)
     // falls for a second as the map comes in.
     float rate_scale_at(double now) const;
+    // *OpenBL's* (enhanced rain, wet ground and storm sounds go by them):
+    // whether it is the maps' rain, by its effect's name (rain...): one that
+    // follows the player (attach type 11), or a brush of it (rain_box(): the
+    // pier of the Unofficial Patch and the mods built on it). Not the ash
+    // over the observatory, nor the NoPrecip boxes, which rain under roofs.
+    bool rain() const { return rain_; }
+    bool rain_box() const { return rain_ && attach_type_ != 11; }
+    // How hard its rain falls at `now`, 0..1, 0 if it is off or hidden: its
+    // rate, and for a box how many drops that makes of the room it fills
+    // against the rain that follows the player.
+    float rain_at(double now) const;
     // On the screen (ScreenBorder 5, ScreenBottomAndSides 7, ScreenCenter
     // 14, ScreenRandom 16).
     bool on_screen() const;
@@ -77,6 +88,7 @@ private:
     std::uint32_t starts_ = 0;
     EntityId attached_ = kNoEntity;
     int attach_type_ = 0;
+    bool rain_ = false;
     float rate_scale_ = 1.0f;
     float ramp_time_ = 0.0f;
     // The ramp under way: from `ramp_from_` at `ramp_since_`, `ramp_rate_` a second.

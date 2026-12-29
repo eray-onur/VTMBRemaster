@@ -265,7 +265,15 @@ float volume_rate(const std::array<Vec3, 2>& box) {
 ParticleSystem::Particle* ParticleSystem::spawn(const Definition& def, const Particle* parent,
                                                 const SpawnDefinition* spawn) {
     if (particles_.size() >= kMaxParticlesPerSystem) {
-        return nullptr;
+        // Full: the oldest that would never end makes room, so what comes and
+        // goes keeps coming (Rain_Box_emitter's RainMist loops for ever, and
+        // filled the effect until no drop fell). OpenBL's, as the limit is.
+        const auto old = std::find_if(particles_.begin(), particles_.end(),
+                                      [](const Particle& p) { return p.alive && p.loop && p.parent_id != 0; });
+        if (old == particles_.end()) {
+            return nullptr;
+        }
+        old->alive = false;
     }
     // Where the root's children start: anywhere in a func_particle's volume,
     // or, for precipitation, under open sky in a box around the viewer.
@@ -294,7 +302,7 @@ ParticleSystem::Particle* ParticleSystem::spawn(const Definition& def, const Par
             if (world_ && world_->open_sky && !world_->open_sky(*start)) {
                 return nullptr;
             }
-            if (world_ && world_->outdoors && !world_->outdoors(*start)) {
+            if (root_->precipitation && world_ && world_->outdoors && !world_->outdoors(*start)) {
                 return nullptr;
             }
             // It falls until the first surface below.
@@ -339,6 +347,7 @@ ParticleSystem::Particle* ParticleSystem::spawn(const Definition& def, const Par
     if (parent) {
         p.parent_id = parent->id;
         p.parent_last = parent->position;
+        p.outdoors_only = parent->parent_id == 0 && root_->precipitation;
     }
     if (spawn && parent) {
         // Placement around the parent: offsets along the system's axes plus
@@ -522,12 +531,14 @@ void ParticleSystem::step(float dt) {
             for (std::size_t k = 0; k < 3; ++k) {
                 p.velocity[k] -= (p.anchor[k] - anchor_before[k]) / dt;
             }
-            // Out of the leaves where precipitation may be (indoors, in
-            // solid), it ends, as engine.dll 0x200d3f10 kills it there.
-            if (world_ && world_->outdoors && !world_->outdoors(next)) {
-                p.alive = false;
-                continue;
-            }
+        }
+        // Out of the leaves where precipitation may be (indoors, in solid),
+        // it ends, as engine.dll 0x200d3f10 kills it there: by the effect's
+        // root, so a rain box (Rain_Box_emitter, its root unmarked) rains
+        // wherever its brush is, whatever its drops say of themselves.
+        if (p.outdoors_only && world_ && world_->outdoors && !world_->outdoors(next)) {
+            p.alive = false;
+            continue;
         }
         if (next[2] < p.floor_z) {
             p.alive = false;

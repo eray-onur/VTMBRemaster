@@ -452,6 +452,41 @@ TEST_CASE("Particle precipitation, volumes and ramp scale") {
         CHECK(full > 50);
         CHECK(static_cast<float>(tenth) == doctest::Approx(static_cast<float>(full) * 0.1f).epsilon(0.1));
     }
+    SUBCASE("only an effect whose root is precipitation keeps to the outdoor leaves (engine.dll 0x200ced9a)") {
+        auto boxes = library({
+            {"particles/box.txt", R"(Particle { loop "1" spawn { particle "drop" rate "300" } })"},
+            {"particles/sky.txt", R"(Particle { loop "1" precipitation "1" spawn { particle "fog" rate "300" } })"},
+            {"particles/drop.txt", R"(Particle { sprite "drop" frames "300" z_speed "-200" precipitation "1" })"},
+            {"particles/fog.txt", R"(Particle { sprite "fog" frames "300" })"},
+        });
+        particles::ParticleWorld indoors;
+        indoors.outdoors = [](const particles::Vec3&) { return false; };
+        const auto left = [&](std::string_view name) {
+            ParticleSystem s(boxes, name, {0, 0, 0});
+            particles::SystemPlacement placement;
+            placement.volume = std::array<particles::Vec3, 2>{{{-50, 10, 200}, {50, 20, 300}}};
+            s.set_placement(placement, &indoors);
+            s.advance(0.5f);
+            return quads(s).size();
+        };
+        CHECK(left("box") > 100); // A rain box rains anywhere, its drops marked or not.
+        CHECK(left("sky") < 20);  // Under a marked root what is not marked ends too.
+    }
+    SUBCASE("what loops for ever does not crowd out what comes and goes") {
+        auto mixed = library({
+            {"particles/box.txt", R"(Particle { loop "1" spawn { particle "mist" rate "3000" } spawn { particle "drop" rate "100" } })"},
+            {"particles/mist.txt", R"(Particle { loop "1" frames "50" sprite "mist" })"},
+            {"particles/drop.txt", R"(Particle { sprite "drop" frames "15" z_speed "-200" })"},
+        });
+        ParticleSystem s(mixed, "box", {0, 0, 0});
+        s.advance(4.0f);
+        std::size_t drops = 0;
+        for (const auto& q : quads(s)) {
+            drops += *q.sprite == "drop";
+        }
+        CHECK(drops > 30);
+        CHECK(s.particle_count() <= particles::kMaxParticlesPerSystem + 200);
+    }
     SUBCASE("a volume spreads the root's children through its box") {
         ParticleSystem s(lib, "rain", {0, 0, 0});
         particles::SystemPlacement placement;

@@ -395,6 +395,38 @@ TEST_CASE("Entity I/O: FadeGlobalWetness fades the world's wetness; SetRateScale
     CHECK(world.wetness() == 0.0f);
 }
 
+TEST_CASE("Rain: what counts as the maps' rain, and how hard it falls") {
+    const auto bsp = map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "env_particle" "targetname" "follow" "active" "1" "attach_type" "11" "ramp_scale" "0.5" "particle_definition" "Rain_follow2_emitter" }
+{ "classname" "func_particle" "targetname" "box" "active" "0" "ramp_scale" "0.15" "particle_definition" "Rain_Box_emitter" }
+{ "classname" "func_particle" "targetname" "thin" "active" "1" "ramp_scale" "0.01" "particle_definition" "particles/rain_box_emitter.txt" }
+{ "classname" "func_particle" "targetname" "roofed" "active" "1" "particle_definition" "rain_box__NoPrcipemitter" }
+{ "classname" "env_particle" "targetname" "ash" "active" "1" "attach_type" "11" "particle_definition" "particles/sp_observatory_2_Ash_emitter.txt" }
+{ "classname" "env_particle" "targetname" "leaves" "active" "1" "attach_type" "11" "particle_definition" "particles/demo_leaf_rain_emitter.txt" }
+)");
+    World world(bsp);
+    world.start();
+    const auto at = [&](const char* name) {
+        const auto* e = dynamic_cast<const EnvParticle*>(world.entity(named(world, name)));
+        REQUIRE(e);
+        return e;
+    };
+    CHECK(at("follow")->rain());
+    CHECK_FALSE(at("follow")->rain_box());
+    CHECK(at("follow")->rain_at(world.time()) == doctest::Approx(0.5f));
+    CHECK(at("box")->rain_box());
+    CHECK(at("box")->rain_at(world.time()) == 0.0f); // Off until its trigger is touched.
+    world.queue_input("box", "TurnOn", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.1);
+    CHECK(at("box")->rain_at(world.time()) == 1.0f); // The mods' pier: as dense as the original's rain there.
+    CHECK(at("thin")->rain_at(world.time()) == doctest::Approx(0.18f).epsilon(0.05));
+    for (const char* other : {"roofed", "ash", "leaves"}) {
+        CHECK_FALSE(at(other)->rain());
+        CHECK(at(other)->rain_at(world.time()) == 0.0f);
+    }
+}
+
 TEST_CASE("Entity I/O: sm_hub_1's rain timer brings the rain and the wet streets in") {
     const auto dir = test::game_dir();
     if (!dir) {

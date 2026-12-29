@@ -138,8 +138,10 @@ struct ParticleWorld {
     // True if open sky lies straight above `point`.
     std::function<bool(const Vec3& point)> open_sky;
     // True if `point` is in a leaf where precipitation may be: the map
-    // compiler's contents bit 0x800 (engine.dll 0x200d3f10 kills a
-    // precipitation particle in any other leaf). Unset: everywhere.
+    // compiler's contents bit 0x800. An effect whose root is marked
+    // `precipitation` loses the root's children in any other leaf
+    // (engine.dll 0x200d3f10; 0x200ced9a tests the root's flag, not
+    // theirs). Unset: everywhere.
     std::function<bool(const Vec3& point)> outdoors;
     // Puts the decal `material` on the surface at `point` facing `normal`
     // (a colliding particle's vdecal); unset: none.
@@ -270,6 +272,7 @@ private:
         std::optional<float> along;
         Vec3 along_last{};
         bool stopped = false; // Spawns nothing more (stop_emitting).
+        bool outdoors_only = false; // A child of a `precipitation` root: ends out of ParticleWorld::outdoors.
         std::vector<Emitter> emitters; // One per Definition::spawns entry.
         float floor_z = -std::numeric_limits<float>::infinity(); // Precipitation ends here.
         Vec3 flat_normal{}; // Collision decals lie flat on the surface.
