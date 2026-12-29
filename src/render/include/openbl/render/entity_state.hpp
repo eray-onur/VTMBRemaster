@@ -77,6 +77,9 @@ struct EntityState {
     // NPCs: its animation stopped where it is (a body left to fade,
     // StopAnimation), whatever it is asked to play.
     bool frozen = false;
+    // OpenBL's: its skin is drawn a shade colder (game/kindred_skin.hpp;
+    // CharacterDrawSettings::kindred_skin).
+    bool kindred = false;
     // NPCs: its eyes do not blink (a stake through its heart).
     bool unblinking = false;
 };

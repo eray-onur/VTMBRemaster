@@ -32,9 +32,6 @@ public:
     static constexpr std::size_t kMaps = 4;      // Lamps casting at once.
     static constexpr std::uint32_t kSize = 1024; // Each depth map's side.
     static constexpr std::size_t kRows = 9;      // shaders/world.hlsl's float4 rows a lamp.
-    static constexpr float kMinReach = 160.0f;   // How far a lamp's shadows reach: its radius, or
-    static constexpr float kMaxReach = 1400.0f;  // where its light falls to kReachCutoff, within these.
-    static constexpr float kReachCutoff = 0.08f; // Lightmap units (an unlit room's ambient is about 0.05).
     static constexpr float kPointFov = 150.0f;   // Degrees: a bulb's view, straight down.
     static constexpr float kMaxSpotFov = 150.0f;
 

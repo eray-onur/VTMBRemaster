@@ -63,6 +63,10 @@ add_executable(openbl_tests
     test_sav.cpp
     test_session.cpp
     test_shaft_lights.cpp
+    test_fire_lights.cpp
+    # Those of the renderer that need no device.
+    ${PROJECT_SOURCE_DIR}/src/render/fire_lights.cpp
+    ${PROJECT_SOURCE_DIR}/src/render/light_styles.cpp
     test_rain_cover.cpp
     test_lasting_blood.cpp
     test_dust_motes.cpp
@@ -76,6 +80,7 @@ add_executable(openbl_tests
     test_thin_things.cpp
     test_self_shadow.cpp
     test_body_shade.cpp
+    test_kindred_skin.cpp
     test_model_lighting.cpp
     test_signs.cpp
     test_squads.cpp

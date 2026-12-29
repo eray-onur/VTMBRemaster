@@ -13,6 +13,7 @@
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/visibility.hpp"
 #include "openbl/render/fog.hpp"
+#include "openbl/render/fire_lights.hpp"
 #include "openbl/render/lamp_receiver.hpp"
 #include "openbl/render/body_shade.hpp"
 #include "openbl/render/self_shadow.hpp"
@@ -114,6 +115,9 @@ struct CharacterDrawSettings {
     // OpenBL's: skin lit through its edge with a sheen, eyes catching the
     // light (docs/RENDERING.md#skin-and-eyes).
     bool skin = false;
+    // OpenBL's: with skin, the Kindred's (EntityState::kindred,
+    // set_player_kindred) a shade colder (docs/RENDERING.md#kindred-skin).
+    bool kindred_skin = false;
     // OpenBL's: see-through hair in two parts, what is solid of it drawn as
     // a cut-out with the opaque things, the rest blended after it
     // (docs/RENDERING.md#hair-in-two-parts).
@@ -133,6 +137,10 @@ struct CharacterDrawSettings {
     // OpenBL's: the lamps' highlights on latex, leather and metal, by the
     // artists' masks (docs/RENDERING.md#lamp-highlights). It needs pixel_light.
     bool lamp_highlights = false;
+    // OpenBL's: the first-person hands by their shipped normal maps
+    // (RenderMaterial::hand_bumpmap; docs/RENDERING.md#first-person-hands). It
+    // needs pixel_light.
+    bool hand_maps = false;
     // OpenBL's: under a body and beside it, its ambient shadow in the
     // contact shadow's place (render/body_shade.hpp;
     // docs/RENDERING.md#the-bodys-ambient-shadow).
@@ -158,6 +166,8 @@ struct CharacterDrawSettings {
     // docs/RENDERING.md#lamp-shadows): LampShadows::rows() while lamps cast;
     // null: none. With pixel_light (or on a $bumpmap material).
     const LampRows* lamp_shadows = nullptr;
+    // OpenBL's: the fires' lights that waver now (render/fire_lights.hpp); null: none.
+    const FireRows* fires = nullptr;
 };
 
 // The player's body, drawn in third person (docs/CAMERA.md#the-players-body).
@@ -289,6 +299,9 @@ public:
     // glass, in the views whose settings ask for it; -1: nobody's. It comes
     // and goes over kFaceEase.
     void set_face_subject(std::int32_t entity) { face_.wanted = entity; }
+    // Whether the player is Kindred, for the skin of their body and hands
+    // (CharacterDrawSettings::kindred_skin); before set_player_body and set_view_model.
+    void set_player_kindred(bool kindred) { player_kindred_ = kindred; }
     // OpenBL's wet characters (docs/RENDERING.md#wet-characters): each
     // character's wetness (render::Wetness) moved on to `time`. `rain`: how
     // hard rain falls on a point (the top of a head), 0..1, 0 under cover;
@@ -777,6 +790,7 @@ private:
         std::optional<formats::Vec3> lit_posed;
         std::int32_t entity = -1;               // Its map entity.
         bool hidden = false;
+        bool kindred = false; // EntityState::kindred; what is held goes by its holder's.
         float alpha = 1.0f; // Below 1: drawn see-through (the player's body fading out).
         std::array<float, 3> tint{1.0f, 1.0f, 1.0f}; // Its rendercolor (EntityState::color).
         std::optional<anim::AnimationPlayer> player; // Empty: bind pose.
@@ -985,6 +999,7 @@ private:
     static void show_lighting(Instance& inst);
     bool eased_lighting_ = false; // set_eased_lighting's.
     bool self_shadows_ = false;   // set_self_shadows'.
+    bool player_kindred_ = false; // set_player_kindred's.
     // The conversation face (set_face_subject).
     struct Face {
         std::int32_t wanted = -1; // set_face_subject's.

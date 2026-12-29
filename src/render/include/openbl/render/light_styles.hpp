@@ -22,7 +22,11 @@ public:
     explicit LightStyles(const formats::BspFile& bsp);
 
     // Brightness of every style at `time` seconds.
-    std::array<float, kCount> values(float time) const;
+    // `eased`: OpenBL's (docs/RENDERING.md#moving-fire-light): the flickers
+    // and pulses (1, 2, 5, 6, 11, 12) go from letter to letter evenly instead
+    // of in ten steps a second; the strobes, the candles that go out and the
+    // broken tube (3, 4, 7 to 10) step as ever.
+    std::array<float, kCount> values(float time, bool eased = false) const;
     // Brightness of one style in its default state, ignoring animation (for baked prop lighting).
     float default_value(std::size_t style) const;
 

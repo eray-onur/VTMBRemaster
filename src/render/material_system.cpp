@@ -248,6 +248,74 @@ std::optional<MaterialSystem::Pixels> MaterialSystem::base_pixels(std::string_vi
     return std::nullopt;
 }
 
+const rhi::Texture* MaterialSystem::hand_bumpmap(std::string_view name, std::string_view mask) {
+    // The men's and the Nosferatu's (both sexes have one set): each lies on its
+    // picture to the texel. The women's ship none, and the men's do not fit
+    // their pictures.
+    constexpr std::string_view kHands[] = {"models/hands/fphandtop", "models/hands/fphandbottom",
+                                           "models/hands/male/nosferatu/nosmhandtop",
+                                           "models/hands/male/nosferatu/nosmhandbottom"};
+    if (std::find(std::begin(kHands), std::end(kHands), name) == std::end(kHands)) {
+        return nullptr;
+    }
+    const std::string kept = std::string(name) + "#hand";
+    if (const auto it = textures_.find(kept); it != textures_.end()) {
+        return it->second.get();
+    }
+    auto& made = textures_[kept]; // Null from here on if it cannot be made.
+    const auto read = [&](const std::string& path, std::uint32_t& width, std::uint32_t& height) {
+        std::vector<std::uint8_t> texels;
+        if (const auto vtf = load_vtf(assets_, path)) {
+            const std::uint32_t mip = vtf->largest_available_mip();
+            if (vtf->has_mip(mip) && formats::can_decode_to_rgba8(vtf->header().format)) {
+                width = vtf->mip_width(mip);
+                height = vtf->mip_height(mip);
+                texels = formats::decode_to_rgba8(vtf->header().format, vtf->image(mip, 0, 0), width, height);
+            }
+        }
+        return texels;
+    };
+    try {
+        std::uint32_t width = 0, height = 0, mask_width = 0, mask_height = 0;
+        const auto normals = read("materials/" + std::string(name) + "_normal", width, height);
+        if (normals.empty()) {
+            return nullptr;
+        }
+        const auto shine = mask.empty() ? std::vector<std::uint8_t>{} : read(std::string(mask), mask_width, mask_height);
+        // The men's is steep: whole, it reads as cracked marble.
+        const float depth = name.find("nosferatu") != std::string_view::npos ? 1.0f : 0.5f;
+        std::vector<float> top(normals.size());
+        for (std::uint32_t y = 0; y < height; ++y) {
+            for (std::uint32_t x = 0; x < width; ++x) {
+                const std::size_t i = (std::size_t{y} * width + x) * 4;
+                for (std::size_t c = 0; c < 3; ++c) {
+                    top[i + c] = c < 2 ? 127.5f + (normals[i + c] - 127.5f) * depth : normals[i + c];
+                }
+                top[i + 3] = 255.0f;
+                if (!shine.empty()) {
+                    const std::size_t m = (std::size_t{y * mask_height / height} * mask_width + x * mask_width / width) * 4;
+                    top[i + 3] = (shine[m] + shine[m + 1] + shine[m + 2]) / 3.0f;
+                }
+            }
+        }
+        const std::vector<std::vector<float>> smaller = flat_mips(top, width, height, 4);
+        std::vector<std::vector<std::uint8_t>> levels(smaller.size() + 1);
+        std::vector<std::span<const std::byte>> mips;
+        for (std::size_t l = 0; l < levels.size(); ++l) {
+            const std::vector<float>& from = l == 0 ? top : smaller[l - 1];
+            levels[l].resize(from.size());
+            std::transform(from.begin(), from.end(), levels[l].begin(),
+                           [](float v) { return static_cast<std::uint8_t>(std::clamp(v + 0.5f, 0.0f, 255.0f)); });
+            mips.push_back(std::as_bytes(std::span(levels[l])));
+        }
+        made = device_.create_texture({width, height, static_cast<std::uint32_t>(mips.size()), rhi::Format::RGBA8_UNorm}, mips);
+        return made.get();
+    } catch (const formats::FormatError& e) {
+        std::fprintf(stderr, "material %s: %s\n", std::string(name).c_str(), e.what());
+    }
+    return nullptr;
+}
+
 const rhi::Texture* MaterialSystem::repaired_base(std::string_view name) {
     const std::string key = formats::normalize_game_path(name);
     try {
@@ -1037,6 +1105,7 @@ RenderMaterial MaterialSystem::load(const std::string& name, std::optional<forma
         } else if (lower.rfind("models/hands/", 0) == 0 &&
                    lower.substr(lower.find_last_of('/') + 1).find("hand") != std::string::npos) {
             out.skin = 1;
+            out.hand_bumpmap = hand_bumpmap(lower, mat->texture_path("$envmapmask").value_or(""));
         }
     }
     if (!out.additive && !out.unlit && !out.self_illum) {

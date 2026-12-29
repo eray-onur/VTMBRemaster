@@ -82,20 +82,7 @@ void LampShadows::bind_cutout(rhi::CommandList& cmd, Vertices vertices, const rh
 static_assert(kLampMaps == LampShadows::kMaps && kLampRows == LampShadows::kRows);
 
 float LampShadows::reach(const formats::BspWorldLight& light) {
-    if (light.radius > 0.0f) {
-        return std::clamp(light.radius, kMinReach, kMaxReach);
-    }
-    // Where its brightest channel over its attenuation falls to kReachCutoff.
-    const float bright = std::max({light.intensity[0], light.intensity[1], light.intensity[2]}) / kReachCutoff;
-    const float c = light.constant_attn, l = light.linear_attn, q = light.quadratic_attn;
-    float d = kMaxReach;
-    if (q > 0.0f) {
-        const float disc = l * l - 4.0f * q * (c - bright);
-        d = disc > 0.0f ? (std::sqrt(disc) - l) / (2.0f * q) : 0.0f;
-    } else if (l > 0.0f) {
-        d = (bright - c) / l;
-    }
-    return std::clamp(d, kMinReach, kMaxReach);
+    return light_reach(light);
 }
 
 void LampShadows::draw(rhi::CommandList& cmd, std::span<const Lamp> lamps, const Casters& casters) {

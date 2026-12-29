@@ -2212,7 +2212,8 @@ std::size_t WorldRenderer::build_shader_data(const WorldDrawSettings& settings) 
     constexpr std::size_t kEyeFloats = 4;
     constexpr std::size_t kLightFloats = kMaxDynamicLights * kDynamicLightFloats;
     constexpr std::size_t kLampFloats = kLampShadowMaps * LampShadows::kRows * 4;
-    constexpr std::size_t kHeadFloats = kStyleFloats + kFogFloats + kEyeFloats + kLightFloats + kLampFloats + kGlassFloats;
+    constexpr std::size_t kHeadFloats = kStyleFloats + kFogFloats + kEyeFloats + kLightFloats + kLampFloats +
+                                        kFireFloats + kGlassFloats;
     constexpr std::size_t kRowFloats = sizeof(MaterialParams) / sizeof(float);
     // Moved brush entities' transforms go after the params rows, 3 float4 each.
     std::size_t moved = 0;
@@ -2249,6 +2250,10 @@ std::size_t WorldRenderer::build_shader_data(const WorldDrawSettings& settings) 
     if (settings.lamp_shadows) {
         std::copy(settings.lamp_shadows->begin(), settings.lamp_shadows->end(),
                   shader_data_.begin() + kStyleFloats + kFogFloats + kEyeFloats + kLightFloats);
+    }
+    if (settings.fires) { // OpenBL's.
+        std::copy(settings.fires->begin(), settings.fires->end(),
+                  shader_data_.begin() + kStyleFloats + kFogFloats + kEyeFloats + kLightFloats + kLampFloats);
     }
     if (settings.glass) {
         float* g = shader_data_.data() + kHeadFloats - kGlassFloats;

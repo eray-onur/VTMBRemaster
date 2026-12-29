@@ -82,6 +82,8 @@
 #include "openbl/game/broken_glass.hpp"
 #include "openbl/game/glass_fracture.hpp"
 #include "openbl/game/glass_sounds.hpp"
+#include "openbl/game/kindred_skin.hpp"
+#include "openbl/render/fire_lights.hpp"
 #include "openbl/game/lasting_blood.hpp"
 #include "openbl/game/dust_motes.hpp"
 #include "openbl/sim/breakable_surf.hpp"
@@ -206,7 +208,7 @@ namespace {
 constexpr double kSessionStartHush = 2.0;
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--smooth-gradients on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off|solid|world] [--model-lighting on|off] [--skin on|off|blended] [--conversation-face on|off] [--face-of NAME] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--dynamic-lights luxels|open] [--dynamic-light X Y Z RADIUS] [--thin-things on|off] [--self-shadows on|off|show] [--body-shade on|off] [--lamp-highlights on|off] [--self-lit-glow on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off] [--original-look on|off] [--as-played]\n"
+    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--smooth-gradients on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off|solid|world] [--model-lighting on|off] [--skin on|off|blended] [--conversation-face on|off] [--face-of NAME] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--dynamic-lights luxels|open] [--dynamic-light X Y Z RADIUS] [--thin-things on|off] [--self-shadows on|off|show] [--body-shade on|off] [--lamp-highlights on|off] [--kindred-skin on|off] [--moving-fire on|off] [--hand-maps on|off] [--self-lit-glow on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off] [--original-look on|off] [--as-played]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--loading-screenshot out.png[,PROGRESS]] [--screenshot out.png [--frames N | --capture-at SECONDS | --drive FILE] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -364,6 +366,15 @@ struct Options {
     // OpenBL's: the lamps' highlights on latex, leather and metal, with Model
     // Lighting (docs/RENDERING.md#lamp-highlights); --lamp-highlights off to compare.
     bool lamp_highlights = true;
+    // OpenBL's: the Kindred's skin a shade colder, with Skin and Eyes
+    // (docs/RENDERING.md#kindred-skin).
+    bool kindred_skin = true;
+    // OpenBL's: candles' and fires' light wavers and the maps' flickers go
+    // evenly, with Soft Particles (docs/RENDERING.md#moving-fire-light).
+    bool moving_fire = true;
+    // OpenBL's: the first-person hands' shipped normal maps, with Model
+    // Lighting (docs/RENDERING.md#first-person-hands).
+    bool hand_maps = true;
     // The bloom from what lights itself, and little from lit surfaces
     // (docs/RENDERING.md#what-glows); --self-lit-glow off to compare.
     bool self_lit_glow = true;
@@ -476,6 +487,18 @@ Options parse_args(const std::vector<std::string>& argv) {
         }
         if (a == "--self-lit-glow") {
             o.self_lit_glow = next() != "off";
+            continue;
+        }
+        if (a == "--hand-maps") {
+            o.hand_maps = next() != "off";
+            continue;
+        }
+        if (a == "--moving-fire") {
+            o.moving_fire = next() != "off";
+            continue;
+        }
+        if (a == "--kindred-skin") {
+            o.kindred_skin = next() != "off";
             continue;
         }
         if (a == "--lamp-highlights") {
@@ -1445,6 +1468,8 @@ public:
         // The map's buffers and textures are waited for together, at the end.
         std::optional<rhi::UploadBatch> uploads(std::in_place, device);
         light_styles_.emplace(bsp_);
+        fire_lights_ = render::FireLights(bsp_);
+        fire_clock_ = -1.0f;
         pak_ = std::make_unique<formats::ZipArchive>(bsp_.pakfile);
         assets_ = std::make_unique<render::AssetSource>(gfs, pak_.get());
         materials_ = std::make_unique<render::MaterialSystem>(device, *assets_);
@@ -1461,6 +1486,9 @@ public:
         self_shadows_shown_ = options.self_shadows_shown;
         body_shade_ = options.body_shade;
         lamp_highlights_ = options.lamp_highlights;
+        kindred_skin_ = options.kindred_skin;
+        moving_fire_ = options.moving_fire;
+        hand_maps_ = options.hand_maps;
         self_lit_glow_ = options.self_lit_glow;
         materials_->set_cover_by_share(thin_things_);
         materials_->set_map(std::filesystem::path(path).stem().string(), bsp_.cubemaps);
@@ -4027,6 +4055,11 @@ public:
                 states[i].skin = e->skin();
                 states[i].body = e->body();
                 states[i].alpha = e->alpha(simulation_->time());
+                if (const sim::Character* c = kindred_skin_ && sim::npc_character_class(e->classname())
+                                                  ? simulation_->character(static_cast<sim::EntityId>(i))
+                                                  : nullptr) {
+                    states[i].kindred = game::kindred_skin(c->kindred, e->value("stattemplate"), e->value("model"));
+                }
                 if (const auto* npc = dynamic_cast<const sim::Npc*>(e)) {
                     states[i].frozen = npc->corpse_fade_start() >= 0; // CorpseFade's StopAnimation.
                     states[i].unblinking = npc->staked();
@@ -4417,6 +4450,8 @@ public:
                 body_->alpha = near * obfuscate_look_.alpha();
                 body_cover_ = near * obfuscate_look_.hidden();
             }
+            const sim::Player* skin_of = simulation_ ? simulation_->player() : nullptr;
+            characters_->set_player_kindred(skin_of && skin_of->character() && skin_of->character()->kindred);
             characters_->set_player_body(walking_ ? body_ : std::nullopt, time);
             std::optional<render::ViewModel> view_model = view_model_;
             if (view_model && view_model_at_view_) {
@@ -4479,12 +4514,20 @@ public:
         if (!settings_.light_styles) {
             std::fill(styles.begin() + 1, styles.end(), 0.0f);
         }
-        settings_.style_values = &styles;
+        // What is drawn (what counts for hiding is the steps above).
+        drawn_styles_ = styles;
+        settings_.fires = nullptr;
+        if (moving_fire_ && options_ && options_->soft_particles && settings_.light_styles) {
+            const auto eased = light_styles_->values(time, true);
+            std::copy(eased.begin() + 1, eased.begin() + sim::kFirstSwitchableStyle, drawn_styles_.begin() + 1);
+            move_fires({viewpoint.x, viewpoint.y, viewpoint.z}, time);
+        }
+        settings_.style_values = &drawn_styles_;
         if (props_) {
-            props_->update_lighting(styles);
+            props_->update_lighting(drawn_styles_);
         }
         if (characters_) {
-            characters_->update_lighting(styles);
+            characters_->update_lighting(drawn_styles_);
         }
         // Rain follows the player (attach type 11), not the third-person
         // camera: swinging round the player dragged the drops sideways.
@@ -5474,6 +5517,7 @@ private:
         // What stops them (OpenBL's; empty without Smooth Lighting).
         settings_.light_walls = &frame_light_walls_;
         prop_settings.light_walls = &frame_model_light_walls_;
+        prop_settings.fires = settings_.fires;
         // OpenBL's lamp shadows on the props and the characters too, from
         // the maps the world reads (not in the 3D skybox, above).
         prop_settings.lamp_shadows = lamp_receivers_ ? settings_.lamp_shadows : nullptr;
@@ -5483,6 +5527,7 @@ private:
         character_settings.visibility = settings_.visibility;
         character_settings.dynamic_lights = &frame_model_lights_;
         character_settings.light_walls = &frame_model_light_walls_;
+        character_settings.fires = settings_.fires;
         // Character shadows on the prop entities too (OpenBL's): gathered
         // once for the frame's views (the props do not change while it is
         // recorded), not once a view.
@@ -5497,6 +5542,8 @@ private:
         character_settings.bumpmaps = settings_.bumpmaps;
         character_settings.pixel_light = record_.model_lighting;
         character_settings.skin = record_.skin;
+        character_settings.kindred_skin = kindred_skin_;
+        character_settings.hand_maps = hand_maps_;
         character_settings.solid_hair = record_.skin && hair_parts_;
         character_settings.face = record_.conversation_face && !v.cubemap;
         character_settings.self_shadows = record_.model_lighting && self_shadows_ && !v.cubemap;
@@ -6674,6 +6721,24 @@ private:
         }
         footstep_renderer().draw(cmd, m, fog, quads);
     }
+    // OpenBL's moving fire light (docs/RENDERING.md#moving-fire-light): the
+    // fires near the eye whose light wavers, for the frame's draws.
+    void move_fires(const std::array<float, 3>& eye, float time) {
+        const formats::ViewVisibility* seen = main_visibility_.get();
+        fire_lights_.update(
+            bsp_, eye, time, fire_clock_ >= 0.0f ? time - fire_clock_ : 0.0f,
+            [&](std::size_t i) {
+                const sim::Entity* e = simulation_->entity(static_cast<sim::EntityId>(i));
+                if (!e || e->removed() || e->hidden()) {
+                    return false;
+                }
+                const auto* p = dynamic_cast<const sim::EnvParticle*>(e);
+                return !p || p->on();
+            },
+            [&](const formats::BspWorldLight& l) { return !seen || seen->cluster(l.cluster); });
+        fire_clock_ = time;
+        settings_.fires = &fire_lights_.rows();
+    }
     // The light shafts' lights for the main view from `eye` (`view_projection`):
     // those game::ShaftLights picks, faded; false if none.
     bool update_shafts(const glm::mat4& view_projection, const glm::vec3& eye, float time) {
@@ -7132,6 +7197,9 @@ private:
     std::size_t cubemaps_drawn_ = 0;
     std::optional<render::LightStyles> light_styles_; // Set once the map is parsed.
     std::array<float, render::LightStyles::kCount> frame_styles_{};
+    std::array<float, render::LightStyles::kCount> drawn_styles_{}; // The same, eased (OpenBL's; --moving-fire).
+    render::FireLights fire_lights_;                                  // Likewise (move_fires).
+    float fire_clock_ = -1.0f;
     // The stealth's light samples, one a frame in turn (set_player_light).
     std::array<float, 3> stealth_samples_{};
     std::size_t stealth_sample_ = 0;
@@ -8322,6 +8390,9 @@ private:
     bool self_shadows_ = true;   // false: --self-shadows off.
     bool self_shadows_shown_ = false; // --self-shadows show.
     bool body_shade_ = true;     // false: --body-shade off.
+    bool kindred_skin_ = true;    // false: --kindred-skin off.
+    bool moving_fire_ = true;     // false: --moving-fire off.
+    bool hand_maps_ = true;       // false: --hand-maps off.
     bool lamp_highlights_ = true; // false: --lamp-highlights off.
     bool self_lit_glow_ = true;   // false: --self-lit-glow off.
     std::optional<std::array<float, 4>> held_light_; // --dynamic-light: its place and radius.

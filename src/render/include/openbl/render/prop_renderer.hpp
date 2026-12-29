@@ -4,6 +4,7 @@
 // and prop_* entities. Each model is loaded once; every placement is drawn
 // with its own transform, skin and light tint.
 
+#include "openbl/render/fire_lights.hpp"
 #include "openbl/render/lamp_receiver.hpp"
 #include "openbl/render/dynamic_light.hpp"
 #include "openbl/render/light_walls.hpp"
@@ -91,6 +92,8 @@ struct PropDrawSettings {
     // docs/RENDERING.md#lamp-shadows): LampShadows::rows() while lamps cast;
     // null: none. With pixel_light (or on a $bumpmap material).
     const LampRows* lamp_shadows = nullptr;
+    // OpenBL's: the fires' lights that waver now (render/fire_lights.hpp); null: none.
+    const FireRows* fires = nullptr;
 };
 
 class PropRenderer {

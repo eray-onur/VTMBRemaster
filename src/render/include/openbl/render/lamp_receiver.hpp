@@ -13,7 +13,9 @@
 #include "openbl/formats/bsp.hpp"
 #include "openbl/render/prop_lighting.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 
@@ -26,6 +28,29 @@ constexpr std::size_t kLampRows = 9; // LampShadows::kRows: float4 rows a lamp.
 // and inner cone, direction and outer cone, the projection's [2][2] and [3][2].
 constexpr std::size_t kLampFloats = kLampMaps * kLampRows * 4;
 using LampRows = std::array<float, kLampFloats>;
+
+// How far a map's lamp reaches: its radius, or where its light falls to
+// kReachCutoff (lightmap units; an unlit room's ambient is about 0.05),
+// within kMinReach and kMaxReach.
+constexpr float kMinReach = 160.0f;
+constexpr float kMaxReach = 1400.0f;
+constexpr float kReachCutoff = 0.08f;
+inline float light_reach(const formats::BspWorldLight& light) {
+    if (light.radius > 0.0f) {
+        return std::clamp(light.radius, kMinReach, kMaxReach);
+    }
+    // Where its brightest channel over its attenuation falls to kReachCutoff.
+    const float bright = std::max({light.intensity[0], light.intensity[1], light.intensity[2]}) / kReachCutoff;
+    const float c = light.constant_attn, l = light.linear_attn, q = light.quadratic_attn;
+    float d = kMaxReach;
+    if (q > 0.0f) {
+        const float disc = l * l - 4.0f * q * (c - bright);
+        d = disc > 0.0f ? (std::sqrt(disc) - l) / (2.0f * q) : 0.0f;
+    } else if (l > 0.0f) {
+        d = (bright - c) / l;
+    }
+    return std::clamp(d, kMinReach, kMaxReach);
+}
 
 // How near a local light's place must be to a lamp's to be that lamp. Both
 // are read from the map's same world light, so they are the same floats.

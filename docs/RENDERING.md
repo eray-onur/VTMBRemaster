@@ -899,6 +899,15 @@ The whites of his eyes are nearly twice as bright as his cheek in all three, whi
 
 **Checked** (the rest, earlier): Doris in `sm_diner_1` and Mercurio in `sm_apartment_1`, in conversation (`--walk --talk NAME`): faces a little warmer, with a soft sheen on the forehead and nose; Mercurio's open eye holds a catchlight. With the red edge and the sheen at nothing, Doris's face matched the vertex lighting (mean red 104 against 105). A first version wrapped each light past the edge (red 0.55, green 0.25, blue 0.18), lighting the whole face: it came out orange and too bright where the diner's lights fall across faces at grazing angles. The patrons' brown top took some of the body shading (hence the body's 60%).
 
+## Kindred skin
+
+*OpenBL's; the original has none of it.* The visual plan's F7. A vampire's skin has little blood under it: it is drawn a shade colder than a living person's. On by default at the owner's word after seeing its pictures (2026-12-29), with no box of its own: it goes with [Skin and Eyes](#skin-and-eyes), and Original Look takes it off. `--kindred-skin off` to compare.
+
+- **What it does** (`kKindred` in `shaders/skinned.hlsl`; `CharacterDrawSettings::kindred_skin`). The red round a shadow's edge is 0.35 of what a living person has, and the skin's colour goes 0.4 of the way to a slightly blue grey of the same brightness, by how much the pixel's colour is skin's. Lips, eyes, hair, paint and clothes keep their colours, and skin that is painted pale already hardly changes.
+- **Who** (`game::kindred_skin`). The player (body and first-person hands), and the characters whose template says `Kindred`. That field is a fighting stat, and the same person has it on one map and a generic template on another (LaCroix, Therese, Nines), so 37 named vampires go by their model wherever they stand. Two templates of ghouls say `Kindred` too; ghouls live, and are left out, as are the Kuei-jin but for the Chang brothers, whose template says it.
+
+**Checked** (2026-12-29, the owner's settings, off against on, runs whose idle poses match). Nines, talked to: 63,216 of 4 million pixels change by over 1%, 1,077 by over 3%, none by over 8%; his flush goes and he reads as dead under the same lamp. Jeanette, painted pale (1280 x 800): 25,251 by over 1%, 231 by over 3%. Doris, who is alive, talked to: none. Original Look, asked for it or not: at most 4 pixels by over 1%. No cost measured. *Not seen:* it in play; most of the 37.
+
 ## Hair in two parts
 
 *OpenBL's:* the original draws a see-through material on a model blended whole. Read in `stdshader_dx8.dll`: for a `$translucent` base texture that is not alpha-tested the shader turns blending on, source alpha over one minus source alpha, and depth writes off (`EnableAlphaBlending`, 0x10016af0, called with 5 and 4 near 0x10016b6c); and a translucent model is drawn from the translucent list ([Translucent order](#translucent-order)), its triangles in the model's own order. See-through hair so leaves nothing in the depth picture, and in OpenBL that kept it out of what reads the depth the opaque pass leaves: no [ambient occlusion](#ambient-occlusion) on it or under it, and [light shafts](#light-shafts), [soft particles](#soft-particles) and the [wet](#wet-reflections) and [floor reflections](#floor-reflections) worked out from what lies behind it. By the code also: the [rain](#enhanced-rain) behind it is drawn over it, it is not in the body's [shadow](#character-shadows), and it stayed dry in the rain beside opaque hair that soaked. With the Remaster page's Skin and Eyes on, each such material is drawn in two parts (`render/hair_parts.hpp`, `RenderMaterial::hair_blended`, `CharacterDrawSettings::solid_hair`, `draw_instance` in `character_renderer.cpp`, `fringe_test` in `shaders/color.hlsli`):
@@ -968,6 +977,16 @@ Two softer forms were built first and not kept. The first gave the shade the flo
 
 **Checked** (2026-12-29, the owner's settings, off against on in one build, the same frame). The Nosferatu's third outfit under the clinic's lamps (`sm_medical_1`): 22,207 pixels change by over 1%, 10,321 by over 3%, a soft sheen on the chest, a shoulder and the bracers. The Brujah woman's jacket 1,879 by over 1%, the Toreador's dress 1,022, a revolver in the hand 10,390 by over 1% and 5,835 by over 3%. The Regent in her dark room 691 by over 1%: no shine out of the darkness. Over 16 frames at 60 a second on a standing figure its own change is 0.009 levels a pixel a frame. Cost: 0.02 to 0.05 ms of GPU time with that Nosferatu filling the view. *Not seen:* any of it in play.
 
+## First-person hands
+
+*OpenBL's; the original has none of it.* The visual plan's F6. The game ships normal maps for the men's hands and the Nosferatu's (both sexes have one set), and no material names them. With this they are used (`RenderMaterial::hand_bumpmap`, `MaterialSystem::hand_bumpmap`; `CharacterDrawSettings::hand_maps`): tendons, knuckles and wrinkles take the light. On by default at the owner's word after seeing its pictures (2026-12-29), with no box of its own: it goes with [Model Lighting](#model-lighting), and Original Look takes it off. `--hand-maps off` to compare.
+
+- **Whether they fit.** Compared by where the edges of the picture and of the map lie, each of the four maps is best in place, to a texel. The women's hands are another drawing (0.22 against 0.49 for the back of the hand) and ship no map; they stay as they are.
+- **How deep.** The men's map at half its depth: whole, it reads as cracked marble. The Nosferatu's whole. The Nosferatu's shine keeps its own mask, carried in the map's alpha.
+- **The light after a turn.** The plan's other lead was that the hands' light stayed with the view as it turned. Model Lighting settled that (the cube along the world's axes): after a whole turn on the spot the hand is at 78.3 levels where it is 78.4 without one.
+
+**Checked** (2026-12-29, the owner's settings, off against on in one build, the same frame; `la_chantry_1` with the .38 drawn): the men's hand and the Nosferatu's looked at, no seam where the hand's two pictures meet in that view. Cost, with the Kindred's skin on as well: none measured (the GPU's frame 6.39 ms either way, medians of two rounds). *Not seen:* it in play; the hands with other weapons, bare or feeding.
+
 ## Wet characters
 
 *OpenBL's:* the original's wetness only makes the street materials shine ([scripting/reactions.md](scripting/reactions.md#wetness)): characters stay dry in the rain. With the Remaster page's Wet Characters on (the default, saved as `mat_wet_characters`), characters out in the rain get wet, their skin with a film of water and their clothes and hair soaking dark, and dry again under cover. Code: `render::Wetness` (`src/render/include/openbl/render/wetness.hpp`), `CharacterRenderer::update_wetness`, the program's `update_wet_characters`, and `shaders/skinned.hlsl` (`wet_reach`, `wet_shine`); test: "Rain cover: wet characters, skin wet and dry fast, cloth slowly" in `tests/test_rain_cover.cpp`.
@@ -1011,6 +1030,17 @@ Test: `tests/test_lightmap_ring.cpp`.
 Capture runs (`--screenshot`, `--shots`) draw without it unless given `--soft-particles on`; `--soft-particles off` turns it off for any run.
 
 **Checked:** `hw_warrens_5`'s mist (−3250 1036 170, 3° down, yaw 0): off, each cloud ends on the water in a line; on, it thins out just above it.
+
+## Moving fire light
+
+*OpenBL's; the original has none of it.* The visual plan's G3. The maps' flames move, but most of the light they stand in is baked and still. On by default at the owner's word after seeing its pictures (2026-12-29), with no box of its own: it goes with [Soft Particles](#soft-particles), which blends the flames' own pictures, and Original Look takes it off. `--moving-fire off` to compare.
+
+- **Which lights** (`render::FireLights`). The map's lights within 64 units of a flame: a candle's sprite, the skull torch, the candelabra, or one of the fire, barrel, torch, stove and fireplace particles, while it burns. Only those of style 0 (a light the map flickers or switches itself is left alone) and of a fire's colour (a blue lamp by a candle is another light). By the maps' entities that is 449 lights in 29 of the 101 maps, 261 of them in `sp_giovanni_4`.
+- **The wave.** Each fire's light goes up and as much down, in its own time: three sines of 0.9, 2.3 and 4.1 a second, 16% of the light at most for a fire and 10% for a candle, nothing in the mean. The eight nearest to the eye that its PVS holds move; each fades in and out over half a second.
+- **At the pixel** (`shaders/fire_light.hlsli`, read by the world's and the props' shaders). What the fire brings there is worked out from the map's light and never taken for more than the light that is there, so a wall between the two, or the dark, needs no asking: where the bake has no light, nothing moves. A character's local light that is one of the fires' goes up and down whole.
+- **The flicker styles.** The maps' own soft flickers and pulses (styles 1, 2, 5, 6, 11 and 12) step ten times a second in the original; with this they go evenly from step to step. The strobes, the candles that go out and the broken tube (3, 4, 7 to 10) step as ever, and so does what decides whether the player is seen (`frame_styles_`).
+
+**Checked** (2026-12-29, 1280 x 800, as played, 30 or 40 frames at 20 a second, off against on). The wall beside a torch in `sp_giovanni_4`: a mean of 48.05 levels off and on, 47.4 to 49.4 off (the flame's own glow) and 45.5 to 50.0 on. The ground by a barrel fire in `la_hub_1`: 27.30 in every frame off, 25.7 to 28.8 on, a mean of 27.20. A pillar by candles in the plague bearer's sewer: 38.18 and 38.13, up to 2% either way. The twelve [test views](#test-views) with this, the Kindred's skin and the hands' maps all on: none marked. Cost: 0.17 to 0.22 ms of GPU time with torches all round the view, and 0.13 ms of the frame's own time in `la_bradbury_2`, whose 74 lights of those styles are now worked out each frame. *Not seen:* it in play, in a fight, or a fire put out.
 
 ## Wind
 

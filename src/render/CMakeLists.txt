@@ -9,6 +9,7 @@ add_library(openbl_render
     wet_reflections.cpp
     lamp_shadows.cpp
     light_styles.cpp
+    fire_lights.cpp
     map_materials.cpp
     material_system.cpp
     particle_renderer.cpp
@@ -31,15 +32,15 @@ add_library(openbl::render ALIAS openbl_render)
 target_include_directories(openbl_render PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(openbl_render PUBLIC openbl::formats openbl::vfs openbl::anim openbl::particles openbl::rhi PRIVATE openbl::core openbl_options openbl_glm)
 
-openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/world.hlsl vert vs_main openbl_world_vs ${PROJECT_SOURCE_DIR}/shaders/light_walls.hlsli)
-openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/world.hlsl frag ps_main openbl_world_ps ${PROJECT_SOURCE_DIR}/shaders/light_walls.hlsli)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/world.hlsl vert vs_main openbl_world_vs ${PROJECT_SOURCE_DIR}/shaders/light_walls.hlsli ${PROJECT_SOURCE_DIR}/shaders/fire_light.hlsli)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/world.hlsl frag ps_main openbl_world_ps ${PROJECT_SOURCE_DIR}/shaders/light_walls.hlsli ${PROJECT_SOURCE_DIR}/shaders/fire_light.hlsli)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/glass_debris.hlsl vert vs_main openbl_glass_debris_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/glass_debris.hlsl frag ps_main openbl_glass_debris_ps)
-openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/glass.hlsl frag ps_glass openbl_glass_ps ${PROJECT_SOURCE_DIR}/shaders/world.hlsl ${PROJECT_SOURCE_DIR}/shaders/light_walls.hlsli)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/glass.hlsl frag ps_glass openbl_glass_ps ${PROJECT_SOURCE_DIR}/shaders/world.hlsl ${PROJECT_SOURCE_DIR}/shaders/light_walls.hlsli ${PROJECT_SOURCE_DIR}/shaders/fire_light.hlsli)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/detail.hlsl vert vs_main openbl_detail_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/detail.hlsl frag ps_main openbl_detail_ps)
-openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/prop.hlsl vert vs_main openbl_prop_vs ${PROJECT_SOURCE_DIR}/shaders/lamp_receive.hlsli ${PROJECT_SOURCE_DIR}/shaders/light_walls.hlsli)
-openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/prop.hlsl frag ps_main openbl_prop_ps ${PROJECT_SOURCE_DIR}/shaders/lamp_receive.hlsli ${PROJECT_SOURCE_DIR}/shaders/light_walls.hlsli)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/prop.hlsl vert vs_main openbl_prop_vs ${PROJECT_SOURCE_DIR}/shaders/lamp_receive.hlsli ${PROJECT_SOURCE_DIR}/shaders/light_walls.hlsli ${PROJECT_SOURCE_DIR}/shaders/fire_light.hlsli)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/prop.hlsl frag ps_main openbl_prop_ps ${PROJECT_SOURCE_DIR}/shaders/lamp_receive.hlsli ${PROJECT_SOURCE_DIR}/shaders/light_walls.hlsli ${PROJECT_SOURCE_DIR}/shaders/fire_light.hlsli)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/textured.hlsl vert vs_main openbl_textured_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/textured.hlsl frag ps_main openbl_textured_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/sky.hlsl vert vs_main openbl_sky_vs)

@@ -1,5 +1,6 @@
 #include "openbl/render/light_styles.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <string_view>
@@ -60,13 +61,18 @@ LightStyles::LightStyles(const formats::BspFile& bsp) {
     }
 }
 
-std::array<float, LightStyles::kCount> LightStyles::values(float time) const {
+std::array<float, LightStyles::kCount> LightStyles::values(float time, bool eased) const {
     std::array<float, kCount> out{};
+    const double ticks = std::max(0.0, static_cast<double>(time)) * 10.0;
     const auto tick = static_cast<std::size_t>(std::max(0.0f, time) * 10.0f);
+    const float into = std::clamp(static_cast<float>(ticks - static_cast<double>(tick)), 0.0f, 1.0f);
     for (std::size_t s = 0; s < kCount; ++s) {
         if (s < std::size(kPatterns)) {
             const std::string_view p = kPatterns[s];
             out[s] = letter_value(p[tick % p.size()]);
+            if (eased && (s == 1 || s == 2 || s == 5 || s == 6 || s == 11 || s == 12)) {
+                out[s] += (letter_value(p[(tick + 1) % p.size()]) - out[s]) * into;
+            }
         } else {
             out[s] = on_[s] ? 1.0f : 0.0f;
         }

@@ -51,7 +51,8 @@ static const uint kLodNext = 1u << 23;
 // instance blocks start), the dynamic lights (4 x 4 elements, world space,
 // colours scaled; the third's w: where the light's table of walls starts,
 // after the blocks), the wind, the lamps that cast shadows (4 x 9 elements,
-// LampShadows::rows), then the material params table: 8 elements per row
+// LampShadows::rows), the fires' lights that waver (8 x 4 elements;
+// fire_light.hlsli), then the material params table: 8 elements per row
 // (MaterialParams), then one block per instance: its local lights (8
 // elements), then its model-to-world rows (3 elements), its bend in the wind
 // and its tint (its rendercolor; the cube and the local lights come tinted,
@@ -65,7 +66,8 @@ static const uint kEye = 2;
 static const uint kDynamicLights = 3;
 static const uint kWindNow = 19;    // The wind (wind.hlsli).
 static const uint kLampRows = 20;   // OpenBL's lamp shadows: the casting lamps, nine rows each.
-static const uint kParamsStart = 56;
+static const uint kFires = 56;
+static const uint kParamsStart = 88;
 static const uint kBlockSize = 13;  // The last two: its bend (render/wind.hpp's WindBend), its tint.
 // How much of each of the two local lights the lamps' depth maps let
 // through to the pixel (lamp_keeps): set by the pixel shader before it
@@ -83,6 +85,10 @@ float4 light_wall_row(uint i) {
     return material_params[i];
 }
 #include "light_walls.hlsli"
+float4 fire_row(uint i) {
+    return material_params[kFires + i];
+}
+#include "fire_light.hlsli"
 
 // Dynamic light `d` at a world point, by what the walls let it reach.
 float3 prop_dynamic_light(uint d, float3 world, float3 n, bool eased) {
@@ -163,6 +169,7 @@ float3 model_light(float3 position, float3 n, bool eased) {
         dynamic += prop_dynamic_light(1, world, world_n, eased);
         dynamic += prop_dynamic_light(2, world, world_n, eased);
         dynamic += prop_dynamic_light(3, world, world_n, eased);
+        light = fire_moved(world, world_n, light); // OpenBL's.
         light += dynamic * material_params[b + 12].rgb;
     }
     return light;

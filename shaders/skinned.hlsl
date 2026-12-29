@@ -46,6 +46,7 @@ static const uint kEnvmap = 256;
 static const uint kEnvmapMaskShift = 9; // 2 bits, as for the world.
 static const uint kBump = 2048;         // $bumpmap: light and reflect about the bumped normal.
 static const uint kVampire = 4096;      // Eyes with $vampire: the iris over the lit eyeball as it is, unlit.
+static const uint kKindred = 4096;      // The same bit on skin (kSkin, not kEyes): a Kindred's, a shade colder.
 static const uint kDetail = 8192;       // $detail, at the untransformed coordinates times $detailscale.
 static const uint kShadowBuild = 16384; // The character's depth from a light, for its shadow (encode_shadow_depth).
 static const uint kFade = 32768;        // Fading out (the player near the camera): alpha from the colour's alpha.
@@ -215,6 +216,12 @@ float local_facing(float4 r0, float4 r1, float3 position, float3 n) {
 // kSkinBand either side of it (in n.l).
 static const float3 kSkinScatter = float3(0.12, 0.03, 0.015);
 static const float kSkinBand = 0.3;
+// OpenBL's Kindred skin (docs/RENDERING.md#kindred-skin): little blood under
+// it. What is left of the red round a shadow's edge, and how far the skin's
+// colour goes towards a cold grey of the same brightness.
+static const float kKindredBlood = 0.35;
+static const float kKindredCold = 0.4;
+static const float3 kKindredGrey = float3(0.94, 1.01, 1.08); // (Luminance 1.)
 static const float kSkinSheen = 1.0;  // The local lights' highlight on skin, times its Fresnel.
 static const float kSkinGloss = 24.0; // Its sharpness.
 static const float kSkinAround = 0.1; // The surroundings' (the ambient cube's) sheen, times its Fresnel.
@@ -315,12 +322,12 @@ void skin_local(uint row, float keep, float3 position, float3 n, float3 v, float
 
 // Skin's light at a point (model space, unit normal, unit direction to the
 // eye), `amount` how much it is skin: the ambient cube, the local lights
-// reddened round their shadows' edge, the dynamic lights as ever; and its sheen.
-float3 skin_light(float3 position, float3 n, float3 v, float amount, out float3 sheen) {
+// reddened round their shadows' edge (by `blood`), the dynamic lights as ever; and its sheen.
+float3 skin_light(float3 position, float3 n, float3 v, float amount, float blood, out float3 sheen) {
     float3 diffuse = cube_light(n);
     sheen = float3(0, 0, 0);
     const uint b = pc.lights_block;
-    const float3 scatter = kSkinScatter * amount;
+    const float3 scatter = kSkinScatter * (amount * blood);
     const float fresnel = schlick(0.04, n, v);
     // (Written out: glslang has lost such calls in a loop.)
     skin_local(b, light_keep(0), position, n, v, scatter, fresnel, diffuse, sheen);
@@ -1067,6 +1074,7 @@ float4 ps_colour(VSOutput input) {
     }
     // OpenBL's skin and eyes (docs/RENDERING.md#skin-and-eyes).
     float3 shine = float3(0, 0, 0);
+    float cold = 0.0; // How much of a Kindred's skin this is.
     if ((pc.flags & kSkin) && !(pc.flags & kUnlit) && pc.lights_block != 0) {
         const float3 n = (pc.flags & kBump) ? bumped : normalize(input.model_normal);
         const float3 v = normalize(model_eye() - input.model_position);
@@ -1077,8 +1085,11 @@ float4 ps_colour(VSOutput input) {
             // A body's colour test also takes brown cloth and leather: less there.
             const float amount = (pc.flags & kSkinHead) ? lerp(0.6, 1.0, likeness) : likeness * 0.6;
             if (amount > 0.0) {
+                const bool kindred = (pc.flags & kKindred) != 0;
+                cold = kindred ? min(likeness, amount) : 0.0;
                 float3 sheen;
-                light = lerp(light, skin_light(input.model_position, n, v, amount, sheen), amount);
+                light = lerp(light, skin_light(input.model_position, n, v, amount, kindred ? kKindredBlood : 1.0, sheen),
+                             amount);
                 shine = sheen * amount;
             }
         }
@@ -1092,6 +1103,7 @@ float4 ps_colour(VSOutput input) {
         shine *= lid;
     }
     float3 albedo = to_linear(base.rgb);
+    albedo = lerp(albedo, kKindredGrey * dot(albedo, float3(0.2126, 0.7152, 0.0722)), cold * kKindredCold);
     // OpenBL's wet characters (docs/RENDERING.md#wet-characters).
     if ((pc.flags & kWet) && !(pc.flags & kUnlit) && pc.lights_block != 0) {
         const float4 w = shader_data[pc.lights_block + kWetRow]; // Skin, cloth; top and height (model z).
@@ -1128,7 +1140,7 @@ float4 ps_colour(VSOutput input) {
     }
     const float4 tint = shader_data[pc.params_row + 2]; // $color, $alpha.
     float3 color = albedo * tint.rgb * ((pc.flags & kUnlit) ? float3(1, 1, 1) : light);
-    if (pc.flags & kVampire) {
+    if ((pc.flags & kVampire) && (pc.flags & kEyes)) {
         // $vampire: the iris over the lit eyeball as it is, unlit, so that
         // it shows in the dark (eyes_vampire_overbright2.psh); mixed as the
         // original mixes them, encoded.
@@ -1177,7 +1189,7 @@ float4 ps_colour(VSOutput input) {
     }
     const float3 result = (pc.flags & kAdditive) ? encoded * (1.0 - fog) : fogged(encoded, fog_color, fog);
     if (!(pc.flags & (kTranslucent | kFade | kAdditive | kUnlit))) {
-        gives_back(result, (pc.flags & kSelfIllum) ? base.a : (pc.flags & kVampire) ? iris.a : 0.0);
+        gives_back(result, (pc.flags & kSelfIllum) ? base.a : ((pc.flags & kVampire) && (pc.flags & kEyes)) ? iris.a : 0.0);
     }
     return float4(result, alpha);
 }

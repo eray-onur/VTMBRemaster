@@ -87,7 +87,8 @@ struct VSOutput {
 // elements; dynamic_world_light in color.hlsli, add_bumped_dynamic_lights;
 // OpenBL's two more: the third row's w, where the light's table of walls
 // starts, and the fourth's z, where its rim starts: smooth_world_light),
-// the lamp shadows (4 x 9 elements; lamp_blocked), what the glass is drawn
+// the lamp shadows (4 x 9 elements; lamp_blocked), the fires' lights that
+// waver (8 x 4 elements; fire_light.hlsli), what the glass is drawn
 // with (29 elements; glass.hlsl), then the material params
 // table: 8 elements per row (MaterialParams: texture transform u and v rows,
 // colour and alpha, self-illumination tint, second-texture transform u and v
@@ -97,8 +98,9 @@ static const uint kFogStart = 16;
 static const uint kEye = 18;
 static const uint kDynamicLights = 19;
 static const uint kLampShadows = 35;
-static const uint kGlass = 71; // OpenBL's realistic glass: glass.hlsl.
-static const uint kParamsStart = 100;
+static const uint kFires = 71;
+static const uint kGlass = 103; // OpenBL's realistic glass: glass.hlsl.
+static const uint kParamsStart = 132;
 
 float style_value(uint style) {
     return style_values[style >> 2][style & 3];
@@ -115,6 +117,10 @@ float4 light_wall_row(uint i) {
     return style_values[i];
 }
 #include "light_walls.hlsli"
+float4 fire_row(uint i) {
+    return style_values[kFires + i];
+}
+#include "fire_light.hlsli"
 
 // Night vision, as the original's engine builds its lightmaps under it
 // (engine.dll 0x200702e7): each luxel's colour moves away from its own mean
@@ -559,10 +565,11 @@ float4 ps_colour(VSOutput input, uint flags) {
                                           normalize(input.tangent_s), normalize(input.tangent_t),
                                           normalize(input.normal), flat_light, direction);
             }
-            // The lamps' prop shadows (OpenBL's), on the flat lightmap, the
+            // The fires' wavering and the lamps' prop shadows (OpenBL's), on the flat lightmap, the
             // directions scaled with it.
             {
-                const float3 shadowed = lamp_shadowed(input.world, normalize(input.normal), flat_light);
+                const float3 ln = normalize(input.normal);
+                const float3 shadowed = lamp_shadowed(input.world, ln, fire_moved(input.world, ln, flat_light));
                 const float3 k = float3(flat_light.x > 0.0 ? shadowed.x / flat_light.x : 1.0,
                                         flat_light.y > 0.0 ? shadowed.y / flat_light.y : 1.0,
                                         flat_light.z > 0.0 ? shadowed.z / flat_light.z : 1.0);
@@ -611,7 +618,8 @@ float4 ps_colour(VSOutput input, uint flags) {
                     }
                 }
             }
-            light = lamp_shadowed(input.world, normalize(input.normal), light); // OpenBL's.
+            light = fire_moved(input.world, normalize(input.normal), light);    // OpenBL's,
+            light = lamp_shadowed(input.world, normalize(input.normal), light); // both.
             light = min(night_vision(light), 4.5948) * pc.light_scale;
         }
         light = max(light, 0.0);

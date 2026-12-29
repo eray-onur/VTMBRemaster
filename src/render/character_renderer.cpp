@@ -1221,6 +1221,7 @@ constexpr std::uint32_t kBurn = 1048576;        // Burning to ash (skinned.hlsl;
 constexpr std::uint32_t kSkin = 2097152;        // OpenBL's skin or eyes shading (skinned.hlsl; RenderMaterial::skin).
 constexpr std::uint32_t kSkinHead = 4194304;    // With kSkin or kWet: a head or face, skin all over.
 constexpr std::uint32_t kWet = 8388608;         // OpenBL's wet characters (skinned.hlsl; update_wetness).
+constexpr std::uint32_t kKindred = 4096;        // kVampire's bit, on skin: a Kindred's, colder (skinned.hlsl).
 constexpr std::uint32_t kHair = 16777216;       // With kWet: hair (RenderMaterial::hair).
 // The LOD blend (OpenBL's; render/model_lod.hpp's LodBlend), as the props':
 // 6 bits, the next LOD's share of the samples in 64ths (0: no blend), and
@@ -2063,6 +2064,7 @@ void CharacterRenderer::set_view_model(const std::optional<ViewModel>& view, flo
     const bool unseen = inst.hidden; // Not drawn last frame (third person, another gun's).
     inst.hidden = view->hidden;
     inst.alpha = view->alpha;
+    inst.kindred = player_kindred_;
     const formats::Vec3& eye = view->eye;
     glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(eye[0], eye[1], eye[2]));
     m = glm::rotate(m, glm::radians(view->yaw), glm::vec3(0, 0, 1));
@@ -2247,6 +2249,7 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
     inst.shadow_only = body->alpha <= 0.0f && body->shadow_only;
     inst.hidden = body->alpha <= 0.0f && !inst.shadow_only;
     inst.alpha = body->alpha;
+    inst.kindred = player_kindred_;
     inst.flinches = body->flinches; // (Given to its player in update.)
     const formats::Vec3& feet = body->feet;
     glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(feet[0], feet[1], feet[2]));
@@ -3223,7 +3226,9 @@ const CharacterRenderer::Model* CharacterRenderer::load_model(const std::string&
                     const RenderMaterial& mm = *mesh.material;
                     const rhi::Texture* envmap = mm.envmap ? mm.envmap : materials_.black_cube();
                     const rhi::Texture* mask = mm.envmap_mask ? mm.envmap_mask : materials_.white();
-                    const rhi::Texture* bump = mm.bumpmap ? mm.bumpmap : materials_.white();
+                    const rhi::Texture* bump = mm.bumpmap        ? mm.bumpmap
+                                               : mm.hand_bumpmap ? mm.hand_bumpmap
+                                                                 : materials_.white();
                     const rhi::Texture* detail_map = mm.detail ? mm.detail : materials_.white();
                     const rhi::Texture* textures[] = {mm.base, mm.base2, envmap, mask, bump, detail_map};
                     mesh.bind_group = material_group(textures);
@@ -3279,6 +3284,7 @@ void CharacterRenderer::apply_state(Instance& inst, const EntityState& state, in
     inst.hidden = state.hidden;
     inst.body = state.body;
     inst.frozen = state.frozen;
+    inst.kindred = state.kindred;
     inst.unblinking = state.unblinking;
     inst.tint = state.color;
     // A body fading out (Npc::corpse_fade) is drawn at its alpha; the
@@ -4278,8 +4284,9 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             // The local lights, each at its weight (EasedLighting) and tinted.
             for (const EasedLighting::Light& l : inst.shown.lights) {
                 LocalLight light = l.light;
+                const float moved = settings.fires ? 1.0f + fire_wave(*settings.fires, light) : 1.0f; // OpenBL's.
                 for (std::size_t c = 0; c < 3; ++c) {
-                    light.color[c] *= l.weight * inst.tint[c];
+                    light.color[c] *= l.weight * inst.tint[c] * moved;
                 }
                 const auto row = pack_local_light(light, inst.transform, settings.light_scale);
                 data.insert(data.end(), row.begin(), row.end());
@@ -4509,6 +4516,7 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             pc.flags = (cut_out ? kAlphaTest : 0) | ((m.unlit || settings.fullbright) ? kUnlit : 0) |
                        (m.self_illum ? kSelfIllum : 0) | (blended ? kTranslucent : 0) | (m.eyes ? kEyes : 0) |
                        (m.additive ? kAdditive : 0) | (m.bumpmap && settings.bumpmaps ? kBump : 0) |
+                       (m.hand_bumpmap && settings.hand_maps && settings.pixel_light && settings.bumpmaps ? kBump : 0) |
                        (m.detail ? kDetail : 0) | (fading ? kFade : 0) | (m.eyes && projected ? kIrisProjected : 0) |
                        (m.teeth ? kTeeth : 0) | (m.eyes_vampire ? kVampire : 0);
             if (settings.pixel_light && !(m.unlit || settings.fullbright)) {
@@ -4516,6 +4524,9 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             }
             if (settings.skin && pc.lights_block != 0 && !m.translucent && (m.skin != 0 || m.eyes)) {
                 pc.flags |= kSkin | (m.skin == 2 ? kSkinHead : 0);
+                if (settings.kindred_skin && !m.eyes && (inst.owner ? instances_[*inst.owner].kindred : inst.kindred)) {
+                    pc.flags |= kKindred;
+                }
             }
             // (Both parts of such hair are wet alike, or its ends would stay dry.)
             if (settings.wet && pc.lights_block != 0 && (!m.translucent || two_parts) && !m.eyes &&
@@ -4564,7 +4575,7 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
                     auto& g = mesh.cubemap_groups[inst.cubemap];
                     if (!g) {
                         const rhi::Texture* textures[] = {m.base, m.base2, inst.cubemap, m.envmap_mask,
-                                                          m.bumpmap ? m.bumpmap : materials_.white(),
+                                                          m.bumpmap ? m.bumpmap : m.hand_bumpmap ? m.hand_bumpmap : materials_.white(),
                                                           m.detail ? m.detail : materials_.white()};
                         g = material_group(textures);
                     }

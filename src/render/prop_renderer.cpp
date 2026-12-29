@@ -1068,7 +1068,7 @@ std::size_t PropRenderer::build_shader_data(const PropDrawSettings& settings) {
     // (its rendercolor, for the dynamic lights: the cube and the local
     // lights come tinted; the fourth float: which of the casting lamps its
     // local lights are, lamp_tag).
-    constexpr std::size_t kHeadFloats = 12 + kMaxDynamicLights * kDynamicLightFloats + 4 + kLampFloats;
+    constexpr std::size_t kHeadFloats = 12 + kMaxDynamicLights * kDynamicLightFloats + 4 + kLampFloats + kFireFloats;
     constexpr std::size_t kBlockFloats = kLocalLightFloats + 12 + 4 + 4;
     constexpr std::size_t kTagFloat = kBlockFloats - 1;
     // OpenBL's lamp shadows on the props (not on the 3D skybox's).
@@ -1088,6 +1088,14 @@ std::size_t PropRenderer::build_shader_data(const PropDrawSettings& settings) {
     static const LampRows kNoLamps{};
     const LampRows& lamp_rows = lamps ? *lamps : kNoLamps;
     shader_data_.insert(shader_data_.end(), lamp_rows.begin(), lamp_rows.end());
+    // OpenBL's: the fires' lights that waver, in the props' light's terms.
+    FireRows fires = settings.fires && !settings.skybox ? *settings.fires : FireRows{};
+    for (std::size_t i = 0; i < kFireLights; ++i) {
+        for (std::size_t c = 4; c < 7; ++c) {
+            fires[i * kFireRows * 4 + c] *= settings.light_scale;
+        }
+    }
+    shader_data_.insert(shader_data_.end(), fires.begin(), fires.end());
     const auto* first = reinterpret_cast<const float*>(params.data());
     shader_data_.insert(shader_data_.end(), first, first + rows * kRowFloats);
 

@@ -13,6 +13,7 @@
 #include "openbl/formats/visibility.hpp"
 #include "openbl/render/fog.hpp"
 #include "openbl/render/glass_scene.hpp"
+#include "openbl/render/fire_lights.hpp"
 #include "openbl/render/light_styles.hpp"
 #include "openbl/render/material_system.hpp"
 #include "openbl/render/translucent.hpp"
@@ -110,6 +111,8 @@ struct WorldDrawSettings {
     // OpenBL's lamp shadows (render/lamp_shadows.hpp): LampShadows::rows()
     // for the lamps casting now; null: none.
     const std::array<float, 4 * 9 * 4>* lamp_shadows = nullptr;
+    // OpenBL's: the fires' lights that waver now (render/fire_lights.hpp); null: none.
+    const FireRows* fires = nullptr;
     // Whether the world's cut-out faces were drawn into the lamps' maps
     // (draw_shadow_casters): such a face then takes no lamp shadow.
     bool lamp_cutouts = true;
