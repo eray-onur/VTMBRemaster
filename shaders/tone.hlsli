@@ -4,7 +4,8 @@
 // the knee nothing changes (the original's look), and above it the brightest
 // channel rolls off towards white instead of being clipped, the colour's hue
 // kept (an orange lamp stays orange rather than turning yellow-white), and
-// what is far past white eases towards white, as film does.
+// what is far past white eases towards white, as film does; a pure colour
+// does not, as it stays one when clipped too (Potence's red burst).
 
 // Linear light (encoded ^ 2.2) where the roll-off starts, what reaches
 // white, and how far towards white the brightest lights go.
@@ -25,6 +26,9 @@ float3 tone_map(float3 encoded) {
     const float s = min(t * (1.0 + t / (tw * tw)) / (1.0 + t), 1.0);
     const float mapped = kToneKnee + (1.0 - kToneKnee) * s;
     float3 c = l * (mapped / m);
-    c = lerp(c, float3(mapped, mapped, mapped), kToneTowardsWhite * smoothstep(1.0, kToneWhite, m));
+    // As far as its weakest channel is bright itself: forty red sprites one
+    // over another are red light, and came out pink.
+    const float weakest = saturate(min(l.r, min(l.g, l.b)));
+    c = lerp(c, float3(mapped, mapped, mapped), kToneTowardsWhite * weakest * smoothstep(1.0, kToneWhite, m));
     return pow(saturate(c), 1.0 / 2.2);
 }
