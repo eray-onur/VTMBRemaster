@@ -704,6 +704,51 @@ TEST_CASE("BSP decal projection") {
     CHECK(max_u == doctest::Approx(0.625f));
 }
 
+TEST_CASE("BSP decal projection: on doors that share a model, each as the map turns it") {
+    // One face facing +y, 48 wide from its hinge: a door along x at the
+    // origin, and the same brushes turned 90 degrees, along y, at x = 1000.
+    BspFile bsp;
+    bsp.planes.push_back({{0, 1, 0}, 2});
+    bsp.vertices = {{0, 2, -50}, {0, 2, 50}, {48, 2, 50}, {48, 2, -50}};
+    bsp.edges = {{0, 1}, {1, 2}, {2, 3}, {3, 0}};
+    bsp.surf_edges = {0, 1, 2, 3};
+    bsp.texdatas.push_back({});
+    bsp.texdatas[0].material = "wood/door";
+    bsp.texinfos.push_back({});
+    bsp.texinfos[0].texdata = 0;
+    BspFace face;
+    face.num_edges = 4;
+    bsp.faces.push_back(face);
+    BspModel leaf;
+    leaf.num_faces = 1;
+    bsp.models = {BspModel{}, leaf};
+    bsp.entities = parse_bsp_entities(R"(
+{ "classname" "worldspawn" }
+{ "classname" "func_door_rotating" "model" "*1" "origin" "0 0 0" }
+{ "classname" "func_door_rotating" "model" "*1" "origin" "1000 0 0" "angles" "0 90 0" }
+)");
+    const auto plain = project_decal(bsp, {24, 3, 0}, 16, 16);
+    REQUIRE(plain.size() == 1);
+    CHECK(plain[0].entity == 1);
+    // The turned one's face looks along -x, at x = 998; the piece comes as
+    // it lies on the brushes unturned.
+    const auto turned = project_decal(bsp, {997, 24, 0}, 16, 16);
+    REQUIRE(turned.size() == 1);
+    CHECK(turned[0].entity == 2);
+    CHECK(turned[0].normal[1] == doctest::Approx(1.0f));
+    for (const Vec3& p : turned[0].positions) {
+        CHECK(std::abs(p[0] - 1024.0f) == doctest::Approx(8.0f));
+        CHECK(p[1] == doctest::Approx(2.0f));
+    }
+    CHECK(project_decal(bsp, {1024, 3, 0}, 16, 16).empty()); // Where the brushes were built: nothing.
+    // Of one entity alone, given so.
+    CHECK(project_decal(bsp, {1024, 3, 0}, 16, 16, 4.0f, nullptr, 2).size() == 1);
+    CHECK(project_decal(bsp, {24, 3, 0}, 16, 16, 4.0f, nullptr, 2).empty());
+    CHECK_FALSE(brush_turn("func_door", "0 90 0"));
+    CHECK_FALSE(brush_turn("func_door_rotating", "0 360 0"));
+    CHECK(brush_turn("func_door_rotating", "0 90 0"));
+}
+
 TEST_CASE("BSP decal projection: a face's own plane faces out of its front, whatever its side") {
     // A floor face at z = 0 (its plane the pair's even one, side 0) and the
     // ceiling below it (the odd one, already facing down, side 1: vbsp

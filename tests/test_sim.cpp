@@ -476,6 +476,179 @@ TEST_CASE("Movers: a swinging door, its portal, a linked door and a knob it carr
     CHECK_FALSE(world.render_transform(named(world, "door2"))); // Linked: it closes with it.
 }
 
+TEST_CASE("Movers: a door the map turns stands turned, swings from there, and its knobs are not turned again") {
+    // As the Smoke Shop's in Clan Quest Mod and the Unofficial Patch: a leaf
+    // built along x, stood in a doorway along y by its angles.
+    formats::BspFile bsp = map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "func_door_rotating" "targetname" "door" "model" "*1" "origin" "100 0 0" "angles" "0 90 0" "distance" "90"
+  "speed" "100" "wait" "-1" "spawnflags" "272" }
+{ "classname" "prop_doorknob" "targetname" "knob" "parentname" "door" "origin" "104 44 0" }
+{ "classname" "func_door_rotating" "targetname" "lever" "model" "*1" "origin" "0 0 0" "angles" "0 270 0" "distance" "90" "speed" "100"
+  "wait" "-1" "spawnflags" "144" }
+{ "classname" "func_door" "targetname" "sliding" "model" "*1" "origin" "300 0 0" "angles" "0 90 0" }
+{ "classname" "func_brush" "targetname" "block" "model" "*1" "origin" "500 0 0" "angles" "0 70 0" }
+)");
+    bsp.models.resize(2);
+    bsp.models[1].mins = {-1, -2, -50};
+    bsp.models[1].maxs = {47, 2, 50};
+    World world(bsp);
+    world.start();
+    const auto at = [&](std::string_view name, const formats::Vec3& p) {
+        return world.render_transform(named(world, std::string(name))).value_or(Transform{}).apply(p);
+    };
+    const auto same = [](const formats::Vec3& a, const formats::Vec3& b) {
+        for (std::size_t k = 0; k < 3; ++k) {
+            CHECK(a[k] == doctest::Approx(b[k]).epsilon(0.001).scale(100));
+        }
+    };
+    // Shut: the leaf's far edge, built at x + 47, is at y + 47.
+    same(at("door", {147, 0, 0}), {100, 47, 0});
+    CHECK_FALSE(world.render_transform(named(world, "knob"))); // The map puts it on the turned leaf.
+    same(at("sliding", {347, 0, 0}), {347, 0, 0});              // Its angles are the way it slides.
+    same(at("block", {547, 0, 0}), {500 + 47 * 0.34202f, 47 * 0.93969f, 0});
+    // Open: 90 degrees on from there, the knob with it.
+    world.queue_input("door", "Open", "", 0, kNoEntity, kNoEntity);
+    world.queue_input("lever", "Open", "", 0, kNoEntity, kNoEntity);
+    world.advance(1.2);
+    same(at("door", {147, 0, 0}), {53, 0, 0});
+    same(at("knob", {104, 44, 0}), {56, 4, 0});
+    // Its pitch axis is turned too: (0, 1, 0) by 270 degrees is (1, 0, 0).
+    same(at("lever", {0, 0, 40}), {0, -40, 0});
+    // Shut again, as at first.
+    world.queue_input("door", "Close", "", 0, kNoEntity, kNoEntity);
+    world.advance(1.2);
+    same(at("door", {147, 0, 0}), {100, 47, 0});
+    CHECK_FALSE(world.render_transform(named(world, "knob")));
+    // SetAngles gives the whole turn, not one on top of the map's.
+    REQUIRE(world.set_angles(named(world, "door"), {0, 0, 0}));
+    same(at("door", {147, 0, 0}), {147, 0, 0});
+    // And SetParent leaves it where it is.
+    REQUIRE(world.set_angles(named(world, "door"), {0, 90, 0}));
+    world.fire_input(named(world, "door"), "SetParent", "block", kNoEntity, kNoEntity);
+    same(at("door", {147, 0, 0}), {100, 47, 0});
+}
+
+TEST_CASE("Movers integration: a door the map turns is solid where it stands turned") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    // Vanilla's one turned door is a lever inside a solid prop, so
+    // Mercurio's door is given a turn: a quarter, out of its frame.
+    for (const char* angles : {"0 0 0", "0 90 0"}) {
+        formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/sm_apartment_1.bsp"));
+        formats::Vec3 origin{};
+        for (auto& pairs : bsp.entity_pairs) {
+            const auto value = [&](std::string_view key) -> std::string* {
+                for (auto& [k, v] : pairs) {
+                    if (k == key) {
+                        return &v;
+                    }
+                }
+                return nullptr;
+            };
+            if (const std::string* n = value("targetname"); n && *n == "door1") {
+                std::sscanf(value("origin")->c_str(), "%f %f %f", &origin[0], &origin[1], &origin[2]);
+                if (std::string* a = value("angles")) {
+                    *a = angles;
+                } else {
+                    pairs.emplace_back("angles", angles);
+                }
+            }
+        }
+        const formats::BspModel& m = bsp.models.at(4);
+        const formats::Vec3 middle{(m.mins[0] + m.maxs[0]) * 0.5f, (m.mins[1] + m.maxs[1]) * 0.5f,
+                                   (m.mins[2] + m.maxs[2]) * 0.5f};
+        const formats::Vec3 built{origin[0] + middle[0], origin[1] + middle[1], origin[2] + middle[2]};
+        const bool turned = std::string_view(angles) != "0 0 0";
+        const formats::Vec3 now = turned ? formats::Vec3{origin[0] - middle[1], origin[1] + middle[0], origin[2] + middle[2]}
+                                         : built;
+        World world(bsp);
+        world.start();
+        const auto door = static_cast<std::int32_t>(named(world, "door1"));
+        const auto in_door = [&](const formats::Vec3& p) {
+            const Trace t = world.trace(p, p, {0, 0, 0}, {0, 0, 0}, contents::Solid);
+            return t.start_solid && t.entity == door;
+        };
+        CHECK(in_door(now));
+        CHECK(in_door(built) != turned);
+    }
+}
+
+TEST_CASE("Movers: what the map ties to a door that starts open is on it as it stands open") {
+    // Turned 90 degrees and swung 90 back, the leaf lies as it was built,
+    // and its knob is there (the Unofficial Patch's sp_giovanni_2b, g8). The
+    // other's was put on it where it is shut (ch_lotus_1's d2a).
+    formats::BspFile bsp = map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "func_door_rotating" "targetname" "g8" "model" "*1" "origin" "0 0 0" "angles" "0 90 0" "distance" "90"
+  "speed" "100" "wait" "-1" "spawnflags" "275" "OnOpen" ",,,0,-1,opened()," }
+{ "classname" "prop_doorknob" "targetname" "knob" "parentname" "g8" "origin" "50 -6 -7" }
+{ "classname" "func_door_rotating" "targetname" "d2a" "model" "*1" "origin" "300 0 0" "distance" "90" "speed" "100"
+  "wait" "-1" "spawnflags" "273" }
+{ "classname" "prop_doorknob" "targetname" "knob2" "parentname" "d2a" "origin" "350 2 -20" }
+{ "classname" "func_areaportal" "portalnumber" "7" "StartOpen" "0" "target" "d2a" }
+{ "classname" "func_areaportal" "portalnumber" "8" "StartOpen" "0" "target" "g8" }
+)");
+    bsp.models.resize(2);
+    bsp.models[1].mins = {-2, -2, -56};
+    bsp.models[1].maxs = {54, 2, 56};
+    RecordingScriptHost scripts;
+    World world(bsp, &scripts);
+    world.start();
+    const auto at = [&](std::string_view name, const formats::Vec3& p) {
+        return world.render_transform(named(world, std::string(name))).value_or(Transform{}).apply(p);
+    };
+    const auto same = [](const formats::Vec3& a, const formats::Vec3& b) {
+        for (std::size_t k = 0; k < 3; ++k) {
+            CHECK(a[k] == doctest::Approx(b[k]).epsilon(0.001).scale(100));
+        }
+    };
+    same(at("g8", {54, 0, 0}), {54, 0, 0});
+    same(at("knob", {50, -6, -7}), {50, -6, -7});
+    same(at("d2a", {354, 0, 0}), {300, 54, 0});
+    same(at("knob2", {350, 2, -20}), {298, 50, -20});
+    CHECK(world.portal_open(7));       // d2a stands out of its frame,
+    CHECK_FALSE(world.portal_open(8)); // g8 in it.
+    // Both count as closed there: Close does nothing, Open swings them to the
+    // map's angles (the ambush behind g8 waits on its Open and its OnOpen).
+    world.queue_input("g8", "Close", "", 0, kNoEntity, kNoEntity);
+    world.advance(1.2);
+    same(at("g8", {54, 0, 0}), {54, 0, 0});
+    CHECK(scripts.calls.empty());
+    world.queue_input("g8", "Open", "", 0, kNoEntity, kNoEntity);
+    world.queue_input("d2a", "Open", "", 0, kNoEntity, kNoEntity);
+    world.advance(1.2);
+    REQUIRE(scripts.calls.size() == 1);
+    CHECK(scripts.calls[0].statement == "opened()");
+    same(at("g8", {54, 0, 0}), {0, 54, 0});
+    same(at("knob", {50, -6, -7}), {6, 50, -7});
+    same(at("knob2", {350, 2, -20}), {350, 2, -20});
+    CHECK_FALSE(world.portal_open(7));
+    CHECK(world.portal_open(8));
+    // A save keeps them so; one from before the two places were swapped had
+    // them the other way round.
+    formats::KvNode saved;
+    world.save_state(saved);
+    World again(bsp);
+    again.start();
+    again.load_state(saved);
+    same(again.render_transform(named(again, "g8")).value_or(Transform{}).apply({54, 0, 0}), {0, 54, 0});
+    const auto old = [](auto& self, formats::KvNode& n) -> void {
+        std::erase_if(n.children, [](const formats::KvNode& c) { return c.key == "swapped" || c.key == "swing"; });
+        for (formats::KvNode& c : n.children) {
+            self(self, c);
+        }
+    };
+    old(old, saved);
+    World older(bsp);
+    older.start();
+    older.load_state(saved);
+    same(older.render_transform(named(older, "g8")).value_or(Transform{}).apply({54, 0, 0}), {54, 0, 0});
+}
+
 TEST_CASE("Movers: a func_movelinear lift") {
     RecordingScriptHost scripts;
     World world(map_from(R"(

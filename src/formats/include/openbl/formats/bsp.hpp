@@ -435,6 +435,14 @@ std::vector<BspEntity> parse_bsp_entities(std::string_view text);
 // skips them ("Can't init %s"), so they are never drawn, solid or run.
 bool game_class(std::string_view classname);
 
+// How a brush entity's own "angles" turn its brushes about its origin (a
+// row-major 3x3), for the classes that keep them: func_door_rotating
+// (CRotDoor::Spawn, vampire.dll 0x100f1c60) and func_brush (0x1013dea0).
+// Nothing for no turn, and for the others, which read their "angles" as a
+// direction (func_door, func_button) or are not turned here (func_rotating:
+// docs/scripting/locks.md#a-door-the-map-turns).
+std::optional<std::array<float, 9>> brush_turn(std::string_view classname, std::string_view angles);
+
 // Triangulated geometry for one face: positions, texture UVs (normalized by
 // the texdata size), lightmap coordinates and displacement alpha.
 // Displacements are tessellated.
@@ -450,6 +458,10 @@ struct BspFaceMesh {
 // The part of a decal lying on one world face: a convex polygon (fan order).
 struct BspDecalPiece {
     std::size_t face = 0;
+    // The map entity whose brush model the face is of, -1 for the world's:
+    // two entities may share a model, and its faces. The positions and the
+    // normal are of its brushes before its brush_turn.
+    std::int32_t entity = -1;
     Vec3 normal{}; // The face's front normal.
     std::vector<Vec3> positions;
     std::vector<std::array<float, 2>> uvs;          // Decal texture coordinates, 0..1.
@@ -463,9 +475,11 @@ struct BspDecalPiece {
 // axis follows world +z on walls and +y on floors; see docs/formats/maps.md.
 // Props and tool brushes are not decaled. With `facing`, only faces whose
 // front looks within 60 degrees of it (a bullet's: the struck surface's
-// normal, so not the back of a thin wall).
+// normal, so not the back of a thin wall). With `entity` (0 or more), only
+// that brush entity's faces, `origin` and `facing` given as the pieces come:
+// before its brush_turn.
 std::vector<BspDecalPiece> project_decal(const BspFile& bsp, const Vec3& origin, float width, float height,
-                                         float reach = 4.0f, const Vec3* facing = nullptr);
+                                         float reach = 4.0f, const Vec3* facing = nullptr, std::int32_t entity = -1);
 
 // Decodes one ColorRGBExp32 luxel (r, g, b, signed exponent) to linear RGB.
 std::array<float, 3> decode_rgbe(const std::byte* luxel);

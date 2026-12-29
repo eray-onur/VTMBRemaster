@@ -85,7 +85,7 @@ public:
     }
     // After every portal has spawned (they set their own start state).
     void activate(World& world) override {
-        if (position_ > 0) {
+        if (position_ != framed()) {
             set_portals(world, true);
         }
     }
@@ -177,7 +177,7 @@ public:
         }
         locked_ = saved_int(saved, "m_bLocked") != 0 || locked_;
         update_motion(world);
-        set_portals(world, position_ > 0);
+        set_portals(world, position_ != framed());
         if (position_ != target_) {
             set_next_think(world.time() + kMoveStep);
         } else if (position_ == 1.0 && wait_ >= 0) {
@@ -195,11 +195,19 @@ public:
         formats::add_number(out, "target", target_);
         formats::add_value(out, "locked", locked_ ? "1" : "0");
         formats::add_number(out, "activator", activator_);
+        if (swapped_) {
+            formats::add_value(out, "swapped", "1");
+        }
     }
     void load_state(World& world, const formats::KvNode& in) override {
         Entity::load_state(world, in);
         position_ = formats::number_of(in, "position");
         target_ = formats::number_of(in, "target");
+        if (swapped_ && formats::value_of(in, "swapped") != "1") {
+            // A save from before 2026-12-29, which has it the other way round.
+            position_ = 1.0 - position_;
+            target_ = 1.0 - target_;
+        }
         locked_ = formats::value_of(in, "locked") == "1";
         activator_ = static_cast<EntityId>(formats::number_of(in, "activator", kNoEntity));
         update_motion(world);
@@ -242,8 +250,11 @@ public:
         if (const Entity* who = world.entity(activator); who && who->value("allow_open_doors") == "0") {
             return false;
         }
-        if (target_ < 0.5) {
-            move(world, 1.0, activator);
+        // Out of its frame (OpenBL's, for one that starts open: its "open"
+        // may be shut in the frame).
+        const double out = 1.0 - framed();
+        if (std::abs(target_ - out) > 0.5) {
+            move(world, out, activator);
         }
         return true;
     }
@@ -302,14 +313,17 @@ protected:
     virtual Transform motion_at(double position) const = 0;
     // How far open a saved door is, from its saved place.
     virtual std::optional<double> saved_position(const SavedFields& saved) const = 0;
+    // The position at which it stands shut in its frame: 0, but for a
+    // rotating door that starts open (swapped_). Area portals and sounds go
+    // by it (OpenBL's); the outputs by the position, as the original's.
+    virtual double framed() const { return 0.0; }
     // As it sets off (`open`: toward open): the outputs and sounds.
     virtual void started(World& world, bool open) {
-        if (open) {
-            fire_output(world, "OnOpen", activator_);
+        fire_output(world, open ? "OnOpen" : "OnClose", activator_);
+        if ((open ? 1.0 : 0.0) != framed()) {
             set_portals(world, true);
             door_sound(world, "open");
         } else {
-            fire_output(world, "OnClose", activator_);
             door_sound(world, "swing");
         }
     }
@@ -322,6 +336,8 @@ protected:
             }
         } else {
             fire_output(world, "OnFullyClosed", activator_);
+        }
+        if ((open ? 1.0 : 0.0) == framed()) {
             set_portals(world, false);
             door_sound(world, "close");
         }
@@ -370,7 +386,7 @@ protected:
     }
 
     void update_motion(World& world) {
-        set_motion(world, position_ > 0 ? std::optional<Transform>(motion_at(position_)) : std::nullopt);
+        set_motion(world, position_ > 0 || swapped_ ? std::optional<Transform>(motion_at(position_)) : std::nullopt);
     }
 
     void set_portals(World& world, bool open) {
@@ -390,6 +406,9 @@ protected:
     float wait_;
     bool locked_;
     double position_ = 0.0; // 0 closed, 1 open.
+    // A rotating door that starts open: its two places are swapped, so that
+    // it counts as closed standing open (FuncDoorRotating).
+    bool swapped_ = false;
     double target_ = 0.0;
     EntityId activator_ = kNoEntity;
     double blocked_at_ = -1e9; // When it was last blocked.
@@ -550,17 +569,39 @@ private:
 };
 
 // func_door_rotating: swings "distance" degrees about its origin: about z, or
-// x with spawnflag 64, or y with 128; spawnflag 2 swings the other way.
+// x with spawnflag 64, or y with 128; spawnflag 2 swings the other way. Shut,
+// it stands turned by its "angles" (CRotDoor::Spawn, 0x100f1c60, keeps them as
+// its shut angles, +0x520, and adds the swing for the open ones, +0x52c), so
+// the axis it swings about is turned with it: Entity::rest is the turn,
+// the motion the swing (docs/scripting/locks.md#a-door-the-map-turns).
+//
+// One that starts open (spawnflag 1) is turned to its open angles as it
+// spawns, and the two are swapped (0x100f1ea4 to 0x100f1f2f; its state stays
+// 1, closed): it counts as closed standing there, and Open, or a use, swings
+// it to the angles the map gives it, with OnOpen.
 class FuncDoorRotating final : public Door {
 public:
-    using Door::Door;
+    FuncDoorRotating(EntityId id, formats::BspEntityPairs kv) : Door(id, std::move(kv)) {
+        swapped_ = (spawnflags() & kStartsOpen) != 0;
+        if (swapped_) {
+            position_ = target_ = 0.0;
+        }
+    }
+
+    void spawn(World& world) override {
+        Door::spawn(world);
+        if (swapped_) {
+            world.tie_open(id());
+        }
+    }
 
     // Swings away from whoever opens it (the player), unless one-way: the
     // side its centre would move to is checked against where they stand.
     void choose_direction(World& world, EntityId activator) override {
+        swing_ = -degrees_;
         const Entity* who = world.entity(activator);
-        if (!who || (spawnflags() & kOneWay)) {
-            return;
+        if (!who || (spawnflags() & kOneWay) || (swapped_ && !as_built())) {
+            return; // (One that swings into its frame has one way to go.)
         }
         const std::string_view model = value("model");
         if (model.size() < 2 || model[0] != '*') {
@@ -572,15 +613,21 @@ public:
         }
         const auto& m = world.bsp().models[index];
         const formats::Vec3 o = origin();
-        const formats::Vec3 centre{o[0] + (m.mins[0] + m.maxs[0]) * 0.5f, o[1] + (m.mins[1] + m.maxs[1]) * 0.5f,
-                                   o[2] + (m.mins[2] + m.maxs[2]) * 0.5f};
+        formats::Vec3 centre{o[0] + (m.mins[0] + m.maxs[0]) * 0.5f, o[1] + (m.mins[1] + m.maxs[1]) * 0.5f,
+                             o[2] + (m.mins[2] + m.maxs[2]) * 0.5f};
+        if (rest()) {
+            centre = rest()->apply(centre);
+        }
+        if (swapped_) {
+            centre = motion_at(0.0).apply(centre);
+        }
         const formats::Vec3 arm{centre[0] - pivot_[0], centre[1] - pivot_[1], centre[2] - pivot_[2]};
         // Where the centre goes when the angle grows: axis x arm.
         const formats::Vec3 swing{axis_[1] * arm[2] - axis_[2] * arm[1], axis_[2] * arm[0] - axis_[0] * arm[2],
                                   axis_[0] * arm[1] - axis_[1] * arm[0]};
         const formats::Vec3 p = world.player() && activator == world.player()->id() ? world.player()->feet() : who->origin();
         const float toward = swing[0] * (p[0] - centre[0]) + swing[1] * (p[1] - centre[1]);
-        degrees_ = (toward > 0 ? -1.0f : 1.0f) * std::abs(degrees_);
+        (swapped_ ? swing_ : degrees_) = (toward > 0 ? -1.0f : 1.0f) * std::abs(degrees_);
     }
 
     // Which way it swings, as the last opening chose (before the door's own
@@ -588,20 +635,45 @@ public:
     void save_state(formats::KvNode& out) const override {
         Door::save_state(out);
         formats::add_number(out, "degrees", degrees_);
+        if (swapped_) {
+            formats::add_number(out, "swing", swing_);
+        }
     }
     void load_state(World& world, const formats::KvNode& in) override {
         degrees_ = static_cast<float>(formats::number_of(in, "degrees", degrees_));
+        swing_ = static_cast<float>(formats::number_of(in, "swing", -degrees_));
         Door::load_state(world, in);
     }
 
 protected:
     double travel(World&) const override {
-        axis_ = (spawnflags() & 64) ? formats::Vec3{1, 0, 0} : (spawnflags() & 128) ? formats::Vec3{0, 1, 0}
-                                                                                     : formats::Vec3{0, 0, 1};
+        // As the angle of its axis grows (z: yaw, x: roll, y: pitch), with
+        // the others as the map has them: yaw turns about the world's z,
+        // pitch about y as the yaw turns it, roll about x as both turn it.
+        axis_ = {0, 0, 1};
+        const formats::Vec3 angles = parse_vec3(value("angles"));
+        if (spawnflags() & 64) {
+            axis_ = rest() ? angle_forward(angles) : formats::Vec3{1, 0, 0};
+        } else if (spawnflags() & 128) {
+            const float yaw = angles[1] * 3.14159265f / 180.0f;
+            axis_ = rest() ? formats::Vec3{-std::sin(yaw), std::cos(yaw), 0} : formats::Vec3{0, 1, 0};
+        }
         degrees_ = number("distance", 90.0f) * ((spawnflags() & 2) ? -1.0f : 1.0f);
+        swing_ = -degrees_;
         pivot_ = origin();
         return std::abs(degrees_);
     }
+    // Whether one that starts open stands as its brushes were built, turned
+    // by the map and swung back: shut in its frame, for all it is "open"
+    // (the Unofficial Patch's g8 in sp_giovanni_2b).
+    bool as_built() const {
+        const formats::Vec3 angles = parse_vec3(value("angles"));
+        const float standing = angles[turned_angle()] + degrees_;
+        return rest() && std::abs(std::remainder(standing, 360.0f)) < 1.0f;
+    }
+    double framed() const override { return swapped_ && !as_built() ? 1.0 : 0.0; }
+    // Which of its angles the swing is added to: yaw, roll or pitch.
+    std::size_t turned_angle() const { return (spawnflags() & 64) ? 2 : (spawnflags() & 128) ? 0 : 1; }
     // The saved angles against the map's, about its axis (z: yaw, x: roll,
     // y: pitch); the way it swung sets the direction.
     std::optional<double> saved_position(const SavedFields& saved) const override {
@@ -610,8 +682,14 @@ protected:
             return std::nullopt;
         }
         const formats::Vec3 map = parse_vec3(value("angles"));
-        const int k = axis_[2] != 0 ? 1 : axis_[0] != 0 ? 2 : 0;
+        const std::size_t k = turned_angle();
         double delta = std::fmod((*at)[k] - map[k] + 540.0, 360.0) - 180.0;
+        if (swapped_) {
+            // From where it stands open; past it, it swung the other way.
+            const double from = 1.0 - delta / degrees_;
+            swing_ = from < -0.01 ? degrees_ : -degrees_;
+            return std::abs(from);
+        }
         if (std::abs(delta) < 1e-3) {
             return 0.0;
         }
@@ -619,12 +697,14 @@ protected:
         return std::abs(delta) / std::abs(degrees_);
     }
     Transform motion_at(double position) const override {
-        return Transform::rotate(axis_, static_cast<float>(position) * degrees_, pivot_);
+        const float at = static_cast<float>(position);
+        return Transform::rotate(axis_, swapped_ ? degrees_ + at * swing_ : at * degrees_, pivot_);
     }
 
 private:
     mutable formats::Vec3 axis_{0, 0, 1};
     mutable float degrees_ = 90;
+    mutable float swing_ = -90; // Of one that starts open: from there to its "open" place.
     mutable formats::Vec3 pivot_{};
 };
 

@@ -1237,6 +1237,25 @@ bool game_class(std::string_view classname) {
                         [&](std::string_view n) { return iequals(n, classname); });
 }
 
+std::optional<std::array<float, 9>> brush_turn(std::string_view classname, std::string_view angles) {
+    if (!iequals(classname, "func_door_rotating") && !iequals(classname, "func_brush")) {
+        return std::nullopt;
+    }
+    Vec3 a{};
+    std::sscanf(std::string(angles).c_str(), "%f %f %f", &a[0], &a[1], &a[2]);
+    if (std::all_of(a.begin(), a.end(), [](float x) { return std::fmod(x, 360.0f) == 0.0f; })) {
+        return std::nullopt;
+    }
+    // Source's angle matrix: roll about x, pitch about y, yaw about z.
+    constexpr float kRad = 3.14159265f / 180.0f;
+    const float sp = std::sin(a[0] * kRad), cp = std::cos(a[0] * kRad);
+    const float sy = std::sin(a[1] * kRad), cy = std::cos(a[1] * kRad);
+    const float sr = std::sin(a[2] * kRad), cr = std::cos(a[2] * kRad);
+    return std::array<float, 9>{cp * cy, sr * sp * cy - cr * sy, cr * sp * cy + sr * sy,
+                                cp * sy, sr * sp * sy + cr * cy, cr * sp * sy - sr * cy,
+                                -sp,     sr * cp,                cr * cp};
+}
+
 std::vector<BspEntityPairs> parse_bsp_entity_pairs(std::string_view text) {
     std::vector<BspEntityPairs> out;
     for (BspEntityBlock& block : parse_bsp_entity_blocks(text)) {
@@ -1504,7 +1523,8 @@ Vec3 cross3(const Vec3& a, const Vec3& b) {
 // Adds the part of a decal centred near `origin` (in the face's model space)
 // that lies on face `f`, moved by `offset` into world space.
 void append_decal_piece(const BspFile& bsp, std::size_t f, const Vec3& origin, const Vec3& offset, float width,
-                        float height, float reach, float behind, const Vec3* facing, std::vector<BspDecalPiece>& out) {
+                        float height, float reach, float behind, const Vec3* facing, std::int32_t entity,
+                        std::vector<BspDecalPiece>& out) {
     const BspFace& face = bsp.faces[f];
     if (face.dispinfo >= 0 || face.plane >= bsp.planes.size() || face.texinfo >= bsp.texinfos.size()) {
         return;
@@ -1564,6 +1584,7 @@ void append_decal_piece(const BspFile& bsp, std::size_t f, const Vec3& origin, c
     }
     BspDecalPiece piece;
     piece.face = f;
+    piece.entity = entity;
     piece.normal = n;
     for (const Vec3& p : poly) {
         const Vec3 rel = sub3(p, center);
@@ -1577,14 +1598,29 @@ void append_decal_piece(const BspFile& bsp, std::size_t f, const Vec3& origin, c
 } // namespace
 
 std::vector<BspDecalPiece> project_decal(const BspFile& bsp, const Vec3& origin, float width, float height,
-                                         float reach, const Vec3* facing) {
+                                         float reach, const Vec3* facing, std::int32_t entity) {
     std::vector<BspDecalPiece> out;
     if (bsp.models.empty() || width <= 0.0f || height <= 0.0f) {
         return out;
     }
-    // The world, then brush entities at their origins (doors, func_brush, ...).
-    std::vector<std::pair<std::size_t, Vec3>> instances{{0, Vec3{}}};
-    for (const BspEntity& e : bsp.entities) {
+    // The world, then brush entities at their origins (doors, func_brush,
+    // ...), each with the decal as it lies to its brushes: one the map
+    // turns (brush_turn), turned back about its origin.
+    struct Instance {
+        std::size_t model = 0;
+        Vec3 offset{};
+        std::int32_t entity = -1;
+        Vec3 local{}, facing{};
+    };
+    std::vector<Instance> instances;
+    if (entity < 0) {
+        instances.push_back({0, Vec3{}, -1, origin, facing ? *facing : Vec3{}});
+    }
+    for (std::size_t number = 0; number < bsp.entities.size(); ++number) {
+        if (entity >= 0 && number != static_cast<std::size_t>(entity)) {
+            continue;
+        }
+        const BspEntity& e = bsp.entities[number];
         const auto model = e.find("model");
         if (model == e.end() || model->second.size() < 2 || model->second[0] != '*') {
             continue;
@@ -1597,25 +1633,41 @@ std::vector<BspDecalPiece> project_decal(const BspFile& bsp, const Vec3& origin,
         if (const auto o = e.find("origin"); o != e.end()) {
             std::sscanf(o->second.c_str(), "%f %f %f", &at[0], &at[1], &at[2]);
         }
-        instances.emplace_back(index, at);
+        Instance in{index, at, static_cast<std::int32_t>(number), sub3(origin, at), facing ? *facing : Vec3{}};
+        const auto cls = e.find("classname");
+        const auto angles = e.find("angles");
+        if (entity < 0 && cls != e.end() && angles != e.end()) {
+            if (const auto turn = brush_turn(cls->second, angles->second)) {
+                const auto back = [&r = *turn](const Vec3& v) { // (Its transpose undoes a turn.)
+                    return Vec3{r[0] * v[0] + r[3] * v[1] + r[6] * v[2], r[1] * v[0] + r[4] * v[1] + r[7] * v[2],
+                                r[2] * v[0] + r[5] * v[1] + r[8] * v[2]};
+                };
+                in.local = back(in.local);
+                in.facing = back(in.facing);
+            }
+        }
+        instances.push_back(in);
     }
     // Faces the origin is in front of (or on); failing that, faces up to 8
     // units in front of it: many shipped decals sit just inside the wall.
     for (const float behind : {0.5f, 8.0f}) {
-        for (const auto& [model_index, offset] : instances) {
-            const BspModel& model = bsp.models[model_index];
-            const Vec3 local = sub3(origin, offset);
+        for (const Instance& in : instances) {
+            const BspModel& model = bsp.models[in.model];
             for (std::int32_t i = 0; i < model.num_faces; ++i) {
                 const auto f = static_cast<std::size_t>(model.first_face + i);
                 if (f >= bsp.faces.size()) {
                     break;
                 }
-                append_decal_piece(bsp, f, local, offset, width, height, reach, behind, facing, out);
+                append_decal_piece(bsp, f, in.local, in.offset, width, height, reach, behind,
+                                   facing ? &in.facing : nullptr, in.entity, out);
             }
         }
         if (!out.empty()) {
             return out;
         }
+    }
+    if (entity >= 0) {
+        return out;
     }
     // Displacements (bumpy terrain and walls): as in the original engine
     // (R_DecalLeaf in engine.dll), every displacement whose bounds overlap the

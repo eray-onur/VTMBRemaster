@@ -136,6 +136,10 @@ public:
     // How far the entity has moved from its pose in the map (doors, fans);
     // empty: not at all. Parents carry their children (World::render_transform).
     const std::optional<Transform>& motion() const { return motion_; }
+    // How the map turns its own brushes about its origin
+    // (formats::brush_turn): under its motion, and not carried to its
+    // children, which the map places as it stands turned.
+    const std::optional<Transform>& rest() const { return rest_; }
     // The entity named by "parentname", once the map has spawned.
     EntityId parent() const { return parent_; }
     formats::Vec3 origin() const;
@@ -342,6 +346,10 @@ private:
     std::optional<Animation> animation_;
     std::optional<Transform> motion_;
     EntityId parent_ = kNoEntity;
+    std::optional<Transform> rest_;
+    // Between its own motion and its parent's: one the map ties to a door
+    // that starts open (World::tie_open).
+    std::optional<Transform> tied_;
     bool spawned_ = false;
     bool created_ = false;
     bool initial_hidden_ = false; // As the world made it.

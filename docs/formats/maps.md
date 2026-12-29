@@ -244,7 +244,7 @@ There are 4,609 `infodecal` entities across 80 maps, each with only a `texture` 
 `project_decal` places them as follows:
 
 - **Size:** the base texture's size × `$decalscale`, in world units.
-- **Faces:** every visible planar face of the world and of brush entities, at their origins, that has the origin in front of it and within 4 units. Tool brushes such as triggers and clips take no decals.
+- **Faces:** every visible planar face of the world and of brush entities, at their origins and as the map turns them ([locks.md](../scripting/locks.md#a-door-the-map-turns)), that has the origin in front of it and within 4 units. Tool brushes such as triggers and clips take no decals.
 - **Behind the surface:** if no face qualifies, faces with the origin up to 8 units *behind* them are used instead. Many shipped decals sit just inside their wall: Santa Monica's Asylum posters 1 to 2 units, tunnel lights 5, a light switch 8.
 - **Displacements:** failing both, the decal goes on every displacement whose bounds overlap the box of half the decal's larger side around the origin, as the original does, projected from the nearest of their triangles within that distance (`project_mesh_decal`, `openbl/formats/mesh_decal.hpp`).
 - **Clipping:** the decal rectangle is clipped to each face, so a decal in a corner wraps onto both walls.

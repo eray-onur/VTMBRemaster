@@ -228,6 +228,7 @@ void World::spawn(EntityId id) {
             }
         }
         e->spawned_ = true;
+        lay_brush(*e);
         e->spawn(*this);
         if (!e->removed()) {
             e->activate(*this);
@@ -291,6 +292,9 @@ void World::start(bool new_game) {
             solid_brushes_.emplace_back(e->id(), index);
             lay_out_solids();
         }
+    }
+    for (const auto& e : entities_) {
+        lay_brush(*e);
     }
     for (const auto& e : entities_) {
         e->spawned_ = true;
@@ -587,6 +591,7 @@ void World::load_state(const formats::KvNode& in) {
         if (e->value("_reparented") == "1") {
             const auto found = find(e->value("parentname"));
             e->parent_ = !found.empty() && found.front() != e->id() ? found.front() : kNoEntity;
+            e->tied_.reset();
             lay_out_solids();
         }
     }
@@ -1101,9 +1106,10 @@ bool World::send_input(EntityId target, std::string_view input, std::string_view
             }
         }
         if (ok && parent != e->parent_) {
-            const std::optional<Transform> now = render_transform(target);
-            const std::optional<Transform> carried = parent != kNoEntity ? render_transform(parent) : std::nullopt;
+            const std::optional<Transform> now = carried_transform(target);
+            const std::optional<Transform> carried = parent != kNoEntity ? carried_transform(parent) : std::nullopt;
             e->parent_ = parent;
+            e->tied_.reset();
             lay_out_solids();
             e->set_motion(*this, carried ? inverse(*carried).after(now.value_or(Transform{})) : now);
             e->set_value("parentname", parent != kNoEntity ? std::string(entity(parent)->targetname()) : std::string());
@@ -1427,7 +1433,8 @@ void World::cancel_shot() {
     touch();
 }
 
-std::optional<Transform> World::render_transform(EntityId id) const {
+template <typename Motion>
+std::optional<Transform> World::compose(EntityId id, const Motion& motion_of) const {
     std::optional<Transform> out;
     // Walk up the parents (bounded, in case a map names a cycle).
     for (int depth = 0; depth < 16 && id != kNoEntity; ++depth) {
@@ -1435,30 +1442,99 @@ std::optional<Transform> World::render_transform(EntityId id) const {
         if (!e) {
             break;
         }
-        if (e->motion()) {
-            out = out ? e->motion()->after(*out) : *e->motion();
+        if (const auto& m = motion_of(*e); m) { // (By reference where it can: asked for each thing a trace looks at.)
+            out = out ? m->after(*out) : *m;
+        }
+        if (e->tied_) {
+            out = out ? e->tied_->after(*out) : *e->tied_;
         }
         id = e->parent();
     }
     return out;
 }
 
+std::optional<Transform> World::carried_transform(EntityId id) const {
+    return compose(id, [](const Entity& e) -> const std::optional<Transform>& { return e.motion(); });
+}
+
+std::optional<Transform> World::carrier(const Entity& e) const {
+    std::optional<Transform> out = e.parent() != kNoEntity ? carried_transform(e.parent()) : std::nullopt;
+    if (e.tied_) {
+        out = out ? out->after(*e.tied_) : *e.tied_;
+    }
+    return out;
+}
+
+std::optional<Transform> World::render_transform(EntityId id) const {
+    const std::optional<Transform> out = carried_transform(id);
+    const Entity* e = entity(id);
+    if (!e || !e->rest()) {
+        return out;
+    }
+    return out ? out->after(*e->rest()) : *e->rest();
+}
+
+void World::lay_brush(Entity& e) {
+    e.rest_.reset();
+    if (!e.value("model").starts_with("*")) {
+        return;
+    }
+    if (const auto turn = formats::brush_turn(e.classname(), e.value("angles"))) {
+        // About its origin: p' = R (p - origin) + origin.
+        const formats::Vec3 o = e.origin();
+        Transform t;
+        t.rotation = *turn;
+        const formats::Vec3 moved = t.apply(o);
+        t.translation = {o[0] - moved[0], o[1] - moved[1], o[2] - moved[2]};
+        e.rest_ = t;
+    }
+}
+
+void World::tie_open(EntityId door) {
+    const Entity* d = entity(door);
+    if (!d || !d->motion() || d->parent() != kNoEntity) {
+        return; // One with a parent spawns after everything is tied (0x10136771).
+    }
+    // The leaf's box shut and as it stands, to tell which of the two a child
+    // was put on.
+    const std::string_view model = d->value("model");
+    const auto index = model.starts_with("*")
+                           ? static_cast<std::size_t>(std::strtoul(std::string(model.substr(1)).c_str(), nullptr, 10))
+                           : std::size_t{0};
+    const bool box = index > 0 && index < bsp_.models.size();
+    const Transform shut = d->rest().value_or(Transform{}).after(Transform::translate(d->origin()));
+    const auto off = [&](const Transform& leaf, const formats::Vec3& at) {
+        const formats::BspModel& m = bsp_.models[index];
+        const formats::Vec3 p = inverse(leaf).apply(at);
+        float sum = 0;
+        for (int k = 0; k < 3; ++k) {
+            const float out = std::max({m.mins[k] - p[k], p[k] - m.maxs[k], 0.0f});
+            sum += out * out;
+        }
+        return sum;
+    };
+    for (const auto& e : entities_) {
+        if (e->parent() != door || e->removed()) {
+            continue;
+        }
+        if (box && off(shut, e->origin()) < off(d->motion()->after(shut), e->origin())) {
+            continue; // OpenBL's: put on the leaf where it is shut, it goes with it.
+        }
+        e->tied_ = inverse(*d->motion());
+    }
+}
+
 std::optional<Transform> World::drawn_transform(EntityId id) const {
     if (!physics_.drawn_between()) {
         return render_transform(id); // (No body moved in the last tick.)
     }
-    std::optional<Transform> out;
-    for (int depth = 0; depth < 16 && id != kNoEntity; ++depth) {
-        const Entity* e = entity(id);
-        if (!e) {
-            break;
-        }
-        if (const std::optional<Transform> m = physics_.drawn_motion(*this, id)) {
-            out = out ? m->after(*out) : *m;
-        }
-        id = e->parent();
+    const std::optional<Transform> out =
+        compose(id, [&](const Entity& e) { return physics_.drawn_motion(*this, e.id()); });
+    const Entity* e = entity(id);
+    if (!e || !e->rest()) {
+        return out;
     }
-    return out;
+    return out ? out->after(*e->rest()) : *e->rest();
 }
 
 Player& World::spawn_player() {
@@ -4092,6 +4168,18 @@ bool World::convert_to_physics(EntityId id, bool debris, bool restoring) {
     // Off its parent (the original unlinks it), where it is now.
     const std::optional<Transform> now = render_transform(id);
     e->parent_ = kNoEntity;
+    e->tied_.reset();
+    if (e->rest_) {
+        // The turn the map gave it goes into its motion, which the body's
+        // place makes whole; what rides it stays where it is on it.
+        const Transform back = inverse(*e->rest_);
+        for (const auto& child : entities_) {
+            if (child->parent() == id) {
+                child->tied_ = child->tied_ ? back.after(*child->tied_) : back;
+            }
+        }
+        e->rest_.reset();
+    }
     lay_out_solids();
     if (!restoring) {
         e->set_motion(*this, now);
@@ -4462,7 +4550,9 @@ bool World::set_model(EntityId id, std::string_view model) {
 Transform World::map_turn(const Entity& e) {
     const std::string_view model = e.value("model");
     if (!model.empty() && model.front() == '*') {
-        return {};
+        Transform turn = e.rest().value_or(Transform{});
+        turn.translation = {};
+        return turn;
     }
     formats::Vec3 angles{};
     std::sscanf(std::string(e.value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
@@ -4491,10 +4581,8 @@ bool World::set_origin(EntityId id, const formats::Vec3& to) {
     // frame, if they carry it).
     Transform own = e->motion().value_or(Transform{});
     formats::Vec3 target = to;
-    if (e->parent() != kNoEntity) {
-        if (const auto carried = render_transform(e->parent())) {
-            target = inverse(*carried).apply(to);
-        }
+    if (const auto carried = carrier(*e)) {
+        target = inverse(*carried).apply(to);
     }
     const formats::Vec3 at = own.apply(e->origin());
     for (int k = 0; k < 3; ++k) {
@@ -4517,11 +4605,9 @@ bool World::set_angles(EntityId id, const formats::Vec3& angles) {
     // The turn its motion must give it, from its map turn to `angles` in
     // the world (under its parents' turn), its origin left where it is.
     Transform parents;
-    if (e->parent() != kNoEntity) {
-        if (const auto carried = render_transform(e->parent())) {
-            parents = *carried;
-            parents.translation = {0, 0, 0};
-        }
+    if (const auto carried = carrier(*e)) {
+        parents = *carried;
+        parents.translation = {0, 0, 0};
     }
     const formats::Vec3 at = e->motion().value_or(Transform{}).apply(e->origin());
     Transform own = inverse(parents).after(angle_pose({0, 0, 0}, angles)).after(inverse(map_turn(*e)));

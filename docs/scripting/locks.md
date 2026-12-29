@@ -75,3 +75,27 @@ Every lock's message (`Need_Lockpicks`, `Key_Used`, `Key_Removed`, `Lockpicking_
 ## Movers
 
 Doors (`func_door`, `func_door_rotating`: 192 and 1108 in the shipped maps) move at a constant speed, as the original's do (`CRotDoor::DoorGoUp`, `0x100f2fc0`, sets the move time as the angle left over the speed; no easing), with their `soundgroup`'s sounds ([AUDIO.md](../AUDIO.md)). Lifts and platforms are `func_movelinear` (33: `ch_fulab_1`'s ten, `la_museum_1`'s eight, the sewer's train among them): a brush moved `movedistance` units along its `angles` direction at `speed`, standing at `startposition` (0 to 1) of the way to begin with; `Open` and `Close` send it to either end, `SetPosition` to a fraction, `SetSpeed` changes its speed, `StartMoving` (`0x10117310`) sends one that was stopped on where it was going, one at its start to its end, any other back to its start; it never comes back by itself. It fires `OnMoveTowardsEnd` and `OnMoveTowardsStart` as it sets off, `OnReachEnd`, `OnReachStart` and `OnStop` as it arrives, and plays its `startsound` and `stopsound` then (the `loopsound` meanwhile and `blockdamage` are not done). No shipped map has a train, a track or a platform entity.
+
+### A door the map turns
+
+**The turn.** A `func_door_rotating` keeps its `angles`: they are how it stands shut, and the swing is added to them (`CRotDoor::Spawn`, `0x100f1c60`: the shut angles at `+0x520`, the open ones, shut + axis × `distance`, at `+0x52c`). So its brushes are drawn and are solid turned about its origin from where they were built, and a swing about y or x (spawnflags 128 and 64) is about that axis as the angles turn it. A `func_brush` keeps its angles too (`0x1013dea0`). A `func_door`'s, a `func_button`'s, a `func_movelinear`'s and a `trigger_push`'s `angles` are a direction, and turn nothing.
+
+Vanilla has one such door: `ch_temple_3`'s `lever1`, whose bar tips along the slot between its plates. The mods have many: the Unofficial Patch and Clan Quest Mod 23 each, the Antitribu mod 14, since a map without its source can only be given a new door by using another's model again, turned. The Smoke Shop's in `sm_hub_1` is one. OpenBL drew them as they were built until 2026-12-29 (the owner's report: the leaf edge-on in the street, its knob and its sign in the air beside it), and tipped the lever sideways through its plates.
+
+**What is tied to it** is placed by the map as the door stands turned, so its children take its swing and not its turn (`Entity::rest`, `World::carried_transform`).
+
+**One that starts open** (spawnflag 1) is turned to its open angles as it spawns, and the two sets of angles are swapped (`0x100f1ea4` on). Its state stays closed, so standing there it counts as closed: `Close` does nothing, and `Open`, or a use, swings it to the angles the map gives it, with `OnOpen`. What names it as its parent is tied to it after that: an entity without a parent spawns as the map is read, those with one are tied when all of it has been (`0x10136703`, `0x101367ab`), so its knobs belong where they hang while it stands so. The Unofficial Patch and Clan Quest Mod count on both: `sp_giovanni_2b`'s `g8` and `g9` and `sm_shreknet_1`'s `door1` are turned 90 degrees and start open 90 back, so that they begin shut in their frames with their knobs on them, and a trigger's `Open` throws `g8` open on the ambush behind it. OpenBL took such a door to be open, so that `Open` did nothing and a use sent `OnClose`, until 2026-12-29 (a save from before is read the other way round). A sliding door is another matter: `sm_oceanhouse_2`'s lift doors start open and are sent `Close`. `World::tie_open` ties the children. *OpenBL's:*
+
+- A child that lies nearer to the leaf in its frame than as it stands goes with it from there, as `ch_lotus_1`'s `d2a`'s two knobs do; in the original they would hang in the empty doorway.
+- The area portals, the open and close sounds and an NPC in the way go by whether the leaf is in its frame, not by its state (`Door::framed`): vanilla's ten or so that start open swing *into* their frames as they "open".
+- One that begins shut in its frame so opens away from whoever opens it, as other two-way doors do.
+
+**Decals.** An `infodecal` lands on the leaf as it stands turned, and is drawn with the door it is on; two doors may share one model, each with decals of its own.
+
+Not as the original:
+
+- A two-way door opened from the other side goes to its open angles with every sign turned (`CRotDoor::OpenAwayFromEntity`, `0x100f3390`), the map's turn included, so one turned 90 degrees would go to -180 there, the long way round if the move takes the difference as it stands (not traced). OpenBL's swings `distance` away from whoever opens it.
+- `func_rotating` keeps its angles as well (`0x100bfaa0`), so that `hw_hub_1`'s metal head turns about a slanted axis through its middle. OpenBL still turns it about the unturned one, a little off its middle. Done as there, the theatre's clock (`sp_theatre`'s `hourhand` and `secondhand`, turned 304 and 284 degrees) would sweep its hands through the wall.
+- What runs a rotating door's own reset (`0x100f21d0`, reached through `0x100ef5f0`) is not traced.
+
+Code: `formats::brush_turn`, `World::lay_brush`, `FuncDoorRotating` in `src/sim/movers.cpp`. Tests: "Movers: a door the map turns..." and "Movers: what the map ties to a door that starts open..." (`tests/test_sim.cpp`), "BSP decal projection: on doors that share a model..." (`tests/test_bsp.cpp`).

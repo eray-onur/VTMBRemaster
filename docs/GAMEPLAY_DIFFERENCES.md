@@ -91,4 +91,5 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 |---|---|---|---|
 | Slips in the maps | The observatory's stairs, skylights, doors, cable car and timer, and the theatre's stake in the Embrace | Corrected as the map loads | [ORIGINAL_ISSUES.md](ORIGINAL_ISSUES.md#developer-slips-in-code) |
 | Sneaking bonus of a dark place | Saving and loading inside it adds the bonus again, for good (a slip) | It does not | [ORIGINAL_ISSUES.md](ORIGINAL_ISSUES.md#developer-slips-in-code) |
+| Knobs of a door that starts open | Hang where the door would be shut (`ch_lotus_1`; read in its code, not seen) | Are on the door | [locks.md](scripting/locks.md#a-door-the-map-turns) |
 | A name in character creation | May be left empty | Must be given | [UI.md](UI.md#character-creation) |

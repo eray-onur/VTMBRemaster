@@ -957,9 +957,17 @@ public:
     void set_light_pattern(std::size_t style, std::string_view pattern);
     // What a style shows at `time`: 0 off, 1 as lit.
     float light_style_value(std::size_t style, double time) const;
-    // Where an entity is drawn relative to its map pose: its own motion after
-    // its parents' (a knob turns with its door); empty if none of them moved.
+    // Where an entity is drawn relative to its map pose: the turn the map
+    // gives its own brushes (Entity::rest), its own motion, then its
+    // parents' (a knob turns with its door); empty if there is none.
     std::optional<Transform> render_transform(EntityId id) const;
+    // The same without its own rest: what its children are carried by, and
+    // what its motion adds up to.
+    std::optional<Transform> carried_transform(EntityId id) const;
+    // A door the map has standing open, as it spawns: what the map ties to
+    // it takes its place from it as it stands now (docs/scripting/locks.md
+    // #a-door-the-map-turns).
+    void tie_open(EntityId door);
     // The same as it is drawn: a physics body's motion (and what its
     // children are carried by) as PhysicsProps::drawn_motion draws it,
     // between its last tick's places. For drawing only; the game goes by
@@ -1664,6 +1672,13 @@ private:
     std::vector<EntityId> view_models_;
     // How its map pose turns it (none for a brush entity's model).
     static Transform map_turn(const Entity& e);
+    // A brush entity's own turn (Entity::rest), from its keys.
+    static void lay_brush(Entity& e);
+    // What carries it: its parents' motions, and how it is tied to them.
+    std::optional<Transform> carrier(const Entity& e) const;
+    // Its motion as `motion_of` has it, then its parents'.
+    template <typename Motion>
+    std::optional<Transform> compose(EntityId id, const Motion& motion_of) const;
     // After set_origin and set_angles: a body taken along, triggers told.
     void moved_by_script(EntityId id);
     struct ModelSequence {

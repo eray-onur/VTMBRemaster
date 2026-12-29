@@ -302,6 +302,13 @@ bool moving_class(std::string_view cls) {
     return std::any_of(std::begin(kMoving), std::end(kMoving), [&](std::string_view m) { return cls.starts_with(m); });
 }
 
+// Whether a brush entity is drawn by batches of its own whatever its name:
+// one that moves or goes, or that the map turns (formats::brush_turn).
+bool own_place(const formats::BspEntity& e) {
+    const std::string cls = entity_value(e, "classname");
+    return moving_class(cls) || formats::brush_turn(cls, entity_value(e, "angles")).has_value();
+}
+
 std::vector<ModelInstance> model_instances(const BspFile& bsp) {
     std::vector<ModelInstance> out{{0, {}, nullptr}};
     for (const auto& e : bsp.entities) {
@@ -329,8 +336,7 @@ constexpr std::uint32_t kMonitorResolution = 512;
 struct WorldRenderer::DynamicDecals {
     const BspFile* bsp = nullptr;
     std::vector<std::array<float, 2>> lightmap_offsets;
-    std::vector<char> fixed_faces; // Faces that never move (made on the first decal).
-    std::vector<std::int32_t> face_entity; // The moving brush entity a face is of (-1: none).
+    std::vector<char> moving_entities; // Those with a place of their own (own_place; made on the first decal).
     std::function<void(Vertex&, std::size_t, const std::array<float, 2>&)> light;
     struct Decal {
         const RenderMaterial* material = nullptr;
@@ -346,7 +352,7 @@ struct WorldRenderer::DynamicDecals {
     };
     // `decal`'s triangles and vertices from the pieces projected, those on
     // the faces it may lie on: the brush entity's (`entity`), else those that never move.
-    void find_fixed_faces(); // fixed_faces and face_entity, the first time.
+    void find_moving_entities(); // The first time.
     void fill(Decal& decal, const std::vector<formats::BspDecalPiece>& pieces, std::int32_t entity) const;
     std::deque<Decal> decals;
     bool dirty = false;
@@ -519,7 +525,7 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
         const std::int64_t own_batches =
             inst.entity && (!entity_value(*inst.entity, "targetname").empty() ||
                             !entity_value(*inst.entity, "parentname").empty() ||
-                            moving_class(entity_value(*inst.entity, "classname")))
+                            own_place(*inst.entity))
                 ? entity_index
                 : -1;
         if (inst.entity && entity_value(*inst.entity, "StartHidden") == "1" &&
@@ -875,26 +881,17 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
 
     // infodecals: the base texture's size times $decalscale, projected onto
     // nearby brush faces and lifted slightly off them to avoid z-fighting.
-    // One laid on a brush entity with batches of its own (named, or with a
-    // parent: a door) is drawn with it, so it moves with it as Source's
-    // decals do on the brush model they hit.
+    // One laid on a brush entity with batches of its own (named, with a
+    // parent, or own_place: a door) is drawn with it, so it moves with it as
+    // Source's decals do on the brush model they hit. By the entity and not
+    // by the face: two doors may share a model (the Smoke Shop's, which
+    // Clan Quest Mod makes of another door's).
     constexpr float kDecalLift = 0.1f;
-    std::vector<std::int32_t> decal_face_entity(bsp.faces.size(), -1);
+    std::vector<char> decal_entities(bsp.entities.size(), 0);
     for (const ModelInstance& inst : model_instances(bsp)) {
-        if (!inst.entity || (entity_value(*inst.entity, "targetname").empty() &&
-                             entity_value(*inst.entity, "parentname").empty())) {
-            continue;
-        }
-        const std::string model = entity_value(*inst.entity, "model");
-        const std::size_t index = model.size() > 1 && model[0] == '*' ? std::strtoul(model.c_str() + 1, nullptr, 10) : 0;
-        if (index == 0 || index >= bsp.models.size()) {
-            continue;
-        }
-        const auto& m = bsp.models[index];
-        for (std::int32_t i = 0; i < m.num_faces; ++i) {
-            if (const auto f = static_cast<std::size_t>(m.first_face + i); f < decal_face_entity.size()) {
-                decal_face_entity[f] = static_cast<std::int32_t>(inst.entity - bsp.entities.data());
-            }
+        if (inst.entity && (!entity_value(*inst.entity, "targetname").empty() ||
+                            !entity_value(*inst.entity, "parentname").empty() || own_place(*inst.entity))) {
+            decal_entities[static_cast<std::size_t>(inst.entity - bsp.entities.data())] = 1;
         }
     }
     struct Decal {
@@ -939,7 +936,8 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
         }
         const bool decal_in_skybox = sky_camera_ && bsp.leafs[bsp.leaf_at(d.at)].area == sky_camera_->area;
         for (formats::BspDecalPiece& piece : d.pieces) {
-            const std::int32_t on = piece.face < decal_face_entity.size() ? decal_face_entity[piece.face] : -1;
+            const std::int32_t on =
+                piece.entity >= 0 && decal_entities[static_cast<std::size_t>(piece.entity)] ? piece.entity : -1;
             decal_pieces[{order->second, decal_in_skybox, on}].push_back(std::move(piece));
         }
     }
@@ -967,7 +965,7 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
                     p.maxs[k] = std::max(p.maxs[k], v[k]);
                 }
             }
-            if (piece.face < face_clusters.size()) {
+            if (piece.entity < 0 && piece.face < face_clusters.size()) {
                 p.clusters = face_clusters[piece.face];
             }
             if (p.clusters.empty() && !piece.positions.empty()) {
@@ -1771,12 +1769,12 @@ bool WorldRenderer::add_decal(const std::string& material, const formats::Vec3& 
     if (mat.missing || mat.skip || !mat.base) {
         return false;
     }
-    d.find_fixed_faces();
+    d.find_moving_entities();
     const BspFile& bsp = *d.bsp;
     // A moving brush entity struck: its faces, where they were in the map
     // (the point and the facing taken back by how far it has moved).
-    const bool moving = entity >= 0 &&
-                        std::find(d.face_entity.begin(), d.face_entity.end(), entity) != d.face_entity.end();
+    const bool moving = entity >= 0 && static_cast<std::size_t>(entity) < d.moving_entities.size() &&
+                        d.moving_entities[static_cast<std::size_t>(entity)] != 0;
     formats::Vec3 at = origin;
     std::optional<formats::Vec3> towards = facing;
     if (moving && static_cast<std::size_t>(entity) < entity_transforms_.size() &&
@@ -1795,7 +1793,7 @@ bool WorldRenderer::add_decal(const std::string& material, const formats::Vec3& 
     const auto& size = mat.base->desc();
     const auto pieces = formats::project_decal(bsp, at, static_cast<float>(size.width) * mat.decal_scale,
                                                static_cast<float>(size.height) * mat.decal_scale, reach,
-                                               towards ? &*towards : nullptr);
+                                               towards ? &*towards : nullptr, moving ? entity : -1);
     DynamicDecals::Decal decal;
     decal.material = &mat;
     decal.entity = moving ? entity : -1;
@@ -1815,31 +1813,14 @@ bool WorldRenderer::add_decal(const std::string& material, const formats::Vec3& 
     return true;
 }
 
-void WorldRenderer::DynamicDecals::find_fixed_faces() {
-    DynamicDecals& d = *this;
-    const BspFile& bsp = *d.bsp;
-    if (d.fixed_faces.empty()) {
-        // Every face but those of brush entities that move or go.
-        d.fixed_faces.assign(bsp.faces.size(), 1);
-        d.face_entity.assign(bsp.faces.size(), -1);
-        for (const auto& e : bsp.entities) {
-            const std::string model = entity_value(e, "model");
-            if (model.size() < 2 || model[0] != '*' || !moving_class(entity_value(e, "classname"))) {
-                continue;
-            }
-            const std::size_t index = std::strtoul(model.c_str() + 1, nullptr, 10);
-            if (index == 0 || index >= bsp.models.size()) {
-                continue;
-            }
-            const auto& m = bsp.models[index];
-            for (std::int32_t i = 0; i < m.num_faces; ++i) {
-                const auto f = static_cast<std::size_t>(m.first_face + i);
-                if (f < d.fixed_faces.size()) {
-                    d.fixed_faces[f] = 0;
-                    d.face_entity[f] = static_cast<std::int32_t>(&e - bsp.entities.data());
-                }
-            }
-        }
+void WorldRenderer::DynamicDecals::find_moving_entities() {
+    if (!moving_entities.empty()) {
+        return;
+    }
+    moving_entities.assign(std::max<std::size_t>(bsp->entities.size(), 1), 0);
+    for (std::size_t i = 0; i < bsp->entities.size(); ++i) {
+        const formats::BspEntity& e = bsp->entities[i];
+        moving_entities[i] = entity_value(e, "model").starts_with("*") && own_place(e);
     }
 }
 
@@ -1848,8 +1829,8 @@ void WorldRenderer::DynamicDecals::fill(Decal& decal, const std::vector<formats:
     const DynamicDecals& d = *this;
     constexpr float kLift = 0.1f; // As the infodecals.
     for (const auto& piece : pieces) {
-        if (piece.face >= d.fixed_faces.size() ||
-            (entity >= 0 ? d.face_entity[piece.face] != entity : !d.fixed_faces[piece.face])) {
+        if (entity >= 0 ? piece.entity != entity
+                        : piece.entity >= 0 && d.moving_entities[static_cast<std::size_t>(piece.entity)] != 0) {
             continue;
         }
         const auto base = static_cast<std::uint32_t>(decal.vertices.size());
@@ -1876,7 +1857,7 @@ bool WorldRenderer::set_pool(std::uint64_t key, const RenderMaterial& material, 
     if (key == 0 || !d.bsp || !d.light || material.missing || !material.base) {
         return false;
     }
-    d.find_fixed_faces();
+    d.find_moving_entities();
     const auto old = std::find_if(d.decals.begin(), d.decals.end(), [&](const auto& x) { return x.pool == key; });
     if (!combat_decals_) {
         if (old != d.decals.end()) {
