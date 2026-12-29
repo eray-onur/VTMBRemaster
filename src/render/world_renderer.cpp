@@ -494,6 +494,7 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
                     plane.mins[k] = std::min(plane.mins[k], lo[k]);
                     plane.maxs[k] = std::max(plane.maxs[k], hi[k]);
                 }
+                plane.patches.push_back({lo[0], lo[1], hi[0], hi[1]});
                 return i;
             }
         }
@@ -501,6 +502,7 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
         plane.z = z;
         plane.mins = lo;
         plane.maxs = hi;
+        plane.patches = {{lo[0], lo[1], hi[0], hi[1]}};
         plane.skybox = skybox;
         water_planes_.push_back(plane);
         return water_planes_.size() - 1;
@@ -640,6 +642,7 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
     }
     for (const auto& [plane_index, f, carried] : water_faces) {
         WaterPlane& plane = water_planes_[plane_index];
+        plane.carried = plane.carried || carried;
         if (carried || face_clusters[f].empty()) {
             plane.everywhere = true;
             continue;
@@ -1068,6 +1071,7 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
             plane.z = *sea;
             plane.mins = {x0, y0, *sea};
             plane.maxs = {x1, y1, *sea};
+            plane.patches = {{x0, y0, x1, y1}};
             plane.fog_material = &sea_material;
             plane.everywhere = true;
             plane.enhanced = true;

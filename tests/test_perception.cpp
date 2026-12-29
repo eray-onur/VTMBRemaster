@@ -623,6 +623,14 @@ TEST_CASE("Perception integration: the light at a point, as the engine has it: t
                                                        {0, 0, 0}, sim::contents::Solid);
     CHECK(to_spot.fraction < 1);
     CHECK((to_spot.contents & 0x8000000) != 0);
+    // The faintest lights left out untraced (OpenBL's): never more light than
+    // with them, and less by no more than the slack.
+    for (int i = 0; i < 60; ++i) {
+        const formats::Vec3 at{-1100.0f + 20.0f * static_cast<float>(i % 30), i < 30 ? 145.0f : -6.0f, -20.0f};
+        const float every = sim::light_at(world, at, styles, 0.0f), quick = sim::light_at(world, at, styles);
+        CHECK(quick <= every + 1e-5f);
+        CHECK(quick >= every - sim::kLightSlack - 1e-5f);
+    }
     // Under the pier light by the steps: lit.
     const float lit = reading(-797, -6);
     CHECK(lit > 0.28f);

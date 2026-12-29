@@ -36,6 +36,26 @@ TEST_CASE("Particle library names") {
     CHECK_FALSE(lib.find("missing"));
 }
 
+TEST_CASE("A spawn block's timescale quickens its particles") {
+    // engine.dll 0x200cdfa0 multiplies the rate a particle ages at by it. The
+    // moths' wingbeats: 8 frames at 8 a second, at 8 times that an eighth of
+    // a second each, and one is made every eighth: one or two at a time, not 64.
+    auto lib = library({{"particles/path.txt",
+                         R"(Particle { frames "3000" spawn { particle "beat" rate "8" timescale "8" } spawn { particle "slow" rate "8" } })"},
+                        {"particles/beat.txt", R"(Particle { fps "8" sprite "a" frames "8" })"},
+                        {"particles/slow.txt", R"(Particle { fps "8" sprite "b" frames "8" })"}});
+    ParticleSystem s(lib, "path", {0, 0, 0});
+    s.advance(5.0f);
+    std::map<std::string, int> live;
+    for (const ParticleQuad& q : quads(s)) {
+        ++live[*q.sprite];
+    }
+    CHECK(live["a"] >= 1);
+    CHECK(live["a"] <= 2);
+    CHECK(live["b"] >= 7); // Without it, their second.
+    CHECK(live["b"] <= 9);
+}
+
 TEST_CASE("Depth_offset: a particle drawn nearer the eye, or farther, along the line to it") {
     // Nearer by its offset, wherever it is from the eye: on the same line, so
     // at the same place on the screen.

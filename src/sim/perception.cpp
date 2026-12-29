@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <vector>
 
 namespace openbl::sim {
 namespace {
@@ -295,7 +296,7 @@ bool in_view_cone(const formats::Vec3& eye, const formats::Vec3& forward, const 
     return dot(forward, d) * cone_scale > fov;
 }
 
-float light_at(const World& world, const formats::Vec3& point, std::span<const float> styles) {
+float light_at(const World& world, const formats::Vec3& point, std::span<const float> styles, float slack) {
     using formats::BspLightType;
     const formats::BspFile& bsp = world.bsp();
     if (bsp.leafs.empty()) {
@@ -313,6 +314,16 @@ float light_at(const World& world, const formats::Vec3& point, std::span<const f
     constexpr std::int32_t kMask = contents::Solid | 0x10 | 0x80 | 0x100 | contents::Moveable | contents::SkipShadowless;
     std::array<float, 3> sum{};
     bool sun_tried = false;
+    // The lights that would add something, each with what it adds unless its
+    // line is blocked: the lines are traced last, for they are the cost.
+    struct Lit {
+        const formats::BspWorldLight* light;
+        float scale;
+        float adds;
+    };
+    static thread_local std::vector<Lit> lit;
+    static thread_local std::vector<float> least;
+    lit.clear();
     for (const formats::BspWorldLight& light : bsp.world_lights) {
         if (light.cluster < 0 || light.type == BspLightType::SkyAmbient) {
             continue;
@@ -367,10 +378,6 @@ float light_at(const World& world, const formats::Vec3& point, std::span<const f
         if (!(scale > 0) || dist <= 0) {
             continue;
         }
-        // All the way to the light.
-        if (world.collision().trace(0, point, light.origin, {}, {}, kMask).fraction < 1) {
-            continue;
-        }
         // Its cone (0x200a57e0): a spot's ramp, an emissive surface's facing.
         const formats::Vec3 dir{delta[0] / dist, delta[1] / dist, delta[2] / dist};
         const float facing = -dot(light.normal, dir);
@@ -387,8 +394,41 @@ float light_at(const World& world, const formats::Vec3& point, std::span<const f
                 }
             }
         }
+        if (cone == 0) {
+            continue;
+        }
+        scale *= cone;
+        const float adds = scale * std::fabs(0.3f * light.intensity[0] + 0.59f * light.intensity[1] + 0.11f * light.intensity[2]);
+        lit.push_back({&light, scale, adds});
+    }
+    // OpenBL's: the faintest, as many as together add no more than `slack`,
+    // are left out untraced: those that add `faint` or less.
+    float faint = -1.0f;
+    if (slack > 0 && !lit.empty()) {
+        least.clear();
+        for (const Lit& l : lit) {
+            least.push_back(l.adds);
+        }
+        std::sort(least.begin(), least.end());
+        float together = 0;
+        for (const float adds : least) {
+            together += adds;
+            if (together > slack) {
+                if (adds == faint) {
+                    faint = std::nextafter(faint, -1.0f); // As bright as one left out: both stay.
+                }
+                break;
+            }
+            faint = adds;
+        }
+    }
+    for (const Lit& l : lit) {
+        // All the way to the light.
+        if (l.adds <= faint || world.collision().trace(0, point, l.light->origin, {}, {}, kMask).fraction < 1) {
+            continue;
+        }
         for (std::size_t ch = 0; ch < 3; ++ch) {
-            sum[ch] += light.intensity[ch] * scale * cone;
+            sum[ch] += l.light->intensity[ch] * l.scale;
         }
     }
     return 0.3f * sum[0] + 0.59f * sum[1] + 0.11f * sum[2];

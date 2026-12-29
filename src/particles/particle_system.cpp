@@ -375,10 +375,15 @@ ParticleSystem::Particle* ParticleSystem::spawn(const Definition& def, const Par
         p.width_scale = drawn(SpawnKey::Width, 1);
         p.height_scale = drawn(SpawnKey::Height, 1);
         p.rotation_add = drawn(SpawnKey::Rotation, 0);
-        // `timescale` stretches the children's lifetimes (2: twice as long).
+        // `timescale` quickens the children: their frames pass so many times
+        // as fast (engine.dll 0x200cdfa0 multiplies the rate a particle ages
+        // at, +0x20, by a draw between its ends). The game's own template
+        // says the opposite ("2.0 would make them last twice as long"), and
+        // until 2026-12-29 OpenBL went by that: a moth's wingbeats, 8 a
+        // second at 8, lasted 8 s each and not an eighth of one.
         const float timescale = drawn(SpawnKey::Timescale, 1);
         if (timescale > 0) {
-            p.fps /= timescale;
+            p.fps *= timescale;
         }
     }
     p.emitters.resize(def.spawns.size());

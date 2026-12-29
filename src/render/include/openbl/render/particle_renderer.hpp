@@ -118,6 +118,8 @@ public:
     void draw_refracting(rhi::CommandList& cmd, const rhi::Texture& behind);
 
     const ParticleStats& stats() const { return stats_; }
+    // The live particles, and the effects with the most, for a capture's report.
+    std::string report() const;
 
 private:
     void create_pipeline();
@@ -141,17 +143,20 @@ private:
         bool hidden = false;  // set_hidden().
         std::optional<ViewFrame> frame; // Drawn in the view (set_view_frame).
         std::unique_ptr<particles::ParticleSystem> system;
-        std::vector<particles::ParticleQuad> quads; // This view's particles (collect_translucent).
+        bool shown = false; // It has particles this view may see (collect_translucent).
         bool refracting = false; // Some of them refract.
         // Its particles as collect_quads makes them, kept until the system
         // or the emitter changes (update() and every setter drop them):
-        // each view of a frame (the water's two, the main one) copies the
-        // same particles rather than making them again.
+        // each view of a frame (the water's two, the main one) draws the same.
         std::vector<particles::ParticleQuad> made;
+        // The box round them and the leaves that reaches (with a map, but
+        // for an effect drawn in the view).
+        formats::Vec3 lo{}, hi{};
+        std::vector<std::uint32_t> leaves;
         bool made_ready = false;
     };
-    // This view's particles of `em`, carried out of its view frame if it has one.
-    static void collect_quads(Emitter& em);
+    // Makes `em`'s particles ready to draw, carried out of its view frame if it has one.
+    void collect_quads(Emitter& em) const;
     // Its made particles carried out of its view frame (a no-op without one).
     static void carry_out_of_frame(Emitter& em);
 
@@ -178,6 +183,7 @@ private:
     const rhi::Texture* pass_depth_ = nullptr; // begin_translucent's.
     std::map<std::array<const rhi::Texture*, 3>, std::unique_ptr<rhi::BindGroup>> refract_groups_;
     const rhi::Texture* refract_behind_ = nullptr; // The copy those were made for.
+    std::vector<std::pair<float, std::uint32_t>> order_; // draw_quads': farthest first.
     std::unique_ptr<rhi::Sampler> sampler_;
     std::unique_ptr<rhi::Buffer> corners_;
     std::unique_ptr<rhi::Buffer> indices_;

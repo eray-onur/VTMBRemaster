@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <optional>
 #include <sstream>
 
@@ -199,24 +200,62 @@ std::optional<std::size_t> ParticleRenderer::add(const std::string& definition, 
     return emitters_.size() - 1;
 }
 
+std::string ParticleRenderer::report() const {
+    std::map<std::string, std::size_t> by_definition;
+    std::size_t live = 0, effects = 0;
+    for (const Emitter& em : emitters_) {
+        if (em.removed || !em.system) {
+            continue;
+        }
+        const std::size_t n = em.system->particle_count();
+        live += n;
+        ++effects;
+        by_definition[lower(em.definition)] += n;
+    }
+    std::vector<std::pair<std::size_t, std::string>> most;
+    for (const auto& [name, n] : by_definition) {
+        most.emplace_back(n, name);
+    }
+    std::sort(most.rbegin(), most.rend());
+    std::string text = "particles: " + std::to_string(live) + " live in " + std::to_string(effects) + " effects";
+    for (std::size_t i = 0; i < std::min<std::size_t>(most.size(), 4); ++i) {
+        text += (i ? ", " : ": ") + most[i].second + " " + std::to_string(most[i].first);
+    }
+    return text;
+}
+
 void ParticleRenderer::set_view_frame(std::size_t index, const std::optional<ViewFrame>& frame) {
     Emitter& em = emitters_.at(index);
     em.frame = frame;
     em.made_ready = false;
 }
 
-void ParticleRenderer::collect_quads(Emitter& em) {
+void ParticleRenderer::collect_quads(Emitter& em) const {
+    if (em.made_ready) {
+        return;
+    }
+    em.made_ready = true;
+    em.made.clear();
+    em.leaves.clear();
     if (em.hidden) {
         return;
     }
-    if (!em.made_ready) {
-        em.made.clear();
-        em.system->collect(em.made);
-        em.refracting = std::any_of(em.made.begin(), em.made.end(), [](const auto& q) { return q.normal_map != nullptr; });
-        carry_out_of_frame(em);
-        em.made_ready = true;
+    em.system->collect(em.made);
+    em.refracting = std::any_of(em.made.begin(), em.made.end(), [](const auto& q) { return q.normal_map != nullptr; });
+    carry_out_of_frame(em);
+    if (!bsp_ || em.frame || em.made.empty()) {
+        return;
     }
-    em.quads.assign(em.made.begin(), em.made.end());
+    em.lo = {1e30f, 1e30f, 1e30f};
+    em.hi = {-1e30f, -1e30f, -1e30f};
+    for (const auto& q : em.made) {
+        const float r = 0.5f * std::max(q.width, q.height);
+        for (std::size_t k = 0; k < 3; ++k) {
+            em.lo[k] = std::min(em.lo[k], q.position[k] - r);
+            em.hi[k] = std::max(em.hi[k], q.position[k] + r);
+        }
+    }
+    em.leaves = formats::leaves_in_box(*bsp_, em.lo, em.hi);
 }
 
 void ParticleRenderer::carry_out_of_frame(Emitter& em) {
@@ -254,7 +293,7 @@ void ParticleRenderer::remove(std::size_t index) {
     em.stopped = false;
     em.hidden = false;
     em.frame.reset();
-    em.quads.clear();
+    em.shown = false;
     em.made.clear();
     em.made_ready = false;
     // No definition: an effect with nothing in it, should time restart it.
@@ -458,6 +497,7 @@ void ParticleRenderer::update(float time, const std::array<float, 3>& eye) {
         em.system->set_viewer(eye);
         em.system->advance(dt);
         em.made_ready = false;
+        collect_quads(em); // Here, on the workers, and not as the first view is drawn.
     });
     if (decal_handler_) {
         for (std::vector<PendingDecal>& decals : pending_decals_) {
@@ -491,12 +531,12 @@ void ParticleRenderer::collect_translucent(const formats::BspDrawOrder& order, c
                                            const formats::ViewVisibility* visibility) {
     for (std::size_t i = 0; i < emitters_.size(); ++i) {
         Emitter& em = emitters_[i];
-        em.quads.clear();
+        em.shown = false;
         if (em.skybox != skybox) {
             continue;
         }
         collect_quads(em);
-        if (em.quads.empty()) {
+        if (em.made.empty()) {
             continue;
         }
         // Drawn in the view: in front of everything, as the original draws
@@ -509,23 +549,15 @@ void ParticleRenderer::collect_translucent(const formats::BspDrawOrder& order, c
             item.source = source;
             item.index = static_cast<std::uint32_t>(i);
             out.push_back(item);
+            em.shown = true;
             continue;
         }
-        formats::Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
-        for (const auto& q : em.quads) {
-            const float r = 0.5f * std::max(q.width, q.height);
-            for (std::size_t k = 0; k < 3; ++k) {
-                lo[k] = std::min(lo[k], q.position[k] - r);
-                hi[k] = std::max(hi[k], q.position[k] + r);
-            }
-        }
-        const auto leaves = formats::leaves_in_box(*bsp_, lo, hi);
-        if (visibility && !visibility->object(leaves, lo, hi)) {
-            em.quads.clear();
+        if (visibility && !visibility->object(em.leaves, em.lo, em.hi)) {
             continue;
         }
+        em.shown = true;
         TranslucentItem item;
-        item.slot = order.nearest_slot(leaves);
+        item.slot = order.nearest_slot(em.leaves);
         // Effects around the viewer (rain) are nearest of all.
         const float dx = em.origin[0] - eye[0], dy = em.origin[1] - eye[1], dz = em.origin[2] - eye[2];
         item.distance = em.placement.precipitation_bounds > 0 ? 0.0f : std::sqrt(dx * dx + dy * dy + dz * dz);
@@ -539,9 +571,9 @@ void ParticleRenderer::collect_translucent(const std::array<float, 3>& eye, std:
                                            std::vector<TranslucentItem>& out) {
     for (std::size_t i = 0; i < emitters_.size(); ++i) {
         Emitter& em = emitters_[i];
-        em.quads.clear();
         collect_quads(em);
-        if (em.quads.empty()) {
+        em.shown = !em.made.empty();
+        if (!em.shown) {
             continue;
         }
         TranslucentItem item;
@@ -597,7 +629,7 @@ void ParticleRenderer::draw_translucent_item(rhi::CommandList& cmd, std::uint32_
 
 bool ParticleRenderer::has_refracting() const {
     return std::any_of(emitters_.begin(), emitters_.end(),
-                       [](const Emitter& em) { return em.refracting && !em.quads.empty(); });
+                       [](const Emitter& em) { return em.refracting && em.shown; });
 }
 
 void ParticleRenderer::draw_refracting(rhi::CommandList& cmd, const rhi::Texture& behind) {
@@ -614,15 +646,12 @@ void ParticleRenderer::draw_refracting(rhi::CommandList& cmd, const rhi::Texture
 }
 
 void ParticleRenderer::draw_quads(rhi::CommandList& cmd, std::uint32_t index, const rhi::Texture* behind) {
-    if (index >= emitters_.size() || emitters_[index].quads.empty()) {
+    if (index >= emitters_.size() || !emitters_[index].shown) {
         return;
     }
-    auto& quads = emitters_[index].quads;
+    const auto& quads = emitters_[index].made;
     // The refracting ones wait for draw_refracting.
     const auto mine = [&](const particles::ParticleQuad& q) { return (q.normal_map != nullptr) == (behind != nullptr); };
-    if (std::none_of(quads.begin(), quads.end(), mine)) {
-        return;
-    }
     // Back to front within the effect, each particle's distance less its
     // Depth_offset (the engine's sort key: its depth along the view less the
     // offset, engine.dll 0x200cf244; a negative offset draws it sooner,
@@ -632,7 +661,17 @@ void ParticleRenderer::draw_quads(rhi::CommandList& cmd, std::uint32_t index, co
         const float dx = q.position[0] - eye[0], dy = q.position[1] - eye[1], dz = q.position[2] - eye[2];
         return std::sqrt(dx * dx + dy * dy + dz * dz) - q.depth_offset;
     };
-    std::sort(quads.begin(), quads.end(), [&](const auto& a, const auto& b) { return distance(a) > distance(b); });
+    order_.clear();
+    for (std::size_t i = 0; i < quads.size(); ++i) {
+        if (mine(quads[i])) {
+            order_.emplace_back(distance(quads[i]), static_cast<std::uint32_t>(i));
+        }
+    }
+    if (order_.empty()) {
+        return;
+    }
+    std::sort(order_.begin(), order_.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    const auto quad = [&](std::size_t place) -> const particles::ParticleQuad& { return quads[order_[place].second]; };
 
     PushConstants pc{};
     std::memcpy(pc.view_projection, pass_view_projection_.data(), sizeof(pc.view_projection));
@@ -657,12 +696,8 @@ void ParticleRenderer::draw_quads(rhi::CommandList& cmd, std::uint32_t index, co
 
     // Consecutive particles with the same sprite share a draw.
     std::size_t start = 0;
-    while (start < quads.size()) {
-        if (!mine(quads[start])) {
-            ++start;
-            continue;
-        }
-        const rhi::Texture* tex = sprite(*quads[start].sprite);
+    while (start < order_.size()) {
+        const rhi::Texture* tex = sprite(*quad(start).sprite);
         if (!tex && !behind) {
             ++start; // Its picture is missing: not drawn, as in the original.
             continue;
@@ -670,7 +705,7 @@ void ParticleRenderer::draw_quads(rhi::CommandList& cmd, std::uint32_t index, co
         if (!tex) {
             tex = white_.get(); // A refracting one's (the engine has a sprite of its own for these).
         }
-        const rhi::Texture* bumps = behind ? sprite(*quads[start].normal_map, true) : nullptr;
+        const rhi::Texture* bumps = behind ? sprite(*quad(start).normal_map, true) : nullptr;
         std::size_t end = start;
         data_.clear();
         // Sprites keep their shape: the larger side spans the particle's size
@@ -681,9 +716,9 @@ void ParticleRenderer::draw_quads(rhi::CommandList& cmd, std::uint32_t index, co
             const rhi::Texture* t = sprite(*q.sprite);
             return t || !behind ? t : white_.get();
         };
-        while (end < quads.size() && end - start < kMaxPerDraw && mine(quads[end]) && picture(quads[end]) == tex &&
-               (!behind || sprite(*quads[end].normal_map, true) == bumps)) {
-            const auto& q = quads[end];
+        while (end < order_.size() && end - start < kMaxPerDraw && picture(quad(end)) == tex &&
+               (!behind || sprite(*quad(end).normal_map, true) == bumps)) {
+            const auto& q = quad(end);
             // Orientation: 0 facing the camera, 1 along the motion, 2 flat on a surface.
             const bool flat = q.normal[0] != 0 || q.normal[1] != 0 || q.normal[2] != 0;
             const auto& axis = flat ? q.normal : q.velocity;

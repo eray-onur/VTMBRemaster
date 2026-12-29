@@ -139,6 +139,10 @@ struct WaterPlane {
     // leaf lists (a brush entity's) leaves it never ruled out.
     std::vector<std::int32_t> clusters;
     bool everywhere = false;
+    // Where its faces lie, a box each (x and y: least, then most), and
+    // whether a brush entity carries any (WaterSight asks about the rest).
+    std::vector<std::array<float, 4>> patches;
+    bool carried = false;
     // OpenBL's: the sea made for a map whose only water is invisible (drawn
     // only with enhanced water; docs/RENDERING.md#enhanced-water).
     bool enhanced = false;

@@ -511,6 +511,9 @@ public:
         color_format = window_format;
     }
 
+    void begin_sample_query(std::uint64_t tag) override;
+    void end_sample_query() override;
+
     void clear_depth() override {
         ensure_pass();
         const VkExtent2D extent = target ? VkExtent2D{target->texture().desc().width, target->texture().desc().height}
@@ -703,6 +706,7 @@ public:
                 if (f.gpu_queries) {
                     vkDestroyQueryPool(device_, f.gpu_queries, nullptr);
                 }
+                vkDestroyQueryPool(device_, f.sample_queries, nullptr);
                 vkDestroyCommandPool(device_, f.pool, nullptr);
                 for (const PartPool& part : f.parts) {
                     vkDestroyCommandPool(device_, part.pool, nullptr);
@@ -774,6 +778,18 @@ public:
                             static_cast<std::uint32_t>(frame.gpu_scopes.size()));
         frame.gpu_scopes.emplace_back(name);
     }
+    // Sample queries: one a frame, in a pool of its own, reset as the frame
+    // begins and read back as its slot comes round again.
+    std::optional<SampleQuery> sample_query() const override { return sample_answer_; }
+    void begin_sample_query(VkCommandBuffer cmd, std::uint64_t tag) {
+        Frame& frame = frames_[frame_index_];
+        if (frame.sample_tag) {
+            throw std::runtime_error("a second sample query in one frame");
+        }
+        frame.sample_tag = tag;
+        vkCmdBeginQuery(cmd, frame.sample_queries, 0, 0);
+    }
+    void end_sample_query(VkCommandBuffer cmd) { vkCmdEndQuery(cmd, frames_[frame_index_].sample_queries, 0); }
     void begin_uploads() override { batching_ = true; }
     void end_uploads() override {
         flush_uploads();
@@ -1282,6 +1298,7 @@ public:
         Frame& frame = frames_[frame_index_];
         check(vkWaitForFences(device_, 1, &frame.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
         collect_gpu_times(frame);
+        collect_sample_query(frame);
         run_deletions(false);
         submit_batch(); // A batch's transfers before the frame that may draw with them.
 
@@ -1319,6 +1336,13 @@ public:
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         check(vkBeginCommandBuffer(frame.cmd, &begin), "vkBeginCommandBuffer");
+        if (!frame.sample_queries) {
+            VkQueryPoolCreateInfo queries{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+            queries.queryType = VK_QUERY_TYPE_OCCLUSION;
+            queries.queryCount = 1;
+            check(vkCreateQueryPool(device_, &queries, nullptr, &frame.sample_queries), "vkCreateQueryPool (samples)");
+        }
+        vkCmdResetQueryPool(frame.cmd, frame.sample_queries, 0, 1);
         frame.gpu_timed = gpu_timing_;
         if (frame.gpu_timed) {
             if (!frame.gpu_queries) {
@@ -1676,6 +1700,9 @@ private:
         VkQueryPool gpu_queries = VK_NULL_HANDLE;
         std::vector<std::string> gpu_scopes;
         bool gpu_timed = false;
+        // The frame's sample query, and its tag if one was made.
+        VkQueryPool sample_queries = VK_NULL_HANDLE;
+        std::optional<std::uint64_t> sample_tag;
         // Per-draw shader data written by the CPU during the frame.
         std::array<ShaderDataRing::Chunk, ShaderDataRing::kMaxChunks> data{};
         std::size_t data_chunks = 0;
@@ -2306,6 +2333,16 @@ private:
     std::mutex gpu_mutex_;
     std::vector<GpuTime> gpu_totals_;
     std::uint64_t gpu_frames_ = 0;
+    std::optional<SampleQuery> sample_answer_;
+    void collect_sample_query(Frame& frame) {
+        std::uint64_t samples = 0;
+        if (frame.sample_tag &&
+            vkGetQueryPoolResults(device_, frame.sample_queries, 0, 1, sizeof(samples), &samples, sizeof(samples),
+                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+            sample_answer_ = SampleQuery{*frame.sample_tag, samples != 0};
+        }
+        frame.sample_tag.reset();
+    }
     // Reads back the timestamps of the frame last recorded in this slot (it
     // has finished: its fence was waited for) and adds its scopes' times.
     void collect_gpu_times(Frame& frame) {
@@ -2362,6 +2399,15 @@ void VulkanCommandList::gpu_scope(std::string_view name) {
     if (!part_) {
         device->gpu_mark(cmd, name);
     }
+}
+
+void VulkanCommandList::begin_sample_query(std::uint64_t tag) {
+    ensure_pass();
+    device->begin_sample_query(cmd, tag);
+}
+
+void VulkanCommandList::end_sample_query() {
+    device->end_sample_query(cmd);
 }
 
 // OPENBL_PARALLEL_RECORDING=0: parts recorded one after another on the

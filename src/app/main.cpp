@@ -86,6 +86,8 @@
 #include "openbl/game/kindred_skin.hpp"
 #include "openbl/render/fire_lights.hpp"
 #include "openbl/render/lamp_streaks.hpp"
+#include "openbl/render/water_sight.hpp"
+#include "openbl/render/water_sight_renderer.hpp"
 #include "openbl/game/lasting_blood.hpp"
 #include "openbl/game/dust_motes.hpp"
 #include "openbl/sim/breakable_surf.hpp"
@@ -210,7 +212,7 @@ namespace {
 constexpr double kSessionStartHush = 2.0;
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--smooth-gradients on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off|solid|world] [--model-lighting on|off] [--skin on|off|blended] [--conversation-face on|off] [--face-of NAME] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--dynamic-lights luxels|open] [--dynamic-light X Y Z RADIUS] [--thin-things on|off] [--self-shadows on|off|show] [--body-shade on|off] [--lamp-highlights on|off] [--kindred-skin on|off] [--moving-fire on|off] [--hand-maps on|off] [--prop-maps on|off] [--self-lit-glow on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off] [--original-look on|off] [--as-played]\n"
+    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--smooth-gradients on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off|solid|world] [--model-lighting on|off] [--skin on|off|blended] [--conversation-face on|off] [--face-of NAME] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--dynamic-lights luxels|open] [--dynamic-light X Y Z RADIUS] [--thin-things on|off] [--self-shadows on|off|show] [--body-shade on|off] [--lamp-highlights on|off] [--kindred-skin on|off] [--moving-fire on|off] [--hand-maps on|off] [--prop-maps on|off] [--hidden-water skip|draw] [--self-lit-glow on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off] [--original-look on|off] [--as-played]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--loading-screenshot out.png[,PROGRESS]] [--screenshot out.png [--frames N | --capture-at SECONDS | --drive FILE] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -384,6 +386,8 @@ struct Options {
     // ships for them switched off, with Model Lighting
     // (docs/RENDERING.md#the-shipped-normal-maps).
     bool prop_maps = true;
+    // --hidden-water draw: the water's two views though none of it is in sight.
+    bool hidden_water = false;
     // The bloom from what lights itself, and little from lit surfaces
     // (docs/RENDERING.md#what-glows); --self-lit-glow off to compare.
     bool self_lit_glow = true;
@@ -500,6 +504,8 @@ Options parse_args(const std::vector<std::string>& argv) {
         }
         if (a == "--prop-maps") {
             o.prop_maps = next() != "off";
+        } else if (a == "--hidden-water") {
+            o.hidden_water = next() == "draw";
             continue;
         }
         if (a == "--hand-maps") {
@@ -1045,6 +1051,7 @@ public:
     virtual std::string footsteps_report() const { return {}; }
     virtual std::string lamp_shadows_report() const { return {}; }
     virtual std::string light_walls_report() const { return {}; }
+    virtual std::string particles_report() const { return {}; }
     virtual std::string lamp_streaks_report() const { return {}; }
     virtual std::string self_shadows_report() const { return {}; }
     virtual ~Scene() = default;
@@ -1510,6 +1517,7 @@ public:
         lamp_streaks_ = options.lamp_streaks;
         hand_maps_ = options.hand_maps;
         prop_maps_ = options.prop_maps;
+        hidden_water_ = options.hidden_water;
         self_lit_glow_ = options.self_lit_glow;
         materials_->set_cover_by_share(thin_things_);
         materials_->set_map(std::filesystem::path(path).stem().string(), bsp_.cubemaps);
@@ -5289,6 +5297,10 @@ private:
                             const glm::vec3& eye, float time) {
         settings_.refraction_depth = {};
         settings_.water_lamps = nullptr;
+        water_look_.reset();
+        if (const auto answer = device_.sample_query()) {
+            water_sight_.told(answer->tag, answer->any);
+        }
         world_->create_water_targets(device_.frame_width(), device_.frame_height());
         if (!world_->water_reflection()) {
             return false;
@@ -5306,11 +5318,15 @@ private:
         };
         const render::WaterPlane* nearest = nullptr;
         float nearest_distance = 0.0f;
-        for (const render::WaterPlane& plane : world_->water_planes()) {
+        const glm::mat3 axes = glm::transpose(glm::mat3(view));
+        render::WaterSight::Look look{{eye.x, eye.y, eye.z}, {-axes[2].x, -axes[2].y, -axes[2].z}, {}};
+        const auto& planes = world_->water_planes();
+        for (const render::WaterPlane& plane : planes) {
             if (plane.skybox || (plane.enhanced && !settings_.enhanced_water) ||
                 !box_visible(view_projection, plane.mins, plane.maxs) || !in_pvs(plane)) {
                 continue;
             }
+            look.planes.push_back(static_cast<std::size_t>(&plane - planes.data()));
             float d2 = 0.0f;
             for (int k = 0; k < 3; ++k) {
                 const float d = eye[k] - std::clamp(eye[k], plane.mins[k], plane.maxs[k]);
@@ -5323,6 +5339,15 @@ private:
         }
         if (!nearest) {
             return false;
+        }
+        // In the PVS and yet out of sight, behind what is opaque (OpenBL's;
+        // docs/RENDERING.md#what-the-two-views-cost).
+        if (!hidden_water_ && render::can_ask(planes, look.planes, look.eye)) {
+            const bool hidden = water_sight_.hidden(look);
+            water_look_ = std::move(look);
+            if (hidden) {
+                return false;
+            }
         }
         const render::WaterPlane& plane = *nearest;
         const bool above = eye.z >= plane.z;
@@ -5645,6 +5670,16 @@ private:
                                                           record_.wind);
                                   }
                               }});
+        // Whether the water is in sight, for the frames to come (draw_water_targets).
+        if (v.timed && water_look_) {
+            if (!water_sight_renderer_) {
+                water_sight_renderer_ = std::make_unique<render::WaterSightRenderer>(device_, world_->water_planes());
+            }
+            const auto planes = water_look_->planes;
+            const std::uint64_t number = water_sight_.ask(std::move(*water_look_));
+            water_look_.reset();
+            water_sight_renderer_->draw(cmd, m, {eye.x, eye.y, eye.z}, planes, number);
+        }
         // Ambient occlusion (OpenBL's; docs/RENDERING.md#ambient-occlusion):
         // from the depth so far, over what is opaque, under the rest. The
         // light shafts (OpenBL's; docs/RENDERING.md#light-shafts): the air
@@ -6193,6 +6228,7 @@ public:
         }
         return text;
     }
+    std::string particles_report() const override { return particles_ ? particles_->report() : std::string(); }
     // The dynamic lights' tables of walls traced so far, for a capture's report (empty: none).
     std::string light_walls_report() const override {
         if (light_walls_.traced() == 0) {
@@ -6988,6 +7024,11 @@ private:
     app::Drawn<render::RopeRenderer> ropes_;
     app::Drawn<render::BeamRenderer> beams_; // env_beam (docs/scripting/beams.md).
     app::Drawn<render::ShardRenderer> shards_; // Breaking glass's shards.
+    // Whether the water in view is in sight, and what the frame being drawn
+    // asks about it (draw_water_targets; nullopt: nothing).
+    app::Drawn<render::WaterSightRenderer> water_sight_renderer_;
+    render::WaterSight water_sight_;
+    std::optional<render::WaterSight::Look> water_look_;
     // The map's func_breakable_surf, the panes each was last drawn with, and
     // the shards of their breaks (update_glass).
     std::vector<sim::EntityId> glass_ids_;
@@ -8560,6 +8601,7 @@ private:
     // Being traced. After what it reads and writes, so that it has ended before they go.
     std::future<std::shared_ptr<const render::LightWalls>> streak_job_;
     bool prop_maps_ = true;       // false: --prop-maps off.
+    bool hidden_water_ = false;   // true: --hidden-water draw.
     bool lamp_highlights_ = true; // false: --lamp-highlights off.
     bool self_lit_glow_ = true;   // false: --self-lit-glow off.
     std::optional<std::array<float, 4>> held_light_; // --dynamic-light: its place and radius.
@@ -21228,6 +21270,9 @@ int run(const Options& given, Display& kept, Run& state) {
                     }
                     if (const std::string lamps = scene->lamp_shadows_report(); !lamps.empty()) {
                         std::cout << lamps << "\n";
+                    }
+                    if (const std::string live = scene->particles_report(); !live.empty()) {
+                        std::cout << live << "\n";
                     }
                     if (const std::string walls = scene->light_walls_report(); !walls.empty()) {
                         std::cout << walls << "\n";

@@ -194,6 +194,7 @@ The ones found while building OpenBL's features, below; a survey of the whole of
 | 58 zombie makers name `item_w_fists_zombie`, which is no item (the zombie is armed anyway) | [zombies.md](scripting/zombies.md#original-bugs-openbl-leaves-out) 8 |
 | `hw_luckystar_1`'s werewolf prop is sent `dance01`; its model has `dance` | [props.md](scripting/props.md) |
 | 58 lip-sync words end before they start | [formats/lipsync.md](formats/lipsync.md) |
+| The particle template's note on `timescale` ("2.0 would make them last twice as long") is the wrong way round: the engine multiplies the rate they age at. *Fixed:* as the engine has it | [PARTICLES.md](PARTICLES.md) |
 | `particleimpacttable.txt`'s comments give stale material letters for six materials | [damage.md](scripting/damage.md#impact-effects) |
 | 51 I/O sends in `sp_observatory_2` name hints and door parts that do not exist (the relays were written for a fuller set) | [werewolf.md](scripting/werewolf.md) |
 | The experience table calls the crush "Killed the Werwewolf" | 〃 |

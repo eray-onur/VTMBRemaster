@@ -237,6 +237,19 @@ public:
     // be called inside a pass or between passes, but not from a part
     // recorded in parallel, where it does nothing.
     virtual void gpu_scope(std::string_view name) { (void)name; }
+
+    // Asks whether any sample of what is drawn from here to
+    // end_sample_query() passes the depth test: once a frame, inside one
+    // pass, with nothing recorded in parallel between. `tag` names the
+    // answer, which Device::sample_query() gives some frames later.
+    virtual void begin_sample_query(std::uint64_t tag) { (void)tag; }
+    virtual void end_sample_query() {}
+};
+
+// The answer to a CommandList::begin_sample_query.
+struct SampleQuery {
+    std::uint64_t tag = 0;
+    bool any = false;
 };
 
 // The GPU's time in one scope (CommandList::gpu_scope): the mean a frame.
@@ -344,6 +357,9 @@ public:
     // Vertical sync (OpenBL's option): frames are shown at the display's
     // refresh, else as soon as they are done; from the next frame.
     virtual void set_vsync(bool on) { (void)on; }
+
+    // The newest answer read back (it stays until the next); nullopt: none yet.
+    virtual std::optional<SampleQuery> sample_query() const { return std::nullopt; }
 
     // GPU pass times (OpenBL's): while on, each frame's scopes
     // (CommandList::gpu_scope) are timed by the GPU's own clock, at the cost

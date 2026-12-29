@@ -66,10 +66,12 @@ add_executable(openbl_tests
     test_shaft_lights.cpp
     test_fire_lights.cpp
     test_lamp_streaks.cpp
+    test_water_sight.cpp
     # Those of the renderer that need no device.
     ${PROJECT_SOURCE_DIR}/src/render/fire_lights.cpp
     ${PROJECT_SOURCE_DIR}/src/render/lamp_streaks.cpp
     ${PROJECT_SOURCE_DIR}/src/render/light_styles.cpp
+    ${PROJECT_SOURCE_DIR}/src/render/water_sight.cpp
     test_rain_cover.cpp
     test_lasting_blood.cpp
     test_dust_motes.cpp
@@ -146,6 +148,15 @@ add_executable(openbl_tests
     test_vtf.cpp
     test_wav.cpp)
 target_link_libraries(openbl_tests PRIVATE openbl::core openbl::formats openbl::vfs openbl::anim openbl::particles openbl::sim openbl::script openbl::game openbl::modding doctest::doctest ZLIB::ZLIB openbl_options openbl_glm)
+# The tests' own code is compiled without optimisation, what they test with
+# it: they are three fifths of a full build's compiling, and take a third of
+# the time so (docs/ARCHITECTURE.md, decision 10). For this folder alone.
+if(MSVC)
+    foreach(config RELWITHDEBINFO RELEASE)
+        string(REPLACE "/O2" "/Od" CMAKE_CXX_FLAGS_${config} "${CMAKE_CXX_FLAGS_${config}}")
+        string(REPLACE "/Ob2" "/Ob0" CMAKE_CXX_FLAGS_${config} "${CMAKE_CXX_FLAGS_${config}}")
+    endforeach()
+endif()
 # The renderer's headers alone (render/projection.hpp): the tests draw nothing.
 target_include_directories(openbl_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/render/include)
 # Header-only render pieces (dynamic_light.hpp) without linking the renderer.
