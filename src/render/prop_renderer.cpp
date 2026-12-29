@@ -13,7 +13,6 @@
 #include "openbl/render/lamp_shadows.hpp"
 #include "openbl/render/mesh_util.hpp"
 #include "openbl/render/prop_lighting.hpp"
-#include "openbl/render/shipped_bumps.hpp"
 #include "openbl/render/sky_repair.hpp"
 
 #include "half.hpp"
@@ -906,35 +905,6 @@ void PropRenderer::build_geometry(const AssetSource& assets, Geometry& g, const 
             vertices[v].normal[2] = normals[v][2];
         }
         g.generated_normals = true;
-    }
-    // OpenBL's: the models of the shipped normal maps, whose materials name
-    // none, get tangents worked out here. Any stored are not used: a static
-    // prop's lie a quarter turn off its texture (its points were turned when
-    // it was compiled and its tangents were not).
-    if (!indices.empty()) {
-        bool wanted = false;
-        for (std::size_t k = 0; k < mdl.textures.size() && !wanted; ++k) {
-            wanted = shipped_bump(formats::normalize_game_path(
-                         detail::model_material_name(assets, mdl, static_cast<std::int32_t>(k)))) != nullptr;
-        }
-        if (wanted) {
-            std::vector<std::array<float, 3>> positions, normals;
-            std::vector<std::array<float, 2>> uvs;
-            for (const Vertex& v : vertices) {
-                positions.push_back({v.position[0], v.position[1], v.position[2]});
-                normals.push_back({v.normal[0], v.normal[1], v.normal[2]});
-                uvs.push_back({v.uv[0], v.uv[1]});
-            }
-            std::vector<std::uint32_t> all = indices; // Every level of detail's.
-            all.insert(all.end(), lod_indices.begin(), lod_indices.end());
-            const auto tangents = detail::texture_tangents(positions, normals, uvs, all);
-            for (std::size_t v = 0; v < vertices.size(); ++v) {
-                // The bone kept in w (kSkinnedPose) stays.
-                const float bone = skinned ? std::abs(vertices[v].tangent[3]) : 1.0f;
-                std::copy_n(tangents[v].begin(), 3, vertices[v].tangent);
-                vertices[v].tangent[3] = tangents[v][3] < 0.0f ? -bone : bone;
-            }
-        }
     }
 }
 

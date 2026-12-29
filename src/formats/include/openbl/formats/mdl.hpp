@@ -157,7 +157,8 @@ struct MdlVertex {
     std::array<float, 3> normal{}; // Valid only if has_normal.
     std::array<float, 2> uv{};
     // Texture u direction, w = handedness: binormal = cross(normal, tangent) * w.
-    // Valid only if the model has_tangents.
+    // Valid only if the model has_tangents. A static prop's is stored a
+    // quarter turn off, and turned as it is read.
     std::array<float, 4> tangent{};
     // Sum to 255. The file stores three; the fourth is what they leave, for
     // the bone stored at +10 (docs/formats/models.md "Bone weights").

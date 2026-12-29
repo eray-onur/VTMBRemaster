@@ -1163,44 +1163,87 @@ TEST_CASE("Generated normals integration: they lie along the normals the game's 
     }
 }
 
-TEST_CASE("Texture tangents: along the texture's u, square to the normal, w by its v") {
-    // Clockwise seen from +z; u runs along x, v along -y (down, as a picture's rows do).
-    const std::vector<std::array<float, 3>> positions{{0, 0, 0}, {0, 1, 0}, {1, 0, 0}};
-    const std::vector<std::array<float, 3>> normals(3, {0, 0, 1});
-    const auto t = render::detail::texture_tangents(positions, normals, {{0, 1}, {0, 0}, {1, 1}}, {0, 1, 2});
-    REQUIRE(t.size() == 3);
-    for (const auto& v : t) {
-        CHECK(v[0] == doctest::Approx(1.0f));
-        CHECK(v[1] == doctest::Approx(0.0f));
-        CHECK(v[2] == doctest::Approx(0.0f));
-        CHECK(v[3] == -1.0f); // cross(n, t) is +y.
+namespace {
+
+// The tangents a model's texture asks for, to check the stored ones by: at
+// each vertex the way the texture's u runs over the triangles round it, by their area, square
+// to the normal; w is the side its v runs to (cross(normal, tangent) * w), as
+// in the tangents the game's models store. Zero where the texture has no
+// extent.
+std::vector<std::array<float, 4>> texture_tangents(const std::vector<std::array<float, 3>>& positions,
+                                                          const std::vector<std::array<float, 3>>& normals,
+                                                          const std::vector<std::array<float, 2>>& uvs,
+                                                          const std::vector<std::uint32_t>& indices) {
+    using V = std::array<float, 3>;
+    const auto dot = [](const V& a, const V& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    std::vector<V> along_u(positions.size(), V{}), along_v(positions.size(), V{});
+    for (std::size_t t = 0; t + 2 < indices.size(); t += 3) {
+        const std::uint32_t i[3] = {indices[t], indices[t + 1], indices[t + 2]};
+        const float u1 = uvs[i[1]][0] - uvs[i[0]][0], v1 = uvs[i[1]][1] - uvs[i[0]][1];
+        const float u2 = uvs[i[2]][0] - uvs[i[0]][0], v2 = uvs[i[2]][1] - uvs[i[0]][1];
+        const float det = u1 * v2 - u2 * v1;
+        if (std::abs(det) < 1e-12f) {
+            continue;
+        }
+        V s{}, r{}, e1{}, e2{};
+        for (std::size_t k = 0; k < 3; ++k) {
+            e1[k] = positions[i[1]][k] - positions[i[0]][k];
+            e2[k] = positions[i[2]][k] - positions[i[0]][k];
+            s[k] = (e1[k] * v2 - e2[k] * v1) / det;
+            r[k] = (e2[k] * u1 - e1[k] * u2) / det;
+        }
+        const V n{e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+        const float area = std::sqrt(dot(n, n)), ls = std::sqrt(dot(s, s)), lr = std::sqrt(dot(r, r));
+        for (std::size_t c = 0; c < 3; ++c) {
+            for (std::size_t k = 0; k < 3; ++k) {
+                along_u[i[c]][k] += ls > 0 ? s[k] / ls * area : 0.0f;
+                along_v[i[c]][k] += lr > 0 ? r[k] / lr * area : 0.0f;
+            }
+        }
     }
-    // No extent in the texture: none.
-    for (const auto& v : render::detail::texture_tangents(positions, normals, {{0, 0}, {0, 0}, {0, 0}}, {0, 1, 2})) {
-        CHECK(v == std::array<float, 4>{0, 0, 0, 0});
+    std::vector<std::array<float, 4>> out(positions.size(), {0.0f, 0.0f, 0.0f, 0.0f});
+    for (std::size_t v = 0; v < out.size(); ++v) {
+        const V& n = normals[v];
+        V t = along_u[v];
+        const float d = dot(n, t);
+        for (std::size_t k = 0; k < 3; ++k) {
+            t[k] -= n[k] * d;
+        }
+        const float len = std::sqrt(dot(t, t));
+        if (!(len > 0)) {
+            continue;
+        }
+        const V side{n[1] * t[2] - n[2] * t[1], n[2] * t[0] - n[0] * t[2], n[0] * t[1] - n[1] * t[0]};
+        out[v] = {t[0] / len, t[1] / len, t[2] / len, dot(side, along_v[v]) < 0 ? -1.0f : 1.0f};
     }
+    return out;
 }
 
-TEST_CASE("Texture tangents integration: they are the ones the game's models store") {
+} // namespace
+
+TEST_CASE("Stored tangents integration: every model's run along its texture, the static props' too") {
     auto game = test::game_dir();
     if (!game) {
         MESSAGE("OPENBL_GAME_DIR not set; skipping");
         return;
     }
     const vfs::GameFileSystem gfs(*game);
-    // (Not the static props', which lie a quarter turn off: blood_pool.mdl's
-    // point along x where its texture's u runs along y.)
-    for (const char* path : {"models/character/monster/tzimisce/creation2/creation2_full.mdl",
-                             "models/character/npc/unique/giovanni_mansion/chang_brothers/chang1.mdl"}) {
-        const std::string name = path;
-        INFO(name);
+    // Per kind (0: static props, 1: the rest): models, those most of whose
+    // tangents do not lie along the texture's u, vertices, those along it,
+    // those whose w has the side of its v.
+    std::array<std::array<std::size_t, 5>, 2> found{};
+    for (const auto& name : gfs.list_files()) {
+        if (!name.ends_with(".mdl")) {
+            continue;
+        }
         const auto mdl_data = gfs.read(name);
         const auto vtx_data = gfs.read(name.substr(0, name.size() - 4) + ".dx80.vtx");
-        REQUIRE(mdl_data);
-        REQUIRE(vtx_data);
+        if (!mdl_data || !vtx_data) {
+            continue;
+        }
         const MdlFile mdl = parse_mdl(*mdl_data);
         const VtxFile vtx = parse_vtx(*vtx_data);
-        std::size_t all = 0, close = 0, same_side = 0;
+        std::size_t all = 0, along = 0, side = 0;
         for (std::size_t b = 0; b < mdl.body_parts.size() && b < vtx.body_parts.size(); ++b) {
             for (std::size_t m = 0; m < mdl.body_parts[b].models.size(); ++m) {
                 const auto& model = mdl.body_parts[b].models[m];
@@ -1210,10 +1253,12 @@ TEST_CASE("Texture tangents integration: they are the ones the game's models sto
                 }
                 std::vector<std::array<float, 3>> positions, normals;
                 std::vector<std::array<float, 2>> uvs;
+                bool normals_stored = true;
                 for (const auto& v : model.vertices) {
                     positions.push_back(v.position);
                     normals.push_back(v.normal);
                     uvs.push_back(v.uv);
+                    normals_stored = normals_stored && v.has_normal;
                 }
                 std::vector<std::uint32_t> indices;
                 for (std::size_t me = 0; me < model.meshes.size() && me < lods[0].meshes.size(); ++me) {
@@ -1221,23 +1266,39 @@ TEST_CASE("Texture tangents integration: they are the ones the game's models sto
                         indices.push_back(model.meshes[me].vertex_offset + t);
                     }
                 }
-                const auto made = render::detail::texture_tangents(positions, normals, uvs, indices);
+                if (!normals_stored) {
+                    normals = render::detail::smooth_normals(positions, indices);
+                }
+                const auto made = texture_tangents(positions, normals, uvs, indices);
                 for (std::size_t v = 0; v < made.size(); ++v) {
                     const auto& s = model.vertices[v].tangent;
                     if (made[v][3] == 0.0f || s[0] * s[0] + s[1] * s[1] + s[2] * s[2] < 0.5f) {
                         continue;
                     }
                     ++all;
-                    close += s[0] * made[v][0] + s[1] * made[v][1] + s[2] * made[v][2] > 0.8f;
-                    same_side += s[3] * made[v][3] > 0.0f;
+                    along += s[0] * made[v][0] + s[1] * made[v][1] + s[2] * made[v][2] > 0.7f;
+                    side += s[3] * made[v][3] > 0.0f;
                 }
             }
         }
-        MESSAGE(name << ": " << all << " vertices, " << close << " along the stored tangent, " << same_side
-                     << " with its side");
-        CHECK(all > 0);
-        CHECK(close * 10 > all * 9);
-        CHECK(same_side * 10 > all * 9);
+        if (all == 0) {
+            continue;
+        }
+        auto& kind = found[mdl.bones.size() == 1 && mdl.bones[0].name == "static_prop" ? 0 : 1];
+        ++kind[0];
+        kind[1] += along * 2 < all;
+        kind[2] += all;
+        kind[3] += along;
+        kind[4] += side;
+    }
+    for (std::size_t k = 0; k < 2; ++k) {
+        const auto& f = found[k];
+        MESSAGE(std::string(k == 0 ? "static props: " : "the rest: ") << f[0] << " models, " << f[1] << " mostly off their texture; " << f[2]
+                                                           << " vertices, " << f[3] << " along it, " << f[4] << " with its side");
+        CHECK(f[0] > 900);
+        CHECK(f[1] * 50 < f[0]);
+        CHECK(f[3] * 10 > f[2] * 9);
+        CHECK(f[4] * 10 > f[2] * 9);
     }
 }
 

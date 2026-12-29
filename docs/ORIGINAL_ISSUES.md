@@ -186,6 +186,7 @@ The ones found while building OpenBL's features, below; a survey of the whole of
 | What | Page |
 |---|---|
 | 125 lines in 100 materials comment out with `\\` instead of `//`, shifting the keys after them | [formats/materials.md](formats/materials.md) |
+| All 3,257 models compiled as static props store their tangents a quarter turn off their texture, so a `$bumpmap` on one is lit from the wrong side. *Fixed:* turned as the model is read | [RENDERING.md](RENDERING.md#normal-maps-on-models) |
 | 115 of 10,913 `$basetexture` references name textures that do not exist (typos, moved files) | 〃 |
 | `models/gibs/glass-gib.vmt` opens its block with `}`: the panes falling from broken glass are plain untextured `VertexLitGeneric`, not the translucent glass written | 〃 |
 | The lines for a save refused in a cutscene and in a frenzy are the wrong way round: message 70, a cutscene's, is "Cannot save while frenzying", and 71, a frenzy's, "Cannot save while in cutscene"; both types are named `NoSave_Cutscene`. *Fixed:* each has its own | [formats/openbl_saves.md](formats/openbl_saves.md#when-it-cannot-be-saved) |

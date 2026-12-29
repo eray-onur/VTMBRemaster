@@ -112,6 +112,7 @@ public:
         parse_textures(mdl);
         parse_skins(mdl);
         parse_body_parts(mdl);
+        turn_static_tangents(mdl);
         parse_animations(mdl);
         parse_rig(mdl);
         return mdl;
@@ -669,6 +670,22 @@ private:
             cloth.vertex_data.push_back(vec3(v_at + 12 * std::size_t{i}));
         }
         return cloth;
+    }
+
+    // A model compiled as a static prop (one bone, named so) had its points
+    // and normals turned a quarter turn about z, and its tangents not: they
+    // are turned here (docs/formats/models.md).
+    static void turn_static_tangents(MdlFile& mdl) {
+        if (mdl.bones.size() != 1 || mdl.bones[0].name != "static_prop") {
+            return;
+        }
+        for (MdlBodyPart& part : mdl.body_parts) {
+            for (MdlModel& model : part.models) {
+                for (MdlVertex& v : model.vertices) {
+                    v.tangent = {-v.tangent[1], v.tangent[0], v.tangent[2], v.tangent[3]};
+                }
+            }
+        }
     }
 
     MdlModel parse_model(std::size_t at, std::size_t bone_count) {
