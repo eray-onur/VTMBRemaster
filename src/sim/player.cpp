@@ -859,11 +859,16 @@ void Player::move(World& world, const UserCommand& given, float dt) {
         cmd.jump = cmd.crouch = false;
         cmd.driven.reset();
     }
-    if (grab_) {
-        // In a zombie's hold (MOVETYPE_NONE while the grapple lasts).
+    if (grab_ || feeding_) {
+        // In a zombie's hold, or feeding: the player stands where the pair
+        // was put, however fast they came (MOVETYPE_NONE from the grapple's
+        // start to its end: EnterGrappleState, vampire.dll 0x10329760, at
+        // 0x10329936). Until 2026-12-29 the run that brought them went on
+        // under a feed, which left the victim behind the Beast.
         cmd.forward = cmd.side = 0;
         cmd.jump = cmd.crouch = false;
         cmd.driven.reset();
+        velocity_[0] = velocity_[1] = 0;
     }
     dt = std::min(dt, 0.1f);
     facing_ = cmd.yaw;

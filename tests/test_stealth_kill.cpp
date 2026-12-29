@@ -136,8 +136,10 @@ TEST_CASE("Stealth kill integration: the victim found, the move, the kill") {
     game::NpcActions actions(gfs);
     game::StealthKillAnimation kill(actions);
     const std::string body = game::player_body_model(*w.rules(), *player.character());
+    player.set_velocity({200.0f, 0.0f, 0.0f}); // At a run: the move holds it where it is put.
     REQUIRE(kill.start(w, actions, player, body, victim, "FISTS", 0.0f));
     CHECK(kill.active());
+    CHECK(player.velocity()[0] == 0.0f);
     CHECK(kill.attacker_sequence() == "stealth_success_attacker_tallvictim");
     CHECK(kill.victim_sequence() == "stealth_success_victim_tallattacker");
     CHECK(kill.yaw() == doctest::Approx(0.0f).epsilon(0.01));

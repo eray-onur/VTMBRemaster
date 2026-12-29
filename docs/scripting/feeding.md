@@ -27,6 +27,8 @@ A feed so has four beats (code: `sim::Player`):
 | letting go (`stop_feeding`; `FeedInterrupt`) | a key or a blow, else event 4006 | the end sounds, the [daze](#the-daze) or the death of a victim that is dry, `OnFedUponEnd`, the camera going back |
 | the end (`end_feed`; `EndGrapple`, `FeedEnd`) | the release played out | [what the blood costs](#after-the-feed), the view as it was |
 
+**The player stands where the pair is put**, however fast they came: `EnterGrappleState` (`0x10329760`, at `0x10329936`) sets a player's move type to none, any grapple's, and keeps the old one for its end. So neither keys nor speed carry them during a feed, a silent kill or a zombie's hold (code: `Player::move`, `StealthKillAnimation::start`; tests: "the embrace from behind, its phases and release", "the victim found, the move, the kill"). Until 2026-12-29 OpenBL took only the keys away, and a player who came at a run slid on: after a frenzy's run up to 46 units, which left the victim behind them.
+
 Where the shipped sequences have the events (at 30 frames a second; the player's are in `models/character/shared/<male|female>/`: `forced_feed.mdl`, `seductive_feed.mdl`, `animal_feed.mdl`):
 
 | Feed | The teeth in | Let go, once in the release |

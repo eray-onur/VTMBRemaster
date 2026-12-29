@@ -97,6 +97,7 @@ bool StealthKillAnimation::start(sim::World& world, NpcActions& actions, sim::Pl
     const formats::Vec3 origin{at[0] - (c * bx - s * by), at[1] - (s * bx + c * by), at[2]};
     e->place(world, origin, yaw);
     player.teleport(world, origin);
+    player.set_velocity({}); // Stands there, however fast it came (MOVETYPE_NONE in any grapple).
     // The victim's side, held where it ends (it is dead by then).
     actions.play(world, victim, {theirs->activity}, time, 1.0f, false);
     victim_ = victim;

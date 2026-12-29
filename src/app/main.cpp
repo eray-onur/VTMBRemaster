@@ -3393,6 +3393,21 @@ public:
         if (simulation_->screen_fade() > 0.0f) {
             third_person_.snap();
         }
+        // Held in third person (client.dll 0x100a5e8c: in any grapple),
+        // whatever becomes of the weapon in hand meanwhile: put away, its
+        // first person waits for the hold's end. Until 2026-12-29 the claws
+        // gone as a feed ends a frenzy left the embrace in first person,
+        // the victim held by no one.
+        for (const auto& [held, before] : {std::pair{feed_view_held_, &fed_in_third_person_},
+                                           std::pair{stealth_view_held_, &stealth_in_third_person_},
+                                           std::pair{grab_view_held_, &grabbed_in_third_person_},
+                                           std::pair{plant_view_held_, &plant_in_third_person_},
+                                           std::pair{vomit_view_held_, &vomit_in_third_person_}}) {
+            if (held && !camera_mode_.third_person()) {
+                *before = false;
+                camera_mode_.set_third_person(true);
+            }
+        }
         // In a conversation or a camera track's shot (whose cinematic bars
         // stand for the original's), the body is drawn whole or not at all.
         const bool whole_fade = session_.dialogue() != nullptr || simulation_->camera_override().has_value();

@@ -122,9 +122,10 @@ TEST_CASE("Feeding integration: the embrace from behind, its phases and release"
     sim::World& w = session.world();
     sim::Player& player = *w.player();
     sim::EntityId victim = w.find("pedestrian_male").front();
-    // Behind it (it faces +x), touching.
+    // Behind it (it faces +x), touching, and at a run.
     player.teleport(w, {-953.0f, -2267.35f, -106.0f});
     CHECK(sim::find_feed_victim(w, player, 15.0f, 0.0f) == victim);
+    player.set_velocity({193.0f, 0.0f, 0.0f});
     std::mt19937 rng(1);
     player.character()->set("BloodPool", 1);
     REQUIRE(sim::attempt_feed(w, player, victim, false, rng) == sim::FeedAttempt::Fed);
@@ -137,6 +138,16 @@ TEST_CASE("Feeding integration: the embrace from behind, its phases and release"
     CHECK(feed.yaw() == doctest::Approx(0.0f).epsilon(0.01));
     CHECK(std::abs(player.feet()[0] - w.entity(victim)->position()[0]) < 1.0f);
     CHECK(w.entity(victim)->yaw() == doctest::Approx(0.0f).epsilon(0.01));
+    // It stays there: neither the run that brought it, nor the Beast's, nor
+    // the keys carry it past the one it holds.
+    const formats::Vec3 put = player.feet();
+    sim::UserCommand run;
+    run.forward = 1.0f;
+    run.driven = std::array<float, 2>{193.0f, 0.0f};
+    for (int i = 0; i < 20; ++i) {
+        player.move(w, run, 0.05f);
+    }
+    CHECK(std::hypot(player.feet()[0] - put[0], player.feet()[1] - put[1]) < 0.1f);
     // Engage, bite, the feed loop: from behind, a man on a man. The teeth
     // are in near the bite's end (event 4007), a second after the hold.
     std::vector<std::string> phases;
