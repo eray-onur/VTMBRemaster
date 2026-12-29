@@ -1713,6 +1713,9 @@ public:
         crouchers_.reset();
         ming_xiao_.reset(session.map());
         hengeyokai_.reset(session.map());
+        guard_ = {};
+        open_.clear();
+        seen_moves_.clear();
         gargoyle_.reset(session.map());
         ming_tentacles_.reset(session.map());
         ming_tentacles_.link(ming_xiao_);
@@ -3125,7 +3128,16 @@ public:
         }
         // TAB (+wpn_secondaryatk) with a melee weapon readied: the guard,
         // which blocks or dodges blows it faces (docs/scripting/melee.md).
-        guarding_ = fists_ && !beast && command_down(input, "+wpn_secondaryatk") && !fighter_.current() && !knockdown_;
+        // It holds while a block plays too (the original's asks for
+        // ACT_PREBLOCK or ACT_BLOCK, 0x10160e90), for a second attacker's;
+        // OpenBL's: a heavy one's too, while the key is held.
+        const bool guard_key = command_down(input, "+wpn_secondaryatk");
+        guard_.update(guard_key, player_clock_);
+        const game::MeleeAttack* move = fighter_.current();
+        guarding_ = fists_ && !beast && !knockdown_ &&
+                    (move ? move == melee_moves_.reaction("ACT_BLOCK") ||
+                                (guard_key && move == melee_moves_.reaction("ACT_BLOCK_HEAVY"))
+                          : guard_key);
         // A swing beginning warns the NPCs it is aimed at
         // (MeleeRollAndSendNotice): their rolls are made now, and one that
         // will dodge or block starts to.
@@ -3584,7 +3596,7 @@ public:
         } else if (const game::MeleeAttack* a = fighter_.current()) {
             animation.sequence = a->label;
             animation.restart = fighter_.count();
-        } else if (const game::MeleeAttack* guard = guarding_ ? melee_moves_.reaction("ACT_PREBLOCK") : nullptr) {
+        } else if (const game::MeleeAttack* guard = guarding_ && !fighter_.current() ? melee_moves_.reaction("ACT_PREBLOCK") : nullptr) {
             animation.sequence = guard->label; // The guard, held.
         } else if (simulation_->frenzy().frenzying() && animation.sequence == "run") {
             // The shadow's run, copied (ACT_RUN_FRENZY; the first of its three).
@@ -7636,7 +7648,7 @@ private:
         if (warned) {
             roll = aimed->second.second; // Rolled as the swing began.
         } else {
-            roll = sim::roll_melee(*me, *victim, melee_weapon_, melee_rng_);
+            roll = roll_at_npc(id, *me, *victim);
         }
         // The crime it is (0x10257b03), dodged, blocked or landed: before
         // MeleeHit asks which.
@@ -7652,7 +7664,8 @@ private:
         const bool blocks = ming       ? ming_xiao_.blocks(*simulation_, id, player.feet())
                             : tentacle ? simulation_->can_block(id, player.feet())
                                        : !zombie && !headclaw && simulation_->can_block(id, player.feet());
-        if (blocks && sim::avoids(reaction) && !discipline_victims_.doomed(id) && !discipline_victims_.staked(id)) {
+        if (blocks && sim::avoids(reaction) && !discipline_victims_.doomed(id) && !discipline_victims_.staked(id) &&
+            !open_to_blows(id)) {
             // The NPC dodges or blocks with the weapon it holds; blocked, the
             // attacker recoils.
             const auto item = me->rules().item_defs.find(e->value("additionalequipment"));
@@ -14764,7 +14777,42 @@ private:
     float death_yaw_ = 0, death_blend_ = 0;
     formats::Vec3 feed_eye_{};
     std::size_t items_drawn_ = 0; // Entities looked at for item models.
-    bool guarding_ = false;          // TAB held, fists readied.
+    bool guarding_ = false;          // TAB held, fists readied, or a block playing.
+    game::Guard guard_;              // When it was raised.
+    // NPCs a well-timed guard threw off, and until when (the fight clock):
+    // they neither dodge nor block.
+    std::map<sim::EntityId, float> open_;
+    bool open_to_blows(sim::EntityId id) const {
+        const auto it = open_.find(id);
+        return it != open_.end() && fight_clock_ < it->second;
+    }
+    // What each NPC has seen of the player's moves, and what the attack under
+    // way (its count) gave its defence: one attack is seen once.
+    struct SeenMoves {
+        sim::MoveMemory memory;
+        std::uint32_t attack = 0;
+        int bonus = 0;
+    };
+    std::map<sim::EntityId, SeenMoves> seen_moves_;
+    // The player's blow at an NPC, rolled: its defence better against a move
+    // it has just seen (0x1034656e; docs/scripting/melee.md#the-same-move-again).
+    sim::MeleeRoll roll_at_npc(sim::EntityId id, const sim::Character& me, const sim::Character& victim) {
+        sim::MeleeRoll roll = sim::roll_melee(me, victim, melee_weapon_, melee_rng_);
+        SeenMoves& seen = seen_moves_[id];
+        if (const game::MeleeAttack* swing = fighter_.current(); swing && seen.attack != fighter_.count()) {
+            const std::string move = wielded_ + ":" + swing->label;
+            seen.attack = fighter_.count();
+            seen.bonus = seen.memory.bonus(move, simulation_->time());
+            seen.memory.note(move, simulation_->time());
+            if (seen.bonus > 0) {
+                const sim::Entity* e = simulation_->entity(id);
+                std::cout << (e->targetname().empty() ? e->classname() : e->targetname()) << " knows "
+                          << swing->label << ": defence +" << seen.bonus << "\n";
+            }
+        }
+        roll.defense += seen.attack == fighter_.count() ? seen.bonus : 0;
+        return roll;
+    }
     // Thrown by a flying knockback, until it lands.
     struct Knockdown {
         float started = 0;
@@ -14801,10 +14849,11 @@ private:
                 continue;
             }
             sim::Character* victim = simulation_->character(id);
-            const sim::MeleeRoll roll = sim::roll_melee(*me, *victim, melee_weapon_, melee_rng_);
+            const sim::MeleeRoll roll = roll_at_npc(id, *me, *victim);
             aimed_[id] = {noticed_, roll};
             const sim::DefenderReaction reaction = sim::defender_reaction(me->rules().health, roll.margin());
-            if (sim::avoids(reaction) && !discipline_victims_.doomed(id) && !discipline_victims_.staked(id)) {
+            if (sim::avoids(reaction) && !discipline_victims_.doomed(id) && !discipline_victims_.staked(id) &&
+                !open_to_blows(id)) {
                 const auto item = me->rules().item_defs.find(e->value("additionalequipment"));
                 const std::string weapon = item != me->rules().item_defs.end() ? item->second.anim_prefix : std::string();
                 const float raw = static_cast<float>(me->trait(melee_weapon_.feat).value_or(0));
@@ -15194,7 +15243,13 @@ private:
         if (!e || !attacker || !me || !weapon || player.dead()) {
             return;
         }
-        sim::MeleeRoll roll = sim::roll_melee(*attacker, *me, *weapon, melee_rng_);
+        // The guard covers blows from in front (the half it faces).
+        const float facing = player.facing() / 57.29577951308232f;
+        const bool guarded = guarding_ && (e->position()[0] - player.feet()[0]) * std::cos(facing) +
+                                                  (e->position()[1] - player.feet()[1]) * std::sin(facing) >
+                                              0;
+        sim::MeleeRoll roll =
+            sim::roll_melee(*attacker, *me, *weapon, melee_rng_, guarded ? sim::guard_dice(*me) : 0);
         if (blow.blast) {
             // An energy ball's detonation catching the player: the ball's
             // dice (10 aggravated, DMG_BLAST) less RadiusDamage's falloff
@@ -15350,18 +15405,32 @@ private:
         std::cout << (e->targetname().empty() ? e->classname() : e->targetname()) << " hits you with "
                   << blow.attack->label << ": attack " << roll.attack << " - defence " << roll.defense << " - soak "
                   << roll.soak << " = " << roll.margin();
-        // The guard covers blows from in front (the half it faces).
-        const float facing = player.facing() / 57.29577951308232f;
-        const bool faced = (from[0] - at[0]) * std::cos(facing) + (from[1] - at[1]) * std::sin(facing) > 0;
-        if (guarding_ && faced && sim::avoids(reaction)) {
+        const bool timed = guarded && guard_.timed(player_clock_);
+        const game::GuardedBlow guard =
+            guarded ? game::guard_blow(reaction, timed, game::strikes_through_guards(e->classname()),
+                                       attacker->boss || !attacker->knockbacks || e->number("is_bossmonster") != 0)
+                    : game::GuardedBlow{};
+        if (guard.avoided) {
             static constexpr const char* kKinds[] = {"ACT_DODGE_ATTACK", "ACT_DODGE", "ACT_BLOCK", "ACT_BLOCK_HEAVY"};
-            if (const game::MeleeAttack* r = melee_moves_.reaction(kKinds[static_cast<int>(reaction)])) {
+            if (const game::MeleeAttack* r = melee_moves_.reaction(kKinds[static_cast<int>(guard.reaction)])) {
                 fighter_.recoil(*r, player_clock_);
                 faced_attack_ = fighter_.count();
                 attack_yaw_ = game::struck_yaw(at, from, game::StruckSide::Front);
                 std::cout << ", you " << r->label;
             }
-            if (sim::attacker_reaction(me->rules().health, roll.margin()) != sim::AttackerReaction::Hit) {
+            if (timed) {
+                std::cout << " in time";
+            }
+            if (guard.staggers) {
+                // Thrown off: a stagger back, and open to blows for a while.
+                static const std::array<std::vector<std::string>, 4> kThrownOff{{{"ACT_KNOCKBACK_NORMAL_HIGH_BACK"}}};
+                open_[blow.attacker] = fight_clock_ + game::Guard::kOpen;
+                npc_combat_.interrupt(blow.attacker);
+                const std::string played =
+                    npc_actions_.react(*simulation_, blow.attacker, at, sim::DefenderReaction::Hit, &kThrownOff, {}, false,
+                                       0.0f, fight_clock_, melee_rng_);
+                std::cout << "; it staggers (" << played << ")";
+            } else if (sim::attacker_reaction(me->rules().health, roll.margin()) != sim::AttackerReaction::Hit) {
                 npc_combat_.recoil(*simulation_, npc_actions_, blow.attacker, fight_clock_);
                 std::cout << "; it recoils";
             }
@@ -15371,8 +15440,13 @@ private:
         }
         simulation_->flinch(player.id(), {at[0] - from[0], at[1] - from[1], at[2] - from[2]});
         const int special = simulation_->special_damage(player.id(), blow.attacker);
-        const float points = sim::melee_damage(*me, roll, weapon->damage, 1.0f, special);
+        // One that gets through the guard does half.
+        const float points =
+            sim::melee_damage(*me, roll, weapon->damage, 1.0f, special) * (guarded ? game::Guard::kSoftened : 1.0f);
         const int taken = player.hurt(*simulation_, points, weapon->damage.bits);
+        if (guarded) {
+            std::cout << ", through the guard";
+        }
         show_impact(blow_hit, blow_item, taken > 0 ? sim::ImpactOutcome::Crit : sim::ImpactOutcome::Soak);
         if (points >= 1.0f) {
             bleed(blow_hit.point, unit({at[0] - from[0], at[1] - from[1], 0.0f}), weapon->damage.bits,
@@ -15393,9 +15467,10 @@ private:
                 knockback = slot[std::uniform_int_distribution<std::size_t>(0, slot.size() - 1)(melee_rng_)];
             }
         }
-        // One made to throw may only stagger (OpenBL's: wins_throw).
+        // One made to throw may only stagger (OpenBL's: wins_throw), and
+        // against a raised guard does no more.
         if (std::string_view(knockback).starts_with("ACT_KNOCKBACK_FLYING_INTO") && !player.dead() &&
-            !throws_by_nature(*e) && !wins_throw(blow_item, *attacker, *me, player_thrown_at_)) {
+            (guarded || (!throws_by_nature(*e) && !wins_throw(blow_item, *attacker, *me, player_thrown_at_)))) {
             knockback = game::stagger_for(knockback);
         }
         // A flying knockback throws the player as it throws NPCs (away from
@@ -15414,6 +15489,13 @@ private:
             }
             knockback = "ACT_KNOCKBACK_FLYING_LAND";
         }
+        // Through the guard it is a heavy block, not a knockback that would
+        // leave the rest of a combo to land; a giant's knocks back.
+        const bool stood = guarded && !game::strikes_through_guards(e->classname()) &&
+                           melee_moves_.reaction("ACT_BLOCK_HEAVY");
+        if (stood) {
+            knockback = "ACT_BLOCK_HEAVY";
+        }
         const game::MeleeAttack* r = knockback.empty() ? nullptr : melee_moves_.reaction(knockback);
         if (r && !player.dead()) {
             fighter_.recoil(*r, player_clock_);
@@ -15421,7 +15503,9 @@ private:
             attack_yaw_ = game::struck_yaw(at, from, side);
             // Knocked back: NPCs hold their attacks until it is over and a
             // second more.
-            npc_combat_.player_knocked(fight_clock_ + r->duration);
+            if (!stood) {
+                npc_combat_.player_knocked(fight_clock_ + r->duration);
+            }
         }
         std::cout << ", " << special_note(special) << taken << " damage, " << sim::hit_points(*me) << " left"
                   << (r ? " (" + r->label + ")" : "") << "\n";

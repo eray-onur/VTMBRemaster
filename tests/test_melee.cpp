@@ -3556,3 +3556,45 @@ TEST_CASE("Melee integration: zombie fists strike as fists whatever their file s
     REQUIRE(!sim::dead(c));
     CHECK(world.entity(thug)->value("player_reaction").starts_with("D_LI"));
 }
+
+TEST_CASE("Melee: a guard is on time only when just raised, and not when the key is hammered") {
+    openbl::game::Guard g;
+    CHECK_FALSE(g.timed(0.0f));
+    g.update(true, 1.0f);
+    CHECK(g.timed(1.0f));
+    CHECK(g.timed(1.25f));
+    CHECK_FALSE(g.timed(1.3f)); // Held: the dice's again.
+    g.update(false, 2.0f);
+    g.update(true, 2.2f); // Let go only 0.2 s ago.
+    CHECK_FALSE(g.timed(2.2f));
+    g.update(false, 2.3f);
+    g.update(true, 2.8f);
+    CHECK(g.timed(2.9f));
+}
+
+TEST_CASE("Melee: what a guard makes of a blow") {
+    using openbl::sim::DefenderReaction;
+    using openbl::game::guard_blow;
+    // By the dice.
+    CHECK_FALSE(guard_blow(DefenderReaction::Hit, false, false, false).avoided);
+    CHECK(guard_blow(DefenderReaction::BlockStagger, false, false, false).avoided);
+    CHECK_FALSE(guard_blow(DefenderReaction::BlockStagger, false, false, false).staggers);
+    CHECK(guard_blow(DefenderReaction::Dodge, false, false, false).reaction == DefenderReaction::Dodge);
+    // On time: always, and the attacker is thrown off, unless it stands firm.
+    CHECK(guard_blow(DefenderReaction::Hit, true, false, false).avoided);
+    CHECK(guard_blow(DefenderReaction::Hit, true, false, false).staggers);
+    CHECK(guard_blow(DefenderReaction::Hit, true, false, false).reaction == DefenderReaction::Block);
+    CHECK(guard_blow(DefenderReaction::Hit, true, false, true).avoided);
+    CHECK_FALSE(guard_blow(DefenderReaction::Hit, true, false, true).staggers);
+    // A giant's never.
+    CHECK_FALSE(guard_blow(DefenderReaction::Block, true, true, false).avoided);
+    CHECK_FALSE(guard_blow(DefenderReaction::DodgeAttack, false, true, false).staggers);
+    for (const char* giant : {"npc_VWerewolf", "npc_VGargoyle", "npc_VManBat", "npc_VMingXiao"}) {
+        CAPTURE(giant);
+        CHECK(openbl::game::strikes_through_guards(giant));
+    }
+    for (const char* other : {"npc_VVampire", "npc_VHumanCombatant", "npc_VSheriff", "npc_VBach", "npc_VZombie"}) {
+        CAPTURE(other);
+        CHECK_FALSE(openbl::game::strikes_through_guards(other));
+    }
+}

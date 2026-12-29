@@ -7,6 +7,7 @@
 
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/mdl.hpp"
+#include "openbl/sim/damage.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 
 #include <array>
@@ -61,6 +62,35 @@ bool blow_throws(const std::array<std::vector<std::string>, 4>& reactions);
 // (0x10344c80), which it does for the player alone.
 std::string stagger_for(std::string_view activity);
 std::array<std::vector<std::string>, 4> staggers(std::array<std::vector<std::string>, 4> reactions);
+
+// The player's guard, OpenBL's part of it (docs/scripting/melee.md#a-guard-worth-raising).
+class Guard {
+public:
+    // Each update: whether the key is down, on the player's clock.
+    void update(bool down, float time);
+    // Whether it was raised just before now: within kTimed seconds, the key
+    // having been up for kRest before (one hammered on is never on time).
+    bool timed(float time) const { return raised_ && time - *raised_ <= kTimed; }
+
+    static constexpr float kTimed = 0.25f, kRest = 0.5f;
+    static constexpr float kSoftened = 0.5f; // The damage of a blow that gets through it.
+    static constexpr float kOpen = 1.5f;     // How long an attacker thrown off by it cannot dodge or block.
+
+private:
+    bool down_ = false;
+    float let_go_ = -kRest;
+    std::optional<float> raised_;
+};
+// What a guard facing a blow makes of it, the dice having said `reaction`.
+// `giant`: the attacker's blows no guard stops. `firm`: it does not stagger.
+struct GuardedBlow {
+    bool avoided = false;  // It does nothing.
+    bool staggers = false; // And the attacker is thrown off.
+    sim::DefenderReaction reaction = sim::DefenderReaction::Hit;
+};
+GuardedBlow guard_blow(sim::DefenderReaction reaction, bool timed, bool giant, bool firm);
+// Those whose blows a guard only softens: far bigger than the player.
+bool strikes_through_guards(std::string_view classname);
 
 struct MeleeAttack {
     std::string label;

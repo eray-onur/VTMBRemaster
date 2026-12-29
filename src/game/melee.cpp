@@ -3,6 +3,10 @@
 #include "openbl/anim/animation.hpp"
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/keyvalues.hpp"
+#include "openbl/sim/ming_xiao.hpp"
+#include "openbl/sim/npc.hpp"
+#include "openbl/sim/sheriff.hpp"
+#include "openbl/sim/world.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -499,6 +503,35 @@ std::string stagger_for(std::string_view activity) {
     constexpr std::string_view kThrow = "ACT_KNOCKBACK_FLYING_INTO";
     return activity.starts_with(kThrow) ? "ACT_KNOCKBACK_NORMAL_HIGH" + std::string(activity.substr(kThrow.size()))
                                         : std::string(activity);
+}
+
+void Guard::update(bool down, float time) {
+    if (down && !down_) {
+        raised_.reset();
+        if (time - let_go_ >= kRest) {
+            raised_ = time;
+        }
+    } else if (!down && down_) {
+        let_go_ = time;
+    }
+    down_ = down;
+}
+
+GuardedBlow guard_blow(sim::DefenderReaction reaction, bool timed, bool giant, bool firm) {
+    if (giant) {
+        return {};
+    }
+    if (timed) {
+        return {true, !firm, sim::DefenderReaction::Block};
+    }
+    return {sim::avoids(reaction), false, reaction};
+}
+
+bool strikes_through_guards(std::string_view classname) {
+    return sim::werewolf_class(classname) || sim::gargoyle_class(classname) || sim::hengeyokai_class(classname) ||
+           sim::manbat_class(classname) || sim::andrei_blood_class(classname) ||
+           sim::tzimisce_creation_class(classname) || sim::tzimisce_headclaw_class(classname) ||
+           sim::ming_xiao_class(classname) || sim::ming_xiao_tentacle_class(classname);
 }
 
 std::array<std::vector<std::string>, 4> staggers(std::array<std::vector<std::string>, 4> reactions) {

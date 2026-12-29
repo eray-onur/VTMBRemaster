@@ -14,6 +14,7 @@
 
 #include "openbl/sim/character.hpp"
 
+#include <array>
 #include <random>
 #include <string>
 
@@ -179,8 +180,40 @@ struct MeleeRoll {
     // What decides the blow: the attack less the defence and the soak.
     int margin() const { return attack - defense - soak; }
 };
+// `guard`: dice more for the defence, a raised guard's (OpenBL's:
+// guard_dice; docs/scripting/melee.md#a-guard-worth-raising).
 MeleeRoll roll_melee(const Character& attacker, const Character& defender, const MeleeWeapon& weapon,
-                     std::mt19937& rng);
+                     std::mt19937& rng, int guard = 0);
+
+// What a raised guard adds to the defence's dice: the Dexterity, as the
+// loading tip says and nothing in the original does.
+int guard_dice(const Character& defender);
+
+// The moves an NPC has seen of the player's (docs/scripting/melee.md#the-same-move-again):
+// one that comes again soon meets a better defence. The original's five
+// (the NPC's +0x6028, set empty by 0x1028b160).
+class MoveMemory {
+public:
+    // The points the defence gains against `move` (0x1028b300): how much
+    // more often it was seen than the least seen of the five, at most
+    // kMost; none for one not among them or last seen kFor seconds or more ago.
+    int bonus(std::string_view move, double now) const;
+    // It is seen now (0x1028b190): once more, or in the place of the one
+    // seen longest ago, as often as the least seen.
+    void note(std::string_view move, double now);
+
+    static constexpr int kMost = 10;     // defense_bonus_cap.
+    static constexpr double kFor = 3.0; // defense_bonus_max_time.
+
+private:
+    struct Seen {
+        std::string move;
+        int times = 0;
+        double at = 0;
+    };
+    int least() const;
+    std::array<Seen, 5> seen_;
+};
 
 // How a blow turns out for each side, by its margin and rules.txt's
 // Melee_Reactions.

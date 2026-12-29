@@ -324,14 +324,53 @@ int melee_attack_value(const Character& attacker, const MeleeWeapon& weapon) {
 }
 
 MeleeRoll roll_melee(const Character& attacker, const Character& defender, const MeleeWeapon& weapon,
-                     std::mt19937& rng) {
+                     std::mt19937& rng, int guard) {
     MeleeRoll r;
     r.attack = melee_attack_value(attacker, weapon);
-    const int defense = defender.trait("Defensive_Maneuvers").value_or(0);
+    const int defense = defender.trait("Defensive_Maneuvers").value_or(0) + guard;
     r.defense = roll_dice(defense, defense_difficulty(defender), rng).net();
     const int soak = defender.trait(soak_feat(weapon.damage.kind, weapon.damage.bits, defender.kindred)).value_or(0);
     r.soak = roll_dice(soak, soak_difficulty(defender), rng).net();
     return r;
+}
+
+int guard_dice(const Character& defender) {
+    return std::max(defender.trait("Dexterity").value_or(0), 0);
+}
+
+int MoveMemory::least() const {
+    int least = seen_[0].times;
+    for (const Seen& s : seen_) {
+        least = std::min(least, s.times);
+    }
+    return least;
+}
+
+int MoveMemory::bonus(std::string_view move, double now) const {
+    for (const Seen& s : seen_) {
+        if (!move.empty() && s.move == move) {
+            return now - s.at < kFor ? std::clamp(s.times - least(), 0, kMost) : 0;
+        }
+    }
+    return 0;
+}
+
+void MoveMemory::note(std::string_view move, double now) {
+    if (move.empty()) {
+        return;
+    }
+    Seen* oldest = &seen_[0];
+    for (Seen& s : seen_) {
+        if (s.move == move) {
+            ++s.times;
+            s.at = now;
+            return;
+        }
+        if (s.at < oldest->at) {
+            oldest = &s;
+        }
+    }
+    *oldest = {std::string(move), least(), now};
 }
 
 AttackerReaction attacker_reaction(const HealthRules& rules, int margin) {

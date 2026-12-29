@@ -864,3 +864,53 @@ TEST_CASE("Damage integration: HurtNow, a second's worth at once from an enabled
         CHECK(c.current("Health") <= struck);
     }
 }
+
+TEST_CASE("Damage: an NPC defends better against a move it has just seen, and forgets it") {
+    openbl::sim::MoveMemory m;
+    CHECK(m.bonus("jab", 10.0) == 0); // Never seen.
+    m.note("jab", 10.0);
+    CHECK(m.bonus("jab", 10.5) == 0); // Once, as often as the least seen (none).
+    m.note("jab", 10.5);
+    CHECK(m.bonus("jab", 11.0) == 1); // The third.
+    m.note("jab", 11.0);
+    CHECK(m.bonus("jab", 11.5) == 2);
+    CHECK(m.bonus("kick", 11.5) == 0);
+    CHECK(m.bonus("jab", 13.99) == 2);
+    CHECK(m.bonus("jab", 14.0) == 0); // Three seconds on.
+    m.note("jab", 20.0);
+    CHECK(m.bonus("jab", 20.5) == 3); // Not lost: once more is enough to bring it back.
+    for (int i = 0; i < 20; ++i) {
+        m.note("jab", 21.0);
+    }
+    CHECK(m.bonus("jab", 21.5) == 10); // At most.
+    // Five others put it out, the one seen longest ago going first.
+    for (const char* move : {"a", "b", "c", "d"}) {
+        m.note(move, 22.0);
+    }
+    CHECK(m.bonus("jab", 22.5) == 10);
+    m.note("e", 23.0);
+    CHECK(m.bonus("jab", 23.5) == 0);
+    CHECK(m.bonus("", 23.5) == 0);
+}
+
+TEST_CASE("Damage: a guard adds the defender's Dexterity to the defence's dice") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const openbl::vfs::GameFileSystem fs(*dir);
+    const auto rules = openbl::sim::Rules::load(fs);
+    const auto me = openbl::sim::Character::from_template(rules, "Player_Toreador", 1);
+    const int dexterity = openbl::sim::guard_dice(me);
+    CHECK(dexterity == me.trait("Dexterity").value_or(-1));
+    REQUIRE(dexterity > 0);
+    const openbl::sim::MeleeWeapon weapon{};
+    double plain = 0, guarded = 0;
+    std::mt19937 rng(3);
+    for (int i = 0; i < 4000; ++i) {
+        plain += openbl::sim::roll_melee(me, me, weapon, rng).defense;
+        guarded += openbl::sim::roll_melee(me, me, weapon, rng, dexterity).defense;
+    }
+    CHECK(guarded / 4000 > plain / 4000 + 0.3 * dexterity);
+}
