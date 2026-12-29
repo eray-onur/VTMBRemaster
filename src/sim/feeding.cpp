@@ -150,8 +150,9 @@ FeedAttempt attempt_feed(World& world, Player& player, EntityId victim, bool fig
     // the player not feeding already.
     // OpenBL's: one with a stake through its heart can be, "NoBiting" or not
     // (docs/scripting/melee.md#staking).
+    // *OpenBL's:* nor a dog: the embrace's animations are two people's.
     const auto* held = dynamic_cast<const Npc*>(world.entity(victim));
-    if (dead(*them) || them->current("BloodPool") <= 0 ||
+    if (dead(*them) || them->current("BloodPool") <= 0 || dog(*world.entity(victim)) ||
         (general_flag(theirs, "NoBiting") && !(held && held->staked())) || player.feeding() != kNoEntity ||
         player.vomiting()) {
         return FeedAttempt::NotFeedable;

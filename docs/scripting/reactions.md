@@ -82,7 +82,7 @@ OpenBL: `NpcCombat::struck` (a fight only with one it hates) and `NpcReactions::
 
 *OpenBL's:*
 - One that hates whoever struck it, or comes to by its `OnDamaged`, and has nothing to fight with runs and cowers, rather than taking cover.
-- Rats, dogs and other animals flee a blow. Their own rules (`0x1035fe80`, `0x103743c0`) were not read through.
+- Rats and other animals flee a blow. Their own rules (`0x1035fe80`) were not read through. The dog goes for whoever struck it ([animals.md](animals.md#the-dog)).
 - With no hidden node in reach it looks about where it stands. The original's schedule fails there; what follows was not read.
 - A follower its boss strikes does nothing; what the original's does was not read.
 - An armed NPC another NPC strikes fights back whatever it felt ([followers.md](followers.md#their-relationships)).

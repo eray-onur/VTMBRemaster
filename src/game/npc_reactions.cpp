@@ -27,13 +27,14 @@ bool own_fight(const sim::Entity& e) {
 
 // Those that flee any blow: the pedestrians (CNPC_VPedestrian's
 // SelectIdealState, 0x103a2e30, idle or alert: light, heavy or repeated
-// damage puts them in NPC_STATE_FLEEING), and, *OpenBL's*, the animals,
-// whose own rules (CNPC_VAnimal's 0x1035fe80, CNPC_VDog's 0x103743c0) are
-// read only so far as that they are others.
+// damage puts them in NPC_STATE_FLEEING), and, *OpenBL's*, the animals but
+// the dog, whose own rules (CNPC_VAnimal's 0x1035fe80) are read only so far
+// as that they are others.
 bool flees_blows(const sim::Entity& e) {
     const std::string_view c = e.classname();
     return formats::iequals(c, "npc_VPedestrian") || formats::iequals(c, "npc_VDialogPedestrian") ||
-           sim::scurrying_class(c) || formats::iequals(c, "npc_VAnimal") || formats::iequals(c, "npc_VDog");
+           sim::scurrying_class(c) || formats::iequals(c, "npc_VAnimal") ||
+           (sim::dog_class(c) && !sim::dog(e));
 }
 
 constexpr float kDegrees = 57.29577951308232f;
@@ -286,6 +287,17 @@ void NpcReactions::struck(sim::World& world, NpcActions& actions, NpcCombat& com
     }
     const auto it = npcs_.find(id);
     const State was = it == npcs_.end() ? State::None : it->second.state;
+    if (sim::dog(*e) && was != State::Fleeing && was != State::Cowering &&
+        sim::player_disposition(*e) != sim::Disposition::Fear) {
+        // The dog goes for whoever hurt it (CNPC_VDog::OnTakeDamage,
+        // 0x103601a0, and 0x10374d80: the player; *OpenBL's:* others too).
+        if (was != State::None) {
+            begin(world, actions, id, npcs_[id], State::None, time);
+        }
+        combat.provoke(world, id, by);
+        log_.push_back(name_of(*e) + " attacks (struck)");
+        return;
+    }
     if (flees_blows(*e) || combat.hates(world, id, by) || was == State::Fleeing || was == State::Cowering) {
         frighten(world, actions, id, time);
         return;

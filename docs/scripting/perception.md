@@ -143,6 +143,5 @@ The gameplay footage (`docs/gameplay_footages/obfuscate.mp4`, not in the reposit
 
 *Not built:*
 - The rest of the NPC's notice test above.
-- The stealth-kill bonuses (`Obf_StealthAtk_Bonus_Percent3`..`5`: 150, 200, 300%): loaded by the original, no reader found.
 
 Code: `Perception::update_cover`, `sees_through`, `hears` in `src/sim/perception.cpp`; the start in `activate_discipline` (`src/sim/disciplines.cpp`). Tests: "Perception integration: an NPC sees the player in front, hears it behind; Obfuscate hides it" and "... Obfuscate 1 breaks as the player walks, and the HUD says why" in `tests/test_perception.cpp`.

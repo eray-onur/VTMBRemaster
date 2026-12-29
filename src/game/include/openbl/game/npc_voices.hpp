@@ -77,6 +77,8 @@ private:
     void say(sim::World& world, sim::EntityId id, std::string_view name, int soundlevel = sim::kVoiceSoundLevel);
 
     std::map<sim::EntityId, Npc> npcs_;
+    static constexpr float kGiveUpApart = 5.0f; // OpenBL's: seconds between two Target_GiveUps.
+    float next_give_up_ = 0;
     std::vector<std::string> log_;
 };
 

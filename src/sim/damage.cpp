@@ -327,12 +327,15 @@ MeleeRoll roll_melee(const Character& attacker, const Character& defender, const
                      std::mt19937& rng, int guard) {
     MeleeRoll r;
     r.attack = melee_attack_value(attacker, weapon);
+    r.sure = potence_points(attacker);
     const int defense = defender.trait("Defensive_Maneuvers").value_or(0) + guard;
     r.defense = roll_dice(defense, defense_difficulty(defender), rng).net();
     const int soak = defender.trait(soak_feat(weapon.damage.kind, weapon.damage.bits, defender.kindred)).value_or(0);
     r.soak = roll_dice(soak, soak_difficulty(defender), rng).net();
     return r;
 }
+
+int potence_points(const Character& attacker) { return std::max(attacker.current("Active_Potence"), 0); }
 
 int guard_dice(const Character& defender) {
     return std::max(defender.trait("Dexterity").value_or(0), 0);
@@ -399,6 +402,10 @@ bool avoids(DefenderReaction reaction) {
     return reaction != DefenderReaction::Hit;
 }
 
+bool blocks(DefenderReaction reaction) {
+    return reaction == DefenderReaction::Block || reaction == DefenderReaction::BlockStagger;
+}
+
 int special_damage(const Character& carrier, std::string_view attacker) {
     int percent = 0;
     for (const auto& [name, count] : carrier.items) {
@@ -418,11 +425,21 @@ float melee_damage(const Character& defender, const MeleeRoll& roll, const DiceD
         soak += static_cast<float>(roll.soak);
     }
     soak = std::min(soak, hits);
+    // (Potence's Strength is in the attack already, so its points are
+    // counted once: past the soak, not on top.)
     float points = hits - soak;
     if (special > 0) {
         points = static_cast<float>(static_cast<int>(points) * special / 100); // (0x1022fcf9: whole points.)
     }
-    return points * damage_filter(defender, damage.kind, damage.bits);
+    return std::max(points * damage_filter(defender, damage.kind, damage.bits),
+                    blocked_damage(defender, roll, damage, special) * scale);
+}
+
+float blocked_damage(const Character& defender, const MeleeRoll& roll, const DiceDamage& damage, int special) {
+    const int points = special > 0 ? roll.sure * special / 100 : roll.sure;
+    // (To the nearest point: what is taken is cut to whole ones, and a filter
+    // of 0.95 would make nothing of the first level's.)
+    return std::round(static_cast<float>(points) * damage_filter(defender, damage.kind, damage.bits));
 }
 
 RangedHit ranged_damage(const Character& attacker, const Character& victim, const MeleeWeapon& gun, float multiplier,

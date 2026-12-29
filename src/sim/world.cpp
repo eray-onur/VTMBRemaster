@@ -4339,6 +4339,17 @@ bool scurrying_class(std::string_view classname) {
     return formats::iequals(classname, "npc_VRat") || formats::iequals(classname, "npc_VScurrying");
 }
 
+bool dog_class(std::string_view classname) { return formats::iequals(classname, "npc_VDog"); }
+
+bool dog(const Entity& e) {
+    static constexpr std::string_view kDog = "dog";
+    const std::string_view model = e.value("model");
+    return dog_class(e.classname()) &&
+           std::search(model.begin(), model.end(), kDog.begin(), kDog.end(), [](char a, char b) {
+               return std::tolower(static_cast<unsigned char>(a)) == b;
+           }) != model.end();
+}
+
 NpcHull npc_hull(const Entity& e) {
     // (The class first: the key is looked for only on the two that shrink.)
     const bool wolf = werewolf_class(e.classname());

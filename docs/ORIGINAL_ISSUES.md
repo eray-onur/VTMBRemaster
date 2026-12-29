@@ -161,8 +161,8 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Animals | The startle: its flag `DO_STARTLED` is never set | [animals.md](scripting/animals.md#dead-or-unfinished-in-the-original) |
 | Animals | `SCHED_VANIMAL_FLEE`, `_LOITER`, `_INTERACT`, `_WAIT_AT_CROSSWALK`: never chosen | 〃 |
 | Rats | `TASK_VSCURRYING_MARK_EVADE_FAIL` marks nothing | 〃 |
-| Animals | `friendship_level`, `warn_range`, `conflict_range`, "player attacked me": unused by rats (meant for the dog) | 〃 |
-| Dog | `npc_VDog` is in no map | 〃 |
+| Animals | `friendship_level`, `warn_range`, `conflict_range`, "player attacked me": unused by rats (they are the dog's) | 〃 |
+| Dog | `npc_VDog` is in no map; its bite needs a weapon, which the kit its template names has commented out, so it could hurt nobody. Built, and it bites | [animals.md](scripting/animals.md#the-dog) |
 | Werewolf | `HINT_WEREWOLF_WINDOW_LEAP` is wired but rejected by `FValidateHintType`; rock, patio and slow-right squeeze moves unused | [werewolf.md](scripting/werewolf.md) |
 | Werewolf | Zone bits 0x8 and 0x10 (zone types 4 and 5): written, read by nothing, used by no zone | 〃 |
 | Werewolf | The "player is Malkavian" flag: computed, never read | 〃 |

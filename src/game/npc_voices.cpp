@@ -34,6 +34,7 @@ std::string name_of(const sim::Entity& e) {
 void NpcVoices::reset() {
     npcs_.clear();
     log_.clear();
+    next_give_up_ = 0;
 }
 
 float NpcVoices::think_interval(float distance, bool in_pvs, bool in_sight, float spread) {
@@ -130,8 +131,14 @@ void NpcVoices::update(sim::World& world, float time, std::mt19937& rng, const S
             break;
         case NpcCombat::Cue::Lost:
             // Its enemy forgotten: Target_Lost one time in four (0x102944c9).
+            // *OpenBL's:* else Target_GiveUp, whose slot (0x10294dc0)
+            // nothing calls in the original; one voice for a group that
+            // gives up together (docs/scripting/voices.md#barks).
             if (roll(25, 100)) {
                 say(world, id, "target_lost");
+            } else if (time >= next_give_up_) {
+                say(world, id, "target_giveup");
+                next_give_up_ = time + kGiveUpApart;
             }
             break;
         case NpcCombat::Cue::Reacquired:

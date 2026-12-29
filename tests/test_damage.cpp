@@ -914,3 +914,45 @@ TEST_CASE("Damage: a guard adds the defender's Dexterity to the defence's dice")
     }
     CHECK(guarded / 4000 > plain / 4000 + 0.3 * dexterity);
 }
+
+TEST_CASE("Damage: Potence's points come through a guard and a soak, once") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const openbl::vfs::GameFileSystem fs(*dir);
+    const auto rules = openbl::sim::Rules::load(fs);
+    auto me = openbl::sim::Character::from_template(rules, "Player_Brujah", 1);
+    auto them = openbl::sim::Character::from_template(rules, "NPCGeneric", 1);
+    them.damage_filter = {1, 1, 1, 1};
+    them.set("Automatic_Soak_Successes", 0);
+    CHECK(openbl::sim::potence_points(me) == 0);
+    const openbl::sim::DiceDamage fist{openbl::sim::DamageKind::Bashing, 2, 0};
+    MeleeRoll roll;
+    roll.attack = 12;
+    roll.defense = 4;
+    roll.soak = 5; // 3 past them, all soaked again.
+    CHECK(openbl::sim::melee_damage(them, roll, fist) == 0.0f);
+    CHECK(openbl::sim::blocked_damage(them, roll, fist) == 0.0f);
+    roll.sure = 3;
+    CHECK(openbl::sim::melee_damage(them, roll, fist) == 3.0f);
+    CHECK(openbl::sim::blocked_damage(them, roll, fist) == 3.0f);
+    roll.soak = 0; // 8 past the defence: its Strength is among them already.
+    CHECK(openbl::sim::melee_damage(them, roll, fist) == 8.0f);
+    them.damage_filter = {0.5f, 0.5f, 0.5f, 0.5f}; // What it is made of still counts.
+    roll.soak = 5;
+    CHECK(openbl::sim::melee_damage(them, roll, fist) == 2.0f);
+    them.damage_filter = {0.95f, 0.95f, 0.95f, 0.95f};
+    roll.sure = 1;
+    CHECK(openbl::sim::blocked_damage(them, roll, fist) == 1.0f);
+    them.damage_filter = {0.05f, 0.05f, 0.05f, 0.05f};
+    CHECK(openbl::sim::blocked_damage(them, roll, fist) == 0.0f);
+    CHECK(openbl::sim::blocks(DefenderReaction::Block));
+    CHECK(openbl::sim::blocks(DefenderReaction::BlockStagger));
+    CHECK_FALSE(openbl::sim::blocks(DefenderReaction::Dodge));
+    // The level in force is what counts.
+    openbl::sim::set_scripted_discipline(me, "potence", 4);
+    std::mt19937 rng(1);
+    CHECK(openbl::sim::roll_melee(me, them, openbl::sim::MeleeWeapon{}, rng).sure == 4);
+}

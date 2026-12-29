@@ -798,7 +798,7 @@ void NpcCombat::brawl_act(sim::World& world, NpcActions& actions, const Foe& pla
         const formats::Vec3 at = e.position(), target = player.feet();
         const float off = std::remainder(std::atan2(target[1] - at[1], target[0] - at[0]) * kDegrees - e.yaw(), 360.0f);
         if (std::abs(off) < 90.0f && std::hypot(target[0] - at[0], target[1] - at[1]) > kTouching) {
-            if (sim::gargoyle_class(e.classname())) {
+            if (sim::gargoyle_class(e.classname()) || sim::dog(e)) {
                 // The Gargoyle's model has no combat move: he walks up
                 // (*OpenBL's:* the original's schedule would fail).
                 const std::string name = loop_first(world, actions, id, time, {"ACT_WALK"});
@@ -1020,6 +1020,9 @@ bool NpcCombat::warn_dodge(sim::World& world, NpcActions& actions, sim::EntityId
     if (sim::gargoyle_class(e->classname())) {
         return true; // COND_SHOULD_DODGE is cleared as it comes (0x10378df0).
     }
+    if (sim::dog(*e)) {
+        return true; // A dog neither dodges nor blocks (CNPC_VDog's vt+0x5b8 does nothing).
+    }
     Fighter& f = it->second;
     Brain& b = f.brain;
     // The notice (0x1029fa50): COND_BEING_ATTACKED; able to dodge (vt+0x514,
@@ -1046,6 +1049,9 @@ bool NpcCombat::warn_block(sim::World& world, sim::EntityId id, const formats::V
     }
     if (sim::gargoyle_class(world.entity(id)->classname())) {
         return true; // COND_SHOULD_BLOCK too.
+    }
+    if (sim::dog(*world.entity(id))) {
+        return true;
     }
     Brain& b = it->second.brain;
     // The notice (0x1029fa50): able to block (vt+0x510, the troika's

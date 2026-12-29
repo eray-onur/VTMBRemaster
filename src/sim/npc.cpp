@@ -119,6 +119,16 @@ Npc::Npc(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
             set_value("additionalequipment", "item_w_gargoyle_fist");
         }
     }
+    if (dog(*this)) {
+        // *OpenBL's:* something to bite with. The dog's template asks for
+        // the starting kit "Civilian", in which the fists are commented out
+        // ("only giving this on-demand"), and its bite (0x10374f40) needs an
+        // active weapon: the original's never hurts anyone.
+        const std::string_view held = value("additionalequipment");
+        if (held.empty() || held == "0" || formats::iequals(held, "item_w_unarmed")) {
+            set_value("additionalequipment", "item_w_fists");
+        }
+    }
     if (ming_xiao_class(classname())) {
         ming_.emplace();
     }

@@ -64,6 +64,7 @@
 #include "openbl/game/npc_places.hpp"
 #include "openbl/game/followers.hpp"
 #include "openbl/game/ghoul_crouchers.hpp"
+#include "openbl/game/dogs.hpp"
 #include "openbl/game/gargoyle.hpp"
 #include "openbl/game/hengeyokai.hpp"
 #include "openbl/game/ming_xiao.hpp"
@@ -1664,6 +1665,7 @@ public:
         npc_reactions_.reset(npc_combat_.graph());
         patrols_.reset(npc_combat_.graph());
         rats_.reset(session.map());
+        dogs_.reset();
         werewolf_.reset(session.map());
         tzimisce_.reset(session.map());
         tzimisce_headclaw_.reset(session.map());
@@ -1776,6 +1778,7 @@ public:
             return chang_.busy(id) || bach_.busy(id) || andrei_.busy(id) || andrei_blood_.busy(id) || hengeyokai_.busy(id) ||
                    sheriff_.busy(id) || manbat_.busy(id) || gargoyle_.busy(id) ||
                    still_speaking_ == id ||
+                   dogs_.driving(id) || // (The snarl a dog's fight may begin with.)
                    discipline_victims_.held(id) || stealth_kill_.victim() == id || feed_animation_.victim() == id ||
                    (p && p->feeding() == id) || npc_fires_.burning(id) ||
                    (npc && npc->transform_start() >= 0) || crouchers_.driving(id);
@@ -1806,7 +1809,7 @@ public:
                    stealth_kill_.victim() == id || discipline_victims_.held(id) ||
                    discipline_victims_.possessed(id) || scripted_.possessed(id) || choreo_.held(id) ||
                    andrei_blood_.busy(id) || crouchers_.driving(id) || npc_fires_.burning(id) ||
-                   gargoyle_.busy(id) ||
+                   gargoyle_.busy(id) || dogs_.driving(id) ||
                    sheriff_.busy(id) || sheriff_.engaged(id); // (His enemy is the player from StartAttacking on.)
         });
         // NPCs fighting, talking, fed on, being killed or held by a power do
@@ -7671,10 +7674,16 @@ private:
         const auto& reactions = strike.hit ? &strike.hit->reactions : nullptr;
         // GetRawAttackValue: the weapon feat's value, which throws harder.
         const float raw_attack = static_cast<float>(me->trait(melee_weapon_.feat).value_or(0));
+        // (Nor a dog, whose class and model have neither.)
+        const bool dog = sim::dog(*e);
         const bool blocks = ming       ? ming_xiao_.blocks(*simulation_, id, player.feet())
                             : tentacle ? simulation_->can_block(id, player.feet())
-                                       : !zombie && !headclaw && simulation_->can_block(id, player.feet());
-        if (blocks && sim::avoids(reaction) && !discipline_victims_.doomed(id) && !discipline_victims_.staked(id) &&
+                                       : !zombie && !headclaw && !dog && simulation_->can_block(id, player.feet());
+        // Blocked, Potence's points come through all the same; if they are
+        // its death, the blow lands (OpenBL's: docs/scripting/disciplines.md#potence).
+        const float through = sim::blocks(reaction) ? sim::blocked_damage(*victim, roll, melee_weapon_.damage) : 0.0f;
+        const bool fatal = through >= 1.0f && static_cast<int>(through) >= sim::hit_points(*victim);
+        if (blocks && sim::avoids(reaction) && !fatal && !discipline_victims_.doomed(id) && !discipline_victims_.staked(id) &&
             !open_to_blows(id)) {
             // The NPC dodges or blocks with the weapon it holds; blocked, the
             // attacker recoils.
@@ -7700,8 +7709,14 @@ private:
                     std::cout << "; recoiling (" << r->label << ")";
                 }
             }
+            if (through > 0.0f) {
+                simulation_->hurt_npc(id, through, melee_weapon_.damage.bits, player.id(), {true, true, 0, blow_hit.point});
+                potence_blow(player, id, at, sim::potence_hit(*me, through, false));
+                std::cout << "; Potence through the block: " << static_cast<int>(through) << " damage, "
+                          << sim::hit_points(*victim) << " left";
+            }
             std::cout << "\n";
-            show_impact(blow_hit, wielded_, sim::ImpactOutcome::Soak);
+            show_impact(blow_hit, wielded_, through > 0.0f ? sim::ImpactOutcome::Norm : sim::ImpactOutcome::Soak);
             npc_combat_.count_blow(id); // Dodged and blocked count too.
             return;
         }
@@ -10257,7 +10272,9 @@ private:
             discipline_victims_.let_go(*simulation_, npc_combat_, id);
         }
         for (const sim::World::NamedSchedule& s : simulation_->take_schedules()) {
-            if (npc_reactions_.schedule(*simulation_, npc_actions_, npc_combat_, s.npc, s.schedule, fight_clock_,
+            if (dogs_.schedule(*simulation_, npc_actions_, npc_combat_, s.npc, s.schedule, fight_clock_, melee_rng_)) {
+                discipline_victims_.replaced(s.npc);
+            } else if (npc_reactions_.schedule(*simulation_, npc_actions_, npc_combat_, s.npc, s.schedule, fight_clock_,
                                         melee_rng_)) {
                 discipline_victims_.replaced(s.npc);
             } else if (!discipline_victims_.schedule(*simulation_, npc_actions_, npc_combat_, s.npc, s.schedule,
@@ -13999,6 +14016,29 @@ private:
                 std::cout << "rat: " << line << "\n";
             }
             lap("npcs: rats");
+            // The dogs (docs/scripting/animals.md#the-dog).
+            for (const game::NpcBlow& blow : dogs_.update(
+                     *simulation_, npc_actions_, npc_combat_, *player, time, dt, melee_rng_,
+                     {[this](sim::EntityId id) {
+                          const auto s = npc_reactions_.state(id); // (Looking into a noise gives way to a snarl.)
+                          return zombie_taken(id) || s == game::NpcReactions::State::Fleeing ||
+                                 s == game::NpcReactions::State::Cowering;
+                      },
+                      [this](sim::EntityId id) { return owner(id) == game::NpcOwner::Idle; },
+                      [this](sim::EntityId id) {
+                          npc_combat_.forget(id);
+                          npc_reactions_.frighten(*simulation_, npc_actions_, id, fight_clock_);
+                      }})) {
+                if (blow.victim != sim::kNoEntity) {
+                    resolve_blow_on_npc(blow);
+                } else {
+                    resolve_npc_blow(*player, blow);
+                }
+            }
+            for (const std::string& line : dogs_.take_log()) {
+                std::cout << "dog: " << line << "\n";
+            }
+            lap("npcs: dogs");
             // The werewolf (docs/scripting/werewolf.md).
             for (const game::NpcBlow& blow : werewolf_.update(*simulation_, npc_actions_, *player, time, dt, melee_rng_,
                                                               [this](sim::EntityId id) { return zombie_taken(id); })) {
@@ -14506,7 +14546,7 @@ private:
             // (What an NPC plays at its interesting place is no reaction.)
             f.visiting = places_.driving(id);
             // (A knockback or a throw is one, wherever it stands.)
-            f.reacting = npc_reactions_.handling(id) || rats_.driving(id) || (npc_actions_.reacting(id) && !f.visiting) ||
+            f.reacting = npc_reactions_.handling(id) || rats_.driving(id) || dogs_.driving(id) || (npc_actions_.reacting(id) && !f.visiting) ||
                          npc_actions_.knocked(id) || comfort_.comforting(id);
             f.patrolling = patrols_.driving(id);
             f.following = followers_.driving(id);
@@ -14668,6 +14708,7 @@ private:
     game::Gargoyle gargoyle_{gfs_};
     game::MingXiaoTentacle ming_tentacles_{gfs_}; // Her severed tentacles and grubs.
     game::Rats rats_{gfs_};
+    game::Dogs dogs_{gfs_};
     game::Werewolf werewolf_{gfs_};
     game::Tzimisce tzimisce_{gfs_};
     game::TzimisceHeadClaw tzimisce_headclaw_{gfs_};
@@ -15004,7 +15045,9 @@ private:
         const std::array<std::vector<std::string>, 4>* reactions = blow.hit ? &blow.hit->reactions : nullptr;
         if (blow.attack && !zombie) {
             const sim::DefenderReaction reaction = sim::defender_reaction(victim->rules().health, roll.margin());
-            if (sim::avoids(reaction) && simulation_->can_block(blow.victim, from) &&
+            const float through = sim::blocks(reaction) ? sim::blocked_damage(*victim, roll, weapon->damage) : 0.0f;
+            const bool fatal = through >= 1.0f && static_cast<int>(through) >= sim::hit_points(*victim);
+            if (sim::avoids(reaction) && !fatal && !sim::dog(*v) && simulation_->can_block(blow.victim, from) &&
                 !discipline_victims_.doomed(blow.victim)) {
                 const auto def = victim->rules().item_defs.find(std::string(v->value("additionalequipment")));
                 const std::string held = def != victim->rules().item_defs.end() ? def->second.anim_prefix : std::string();
@@ -15017,8 +15060,12 @@ private:
                     npc_combat_.recoil(*simulation_, npc_actions_, blow.attacker, fight_clock_);
                     std::cout << "; it recoils";
                 }
+                if (through > 0.0f) { // Potence's points, as the player's.
+                    simulation_->hurt_npc(blow.victim, through, weapon->damage.bits, blow.attacker, {true, true, 0, point});
+                    std::cout << "; Potence through the block: " << static_cast<int>(through) << " damage";
+                }
                 std::cout << "\n";
-                show_impact(hit, item, sim::ImpactOutcome::Soak);
+                show_impact(hit, item, through > 0.0f ? sim::ImpactOutcome::Norm : sim::ImpactOutcome::Soak);
                 npc_combat_.count_blow(blow.victim);
                 npc_combat_.provoke(*simulation_, blow.victim, blow.attacker);
                 return;
@@ -15445,15 +15492,27 @@ private:
                 npc_combat_.recoil(*simulation_, npc_actions_, blow.attacker, fight_clock_);
                 std::cout << "; it recoils";
             }
+            // Blocked, even in time, an attacker's Potence comes through (OpenBL's).
+            const float through =
+                sim::blocks(guard.reaction)
+                    ? sim::blocked_damage(*me, roll, weapon->damage, simulation_->special_damage(player.id(), blow.attacker))
+                    : 0.0f;
+            if (through > 0.0f) {
+                std::cout << "; Potence through the block: "
+                          << player.hurt(*simulation_, through, weapon->damage.bits, blow.attacker) << " damage, "
+                          << sim::hit_points(*me) << " left";
+            }
             std::cout << "\n";
-            show_impact(blow_hit, blow_item, sim::ImpactOutcome::Soak);
+            show_impact(blow_hit, blow_item, through > 0.0f ? sim::ImpactOutcome::Norm : sim::ImpactOutcome::Soak);
             return;
         }
         simulation_->flinch(player.id(), {at[0] - from[0], at[1] - from[1], at[2] - from[2]});
         const int special = simulation_->special_damage(player.id(), blow.attacker);
-        // One that gets through the guard does half.
+        // One that gets through the guard does half, but no less than what
+        // the attacker's Potence does through a block.
         const float points =
-            sim::melee_damage(*me, roll, weapon->damage, 1.0f, special) * (guarded ? game::Guard::kSoftened : 1.0f);
+            std::max(sim::melee_damage(*me, roll, weapon->damage, 1.0f, special) * (guarded ? game::Guard::kSoftened : 1.0f),
+                     sim::blocked_damage(*me, roll, weapon->damage, special));
         const int taken = player.hurt(*simulation_, points, weapon->damage.bits);
         if (guarded) {
             std::cout << ", through the guard";

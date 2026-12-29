@@ -13,6 +13,7 @@ add_executable(openbl_tests
     test_andrei.cpp
     test_andrei_blood.cpp
     test_gargoyle.cpp
+    test_dogs.cpp
     test_hengeyokai.cpp
     test_jobs.cpp
     test_load_progress.cpp

@@ -105,6 +105,11 @@ class Entity;
 NpcHull npc_hull(const Entity& e);
 // CNPC_VScurrying and the rats derived from it (docs/scripting/animals.md).
 bool scurrying_class(std::string_view classname);
+// npc_VDog (docs/scripting/animals.md#the-dog); and one that is a dog: the
+// Unofficial Patch gives the class a pack of rats' model too, which has none
+// of a dog's animations.
+bool dog_class(std::string_view classname);
+bool dog(const Entity& e);
 // npc_VWerewolf (docs/scripting/werewolf.md): its hull is WEREWOLF_HULL, hull
 // 12, 80 by 80 by 110 (0x102d5400).
 bool werewolf_class(std::string_view classname);

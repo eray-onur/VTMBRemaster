@@ -280,3 +280,39 @@ TEST_CASE("NPC voices: Idle_Agitated for the fighting and the suspicious; the al
     CHECK(agitated >= 1);
     CHECK(calm == 0);
 }
+
+TEST_CASE("NPC voices: giving up the hunt is said, by one of a group") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    const auto bums = w.find_by_name("haven_bum_male");
+    REQUIRE_FALSE(bums.empty());
+    const sim::EntityId bum = bums.front();
+    game::NpcVoices voices;
+    std::mt19937 rng(3);
+    game::NpcVoices::Senses senses;
+    senses.owner = [](sim::EntityId) { return game::NpcOwner::Fighting; };
+    int lost = 0, gave_up = 0, both = 0;
+    float t = 0;
+    for (int i = 0; i < 200; ++i) {
+        t += 10;
+        // Two at once: one voice says it at most.
+        voices.update(w, t, rng, senses, {{bum, game::NpcCombat::Cue::Lost}, {bum, game::NpcCombat::Cue::Lost}}, {});
+        int now = 0;
+        for (const std::string& line : voices.take_log()) {
+            lost += line.ends_with("target_lost");
+            now += line.ends_with("target_giveup");
+        }
+        gave_up += now;
+        both += now > 1;
+    }
+    CHECK(both == 0);
+    CHECK(lost > 60); // One time in four of 400.
+    CHECK(lost < 140);
+    CHECK(gave_up > 170); // But where both said the other.
+}

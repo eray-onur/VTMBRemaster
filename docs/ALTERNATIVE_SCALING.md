@@ -168,7 +168,7 @@ A feat is the sum of its stats (`feats.txt`):
 | Wits | Defence against every blow and, as a Kindred, every bullet; Hacking | Scales |
 | Charisma | Persuasion in dialogue (about 250 checks) | Gate |
 | Manipulation | Haggle in dialogue (about 40 checks, 11 conversations); shop prices are fixed | Gate (rare) |
-| Appearance | Seduction in dialogue (about 250 checks); seductive feeding. `rules.txt`'s `Appearance_Reaction` table (−25 to +25) is loaded, but *no reader was found* | Gate |
+| Appearance | Seduction in dialogue (about 250 checks); seductive feeding. `stats.txt`'s `Appearance_Reaction` table (−25 to +25) goes into an NPC's reaction to the player (`0x10227da0`: 50, the table, what the NPC's clan thinks of the player's by `clandoc000.txt`'s `Reactions`, and the traits' effects), which only a debug text that nothing calls asks for ([characters.md](scripting/characters.md)) | Gate |
 | Intelligence | Intimidate and Research in dialogue (about 125 checks); nothing else, Thaumaturgy included | Gate |
 | Brawl, Melee | Attack value of fists and claws, and of melee weapons | Scales |
 | Firearms | As Perception | Scales |
@@ -188,7 +188,7 @@ The self disciplines scale only by level: Auspex, Celerity, Fortitude, Obfuscate
 - **No attribute or ability changes any of them.**
 - **Several durations are flat at every level:** Celerity 14 s, Fortitude, Potence and Protean 25 s, and Presence's aura 16 s. Only items stretch them (the amber ×1.25, the Obfuscate ring ×1.4, the Blood Buff ×2).
 - **The Blood Buff works against investment.** It raises Strength, Dexterity and Stamina to at least 5, so it helps most the character who put fewest points there.
-- **Potence is only Strength.** The original's bump of a blow to at least its level of lethality goes into a damage value the blow's dice damage replaces ([disciplines.md](scripting/disciplines.md#potence)).
+- **Potence is only Strength** in the original (in OpenBL its points cannot be defended against, since 2026-12-29). The original's bump of a blow to at least its level of lethality goes into a damage value the blow's dice damage replaces ([disciplines.md](scripting/disciplines.md#potence)).
 
 ### Candidates
 
@@ -204,7 +204,7 @@ Features where a stat should count but does not, or counts only as pass or fail.
    - *Problem:* most of the sheet is pass or fail, at the same experience cost as Strength.
    - *Direction:* make them what drives candidates 1, 3, 5 and 6.
 3. **Presence's aura is set by its level alone:** its reach (150–700), the humans' penalties, mesmerize 10–25%.
-   - *Direction:* Charisma for the reach and the mesmerize chance; Appearance through the unused `Appearance_Reaction` table, once its intent is read.
+   - *Direction:* Charisma for the reach and the mesmerize chance; Appearance through the unused `Appearance_Reaction` table, which was meant for an NPC's reaction to the player (above).
 4. **Lockpicking and hacking are bare gates.**
    - *Problem:* above the difficulty, points only shorten a 2.5–4.75 s bar; below it, the lock never opens.
    - *Direction:* a dice chance near the difficulty (Dexterity or Wits + the skill), so a point short can still succeed sometimes and points over it buy speed and safety.
@@ -215,11 +215,11 @@ Features where a stat should count but does not, or counts only as pass or fail.
 7. **Stamina does not touch health.** Health is a flat 100; blade and aggravated soak and the heal rate ignore Stamina.
    - *Direction:* Stamina raises `Max_Health`, or speeds healing (aggravated healing above all).
 8. **Potence's damage that cannot be defended against is missing.** Its help text promises it; the original's code for it has no effect (above).
-   - *Direction:* Potence's level as hits added after defence and soak.
+   - *Built* on 2026-12-29: at least its level's points come through a soak or a block ([disciplines.md](scripting/disciplines.md#potence)).
 9. **Dexterity has no part in a fight, and the Jumping tables have no feat to read.** They were made for a Jumping feat built on the cut Athletics.
    - *Direction:* Dexterity (in Athletics' place) drives jump height and length through those tables (check the survey's reading of `SetupMove` first); also recoil and spread recovery, or attack rate.
-10. **Obfuscate's cover is all or nothing, and stealth kills always succeed.** `Obf_StealthAtk_Bonus_Percent3`–`5` (150, 200, 300%) are loaded and never read ([perception.md](scripting/perception.md)).
-    - *Direction:* use them as a sneak attack's damage bonus by Obfuscate level and Sneaking; let Sneaking widen what the cover tolerates.
+10. **Obfuscate's cover is all or nothing, and stealth kills always succeed.** The first melee blow out of the cover does 150, 200 or 300% at levels 3 to 5 (`Obf_StealthAtk_Bonus_Percent`, [perception.md](scripting/perception.md#obfuscate)); a shot gains nothing.
+    - *Direction:* let Sneaking count in that bonus too; let Sneaking widen what the cover tolerates.
 11. **Flat discipline durations** (Celerity, Fortitude, Potence, Protean, Presence).
     - *Direction:* the duration grows with the rating, or with a matching attribute (Stamina for Fortitude and Protean, Dexterity for Celerity, Charisma for Presence).
 

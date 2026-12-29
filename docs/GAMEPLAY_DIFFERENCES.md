@@ -44,6 +44,7 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 
 | What | In the original | In OpenBL | More |
 |---|---|---|---|
+| **Potence** (agreed) | Its help says that its extra damage cannot be defended against; it is Strength like any other | At least as many points as its level come through a block, the player's guard and a soak. A dodged blow misses. For the player and everybody else alike | [disciplines.md](scripting/disciplines.md#potence) |
 | Presence's trance | The step back that comes with it takes its place, so the trance is never seen (a slip) | The trance follows the step back | [disciplines.md](scripting/disciplines.md#knocked-back) |
 | Presence's penalty | An enemy that walks out of its reach keeps the penalty until the Presence ends (a slip) | It is gone at once | [disciplines.md](scripting/disciplines.md#presence) |
 | The blood a power costs | An item's discount could take it below nothing | Never below nothing | [disciplines.md](scripting/disciplines.md#effects) |
@@ -75,6 +76,8 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 
 | What | In the original | In OpenBL | More |
 |---|---|---|---|
+| Dogs | In no map; one that a mod adds snarls and attacks, but its bite does nothing | They bite. Nobody can feed on them or kill them by stealth | [animals.md](scripting/animals.md#the-dog) |
+| **Giving up a chase** (agreed) | 73 recorded lines that never play; one time in four the line for losing sight of somebody | The other three times, one of the group says it is giving up | [voices.md](scripting/voices.md#barks) |
 | Crowds on the pavements | Walkers are solid to each other and can stand held up | They step round each other, look for another way round, and slip through somebody who stands in the only one | [scripted_sequences.md](scripting/scripted_sequences.md#the-walk) |
 | A place somebody stands on | May be chosen all the same | Not chosen while there is another | [interesting_places.md](scripting/interesting_places.md#where-openbl-differs) |
 | Frightened with the way blocked | Not traced | Cowers where they are after a second and a half | [reactions.md](scripting/reactions.md#what-they-do) |

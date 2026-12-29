@@ -408,7 +408,8 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
         // The classes whose idle is CAI_BaseNPCTroika's (0x102af6eb), the
         // zombies (their own copies of the schedules, SCHED_VZOMBIE_...;
         // docs/scripting/zombies.md#the-gates) and the rats (theirs,
-        // SCHED_VSCURRYING_...; docs/scripting/animals.md#interesting-places).
+        // SCHED_VSCURRYING_...; docs/scripting/animals.md#interesting-places),
+        // and the dogs (theirs, SCHED_VDOG_...; docs/scripting/animals.md#the-dog).
         const bool zombie = e && sim::zombie_class(e->classname());
         const bool rat = e && sim::scurrying_class(e->classname());
         // (A patrol's stop, whatever its use_interesting.)
@@ -417,7 +418,7 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
         const sim::Character* alive = e ? world.character(id) : nullptr;
         const bool wants = e && !e->removed() && !(alive && sim::dead(*alive)) &&
                            (on_stop || (e->number("use_interesting") != 0 &&
-                                         (disposition_idle_class(e->classname()) || zombie || rat)));
+                                         (disposition_idle_class(e->classname()) || zombie || rat || sim::dog(*e))));
         // Whether a blow would be its death there, as it stands once this
         // update is done with it.
         struct ArmAfter {

@@ -210,6 +210,9 @@ std::string character_sound_folder(const World& world, EntityId npc) {
     if (files->is_directory("sound/character/" + group)) {
         return "character/" + group;
     }
+    if (dog(*e)) {
+        return {}; // *OpenBL's:* no man's cries for the dog: the game ships none of its own.
+    }
     return "character/" + own;
 }
 

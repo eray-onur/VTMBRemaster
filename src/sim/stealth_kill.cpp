@@ -111,8 +111,8 @@ StealthKillTarget find_stealth_victim(World& world, const Player& player, float 
     // the player (COND_SEE_PLAYER, COND_HEAR_PLAYER). An undisturbed ghoul
     // croucher's (0x1037bbc0) asks none of it: always.
     // Nor is the Gargoyle ever a grapple's partner, a stealth kill's or a
-    // feed's.
-    if (dead(*them) || e->hidden() || gargoyle_class(e->classname())) {
+    // feed's; nor, *OpenBL's*, a dog, whose model has none of its part.
+    if (dead(*them) || e->hidden() || gargoyle_class(e->classname()) || dog(*e)) {
         out.refusal = StealthKillRefusal::NotKillable;
         return out;
     }
