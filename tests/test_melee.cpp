@@ -2116,6 +2116,175 @@ TEST_CASE("Melee integration: an NPC with a gun shoots the player from where he 
     CHECK(reloads >= 1);
 }
 
+TEST_CASE("Melee integration: a friend in a gunman's way holds his fire, then sends him round for a clear shot") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    sim::Player& player = world.spawn_player();
+    world.advance(0.1);
+    const sim::EntityId gun = world.find_by_name("thug_3").at(0), mate = world.find_by_name("thug_2").at(0);
+    for (const sim::EntityId id : {gun, mate}) {
+        world.fire_input(id, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+    }
+    // An open place: 300 units clear to the player, and room to either side
+    // of the way for the longest of his moves.
+    formats::Vec3 at{};
+    std::optional<formats::Vec3> way;
+    for (const char* name : {"thug_3", "thug_2", "sabbat_redshirt_3"}) {
+        at = world.entity(world.find_by_name(name).at(0))->position();
+        for (int k = 0; k < 24 && !way; ++k) {
+            const float r = static_cast<float>(k) * 15.0f / 57.29578f;
+            const formats::Vec3 d{std::cos(r), std::sin(r), 0.0f}, up{at[0], at[1], at[2] + 2.0f};
+            const auto open = [&](float ahead, float side) {
+                const formats::Vec3 to{up[0] + d[0] * ahead - d[1] * side, up[1] + d[1] * ahead + d[0] * side, up[2]};
+                return world.trace(up, to, sim::kNpcHullMins, sim::kNpcHullMaxs, sim::contents::Solid, gun).fraction >= 1.0f &&
+                       world.trace(to, {to[0], to[1], to[2] - 30}, sim::kNpcHullMins, sim::kNpcHullMaxs,
+                                   sim::contents::Solid, gun).fraction < 1.0f;
+            };
+            if (open(300, 0) && open(105, 96) && open(105, -96) && open(85, 136) && open(85, -136) &&
+                player.teleport(world, {at[0] + d[0] * 300, at[1] + d[1] * 300, at[2]})) {
+                way = d;
+            }
+        }
+        if (way) {
+            break;
+        }
+    }
+    REQUIRE(way);
+    player.move(world, {}, 1.0f / 60.0f);
+    const float yaw = std::atan2((*way)[1], (*way)[0]) * 57.29578f;
+    const auto stand = [&](sim::EntityId id, float along) {
+        world.entity(id)->place(world, {at[0] + (*way)[0] * along, at[1] + (*way)[1] * along, at[2]}, yaw);
+    };
+    // No cover to go to: his fight in the open alone.
+    for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+        if (dynamic_cast<const sim::CoverHint*>(world.entity(id))) {
+            world.fire_input(id, "DisableHint", {}, sim::kNoEntity, sim::kNoEntity);
+        }
+    }
+
+    SUBCASE("he waits, moves round, and shoots once it is clear") {
+        game::NpcCombat combat(fs);
+        game::NpcActions actions(fs);
+        std::mt19937 rng(11);
+        REQUIRE(combat.armed(world, gun));
+        stand(gun, 0.0f);
+        stand(mate, 60.0f);
+        combat.provoke(world, gun);
+        float held = -1, moved = -1, shot = -1, travelled = 0;
+        for (int i = 1; i <= 60 * 40 && shot < 0; ++i) {
+            const float t = i / 60.0f;
+            stand(mate, 60.0f); // Pinned there, whatever he would do.
+            world.advance(1.0 / 60.0);
+            if (moved < 0) {
+                // The one in his way hides the player from his eyes as well,
+                // and he would run to see them: struck, he knows where they are.
+                combat.provoke(world, gun);
+            }
+            for (const game::NpcBlow& b : combat.update(world, actions, player, t, rng)) {
+                if (b.attacker == gun) {
+                    CHECK(b.victim != mate);
+                }
+            }
+            const bool fired = [&] {
+                const auto shooters = combat.take_shooters();
+                return std::find(shooters.begin(), shooters.end(), gun) != shooters.end();
+            }();
+            actions.update(world, t);
+            for (const std::string& line : combat.take_log()) {
+                if (line.starts_with("thug_3")) {
+                    MESSAGE(t << " s: " << line);
+                }
+            }
+            if (held < 0 && combat.holds_fire(gun, t)) {
+                held = t;
+            }
+            if (moved < 0 && combat.moves_for_shot(gun, t)) {
+                moved = t;
+            }
+            if (fired) {
+                CHECK_FALSE(combat.holds_fire(gun, t));
+                shot = t;
+            }
+            const formats::Vec3 p = world.entity(gun)->position();
+            travelled = std::max(travelled, std::hypot(p[0] - at[0], p[1] - at[1]));
+        }
+        MESSAGE("held from " << held << " s, moving from " << moved << " s, shot at " << shot << " s, " << travelled
+                             << " units off");
+        REQUIRE(held >= 0);
+        REQUIRE(moved >= 0);
+        CHECK(moved - held == doctest::Approx(2.5f).epsilon(0.1));
+        REQUIRE(shot >= 0);
+        // Clear for as long as a blocked look holds.
+        CHECK(shot >= moved + 1.0f);
+        CHECK(travelled > 10.0f);
+    }
+
+    SUBCASE("a shot stops at whoever it meets first, who makes no enemy of him") {
+        for (const float slow : {0.0f, 1.1f}) { // At once, and as a bullet in flight.
+            CAPTURE(slow);
+            game::NpcCombat combat(fs);
+            game::NpcActions actions(fs);
+            std::mt19937 rng(11);
+            REQUIRE(combat.armed(world, gun));
+            stand(gun, 0.0f);
+            stand(mate, 40.0f);
+            combat.provoke(world, gun);
+            combat.set_slow_bullets(slow);
+            std::vector<game::NpcBlow> blows;
+            for (int n = 0; n < 6; ++n) {
+                for (game::NpcBlow& b : combat.fire(world, actions, gun, 0.0f, rng)) {
+                    blows.push_back(std::move(b));
+                }
+            }
+            // (Only the bullets move: the world's clock stands.)
+            for (int i = 1; i <= 60 && !combat.bullets().empty(); ++i) {
+                stand(gun, 0.0f);
+                stand(mate, 40.0f);
+                for (game::NpcBlow& b : combat.update(world, actions, player, i / 60.0f, rng)) {
+                    if (b.shot && b.attacker == gun) {
+                        blows.push_back(std::move(b));
+                    }
+                }
+            }
+            CHECK(combat.bullets().empty());
+            int on_mate = 0;
+            for (const game::NpcBlow& b : blows) {
+                CHECK(b.victim == mate); // None on to the player behind him.
+                CHECK(b.stray);
+                ++on_mate;
+            }
+            CHECK(on_mate >= 5);
+            combat.struck(world, mate, gun);
+            CHECK(combat.foe(mate) != gun);
+            // Between his limbs, as the program's hitboxes may have it: on to
+            // the player, for whom it was meant.
+            combat.set_body_test([&](sim::EntityId id, const formats::Vec3&, const formats::Vec3&, float enters) {
+                return id == mate ? std::nullopt : std::optional(enters);
+            });
+            combat.set_slow_bullets(0.0f);
+            int on_player = 0;
+            for (int n = 0; n < 6; ++n) {
+                for (const game::NpcBlow& b : combat.fire(world, actions, gun, 2.0f, rng)) {
+                    CHECK(b.victim == sim::kNoEntity);
+                    CHECK_FALSE(b.stray);
+                    ++on_player;
+                }
+            }
+            CHECK(on_player >= 1);
+        }
+    }
+}
+
 TEST_CASE("Melee integration: a gunman whose shots to a fake reload are spent fakes one, his gun untouched") {
     const auto dir = test::game_dir();
     if (!dir) {

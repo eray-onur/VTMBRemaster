@@ -17,6 +17,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <map>
@@ -1094,6 +1095,82 @@ TEST_CASE("Auspex's focus: the insight amount eases as client.dll's GetInsightAm
     game::InsightFocus low;
     low.update(3u, game::insight_intensity(1), 2.0f);
     CHECK(low.amount() == doctest::Approx(0.16f));
+}
+
+TEST_CASE("Discipline targets integration: a Cone reaches those in front of the caster, within its MaxRadius") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    vfs::GameFileSystem gfs(*dir);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    sim::Character& me = *player.character();
+    const auto folk = w.find("pedestrian_male");
+    REQUIRE(folk.size() >= 2);
+    const sim::EntityId before = folk[0], behind = folk[1];
+    const auto by_internal = [&](std::string_view name) -> const formats::DisciplineTarget* {
+        for (const formats::DisciplineTarget& p : w.rules()->discipline_targets) {
+            if (formats::iequals(p.internal_name, name)) {
+                return &p;
+            }
+        }
+        return nullptr;
+    };
+    sim::DisciplineHits hits;
+    std::mt19937 rng{5};
+    const auto reached = [&](sim::EntityId id) {
+        return hits.on(id) != nullptr || std::any_of(hits.flights().begin(), hits.flights().end(),
+                                                     [&](const sim::DisciplineFlight& f) { return f.target == id; });
+    };
+    // Looking along x, pitched `pitch` down.
+    const auto look = [&](float pitch) {
+        sim::UserCommand c;
+        c.yaw = 0.0f;
+        c.pitch = pitch;
+        player.move(w, c, 1.0f / 60.0f);
+    };
+    look(0.0f);
+    const formats::Vec3 at = player.feet();
+    const auto stand = [&](sim::EntityId id, float x, float y, float z = 0.0f) {
+        w.entity(id)->place(w, {at[0] + x, at[1] + y, at[2] + z}, 180.0f);
+    };
+    for (const char* name : {"Thaumaturgy_Blood_Salvo", "Animalism_Pestilence"}) {
+        CAPTURE(name);
+        const formats::DisciplineTarget* cone = by_internal(name);
+        REQUIRE(cone);
+        REQUIRE(formats::iequals(cone->affects, "Cone"));
+        const float radius = static_cast<float>(std::atof(std::string(formats::vdata_field(cone->aoe, "MaxRadius")).c_str()));
+        REQUIRE(radius >= 500.0f);
+        const auto cast = [&](sim::EntityId aimed) {
+            hits = {}; // A manager of its own: none of the last cast's hits, no recovery.
+            me.set("BloodPool", 10);
+            REQUIRE(hits.use(w, player, *cone, aimed, rng) == sim::UseOutcome::Used);
+        };
+        // One in front, one behind: the first alone. (Far to the side but
+        // ahead is still in it.)
+        stand(before, 40.0f, 200.0f);
+        stand(behind, -100.0f, 0.0f);
+        cast(sim::kNoEntity);
+        CHECK(reached(before));
+        CHECK_FALSE(reached(behind));
+        // Beyond the MaxRadius: not reached, though aimed at.
+        stand(before, radius + 40.0f, 0.0f);
+        cast(before);
+        CHECK_FALSE(reached(before));
+        // The way the eyes look counts up and down too: looking straight up,
+        // one on the ground before them is not in it, and one over them is.
+        look(-85.0f);
+        stand(before, 60.0f, 0.0f);
+        stand(behind, 60.0f, 0.0f, 150.0f);
+        cast(sim::kNoEntity);
+        CHECK_FALSE(reached(before));
+        CHECK(reached(behind));
+        look(0.0f);
+    }
 }
 
 TEST_CASE("Discipline targets: nested tables, a Mapping's Count within one cast, and a Mapping's Chance of 100 "

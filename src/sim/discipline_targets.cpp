@@ -5,6 +5,7 @@
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/feeding.hpp"
 #include "openbl/sim/npc.hpp"
+#include "openbl/sim/perception.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/reactions.hpp"
 #include "openbl/sim/world.hpp"
@@ -48,19 +49,34 @@ std::vector<EntityId> characters_within(World& world, const formats::Vec3& at, f
     return out;
 }
 
-// How far a spread power reaches from where it spreads: a Radius power's
-// MaxRadius (vampire.dll 0x101e1d72; the AoE block read at 0x101dbb20 puts
-// Range at +0, MaxRadius at +0x10). Range is how far the target may be from
-// the caster (0x101e1c79), not the spread: Mass Suicide and Bedlam (Range
-// 900, MaxRadius 450) reached twice as far. A Cone's reach is not read
-// (Range, else MaxRadius, as before).
+// How far a spread power reaches from where it spreads: its MaxRadius, a
+// Radius power's (vampire.dll 0x101e1d72; the AoE block read at 0x101dbb20
+// puts Range at +0, MaxRadius at +0x10) and a Cone's (0x101e2b80) alike.
+// Range is how far the target may be from the caster (0x101e1c79), not the
+// spread: Mass Suicide and Bedlam (Range 900, MaxRadius 450) reached twice
+// as far, and Pestilence (900 and 512).
 float spread_radius(const formats::DisciplineTarget& power) {
     const float max_radius =
         static_cast<float>(std::atof(std::string(formats::vdata_field(power.aoe, "MaxRadius")).c_str()));
-    if (formats::iequals(power.affects, "Radius") && max_radius > 0) {
-        return max_radius;
+    return max_radius > 0 ? max_radius : power.range;
+}
+
+// Whether a Cone power of the player's reaches `id` (0x101e2b80): its middle
+// in the caster's view cone (FInViewCone, 0x103268e0, asked with -0.7).
+// debug_view_cone_2d3d (3) has that be FinViewCone3dNew, whose -0.7 lets
+// through all that is in front of the eyes along the way they look, up and
+// down too; so the cone is that whole half.
+bool in_players_cone(const World& world, const Player& player, EntityId id) {
+    const Entity* e = world.entity(id);
+    if (!e) {
+        return false;
     }
-    return power.range > 0 ? power.range : max_radius;
+    const NpcHull hull = npc_hull(*e);
+    formats::Vec3 middle = e->position();
+    for (int k = 0; k < 3; ++k) {
+        middle[k] += (hull.mins[k] + hull.maxs[k]) * 0.5f;
+    }
+    return in_view_cone(player.eye(), player.view_direction(), middle, -0.7f);
 }
 
 // Whether `id` is a friend of `user` as a power's No_Friends has it
@@ -333,7 +349,11 @@ UseOutcome DisciplineHits::use(World& world, Player& player, const formats::Disc
             }
         }
         affected = characters_within(world, at, spread_radius(power));
-        if (target != kNoEntity && std::find(affected.begin(), affected.end(), target) == affected.end()) {
+        if (formats::iequals(power.affects, "Cone")) {
+            // Those in front of the caster only; the one aimed at is no
+            // exception, nor is one beyond the MaxRadius.
+            std::erase_if(affected, [&](EntityId id) { return !in_players_cone(world, player, id); });
+        } else if (target != kNoEntity && std::find(affected.begin(), affected.end(), target) == affected.end()) {
             affected.push_back(target);
         }
     } else {

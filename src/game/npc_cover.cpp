@@ -454,7 +454,7 @@ void NpcCombat::leave_cover(sim::World& world, sim::EntityId id, Fighter& f, flo
 }
 
 bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const Foe& player, sim::EntityId id,
-                            Fighter& f, sim::Entity& e, bool sees, bool knows, bool can_shoot, const formats::Vec3& aim,
+                            Fighter& f, sim::Entity& e, bool sees, bool knows, bool in_shot, const formats::Vec3& aim,
                             float time, float dt, std::mt19937& rng, std::vector<NpcBlow>& blows) {
     using Cover = Fighter::Cover;
     Cover& c = f.cover;
@@ -491,7 +491,7 @@ bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const Foe& p
         // run out, or within its last second unless it has a shot. Then
         // the hint schedule's search (no hint yet, not dodging, no prop to
         // kick), which OpenBL makes every half second.
-        const bool seek = !sees || time >= f.seek_cover_at || (time > f.seek_cover_at - 1.0f && !can_shoot);
+        const bool seek = !sees || time >= f.seek_cover_at || (time > f.seek_cover_at - 1.0f && !in_shot);
         if (!knows || !seek || time < f.next_cover_look) {
             return false;
         }
@@ -609,6 +609,10 @@ bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const Foe& p
         e.face(world, e.yaw() + turn);
     }
 
+    // A clear shot (0x102b5de0): no character on the way to its enemy that it
+    // does not hate (their relationship like or neutral).
+    const auto can_shoot = [&] { return in_shot && !friend_on_line(world, id, e, player); };
+
     switch (c.step) {
     case Cover::Step::Choose:
         // Its next schedule once it faces them (the take-cover schedule's
@@ -635,7 +639,7 @@ bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const Foe& p
             c.until = time + uniform(rng, 0.0f, 0.5f);
         }
         if (c.plan == Cover::Plan::Wait) {
-            if (can_shoot) {
+            if (can_shoot()) {
                 c.after_wait = true;
                 c.step = Cover::Step::Choose;
                 c.until = -1;
@@ -682,7 +686,7 @@ bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const Foe& p
             c.step = Cover::Step::In;
             return true;
         }
-        if (!can_shoot) {
+        if (!can_shoot()) {
             c.step = Cover::Step::Choose;
             break;
         }
@@ -777,7 +781,7 @@ bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const Foe& p
         return true;
     }
     const bool after_wait = std::exchange(c.after_wait, false);
-    if (can_shoot) {
+    if (can_shoot()) {
         c.peeks = std::max(c.peeks - 2, 0);
         if (!(player.player ? player_gun_ : shoots(player.id()))) {
             // A fighter without a gun: out, aiming, then firing from there

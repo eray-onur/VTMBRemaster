@@ -1002,6 +1002,10 @@ public:
     // A point swept against prop entity `id` alone, as it is posed now (as
     // trace finds the props); fraction 1 if it has no hull.
     Trace trace_prop(EntityId id, const formats::Vec3& start, const formats::Vec3& end) const;
+    // The entities of the NPC classes that stand in the way, found once
+    // (entities are only ever added; their classes do not change): the dead,
+    // hidden and removed ones too.
+    const std::vector<EntityId>& npc_solids() const;
     const Collision& collision() const { return *collision_; }
     // Static props stand in the way (docs/formats/physics.md#static-props): each solid
     // one's collision hulls, from its model's .phy (solid 6, VPhysics), or
@@ -1448,11 +1452,8 @@ private:
     // trace's NPC hulls, onto what it found among the brushes.
     void trace_npcs(const formats::Vec3& start, const formats::Vec3& end, const formats::Vec3& mins,
                     const formats::Vec3& maxs, EntityId ignore, EntityId ignore2, Trace& best) const;
-    // The entities of the NPC classes that stand in the way, found once
-    // (entities are only ever added; their classes do not change).
     mutable std::vector<EntityId> npc_solids_;
     mutable std::size_t npc_solids_scanned_ = 0;
-    const std::vector<EntityId>& npc_solids() const;
     struct TraceFocus {
         bool active = false;
         // The brush entities and props near, each posed once for the traces

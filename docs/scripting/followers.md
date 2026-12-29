@@ -47,7 +47,7 @@ OpenBL (`game::NpcCombat::hates`, `hates_player`) does the follower's and the bo
 - whom it fights: the nearest it sees of those it hates, looked over twice a second (Source's `GetBestEnemy` weighs the relationships' priorities first; not read);
 - an NPC sees another as its senses see a place (`Perception::sees_place`: its look distance, its view cone, a clear line to the eyes), touching counts, light and stealth play no part;
 - followers' fights are looked for five times a second: a follower that sees one it hates, or one that sees a follower it hates, joins;
-- the melee keeps two places round each NPC foe as round the player; a shot on an NPC meets its hull, not its hitboxes; the Chang brothers throw their energy balls only at the player.
+- the melee keeps two places round each NPC foe as round the player; a shot on the NPC it is aimed at meets its hull, not its hitboxes, and on [anyone in its way](melee.md#a-friend-in-the-way) their hitboxes; the Chang brothers throw their energy balls only at the player.
 
 ## Possession
 

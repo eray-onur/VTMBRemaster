@@ -46,7 +46,7 @@ Read in `vampire.dll` on 2026-12-15:
    - *Not checked:* a lethal hit becomes bashing when the attacker's active weapon is a firearm and the victim is Kindred or supernatural (`0x1022f7a5`). Whether the player can hold a gun as the bolt lands was not looked at.
 7. **Then it is ordinary damage.** A Blood Shield takes its share, the unkillable cap applies, and the rest goes onto Health ([damage.md](scripting/damage.md#taking-damage)).
 
-Each target of a Salvo has its own hit and its own roll. The Salvo reaches every character within `MaxRadius` 500 of the caster that passes the caster's view cone test (`CBaseCombatCharacter::FInViewCone` with −0.7, from `0x101e2b80`). The target must at least be in front; the exact angle was not traced.
+Each target of a Salvo has its own hit and its own roll. The Salvo reaches every character within `MaxRadius` 500 of the caster that passes the caster's view cone test (`CBaseCombatCharacter::FInViewCone` with −0.7, from `0x101e2b80`). That lets through everybody in front of the caster's eyes and nobody behind ([disciplines.md](scripting/disciplines.md#a-cones-reach)).
 
 | Target | Blood Strike | Blood Salvo |
 |---|---|---|

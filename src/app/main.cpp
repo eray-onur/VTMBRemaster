@@ -1793,6 +1793,9 @@ public:
             const sim::Player* p = simulation_->player();
             return feed_animation_.victim() == id || (p && p->feeding() == id) || stealth_kill_.victim() == id;
         });
+        // NPCs' shots meet bodies by their hitboxes, as the player's do.
+        npc_combat_.set_body_test([this](sim::EntityId id, const formats::Vec3& from, const formats::Vec3& to,
+                                         float enters) { return body_on_line(id, from, to, enters); });
         // Held by a power (entranced, choking), it does not fight either; nor
         // one fed on, the grapple its schedule till the release.
         npc_combat_.set_busy([this](sim::EntityId id) {
@@ -12752,6 +12755,26 @@ private:
         // Whether it met anything on its way: the world, a prop, a hitbox.
         bool met() const { return at.has_value() || t.fraction < 1.0f; }
     };
+    // Where the line `from` - `to` of an NPC's shot meets the hitboxes of NPC
+    // `id` (kNoEntity: the player), posed as they are drawn: a fraction of
+    // it, or nullopt past them; not posed yet, their box, which it enters at
+    // `enters` (NpcCombat::set_body_test).
+    std::optional<float> body_on_line(sim::EntityId id, const formats::Vec3& from, const formats::Vec3& to,
+                                      float enters) {
+        const bool players = id == sim::kNoEntity;
+        const sim::Entity* e = players ? nullptr : simulation_->entity(id);
+        const std::string model = players ? body_model_ : e ? std::string(e->value("model")) : std::string();
+        const auto bones = characters_ && !model.empty()
+                               ? characters_->bone_pose(players ? render::CharacterRenderer::kPlayerBody
+                                                                : static_cast<std::int32_t>(id))
+                               : std::nullopt;
+        const formats::MdlFile* mdl = bones ? hitbox_model(model) : nullptr;
+        if (!bones || !mdl || mdl->hitbox_sets.empty() || (e && sim::ming_xiao_class(e->classname()))) {
+            return enters;
+        }
+        const auto hit = game::trace_hitboxes(*mdl, *bones, from, to);
+        return hit ? std::optional(hit->fraction) : std::nullopt;
+    }
     ShotPellet trace_pellet(const sim::Player& player, const formats::Vec3& start, const formats::Vec3& dir,
                             float reach) {
         ShotPellet p;
@@ -15167,7 +15190,8 @@ private:
         const formats::Vec3 lo{at[0] + hull.mins[0], at[1] + hull.mins[1], at[2] + hull.mins[2]};
         const formats::Vec3 hi{at[0] + hull.maxs[0], at[1] + hull.maxs[1], at[2] + hull.maxs[2]};
         sim::MeleeRoll roll = sim::roll_melee(*attacker, *victim, *weapon, melee_rng_);
-        std::cout << name(*e) << (blow.attack ? " hits " : " shoots ") << name(*v);
+        std::cout << name(*e) << (blow.attack ? " hits " : " shoots ") << name(*v)
+                  << (blow.stray ? " (in the way)" : "");
         formats::Vec3 point{at[0], at[1], at[2] + 48.0f};
         ImpactHit hit;
         if (blow.shot) {
@@ -15268,9 +15292,14 @@ private:
                   static_cast<float>(shot_hit ? shot_hit->lethality : weapon->damage.dice), blow.victim);
         }
         if (!killed) {
-            npc_combat_.provoke(*simulation_, blow.victim, blow.attacker);
-            zombies_.provoke(blow.victim);
-            tzimisce_.provoke(blow.victim);
+            if (blow.stray) {
+                // Shot by mistake: no quarrel with one it does not hate.
+                npc_combat_.struck(*simulation_, blow.victim, blow.attacker);
+            } else {
+                npc_combat_.provoke(*simulation_, blow.victim, blow.attacker);
+                zombies_.provoke(blow.victim);
+                tzimisce_.provoke(blow.victim);
+            }
             if (!zombie && !sim::tzimisce_headclaw_class(v->classname())) {
                 npc_reactions_.struck(*simulation_, npc_actions_, npc_combat_, blow.victim, blow.attacker, fight_clock_);
             }

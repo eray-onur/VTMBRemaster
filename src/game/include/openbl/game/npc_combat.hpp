@@ -96,6 +96,9 @@ struct NpcBlow {
     std::vector<std::array<formats::Vec3, 2>> pellets;
     float share = 1.0f;
     float flown = 0.0f; // How far a bullet had come before that stretch (sim::DamageRange).
+    // A shot that struck someone it was not fired at, in its way: it makes
+    // no enemy of them unless they hate the shooter (struck).
+    bool stray = false;
     // A blast's knockback, which it always gives the player (a boss's
     // CausePlayerAOEDamage, 0x103c7230): their activity; empty, none.
     std::string knockback;
@@ -311,6 +314,17 @@ public:
         float flown = 0; // How far it has come.
     };
     const std::vector<Bullet>& bullets() const { return bullets_; }
+    // Whether a friend in its line of fire has NPC `id` hold it now
+    // (docs/scripting/melee.md#a-friend-in-the-way), and whether it goes
+    // round for a clear shot.
+    bool holds_fire(sim::EntityId id, float time) const {
+        const auto it = fighters_.find(id);
+        return it != fighters_.end() && time < it->second.line.blocked_until;
+    }
+    bool moves_for_shot(sim::EntityId id, float time) const {
+        const auto it = fighters_.find(id);
+        return it != fighters_.end() && holds_fire(id, time) && time < it->second.line.move_until;
+    }
     // While the player's Celerity is 3 or more, others' bullets fly as
     // projectiles, their speed (projectile_velocity) divided by `divisor`
     // (vampire.dll's 1.1, 1.3, 1.5; 0x10268900), and so do the projectile
@@ -457,6 +471,14 @@ public:
     // leap): combat neither moves them, has them attack, nor counts what
     // they see meanwhile.
     void set_busy(std::function<bool(sim::EntityId)> busy) { busy_ = std::move(busy); }
+    // Where a shot's line `from` - `to`, which enters the box of `id` (an
+    // NPC, or kNoEntity for the player) at the fraction `enters`, meets their
+    // body: a fraction of the line, or nullopt where it passes between their
+    // limbs. The program answers by their hitboxes as they are drawn; unset,
+    // the box is the body.
+    using BodyTest = std::function<std::optional<float>(sim::EntityId id, const formats::Vec3& from,
+                                                        const formats::Vec3& to, float enters)>;
+    void set_body_test(BodyTest test) { body_test_ = std::move(test); }
     // NPCs whose own SelectSchedule comes before the melee's choice
     // (game::Andrei, game::ChangBrothers): at the end of each of its melee schedules it is asked
     // first, and true means it began a move of its own (busy from then on).
@@ -837,6 +859,22 @@ private:
         Cover cover;
         float seek_cover_at = -1; // m_flCanSeekCoverTimer (-1: none set).
         float next_cover_look = 0;
+        // A gunman's line of fire (docs/scripting/melee.md#a-friend-in-the-way):
+        // when he next looks along it; until when a friend on it blocks his
+        // shot (COND_WEAPON_BLOCKED_BY_FRIEND, +0x5b88); from when, blocked
+        // without a break, he moves for a clear one (-1: not blocked;
+        // COND_EXTENDED_BLOCKED_BY_FRIEND, +0x5b8c); that move, its end and
+        // its way against his facing; and until when he stands with no room
+        // for one.
+        struct Line {
+            float next_look = 0;
+            float blocked_until = -1;
+            float extended_at = -1;
+            float move_until = -1;
+            float angle = 0;
+            float stand_until = -1;
+        };
+        Line line;
         // Kicking a prop at the player (docs/scripting/melee.md#kicking-props):
         // the prop it goes for (kNoEntity: none), the spot behind it, its
         // way there, when it gives that up, and when it looks again.
@@ -860,6 +898,31 @@ private:
     void brawl_act(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
                    sim::Entity& e, float time, float dt);
     void brawl_leave(sim::EntityId id, Fighter& f);
+    // A combat move's step this frame, at `angle` against the facing: the
+    // first of `names` its model has, blended to that way, at its pace.
+    void combat_step(sim::World& world, NpcActions& actions, sim::EntityId id, Fighter& f, sim::Entity& e,
+                     const std::vector<std::string>& names, float angle, float time, float dt);
+    // The first character a shot's line meets, `reach` units at most from
+    // `from` along the unit vector `dir`: who (kNoEntity: the player) and
+    // how far. Not `shooter`; `foe`, if an NPC, by its hull, the others by
+    // their bodies (set_body_test).
+    struct Body {
+        sim::EntityId who = sim::kNoEntity;
+        float at = 0;
+    };
+    std::optional<Body> first_body(sim::World& world, sim::EntityId shooter, sim::EntityId foe,
+                                   const formats::Vec3& from, const formats::Vec3& dir, float reach) const;
+    // Whether a character it does not hate stands between a gunman and its
+    // foe (npc_combat.cpp).
+    bool friend_on_line(sim::World& world, sim::EntityId id, const sim::Entity& e, const Foe& foe) const;
+    // The line of fire looked along ten times a second while `can` (its foe
+    // in sight, in range and in front of it): what Fighter::Line keeps.
+    void look_along_line(sim::World& world, sim::EntityId id, Fighter& f, const sim::Entity& e, const Foe& foe,
+                         bool can, float time);
+    // A gunman in the open whose line is blocked (npc_brawl.cpp): true while
+    // the frame is that's.
+    bool clear_shot_think(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
+                          sim::Entity& e, float time, float dt, std::mt19937& rng);
     // The dodge (npc_brawl.cpp): whether what it plays now is one a dodge
     // cuts into (0x1029f940); its start (TASK_MELEE_DODGE), false when its
     // model has no sequence for it; and its run, with the counter
@@ -883,10 +946,10 @@ private:
                     sim::Entity& e, float time, float dt, bool may_look);
     // Taking cover (npc_cover.cpp): looking for a hint (when it may),
     // getting there and fighting from it. True while the frame is the
-    // cover's. `sees`: the player; `knows`: where they are; `can_shoot`: a
-    // clear shot at them; `aim`: where it believes them to be.
+    // cover's. `sees`: the player; `knows`: where they are; `in_shot`: no
+    // wall between them and the gun; `aim`: where it believes them to be.
     bool cover_think(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
-                     sim::Entity& e, bool sees, bool knows, bool can_shoot, const formats::Vec3& aim, float time,
+                     sim::Entity& e, bool sees, bool knows, bool in_shot, const formats::Vec3& aim, float time,
                      float dt, std::mt19937& rng, std::vector<NpcBlow>& blows);
     // The player out of sight or out of reach (npc_occluded.cpp).
     // occluded_choose: a gunman's choice (the occluded selector,
@@ -974,6 +1037,7 @@ private:
     std::map<sim::EntityId, int> sightings_;
     std::function<bool(sim::EntityId)> handled_;
     std::function<bool(sim::EntityId)> busy_;
+    BodyTest body_test_;
     std::function<bool(sim::EntityId)> chooser_;
     std::function<bool(sim::EntityId)> rooted_;
     // The rounds left in guns their holders put away (rearm), by holder and item.

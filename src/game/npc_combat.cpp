@@ -60,6 +60,9 @@ constexpr float kDegrees = 57.29577951308232f;
 // How far a shot reaches (vampire.dll's bullet function, 0x102387b0).
 constexpr float kShotReach = 56755.84f;
 constexpr float kTurnRate = 360.0f;  // Degrees a second, turning to face the player.
+// A friend in a gunman's line of fire (0x1026dfd0): how long one look at them
+// blocks his shot, and how long blocked without a break has him move.
+constexpr float kBlockedHold = 1.5f, kBlockedExtended = 2.5f;
 // Losing the player (docs/scripting/melee.md#losing-the-player): Source's
 // enemy memory knows their true place 2.5 s more (its free knowledge) and
 // drops them after 60 s unseen; the original's SCHED_TROIKA_CHASE_ENEMY_LKP
@@ -834,6 +837,101 @@ std::string gun_class(std::string_view item, std::string_view anim_prefix) {
     return upper(std::string(anim_prefix));
 }
 
+std::optional<NpcCombat::Body> NpcCombat::first_body(sim::World& world, sim::EntityId shooter, sim::EntityId foe,
+                                                     const formats::Vec3& from, const formats::Vec3& dir,
+                                                     float reach) const {
+    if (reach <= 0.0f) {
+        return std::nullopt;
+    }
+    const formats::Vec3 to{from[0] + dir[0] * reach, from[1] + dir[1] * reach, from[2] + dir[2] * reach};
+    std::optional<Body> best;
+    const auto meet = [&](sim::EntityId who, const formats::Vec3& at, const formats::Vec3& mins,
+                          const formats::Vec3& maxs, bool by_hull) {
+        const formats::Vec3 lo{at[0] + mins[0], at[1] + mins[1], at[2] + mins[2]};
+        const formats::Vec3 hi{at[0] + maxs[0], at[1] + maxs[1], at[2] + maxs[2]};
+        std::optional<float> met = segment_box(from, dir, reach, lo, hi);
+        if (!met) {
+            return;
+        }
+        if (!by_hull) {
+            if (body_test_) {
+                const auto body = body_test_(who, from, to, *met / reach);
+                met = body ? std::optional(*body * reach) : std::nullopt;
+            } else if (who != sim::kNoEntity && *met <= 0.0f) {
+                return; // From inside his hull: past him, as a trace goes.
+            }
+        }
+        if (met && (!best || *met < best->at)) {
+            best = Body{who, *met};
+        }
+    };
+    if (const sim::Player* p = world.player(); p && p->id() != shooter) {
+        // (The player's box as the shots have it: 16 across, 72 tall.)
+        meet(sim::kNoEntity, p->feet(), {-16, -16, 0}, {16, 16, 72}, false);
+    }
+    if (foe != sim::kNoEntity && alive_npc(world, foe)) {
+        const Foe v = Foe::of(world, *world.entity(foe));
+        meet(foe, v.feet(), v.mins(), v.maxs(), true);
+    }
+    for (const sim::EntityId id : world.npc_solids()) {
+        if (id == shooter || id == foe || !alive_npc(world, id)) {
+            continue;
+        }
+        const sim::Entity* e = world.entity(id);
+        const sim::NpcHull hull = sim::npc_hull(*e);
+        meet(id, e->position(), hull.mins, hull.maxs, false);
+    }
+    return best;
+}
+
+bool NpcCombat::friend_on_line(sim::World& world, sim::EntityId id, const sim::Entity& e, const Foe& foe) const {
+    // WeaponLOSCondition (0x1024f3d0): to the enemy's middle, then to their
+    // eyes if a wall stops that; the first thing met decides.
+    const formats::Vec3 at = e.position(), feet = foe.feet();
+    const formats::Vec3 muzzle{at[0], at[1], at[2] + 56.0f};
+    const sim::EntityId aimed = foe.player ? sim::kNoEntity : foe.id();
+    const sim::Player* p = world.player();
+    for (const formats::Vec3& to : {formats::Vec3{feet[0], feet[1], feet[2] + 40.0f}, foe.eye()}) {
+        formats::Vec3 dir{to[0] - muzzle[0], to[1] - muzzle[1], to[2] - muzzle[2]};
+        const float reach = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+        if (reach < 1.0f) {
+            return false;
+        }
+        dir = {dir[0] / reach, dir[1] / reach, dir[2] / reach};
+        const sim::Trace wall = world.trace(muzzle, to, {0, 0, 0}, {0, 0, 0},
+                                            sim::contents::Solid | sim::contents::Moveable, id);
+        const auto body = first_body(world, id, aimed, muzzle, dir, reach);
+        if (body && body->at <= wall.fraction * reach) {
+            return body->who != aimed &&
+                   !hates(world, id, body->who != sim::kNoEntity ? body->who : p ? p->id() : sim::kNoEntity);
+        }
+        if (wall.fraction >= 1.0f) {
+            return false;
+        }
+    }
+    return false; // Walls both ways.
+}
+
+void NpcCombat::look_along_line(sim::World& world, sim::EntityId id, Fighter& f, const sim::Entity& e, const Foe& foe,
+                                bool can, float time) {
+    Fighter::Line& l = f.line;
+    if (time < l.next_look) {
+        return;
+    }
+    l.next_look = time + 0.1f;
+    if (can && friend_on_line(world, id, e, foe)) {
+        if (l.extended_at < 0) {
+            l.extended_at = time + kBlockedExtended;
+        }
+        if (time >= l.blocked_until) {
+            log_.push_back(name_of(e) + " holds his fire: a friend in the way");
+        }
+        l.blocked_until = time + kBlockedHold;
+    } else if (time >= l.blocked_until) {
+        l.extended_at = -1;
+    }
+}
+
 bool NpcCombat::shoots(sim::EntityId id) const {
     const auto it = fighters_.find(id);
     return it != fighters_.end() && it->second.ranged;
@@ -1356,29 +1454,21 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
     last_ = time;
     const formats::Vec3 player_feet = player.feet();
     const formats::Vec3 box_lo{player_feet[0] - 16, player_feet[1] - 16, player_feet[2]}, box_hi{player_feet[0] + 16, player_feet[1] + 16, player_feet[2] + 72};
-    // Bullets in flight: on along their line; one that crosses its
-    // victim's box (the player's, or an NPC's hull) before the world hits.
+    // Bullets in flight: on along their line; the first character one meets
+    // before the world is struck, whomever it was fired at (a projectile's
+    // touch, 0x101eec30).
     for (auto it = bullets_.begin(); it != bullets_.end();) {
         Bullet& b = *it;
-        formats::Vec3 lo = box_lo, hi = box_hi;
-        if (b.victim != sim::kNoEntity) {
-            if (!alive_npc(world, b.victim)) {
-                lo = hi = {1e9f, 1e9f, 1e9f}; // Gone: it meets the world alone.
-            } else {
-                const Foe v = Foe::of(world, *world.entity(b.victim));
-                lo = {v.feet()[0] + v.mins()[0], v.feet()[1] + v.mins()[1], v.feet()[2] + v.mins()[2]};
-                hi = {v.feet()[0] + v.maxs()[0], v.feet()[1] + v.maxs()[1], v.feet()[2] + v.maxs()[2]};
-            }
-        }
         const float step = std::min(b.speed * dt, b.left);
         const formats::Vec3 to{b.position[0] + b.direction[0] * step, b.position[1] + b.direction[1] * step,
                                b.position[2] + b.direction[2] * step};
         const sim::Trace wall = world.trace(b.position, to, {0, 0, 0}, {0, 0, 0},
                                             sim::contents::Solid | sim::contents::Moveable, b.attacker);
-        const auto t = segment_box(b.position, b.direction, step, lo, hi);
-        if (t && *t <= wall.fraction * step) {
+        const auto met = first_body(world, b.attacker, b.victim, b.position, b.direction, step);
+        if (met && met->at <= wall.fraction * step) {
             blows.push_back({b.attacker, nullptr, nullptr, std::nullopt, std::array<formats::Vec3, 2>{b.position, to},
-                             b.victim, {}, b.share, b.flown});
+                             met->who, {}, b.share, b.flown});
+            blows.back().stray = met->who != b.victim;
             it = bullets_.erase(it);
             continue;
         }
@@ -1776,6 +1866,14 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                                                 sim::contents::Solid | sim::contents::Moveable, id);
             shooting = line.fraction >= 1.0f || (!foe.player && line.entity == static_cast<std::int32_t>(foe.id()));
         }
+        // A friend in his line of fire (CheckAttacks, 0x1026dfd0: looked at
+        // with his enemy in his gun's range and within 60 degrees of his
+        // facing).
+        if (f.ranged) {
+            const float yaw = e->yaw() / kDegrees;
+            const bool faces = (target[0] - at[0]) * std::cos(yaw) + (target[1] - at[1]) * std::sin(yaw) >= 0.5f * distance;
+            look_along_line(world, id, f, *e, foe, sees && distance <= f.range && faces, time);
+        }
         // A thrower stands to throw from afar (and through the throw).
         const bool throwing = f.throws && f.throw_started >= 0;
         const bool may_throw = f.throws && foe.player && !throws_elsewhere_ && sees && distance > kThrowRange && time >= f.next_throw &&
@@ -2132,6 +2230,9 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             f.hunt_until = time + kPlanGiveUp;
             continue;
         }
+        if (f.ranged && clear_shot_think(world, actions, foe, id, f, *e, time, dt, rng)) {
+            continue; // Held by a friend in the way, or going round them.
+        }
         if (f.ranged) {
             // Aiming (its weapon's idle), then firing every while: the
             // NPC_Attack_Rate's pause at its base range, by the distance
@@ -2358,13 +2459,6 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, si
                       sim::Entity& e, const std::vector<std::string>& activities, float time, std::mt19937& rng,
                       std::vector<NpcBlow>& blows, const formats::Vec3* aim_at) {
     const formats::Vec3 at = e.position(), target = foe.feet();
-    // The player's box as before (16 across, 72 tall); an NPC's its hull.
-    const formats::Vec3 box_lo = foe.player ? formats::Vec3{target[0] - 16, target[1] - 16, target[2]}
-                                            : formats::Vec3{target[0] + foe.mins()[0], target[1] + foe.mins()[1],
-                                                            target[2] + foe.mins()[2]};
-    const formats::Vec3 box_hi = foe.player ? formats::Vec3{target[0] + 16, target[1] + 16, target[2] + 72}
-                                            : formats::Vec3{target[0] + foe.maxs()[0], target[1] + foe.maxs()[1],
-                                                            target[2] + foe.maxs()[2]};
     const sim::EntityId victim = foe.player ? sim::kNoEntity : foe.id();
     const formats::Vec3 chest = aim_at ? *aim_at : formats::Vec3{target[0], target[1], target[2] + 40.0f};
     const float distance = std::hypot(chest[0] - at[0], chest[1] - at[1]);
@@ -2391,7 +2485,8 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, si
     const formats::Vec3 up{aim[1] * side[2] - aim[2] * side[1], aim[2] * side[0] - aim[0] * side[2],
                            aim[0] * side[1] - aim[1] * side[0]};
     const float share = 1.0f / static_cast<float>(f.pellets);
-    std::vector<std::array<formats::Vec3, 2>> lines; // The pellets that reach the foe.
+    // The pellets that reach a character, by whom (kNoEntity: the player).
+    std::map<sim::EntityId, std::vector<std::array<formats::Vec3, 2>>> struck;
     // The things not characters that pellets met: how many, and the last one's line.
     std::map<sim::EntityId, std::pair<int, std::array<formats::Vec3, 2>>> things;
     for (int n = 0; n < f.pellets; ++n) {
@@ -2414,46 +2509,42 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, si
                                 f.projectile_model, f.fires_projectile});
             continue;
         }
-        // Against the player's box, unless the world is in the way first
-        // (the player's hitboxes then decide it: NpcBlow::shot).
-        const auto t0 = segment_box(muzzle, dir, len * 2 + 64, box_lo, box_hi);
-        {
-            // Its tracer: to the world on its line, or the player's box first.
-            const sim::Trace line = world.trace(muzzle, {muzzle[0] + dir[0] * kShotReach, muzzle[1] + dir[1] * kShotReach,
-                                                         muzzle[2] + dir[2] * kShotReach},
-                                                {0, 0, 0}, {0, 0, 0}, sim::contents::Solid | sim::contents::Moveable, id);
-            const bool on_foe = t0 && *t0 < line.fraction * kShotReach;
-            const float reach = on_foe ? *t0 : line.fraction * kShotReach;
-            tracers_.push_back({muzzle, formats::Vec3{muzzle[0] + dir[0] * reach, muzzle[1] + dir[1] * reach,
-                                                      muzzle[2] + dir[2] * reach}});
-            if (!on_foe && line.fraction < 1.0f && !line.start_solid) {
-                world_hits_.push_back({id, line});
-                if (line.entity > 0) {
-                    auto& [count, last] = things[static_cast<sim::EntityId>(line.entity)];
-                    ++count;
-                    last = {muzzle, line.end};
-                }
+        // It stops at the first thing on its line (the pellet trace,
+        // 0x10267b60, past the shooter alone): the world and its things, or a
+        // character, whoever they are. Its tracer goes that far.
+        const sim::Trace line = world.trace(muzzle, {muzzle[0] + dir[0] * kShotReach, muzzle[1] + dir[1] * kShotReach,
+                                                     muzzle[2] + dir[2] * kShotReach},
+                                            {0, 0, 0}, {0, 0, 0}, sim::contents::Solid | sim::contents::Moveable, id);
+        const float wall = line.fraction * kShotReach;
+        // (A foe that is itself a thing on the line is no wall before itself.)
+        const bool itself = victim != sim::kNoEntity && line.entity == static_cast<std::int32_t>(victim);
+        const auto met = first_body(world, id, victim, muzzle, dir, itself ? kShotReach : wall);
+        const float reach = met ? met->at : wall;
+        tracers_.push_back({muzzle, formats::Vec3{muzzle[0] + dir[0] * reach, muzzle[1] + dir[1] * reach,
+                                                  muzzle[2] + dir[2] * reach}});
+        if (met) {
+            const float far = std::max(len * 2, met->at) + 64;
+            struck[met->who].push_back({muzzle, formats::Vec3{muzzle[0] + dir[0] * far, muzzle[1] + dir[1] * far,
+                                                              muzzle[2] + dir[2] * far}});
+        } else if (line.fraction < 1.0f && !line.start_solid) {
+            world_hits_.push_back({id, line});
+            if (line.entity > 0) {
+                auto& [count, last] = things[static_cast<sim::EntityId>(line.entity)];
+                ++count;
+                last = {muzzle, line.end};
             }
-        }
-        if (!t0) {
-            continue; // Missed.
-        }
-        const formats::Vec3 hit{muzzle[0] + dir[0] * *t0, muzzle[1] + dir[1] * *t0, muzzle[2] + dir[2] * *t0};
-        const sim::Trace wall = world.trace(muzzle, hit, {0, 0, 0}, {0, 0, 0}, sim::contents::Solid | sim::contents::Moveable, id);
-        if (wall.fraction >= 1.0f || (victim != sim::kNoEntity && wall.entity == static_cast<std::int32_t>(victim))) {
-            const float far = len * 2 + 64;
-            lines.push_back({muzzle, formats::Vec3{muzzle[0] + dir[0] * far, muzzle[1] + dir[1] * far, muzzle[2] + dir[2] * far}});
         }
     }
     for (const auto& [thing, hit] : things) {
         shoot_thing(world, id, thing, share * static_cast<float>(hit.first), hit.second);
     }
-    if (!lines.empty()) {
-        // One blow for the volley: the foe struck once, by the share of the
-        // pellets that strike (RangedDamage with hits / pellets).
-        NpcBlow blow{id, nullptr, nullptr, std::nullopt, lines.front(), victim};
+    for (const auto& [who, lines] : struck) {
+        // One blow for each the volley met: struck once, by the share of the
+        // pellets that strike them (RangedDamage with hits / pellets).
+        NpcBlow blow{id, nullptr, nullptr, std::nullopt, lines.front(), who};
         blow.pellets.assign(lines.begin() + 1, lines.end());
         blow.share = share;
+        blow.stray = who != victim;
         blows.push_back(std::move(blow));
     }
 }

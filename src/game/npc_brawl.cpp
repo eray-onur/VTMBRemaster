@@ -86,6 +86,25 @@ float circle_angle(float distance, float wanted, std::mt19937& rng) {
     return side * uniform(rng, 80.0f, 120.0f);
 }
 
+// Whether `e` has room for a combat move at `angle` against its facing for
+// `wait` seconds (0x102a1650): 40 units a second ahead and 64 to the side,
+// with a floor there.
+bool room_to_move(const sim::World& world, sim::EntityId id, const sim::Entity& e, float angle, float wait) {
+    const formats::Vec3 at = e.position();
+    const float yaw = e.yaw() / kDegrees, a = angle / kDegrees;
+    const float ahead = std::cos(a) * 40.0f * wait, side = std::sin(a) * 64.0f * wait;
+    const formats::Vec3 from{at[0], at[1], at[2] + 2.0f};
+    const formats::Vec3 to{from[0] + std::cos(yaw) * ahead + std::sin(yaw) * side,
+                           from[1] + std::sin(yaw) * ahead - std::cos(yaw) * side, from[2]};
+    const sim::NpcHull hull = sim::npc_hull(e);
+    const sim::Trace t = world.trace(from, to, hull.mins, hull.maxs, kWorld | sim::contents::Monster, id);
+    if (t.start_solid || t.fraction < 1.0f) {
+        return false;
+    }
+    const sim::Trace floor = world.trace(to, {to[0], to[1], to[2] - kFloorBelow}, hull.mins, hull.maxs, kWorld, id);
+    return floor.fraction < 1.0f;
+}
+
 } // namespace
 
 std::vector<std::string> activity_chain(std::string_view activity, std::string_view suffix) {
@@ -339,26 +358,10 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
 
     // A combat move (TASK_MELEE_CIRCLE_ENEMY, TASK_CIRCLE_ENEMY): its
     // direction against the facing, for the schedule's wait. Room for it is
-    // asked first (0x102a1650): 40 units a second ahead and 64 to the side,
-    // for the wait.
+    // asked first (room_to_move).
     const std::vector<std::string> move_names = activity_chain("ACT_COMBATMOVE", f.suffix);
     const auto can_move = [&](float angle) {
-        if (first_of(world, actions, id, move_names).empty()) {
-            return false;
-        }
-        const float yaw = e.yaw() / kDegrees, a = angle / kDegrees;
-        const float ahead = std::cos(a) * 40.0f * b.wait, side = std::sin(a) * 64.0f * b.wait;
-        const formats::Vec3 from{at[0], at[1], at[2] + 2.0f};
-        const formats::Vec3 to{from[0] + std::cos(yaw) * ahead + std::sin(yaw) * side,
-                               from[1] + std::sin(yaw) * ahead - std::cos(yaw) * side, from[2]};
-        const sim::NpcHull hull = sim::npc_hull(e);
-        const sim::Trace t = world.trace(from, to, hull.mins, hull.maxs, kWorld | sim::contents::Monster, id);
-        if (t.start_solid || t.fraction < 1.0f) {
-            return false;
-        }
-        const sim::Trace floor =
-            world.trace(to, {to[0], to[1], to[2] - kFloorBelow}, hull.mins, hull.maxs, kWorld, id);
-        return floor.fraction < 1.0f;
+        return !first_of(world, actions, id, move_names).empty() && room_to_move(world, id, e, angle, b.wait);
     };
     const auto start_move = [&](float angle) {
         b.angle = angle;
@@ -752,6 +755,72 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
     return running();
 }
 
+void NpcCombat::combat_step(sim::World& world, NpcActions& actions, sim::EntityId id, Fighter& f, sim::Entity& e,
+                            const std::vector<std::string>& names, float angle, float time, float dt) {
+    Brain& b = f.brain;
+    // The combat move: its sequence blended to the direction, at its
+    // pace, the facing kept on the player.
+    const std::string name = loop_first(world, actions, id, time, names);
+    if (name.empty()) {
+        return;
+    }
+    // A new direction is turned to, not jumped to (but from standing).
+    if (time - b.stepped > 0.25f) {
+        b.going = angle;
+    } else {
+        const float turn = std::remainder(angle - b.going, 360.0f);
+        b.going = std::remainder(b.going + std::clamp(turn, -kVeer * dt, kVeer * dt), 360.0f);
+    }
+    b.stepped = time;
+    actions.set_move_yaw(id, b.going);
+    const float speed = std::max(actions.ground_speed(world, id, name, b.going), 20.0f);
+    const float heading = (e.yaw() - b.going) / kDegrees;
+    walk(world, e, std::cos(heading) * speed * dt, std::sin(heading) * speed * dt);
+}
+
+bool NpcCombat::clear_shot_think(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
+                                 sim::Entity& e, float time, float dt, std::mt19937& rng) {
+    Fighter::Line& l = f.line;
+    if (time >= l.blocked_until) {
+        l.move_until = l.stand_until = -1; // His shot is clear, which ends either schedule.
+        return false;
+    }
+    // Moving, he keeps his gun on them: TASK_CIRCLE_ENEMY's combat move, or
+    // with none the walk (0x102a6cf6), which is every gun's: the shipped
+    // models have combat moves for melee weapons alone.
+    const std::vector<std::string> names{"ACT_COMBATMOVE_" + f.suffix, "ACT_COMBATMOVE", "ACT_WALK_" + f.suffix,
+                                         "ACT_WALK"};
+    if (time < l.move_until) {
+        combat_step(world, actions, id, f, e, names, l.angle, time, dt);
+        return true;
+    }
+    // Blocked 2.5 s without a break: SCHED_TROIKA_MOVE_FOR_CLEAR_SHOT_NOEX,
+    // round his enemy for 1 to 3 s, tried twice where there is room; without
+    // any, its fail schedule stands facing them 5 s (WAIT_FOR_CLEAR_SHOT_NOEX).
+    if (l.extended_at >= 0 && time > l.extended_at && time >= l.stand_until && !(rooted_ && rooted_(id)) &&
+        !first_of(world, actions, id, names).empty()) {
+        const formats::Vec3 at = e.position(), target = foe.feet();
+        const float flat = std::hypot(target[0] - at[0], target[1] - at[1]);
+        const float wait = 1.0f + uniform(rng, 0.0f, 2.0f);
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            const float angle = circle_angle(flat, kCombatMove, rng);
+            if (room_to_move(world, id, e, angle, wait)) {
+                l.angle = angle;
+                l.move_until = time + wait;
+                log_.push_back(name_of(e) + " moves for a clear shot");
+                combat_step(world, actions, id, f, e, names, angle, time, dt);
+                return true;
+            }
+        }
+        l.stand_until = time + 5.0f;
+    }
+    // SCHED_TROIKA_WAIT_FOR_CLEAR_SHOT: he stands facing them, his gun up.
+    if (!actions.loop(world, id, "ACT_IDLE_" + f.suffix, time)) {
+        actions.loop(world, id, "ACT_IDLE", time);
+    }
+    return true;
+}
+
 void NpcCombat::brawl_act(sim::World& world, NpcActions& actions, const Foe& player, sim::EntityId id, Fighter& f,
                           sim::Entity& e, float time, float dt) {
     Brain& b = f.brain;
@@ -768,26 +837,7 @@ void NpcCombat::brawl_act(sim::World& world, NpcActions& actions, const Foe& pla
         }
     }
     const std::vector<std::string> move_names = activity_chain("ACT_COMBATMOVE", f.suffix);
-    const auto step = [&](float angle) {
-        // The combat move: its sequence blended to the direction, at its
-        // pace, the facing kept on the player.
-        const std::string name = loop_first(world, actions, id, time, move_names);
-        if (name.empty()) {
-            return;
-        }
-        // A new direction is turned to, not jumped to (but from standing).
-        if (time - b.stepped > 0.25f) {
-            b.going = angle;
-        } else {
-            const float turn = std::remainder(angle - b.going, 360.0f);
-            b.going = std::remainder(b.going + std::clamp(turn, -kVeer * dt, kVeer * dt), 360.0f);
-        }
-        b.stepped = time;
-        actions.set_move_yaw(id, b.going);
-        const float speed = std::max(actions.ground_speed(world, id, name, b.going), 20.0f);
-        const float heading = (e.yaw() - b.going) / kDegrees;
-        walk(world, e, std::cos(heading) * speed * dt, std::sin(heading) * speed * dt);
-    };
+    const auto step = [&](float angle) { combat_step(world, actions, id, f, e, move_names, angle, time, dt); };
     switch (b.doing) {
     case Brawl::Idle:
     case Brawl::CircleAdvance:
