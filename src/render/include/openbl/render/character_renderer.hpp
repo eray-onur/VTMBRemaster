@@ -138,7 +138,7 @@ struct CharacterDrawSettings {
     // artists' masks (docs/RENDERING.md#lamp-highlights). It needs pixel_light.
     bool lamp_highlights = false;
     // OpenBL's: the first-person hands by their shipped normal maps
-    // (RenderMaterial::hand_bumpmap; docs/RENDERING.md#first-person-hands). It
+    // (RenderMaterial::shipped_bumpmap; docs/RENDERING.md#first-person-hands). It
     // needs pixel_light.
     bool hand_maps = false;
     // OpenBL's: under a body and beside it, its ambient shadow in the

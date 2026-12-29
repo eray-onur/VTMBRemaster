@@ -10,6 +10,7 @@
 #include "openbl/formats/vtf.hpp"
 #include "openbl/render/face_shadow.hpp"
 #include "openbl/render/hair_parts.hpp"
+#include "openbl/render/shipped_bumps.hpp"
 #include "openbl/render/sky_repair.hpp"
 #include "openbl/render/texture_upload.hpp"
 
@@ -248,17 +249,12 @@ std::optional<MaterialSystem::Pixels> MaterialSystem::base_pixels(std::string_vi
     return std::nullopt;
 }
 
-const rhi::Texture* MaterialSystem::hand_bumpmap(std::string_view name, std::string_view mask) {
-    // The men's and the Nosferatu's (both sexes have one set): each lies on its
-    // picture to the texel. The women's ship none, and the men's do not fit
-    // their pictures.
-    constexpr std::string_view kHands[] = {"models/hands/fphandtop", "models/hands/fphandbottom",
-                                           "models/hands/male/nosferatu/nosmhandtop",
-                                           "models/hands/male/nosferatu/nosmhandbottom"};
-    if (std::find(std::begin(kHands), std::end(kHands), name) == std::end(kHands)) {
+const rhi::Texture* MaterialSystem::shipped_bumpmap(std::string_view name, std::string_view mask) {
+    const ShippedBump* shipped = shipped_bump(name);
+    if (!shipped) {
         return nullptr;
     }
-    const std::string kept = std::string(name) + "#hand";
+    const std::string kept = std::string(name) + "#shipped";
     if (const auto it = textures_.find(kept); it != textures_.end()) {
         return it->second.get();
     }
@@ -277,13 +273,12 @@ const rhi::Texture* MaterialSystem::hand_bumpmap(std::string_view name, std::str
     };
     try {
         std::uint32_t width = 0, height = 0, mask_width = 0, mask_height = 0;
-        const auto normals = read("materials/" + std::string(name) + "_normal", width, height);
+        const auto normals = read("materials/" + std::string(shipped->map), width, height);
         if (normals.empty()) {
             return nullptr;
         }
         const auto shine = mask.empty() ? std::vector<std::uint8_t>{} : read(std::string(mask), mask_width, mask_height);
-        // The men's is steep: whole, it reads as cracked marble.
-        const float depth = name.find("nosferatu") != std::string_view::npos ? 1.0f : 0.5f;
+        const float depth = shipped->depth;
         std::vector<float> top(normals.size());
         for (std::uint32_t y = 0; y < height; ++y) {
             for (std::uint32_t x = 0; x < width; ++x) {
@@ -295,6 +290,22 @@ const rhi::Texture* MaterialSystem::hand_bumpmap(std::string_view name, std::str
                 if (!shine.empty()) {
                     const std::size_t m = (std::size_t{y * mask_height / height} * mask_width + x * mask_width / width) * 4;
                     top[i + 3] = (shine[m] + shine[m + 1] + shine[m + 2]) / 3.0f;
+                }
+            }
+        }
+        for (int pass = 0; pass < shipped->soften * 2; ++pass) {
+            // Across, then down; the picture repeats.
+            const std::vector<float> was = top;
+            const std::uint32_t dx = pass % 2 == 0 ? 1 : 0, dy = 1 - dx;
+            for (std::uint32_t y = 0; y < height; ++y) {
+                for (std::uint32_t x = 0; x < width; ++x) {
+                    const auto at = [&](std::uint32_t u, std::uint32_t v) {
+                        return (std::size_t{v % height} * width + u % width) * 4;
+                    };
+                    const std::size_t here = at(x, y), before = at(x + width - dx, y + height - dy), after = at(x + dx, y + dy);
+                    for (std::size_t c = 0; c < 3; ++c) {
+                        top[here + c] = (was[before + c] + 2.0f * was[here + c] + was[after + c]) * 0.25f;
+                    }
                 }
             }
         }
@@ -1105,8 +1116,11 @@ RenderMaterial MaterialSystem::load(const std::string& name, std::optional<forma
         } else if (lower.rfind("models/hands/", 0) == 0 &&
                    lower.substr(lower.find_last_of('/') + 1).find("hand") != std::string::npos) {
             out.skin = 1;
-            out.hand_bumpmap = hand_bumpmap(lower, mat->texture_path("$envmapmask").value_or(""));
         }
+    }
+    if (out.shader == "vertexlitgeneric" && !out.bumpmap && !out.additive && !out.unlit) {
+        out.shipped_bumpmap =
+            shipped_bumpmap(formats::normalize_game_path(name), mat->texture_path("$envmapmask").value_or(""));
     }
     if (!out.additive && !out.unlit && !out.self_illum) {
         std::string lower = name;

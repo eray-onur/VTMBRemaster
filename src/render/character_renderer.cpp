@@ -3226,9 +3226,9 @@ const CharacterRenderer::Model* CharacterRenderer::load_model(const std::string&
                     const RenderMaterial& mm = *mesh.material;
                     const rhi::Texture* envmap = mm.envmap ? mm.envmap : materials_.black_cube();
                     const rhi::Texture* mask = mm.envmap_mask ? mm.envmap_mask : materials_.white();
-                    const rhi::Texture* bump = mm.bumpmap        ? mm.bumpmap
-                                               : mm.hand_bumpmap ? mm.hand_bumpmap
-                                                                 : materials_.white();
+                    const rhi::Texture* bump = mm.bumpmap           ? mm.bumpmap
+                                               : mm.shipped_bumpmap ? mm.shipped_bumpmap
+                                                                    : materials_.white();
                     const rhi::Texture* detail_map = mm.detail ? mm.detail : materials_.white();
                     const rhi::Texture* textures[] = {mm.base, mm.base2, envmap, mask, bump, detail_map};
                     mesh.bind_group = material_group(textures);
@@ -4516,7 +4516,7 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             pc.flags = (cut_out ? kAlphaTest : 0) | ((m.unlit || settings.fullbright) ? kUnlit : 0) |
                        (m.self_illum ? kSelfIllum : 0) | (blended ? kTranslucent : 0) | (m.eyes ? kEyes : 0) |
                        (m.additive ? kAdditive : 0) | (m.bumpmap && settings.bumpmaps ? kBump : 0) |
-                       (m.hand_bumpmap && settings.hand_maps && settings.pixel_light && settings.bumpmaps ? kBump : 0) |
+                       (m.shipped_bumpmap && settings.hand_maps && settings.pixel_light && settings.bumpmaps ? kBump : 0) |
                        (m.detail ? kDetail : 0) | (fading ? kFade : 0) | (m.eyes && projected ? kIrisProjected : 0) |
                        (m.teeth ? kTeeth : 0) | (m.eyes_vampire ? kVampire : 0);
             if (settings.pixel_light && !(m.unlit || settings.fullbright)) {
@@ -4575,7 +4575,7 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
                     auto& g = mesh.cubemap_groups[inst.cubemap];
                     if (!g) {
                         const rhi::Texture* textures[] = {m.base, m.base2, inst.cubemap, m.envmap_mask,
-                                                          m.bumpmap ? m.bumpmap : m.hand_bumpmap ? m.hand_bumpmap : materials_.white(),
+                                                          m.bumpmap ? m.bumpmap : m.shipped_bumpmap ? m.shipped_bumpmap : materials_.white(),
                                                           m.detail ? m.detail : materials_.white()};
                         g = material_group(textures);
                     }

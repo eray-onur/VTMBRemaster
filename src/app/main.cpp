@@ -208,7 +208,7 @@ namespace {
 constexpr double kSessionStartHush = 2.0;
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--smooth-gradients on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off|solid|world] [--model-lighting on|off] [--skin on|off|blended] [--conversation-face on|off] [--face-of NAME] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--dynamic-lights luxels|open] [--dynamic-light X Y Z RADIUS] [--thin-things on|off] [--self-shadows on|off|show] [--body-shade on|off] [--lamp-highlights on|off] [--kindred-skin on|off] [--moving-fire on|off] [--hand-maps on|off] [--self-lit-glow on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off] [--original-look on|off] [--as-played]\n"
+    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--smooth-gradients on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off|solid|world] [--model-lighting on|off] [--skin on|off|blended] [--conversation-face on|off] [--face-of NAME] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--dynamic-lights luxels|open] [--dynamic-light X Y Z RADIUS] [--thin-things on|off] [--self-shadows on|off|show] [--body-shade on|off] [--lamp-highlights on|off] [--kindred-skin on|off] [--moving-fire on|off] [--hand-maps on|off] [--prop-maps on|off] [--self-lit-glow on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off] [--original-look on|off] [--as-played]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--loading-screenshot out.png[,PROGRESS]] [--screenshot out.png [--frames N | --capture-at SECONDS | --drive FILE] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -375,6 +375,10 @@ struct Options {
     // OpenBL's: the first-person hands' shipped normal maps, with Model
     // Lighting (docs/RENDERING.md#first-person-hands).
     bool hand_maps = true;
+    // OpenBL's: trees, sewer pipes and other props by the normal maps the game
+    // ships for them switched off, with Model Lighting
+    // (docs/RENDERING.md#the-shipped-normal-maps).
+    bool prop_maps = true;
     // The bloom from what lights itself, and little from lit surfaces
     // (docs/RENDERING.md#what-glows); --self-lit-glow off to compare.
     bool self_lit_glow = true;
@@ -487,6 +491,10 @@ Options parse_args(const std::vector<std::string>& argv) {
         }
         if (a == "--self-lit-glow") {
             o.self_lit_glow = next() != "off";
+            continue;
+        }
+        if (a == "--prop-maps") {
+            o.prop_maps = next() != "off";
             continue;
         }
         if (a == "--hand-maps") {
@@ -1489,6 +1497,7 @@ public:
         kindred_skin_ = options.kindred_skin;
         moving_fire_ = options.moving_fire;
         hand_maps_ = options.hand_maps;
+        prop_maps_ = options.prop_maps;
         self_lit_glow_ = options.self_lit_glow;
         materials_->set_cover_by_share(thin_things_);
         materials_->set_map(std::filesystem::path(path).stem().string(), bsp_.cubemaps);
@@ -5453,6 +5462,7 @@ private:
         }
         render::PropDrawSettings prop_settings{settings_.light_scale, settings_.fullbright, &materials_->params()};
         prop_settings.pixel_light = record_.model_lighting;
+        prop_settings.shipped_bumps = prop_maps_;
         prop_settings.wind = record_.wind;
         // The 3D skybox: its area seen from the sky camera plus the eye / scale,
         // same orientation, with its own fog. As client.dll's
@@ -8406,6 +8416,7 @@ private:
     bool kindred_skin_ = true;    // false: --kindred-skin off.
     bool moving_fire_ = true;     // false: --moving-fire off.
     bool hand_maps_ = true;       // false: --hand-maps off.
+    bool prop_maps_ = true;       // false: --prop-maps off.
     bool lamp_highlights_ = true; // false: --lamp-highlights off.
     bool self_lit_glow_ = true;   // false: --self-lit-glow off.
     std::optional<std::array<float, 4>> held_light_; // --dynamic-light: its place and radius.

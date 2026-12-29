@@ -81,6 +81,10 @@ struct PropDrawSettings {
     // OpenBL's Model Lighting: every lit material's light worked out at each
     // pixel, not at each vertex (docs/RENDERING.md#model-lighting).
     bool pixel_light = false;
+    // OpenBL's: props by the normal maps the game ships for them and leaves
+    // switched off (RenderMaterial::shipped_bumpmap;
+    // docs/RENDERING.md#the-shipped-normal-maps). It needs pixel_light.
+    bool shipped_bumps = false;
     // What this view can see (docs/RENDERING.md#visibility); null: everything.
     const formats::ViewVisibility* visibility = nullptr;
     // The wind and the time (render/wind.hpp; OpenBL's); zero: none.
@@ -381,6 +385,8 @@ private:
     std::unique_ptr<rhi::Sampler> sampler_;
     std::array<const rhi::Texture*, kLampMaps> lamp_maps_{}; // The casting lamps' depth maps.
     // A bind group for the props' pipelines: a material's six textures, then the lamps' maps.
+    // A material's normal map, its own or a shipped one; white: none.
+    const rhi::Texture* bump_of(const RenderMaterial& m) const;
     std::unique_ptr<rhi::BindGroup> material_group(std::span<const rhi::Texture* const> textures) const;
     std::array<std::array<std::unique_ptr<rhi::Pipeline>, 2>, 3> pipelines_; // [blend][cull]
     std::unique_ptr<rhi::Pipeline> modulate_pipeline_; // DecalModulate decals.

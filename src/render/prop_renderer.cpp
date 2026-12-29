@@ -13,6 +13,7 @@
 #include "openbl/render/lamp_shadows.hpp"
 #include "openbl/render/mesh_util.hpp"
 #include "openbl/render/prop_lighting.hpp"
+#include "openbl/render/shipped_bumps.hpp"
 #include "openbl/render/sky_repair.hpp"
 
 #include "half.hpp"
@@ -615,7 +616,7 @@ void PropRenderer::repair_sky_layers(const Model& model) {
                                               m.base2 == m.base ? repaired : m.base2,
                                               m.envmap ? m.envmap : materials_.black_cube(),
                                               m.envmap_mask ? m.envmap_mask : materials_.white(),
-                                              m.bumpmap ? m.bumpmap : materials_.white(),
+                                              bump_of(m),
                                               m.detail ? m.detail : materials_.white()};
             mesh.sky_group = material_group(textures);
             ++stats_.sky_layers;
@@ -625,6 +626,10 @@ void PropRenderer::repair_sky_layers(const Model& model) {
             }
         }
     }
+}
+
+const rhi::Texture* PropRenderer::bump_of(const RenderMaterial& m) const {
+    return m.bumpmap ? m.bumpmap : m.shipped_bumpmap ? m.shipped_bumpmap : materials_.white();
 }
 
 std::unique_ptr<rhi::BindGroup> PropRenderer::material_group(std::span<const rhi::Texture* const> textures) const {
@@ -902,6 +907,35 @@ void PropRenderer::build_geometry(const AssetSource& assets, Geometry& g, const 
         }
         g.generated_normals = true;
     }
+    // OpenBL's: the models of the shipped normal maps, whose materials name
+    // none, get tangents worked out here. Any stored are not used: a static
+    // prop's lie a quarter turn off its texture (its points were turned when
+    // it was compiled and its tangents were not).
+    if (!indices.empty()) {
+        bool wanted = false;
+        for (std::size_t k = 0; k < mdl.textures.size() && !wanted; ++k) {
+            wanted = shipped_bump(formats::normalize_game_path(
+                         detail::model_material_name(assets, mdl, static_cast<std::int32_t>(k)))) != nullptr;
+        }
+        if (wanted) {
+            std::vector<std::array<float, 3>> positions, normals;
+            std::vector<std::array<float, 2>> uvs;
+            for (const Vertex& v : vertices) {
+                positions.push_back({v.position[0], v.position[1], v.position[2]});
+                normals.push_back({v.normal[0], v.normal[1], v.normal[2]});
+                uvs.push_back({v.uv[0], v.uv[1]});
+            }
+            std::vector<std::uint32_t> all = indices; // Every level of detail's.
+            all.insert(all.end(), lod_indices.begin(), lod_indices.end());
+            const auto tangents = detail::texture_tangents(positions, normals, uvs, all);
+            for (std::size_t v = 0; v < vertices.size(); ++v) {
+                // The bone kept in w (kSkinnedPose) stays.
+                const float bone = skinned ? std::abs(vertices[v].tangent[3]) : 1.0f;
+                std::copy_n(tangents[v].begin(), 3, vertices[v].tangent);
+                vertices[v].tangent[3] = tangents[v][3] < 0.0f ? -bone : bone;
+            }
+        }
+    }
 }
 
 void PropRenderer::prepare_models(const std::vector<std::pair<std::string, std::string>>& models) {
@@ -1019,7 +1053,7 @@ const PropRenderer::Model* PropRenderer::load_model(const std::string& path, con
                     const RenderMaterial& mm = *mesh.material;
                     const rhi::Texture* envmap = mm.envmap ? mm.envmap : materials_.black_cube();
                     const rhi::Texture* mask = mm.envmap_mask ? mm.envmap_mask : materials_.white();
-                    const rhi::Texture* bump = mm.bumpmap ? mm.bumpmap : materials_.white();
+                    const rhi::Texture* bump = bump_of(mm);
                     const rhi::Texture* detail_map = mm.detail ? mm.detail : materials_.white();
                     const rhi::Texture* textures[] = {mm.base, mm.base2, envmap, mask, bump, detail_map};
                     mesh.bind_group = material_group(textures);
@@ -1274,7 +1308,10 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
                        (lit && settings.pixel_light ? kPixelLight : 0) |
                        (m.self_illum ? kSelfIllum : 0) | (m.translucent ? kTranslucent : 0) |
                        (m.multiply_layers ? kMultiplyLayers : 0) | (m.additive ? kAdditive : 0) |
-                       (m.bumpmap && settings.bumpmaps ? kBump : 0) | (m.detail ? kDetail : 0) | light_bits | fade_bits |
+                       (settings.bumpmaps && (m.bumpmap || (lit && m.shipped_bumpmap && settings.shipped_bumps &&
+                                                            settings.pixel_light))
+                            ? kBump
+                            : 0) | (m.detail ? kDetail : 0) | light_bits | fade_bits |
                        skin_bits | lod_bits;
             pc.params_index = (m.params_index < rows ? m.params_index : 0) | block_bits;
             const rhi::BindGroup* group = mesh.frame_bind_groups.empty()
@@ -1289,7 +1326,7 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
                     auto& g = mesh.cubemap_groups[inst.cubemap];
                     if (!g) {
                         const rhi::Texture* textures[] = {m.base, m.base2, inst.cubemap, m.envmap_mask,
-                                                          m.bumpmap ? m.bumpmap : materials_.white(),
+                                                          bump_of(m),
                                                           m.detail ? m.detail : materials_.white()};
                         g = material_group(textures);
                     }

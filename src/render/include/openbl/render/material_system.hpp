@@ -132,10 +132,11 @@ struct RenderMaterial {
     // $bottommaterial: what the same surface is drawn with from below the
     // water (often the material itself). Null if it names none.
     const RenderMaterial* bottom = nullptr;
-    // OpenBL's: the first-person hands' shipped normal map, which their .vmt
-    // does not name (docs/RENDERING.md#first-person-hands); its alpha is their
-    // envmap mask. Null for all else.
-    const rhi::Texture* hand_bumpmap = nullptr;
+    // OpenBL's: a normal map the game ships for a model's material whose .vmt
+    // does not name it (render/shipped_bumps.hpp;
+    // docs/RENDERING.md#the-shipped-normal-maps); its alpha is the material's
+    // envmap mask. Null for all else, and where there is a $bumpmap.
+    const rhi::Texture* shipped_bumpmap = nullptr;
     const rhi::Texture* bumpmap = nullptr;    // $bumpmap of LightmappedGeneric, WorldVertexTransition, VertexLitGeneric, Cable (linear).
     // $detail: raw (encoded) texels multiplied in at 2x, at the untransformed
     // base coordinates times $detailscale (docs/RENDERING.md). Null if none.
@@ -229,9 +230,9 @@ public:
     // black) or has nothing to repair (render::flat_worth: one even colour);
     // made once a texture. `name` as material() takes it.
     const rhi::Texture* repaired_base(std::string_view name);
-    // RenderMaterial::hand_bumpmap of the material `name` (lower case, forward
+    // RenderMaterial::shipped_bumpmap of the material `name` (lower case, forward
     // slashes), or null: `mask` is its envmap mask's path, empty for none.
-    const rhi::Texture* hand_bumpmap(std::string_view name, std::string_view mask);
+    const rhi::Texture* shipped_bumpmap(std::string_view name, std::string_view mask);
     // What repaired_base has made so far.
     struct RepairedStats {
         std::size_t pictures = 0;

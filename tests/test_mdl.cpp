@@ -4,6 +4,7 @@
 #include "openbl/formats/mdl.hpp"
 #include "openbl/formats/vtx.hpp"
 #include "openbl/render/mesh_util.hpp"
+#include "openbl/render/shipped_bumps.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
 
@@ -1159,5 +1160,100 @@ TEST_CASE("Generated normals integration: they lie along the normals the game's 
         // way round, the counts are the other way round.)
         CHECK(along > 3 * against);
         CHECK(along > 8);
+    }
+}
+
+TEST_CASE("Texture tangents: along the texture's u, square to the normal, w by its v") {
+    // Clockwise seen from +z; u runs along x, v along -y (down, as a picture's rows do).
+    const std::vector<std::array<float, 3>> positions{{0, 0, 0}, {0, 1, 0}, {1, 0, 0}};
+    const std::vector<std::array<float, 3>> normals(3, {0, 0, 1});
+    const auto t = render::detail::texture_tangents(positions, normals, {{0, 1}, {0, 0}, {1, 1}}, {0, 1, 2});
+    REQUIRE(t.size() == 3);
+    for (const auto& v : t) {
+        CHECK(v[0] == doctest::Approx(1.0f));
+        CHECK(v[1] == doctest::Approx(0.0f));
+        CHECK(v[2] == doctest::Approx(0.0f));
+        CHECK(v[3] == -1.0f); // cross(n, t) is +y.
+    }
+    // No extent in the texture: none.
+    for (const auto& v : render::detail::texture_tangents(positions, normals, {{0, 0}, {0, 0}, {0, 0}}, {0, 1, 2})) {
+        CHECK(v == std::array<float, 4>{0, 0, 0, 0});
+    }
+}
+
+TEST_CASE("Texture tangents integration: they are the ones the game's models store") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    // (Not the static props', which lie a quarter turn off: blood_pool.mdl's
+    // point along x where its texture's u runs along y.)
+    for (const char* path : {"models/character/monster/tzimisce/creation2/creation2_full.mdl",
+                             "models/character/npc/unique/giovanni_mansion/chang_brothers/chang1.mdl"}) {
+        const std::string name = path;
+        INFO(name);
+        const auto mdl_data = gfs.read(name);
+        const auto vtx_data = gfs.read(name.substr(0, name.size() - 4) + ".dx80.vtx");
+        REQUIRE(mdl_data);
+        REQUIRE(vtx_data);
+        const MdlFile mdl = parse_mdl(*mdl_data);
+        const VtxFile vtx = parse_vtx(*vtx_data);
+        std::size_t all = 0, close = 0, same_side = 0;
+        for (std::size_t b = 0; b < mdl.body_parts.size() && b < vtx.body_parts.size(); ++b) {
+            for (std::size_t m = 0; m < mdl.body_parts[b].models.size(); ++m) {
+                const auto& model = mdl.body_parts[b].models[m];
+                const auto& lods = vtx.body_parts[b].models[m].lods;
+                if (lods.empty() || !model.has_tangents) {
+                    continue;
+                }
+                std::vector<std::array<float, 3>> positions, normals;
+                std::vector<std::array<float, 2>> uvs;
+                for (const auto& v : model.vertices) {
+                    positions.push_back(v.position);
+                    normals.push_back(v.normal);
+                    uvs.push_back(v.uv);
+                }
+                std::vector<std::uint32_t> indices;
+                for (std::size_t me = 0; me < model.meshes.size() && me < lods[0].meshes.size(); ++me) {
+                    for (const std::uint32_t t : lods[0].meshes[me].triangles()) {
+                        indices.push_back(model.meshes[me].vertex_offset + t);
+                    }
+                }
+                const auto made = render::detail::texture_tangents(positions, normals, uvs, indices);
+                for (std::size_t v = 0; v < made.size(); ++v) {
+                    const auto& s = model.vertices[v].tangent;
+                    if (made[v][3] == 0.0f || s[0] * s[0] + s[1] * s[1] + s[2] * s[2] < 0.5f) {
+                        continue;
+                    }
+                    ++all;
+                    close += s[0] * made[v][0] + s[1] * made[v][1] + s[2] * made[v][2] > 0.8f;
+                    same_side += s[3] * made[v][3] > 0.0f;
+                }
+            }
+        }
+        MESSAGE(name << ": " << all << " vertices, " << close << " along the stored tangent, " << same_side
+                     << " with its side");
+        CHECK(all > 0);
+        CHECK(close * 10 > all * 9);
+        CHECK(same_side * 10 > all * 9);
+    }
+}
+
+TEST_CASE("Shipped normal maps: each is in the game, and no other name has one") {
+    CHECK(render::shipped_bump("models/scenery/plants/tree/bark_1"));
+    CHECK_FALSE(render::shipped_bump("models/hands/fpfhandtop"));
+    CHECK_FALSE(render::shipped_bump("models/scenery/structural/sewerpipes/pipegreen2"));
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    for (const render::ShippedBump& b : render::kShippedBumps) {
+        INFO(b.material);
+        CHECK(gfs.read("materials/" + std::string(b.material) + ".vmt"));
+        CHECK(gfs.read("materials/" + std::string(b.map) + ".tth"));
     }
 }
