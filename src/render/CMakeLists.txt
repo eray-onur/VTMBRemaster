@@ -6,6 +6,7 @@ add_library(openbl_render
     god_light.cpp
     light_shafts.cpp
     rain_renderer.cpp
+    lamp_streaks.cpp
     wet_reflections.cpp
     lamp_shadows.cpp
     light_styles.cpp
@@ -92,9 +93,11 @@ openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/rain.hlsl vert vs_
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/rain.hlsl frag ps_flash openbl_rain_flash_ps ${PROJECT_SOURCE_DIR}/shaders/rain_cover.hlsli)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/wet_reflections.hlsl vert vs_main openbl_wet_reflections_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/wet_reflections.hlsl frag ps_march openbl_wet_reflections_march_ps
-                  ${PROJECT_SOURCE_DIR}/shaders/rain_cover.hlsli)
+                  ${PROJECT_SOURCE_DIR}/shaders/rain_cover.hlsli ${PROJECT_SOURCE_DIR}/shaders/light_walls.hlsli)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/wet_reflections.hlsl frag ps_apply openbl_wet_reflections_apply_ps
-                  ${PROJECT_SOURCE_DIR}/shaders/rain_cover.hlsli)
+                  ${PROJECT_SOURCE_DIR}/shaders/rain_cover.hlsli ${PROJECT_SOURCE_DIR}/shaders/light_walls.hlsli)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/wet_reflections.hlsl frag ps_streaks openbl_wet_reflections_streaks_ps
+                  ${PROJECT_SOURCE_DIR}/shaders/rain_cover.hlsli ${PROJECT_SOURCE_DIR}/shaders/light_walls.hlsli)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/floor_gloss.hlsl vert vs_main openbl_floor_gloss_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/floor_gloss.hlsl frag ps_main openbl_floor_gloss_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/lamp_shadow.hlsl vert vs_main openbl_lamp_shadow_vs)

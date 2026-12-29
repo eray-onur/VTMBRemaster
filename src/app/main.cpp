@@ -85,6 +85,7 @@
 #include "openbl/game/glass_sounds.hpp"
 #include "openbl/game/kindred_skin.hpp"
 #include "openbl/render/fire_lights.hpp"
+#include "openbl/render/lamp_streaks.hpp"
 #include "openbl/game/lasting_blood.hpp"
 #include "openbl/game/dust_motes.hpp"
 #include "openbl/sim/breakable_surf.hpp"
@@ -373,6 +374,9 @@ struct Options {
     // OpenBL's: candles' and fires' light wavers and the maps' flickers go
     // evenly, with Soft Particles (docs/RENDERING.md#moving-fire-light).
     bool moving_fire = true;
+    // OpenBL's: the lamps' streaks on wet ground, with Wet Reflections
+    // (docs/RENDERING.md#lamp-streaks).
+    bool lamp_streaks = true;
     // OpenBL's: the first-person hands' shipped normal maps, with Model
     // Lighting (docs/RENDERING.md#first-person-hands).
     bool hand_maps = true;
@@ -500,6 +504,10 @@ Options parse_args(const std::vector<std::string>& argv) {
         }
         if (a == "--hand-maps") {
             o.hand_maps = next() != "off";
+            continue;
+        }
+        if (a == "--lamp-streaks") {
+            o.lamp_streaks = next() != "off";
             continue;
         }
         if (a == "--moving-fire") {
@@ -1037,6 +1045,7 @@ public:
     virtual std::string footsteps_report() const { return {}; }
     virtual std::string lamp_shadows_report() const { return {}; }
     virtual std::string light_walls_report() const { return {}; }
+    virtual std::string lamp_streaks_report() const { return {}; }
     virtual std::string self_shadows_report() const { return {}; }
     virtual ~Scene() = default;
     virtual void draw(rhi::CommandList& cmd, const glm::mat4& projection, const glm::mat4& view,
@@ -1479,6 +1488,7 @@ public:
         light_styles_.emplace(bsp_);
         fire_lights_ = render::FireLights(bsp_);
         fire_clock_ = -1.0f;
+        lamp_glows_ = render::lamp_glows(bsp_);
         pak_ = std::make_unique<formats::ZipArchive>(bsp_.pakfile);
         assets_ = std::make_unique<render::AssetSource>(gfs, pak_.get());
         materials_ = std::make_unique<render::MaterialSystem>(device, *assets_);
@@ -1497,6 +1507,7 @@ public:
         lamp_highlights_ = options.lamp_highlights;
         kindred_skin_ = options.kindred_skin;
         moving_fire_ = options.moving_fire;
+        lamp_streaks_ = options.lamp_streaks;
         hand_maps_ = options.hand_maps;
         prop_maps_ = options.prop_maps;
         self_lit_glow_ = options.self_lit_glow;
@@ -1662,6 +1673,13 @@ public:
             light_walls_job_.get();
         }
         light_walls_.clear();
+        if (streak_job_.valid()) {
+            streak_job_.get();
+        }
+        streak_walls_.clear();
+        streak_collision_.reset();
+        streak_picks_.reset();
+        streak_clock_ = -1.0f;
         npc_reactions_.reset(npc_combat_.graph());
         patrols_.reset(npc_combat_.graph());
         rats_.reset(session.map());
@@ -4613,6 +4631,7 @@ public:
                 });
             }
         }
+        update_lamp_streaks({viewpoint.x, viewpoint.y, viewpoint.z}, time);
         // The static props' fade follows the main camera in every view, as in the original.
         if (props_ && prop_fade_) {
             props_->update_fades({viewpoint.x, viewpoint.y, viewpoint.z});
@@ -5715,7 +5734,8 @@ private:
             wet_reflections_->prepare(cmd, v.depth_target->texture(), *v.depth_target->depth_texture(),
                                       v.clip_projection, view, eye, fog, cover,
                                       {wet_view ? v.wet : 0.0f, record_.rain.intensity, record_.rain.time,
-                                       record_.wet_reflections, record_.puddles, record_.puddle_steps, floors});
+                                       record_.wet_reflections, record_.puddles, record_.puddle_steps, floors,
+                                       record_.streak_lamps});
             view_scope(cmd, "resolve");
             cmd.resume_render_target(*v.depth_target);
             view_scope(cmd, "wet and floor reflections");
@@ -5916,6 +5936,7 @@ private:
         std::vector<render::GlassHit> glass_hits;
         std::vector<render::GlassDebrisDraw> glass_debris; // Its broken pieces (update_glass).
         float wet = 0;                // How wet the ground is, 0..1 (update_rain).
+        std::vector<render::WetReflections::Lamp> streak_lamps; // Those that streak on it (update_lamp_streaks).
         // Wet footsteps' (update_footsteps): the prints, the splashes, and
         // the rings in the puddles (WetReflections::Settings::steps).
         std::vector<render::FootstepQuad> prints, splashes;
@@ -6148,6 +6169,28 @@ public:
         char text[160];
         std::snprintf(text, sizeof(text), "own shadows: %zu characters from %zu lights, at most %.2f of a light",
                       s.characters, s.lights, static_cast<double>(s.most));
+        return text;
+    }
+    // The lamps that streaked in the last frame, for a capture's report (empty: none).
+    std::string lamp_streaks_report() const override {
+        if (record_.streak_lamps.empty()) {
+            return {};
+        }
+        std::string text = "lamp streaks: " + std::to_string(record_.streak_lamps.size()) + " lamps at ";
+        for (const render::WetReflections::Lamp& l : record_.streak_lamps) {
+            char place[64];
+            std::snprintf(place, sizeof(place), "%s(%.0f %.0f %.0f)", text.ends_with(" at ") ? "" : ", ",
+                          static_cast<double>(l.origin[0]), static_cast<double>(l.origin[1]),
+                          static_cast<double>(l.origin[2]));
+            text += place;
+        }
+        text += "; " + std::to_string(streak_walls_.size()) + " tables of walls traced";
+        if (!streak_job_.valid() && !streak_walls_.empty()) { // Its time is the thread's while it runs.
+            char each[48];
+            std::snprintf(each, sizeof(each), ", %.3f ms each on average",
+                          streak_walls_ms_ / static_cast<double>(streak_walls_.size()));
+            text += each;
+        }
         return text;
     }
     // The dynamic lights' tables of walls traced so far, for a capture's report (empty: none).
@@ -6763,6 +6806,77 @@ private:
             [&](const formats::BspWorldLight& l) { return !seen || seen->cluster(l.cluster); });
         fire_clock_ = time;
         settings_.fires = &fire_lights_.rows();
+    }
+    // OpenBL's lamp streaks (docs/RENDERING.md#lamp-streaks): the lamps near
+    // the eye that streak on wet ground this frame. Those with a
+    // glow drawn at them now, in the eye's PVS, as game::ShaftLights picks and
+    // fades them, once what the walls round one hide from it is known: that is
+    // traced once, the nearest lamp first, on a thread of its own that no
+    // frame waits for (some milliseconds a lamp).
+    void update_lamp_streaks(const std::array<float, 3>& eye, float time) {
+        record_.streak_lamps.clear();
+        if (streak_job_.valid() && streak_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            streak_walls_[streak_job_light_] = streak_job_.get();
+        }
+        if (!lamp_streaks_ || !record_.wet_reflections || lamp_glows_.empty() || record_.wet <= 0.0f) {
+            streak_picks_.reset();
+            streak_clock_ = -1.0f;
+            return;
+        }
+        const formats::ViewVisibility* seen = main_visibility_.get();
+        const auto glow_of = [&](std::size_t light) -> const render::LampGlow* {
+            const auto it = std::lower_bound(lamp_glows_.begin(), lamp_glows_.end(), light,
+                                             [](const render::LampGlow& g, std::size_t l) { return g.light < l; });
+            return it != lamp_glows_.end() && it->light == light ? &*it : nullptr;
+        };
+        std::optional<std::size_t> untraced;
+        float nearest = 0.0f;
+        const auto streaks = [&](const formats::BspWorldLight& l) {
+            const auto light = static_cast<std::size_t>(&l - bsp_.world_lights.data());
+            const render::LampGlow* g = glow_of(light);
+            if (!g || (seen && !seen->cluster(l.cluster))) {
+                return false;
+            }
+            const float x = g->at[0] - eye[0], y = g->at[1] - eye[1], z = g->at[2] - eye[2];
+            const float d2 = x * x + y * y + z * z;
+            if (d2 > kStreakLampFar * kStreakLampFar) {
+                return false;
+            }
+            const sim::Entity* e = simulation_->entity(static_cast<sim::EntityId>(g->entity));
+            if (!e || e->removed() || e->hidden()) {
+                return false;
+            }
+            const auto walls = streak_walls_.find(light);
+            if (walls == streak_walls_.end()) {
+                if (!untraced || d2 < nearest) {
+                    untraced = light;
+                    nearest = d2;
+                }
+                return false;
+            }
+            return walls->second != nullptr; // None: a lamp inside a wall.
+        };
+        streak_picks_.update(bsp_.world_lights, eye, drawn_styles_, streaks,
+                             streak_clock_ >= 0.0f ? std::clamp(time - streak_clock_, 0.0f, 0.25f) : 0.0f);
+        streak_clock_ = time;
+        for (const game::ShaftLight& s : streak_picks_.lights()) {
+            const render::LampGlow* g = glow_of(s.light);
+            const auto walls = streak_walls_.find(s.light);
+            if (g && walls != streak_walls_.end() && walls->second) {
+                record_.streak_lamps.push_back({g->at, kStreakReach,
+                                                {s.color[0] * s.weight, s.color[1] * s.weight, s.color[2] * s.weight},
+                                                walls->second});
+            }
+        }
+        if (untraced && !streak_job_.valid()) {
+            if (!streak_collision_) {
+                streak_collision_ = std::make_unique<sim::Collision>(simulation_->collision());
+            }
+            streak_job_light_ = *untraced;
+            streak_job_ = std::async(std::launch::async, [this, o = bsp_.world_lights[*untraced].origin] {
+                return light_walls_at({o[0], o[1], o[2]}, kStreakReach, *streak_collision_, streak_walls_ms_);
+            });
+        }
     }
     // The light shafts' lights for the main view from `eye` (`view_projection`):
     // those game::ShaftLights picks, faded; false if none.
@@ -8431,6 +8545,20 @@ private:
     bool kindred_skin_ = true;    // false: --kindred-skin off.
     bool moving_fire_ = true;     // false: --moving-fire off.
     bool hand_maps_ = true;       // false: --hand-maps off.
+    // OpenBL's lamp streaks (update_lamp_streaks).
+    bool lamp_streaks_ = true; // false: --lamp-streaks off.
+    static constexpr float kStreakLampFar = 2200.0f; // Lamps farther from the eye are not picked.
+    static constexpr float kStreakReach = 1500.0f;   // Ground this far from a lamp shows none of it.
+    std::vector<render::LampGlow> lamp_glows_;       // The map's, by light.
+    // By light, what the walls round it hide from it; null: it has no such table.
+    std::unordered_map<std::size_t, std::shared_ptr<const render::LightWalls>> streak_walls_;
+    game::ShaftLights streak_picks_{true};
+    float streak_clock_ = -1.0f;
+    double streak_walls_ms_ = 0.0; // What tracing them has taken (the thread's while it runs).
+    std::unique_ptr<sim::Collision> streak_collision_; // The thread's own copy of the map's.
+    std::size_t streak_job_light_ = 0;
+    // Being traced. After what it reads and writes, so that it has ended before they go.
+    std::future<std::shared_ptr<const render::LightWalls>> streak_job_;
     bool prop_maps_ = true;       // false: --prop-maps off.
     bool lamp_highlights_ = true; // false: --lamp-highlights off.
     bool self_lit_glow_ = true;   // false: --self-lit-glow off.
@@ -8443,11 +8571,15 @@ private:
     // fence, a pane), each keeping the plane it met. From beside the light's place when that is
     // inside a wall (a muzzle against one); none when no place within 8 units is outside.
     std::shared_ptr<const render::LightWalls> light_walls_at(const std::array<float, 3>& origin, float radius) {
-        if (!light_collision_ || radius <= 0.0f) {
+        return light_collision_ ? light_walls_at(origin, radius, *light_collision_, light_walls_ms_) : nullptr;
+    }
+    // The same in `c`, a copy of the map's collision, adding the time it took to `ms`.
+    std::shared_ptr<const render::LightWalls> light_walls_at(const std::array<float, 3>& origin, float radius,
+                                                             const sim::Collision& c, double& ms) const {
+        if (radius <= 0.0f) {
             return nullptr;
         }
         const auto started = std::chrono::steady_clock::now();
-        const sim::Collision& c = *light_collision_;
         constexpr std::int32_t kMask = sim::contents::Solid | sim::contents::Opaque | sim::contents::SkipProps;
         const auto inside = [&](const formats::Vec3& at) {
             return c.trace(0, at, {at[0], at[1], at[2] + 0.25f}, {0, 0, 0}, {0, 0, 0}, kMask).start_solid;
@@ -8503,7 +8635,7 @@ private:
                 return std::nullopt;
             }));
         c.unfocus();
-        light_walls_ms_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
         return walls;
     }
     // The characters' animation events this frame (docs/formats/models.md#events):
@@ -21099,6 +21231,9 @@ int run(const Options& given, Display& kept, Run& state) {
                     }
                     if (const std::string walls = scene->light_walls_report(); !walls.empty()) {
                         std::cout << walls << "\n";
+                    }
+                    if (const std::string streaks = scene->lamp_streaks_report(); !streaks.empty()) {
+                        std::cout << streaks << "\n";
                     }
                     if (const std::string own = scene->self_shadows_report(); !own.empty()) {
                         std::cout << own << "\n";

@@ -26,17 +26,24 @@
 //   9: the blur's reach in uv (x), the rain's strength, time, puddles (0 or 1)
 //   10: the streets mirror (0 or 1), how many steps follow, floors mirror (0 or 1), the cover is given (0 or 1)
 //   11-18: where feet stepped in puddles: x, y, seconds since, strength
+//   19: the lamps that streak: how many, and the row they start at (after the
+//       cover's words): two rows a lamp, its place and reach, its colour and
+//       its table of walls' row; then the tables (light_walls.hlsli)
 
 #include "color.hlsli"
 
 static const uint kFootsteps = 8;
-static const uint kHeader = 11 + kFootsteps;
+static const uint kStreakRow = 11 + kFootsteps;
+static const uint kHeader = kStreakRow + 1;
 
 [[vk::binding(0, 1)]] StructuredBuffer<uint4> data;
 static const uint kCoverRow = 0;
 static const uint kCoverStart = kHeader;
 
 #include "rain_cover.hlsli"
+
+float4 light_wall_row(uint i) { return asfloat(data[i]); }
+#include "light_walls.hlsli"
 
 struct PushConstants {
     uint mode; // Unused: the entry points differ.
@@ -50,6 +57,8 @@ struct PushConstants {
 [[vk::binding(2, 0)]] Texture2D input_texture;
 // How much each pixel of a polished floor mirrors (.r; black without floors).
 [[vk::binding(3, 0)]] Texture2D gloss_texture;
+// ps_apply's: ps_streaks' (black without lamps).
+[[vk::binding(4, 0)]] Texture2D streak_texture;
 
 struct VSInput {
     [[vk::location(0)]] float2 corner : POSITION; // 0..1.
@@ -350,6 +359,88 @@ float4 ps_march(VSOutput input) : SV_Target {
     return 0.0;
 }
 
+// Lamp streaks (docs/RENDERING.md#lamp-streaks): at half the view's size, the
+// highlight each lamp near the eye leaves on the wet ground, on
+// the screen or not, by the vector halfway between the eye and the lamp, which
+// a flat surface seen along itself draws out towards the eye. Round its middle
+// it is Blinn and Phong's; its ends run out longer.
+static const float kStreetShine = 260.0;  // The highlight's power on a wet street,
+static const float kPuddleShine = 2600.0; // and on a puddle.
+static const float kStreakTail = 2.0;      // (The lobe's power: the lower, the longer its ends.)
+static const float kStreakEnd = 0.01;     // (And where they stop.)
+static const float kStreakStrength = 5.0;
+// The most a streak adds, in the brightness of the ground it lies on, so that
+// none shines out of the dark.
+static const float kStreakMost = 20.0;
+static const float kStreakGrit = 0.05;    // How far a street's grit tilts it,
+static const float3 kLum = float3(0.3, 0.59, 0.11);
+
+// The tilt of the street's grit at world `xy`, `texels` world units a pixel:
+// a noise fixed in the world, each size of it gone where the pixels are too
+// far apart to show it, so that it never twinkles.
+float2 grit(float2 xy, float texels) {
+    float2 tilt = 0.0;
+    float size = 9.0;
+    for (uint i = 0; i < 2; ++i) {
+        const float shown = saturate(1.5 - 3.0 * texels / size);
+        if (shown > 0.0) {
+            const float2 p = xy / size;
+            tilt += (float2(value_noise(p + 7.3), value_noise(p.yx + 91.1)) - 0.5) * shown;
+        }
+        size = 3.0;
+    }
+    return tilt;
+}
+
+float4 ps_streaks(VSOutput input) : SV_Target {
+    const int2 p = int2(input.position.xy) * 2;
+    const Wet o = wet_at(p);
+    if (max(o.street, o.puddle) <= 0.0) {
+        return 0.0;
+    }
+    const float3 v = normalize(eye() - o.w);
+    // The ground's own normal; on flat ground straight up, since the one read
+    // from the depth trembles in the distance.
+    float3 n = to_world_dir(o.n);
+    n = normalize(lerp(n, float3(0.0, 0.0, 1.0), smoothstep(0.9, 0.99, n.z)));
+    const float texels = o.c.z * texel().y * 4.0 / focal().y / max(dot(n, v), 0.05);
+    float2 tilt = grit(o.w.xy, texels) * kStreakGrit * (1.0 - o.puddle);
+    if (rain() > 0.0) {
+        tilt += ripple_slope(o.w.xy, now()) * rain() * lerp(0.01, 0.04, o.puddle) * saturate(1.5 - 0.5 * texels);
+    }
+    n = normalize(float3(n.xy - tilt, n.z));
+    const float shine = lerp(kStreetShine, kPuddleShine, o.puddle);
+    const uint lamps = (uint)asfloat(data[kStreakRow].x);
+    const uint first = (uint)asfloat(data[kStreakRow].y);
+    float3 sum = 0.0;
+    [loop] for (uint i = 0; i < lamps; ++i) {
+        const float4 at = asfloat(data[first + i * 2]);
+        const float4 color = asfloat(data[first + i * 2 + 1]);
+        const float3 to = at.xyz - o.w;
+        const float d = length(to);
+        if (d >= at.w || dot(to, n) <= 0.0) {
+            continue;
+        }
+        const float off = 1.0 + shine / kStreakTail * (1.0 - dot(n, normalize(to / d + v)));
+        // (Its ends cut where they no longer show, so that most of the street
+        // asks nothing of the walls.)
+        const float lobe = 1.0 / (off * off) - kStreakEnd;
+        if (lobe <= 0.0) {
+            continue;
+        }
+        const float fall = 1.0 - d / at.w;
+        const float3 lit = color.rgb * (lobe * fall * fall * kStreakStrength);
+        if (dot(lit, kLum) < 0.002) {
+            continue;
+        }
+        sum += lit * light_walls_reach((uint)color.w, o.w + float3(0.0, 0.0, 1.0));
+    }
+    // No more than the ground's own brightness allows.
+    const float most = kStreakMost * dot(input_texture.Load(int3(p, 0)).rgb, kLum);
+    const float bright = dot(sum, kLum);
+    return float4(sum * (most / max(most + bright, 1e-4)), 1.0);
+}
+
 float4 ps_apply(VSOutput input) : SV_Target {
     const int2 p = int2(input.position.xy);
     const Wet o = wet_at(p);
@@ -391,7 +482,18 @@ float4 ps_apply(VSOutput input) : SV_Target {
             total += kWeights[i];
         }
     }
-    const float4 mirrored = sum / total;
+    float4 mirrored = sum / total;
+    // The lamps' streaks, where the picture of what is above does not already
+    // hold as much light: a lamp's own image on the screen and its streak are
+    // one light, and as the lamp leaves the screen the streak stays. (Not on
+    // a polished floor, whose picture is a sharp one.)
+    const float3 streak = streak_texture.SampleLevel(linear_sampler, at, 0).rgb * (1.0 - polished);
+    const float bright = dot(streak, kLum);
+    if (bright > 0.0) {
+        const float more = saturate(1.0 - dot(mirrored.rgb, kLum) / bright);
+        mirrored.rgb += streak * more;
+        mirrored.a = max(mirrored.a, saturate(bright) * more);
+    }
     // Schlick's Fresnel for water (F0 0.02): little looking down, most
     // looking along the street.
     const float facing = saturate(dot(-normalize(o.c), o.n));

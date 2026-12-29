@@ -2,6 +2,7 @@
 
 #include "openbl_wet_reflections_apply_ps.h"
 #include "openbl_wet_reflections_march_ps.h"
+#include "openbl_wet_reflections_streaks_ps.h"
 #include "openbl_wet_reflections_vs.h"
 
 #include <glm/matrix.hpp>
@@ -14,7 +15,8 @@ namespace openbl::render {
 
 namespace {
 
-constexpr std::size_t kHeader = 11 + WetReflections::kSteps; // shaders/wet_reflections.hlsl's rows before the cover's.
+constexpr std::size_t kStreakRow = 11 + WetReflections::kSteps;
+constexpr std::size_t kHeader = kStreakRow + 1; // shaders/wet_reflections.hlsl's rows before the cover's.
 
 std::uint32_t bits(float v) {
     std::uint32_t u;
@@ -31,13 +33,16 @@ WetReflections::WetReflections(rhi::Device& device) : device_(device) {
     fd.pixel_entry = "ps_march";
     fd.vertex_stride = 2 * sizeof(float);
     fd.attributes = {{0, rhi::Format::RG32_Float, 0}};
-    fd.texture_count = 3;
+    fd.texture_count = 4;
     fd.push_constant_size = sizeof(PushConstants);
     fd.shader_data = true;
     fd.cull = rhi::CullMode::None;
     fd.depth_test = false;
     fd.depth_write = false;
     march_ = device_.create_pipeline(fd);
+    fd.pixel.spirv = openbl_wet_reflections_streaks_ps;
+    fd.pixel_entry = "ps_streaks";
+    streaks_ = device_.create_pipeline(fd);
     fd.pixel.spirv = openbl_wet_reflections_apply_ps;
     fd.pixel_entry = "ps_apply";
     fd.blend = rhi::BlendMode::Premultiplied;
@@ -59,8 +64,10 @@ WetReflections::WetReflections(rhi::Device& device) : device_(device) {
 
 WetReflections::~WetReflections() = default;
 
-const rhi::BindGroup& WetReflections::group(const rhi::Pipeline& pipeline, const rhi::Texture& input) {
-    const std::array<const rhi::Texture*, 3> textures{depth_texture_, &input, floors_ ? floors_ : black_.get()};
+const rhi::BindGroup& WetReflections::group(const rhi::Pipeline& pipeline, const rhi::Texture& input,
+                                            const rhi::Texture* streaks) {
+    const std::array<const rhi::Texture*, 4> textures{depth_texture_, &input, floors_ ? floors_ : black_.get(),
+                                                      streaks ? streaks : black_.get()};
     auto& g = groups_[{&pipeline, textures}];
     if (!g) {
         g = device_.create_bind_group(pipeline, *sampler_, textures);
@@ -135,6 +142,30 @@ void WetReflections::prepare(rhi::CommandList& cmd, const rhi::Texture& color, c
             set(11 + i, k, steps[i][k]);
         }
     }
+    // The lamps' rows after the cover's words, and their tables of walls after those.
+    const std::size_t lamps = wet ? std::min(settings.lamps.size(), kLamps) : 0;
+    if (lamps > 0) {
+        const std::size_t first = (data_.size() + 3) / 4;
+        data_.resize((first + lamps * (2 + LightWalls::kRows)) * 4, 0);
+        set(kStreakRow, 0, static_cast<float>(lamps));
+        set(kStreakRow, 1, static_cast<float>(first));
+        std::vector<float> walls;
+        for (std::size_t i = 0; i < lamps; ++i) {
+            const Lamp& l = settings.lamps[i];
+            for (std::size_t k = 0; k < 3; ++k) {
+                set(first + i * 2, k, l.origin[k]);
+                set(first + i * 2 + 1, k, l.color[k]);
+            }
+            set(first + i * 2, 3, l.reach);
+            if (l.walls) {
+                const std::size_t table = first + lamps * 2 + i * LightWalls::kRows;
+                set(first + i * 2 + 1, 3, static_cast<float>(table));
+                walls.clear();
+                append_light_walls(walls, *l.walls);
+                std::memcpy(data_.data() + table * 4, walls.data(), walls.size() * sizeof(float));
+            }
+        }
+    }
     auto out = data_.begin() + static_cast<std::ptrdiff_t>(kHeader * 4);
     out = std::copy(cover.halves.begin(), cover.halves.end(), out);
     out = std::copy(cover.surfaces.begin(), cover.surfaces.end(), out);
@@ -150,6 +181,7 @@ void WetReflections::prepare(rhi::CommandList& cmd, const rhi::Texture& color, c
         groups_.clear();
         // Float: what it mirrors may be drawn past white (tone mapping).
         mirrored_ = device_.create_render_target(w, h, 1, false, rhi::Format::RGBA16_Float);
+        streaked_.reset();
     }
     const float clear[4] = {0, 0, 0, 0};
     cmd.begin_render_target(*mirrored_, clear);
@@ -157,6 +189,15 @@ void WetReflections::prepare(rhi::CommandList& cmd, const rhi::Texture& color, c
     data_ref_ = cmd.set_shader_data(data_.data(), data_.size() * sizeof(std::uint32_t));
     fullscreen(cmd, *march_, group(*march_, color));
     cmd.end_render_target();
+    streaking_ = lamps > 0;
+    if (streaking_) {
+        if (!streaked_) {
+            streaked_ = device_.create_render_target(w, h, 1, false, rhi::Format::RGBA16_Float);
+        }
+        cmd.begin_render_target(*streaked_, clear);
+        fullscreen(cmd, *streaks_, group(*streaks_, color));
+        cmd.end_render_target();
+    }
     ready_ = true;
 }
 
@@ -164,7 +205,7 @@ void WetReflections::apply(rhi::CommandList& cmd) {
     if (!ready_ || !mirrored_ || !depth_texture_) {
         return;
     }
-    fullscreen(cmd, *apply_, group(*apply_, mirrored_->texture()));
+    fullscreen(cmd, *apply_, group(*apply_, mirrored_->texture(), streaking_ ? &streaked_->texture() : nullptr));
     ready_ = false;
 }
 

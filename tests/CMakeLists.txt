@@ -65,8 +65,10 @@ add_executable(openbl_tests
     test_session.cpp
     test_shaft_lights.cpp
     test_fire_lights.cpp
+    test_lamp_streaks.cpp
     # Those of the renderer that need no device.
     ${PROJECT_SOURCE_DIR}/src/render/fire_lights.cpp
+    ${PROJECT_SOURCE_DIR}/src/render/lamp_streaks.cpp
     ${PROJECT_SOURCE_DIR}/src/render/light_styles.cpp
     test_rain_cover.cpp
     test_lasting_blood.cpp

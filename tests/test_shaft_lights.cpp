@@ -92,4 +92,10 @@ TEST_CASE("Light shafts: the lamps picked, as OpenBL's game::ShaftLights picks t
 
     picked.reset();
     CHECK(picked.lights().empty());
+
+    // With any bulb counted (the lamp streaks'), the two fill lights are lamps too.
+    game::ShaftLights any(true);
+    any.update(lights, {0, 0, 0}, styles, [](const formats::BspWorldLight& l) { return l.origin[0] == 90.0f || l.origin[0] == 95.0f; },
+               0.0f);
+    CHECK(picked_lights(any) == std::vector<std::size_t>{15, 16});
 }

@@ -16,6 +16,7 @@
 // the rings of the rain's drops landing in them.
 
 #include "openbl/render/fog.hpp"
+#include "openbl/render/light_walls.hpp"
 #include "openbl/rhi/rhi.hpp"
 
 #include <glm/mat4x4.hpp>
@@ -40,6 +41,15 @@ public:
         std::span<const std::uint32_t> surfaces;
         std::span<const std::uint32_t> gloss;
     };
+    // A lamp that leaves a streak (OpenBL's; docs/RENDERING.md#lamp-streaks):
+    // where its glow is, how far from it the ground may be, its colour as it
+    // is now, and what of the ground the walls round it hide from it.
+    struct Lamp {
+        std::array<float, 3> origin{};
+        float reach = 0;
+        std::array<float, 3> color{};
+        std::shared_ptr<const LightWalls> walls;
+    };
     struct Settings {
         float wetness = 0; // 0..1.
         float rain = 0;    // How hard it rains, 0..1: the drops' rings.
@@ -53,6 +63,7 @@ public:
         // how much each pixel of a polished floor mirrors, wet or not
         // (WorldRenderer::draw_floor_gloss); null: none.
         const rhi::Texture* floors = nullptr;
+        std::span<const Lamp> lamps{}; // At most kLamps of them.
     };
 
     explicit WetReflections(rhi::Device& device);
@@ -70,6 +81,7 @@ public:
     void apply(rhi::CommandList& cmd);
 
     static constexpr std::size_t kSteps = 8;   // wet_reflections.hlsl's kFootsteps.
+    static constexpr std::size_t kLamps = 8;
     static constexpr float kCellSize = 16.0f;  // game::RainCover::kCellSize.
     static constexpr float kDarkening = 0.12f; // How much darker wet ground gets, fully wet.
     static constexpr float kStreak = 0.035f;   // How far down the screen the blur reaches (of its height).
@@ -79,15 +91,16 @@ private:
         std::uint32_t mode = 0;
         float pad[3] = {};
     };
-    const rhi::BindGroup& group(const rhi::Pipeline& pipeline, const rhi::Texture& input);
+    const rhi::BindGroup& group(const rhi::Pipeline& pipeline, const rhi::Texture& input,
+                                const rhi::Texture* streaks = nullptr);
     void fullscreen(rhi::CommandList& cmd, const rhi::Pipeline& pipeline, const rhi::BindGroup& group);
 
     rhi::Device& device_;
-    std::unique_ptr<rhi::Pipeline> march_, apply_;
+    std::unique_ptr<rhi::Pipeline> march_, streaks_, apply_;
     std::unique_ptr<rhi::Sampler> sampler_;
     std::unique_ptr<rhi::Buffer> corners_, indices_;
-    std::unique_ptr<rhi::RenderTarget> mirrored_;
-    std::map<std::pair<const rhi::Pipeline*, std::array<const rhi::Texture*, 3>>, std::unique_ptr<rhi::BindGroup>>
+    std::unique_ptr<rhi::RenderTarget> mirrored_, streaked_;
+    std::map<std::pair<const rhi::Pipeline*, std::array<const rhi::Texture*, 4>>, std::unique_ptr<rhi::BindGroup>>
         groups_;
     std::unique_ptr<rhi::Texture> black_; // Stands in for the floors' gloss without floors.
     const rhi::Texture* floors_ = nullptr; // This frame's (Settings::floors).
@@ -95,6 +108,7 @@ private:
     std::uint32_t samples_ = 0;
     std::vector<std::uint32_t> data_;
     rhi::ShaderDataRef data_ref_;
+    bool streaking_ = false; // It has lamps' streaks too.
     bool ready_ = false; // prepare marched some.
 };
 

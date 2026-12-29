@@ -45,6 +45,10 @@ public:
     static constexpr float kMinIntensity = 300.0f;  // Nor those dimmer (luminance, with the style).
     static constexpr float kMaxPointRadius = 384.0f;
 
+    // Whether any bulb counts, whatever its radius: for a caller that knows
+    // a lamp by its glow (docs/RENDERING.md#lamp-streaks).
+    explicit ShaftLights(bool any_bulb = false) : any_bulb_(any_bulb) {}
+
     // `styles`: each light style's brightness this frame. `seen`: whether a
     // lamp is in the view (on the screen or near its edge, in its PVS).
     // `seconds`: since the last update (the first after reset() is taken as
@@ -58,6 +62,7 @@ public:
 
 private:
     std::vector<ShaftLight> active_;
+    bool any_bulb_ = false;
     bool fresh_ = true;
 };
 

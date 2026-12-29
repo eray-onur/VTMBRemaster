@@ -11,9 +11,10 @@ float luminance(const formats::Vec3& c) {
     return 0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2];
 }
 
-bool lamp(const formats::BspWorldLight& l) {
+bool lamp(const formats::BspWorldLight& l, bool any_bulb) {
     return l.type == formats::BspLightType::Spot ||
-           (l.type == formats::BspLightType::Point && l.radius > 0.0f && l.radius <= ShaftLights::kMaxPointRadius);
+           (l.type == formats::BspLightType::Point &&
+            (any_bulb || (l.radius > 0.0f && l.radius <= ShaftLights::kMaxPointRadius)));
 }
 
 } // namespace
@@ -42,7 +43,7 @@ void ShaftLights::update(const std::vector<formats::BspWorldLight>& lights, cons
     std::vector<Candidate> candidates;
     for (std::size_t i = 0; i < lights.size(); ++i) {
         const formats::BspWorldLight& l = lights[i];
-        if (!lamp(l) || luminance(l.intensity) * style_of(l) < kMinIntensity) {
+        if (!lamp(l, any_bulb_) || luminance(l.intensity) * style_of(l) < kMinIntensity) {
             continue;
         }
         const float dx = l.origin[0] - eye[0], dy = l.origin[1] - eye[1], dz = l.origin[2] - eye[2];
