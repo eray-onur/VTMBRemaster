@@ -5,6 +5,7 @@
 // with its own transform, skin and light tint.
 
 #include "openbl/render/fire_lights.hpp"
+#include "openbl/render/lamp_caster.hpp"
 #include "openbl/render/lamp_receiver.hpp"
 #include "openbl/render/dynamic_light.hpp"
 #include "openbl/render/light_walls.hpp"
@@ -218,14 +219,15 @@ public:
     // pipeline (the position at 0; push constants: the 64-byte mvp from
     // `view_projection`). Their opaque, lit, solid meshes; not those posed
     // bone by bone in the shader, in the 3D skybox, fading out, or the
-    // lamp's own (lamps_own: its fixture, its post), nor glowing meshes. With `cutouts`, their
+    // lamp's own (lamps_own: its fixture, its post), nor what one of a
+    // scene's `actors` holds (held_size), nor glowing meshes. With `cutouts`, their
     // alpha-tested meshes too (a tree's leaves, a handrail's bars), drawn
     // after the solid ones by `shadows`' cut-out pipeline; `params`: the
     // materials' rows (MaterialSystem::params), for a texture transform and
     // $alpha.
     void draw_shadow_casters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                              const formats::Vec3& origin, float reach, LampShadows& shadows, bool cutouts,
-                             const std::vector<MaterialParams>* params) const;
+                             const std::vector<MaterialParams>* params, std::span<const ActorBox> actors) const;
 
 private:
     struct Mesh {

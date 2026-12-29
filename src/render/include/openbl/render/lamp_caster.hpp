@@ -7,6 +7,10 @@
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
 
+#include <algorithm>
+#include <array>
+#include <span>
+
 namespace openbl::render {
 
 // From a point to the nearest point of a triangle (on its face, an edge or a corner).
@@ -58,6 +62,36 @@ inline constexpr float kLampBeside = 48.0f;
 inline bool lamps_own(const glm::vec3& nearest, const glm::vec3& along) {
     const float d = glm::length(nearest);
     return d < kLampFixture || (d < kLampBeside && glm::dot(nearest, along) <= 0.5f * d);
+}
+
+// What a scene's actor holds: a sword, a stake, a cigar, a wineglass, each a
+// prop of its own that a choreographed scene's animation carries about in
+// the actor's hand. The actor is not in the lamps' maps, so such a prop
+// would cast alone: sp_theatre's courtroom had the Sheriff's sword, as tall
+// as the curtain and with nobody holding it. It is known by its size, the
+// middle one of its three (a sword is long, not broad; a taxi, a cart and a
+// sarcophagus are: of what the scenes move, the held are 25 units at most
+// and the others 69 at least), and by touching the box round an actor.
+inline constexpr float kHeldBreadth = 40.0f;
+inline bool held_size(const std::array<float, 3>& half_extent) {
+    std::array<float, 3> e = half_extent;
+    std::sort(e.begin(), e.end());
+    return 2.0f * e[1] <= kHeldBreadth;
+}
+// The box round one of a scene's actors, as it is posed.
+struct ActorBox {
+    std::array<float, 3> mins{}, maxs{};
+};
+inline bool touches_actor(const std::array<float, 3>& mins, const std::array<float, 3>& maxs,
+                          std::span<const ActorBox> actors) {
+    return std::any_of(actors.begin(), actors.end(), [&](const ActorBox& a) {
+        for (std::size_t k = 0; k < 3; ++k) {
+            if (mins[k] > a.maxs[k] || maxs[k] < a.mins[k]) {
+                return false;
+            }
+        }
+        return true;
+    });
 }
 
 // The casters' push constants (shaders/lamp_shadow.hlsl). The solid

@@ -73,6 +73,7 @@ public:
     // meshes, and the world's cut-out batches. The casters add theirs.
     struct Drawn {
         std::uint32_t lamps = 0, props = 0, cut_meshes = 0, world_batches = 0;
+        std::uint32_t held = 0; // Props left out as in the hands of a scene's actors.
     };
     Drawn& drawn() { return drawn_; }
     const Drawn& drawn() const { return drawn_; }

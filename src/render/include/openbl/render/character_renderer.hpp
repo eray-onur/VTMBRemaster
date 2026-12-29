@@ -14,6 +14,7 @@
 #include "openbl/formats/visibility.hpp"
 #include "openbl/render/fog.hpp"
 #include "openbl/render/fire_lights.hpp"
+#include "openbl/render/lamp_caster.hpp"
 #include "openbl/render/lamp_receiver.hpp"
 #include "openbl/render/body_shade.hpp"
 #include "openbl/render/self_shadow.hpp"
@@ -358,6 +359,9 @@ public:
     // How many characters have one of the casting lamps among the local lights
     // they show (render/lamp_receiver.hpp), for a capture's report.
     std::size_t lit_by_lamps(const LampRows& lamps) const;
+    // The boxes round those playing in a choreographed scene now, for what
+    // they hold (PropRenderer::draw_shadow_casters).
+    std::vector<ActorBox> scene_actors() const;
     // OpenBL's (render/self_shadow.hpp): the characters whose shadow lights'
     // depth maps were drawn this frame and are among the lights they are
     // drawn by, so that they shade themselves; how many such lights in

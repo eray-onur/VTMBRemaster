@@ -4936,13 +4936,15 @@ public:
             if (r.lamp_shadows && !r.holy_light) {
                 lamps = pick_shadow_lamps(r.viewpoint, r.projection * r.view, r.time);
             }
-            // The props, then what the world draws through its textures'
-            // holes (fences, railings, grates).
+            // The props, but for what a scene's actors hold, then what the
+            // world draws through its textures' holes (fences, railings, grates).
+            const std::vector<render::ActorBox> actors =
+                characters_ && !lamps.empty() ? characters_->scene_actors() : std::vector<render::ActorBox>{};
             lamp_shadows_->draw(cmd, lamps,
                                 [&](rhi::CommandList& c, const std::array<float, 16>& vp, const formats::Vec3& origin,
                                     float reach) {
                                     props_->draw_shadow_casters(c, vp, origin, reach, *lamp_shadows_, lamp_cutouts_,
-                                                                &materials_->params());
+                                                                &materials_->params(), actors);
                                     if (lamp_cutouts_) {
                                         world_->draw_shadow_casters(c, vp, origin, reach, *lamp_shadows_);
                                     }
@@ -6192,7 +6194,8 @@ public:
                   std::to_string(characters_ ? characters_->lit_by_lamps(rows) : 0) + " characters";
         }
         return "lamp shadows: " + std::to_string(d.lamps) + " lamps" + at + "; in their maps " +
-               std::to_string(d.props) + " props, " + std::to_string(d.cut_meshes) + " of their meshes cut-outs, and " +
+               std::to_string(d.props) + " props (" + std::to_string(d.held) + " more in actors' hands left out), " +
+               std::to_string(d.cut_meshes) + " of their meshes cut-outs, and " +
                std::to_string(d.world_batches) + " cut-out batches of the world" + lit;
     }
     // The characters that shaded themselves in the last frame, for a capture's report (empty: none).

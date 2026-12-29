@@ -1897,7 +1897,8 @@ std::vector<ShadowReceiverProp> PropRenderer::shadow_receivers() const {
 
 void PropRenderer::draw_shadow_casters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                                        const formats::Vec3& origin, float reach, LampShadows& shadows, bool cutouts,
-                                       const std::vector<MaterialParams>* params) const {
+                                       const std::vector<MaterialParams>* params,
+                                       std::span<const ActorBox> actors) const {
     const glm::mat4 vp = glm::make_mat4(view_projection.data());
     const rhi::Buffer* bound = nullptr;
     // Whether a prop whose box is near the lamp is the lamp's own
@@ -1966,6 +1967,10 @@ void PropRenderer::draw_shadow_casters(rhi::CommandList& cmd, const std::array<f
             d2 += d * d;
         }
         if (d2 > reach * reach || (d2 < kLampBeside * kLampBeside && fixture(inst))) {
+            continue;
+        }
+        if (inst.rigid_pose && held_size(inst.model->half_extent) && touches_actor(inst.mins, inst.maxs, actors)) {
+            ++shadows.drawn().held;
             continue;
         }
         ++shadows.drawn().props;

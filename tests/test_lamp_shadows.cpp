@@ -1,5 +1,8 @@
+#include "test_support.hpp"
+#include "openbl/formats/mdl.hpp"
 #include "openbl/render/lamp_caster.hpp"
 #include "openbl/render/lamp_receiver.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
 
 #include <doctest/doctest.h>
 
@@ -7,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <string>
 
 using namespace openbl;
 
@@ -188,4 +192,57 @@ TEST_CASE("a lamp's own post casts nothing from it, and what lies before it does
     // Beside it is by the way the lamp's map looks.
     CHECK_FALSE(render::lamps_own({0.0f, 30.0f, 0.0f}, out));
     CHECK(render::lamps_own({0.0f, 0.0f, -30.0f}, out));
+}
+
+TEST_CASE("a scene's actor holds what touches the box round them") {
+    const render::ActorBox actors[] = {{{0, 0, 0}, {30, 30, 80}}, {{200, 0, 0}, {230, 30, 80}}};
+    CHECK(render::touches_actor({25, 10, 40}, {90, 20, 60}, actors));  // A sword out of the hand's side.
+    CHECK(render::touches_actor({190, 10, 40}, {205, 20, 60}, actors)); // The other's.
+    CHECK_FALSE(render::touches_actor({60, 10, 40}, {90, 20, 60}, actors)); // Between them.
+    CHECK_FALSE(render::touches_actor({10, 10, 90}, {20, 20, 95}, actors)); // Over a head.
+    CHECK_FALSE(render::touches_actor({25, 10, 40}, {90, 20, 60}, {}));     // No scene plays.
+}
+
+TEST_CASE("Lamp shadows integration: what scenes put in a hand is told from their other props by its size") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    const auto held = [&](const char* path) {
+        const formats::MdlFile mdl = formats::parse_mdl(*gfs.read(path));
+        std::array<float, 3> lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+        for (const auto& part : mdl.body_parts) {
+            for (const auto& model : part.models) {
+                for (const auto& v : model.vertices) {
+                    for (std::size_t k = 0; k < 3; ++k) {
+                        lo[k] = std::min(lo[k], v.position[k]);
+                        hi[k] = std::max(hi[k], v.position[k]);
+                    }
+                }
+            }
+        }
+        const std::array<float, 3> half{(hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2, (hi[2] - lo[2]) / 2};
+        return render::held_size(half);
+    };
+    // Every one-bone prop the maps' scenes move.
+    for (const char* path : {"models/cinematic/Santa_Monica/Courtroom/Cin_Sheriff_Sword.mdl",
+                             "models/cinematic/Santa_Monica/Courtroom/Cin_Stake.mdl",
+                             "models/cinematic/Santa_Monica/Courtroom/Cin_Cigar.mdl",
+                             "models/cinematic/Santa_Monica/Haven/Cin_Stake.mdl",
+                             "models/cinematic/Santa_Monica/Haven/Cin_Wineglass.mdl",
+                             "models/cinematic/Masquerade/sword.mdl", "models/cinematic/LA/Chambers/beatdown_ankh.mdl",
+                             "models/cinematic/LA/Chambers/Cin_Kuei_Jin_Cigarette.mdl",
+                             "models/cinematic/LA/Chambers/Cin_Sarcophagus_KEY.mdl",
+                             "models/cinematic/LA/Epilogue/Epilogue_Cigar.mdl",
+                             "models/cinematic/LA/NinesIntro/ninesintro_part1_grenade.mdl"}) {
+        CHECK_MESSAGE(held(path), std::string(path));
+    }
+    for (const char* path : {"models/cinematic/LA/Chambers/Cin_Sarcophagus.mdl",
+                             "models/cinematic/LA/NinesIntro/ninesintro_part1_taxi.mdl",
+                             "models/cinematic/Warehouse/CamWarehouse_Cart.mdl",
+                             "models/scenery/vehicles/paneltruck/animatic_truckclean.mdl"}) {
+        CHECK_MESSAGE(!held(path), std::string(path));
+    }
 }

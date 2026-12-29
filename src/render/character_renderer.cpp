@@ -3413,6 +3413,16 @@ std::size_t CharacterRenderer::lit_by_lamps(const LampRows& lamps) const {
     return count;
 }
 
+std::vector<ActorBox> CharacterRenderer::scene_actors() const {
+    std::vector<ActorBox> out;
+    for (const Instance& inst : instances_) {
+        if (inst.cinematic && !inst.hidden) {
+            out.push_back({inst.mins, inst.maxs});
+        }
+    }
+    return out;
+}
+
 CharacterRenderer::SelfShaded CharacterRenderer::self_shaded() const {
     SelfShaded out;
     for (const Instance& inst : instances_) {
