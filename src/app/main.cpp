@@ -7998,6 +7998,16 @@ private:
         }
         const std::string model(e->value("model"));
         if (characters_) {
+            // An NPC whose map names a model that cannot be drawn has no
+            // character to change: made now, from its map's keys with the
+            // model it is given. (Clan Quest Mod's la_malkavian_4 gives its
+            // burning ghouls a model without its meshes, which their Spawn
+            // sets another over, as it does in the original.)
+            if (id < bsp_.entities.size() && sim::npc_character_class(e->classname()) && !characters_->posed(static_cast<std::int32_t>(id))) {
+                formats::BspEntity keys = bsp_.entities[id];
+                keys["model"] = model;
+                characters_->add_character(static_cast<std::int32_t>(id), keys);
+            }
             characters_->set_model(static_cast<std::int32_t>(id), model);
         }
         if (props_) {

@@ -1253,7 +1253,7 @@ constexpr float kShadowRegather = 48.0f;       // and again once the feet are th
 // buffers; a room of NPCs shown at once, all in the frame they appeared,
 // was a hitch of 30 ms and more). The first frame of a map gathers them all.
 constexpr int kShadowGathersPerFrame = 2;
-constexpr float kShadowLift = 0.25f;           // Receivers are drawn this far off their surfaces.
+constexpr float kShadowLift = 0.25f;           // Receivers take their shade this far off their surfaces (shadow.hlsl's kOffset).
 constexpr float kCharacterCentre = 36.0f;      // Above the origin; the standing box is 32 x 32 x 72.
 constexpr float kContactShadow = 0.5f;         // How dark the contact shadow's middle is (of the shadow colour).
 // Of it (OpenBL's body shade), what the light's rows, a receiver's three and the body's two leave before its capsules.
@@ -1615,7 +1615,9 @@ CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materi
     sd.attributes = {{0, rhi::Format::RGB32_Float, 0},
                      {2, rhi::Format::RGB32_Float, 20},
                      {3, rhi::Format::RGBA16_UInt, 32},
-                     {4, rhi::Format::RGBA8_UNorm, 40}};
+                     {4, rhi::Format::RGBA8_UNorm, 40},
+                     {5, rhi::Format::R32_Float, 44},
+                     {6, rhi::Format::R32_Float, 48}};
     shadow_skinned_pipeline_ = device.create_pipeline(sd);
     // On prop entities: PropRenderer's vertices (position, normal).
     sd.vertex.spirv = openbl_shadow_model_vs;
@@ -4822,6 +4824,16 @@ void CharacterRenderer::draw_shadows_on_characters(rhi::CommandList& cmd, const 
             data.resize(bones + inst.skinning.size() * 12);
             for (std::size_t b = 0; b < inst.skinning.size(); ++b) {
                 std::memcpy(&data[bones + b * 12], inst.skinning[b].data(), 12 * sizeof(float));
+            }
+            // Its face and its cloth as they are drawn (shadow.hlsl's row 2).
+            if (!inst.flex_deltas.empty()) {
+                data[8] = static_cast<float>(data.size() / 4);
+                data.insert(data.end(), inst.flex_deltas.begin(), inst.flex_deltas.end());
+            }
+            if (!inst.cloth_data.empty()) {
+                data[9] = static_cast<float>(data.size() / 4);
+                data[10] = static_cast<float>(inst.model->cloth_particles);
+                data.insert(data.end(), inst.cloth_data.begin(), inst.cloth_data.end());
             }
             if (data.size() * sizeof(float) > rhi::kMaxShaderDataSize) {
                 continue;

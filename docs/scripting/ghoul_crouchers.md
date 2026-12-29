@@ -27,6 +27,7 @@ The maps give them two keys of their own: `disturbed` (0 or 1) and `on_fire` (0 
 
 - **Template:** `MalkMansionStalkerBurning` if `on_fire`, else `MalkMansionStalker` if `disturbed`, else `MalkMansionCroucher`.
 - **Model:** disturbed, the stalker (`models/character/npc/unique/Malkavian_mansion/Stalker/stalker.mdl`); undisturbed, the crouching woman (`.../Stalker_Female/stalker_female.mdl`).
+  - The map's own `model` is never drawn, so it may be one that cannot be. Clan Quest Mod's maps name `Stalker/Stalker_female.mdl`, which the mod ships without its meshes. Until 2026-12-29 OpenBL made an NPC's character from the map's model alone and only then changed it: with none to change, the mod's burning ghouls were flames with no body (the owner's report). Now a character is made as the model is set (`apply_model` in `src/app/main.cpp`). The engine finds a model's meshes by the path of its `.mdl`, as OpenBL does, and not by the name inside it (`engine.dll` `0x200bb2d0`).
 - **Weapon:** its inventory is destroyed first (`Inventory_Destroy`, so the map's `alternateequipment` goes too). Then disturbed, the ghoul claws (`item_w_claws_ghoul`); undisturbed, a knife (`item_w_knife`).
 - **Hatred of the player:** `AddClassRelationship(CLASS_PLAYER, D_HT, 10)`. The base has already read the map's `player_reaction` into that same class relationship, so the croucher's wins. OpenBL writes `player_reaction` as `D_HT 10`.
 - **No notice of the player's crimes or supernatural displays:** the five `pl_` levels at 999999.

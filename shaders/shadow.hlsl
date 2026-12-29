@@ -130,19 +130,54 @@ struct VSOutput {
     [[vk::location(3)]] float2 uv : TEXCOORD2; // The world's faces' alone.
 };
 
+// Where the view is seen from: the point whose x, y and w are all 0.
+float3 eye_of(float4x4 m) {
+    const float3 yw = cross(m[1].xyz, m[3].xyz), wx = cross(m[3].xyz, m[0].xyz), xy = cross(m[0].xyz, m[1].xyz);
+    return -(m[0].w * yw + m[1].w * wx + m[3].w * xy) / dot(m[0].xyz, yw);
+}
+
+// A receiver is the surface drawn before, drawn again over itself: each of
+// its points on the very pixel it is on, only its depth that of a point
+// `share` of the way to the eye. (It was moved off its surface along its
+// normal, by a quarter of a unit: close by, the swollen copy stood out past
+// the outline and darkened what is behind it, and the edges of a nose or a
+// lip drew lines.) One turned from the eye stays where it is, or it would
+// show through what is thin.
+float4 over_itself(float3 surface, float3 normal, float3 eye, float share) {
+    const float4 at = mul(pc.mvp, float4(surface, 1.0));
+    const float3 to_eye = eye - surface;
+    const float facing = dot(normal, to_eye) / max(length(to_eye), 1e-3);
+    share *= saturate(facing * 4.0 + 1.0);
+    // Clip space is linear, and x, y and w are 0 at the eye.
+    const float at_eye = mul(pc.mvp, float4(eye, 1.0)).z;
+    return float4(at.xy, at.z + at_eye * share / (1.0 - share), at.w);
+}
+// Of the world's faces, which may reach from before the eye to behind it, one
+// share for all their points, so that it holds between them; a body's and a
+// prop's points are near each other, and take this many units.
+static const float kWorldShare = 0.0025;
+static const float kOffset = 0.25;
+float share_of(float3 surface, float3 eye) {
+    return min(kOffset / max(length(eye - surface), 1e-3), 0.05);
+}
+
 // OpenBL's: another character in the shadow (docs/RENDERING.md#character-shadows),
-// skinned as skinned.hlsl skins it (flexes and cloth left out), pushed
-// kSkinnedOffset off its surface. After the five rows of each light: its
-// model-to-world rows (3), then 3 rows per bone.
+// skinned as skinned.hlsl skins it, its flexes and cloth with it, or a face
+// that speaks would not lie on itself. After the five rows of each light: its
+// model-to-world rows (3), then 3 rows per bone; then its flexes' and its
+// cloth's rows, as skinned.hlsl has them: where they begin is in row 2, which
+// is the feet's elsewhere (x: the flexes, y: the cloth, 0 none; z: the
+// cloth's particles).
 static const uint kReceiverRows = 3 + 3 * 5;
 static const uint kReceiverBones = kReceiverRows + 3;
-static const float kSkinnedOffset = 0.25;
 
 struct SkinnedInput {
     [[vk::location(0)]] float3 position : POSITION;
     [[vk::location(2)]] float3 normal : NORMAL;
     [[vk::location(3)]] uint4 bones : BLENDINDICES;
     [[vk::location(4)]] float4 weights : BLENDWEIGHT;
+    [[vk::location(5)]] float flex_slot : TEXCOORD1;
+    [[vk::location(6)]] float cloth : TEXCOORD2;
 };
 
 float3 bone_transform(uint bone, float4 p) {
@@ -151,23 +186,40 @@ float3 bone_transform(uint bone, float4 p) {
 }
 
 VSOutput vs_skinned(SkinnedInput input) {
+    float3 bind_position = input.position;
+    float3 bind_normal = input.normal;
+    const uint flex_base = uint(shader_data[2].x), cloth_base = uint(shader_data[2].y);
+    if (flex_base != 0 && input.flex_slot >= 0) {
+        const uint slot = flex_base + uint(input.flex_slot) * 2;
+        bind_position += shader_data[slot].xyz;
+        bind_normal += shader_data[slot + 1].xyz;
+    }
     float3 position = float3(0, 0, 0);
     float3 normal = float3(0, 0, 0);
     [unroll] for (uint k = 0; k < 4; ++k) {
         const float w = input.weights[k];
         if (w > 0) {
-            position += w * bone_transform(input.bones[k], float4(input.position, 1.0));
-            normal += w * bone_transform(input.bones[k], float4(input.normal, 0.0));
+            position += w * bone_transform(input.bones[k], float4(bind_position, 1.0));
+            normal += w * bone_transform(input.bones[k], float4(bind_normal, 0.0));
+        }
+    }
+    if (cloth_base != 0 && input.cloth != 0) {
+        const uint particle = uint(abs(input.cloth) - 0.5);
+        position = shader_data[cloth_base + particle].xyz;
+        const float3 c = shader_data[cloth_base + uint(shader_data[2].z) + particle].xyz;
+        if (dot(c, c) > 1e-6) {
+            normal = c * sign(input.cloth);
         }
     }
     const float4 r0 = shader_data[kReceiverRows], r1 = shader_data[kReceiverRows + 1],
                  r2 = shader_data[kReceiverRows + 2];
     const float4 p = float4(position, 1.0);
     const float3 n = normalize(float3(dot(r0.xyz, normal), dot(r1.xyz, normal), dot(r2.xyz, normal)) + 1e-6);
-    const float3 world = float3(dot(r0, p), dot(r1, p), dot(r2, p)) + n * kSkinnedOffset;
+    const float3 world = float3(dot(r0, p), dot(r1, p), dot(r2, p));
+    const float3 eye = eye_of(pc.mvp);
     VSOutput output;
-    output.position = mul(pc.mvp, float4(world, 1.0));
-    output.world = world;
+    output.position = over_itself(world, n, eye, share_of(world, eye));
+    output.world = world + n * kOffset; // (Off its surface, as its shade was tuned.)
     output.normal = n;
     output.depth = output.position.w;
     output.uv = float2(0.0, 0.0);
@@ -175,17 +227,18 @@ VSOutput vs_skinned(SkinnedInput input) {
 }
 
 // OpenBL's: a prop entity in the shadow, its model moved to where it is now
-// by the rows at kReceiverRows, pushed kSkinnedOffset off its surface.
+// by the rows at kReceiverRows.
 VSOutput vs_model(VSInput input) {
     const float4 r0 = shader_data[kReceiverRows], r1 = shader_data[kReceiverRows + 1],
                  r2 = shader_data[kReceiverRows + 2];
     const float4 p = float4(input.position, 1.0);
     const float3 n =
         normalize(float3(dot(r0.xyz, input.normal), dot(r1.xyz, input.normal), dot(r2.xyz, input.normal)) + 1e-6);
-    const float3 world = float3(dot(r0, p), dot(r1, p), dot(r2, p)) + n * kSkinnedOffset;
+    const float3 world = float3(dot(r0, p), dot(r1, p), dot(r2, p));
+    const float3 eye = eye_of(pc.mvp);
     VSOutput output;
-    output.position = mul(pc.mvp, float4(world, 1.0));
-    output.world = world;
+    output.position = over_itself(world, n, eye, share_of(world, eye));
+    output.world = world + n * kOffset; // (Off its surface, as its shade was tuned.)
     output.normal = n;
     output.depth = output.position.w;
     output.uv = float2(0.0, 0.0);
@@ -194,7 +247,8 @@ VSOutput vs_model(VSInput input) {
 
 VSOutput vs_main(WorldInput input) {
     VSOutput output;
-    output.position = mul(pc.mvp, float4(input.position, 1.0));
+    // (Its points come kOffset off their surface: kShadowLift.)
+    output.position = over_itself(input.position - input.normal * kOffset, input.normal, eye_of(pc.mvp), kWorldShare);
     output.world = input.position;
     output.normal = input.normal;
     output.depth = output.position.w;
