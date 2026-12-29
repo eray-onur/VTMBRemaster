@@ -334,6 +334,17 @@ TEST_CASE("whether the lightmap holds a prop's shadow is read from the light beh
     CHECK(shade(dim, 100).dark == 0);
 }
 
+TEST_CASE("a lamp's light is told by its colour, not by how bright the place is") {
+    // The pavement before the arcade in Clan Quest Mod's sm_pier_1, under an
+    // orange street lamp: lit by it; and in the porch's baked shadow, where
+    // the white lamps over the windows make it as bright.
+    CHECK(render::reached_share({0.31f, 0.19f, 0.07f}, {0.29f, 0.16f, 0.01f}) > 1.0f);
+    CHECK(render::reached_share({0.13f, 0.15f, 0.21f}, {0.28f, 0.16f, 0.01f}) < 0.5f);
+    // What the lamp has next to none of says nothing.
+    CHECK(render::reached_share({0.3f, 0.17f, 0.0f}, {0.3f, 0.17f, 0.01f}) == doctest::Approx(1.0f));
+    CHECK(render::reached_share({0.2f, 0.2f, 0.2f}, {0.4f, 0.4f, 0.4f}) == doctest::Approx(0.5f));
+}
+
 TEST_CASE("a prop whose shadow was to be baked needs less of it dark than one flagged to have none") {
     const auto baked = [](std::uint32_t dark, std::uint32_t seen, bool no_shadow) {
         render::PropShade s;

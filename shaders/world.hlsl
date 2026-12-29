@@ -230,10 +230,14 @@ float3 lamp_blocked(uint i, Texture2D<float> map, float3 world, float3 n, float3
     }
     // What the lamp brings unblocked; a lightmap well short of it means the
     // lamp does not reach here (the world's own shadow), so no prop can
-    // block it.
+    // block it. Told by the colour it falls shortest in, of those the lamp
+    // has a fair part of: light only adds up, so where an orange lamp
+    // reaches there is at least its red, however bright a white one beside
+    // it makes the place (render::reached_share).
     const float3 full = color.rgb * (facing * cone / max(attenuation.x + attenuation.y * d + attenuation.z * d * d, 1.0));
-    const float reached = smoothstep(0.5, 0.85, dot(light, float3(0.3, 0.59, 0.11)) /
-                                                    max(dot(full, float3(0.3, 0.59, 0.11)), 1e-5));
+    const float most = max(full.r, max(full.g, full.b));
+    const float3 share = full >= most * 0.25 ? light / max(full, 1e-5) : 1e9;
+    const float reached = smoothstep(0.5, 0.85, min(share.r, min(share.g, share.b)));
     if (reached <= 0.0) {
         return 0.0;
     }

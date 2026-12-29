@@ -22,6 +22,17 @@ float luminance(const std::array<float, 3>& c) {
 
 } // namespace
 
+float reached_share(const std::array<float, 3>& baked, const std::array<float, 3>& full) {
+    const float most = std::max({full[0], full[1], full[2]});
+    float share = 1e9f;
+    for (std::size_t k = 0; k < 3; ++k) {
+        if (full[k] > 0.0f && full[k] >= most * 0.25f) {
+            share = std::min(share, baked[k] / full[k]);
+        }
+    }
+    return share;
+}
+
 std::optional<float> baked_share(const formats::BspFile& bsp, const formats::BspWorldLight& light,
                                  const formats::Vec3& point, float reach) {
     const glm::vec3 through(point[0], point[1], point[2]);
@@ -48,9 +59,10 @@ std::optional<float> baked_share(const formats::BspFile& bsp, const formats::Bsp
         const float along = glm::dot(ray, glm::vec3(light.normal[0], light.normal[1], light.normal[2]));
         cone = std::clamp((along - light.stopdot2) / std::max(light.stopdot - light.stopdot2, 1e-3f), 0.0f, 1.0f);
     }
-    const float full = luminance(light.intensity) * facing * cone /
-                       std::max(light.constant_attn + light.linear_attn * d + light.quadratic_attn * d * d, 1.0f);
-    if (full < 0.05f) {
+    const float falls = facing * cone /
+                        std::max(light.constant_attn + light.linear_attn * d + light.quadratic_attn * d * d, 1.0f);
+    const std::array<float, 3> full{light.intensity[0] * falls, light.intensity[1] * falls, light.intensity[2] * falls};
+    if (luminance(full) < 0.05f) {
         return std::nullopt; // Too faint to tell by.
     }
     const std::size_t w = static_cast<std::size_t>(face.lightmap_size[0]) + 1;
@@ -58,14 +70,17 @@ std::optional<float> baked_share(const formats::BspFile& bsp, const formats::Bsp
     const std::size_t x = static_cast<std::size_t>(std::clamp(std::lround(hit->luxel[0]), 0l, static_cast<long>(w) - 1));
     const std::size_t y = static_cast<std::size_t>(std::clamp(std::lround(hit->luxel[1]), 0l, static_cast<long>(h) - 1));
     const std::size_t maps = (bsp.texinfos[face.texinfo].flags & formats::surf_flags::BumpLight) != 0 ? 4 : 1;
-    float baked = 0.0f;
+    std::array<float, 3> baked{};
     for (std::size_t s = 0; s < face.style_count(); ++s) {
         const std::size_t at = static_cast<std::size_t>(face.light_offset) + ((s * maps * h + y) * w + x) * 4;
         if (at + 4 <= bsp.lighting.size()) {
-            baked += luminance(formats::decode_rgbe(bsp.lighting.data() + at));
+            const auto light_there = formats::decode_rgbe(bsp.lighting.data() + at);
+            for (std::size_t k = 0; k < 3; ++k) {
+                baked[k] += light_there[k];
+            }
         }
     }
-    return baked / full;
+    return reached_share(baked, full);
 }
 
 PropShade prop_shade(const formats::BspFile& bsp, const formats::BspWorldLight& lamp, float reach,

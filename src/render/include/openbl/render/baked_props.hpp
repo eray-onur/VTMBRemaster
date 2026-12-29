@@ -18,8 +18,16 @@
 
 namespace openbl::render {
 
+// How much of a lamp's light `full` can be in the light `baked`: the least
+// share over the colours the lamp has a fair part of (a quarter of its
+// strongest). Light only adds up, so a place an orange lamp reaches has at
+// least its red, and by brightness alone a white lamp beside it would pass
+// for it. As the world's shader has it (lamp_blocked).
+float reached_share(const std::array<float, 3>& baked, const std::array<float, 3>& full);
+
 // The lightmap's light where the lamp's ray towards `through` ends, over
-// what the lamp brings there with nothing in its way: under a half, the lamp's light is not in it (as
+// what the lamp brings there with nothing in its way (reached_share): under
+// a half, the lamp's light is not in it (as
 // the world's shader has it, lamp_blocked's `reached`). Nothing if a wall
 // stands before `through`, nothing takes the light behind it within
 // `reach`, or the lamp is too faint there to tell.
