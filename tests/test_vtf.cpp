@@ -4,6 +4,8 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+
 using namespace openbl::formats;
 using namespace openbl::test;
 
@@ -15,6 +17,41 @@ TEST_CASE("vtf_image_size") {
     CHECK(vtf_image_size(VtfFormat::BGR888, 2, 2) == 12);
     CHECK(vtf_image_size(VtfFormat::RGBA8888, 3, 1) == 12);
     CHECK_THROWS_AS(vtf_image_size(static_cast<VtfFormat>(99), 1, 1), FormatError);
+}
+
+TEST_CASE("VTF sizes as the engine keeps them") {
+    CHECK(vtf_stored_size(VtfFormat::DXT1, 1, 1) == 8);
+    CHECK(vtf_stored_size(VtfFormat::DXT5, 2, 8) == 32);
+    CHECK(vtf_stored_size(VtfFormat::DXT3, 8, 6) == 48); // Three blocks of the four its picture needs.
+    CHECK(vtf_stored_size(VtfFormat::DXT3, 64, 0) == 0);
+    CHECK(vtf_stored_size(VtfFormat::BGR888, 2, 2) == 12);
+
+    // A mip of 8 x 6 (Clan Quest Mod's 1024 x 768 signs have one): its last
+    // block is the one above it, and the larger mip starts where the engine
+    // would look for it.
+    VtfSpec spec;
+    spec.width = 16;
+    spec.height = 12;
+    spec.format = VtfFormat::DXT3;
+    spec.mip_count = 5;
+    auto tex = VtfTexture::parse(build_vtf(spec).data);
+    CHECK(tex.largest_available_mip() == 0);
+    for (std::uint32_t mip = 0; mip < 5; ++mip) {
+        const auto img = tex.image(mip);
+        CHECK(img.size() == vtf_image_size(spec.format, tex.mip_width(mip), tex.mip_height(mip)));
+        CHECK(std::all_of(img.begin(), img.end(), [&](std::byte b) { return b == fill_value(mip, 0, 0); }));
+    }
+
+    // A thumbnail 256 high, whose byte says 0, takes no room (Clan Quest
+    // Mod's health bar frame).
+    VtfSpec bar;
+    bar.width = 8;
+    bar.height = 64;
+    bar.mip_count = 1;
+    bar.thumbnail_size = 0;
+    tex = VtfTexture::parse(build_vtf(bar).data);
+    CHECK(tex.thumbnail().empty());
+    CHECK(tex.image(0).front() == fill_value(0, 0, 0));
 }
 
 TEST_CASE("VTF parse and image layout") {

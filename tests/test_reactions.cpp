@@ -582,6 +582,44 @@ TEST_CASE("Reactions integration: struck by one it does not hate, an NPC that is
     CHECK(reactions.state(id) == State::Fleeing);
 }
 
+// LaCroix looked around as the scene of the walk out of the theatre took
+// him, and stood through it turned away (the owner's report, 2026-12-29).
+TEST_CASE("Reactions integration: a scene's actor looks around no longer, and plays on what the scene gave it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*dir);
+    game::Session session(gfs, {});
+    session.start("hw_hub_1");
+    sim::World& w = session.world();
+    game::NpcActions actions(gfs);
+    game::NpcCombat combat(gfs);
+    game::NpcReactions reactions;
+    reactions.reset(combat.graph());
+    std::mt19937 rng(3);
+    using State = game::NpcReactions::State;
+    const sim::EntityId id = w.find("Sweeper").front();
+    bool scene = false;
+    reactions.set_taken([&](sim::EntityId npc, State) { return scene && npc == id; });
+    reactions.look_around(w, actions, id, 0.0f, rng);
+    REQUIRE(reactions.state(id) == State::LookAround);
+    reactions.update(w, actions, combat, *w.player(), 0.05f, 0.05f, rng);
+    CHECK(reactions.state(id) == State::LookAround);
+    scene = true;
+    REQUIRE(actions.loop(w, id, "ACT_WALK", 0.1f));
+    const std::string given = actions.playing(id)->sequence;
+    const float yaw = w.entity(id)->yaw();
+    for (int i = 2; i < 200; ++i) {
+        reactions.update(w, actions, combat, *w.player(), 0.05f * static_cast<float>(i), 0.05f, rng);
+        REQUIRE(actions.playing(id));
+        REQUIRE(actions.playing(id)->sequence == given);
+    }
+    CHECK(reactions.state(id) == State::None);
+    CHECK(w.entity(id)->yaw() == yaw);
+}
+
 TEST_CASE("Reactions integration: a blow makes no enemy of a neutral; the map's OnDamaged does") {
     const auto dir = test::game_dir();
     if (!dir) {

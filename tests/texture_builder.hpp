@@ -47,7 +47,7 @@ struct BuiltVtf {
 };
 
 inline BuiltVtf build_vtf(const VtfSpec& s) {
-    using formats::vtf_image_size;
+    using formats::vtf_stored_size;
     BuiltVtf out;
     std::vector<std::byte>& d = out.data;
     d.resize(64);
@@ -67,7 +67,7 @@ inline BuiltVtf build_vtf(const VtfSpec& s) {
     d[61] = static_cast<std::byte>(s.thumbnail_size);
     d[62] = static_cast<std::byte>(s.thumbnail_size);
     if (s.thumbnail_format != formats::VtfFormat::None) {
-        d.resize(d.size() + vtf_image_size(s.thumbnail_format, s.thumbnail_size, s.thumbnail_size), std::byte{0xAA});
+        d.resize(d.size() + vtf_stored_size(s.thumbnail_format, s.thumbnail_size, s.thumbnail_size), std::byte{0xAA});
     }
     out.boundaries.push_back(static_cast<std::uint32_t>(d.size()));
 
@@ -77,7 +77,7 @@ inline BuiltVtf build_vtf(const VtfSpec& s) {
         const auto h = std::max<std::uint32_t>(1, s.height >> mip);
         for (std::uint32_t frame = 0; frame < s.frames; ++frame) {
             for (std::uint32_t face = 0; face < faces; ++face) {
-                d.resize(d.size() + vtf_image_size(s.format, w, h), fill_value(mip, frame, face));
+                d.resize(d.size() + vtf_stored_size(s.format, w, h), fill_value(mip, frame, face));
             }
         }
         out.boundaries.push_back(static_cast<std::uint32_t>(d.size()));

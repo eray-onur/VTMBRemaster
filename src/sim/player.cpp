@@ -128,6 +128,9 @@ void Player::load_state(World& world, const formats::KvNode& in) {
     immobile = formats::value_of(in, "immobile") == "1";
     if (const formats::KvNode* c = formats::block_of(in, "character"); c && character_) {
         character_->load_state(*c);
+        // (Until 2026-12-29 a loaded player had a blank sheet's: it did not
+        // burn as it died, and a mod's mortal soaked as a vampire.)
+        character_->take_clan_flags();
     }
     // The form it is found in, without a change shown.
     wolf_known_ = false;

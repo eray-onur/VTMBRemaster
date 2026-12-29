@@ -39,12 +39,13 @@ inline constexpr float kFaceShareFull = 0.35f;
 inline constexpr float kFaceShade = 0.85f;
 // The lookup (the shader's): the point looked up lies kFaceOffset off the
 // surface along its normal; what is nearer the light than the surface's own
-// plane by kFaceBias shades it; the answers are weighed by a tent 2 x
+// plane by the first of kFaceBias shades it a little, by the second wholly
+// (a step there drew the triangles of a face into its shade); the answers are weighed by a tent 2 x
 // kFaceTent texels wide; a surface takes none of the shadow where the
 // cosine to the light is under the first of kFaceFacing and all of it from
 // the second.
 inline constexpr float kFaceOffset = 0.15f;
-inline constexpr float kFaceBias = 0.08f;
+inline constexpr float kFaceBias[2] = {0.12f, 0.6f};
 inline constexpr int kFaceTent = 3;
 inline constexpr float kFaceFacing[2] = {0.05f, 0.4f};
 // A tent's weight for the texel `texel` texels from the point (whole

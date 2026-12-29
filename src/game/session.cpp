@@ -843,6 +843,7 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
     dialogue_.reset();
     maps_.clear();
     Map& m = load(map);
+    character.take_clan_flags();
     m.world->set_player_character(std::move(character));
     enter(m);
     m.world->start(false);

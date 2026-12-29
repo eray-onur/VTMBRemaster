@@ -48,6 +48,13 @@ bool vtf_format_is_compressed(VtfFormat format);
 // Byte size of one image of the given format and dimensions. Throws FormatError for unknown formats.
 std::size_t vtf_image_size(VtfFormat format, std::uint32_t width, std::uint32_t height);
 
+// Bytes the file keeps for it, by the engine's reckoning: of the block
+// formats width * height / 16 blocks, only a side of 1 to 3 counted as 4. A
+// side that is no multiple of 4 has fewer than its picture needs, a side of 0
+// (a thumbnail's 256, whose byte overflows) none
+// (docs/formats/textures.md#sizes-that-are-no-multiple-of-four).
+std::size_t vtf_stored_size(VtfFormat format, std::uint32_t width, std::uint32_t height);
+
 namespace vtf_flags {
 constexpr std::uint32_t EnvMap = 0x4000;
 }
@@ -98,6 +105,7 @@ public:
     std::size_t expected_size() const;
 
 private:
+    void fill_short_images(); // Makes whole each image the file keeps short of its last blocks.
     std::size_t image_offset(std::uint32_t mip, std::uint32_t frame, std::uint32_t face) const;
 
     std::vector<std::byte> data_;

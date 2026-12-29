@@ -756,6 +756,33 @@ TEST_CASE("Damage integration: a kindred burns to ash as it dies, its body gone 
     CHECK(w.entity(sabbat)->removed());
 }
 
+// The clan's template says it, not the sheet's stats, which are all a save
+// holds: until 2026-12-29 a loaded player lay whole (the owner's report).
+TEST_CASE("Damage integration: the player burns to ash after a load too") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::SessionOptions options;
+    options.clan = "Gangrel";
+    game::Session session(gfs, options);
+    session.start("sp_tutorial_1");
+    const std::string saved = session.save_game({0.0f, 0.0f}, "burning");
+    session.load_game(saved);
+    World& w = session.world();
+    REQUIRE(w.player()->character());
+    CHECK(w.player()->character()->clan() == "Gangrel");
+    CHECK(w.player()->character()->kindred);
+    CHECK(w.player()->character()->burning_death);
+    (void)w.take_burnings();
+    REQUIRE(w.player()->kill(w));
+    const auto burnings = w.take_burnings();
+    REQUIRE(burnings.size() == 1);
+    CHECK(burnings[0].body == w.player()->id());
+}
+
 // BurnPeel's look as the body burns (render fx 27, client.dll 0x10092ddb;
 // stdshader_dx8's BurnPeel): the fade 1 - t/2 over 2 s; a pixel the skin
 // over alpha 0.5, the charred noise down to 0.35, nothing below.

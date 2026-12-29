@@ -136,6 +136,61 @@ TEST_CASE("characters shade themselves: a surface slanted to the light does not 
                                     {off / deep * texel, 0.0f}) == 0.0f);
 }
 
+TEST_CASE("characters shade themselves: a surface's plane is its smooth normal's, as the map sees it") {
+    // A light 200 units off, its map 90 degrees wide; a surface through a
+    // point off the map's middle, slanted two ways.
+    const glm::vec3 light(200.0f, 30.0f, 60.0f), at(1.0f, -4.0f, 6.0f), n = glm::normalize(glm::vec3(0.8f, 0.5f, -0.2f));
+    const glm::mat4 to_light = glm::perspective(1.5707963f, 1.0f, 1.0f, 1000.0f) *
+                               glm::lookAt(light, glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+    const auto rows = render::self_rows(to_light, 0.8f, 0, 256);
+    const auto seen = [&](const glm::vec3& p) {
+        const glm::vec4 c = to_light * glm::vec4(p, 1.0f);
+        return glm::vec3((c.x / c.w * 0.5f + 0.5f) * 256.0f, (c.y / c.w * 0.5f + 0.5f) * 256.0f, c.w);
+    };
+    const glm::vec3 here = seen(at);
+    const glm::vec2 slope = render::self_slope(rows, n, glm::vec2(here) / 256.0f, here.z);
+    const glm::vec3 a = glm::normalize(glm::cross(n, glm::vec3(0.0f, 0.0f, 1.0f))), b = glm::cross(n, a);
+    for (const glm::vec3 to : {a, b, a - b}) {
+        const glm::vec3 there = seen(at + 0.05f * to);
+        CHECK(there.z - here.z ==
+              doctest::Approx(slope.x * (there.x - here.x) + slope.y * (there.y - here.y)).epsilon(0.05));
+    }
+}
+
+// The owner's report of 2026-12-29: LaCroix's face in the theatre, its
+// triangles drawn into its shade.
+TEST_CASE("characters shade themselves: a round thing made of flat sides does not show them") {
+    // A neck of 3 units' radius and of ten sides, its normals smooth, lit
+    // from +x; a texel three eighths of a unit across it.
+    constexpr float kTexel = 0.375f, kRadius = 3.0f, kSide = 6.2831853f / 10.0f;
+    const auto surface = [&](float angle) { // The flat side's own distance from the middle.
+        const float in = std::remainder(angle, kSide);
+        return kRadius * std::cos(kSide / 2.0f) / std::cos(in);
+    };
+    const Map map = [&](int x, int) {
+        const float across = (static_cast<float>(x) + 0.5f - 128.0f) * kTexel;
+        float nearest = 1000.0f;
+        for (float angle = -1.6f; angle <= 1.6f; angle += 0.002f) {
+            const float r = surface(angle);
+            if (std::abs(r * std::sin(angle) - across) < 0.01f) {
+                nearest = std::min(nearest, 120.0f - r * std::cos(angle));
+            }
+        }
+        return nearest;
+    };
+    float most = 0.0f;
+    for (float angle = -1.4f; angle <= 1.4f; angle += 0.02f) {
+        const float cosine = std::cos(angle);
+        const float t = std::clamp((cosine - render::kSelfFacing[0]) / (render::kSelfFacing[1] - render::kSelfFacing[0]),
+                                   0.0f, 1.0f);
+        const float r = surface(angle) + render::kSelfOffset;
+        const glm::vec2 at(128.0f + r * std::sin(angle) / kTexel, 128.0f);
+        const float share = render::self_shadow_share(map, at, 120.0f - r * cosine, {std::tan(angle) * kTexel, 0.0f});
+        most = std::max(most, share * t * t * (3.0f - 2.0f * t));
+    }
+    CHECK(most < 0.03f);
+}
+
 TEST_CASE("characters shade themselves: what stands before a surface shades it, softly at its edge") {
     // An arm 6 units before the chest, over the texels left of 128.
     const Map map = before(114.0f, 120.0f, 128);
@@ -156,9 +211,9 @@ TEST_CASE("characters shade themselves: what stands before a surface shades it, 
     CHECK(steepest <= 0.05f / static_cast<float>(render::kSelfTent) + 1e-4f);
     // What is nearer by less than the bias shades nothing: a fold of the
     // clothes is not an arm.
-    const Map fold = before(120.0f - 0.8f * render::kSelfBias, 120.0f, 128);
+    const Map fold = before(120.0f - 0.8f * render::kSelfBias[0], 120.0f, 128);
     CHECK(render::self_shadow_share(fold, {120.0f, 128.0f}, 120.0f, {0.0f, 0.0f}) == 0.0f);
-    const Map thing = before(120.0f - 1.5f * render::kSelfBias, 120.0f, 128);
+    const Map thing = before(120.0f - 1.05f * render::kSelfBias[1], 120.0f, 128);
     CHECK(render::self_shadow_share(thing, {120.0f, 128.0f}, 120.0f, {0.0f, 0.0f}) == doctest::Approx(1.0f));
     // Nothing nearer the light than the point: the point's own side of the
     // arm, lit, with the chest behind it in the map's other texels.

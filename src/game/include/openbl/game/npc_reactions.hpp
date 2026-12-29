@@ -120,6 +120,11 @@ public:
     // NPCs held by a power, a daze or a stake: what they were at (a flight,
     // a noise looked into) waits, their body being the hold's.
     void set_held(std::function<bool(sim::EntityId)> held) { held_ = std::move(held); }
+    // NPCs something else has taken from what they were at, by its state: a
+    // choreographed scene its actors, a scripted_sequence one that looks
+    // around. The reaction is over at once, and lets the body be: it is the
+    // taker's now, playing what the taker gave it.
+    void set_taken(std::function<bool(sim::EntityId, State)> taken) { taken_ = std::move(taken); }
     // An idle NPC looks around where it stands (ALERT_LOOK_AROUND_NI: 3 s
     // and up to 3 more of it, then up to 2 idle), unless something has it.
     // The idle schedule rolls for it (NpcBodies::update).
@@ -194,6 +199,7 @@ private:
     std::vector<std::pair<sim::EntityId, Cue>> cues_;
     std::function<bool(sim::EntityId)> skip_;
     std::function<bool(sim::EntityId)> held_;
+    std::function<bool(sim::EntityId, State)> taken_;
 };
 
 } // namespace openbl::game

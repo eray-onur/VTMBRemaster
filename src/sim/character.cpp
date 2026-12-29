@@ -1082,6 +1082,37 @@ Character::Value& Character::stat_entry(std::string_view internal_name) {
     return extra_stats_[std::string(internal_name)];
 }
 
+void Character::take_flags(const formats::CharTemplate& t) {
+    if (const std::string_view k = formats::vdata_field(t.general, "Kindred"); !k.empty()) {
+        kindred = parse_int(k).value_or(1) != 0;
+    }
+    {
+        const auto flag = [&](std::string_view key) {
+            return parse_int(formats::vdata_field(t.general, key)).value_or(0) != 0;
+        };
+        burning_death = flag("Has_Burning_Death") || (kindred && !flag("Disallow_Kindred_Death"));
+        supernatural = flag("Supernatural");
+        boss = flag("Boss");
+        firearms_to_bashing = !flag("Disallow_FirearmsToBashing");
+        knockbacks = !flag("Disallow_Knockbacks");
+        knockback_ranged_player = flag("KnockbackRangedPlayer");
+    }
+    static constexpr std::array<std::string_view, 4> kFilters{"DamageFilterBashing", "DamageFilterLethal",
+                                                              "DamageFilterAggravated", "DamageFilterFlame"};
+    for (std::size_t i = 0; i < kFilters.size(); ++i) {
+        if (const std::string_view f = formats::vdata_field(t.general, kFilters[i]); !f.empty()) {
+            damage_filter[i] = static_cast<float>(std::atof(std::string(f).c_str()));
+        }
+    }
+}
+
+void Character::take_clan_flags() {
+    const auto t = formats::resolve_char_template(rules_->templates, clan_template());
+    if (!t.template_name.empty()) {
+        take_flags(t);
+    }
+}
+
 Character Character::from_template(const Rules& rules, std::string_view template_name, int gender) {
     Character c(rules);
     const auto t = formats::resolve_char_template(rules.templates, template_name);
@@ -1130,27 +1161,7 @@ Character Character::from_template(const Rules& rules, std::string_view template
     for (const auto& [name, was, now] : changed) {
         c.stat_actions(name, was, now);
     }
-    if (const std::string_view k = formats::vdata_field(t.general, "Kindred"); !k.empty()) {
-        c.kindred = parse_int(k).value_or(1) != 0;
-    }
-    {
-        const auto flag = [&](std::string_view key) {
-            return parse_int(formats::vdata_field(t.general, key)).value_or(0) != 0;
-        };
-        c.burning_death = flag("Has_Burning_Death") || (c.kindred && !flag("Disallow_Kindred_Death"));
-        c.supernatural = flag("Supernatural");
-        c.boss = flag("Boss");
-        c.firearms_to_bashing = !flag("Disallow_FirearmsToBashing");
-        c.knockbacks = !flag("Disallow_Knockbacks");
-        c.knockback_ranged_player = flag("KnockbackRangedPlayer");
-    }
-    static constexpr std::array<std::string_view, 4> kFilters{"DamageFilterBashing", "DamageFilterLethal",
-                                                              "DamageFilterAggravated", "DamageFilterFlame"};
-    for (std::size_t i = 0; i < kFilters.size(); ++i) {
-        if (const std::string_view f = formats::vdata_field(t.general, kFilters[i]); !f.empty()) {
-            c.damage_filter[i] = static_cast<float>(std::atof(std::string(f).c_str()));
-        }
-    }
+    c.take_flags(t);
     const int kit = c.current("Starting_Equipment");
     if (kit >= 0 && kit < static_cast<int>(rules.items.starting_equipment.size())) {
         const auto& equipment = rules.items.starting_equipment[static_cast<std::size_t>(kit)];
@@ -1582,14 +1593,7 @@ void Character::change_clan(std::string_view template_name) {
     if (const std::string group = clan_group(next.current("Clan")); rules_->trait_effect(group)) {
         add_effect(group);
     }
-    kindred = next.kindred;
-    burning_death = next.burning_death;
-    supernatural = next.supernatural;
-    boss = next.boss;
-    firearms_to_bashing = next.firearms_to_bashing;
-    knockbacks = next.knockbacks;
-    knockback_ranged_player = next.knockback_ranged_player;
-    damage_filter = next.damage_filter;
+    take_flags(formats::resolve_char_template(rules_->templates, template_name));
     // The first power it has is the one shown.
     selected_discipline.clear();
     selected_level = 0;

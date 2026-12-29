@@ -66,6 +66,14 @@ std::size_t vtf_image_size(VtfFormat format, std::uint32_t width, std::uint32_t 
     return static_cast<std::size_t>(width) * height * info->bits_per_pixel / 8;
 }
 
+std::size_t vtf_stored_size(VtfFormat format, std::uint32_t width, std::uint32_t height) {
+    if (!vtf_format_is_compressed(format)) {
+        return vtf_image_size(format, width, height);
+    }
+    const auto side = [](std::uint32_t s) { return static_cast<std::size_t>(s > 0 && s < 4 ? 4 : s); };
+    return (side(width) * side(height) >> 4) * format_info(format)->bits_per_pixel;
+}
+
 VtfTexture VtfTexture::parse(std::vector<std::byte> data) {
     VtfTexture tex;
     tex.data_ = std::move(data);
@@ -119,7 +127,7 @@ VtfTexture VtfTexture::parse(std::vector<std::byte> data) {
         if (!format_info(h.thumbnail_format)) {
             in.fail("unknown thumbnail format");
         }
-        tex.thumbnail_size_ = vtf_image_size(h.thumbnail_format, h.thumbnail_width, h.thumbnail_height);
+        tex.thumbnail_size_ = vtf_stored_size(h.thumbnail_format, h.thumbnail_width, h.thumbnail_height);
     }
     tex.face_count_ = (h.flags & vtf_flags::EnvMap) ? kCubemapFaces : 1;
 
@@ -128,6 +136,7 @@ VtfTexture VtfTexture::parse(std::vector<std::byte> data) {
     if (end > tex.data_.size()) {
         in.fail("truncated before image data");
     }
+    tex.fill_short_images();
     tex.largest_available_mip_ = h.mip_count;
     for (std::uint32_t mip = h.mip_count; mip-- > 0;) {
         const std::size_t depth = std::max<std::uint32_t>(1, h.depth >> mip);
@@ -139,6 +148,43 @@ VtfTexture VtfTexture::parse(std::vector<std::byte> data) {
         tex.largest_available_mip_ = mip;
     }
     return tex;
+}
+
+void VtfTexture::fill_short_images() {
+    const VtfHeader& h = header_;
+    bool any = false;
+    for (std::uint32_t mip = 0; mip < h.mip_count && !any; ++mip) {
+        any = vtf_stored_size(h.format, mip_width(mip), mip_height(mip)) !=
+              vtf_image_size(h.format, mip_width(mip), mip_height(mip));
+    }
+    if (!any) {
+        return;
+    }
+    // Laid out anew with every image whole. A block the file has no room for
+    // (its last ones) is the one above it, or before it in the first row.
+    const std::size_t block = format_info(h.format)->bits_per_pixel;
+    std::size_t at = h.header_size + thumbnail_size_;
+    std::vector<std::byte> whole(data_.begin(), data_.begin() + static_cast<std::ptrdiff_t>(at));
+    for (std::uint32_t mip = h.mip_count; mip-- > 0;) {
+        const std::size_t stored = vtf_stored_size(h.format, mip_width(mip), mip_height(mip));
+        const std::size_t size = vtf_image_size(h.format, mip_width(mip), mip_height(mip));
+        const std::size_t row = std::max<std::size_t>(1, (mip_width(mip) + 3) / 4) * block;
+        const std::size_t images =
+            static_cast<std::size_t>(h.frame_count) * face_count_ * std::max<std::uint32_t>(1, h.depth >> mip);
+        if (stored == 0 || data_.size() - at < stored * images) {
+            break; // This mip and the larger ones are not all here.
+        }
+        for (std::size_t i = 0; i < images; ++i, at += stored) {
+            const std::size_t start = whole.size();
+            const auto from = data_.begin() + static_cast<std::ptrdiff_t>(at);
+            whole.insert(whole.end(), from, from + static_cast<std::ptrdiff_t>(stored));
+            whole.resize(start + size);
+            for (std::size_t b = stored; b < size; ++b) {
+                whole[start + b] = whole[start + b - (b >= row ? row : block)];
+            }
+        }
+    }
+    data_ = std::move(whole);
 }
 
 std::uint32_t VtfTexture::mip_width(std::uint32_t mip) const {

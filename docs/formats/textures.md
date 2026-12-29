@@ -65,7 +65,16 @@ Every texture in the Steam release is VTF version 7.1 with a 64-byte header:
 Image data starts at the header size. First comes the thumbnail, then each mip **from smallest to largest**. Within a mip, frames are stored one after another, and within each frame its faces. Every mip's size was checked against the `.tth` range tables for all 10,909 textures, with no mismatches:
 
 - **Cubemaps** (environment-map flag) always have **7 faces**: 6 cube faces plus a sphere map. This holds whether the first frame is 0 or `0xFFFF`.
-- Block-compressed formats round each dimension up to whole 4×4 blocks, so even a 1×1 mip takes one full block.
+- Block-compressed formats round each dimension up to whole 4×4 blocks, so even a 1×1 mip takes one full block. (For the game's own textures, whose sides are powers of two; see below for others.)
+
+### Sizes that are no multiple of four
+
+The engine reckons a block-compressed picture as `width × height / 16` blocks, only a side of 1 to 3 counted as 4 (`formats::vtf_stored_size`). For sides that are powers of two that is the same as rounding up. The mods' converters write other sizes, and there it is not:
+
+- **A mip of 8 × 6** (every 1024 × 768 texture has one) is kept as 3 blocks where its picture needs 4. 14 of Clan Quest Mod's textures have such mips: signs, posters, a mailbox. All 14 are in the file to the byte by the engine's reckoning, none by rounding up.
+- **A thumbnail with a side of 256 or 512**, kept in one byte, says 0, and takes no room at all. 125 textures of the five mods installed beside the GOG copy have one or the other. Clan Quest Mod's `hud/new_ui/healthbarframe` (128 × 1024, its thumbnail 64 × 512) is the one the owner saw: OpenBL gave that thumbnail a row of 16 blocks and read the picture 256 bytes late, so the frame of the health bar stood half its width to the side and came in again at the other edge.
+
+Until 2026-12-29 OpenBL rounded up everywhere, and all the larger mips after such a one were read from the wrong place. Now the file is read as the engine reckons it. The blocks a short mip has no room for are filled from the row above (*OpenBL's*), so that the rest of the program can go on taking pictures for whole.
 
 Image formats used in the Steam release:
 

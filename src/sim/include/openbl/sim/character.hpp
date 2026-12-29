@@ -348,6 +348,11 @@ public:
     // is kept, and the active powers are left alone. Throws
     // std::invalid_argument if there is no such template.
     void change_clan(std::string_view template_name);
+    // What the clan's template says of the character beyond its stats
+    // (kindred, burning_death, the soak's and the knockback's flags...), for
+    // the player's sheet read from a save, which holds the stats alone.
+    // Nothing changes for a clan without a template.
+    void take_clan_flags();
 
     // Fields by the original's keyvalue names, as scripts read and write
     // them: "stealth" is the current value, "base_stealth" the base one; a
@@ -653,6 +658,7 @@ public:
     void load_state(const formats::KvNode& in);
 
 private:
+    void take_flags(const formats::CharTemplate& t); // Its General block's.
     // Stats' current values, feats and Fx_ traits from the effects in force
     // (items are given and taken as groups come and go).
     void apply_effects();

@@ -711,7 +711,8 @@ void lamp_keeps(float3 position, float3 normal, float3 face) {
 // numbers as render/face_shadow.hpp's.
 static const float kFaceShade = 0.85;  // The most of the key light a shadowed pixel loses (the face's row holds what it loses now).
 static const float kFaceOffset = 0.15; // The point looked up lies this far off the surface along its normal.
-static const float kFaceBias = 0.08;   // What is this much nearer the light than the surface's own plane shades it.
+static const float2 kFaceBias = float2(0.12, 0.6); // What is nearer the light than the surface's own plane by the
+                                      // first shades it a little, by the second wholly.
 static const int kFaceTent = 3;        // The answers are weighed by a tent 2 x this many texels wide.
 static const float2 kFaceFacing = float2(0.05, 0.4); // The cosine to the light: no shadow under, all of it from.
 static const float kFaceSlope = 0.5;   // The most the surface's own depth is taken to change from a texel to the next.
@@ -737,11 +738,33 @@ float4 face_depths(float2 uv, bool eye) {
                                iris_texture.GatherBlue(texture_sampler, uv));
 }
 
+// How a surface's own depth in a light's map changes from a texel to the
+// next, across and down: that of the plane its smooth normal `n` stands on
+// at `q` (the map's rows at `rows`; `uv` and `depth` the point's own), and
+// not the triangle's own, which turns by a step at every edge and drew a
+// face's triangles into its shade.
+float2 smooth_slope(uint rows, float3 n, float2 uv, float depth, float texels, float most) {
+    const float3 a = normalize(cross(n, abs(n.z) < 0.7 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)));
+    const float3 b = cross(n, a);
+    const float2 ndc = uv * 2.0 - 1.0;
+    const float depth_a = dot(shader_data[rows + 2].xyz, a), depth_b = dot(shader_data[rows + 2].xyz, b);
+    const float2 uv_a = (float2(dot(shader_data[rows].xyz, a), dot(shader_data[rows + 1].xyz, a)) - ndc * depth_a);
+    const float2 uv_b = (float2(dot(shader_data[rows].xyz, b), dot(shader_data[rows + 1].xyz, b)) - ndc * depth_b);
+    // (In units of 2 x depth a texel: uv's own change is this over 2 x depth.)
+    const float det = uv_a.x * uv_b.y - uv_a.y * uv_b.x;
+    if (abs(det) < 1e-9) {
+        return float2(0.0, 0.0);
+    }
+    const float2 slope = float2(uv_b.y * depth_a - uv_a.y * depth_b, uv_a.x * depth_b - uv_b.x * depth_a) *
+                         (2.0 * depth / (det * texels));
+    return clamp(slope, -most, most);
+}
+
 // How much of the key light's way to a model-space point the head shuts, 0
 // to 1. The point is looked up a little off its surface; each texel of the
 // map is asked whether it holds something nearer the light than the
-// surface's own plane there (the plane from the screen's derivatives, so a
-// surface slanted to the light does not shade itself across the filter),
+// surface's own plane there (smooth_slope, so a surface slanted to the
+// light does not shade itself across the filter),
 // and the answers are weighed by a tent, which leaves no steps. A surface
 // turned from the light has none of it to lose.
 float face_shadow(float3 position, float3 normal, bool eye) {
@@ -754,8 +777,6 @@ float face_shadow(float3 position, float3 normal, bool eye) {
     const float4 q = float4(position + n * kFaceOffset, 1.0);
     const float depth = dot(shader_data[b + 2], q);
     const float2 uv = float2(dot(shader_data[b], q), dot(shader_data[b + 1], q)) / max(depth, 1.0) * 0.5 + 0.5;
-    const float2 uv_x = ddx(uv), uv_y = ddy(uv);
-    const float depth_x = ddx(depth), depth_y = ddy(depth);
     const float facing = smoothstep(kFaceFacing.x, kFaceFacing.y, dot(n, to_light));
     // (Nothing at the map's rim: the sampler repeats.)
     const float2 from_edge = min(uv, 1.0 - uv);
@@ -766,13 +787,7 @@ float face_shadow(float3 position, float3 normal, bool eye) {
         return 0.0;
     }
     const float texels = info.w;
-    // The surface's own depth a texel on, across and down the map.
-    float2 slope = float2(0.0, 0.0);
-    const float det = uv_x.x * uv_y.y - uv_x.y * uv_y.x;
-    if (abs(det) > 1e-12) {
-        slope = float2(uv_y.y * depth_x - uv_x.y * depth_y, uv_x.x * depth_y - uv_y.x * depth_x) / (det * texels);
-        slope = clamp(slope, -kFaceSlope, kFaceSlope);
-    }
+    const float2 slope = smooth_slope(b, n, uv, depth, texels, kFaceSlope);
     const float2 st = uv * texels - 0.5;
     const float2 first = floor(st);
     const float2 f = st - first;
@@ -784,9 +799,10 @@ float face_shadow(float3 position, float3 normal, bool eye) {
             const float4 d = face_depths((first + float2(i, j) + 1.0) / texels, eye);
             const float2 wx = max(1.0 - abs(float2(o.x, o.x + 1.0)) / kFaceTent, 0.0);
             const float2 wy = max(1.0 - abs(float2(o.y, o.y + 1.0)) / kFaceTent, 0.0);
-            const float4 own = depth - kFaceBias + float4(dot(slope, o + float2(0.0, 1.0)), dot(slope, o + 1.0),
+            const float4 own = depth - kFaceBias.x + float4(dot(slope, o + float2(0.0, 1.0)), dot(slope, o + 1.0),
                                                           dot(slope, o + float2(1.0, 0.0)), dot(slope, o));
-            sum += dot(step(d, own), float4(wx.x * wy.y, wx.y * wy.y, wx.y * wy.x, wx.x * wy.x));
+            sum += dot(saturate((own - d) / (kFaceBias.y - kFaceBias.x)),
+                       float4(wx.x * wy.y, wx.y * wy.y, wx.y * wy.x, wx.x * wy.x));
         }
     }
     return sum / float(kFaceTent * kFaceTent) * facing * inside;
@@ -795,7 +811,8 @@ float face_shadow(float3 position, float3 normal, bool eye) {
 // OpenBL's: characters shade themselves (docs/RENDERING.md#characters-shade-themselves),
 // the numbers as render/self_shadow.hpp's.
 static const float kSelfOffset = 0.2; // The point looked up lies this far off the surface along its normal.
-static const float kSelfBias = 0.25;   // What is this much nearer the light than the surface's own plane shades it.
+static const float2 kSelfBias = float2(0.35, 1.6); // What is nearer the light than the surface's own plane by the
+                                      // first shades it a little, by the second wholly.
 static const int kSelfTent = 2;       // The answers are weighed by a tent 2 x this many texels wide.
 static const float kSelfSlope = 2.5;  // The most the surface's own depth is taken to change from a texel to the next.
 static const float2 kSelfFacing = float2(0.1, 0.5); // The cosine to the light: no shadow under, all of it from.
@@ -843,8 +860,6 @@ SelfPoint self_point(uint map, float3 position, float3 normal) {
     const float4 q = float4(position + n * kSelfOffset, 1.0);
     const float depth = dot(shader_data[b + 2], q);
     const float2 uv = float2(dot(shader_data[b], q), dot(shader_data[b + 1], q)) / max(depth, 1.0) * 0.5 + 0.5;
-    const float2 uv_x = ddx(uv), uv_y = ddy(uv);
-    const float depth_x = ddx(depth), depth_y = ddy(depth);
     const float facing = smoothstep(kSelfFacing.x, kSelfFacing.y, dot(n, to_light));
     // (Nothing at the map's rim: the sampler repeats.)
     const float2 from_edge = min(uv, 1.0 - uv);
@@ -852,12 +867,7 @@ SelfPoint self_point(uint map, float3 position, float3 normal) {
     if (facing * inside <= 0.0 || depth <= 1.0) {
         return p;
     }
-    // The surface's own depth a texel on, across and down the map.
-    const float det = uv_x.x * uv_y.y - uv_x.y * uv_y.x;
-    if (abs(det) > 1e-12) {
-        p.slope = float2(uv_y.y * depth_x - uv_x.y * depth_y, uv_x.x * depth_y - uv_y.x * depth_x) / (det * p.texels);
-        p.slope = clamp(p.slope, -kSelfSlope, kSelfSlope);
-    }
+    p.slope = smooth_slope(b, n, uv, depth, p.texels, kSelfSlope);
     p.st = uv * p.texels - 0.5;
     p.depth = depth;
     p.takes = info.x * facing * inside;
@@ -881,9 +891,10 @@ float self_shut(Texture2D map, SelfPoint p) {
                                                  map.GatherBlue(texture_sampler, uv));
             const float2 wx = max(1.0 - abs(float2(o.x, o.x + 1.0)) / kSelfTent, 0.0);
             const float2 wy = max(1.0 - abs(float2(o.y, o.y + 1.0)) / kSelfTent, 0.0);
-            const float4 own = p.depth - kSelfBias + float4(dot(p.slope, o + float2(0.0, 1.0)), dot(p.slope, o + 1.0),
+            const float4 own = p.depth - kSelfBias.x + float4(dot(p.slope, o + float2(0.0, 1.0)), dot(p.slope, o + 1.0),
                                                             dot(p.slope, o + float2(1.0, 0.0)), dot(p.slope, o));
-            sum += dot(step(d, own), float4(wx.x * wy.y, wx.y * wy.y, wx.y * wy.x, wx.x * wy.x));
+            sum += dot(saturate((own - d) / (kSelfBias.y - kSelfBias.x)),
+                       float4(wx.x * wy.y, wx.y * wy.y, wx.y * wy.x, wx.x * wy.x));
         }
     }
     return sum / float(kSelfTent * kSelfTent);

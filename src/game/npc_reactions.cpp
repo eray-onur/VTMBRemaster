@@ -853,6 +853,12 @@ void NpcReactions::update(sim::World& world, NpcActions& actions, NpcCombat& com
             ++it; // Its alert level kept.
             continue;
         }
+        if (taken_ && taken_(id, n.state)) {
+            n.state = State::None; // (Not begin(): that would stop what the taker has it play.)
+            n.path.clear();
+            ++it;
+            continue;
+        }
         if (actions.knocked(id) || (held_ && held_(id))) {
             // Knocked back or thrown: that plays out first (its schedule has
             // no interrupts), and is not a way it cannot get on. So with a

@@ -1832,6 +1832,10 @@ public:
         // Nor does the NPC talked to, one held, or one in a script react to
         // what it hears.
         npc_reactions_.set_held([this](sim::EntityId id) { return discipline_victims_.held(id); });
+        npc_reactions_.set_taken([this](sim::EntityId id, game::NpcReactions::State state) {
+            return choreo_.held(id) ||
+                   (state == game::NpcReactions::State::LookAround && scripted_.possessed(id));
+        });
         npc_reactions_.set_skip([this](sim::EntityId id) {
             const sim::Player* p = simulation_->player();
             return talking(id) || (p && p->feeding() == id) || feed_animation_.victim() == id ||
