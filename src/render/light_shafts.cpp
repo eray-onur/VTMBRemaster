@@ -3,6 +3,7 @@
 #include "openbl_light_shafts_centre_ps.h"
 #include "openbl_light_shafts_composite_ps.h"
 #include "openbl_light_shafts_march_ps.h"
+#include "openbl_light_shafts_rows_ps.h"
 #include "openbl_light_shafts_source_ps.h"
 #include "openbl_light_shafts_vs.h"
 
@@ -11,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 namespace openbl::render {
@@ -22,16 +24,19 @@ LightShafts::LightShafts(rhi::Device& device) : device_(device) {
     fd.pixel_entry = "ps_source";
     fd.vertex_stride = 2 * sizeof(float);
     fd.attributes = {{0, rhi::Format::RG32_Float, 0}};
-    fd.texture_count = 3;
+    fd.texture_count = 4;
     fd.push_constant_size = sizeof(PushConstants);
     fd.shader_data = true;
     fd.cull = rhi::CullMode::None;
     fd.depth_test = false;
     fd.depth_write = false;
     source_ = device_.create_pipeline(fd);
+    fd.pixel.spirv = openbl_light_shafts_rows_ps;
+    fd.pixel_entry = "ps_rows";
+    rows_ = device_.create_pipeline(fd);
     fd.pixel.spirv = openbl_light_shafts_centre_ps;
     fd.pixel_entry = "ps_centre";
-    centre_ = device_.create_pipeline(fd);
+    centre_pipeline_ = device_.create_pipeline(fd);
     fd.pixel.spirv = openbl_light_shafts_march_ps;
     fd.pixel_entry = "ps_march";
     march_ = device_.create_pipeline(fd);
@@ -50,17 +55,26 @@ LightShafts::LightShafts(rhi::Device& device) : device_(device) {
     const std::uint32_t indices[] = {0, 1, 2, 0, 2, 3};
     corners_ = device_.create_buffer({sizeof(corners), rhi::BufferUsage::Vertex}, std::as_bytes(std::span(corners)));
     indices_ = device_.create_buffer({sizeof(indices), rhi::BufferUsage::Index}, std::as_bytes(std::span(indices)));
-    const std::uint8_t black[4] = {0, 0, 0, 255}; // The third texture of the passes that take two.
+    const std::uint8_t black[4] = {0, 0, 0, 255}; // The textures a pass does not take.
     const std::span<const std::byte> mip = std::as_bytes(std::span(black));
     black_ = device_.create_texture({1, 1, 1, rhi::Format::RGBA8_UNorm}, std::span(&mip, 1));
-    centres_ = device_.create_render_target(static_cast<std::uint32_t>(3 * kMaxLights), 1); // Three pixels a lamp.
+    rows_target_ = device_.create_render_target(static_cast<std::uint32_t>(2 * kMaxLights), kMaxGrid, 1, false,
+                                                rhi::Format::RGBA16_Float);
+    // Three pixels a lamp; float, as the passes' other targets: a street
+    // lamp's light is a few thousandths, and in 8 bits a step of it is a
+    // third of its rays and tints them.
+    for (auto& centres : centres_) {
+        centres = device_.create_render_target(static_cast<std::uint32_t>(3 * kMaxLights), 1, 1, false,
+                                               rhi::Format::RGBA16_Float);
+    }
 }
 
 LightShafts::~LightShafts() = default;
 
 const rhi::BindGroup& LightShafts::group(const rhi::Pipeline& pipeline, const rhi::Texture& input,
-                                         const rhi::Texture* centres) {
-    const std::array<const rhi::Texture*, 3> textures{depth_texture_, &input, centres ? centres : black_.get()};
+                                         const rhi::Texture* centres, const rhi::Texture* rows) {
+    const std::array<const rhi::Texture*, 4> textures{depth_texture_, &input, centres ? centres : black_.get(),
+                                                      rows ? rows : black_.get()};
     auto& g = groups_[{&pipeline, textures}];
     if (!g) {
         g = device_.create_bind_group(pipeline, *sampler_, textures);
@@ -84,13 +98,17 @@ void LightShafts::fullscreen(rhi::CommandList& cmd, const rhi::Pipeline& pipelin
 void LightShafts::prepare(rhi::CommandList& cmd, const rhi::Texture& color, const rhi::Texture& depth,
                           const glm::mat4& projection,
                           const glm::mat4& view, const glm::vec3& eye, std::span<const Light> lights,
-                          const Fog& fog) {
+                          const Fog& fog, float seconds) {
     lit_ = false;
+    const std::vector<std::size_t> last = std::exchange(last_lights_, {});
     if (fog.enabled && fog.water) {
         return; // Under water.
     }
     const float width = static_cast<float>(depth.desc().width), height = static_cast<float>(depth.desc().height);
     const glm::mat4 view_projection = projection * view;
+    // How far this frame's reading of a lamp takes over from the last's: all
+    // the way when no time has passed (a still picture from another place).
+    const float ease = seconds > 0.0f ? 1.0f - std::exp(-seconds / kEaseSeconds) : 1.0f;
     // Each lamp's place on the screen, where its fixture is looked for and its rays' reach.
     std::vector<float> data;
     std::size_t count = 0;
@@ -129,6 +147,10 @@ void LightShafts::prepare(rhi::CommandList& cmd, const rhi::Texture& color, cons
         // The rays' pattern: the same for the lamp from wherever it is seen.
         const float seed = std::fmod(std::abs(l.origin.x * 0.731f + l.origin.y * 0.417f + l.origin.z * 0.173f), 97.0f);
         data.insert(data.end(), {strength * k, fixture, seed, reach});
+        const auto then = std::find(last.begin(), last.end(), l.id);
+        data.insert(data.end(), {then == last.end() ? -1.0f : static_cast<float>(then - last.begin()),
+                                 ease, 0.0f, 0.0f});
+        last_lights_.push_back(l.id);
         ++count;
     }
     if (count == 0) {
@@ -142,8 +164,8 @@ void LightShafts::prepare(rhi::CommandList& cmd, const rhi::Texture& color, cons
     const std::uint32_t w = std::max(depth.desc().width / 2, 1u), h = std::max(depth.desc().height / 2, 1u);
     if (!shafts_ || shafts_->texture().desc().width != w || shafts_->texture().desc().height != h) {
         groups_.clear();
-        source_target_ = device_.create_render_target(w, h);
-        shafts_ = device_.create_render_target(w, h);
+        source_target_ = device_.create_render_target(w, h, 1, false, rhi::Format::RGBA16_Float);
+        shafts_ = device_.create_render_target(w, h, 1, false, rhi::Format::RGBA16_Float);
     }
     PushConstants pc;
     pc.depth_to_z[0] = projection[2][2];
@@ -157,11 +179,18 @@ void LightShafts::prepare(rhi::CommandList& cmd, const rhi::Texture& color, cons
     cmd.begin_render_target(*source_target_, clear);
     fullscreen(cmd, *source_, group(*source_, color), pc, data);
     cmd.end_render_target();
-    cmd.begin_render_target(*centres_, clear);
-    fullscreen(cmd, *centre_, group(*centre_, source_target_->texture()), pc, data);
+    cmd.begin_render_target(*rows_target_, clear);
+    fullscreen(cmd, *rows_, group(*rows_, source_target_->texture()), pc, data);
+    cmd.end_render_target();
+    const rhi::Texture& before = centres_[centre_]->texture();
+    centre_ = 1 - centre_;
+    const rhi::RenderTarget& centres = *centres_[centre_];
+    cmd.begin_render_target(centres, clear);
+    fullscreen(cmd, *centre_pipeline_,
+               group(*centre_pipeline_, source_target_->texture(), &before, &rows_target_->texture()), pc, data);
     cmd.end_render_target();
     cmd.begin_render_target(*shafts_, clear);
-    fullscreen(cmd, *march_, group(*march_, source_target_->texture(), &centres_->texture()), pc, data);
+    fullscreen(cmd, *march_, group(*march_, source_target_->texture(), &centres.texture()), pc, data);
     cmd.end_render_target();
     constants_ = pc;
     lit_ = true;

@@ -24,12 +24,14 @@
 #include <memory>
 #include <span>
 #include <utility>
+#include <vector>
 
 namespace openbl::render {
 
 class LightShafts {
 public:
     struct Light {
+        std::size_t id = 0; // The same lamp from frame to frame (its index in the map's world lights).
         glm::vec3 origin{0.0f};
         glm::vec3 color{0.0f}; // Hue times strength (game::ShaftLight::color).
         float weight = 1.0f;   // How far it has faded in.
@@ -45,10 +47,11 @@ public:
     // Outside any pass, after the opaque pass into a target made with
     // sampled depth (`color`, its texture(); `depth`, its depth_texture()),
     // drawn with `projection` and `view` from `eye`: the rays summed into a
-    // target of its own.
+    // target of its own. `seconds`: since the last frame's, for easing what
+    // is read of each lamp.
     void prepare(rhi::CommandList& cmd, const rhi::Texture& color, const rhi::Texture& depth,
                  const glm::mat4& projection, const glm::mat4& view, const glm::vec3& eye,
-                 std::span<const Light> lights, const Fog& fog);
+                 std::span<const Light> lights, const Fog& fog, float seconds);
     // Into the resumed target: the rays added over it (nothing if prepare had none).
     void apply(rhi::CommandList& cmd);
 
@@ -58,6 +61,8 @@ public:
     static constexpr float kMinRayLength = 0.05f; // ...at least this much of the screen's height,
     static constexpr float kMaxRayLength = 0.4f;  // and at most this.
     static constexpr float kStrength = 0.45f;
+    static constexpr std::uint32_t kMaxGrid = 96; // Samples across what a lamp's fixture is looked for in, at most (the shader's).
+    static constexpr float kEaseSeconds = 0.12f; // What is read of a lamp follows its fixture over about this long.
     static constexpr float kThreshold = 0.7f;  // Drawn brightness (0..1, encoded) below which nothing shines.
     static constexpr float kOffScreen = 0.25f; // A lamp this far past the screen's edge (of its size) has faded out.
     static constexpr float kBehind = 96.0f;    // What is drawn up to this much nearer than a lamp is its fixture
@@ -73,17 +78,20 @@ private:
         float pad = 0;
     };
     const rhi::BindGroup& group(const rhi::Pipeline& pipeline, const rhi::Texture& input,
-                               const rhi::Texture* centres = nullptr);
+                               const rhi::Texture* centres = nullptr, const rhi::Texture* rows = nullptr);
     void fullscreen(rhi::CommandList& cmd, const rhi::Pipeline& pipeline, const rhi::BindGroup& group,
                     const PushConstants& pc, std::span<const float> data = {});
 
     rhi::Device& device_;
-    std::unique_ptr<rhi::Pipeline> source_, centre_, march_, composite_;
+    std::unique_ptr<rhi::Pipeline> source_, rows_, centre_pipeline_, march_, composite_;
     std::unique_ptr<rhi::Sampler> sampler_;
     std::unique_ptr<rhi::Buffer> corners_, indices_;
     std::unique_ptr<rhi::Texture> black_;
-    std::unique_ptr<rhi::RenderTarget> source_target_, centres_, shafts_;
-    std::map<std::pair<const rhi::Pipeline*, std::array<const rhi::Texture*, 3>>, std::unique_ptr<rhi::BindGroup>>
+    std::unique_ptr<rhi::RenderTarget> source_target_, rows_target_, shafts_;
+    std::array<std::unique_ptr<rhi::RenderTarget>, 2> centres_; // This frame's and the last's, by turns.
+    std::size_t centre_ = 0;                                    // Which is the last written.
+    std::vector<std::size_t> last_lights_;                      // The lamps in it, by id.
+    std::map<std::pair<const rhi::Pipeline*, std::array<const rhi::Texture*, 4>>, std::unique_ptr<rhi::BindGroup>>
         groups_;
     const rhi::Texture* depth_texture_ = nullptr;
     std::uint32_t samples_ = 0;

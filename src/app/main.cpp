@@ -5714,8 +5714,7 @@ private:
                     light_shafts_ = std::make_unique<render::LightShafts>(device_);
                 }
                 light_shafts_->prepare(cmd, v.depth_target->texture(), *v.depth_target->depth_texture(), v.clip_projection,
-                                       view, eye, shaft_draw_,
-                                       fog);
+                                       view, eye, shaft_draw_, fog, shaft_step_);
             }
             view_scope(cmd, "resolve");
             cmd.resume_render_target(*v.depth_target);
@@ -6136,6 +6135,7 @@ private:
     game::ShaftLights shaft_lights_;                       // Which lamps send rays (the render thread's).
     std::vector<render::LightShafts::Light> shaft_draw_;   // And as drawn this frame.
     float shaft_clock_ = -1.0f;
+    float shaft_step_ = 0.0f; // Seconds since the frame before.
     // Enhanced water's glinting lamps (OpenBL's; the render thread's).
     static constexpr float kWaterLampHeight = 1200.0f; // Lamps up to this far above the water.
     static constexpr float kWaterLampReach = 1500.0f;  // Water this far from a lamp shows none of it.
@@ -6943,12 +6943,13 @@ private:
         };
         const std::span<const float> styles =
             settings_.style_values ? std::span<const float>(*settings_.style_values) : std::span<const float>{};
-        shaft_lights_.update(bsp_.world_lights, {eye.x, eye.y, eye.z}, styles, in_view,
-                             shaft_clock_ >= 0.0f ? std::clamp(time - shaft_clock_, 0.0f, 0.25f) : 0.0f);
+        shaft_step_ = shaft_clock_ >= 0.0f ? std::clamp(time - shaft_clock_, 0.0f, 0.25f) : 0.0f;
+        shaft_lights_.update(bsp_.world_lights, {eye.x, eye.y, eye.z}, styles, in_view, shaft_step_);
         shaft_clock_ = time;
         shaft_draw_.clear();
         for (const game::ShaftLight& s : shaft_lights_.lights()) {
             render::LightShafts::Light l;
+            l.id = s.light;
             l.origin = {s.origin[0], s.origin[1], s.origin[2]};
             // Without its style: the rays come from its fixture as drawn,
             // which does not flicker, so neither do they.
