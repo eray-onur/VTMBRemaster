@@ -1920,7 +1920,8 @@ void CharacterRenderer::light_instance_at(Instance& inst, const formats::Vec3& p
             rotation[static_cast<std::size_t>(r)][static_cast<std::size_t>(k)] = m[k][r];
         }
     }
-    LightingInputs inputs = lighting_->gather(point, rotation);
+    constexpr float kReach = 56.0f; // A standing body and its arms, from the point 40 units up.
+    LightingInputs inputs = lighting_->gather(point, rotation, kReach);
     inst.lighting = resolve(inputs, lighting_->default_styles());
     inst.styled.reset();
     if (inputs.styled()) {

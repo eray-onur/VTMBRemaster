@@ -22,6 +22,9 @@
 // Lights with a style take part at the style's current brightness: the
 // original rebuilds a model's lighting when one of its styles changes, so the
 // choice is split into gathering (once) and resolving (per style change).
+// OpenBL's: a flickering light (styles 1 to 31) is ranked by its usual
+// brightness, not the moment's, and a light with a style whose cone misses the
+// model is never a local light (docs/RENDERING.md#flickering-lights-and-models).
 // In the same units as the world: lit colour = base x light in linear terms.
 
 #include "openbl/formats/bsp.hpp"
@@ -85,7 +88,11 @@ struct LightingInputs {
     bool styled() const;
 };
 
+// Whether a spot light's cone passes by the whole ball of radius `reach` round `point`.
+bool cone_misses(const LocalLight& light, const formats::Vec3& point, float reach);
+
 // The lighting with each light at its style's brightness `styles[style]`.
+// Which lights are the local ones does not change as a pattern plays.
 ModelLighting resolve(const LightingInputs& inputs, const std::array<float, LightStyles::kCount>& styles);
 
 // A model lit by styled lights: its inputs, kept to rebuild its lighting when
@@ -125,7 +132,11 @@ public:
 
     // `rotation` is the model-to-world rotation (row-major 3x3); the cube is
     // returned in model space so shaders can use object-space normals.
-    LightingInputs gather(const formats::Vec3& point, const std::array<std::array<float, 3>, 3>& rotation) const;
+    // `reach`: how far from the point the model goes (negative: not known);
+    // a spot light with a style whose cone passes it by takes no local
+    // light's place.
+    LightingInputs gather(const formats::Vec3& point, const std::array<std::array<float, 3>, 3>& rotation,
+                          float reach = -1.0f) const;
     // Gathered and resolved with every style at its default brightness.
     ModelLighting sample(const formats::Vec3& point, const std::array<std::array<float, 3>, 3>& rotation) const;
     const std::array<float, LightStyles::kCount>& default_styles() const { return default_styles_; }

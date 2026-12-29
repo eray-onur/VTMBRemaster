@@ -567,7 +567,10 @@ void PropRenderer::trace_light(Instance& inst, const PropLighting& lighting) con
     };
     const glm::vec3 c = glm::make_vec3(inst.lit_at.data());
     if (!solid(c)) {
-        LightingInputs inputs = lighting.gather({c.x, c.y, c.z}, rotation);
+        // How far the model goes from the point it is lit at.
+        const float reach = glm::length(glm::make_vec3(half.data())) +
+                            glm::length(glm::vec3(m * glm::vec4(glm::make_vec3(center.data()), 1.0f)) - c);
+        LightingInputs inputs = lighting.gather({c.x, c.y, c.z}, rotation, reach);
         inst.lighting = resolve(inputs, lighting.default_styles());
         if (inputs.styled()) {
             inst.styled = std::make_unique<StyledLighting>(StyledLighting{std::move(inputs), lighting.default_styles()});

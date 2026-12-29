@@ -18,6 +18,7 @@ namespace openbl::render {
 class LightStyles {
 public:
     static constexpr std::size_t kCount = 64;
+    static constexpr std::size_t kSwitchable = 32; // The first switchable style.
 
     explicit LightStyles(const formats::BspFile& bsp);
 

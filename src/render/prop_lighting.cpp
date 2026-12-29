@@ -120,10 +120,28 @@ bool LightingInputs::styled() const {
     return std::any_of(candidates.begin(), candidates.end(), [](const Candidate& c) { return c.style != 0; });
 }
 
+bool cone_misses(const LocalLight& light, const Vec3& point, float reach) {
+    if (light.type != LocalLight::Type::Spot) {
+        return false;
+    }
+    const Vec3 d{point[0] - light.position[0], point[1] - light.position[1], point[2] - light.position[2]};
+    const float distance = std::sqrt(dot(d, d));
+    if (distance <= reach || distance <= 0) {
+        return false;
+    }
+    // Outside the cone by more than the angle the ball takes up.
+    const float aside = std::acos(std::clamp(dot(d, light.direction) / distance, -1.0f, 1.0f));
+    return aside - std::asin(reach / distance) > std::acos(std::clamp(light.stopdot2, -1.0f, 1.0f));
+}
+
 ModelLighting resolve(const LightingInputs& inputs, const std::array<float, LightStyles::kCount>& styles) {
     ModelLighting out;
     out.cube = inputs.indirect;
     out.folded = inputs.indirect;
+    // OpenBL's: ranked by the usual brightness of a pattern ('m', 1). By the
+    // moment's, as the original ranks them, a flickering lamp takes a steady
+    // light's place and gives it back with each flicker, and the model blinks
+    // even where the lamp does not shine.
     struct Lit {
         const LightingInputs::Candidate* c;
         float value;
@@ -134,21 +152,28 @@ ModelLighting resolve(const LightingInputs& inputs, const std::array<float, Ligh
     for (const auto& c : inputs.candidates) {
         const float value =
             c.style >= 0 && static_cast<std::size_t>(c.style) < styles.size() ? styles[static_cast<std::size_t>(c.style)] : 0.0f;
-        if (value <= 0 || (!c.sun && c.strongest * value <= kWorldLightMin)) {
+        const bool pattern = c.style > 0 && static_cast<std::size_t>(c.style) < LightStyles::kSwitchable;
+        const float usual = pattern ? 1.0f : value;
+        if (usual <= 0 || (!c.sun && c.strongest * usual <= kWorldLightMin)) {
             continue;
         }
-        lit.push_back({&c, value, c.brightness * value});
+        lit.push_back({&c, value, c.brightness * usual});
     }
     // The two brightest become local lights. The rest are folded into the
     // cube; the sun never is (it lights a model only as a local light).
     std::stable_sort(lit.begin(), lit.end(), [](const Lit& a, const Lit& b) { return a.brightness > b.brightness; });
-    std::size_t locals = 0;
+    // One that is dark at the moment keeps its place, empty.
+    std::size_t locals = 0, places = 0;
     for (const Lit& l : lit) {
         std::array<float, 3> arriving = l.c->arriving;
         for (float& v : arriving) {
             v *= l.value;
         }
-        if (locals < out.lights.size() && l.brightness >= kWorldLightMin) {
+        if (places < out.lights.size() && l.brightness >= kWorldLightMin) {
+            ++places;
+            if (l.value <= 0) {
+                continue;
+            }
             LocalLight light = l.c->light;
             for (float& v : light.color) {
                 v *= l.value;
@@ -312,7 +337,8 @@ std::array<float, 3> PropLighting::gather_direct(const Vec3& point, std::vector<
     return sky_ambient;
 }
 
-LightingInputs PropLighting::gather(const Vec3& point, const std::array<std::array<float, 3>, 3>& rotation) const {
+LightingInputs PropLighting::gather(const Vec3& point, const std::array<std::array<float, 3>, 3>& rotation,
+                                    float reach) const {
     LightingInputs out;
     // Model-space axis k in world space is column k of the rotation.
     for (std::size_t k = 0; k < 3; ++k) {
@@ -320,6 +346,11 @@ LightingInputs PropLighting::gather(const Vec3& point, const std::array<std::arr
     }
     const auto& axes = out.axes;
     const std::array<float, 3> sky_ambient = gather_direct(point, out.candidates);
+    for (LightingInputs::Candidate& c : out.candidates) {
+        if (reach >= 0 && c.style != 0 && cone_misses(c.light, point, reach)) {
+            c.brightness = 0; // Ranked last: nothing of it is lost, as nothing of it arrives.
+        }
+    }
 
     // Indirect light: the lightmaps of the surfaces seen from the point, each
     // times its texture's reflectivity, averaged per cube direction with
