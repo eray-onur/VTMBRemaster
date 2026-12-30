@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <sstream>
 #include <string>
 
 namespace openbl::sim {
@@ -796,6 +797,103 @@ void PhysicsProps::check_constraints() {
             continue;
         }
         ++it;
+    }
+}
+
+std::optional<PhysicsProps::Body::Rest> PhysicsProps::rest_on(World& world, const Body& b, EntityId on) const {
+    const Entity* e = world.entity(on);
+    if (!e || e->removed() || e->hidden()) {
+        return std::nullopt;
+    }
+    Body::Rest rest;
+    rest.on = on;
+    if (const Player* p = world.player(); p && p->id() == on) {
+        if (p->dead()) {
+            return std::nullopt;
+        }
+        const formats::Vec3 at = p->feet();
+        rest.at = sub(b.x, Vec3{at[0], at[1], at[2]});
+        rest.high = p->maxs()[2];
+        return rest;
+    }
+    if (npc_solid_class(e->classname())) {
+        if (const Character* c = world.character(on); c && dead(*c)) {
+            return std::nullopt;
+        }
+        const formats::Vec3 at = e->position(); // (Not its turn: its hull stays square.)
+        rest.at = sub(b.x, Vec3{at[0], at[1], at[2]});
+        rest.high = npc_hull(*e).maxs[2];
+        return rest;
+    }
+    const formats::Vec3 origin = e->origin();
+    const Transform pose = world.render_transform(on).value_or(Transform{});
+    // From its origin, and against its turn since the map placed it.
+    const formats::Vec3 at = pose.apply(origin);
+    const Vec3 away = sub(b.x, Vec3{at[0], at[1], at[2]});
+    rest.at = rotate(conj(from_rotation(pose.rotation)), away);
+    return rest;
+}
+
+void PhysicsProps::wake_unheld(World& world, std::uint64_t tick) {
+    // Farther than this (units) it has left: more than the jostling of a
+    // stack (hw_warrens_5's barrels, at 1, woke each other for ever), or an
+    // NPC's swaying on the spot.
+    constexpr float kLeft = 4.0f;
+    for (auto& [id, b] : bodies_) {
+        if (!b.asleep || b.frozen || b.rests.empty()) {
+            continue;
+        }
+        // Another body that only moved rouses it twice in a row:
+        // la_hospital_1's morgue trays, which the map places through one
+        // another, creep and would rouse each other on and on.
+        if (tick - b.slept_tick > static_cast<std::uint64_t>(5.0 / kTick)) {
+            b.roused = 0;
+        }
+        bool wakes = false;
+        bool by_body = false;
+        for (const Body::Rest& r : b.rests) {
+            const auto now = rest_on(world, b, r.on);
+            if (now && length(sub(now->at, r.at)) < kLeft && std::abs(now->high - r.high) < kLeft) {
+                continue;
+            }
+            (now && bodies_.count(r.on) ? by_body : wakes) = true;
+        }
+        if (wakes || (by_body && b.roused < 2)) {
+            b.roused += wakes ? 0 : 1;
+            b.rests.clear();
+            b.anchor.clear();
+            wake(id);
+        }
+    }
+}
+
+void PhysicsProps::note_riders(World& world, EntityId on) {
+    for (auto& [id, b] : bodies_) {
+        if (id == on || !b.asleep || b.frozen || b.stepped || apart(id, on)) {
+            continue;
+        }
+        // (Bodies far from it are not traced; brush entities and other
+        // props without a body have no size here.)
+        if (const auto it = bodies_.find(on);
+            it != bodies_.end() && length(sub(it->second.x, b.x)) > it->second.reach + b.radius + 2.0f) {
+            continue;
+        }
+        if (std::any_of(b.rests.begin(), b.rests.end(), [&](const Body::Rest& r) { return r.on == on; })) {
+            continue;
+        }
+        for (std::size_t i = 0; i < b.points.size(); ++i) {
+            const Vec3 c = corner(b, i);
+            if (c[2] > b.x[2]) {
+                continue;
+            }
+            const Trace t = world.trace_prop(on, vadd(c, Vec3{0, 0, 1.0f}), vadd(c, Vec3{0, 0, -2.0f}));
+            if (t.start_solid || (t.fraction < 1.0f && t.normal[2] > 0.5f)) {
+                if (const auto rest = rest_on(world, b, on)) {
+                    b.rests.push_back(*rest);
+                }
+                break;
+            }
+        }
     }
 }
 
@@ -1984,6 +2082,7 @@ void PhysicsProps::advance(World& world, double seconds) {
     const std::uint64_t first_tick = ticks_;
     ticks_ += static_cast<std::uint64_t>(ticks); // (Those stepping nothing count too.)
     for (int tick = 0; tick < ticks; ++tick) {
+        wake_unheld(world, first_tick + static_cast<std::uint64_t>(tick));
         // The bodies awake, stepped together a substep at a time, so those
         // that touch move each other.
         std::vector<EntityId> active;
@@ -2002,6 +2101,9 @@ void PhysicsProps::advance(World& world, double seconds) {
         }
         if (active.empty()) {
             break;
+        }
+        for (const EntityId id : active) {
+            bodies_.at(id).stepped = true;
         }
         // The characters standing in the bodies' way this tick.
         characters_.clear();
@@ -2135,16 +2237,41 @@ void PhysicsProps::advance(World& world, double seconds) {
                 b.still += static_cast<float>(kTick);
             } else {
                 b.still = 0;
+                b.rests.clear();
                 b.anchor.resize(b.points.size());
                 for (std::size_t i = 0; i < b.points.size(); ++i) {
                     b.anchor[i] = corner(b, i);
                 }
             }
+            // What it lies on while it lies still (the places as it falls asleep).
+            const auto lies_on = [&](EntityId on) {
+                if (std::none_of(b.rests.begin(), b.rests.end(), [&](const Body::Rest& r) { return r.on == on; })) {
+                    b.rests.push_back({on, {}, 0});
+                }
+            };
+            for (const auto& [one, other] : touched_) {
+                if (one == id || other == id) {
+                    lies_on(one == id ? other : one);
+                }
+            }
+            for (const auto* pairs : {&touched_characters_, &touched_statics_}) {
+                for (auto p = pairs->lower_bound({id, 0}); p != pairs->end() && p->first == id; ++p) {
+                    lies_on(p->second);
+                }
+            }
             const float still_for = b.thrust && held_by_constraint(id) ? kStillHanging : 0.5f;
             if ((b.still > still_for && !(carry_ && carry_->body == id) && !links_.count(id)) || b.x[2] < floor) {
                 b.asleep = true;
+                b.slept_tick = first_tick + static_cast<std::uint64_t>(tick);
                 b.v = b.w = {};
                 b.anchor.clear();
+                std::vector<Body::Rest> rests;
+                for (const Body::Rest& r : b.rests) {
+                    if (const auto now = rest_on(world, b, r.on)) {
+                        rests.push_back(*now);
+                    }
+                }
+                b.rests = std::move(rests);
             }
         }
         watch_carried(world);
@@ -2634,6 +2761,16 @@ void PhysicsProps::save_state(formats::KvNode& out) const {
         formats::KvNode& n = formats::add_block(out, std::to_string(id));
         formats::add_value(n, "asleep", b.asleep ? "1" : "0");
         formats::add_value(n, "frozen", b.frozen ? "1" : "0");
+        if (b.asleep && (b.stepped || !b.rests.empty())) {
+            std::string rests;
+            for (const Body::Rest& r : b.rests) {
+                char one[128];
+                std::snprintf(one, sizeof one, "%s%u %g %g %g %g", rests.empty() ? "" : " ", static_cast<unsigned>(r.on),
+                              r.at[0], r.at[1], r.at[2], r.high);
+                rests += one;
+            }
+            formats::add_value(n, "rests", rests.empty() ? "none" : rests);
+        }
         if (b.thrust) {
             formats::add_value(n, "thrust", "1");
         }
@@ -2660,6 +2797,20 @@ void PhysicsProps::load_state(const World& world, const formats::KvNode* in) {
         }
         b.asleep = formats::value_of(*n, "asleep") == "1";
         b.frozen = formats::value_of(*n, "frozen") == "1";
+        b.rests.clear();
+        const std::string rests(formats::value_of(*n, "rests"));
+        b.stepped = !rests.empty();
+        if (rests != "none") {
+            std::istringstream text(rests);
+            for (Body::Rest r; text >> r.on >> r.at[0] >> r.at[1] >> r.at[2] >> r.high;) {
+                b.rests.push_back(r);
+            }
+        }
+        // A save from before this was kept: a thing dropped or broken off
+        // settles again, for it may hang where what it lay on was.
+        if (const Entity* e = world.entity(id); rests.empty() && b.asleep && e && e->created()) {
+            b.asleep = false;
+        }
         b.thrust = formats::value_of(*n, "thrust") == "1";
         b.debris = formats::value_of(*n, "debris") == "1";
         b.worn = static_cast<float>(std::atof(std::string(formats::value_of(*n, "worn")).c_str()));

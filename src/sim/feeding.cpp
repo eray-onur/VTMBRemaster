@@ -217,6 +217,13 @@ bool drink_blood_pack(World& world, Character& c, std::string_view item) {
         return false;
     }
     const formats::StatDef* pool = c.rules().stat("BloodPool");
+    if (formats::iequals(item, "item_g_eldervitaepack")) {
+        // CElderVitaePack: its file names no points; FillBloodPool and HealthHeal(250).
+        if (pool) {
+            c.add("BloodPool", pool->max - c.current("BloodPool"));
+        }
+        heal(c, 250);
+    }
     for (int i = 0; i < def->second.blood_points; ++i) {
         c.add("BloodPool", 1);
         heal(c, c.rules().health.blood_to_health);

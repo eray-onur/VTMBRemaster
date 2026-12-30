@@ -295,7 +295,10 @@ TEST_CASE("Physics integration: every map's props come to rest as the map starts
         }
         ++maps;
         bodies += placed.size();
-        world.advance(8.0);
+        // (la_hospital_1 places two morgue trays through one another, which slide
+        // down their rack for ten seconds.)
+        world.advance(6.0); // (One call steps ten at most.)
+        world.advance(6.0);
         CHECK_MESSAGE(world.physics().awake(world) == 0, path);
         for (const auto& [id, at] : placed) {
             // Props the maps leave in the air fall, as the original wakes
@@ -1218,6 +1221,74 @@ TEST_CASE("Physics integration: props against characters: stopped by them, crush
         const float moved = physics.body(bin)->x[0] - at[0];
         MESSAGE("the bin was shoved " << moved << " units");
         CHECK(moved > 20.0f);
+    }
+}
+
+TEST_CASE("Physics integration: what lies on someone or something falls once that is gone") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const Rules rules = Rules::load(vfs::GameFileSystem(*dir));
+    Tutorial t(*dir);
+    World& world = *t.world;
+    world.set_rules(&rules);
+    world.advance(3.0);
+    PhysicsProps& physics = world.physics();
+    EntityId jack = kNoEntity;
+    for (EntityId id = 0; id < world.entity_count() && jack == kNoEntity; ++id) {
+        if (npc_solid_class(world.entity(id)->classname()) && !world.entity(id)->hidden()) {
+            jack = id;
+        }
+    }
+    REQUIRE(jack != kNoEntity);
+    const formats::Vec3 stand = world.entity(jack)->position();
+    const auto torso = [&](float up) {
+        char origin[96];
+        std::snprintf(origin, sizeof origin, "%g %g %g", stand[0], stand[1], stand[2] + up);
+        const EntityId id = world.create({{"classname", "prop_physics"},
+                                          {"model", "models/gibs/hgibstorso.mdl"},
+                                          {"origin", origin},
+                                          {"angles", "90 0 0"},
+                                          {"health", "100"},
+                                          {"spawnflags", "2"}});
+        world.spawn(id);
+        REQUIRE(physics.has(id));
+        return id;
+    };
+    // A dead creature's ribs come down on the head of one standing by, and
+    // lie there; the one walks off, and they fall.
+    const EntityId ribs = torso(90.0f);
+    world.advance(3.0);
+    REQUIRE(physics.body(ribs)->asleep);
+    REQUIRE(lowest(*physics.body(ribs)) > stand[2] + 50.0f);
+    formats::KvNode state;
+    physics.save_state(state); // (Kept for below: as saved while they lay there.)
+    world.entity(jack)->place(world, {stand[0] + 200.0f, stand[1], stand[2]}, 0.0f);
+    world.advance(2.0);
+    CHECK(lowest(*physics.body(ribs)) < stand[2] + 8.0f);
+    CHECK(physics.body(ribs)->asleep);
+    CHECK(physics.body(ribs)->rests.empty()); // On the map itself.
+    // The same on a prop, asleep there itself, when that is taken away.
+    const EntityId bin = t.barrel("trashgarage.mdl");
+    REQUIRE(bin != kNoEntity);
+    const formats::Vec3 top = physics.body(bin)->x;
+    float high = -1e9f;
+    for (std::size_t i = 0; i < physics.body(bin)->points.size(); ++i) {
+        high = std::max(high, PhysicsProps::corner(*physics.body(bin), i)[2]);
+    }
+    const float floor = lowest(*physics.body(bin));
+    world.entity(ribs)->place(world, {top[0], top[1], high + 16.0f}, 0.0f);
+    physics.sync(world, ribs);
+    physics.set_velocity(ribs, {0, 0, 0}, {0, 0, 0});
+    world.advance(3.0);
+    if (lowest(*physics.body(ribs)) > floor + 8.0f) { // (Not slid off it.)
+        CHECK(physics.body(ribs)->asleep);
+        world.remove(bin);
+        world.advance(2.0);
+        CHECK(lowest(*physics.body(ribs)) < floor + 8.0f);
+    } else {
+        MESSAGE("the ribs slid off the bin");
     }
 }
 

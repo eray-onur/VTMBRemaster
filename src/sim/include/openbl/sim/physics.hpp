@@ -123,6 +123,20 @@ public:
         std::vector<Vec3> anchor; // Its corners when it last stopped going anywhere.
         bool asleep = false;
         bool frozen = false; // Motion disabled (DisableMotion).
+        // What it touched while it came to rest (characters, props, brush
+        // entities): asleep, it wakes once one of them leaves its place, is
+        // gone or no longer in the way (wake_unheld). `at`: this body's mass
+        // centre from the other's origin, turned back by the other's turn; `high`: how
+        // high a character's hull stood.
+        struct Rest {
+            EntityId on = 0;
+            Vec3 at{};
+            float high = 0;
+        };
+        std::vector<Rest> rests;
+        int roused = 0;       // How often in a row it woke because another body it lay on had moved,
+        std::uint64_t slept_tick = 0; // and the tick it last fell asleep at.
+        bool stepped = false; // Moved since it was made (one begun asleep has not).
         // Held by a constraint (phys_ballsocket, phys_constraint, ...), which
         // OpenBL does not build yet: kept as the map has it.
         bool held = false;
@@ -181,6 +195,9 @@ public:
     }
     // The body of a prop removed (broken, faded out) goes with it.
     void remove(EntityId id);
+    // Entity `on` is about to go: the bodies the map made asleep that lie on
+    // it (nothing told what they touch) rest on it from now, so they fall.
+    void note_riders(World& world, EntityId on);
     void set_debris(EntityId id, bool debris);
     // The same of an entity that has no body (a prop_dynamic's SetDebris).
     void set_debris_entity(EntityId id, bool debris) {
@@ -449,6 +466,11 @@ private:
     void collide_others(World& world, EntityId id, Body& b, std::vector<EntityId>& woken,
                         std::vector<Contact>& contacts);
     void place_entity(World& world, EntityId id, const Body& b) const;
+    // Where body `b` is from entity `on`, to be told whether that left it;
+    // none if `on` is in no body's way now (removed, hidden, dead).
+    std::optional<Body::Rest> rest_on(World& world, const Body& b, EntityId on) const;
+    // The bodies asleep whose support went (Body::rests) wake.
+    void wake_unheld(World& world, std::uint64_t tick);
     // The other way round for characters: the points of the player's and
     // NPCs' hulls a body's moving put inside it (a car come down on the
     // player, whose box fits between its corners), the body pushed back off

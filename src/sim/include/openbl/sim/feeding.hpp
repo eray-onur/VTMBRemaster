@@ -78,7 +78,9 @@ FeedAttempt seductive_feed(World& world, Player& player, EntityId victim);
 // is full and the character unhurt (IsBloodPoolFull, no Health damage); else
 // their bloodpoints_restored points, each a point of blood (up to the pool's
 // Max) that heals VampFeedingHeal_Info's BloodToHealthRatio, until the pool
-// is full; the pack is used up. False (nothing done) if it cannot be drunk.
+// is full; the pack is used up. Elder Vitae (item_g_eldervitaepack,
+// CElderVitaePack 0x103fc940; its file names no points) fills the pool and
+// heals 250. False (nothing done) if it cannot be drunk.
 bool can_drink_blood_pack(const Character& character);
 bool drink_blood_pack(World& world, Character& character, std::string_view item);
 

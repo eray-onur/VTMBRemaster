@@ -908,6 +908,25 @@ TEST_CASE("Blood packs: drunk for their points up to a full pool, healing; none 
     REQUIRE(sim::drink_blood_pack(w, me, "item_g_bloodpack"));
     CHECK(me.current("BloodPool") == 15);
     CHECK(me.current("Health") == 20);
+    // Elder Vitae: the whole pool and all the damage, aggravated too, whatever is missing.
+    CHECK(me.rules().item_defs.at("item_g_eldervitaepack").blood_points == 0);
+    me.items["item_g_eldervitaepack"] = 3;
+    me.set("BloodPool", 1);
+    me.set("Health", 90);
+    me.set("Health_Aggravated_Dmg", 40);
+    REQUIRE(sim::drink_blood_pack(w, me, "item_g_eldervitaepack"));
+    CHECK(me.current("BloodPool") == 15);
+    CHECK(me.current("Health") == 0);
+    CHECK(me.current("Health_Aggravated_Dmg") == 0);
+    CHECK(me.items["item_g_eldervitaepack"] == 2);
+    CHECK_FALSE(sim::drink_blood_pack(w, me, "item_g_eldervitaepack")); // Full and unhurt.
+    me.set("Health", 30); // Hurt with a full pool.
+    REQUIRE(sim::drink_blood_pack(w, me, "item_g_eldervitaepack"));
+    CHECK(me.current("Health") == 0);
+    me.set("BloodPool", 0); // Unhurt with an empty one.
+    REQUIRE(sim::drink_blood_pack(w, me, "item_g_eldervitaepack"));
+    CHECK(me.current("BloodPool") == 15);
+    CHECK_FALSE(me.items.contains("item_g_eldervitaepack"));
     // Not a blood pack: nothing.
     me.items["item_w_knife"] = 1;
     CHECK_FALSE(sim::drink_blood_pack(w, me, "item_w_knife"));

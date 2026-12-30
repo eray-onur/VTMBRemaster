@@ -448,6 +448,7 @@ private:
     std::vector<Batch> decals_; // infodecals, drawn over the opaque world.
     std::vector<std::uint8_t> entity_hidden_; // By map entity.
     std::vector<std::uint8_t> caster_entities_; // Likewise: a brush that moves or breaks (moving_class).
+    std::vector<std::optional<std::array<formats::Vec3, 2>>> door_boxes_; // Likewise: a door's box as the map has it.
     // Moved named brush entities (doors, fans): their transform rows by map
     // entity, and where this pass's shader data holds them (float4 index; 0: none).
     std::vector<std::optional<std::array<float, 12>>> entity_transforms_;

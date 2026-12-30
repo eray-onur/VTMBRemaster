@@ -1154,6 +1154,7 @@ bool World::send_input(EntityId target, std::string_view input, std::string_view
 
 void World::remove(EntityId id) {
     if (Entity* e = entity(id); e && !e->removed_) {
+        physics_.note_riders(*this, id);
         e->removed_ = true;
         e->next_think_.reset();
         physics_.remove(id); // Its body goes with it (a prop broken, a gib faded out).

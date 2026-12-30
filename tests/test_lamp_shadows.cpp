@@ -445,3 +445,20 @@ TEST_CASE("Lamp shadows integration: the game's maps hold some of their props' s
     CHECK(stools[1] > 100);
     CHECK(stools[0] * 20 < stools[1]);
 }
+
+TEST_CASE("Lamp shadows: a door casts by how far it is open, shut nothing") {
+    // 60 wide along x from its hinge at (100, 0), 4 thick, 108 high.
+    const std::array<float, 3> mins{100, -2, 0}, maxs{160, 2, 108};
+    const auto swung = [&](float degrees) {
+        const float a = degrees * 3.14159265f / 180.0f, c = std::cos(a), s = std::sin(a);
+        return render::door_share({c, -s, 0, 100.0f - c * 100.0f, s, c, 0, -s * 100.0f, 0, 0, 1, 0}, mins, maxs);
+    };
+    CHECK(swung(0) == 0.0f);
+    CHECK(swung(5) == 0.0f); // Ajar.
+    CHECK(swung(40) > 0.2f);
+    CHECK(swung(40) < 0.8f);
+    CHECK(swung(90) == doctest::Approx(1.0f));
+    CHECK(swung(-90) == doctest::Approx(1.0f));
+    // A garage door of 200 by 108, up by most of its height.
+    CHECK(render::door_share({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 100}, {0, 0, 0}, {200, 4, 108}) == doctest::Approx(1.0f));
+}

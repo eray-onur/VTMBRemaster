@@ -113,6 +113,8 @@ After the mesmerized release the victim stands [dazed](#the-daze) as any other v
 
 Blood packs (`item_type` `bloodpack`: `item_g_bloodpack`, `item_g_bluebloodpack`) are drunk from the inventory's `Use` ([UI.md](../UI.md#inventory)) as their `PrimaryAttack` drinks them (`CBloodPack`, `0x103fc060`; `CBlueBloodPack`, `0x103fc4e0`; code: `sim::drink_blood_pack`; test: "Blood packs" in `tests/test_feeding.cpp`): not while the pool is full (`IsBloodPoolFull`: `BloodPool` at its `Max`, 15) and the player unhurt (no `Health` damage); else the item's `bloodpoints_restored` points (3) one by one, each a point of blood (`IncBloodPool`) healing `BloodToHealthRatio` (10), stopping once the pool is full; the pack is used up whatever is left of it. A Ventrue drinking the plain pack has its points counted as a feed's are (`+0x14a0`), but what follows from that was not traced; OpenBL counts nothing for packs.
 
+Elder Vitae (`item_g_eldervitaepack`; `CElderVitaePack`, `0x103fc940`) has the same condition and its own effect, which its file does not name (it has no `bloodpoints_restored`, in the shipped game or in the mods): the pool is filled to its `Max` (`FillBloodPool`, `0x10338b00`) and 250 points of damage are healed (`HealthHeal`, `0x1033c340`), more than a character has, aggravated damage too.
+
 ## Sounds
 
 `GrappleSoundCmd` (`0x1033b100`), the player's from `character/male` or `character/female`, the victim's from its voice folder ([AUDIO.md](../AUDIO.md#effects)):

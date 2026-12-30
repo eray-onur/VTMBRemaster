@@ -161,4 +161,25 @@ inline float lamp_cutout_cover(bool alpha_test, float alpha_ref, float alpha) {
     return alpha * (alpha_test ? 0.5f / (alpha_ref < 0.05f ? 0.05f : alpha_ref > 1.0f ? 1.0f : alpha_ref) : 1.0f);
 }
 
+// How much of a door casts from the lamps, 0 to 1 (its share of
+// LampCasterConstants::cover). The map's light was made with none of its
+// doors in it, so what lies behind one shines through it, shut: a shut
+// door's shadow would cut that light out of the floor before it, and only
+// near the player, where lamps cast (the owner saw the wedge come in as they
+// walked up to one). So one where the map has it casts nothing, and one
+// opened casts by how far it went: `t` its transform (rows; from where the
+// map has it), `mins` and `maxs` its box there. Its middle moved a tenth of
+// its lesser side (its width, but for a low broad one that goes up) counts
+// for nothing yet, six tenths for all: swung open, it has moved seven.
+inline float door_share(const std::array<float, 12>& t, const std::array<float, 3>& mins,
+                        const std::array<float, 3>& maxs) {
+    const glm::vec3 mid{(mins[0] + maxs[0]) * 0.5f, (mins[1] + maxs[1]) * 0.5f, (mins[2] + maxs[2]) * 0.5f};
+    const glm::vec3 now{t[0] * mid.x + t[1] * mid.y + t[2] * mid.z + t[3],
+                        t[4] * mid.x + t[5] * mid.y + t[6] * mid.z + t[7],
+                        t[8] * mid.x + t[9] * mid.y + t[10] * mid.z + t[11]};
+    const float side = std::max(std::min(std::max(maxs[0] - mins[0], maxs[1] - mins[1]), maxs[2] - mins[2]), 1.0f);
+    const float x = std::clamp((glm::length(now - mid) / side - 0.1f) / 0.5f, 0.0f, 1.0f);
+    return x * x * (3.0f - 2.0f * x);
+}
+
 } // namespace openbl::render

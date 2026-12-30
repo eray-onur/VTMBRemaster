@@ -484,6 +484,23 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
     std::transform(bsp.entities.begin(), bsp.entities.end(), caster_entities_.begin(), [](const formats::BspEntity& e) {
         return static_cast<std::uint8_t>(moving_class(entity_value(e, "classname")));
     });
+    door_boxes_.assign(bsp.entities.size(), std::nullopt);
+    for (std::size_t i = 0; i < bsp.entities.size(); ++i) {
+        const formats::BspEntity& e = bsp.entities[i];
+        const std::string model = entity_value(e, "model");
+        if (!std::string_view(entity_value(e, "classname")).starts_with("func_door") || model.size() < 2 || model[0] != '*') {
+            continue;
+        }
+        if (const std::size_t index = std::strtoul(model.c_str() + 1, nullptr, 10); index < bsp.models.size()) {
+            const formats::Vec3 at = entity_vec3(e, "origin");
+            formats::Vec3 lo = bsp.models[index].mins, hi = bsp.models[index].maxs;
+            for (std::size_t k = 0; k < 3; ++k) {
+                lo[k] += at[k];
+                hi[k] += at[k];
+            }
+            door_boxes_[i] = {lo, hi};
+        }
+    }
     entity_transforms_.assign(bsp.entities.size(), std::nullopt);
     transform_rows_.assign(bsp.entities.size(), 0);
     const auto nodes_of_face = formats::face_nodes(bsp);
@@ -1697,6 +1714,7 @@ void WorldRenderer::draw_shadow_casters(rhi::CommandList& cmd, std::span<const L
         const Batch* batch;
         bool solid;
         std::optional<std::pair<formats::Vec3, formats::Vec3>> moved;
+        float share; // A door's, by how far it is open (door_share); else 1.
     };
     std::vector<Caster> casters;
     for (const std::vector<Batch>* batches : {&opaque_, &translucent_}) {
@@ -1707,8 +1725,15 @@ void WorldRenderer::draw_shadow_casters(rhi::CommandList& cmd, std::span<const L
                 continue;
             }
             const auto moved = moved_box(batch);
-            if (moved ? within(moved->first, moved->second) : within(batch.mins, batch.maxs)) {
-                casters.push_back({&batch, solid, moved});
+            float share = 1.0f;
+            if (batch.entity_index >= 0) {
+                const auto i = static_cast<std::size_t>(batch.entity_index);
+                if (const auto& door = door_boxes_[i]) {
+                    share = entity_transforms_[i] ? door_share(*entity_transforms_[i], (*door)[0], (*door)[1]) : 0.0f;
+                }
+            }
+            if (share > 0.0f && (moved ? within(moved->first, moved->second) : within(batch.mins, batch.maxs))) {
+                casters.push_back({&batch, solid, moved, share});
             }
         }
     }
@@ -1777,7 +1802,8 @@ void WorldRenderer::draw_shadow_casters(rhi::CommandList& cmd, std::span<const L
                 std::copy(p.transform_v.begin(), p.transform_v.end(), pc.transform_v);
                 alpha = p.color[3];
             }
-            pc.cover = caster.solid ? 1.0f : LampShadows::cover(m.alpha_test, m.alpha_ref, alpha * batch.opacity);
+            pc.cover = caster.share *
+                       (caster.solid ? 1.0f : LampShadows::cover(m.alpha_test, m.alpha_ref, alpha * batch.opacity));
             pc.nearest = kCasterNear;
             pc.push = kCasterPush;
             pc.push_share = kCasterPushShare;
