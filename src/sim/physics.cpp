@@ -6,6 +6,7 @@
 #include "openbl/formats/state_tree.hpp"
 #include "openbl/formats/vdata.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/loose_things.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
@@ -1236,6 +1237,13 @@ constexpr float kInchesPerMetre = 39.37f;
 // OpenBL's: the carried body closes on the point in front of the eyes over
 // this long, and its turning is damped this much a second.
 constexpr float kHoldTime = 0.08f;
+// OpenBL's: a shield's near side from the player's middle (past the corners of
+// their box), and its top under their eyes.
+constexpr float kShieldOut = 25.0f, kShieldBelowEyes = 6.0f;
+constexpr float kThrowAim = 1000.0f; // How far off a throw from that stance looks for what it is aimed at.
+constexpr float kShieldSlack = 24.0f; // How much farther than other things it is kept hold of, measured level.
+constexpr double kHurledFor = 5.0, kShovedFor = 0.6; // Seconds one thrown, or shoved, hurts others.
+constexpr float kLookAhead = 0.3f;                   // Seconds ahead whom a thrown one is about to meet is told.
 constexpr float kHeldSpinDamping = 10.0f;
 
 int player_strength(const World& world) {
@@ -1308,10 +1316,38 @@ bool PhysicsProps::grab(World& world, EntityId id, const formats::Vec3& at) {
     c.drag_level = act_level(world, "Physics_Drag_Supernatural_Value", pounds);
     c.throw_level = act_level(world, "Physics_Throw_Criminal_Value", pounds);
     carry_ = c;
+    b.hurled = {};
     wake(id);
     world.touch();
     return true;
 }
+
+namespace {
+
+// The way the player looks, level.
+Vec3 level_view(const Player& player) {
+    const formats::Vec3 v = player.view_direction();
+    const float flat = std::hypot(v[0], v[1]);
+    if (flat > 0.05f) {
+        return {v[0] / flat, v[1] / flat, 0};
+    }
+    const float yaw = player.facing() / 57.29577951308232f;
+    return {std::cos(yaw), std::sin(yaw), 0};
+}
+
+// The way to throw from `from` at `speed` to come down on `to`, by the lower of
+// the two arcs; out of its reach, along the line there raised by 15 degrees.
+Vec3 lobbed(const Vec3& from, const Vec3& to, float speed) {
+    constexpr float kGravity = PhysicsProps::kGravity;
+    const Vec3 d = sub(to, from);
+    const float flat = std::max(std::hypot(d[0], d[1]), 1.0f), ss = speed * speed;
+    const float under = ss * ss - kGravity * (kGravity * flat * flat + 2.0f * d[2] * ss);
+    const float rise = under >= 0 ? std::atan((ss - std::sqrt(under)) / (kGravity * flat))
+                                  : std::min(std::atan2(d[2], flat) + 0.26f, 1.2f);
+    return {d[0] / flat * std::cos(rise), d[1] / flat * std::cos(rise), std::sin(rise)};
+}
+
+} // namespace
 
 void PhysicsProps::momentum_throw(World& world) {
     // The hand's letting go (0x1014d140, also on a throw before its push):
@@ -1334,8 +1370,12 @@ void PhysicsProps::drop(World& world) {
         momentum_throw(world);
         if (const Player* p = world.player()) {
             // The player is its physics attacker for 10 s (0x1014d214).
-            bodies_.at(carry_->body).attacker = p->id();
-            bodies_.at(carry_->body).attacker_until = world.time() + 10.0;
+            Body& b = bodies_.at(carry_->body);
+            b.attacker = p->id();
+            b.attacker_until = world.time() + 10.0;
+            if (length(b.v) / 18.0f >= kThrowSeen) {
+                hurl(world, carry_->body, p->id(), false); // Let go moving fast: thrown.
+            }
         }
         wake(carry_->body); // Let fall where it is.
         carry_.reset();
@@ -1362,13 +1402,22 @@ void PhysicsProps::throw_carried(World& world) {
     // was taken, and a can left the hand at a quarter of its speed.
     float speed = carry_->force * 0.01f / b.mass;
     speed = std::clamp(speed, 0.0f, b.mass < 10.0f ? 40.0f : 100.0f);
-    const formats::Vec3 forward = player->view_direction();
+    formats::Vec3 forward = player->view_direction();
+    if (shield(world) != Shield::None) {
+        // OpenBL's: held low before the chest, a throw along the view would
+        // scrape the ground. It goes to what the crosshair is on.
+        const formats::Vec3 eye = player->eye();
+        const Trace at = world.trace(eye, vadd(eye, scale(forward, kThrowAim)), {0, 0, 0}, {0, 0, 0},
+                                     mask_of(b) | contents::Monster, player->id(), carry_->body);
+        forward = lobbed(b.x, at.end, 18.0f * std::max(speed, 0.1f));
+    }
     const formats::Vec3 carried_with = player->velocity();
     b.v = vadd(scale(forward, 18.0f * speed), carried_with);
     // Turning about its own x axis by its mass times 6 degrees a second (0x1014df1f).
     b.w = rotate(b.q, Vec3{b.mass * 6.0f / 57.29578f, 0, 0});
     b.asleep = false;
     b.still = 0;
+    hurl(world, carry_->body, player->id(), false);
     // Thrown fast enough, a crime by its weight (0x1014df4f).
     if (speed >= kThrowSeen && carry_->throw_level > 0) {
         world.criminal_act(carry_->throw_level, -1, "PhysicsThrow " + std::string(world.entity(carry_->body)->value("model")));
@@ -1421,6 +1470,192 @@ void PhysicsProps::pull_links(World& world, float h) {
     }
 }
 
+void PhysicsProps::hurl(const World& world, EntityId id, EntityId by, bool shoved) {
+    const auto it = bodies_.find(id);
+    if (!kLooseThings || it == bodies_.end() || it->second.frozen || it->second.held || it->second.debris) {
+        return;
+    }
+    Body::Hurled& h = it->second.hurled;
+    const bool already = world.time() < h.until && h.by == by;
+    if (shoved && already && !h.shoved) {
+        return; // Still flying from the throw.
+    }
+    if (!shoved || !already) {
+        h = {};
+    }
+    h.by = by;
+    h.shoved = shoved;
+    h.until = world.time() + (shoved ? kShovedFor : kHurledFor);
+}
+
+void PhysicsProps::note_ran_into(const World& world, EntityId id, EntityId by) {
+    const Body* b = body(id);
+    if (in_fight_ && b && b->mass >= kShovedLightest && b->mass <= kShovedHeaviest) {
+        hurl(world, id, by, true);
+    }
+}
+
+void PhysicsProps::shove_by_blow(const World& world, EntityId id, EntityId by, const formats::Vec3& dir, int strength) {
+    const auto it = bodies_.find(id);
+    const float flat = std::hypot(dir[0], dir[1]);
+    if (!kLooseThings || it == bodies_.end() || flat < 1e-3f || (carry_ && carry_->body == id)) {
+        return;
+    }
+    Body& b = it->second;
+    if (b.frozen || b.held || b.debris || b.mass < kShovedLightest || b.mass > kShovedHeaviest ||
+        held_by_constraint(id)) {
+        return;
+    }
+    const Vec3 way{dir[0] / flat, dir[1] / flat, 0};
+    const float want = blow_shove_speed(b.mass, strength), have = dot(b.v, way);
+    if (have >= want) {
+        return;
+    }
+    wake(id);
+    b.v = vadd(b.v, scale(way, want - have));
+    b.v[2] = std::max(b.v[2], want * 0.25f); // Off the ground it stands on, not stopped by its friction.
+    b.attacker = by;
+    b.attacker_until = world.time() + 10.0;
+    hurl(world, id, by, true);
+}
+
+PhysicsProps::Shield PhysicsProps::shield(const World& world) const {
+    if (!kLooseThings || !in_fight_ || !carry_) {
+        return Shield::None;
+    }
+    const Body* b = body(carry_->body);
+    const Entity* e = world.entity(carry_->body);
+    if (!b || b->points.empty() || !e || e->removed() || b->worn >= shield_toughness(b->mass, b->surface)) {
+        return Shield::None;
+    }
+    formats::Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+    for (std::size_t i = 0; i < b->points.size(); ++i) {
+        const formats::Vec3 c = corner(*b, i);
+        for (int k = 0; k < 3; ++k) {
+            lo[k] = std::min(lo[k], c[k]);
+            hi[k] = std::max(hi[k], c[k]);
+        }
+    }
+    if (!shield_sized(lo, hi)) {
+        return Shield::None;
+    }
+    return shield_half(b->surface) ? Shield::Half : Shield::Whole;
+}
+
+void PhysicsProps::knock_away(World& world, const formats::Vec3& from) {
+    const Player* player = world.player();
+    if (!carry_ || !player || !bodies_.count(carry_->body)) {
+        return;
+    }
+    const EntityId id = carry_->body;
+    // Aside, across the way the blow came, and up a little.
+    Vec3 way{player->feet()[0] - from[0], player->feet()[1] - from[1], 0};
+    const float l = std::max(std::hypot(way[0], way[1]), 1e-3f);
+    way = scale(way, 1.0f / l);
+    Body& b = bodies_.at(id);
+    const Vec3 side = b.x[0] * way[1] - b.x[1] * way[0] > player->feet()[0] * way[1] - player->feet()[1] * way[0]
+                          ? Vec3{way[1], -way[0], 0}
+                          : Vec3{-way[1], way[0], 0};
+    const float speed = std::min(180.0f, 180.0f * 40.0f / std::max(b.mass, 1.0f));
+    b.v = {}; // (No throw of the player's: not one to be hurt by, nor a crime.)
+    drop(world);
+    b.v = vadd(scale(side, speed), Vec3{0, 0, speed * 0.6f});
+    b.w = {0, 0, 2.0f};
+}
+
+bool PhysicsProps::wear_shield(World& world, float points, const formats::Vec3& from) {
+    if (!carry_ || points <= 0) {
+        return false;
+    }
+    const EntityId id = carry_->body;
+    const auto it = bodies_.find(id);
+    Entity* e = world.entity(id);
+    if (it == bodies_.end() || !e) {
+        return false;
+    }
+    it->second.worn += points;
+    const float most = shield_toughness(it->second.mass, it->second.surface);
+    const bool gone = it->second.worn >= most;
+    char line[96];
+    std::snprintf(line, sizeof line, "shield: stops %.0f, %.0f of %.0f used%s", points, it->second.worn, most,
+                  gone ? ", used up" : "");
+    carry_news_.push_back(line);
+    if (!gone) {
+        return false;
+    }
+    knock_away(world, from);
+    // One that can break does, but never one the map calls by name: a quest
+    // may want it.
+    if (e->targetname().empty() && e->receives_impact_damage()) {
+        world.damage(id, {10000.0f, damage_bits::Club, from, kNoEntity});
+    }
+    return true;
+}
+
+bool PhysicsProps::shield_faces(const World& world, const formats::Vec3& from) const {
+    const Player* player = world.player();
+    if (!player || !carry_) {
+        return false;
+    }
+    const Vec3 ahead = level_view(*player);
+    return (from[0] - player->feet()[0]) * ahead[0] + (from[1] - player->feet()[1]) * ahead[1] > 0;
+}
+
+bool PhysicsProps::slows_carrier() const {
+    const Body* b = carry_ ? body(carry_->body) : nullptr;
+    return kLooseThings && in_fight_ && b && b->mass >= kShieldSlows;
+}
+
+void PhysicsProps::look_ahead(const World& world) {
+    const double now = world.time();
+    for (auto& [id, b] : bodies_) {
+        if (b.asleep || b.hurled.shoved || now >= b.hurled.until || length(b.v) < kThrownLeast) {
+            continue;
+        }
+        const float half = b.radius * 0.7f;
+        for (const CharacterHull& c : characters_) {
+            if (c.id == b.hurled.by || std::find(b.hurled.warned.begin(), b.hurled.warned.end(), c.id) != b.hurled.warned.end()) {
+                continue;
+            }
+            for (int s = 1; s <= 8; ++s) {
+                const float t = kLookAhead * static_cast<float>(s) / 8.0f;
+                const Vec3 at{b.x[0] + b.v[0] * t, b.x[1] + b.v[1] * t, b.x[2] + b.v[2] * t - 0.5f * kGravity * t * t};
+                bool in = true;
+                for (int k = 0; k < 3 && in; ++k) {
+                    in = at[k] + half > c.at[k] + c.lo[k] && at[k] - half < c.at[k] + c.hi[k];
+                }
+                if (in) {
+                    b.hurled.warned.push_back(c.id);
+                    if (incoming_.size() < 32) {
+                        incoming_.push_back({id, c.id, b.hurled.by, length(b.v), {b.x[0], b.x[1], b.x[2]}});
+                    }
+                    break;
+                }
+            }
+        }
+    }
+}
+
+void PhysicsProps::hurled_landings(World& world, const std::vector<Contact>& contacts) {
+    std::map<EntityId, float> fastest;
+    for (const Contact& c : contacts) {
+        float& f = fastest[c.body];
+        f = std::max(f, c.closing);
+    }
+    for (const auto& [id, speed] : fastest) {
+        const auto it = bodies_.find(id);
+        const Entity* e = world.entity(id);
+        if (it == bodies_.end() || !e || world.time() >= it->second.hurled.until || !e->targetname().empty() ||
+            !e->receives_impact_damage()) {
+            continue;
+        }
+        const Body& b = it->second;
+        if (const float damage = hurled_damage(b.mass, speed, b.hurled.shoved); damage > 0) {
+            world.damage(id, {damage, damage_bits::Crush, {b.x[0], b.x[1], b.x[2]}, b.hurled.by});
+        }
+    }
+}
+
 void PhysicsProps::hold(World& world, float h) {
     if (!carry_) {
         return;
@@ -1436,13 +1671,39 @@ void PhysicsProps::hold(World& world, float h) {
     const Rules* rules = world.rules();
     const PhysicsHandRules hand = rules ? rules->hand : PhysicsHandRules{};
     const Vec3 eye = player->eye();
-    const Vec3 target = vadd(eye, scale(player->view_direction(), carry_->distance));
-    const Vec3 r = rotate(b.q, carry_->grip);
+    Vec3 target = vadd(eye, scale(player->view_direction(), carry_->distance));
+    Vec3 r = rotate(b.q, carry_->grip);
+    const bool shielding = shield(world) != Shield::None;
+    if (shielding) {
+        // OpenBL's: held by its middle close before the chest, its top below
+        // the eyes, whichever way they look up or down.
+        const Vec3 ahead = level_view(*player);
+        float deep = 0, half = 0;
+        for (const Vec3& p : b.points) {
+            const Vec3 c = rotate(b.q, p);
+            deep = std::max(deep, -dot(c, ahead));
+            half = std::max(half, std::abs(c[2]));
+        }
+        const formats::Vec3 feet = player->feet();
+        target = vadd(Vec3{feet[0], feet[1], 0}, scale(ahead, kShieldOut + deep));
+        target[2] = std::max(std::min(feet[2] + (eye[2] - feet[2]) * 0.65f, eye[2] - kShieldBelowEyes - half),
+                             feet[2] + half + 2.0f);
+        r = {};
+    }
     const Vec3 grip = vadd(b.x, r);
     // Held back too far (by a wall, by what it is caught on): let go once
     // it is beyond the reach and Hand_Hold_Distance more ("distance that you
     // can hang onto something, added to initial distance").
-    if (length(sub(grip, eye)) > static_cast<float>(hand.initial_distance + hand.hold_distance)) {
+    Vec3 away = sub(grip, eye);
+    float reach = static_cast<float>(hand.initial_distance + hand.hold_distance);
+    if (shielding) { // (Held low, and swung round fast: OpenBL's.)
+        away[2] = 0;
+        reach += kShieldSlack;
+    }
+    if (length(away) > reach) {
+        if (in_fight_) {
+            carry_news_.push_back("carried: let go, held back out of reach");
+        }
         drop(world);
         return;
     }
@@ -1890,6 +2151,10 @@ void PhysicsProps::advance(World& world, double seconds) {
         check_constraints();
         impact_damage(world, before);
         impact_sounds(world, all_contacts);
+        if (kLooseThings) {
+            hurled_landings(world, all_contacts);
+            look_ahead(world);
+        }
         // Each body that struck something this tick (VPhysicsCollision): its
         // entity told what (kNoEntity: the world), and how fast it closed.
         std::map<EntityId, std::pair<EntityId, float>> struck;
@@ -2001,19 +2266,32 @@ void PhysicsProps::impact_damage(World& world, const std::map<EntityId, std::pai
         }
         return damage;
     };
+    // OpenBL's: what one thrown or shoved does to a thing it strikes that can
+    // break, but none the map calls by name (docs/scripting/loose_things.md#throws-that-hurt).
+    const double now = world.time();
+    const auto thrown_blow = [&](const Entity& ve, const Body& other, EntityId by) {
+        if (now >= other.hurled.until || other.thrown || !ve.targetname().empty()) {
+            return 0.0f;
+        }
+        return hurled_damage(other.mass, length(pre(by).first), other.hurled.shoved);
+    };
     for (const auto& [a, c] : touched_) {
         for (const auto& [victim, by] : {std::pair{a, c}, std::pair{c, a}}) {
             const Entity* ve = world.entity(victim);
             const Entity* be = world.entity(by);
             const auto vb = bodies_.find(victim), bb = bodies_.find(by);
-            if (!ve || !be || vb == bodies_.end() || bb == bodies_.end() || !be->causes_impact_damage() ||
-                !ve->receives_impact_damage()) {
+            if (!ve || !be || vb == bodies_.end() || bb == bodies_.end() || !ve->receives_impact_damage()) {
                 continue;
             }
             const Body& me = vb->second;
             const Body& other = bb->second;
             const float my_dv = length(pre(victim).first) - length(me.v);
-            if (const float damage = blow(*ve, me.mass, my_dv, other, by); damage > 0) {
+            const float hard = thrown_blow(*ve, other, by);
+            if (!be->causes_impact_damage() && hard <= 0) {
+                continue;
+            }
+            if (const float damage = std::max(hard, be->causes_impact_damage() ? blow(*ve, me.mass, my_dv, other, by) : 0.0f);
+                damage > 0) {
                 hits.push_back({victim, by, damage, {other.x[0], other.x[1], other.x[2]}});
             }
         }
@@ -2031,16 +2309,17 @@ void PhysicsProps::impact_damage(World& world, const std::map<EntityId, std::pai
         const Entity* ve = world.entity(victim);
         const Entity* be = world.entity(by);
         const auto bb = bodies_.find(by);
-        if (!ve || !be || ve->removed() || bb == bodies_.end() || bodies_.count(victim) || !be->causes_impact_damage() ||
+        if (!ve || !be || ve->removed() || bb == bodies_.end() || bodies_.count(victim) ||
             !ve->receives_impact_damage()) {
             continue;
         }
-        const float mass = static_mass(world, *ve);
-        if (mass <= 0) {
+        const Body& other = bb->second;
+        const float hard = thrown_blow(*ve, other, by);
+        const float mass = be->causes_impact_damage() ? static_mass(world, *ve) : 0.0f;
+        if (mass <= 0 && hard <= 0) {
             continue;
         }
-        const Body& other = bb->second;
-        if (const float damage = blow(*ve, mass, 0.0f, other, by); damage > 0) {
+        if (const float damage = std::max(hard, mass > 0 ? blow(*ve, mass, 0.0f, other, by) : 0.0f); damage > 0) {
             hits.push_back({victim, by, damage, {other.x[0], other.x[1], other.x[2]}});
         }
     }
@@ -2056,6 +2335,34 @@ void PhysicsProps::impact_damage(World& world, const std::map<EntityId, std::pai
         if (Entity* e = world.entity(by)) {
             e->struck_character(world, victim);
         }
+    }
+    // OpenBL's: those a thrown or a shoved thing meets at speed, each once
+    // (docs/scripting/loose_things.md); the game hurts them (take_hits). One
+    // shoved may have touched them before it was.
+    std::map<std::pair<EntityId, EntityId>, std::optional<std::size_t>> by_rule;
+    for (const auto& [by, victim] : touched_characters) {
+        const auto bb = bodies_.find(by);
+        const Player* player = world.player();
+        const Character* sheet = player && player->id() == victim ? player->character() : world.character(victim);
+        const Entity* struck = world.entity(victim);
+        if (bb == bodies_.end() || now >= bb->second.hurled.until || bb->second.thrown || bb->second.hurled.by == victim ||
+            !sheet || dead(*sheet) || (struck && gargoyle_class(struck->classname()))) {
+            continue;
+        }
+        Body& b = bb->second;
+        const Vec3 v = pre(by).first;
+        const float speed = length(v);
+        if (std::find(b.hurled.met.begin(), b.hurled.met.end(), victim) != b.hurled.met.end()) {
+            by_rule[{by, victim}] = std::nullopt;
+            continue;
+        }
+        if (hurled_damage(b.mass, speed, b.hurled.shoved) <= 0 || hits_.size() >= 64) {
+            continue;
+        }
+        b.hurled.met.push_back(victim);
+        by_rule[{by, victim}] = hits_.size();
+        hits_.push_back({by, victim, b.hurled.by, b.mass, speed, {b.x[0], b.x[1], b.x[2]},
+                         {v[0] / speed, v[1] / speed, v[2] / speed}, b.hurled.shoved, 0.0f});
     }
     for (const auto& [by, victim] : touched_characters_) {
         const Entity* be = world.entity(by);
@@ -2105,6 +2412,12 @@ void PhysicsProps::impact_damage(World& world, const std::map<EntityId, std::pai
         }
         damage *= static_cast<float>(sheet->current("Max_Health")) * 0.01f;
         if (damage <= 0) {
+            continue;
+        }
+        if (const auto rule = by_rule.find({by, victim}); rule != by_rule.end()) {
+            if (rule->second) {
+                hits_[*rule->second].crush = damage; // The game's to choose between.
+            }
             continue;
         }
         if (is_player) {
@@ -2159,15 +2472,26 @@ void PhysicsProps::impact_sounds(World& world, const std::vector<Contact>& conta
                 break;
             }
         }
-        // NPCs hear it as the doing of whoever let go of it lately
-        // (PHYSICS_LOUD, a fifth of a second; once a second for each).
+        // NPCs hear it as the doing of whoever let go of it lately (a fifth
+        // of a second; once a second for each). The original's is
+        // PHYSICS_LOUD whatever the speed; *OpenBL's* is by how hard it
+        // landed (docs/scripting/loose_things.md#noise), and a louder one is
+        // heard within the second.
         if (b.attacker != kNoBody && world.time() < b.attacker_until) {
-            std::erase_if(noise_slots_, [&](const auto& s) { return s.second <= world.time(); });
-            const bool heard = std::any_of(noise_slots_.begin(), noise_slots_.end(),
-                                           [&](const auto& s) { return s.first == b.attacker; });
-            if (!heard && noise_slots_.size() < 8) {
-                noise_slots_.push_back({b.attacker, world.time() + 1.0});
-                world.make_noise(NoiseType::PhysicsLoud, {b.x[0], b.x[1], b.x[2]}, b.attacker);
+            const int loudness = kLooseThings ? landing_loudness(f.first) : 2;
+            static constexpr NoiseType kNoises[] = {NoiseType::PhysicsSoft, NoiseType::PhysicsMedium,
+                                                    NoiseType::PhysicsLoud};
+            std::erase_if(noise_slots_, [&](const NoiseSlot& s) { return s.until <= world.time(); });
+            const auto slot = std::find_if(noise_slots_.begin(), noise_slots_.end(),
+                                           [&](const NoiseSlot& s) { return s.who == b.attacker; });
+            const bool louder = slot != noise_slots_.end() && loudness > slot->loudness;
+            if (louder || (slot == noise_slots_.end() && noise_slots_.size() < 8)) {
+                if (louder) {
+                    *slot = {b.attacker, world.time() + 1.0, loudness};
+                } else {
+                    noise_slots_.push_back({b.attacker, world.time() + 1.0, loudness});
+                }
+                world.make_noise(kNoises[loudness], {b.x[0], b.x[1], b.x[2]}, b.attacker);
             }
         }
     }
@@ -2248,7 +2572,8 @@ void PhysicsProps::shove_by_npcs(World& world, double seconds) {
                 continue;
             }
             const Entity* be = world.entity(bid);
-            if (!be || be->removed() || be->hidden()) {
+            if (!be || be->removed() || be->hidden() ||
+                (world.time() < b.hurled.until && ignored_by(bid) == id)) { // (One dodged flies past them.)
                 continue;
             }
             // Its box against the NPC's hull, a unit grown.
@@ -2315,6 +2640,9 @@ void PhysicsProps::save_state(formats::KvNode& out) const {
         if (b.debris) {
             formats::add_value(n, "debris", "1");
         }
+        if (b.worn > 0) {
+            formats::add_value(n, "worn", std::to_string(b.worn));
+        }
         char text[160];
         std::snprintf(text, sizeof text, "%g %g %g %g %g %g", b.v[0], b.v[1], b.v[2], b.w[0], b.w[1], b.w[2]);
         formats::add_value(n, "velocity", text);
@@ -2334,6 +2662,8 @@ void PhysicsProps::load_state(const World& world, const formats::KvNode* in) {
         b.frozen = formats::value_of(*n, "frozen") == "1";
         b.thrust = formats::value_of(*n, "thrust") == "1";
         b.debris = formats::value_of(*n, "debris") == "1";
+        b.worn = static_cast<float>(std::atof(std::string(formats::value_of(*n, "worn")).c_str()));
+        b.hurled = {};
         if (b.debris) {
             debris_.insert(id);
         } else {

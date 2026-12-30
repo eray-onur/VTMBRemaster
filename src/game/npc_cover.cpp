@@ -22,7 +22,8 @@ namespace {
 
 constexpr float kDegrees = 57.29577951308232f;
 constexpr float kTurnRate = 360.0f; // Degrees a second, as the rest of the fight.
-constexpr std::int32_t kShotMask = sim::contents::Solid | sim::contents::Moveable;
+constexpr std::int32_t kShotMask =
+    sim::contents::Solid | sim::contents::Moveable | sim::contents::LightProps;
 // OpenBL's: a hint it found no way to (or could not get to in time) waits
 // this long before it is tried again; and it snaps to its spot from within
 // kSnap of it, else it gives the hint up.

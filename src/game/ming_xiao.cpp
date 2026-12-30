@@ -2107,7 +2107,8 @@ void MingXiao::fly(sim::World& world, sim::Player& player, float time, float dt,
                            feet[2] + player.mins()[2]};
     const formats::Vec3 hi{feet[0] + player.maxs()[0], feet[1] + player.maxs()[1],
                            feet[2] + player.maxs()[2]};
-    constexpr std::int32_t kSpitMask = sim::contents::Solid | sim::contents::Moveable;
+    constexpr std::int32_t kSpitMask =
+        sim::contents::Solid | sim::contents::Moveable | sim::contents::LightProps;
     const auto shot_line = [](const Spit& s, float on) {
         return std::array<formats::Vec3, 2>{s.position, formats::Vec3{s.position[0] + s.direction[0] * on,
                                                                       s.position[1] + s.direction[1] * on,

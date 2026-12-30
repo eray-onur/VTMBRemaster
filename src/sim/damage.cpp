@@ -193,6 +193,15 @@ int roll_damage(const Character& target, const DiceDamage& damage, std::mt19937&
                             damage_filter(target, damage.kind, damage.bits));
 }
 
+float soaked_points(const Character& target, DamageKind kind, float points, int bits, std::mt19937& rng) {
+    int soak = target.current("Automatic_Soak_Successes");
+    if (!(bits & damage_bits::Aggravated)) {
+        const int pool = target.trait(soak_feat(kind, bits, target.kindred)).value_or(0);
+        soak += roll_dice(pool, soak_difficulty(target), rng).net();
+    }
+    return std::max(0.0f, points - static_cast<float>(soak)) * damage_filter(target, kind, bits);
+}
+
 float DamageRange::share(float distance) const {
     if (half <= 0.0f || distance <= full) {
         return 1.0f;

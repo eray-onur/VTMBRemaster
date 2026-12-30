@@ -1,5 +1,6 @@
 #include "openbl/game/npc_combat.hpp"
 
+#include "openbl/sim/loose_things.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/perception.hpp"
 #include "openbl/sim/zombie.hpp"
@@ -87,6 +88,8 @@ constexpr float kStepSize = 18.0f;   // As the player's.
 constexpr float kFloorNormal = 0.7f; // The least upward normal of what it can stand on, as the player's.
 constexpr std::int32_t kMask = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
                                sim::contents::Moveable | sim::contents::MonsterClip | sim::contents::Monster;
+// What an NPC's shot stops at, the light props its moves pass through too.
+constexpr std::int32_t kBulletMask = sim::contents::Solid | sim::contents::Moveable | sim::contents::LightProps;
 
 // OpenBL's: how often a fighter looks over whom it hates for the nearest,
 // and how often followers' fights are looked for.
@@ -902,7 +905,7 @@ bool NpcCombat::friend_on_line(sim::World& world, sim::EntityId id, const sim::E
         }
         dir = {dir[0] / reach, dir[1] / reach, dir[2] / reach};
         const sim::Trace wall = world.trace(muzzle, to, {0, 0, 0}, {0, 0, 0},
-                                            sim::contents::Solid | sim::contents::Moveable, id);
+                                            kBulletMask, id);
         const auto body = first_body(world, id, aimed, muzzle, dir, reach);
         if (body && body->at <= wall.fraction * reach) {
             return body->who != aimed &&
@@ -915,6 +918,36 @@ bool NpcCombat::friend_on_line(sim::World& world, sim::EntityId id, const sim::E
     return false; // Walls both ways.
 }
 
+namespace {
+
+// What a shot meets on its line, what the player holds up weighed (OpenBL's:
+// docs/scripting/loose_things.md#shields): a shield stops it, or half of it;
+// anything else they carry it passes.
+struct ShotLine {
+    sim::Trace line;
+    std::optional<sim::Trace> shield; // Where it met the shield.
+    bool through = false;             // Half of it went on.
+};
+ShotLine shot_line(const sim::World& world, const formats::Vec3& from, const formats::Vec3& to, sim::EntityId shooter) {
+    ShotLine s;
+    s.line = world.trace(from, to, {0, 0, 0}, {0, 0, 0}, kBulletMask, shooter);
+    const auto& carried = world.physics().carried();
+    if (!sim::kLooseThings || !carried || s.line.entity != static_cast<std::int32_t>(carried->body)) {
+        return s;
+    }
+    const auto shield = world.physics().shield(world);
+    if (shield != sim::PhysicsProps::Shield::None) {
+        s.shield = s.line;
+    }
+    if (shield != sim::PhysicsProps::Shield::Whole) {
+        s.through = shield == sim::PhysicsProps::Shield::Half;
+        s.line = world.trace(from, to, {0, 0, 0}, {0, 0, 0}, kBulletMask, shooter, carried->body);
+    }
+    return s;
+}
+
+} // namespace
+
 void NpcCombat::look_along_line(sim::World& world, sim::EntityId id, Fighter& f, const sim::Entity& e, const Foe& foe,
                                 bool can, float time) {
     Fighter::Line& l = f.line;
@@ -922,6 +955,26 @@ void NpcCombat::look_along_line(sim::World& world, sim::EntityId id, Fighter& f,
         return;
     }
     l.next_look = time + 0.1f;
+    // His shots stopped by what the player holds up: after a while he goes
+    // round it (OpenBL's).
+    const formats::Vec3 from{e.position()[0], e.position()[1], e.position()[2] + 56.0f};
+    const formats::Vec3 to{foe.feet()[0] + foe.lean[0], foe.feet()[1] + foe.lean[1], foe.feet()[2] + 40.0f};
+    if (can && foe.player && shot_line(world, from, to, id).shield) {
+        if (l.shield_since < 0) {
+            l.shield_since = time;
+        }
+        if (time - l.shield_since > sim::kShieldPatience) {
+            l.shielded = true;
+            l.blocked_until = time + kBlockedHold;
+            l.extended_at = time - 0.001f;
+            return;
+        }
+    } else if (can && l.shield_since >= 0) {
+        l.shield_since = -1;
+        if (std::exchange(l.shielded, false)) {
+            l.blocked_until = time; // The way is clear.
+        }
+    }
     if (can && friend_on_line(world, id, e, foe)) {
         if (l.extended_at < 0) {
             l.extended_at = time + kBlockedExtended;
@@ -1422,6 +1475,9 @@ void kick_prop(sim::World& world, const sim::Entity& kicker, sim::EntityId prop,
     world.physics().set_velocity(prop, {dir[0] / len * speed, dir[1] / len * speed, dir[2] / len * speed + 150.0f},
                                  {0, 0, 0});
     world.physics().note_pushed(world, prop, kicker.id()); // It does not hurt its kicker.
+    if (b->mass >= sim::kShovedLightest && b->mass <= sim::kShovedHeaviest) {
+        world.physics().hurl(world, prop, kicker.id(), true); // OpenBL's: docs/scripting/loose_things.md#shoving.
+    }
 }
 
 bool NpcCombat::kick_think(sim::World& world, NpcActions& actions, const Foe& player, sim::EntityId id,
@@ -1494,8 +1550,22 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         const float step = std::min(b.speed * dt, b.left);
         const formats::Vec3 to{b.position[0] + b.direction[0] * step, b.position[1] + b.direction[1] * step,
                                b.position[2] + b.direction[2] * step};
-        const sim::Trace wall = world.trace(b.position, to, {0, 0, 0}, {0, 0, 0},
-                                            sim::contents::Solid | sim::contents::Moveable, b.attacker);
+        const ShotLine shot = b.through_shield
+                                  ? ShotLine{world.trace(b.position, to, {0, 0, 0}, {0, 0, 0},
+                                                         kBulletMask, b.attacker,
+                                                         world.physics().carried() ? world.physics().carried()->body
+                                                                                   : sim::kNoEntity),
+                                             std::nullopt, false}
+                                  : shot_line(world, b.position, to, b.attacker);
+        const sim::Trace& wall = shot.line;
+        if (shot.shield) {
+            if (shot.through) { // Half of it goes on.
+                b.through_shield = true;
+                b.share *= 0.5f;
+                world_hits_.push_back({b.attacker, *shot.shield});
+            }
+            world.physics().wear_shield(world, gun_points(world, b.attacker, b.share), b.position);
+        }
         const auto met = first_body(world, b.attacker, b.victim, b.position, b.direction, step);
         if (met && met->at <= wall.fraction * step) {
             blows.push_back({b.attacker, nullptr, nullptr, std::nullopt, std::array<formats::Vec3, 2>{b.position, to},
@@ -1515,8 +1585,10 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                                        wall.end, b.direction, b.model, b.particles});
                 }
                 // A pellet's share, as each projectile carries.
-                shoot_thing(world, b.attacker, static_cast<sim::EntityId>(std::max(wall.entity, 0)), b.share,
-                            {b.position, wall.end});
+                if (!shot.shield) {
+                    shoot_thing(world, b.attacker, static_cast<sim::EntityId>(std::max(wall.entity, 0)), b.share,
+                                {b.position, wall.end});
+                }
             }
             it = bullets_.erase(it);
             continue;
@@ -1594,7 +1666,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         const formats::Vec3 to{b.position[0] + dir[0] * step, b.position[1] + dir[1] * step,
                                b.position[2] + dir[2] * step};
         const sim::Trace wall = world.trace(b.position, to, {0, 0, 0}, {0, 0, 0},
-                                            sim::contents::Solid | sim::contents::Moveable, b.attacker);
+                                            kBulletMask, b.attacker);
         const auto t = segment_box(b.position, dir, step, box_lo, box_hi);
         if (t && *t <= wall.fraction * step) {
             b.touched = true;
@@ -1895,8 +1967,10 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         bool shooting = false;
         if (sees && f.ranged && distance <= f.range) {
             const sim::Trace line = world.trace({at[0], at[1], at[2] + 56.0f}, foe.eye(), {0, 0, 0}, {0, 0, 0},
-                                                sim::contents::Solid | sim::contents::Moveable, id);
-            shooting = line.fraction >= 1.0f || (!foe.player && line.entity == static_cast<std::int32_t>(foe.id()));
+                                                kBulletMask, id);
+            const auto& carried = world.physics().carried(); // (He fires at a shield too.)
+            shooting = line.fraction >= 1.0f ||
+                       (sim::kLooseThings && carried && line.entity == static_cast<std::int32_t>(carried->body)) || (!foe.player && line.entity == static_cast<std::int32_t>(foe.id()));
         }
         // A friend in his line of fire (CheckAttacks, 0x1026dfd0: looked at
         // with his enemy in his gun's range and within 60 degrees of his
@@ -2305,7 +2379,7 @@ void NpcCombat::stray_shot(sim::World& world, sim::EntityId id, const formats::V
     shooters_.push_back(id);
     constexpr float kFar = kShotReach;
     const sim::Trace line = world.trace(muzzle, {muzzle[0] + dir[0] * kFar, muzzle[1] + dir[1] * kFar, muzzle[2] + dir[2] * kFar},
-                                        {0, 0, 0}, {0, 0, 0}, sim::contents::Solid | sim::contents::Moveable, id);
+                                        {0, 0, 0}, {0, 0, 0}, kBulletMask, id);
     const float reach = line.fraction * kFar;
     tracers_.push_back({muzzle, formats::Vec3{muzzle[0] + dir[0] * reach, muzzle[1] + dir[1] * reach, muzzle[2] + dir[2] * reach}});
     if (line.fraction < 1.0f && !line.start_solid) {
@@ -2372,6 +2446,12 @@ void NpcCombat::swing_at_things(sim::World& world, sim::EntityId id, MeleeFighte
                            std::to_string(static_cast<int>(points)));
         }
     }
+}
+
+float NpcCombat::gun_points(sim::World& world, sim::EntityId attacker, float share) const {
+    const sim::MeleeWeapon* gun = weapon(attacker);
+    const sim::Character* sheet = world.character(attacker);
+    return !gun ? 0.0f : sheet ? sim::ranged_damage(*sheet, *gun, share) : static_cast<float>(gun->damage.dice) * share;
 }
 
 bool NpcCombat::shoot_thing(sim::World& world, sim::EntityId attacker, sim::EntityId thing, float share,
@@ -2527,6 +2607,8 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, si
     std::map<sim::EntityId, std::vector<std::array<formats::Vec3, 2>>> struck;
     // The things not characters that pellets met: how many, and the last one's line.
     std::map<sim::EntityId, std::pair<int, std::array<formats::Vec3, 2>>> things;
+    float stopped = 0;                         // How many of them the player's shield stopped,
+    std::map<sim::EntityId, float> slowed;     // and how many it took from each struck.
     for (int n = 0; n < f.pellets; ++n) {
         const float cone = f.spread * 0.5f / kDegrees * std::sqrt(std::uniform_real_distribution<float>(0, 1)(rng));
         const float around = std::uniform_real_distribution<float>(0, 6.2831853f)(rng);
@@ -2550,9 +2632,9 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, si
         // It stops at the first thing on its line (the pellet trace,
         // 0x10267b60, past the shooter alone): the world and its things, or a
         // character, whoever they are. Its tracer goes that far.
-        const sim::Trace line = world.trace(muzzle, {muzzle[0] + dir[0] * kShotReach, muzzle[1] + dir[1] * kShotReach,
-                                                     muzzle[2] + dir[2] * kShotReach},
-                                            {0, 0, 0}, {0, 0, 0}, sim::contents::Solid | sim::contents::Moveable, id);
+        const ShotLine shot = shot_line(world, muzzle, {muzzle[0] + dir[0] * kShotReach, muzzle[1] + dir[1] * kShotReach,
+                                                        muzzle[2] + dir[2] * kShotReach}, id);
+        const sim::Trace& line = shot.line;
         const float wall = line.fraction * kShotReach;
         // (A foe that is itself a thing on the line is no wall before itself.)
         const bool itself = victim != sim::kNoEntity && line.entity == static_cast<std::int32_t>(victim);
@@ -2560,18 +2642,32 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, si
         const float reach = met ? met->at : wall;
         tracers_.push_back({muzzle, formats::Vec3{muzzle[0] + dir[0] * reach, muzzle[1] + dir[1] * reach,
                                                   muzzle[2] + dir[2] * reach}});
+        // (Whoever stands before the shield is met before it.)
+        const bool shielded = shot.shield && (!met || met->at > shot.shield->fraction * kShotReach);
+        if (shielded) {
+            stopped += shot.through ? 0.5f : 1.0f;
+            if (shot.through) {
+                world_hits_.push_back({id, *shot.shield});
+                if (met) {
+                    slowed[met->who] += 0.5f;
+                }
+            }
+        }
         if (met) {
             const float far = std::max(len * 2, met->at) + 64;
             struck[met->who].push_back({muzzle, formats::Vec3{muzzle[0] + dir[0] * far, muzzle[1] + dir[1] * far,
                                                               muzzle[2] + dir[2] * far}});
         } else if (line.fraction < 1.0f && !line.start_solid) {
             world_hits_.push_back({id, line});
-            if (line.entity > 0) {
+            if (line.entity > 0 && !(shielded && !shot.through)) {
                 auto& [count, last] = things[static_cast<sim::EntityId>(line.entity)];
                 ++count;
                 last = {muzzle, line.end};
             }
         }
+    }
+    if (stopped > 0) {
+        world.physics().wear_shield(world, gun_points(world, id, share * stopped), muzzle);
     }
     for (const auto& [thing, hit] : things) {
         shoot_thing(world, id, thing, share * static_cast<float>(hit.first), hit.second);
@@ -2581,7 +2677,8 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, si
         // pellets that strike them (RangedDamage with hits / pellets).
         NpcBlow blow{id, nullptr, nullptr, std::nullopt, lines.front(), who};
         blow.pellets.assign(lines.begin() + 1, lines.end());
-        blow.share = share;
+        const auto less = slowed.find(who);
+        blow.share = less == slowed.end() ? share : share * (1.0f - less->second / static_cast<float>(lines.size()));
         blow.stray = who != victim;
         blows.push_back(std::move(blow));
     }

@@ -49,6 +49,10 @@ constexpr std::int32_t Use = Solid | Window | Grate | Opaque | Moveable | Monste
 // What a shot stops at (Source's MASK_SHOT, 0x46004003, as OpenBL's traces
 // have it: its hitbox bit is the callers' own pass over the hitboxes).
 constexpr std::int32_t Shot = Solid | Window | Moveable | Monster | Debris;
+// Not contents: a mask with it stops at the light props an NPC's moves pass
+// through (it shoves them aside), when it is an NPC's: what it shoots
+// (World::trace).
+constexpr std::int32_t LightProps = 0x200000;
 // Not contents: a mask with it leaves out the static props that cast no
 // shadow (their flag 0x10, Source's STATIC_PROP_NO_SHADOW), as the
 // engine's light at a point traces (engine.dll 0x200a55d0).

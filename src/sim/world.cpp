@@ -850,6 +850,7 @@ void World::advance(double seconds) {
         touch();
     }
     physics_.shove_by_npcs(*this, seconds);
+    physics_.set_in_fight(last_combat_ && time_ - *last_combat_ < 5.0);
     physics_.advance(*this, seconds);
     if (perception_.advance(*this, seconds)) {
         // The cameras' looks, each its own; then what they found is told,
@@ -3436,8 +3437,9 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
         }
     }
     // An NPC's own sweeps pass through the light props it shoves aside
-    // (PhysicsProps::shove_by_npcs; OpenBL's).
-    const bool npc_mover = ignore != kNoEntity && ignore < entities_.size() &&
+    // (PhysicsProps::shove_by_npcs; OpenBL's). Not what they shoot: until
+    // 2026-12-30 their bullets went through every such prop.
+    const bool npc_mover = !(mask & contents::LightProps) && ignore != kNoEntity && ignore < entities_.size() &&
                            npc_solid_class(entities_[ignore]->classname());
     // The player's own moves, through the props they are stuck in.
     const bool player_mover = player_ && ignore == player_->id() && mask == contents::PlayerSolid;
@@ -4150,6 +4152,7 @@ std::optional<int> World::radius_damage(const Blast& blast, bool hurt_player) {
     };
     const auto uniform = [&](float lo, float hi) { return std::uniform_real_distribution<float>(lo, hi)(sound_rng_); };
     std::optional<int> taken_by_player;
+    EntityId shield = kNoEntity;
     if (player_ && blast.players && !player_->dead()) {
         const formats::Vec3 feet = player_->feet();
         const formats::Vec3 lo{feet[0] + player_->mins()[0], feet[1] + player_->mins()[1], feet[2] + player_->mins()[2]};
@@ -4159,6 +4162,14 @@ std::optional<int> World::radius_damage(const Blast& blast, bool hurt_player) {
             // by the view's height times 0.5 to 1.
             const float view = player_->eye()[2] - feet[2];
             taken_by_player = dice_at({feet[0], feet[1], feet[2] + view * uniform(0.5f, 1.0f)}, player_->water_level());
+            // Half of it, a shield held up between them (OpenBL's:
+            // docs/scripting/loose_things.md#shields).
+            if (taken_by_player && physics_.shield(*this) != PhysicsProps::Shield::None &&
+                physics_.shield_faces(*this, origin)) {
+                shield = physics_.carried()->body;
+                physics_.wear_shield(*this, static_cast<float>(*taken_by_player), origin);
+                taken_by_player = (*taken_by_player + 1) / 2;
+            }
             if (taken_by_player) {
                 flinch(player_->id(), {feet[0] - origin[0], feet[1] - origin[1], feet[2] - origin[2]});
             }
@@ -4169,7 +4180,7 @@ std::optional<int> World::radius_damage(const Blast& blast, bool hurt_player) {
     }
     for (EntityId id = 0; id < entities_.size(); ++id) {
         Entity& e = *entities_[id];
-        if (e.removed() || e.hidden() || id == blast.inflictor) {
+        if (e.removed() || e.hidden() || id == blast.inflictor || id == shield) {
             continue;
         }
         if (npc_solid_class(e.classname())) {

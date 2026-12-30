@@ -957,11 +957,14 @@ void Player::move(World& world, const UserCommand& given, float dt) {
     const Vec3 right{std::sin(yaw), -std::cos(yaw), 0};
     Vec3 wish{};
     float amount = 0, wish_speed = 0;
+    // Nor do they run in a fight with something heavy held up (OpenBL's:
+    // docs/scripting/loose_things.md#shields).
+    const bool slow = cmd.walk || world.physics().slows_carrier();
     if (const int column = s.paces ? PlayerPaces::column(cmd.forward, cmd.side) : -1; s.paces && column >= 0) {
         // The way the keys move takes its animation's velocity (the
         // command's forwardmove and sidemove in the original), as far as the
         // controls are pushed; no faster than the fastest pace (maxspeed).
-        const Pace& pace = crouched_ ? s.paces->sneak : cmd.walk ? s.paces->walk : s.paces->run;
+        const Pace& pace = crouched_ ? s.paces->sneak : slow ? s.paces->walk : s.paces->run;
         amount = std::min(std::hypot(cmd.forward, cmd.side), 1.0f);
         const float fm = pace.forward[static_cast<std::size_t>(column)] * amount;
         const float sm = pace.side[static_cast<std::size_t>(column)] * amount;
@@ -981,7 +984,7 @@ void Player::move(World& world, const UserCommand& given, float dt) {
             const float len = std::sqrt(dot(wish, wish));
             wish = {wish[0] / len, wish[1] / len, 0};
         }
-        const float max_speed = crouched_ ? s.crouch_speed : cmd.walk ? s.walk_speed : s.run_speed;
+        const float max_speed = crouched_ ? s.crouch_speed : slow ? s.walk_speed : s.run_speed;
         wish_speed = max_speed * amount;
         wish_speed_ = wish_speed;
     } else {
@@ -1189,6 +1192,9 @@ void Player::push_props(World& world, const UserCommand& cmd) {
                         : Vec3{t.end[0] + dir[0] * 16.0f, t.end[1] + dir[1] * 16.0f, feet_[2] + 36.0f};
     physics.push(static_cast<EntityId>(t.entity), at, {dir[0] * change * b.mass, dir[1] * change * b.mass, 0});
     physics.note_pushed(world, static_cast<EntityId>(t.entity), id());
+    if (!cmd.walk && !crouched_) {
+        physics.note_ran_into(world, static_cast<EntityId>(t.entity), id()); // (It moves no differently.)
+    }
 }
 
 void Player::land(World& world, const UserCommand& cmd, float dt) {

@@ -93,6 +93,8 @@ Every row has `vel` 1000 ("scalar applied to thrown objects"), `torque` 100 ("no
 
 Not the row's `vel`, whatever its comment says ("scalar applied to thrown objects"): the throw asks the third of the row's six getters (`0x101e8640`, through the vtable at `0x10483558`: `0x101e89c0`, `+0x168`), and that is where the reader puts `force` (`0x101e6df3`). Nothing asks for `vel` (`0x101e8560` has no caller). Until 2026-12-30 OpenBL took `vel`: a can left the hand at 180, a 3 kg bin at 60, and the tutorial's cans, thrown level, fell short of the trigger that draws the thug (`trig_physics_distract`). Test: "the tutorial's can, thrown level, flies to where it draws the thug".
 
+**In a fight** (*OpenBL's*) what is thrown hurts whom it meets, and what is carried is held before the chest as a shield: [loose_things.md](loose_things.md).
+
 **The Masquerade.** Taking hold works out three levels from the weight in pounds (the mass × 2.2) by `rules_tables.txt`'s tables: the highest level whose value it reaches.
 
 | Table | Level 1 | 2 | 3 | 4 | 5 | Act |
@@ -108,6 +110,8 @@ So lifting is supernatural from 136 kg (300 lb: Strength 4 lifts up to 181), dra
 ## Pushing
 
 A light thing (under 85 kg) at the feet that stops the player, too slanted to step onto, is pushed along as well (*OpenBL's*, 2026-12-30): until then the push only reached what stands above a step's height. Walking into a physics prop shoves it the way the player goes, at their speed (at least their walk), less for one heavier than 85 kg (by 85 over its mass). *OpenBL's:* the original's player pushes with Ipion's shadow object, not read. Tested: the street's other trash bin walked into moves 39 units in 0.6 s.
+
+In a fight, what the player runs into moves no differently, but hurts whom it meets, and a melee blow sends it forward ([loose_things.md](loose_things.md#shoving)).
 
 ## Damage
 
@@ -308,7 +312,7 @@ The player and NPCs stand in a prop's way (`contents::Monster` in the bodies' tr
 
 Test: "the pieces of a camera broken overhead do not hold the player".
 
-**NPCs shove light props aside** (*OpenBL's*, as the player pushes: [Pushing](#pushing)). An NPC's own sweeps pass through props under 85 kg. Each tick, a prop whose box its hull overlaps is set moving away from it, at least at the NPC's speed (60 units/s at least). Heavier props stand in its way. Code: `PhysicsProps::shove_by_npcs`. Test: Jack walking through a trash bin shoves it 60 units.
+**NPCs shove light props aside** (*OpenBL's*, as the player pushes: [Pushing](#pushing)). An NPC's own sweeps pass through props under 85 kg (until 2026-12-30 its bullets and its line of fire did too, so no barrel or crate under 85 kg ever stopped an NPC's shot). Each tick, a prop whose box its hull overlaps is set moving away from it, at least at the NPC's speed (60 units/s at least). Heavier props stand in its way. Code: `PhysicsProps::shove_by_npcs`. Test: Jack walking through a trash bin shoves it 60 units.
 
 **NPCs kick props** marked `npc_kickable` at the player when they cannot get at them ([melee.md](melee.md#kicking-props)).
 
@@ -341,7 +345,7 @@ A prop that strikes something plays its material's impact sound (`CBaseEntity::V
 - **Each prop its own:** each body in a collision plays its own material's `impact`: a game sound name (`Metal_Barrel.Impact`), from the sound scripts `scripts/game_sounds_manifest.txt` precaches (Bloodlines': `game_sounds_surfaceproperties.txt`).
 - **Volume:** (speed ÷ 320)² of full (`0x10449298`), times the game sound's own volume (a value, or between two). It is played at the game sound's pitch and sound level, one of its waves at random.
 - **Limits:** nothing under `physics_impact_sound_min` (0.1: 101 units/s), at most `physics_impact_sound_max` (1), not within 0.025 s of its last, nothing if either material's `gamematerial` is X.
-- **Noise:** NPCs hear it (`PHYSICS_LOUD`, once a second for each) as the doing of whoever let go of the prop in the last 10 seconds, which is the player's drop or throw (the physics attacker, `0x100a8240`).
+- **Noise:** NPCs hear it (`PHYSICS_LOUD`, once a second for each; in OpenBL by how hard it lands: [loose_things.md](loose_things.md#noise)) as the doing of whoever let go of the prop in the last 10 seconds, which is the player's drop or throw (the physics attacker, `0x100a8240`).
 - *OpenBL's:* the speed is the contact's closing speed, the fastest of the tick's.
 
 **No scrape sounds.** The original's friction handler (`CBaseEntity::VPhysicsFriction`, `0x100a6800`, then PhysFrictionSound, `0x100324b0`) only tells NPCs (`PHYSICS_MEDIUM`, for what a character set sliding). It plays nothing, so the materials' `scrape` sounds are never heard in Bloodlines. Not built: that noise.

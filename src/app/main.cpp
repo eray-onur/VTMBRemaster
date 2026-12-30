@@ -131,6 +131,7 @@
 #include "openbl/game/terminal.hpp"
 #include "openbl/game/travel.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/loose_things.hpp"
 #include "openbl/sim/feeding.hpp"
 #include "openbl/render/ui_renderer.hpp"
 #include "openbl/rhi/vulkan.hpp"
@@ -1781,6 +1782,8 @@ public:
         hengeyokai_.reset(session.map());
         guard_ = {};
         open_.clear();
+        shoved_at_.clear();
+        guards_thrown_.clear();
         seen_moves_.clear();
         gargoyle_.reset(session.map());
         ming_tentacles_.reset(session.map());
@@ -7864,6 +7867,10 @@ private:
                                    f[2] + (plo[2] + phi[2]) * 0.5f};
         const formats::Vec3 centre{(lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f};
         const bool took = strike_prop(player, id, melee_weapon_, std::nullopt, {middle, centre});
+        // It is sent forward (OpenBL's: docs/scripting/loose_things.md#shoving).
+        const float yaw = player.facing() / 57.29577951308232f;
+        simulation_->physics().shove_by_blow(*simulation_, id, player.id(), {std::cos(yaw), std::sin(yaw), 0.0f},
+                                             player.character() ? player.character()->current("Strength") : 1);
         const sim::Trace t = simulation_->trace(middle, centre, {0, 0, 0}, {0, 0, 0},
                                                 sim::contents::Solid | sim::contents::Moveable | sim::contents::Window |
                                                     sim::contents::Debris,
@@ -14494,6 +14501,15 @@ private:
             if (npc_combat_.fighting_anyone(*simulation_)) {
                 simulation_->note_combat(); // The schemes' combat music.
             }
+            for (const sim::PhysicsProps::Incoming& in : simulation_->physics().take_incoming()) {
+                resolve_incoming(in);
+            }
+            for (const sim::PhysicsProps::Hit& hit : simulation_->physics().take_hits()) {
+                resolve_prop_hit(hit);
+            }
+            for (const std::string& line : simulation_->physics().take_carry_news()) {
+                std::cout << line << "\n";
+            }
             lap("npcs: combat");
             npc_reactions_.update(*simulation_, npc_actions_, npc_combat_, *player, time, dt, melee_rng_);
             lap("npcs: reactions");
@@ -16023,6 +16039,174 @@ private:
                   << victim->current("Max_Health") << " left" << (killed ? ": dead" : "")
                   << (played.empty() ? "" : " (" + played + ")") << (stands && !killed ? " (stands it)" : "") << "\n";
     }
+    // OpenBL's: something thrown is about to meet someone, who may get out of
+    // its way or raise their guard (docs/scripting/loose_things.md#throws-that-hurt).
+    void resolve_incoming(const sim::PhysicsProps::Incoming& in) {
+        const sim::Entity* e = simulation_->entity(in.victim);
+        const sim::Character* c = simulation_->character(in.victim);
+        if (!e || !c || sim::dead(*c) || !simulation_->can_block(in.victim, in.at) || never_reacts(*e) || sim::dog(*e) ||
+            sim::tzimisce_headclaw_class(e->classname()) || discipline_victims_.held(in.victim) ||
+            npc_actions_.thrown(in.victim) || open_to_blows(in.victim)) {
+            return;
+        }
+        const int needs = sim::hurled_dodge(in.speed);
+        const int got = sim::roll_dice(c->trait("Defensive_Maneuvers").value_or(0), sim::defense_difficulty(*c), melee_rng_).net();
+        if (got < needs - 1 || got <= 0) {
+            return;
+        }
+        const bool dodges = got >= needs;
+        const auto& items = simulation_->rules()->item_defs;
+        const auto item = items.find(e->value("additionalequipment"));
+        const std::string played = npc_actions_.react(
+            *simulation_, in.victim, in.at, dodges ? sim::DefenderReaction::Dodge : sim::DefenderReaction::Block, nullptr,
+            item != items.end() ? item->second.anim_prefix : std::string(), false, 0.0f, fight_clock_, melee_rng_);
+        if (played.empty()) {
+            return;
+        }
+        npc_combat_.interrupt(in.victim);
+        if (dodges) {
+            simulation_->physics().ignore_collisions(in.prop, in.victim, simulation_->time() + 1.0);
+        } else {
+            guards_thrown_[in.victim] = {in.prop, fight_clock_ + 1.0f};
+        }
+        std::cout << (e->targetname().empty() ? e->classname() : e->targetname())
+                  << (dodges ? " dodges what is thrown (" : " raises a guard at what is thrown (") << played << ")\n";
+    }
+    // Those no reaction is played by: their models have none, or they die their
+    // own way (as the blows have it).
+    static bool never_reacts(const sim::Entity& e) {
+        return sim::zombie_class(e.classname()) || sim::werewolf_class(e.classname()) ||
+               sim::tzimisce_creation_class(e.classname()) || sim::ming_xiao_class(e.classname()) ||
+               sim::ming_xiao_tentacle_class(e.classname());
+    }
+    // OpenBL's: something thrown or shoved has met someone at speed
+    // (docs/scripting/loose_things.md).
+    void resolve_prop_hit(const sim::PhysicsProps::Hit& hit) {
+        sim::Player* player = simulation_->player();
+        const bool on_player = player && hit.victim == player->id();
+        const bool by_player = player && hit.by == player->id();
+        sim::Character* victim = on_player ? player->character() : simulation_->character(hit.victim);
+        const sim::Entity* e = on_player ? nullptr : simulation_->entity(hit.victim);
+        if (!victim || sim::dead(*victim) || (!on_player && !e)) {
+            return;
+        }
+        const auto spawn = simulation_->find_by_class("worldspawn");
+        const sim::Entity* ws = spawn.empty() ? nullptr : simulation_->entity(spawn.front());
+        const bool elysium = ws && ws->number("safearea", 0.0f) >= 2.0f;
+        // The player's shoving hurts none but those who fight them; and each
+        // is hurt so once in a while alone.
+        const bool shoved_friend =
+            hit.shoved && by_player && !on_player && !npc_combat_.hates(*simulation_, hit.victim, player->id());
+        const auto last = shoved_at_.find(hit.victim);
+        const bool again = hit.shoved && last != shoved_at_.end() && fight_clock_ >= last->second &&
+                           fight_clock_ - last->second < sim::kShovedAgain;
+        if (elysium || shoved_friend || again) {
+            if (hit.crush > 0 && on_player) { // As in the original.
+                player->hurt(*simulation_, hit.crush, sim::damage_bits::Crush, hit.prop);
+            } else if (hit.crush > 0) {
+                simulation_->hurt_npc(hit.victim, hit.crush, sim::damage_bits::Crush, hit.prop);
+            }
+            return;
+        }
+        if (hit.shoved) {
+            shoved_at_[hit.victim] = fight_clock_;
+        }
+        simulation_->note_combat();
+        const float raw = sim::hurled_damage(hit.mass, hit.speed, hit.shoved);
+        const formats::Vec3 at = on_player ? player->feet() : e->position();
+        const formats::Vec3 from{at[0] - hit.way[0] * 64.0f, at[1] - hit.way[1] * 64.0f, at[2]};
+        // A raised guard halves it: the player's from in front, an NPC's
+        // raised as it came.
+        bool guarded = false;
+        if (on_player) {
+            const float facing = player->facing() / 57.29577951308232f;
+            guarded = guarding_ && -(hit.way[0] * std::cos(facing) + hit.way[1] * std::sin(facing)) > 0;
+        } else if (const auto g = guards_thrown_.find(hit.victim); g != guards_thrown_.end()) {
+            guarded = g->second.first == hit.prop && fight_clock_ < g->second.second;
+            guards_thrown_.erase(g);
+        }
+        const float points = std::floor(sim::soaked_points(*victim, sim::DamageKind::Bashing, raw, sim::damage_bits::Club,
+                                                           melee_rng_) * (guarded ? game::Guard::kSoftened : 1.0f));
+        const std::string who = on_player ? std::string("you") : std::string(e->targetname().empty() ? e->classname() : e->targetname());
+        std::cout << (hit.shoved ? "shoved: " : "thrown: ") << hit.mass << " kg at " << hit.speed << " hits " << who
+                  << " for " << raw << (guarded ? ", guarded" : "") << ": " << points << " damage";
+        const sim::HurledReaction reaction = guarded ? sim::HurledReaction::Flinch : sim::hurled_reaction(raw, hit.shoved);
+        if (on_player) {
+            simulation_->flinch(player->id(), hit.way);
+            const int taken = player->hurt(*simulation_, points, sim::damage_bits::Club, hit.by);
+            if (taken > 0) {
+                feel_struck(*player, from,
+                            game::taken_weight(static_cast<float>(taken) / static_cast<float>(std::max(victim->current("Max_Health"), 1))));
+            }
+            const game::MeleeAttack* r = reaction != sim::HurledReaction::Flinch && !player->dead() && can_be_knocked(*player) && !gun_ready_
+                                             ? melee_moves_.reaction("ACT_KNOCKBACK_NORMAL_HIGH_BACK")
+                                             : nullptr;
+            if (r) {
+                fighter_.recoil(*r, player_clock_);
+                faced_attack_ = fighter_.count();
+                attack_yaw_ = game::struck_yaw(player->feet(), from, game::struck_side(player->feet(), player->facing(), from));
+                npc_combat_.player_knocked(fight_clock_ + r->duration);
+            }
+            std::cout << ", " << sim::hit_points(*victim) << " left" << (r ? " (" + r->label + ")" : "") << "\n";
+            return;
+        }
+        if (by_player) {
+            npc_combat_.struck(*simulation_, hit.victim, player->id());
+            zombies_.provoke(hit.victim);
+            tzimisce_.provoke(hit.victim);
+            tzimisce_headclaw_.provoke(hit.victim);
+            ming_xiao_.provoke(hit.victim);
+            criminal_attack("item_w_fists"); // An attack like any other.
+        }
+        const bool creation = sim::tzimisce_creation_class(e->classname()), ming = sim::ming_xiao_class(e->classname());
+        const bool unmoved = never_reacts(*e), headclaw = sim::tzimisce_headclaw_class(e->classname());
+        simulation_->flinch(hit.victim, hit.way, sim::damage_bits::Club, points);
+        const bool killed = simulation_->hurt_npc(hit.victim, points, sim::damage_bits::Club, hit.by, {false, false, 0, hit.at});
+        if (!killed && !unmoved && !headclaw && hit.by != sim::kNoEntity) {
+            npc_reactions_.struck(*simulation_, npc_actions_, npc_combat_, hit.victim, hit.by, fight_clock_);
+        }
+        // Bosses are hurt and go on with what they do.
+        const bool firm = victim->boss || !victim->knockbacks || e->number("is_bossmonster") != 0 ||
+                          discipline_victims_.staked(hit.victim) || stands_firm(hit.victim, sim::damage_bits::Club);
+        std::string played;
+        if (killed || (reaction != sim::HurledReaction::Flinch && !firm && !unmoved)) {
+            const sim::Character* thrower = by_player ? player->character() : simulation_->character(hit.by);
+            bool falls = false;
+            if (!killed && reaction == sim::HurledReaction::Fall && thrower) {
+                falls = wins_throw(std::string(), *thrower, *victim, npc_actions_.last_thrown(hit.victim));
+            }
+            std::array<std::vector<std::string>, 4> plays;
+            static constexpr const char* kAway[] = {"BACK", "LEFT", "FORWARD", "RIGHT"};
+            for (std::size_t s = 0; s < plays.size(); ++s) {
+                plays[s] = {std::string(falls ? "ACT_KNOCKBACK_FLYING_INTO_" : "ACT_KNOCKBACK_NORMAL_HIGH_") + kAway[s]};
+            }
+            npc_combat_.interrupt(hit.victim);
+            if (!unmoved) {
+                played = npc_actions_.react(*simulation_, hit.victim, from, sim::DefenderReaction::Hit, &plays, {}, killed, 0.0f,
+                                            fight_clock_, melee_rng_);
+            }
+            if (headclaw && !played.empty()) {
+                tzimisce_headclaw_.interrupt(hit.victim);
+            }
+            if (!played.empty()) {
+                crouchers_.interrupt(hit.victim);
+                hengeyokai_.interrupt(hit.victim);
+                gargoyle_.interrupt(hit.victim);
+            }
+        }
+        if (killed && characters_ && e->number("cantdropweapons") == 0) {
+            characters_->set_weapon(static_cast<std::int32_t>(hit.victim), {}); // Dropped.
+        }
+        if (killed && !sim::werewolf_class(e->classname()) &&
+            (!unmoved || creation || ming || game::Zombies::ragdolls(*e))) {
+            const float d = std::max(std::hypot(hit.way[0], hit.way[1]), 0.1f);
+            dying_[hit.victim] = {hit.way[0] / d * 160.0f, hit.way[1] / d * 160.0f, 60.0f};
+        }
+        std::cout << ", " << sim::hit_points(*victim) << " left" << (killed ? ": dead" : "")
+                  << (played.empty() ? "" : " (" + played + ")") << "\n";
+    }
+    std::map<sim::EntityId, std::pair<sim::EntityId, float>> guards_thrown_; // Guards raised at a thrown thing, until when.
+    std::map<sim::EntityId, float> shoved_at_; // When a shoved thing last hurt each (fight_clock_).
     // Whether one struck stands a blow or a shot (its damage `bits`) that
     // would knock it back, and goes on with what it does: Zygaena and the
     // Gargoyle, half the time (their Knockback, 0x10380320, 0x10378d30).
@@ -16370,6 +16554,14 @@ private:
         if (points >= 1.0f) {
             bleed(blow_hit.point, unit({at[0] - from[0], at[1] - from[1], 0.0f}), weapon->damage.bits,
                   static_cast<float>(weapon->damage.dice), player.id());
+        }
+        // One made to throw knocks away what is held up against it (OpenBL's:
+        // docs/scripting/loose_things.md#shields).
+        if (blow.hit && game::blow_throws(blow.hit->reactions) &&
+            simulation_->physics().shield(*simulation_) != sim::PhysicsProps::Shield::None &&
+            simulation_->physics().shield_faces(*simulation_, from)) {
+            simulation_->physics().knock_away(*simulation_, from);
+            std::cout << ", the shield knocked away";
         }
         // Knocked back by the side struck (a flying knockback knocks the
         // player down, and up again).

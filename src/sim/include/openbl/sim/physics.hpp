@@ -147,6 +147,17 @@ public:
         // (game::Hengeyokai): that is what it does to a character, not its
         // impact damage.
         bool thrown = false;
+        // OpenBL's (docs/scripting/loose_things.md): thrown or shoved by
+        // `by`, it hurts whom it meets until `until` (world time), each once.
+        struct Hurled {
+            EntityId by = 0xffffffffu;
+            double until = -1;
+            bool shoved = false;
+            std::vector<EntityId> met;    // Struck by it already.
+            std::vector<EntityId> warned; // Told that it comes (Incoming).
+        };
+        Hurled hurled;
+        float worn = 0; // The points of damage it has stopped as a shield.
         // For drawing between ticks (drawn_motion): its entity's motion as
         // the last tick that stepped it began and as that tick left it, and
         // that tick's number; `tick_start`, as the tick under way began.
@@ -158,6 +169,9 @@ public:
         bodies_.clear();
         overlapping_.clear();
         carry_.reset();
+        hits_.clear();
+        incoming_.clear();
+        in_fight_ = false;
         carry_time_ = 0;
         moved_.clear();
         debris_.clear();
@@ -281,6 +295,50 @@ public:
     // 10 kg and 100 from there, on top of the player's own velocity.
     void throw_carried(World& world);
     const std::optional<Carry>& carried() const { return carry_; }
+
+    // OpenBL's rules for loose things in a fight (loose_things.hpp,
+    // docs/scripting/loose_things.md). Whether someone fights the player now,
+    // as the game says.
+    void set_in_fight(bool fight) { in_fight_ = fight; }
+    bool in_fight() const { return in_fight_; }
+    // Body `id` was thrown (or shoved) by `by`: whom it meets at speed is in
+    // take_hits, for the game to hurt.
+    void hurl(const World& world, EntityId id, EntityId by, bool shoved);
+    // The player ran into it: shoved, if that is in a fight and it is no
+    // heavier nor lighter than the rules have it. It moves as it did.
+    void note_ran_into(const World& world, EntityId id, EntityId by);
+    // A melee blow of `strength` along `dir` sends it forward.
+    void shove_by_blow(const World& world, EntityId id, EntityId by, const formats::Vec3& dir, int strength);
+    struct Hit {
+        EntityId prop = 0, victim = 0, by = 0;
+        float mass = 0, speed = 0; // Units a second, as it came.
+        formats::Vec3 at{}, way{}; // Its middle; the way it went (unit).
+        bool shoved = false;
+        float crush = 0; // What the original's impact damage would have done.
+    };
+    std::vector<Hit> take_hits() { return std::exchange(hits_, {}); }
+    // Something thrown is about to meet a character: told once of each.
+    struct Incoming {
+        EntityId prop = 0, victim = 0, by = 0;
+        float speed = 0;
+        formats::Vec3 at{};
+    };
+    std::vector<Incoming> take_incoming() { return std::exchange(incoming_, {}); }
+    // What became of the carried thing in a fight, a line each, for the console.
+    std::vector<std::string> take_carry_news() { return std::exchange(carry_news_, {}); }
+    // What the player carries as a shield: none if it is too small, used up
+    // or nobody fights them.
+    enum class Shield { None, Half, Whole };
+    Shield shield(const World& world) const;
+    // It stopped `points` of damage from `from`: used up, it breaks or is
+    // knocked from the hands (true).
+    bool wear_shield(World& world, float points, const formats::Vec3& from);
+    // A heavy blow from `from` knocks it from the hands.
+    void knock_away(World& world, const formats::Vec3& from);
+    // Whether `from` is on the side of the player the shield covers.
+    bool shield_faces(const World& world, const formats::Vec3& from) const;
+    // The player cannot run with what they carry (in a fight).
+    bool slows_carrier() const;
     // phys_animlink (vampire.dll 0x1014f210: a shadow controller holding the
     // body's origin at a carrier's bone, turned as the bone is, at any
     // speed): body `id` held by its origin at `at` until unlinked, set again
@@ -445,7 +503,19 @@ private:
     // Impact sounds after a tick (docs/scripting/physics.md#impact-sounds):
     // each body that struck something hard enough plays its material's.
     void impact_sounds(World& world, const std::vector<Contact>& contacts);
-    std::vector<std::pair<EntityId, double>> noise_slots_; // Who made a physics noise, until when.
+    struct NoiseSlot {
+        EntityId who = 0;
+        double until = 0;
+        int loudness = 0;
+    };
+    std::vector<NoiseSlot> noise_slots_; // Who made a physics noise, until when, how loud.
+    bool in_fight_ = false;
+    std::vector<Hit> hits_;
+    std::vector<Incoming> incoming_;
+    std::vector<std::string> carry_news_;
+    // What is thrown and lands hard hurts itself (a bottle, a weak crate).
+    void hurled_landings(World& world, const std::vector<Contact>& contacts);
+    void look_ahead(const World& world);
 };
 
 } // namespace openbl::sim

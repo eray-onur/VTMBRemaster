@@ -20,7 +20,8 @@ constexpr std::int32_t kWorld = sim::contents::Solid | sim::contents::Window | s
                                 sim::contents::Moveable | sim::contents::MonsterClip;
 // What stops a bolt, of the world (NpcCombat's bullets'); characters are
 // looked for apart.
-constexpr std::int32_t kBoltMask = sim::contents::Solid | sim::contents::Moveable;
+constexpr std::int32_t kBoltMask =
+    sim::contents::Solid | sim::contents::Moveable | sim::contents::LightProps;
 constexpr const char* kCharge = "ChargeAttack"; // ACT_TZHC_CHARGE's sequence.
 // Its walk (SetActivity, 0x103c1cd0: ACT_WALK is ACT_TZ_WALK2 while it has
 // an enemy). Its model has no run: its runs are this walk (inferred).

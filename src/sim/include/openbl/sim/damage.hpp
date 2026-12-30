@@ -77,6 +77,9 @@ struct DiceDamage {
 // its soak feat for the kind at the soak difficulty, the player's or NPCs'),
 // never below 0; times the target's damage filter for the kind.
 int roll_damage(const Character& target, const DiceDamage& damage, std::mt19937& rng);
+// OpenBL's: what is left of `points` that land whole, not in dice (a thrown
+// thing's), after the same soak and filter.
+float soaked_points(const Character& target, DamageKind kind, float points, int bits, std::mt19937& rng);
 // The feat a character soaks a kind of damage with: Kindred's
 // (Soak_vs_Bashing_Kindred ...) or mortals' (Soak_vs_Bashing ...).
 std::string_view soak_feat(DamageKind kind, int bits, bool kindred = true);

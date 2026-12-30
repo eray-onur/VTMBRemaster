@@ -807,10 +807,20 @@ bool NpcCombat::clear_shot_think(sim::World& world, NpcActions& actions, const F
             if (room_to_move(world, id, e, angle, wait)) {
                 l.angle = angle;
                 l.move_until = time + wait;
+                if (l.shielded) {
+                    l.blocked_until = l.shield_since = l.move_until; // Then he fires again.
+                }
                 log_.push_back(name_of(e) + " moves for a clear shot");
                 combat_step(world, actions, id, f, e, names, angle, time, dt);
                 return true;
             }
+        }
+        if (l.shielded) {
+            // No room to go round it: he fires on at the shield.
+            l.shielded = false;
+            l.shield_since = time;
+            l.blocked_until = l.extended_at = -1;
+            return false;
         }
         l.stand_until = time + 5.0f;
     }

@@ -320,6 +320,7 @@ public:
         std::string model;  // What is drawn of it (projectile_model: bullet01.mdl unless the gun says).
         bool weapon_projectile = false; // Its gun fires projectiles (not a bullet Celerity slowed).
         float flown = 0; // How far it has come.
+        bool through_shield = false; // It has gone through what the player holds up.
     };
     const std::vector<Bullet>& bullets() const { return bullets_; }
     // Whether a friend in its line of fire has NPC `id` hold it now
@@ -887,6 +888,11 @@ private:
             float move_until = -1;
             float angle = 0;
             float stand_until = -1;
+            // OpenBL's (docs/scripting/loose_things.md#shields): since when what
+            // the player holds up stops his shots (-1: it does not; ahead of
+            // now while he goes round them), and whether that is what blocks him.
+            float shield_since = -1;
+            bool shielded = false;
         };
         Line line;
         // Kicking a prop at the player (docs/scripting/melee.md#kicking-props):
@@ -935,6 +941,8 @@ private:
                          bool can, float time);
     // A gunman in the open whose line is blocked (npc_brawl.cpp): true while
     // the frame is that's.
+    // What a gun's shot does to a thing: its damage, by its share of the pellets.
+    float gun_points(sim::World& world, sim::EntityId attacker, float share) const;
     bool clear_shot_think(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
                           sim::Entity& e, float time, float dt, std::mt19937& rng);
     // The dodge (npc_brawl.cpp): whether what it plays now is one a dodge
