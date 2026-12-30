@@ -3658,6 +3658,15 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
     std::size_t next_posed = 0;
     for (Instance& inst : instances_) {
         if (!inst.in_view) {
+            // What one holds goes with its holder, seen or not: a boss sent
+            // out of the room, or hidden, between two frames left its sword
+            // behind, drawn where it had last been (the Lasombra of Prelude
+            // II's Empire hotel).
+            if (inst.owner) {
+                const Instance& owner = instances_[*inst.owner];
+                inst.leaves = owner.leaves;
+                inst.hidden = inst.hidden || owner.hidden;
+            }
             continue;
         }
         const std::size_t index = static_cast<std::size_t>(&inst - instances_.data());

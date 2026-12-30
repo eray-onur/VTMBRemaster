@@ -142,7 +142,8 @@ private:
     // The scroll bar's row for the mouse at `y` (screen).
     void drag(Side& side, float y) const;
     // The container's or vendor's column as shown (VBarterUI): one tile
-    // per class, in the order first held; a class the player carries
+    // per class, like with like (OpenBL's; game::goods_rank) and else in the
+    // order first held; a class the player carries
     // already shows its ammo art, or is not shown if it has none
     // (0x1016dfa4) unless it stacks (OpenBL's: shown by its own art).
     // `source`: each tile's first unit in other().
@@ -150,6 +151,7 @@ private:
         std::vector<std::string> items, labels;
         std::vector<std::size_t> source;
         std::vector<bool> ammo;
+        std::vector<int> rank;
     };
     TheirColumn their_column(const sim::Character& character) const;
     // The selected item, and whether it is the vendor's.

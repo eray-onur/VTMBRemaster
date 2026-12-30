@@ -33,19 +33,27 @@ inline constexpr std::array<std::pair<BagTab, const char*>, 7> kBagTabs{{{BagTab
 // effect while carried, Keys are named so, Valuables are worth something.
 BagTab bag_tab(std::string_view item, const formats::ItemDef& def);
 
+// Where an item stands among a vendor's or a container's: like with like, in
+// the order of the inventory's categories (melee weapons, guns, thrown
+// weapons, armour), then as the bag's tabs are.
+int goods_rank(std::string_view item, const formats::ItemDef& def);
+
 // Where tiles go. While all fit in one column they stand in it, as the
 // original's do. More go across in rows, in as few columns as hold them all,
-// and past `max_columns` full ones the rows scroll.
+// and past `max_columns` full ones the rows scroll. A tile taller than a row
+// (armour) stands in two, and the tiles after it fill in beside it.
 struct ItemGrid {
     struct Place {
         int column = 0;
-        float y = 0.0f; // The tile's top.
+        float y = 0.0f; // The top of what is shown of it.
         bool shown = false;
+        float height = 0.0f; // What is shown: less than all of a tall one half scrolled away,
+        float cut = 0.0f;    // and how much of it is hidden above that.
     };
     std::vector<Place> places; // One a tile.
     int columns = 1;
     std::size_t rows = 0;
-    std::size_t first = 0;       // The first row shown, `first` asked for or the last that leaves no gap.
+    std::size_t first = 0;       // The first row shown: `first`, or the last there is to scroll to.
     std::size_t last_first = 0;  // The furthest it scrolls; 0: everything fits.
     std::size_t shown_rows = 0;
 };

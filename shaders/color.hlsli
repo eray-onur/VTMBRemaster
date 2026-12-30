@@ -23,8 +23,16 @@ float fog_amount(float view_depth, float world_z, float4 fog_color, float4 fog_r
     }
     // Linear in depth, then 1 - (1 - f)^2, as if fogged twice: measured
     // against the original on ch_hub_1 and sm_hub_1 (docs/RENDERING.md).
-    const float f = saturate((view_depth - fog_range.x) / (fog_range.y - fog_range.x));
-    return 1.0 - (1.0 - f) * (1.0 - f);
+    // A fog that starts behind the eye and so hides `here` of what stands at
+    // it is not doubled there, and from a half on not at all (OpenBL's): it is
+    // the straight line the original's code sets. Doubled, a scene fogged by a
+    // script was black (the Empire hotel of Prelude II, from -3000 to 1200: 8%
+    // of the light left at the eye, not 29%).
+    const float span = fog_range.y - fog_range.x;
+    const float f = saturate((view_depth - fog_range.x) / span);
+    const float here = saturate(-fog_range.x / span);
+    const float beyond = saturate((1.0 - f) / max(1.0 - here, 1e-4)); // Left of what is past the eye's own fog.
+    return 1.0 - (1.0 - f) * pow(max(beyond, 1e-6), saturate(1.0 - 2.0 * here));
 }
 
 // The feeding view (docs/RENDERING.md#feeding-view): in place of the fog,

@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <numeric>
 #include <set>
 #include <sstream>
 
@@ -316,8 +317,21 @@ Inventory::TheirColumn Inventory::their_column(const sim::Character& character) 
             label = "x" + std::to_string(held); // OpenBL's: the original shows one, and no count.
         }
         out.labels.push_back(label);
+        out.rank.push_back(game::goods_rank(item, def->second));
     }
-    return out;
+    // Like with like (OpenBL's): the original keeps the order first held.
+    std::vector<std::size_t> order(out.items.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return out.rank[a] < out.rank[b]; });
+    TheirColumn sorted;
+    for (const std::size_t i : order) {
+        sorted.items.push_back(std::move(out.items[i]));
+        sorted.labels.push_back(std::move(out.labels[i]));
+        sorted.source.push_back(out.source[i]);
+        sorted.ammo.push_back(out.ammo[i]);
+        sorted.rank.push_back(out.rank[i]);
+    }
+    return sorted;
 }
 
 std::pair<std::string, bool> Inventory::action(const sim::Character& character, const formats::ItemDef& item) {
@@ -575,7 +589,7 @@ void Inventory::draw_tiles(const sim::Character& character, Side& side, bool the
         // Theirs stand at the right edge, read from the left all the same.
         const float x = theirs ? kVendorTileX - kColumnStep * static_cast<float>(grid.columns - 1 - place.column)
                                : kTileX + kColumnStep * static_cast<float>(place.column);
-        const UiRect tile = places[i] = {x, place.y, kTileW, heights[i]};
+        const UiRect tile = places[i] = {x, place.y, kTileW, place.height};
         side.tiles[i] = rect(tile);
         bottom = std::max(bottom, tile.y + tile.h);
         if (selected && *selected == i) {
@@ -583,7 +597,11 @@ void Inventory::draw_tiles(const sim::Character& character, Side& side, bool the
             framed = tile;
         }
         if (arts[i].found) {
-            ui_.image(arts[i].file, rect(tile), {}, arts[i].uv);
+            // Armour half scrolled away: the part of it that shows.
+            UiRect uv = arts[i].uv;
+            uv.y += uv.h * place.cut / heights[i];
+            uv.h *= place.height / heights[i];
+            ui_.image(arts[i].file, rect(tile), {}, uv);
         } else {
             // Its picture cannot be found (the shipped locket's, pull toy's
             // and animal training book's names are wrong): its name, a word

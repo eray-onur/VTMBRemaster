@@ -3,6 +3,8 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cmath>
+#include <iterator>
 #include <vector>
 
 using namespace openbl;
@@ -71,13 +73,72 @@ TEST_CASE("Item grid: every tile can be scrolled to, whatever the heights") {
         const auto grid = game::lay_out_items(heights, first, kNone);
         CHECK(grid.last_first == last);
         for (std::size_t i = 0; i < heights.size(); ++i) {
-            if (grid.places[i].shown) {
-                seen[i] = true;
-                CHECK(grid.places[i].y + heights[i] <= 666.0f);
+            const auto& p = grid.places[i];
+            if (p.shown) {
+                seen[i] = seen[i] || p.height == doctest::Approx(heights[i]); // The whole of it.
+                CHECK(p.y >= 88.0f);
+                CHECK(p.y + p.height <= 666.0f);
             }
         }
     }
     CHECK(std::find(seen.begin(), seen.end(), false) == seen.end());
+}
+
+TEST_CASE("Item grid: small tiles fill in beside a tall one, and none lie over another") {
+    // The gas station's shelves: 17 goods, a vest the ninth.
+    std::vector<float> heights(17, 67.2f);
+    heights[8] = 134.4f;
+    const auto grid = game::lay_out_items(heights, 0, kNone);
+    CHECK(grid.columns == 3);
+    CHECK(grid.rows == 6);
+    CHECK(grid.last_first == 0);
+    // The vest ends the third row, and the next two stand left of its lower half.
+    CHECK(grid.places[8].column == 2);
+    CHECK(grid.places[9].column == 0);
+    CHECK(grid.places[9].y == doctest::Approx(88.0f + 3 * 71.2f));
+    CHECK(grid.places[10].column == 1);
+    CHECK(grid.places[11].column == 0);
+    CHECK(grid.places[11].y == doctest::Approx(88.0f + 4 * 71.2f));
+    std::vector<int> cells(18);
+    for (std::size_t i = 0; i < heights.size(); ++i) {
+        const auto& p = grid.places[i];
+        CHECK(p.shown);
+        const auto cell = static_cast<std::size_t>(std::lround((p.y - 88.0f) / 71.2f)) * 3 + static_cast<std::size_t>(p.column);
+        ++cells[cell];
+        if (i == 8) {
+            ++cells[cell + 3];
+        }
+    }
+    CHECK(cells == std::vector<int>(18, 1)); // Full, but for nothing.
+
+    // Half of a tall one scrolled away: the rest is still drawn.
+    std::vector<float> many(60, 67.2f);
+    many[0] = 134.4f;
+    const auto scrolled = game::lay_out_items(many, 1, kNone);
+    CHECK(scrolled.places[0].shown);
+    CHECK(scrolled.places[0].y == doctest::Approx(88.0f));
+    CHECK(scrolled.places[0].cut == doctest::Approx(71.2f));
+    CHECK(scrolled.places[0].height == doctest::Approx(134.4f - 71.2f));
+    CHECK_FALSE(scrolled.places[1].shown);
+}
+
+TEST_CASE("A vendor's goods: like with like") {
+    const auto rank = [](const char* item, const char* type, auto set) {
+        formats::ItemDef def;
+        def.type = type;
+        set(def);
+        return game::goods_rank(item, def);
+    };
+    const auto none = [](auto&) {};
+    const int ranks[] = {rank("item_w_katana", "weapon_melee", none),
+                         rank("item_w_mac_10", "weapon_firearm", none),
+                         rank("item_w_frag_grenade", "weapon_thrown", none),
+                         rank("item_a_body_armor", "armor", none),
+                         rank("item_g_bloodpack", "bloodpack", none),
+                         rank("item_g_watch_fancy", "powerup", [](auto& d) { d.worth = 120; }),
+                         rank("item_g_toy", "a_mods_own", none)};
+    CHECK(std::is_sorted(std::begin(ranks), std::end(ranks)));
+    CHECK(std::adjacent_find(std::begin(ranks), std::end(ranks)) == std::end(ranks));
 }
 
 TEST_CASE("Bag tabs: told from what an item's file says") {
