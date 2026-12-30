@@ -42,12 +42,38 @@ struct DynamicLight {
     std::int32_t shooter = -1;
     std::uint32_t serial = 0;
     int shadow = 0;
+    // OpenBL's: a fire that is carried (a torch), and stays: every face and
+    // model takes it by the one fall-off (steady_given), where the original
+    // has three (docs/RENDERING.md#a-torchs-light).
+    bool steady = false;
 };
+
+// What a steady light gives at `d2` (the distance squared) of its place,
+// before how much a face is turned to it (shaders/color.hlsli's steady_given,
+// line for line): by the square of the distance, half of it left at a quarter
+// of its radius, nothing at the radius. And however near, less than
+// kSteadyMost in its largest channel, the three eased down together, so a
+// fire's own colour stays where the original's goes white.
+constexpr float kSteadyNear = 20.0f / 256.0f;
+constexpr float kSteadyMost = 1.6f;
+inline std::array<float, 3> steady_given(const std::array<float, 3>& color, float d2, float radius) {
+    const float r2 = radius * radius;
+    if (r2 <= 0.0f || d2 >= r2) {
+        return {};
+    }
+    const float x = d2 / r2;
+    const float end = 1.0f - x * x;
+    const float share = kSteadyNear * r2 / (d2 + kSteadyNear * r2) * end * end;
+    const float most = std::max({color[0], color[1], color[2]}) * share;
+    const float k = share / (1.0f + most / kSteadyMost);
+    return {color[0] * k, color[1] * k, color[2] * k};
+}
 
 // The most a frame lights with (the nearest to the eye first).
 constexpr std::size_t kMaxDynamicLights = 4;
 // Shader data per light: 4 float4 (position and radius; colour and what it
-// does not light, 1 the world and 2 the models; the spot's direction; the
+// does not light, 1 the world and 2 the models, and 4 for a steady one; the
+// spot's direction; the
 // cosines of its inner and outer cones).
 constexpr std::size_t kDynamicLightFloats = 16;
 // OpenBL's two more of those floats, for the world's and the props' shaders
@@ -99,7 +125,7 @@ pack_dynamic_lights(const std::vector<DynamicLight>* lights, float scale,
                        rotation[k][2] * l.direction[2];
         }
         r[3] = l.radius;
-        r[7] = static_cast<float>((l.world ? 0 : 1) + (l.model ? 0 : 2));
+        r[7] = static_cast<float>((l.world ? 0 : 1) + (l.model ? 0 : 2) + (l.steady ? 4 : 0));
         r[12] = l.cos_inner;
         r[13] = l.cos_outer;
         r[kDynamicLightShadowFloat] = static_cast<float>(l.shadow);

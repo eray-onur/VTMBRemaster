@@ -376,6 +376,23 @@ float3 held_model_light(float3 light) {
     return most > kModelCeiling ? light * (kModelCeiling / most) : light;
 }
 
+// OpenBL's: a steady light, a torch that is carried, and what it gives at a
+// distance, the same on walls and on models (render/dynamic_light.hpp's
+// steady_given, line for line).
+bool steady_light(float4 r1) {
+    return ((uint)r1.w & 4u) != 0u;
+}
+float3 steady_given(float3 color, float d2, float r2) {
+    if (d2 >= r2) {
+        return float3(0, 0, 0);
+    }
+    const float near = (20.0 / 256.0) * r2; // kSteadyNear.
+    const float x = d2 / r2;
+    const float end = 1.0 - x * x;
+    const float3 given = color * (near / (d2 + near) * end * end);
+    return given / (1.0 + max(given.r, max(given.g, given.b)) / 1.6); // kSteadyMost.
+}
+
 // One of the dynamic lights on a model, as the original's engine hands a
 // dlight to its models (engine.dll 0x200ab7e0): a point light whose
 // quadratic attenuation is 1 / (radius^2 x minlight), its minlight 20/256
@@ -400,6 +417,9 @@ float3 dynamic_model_light(float4 r0, float4 r1, float4 spot, float4 cone, float
         return float3(0, 0, 0);
     }
     to_light /= max(sqrt(d2), 1e-3);
+    if (steady_light(r1)) {
+        return steady_given(r1.rgb, d2, r2) * max(dot(n, to_light), 0.0);
+    }
     float3 given = r1.rgb / max(max(d2, 1.0) / (r2 * (20.0 / 256.0)), 1.0);
     float scale = within;
     if (eased) {

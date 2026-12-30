@@ -708,6 +708,22 @@ TEST_CASE("Dynamic lights: decaying, dying, the nearest four, packed") {
     CHECK(packed[13] == doctest::Approx(-2)); // No cone.
     CHECK(packed[render::kDynamicLightFloats + 3] == 0); // The second slot unused: radius 0.
 
+    // OpenBL's steady light (a torch): told to the shaders, weaker with every
+    // step from it, its colour kept, held near it, gone at its radius.
+    std::vector<render::DynamicLight> torch{{{0, 0, 0}, {7.5f, 3.75f, 1.9f}, 215}};
+    torch[0].steady = true;
+    CHECK(render::pack_dynamic_lights(&torch, 1.0f)[7] == 4);
+    float before = render::kSteadyMost;
+    for (float d = 0; d < 215; d += 5) {
+        const auto given = render::steady_given(torch[0].color, d * d, torch[0].radius);
+        CHECK(given[0] < before);
+        CHECK(given[0] > 0);
+        CHECK(given[1] == doctest::Approx(given[0] / 2));
+        before = given[0];
+    }
+    CHECK(render::steady_given(torch[0].color, 215.0f * 215.0f, 215)[0] == 0);
+    CHECK(render::steady_given(torch[0].color, 0, 0)[0] == 0);
+
     // A light_dynamic's spot: on the models only, within its cones.
     render::DynamicLight spot;
     spot.radius = 120;

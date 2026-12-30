@@ -503,6 +503,11 @@ float3 smooth_world_light(uint d, float3 p, float3 n) {
     if (d2 >= radius2 || dot(to_light, n) < -kDynamicBehind) {
         return float3(0, 0, 0);
     }
+    if (steady_light(r1)) { // A torch: by how much the face is turned to it.
+        return steady_given(r1.rgb, d2, radius2) *
+               (saturate(dot(to_light, n) * rsqrt(max(d2, 1e-6))) *
+                light_walls_reach((uint)style_values[kDynamicLights + d * 4 + 2].w, p) * g_flash_keep[d]);
+    }
     const float x = sqrt(d2) / r0.w;
     const float3 full = r1.rgb * (d2 > 0.0 ? min(radius2 / (256.0 * d2), 2.0) : 1.0);
     // (Its last tenth fades whatever its strength: the original's ends at a step.)
@@ -522,6 +527,21 @@ void add_bumped_smooth_light(uint d, float3 p, float3 s, float3 t, float3 n, ino
         return;
     }
     const float3 to_light = r0.xyz - p;
+    if (steady_light(r1)) { // A torch, as on a plain face; each direction by how much it faces it.
+        const float d2 = dot(to_light, to_light);
+        const float3 given = steady_given(r1.rgb, d2, r0.w * r0.w);
+        if (given.r <= 0.0 || dot(to_light, n) <= 0.0) {
+            return;
+        }
+        const float3 whole = given * (light_walls_reach((uint)style_values[kDynamicLights + d * 4 + 2].w, p) * g_flash_keep[d]);
+        const float3 to = to_light * rsqrt(max(d2, 1e-6));
+        const float3 turned = float3(dot(to, s), dot(to, t), dot(to, n));
+        flat_light += whole * turned.z;
+        direction[0] += whole * max(dot(turned, kBumpBasis[0]), 0.0);
+        direction[1] += whole * max(dot(turned, kBumpBasis[1]), 0.0);
+        direction[2] += whole * max(dot(turned, kBumpBasis[2]), 0.0);
+        return;
+    }
     const float above = dot(to_light, n);
     const float reach = r0.w - abs(above);
     if (reach <= 0.0 || above < -kDynamicBehind) {

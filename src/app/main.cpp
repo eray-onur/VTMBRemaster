@@ -358,6 +358,7 @@ struct Options {
     bool dynamic_smooth = true;
     bool dynamic_walls = true;
     bool flash_shadows = true; // false: --flash-shadows off, a flash stopped by the walls alone.
+    bool even_torches = true;  // false: --torch-lights original, a torch's light added as the original adds one.
     bool muzzle_lights = true; // false: --muzzle-lights mouth, a shot's light at the shooter's mouth, as the original's.
     // --dynamic-light X Y Z RADIUS: for captures, a light of a muzzle flash's colour held at that place
     // (a flash itself lasts a twentieth of a second and shrinks all the while).
@@ -513,6 +514,10 @@ Options parse_args(const std::vector<std::string>& argv) {
         }
         if (a == "--flash-shadows") {
             o.flash_shadows = std::string_view(next()) != "off";
+            continue;
+        }
+        if (a == "--torch-lights") {
+            o.even_torches = std::string_view(next()) != "original";
             continue;
         }
         if (a == "--muzzle-lights") {
@@ -1629,6 +1634,7 @@ public:
         dynamic_smooth_ = options.dynamic_smooth;
         dynamic_walls_ = options.dynamic_walls;
         flash_shadows_ = options.flash_shadows;
+        even_torches_ = options.even_torches;
         muzzle_lights_ = options.muzzle_lights;
         held_light_ = options.dynamic_light;
         hair_parts_ = options.hair_parts;
@@ -8970,6 +8976,7 @@ private:
     std::shared_ptr<const std::vector<bool>> light_see_through_; // By texinfo: a face drawn cut out or see-through.
     double light_walls_ms_ = 0.0;
     bool dynamic_smooth_ = true; // false: --dynamic-lights luxels.
+    bool even_torches_ = true;   // false: --torch-lights original.
     bool dynamic_walls_ = true;  // false: --dynamic-lights luxels or open.
     bool thin_things_ = true;    // false: --thin-things off.
     bool sky_layers_ = true;     // false: --sky-layers off.
@@ -9870,11 +9877,19 @@ private:
         if (view_cvars_.torchlight && combat_effects_) {
             const float k = 0.25f * (2.0f + std::sin(view_cvars_.torchlight_slow * time) +
                                      std::sin(view_cvars_.torchlight_fast * time));
+            // *OpenBL's*, with Smooth Lighting: it lights walls and models by
+            // one fall-off, and bodies and furniture stop it
+            // (docs/RENDERING.md#a-torchs-light).
+            const bool even = options_ && options_->smooth_lighting && dynamic_smooth_ && even_torches_;
             for (const auto& [holder, flame] : torch_flames_) {
-                dynamic_lights_.add(flame.last, std::min(static_cast<int>(192 + 64 * k), 255), static_cast<int>(96 + 32 * k),
-                                    static_cast<int>(48 + 16 * k), std::clamp(view_cvars_.torchlight_exponent, -20, 20),
-                                    view_cvars_.torchlight_min + (view_cvars_.torchlight_max - view_cvars_.torchlight_min) * k,
-                                    kLasts, 100.0f, time, render::kTorchLightKey + holder);
+                render::DynamicLight& light = dynamic_lights_.add(
+                    flame.last, std::min(static_cast<int>(192 + 64 * k), 255), static_cast<int>(96 + 32 * k),
+                    static_cast<int>(48 + 16 * k), std::clamp(view_cvars_.torchlight_exponent, -20, 20),
+                    view_cvars_.torchlight_min + (view_cvars_.torchlight_max - view_cvars_.torchlight_min) * k, kLasts,
+                    100.0f, time, render::kTorchLightKey + holder);
+                light.steady = even;
+                light.casts = even;
+                light.shooter = even ? holder : -1;
             }
         }
     }

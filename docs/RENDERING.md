@@ -1305,7 +1305,23 @@ At ×2^100 the elevators' pools pass the lightmap's ceiling all the way out to t
 Two lights the original's client has, both off as shipped:
 
 - **`vamplight_enabled`**: one about the player (`0x100a73a0`), (90, 10, 10) × 2^`vamplight_exponent` (0), of `vamplight_radius` (200), `vamplight_offset` (0) over the origin. It lights models only.
-- **`torchlight_enable`**: one in every torch held, while the options' Combat Effects are on (`0x100272a0`), × 2^`torchlight_exponent` (1). Its radius goes between `torchlight_minradius` (190) and `torchlight_maxradius` (240) by two sines, `torchlight_fast` (17) and `torchlight_slow` (7).
+- **`torchlight_enable`**: one in every torch held, while the options' Combat Effects are on (`0x100272a0`), × 2^`torchlight_exponent` (1). Its radius goes between `torchlight_minradius` (190) and `torchlight_maxradius` (240) by two sines, `torchlight_fast` (17) and `torchlight_slow` (7). With Smooth Lighting OpenBL adds it in its own way ([below](#a-torchs-light)).
+
+### A torch's light
+
+*OpenBL's*, with [Smooth Lighting](#smooth-lighting) on and no box of its own (2026-12-30, the owner's report from Prelude II's sewer). The light in a held torch is off in the game as it shipped; Prelude II and the Unofficial Patch turn it on, at exponent 3, eight times full white. The original adds it as it adds any [dynamic light](#dynamic-lights), by three sums that have little to do with each other:
+
+- A plain face takes a sixteenth of the light's radius (13 units) for its near end.
+- A bump-mapped one takes the full light over the whole disc under the torch, however far the torch is from its plane. Bricks and vaults blaze, and stop in a line where the next face begins.
+- A model takes all of it out to more than a quarter of the radius, and goes white.
+
+For the twentieth of a second of a gun's flash that passes; a torch is looked at for minutes. So a torch is a *steady* light (`DynamicLight::steady`), and everything takes it by one sum, `steady_given` (`openbl/render/dynamic_light.hpp`, and the same in `shaders/color.hlsli`): colour × near² / (d² + near²), near² being 20/256 of the radius squared (what the original gives a model), faded out at the radius, times how much the surface is turned to it. It is eased down as it nears 1.6 times full light, its three channels together, so what is close stays the fire's colour. The radius, its flicker, the colour and the exponent are the original's.
+
+It is stopped by walls as the others are, and by people, furniture and doors as [a flash](#shadows-from-a-flash) is, with Lamp Shadows on: its holder throws a shadow, the torch itself none. The two such lights nearest the eye have a depth map, so with two torches near, a third torch or a shot has none.
+
+`--torch-lights original` adds it as the original does, to compare. Without Smooth Lighting it is always the original's.
+
+**Checked** (2026-12-30, off the screen, as played), the original's way against this one: four views of the owner's spot in `bp_sewer_1` (the blazing bricks, the bright half discs on the vault and the white barricade there with the one, gone with the other), and the Unofficial Patch's `sm_warehouse_1`. Cost, standing in that corridor at 2560 x 1600: 1.68 ms of the GPU a frame against 1.48, one run each. *Not seen:* a torch in an NPC's hands, or in a fight. Test: in `tests/test_player_view.cpp`.
 
 ### Muzzle flash light
 
