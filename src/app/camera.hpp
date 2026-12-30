@@ -3,6 +3,7 @@
 // Free-fly camera in Source coordinates: +Z up, yaw around Z, pitch up positive.
 
 #include "openbl/platform/window.hpp"
+#include "openbl/render/projection.hpp"
 
 #include <glm/glm.hpp>
 
@@ -64,7 +65,7 @@ struct Camera {
     // The view drawn: from render_from when set.
     glm::mat4 view() const;
     glm::vec3 view_position() const { return (render_from ? render_from->position : position) + shake; }
-    glm::mat4 projection(float aspect) const;
+    glm::mat4 projection(float aspect, float z_near = render::kNear) const;
 
     // Right mouse: look (the caller captures the cursor). WASD: move. E/Q or Space/Ctrl: up/down. Shift: fast.
     // Wheel: speed.

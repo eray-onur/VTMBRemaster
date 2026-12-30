@@ -1107,6 +1107,8 @@ public:
     // then; record() draws, reading nothing but the renderers and what
     // update() kept for it, so the next frame's advance() can run meanwhile.
     virtual bool records_apart() const { return false; }
+    // The near plane of the view from `eye` (nearer close over water).
+    virtual float near_plane(const glm::vec3& /*eye*/) const { return render::kNear; }
     virtual void advance(float /*time*/) {}
     virtual void update(const glm::mat4& /*projection*/, const glm::mat4& /*view*/, const app::Camera&,
                         float /*time*/) {}
@@ -5495,6 +5497,23 @@ private:
         return cubemaps_drawn_ < cubes.size();
     }
 
+    float near_plane(const glm::vec3& eye) const override {
+        float z_near = render::kNear;
+        if (!world_) {
+            return z_near;
+        }
+        for (const render::WaterPlane& p : world_->water_planes()) {
+            constexpr float kReach = 8.0f; // The near plane's corners are aside of the eye.
+            if (!p.skybox && std::any_of(p.patches.begin(), p.patches.end(), [&](const std::array<float, 4>& box) {
+                    return eye.x >= box[0] - kReach && eye.x <= box[2] + kReach && eye.y >= box[1] - kReach &&
+                           eye.y <= box[3] + kReach;
+                })) {
+                z_near = std::min(z_near, render::near_over_water(eye.z - p.z));
+            }
+        }
+        return z_near;
+    }
+
     // The water's reflection (the scene mirrored about the surface, only what
     // is above it, drawn mirrored left to right so the triangle winding is
     // unchanged) and refraction (the scene below the surface, in the water's
@@ -5600,7 +5619,7 @@ private:
             mirror[3][2] = 2.0f * plane.z;
             const glm::mat4 flipped = glm::scale(glm::mat4(1.0f), glm::vec3(-1, 1, 1)) * projection;
             const glm::mat4 mirrored_view = view * mirror;
-            const glm::vec4 keep = above ? glm::vec4(0, 0, 1, -plane.z) : glm::vec4(0, 0, -1, plane.z);
+            const glm::vec4 keep = render::reflected_side(plane.z, above);
             View v{flipped, render::oblique_projection(flipped, plane_in_view(mirrored_view, keep)), mirrored_view,
                    glm::vec3(eye.x, eye.y, 2.0f * plane.z - eye.z)};
             v.monitors = v.water = false;
@@ -5620,7 +5639,7 @@ private:
         cmd.begin_render_target(*world_->water_refraction(), black);
         // What lies past the surface: below it from above, above it from below.
         // A unit of overlap keeps the shore line closed.
-        const glm::vec4 keep = above ? glm::vec4(0, 0, -1, plane.z + 1.0f) : glm::vec4(0, 0, 1, 1.0f - plane.z);
+        const glm::vec4 keep = render::refracted_side(plane.z, eye.z);
         const glm::mat4 refraction_projection = render::oblique_projection(projection, plane_in_view(view, keep));
         View v{projection, refraction_projection, view, eye};
         v.monitors = v.water = false;
@@ -21967,7 +21986,8 @@ int run(const Options& given, Display& kept, Run& state) {
                 }
                 if (map_frame) {
                     const Profile::Scope profile("update");
-                    scene->update(drawn_view.projection(aspect), drawn_view.view(), drawn_view, time);
+                    scene->update(drawn_view.projection(aspect, scene->near_plane(drawn_view.view_position())),
+                                  drawn_view.view(), drawn_view, time);
                     // A model panel's picture is drawn before the HUD shows it.
                     if (scene->record_first()) {
                         const Profile::Scope record("record");
@@ -21977,7 +21997,8 @@ int run(const Options& given, Display& kept, Run& state) {
                     }
                 } else {
                     const Profile::Scope profile("draw");
-                    scene->draw(*cmd, drawn_view.projection(aspect), drawn_view.view(), drawn_view, time);
+                    scene->draw(*cmd, drawn_view.projection(aspect, scene->near_plane(drawn_view.view_position())),
+                                drawn_view.view(), drawn_view, time);
                 }
             }
             // Under a map's shot the HUD shows only with the shot's ShowHud
