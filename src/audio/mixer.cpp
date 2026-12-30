@@ -533,6 +533,16 @@ void Mixer::mix(float* out, float* rear, int frames, bool rear_cue, bool ears) {
             }
         }
     }
+    // OpenBL's: peaks over full scale turned down, before they would be cut.
+    if (limiter_on_.load()) {
+        if (!limiting_) {
+            limiter_.reset();
+        }
+        limiter_.process(out, quad ? rear : nullptr, frames);
+        limiting_ = true;
+    } else {
+        limiting_ = false;
+    }
     // Samples are 16-bit integers: clipped to them (MIX_ClipPaintBuffer), to
     // -1..1 with the master volume.
     const float scale = volume_.load() / 32768.0f;

@@ -117,6 +117,13 @@ private:
     float since_ = 0, target_ = 0, now_ = 0; // Speeds toward the listener, of sound's.
 };
 
+// OpenBL's: how much a fight's track is turned down (dB, 0 or less) so that
+// it comes in no more than 4 LU louder than the calm one it takes over from
+// (Balanced Mix; docs/AUDIO.md#balanced-mix), each file's loudness (LUFS)
+// taken at its scheme's volume. 4 dB at most: where the scheme means the
+// fight to be far louder, it still is.
+float fight_track_cut(float calm_lufs, float calm_volume, float lufs, float volume);
+
 class SoundPlayer {
 public:
     SoundPlayer(audio::Mixer& mixer, const vfs::GameFileSystem& files) : mixer_(mixer), files_(files) {}
@@ -139,6 +146,11 @@ public:
     void set_even_voices(bool on);
     // Rain from where it lands, and thunder (Storm Sounds; docs/AUDIO.md#storm-sounds).
     void set_storm_sounds(bool on) { storm_sounds_ = on; }
+    // A fight's music nearer the calm music's level (Balanced Mix, with
+    // audio::Mixer::set_limiter).
+    void set_balanced_music(bool on) { balanced_music_ = on; }
+    // Lost files heard as sim::sound_stand_in has them (Restored Sounds).
+    void set_restored_sounds(bool on);
     // The storm as last heard.
     const StormSounds::State& storm() const { return storm_state_; }
     // A character's line at `path` as Even Voice Levels has it (as it is,
@@ -159,6 +171,12 @@ private:
     // Part of it (sim::Sound::part).
     Clip clip(const sim::Sound& sound, bool& pending);
 
+    // What is heard for a file that is not there (null: it is, or nothing).
+    const sim::StandIn* stand_in(const std::string& path) const;
+    // How loud a track is (LUFS), its stand-in's gain with it; nullopt until
+    // it has been measured, off this thread, or if it cannot be.
+    std::optional<float> track_loudness(const std::string& path);
+
     // The storm's sounds, a step of `dt` on.
     void update_storm(const sim::World& world, const Listener& listener, float dt);
     void stop_storm();
@@ -177,6 +195,8 @@ private:
         // The room range it latched when first placed (audio::room_range).
         std::optional<audio::RoomRange> room;
         Doppler doppler;
+        const sim::StandIn* lost = nullptr; // What it is heard as.
+        float balance = 1.0f;               // Balanced Mix's gain, eased.
     };
     double clock_ = 0.0; // Seconds of updates.
     bool room_reverb_ = true, distance_effects_ = true;
@@ -189,6 +209,9 @@ private:
     std::map<sim::SoundId, Playing> playing_;
     std::map<std::string, std::shared_future<Clip>> clips_; // By normalised path.
     std::map<std::pair<std::string, std::pair<float, float>>, Clip> parts_;
+    std::map<std::string, std::shared_future<std::optional<float>>> loudness_; // The tracks', by path.
+    bool balanced_music_ = false;
+    bool restored_sounds_ = false;
     bool storm_sounds_ = false;
     StormSounds storm_;
     StormSounds::State storm_state_;

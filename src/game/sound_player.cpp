@@ -310,12 +310,69 @@ void SoundPlayer::set_even_voices(bool on) {
     });
 }
 
+float fight_track_cut(float calm_lufs, float calm_volume, float lufs, float volume) {
+    constexpr float kOver = 4.0f, kMost = 4.0f;
+    if (calm_volume <= 0.0f || volume <= 0.0f) {
+        return 0.0f;
+    }
+    const float over = lufs - calm_lufs + 20.0f * std::log10(volume / calm_volume);
+    return -std::clamp(over - kOver, 0.0f, kMost);
+}
+
+const sim::StandIn* SoundPlayer::stand_in(const std::string& path) const {
+    const sim::StandIn* in = sim::sound_stand_in(path);
+    return in && !files_.exists("sound/" + formats::normalize_game_path(path)) ? in : nullptr;
+}
+
+void SoundPlayer::set_restored_sounds(bool on) {
+    if (on == restored_sounds_) {
+        return;
+    }
+    restored_sounds_ = on;
+    // The lost sounds start, or stop.
+    std::erase_if(playing_, [&](const auto& entry) {
+        const auto it = world_ ? world_->sounds().find(entry.first) : decltype(world_->sounds().end()){};
+        if (!world_ || it == world_->sounds().end() || !stand_in(it->second.path)) {
+            return false;
+        }
+        mixer_.stop(entry.second.handle);
+        return true;
+    });
+    std::erase_if(clips_, [&](const auto& entry) { return stand_in(entry.first) != nullptr; });
+    loudness_.clear();
+}
+
+std::optional<float> SoundPlayer::track_loudness(const std::string& path) {
+    const sim::StandIn* in = restored_sounds_ ? stand_in(path) : nullptr;
+    const std::string file = in ? std::string(in->file) : formats::normalize_game_path(path);
+    auto it = loudness_.find(file);
+    if (it == loudness_.end()) {
+        bool pending = false;
+        Clip c = clip(file, pending);
+        if (pending) {
+            return std::nullopt;
+        }
+        it = loudness_
+                 .emplace(file, std::async(std::launch::async,
+                                           [c = std::move(c)] { return c ? audio::loudness(*c) : std::nullopt; })
+                                    .share())
+                 .first;
+    }
+    if (it->second.wait_for(std::chrono::seconds(0)) != std::future_status::ready || !it->second.get()) {
+        return std::nullopt;
+    }
+    return *it->second.get() + (in ? 20.0f * std::log10(in->gain) : 0.0f);
+}
+
 formats::AudioClip SoundPlayer::evened(formats::AudioClip clip, const std::string& path) {
     const float db = even_voices_ ? levels_.decibels(path) : 0.0f;
     return db == 0.0f ? std::move(clip) : audio::louder(clip, db);
 }
 
 SoundPlayer::Clip SoundPlayer::clip(const std::string& path, bool& pending) {
+    if (const sim::StandIn* in = restored_sounds_ ? stand_in(path) : nullptr) {
+        return clip(std::string(in->file), pending);
+    }
     const std::string key = formats::normalize_game_path(path);
     auto it = clips_.find(key);
     if (it == clips_.end()) {
@@ -469,6 +526,18 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
         room_ = probe_.update(*world, listener.position);
     }
     mixer_.set_room_reverb(room_);
+    // The fight's tracks are measured before there is a fight.
+    if (balanced_music_ && dt > 0.0f) {
+        using Schemes = sim::SoundSchemes;
+        const auto& tracks = world->sound_schemes().tracks();
+        if (!tracks[Schemes::kMusic].file.empty()) {
+            for (const auto slot : {Schemes::kMusic, Schemes::kCombat, Schemes::kAlert}) {
+                if (!tracks[slot].file.empty()) {
+                    track_loudness(tracks[slot].file);
+                }
+            }
+        }
+    }
     // The spatial pass runs with the game (the client active).
     if (dt > 0.0f) {
         for (const SpatialPass::Change& c : spatial_.update(*world, listener, clock_)) {
@@ -508,7 +577,11 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
         }
     }
     for (const auto& [id, sound] : sounds) {
-        Playing& p = playing_[id];
+        const auto [entry, fresh] = playing_.try_emplace(id);
+        Playing& p = entry->second;
+        if (fresh && restored_sounds_) {
+            p.lost = stand_in(sound.path);
+        }
         if (p.failed) {
             continue;
         }
@@ -529,8 +602,23 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
         }
         p.obscured += (p.obscured_target - p.obscured) * std::min(dt / 0.25f, 1.0f);
         p.muffle += (p.muffle_target - p.muffle) * std::min(dt / 0.25f, 1.0f);
-        gains.left *= p.obscured;
-        gains.right *= p.obscured;
+        // A fight's track against the calm one (OpenBL's): from its start, or
+        // over about half a second where that was not known yet.
+        float balance = 1.0f;
+        if (balanced_music_ && sound.partner) {
+            const auto calm = track_loudness(sound.partner->path), own = track_loudness(sound.path);
+            if (calm && own) {
+                balance = std::pow(
+                    10.0f, fight_track_cut(*calm, sound.partner->volume, *own, sound.partner->own_volume) / 20.0f);
+            }
+        }
+        p.balance += (balance - p.balance) * (p.handle ? std::min(dt / 0.5f, 1.0f) : 1.0f);
+        gains.left *= p.obscured * p.balance;
+        gains.right *= p.obscured * p.balance;
+        if (p.lost) {
+            gains.left *= p.lost->gain;
+            gains.right *= p.lost->gain;
+        }
         if (own_rain_ > 0.0f && !placed_distance(*world, sound, listener) && StormSounds::replaces(sound.path)) {
             gains.left *= 1.0f - own_rain_;
             gains.right *= 1.0f - own_rain_;
@@ -561,7 +649,7 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
         v.left = gains.left;
         v.right = gains.right;
         v.pitch = pitch;
-        v.loop = sound.loop;
+        v.loop = sound.loop || p.lost; // The lost files marked loops of their own.
         // What the player does in a window that pauses the game (a weapon
         // equipped, money gained) is heard at once.
         const bool in_window = paused && !sound.loop && world->player() && sound.source == world->player()->id();

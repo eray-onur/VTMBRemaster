@@ -457,6 +457,12 @@ void World::set_sound_volume(SoundId id, float volume) {
     }
 }
 
+void World::set_sound_partner(SoundId id, std::optional<Sound::Partner> partner) {
+    if (const auto it = sounds_.find(id); it != sounds_.end() && it->second.partner != partner) {
+        it->second.partner = std::move(partner);
+    }
+}
+
 void World::stop_sound(SoundId id) {
     sounds_.erase(id);
 }
@@ -561,6 +567,30 @@ bool World::saying_line(EntityId speaker) const {
     return it != lines_.end() && voice(speaker) == it->second;
 }
 
+const StandIn* sound_stand_in(std::string_view path) {
+    static constexpr StandIn kLost[] = {
+        // The same recordings, sample for sample, less the loop they marked.
+        {"area/santa_monica/clinic/clinic main bg4.wav", "area/santa_monica/clinic/clinic main bg2.wav"},
+        {"environmental/fire/fire_roaring2.wav", "environmental/fire/fire_roaring.wav"},
+        {"environmental/weather/wind_misc2_loop.wav", "environmental/weather/wind_misc2.wav"},
+        // Named by a path that is not theirs.
+        {"music/creepy_ambience.mp3", "music/music/creepy_ambience.wav"},
+        {"music/creepy_ambience.wav", "music/music/creepy_ambience.wav"},
+        {"sound/environmental/interior/room_small.wav", "environmental/interior/room_small.wav"},
+        // Never shipped: the nearest track, brought to the volume its own
+        // schemes give it (40 of the pier's 50; 20 to 25 of Metalhead's 50).
+        {"music/santa_monica/santa_monica_theme.mp3", "music/santa_monica/santa_monica_theme2.mp3", 0.8f},
+        {"music/stems/vampire extra music stem6.mp3", "music/stems/vampire extra music stem5.mp3", 0.45f},
+    };
+    const std::string key = formats::normalize_game_path(path);
+    for (const StandIn& s : kLost) {
+        if (s.lost == key) {
+            return &s;
+        }
+    }
+    return nullptr;
+}
+
 std::optional<World::SoundFile> World::sound_file(std::string_view path) const {
     if (!files_) {
         return std::nullopt;
@@ -578,6 +608,12 @@ std::optional<World::SoundFile> World::sound_file(std::string_view path) const {
                 file = SoundFile{static_cast<float>(info.seconds), info.loops};
             }
         } catch (const formats::FormatError&) {
+        }
+    } else if (const StandIn* in = sound_stand_in(path)) {
+        // Lost, and heard as another, looping: it plays until it is stopped,
+        // whether or not Restored Sounds lets it be heard.
+        if (auto other = sound_file(in->file)) {
+            file = SoundFile{other->seconds, true};
         }
     }
     sound_files_.emplace(std::string(path), file);
@@ -952,6 +988,14 @@ void SoundSchemes::update(World& world, double dt_seconds) {
     for (Track& t : tracks_) {
         if (!t.file.empty()) {
             step(world, t, dt);
+        }
+    }
+    for (const Slot slot : {kCombat, kAlert}) {
+        const Track &t = tracks_[slot], &calm = tracks_[kMusic];
+        if (t.sound) {
+            world.set_sound_partner(t.sound, calm.file.empty() || calm.file == t.file
+                                                 ? std::nullopt
+                                                 : std::optional(Sound::Partner{calm.file, calm.full, t.full}));
         }
     }
     std::erase_if(fading_, [&](Track& t) { return !step(world, t, dt); });

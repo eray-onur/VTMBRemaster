@@ -1,4 +1,4 @@
-# Sound and music plan (2026-12-30; nothing started)
+# Sound and music plan (2026-12-30; A1 and A2 built)
 
 What could make the game sound better than it does today ([AUDIO.md](AUDIO.md)) without making it sound like another game. All of it OpenBL's own.
 
@@ -15,7 +15,7 @@ From the Steam install's files, and from two recordings off the screen (`--recor
 
 1. **The mix hits its ceiling.** In `la_hub_1` one submachine gun over the combat music clips 1.2 to 1.9% of the frames, a rough crackle. OpenBL plays at twice the original's levels and cuts off what is over, as the original does at its own.
 2. **Combat music jumps.** In the same recording the calm street is at −25.5 dB and the combat track alone, the gun silent, at about −16.7. The files differ too: *Mission Impossible* −15.4 LUFS and its combat track −8.4; *Crypts* −15.9 and −9.8; *Dangerous Places* −20.5 and −18.1.
-3. **It comes in anywhere.** The combat track runs unheard from the moment the map starts, and is faded up, usually over 2 s, at whatever bar it has reached; it may be the quiet ending. It fades out on a clock, 15 s after the last blow.
+3. **Changes ignore the beat, and the calm track starts over.** The combat track starts from its beginning with the fight, faded up usually over 2 s, on whatever beat the calm one is at. It fades out on a clock, 15 s after the last blow, and the calm track, stopped once it was silent, begins again from its first bar after every fight, so its opening is heard far more than the rest. The original does the same.
 4. **The tracks keep strict time.** *Dangerous Places* and its combat track are both at 150 beats a minute, *Santa Monica Theme* at 75, *Mission Impossible* at 120 and its combat track at 130, `default_combat` and *Crypts*' at 138. So changes can fall on a bar. The ambient pieces have no beat to find.
 5. **Loops hiccup.** Nearly every MP3 track starts with 45 to 70 ms of silence, most of it padding from the encoder, heard as a gap each time a track that does not fade out comes round.
 6. **Some places lost their music.** Schemes name files that were not shipped, so nothing plays, in the original too: `sm_pier_1` and `sm_hub_2` (`santa_monica_theme.mp3`), `hw_metalhead_1` (`vampire extra music stem6.mp3`), `sp_giovanni_3` (`creepy_ambience.mp3`, though a `creepy_ambience.wav` lies one folder deeper). Background loops are lost the same way at both hospitals, the cemetery, `la_malkavian_4`'s fire, and `sp_giovanni_2a` and `2b`, where the path only has `sound/` too many.
@@ -25,11 +25,11 @@ From the Steam install's files, and from two recordings off the screen (`--recor
 
 Sizes: S a few hours' round, M a round of its own, L several.
 
-**A1. A mix with headroom (S).** A limiter that looks a few milliseconds ahead in place of the cut at full scale, so gunfire stays hard and stops crackling. Then the combat tracks brought nearer their calm partners, by measured loudness as the voices already are, still clearly louder. *Risk:* a limiter set too hard pumps; it must do nothing in a quiet scene.
+**A1. A mix with headroom (S). Built: [Balanced Mix](AUDIO.md#balanced-mix).** A limiter that looks a few milliseconds ahead in place of the cut at full scale, so gunfire stays hard and stops crackling. Then the combat tracks brought nearer their calm partners, by measured loudness as the voices already are, still clearly louder. *Risk:* a limiter set too hard pumps; it must do nothing in a quiet scene.
 
-**A2. The lost music and backgrounds (S).** Each missing file of point 6 gets the nearest one that did ship: *Santa Monica Theme 2* at the pier and the beach hub, the deeper `creepy_ambience.wav` in the Giovanni crypt, and so on, by a short list. A mod or patch that brings the file or its own scheme comes first. *Risk:* taste, place by place: somebody may like the pier with only the surf.
+**A2. The lost music and backgrounds (S). Built: [Restored Sounds](AUDIO.md#restored-sounds).** Three of the lost backgrounds turned out to be shipped under other names. Each missing file of point 6 gets the nearest one that did ship: *Santa Monica Theme 2* at the pier and the beach hub, the deeper `creepy_ambience.wav` in the Giovanni crypt, and so on, by a short list. A mod or patch that brings the file or its own scheme comes first. *Risk:* taste, place by place: somebody may like the pier with only the surf.
 
-**A3. Music that moves with the fight (M).** The combat track starts from its own beginning when a fight does, on the calm track's next beat where it has one, at once where it has none. It lasts while someone still hunts the player, and leaves at the end of a bar. The calm track takes up where it was. Loops without the padding. *Risk:* waiting for a bar delays the warning; never more than about half a second. The scripts' outputs (`OnCombatMusicStart` and the rest) must fire when they do now.
+**A3. Music that moves with the fight (M).** The combat track starts on the calm track's next beat where it has one, at once where it has none. It lasts while someone still hunts the player, and leaves at the end of a bar. The calm track takes up where it was, not from its first bar. Loops without the padding. *Risk:* waiting for a bar delays the warning; never more than about half a second. The scripts' outputs (`OnCombatMusicStart` and the rest) must fire when they do now.
 
 **A4. Rooms that are never quite silent (M).** For the maps of point 7, small sounds from the game's own library, chosen by the place: old wood and pipes in Grout's mansion, stone and draughts in the crypts, far lifts and ventilation in the towers. Rare, faint, never the same twice in pitch, level and place, and rarer the longer the player stands still. Dead Space's *creepy ambi patch* is the model. *Risk:* too much of it turns to a haunted-house ride; and a sound that seems to be an enemy misleads someone sneaking, so no footsteps, voices or doors.
 

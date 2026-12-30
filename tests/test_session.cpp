@@ -593,6 +593,8 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     s.even_voices = false;
     s.headphones = true;
     s.storm_sounds = false;
+    s.balanced_mix = false;
+    s.restored_sounds = false;
     s.sky_flashes = false;
     s.wet_footsteps = false;
     s.realistic_glass = false;
@@ -706,6 +708,8 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     CHECK_FALSE(read.even_voices);
     CHECK(read.headphones);
     CHECK_FALSE(read.storm_sounds);
+    CHECK_FALSE(read.balanced_mix);
+    CHECK_FALSE(read.restored_sounds);
     CHECK_FALSE(read.sky_flashes);
     CHECK_FALSE(read.wet_footsteps);
     CHECK_FALSE(read.realistic_glass);
@@ -714,6 +718,8 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     CHECK(game::Settings{}.even_voices);
     CHECK_FALSE(game::Settings{}.headphones);
     CHECK(game::Settings{}.storm_sounds);
+    CHECK(game::Settings{}.balanced_mix);
+    CHECK(game::Settings{}.restored_sounds);
     CHECK(game::Settings{}.sky_flashes);
     CHECK(text.find("mat_wet_footsteps \"0\"") != std::string::npos);
     CHECK(game::Settings{}.wet_footsteps);

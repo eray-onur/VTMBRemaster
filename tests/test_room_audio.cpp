@@ -388,3 +388,65 @@ TEST_CASE("Rooms integration: a street is open, rooms ring by their size and sur
     }
     CHECK(rooms.at("hw_hub_1").level < rooms.at("la_museum_1").level);
 }
+
+TEST_CASE("Balanced mix: loud peaks are turned down, a quiet mix goes through as it is") {
+    // Quiet: the same samples, kDelay frames later, whatever the buffers.
+    const std::size_t delay = audio::Limiter::kDelay;
+    std::vector<float> quiet(2 * 5000);
+    for (std::size_t i = 0; i < quiet.size(); ++i) {
+        quiet[i] = 30000.0f * std::sin(static_cast<float>(i) * 0.05f);
+    }
+    audio::Limiter limiter;
+    std::vector<float> out = quiet;
+    for (int at = 0; at < 5000; at += 700) {
+        limiter.process(&out[static_cast<std::size_t>(at) * 2], nullptr, std::min(700, 5000 - at));
+        CHECK(limiter.least() == 1.0f);
+    }
+    bool same = true;
+    for (std::size_t i = delay * 2; i < out.size(); ++i) {
+        same = same && out[i] == quiet[i - delay * 2];
+    }
+    CHECK(same);
+    // Bursts at three times full scale over it, in either pair: nothing over
+    // the top, both pairs turned down alike, no jump of the gain, and as it
+    // was a second later.
+    std::vector<float> front(2 * 60000, 8000.0f), rear(2 * 60000, 4000.0f);
+    for (std::size_t i = 10000; i < 10400; ++i) {
+        front[2 * i] = i % 2 ? 98000.0f : -98000.0f;
+        rear[2 * (i + 2000)] = -90000.0f;
+    }
+    audio::Limiter four;
+    four.process(front.data(), rear.data(), 60000);
+    CHECK(four.least() < 0.35f);
+    float most = 0, step = 0;
+    bool alike = true;
+    for (std::size_t i = delay; i < 60000; ++i) {
+        most = std::max({most, std::fabs(front[2 * i]), std::fabs(rear[2 * i])});
+        alike = alike && std::fabs(front[2 * i + 1] - 2.0f * rear[2 * i + 1]) < 0.01f;
+        if (i > delay) {
+            step = std::max(step, std::fabs(front[2 * i + 1] - front[2 * i - 1]));
+        }
+    }
+    CHECK(most <= audio::Limiter::kTop + 1.0f);
+    CHECK(most > audio::Limiter::kTop * 0.98f);
+    CHECK(alike);
+    CHECK(step < 8000.0f * 0.02f);
+    CHECK(front[2 * 9000 + 1] == 8000.0f);
+    CHECK(front[2 * 59999 + 1] > 7990.0f);
+
+    // In the mixer: two loud tones at once are cut off without it.
+    auto loud = std::make_shared<const formats::AudioClip>(sine(500.0f, 0.9f, 0.5f, kRate));
+    const auto play = [&](bool on) {
+        audio::Mixer mixer(false);
+        mixer.set_limiter(on);
+        mixer.play(loud, {});
+        mixer.play(loud, {});
+        return render(mixer, 0.4);
+    };
+    const auto cut = play(false), kept = play(true);
+    const auto at_top = [](const std::vector<float>& v) {
+        return std::ranges::count_if(v, [](float s) { return std::fabs(s) >= 0.999f; });
+    };
+    CHECK(at_top(cut) > 1000);
+    CHECK(at_top(kept) == 0);
+}

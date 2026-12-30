@@ -469,6 +469,7 @@ public:
     const vfs::GameFileSystem* files() const { return files_; }
     SoundId start_sound(Sound sound);
     void set_sound_volume(SoundId id, float volume);
+    void set_sound_partner(SoundId id, std::optional<Sound::Partner> partner);
     void stop_sound(SoundId id);
     bool sound_playing(SoundId id) const { return sounds_.contains(id); }
     const std::map<SoundId, Sound>& sounds() const { return sounds_; }

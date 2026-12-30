@@ -51,6 +51,13 @@ struct Settings {
     // OpenBL's: rain heard from where it lands and thunder after the flashes
     // (SoundPlayer::set_storm_sounds; saved as snd_storm_sounds).
     bool storm_sounds = true;
+    // OpenBL's: a loud mix turned down round its peaks, not cut off, and a
+    // fight's music nearer the calm music's level (audio::Mixer::set_limiter,
+    // SoundPlayer::set_balanced_music; saved as snd_balanced_mix).
+    bool balanced_mix = true;
+    // OpenBL's: music and backgrounds the maps name and the game never
+    // shipped (sim::sound_stand_in; saved as snd_restored_sounds).
+    bool restored_sounds = true;
     // Video.
     int resolution = 0; // Into the menu's list of screen sizes (not saved: screen_width and screen_height are).
     bool bump_mapping = true;

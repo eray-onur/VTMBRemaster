@@ -44,9 +44,30 @@ struct Sound {
     bool loop = false;   // Loops all of it (files that mark a loop loop anyway).
     bool dry = false;      // No room effects.
     bool no_pause = false; // Goes on while the game is paused (music).
+    // A scheme's combat or alert track: the calm one it takes over from (its
+    // file and the scheme's volume for it) and its own full volume, for
+    // OpenBL's Balanced Mix to set them against each other.
+    struct Partner {
+        std::string path;
+        float volume = 0;
+        float own_volume = 0;
+        bool operator==(const Partner&) const = default;
+    };
+    std::optional<Partner> partner;
     double start = 0;      // The world's clock when it started.
     std::optional<double> end; // When a sound played once is over (from its file's length).
 };
+
+// OpenBL's: what is heard for a looping file the maps name and the game never
+// shipped (docs/AUDIO.md#restored-sounds): the same recording under another
+// name, or for two music tracks the nearest that shipped, at `gain`. Null for
+// any other file. Only for a file that is not there: a mod may bring it.
+struct StandIn {
+    std::string_view lost;
+    std::string_view file;
+    float gain = 1.0f;
+};
+const StandIn* sound_stand_in(std::string_view path);
 
 // A game sound (Source's sound scripts: the files scripts/game_sounds_manifest.txt
 // precaches, scripts/game_sounds_surfaceproperties.txt in Bloodlines): a

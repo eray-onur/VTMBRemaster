@@ -17941,11 +17941,14 @@ int run(const Options& given, Display& kept, Run& state) {
             mixer.set_ducking(settings.dialogue_ducking);          // OpenBL's: ducking under conversations.
             mixer.set_3d(settings.sound_3d);                       // OpenBL's: surround, rear cue.
             mixer.set_headphones(settings.headphones);             // OpenBL's: two ears.
+            mixer.set_limiter(settings.balanced_mix);              // OpenBL's: loud peaks turned down.
             if (world_sounds) {
                 world_sounds->set_room_reverb(settings.room_reverb); // OpenBL's, these three.
                 world_sounds->set_distance_effects(settings.distance_effects);
                 world_sounds->set_even_voices(settings.even_voices);
                 world_sounds->set_storm_sounds(settings.storm_sounds);
+                world_sounds->set_balanced_music(settings.balanced_mix);
+                world_sounds->set_restored_sounds(settings.restored_sounds);
             }
             if (dialogue_box) {
                 dialogue_box->show_npc_line = options.dialogue_npc_lines || settings.subtitles;

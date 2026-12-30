@@ -152,7 +152,9 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
                 check(420, 128, "", "Distance Effects", s.distance_effects),             // OpenBL's.
                 check(420, 160, "", "Even Voice Levels", s.even_voices),                 // OpenBL's.
                 check(420, 184, "", "Headphones", s.headphones),                         // OpenBL's.
-                check(420, 208, "", "Storm Sounds", s.storm_sounds)};                    // OpenBL's.
+                check(420, 208, "", "Storm Sounds", s.storm_sounds),                     // OpenBL's.
+                check(40, 232, "", "Balanced Mix", s.balanced_mix),                      // OpenBL's.
+                check(420, 232, "", "Restored Sounds", s.restored_sounds)};              // OpenBL's.
     case Tab::Video: {
         // OpenBL's: the whole screen or a window (ticked: not windowed),
         // vertical sync and the field of view, under Bump Mapping;

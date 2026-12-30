@@ -227,6 +227,10 @@ TEST_CASE("Sound schemes: tracks fade, the same file carries on, the mood picks 
     CHECK(schemes.mood() == sim::SoundSchemes::Mood::Combat);
     CHECK(tracks[sim::SoundSchemes::kCombat].volume == doctest::Approx(0.4f));
     CHECK(tracks[sim::SoundSchemes::kMusic].volume == doctest::Approx(0.25f));
+    // It knows the calm track it takes over from.
+    const sim::Sound* fight = sound_of(world, "music/combat.mp3");
+    REQUIRE(fight);
+    CHECK(fight->partner == sim::Sound::Partner{"music/theme.mp3", 0.5f, 0.8f});
     world.advance(14.5);
     CHECK(schemes.mood() == sim::SoundSchemes::Mood::Calm);
     CHECK(tracks[sim::SoundSchemes::kMusic].volume == doctest::Approx(0.5f));
@@ -1032,4 +1036,54 @@ TEST_CASE("Footsteps integration: a jump steps off half loud; landing steps by h
     REQUIRE(steps.size() == 1);
     CHECK(steps[0].volume == doctest::Approx(0.85f));
     CHECK(player.character()->current("Health") == health);
+}
+
+TEST_CASE("Restored sounds integration: every lost file has a stand-in that shipped, and a mod's own file comes first") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    for (const char* lost :
+         {"Area\\Santa_Monica\\Clinic\\clinic main bg4.wav", "Environmental/Fire/Fire_Roaring2.wav",
+          "Environmental/Weather/Wind_Misc2_Loop.wav", "music/Creepy_Ambience.mp3", "music/creepy_ambience.wav",
+          "sound\\Environmental\\Interior\\Room_Small.wav", "music/Santa_Monica/Santa_Monica_Theme.mp3",
+          "Music\\Stems\\Vampire Extra Music Stem6.mp3"}) {
+        CAPTURE(lost);
+        const sim::StandIn* in = sim::sound_stand_in(lost);
+        REQUIRE(in);
+        CHECK_FALSE(fs.exists("sound/" + formats::normalize_game_path(lost)));
+        CHECK(fs.exists("sound/" + std::string(in->file)));
+        CHECK_FALSE(sim::sound_stand_in(in->file));
+    }
+    CHECK_FALSE(sim::sound_stand_in("music/crypts.mp3"));
+    // One heard as another plays on until it is stopped, whatever it is.
+    const formats::BspFile bsp = map_from(R"({ "classname" "worldspawn" })");
+    sim::World world(bsp);
+    world.set_files(&fs);
+    world.start();
+    sim::Sound fire;
+    fire.path = "Environmental/Fire/Fire_Roaring2.wav";
+    const sim::SoundId id = world.start_sound(fire);
+    sim::Sound none;
+    none.path = "environmental/machines/refrigerator_hum.wav";
+    const sim::SoundId gone = world.start_sound(none);
+    world.advance(1.0);
+    CHECK(world.sounds().contains(id));
+    CHECK_FALSE(world.sounds().contains(gone));
+}
+
+TEST_CASE("Balanced mix: a fight's track is brought down to 4 LU over the calm one, by 4 dB at most") {
+    using game::fight_track_cut;
+    // Nearer than that: as it is.
+    CHECK(fight_track_cut(-20.5f, 0.5f, -18.1f, 0.5f) == 0.0f);
+    CHECK(fight_track_cut(-15.0f, 0.8f, -14.0f, 0.4f) == 0.0f);
+    // Mission Impossible: 7 over, 3 off.
+    CHECK(fight_track_cut(-15.4f, 0.4f, -8.4f, 0.4f) == doctest::Approx(-3.0f));
+    // The schemes' volumes count.
+    CHECK(fight_track_cut(-15.0f, 0.5f, -14.0f, 0.8f) == doctest::Approx(-1.082f).epsilon(0.01));
+    // Never more than 4 off, and nothing against silence.
+    CHECK(fight_track_cut(-40.0f, 0.5f, -10.0f, 0.5f) == -4.0f);
+    CHECK(fight_track_cut(-20.0f, 0.0f, -10.0f, 0.5f) == 0.0f);
 }

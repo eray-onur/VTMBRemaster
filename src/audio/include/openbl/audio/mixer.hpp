@@ -7,6 +7,7 @@
 
 #include "openbl/audio/binaural.hpp"
 #include "openbl/audio/dsp.hpp"
+#include "openbl/audio/limiter.hpp"
 #include "openbl/audio/reverb.hpp"
 #include "openbl/formats/wav.hpp"
 
@@ -167,6 +168,10 @@ public:
     // sounds are heard as two ears hear them, on two channels, and
     // dsp_spatial, whose delays a side would undo that, does not run.
     void set_headphones(bool on) { headphones_.store(on); }
+    // OpenBL's: half of the options' Balanced Mix (docs/AUDIO.md#balanced-mix):
+    // a mix over full scale is turned down round its peaks (audio::Limiter),
+    // not cut off, 3 ms late. Off: cut off, as in the original.
+    void set_limiter(bool on) { limiter_on_.store(on); }
     // Mixes the next `frames` stereo pairs, -1..1 (for a mixer without a
     // device).
     void render(float* out, int frames);
@@ -235,6 +240,9 @@ private:
     std::atomic<bool> ducking_{true};
     std::atomic<bool> sound_3d_{true};
     std::atomic<bool> headphones_{false};
+    std::atomic<bool> limiter_on_{false};
+    Limiter limiter_;         // The audio thread's.
+    bool limiting_ = false;   // It ran for the last buffer.
     std::atomic<bool> recording_{false};
     std::vector<float> recorded_; // Under mutex_.
     RoomAcoustics room_acoustics_; // Under mutex_.
