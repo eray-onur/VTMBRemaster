@@ -66,6 +66,7 @@
 #include "openbl/game/npc_owner.hpp"
 #include "openbl/game/npc_places.hpp"
 #include "openbl/game/followers.hpp"
+#include "openbl/game/furniture_cover.hpp"
 #include "openbl/game/ghoul_crouchers.hpp"
 #include "openbl/game/dogs.hpp"
 #include "openbl/game/gargoyle.hpp"
@@ -3528,12 +3529,17 @@ public:
         // before the camera's place is worked out, 0x100ff27d). OpenBL
         // brings the turn in with the view's blend, so that it does not jump
         // as first person is left or reached.
-        third_person_.set_arm(std::max(view_cvars_.cam_idealdist, 1.0f),
+        // Behind something low it stands lower and further back, whether they
+        // are down or up: one low down would be under the picture.
+        const bool over_cover = wall_cover_.active() && wall_cover_.over();
+        const float down = over_cover ? kOverCameraDown : 0.0f, settle = kOverCameraSpeed * dt;
+        cover_camera_ += std::clamp(down - cover_camera_, -settle, settle);
+        third_person_.set_arm(std::max(view_cvars_.cam_idealdist, 1.0f) * (over_cover ? kOverCameraArm : 1.0f),
                               std::clamp(view_cvars_.cam_targetangle, 0.0f, 89.0f));
         // In cover the camera looks past the wall's end, and stays there as
         // the player leans out and in: what is aimed at does not move.
-        const bool in_cover = wall_cover_.active();
-        third_person_.set_shoulder(shoulder_wanted(player) || in_cover,
+        const bool in_cover = wall_cover_.active() && !wall_cover_.over();
+        third_person_.set_shoulder(shoulder_wanted(player) || in_cover || wall_cover_.over(),
                                    in_cover ? wall_cover_.left() : options_ && options_->shoulder_left);
         third_person_.set_shoulder_side(in_cover ? std::optional(game::WallCover::kCameraSide) : std::nullopt);
         const formats::Vec3& lean = player.lean();
@@ -3545,7 +3551,8 @@ public:
         const float look_pitch = shot_player_angles_ ? shot_player_angles_->x : camera.pitch;
         const float look_yaw = shot_player_angles_ ? shot_player_angles_->y : camera.yaw;
         const game::CameraView view = third_person_.update(
-            {eye[0] - lean[0] - cover_step_[0], eye[1] - lean[1] - cover_step_[1], eye[2] - lean[2]}, look_pitch,
+            {eye[0] - lean[0] - cover_step_[0], eye[1] - lean[1] - cover_step_[1], eye[2] - lean[2] - cover_camera_},
+            look_pitch,
             look_yaw + view_cvars_.cam_yaw * third_person_.transition(),
             camera_mode_.third_person(), dt,
             [&](const formats::Vec3& from, const formats::Vec3& to, float r) {
@@ -13078,10 +13085,27 @@ private:
         if (command_pressed(input, "takecover") && was) {
             wall_cover_.leave();
         } else if (command_pressed(input, "takecover") && may && player.on_ground()) {
-            if (wall_cover_.take(player.feet(), camera.yaw, trace) && !moves_in_cover()) {
+            // The nearer of a wall's end and something loose to crouch behind
+            // (docs/scripting/loose_things.md#furniture-as-cover).
+            const formats::Vec3 feet = player.feet();
+            const auto far = [&](const formats::Vec3& to) { return std::hypot(to[0] - feet[0], to[1] - feet[1]); };
+            const auto wall = game::find_wall_cover(feet, camera.yaw, trace);
+            behind_ = game::find_furniture_cover(*simulation_, player.id(), feet, camera.yaw, game::WallCover::kReach);
+            if (behind_ && (!wall || far(behind_->feet) < far(wall->feet))) {
+                game::CoverSpot spot;
+                spot.feet = behind_->feet;
+                spot.yaw = behind_->yaw;
+                spot.over = true;
+                spot.low = behind_->low();
+                wall_cover_.take(spot, feet, camera.yaw);
+            } else if (wall) {
+                wall_cover_.take(*wall, feet, camera.yaw);
+            }
+            if (wall_cover_.active() && !moves_in_cover()) {
                 wall_cover_.leave(); // (A body or a weapon without the moves.)
             }
-            std::cout << "cover: " << (wall_cover_.active() ? wall_cover_.left() ? "leaning left" : "leaning right" : "none here")
+            std::cout << "cover: " << (wall_cover_.over() ? wall_cover_.spot().low ? "low behind furniture" : "behind furniture"
+                                       : wall_cover_.active() ? wall_cover_.left() ? "leaning left" : "leaning right" : "none here")
                       << '\n';
             cover_shot_ = false;
             cover_shown_ = game::WallCover::Step::Going;
@@ -13105,6 +13129,7 @@ private:
                 controls.out = (held_attack || cover_shot_) && !reloading_ &&
                                next_shot_ - fight_clock_ < game::WallCover::kOutSeconds + game::WallCover::kLinger;
                 controls.seconds = dt * (c ? sim::celerity_rate(*c) : 1.0f);
+                controls.gone = wall_cover_.over() && (!behind_ || !game::furniture_holds(*simulation_, *behind_));
                 wall_cover_.update(controls, trace);
             }
         }
@@ -13136,14 +13161,16 @@ private:
     }
     // The body's moves in cover with the gun in hand.
     const game::CoverMoves& moves_in_cover() {
-        const std::string key = readied_gun_ + (wall_cover_.left() ? "<" : ">") + moves_model();
+        const bool over = wall_cover_.over(), low = wall_cover_.spot().low;
+        const std::string key = readied_gun_ + (over ? low ? "_" : "-" : wall_cover_.left() ? "<" : ">") + moves_model();
         if (key != cover_moves_for_) {
             cover_moves_for_ = key;
             if (body_activities_model_ != moves_model()) {
                 body_activities_ = game::model_activities(gfs_, moves_model());
                 body_activities_model_ = moves_model();
             }
-            cover_moves_ = game::cover_moves(weapon_kind(readied_gun_), wall_cover_.left(), player_female_, body_activities_);
+            cover_moves_ = over ? game::over_cover_moves(weapon_kind(readied_gun_), low, body_activities_)
+                                : game::cover_moves(weapon_kind(readied_gun_), wall_cover_.left(), player_female_, body_activities_);
         }
         return cover_moves_;
     }
@@ -13943,6 +13970,7 @@ private:
     // the body's moves there, for which gun, side and body; what it plays;
     // and its facing on the way back to the view's.
     game::WallCover wall_cover_;
+    std::optional<game::FurnitureSpot> behind_; // What the player crouches behind, if that is their cover.
     bool cover_shot_ = false;
     game::CoverMoves cover_moves_;
     std::string cover_moves_for_;
@@ -13951,6 +13979,8 @@ private:
     std::uint32_t cover_restart_ = 0;
     std::optional<float> cover_yaw_;
     formats::Vec3 cover_step_{}; // How far the feet have stepped out (the camera stays).
+    float cover_camera_ = 0.0f;  // How far the camera is down behind something low.
+    static constexpr float kOverCameraDown = 16.0f, kOverCameraArm = 1.4f, kOverCameraSpeed = 60.0f;
     sim::MeleeWeapon gun_weapon_;
     float gun_rate_ = 0.5f, next_shot_ = 0;
     // Its fire mode (0 Primary, 1 PrimaryMode2), that mode's activation,

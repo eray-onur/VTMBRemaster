@@ -6,11 +6,11 @@
 
 ## What the player does
 
-- **Q** (`takecover`; the Keyboard page's Take Cover at a Wall (Guns)) takes cover at the nearest fitting wall end within 72 units. The character runs there, faces the wall and raises the gun. Where nothing fits, nothing happens. It is never taken by itself.
+- **Q** (`takecover`; the Keyboard page's Take Cover (Guns)) takes cover at the nearest fitting wall end within 72 units. The character runs there, faces the wall and raises the gun. Where nothing fits, nothing happens. It is never taken by itself.
 - **The attack** leans out, fires once out (a quarter of a second), and stays out while it is held and half a second after. Let go, the character steps back in. A weapon whose next shot is long in coming, as the throwing star's four seconds, is waited for behind the wall.
 - **Reloading** is done behind the wall.
 - **Leaving:** Q again, walking away from the wall or out past its end, jumping, sneaking, a melee weapon or none, first person, a scope, a throw or a talk. So does a shot at what is behind the player. Walking along the wall goes to its other end if that is as near (a pillar).
-- **The option:** the Gameplay page's Take Cover at Walls with Guns (`cl_tp_cover`, on by default). A `config.cfg` from before gets Q for it if Q and the command are free, once.
+- **The option:** the Gameplay page's Take Cover with Guns (`cl_tp_cover`, on by default). A `config.cfg` from before gets Q for it if Q and the command are free, once.
 
 ## What fits
 
@@ -22,7 +22,16 @@
 
 Of several it takes the nearest whose end lies towards what the player looks at. Checked against the corners the original's makers marked for their gunmen (`info_node_cover_corner`, each tried from both sides), it finds a place at 176 of 210 in `la_museum_1`, 129 of 140 in `sm_warehouse_1`, 63 of 78 in `la_hub_1` and 144 of 158 in `la_ventruetower_1b`.
 
-Not covered: low walls and crates (one must crouch behind those), and doors that move.
+Not covered: low walls and what the map holds in place (one must crouch behind those), and doors that move. Loose crates are, below.
+
+<a id="behind-a-crate"></a>
+## Behind a crate
+
+Q takes a loose heavy thing 30 to 50 units tall as well ([loose_things.md](loose_things.md#furniture-as-cover) has what counts), if it is nearer than a wall's end, lies within 72 units towards what the player looks at, and the way behind it is clear. The character crouches behind it; the attack rises and fires over it, and letting go goes down again. Walking back or aside leaves it, and so does its being moved or broken. It needs no sneaking and gives none.
+
+- **The moves** are the gunmen's own at low cover: `ACT_CRUNCH_*` low down, `ACT_MIDCRUNCH_*` from 46 units up, `ACT_MIDCROUCH_*` and `ACT_RANGE_ATTACK_MIDCROUCHED_*` to aim and fire (`over_cover_moves`).
+- **The eyes** and the point NPCs aim at go down with the body, 42 units low down and 24 half crouched, so those who hunt the player lose sight of them.
+- **The camera** stands over the shoulder, 16 units lower and 1.4 times as far back: the character would be below the picture.
 
 ## The body
 

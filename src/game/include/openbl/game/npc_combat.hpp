@@ -18,6 +18,7 @@
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_walk.hpp"
+#include "openbl/game/furniture_cover.hpp"
 #include "openbl/sim/cover_hint.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/player.hpp"
@@ -47,6 +48,9 @@ struct Foe {
     bool player = true;
     formats::Vec3 at{}, eyes{}, lo{}, hi{};
     formats::Vec3 lean{}; // The player leaning out (sim::Player::lean): where shots are aimed, over the feet.
+    // Their middle, which shots are aimed at; low down with the player
+    // ducked behind furniture (a lean down of more than 18).
+    float middle() const { return 40.0f + std::min(lean[2] + 18.0f, 0.0f); }
     sim::EntityId id() const { return who; }
     const formats::Vec3& feet() const { return at; }
     const formats::Vec3& eye() const { return eyes; }
@@ -849,6 +853,8 @@ private:
         struct Cover {
             sim::EntityId hint = sim::kNoEntity;
             formats::Vec3 spot{};   // Where it stands there.
+            // OpenBL's: behind loose furniture instead, `hint` the prop.
+            std::optional<FurnitureSpot> furniture;
             NpcWalk walk;           // Its way there,
             float give_up = 0;      // and when it gives that up.
             bool arrived = false;   // AT_COVER_HINT.
@@ -999,6 +1005,11 @@ private:
     void leave_cover(sim::World& world, sim::EntityId id, Fighter& f, float lock, float time);
     // The hint's place on the floor (worked out once).
     const formats::Vec3& hint_floor(const sim::World& world, sim::EntityId id, const sim::CoverHint& hint);
+    // OpenBL's: the nearest loose furniture that would hide it from its enemy
+    // at `enemy`, their eyes at `eye` (docs/scripting/loose_things.md#furniture-as-cover).
+    std::optional<FurnitureSpot> find_furniture(const sim::World& world, sim::EntityId id, const Fighter& f,
+                                                const sim::Entity& e, const formats::Vec3& enemy,
+                                                const formats::Vec3& eye, float time) const;
     // What else its swing strikes: the physics bodies and the breakables in
     // the box its points sweep (MeleeSwingStep, 0x10343020, which
     // UpdateCharacter runs for every character: UTIL_EntitiesInBox, mask

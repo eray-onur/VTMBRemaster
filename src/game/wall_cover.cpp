@@ -229,22 +229,67 @@ CoverMoves cover_moves(std::string_view item, bool left, bool female, const Acti
     return m.hidden.empty() ? CoverMoves{} : m;
 }
 
+CoverMoves over_cover_moves(std::string_view item, bool low, const ActivitySet& have) {
+    std::vector<std::string> sets = player_weapon_tables(item);
+    if (sets.empty()) {
+        return {};
+    }
+    const bool long_gun = std::any_of(sets.begin(), sets.end(), [](const std::string& t) {
+        return same(t, "TWOHANDED") || same(t, "SUBMACHINEGUN") || same(t, "FLAMETHROWER") || same(t, "STEYR") ||
+               same(t, "CROSSBOW");
+    });
+    for (const char* other : long_gun ? std::array{"TWOHANDED", "STEYR"} : std::array{"PISTOL", "STEYR"}) {
+        sets.emplace_back(other);
+    }
+    // The first set with every one of `names`.
+    const auto with = [&](std::initializer_list<const char*> names) {
+        for (const std::string& t : sets) {
+            if (std::all_of(names.begin(), names.end(), [&](const char* n) { return have.contains(n + t); })) {
+                return t;
+            }
+        }
+        return std::string();
+    };
+    const std::string down = low ? "ACT_CRUNCH_" : "ACT_MIDCRUNCH_";
+    const std::string idle = down + "IDLE_", into = down + "INTO_", outof = down + "OUTOF_";
+    const std::string hides = with({idle.c_str(), into.c_str(), outof.c_str()});
+    const std::string aims = with({"ACT_MIDCROUCH_", "ACT_RANGE_ATTACK_MIDCROUCHED_"});
+    if (hides.empty() || aims.empty()) {
+        return {};
+    }
+    CoverMoves m;
+    m.hidden = idle + hides;
+    m.out = outof + hides;
+    m.in = into + hides;
+    m.aim = "ACT_MIDCROUCH_" + aims;
+    m.attack = "ACT_RANGE_ATTACK_MIDCROUCHED_" + aims;
+    return m;
+}
+
 bool WallCover::take(const Vec3& feet, float yaw, const CoverTrace& trace) {
     const auto spot = find_wall_cover(feet, yaw, trace);
     if (!spot) {
         return false;
     }
+    take(*spot, feet, yaw);
+    return true;
+}
+
+void WallCover::take(const CoverSpot& spot, const Vec3& feet, float yaw) {
     leave();
-    spot_ = *spot;
+    spot_ = spot;
     step_ = Step::Going;
     body_yaw_ = yaw;
     last_ = feet;
-    return true;
 }
 
 void WallCover::leave() { *this = WallCover{}; }
 
 Vec3 WallCover::lean() const {
+    if (step_ != Step::None && spot_.over) {
+        const float d = eased(ducked_);
+        return {0, 0, -(spot_.low ? kDownLow : kDownHalf) * d - (step_ == Step::Out ? kDownOut * (1.0f - d) : 0.0f)};
+    }
     if (step_ == Step::None || share_ <= 0.0f) {
         return {};
     }
@@ -254,7 +299,7 @@ Vec3 WallCover::lean() const {
 }
 
 Vec3 WallCover::stepped() const {
-    if (step_ == Step::None) {
+    if (step_ == Step::None || spot_.over) {
         return {};
     }
     const Vec3 s = aside(facing(spot_.yaw), spot_.left);
@@ -285,6 +330,9 @@ bool WallCover::update(const Controls& c, const CoverTrace& trace) {
         if (away > 0.5f || past > 0.7f) {
             return over();
         }
+        if (spot_.over && past < -0.7f) {
+            return over();
+        }
         if (past < -0.7f) {
             const bool was = spot_.left;
             const auto other = find_wall_cover(c.feet, spot_.yaw, trace, !was);
@@ -300,13 +348,13 @@ bool WallCover::update(const Controls& c, const CoverTrace& trace) {
         }
     }
     const float outward = cover_outward(spot_, c.yaw);
-    if (c.out && (outward > kFarthestOut || outward < kFarthestIn)) {
+    if (c.out && (spot_.over ? std::abs(outward) > kFarthestOver : outward > kFarthestOut || outward < kFarthestIn)) {
         return over(); // At what is behind them: a shot as ever.
     }
     check_ += c.seconds;
     if (check_ >= 0.2f) {
         check_ = 0.0f;
-        if (!wall_cover_holds(spot_, trace)) {
+        if (spot_.over ? c.gone : !wall_cover_holds(spot_, trace)) {
             return over();
         }
     }
@@ -343,11 +391,14 @@ bool WallCover::update(const Controls& c, const CoverTrace& trace) {
     share_ = step_ == Step::Out ? std::min(share_ + c.seconds / kOutSeconds, 1.0f)
                                 : std::max(share_ - c.seconds / kInSeconds, 0.0f);
 
+    const float duck = c.seconds / (step_ == Step::Out ? kOutSeconds : kInSeconds);
+    ducked_ = step_ == Step::Hidden ? std::min(ducked_ + duck, 1.0f) : std::max(ducked_ - duck, 0.0f);
+
     // Facing the wall, and out, somewhat towards what is aimed at: the moves
     // lean to the body's side, so not all the way.
     float want = spot_.yaw;
     if (step_ == Step::Out) {
-        const float by = std::clamp(outward, -20.0f, 40.0f);
+        const float by = spot_.over ? std::clamp(outward, -60.0f, 60.0f) : std::clamp(outward, -20.0f, 40.0f);
         want += spot_.left ? by : -by;
     }
     body_yaw_ += std::clamp(turn(body_yaw_, want), -kTurn * c.seconds, kTurn * c.seconds);

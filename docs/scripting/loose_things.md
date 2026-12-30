@@ -61,8 +61,25 @@ In a fight (someone fights the player, or did in the last 5 seconds) a carried t
 - **What it does:** half of what one thrown so would, nothing under 90 units/s, and a stagger at most. Each is hurt by a shoved thing once in 5 seconds. The player's shoves hurt only those who hate them: bumping a crate into a bystander is no attack.
 - **What NPCs kick at the player** ([melee.md](melee.md#kicking-props)) follows the same rule from 10 to 85 kg. The guard halves it.
 
+<a id="furniture-as-cover"></a>
+## Furniture as cover
+
+A heavy thing that lies loose hides who crouches behind it, and can be pushed where it is wanted. It has a switch of its own, `game::kFurnitureCover` in `src/game/include/openbl/game/furniture_cover.hpp`, which needs `sim::kLooseThings` too.
+
+- **What counts:** a loose thing of 40 kg or more, lying still, at least 32 units wide seen from the enemy and 30 to 50 tall over the floor behind it: any taller, nobody shoots over it. There must be floor and room for the one behind it. Under 46 units tall they crouch low down behind it, from 46 up half crouched.
+- **Gunmen.** The map's own cover hints come first ([melee.md](melee.md#taking-cover)). With none to use, a gunman takes the nearest such thing within 400 units, on his side of the enemy and 256 units or more from them, that hides him and that he can shoot over; one that holds his post stays there. He goes round its corners, not through it, crouches, and rises to fire over it as at a low hint. One gunman to a thing. He leaves it when it has moved 6 units, is broken or carried off, hides him no longer, or the enemy is within 128 units.
+- **The player.** Q with a gun in third person takes the nearer of a wall's end and such a thing within 72 units: [wall_cover.md](wall_cover.md#behind-a-crate).
+- **What is shot at it** meets it as ever: a crate the map made to break is short-lived cover (`sp_tutorial_1`'s and `sm_warehouse_1`'s have 10 health).
+- **Pushing it** is unchanged ([physics.md](physics.md#pushing)).
+
+**How many there are.** The 101 vanilla maps have about 75, most in a few places: 38 boxes in `ch_fishmarket_1`, 11 crates and the junked cars in `sm_junkyard_1`, 6 crates in each of `sm_warehouse_1` and `sp_soc_4`, 4 in `sm_medical_1`, 3 in `sp_tutorial_1`. A limit of 15 kg would add three.
+
+*Seen in runs of the game* (`sp_tutorial_1`): a thug going behind a crate, crouching and firing over it, with the map's hints switched off; the player hidden behind one, rising, hitting him, and leaving. *Not seen:* things of 46 to 50 units, and any other map. Not playtested.
+
 ## In the code
 
 `PhysicsProps::hurl` marks a thrown or shoved body; as it meets someone (`impact_damage`) it is in `take_hits`, and about to, in `take_incoming`. The program's `resolve_prop_hit` and `resolve_incoming` do the rest. The original's impact damage, for those few things that do any, is left out for a pair the rule covers and kept where the rule does nothing. Shields: `shield`, `wear_shield`, `knock_away`, `hold`; `shot_line` in `src/game/npc_combat.cpp`; `World::radius_damage`. *Not covered:* what is shot by those who are no common gunmen (the second Tzimisce creation, Ming Xiao) stops at whatever is held, as before, and does not wear it.
 
-Tests: `tests/test_loose_things.cpp`.
+Furniture: `is_furniture`, `behind_furniture`, `way_behind`, `find_furniture_cover` (`src/game/furniture_cover.cpp`), `NpcCombat::find_furniture`.
+
+Tests: `tests/test_loose_things.cpp`, `tests/test_furniture_cover.cpp`.

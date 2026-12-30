@@ -897,7 +897,7 @@ bool NpcCombat::friend_on_line(sim::World& world, sim::EntityId id, const sim::E
     const formats::Vec3 muzzle{at[0], at[1], at[2] + 56.0f};
     const sim::EntityId aimed = foe.player ? sim::kNoEntity : foe.id();
     const sim::Player* p = world.player();
-    for (const formats::Vec3& to : {formats::Vec3{feet[0] + foe.lean[0], feet[1] + foe.lean[1], feet[2] + 40.0f}, foe.eye()}) {
+    for (const formats::Vec3& to : {formats::Vec3{feet[0] + foe.lean[0], feet[1] + foe.lean[1], feet[2] + foe.middle()}, foe.eye()}) {
         formats::Vec3 dir{to[0] - muzzle[0], to[1] - muzzle[1], to[2] - muzzle[2]};
         const float reach = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
         if (reach < 1.0f) {
@@ -958,7 +958,7 @@ void NpcCombat::look_along_line(sim::World& world, sim::EntityId id, Fighter& f,
     // His shots stopped by what the player holds up: after a while he goes
     // round it (OpenBL's).
     const formats::Vec3 from{e.position()[0], e.position()[1], e.position()[2] + 56.0f};
-    const formats::Vec3 to{foe.feet()[0] + foe.lean[0], foe.feet()[1] + foe.lean[1], foe.feet()[2] + 40.0f};
+    const formats::Vec3 to{foe.feet()[0] + foe.lean[0], foe.feet()[1] + foe.lean[1], foe.feet()[2] + foe.middle()};
     if (can && foe.player && shot_line(world, from, to, id).shield) {
         if (l.shield_since < 0) {
             l.shield_since = time;
@@ -2578,7 +2578,7 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, si
                       std::vector<NpcBlow>& blows, const formats::Vec3* aim_at) {
     const formats::Vec3 at = e.position(), target = foe.feet();
     const sim::EntityId victim = foe.player ? sim::kNoEntity : foe.id();
-    const formats::Vec3 chest = aim_at ? *aim_at : formats::Vec3{target[0] + foe.lean[0], target[1] + foe.lean[1], target[2] + 40.0f};
+    const formats::Vec3 chest = aim_at ? *aim_at : formats::Vec3{target[0] + foe.lean[0], target[1] + foe.lean[1], target[2] + foe.middle()};
     const float distance = std::hypot(chest[0] - at[0], chest[1] - at[1]);
     actions.play(world, id, activities, time, std::nullopt, false);
     sim::play_item_sound(world, e.value("additionalequipment"), "attack_npc", id);

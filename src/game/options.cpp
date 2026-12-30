@@ -373,7 +373,7 @@ KeyTable KeyTable::load(const vfs::GameFileSystem& files) {
     const auto swap = t.actions.insert(camera == t.actions.end() ? camera : camera + 1,
                                        {"swapshoulder", "Swap Shoulder (Guns)"});
     if (kWallCover) {
-        t.actions.insert(swap + 1, {"takecover", "Take Cover at a Wall (Guns)"});
+        t.actions.insert(swap + 1, {"takecover", "Take Cover (Guns)"});
     }
     for (const auto& w : lines_of(files, "scripts/kb_keys.lst")) {
         if (w.size() >= 2) {

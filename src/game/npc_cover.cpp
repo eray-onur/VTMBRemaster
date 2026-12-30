@@ -11,7 +11,10 @@
 #include "openbl/sim/collision.hpp"
 #include "openbl/sim/interesting_place.hpp"
 #include "openbl/sim/npc.hpp"
+#include "openbl/sim/physics.hpp"
+#include "openbl/sim/player.hpp"
 #include "openbl/sim/sound.hpp"
+#include "openbl/sim/world.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -78,6 +81,15 @@ CoverActivities cover_activities(sim::CoverHint::Kind kind, bool lean_left) {
     }
     return {"ACT_LEAN_RIGHT_OUTOF", "ACT_CORNER_COVER_IDLE", "ACT_LEAN_RIGHT_INTO", "ACT_LEAN_RIGHT_IDLE",
             "ACT_RANGE_ATTACK_LEANING_RIGHT", "ACT_RELOAD_FAST"};
+}
+
+// Behind furniture (OpenBL's): hidden as low as it is, and up to the half
+// crouched aim, which looks over all of it.
+CoverActivities furniture_activities(bool low) {
+    CoverActivities a = cover_activities(low ? sim::CoverHint::Kind::Low : sim::CoverHint::Kind::Med, false);
+    a.aim = "ACT_MIDCROUCH";
+    a.attack = "ACT_RANGE_ATTACK_MIDCROUCHED";
+    return a;
 }
 
 // `names` then `fallback` (the standing ones, when the model has none of the cover's).
@@ -441,6 +453,58 @@ sim::EntityId NpcCombat::find_cover(sim::World& world, sim::EntityId id, const F
     return best;
 }
 
+std::optional<FurnitureSpot> NpcCombat::find_furniture(const sim::World& world, sim::EntityId id, const Fighter& f,
+                                                       const sim::Entity& e, const formats::Vec3& enemy,
+                                                       const formats::Vec3& eye, float time) const {
+    const formats::Vec3 at = e.position();
+    std::optional<FurnitureSpot> best;
+    float best_distance = kFurnitureReach;
+    if (!kFurnitureCover) {
+        return best;
+    }
+    for (const sim::EntityId prop : world.physics().heavy(kFurnitureMass)) {
+        const formats::Vec3 x = world.physics().body(prop)->x;
+        const float distance = std::hypot(x[0] - at[0], x[1] - at[1]);
+        if (distance >= best_distance || std::abs(x[2] - at[2]) > 64.0f + sim::kNpcHullMaxs[2]) {
+            continue;
+        }
+        const float far = std::hypot(enemy[0] - x[0], enemy[1] - x[1]);
+        if (far < kFurnitureNear || (f.range > 0 && far > f.range)) {
+            continue;
+        }
+        // On its side of the enemy, as a hint must be.
+        const float to_npc = std::max(std::hypot(at[0] - enemy[0], at[1] - enemy[1]), 1.0f);
+        if (((x[0] - enemy[0]) * (at[0] - enemy[0]) + (x[1] - enemy[1]) * (at[1] - enemy[1])) / (far * to_npc) < 0.2f) {
+            continue;
+        }
+        // One there at a time, and not one given up a while ago.
+        if (const auto free = hint_free_at_.find(prop); free != hint_free_at_.end() && time < free->second) {
+            continue;
+        }
+        if (std::any_of(fighters_.begin(), fighters_.end(),
+                        [&](const auto& other) { return other.first != id && other.second.cover.hint == prop; })) {
+            continue;
+        }
+        auto spot = behind_furniture(world, prop, std::atan2(enemy[1] - x[1], enemy[0] - x[0]) * kDegrees,
+                                           sim::kNpcHullMaxs[0], id);
+        if (!spot || std::abs(spot->feet[2] - at[2]) > 64.0f || !furniture_hides(world, *spot, eye, id)) {
+            continue;
+        }
+        // A shot over it, and a way there that does not lead through it.
+        const formats::Vec3 gun{spot->feet[0], spot->feet[1], spot->feet[2] + 56.0f};
+        const sim::Trace shot = world.trace(gun, eye, {0, 0, 0}, {0, 0, 0}, kShotMask, id,
+                                            world.player() ? world.player()->id() : sim::kNoEntity);
+        if (shot.fraction < 1.0f || shot.start_solid) {
+            continue;
+        }
+        if (way_behind(world, *spot, at, sim::kNpcHullMaxs[0])) {
+            best = spot;
+            best_distance = distance;
+        }
+    }
+    return best;
+}
+
 void NpcCombat::leave_cover(sim::World& world, sim::EntityId id, Fighter& f, float lock, float time) {
     if (f.cover.hint != sim::kNoEntity && lock > 0.0f) {
         hint_free_at_[f.cover.hint] = time + lock;
@@ -478,7 +542,9 @@ bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const Foe& p
         const std::uint32_t groups = list.empty() ? 0xffffffffu : sim::place_groups(list);
         const formats::Vec3 eye{aim[0], aim[1], aim[2] + 64.0f};
         const bool valid =
-            hint && (hint->kind() == sim::CoverHint::Kind::KickOver
+            c.furniture ? furniture_holds(world, *c.furniture) && furniture_hides(world, *c.furniture, eye, id) &&
+                              std::hypot(aim[0] - c.spot[0], aim[1] - c.spot[1]) >= kFurnitureClose
+            : hint && (hint->kind() == sim::CoverHint::Kind::KickOver
                          ? c.kicked || kick_hint_valid(world, id, groups, at, *hint, hint_floor(world, id, *hint), aim, eye, true)
                          : cover_hint_valid(world, id, groups, at, f.range, *hint, hint_floor(world, id, *hint), aim, eye,
                                             true, entrenched, false));
@@ -500,7 +566,21 @@ bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const Foe& p
         const sim::EntityId h = find_cover(world, id, f, e, aim, time);
         const auto* hint = dynamic_cast<const sim::CoverHint*>(world.entity(h));
         if (!hint) {
-            return false;
+            // OpenBL's: no hint of the map's; behind loose furniture, if its
+            // model can crouch there.
+            const auto spot = entrenched ? std::nullopt
+                                         : find_furniture(world, id, f, e, aim, {aim[0], aim[1], aim[2] + 64.0f}, time);
+            if (!spot || first_had(world, actions, id, gun_activity(furniture_activities(spot->low()).hidden, f.suffix)).empty()) {
+                return false;
+            }
+            c = {};
+            c.hint = spot->prop;
+            c.furniture = spot;
+            c.spot = spot->feet;
+            c.give_up = time + kCoverGiveUp;
+            c.next_check = time + 0.1f;
+            log_.push_back(name_of(e) + " takes cover behind " + std::string(world.entity(spot->prop)->value("model")));
+            return true;
         }
         c = {};
         c.hint = h;
@@ -517,11 +597,13 @@ bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const Foe& p
                                                                                     : " takes cover"));
     }
     const auto* hint = dynamic_cast<const sim::CoverHint*>(world.entity(c.hint));
-    if (!hint) {
+    if (!hint && !c.furniture) {
         leave_cover(world, id, f, 0.0f, time);
         return false;
     }
-    const CoverActivities acts = cover_activities(hint->kind(), c.lean_left);
+    const bool kick = hint && hint->kind() == sim::CoverHint::Kind::KickOver;
+    const CoverActivities acts =
+        c.furniture ? furniture_activities(c.furniture->low()) : cover_activities(hint->kind(), c.lean_left);
     const auto hidden = [&] {
         const std::string name = first_had(world, actions, id,
                                            then(gun_activity(acts.hidden, f.suffix), {"ACT_IDLE_" + f.suffix, "ACT_IDLE"}));
@@ -543,7 +625,21 @@ bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const Foe& p
     // TASK_GET_PATH_TO_HINTNODE; FORCE_RELAXED_ANIMS: ACT_RUN), snapped onto
     // its spot (TASK_SNAP_TO_HINT), facing the player, hidden.
     if (!c.arrived) {
-        const formats::Vec3& node = hint_floor(world, id, *hint);
+        const formats::Vec3& node = c.furniture ? c.spot : hint_floor(world, id, *hint);
+        if (c.furniture && !c.furniture->round.empty()) {
+            // Round its corners first.
+            const formats::Vec3 corner = c.furniture->round.front();
+            const auto at_corner = npc_walk_to(world, actions, graph(), e, c.walk, corner, "ACT_RUN", kCoverReach, time, dt);
+            if (!at_corner || time >= c.give_up) {
+                leave_cover(world, id, f, kNoWayLock, time);
+                return false;
+            }
+            if (*at_corner) {
+                c.furniture->round.erase(c.furniture->round.begin());
+                c.walk = {};
+            }
+            return true;
+        }
         const auto there = npc_walk_to(world, actions, graph(), e, c.walk, node, "ACT_RUN", kCoverReach, time, dt);
         if (!there || time >= c.give_up || (*there && std::hypot(node[0] - at[0], node[1] - at[1]) > kSnap)) {
             leave_cover(world, id, f, kNoWayLock, time);
@@ -555,7 +651,7 @@ bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const Foe& p
         e.place(world, c.spot, e.yaw());
         c.arrived = true;
         c.step = Cover::Step::Choose;
-        if (hint->kind() != sim::CoverHint::Kind::KickOver) {
+        if (!kick) {
             hidden();
             log_.push_back(name_of(e) + " is in cover");
         }
@@ -566,7 +662,7 @@ bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const Foe& p
     // ACT_KICK_MELEESHARED_ONEHAND, the hint told as it starts (OnNPCKicked:
     // the beach house's table tips over), and the hint let go with 60 s
     // before it is used again (ClearHintNode(60)) once the kick is done.
-    if (hint->kind() == sim::CoverHint::Kind::KickOver) {
+    if (kick) {
         if (!c.kicked) {
             const float off = std::remainder(hint->yaw() - e.yaw(), 360.0f);
             if (std::abs(off) > 2.0f) {
@@ -574,8 +670,8 @@ bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const Foe& p
                 actions.loop(world, id, "ACT_IDLE", time);
                 return true;
             }
-            const std::string kick = first_had(world, actions, id, {"ACT_KICK_MELEESHARED_ONEHAND"});
-            if (kick.empty() || !actions.play(world, id, {kick}, time, std::nullopt, false)) {
+            const std::string kicks = first_had(world, actions, id, {"ACT_KICK_MELEESHARED_ONEHAND"});
+            if (kicks.empty() || !actions.play(world, id, {kicks}, time, std::nullopt, false)) {
                 leave_cover(world, id, f, 60.0f, time); // (No kick of its own: the task fails.)
                 return false;
             }

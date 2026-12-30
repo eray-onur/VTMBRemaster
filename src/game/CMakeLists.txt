@@ -73,6 +73,7 @@ add_library(openbl_game
     wet_footsteps.cpp
     sound_player.cpp
     voice_levels.cpp
+    furniture_cover.cpp
     wall_cover.cpp
     melee_aim.cpp
     melee_weight.cpp

@@ -246,6 +246,18 @@ public:
 
     bool has(EntityId id) const { return bodies_.count(id) != 0; }
     const Body* body(EntityId id) const;
+    // Whether an active constraint holds it.
+    bool held_by_constraint(EntityId body) const;
+    // The bodies of this mass or more.
+    std::vector<EntityId> heavy(float mass) const {
+        std::vector<EntityId> found;
+        for (const auto& [id, b] : bodies_) {
+            if (b.mass >= mass) {
+                found.push_back(id);
+            }
+        }
+        return found;
+    }
     // How many are moving: awake, not frozen, and shown (a hidden prop is
     // not simulated until a script shows it).
     std::size_t awake(const World& world) const;
@@ -394,7 +406,6 @@ private:
         float force = 0, torque = 0; // Corrections this tick, for breaking.
     };
     void solve_constraints(float h);
-    bool held_by_constraint(EntityId body) const;
     void check_constraints();
     // Tethers (OpenBL's): a body hanging from the world through two links or
     // more is kept no further from the world's point than the links above

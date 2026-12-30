@@ -39,6 +39,9 @@ struct CoverSpot {
     float yaw = 0;      // Degrees.
     float off = 0;      // From the feet to the wall.
     bool left = false;  // The wall ends to the left: they lean out that way.
+    // Not a wall's end but something low (furniture_cover.hpp): they crouch
+    // behind it, half or low down, and rise to shoot over it.
+    bool over = false, low = false;
 };
 
 // How far to the outside of the wall's face `yaw` looks, in degrees: 0
@@ -61,6 +64,8 @@ struct CoverMoves {
     explicit operator bool() const { return !aim.empty(); }
 };
 CoverMoves cover_moves(std::string_view item, bool left, bool female, const ActivitySet& have);
+// The same behind something low: crouched, risen half crouched to shoot over it.
+CoverMoves over_cover_moves(std::string_view item, bool low, const ActivitySet& have);
 
 class WallCover {
 public:
@@ -76,10 +81,12 @@ public:
         float forward = 0, side = 0;   // The movement keys, -1 to 1.
         bool out = false;              // The attack held, or a shot waiting.
         float seconds = 0;
+        bool gone = false;             // What they crouch behind has moved, or broken.
     };
 
     // Takes cover at the end of a wall within reach; false if there is none.
     bool take(const formats::Vec3& feet, float yaw, const CoverTrace& trace);
+    void take(const CoverSpot& spot, const formats::Vec3& feet, float yaw);
     void leave();
     // One frame. False once the cover is over: walked out of, the wall gone,
     // the player moved from it, or a shot wanted at what is behind them.
@@ -103,6 +110,7 @@ public:
     formats::Vec3 stepped() const;
     // The camera's side meanwhile: the wall's end's.
     bool left() const { return spot_.left; }
+    bool over() const { return spot_.over; }
 
     static constexpr float kReach = 72.0f;    // How far off a place is looked for.
     static constexpr float kInside = 22.0f;   // From the wall's end to the player's middle.
@@ -117,10 +125,14 @@ public:
     static constexpr float kCameraSide = 46.0f; // The camera's arm begins this far aside: past the wall's end.
     // Looked further than these from the wall, a shot leaves the cover.
     static constexpr float kFarthestOut = 100.0f, kFarthestIn = -50.0f;
+    // Behind something low: how far down the eyes are, half crouched, low
+    // down, and risen to shoot; and how far aside a shot may go.
+    static constexpr float kDownHalf = 24.0f, kDownLow = 42.0f, kDownOut = 6.0f, kFarthestOver = 75.0f;
 
 private:
     Step step_ = Step::None;
     CoverSpot spot_;
+    float ducked_ = 0; // Down behind something low, 0 to 1.
     float share_ = 0, body_yaw_ = 0, since_ = 0, linger_ = 0, check_ = 0, stuck_ = 0;
     bool keys_up_ = false; // The movement keys were let go since the cover was taken.
     std::array<float, 2> drive_{};

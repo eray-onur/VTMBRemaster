@@ -53,6 +53,7 @@ add_executable(openbl_tests
     test_path.cpp
     test_phy.cpp
     test_loose_things.cpp
+    test_furniture_cover.cpp
     test_physics.cpp
     test_projection.cpp
     test_render_fx.cpp
