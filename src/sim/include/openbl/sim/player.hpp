@@ -119,14 +119,13 @@ struct MoveSettings {
     // high; held: 0.82 s, 65 units.
     float jump_speed = 185;
     float jump_hold = 0.2f;
-    // Swimming (Source's WaterMove; docs/scripting/movement.md#water):
-    // sv_wateraccelerate and sv_waterfriction (vampire.dll's defaults 10
-    // and 1), the swim's share of the run speed, and how fast an idle
-    // swimmer sinks.
-    float water_accelerate = 10;
-    float water_friction = 1;
+    // Swimming (vampire.dll's WaterMove, 0x101200c0;
+    // docs/scripting/movement.md#water): its share of the keys' speed, and
+    // how fast an idle swimmer rises to the surface or settles back into it.
+    // The friction and the acceleration are the ground's; vampire.dll reads
+    // neither sv_waterfriction nor sv_wateraccelerate.
     float swim_scale = 0.8f;
-    float sink_speed = 60;
+    float water_drift = 40;
     // rules.txt's Ladder: LadderClimbSpeedVertical (forward and back, and
     // the push off at the foot) and LadderClimbSpeedHorizontal (left and
     // right); vampire.dll reads them at 0x101e68f9 (its defaults, 150 and
@@ -529,7 +528,9 @@ private:
     // ground probed further, and the player set down onto it.
     void categorize_moving(World& world);
     void check_water(World& world);                                // The water level and its material.
-    void swim(World& world, const UserCommand& cmd, float dt);     // Waist-deep or more.
+    void swim(World& world, const UserCommand& cmd, const formats::Vec3& base, float dt); // Waist-deep or more.
+    float move_divisor(const World& world) const; // What a weight carried or a slowing power divides the move by.
+    void water_sound(World& world);               // Into water, out of it, swimming up.
     void noclip_move(const UserCommand& cmd, float dt);            // noclip's flight.
     bool ladder_move(World& world, const UserCommand& cmd, float dt); // True while a ladder has the controls.
     void check_water_jump(World& world, const UserCommand& cmd);      // Waist-deep against an edge: out it goes.
@@ -622,6 +623,7 @@ private:
     // and the push over the ground meanwhile.
     float water_jump_time_ = 0;
     formats::Vec3 water_jump_velocity_{};
+    float swim_sound_time_ = 0; // Until swimming up by the jump key sounds again.
     std::map<std::string, SoundId, std::less<>> maintain_sounds_; // Active powers' loops.
     struct Feeding {
         EntityId victim = kNoEntity;

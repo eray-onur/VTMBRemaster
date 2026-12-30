@@ -78,7 +78,7 @@ A brush entity blocks unless it is a volume: triggers, `func_illusionary`, the a
 
 ## Pushed
 
-A `trigger_push` gives the player a base velocity for its next move ([triggers.md](triggers.md#pushes-trigger_push)): the flat part is added to the velocity for the walk or the fall and taken back out after (Source's `WalkMove` and `AirMove`, `vampire.dll` `0x101204f6`), and the upward part is added to the velocity times the step (`StartGravity`, `0x10123eab`). Swimming and climbing take none; in water the push sets the velocity itself. Code: `Player::add_base_velocity`, `Player::move`.
+A `trigger_push` gives the player a base velocity for its next move ([triggers.md](triggers.md#pushes-trigger_push)): the flat part is added to the velocity for the walk or the fall and taken back out after (Source's `WalkMove` and `AirMove`, `vampire.dll` `0x101204f6`), and the upward part is added to the velocity times the step (`StartGravity`, `0x10123eab`). Climbing takes none; swimming adds all of it to its move and takes it out after. In water the push sets the velocity itself. Code: `Player::add_base_velocity`, `Player::move`.
 
 ## Moving brushes
 
@@ -94,11 +94,38 @@ Tested (`tests/test_sim.cpp`, "Pushers"): dropped onto that fan, the player is c
 
 ## Water
 
-Fourteen shipped maps have water (`materials/water/...`: the Santa Monica, Hollywood, Downtown and Chinatown hubs, the sewers, the Warrens, the temple). The brushes' contents (`CONTENTS_WATER`, `0x20`; `sim::contents::Water`) say what is in them, and the leaves' water data (`BspLeafWater`: the surface's height and material) what the surface is.
+62 of the 101 shipped maps have brushes of water, most of it too shallow to swim in (the hubs' puddles and gutters); the deep water a player can reach is mostly in the Warrens (`hw_warrens_1`, `_2`, `_3`, `_5`), `la_plaguebearer_sewer_1` and `sp_soc_3`. The brushes' contents (`CONTENTS_WATER`, `0x20`; `sim::contents::Water`) say what is in them, and the leaves' water data (`BspLeafWater`: the surface's height and material) what the surface is.
 
 **The level** (Source's `CheckWater`; `Player::check_water`, `water_level()`): a point an inch above the feet in water is level 1, the middle of the hull (36 up) level 2, the eyes level 3. At level 1 the player wades: the footsteps sound of the water's surface material (`surfaceproperties.txt`'s `water`, `slime`, ... by the leaf water's texinfo) instead of the floor's. Landing in water at any level hurts nothing (`Player::land`; the original's `CheckFalling` likewise).
 
-**Swimming** (from level 2; Source's `WaterMove` as the 2003 branch has it, with `vampire.dll`'s `sv_wateraccelerate` 10 and `sv_waterfriction` 1 (`0x1042cc90`, `0x1042cd20`); its own `WaterMove` is not read, so the 60 and the 0.8 below are Source's): the controls move along the view, forward by its pitch as well, so looking down and pressing forward dives; the jump key swims up at the run speed; with no key down the swimmer sinks at 60 units a second; the speed wanted is 0.8 of the run's (of the walk's walking); the water's friction takes the speed times `sv_friction` times `sv_waterfriction` each second; gravity does not apply and the jump does not launch. A swimmer touching the bottom stands on it between strokes. **Out onto an edge** (Source's `CheckWaterJump`; `Player::check_water_jump`): waist-deep, not sinking faster than 180 a second, moving (if at all) the way the view looks, with something solid 24 units ahead at the hull's middle but nothing 8 units above the eyes, and a floor past it to land on, the player is pushed up at 256 and 50 a second into the edge for up to two seconds or until out of the water, under gravity. The body plays `swim` moving and `treadwater` still (`BodyAnimator`). Not built: the swim's own numbers from `vampire.dll` (the 60 and the 0.8 are Source's), the splash, breathing (vampires need none); the water jump is written to Source's rule and not yet tried on a shipped shore.
+**Swimming** (from level 2; `vampire.dll`'s `WaterMove`, `0x101200c0`; `Player::swim`). The keys move along the view, forward by its pitch as well, so looking down and pressing forward dives. The speed wanted is 0.8 of the pace the keys give on the ground. The water takes the speed times `sv_friction` (4) each second, and the gain is `sv_accelerate`'s (10); `sv_waterfriction` and `sv_wateraccelerate` are registered and never read. No gravity. What is Bloodlines' own goes by the neck, a point half-way between the eyes and three quarters of the hull (59 up):
+
+| The neck | No key down | Looking up and swimming on |
+| --- | --- | --- |
+| Under water | Rises, 40 a second wanted | Goes up |
+| Under by less than 3 units | Floats still | Goes up |
+| Out of the water | Settles back, 40 a second wanted | Goes on level, at most waist-high out: no swimming out into the air |
+
+So a swimmer who lets go comes up and floats with the head out. The jump key (`CheckJumpButton`, `0x10122747`), off the bottom, gives the jump's own speed (185) upwards each move while it is held; on the bottom with the eyes out it is an ordinary jump. Under water (level 3) nothing is stood on.
+
+**Out onto an edge** (`CheckWaterJump`, `0x1011fb50`; `Player::check_water_jump`): waist-deep, not sinking faster than 180 a second, moving (if at all) the way the view looks, with something solid on a line 24 units ahead from 8 above the hull's middle and nothing on one 64 above that, the player is pushed up at 260 and 50 a second into the edge, for up to two seconds or until out of the water (`WaterJump`, `0x1011ffe0`). The rise is kept while the waist is under and falls under half the gravity after. No key but the way forward is needed.
+
+**The body** plays `swim` moving and `treadwater` still, and is never in the air in water of level 2 or more (`BodyAnimator`, [CAMERA.md](../CAMERA.md#the-players-body)).
+
+**Sounds** (`0x10122590`; `Player::water_sound`): going into water, coming out of it, and once a second while the jump key swims up, one of `surfaces/wade/`'s four steps at the footsteps' volume. The strokes themselves are the wading steps ([AUDIO.md](../AUDIO.md#footsteps)).
+
+*Until 2026-12-30* the swim was Source's: with no key down it sank at 60 a second, and the climb out asked for a floor past the edge. The body was taken for falling a quarter of a second after it left the bottom and stayed in the fall's pose for as long as it swam (the owner's report, from Prelude II's sewer).
+
+Not built: water that flows (the contents `0x7c0000`, which none of the 101 shipped maps uses; the pipes' currents are `trigger_push`es, which set the velocity), breathing (vampires need none). Tested: `tests/test_sim.cpp`, "Player: water"; `tests/test_water.cpp`; `tests/test_player_view.cpp`, "Player body: sequences from movement".
+
+### Splashes
+
+`client.dll` makes them for each character each frame (`0x10099630`; `game::WaterSplashes`):
+
+- **Falling in** from dry, faster than 200 units a second down: *OpenBL's:* seven of the small splashes below, one where the feet went in and six in a ring 22 units round it. The original starts `waterbigsplash_emitter`, four bursts of blue drops thrown towards the map's east whichever way the fall went, and starts it too high or too low by the height of the feet in the map, so hardly anyone has seen it ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)). Put at the surface it looked wrong and was dropped.
+- **Wading or swimming with the eyes out** (levels 1 and 2), 50 units a second or faster over the ground: `watersplash_emitter` each 0.05 s less 0.000078 s for each unit of speed, where the feet were 0.035 s ago, 0 to 8 units over the surface.
+
+The surface is found by halving, up to 1024 units above the feet. *OpenBL's:* NPCs further than 1500 units from the eye make none.
 
 ## Ladders
 

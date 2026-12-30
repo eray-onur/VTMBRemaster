@@ -59,8 +59,15 @@ BodyAnimation BodyAnimator::update(const formats::Vec3& velocity, float facing, 
         moving_ = false;
     }
 
-    // On a ladder the player is off the ground but not in the air.
-    if (!on_ground && ladder == 0) {
+    // On a ladder, or in water from the waist up, the player is off the
+    // ground but not in the air. Until 2026-12-30 a swimmer was, and fell
+    // all the way (Air::Falling's sequence) instead of swimming.
+    const bool swimming = water_level >= 2;
+    if (swimming) {
+        airborne_ = landing_ = fall_speed_ = 0.0f;
+        air_ = Air::None;
+    }
+    if (!on_ground && ladder == 0 && !swimming) {
         if (airborne_ == 0.0f && jumping) {
             // The take-off, as vampire.dll's CheckJumpButton tells them apart.
             air_ = speed > kLeapSpeed ? Air::Leap : Air::HopUp;

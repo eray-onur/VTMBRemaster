@@ -79,6 +79,7 @@
 #include "openbl/game/npc_voices.hpp"
 #include "openbl/game/andrei.hpp"
 #include "openbl/game/andrei_blood.hpp"
+#include "openbl/game/water_splashes.hpp"
 #include "openbl/game/bach.hpp"
 #include "openbl/game/chang_brothers.hpp"
 #include "openbl/render/beam_renderer.hpp"
@@ -1809,6 +1810,7 @@ public:
         manbat_.reset();
         manbat_fx_.clear();
         andrei_.reset();
+        water_splashes_.reset();
         andrei_blood_.reset();
         andrei_blood_fx_.clear(); // (The map's particles are new.)
         zombies_.reset();
@@ -14952,6 +14954,15 @@ private:
                 std::cout << "combat: " << line << "\n";
             }
             lap("npcs: andrei");
+            // People in water (docs/scripting/movement.md#splashes).
+            for (const game::WaterSplashes::Effect& fx :
+                 water_splashes_.update(*simulation_, player->eye(), dt, melee_rng_)) {
+                if (const auto index = particles_ ? particles_->add(fx.name, fx.at) : std::nullopt) {
+                    timed_effects_.push_back(CharacterEffect{*index, 0, {}, false, CharacterEffect::Screen::No,
+                                                             {0, 0, 0}, time + 2.0f});
+                    timed_effects_.back().fixed = {fx.at[0], fx.at[1], fx.at[2]};
+                }
+            }
             // Andrei in hw_609_1 (docs/scripting/andrei_blood.md).
             andrei_blood_.update(
                 *simulation_, npc_actions_, *player, time, dt, melee_rng_,
@@ -15795,6 +15806,7 @@ private:
     game::ManBat manbat_{gfs_};
     std::vector<std::size_t> manbat_fx_;
     game::Andrei andrei_{gfs_};
+    game::WaterSplashes water_splashes_; // docs/scripting/movement.md#splashes.
     // Andrei in hw_609_1 (docs/scripting/andrei_blood.md), and his emitters
     // by his id and kind (the summon's, or the vanishing's and coming back's).
     game::AndreiBlood andrei_blood_{gfs_};

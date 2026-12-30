@@ -572,6 +572,17 @@ TEST_CASE("Player body: sequences from movement") {
     CHECK(body.update({80, 0, 0}, 0, true, false, false, 90, 190, dt, 2).sequence == "treadwater");
     // Along y as well as x (the original's slip asks for x).
     CHECK(body.update({0, 80, 0}, 0, false, false, false, 90, 190, dt, 2).sequence == "swim");
+    // Off the bottom for long, it swims on and is not falling; nor falling
+    // into the water, nor flung up in it.
+    for (int i = 0; i < 100; ++i) {
+        CHECK(body.update({0, 80, 0}, 0, false, false, false, 90, 190, 0.05f, 3).sequence == "swim");
+        CHECK(body.update({0, 0, 0}, 0, false, false, false, 90, 190, 0.05f, 2).sequence == "treadwater");
+    }
+    CHECK(body.update({0, 0, -400}, 0, false, false, false, 90, 190, 2.0f).sequence == "falling");
+    CHECK(body.update({0, 0, -300}, 0, false, false, false, 90, 190, dt, 3).sequence == "treadwater");
+    CHECK(body.update({0, 0, 400}, 0, false, true, false, 90, 190, dt, 3).sequence == "treadwater");
+    // Out of it by the jump key: a hop.
+    CHECK(body.update({0, 0, 170}, 0, false, true, false, 90, 190, dt, 1).sequence == "hop_up");
 }
 
 TEST_CASE("Player body integration: the clan's model, its sequences' speeds and playback rate") {

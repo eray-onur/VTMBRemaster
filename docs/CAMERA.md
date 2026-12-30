@@ -108,7 +108,7 @@ It faces where the player looks and plays, by label (the models' include files h
 | Moving, going and asked to go (the controls' speed) no faster than the forward walk and a unit | `walk` |
 | Moving otherwise | `run` |
 | On a ladder: sinking faster than 40 units a second / otherwise (held still within 40 either way) | `ladder_down` / `ladder_up` |
-| In water (level 2 or more): faster than 25 units a second under it, or faster than 75 off the bottom / otherwise | `swim` / `treadwater` |
+| In water (level 2 or more; never the air's sequences there): faster than 25 units a second under it, or faster than 75 off the bottom / otherwise | `swim` / `treadwater` |
 | Crouched, still / moving | `crouch` / `sneak` |
 | A running jump (faster than 10 units a second over the ground) | `leap` |
 | A standing jump, rising / coming down | `hop_up` / `hop_down` |

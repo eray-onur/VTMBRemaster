@@ -47,6 +47,7 @@ add_library(openbl_game
     anim_events.cpp
     andrei.cpp
     andrei_blood.cpp
+    water_splashes.cpp
     bach.cpp
     sheriff.cpp
     chang_brothers.cpp

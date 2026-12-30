@@ -2750,7 +2750,14 @@ void World::touch_volumes(bool fire) {
         return;
     }
     const EntityId who = player_->id();
-    for (TouchVolume& v : triggers_) {
+    // The map's last trigger first and its first last, as engine.dll touches
+    // them: a thing newly placed goes to the head of its cell's list
+    // (0x2000ef70), which is walked from there, and the touches come in that
+    // order (0x20112230). It tells where two pushes in water overlap, each
+    // setting the velocity: the one listed first in the map wins
+    // (docs/scripting/triggers.md#pushes-trigger_push).
+    for (std::size_t i = triggers_.size(); i-- > 0;) {
+        TouchVolume& v = triggers_[i];
         Trigger& t = *v.trigger;
         if (!fire && !t.changes_level()) {
             continue;

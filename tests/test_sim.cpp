@@ -1023,7 +1023,7 @@ TEST_CASE("Player: a window opening stops them on the ground, not in the air") {
     CHECK(player.velocity()[2] == 200.0f);
 }
 
-TEST_CASE("Player: water: the level by depth, swimming up and sinking") {
+TEST_CASE("Player: water: the level by depth, swimming up, and floating") {
     const auto dir = test::game_dir();
     if (!dir) {
         return;
@@ -1092,7 +1092,9 @@ TEST_CASE("Player: water: the level by depth, swimming up and sinking") {
     REQUIRE(player.teleport(world, {bottom[0], bottom[1], surface - 10.0f}));
     player.move(world, idle, 0.05f);
     CHECK(player.water_level() == 1);
-    // Swimming up with the jump key: it rises; let go, it sinks slowly.
+    // Swimming up with the jump key: it rises. Let go at the bottom, it
+    // rises slowly by itself (40 units a second x 0.8; WaterMove,
+    // vampire.dll 0x101200c0), to float at the surface: test_water.cpp.
     REQUIRE(player.teleport(world, {bottom[0], bottom[1], bottom[2] + 2.0f}));
     UserCommand up;
     up.jump = true;
@@ -1101,13 +1103,12 @@ TEST_CASE("Player: water: the level by depth, swimming up and sinking") {
     }
     const float risen = player.feet()[2];
     CHECK(risen > bottom[2] + 30.0f);
-    for (int i = 0; i < 60; ++i) {
+    REQUIRE(player.teleport(world, {bottom[0], bottom[1], bottom[2] + 2.0f}));
+    for (int i = 0; i < 20; ++i) {
         player.move(world, idle, 0.05f);
     }
-    CHECK(player.feet()[2] < risen);
-    CHECK(player.feet()[2] > bottom[2] - 1.0f);
-    // +moveup swims straight up too (cl_upspeed); +movedown down, faster
-    // than the idle sink.
+    CHECK(player.feet()[2] == doctest::Approx(bottom[2] + 2.0f + 28.0f).epsilon(0.05));
+    // +moveup swims straight up too (cl_upspeed); +movedown down.
     REQUIRE(player.teleport(world, {bottom[0], bottom[1], bottom[2] + 2.0f}));
     UserCommand moveup;
     moveup.up = 1.0f;
