@@ -428,11 +428,12 @@ TEST_CASE("Physics hand integration: taking a trash bin, holding it up, letting 
     CHECK(distance(PhysicsProps::point(b, physics.carried()->grip), want) < 3.0f);
     CHECK_FALSE(b.asleep);
 
-    // Thrown: along the view at 18 x 1000 x 0.01 / 3, plus the player's speed.
+    // Thrown: along the view at 18 x 40, all a thing under 10 kg gets
+    // (Strength 1's 17,640 x 0.01 / 3 is more), plus the player's speed.
     const formats::Vec3 forward = player.view_direction();
     physics.throw_carried(world);
     CHECK_FALSE(physics.carried());
-    const float speed = 18.0f * 1000.0f * 0.01f / b.mass;
+    const float speed = 18.0f * 40.0f;
     for (std::size_t k = 0; k < 3; ++k) {
         CHECK(b.v[k] == doctest::Approx(forward[k] * speed + player.velocity()[k]).epsilon(0.01));
     }
@@ -1333,6 +1334,109 @@ TEST_CASE("Physics hand integration: letting go of something heavy swung fast is
     physics.set_velocity(prop, {500.0f, 0, 0}, {0, 0, 0});
     physics.drop(world);
     CHECK(world.acts().criminal >= 1);
+}
+
+TEST_CASE("Physics hand integration: the tutorial's can, thrown level, flies to where it draws the thug") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(Character::from_template(rules, "Player_Brujah", 1));
+    world.load_prop_collision(fs);
+    world.set_files(&fs);
+    world.start();
+    Player& player = world.spawn_player();
+    PhysicsProps& physics = world.physics();
+    world.advance(1.0);
+    UserCommand look;
+    EntityId can = kNoEntity;
+    for (const EntityId id : world.find_by_name("can")) {
+        const formats::Vec3 at = physics.body(id)->x;
+        for (int k = 0; k < 64 && can == kNoEntity; ++k) {
+            const float a = static_cast<float>(k % 16) * 0.392699f, r = 20.0f + 8.0f * static_cast<float>(k / 16);
+            if (!player.teleport(world, {at[0] + r * std::cos(a), at[1] + r * std::sin(a), at[2] + 1.0f})) {
+                continue;
+            }
+            const formats::Vec3 eye = player.eye();
+            look.yaw = std::atan2(at[1] - eye[1], at[0] - eye[0]) * 57.29578f;
+            look.pitch = -std::atan2(at[2] - eye[2], std::hypot(at[0] - eye[0], at[1] - eye[1])) * 57.29578f;
+            player.move(world, look, 1.0f / 60.0f);
+            if (physics.grab(world, id, at)) {
+                can = id;
+            } else {
+                MESSAGE(physics.why_not_grab(world, id, player.eye()) << " at " << at[2] << " eye " << player.eye()[2]);
+            }
+        }
+    }
+    REQUIRE(can != kNoEntity);
+    // The thug's room is past the trigger trig_physics_distract, y -35 to -20.
+    look.yaw = -90;
+    look.pitch = 0;
+    const auto run = [&](float seconds) {
+        float least = physics.body(can)->x[1];
+        for (float t = 0; t < seconds; t += 1.0f / 60.0f) {
+            player.move(world, look, 1.0f / 60.0f);
+            world.advance(1.0 / 60.0);
+            least = std::min(least, physics.body(can)->x[1]);
+        }
+        return least;
+    };
+    run(0.5f);
+    REQUIRE(physics.carried());
+    const float from = physics.body(can)->x[1];
+    physics.throw_carried(world);
+    CHECK(world.acts().criminal == 0); // A can is too light to be one.
+    const float reached = run(2.0f);
+    MESSAGE("the can, thrown from y " << from << ", got to " << reached);
+    CHECK(reached < std::min(from - 200.0f, -35.0f));
+}
+
+TEST_CASE("Physics hand integration: something of 10 lb thrown is a crime") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    // The room full of barrels before the cans: 7 kg each.
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(Character::from_template(rules, "Player_Brujah", 1));
+    world.load_prop_collision(fs);
+    world.set_files(&fs);
+    world.start();
+    Player& player = world.spawn_player();
+    PhysicsProps& physics = world.physics();
+    world.advance(3.0);
+    bool took = false;
+    for (const EntityId id : world.find_by_class("prop_physics")) {
+        const PhysicsProps::Body* b = physics.body(id);
+        if (!b || b->mass != 7.0f || took) {
+            continue;
+        }
+        for (int k = 0; k < 16 && !took; ++k) {
+            const float a = static_cast<float>(k) * 0.392699f;
+            if (!player.teleport(world, {b->x[0] + 40.0f * std::cos(a), b->x[1] + 40.0f * std::sin(a), b->x[2] - 14.0f})) {
+                continue;
+            }
+            const formats::Vec3 eye = player.eye();
+            UserCommand look;
+            look.yaw = std::atan2(b->x[1] - eye[1], b->x[0] - eye[0]) * 57.29578f;
+            look.pitch = -std::atan2(b->x[2] - eye[2], std::hypot(b->x[0] - eye[0], b->x[1] - eye[1])) * 57.29578f;
+            player.move(world, look, 1.0f / 60.0f);
+            took = physics.grab(world, id, b->x);
+        }
+    }
+    REQUIRE(took);
+    CHECK(world.acts().criminal == 0);
+    physics.throw_carried(world); // At 17,640 x 0.01 / 7: 25, over 20.
+    CHECK(world.acts().criminal == 1);
 }
 
 TEST_CASE("Physics integration: a prop that lands hard plays its material's impact sound") {

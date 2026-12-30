@@ -89,7 +89,9 @@ Every row has `vel` 1000 ("scalar applied to thrown objects"), `torque` 100 ("no
 
 **Carrying slows the player:** their speed is divided by the mass over the row's `encumbranceMod` ("mass of object divided by this encumbranceMod == divisor to player velocity", a 100 kg trash can halving it at 50); never sped up (OpenBL takes the divisor as at least 1).
 
-**Throwing** (attack; `0x1014dd50`). The speed is the row's `vel` × 0.01 ÷ the mass, at most 40 for a body under 10 kg and 100 from there, times 18, along the view, plus the player's own velocity: with `vel` 1000 a 3 kg bin leaves at 60 units/s, a 1 kg bottle at 180, anything under 0.25 kg at 720. The original also gives an angular impulse of the mass × 6, which is not applied.
+<a id="throwing"></a>**Throwing** (attack; `0x1014dd50`). The speed is the row's **`force`** × 0.01 ÷ the mass, at most 40 for a body under 10 kg and 100 from there, times 18, along the view, plus the player's own velocity; and a turn about the body's own x axis of its mass × 6 degrees a second (`0x1014df1f`). At Strength 1 (17,640) anything up to 4.4 kg leaves at 720 units/s, a 7 kg barrel at 454, the 18 kg it can just lift at 176; at Strength 4 a 100 kg crate at 320.
+
+Not the row's `vel`, whatever its comment says ("scalar applied to thrown objects"): the throw asks the third of the row's six getters (`0x101e8640`, through the vtable at `0x10483558`: `0x101e89c0`, `+0x168`), and that is where the reader puts `force` (`0x101e6df3`). Nothing asks for `vel` (`0x101e8560` has no caller). Until 2026-12-30 OpenBL took `vel`: a can left the hand at 180, a 3 kg bin at 60, and the tutorial's cans, thrown level, fell short of the trigger that draws the thug (`trig_physics_distract`). Test: "the tutorial's can, thrown level, flies to where it draws the thug".
 
 **The Masquerade.** Taking hold works out three levels from the weight in pounds (the mass × 2.2) by `rules_tables.txt`'s tables: the highest level whose value it reaches.
 
@@ -99,9 +101,9 @@ Every row has `vel` 1000 ("scalar applied to thrown objects"), `torque` 100 ("no
 | `Physics_Drag_Supernatural_Value` | 975 | 1,650 | 2,325 | 3,000 | 4,500 | supernatural, once moved 64 units from where it was taken (`debug_physics_drag_dist` 64) |
 | `Physics_Throw_Criminal_Value` | 10 | 82.5 | 155 | 227.5 | 300 | criminal, thrown at a speed (before the × 18) of 20 or more (`debug_physics_throw_velocity` 20) |
 
-So lifting is supernatural from 136 kg (300 lb: Strength 4 lifts up to 181), dragging from 442 kg (Strength 9 and 10), and a throw would be a crime only for something under half a kilogram (fast enough) yet over 4.5 kg (heavy enough): with these rows, no throw is a crime. The acts go to `World::supernatural_act` and `criminal_act` named `PhysicsLift`, `PhysicsDrag` and `PhysicsThrow` with the model ([reactions.md](reactions.md)).
+So lifting is supernatural from 136 kg (300 lb: Strength 4 lifts up to 181), dragging from 442 kg (Strength 9 and 10), and a throw is a crime from 10 lb (4.5 kg) up, if it leaves at 20 or more: at Strength 1 up to 8.8 kg (the barrels), at Strength 2 up to 22, at Strength 3 up to 55. (Until 2026-12-30, with the speed taken from `vel`, no throw was one. Test: "something of 10 lb thrown is a crime".) The acts go to `World::supernatural_act` and `criminal_act` named `PhysicsLift`, `PhysicsDrag` and `PhysicsThrow` with the model ([reactions.md](reactions.md)).
 
-**The momentum throw.** Letting go of what is carried (use, the hand held back too far, and a throw before its push: `0x1014d140`) checks how fast it is moving. If its speed over 18 is at least `debug_physics_throw_velocity` (20, so 360 units/s), it is a throw all the same: a crime of its throw level by weight, named `PhysicsMomentumThrow`. So swinging something of 10 lb or more round fast with the view and letting go is a crime, as a throw itself never is. Code: `PhysicsProps::momentum_throw`. Test: "the momentum throw".
+**The momentum throw.** Letting go of what is carried (use, the hand held back too far, and a throw before its push: `0x1014d140`) checks how fast it is moving. If its speed over 18 is at least `debug_physics_throw_velocity` (20, so 360 units/s), it is a throw all the same: a crime of its throw level by weight, named `PhysicsMomentumThrow`. So swinging something of 10 lb or more round fast with the view and letting go is a crime too. Code: `PhysicsProps::momentum_throw`. Test: "the momentum throw".
 
 ## Pushing
 

@@ -71,8 +71,8 @@ struct PhysicsHandRules {
     int damping = 500;         // Hand_Damping: the turning damped.
     struct Strength {
         int mass = 200;          // Kilograms it can lift.
-        int vel = 400;           // The throw's scalar.
-        float force = 500000;    // Newtons it holds with.
+        int vel = 400;           // "Scalar applied to thrown objects": nothing in the original reads it.
+        float force = 500000;    // Newtons it holds with, and what a throw's speed comes from.
         int torque = 100;        // Unused.
         int glue_radius = 128;
         float encumbrance = 50;  // encumbranceMod: the mass over this divides the player's speed.
@@ -262,7 +262,6 @@ public:
         float distance = 64;  // From the eyes.
         float force = 0;      // Newtons.
         float encumbrance = 1; // The player's speed is divided by this.
-        int vel = 0;          // The throw's scalar.
         // The Masquerade's bookkeeping (vampire.dll 0x1014abe0): where it
         // was taken, its lowest, and whether lifting or dragging it was seen.
         Vec3 start{};
@@ -278,8 +277,8 @@ public:
     bool grab(World& world, EntityId id, const formats::Vec3& at);
     void drop(World& world);
     // Thrown along the view (vampire.dll 0x1014dd50): at 18 times the
-    // Strength's vel over a hundred times the mass, at most 40 under 10 kg
-    // and 100 from there, on top of the player's own velocity.
+    // Strength's force over a hundred times the mass, at most 40 under
+    // 10 kg and 100 from there, on top of the player's own velocity.
     void throw_carried(World& world);
     const std::optional<Carry>& carried() const { return carry_; }
     // phys_animlink (vampire.dll 0x1014f210: a shadow controller holding the

@@ -1297,7 +1297,6 @@ bool PhysicsProps::grab(World& world, EntityId id, const formats::Vec3& at) {
     c.distance = std::clamp(length(sub(at, player->eye())), static_cast<float>(hand.min_distance),
                             static_cast<float>(hand.initial_distance));
     c.force = row.force;
-    c.vel = row.vel;
     // rules.txt: "Mass of object divided by this encumbranceMod == divisor
     // to player velocity" (a 100 kg trash can at 50 halves it); never a
     // quickening.
@@ -1358,12 +1357,16 @@ void PhysicsProps::throw_carried(World& world) {
     momentum_throw(world); // (Let go, as it was moving, before the throw's push.)
     b.attacker = player->id();
     b.attacker_until = world.time() + 10.0;
-    float speed = static_cast<float>(carry_->vel) * 0.01f / b.mass;
+    // The row's force, not its vel (0x101e8640 asks the third of the row's
+    // six getters, 0x101e89c0; nothing asks for vel). Until 2026-12-30 vel
+    // was taken, and a can left the hand at a quarter of its speed.
+    float speed = carry_->force * 0.01f / b.mass;
     speed = std::clamp(speed, 0.0f, b.mass < 10.0f ? 40.0f : 100.0f);
     const formats::Vec3 forward = player->view_direction();
     const formats::Vec3 carried_with = player->velocity();
     b.v = vadd(scale(forward, 18.0f * speed), carried_with);
-    b.w = {};
+    // Turning about its own x axis by its mass times 6 degrees a second (0x1014df1f).
+    b.w = rotate(b.q, Vec3{b.mass * 6.0f / 57.29578f, 0, 0});
     b.asleep = false;
     b.still = 0;
     // Thrown fast enough, a crime by its weight (0x1014df4f).
