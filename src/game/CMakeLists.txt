@@ -2,6 +2,7 @@ add_library(openbl_game
     barter.cpp
     god_light.cpp
     item_figures.cpp
+    item_grid.cpp
     boss_bars.cpp
     broken_glass.cpp
     glass_fracture.cpp

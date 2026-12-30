@@ -12,6 +12,7 @@
 // on the right under the loot picture, and Take or Give (UIBarterActionStrs).
 
 
+#include "openbl/game/item_grid.hpp"
 #include "openbl/render/ui_renderer.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/entity.hpp"
@@ -22,6 +23,7 @@ class World;
 
 #include <cmath>
 #include <optional>
+#include <set>
 #include <utility>
 #include <string>
 #include <vector>
@@ -33,7 +35,8 @@ public:
     explicit Inventory(render::UiRenderer& ui) : ui_(ui) {}
 
     // The categories that have items, in the original's order, with their
-    // items' classnames.
+    // items' classnames, each once however many are carried (OpenBL's; the
+    // original gives an item that does not stack a tile a piece).
     struct Category {
         std::string icon; // hud/catagory_icons/<icon>.
         std::vector<std::string> items;
@@ -57,8 +60,15 @@ public:
     bool looting() const { return loot_world_ != nullptr; }
     sim::EntityId loot_container() const { return loot_; }
 
-    // A click at (x, y): an arrow changes the category, a tile selects its
-    // item, Buy and Sell trade. True if it was on Exit (the screen closes).
+    // Marks as new what `character` comes by from now on, until it is
+    // selected (OpenBL's): called each frame of the game, it takes what they
+    // carry the first time and after forget() (a game begun or loaded) as known.
+    void track(const sim::Character& character);
+    void forget() { known_.reset(); }
+
+    // A click at (x, y): an arrow changes the category, a tab what the bag
+    // shows, a tile selects its item, a scroll bar is taken hold of, Buy and
+    // Sell trade. True if it was on Exit (the screen closes).
     bool click(sim::Character& character, float x, float y);
     // What the inventory's own buttons ask of the game, once (the game holds
     // the weapons in hand): Equip a weapon or the clothes, Use a blood pack
@@ -77,11 +87,12 @@ public:
     render::UiRect picture_rect() const;
     void set_picture(const rhi::Texture* picture) { picture_ = picture; }
 
-    // The mouse is at (x, y): the arrow under it lights.
-    void point(float x, float y) { mouse_ = {x, y}; }
-    // The mouse wheel turned (notches, up positive): the item window's text
-    // scrolls, a line a notch.
-    // Over a container's column of more than 24 tiles: a page of them.
+    // The mouse is at (x, y), its button held or not: the arrow under it
+    // lights, and a scroll bar taken hold of follows it.
+    void point(float x, float y, bool held = false);
+    // The mouse wheel turned (notches, up positive): over tiles that do not
+    // all fit, theirs scroll, a row a notch; else the item window's text, a
+    // line a notch.
     void scroll(float notches);
 
     void draw(const sim::Character& character);
@@ -90,6 +101,9 @@ private:
     float X(float x) const { return x * ui_.width() / 1280.0f; }
     float Y(float y) const { return y * ui_.height() / 720.0f; }
     const render::UiFont* font(std::string_view face, int tall_at_720) const;
+    // The largest from `tall` down to `least` in which `text` is no wider
+    // than `width` (screen); the smallest there is if none.
+    const render::UiFont* fitted(std::string_view face, int tall, int least, std::string_view text, float width) const;
     // An item's tile art for this character: armor pictures are per clan
     // and sex (the files name Brujah's female ones).
 public:
@@ -102,14 +116,29 @@ private:
     // The first button's action for one of the player's items, and whether
     // it can be done now.
     static std::pair<std::string, bool> action(const sim::Character& character, const formats::ItemDef& item);
-    // Columns of tiles, the first from x down, the next `step` over when it
-    // is full, each tile with its count label (empty: none) and, `ammo` set,
-    // the ammo art; from the item `first` on. Returns each item's place on
-    // the screen (no size: not drawn).
-    std::vector<render::UiRect> columns(const sim::Character& character, const std::vector<std::string>& items, float x,
-                                        float step, std::optional<std::size_t> selected,
-                                        const std::vector<std::string>& labels = {}, const std::vector<bool>& ammo = {},
-                                        std::size_t first = 0);
+    // The bag's tab in force: All while it fits on one screen or holds
+    // nothing of the tab chosen.
+    game::BagTab tab(const sim::Character& character, const Category& category) const;
+    // What the player's side shows: the category's items, the bag's by its tab.
+    std::vector<std::string> shown_items(const sim::Character& character, const Category& category) const;
+    // One side's tiles and how far they are scrolled.
+    struct Side {
+        std::vector<render::UiRect> tiles; // As last drawn (screen; no size: not shown), for clicks.
+        std::size_t first = 0, last_first = 0, rows = 0, shown_rows = 0; // Rows.
+        render::UiRect bar{}; // The scroll bar's track (1280x720); no size: none.
+    };
+    struct Tile {
+        std::string item, label; // Its classname, its count (empty: none).
+        bool ammo = false;       // Shown by its ammunition's art.
+        bool fresh = false;      // Marked as new.
+    };
+    // Draws `tiles` in the side's place (game::lay_out_items), its scroll bar
+    // if they do not all fit.
+    void draw_tiles(const sim::Character& character, Side& side, bool theirs, const std::vector<Tile>& tiles,
+                    std::optional<std::size_t> selected);
+    void draw_tabs(const sim::Character& character, const Category& category);
+    // The scroll bar's row for the mouse at `y` (screen).
+    void drag(Side& side, float y) const;
     // The container's or vendor's column as shown (VBarterUI): one tile
     // per class, in the order first held; a class the player carries
     // already shows its ammo art, or is not shown if it has none
@@ -121,7 +150,6 @@ private:
         std::vector<bool> ammo;
     };
     TheirColumn their_column(const sim::Character& character) const;
-    void draw_theirs(const sim::Character& character, const TheirColumn& shown);
     // The selected item, and whether it is the vendor's.
     std::optional<std::pair<std::string, bool>> selection(const sim::Character& character) const;
     // Whether the selection is a tile of the other column shown as its
@@ -147,6 +175,9 @@ private:
     std::pair<float, float> mouse_{-1.0f, -1.0f};
     std::size_t category_ = 0;
     std::size_t selected_ = 0;
+    game::BagTab tab_ = game::BagTab::All; // Chosen (tab() says which is in force).
+    std::vector<std::pair<game::BagTab, render::UiRect>> tabs_; // As last drawn (screen).
+    std::optional<std::set<std::string>> known_; // Carried and seen; the rest of what is carried is new.
     const rhi::Texture* picture_ = nullptr;
     std::optional<Shop> shop_;
     sim::World* loot_world_ = nullptr;
@@ -155,10 +186,8 @@ private:
     const std::vector<std::string>* other() const;
     bool vendor_side_ = false; // The selection is in the vendor's column.
     std::size_t vendor_selected_ = 0;
-    // The tiles as last drawn (screen), for clicks.
-    std::vector<render::UiRect> tiles_, vendor_tiles_;
-    std::size_t vendor_first_ = 0; // The first of theirs shown (the wheel pages them).
-    std::size_t vendor_count_ = 0;
+    Side ours_, theirs_;
+    Side* dragged_ = nullptr; // The side whose scroll bar is held.
     std::optional<std::pair<Request, std::string>> request_;
     std::vector<std::string> sounds_;
     int text_scroll_ = 0;   // The item window's first line shown.

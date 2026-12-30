@@ -323,7 +323,7 @@ Code: the program's `window_pauses`, `sim::Player::halt`. Test: "Player: a windo
 |---|---|
 | Category | its icon (`hud/catagory_icons/<meleeweapons, rangedweapons, thrownweapons, armors, generalinven>`) at (96, 0), 96×90, between barter's cycle buttons (`hud/barter_loot/bart_catcycle_l_up`, `_r_up`; `_dwn`, lit red, under the mouse) at (40, 15) and (193, 15). Only categories with items; an item's category is the first word of its `item_type` (`weapon_melee`, `weapon_firearm`, `weapon_thrown`, `armor`, and with the general items `generic`, `bloodpack` and `powerup`: the occult items, the research books, the valuables, many quest items; one that is only `hidden`, as `item_w_unarmed`, has none) |
 | Tiles | the category's items from (92, 88) down, 105 wide: each its `SpriteData` art (`weapon` when selected, `weapon_s` not; the used 100×64 of a 128×64 texture, all 128 high for armor), the selected one on red in `hud/selectionframe`. Armor art is per clan and sex: the files name Brujah's female pictures (`Armors/BrujahF/Brujah_F_A0`), the game shows the player's (`Armors/GangrelM/Gangrel_M_A0`) |
-| Columns | eight tiles of 64 to a column (512 of the 1024×768 layout, `client.dll` `0x1016daab`), then another beside it, three at most: 24 tiles |
+| Columns | eight tiles of 64 to a column (512 of the 1024×768 layout, `client.dll` `0x1016daab`), then another beside it, three at most: 24 tiles, and the rest left out. *OpenBL's:* further columns go row by row, and the rows scroll ([below](#many-items)) |
 | Panel | `hud/infowindow` (its art 27..480 × 0..981 of 512×1024) on 447..829 × 48..627; the item's `printname` in `Vamp_MainFont` 26 at (468, 303), its `description` in `Vamp_Plain` 20 from (468, 360), 21 apart; the wallet's instead "Your Cash: $N", a blank line, and a line of `UI_Wallet_Strings` by the money (below) |
 | Wallet | `item_g_wallet` has no `weapon` sprite but `status0`…`status3` (selected) and their `_s` (`Money_0`…`Money_3`): the last of the four steps whose `Wallet_Scale` amount (0, 1, 250, 750, `rules_tables.txt`) the money reaches picks the picture and the text (`Name2`…`Name5`: empty, broke, thin, a night on the town; `client.dll` `0x1016ead0`; `Name6`, the Rockefeller line, and the table's 2000 are never read) |
 | Buttons | the item's action (`strings.txt`'s `UIBarterActionStrs`: Equip / Can't Equip for weapons and clothes, Use / Can't Use for blood packs), Drop / Can't drop (`is_droppable`), Exit, 123×50 at x 445, 579, 713, y 642, in `buttonmid`'s frame; a disabled one grey |
@@ -331,7 +331,7 @@ Code: the program's `window_pauses`, `sim::Player::halt`. Test: "Player: a windo
 **What the buttons do** (code: `ui::Inventory::take_request`, the program's `MapScene::inventory_action`): Equip takes a weapon in hand as its weapon menu's pick does (a melee weapon wielded, a gun readied) and wears the armour picked, Can't Equip for the one worn ([characters.md](scripting/characters.md#armour)); Use drinks a blood pack ([feeding.md](scripting/feeding.md#blood-packs)), Can't Use while the blood pool is full and the player unhurt (the pack's own test); Drop lays one of the item on the floor a step ahead, a gun with the rounds in its magazine, out of the hands first if it was the last one there (*OpenBL's place*: where the original's `dropitem` puts it was not traced). Use drinks the Odious Chalice's blood (`occult_regen_trigger`; [characters.md](scripting/characters.md#occult-items)); Read reads a research book (`powerupability`; [characters.md](scripting/characters.md#research-books)), both sent by the client's `ActionClicked` (`0x10170580`). Not yet: `Use` for anything else.
 
 **Stacks and duplicates** (`VBarterUI`, the one panel of the inventory, loot and barter; [containers.md](scripting/containers.md#stacks)):
-- **Tiles:** a stack is one tile. On the player's side, an item that does not stack gets a tile per piece. The container's or vendor's column shows one tile per class, in the order first held.
+- **Tiles:** a stack is one tile. On the player's side, an item that does not stack gets a tile per piece in the original; OpenBL gives it one tile with a count ([below](#many-items)). The container's or vendor's column shows one tile per class, in the order first held.
 - **Already carried:** a class the player carries already shows its `ammo` art in the container's or vendor's column (guns, blood packs). With no `ammo` art it is not shown at all (`0x1016dfa4`). *OpenBL's:* a stackable one is shown all the same, by its own art, so its stack can be topped up. The original hides the drugs, rings, watches and car stereo so, though they would merge.
 - **The count:** a label over the tile, in `HudFont` (`Vamp_Dialog_Base`, weight 900, 9 tall at 1280×720). It sits bottom-right in a box 95 by 58 of the tile's 100 by 64 frame from its corner. It is white under the mouse, else `LabelDimText` (160, 170, 149).
 - **What it says:** on the player's side, the count and the limit ("3/10", shown at 1 too); on the other side, the count ("3").
@@ -341,7 +341,7 @@ The picture is the item's `infomodel` turned in a [model panel](#model-panels), 
 **Sections and columns.** `items.txt` gives each item type its section. General (5: `generic`, `bloodpack`) and Powerups (6) have the same icon (`640_hud.txt`'s `Category_5`, `Category_6`); the inventory shows the two as one (`0x1016d666`), barter and loot as two pages. Until 2026-12-25 OpenBL showed no powerup at all, and ran one column off the foot of the screen. *OpenBL's:*
 - The two are one in barter and loot too.
 - The further columns go toward the middle of the screen.
-- More than 24 items go on further pages under the same icon (the arrows); a container's or vendor's column of more than 24 is paged with the mouse wheel over it. The original leaves the rest out.
+- More than 24 items scroll ([below](#many-items)).
 - An item whose type the game does not have is with the general items, and one whose picture cannot be found shows its name.
 
 **A weapon's figures** (`VItemInfoUI`, client.dll 0x10184bc0; code: `game::weapon_figures`) are shown in yellow (255, 255, 0) above the description, one `Label ~ value` line each, with `UIInfoStrs` labels. They appear for an item whose `items.txt` type is IsWeapon and IsWielded, not for a gun shown as its ammunition. The values come from its first activation:
@@ -349,6 +349,27 @@ The picture is the item's `infomodel` turned in a [model panel](#model-panels), 
 - **A melee weapon:** the middle lines alone, with `Melee Combat Requirement` and Close_Combat_Melee, or for `item_w_fists` `Brawl Combat Requirement` and Close_Combat_Brawl.
 
 When the figures and the description do not fit, the text scrolls with the mouse wheel, a line a notch (the original's RichText has a scroll bar). OpenBL shows the price as the text's first line; the original has it in a label of its own.
+
+### Many items
+
+*OpenBL's* (agreed): the original shows 24 tiles and no more. Code: `openbl/game/item_grid.hpp` (the sorting and the places), `ui::Inventory` (the drawing). Eight items or fewer stand in one column, as they did.
+- **Rows.** More than one column holds are laid out across, row by row, in two columns or three. Past three full columns the rows scroll: the mouse wheel over the tiles, a row a notch, or the thin bar beside them, clicked or dragged. The wheel over the panel still scrolls the text. A shop's and a container's column does the same, with its bar on the right.
+- **One tile for duplicates.** Several of an item that does not stack share a tile that says "x2". Dropping, selling or taking moves one of them. What stacks says "3/10" as before.
+- **Tabs.** From 25 kinds of thing in the bag on, tabs stand at the screen's left edge: All, Usable, Occult, Books, Keys, Valuables and Other, those that would be empty left out. `game::bag_tab` sorts by the item's file, so a mod's items sort themselves:
+
+| Tab | Holds |
+|---|---|
+| Usable | type `bloodpack`, or `occult_power` `regen` (the Odious Chalice) |
+| Books | an item with `upgrade_ability` |
+| Occult | any other `occult_power`, or an `equip_effect` |
+| Keys | a class beginning `item_k_`, or a name with the word key, keys, keyring or keycard |
+| Valuables | `worth` over 0 |
+| Other | the rest |
+
+- **New.** What was picked up since the game was started or loaded has "New" over its tile until it is selected, and its tab a gold strip. Another of a kind already carried is not new. It is not kept in saves.
+- **Lettering.** A tab's name, the name that stands in for a missing picture and the panel's title are drawn as large as fits their room (`Inventory::fitted`); a title still too long goes on to a second line.
+
+Tests: `tests/test_item_grid.cpp`. In a screenshot run `--menu-clicks "X,Y;X,Y,NOTCHES"` clicks at 1280×720 points in the open inventory, one in eight frames; with a third number it turns the wheel there instead.
 
 
 ## Model panels

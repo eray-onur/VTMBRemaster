@@ -324,7 +324,7 @@ struct Options {
     std::optional<std::string> confirm; // --confirm TOKEN: ask a question over the menu (screenshots).
     // --menu-clicks X,Y;X,Y: clicks on the menus at 1280x720 points, one a
     // frame (as the menu block sees the mouse), and --menu-text TEXT typed first.
-    std::vector<glm::vec2> menu_clicks;
+    std::vector<glm::vec3> menu_clicks; // z: the wheel's notches there instead of a click (the inventory's; 0: a click).
     std::string menu_text;
     bool create = false;    // --create: start with character creation (New Game).
     std::vector<int> wizard_picks; // --wizard-picks N[,N...]: then answer its pop-ups so (1-based).
@@ -679,8 +679,9 @@ Options parse_args(const std::vector<std::string>& argv) {
         } else if (a == "--menu-clicks") {
             std::istringstream list(next());
             for (std::string p; std::getline(list, p, ';');) {
-                const auto comma = p.find(',');
-                o.menu_clicks.emplace_back(std::stof(p.substr(0, comma)), std::stof(p.substr(comma + 1)));
+                const auto comma = p.find(','), wheel = p.find(',', comma + 1);
+                o.menu_clicks.emplace_back(std::stof(p.substr(0, comma)), std::stof(p.substr(comma + 1)),
+                                           wheel == std::string::npos ? 0.0f : std::stof(p.substr(wheel + 1)));
             }
         } else if (a == "--menu-text") {
             o.menu_text = next();
@@ -16506,6 +16507,7 @@ int run(const Options& given, Display& kept, Run& state) {
         bool sheet_drawn = false;
         std::size_t sheet_click = 0; // The next of --sheet-clicks.
         std::unique_ptr<ui::Inventory> inventory; // I.
+        std::size_t inventory_frames = 0;         // Shown so far, for --menu-clicks.
         bool inventory_open = options.inventory;
         kept.audio->wait();
         audio::Mixer mixer;
@@ -17075,6 +17077,9 @@ int run(const Options& given, Display& kept, Run& state) {
             voice = 0;
             pending_voice.reset();
             sheet_open = inventory_open = false;
+            if (inventory) {
+                inventory->forget();
+            }
             if (sign_window) {
                 sign_window->close();
             }
@@ -19623,6 +19628,9 @@ int run(const Options& given, Display& kept, Run& state) {
                     }
                 }
             }
+            if (inventory && session && !creating && session->world().player() && session->world().player()->character()) {
+                inventory->track(*session->world().player()->character());
+            }
             // The inventory (slot6, I): not while a character is made (see the
             // character screen below).
             if (inventory && session && !menu_open && !creating && !terminal &&
@@ -19635,13 +19643,25 @@ int run(const Options& given, Display& kept, Run& state) {
                 const auto [ww, wh] = window.size();
                 const float sx = static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));
                 const float sy = static_cast<float>(device->frame_height()) / static_cast<float>(std::max(wh, 1));
-                inventory->point(input.mouse_x() * sx, input.mouse_y() * sy);
-                if (inventory_open && input.wheel() != 0) {
-                    inventory->scroll(input.wheel());
+                float mx = input.mouse_x() * sx, my = input.mouse_y() * sy, wheel = input.wheel();
+                bool clicked = input.pressed(platform::MouseButton::Left);
+                // The next of --menu-clicks, one in eight frames.
+                if (inventory_open && !options.menu_clicks.empty()) {
+                    const std::size_t at = std::min<std::size_t>(inventory_frames / 8, options.menu_clicks.size() - 1);
+                    const bool now = inventory_frames % 8 == 4 && inventory_frames / 8 < options.menu_clicks.size();
+                    const glm::vec3& c = options.menu_clicks[at];
+                    mx = c.x * static_cast<float>(device->frame_width()) / 1280.0f;
+                    my = c.y * static_cast<float>(device->frame_height()) / 720.0f;
+                    clicked = clicked || (now && c.z == 0.0f);
+                    wheel += now ? c.z : 0.0f;
+                    ++inventory_frames;
                 }
-                if (inventory_open && input.pressed(platform::MouseButton::Left)) {
-                    if (inventory->click(*session->world().player()->character(), input.mouse_x() * sx,
-                                         input.mouse_y() * sy)) {
+                inventory->point(mx, my, clicked || input.down(platform::MouseButton::Left));
+                if (inventory_open && wheel != 0) {
+                    inventory->scroll(wheel);
+                }
+                if (inventory_open && clicked) {
+                    if (inventory->click(*session->world().player()->character(), mx, my)) {
                         inventory_open = false;
                     }
                     if (const auto request = inventory->take_request(); request && scene) {

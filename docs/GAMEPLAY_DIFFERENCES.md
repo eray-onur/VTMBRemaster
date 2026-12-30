@@ -50,6 +50,7 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 | Presence's penalty | An enemy that walks out of its reach keeps the penalty until the Presence ends (a slip) | It is gone at once | [disciplines.md](scripting/disciplines.md#presence) |
 | The blood a power costs | An item's discount could take it below nothing | Never below nothing | [disciplines.md](scripting/disciplines.md#effects) |
 | The Odious Chalice | Gives all its blood at once, and what does not fit is lost | Gives what fits or heals, and keeps the rest | [characters.md](scripting/characters.md#occult-items) |
+| **More than 24 items in the bag, a shop or a container** (agreed) | The rest are not shown | They scroll. A full bag has tabs, duplicates share a tile, and what is new is marked | [UI.md](UI.md#many-items) |
 | Drugs, rings, watches, car stereos | Not shown in a shop or a container once one is carried, so no second one can be had | Shown, and can be taken | [UI.md](UI.md#inventory) |
 
 ## Feeding and frenzy
