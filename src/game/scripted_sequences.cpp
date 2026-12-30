@@ -114,7 +114,11 @@ void ScriptedSequences::take_schedules(sim::World& world, NpcActions& actions, f
             Scheduled s;
             s.gait = r.schedule == 1 || r.schedule == 4 ? "ACT_WALK" : "ACT_RUN";
             s.script = r.script;
-            s.way.push_back(goal->position());
+            // Where it is as the order is given (0x102800c0: the goal a
+            // location). The player's is their feet: their entity stays
+            // where the map put it.
+            const sim::Player* player = world.player();
+            s.way.push_back(player && r.goal == player->id() ? player->feet() : goal->position());
             if (r.schedule >= 4) {
                 const sim::Entity* at = goal;
                 for (int k = 0; k < 64 && at; ++k) {

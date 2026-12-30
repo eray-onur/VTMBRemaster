@@ -593,7 +593,7 @@ TEST_CASE("Scripted schedules integration: the beach house's ambush walk, alert;
         run(0.2);
         CHECK(scripted.possessed(mike));
         CHECK(world.perception().alert(mike));
-        const formats::Vec3 goal = world.entity(point)->position();
+        const formats::Vec3 goal = world.entity(point)->position(), from = world.entity(mike)->position();
         run(40.0);
         for (const std::string& line : log) {
             MESSAGE(line);
@@ -601,6 +601,24 @@ TEST_CASE("Scripted schedules integration: the beach house's ambush walk, alert;
         const formats::Vec3 at = world.entity(mike)->position();
         CHECK(std::hypot(at[0] - goal[0], at[1] - goal[1]) <= game::ScriptedSequences::kScheduleReach + 1.0f);
         CHECK_FALSE(scripted.possessed(mike)); // Done: its own again.
+
+        // The goal the player, who is not where the map put them: to their
+        // feet, where he set out from. (The warehouse's thugs; Prelude II's hunters.)
+        sim::Player* player = world.player();
+        REQUIRE(player);
+        const sim::EntityId schedule = world.find_by_name("ambush_player_tv_surfer").front();
+        sim::World::ScheduleRequest order;
+        order.npc = mike;
+        order.goal = player->id();
+        order.script = schedule;
+        order.schedule = 2;
+        CHECK(player->teleport(world, from));
+        world.request_schedule(order);
+        run(0.2);
+        CHECK(std::none_of(log.begin(), log.end(), [](const std::string& l) { return l.find("finds no way") != std::string::npos; }));
+        run(20.0);
+        const formats::Vec3 near = world.entity(mike)->position();
+        CHECK(std::hypot(near[0] - from[0], near[1] - from[1]) <= 48.0f);
     }
     {
         game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});

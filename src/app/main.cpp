@@ -8041,11 +8041,30 @@ private:
             // character to change: made now, from its map's keys with the
             // model it is given. (Clan Quest Mod's la_malkavian_4 gives its
             // burning ghouls a model without its meshes, which their Spawn
-            // sets another over, as it does in the original.)
-            if (id < bsp_.entities.size() && sim::npc_character_class(e->classname()) && !characters_->posed(static_cast<std::int32_t>(id))) {
-                formats::BspEntity keys = bsp_.entities[id];
+            // sets another over, as it does in the original.) One made while
+            // the map runs from its own keys, where it stands. (Prelude II's
+            // npc_makers make its hunters with models/null.mdl, and their
+            // OnSpawnNPC gives each its model a moment later. One made in
+            // this step is left to the update, which draws it.)
+            const bool of_map = id < bsp_.entities.size();
+            if ((of_map || id < items_drawn_) && sim::npc_character_class(e->classname()) &&
+                !characters_->posed(static_cast<std::int32_t>(id)).has_value()) {
+                formats::BspEntity keys;
+                if (of_map) {
+                    keys = bsp_.entities[id];
+                } else {
+                    for (const auto& [key, value] : e->keyvalues()) {
+                        keys[key] = value;
+                    }
+                    const auto text = [](const formats::Vec3& v) {
+                        return std::to_string(v[0]) + " " + std::to_string(v[1]) + " " + std::to_string(v[2]);
+                    };
+                    keys["origin"] = text(e->position());
+                    keys["angles"] = text({0.0f, e->yaw(), 0.0f});
+                }
                 keys["model"] = model;
                 characters_->add_character(static_cast<std::int32_t>(id), keys);
+                arm_npc(id);
             }
             characters_->set_model(static_cast<std::int32_t>(id), model);
         }
