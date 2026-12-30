@@ -4,6 +4,8 @@
 // what a caster is drawn into a lamp's map by, apart from the renderer so
 // that the tests reach it.
 
+#include "openbl/render/six_views.hpp"
+
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
 
@@ -50,9 +52,16 @@ inline glm::vec3 to_triangle(const glm::vec3& p, const glm::vec3& a, const glm::
     return a + ab * (vb / sum) + ac * (vc / sum) - p;
 }
 
+// The way a lamp shines: a spot along its cone, a bulb down.
+inline glm::vec3 lamp_along(const formats::BspWorldLight& lamp) {
+    const glm::vec3 n(lamp.normal[0], lamp.normal[1], lamp.normal[2]);
+    const float length = glm::length(n);
+    return lamp.type == formats::BspLightType::Spot && length > 1e-3f ? n / length : glm::vec3(0.0f, 0.0f, -1.0f);
+}
+
 // Whether a prop belongs to the lamp and casts nothing from it, by where
 // the prop's nearest point lies from the lamp (`nearest`) and which way the
-// lamp's map looks (`along`, unit): its fixture, within kLampFixture units;
+// lamp shines (`along`, unit; down for a bulb): its fixture, within kLampFixture units;
 // or what stands beside it within kLampBeside, the nearest point 60 degrees
 // or more off that way: a street lamp's own post, the telegraph pole it
 // hangs by. So near the lamp such a thing would lay a fan of shadow over
@@ -63,6 +72,19 @@ inline constexpr float kLampBeside = 48.0f;
 inline bool lamps_own(const glm::vec3& nearest, const glm::vec3& along) {
     const float d = glm::length(nearest);
     return d < kLampFixture || (d < kLampBeside && glm::dot(nearest, along) <= 0.5f * d);
+}
+
+// A bulb's map: six views, for it shines to all sides (render/six_views.hpp).
+// The two layers' twelve pictures (LampLayer) lie four in a row.
+inline constexpr std::uint32_t kBulbFace = 512;
+inline constexpr std::uint32_t kBulbAcross = 4;
+constexpr SixViews bulb_views(float reach) {
+    return {kBulbFace, 4.0f, 4.0f, reach};
+}
+// Where view `face`'s picture lies, in layer 0 or 1: its first texel.
+constexpr std::array<std::uint32_t, 2> bulb_corner(std::size_t layer, std::size_t face) {
+    const auto tile = static_cast<std::uint32_t>(layer * 6 + face);
+    return {tile % kBulbAcross * kBulbFace, tile / kBulbAcross * kBulbFace};
 }
 
 // What a scene's actor holds: a sword, a stake, a cigar, a wineglass, each a
@@ -100,6 +122,18 @@ inline bool touches_actor(const std::array<float, 3>& mins, const std::array<flo
 // props whose shadow from this lamp the lightmaps already hold
 // (render/baked_props.hpp), for the world.
 enum class LampLayer : std::uint8_t { All, Unbaked };
+
+// One picture of a lamp's map: a spot's whole cone, or one of a bulb's six views.
+struct LampView {
+    std::array<float, 16> view_projection{}; // Column-major, laid where the picture is in the target.
+    std::array<std::uint32_t, 2> corner{};   // The picture's first texel there,
+    std::uint32_t size = 0;                  // and its side.
+    int face = -1;                           // Which of the six; -1: a spot's.
+    // Whether a box can be in it, seen from the lamp's place.
+    bool sees(const std::array<float, 3>& lamp, const std::array<float, 3>& mins, const std::array<float, 3>& maxs) const {
+        return face < 0 || six_sees(bulb_views(1024.0f), static_cast<std::size_t>(face), lamp, mins, maxs);
+    }
+};
 
 // The casters' push constants (shaders/lamp_shadow.hlsl). The solid
 // pipeline reads the first 64 bytes alone.

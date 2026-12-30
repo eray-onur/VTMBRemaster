@@ -90,6 +90,8 @@ add_executable(openbl_tests
     test_light_walls.cpp
     test_thin_things.cpp
     test_surface_grain.cpp
+    test_room_box.cpp
+    test_flash_shadow.cpp
     test_self_shadow.cpp
     test_body_shade.cpp
     test_kindred_skin.cpp

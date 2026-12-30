@@ -30,7 +30,10 @@ LampShadows::LampShadows(rhi::Device& device, std::array<rhi::RenderTarget*, kMa
     pd.cull = rhi::CullMode::None; // Both sides cast.
     pd.depth_test = true;
     pd.depth_write = true;
-    pipeline_ = device_.create_pipeline(pd);
+    solid_[static_cast<std::size_t>(Vertices::Prop)] = device_.create_pipeline(pd);
+    pd.vertex_stride = kWorldVertexSize;
+    solid_[static_cast<std::size_t>(Vertices::World)] = device_.create_pipeline(pd);
+    pd.vertex_stride = kPropVertexSize;
     // The cut-outs: the same but for the texture coordinate, read at 12
     // bytes of PropRenderer's vertices and of WorldRenderer's.
     pd.vertex.spirv = openbl_lamp_shadow_cut_vs;
@@ -46,16 +49,23 @@ LampShadows::LampShadows(rhi::Device& device, std::array<rhi::RenderTarget*, kMa
     const std::span<const std::byte> mip = std::as_bytes(std::span(white));
     white_ = device_.create_texture({1, 1, 1, rhi::Format::RGBA8_UNorm}, std::span(&mip, 1));
     const rhi::Texture* textures[] = {white_.get()};
-    group_ = device_.create_bind_group(*pipeline_, *sampler_, textures);
+    group_ = device_.create_bind_group(*solid_[0], *sampler_, textures);
 }
 
 LampShadows::~LampShadows() = default;
 
-void LampShadows::bind_solid(rhi::CommandList& cmd) {
-    if (bound_ != pipeline_.get()) {
-        cmd.set_pipeline(*pipeline_);
+void LampShadows::begin_view(rhi::CommandList& cmd, const LampView& view) {
+    cmd.set_scissor(static_cast<std::int32_t>(view.corner[0]), static_cast<std::int32_t>(view.corner[1]), view.size,
+                    view.size);
+    bind_solid(cmd);
+}
+
+void LampShadows::bind_solid(rhi::CommandList& cmd, Vertices vertices) {
+    const rhi::Pipeline* pipeline = solid_[static_cast<std::size_t>(vertices)].get();
+    if (bound_ != pipeline) {
+        cmd.set_pipeline(*pipeline);
         cmd.set_bind_group(*group_);
-        bound_ = pipeline_.get();
+        bound_ = pipeline;
         bound_group_ = group_.get();
     }
 }
@@ -79,22 +89,63 @@ void LampShadows::bind_cutout(rhi::CommandList& cmd, Vertices vertices, const rh
 }
 
 // render/lamp_receiver.hpp reads the rows by these.
+static_assert(kFlashTop == LampShadows::kOwnHeight && 6 * kFlashFace <= LampShadows::target_width() &&
+              kFlashTop + kFlashFace <= LampShadows::target_height(0) && kFlashMaps <= LampShadows::kMaps);
+static_assert(kBulbAcross * kBulbFace <= LampShadows::target_width() && LampShadows::kSize <= LampShadows::kOwnHeight &&
+              bulb_corner(1, 5)[1] + kBulbFace <= LampShadows::kOwnHeight);
 static_assert(kLampMaps == LampShadows::kMaps && kLampRows == LampShadows::kRows);
 
 float LampShadows::reach(const formats::BspWorldLight& light) {
     return light_reach(light);
 }
 
-void LampShadows::draw(rhi::CommandList& cmd, std::span<const Lamp> lamps, const Casters& casters) {
+// A view's picture over the whole of clip space, squeezed into the rectangle
+// of a target: its first texel, its size and the target's.
+static std::array<float, 16> laid_at(const glm::mat4& view_projection, std::array<std::uint32_t, 2> corner,
+                                     std::uint32_t size, std::array<std::uint32_t, 2> target) {
+    glm::mat4 squeeze(1.0f);
+    for (int k = 0; k < 2; ++k) {
+        const float across = static_cast<float>(target[static_cast<std::size_t>(k)]);
+        squeeze[k][k] = static_cast<float>(size) / across;
+        squeeze[3][k] = (2.0f * static_cast<float>(corner[static_cast<std::size_t>(k)]) + static_cast<float>(size)) / across - 1.0f;
+    }
+    const glm::mat4 m = squeeze * view_projection;
+    std::array<float, 16> out{};
+    std::memcpy(out.data(), glm::value_ptr(m), sizeof(out));
+    return out;
+}
+
+void LampShadows::draw(rhi::CommandList& cmd, std::span<const Lamp> lamps, const Casters& casters,
+                       std::span<const DynamicLight> flashes, const FlashCasters& flash_casters) {
     rows_.fill(0.0f);
     const Drawn before = drawn_;
     drawn_ = {};
     const float clear[4] = {1, 1, 1, 1};
     for (std::size_t i = 0; i < kMaps; ++i) {
         const Lamp* lamp = i < lamps.size() ? &lamps[i] : nullptr;
+        const std::array<std::uint32_t, 2> target{target_width(), target_height(i)};
+        const auto flash = std::find_if(flashes.begin(), flashes.end(),
+                                        [&](const DynamicLight& f) { return f.shadow == static_cast<int>(i) + 1; });
+        const auto draw_flash = [&] {
+            if (i >= kFlashMaps || flash == flashes.end() || !flash_casters) {
+                return;
+            }
+            const Drawn counted = drawn_; // The report is of the lamps.
+            for (std::size_t face = 0; face < 6; ++face) {
+                const std::array<std::uint32_t, 2> corner = flash_corner(face);
+                cmd.set_scissor(static_cast<std::int32_t>(corner[0]), static_cast<std::int32_t>(corner[1]), kFlashFace,
+                                kFlashFace);
+                bound_ = nullptr; // (The characters are drawn with their own.)
+                bind_solid(cmd);
+                flash_casters(cmd, laid_at(glm::make_mat4(flash_view(face, flash->origin).data()), corner, kFlashFace, target),
+                              *flash, face);
+            }
+            drawn_ = counted;
+        };
         if (!lamp || !lamp->light || lamp->weight <= 0.0f) {
-            if (!cleared_) {
+            if (!cleared_ || flash != flashes.end()) {
                 cmd.begin_render_target(*maps_[i], clear);
+                draw_flash();
                 cmd.end_render_target();
             }
             continue;
@@ -102,51 +153,59 @@ void LampShadows::draw(rhi::CommandList& cmd, std::span<const Lamp> lamps, const
         const formats::BspWorldLight& l = *lamp->light;
         const bool spot = l.type == formats::BspLightType::Spot;
         const glm::vec3 from(l.origin[0], l.origin[1], l.origin[2]);
-        glm::vec3 along = spot ? glm::vec3(l.normal[0], l.normal[1], l.normal[2]) : glm::vec3(0.0f, 0.0f, -1.0f);
-        along = glm::length(along) > 1e-3f ? glm::normalize(along) : glm::vec3(0.0f, 0.0f, -1.0f);
+        const glm::vec3 along = lamp_along(l);
         const float far = reach(l);
-        float fov = kPointFov;
-        if (spot) {
-            fov = std::clamp(2.0f * glm::degrees(std::acos(std::clamp(l.stopdot2, -1.0f, 1.0f))) + 10.0f, 30.0f,
-                             kMaxSpotFov);
-        }
+        const float fov = std::clamp(2.0f * glm::degrees(std::acos(std::clamp(l.stopdot2, -1.0f, 1.0f))) + 10.0f, 30.0f,
+                                     kMaxSpotFov);
         const glm::vec3 up = std::abs(along.z) < 0.99f ? glm::vec3(0, 0, 1) : glm::vec3(1, 0, 0);
         const glm::mat4 view = glm::lookAt(from, from + along, up);
         glm::mat4 projection = perspective(glm::radians(fov), 1.0f, 4.0f, far);
         projection[1][1] *= -1.0f; // As the other views (Vulkan clip space has +Y down).
         const glm::mat4 vp = projection * view;
-        // Each layer in its half of the target: the view squeezed into it,
-        // and what would run over cut off.
+        // Each layer's pictures in their squares of the target: the view
+        // squeezed into the square, and what would run over cut off.
         const auto layer = [&](Layer which) {
             const auto k = static_cast<std::uint32_t>(which);
-            glm::mat4 half(1.0f);
-            half[0][0] = 1.0f / kLayers;
-            half[3][0] = (2.0f * static_cast<float>(k) + 1.0f) / kLayers - 1.0f;
-            const glm::mat4 squeezed = half * vp;
-            std::array<float, 16> m{};
-            std::memcpy(m.data(), glm::value_ptr(squeezed), sizeof(m));
-            cmd.set_scissor(static_cast<std::int32_t>(k * kSize), 0, kSize, kSize);
-            casters(cmd, m, l, far, which);
+            std::vector<LampView> views;
+            if (spot) {
+                views.push_back({laid_at(vp, {k * kSize, 0}, kSize, target), {k * kSize, 0}, kSize, -1});
+            } else {
+                for (std::size_t face = 0; face < 6; ++face) {
+                    const std::array<std::uint32_t, 2> corner = bulb_corner(k, face);
+                    const glm::mat4 m = glm::make_mat4(six_view(bulb_views(far), face, l.origin).data());
+                    views.push_back({laid_at(m, corner, kBulbFace, target), corner, kBulbFace, static_cast<int>(face)});
+                }
+            }
+            casters(cmd, views, l, far, which);
         };
         ++drawn_.lamps;
         const std::uint32_t baked = drawn_.baked;
         cmd.begin_render_target(*maps_[i], clear);
         bound_ = nullptr;
-        bind_solid(cmd);
         layer(Layer::All);
         const bool two = drawn_.baked > baked;
         if (two) {
             const Drawn counted = drawn_; // Each caster once.
-            bind_solid(cmd);
             layer(Layer::Unbaked);
             drawn_ = counted;
         }
+        draw_flash();
         cmd.end_render_target();
 
         float* r = rows_.data() + i * kRows * 4;
-        for (int row = 0; row < 4; ++row) {
-            for (int k = 0; k < 4; ++k) {
-                r[row * 4 + k] = vp[k][row]; // Row-major, for mul(matrix, point).
+        if (spot) {
+            for (int row = 0; row < 4; ++row) {
+                for (int k = 0; k < 4; ++k) {
+                    r[row * 4 + k] = vp[k][row]; // Row-major, for mul(matrix, point).
+                }
+            }
+        } else {
+            // A bulb's: the point from the lamp along the world's axes, in
+            // the rows a spot has clip x, y and w in.
+            for (std::size_t k = 0; k < 3; ++k) {
+                float* row = r + (k == 2 ? 3 : k) * 4;
+                row[k] = 1.0f;
+                row[3] = -l.origin[k];
             }
         }
         r[16] = l.origin[0];
@@ -166,9 +225,11 @@ void LampShadows::draw(rhi::CommandList& cmd, std::span<const Lamp> lamps, const
         r[29] = along.y;
         r[30] = along.z;
         r[31] = spot ? l.stopdot2 : -2.0f;
-        r[32] = projection[2][2];
-        r[33] = projection[3][2];
-        r[34] = two ? static_cast<float>(kSize) : 0.0f; // Where the world's layer begins.
+        const float near = bulb_views(far).near;
+        r[32] = spot ? projection[2][2] : near / (far - near);
+        r[33] = spot ? projection[3][2] : near * far / (far - near);
+        // Where the world's layer begins: a spot's texel, a bulb's picture.
+        r[34] = !two ? 0.0f : spot ? static_cast<float>(kSize) : 6.0f;
     }
     if (drawn_.lamps == 0) {
         drawn_ = before; // The report is of the last frame that had lamps.

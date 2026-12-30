@@ -227,14 +227,31 @@ float3 envmap_reflection(float3 normal, float3 to_eye, TextureCube cube, Sampler
     return cube.SampleBias(s, r, blur).rgb;
 }
 
-// Adds the environment map to encoded colour: the eye vector reflected about
-// `normal` (both world space) samples the cube map; the mask comes from
+// OpenBL's room reflections (docs/RENDERING.md#room-reflections;
+// render/room_box.hpp has the same as room_direction, and what the rows
+// hold): which way the cubemap at a box's origin has what a line from
+// `world` along `direction` meets on the box. A point outside the box keeps
+// its direction, over 24 units.
+float3 room_direction(float3 world, float3 direction, float4 origin, float4 low, float4 high) {
+    const float2x2 turn = float2x2(low.w, high.w, -high.w, low.w);
+    const float3 r = normalize(direction);
+    const float3 from = world - origin.xyz;
+    const float3 p = float3(mul(turn, from.xy), from.z);
+    float3 d = float3(mul(turn, r.xy), r.z);
+    const float3 past = max(p - high.xyz, -p - low.xyz);
+    const float share = origin.w * saturate(1.0 - max(past.x, max(past.y, past.z)) / 24.0);
+    d = float3(abs(d.x) < 1e-5 ? 1e-5 : d.x, abs(d.y) < 1e-5 ? 1e-5 : d.y, abs(d.z) < 1e-5 ? 1e-5 : d.z);
+    const float3 to = ((d > 0.0 ? high.xyz : -low.xyz) - p) / d;
+    return r * max(min(to.x, min(to.y, to.z)), 1.0) + from * share;
+}
+
+// Adds the environment map to encoded colour, looked up along `reflected`
+// (world space); the mask comes from
 // `mask_mode` (0 none, 1 mask texture colour, 2 1 - base alpha, 3 mask
 // texture alpha). `tone`: $envmaptint rgb and contrast; `saturation`;
 // `soften`: envmap_blur's.
-float3 add_envmap(float3 encoded, float3 normal, float3 to_eye, TextureCube cube, Texture2D mask_texture,
-                  SamplerState s, float2 uv, float base_alpha, uint mask_mode, float4 tone, float saturation,
-                  float soften) {
+float3 add_envmap_along(float3 encoded, float3 reflected, TextureCube cube, Texture2D mask_texture, SamplerState s,
+                        float2 uv, float base_alpha, uint mask_mode, float4 tone, float saturation, float soften) {
     float3 mask = float3(1, 1, 1);
     if (mask_mode == 1) {
         mask = mask_texture.Sample(s, uv).rgb;
@@ -244,8 +261,17 @@ float3 add_envmap(float3 encoded, float3 normal, float3 to_eye, TextureCube cube
         mask = mask_texture.Sample(s, uv).aaa;
     }
     const float strength = saturate(max(mask.r, max(mask.g, mask.b)) * max(tone.r, max(tone.g, tone.b)));
-    const float3 env = envmap_reflection(normal, to_eye, cube, s, envmap_blur(cube, soften, strength));
+    const float3 env = cube.SampleBias(s, reflected, envmap_blur(cube, soften, strength)).rgb;
     return saturate(encoded + envmap_term(env, tone, saturation) * mask);
+}
+
+// The same, the eye vector reflected about `normal` (both world space).
+float3 add_envmap(float3 encoded, float3 normal, float3 to_eye, TextureCube cube, Texture2D mask_texture,
+                  SamplerState s, float2 uv, float base_alpha, uint mask_mode, float4 tone, float saturation,
+                  float soften) {
+    const float3 n = normalize(normal);
+    return add_envmap_along(encoded, 2.0 * dot(n, to_eye) * n - to_eye, cube, mask_texture, s, uv, base_alpha, mask_mode,
+                            tone, saturation, soften);
 }
 
 // A model's bumped normal (unit) from the normal map's texel x 2 - 1 in the
@@ -331,6 +357,17 @@ float3 dynamic_world_light(float4 r0, float4 r1, float3 position) {
     return r1.rgb * (d2 > 0.0 ? min(r2 / (256.0 * d2), 2.0) : 1.0);
 }
 
+// The most light a model takes: 2 as the original's vertex shaders encode it
+// (docs/RENDERING.md#muzzle-flash-light), as the lightmaps' ceiling. Past it
+// all three channels come down together, so its hue stays: a flash a
+// thousand times too bright for the screen colours a face, and does not
+// bleach it. (prop_lighting.hpp's held_model_light, for the tests.)
+static const float kModelCeiling = 4.59479;
+float3 held_model_light(float3 light) {
+    const float most = max(light.r, max(light.g, light.b));
+    return most > kModelCeiling ? light * (kModelCeiling / most) : light;
+}
+
 // One of the dynamic lights on a model, as the original's engine hands a
 // dlight to its models (engine.dll 0x200ab7e0): a point light whose
 // quadratic attenuation is 1 / (radius^2 x minlight), its minlight 20/256
@@ -339,7 +376,10 @@ float3 dynamic_world_light(float4 r0, float4 r1, float3 position) {
 // the radius (the light's range; within_range). A spot (cone.y, the cosine
 // of half its outer cone, over -2; a light_dynamic's) lights only within its
 // cone along spot.xyz, fully within the inner one (cone.x), fading between
-// the two.
+// the two. `eased` (OpenBL's Model Lighting, at each pixel): what the light
+// gives is held to the most a model takes before it is turned by the normal,
+// and falls to nothing over the last quarter of its radius, as on the world;
+// else a flash's light went from whole to none in a line across a face.
 float3 dynamic_model_light(float4 r0, float4 r1, float4 spot, float4 cone, float3 position, float3 n, bool eased) {
     if (r0.w <= 0.0 || ((uint)r1.w & 2u) != 0u) { // None, or not on the models (r1.w: 2).
         return float3(0, 0, 0);
@@ -352,11 +392,16 @@ float3 dynamic_model_light(float4 r0, float4 r1, float4 spot, float4 cone, float
         return float3(0, 0, 0);
     }
     to_light /= max(sqrt(d2), 1e-3);
-    float scale = within / max(max(d2, 1.0) / (r2 * (20.0 / 256.0)), 1.0);
+    float3 given = r1.rgb / max(max(d2, 1.0) / (r2 * (20.0 / 256.0)), 1.0);
+    float scale = within;
+    if (eased) {
+        given = held_model_light(given);
+        scale = 1.0 - smoothstep(0.75, 1.0, sqrt(d2 / r2));
+    }
     if (cone.y > -1.5) {
         scale *= saturate((dot(spot.xyz, -to_light) - cone.y) / max(cone.x - cone.y, 1e-4));
     }
-    return r1.rgb * scale * max(dot(n, to_light), 0.0);
+    return given * scale * max(dot(n, to_light), 0.0);
 }
 
 // $detail: the original multiplies the encoded colour by 2 x the detail

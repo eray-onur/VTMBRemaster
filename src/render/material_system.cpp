@@ -229,8 +229,8 @@ void MaterialSystem::set_map(const std::string& map_name, const std::vector<form
     default_envmap_ = map_dir_ + "cubemapdefault";
     cubemaps_ = cubemaps;
     cubemap_paths_.clear();
-    for (const formats::BspCubemap& c : cubemaps_) {
-        cubemap_paths_.insert(cubemap_path(c));
+    for (std::size_t i = 0; i < cubemaps_.size(); ++i) {
+        cubemap_paths_.emplace(cubemap_path(cubemaps_[i]), static_cast<std::int32_t>(i));
     }
 }
 
@@ -846,11 +846,14 @@ void MaterialSystem::register_dynamic(RenderMaterial& material, const formats::M
     MaterialParams initial = params_from(proxies);
     initial.envmap_tone[2] = material.envmap_soften;
     initial.envmap_tone[3] = material.no_fog ? 1.0f : 0.0f;
-    if (proxies.empty() && is_default(initial)) {
+    if (proxies.empty() && is_default(initial) && material.envmap_index < 0) {
         return;
     }
     material.params_index = static_cast<std::uint32_t>(params_.size());
     params_.push_back(initial);
+    if (material.envmap_index >= 0) {
+        cubemap_rows_.push_back({material.params_index, static_cast<std::uint32_t>(material.envmap_index)});
+    }
     if (!proxies.empty()) {
         dynamic_.push_back({&material, std::move(proxies), base_var, normal_var});
     }
@@ -1086,6 +1089,9 @@ RenderMaterial MaterialSystem::load(const std::string& name, std::optional<forma
             if (t && t->desc().cube) {
                 out.envmap = t;
                 out.envmap_nearest = formats::normalize_game_path(*env) == "env_cubemap";
+                if (const auto at = cubemap_paths_.find(path); at != cubemap_paths_.end()) {
+                    out.envmap_index = at->second;
+                }
                 constexpr float kStoredSize = 32.0f; // A side of the cubemaps the map compiler drew.
                 if (static_cast<float>(cubemap_size_) > kStoredSize && (out.envmap_nearest || cubemap_paths_.contains(path))) {
                     out.envmap_soften = std::log2(static_cast<float>(cubemap_size_) / kStoredSize);

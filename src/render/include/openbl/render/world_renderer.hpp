@@ -15,7 +15,9 @@
 #include "openbl/render/glass_scene.hpp"
 #include "openbl/render/fire_lights.hpp"
 #include "openbl/render/light_styles.hpp"
+#include "openbl/render/lamp_caster.hpp"
 #include "openbl/render/material_system.hpp"
+#include "openbl/render/room_box.hpp"
 #include "openbl/render/translucent.hpp"
 #include "openbl/rhi/rhi.hpp"
 
@@ -25,6 +27,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace openbl::render {
@@ -104,6 +107,11 @@ struct WorldDrawSettings {
     // share of its radius: over 0, the lights are worked out at the pixel
     // (kDynamicLightRim); 0, at the luxels as the original's.
     const LightWallsList* light_walls = nullptr;
+    // OpenBL's room reflections (render/room_box.hpp): the box round each of
+    // the map's cubemaps, and the params rows whose materials show one
+    // (MaterialSystem::cubemap_rows). Null: reflections as if at no end.
+    const std::vector<RoomBox>* rooms = nullptr;
+    const std::vector<std::pair<std::uint32_t, std::uint32_t>>* cubemap_rows = nullptr;
     float dynamic_rim = 0.0f;
     // Night vision (docs/RENDERING.md#night-vision; game::night_vision): each
     // lightmap colour c is drawn as c + (c - its mean) * n / 30 + n / 500.
@@ -207,7 +215,9 @@ public:
     // characters' bind groups (render/lamp_receiver.hpp).
     std::array<const rhi::Texture*, kLampShadowMaps> lamp_shadow_depths() const;
     // The world's faces a lamp at `origin` casts shadows of within `reach`,
-    // into the map being drawn (LampShadows::Casters): those drawn through
+    // into each of its pictures (LampShadows::Casters): the solid ones of
+    // what moves (doors, lifts, crates of brushes: casts_solid), which the
+    // bake let the light through too, and with `cutouts` those drawn through
     // their texture's holes, which the bake let the light through whole. A
     // fence, a railing, a grate, a fire escape: alpha-tested materials, and
     // translucent ones that are lit and are not glass, water or additive.
@@ -223,8 +233,14 @@ public:
     static constexpr float kCasterNear = 16.0f;
     static constexpr float kCasterPush = 2.0f;
     static constexpr float kCasterPushShare = 0.012f;
-    void draw_shadow_casters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
-                             const formats::Vec3& origin, float reach, LampShadows& shadows) const;
+    void draw_shadow_casters(rhi::CommandList& cmd, std::span<const LampView> views, const formats::Vec3& origin,
+                             float reach, LampShadows& shadows, bool cutouts) const;
+    // OpenBL's (render/flash_shadow.hpp): the solid brush entities (doors,
+    // lifts, crates of brushes) that stop a flash's light at `origin` within
+    // `reach`, in its view `face`, where they are now. How many batches.
+    std::size_t draw_flash_casters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
+                                   const formats::Vec3& origin, float reach, std::size_t face,
+                                   LampShadows& shadows) const;
 
     // `view_projection` is a column-major 4x4 matrix. Callers mixing in other
     // geometry draw all opaque passes before the translucent pass.
@@ -391,6 +407,7 @@ private:
 
     // Whether a batch's faces cast lamp shadows through their texture.
     static bool casts_cutout(const Batch& batch);
+    bool casts_solid(const Batch& batch) const; // A solid face of what moves (caster_entities_).
     void build_lightmap_atlas(const formats::BspFile& bsp, std::vector<std::array<float, 2>>& face_offsets);
     // The box of a batch whose brush entity the simulation has moved, where it is now; none if it has not.
     std::optional<std::pair<formats::Vec3, formats::Vec3>> moved_box(const Batch& batch) const;
@@ -420,6 +437,7 @@ private:
     std::vector<Batch> water_;
     std::vector<Batch> decals_; // infodecals, drawn over the opaque world.
     std::vector<std::uint8_t> entity_hidden_; // By map entity.
+    std::vector<std::uint8_t> caster_entities_; // Likewise: a brush that moves or breaks (moving_class).
     // Moved named brush entities (doors, fans): their transform rows by map
     // entity, and where this pass's shader data holds them (float4 index; 0: none).
     std::vector<std::optional<std::array<float, 12>>> entity_transforms_;

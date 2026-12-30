@@ -119,6 +119,8 @@ struct RenderMaterial {
     // stored 32. 0 with the cubemaps as stored, and for a cubemap that is not
     // the map's.
     float envmap_soften = 0.0f;
+    // Which of the map's cubemaps `envmap` is (set_map's); -1 if none of them.
+    std::int32_t envmap_index = -1;
     const rhi::Texture* envmap_mask = nullptr; // $envmapmask (raw values), or the bump map with normal-alpha masks; white otherwise.
     enum class EnvmapMask : std::uint8_t {
         None,       // Full strength.
@@ -303,6 +305,9 @@ public:
     };
     // The map's cubemaps made updatable, loading them if need be.
     std::vector<MapCubemap> map_cubemaps();
+    // OpenBL's (render/room_box.hpp): the materials that show one of the
+    // map's cubemaps: their row of params() and which cubemap (set_map's order).
+    const std::vector<std::pair<std::uint32_t, std::uint32_t>>& cubemap_rows() const { return cubemap_rows_; }
     // A black cube map and a white texture, for materials without an
     // environment map or mask.
     const rhi::Texture* black_cube() const { return black_cube_.get(); }
@@ -351,7 +356,8 @@ private:
     bool cover_by_share_ = false;
     bool make_grain_ = false;
     GrainStats grain_stats_;
-    std::unordered_set<std::string> cubemap_paths_; // cubemap_path of each of cubemaps_.
+    std::unordered_map<std::string, std::int32_t> cubemap_paths_; // cubemap_path of each of cubemaps_, and which it is.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> cubemap_rows_;
     std::unordered_map<std::string, std::unique_ptr<rhi::Texture>> textures_; // Null entries cache misses.
     // The textures loaded that have an alpha channel (VTF flags ONEBITALPHA
     // or EIGHTBITALPHA: Source's ITexture::IsTranslucent).

@@ -349,6 +349,15 @@ public:
     // from each light they cast one from, into their render targets. Call
     // after update(), before anything is drawn to the window.
     void draw_shadow_textures(rhi::CommandList& cmd, const CharacterDrawSettings& settings);
+    // OpenBL's (render/flash_shadow.hpp): draws the bodies that stop a
+    // flash's light into its depth map, in its view `face`. Not the gun that
+    // made it, nor one the light lies inside of (a blow's flash, a muzzle at
+    // someone's chest), but for the shooter; and with `settings.visibility`
+    // (a scene's camera) not a shooter it does not see: a stand-in, who
+    // fires from behind the camera for the one it shows. How many.
+    std::size_t draw_flash_casters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
+                                   const DynamicLight& flash, std::size_t face,
+                                   const CharacterDrawSettings& settings);
     // Draws those shadows on the world and static props: after both, before
     // characters cover them. After update(), it and draw_opaque may be
     // recorded at once (rhi::CommandList::record_parallel).

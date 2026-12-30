@@ -10,7 +10,11 @@
 [[vk::binding(9, 0)]] Texture2D<float> lamp_map2;
 [[vk::binding(10, 0)]] Texture2D<float> lamp_map3;
 
+#include "six_views.hlsli"
+
 static const float kLampMapSize = 1024.0; // LampShadows::kSize.
+static const float kBulbFace = 512.0;     // render/lamp_caster.hpp's bulb_views: a bulb's map is six of these,
+static const float kBulbRim = 4.0;        // each with this many texels past its quarter turn.
 // A solid prop is in the map where it is, so a point of it is looked up off
 // its surface: by this many of the map's texels there (the filter reaches
 // that far), times how far the surface is turned from facing along the
@@ -29,7 +33,9 @@ static const float kLampRim = 1.0 / 24.0;
 // The share of a lamp's light that reaches `p` with unit normal `n`, 0 to 1.
 // `rx`, `ry` and `rw` give a point's clip x, y and w in the lamp's view from
 // the space `p`, `n` and `lamp` (the lamp's place) are in; `info`: the
-// projection's [2][2] and [3][2], the lamp's reach, its weight (0: none).
+// projection's [2][2] and [3][2], the lamp's reach (negative for a bulb, whose
+// map is six views and whose three rows give the point from the lamp along
+// the world's axes), its weight (0: none).
 // `face`: across the triangle's own plane, of any length and either way
 // round: the cross product of the point's change across and down the
 // screen (taken where every pixel of the triangle is still drawn).
@@ -40,7 +46,8 @@ float lamp_reaches(Texture2D<float> map, float4 rx, float4 ry, float4 rw, float4
     }
     float3 to = lamp - p;
     const float d = length(to);
-    if (d >= info.z || d < 1.0) {
+    const float reach = abs(info.z);
+    if (d >= reach || d < 1.0) {
         return 1.0;
     }
     to /= d;
@@ -61,42 +68,84 @@ float lamp_reaches(Texture2D<float> map, float4 rx, float4 ry, float4 rw, float4
             return 1.0;
         }
     }
-    const float depth = dot(rw, float4(p, 1.0));
-    if (depth <= 4.0) {
-        return 1.0;
-    }
-    // A texel's width at that depth, in this space's units.
-    const float texel = 2.0 * depth / (max(length(rx.xyz), 1e-6) * kLampMapSize);
-    const float along = dot(g, rw.xyz) / max(length(rw.xyz), 1e-6);
-    const float4 q = float4(p + g * (texel * kLampOffsetTexels * sqrt(saturate(1.0 - along * along))), 1.0);
-    const float3 clip = float3(dot(rx, q), dot(ry, q), dot(rw, q));
-    if (clip.z <= 4.0) {
-        return 1.0;
-    }
-    const float2 uv = clip.xy / clip.z * 0.5 + 0.5;
-    const float2 from_rim = min(uv, 1.0 - uv);
-    const float inside = saturate(min(from_rim.x, from_rim.y) / kLampRim);
-    if (inside <= 0.0) {
-        return 1.0;
+    // Where it lies in the map: the picture's corner and side, the texel in
+    // it, the depth along its view.
+    float inside = 1.0;
+    float2 corner = 0.0;
+    float side = kLampMapSize;
+    float2 texel_at;
+    float depth;
+    if (info.z < 0.0) {
+        float3 v = float3(dot(rx, float4(p, 1.0)), dot(ry, float4(p, 1.0)), dot(rw, float4(p, 1.0)));
+        const float3 turned = normalize(float3(dot(rx.xyz, g), dot(ry.xyz, g), dot(rw.xyz, g)));
+        const float3 a = abs(v);
+        const float deep = max(a.x, max(a.y, a.z));
+        const float along = a.x >= deep ? turned.x : a.y >= deep ? turned.y : turned.z;
+        v += turned * (2.0 * deep / (kBulbFace - 2.0 * kBulbRim) * kLampOffsetTexels * sqrt(saturate(1.0 - along * along)));
+        const SixPlace place = six_place(v, kBulbFace, kBulbRim);
+        side = kBulbFace;
+        corner = float2((float)(place.view % 4u), (float)(place.view / 4u)) * kBulbFace;
+        texel_at = place.texel;
+        depth = place.depth;
+        if (depth <= 4.0) {
+            return 1.0;
+        }
+    } else {
+        const float deep = dot(rw, float4(p, 1.0));
+        if (deep <= 4.0) {
+            return 1.0;
+        }
+        // A texel's width at that depth, in this space's units.
+        const float texel = 2.0 * deep / (max(length(rx.xyz), 1e-6) * kLampMapSize);
+        const float along = dot(g, rw.xyz) / max(length(rw.xyz), 1e-6);
+        const float4 q = float4(p + g * (texel * kLampOffsetTexels * sqrt(saturate(1.0 - along * along))), 1.0);
+        const float3 clip = float3(dot(rx, q), dot(ry, q), dot(rw, q));
+        depth = clip.z;
+        if (depth <= 4.0) {
+            return 1.0;
+        }
+        const float2 uv = clip.xy / depth * 0.5 + 0.5;
+        const float2 from_rim = min(uv, 1.0 - uv);
+        inside = saturate(min(from_rim.x, from_rim.y) / kLampRim);
+        if (inside <= 0.0) {
+            return 1.0;
+        }
+        texel_at = uv * kLampMapSize;
     }
     // Percentage-closer filtering over 4 x 4 texels, tent-weighted, as the
     // world's (lamp_blocked): the cut-outs' pattern comes to its share.
-    const float bias = kLampBias.x + clip.z * kLampBias.y;
-    const float2 t = uv * kLampMapSize - 0.5;
-    const int2 base = (int2)floor(t);
-    const float2 f = t - (float2)base;
+    const float bias = kLampBias.x + depth * kLampBias.y;
+    const float2 t = texel_at - 0.5;
+    const float2 base = floor(t);
+    const float2 f = t - base;
     const float wx[4] = {1.0 - f.x, 1.0, 1.0, f.x};
     const float wy[4] = {1.0 - f.y, 1.0, 1.0, f.y};
     float shadow = 0.0;
     [unroll] for (int y = 0; y < 4; ++y) {
         [unroll] for (int x = 0; x < 4; ++x) {
-            const int2 at = clamp(base + int2(x - 1, y - 1), int2(0, 0), int2(1023, 1023));
-            const float stored = map.Load(int3(at, 0));
+            const float2 at = corner + clamp(base + float2(x - 1, y - 1), 0.0, side - 1.0);
+            const float stored = map.Load(int3((int2)at, 0));
             const float caster = stored <= 0.0 ? 1e9 : info.y / (stored + info.x);
-            shadow += (caster < clip.z - bias ? 1.0 : 0.0) * wx[x] * wy[y];
+            shadow += (caster < depth - bias ? 1.0 : 0.0) * wx[x] * wy[y];
         }
     }
     shadow /= 9.0;
-    const float fade = 1.0 - smoothstep(info.z * 0.75, info.z, d);
+    const float fade = 1.0 - smoothstep(reach * 0.75, reach, d);
     return 1.0 - shadow * fade * inside * info.w;
+}
+
+// The light of a lamp that lies in a model's ambient cube, for a unit normal
+// and the unit direction to the lamp, both along the cube's axes: what of
+// its colour the cube's faces give (prop_lighting.cpp's fold).
+float in_cube(float3 n, float3 to) {
+    return dot(n * n, n * to >= 0.0 ? abs(to) : 0.0);
+}
+
+// The share of the cube's light `cube` that is left with `blocked` of it kept
+// from the point, a tenth at least; as the world's (lamp_shadowed): half
+// taking the lamps' own colour out, half darkening by the same share.
+float3 cube_kept(float3 cube, float3 blocked) {
+    const float3 kLum = float3(0.3, 0.59, 0.11);
+    const float share = min(dot(blocked, kLum) / max(dot(cube, kLum), 1e-5), 0.9);
+    return lerp((1.0 - share).xxx, max(1.0 - blocked / max(cube, 1e-5), 0.1), 0.5);
 }

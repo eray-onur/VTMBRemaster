@@ -147,3 +147,29 @@ TEST_CASE("Model lighting: more changes than places put the newest in the fainte
         CHECK(l.weight <= 1.0f);
     }
 }
+
+TEST_CASE("model lighting eased: the cube's lamps come and go with the cube") {
+    render::ModelLighting a, b;
+    for (std::size_t i = 0; i < render::kCubeLamps; ++i) {
+        a.in_cube[i] = {{static_cast<float>(i) * 100.0f, 0, 0}, {1.0f / static_cast<float>(i + 1), 0, 0}};
+    }
+    b.in_cube[0] = {{300, 0, 0}, {0.5f, 0, 0}}; // One of them, brighter there,
+    b.in_cube[1] = {{0, 900, 0}, {0.8f, 0, 0}}; // and one that is new.
+    EasedLighting shown;
+    shown.set(a);
+    CHECK(shown.in_cube[3].arriving[0] == 0.25f);
+    shown.ease(b, 0.5f);
+    CHECK(shown.in_cube[3].arriving[0] == doctest::Approx(0.375f));
+    CHECK(shown.in_cube[0].arriving[0] == doctest::Approx(0.5f)); // Going.
+    // The new one has the place of the faintest of those going.
+    CHECK(shown.in_cube[5].position[1] == 900.0f);
+    CHECK(shown.in_cube[5].arriving[0] == doctest::Approx(0.4f));
+    for (int i = 0; i < 30; ++i) {
+        shown.ease(b, 0.5f);
+    }
+    std::size_t left = 0;
+    for (const render::CubeLamp& l : shown.in_cube) {
+        left += l.used();
+    }
+    CHECK(left == 2);
+}

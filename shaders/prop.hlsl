@@ -73,6 +73,10 @@ static const uint kBlockSize = 13;  // The last two: its bend (render/wind.hpp's
 // through to the pixel (lamp_keeps): set by the pixel shader before it
 // lights the pixel; all of it in the vertex shader.
 static float2 g_lamp_keep = float2(1.0, 1.0);
+// And of the ambient cube, for those of the lamps that light the prop through it alone.
+static float3 g_cube_keep = float3(1.0, 1.0, 1.0);
+// And of each dynamic light, a flash's own depth map (flash_keeps).
+static float4 g_flash_keep = float4(1.0, 1.0, 1.0, 1.0);
 
 float4 material_param(uint k) {
     return material_params[kParamsStart + (pc.params_index & 0xFFFF) * 8 + k];
@@ -99,7 +103,7 @@ float3 prop_dynamic_light(uint d, float3 world, float3 n, bool eased) {
     if (lit.x + lit.y + lit.z <= 0.0) {
         return lit;
     }
-    return lit * light_walls_reach((uint)material_params[kDynamicLights + d * 4 + 2].w, world);
+    return lit * (light_walls_reach((uint)material_params[kDynamicLights + d * 4 + 2].w, world) * g_flash_keep[d]);
 }
 
 struct VSInput {
@@ -137,7 +141,8 @@ float3 cube_color(uint face) {
 // The ambient cube's light for a unit model-space normal.
 float3 cube_light(float3 n) {
     const float3 n2 = n * n;
-    return n2.x * cube_color(n.x >= 0 ? 0 : 1) + n2.y * cube_color(n.y >= 0 ? 2 : 3) + n2.z * cube_color(n.z >= 0 ? 4 : 5);
+    return (n2.x * cube_color(n.x >= 0 ? 0 : 1) + n2.y * cube_color(n.y >= 0 ? 2 : 3) +
+            n2.z * cube_color(n.z >= 0 ? 4 : 5)) * g_cube_keep;
 }
 
 uint instance_block() {
@@ -172,7 +177,7 @@ float3 model_light(float3 position, float3 n, bool eased) {
         light = fire_moved(world, world_n, light); // OpenBL's.
         light += dynamic * material_params[b + 12].rgb;
     }
-    return light;
+    return held_model_light(light);
 }
 
 VSOutput vs_main(VSInput input) {
@@ -236,20 +241,43 @@ VSOutput vs_main(VSInput input) {
 
 // OpenBL's lamp shadows on props (docs/RENDERING.md#lamp-shadows): what
 // lamp `lamp` lets through to a world point of each of the two local
-// lights; `light`: 0 neither is that lamp, else 1 + which.
-float2 lamp_share(Texture2D<float> map, uint lamp, uint light, float3 world, float3 n, float3 face) {
+// lights, and how much of its light in the ambient cube it does not;
+// `light`: 0 the prop has none of that lamp's, 1 or 2 which of the two it
+// is, 3 it is in the cube.
+float3 lamp_share(Texture2D<float> map, uint lamp, uint light, float3 world, float3 n, float3 face) {
     if (light == 0u) {
-        return float2(1.0, 1.0);
+        return float3(1.0, 1.0, 0.0);
     }
     const uint r = kLampRows + lamp * 9;
     const float kept = lamp_reaches(map, material_params[r], material_params[r + 1], material_params[r + 3],
-                                    float4(material_params[r + 8].xy, material_params[r + 4].w, material_params[r + 5].w),
+                                    float4(material_params[r + 8].xy,
+                                           material_params[r + 6].w > 1.5 ? -material_params[r + 4].w : material_params[r + 4].w,
+                                           material_params[r + 5].w),
                                     material_params[r + 4].xyz, world, n, face);
-    return light == 1u ? float2(kept, 1.0) : float2(1.0, kept);
+    return light == 1u ? float3(kept, 1.0, 0.0) : light == 2u ? float3(1.0, kept, 0.0) : float3(1.0, 1.0, 1.0 - kept);
+}
+
+// What lamp `lamp`, one of those in the cube, gives a world point of its
+// light through the cube (the prop's own axes: `m`), in the cube's terms.
+// (Reckoned at the pixel; the cube holds what came to the prop's one point.)
+float3 lamp_in_cube(uint lamp, float3 world, float3 n, float3x4 m) {
+    const uint r = kLampRows + lamp * 9;
+    float3 to = material_params[r + 4].xyz - world;
+    const float d = max(length(to), 1.0);
+    to /= d;
+    const float4 attenuation = material_params[r + 6];
+    const float4 spot = material_params[r + 7];
+    const float cone = attenuation.w > 1.5 ? 1.0
+                                           : saturate((dot(-to, spot.xyz) - spot.w) / max(attenuation.w - spot.w, 1e-3));
+    const float3 turned = mul(to, (float3x3)m); // Its turn undone.
+    return material_params[r + 5].rgb *
+           (cone * in_cube(n, turned / max(length(turned), 1e-6)) /
+            max(attenuation.x + attenuation.y * d + attenuation.z * d * d, 1.0));
 }
 
 // g_lamp_keep for a pixel: the instance's tint row says, two bits a lamp,
 // which of its local lights each casting lamp is (render/lamp_receiver.hpp).
+// And g_cube_keep, for the lamps in its cube.
 void lamp_keeps(float3 world, float3 normal, float3 face) {
     const uint tag = (uint)material_params[instance_block() + 12].w;
     if (tag == 0u) {
@@ -257,10 +285,47 @@ void lamp_keeps(float3 world, float3 normal, float3 face) {
     }
     const float3 n = direction_of(normal);
     // (Written out: glslang drops calls made in an [unroll] loop.)
-    g_lamp_keep *= lamp_share(lamp_map0, 0, tag & 3u, world, n, face);
-    g_lamp_keep *= lamp_share(lamp_map1, 1, (tag >> 2) & 3u, world, n, face);
-    g_lamp_keep *= lamp_share(lamp_map2, 2, (tag >> 4) & 3u, world, n, face);
-    g_lamp_keep *= lamp_share(lamp_map3, 3, (tag >> 6) & 3u, world, n, face);
+    const float3 s0 = lamp_share(lamp_map0, 0, tag & 3u, world, n, face);
+    const float3 s1 = lamp_share(lamp_map1, 1, (tag >> 2) & 3u, world, n, face);
+    const float3 s2 = lamp_share(lamp_map2, 2, (tag >> 4) & 3u, world, n, face);
+    const float3 s3 = lamp_share(lamp_map3, 3, (tag >> 6) & 3u, world, n, face);
+    g_lamp_keep = s0.xy * s1.xy * s2.xy * s3.xy;
+    if (s0.z + s1.z + s2.z + s3.z > 0.0) {
+        const float3x4 m = model_to_world();
+        const float3 turned = direction_of(mul(n, (float3x3)m));
+        float3 blocked = 0.0;
+        if (s0.z > 0.0) {
+            blocked += lamp_in_cube(0, world, turned, m) * s0.z;
+        }
+        if (s1.z > 0.0) {
+            blocked += lamp_in_cube(1, world, turned, m) * s1.z;
+        }
+        if (s2.z > 0.0) {
+            blocked += lamp_in_cube(2, world, turned, m) * s2.z;
+        }
+        if (s3.z > 0.0) {
+            blocked += lamp_in_cube(3, world, turned, m) * s3.z;
+        }
+        g_cube_keep = cube_kept(cube_light(turned), blocked * material_params[instance_block() + 12].rgb);
+    }
+}
+
+#include "flash_shadow.hlsli"
+
+// g_flash_keep for a pixel.
+float flash_keep(Texture2D<float> map, uint d, float3 world, float3 n, float3 face) {
+    return d > 3u ? 1.0 : flash_reaches(map, world - material_params[kDynamicLights + d * 4].xyz, n, face);
+}
+void flash_keeps(float3 world, float3 normal, float3 face) {
+    const float4 which = float4(material_params[kDynamicLights + 3].w, material_params[kDynamicLights + 7].w,
+                                material_params[kDynamicLights + 11].w, material_params[kDynamicLights + 15].w);
+    if (all(which < 0.5)) {
+        return;
+    }
+    const float3 n = direction_of(normal);
+    const float first = flash_keep(lamp_map0, flash_of(which, 1.0), world, n, face);
+    const float second = flash_keep(lamp_map1, flash_of(which, 2.0), world, n, face);
+    g_flash_keep = flash_shares(which, first, second);
 }
 
 float4 ps_colour(VSOutput input) {
@@ -298,6 +363,9 @@ float4 ps_colour(VSOutput input) {
         // as a pattern, takes none, as the world's cut-outs take none).
         if ((pc.flags & kLights) && !(pc.flags & (kAlphaTest | kUnlit))) {
             lamp_keeps(input.world, input.world_normal, lamp_face);
+        }
+        if ((pc.flags & kLights) && !(pc.flags & kUnlit)) {
+            flash_keeps(input.world, input.world_normal, lamp_face);
         }
         light = model_light(input.model_position, (pc.flags & kBump) ? bumped : direction_of(input.model_normal),
                             (pc.flags & kPixelLight) != 0);

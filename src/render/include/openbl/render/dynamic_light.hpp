@@ -12,6 +12,8 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <span>
 #include <vector>
 
 namespace openbl::render {
@@ -31,6 +33,15 @@ struct DynamicLight {
     std::array<float, 3> direction{1, 0, 0};
     float cos_inner = -2.0f;
     float cos_outer = -2.0f;
+    // OpenBL's (render/flash_shadow.hpp): a flash, which people, furniture
+    // and doors stop too; whose gun made it (its character's entity number;
+    // -1: nobody's); a number of its own among those alive (DynamicLights
+    // gives it); and, once chosen for a frame, 1 + the depth map that holds
+    // what stops it (cast_flashes; 0: none).
+    bool casts = false;
+    std::int32_t shooter = -1;
+    std::uint32_t serial = 0;
+    int shadow = 0;
 };
 
 // The most a frame lights with (the nearest to the eye first).
@@ -46,6 +57,8 @@ constexpr std::size_t kDynamicLightFloats = 16;
 // out at the luxels, as the original's).
 constexpr std::size_t kDynamicLightWallsFloat = 11;
 constexpr std::size_t kDynamicLightRimFloat = 14;
+// And DynamicLight::shadow (shaders/flash_shadow.hlsli), for all three.
+constexpr std::size_t kDynamicLightShadowFloat = 15;
 constexpr float kDynamicLightRim = 0.75f;
 // The keys the original's client makes its lights with: te->DynamicLight's
 // one key (client.dll 0x10036163), so each takes the last one's place; a
@@ -89,6 +102,7 @@ pack_dynamic_lights(const std::vector<DynamicLight>* lights, float scale,
         r[7] = static_cast<float>((l.world ? 0 : 1) + (l.model ? 0 : 2));
         r[12] = l.cos_inner;
         r[13] = l.cos_outer;
+        r[kDynamicLightShadowFloat] = static_cast<float>(l.shadow);
     }
     return out;
 }
@@ -100,8 +114,10 @@ public:
     // seconds it lasts, radius lost a second; and the key, as the engine's
     // CL_AllocDlight takes it: a light made with the key of one still there
     // takes its place (0: a light of its own).
-    void add(const std::array<float, 3>& origin, int r, int g, int b, int exponent, float radius, float seconds,
-             float decay, float now, int key = 0) {
+    // The light is given back, to be told whose it is and whether it casts
+    // (until the next is added).
+    DynamicLight& add(const std::array<float, 3>& origin, int r, int g, int b, int exponent, float radius,
+                      float seconds, float decay, float now, int key = 0) {
         if (key != 0) {
             std::erase_if(lights_, [&](const Made& m) { return m.key == key; });
         }
@@ -110,13 +126,16 @@ public:
         light.origin = origin;
         light.color = {r * scale, g * scale, b * scale};
         light.radius = radius;
+        light.serial = ++made_;
         lights_.push_back({light, now, now + seconds, decay, key});
+        return lights_.back().light;
     }
     // A light made whole (a light_dynamic's, remade each frame while it is
     // on): it lasts `seconds`, taking the place of the one with its key.
     void add(const DynamicLight& light, float seconds, float now, int key) {
         std::erase_if(lights_, [&](const Made& m) { return m.key == key; });
         lights_.push_back({light, now, now + seconds, 0.0f, key});
+        lights_.back().light.serial = ++made_;
     }
     // Which lights a list is for: all, those that light the world's faces,
     // those that light the models. *OpenBL's:* the shaders take four, so the
@@ -155,6 +174,42 @@ private:
         int key = 0;
     };
     std::vector<Made> lights_;
+    std::uint32_t made_ = 0;
 };
+
+// OpenBL's: the flashes that have a depth map this frame, of the lights the
+// world and the models are lit with (DynamicLights::at): the `most` nearest
+// `eye` that cast, each once, told in both lists which map is its own.
+inline std::vector<DynamicLight> cast_flashes(std::span<DynamicLight> world, std::span<DynamicLight> models,
+                                              std::size_t most, const std::array<float, 3>& eye) {
+    std::vector<DynamicLight> out;
+    for (const std::span<DynamicLight>& list : {world, models}) {
+        for (const DynamicLight& l : list) {
+            if (l.casts && l.radius > 0.0f &&
+                std::none_of(out.begin(), out.end(), [&](const DynamicLight& o) { return o.serial == l.serial; })) {
+                out.push_back(l);
+            }
+        }
+    }
+    const auto d2 = [&](const DynamicLight& l) {
+        const float x = l.origin[0] - eye[0], y = l.origin[1] - eye[1], z = l.origin[2] - eye[2];
+        return x * x + y * y + z * z;
+    };
+    std::stable_sort(out.begin(), out.end(), [&](const DynamicLight& a, const DynamicLight& b) { return d2(a) < d2(b); });
+    if (out.size() > most) {
+        out.resize(most);
+    }
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        out[i].shadow = static_cast<int>(i) + 1;
+        for (const std::span<DynamicLight>& list : {world, models}) {
+            for (DynamicLight& l : list) {
+                if (l.serial == out[i].serial) {
+                    l.shadow = out[i].shadow;
+                }
+            }
+        }
+    }
+    return out;
+}
 
 } // namespace openbl::render

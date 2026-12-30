@@ -123,6 +123,14 @@ float4 material_param(uint k) {
     return style_values[kParamsStart + pc.params_index * 8 + k];
 }
 
+// OpenBL's room reflections (room_direction in color.hlsli): `direction`
+// from `world` as this material's cubemap has it; its box lies in this
+// buffer where the self-illumination tint's fourth says (0: it has none).
+float3 in_room(float3 world, float3 direction) {
+    const uint at = (uint)material_param(3).w;
+    return at ? room_direction(world, direction, style_values[at], style_values[at + 1], style_values[at + 2]) : direction;
+}
+
 // OpenBL's: what stops a dynamic light (light_walls.hlsli). A light's table
 // lies in this buffer, after everything else; the light's third row's w
 // says where (0: it has none).
@@ -195,16 +203,20 @@ VSOutput vs_main(VSInput input) {
 [[vk::binding(10, 0)]] Texture2D<float> lamp_map2;
 [[vk::binding(11, 0)]] Texture2D<float> lamp_map3;
 
-static const float kLampMapSize = 1024.0; // LampShadows::kSize.
+#include "six_views.hlsli"
 
-// The light lamp `i` brings to `world` (normal `n`) that props keep from
+static const float kLampMapSize = 1024.0; // LampShadows::kSize.
+static const float kBulbFace = 512.0;     // render/lamp_caster.hpp's bulb_views and bulb_corner:
+static const float kBulbRim = 4.0;        // a bulb's map is six views to a layer, four in a row.
+
+// The light lamp `i` brings to `world` (normal `n`) that props and doors keep from
 // it, in the lightmaps' terms, if the lightmap's `light` there shows the
 // lamp reaches it (OpenBL's: docs/RENDERING.md#lamp-shadows). Each lamp's
-// nine rows: its view and projection (4), origin and reach, intensity
+// nine rows: a spot's view and projection (4), origin and reach, intensity
 // times its style and its fade, attenuation and inner cone (2 for a bulb),
 // direction and outer cone, the projection's [2][2] and [3][2] and the
-// texel at which the map without what the lightmaps hold already begins
-// (LampShadows::Layer).
+// texel (a bulb: the picture) at which the map without what the lightmaps
+// hold already begins (LampShadows::Layer).
 float3 lamp_blocked(uint i, Texture2D<float> map, float3 world, float3 n, float3 light) {
     const uint r = kLampShadows + i * 9;
     const float4 color = style_values[r + 5];
@@ -232,13 +244,32 @@ float3 lamp_blocked(uint i, Texture2D<float> map, float3 world, float3 n, float3
         }
     }
     const float4 p = float4(world, 1.0);
-    const float4 clip = float4(dot(style_values[r], p), dot(style_values[r + 1], p), dot(style_values[r + 2], p),
-                               dot(style_values[r + 3], p));
-    if (clip.w <= 4.0) {
-        return 0.0;
+    // Where it lies in the map: the picture's corner and side, the texel in
+    // it, the depth along its view.
+    const uint layer = (uint)style_values[r + 8].z;
+    float2 corner;
+    float side;
+    float2 texel;
+    float along;
+    if (attenuation.w > 1.5) {
+        const SixPlace place = six_place(world - origin.xyz, kBulbFace, kBulbRim);
+        const uint picture = layer + place.view;
+        corner = float2((float)(picture % 4u), (float)(picture / 4u)) * kBulbFace;
+        side = kBulbFace;
+        texel = place.texel;
+        along = place.depth;
+    } else {
+        const float3 clip = float3(dot(style_values[r], p), dot(style_values[r + 1], p), dot(style_values[r + 3], p));
+        const float2 uv = clip.xy / max(clip.z, 1e-3) * 0.5 + 0.5;
+        if (any(uv <= 0.0) || any(uv >= 1.0)) {
+            return 0.0;
+        }
+        corner = float2((float)layer, 0.0);
+        side = kLampMapSize;
+        texel = uv * kLampMapSize;
+        along = clip.z;
     }
-    const float2 uv = clip.xy / clip.w * 0.5 + 0.5;
-    if (any(uv <= 0.0) || any(uv >= 1.0)) {
+    if (along <= 4.0) {
         return 0.0;
     }
     // What the lamp brings unblocked; a lightmap well short of it means the
@@ -257,20 +288,19 @@ float3 lamp_blocked(uint i, Texture2D<float> map, float3 world, float3 n, float3
     // Percentage-closer filtering over 4 x 4 texels, tent-weighted: what of
     // the area round the point the props are nearer the lamp than.
     const float2 depth_to_z = style_values[r + 8].xy;
-    const int layer = (int)style_values[r + 8].z;
-    const float bias = 1.0 + clip.w * 0.006;
-    const float2 t = uv * kLampMapSize - 0.5;
-    const int2 base = (int2)floor(t);
-    const float2 f = t - (float2)base;
+    const float bias = 1.0 + along * 0.006;
+    const float2 t = texel - 0.5;
+    const float2 base = floor(t);
+    const float2 f = t - base;
     const float wx[4] = {1.0 - f.x, 1.0, 1.0, f.x};
     const float wy[4] = {1.0 - f.y, 1.0, 1.0, f.y};
     float shadow = 0.0;
     [unroll] for (int y = 0; y < 4; ++y) {
         [unroll] for (int x = 0; x < 4; ++x) {
-            const int2 q = clamp(base + int2(x - 1, y - 1), int2(0, 0), int2(1023, 1023));
-            const float depth = map.Load(int3(q.x + layer, q.y, 0));
+            const float2 q = corner + clamp(base + float2(x - 1, y - 1), 0.0, side - 1.0);
+            const float depth = map.Load(int3((int2)q, 0));
             const float caster = depth <= 0.0 ? 1e9 : depth_to_z.y / (depth + depth_to_z.x);
-            shadow += (caster < clip.w - bias ? 1.0 : 0.0) * wx[x] * wy[y];
+            shadow += (caster < along - bias ? 1.0 : 0.0) * wx[x] * wy[y];
         }
     }
     shadow /= 9.0;
@@ -431,6 +461,25 @@ static const float kLightCeiling = 4.5948;
 // A light this far behind a face's plane still lights it (one just inside a wall).
 static const float kDynamicBehind = 8.0;
 
+#include "flash_shadow.hlsli"
+
+// What stands round each light, a flash, lets through to the pixel
+// (flash_keeps).
+static float4 g_flash_keep = float4(1.0, 1.0, 1.0, 1.0);
+float flash_keep(Texture2D<float> map, uint d, float3 p, float3 n) {
+    return d > 3u ? 1.0 : flash_reaches(map, p - style_values[kDynamicLights + d * 4].xyz, n, n);
+}
+void flash_keeps(float3 p, float3 n) {
+    const float4 which = float4(style_values[kDynamicLights + 3].w, style_values[kDynamicLights + 7].w,
+                                style_values[kDynamicLights + 11].w, style_values[kDynamicLights + 15].w);
+    if (all(which < 0.5)) {
+        return;
+    }
+    const float first = flash_keep(lamp_map0, flash_of(which, 1.0), p, n);
+    const float second = flash_keep(lamp_map1, flash_of(which, 2.0), p, n);
+    g_flash_keep = flash_shares(which, first, second);
+}
+
 // The most a light of `colour` adds at `x` of its reach, its rim from `start`.
 float3 dynamic_most(float3 colour, float x, float start) {
     const float rim = 1.0 - smoothstep(start, 1.0, x);
@@ -458,7 +507,7 @@ float3 smooth_world_light(uint d, float3 p, float3 n) {
     // (Its last tenth fades whatever its strength: the original's ends at a step.)
     const float3 lit = min(full, dynamic_most(r1.rgb, x, style_values[kDynamicLights + d * 4 + 3].z)) *
                        saturate((1.0 - x) * 10.0);
-    return lit * light_walls_reach((uint)style_values[kDynamicLights + d * 4 + 2].w, p);
+    return lit * (light_walls_reach((uint)style_values[kDynamicLights + d * 4 + 2].w, p) * g_flash_keep[d]);
 }
 
 // Light `d` on a face with directional lightmaps (add_bumped_dynamic_lights'
@@ -483,7 +532,7 @@ void add_bumped_smooth_light(uint d, float3 p, float3 s, float3 t, float3 n, ino
     }
     const float x = distance / reach;
     const float3 lit = min(r1.rgb * (2.0 * (1.0 - x)), dynamic_most(r1.rgb, x, style_values[kDynamicLights + d * 4 + 3].z)) *
-                       light_walls_reach((uint)style_values[kDynamicLights + d * 4 + 2].w, p);
+                       (light_walls_reach((uint)style_values[kDynamicLights + d * 4 + 2].w, p) * g_flash_keep[d]);
     flat_light += lit;
     const float3 l = to_light * rsqrt(max(dot(to_light, to_light), 1e-6));
     const float3 facing = float3(dot(l, s), dot(l, t), dot(l, n));
@@ -653,7 +702,14 @@ float4 ps_colour(VSOutput input, uint flags) {
         const float3 world_dx = ddx(input.world), world_dy = ddy(input.world);
         const bool dynamic_lights = style_values[kDynamicLights].w > 0.0;
         const bool smooth_dynamic = style_values[kDynamicLights + 3].z > 0.0; // OpenBL's: at the pixel.
-        if ((flags & kBump) && input.bump_step > 0.0) {
+        const float3 face_normal = normalize(input.normal);
+        if (dynamic_lights && smooth_dynamic) {
+            flash_keeps(input.world, face_normal);
+        }
+        const bool directional = (flags & kBump) && input.bump_step > 0.0;
+        float3 flat_light = float3(0, 0, 0);
+        float3 direction[3] = {float3(0, 0, 0), float3(0, 0, 0), float3(0, 0, 0)};
+        if (directional) {
             // The flat lightmap and each direction's, combined over the
             // styles. The original's lightmap textures hold the directions
             // scaled so that the three average the flat one's encoded value
@@ -662,10 +718,6 @@ float4 ps_colour(VSOutput input, uint flags) {
             // where. Then weighted by how much the normal faces each
             // direction (clamped at 0) and averaged, on the encoded values
             // as the original's shader does.
-            const float3 n = bump.xyz;
-            const float3 w = saturate(float3(dot(n, kBumpBasis[0]), dot(n, kBumpBasis[1]), dot(n, kBumpBasis[2])));
-            float3 flat_light = float3(0, 0, 0);
-            float3 direction[3] = {float3(0, 0, 0), float3(0, 0, 0), float3(0, 0, 0)};
             [unroll] for (uint k = 0; k < kFaceStyles; ++k) {
                 const uint style = k < 4 ? input.styles[k] : input.more_styles[k - 4];
                 if (style < 64) {
@@ -685,7 +737,7 @@ float4 ps_colour(VSOutput input, uint flags) {
             if (dynamic_lights && smooth_dynamic) {
                 // (Each written out: glslang has lost calls made in an unrolled loop.)
                 const float3 ds = normalize(input.tangent_s), dt = normalize(input.tangent_t);
-                const float3 dn = normalize(input.normal);
+                const float3 dn = face_normal;
                 add_bumped_smooth_light(0, input.world, ds, dt, dn, flat_light, direction);
                 add_bumped_smooth_light(1, input.world, ds, dt, dn, flat_light, direction);
                 add_bumped_smooth_light(2, input.world, ds, dt, dn, flat_light, direction);
@@ -693,21 +745,53 @@ float4 ps_colour(VSOutput input, uint flags) {
             } else if (dynamic_lights) {
                 add_bumped_dynamic_lights(luxels_around(input.world, lm, lm_dx, lm_dy, world_dx, world_dy),
                                           normalize(input.tangent_s), normalize(input.tangent_t),
-                                          normalize(input.normal), flat_light, direction);
+                                          face_normal, flat_light, direction);
             }
-            // The fires' wavering and the lamps' prop shadows (OpenBL's), on the flat lightmap, the
-            // directions scaled with it.
-            {
-                const float3 ln = normalize(input.normal);
-                const float3 shadowed = lamp_shadowed(input.world, ln, fire_moved(input.world, ln, flat_light));
-                const float3 k = float3(flat_light.x > 0.0 ? shadowed.x / flat_light.x : 1.0,
-                                        flat_light.y > 0.0 ? shadowed.y / flat_light.y : 1.0,
-                                        flat_light.z > 0.0 ? shadowed.z / flat_light.z : 1.0);
-                flat_light = shadowed;
-                direction[0] *= k;
-                direction[1] *= k;
-                direction[2] *= k;
+        } else {
+            [unroll] for (uint k = 0; k < kFaceStyles; ++k) {
+                const uint style = k < 4 ? input.styles[k] : input.more_styles[k - 4];
+                if (style < 64) {
+                    const float2 uv = input.lightmap_uv + float2(input.style_step * k, 0);
+                    const float value = style_value(style);
+                    for (uint q = 0; q < read_count; ++q) {
+                        flat_light += lightmap.SampleGrad(texture_sampler, uv + reads.at[q] / lightmap_size, uv_dx, uv_dy).rgb *
+                                 (value * reads.weight[q]);
+                    }
+                }
             }
+            // The dynamic lights, on the luxels before the night vision and
+            // the 8-bit texture's ceiling, as the original adds them.
+            if (dynamic_lights && smooth_dynamic) {
+                const float3 dn = face_normal;
+                flat_light += smooth_world_light(0, input.world, dn);
+                flat_light += smooth_world_light(1, input.world, dn);
+                flat_light += smooth_world_light(2, input.world, dn);
+                flat_light += smooth_world_light(3, input.world, dn);
+            } else if (dynamic_lights) {
+                const Luxels lux = luxels_around(input.world, lm, lm_dx, lm_dy, world_dx, world_dy);
+                [unroll] for (uint k = 0; k < 4; ++k) {
+                    [unroll] for (uint d = 0; d < 4; ++d) {
+                        flat_light += lux.weight[k] * dynamic_world_light(style_values[kDynamicLights + d * 4],
+                                                                     style_values[kDynamicLights + d * 4 + 1], lux.at[k]);
+                    }
+                }
+            }
+        }
+        // The fires' wavering and the lamps' prop shadows (OpenBL's), on the
+        // flat lightmap, any directions scaled with it. (Here for both kinds
+        // of face: it is long, and written twice the driver's compiling took
+        // seconds more.)
+        const float3 shadowed = lamp_shadowed(input.world, face_normal, fire_moved(input.world, face_normal, flat_light));
+        if (directional) {
+            const float3 k = float3(flat_light.x > 0.0 ? shadowed.x / flat_light.x : 1.0,
+                                    flat_light.y > 0.0 ? shadowed.y / flat_light.y : 1.0,
+                                    flat_light.z > 0.0 ? shadowed.z / flat_light.z : 1.0);
+            flat_light = shadowed;
+            direction[0] *= k;
+            direction[1] *= k;
+            direction[2] *= k;
+            const float3 n = bump.xyz;
+            const float3 w = saturate(float3(dot(n, kBumpBasis[0]), dot(n, kBumpBasis[1]), dot(n, kBumpBasis[2])));
             const float3 goal = pow(min(night_vision(flat_light), 4.5948), 1.0 / 2.2);
             const float3 mean = (direction[0] + direction[1] + direction[2]) / 3.0;
             // A channel none of the three has is left dark, as the original leaves it.
@@ -719,38 +803,7 @@ float4 ps_colour(VSOutput input, uint flags) {
             }
             light = pow(encoded_light / max(w.x + w.y + w.z, 1e-4), 2.2) * pc.light_scale;
         } else {
-            light = float3(0, 0, 0);
-            [unroll] for (uint k = 0; k < kFaceStyles; ++k) {
-                const uint style = k < 4 ? input.styles[k] : input.more_styles[k - 4];
-                if (style < 64) {
-                    const float2 uv = input.lightmap_uv + float2(input.style_step * k, 0);
-                    const float value = style_value(style);
-                    for (uint q = 0; q < read_count; ++q) {
-                        light += lightmap.SampleGrad(texture_sampler, uv + reads.at[q] / lightmap_size, uv_dx, uv_dy).rgb *
-                                 (value * reads.weight[q]);
-                    }
-                }
-            }
-            // The dynamic lights, on the luxels before the night vision and
-            // the 8-bit texture's ceiling, as the original adds them.
-            if (dynamic_lights && smooth_dynamic) {
-                const float3 dn = normalize(input.normal);
-                light += smooth_world_light(0, input.world, dn);
-                light += smooth_world_light(1, input.world, dn);
-                light += smooth_world_light(2, input.world, dn);
-                light += smooth_world_light(3, input.world, dn);
-            } else if (dynamic_lights) {
-                const Luxels lux = luxels_around(input.world, lm, lm_dx, lm_dy, world_dx, world_dy);
-                [unroll] for (uint k = 0; k < 4; ++k) {
-                    [unroll] for (uint d = 0; d < 4; ++d) {
-                        light += lux.weight[k] * dynamic_world_light(style_values[kDynamicLights + d * 4],
-                                                                     style_values[kDynamicLights + d * 4 + 1], lux.at[k]);
-                    }
-                }
-            }
-            light = fire_moved(input.world, normalize(input.normal), light);    // OpenBL's,
-            light = lamp_shadowed(input.world, normalize(input.normal), light); // both.
-            light = min(night_vision(light), 4.5948) * pc.light_scale;
+            light = min(night_vision(shadowed), 4.5948) * pc.light_scale;
         }
         light = max(light, 0.0);
     }
@@ -780,12 +833,15 @@ float4 ps_colour(VSOutput input, uint flags) {
         const float3 normal = bump.x * input.tangent_s + bump.y * input.tangent_t + bump.z * normalize(input.normal);
         const float4 tone = material_param(6);
         const float blur = envmap_blur(envmap, material_param(7).z, saturate(bump.a * max(tone.r, max(tone.g, tone.b))));
-        const float3 env = envmap_reflection(normal, style_values[kEye].xyz - input.world, envmap, texture_sampler, blur);
+        const float3 n = normalize(normal), to_eye = style_values[kEye].xyz - input.world;
+        const float3 env =
+            envmap.SampleBias(texture_sampler, in_room(input.world, 2.0 * dot(n, to_eye) * n - to_eye), blur).rgb;
         encoded = saturate(encoded + envmap_term(env * bump.a, tone, material_param(7).x));
     } else if (flags & kEnvmap) {
-        encoded = add_envmap(encoded, input.normal, style_values[kEye].xyz - input.world, envmap, envmap_mask,
-                             texture_sampler, input.uv, base.a, (flags >> kEnvmapMaskShift) & 3, material_param(6),
-                             material_param(7).x, material_param(7).z);
+        const float3 n = normalize(input.normal), to_eye = style_values[kEye].xyz - input.world;
+        encoded = add_envmap_along(encoded, in_room(input.world, 2.0 * dot(n, to_eye) * n - to_eye), envmap, envmap_mask,
+                                   texture_sampler, input.uv, base.a, (flags >> kEnvmapMaskShift) & 3, material_param(6),
+                                   material_param(7).x, material_param(7).z);
     }
     // Additive surfaces fade out in fog; the rest blend towards its colour.
     const float3 result = (flags & kAdditive) ? encoded * (1.0 - fog) : fogged(encoded, fog_color, fog);

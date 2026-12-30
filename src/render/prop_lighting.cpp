@@ -163,7 +163,7 @@ ModelLighting resolve(const LightingInputs& inputs, const std::array<float, Ligh
     // cube; the sun never is (it lights a model only as a local light).
     std::stable_sort(lit.begin(), lit.end(), [](const Lit& a, const Lit& b) { return a.brightness > b.brightness; });
     // One that is dark at the moment keeps its place, empty.
-    std::size_t locals = 0, places = 0;
+    std::size_t locals = 0, places = 0, in_cube = 0;
     for (const Lit& l : lit) {
         std::array<float, 3> arriving = l.c->arriving;
         for (float& v : arriving) {
@@ -184,6 +184,10 @@ ModelLighting resolve(const LightingInputs& inputs, const std::array<float, Ligh
         } else if (!l.c->sun) {
             fold(out.cube, inputs.axes, l.c->to_light, arriving);
             fold(out.folded, inputs.axes, l.c->to_light, arriving);
+            const CubeLamp lamp{l.c->light.position, arriving};
+            if (l.c->lamp && lamp.used() && in_cube < out.in_cube.size()) {
+                out.in_cube[in_cube++] = lamp;
+            }
         }
     }
     return out;
@@ -263,6 +267,7 @@ std::array<float, 3> PropLighting::gather_direct(const Vec3& point, std::vector<
         // Emissive-surface lights store no attenuation terms (all zero); they
         // fall off with the inverse square of the distance.
         const bool surface = light.type == BspLightType::Surface;
+        c.lamp = !surface;
         const std::array<float, 3> terms =
             surface ? std::array<float, 3>{0.0f, 0.0f, 1.0f}
                     : std::array<float, 3>{light.constant_attn, light.linear_attn, light.quadratic_attn};

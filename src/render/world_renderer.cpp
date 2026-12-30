@@ -480,6 +480,10 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
     // their own so scripts can hide and show it), else -1.
     std::map<std::tuple<std::string, int, bool, int, std::int64_t, std::int64_t>, std::vector<FaceRef>> by_material;
     entity_hidden_.assign(bsp.entities.size(), 0);
+    caster_entities_.resize(bsp.entities.size());
+    std::transform(bsp.entities.begin(), bsp.entities.end(), caster_entities_.begin(), [](const formats::BspEntity& e) {
+        return static_cast<std::uint8_t>(moving_class(entity_value(e, "classname")));
+    });
     entity_transforms_.assign(bsp.entities.size(), std::nullopt);
     transform_rows_.assign(bsp.entities.size(), 0);
     const auto nodes_of_face = formats::face_nodes(bsp);
@@ -1164,8 +1168,9 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
     const std::span<const std::byte> black_mip = std::as_bytes(std::span(black));
     black_ = device.create_texture({1, 1, 1, rhi::Format::RGBA8_UNorm}, std::span(&black_mip, 1));
     black_cube_ = materials.black_cube();
-    for (auto& map : lamp_shadow_maps_) {
-        map = device.create_render_target(LampShadows::kSize * LampShadows::kLayers, LampShadows::kSize, 1, true);
+    for (std::size_t i = 0; i < kLampShadowMaps; ++i) {
+        lamp_shadow_maps_[i] =
+            device.create_render_target(LampShadows::target_width(), LampShadows::target_height(i), 1, true);
     }
 
     // Materials without an environment map bind stand-ins (the shader skips them).
@@ -1667,8 +1672,17 @@ bool WorldRenderer::casts_cutout(const Batch& batch) {
            !batch.skybox && batch.monitor < 0 && !batch.portal_fade && batch.pool == 0 && batch.index_count > 0;
 }
 
-void WorldRenderer::draw_shadow_casters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
-                                        const formats::Vec3& origin, float reach, LampShadows& shadows) const {
+bool WorldRenderer::casts_solid(const Batch& batch) const {
+    const RenderMaterial& m = *batch.material;
+    return batch.entity_index >= 0 && static_cast<std::size_t>(batch.entity_index) < caster_entities_.size() &&
+           caster_entities_[static_cast<std::size_t>(batch.entity_index)] != 0 && batch.index_count > 0 && !batch.skybox &&
+           !batch.decal && batch.monitor < 0 && !m.decal && !m.skip && !m.water && !m.painted_water && !m.translucent &&
+           !m.alpha_test && !m.self_illum && !m.unlit;
+}
+
+void WorldRenderer::draw_shadow_casters(rhi::CommandList& cmd, std::span<const LampView> views,
+                                        const formats::Vec3& origin, float reach, LampShadows& shadows,
+                                        bool cutouts) const {
     const std::vector<MaterialParams>& params = materials_->params();
     const auto within = [&](const formats::Vec3& lo, const formats::Vec3& hi) {
         float d2 = 0.0f;
@@ -1678,26 +1692,46 @@ void WorldRenderer::draw_shadow_casters(rhi::CommandList& cmd, const std::array<
         }
         return d2 <= reach * reach;
     };
-    bool buffers = false;
-    std::vector<std::array<std::uint32_t, 2>> ranges; // A batch's draws: first index, count.
+    // What is in the lamp's reach, and then of that what each picture sees.
+    struct Caster {
+        const Batch* batch;
+        bool solid;
+        std::optional<std::pair<formats::Vec3, formats::Vec3>> moved;
+    };
+    std::vector<Caster> casters;
     for (const std::vector<Batch>* batches : {&opaque_, &translucent_}) {
         for (const Batch& batch : *batches) {
-            if (!casts_cutout(batch) || hidden(batch) ||
+            const bool solid = casts_solid(batch);
+            if ((!solid && !(cutouts && casts_cutout(batch))) || hidden(batch) ||
                 (batch.entity_index >= 0 && !glass_.empty() && broken_glass(batch.entity_index))) {
                 continue;
             }
+            const auto moved = moved_box(batch);
+            if (moved ? within(moved->first, moved->second) : within(batch.mins, batch.maxs)) {
+                casters.push_back({&batch, solid, moved});
+            }
+        }
+    }
+    std::vector<std::array<std::uint32_t, 2>> ranges; // A batch's draws: first index, count.
+    for (const LampView& view : views) {
+        const auto seen = [&](const formats::Vec3& lo, const formats::Vec3& hi) {
+            return within(lo, hi) && view.sees(origin, lo, hi);
+        };
+        bool begun = false;
+        for (const Caster& caster : casters) {
+            const Batch& batch = *caster.batch;
             // What of it is in the lamp's reach: its runs, or all of it
             // (a translucent batch has none; a moved brush is not where
             // its runs were found).
-            const auto moved = moved_box(batch);
+            const auto& moved = caster.moved;
             ranges.clear();
             if (moved || batch.runs.empty()) {
-                if (moved ? within(moved->first, moved->second) : within(batch.mins, batch.maxs)) {
+                if (moved ? seen(moved->first, moved->second) : seen(batch.mins, batch.maxs)) {
                     ranges.push_back({batch.first_index, batch.index_count});
                 }
             } else {
                 for (const Batch::Run& run : batch.runs) {
-                    if (!within(run.mins, run.maxs)) {
+                    if (!seen(run.mins, run.maxs)) {
                         continue;
                     }
                     if (!ranges.empty() && ranges.back()[0] + ranges.back()[1] == run.first_index) {
@@ -1710,21 +1744,26 @@ void WorldRenderer::draw_shadow_casters(rhi::CommandList& cmd, const std::array<
             if (ranges.empty()) {
                 continue;
             }
-            ++shadows.drawn().world_batches;
+            ++(caster.solid ? shadows.drawn().doors : shadows.drawn().world_batches);
+            if (!begun) {
+                shadows.begin_view(cmd, view);
+            }
             const RenderMaterial& m = *batch.material;
-            const rhi::Texture* base = m.base_frames.empty() ? m.base : m.base_frames[m.base_frame % m.base_frames.size()];
+            const rhi::Texture* base = caster.solid            ? &shadows.no_holes()
+                                       : m.base_frames.empty() ? m.base
+                                                               : m.base_frames[m.base_frame % m.base_frames.size()];
             shadows.bind_cutout(cmd, LampShadows::Vertices::World, *base);
-            if (!buffers) {
+            if (!begun) {
                 cmd.set_vertex_buffer(*vertices_);
                 cmd.set_index_buffer(*indices_);
-                buffers = true;
+                begun = true;
             }
             LampShadows::Constants pc;
-            std::memcpy(pc.mvp, view_projection.data(), sizeof(pc.mvp));
+            std::memcpy(pc.mvp, view.view_projection.data(), sizeof(pc.mvp));
             std::copy(origin.begin(), origin.end(), pc.lamp);
             if (moved) {
                 const std::array<float, 12>& t = *entity_transforms_[static_cast<std::size_t>(batch.entity_index)];
-                const auto mvp = multiply(view_projection, transform_matrix(t));
+                const auto mvp = multiply(view.view_projection, transform_matrix(t));
                 std::memcpy(pc.mvp, mvp.data(), sizeof(pc.mvp));
                 // The lamp in the brush's own space: its transform is a turn and a move.
                 for (std::size_t k = 0; k < 3; ++k) {
@@ -1732,13 +1771,13 @@ void WorldRenderer::draw_shadow_casters(rhi::CommandList& cmd, const std::array<
                 }
             }
             float alpha = 1.0f;
-            if (m.params_index != 0 && m.params_index < params.size()) {
+            if (!caster.solid && m.params_index != 0 && m.params_index < params.size()) {
                 const MaterialParams& p = params[m.params_index];
                 std::copy(p.transform_u.begin(), p.transform_u.end(), pc.transform_u);
                 std::copy(p.transform_v.begin(), p.transform_v.end(), pc.transform_v);
                 alpha = p.color[3];
             }
-            pc.cover = LampShadows::cover(m.alpha_test, m.alpha_ref, alpha * batch.opacity);
+            pc.cover = caster.solid ? 1.0f : LampShadows::cover(m.alpha_test, m.alpha_ref, alpha * batch.opacity);
             pc.nearest = kCasterNear;
             pc.push = kCasterPush;
             pc.push_share = kCasterPushShare;
@@ -1748,6 +1787,59 @@ void WorldRenderer::draw_shadow_casters(rhi::CommandList& cmd, const std::array<
             }
         }
     }
+}
+
+std::size_t WorldRenderer::draw_flash_casters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
+                                              const formats::Vec3& origin, float reach, std::size_t face,
+                                              LampShadows& shadows) const {
+    std::size_t drawn = 0;
+    for (const Batch& batch : opaque_) {
+        const RenderMaterial& m = *batch.material;
+        if (batch.entity_index < 0 || batch.index_count == 0 || hidden(batch) || batch.skybox || batch.decal || m.decal ||
+            m.skip || m.water || m.painted_water || m.translucent || m.alpha_test || batch.monitor >= 0 ||
+            (!glass_.empty() && broken_glass(batch.entity_index))) {
+            continue;
+        }
+        const auto moved = moved_box(batch);
+        const bool all = moved || batch.runs.empty();
+        const auto seen = [&](const formats::Vec3& lo, const formats::Vec3& hi) {
+            float d2 = 0.0f;
+            for (std::size_t k = 0; k < 3; ++k) {
+                const float d = std::max({lo[k] - origin[k], 0.0f, origin[k] - hi[k]});
+                d2 += d * d;
+            }
+            return d2 <= reach * reach && flash_sees(face, origin, lo, hi);
+        };
+        bool begun = false;
+        const auto draw = [&](std::uint32_t count, std::uint32_t first) {
+            if (!begun) {
+                shadows.bind_solid(cmd, LampShadows::Vertices::World);
+                cmd.set_vertex_buffer(*vertices_);
+                cmd.set_index_buffer(*indices_);
+                LampShadows::Constants pc;
+                const auto mvp = moved ? multiply(view_projection, transform_matrix(*entity_transforms_[static_cast<std::size_t>(
+                                                                       batch.entity_index)]))
+                                       : view_projection;
+                std::memcpy(pc.mvp, mvp.data(), sizeof(pc.mvp));
+                cmd.push_constants(&pc, sizeof(pc));
+                begun = true;
+                ++drawn;
+            }
+            cmd.draw_indexed(count, first);
+        };
+        if (all) {
+            if (moved ? seen(moved->first, moved->second) : seen(batch.mins, batch.maxs)) {
+                draw(batch.index_count, batch.first_index);
+            }
+            continue;
+        }
+        for (const Batch::Run& run : batch.runs) {
+            if (seen(run.mins, run.maxs)) {
+                draw(run.index_count, run.first_index);
+            }
+        }
+    }
+    return drawn;
 }
 
 std::array<const rhi::Texture*, 7 + WorldRenderer::kLampShadowMaps>
@@ -2300,6 +2392,25 @@ std::size_t WorldRenderer::build_shader_data(const WorldDrawSettings& settings) 
             shader_data_[kStyleFloats + kFogFloats + kEyeFloats + i * kDynamicLightFloats +
                          kDynamicLightWallsFloat] = static_cast<float>(shader_data_.size() / 4);
             append_light_walls(shader_data_, *walls);
+        }
+    }
+    // OpenBL's room reflections: a box a cubemap, and in each material's row
+    // where its cubemap's lies (the self-illumination tint's fourth).
+    if (settings.rooms && settings.cubemap_rows) {
+        std::vector<float> placed(settings.rooms->size(), 0.0f);
+        for (const auto& [row, cubemap] : *settings.cubemap_rows) {
+            if (row >= rows || cubemap >= placed.size() || (*settings.rooms)[cubemap].strength <= 0.0f) {
+                continue;
+            }
+            if (placed[cubemap] == 0.0f) {
+                if ((shader_data_.size() + kRoomBoxFloats) * sizeof(float) > rhi::kMaxShaderDataSize) {
+                    break;
+                }
+                placed[cubemap] = static_cast<float>(shader_data_.size() / 4);
+                const auto box = room_box_rows((*settings.rooms)[cubemap]);
+                shader_data_.insert(shader_data_.end(), box.begin(), box.end());
+            }
+            shader_data_[kHeadFloats + row * kRowFloats + 15] = placed[cubemap];
         }
     }
     return std::max<std::size_t>(rows, 1);

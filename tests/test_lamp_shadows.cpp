@@ -106,6 +106,10 @@ TEST_CASE("a model's local light is a casting lamp by its place") {
     lighting.lights[1] = light_at(LocalLight::Type::Point, {0.0f, 0.0f, 0.0f});
     CHECK(render::lamp_tag(rows, lighting) == (1u << 4));
     CHECK(render::lamp_tag(render::LampRows{}, lighting) == 0u);
+    // One whose light is in the prop's ambient cube alone: 3. A local light's own tag stands.
+    lighting.in_cube[0] = {{100.0f, 200.0f, 300.0f}, {0.2f, 0.1f, 0.0f}};
+    lighting.in_cube[1] = {{-50.0f, 0.0f, 80.0f}, {0.2f, 0.1f, 0.0f}};
+    CHECK(render::lamp_tag(rows, lighting) == ((3u << 2) | (1u << 4)));
 
     // What the tags depend on: the casting lamps' places.
     const render::LampPlaces places = render::lamp_places(&rows);
@@ -155,6 +159,30 @@ TEST_CASE("a character's lamp rows give the lamp's view from the model's own spa
     CHECK(out[2 * 16 + 14] == 700.0f);
     CHECK(out[2 * 16 + 15] == 0.75f);
     CHECK(out[64 + 2] == 2.0f);
+    // The lamp's place in the model's space, and no light of its in the cube.
+    const float* place = out.data() + 68 + 2 * 8;
+    CHECK(place[0] == doctest::Approx(27.0f));
+    CHECK(place[1] == doctest::Approx(-5.0f));
+    CHECK(place[2] == doctest::Approx(19.0f));
+    CHECK(place[3] == 0.0f);
+    {
+        // A bulb in the cube alone: its rows, the reach negative, and its light there.
+        render::LampRows bulb{};
+        set_lamp(bulb, 1, vp, {10.0f, 20.0f, 30.0f}, 700.0f, 0.75f);
+        bulb[1 * render::kLampRows * 4 + 27] = 2.0f;
+        render::CubeLampList in_cube{};
+        in_cube[3] = {{10.0f, 20.0f, 30.0f}, {0.5f, 0.25f, 0.125f}};
+        const auto cube = render::lamp_receiver_rows(bulb, model, {-1, -1, -1, -1}, in_cube);
+        CHECK(cube[1 * 16 + 14] == -700.0f);
+        CHECK(cube[1 * 16 + 15] == 0.75f);
+        CHECK(cube[64 + 1] == 0.0f);
+        const float* c = cube.data() + 68 + 1 * 8;
+        CHECK(c[0] == doctest::Approx(27.0f));
+        CHECK(c[3] == 1.0f);
+        CHECK(c[4] == 0.5f);
+        CHECK(c[6] == 0.125f);
+        CHECK(cube[68 + 2 * 8 + 3] == 0.0f);
+    }
     // The lamps that are none of its lights: nothing, so the shader reads no map.
     for (std::size_t j : {std::size_t{0}, std::size_t{1}, std::size_t{3}}) {
         CHECK(out[j * 16 + 15] == 0.0f);

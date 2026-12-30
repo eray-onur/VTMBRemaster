@@ -7,7 +7,9 @@
 // the shader asks that lamp's depth map how much of the lamp's light
 // something keeps from the pixel and takes that share out of that one
 // light. The light is the shader's own and not a baked one, so nothing is
-// estimated, as it is for the world's lightmaps. Header-only: what says
+// estimated, as it is for the world's lightmaps. A casting lamp that lights
+// the model through its ambient cube alone (ModelLighting::in_cube) has the
+// share it brings there taken out of the cube. Header-only: what says
 // which light is which lamp, and the rows the shaders read.
 
 #include "openbl/formats/bsp.hpp"
@@ -23,9 +25,10 @@ namespace openbl::render {
 
 constexpr std::size_t kLampMaps = 4; // LampShadows::kMaps.
 constexpr std::size_t kLampRows = 9; // LampShadows::kRows: float4 rows a lamp.
-// LampShadows::rows(): a lamp's view and projection (4 rows, row-major),
-// origin and reach, intensity and weight (0: it casts nothing), attenuation
-// and inner cone, direction and outer cone, the projection's [2][2] and [3][2].
+// LampShadows::rows(): a spot's view and projection (4 rows, row-major; a
+// bulb's: the point from it along the world's axes, in the first, second and
+// fourth), origin and reach, intensity and weight (0: it casts nothing), attenuation
+// and inner cone (2: a bulb), direction and outer cone, the projection's [2][2] and [3][2].
 constexpr std::size_t kLampFloats = kLampMaps * kLampRows * 4;
 using LampRows = std::array<float, kLampFloats>;
 
@@ -56,22 +59,25 @@ inline float light_reach(const formats::BspWorldLight& light) {
 // are read from the map's same world light, so they are the same floats.
 constexpr float kLampSamePlace = 0.5f;
 
-// Which of the casting lamps a model's local light is; -1: none of them.
-inline int lamp_of(const LampRows& rows, const LocalLight& light) {
-    if (light.type != LocalLight::Type::Point && light.type != LocalLight::Type::Spot) {
-        return -1;
-    }
+// Which of the casting lamps is at a place; -1: none of them.
+inline int lamp_at(const LampRows& rows, const formats::Vec3& position) {
     for (std::size_t j = 0; j < kLampMaps; ++j) {
         const float* r = rows.data() + j * kLampRows * 4;
         if (r[23] <= 0.0f) {
             continue;
         }
-        const float dx = r[16] - light.position[0], dy = r[17] - light.position[1], dz = r[18] - light.position[2];
+        const float dx = r[16] - position[0], dy = r[17] - position[1], dz = r[18] - position[2];
         if (dx * dx + dy * dy + dz * dz < kLampSamePlace * kLampSamePlace) {
             return static_cast<int>(j);
         }
     }
     return -1;
+}
+
+// Which of them a model's local light is.
+inline int lamp_of(const LampRows& rows, const LocalLight& light) {
+    return light.type == LocalLight::Type::Point || light.type == LocalLight::Type::Spot ? lamp_at(rows, light.position)
+                                                                                         : -1;
 }
 
 // For each lamp, the first of `lights` that it is, or -1.
@@ -89,12 +95,19 @@ std::array<int, kLampMaps> lamps_lights(const LampRows& rows, const std::array<L
 }
 
 // A prop's tag (shaders/prop.hlsl's lamp_keeps): two bits a lamp, 0 for
-// none of the prop's two local lights, else 1 + which.
+// a lamp whose light the prop has not, 1 or 2 which of its two local lights
+// it is, 3 for one in its ambient cube.
 inline std::uint32_t lamp_tag(const LampRows& rows, const ModelLighting& lighting) {
     const std::array<int, kLampMaps> of = lamps_lights(rows, lighting.lights);
     std::uint32_t tag = 0;
     for (std::size_t j = 0; j < kLampMaps; ++j) {
         tag |= static_cast<std::uint32_t>(of[j] + 1) << (2 * j);
+    }
+    for (const CubeLamp& l : lighting.in_cube) {
+        const int lamp = l.used() ? lamp_at(rows, l.position) : -1;
+        if (lamp >= 0 && of[static_cast<std::size_t>(lamp)] < 0) {
+            tag |= 3u << (2 * lamp);
+        }
     }
     return tag;
 }
@@ -122,14 +135,26 @@ inline LampPlaces lamp_places(const LampRows* rows) {
 // a point's clip x, y and w in the lamp's view from the model's own space,
 // then (the projection's [2][2] and [3][2], the lamp's reach, its weight);
 // then one more: for each lamp 1 + which of the character's local lights it
-// is, 0 for none. `light_of`: lamps_lights' answer for those lights.
-constexpr std::size_t kLampReceiverFloats = (kLampMaps * 4 + 1) * 4;
+// is, 0 for none; then for each lamp two: its place in the model's space and
+// whether some of its light is in the character's ambient cube, and that
+// light. `light_of`: lamps_lights' answer for those lights; `in_cube`: the
+// cube's lamps, their light as the cube's faces are drawn. The reach is
+// negative for a bulb.
+constexpr std::size_t kLampReceiverFloats = (kLampMaps * 4 + 1 + kLampMaps * 2) * 4;
 inline std::array<float, kLampReceiverFloats> lamp_receiver_rows(const LampRows& rows,
                                                                  const std::array<float, 16>& model_to_world,
-                                                                 const std::array<int, kLampMaps>& light_of) {
+                                                                 const std::array<int, kLampMaps>& light_of,
+                                                                 const CubeLampList& in_cube = {}) {
     std::array<float, kLampReceiverFloats> out{};
+    std::array<const CubeLamp*, kLampMaps> cube_of{};
+    for (const CubeLamp& l : in_cube) {
+        const int lamp = l.used() ? lamp_at(rows, l.position) : -1;
+        if (lamp >= 0 && !cube_of[static_cast<std::size_t>(lamp)]) {
+            cube_of[static_cast<std::size_t>(lamp)] = &l;
+        }
+    }
     for (std::size_t j = 0; j < kLampMaps; ++j) {
-        if (light_of[j] < 0) {
+        if (light_of[j] < 0 && !cube_of[j]) {
             continue;
         }
         const float* r = rows.data() + j * kLampRows * 4;
@@ -147,9 +172,19 @@ inline std::array<float, kLampReceiverFloats> lamp_receiver_rows(const LampRows&
         }
         o[12] = r[32];
         o[13] = r[33];
-        o[14] = r[19];
+        o[14] = r[27] > 1.5f ? -r[19] : r[19];
         o[15] = r[23];
         out[kLampMaps * 16 + j] = static_cast<float>(light_of[j] + 1);
+        float* c = out.data() + kLampMaps * 16 + 4 + j * 8;
+        for (std::size_t k = 0; k < 3; ++k) { // (The transposed rotation: column k is model axis k.)
+            for (std::size_t i = 0; i < 3; ++i) {
+                c[k] += model_to_world[k * 4 + i] * (r[16 + i] - model_to_world[12 + i]);
+            }
+        }
+        if (cube_of[j]) {
+            c[3] = 1.0f;
+            std::copy(cube_of[j]->arriving.begin(), cube_of[j]->arriving.end(), c + 4);
+        }
     }
     return out;
 }

@@ -321,7 +321,7 @@ float4 ps_glass(VSOutput input) : SV_Target {
 
     // The reflection, screened over (encoded values, as everything here
     // blends): its strength as encoded brightness adds.
-    float3 mirrored = envmap.Sample(texture_sampler, reflect(-v, bent)).rgb;
+    float3 mirrored = envmap.Sample(texture_sampler, in_room(input.world, reflect(-v, bent))).rgb;
     mirrored = envmap_term(mirrored, tone, saturation);
     // (A ray coming back at the eye meets only what faces away from it.)
     const float back = 1.0 - smoothstep(0.0, 0.4, dot(reflect(-v, bent), v));

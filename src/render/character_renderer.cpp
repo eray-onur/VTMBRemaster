@@ -1,5 +1,6 @@
 #include "openbl/render/character_renderer.hpp"
 #include "openbl/render/face_shadow.hpp"
+#include "openbl/render/flash_shadow.hpp"
 #include "openbl/render/hair_parts.hpp"
 #include "openbl/render/mesh_util.hpp"
 #include "openbl/render/projection.hpp"
@@ -2879,6 +2880,45 @@ void CharacterRenderer::draw_shadow_textures(rhi::CommandList& cmd, const Charac
     }
 }
 
+std::size_t CharacterRenderer::draw_flash_casters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
+                                                  const DynamicLight& flash, std::size_t face,
+                                                  const CharacterDrawSettings& settings) {
+    CharacterDrawSettings silhouette = settings;
+    silhouette.envmaps = false;
+    silhouette.bumpmaps = false;
+    silhouette.visibility = nullptr;
+    const Instance* const shooter = flash.shooter != -1 ? instance_of(flash.shooter) : nullptr;
+    std::size_t drawn = 0;
+    for (std::size_t i = 0; i < instances_.size(); ++i) {
+        const Instance& inst = instances_[i];
+        if (inst.hidden || inst.shadow_only || !inst.posed || !inst.model || inst.alpha < 1.0f || inst.burn_start ||
+            !casts_shadow(i)) {
+            continue;
+        }
+        const Instance* const whose = inst.owner ? &instances_[*inst.owner] : &inst;
+        // (By the trunk alone: a body's box takes in arms held out any way,
+        // and reached into the picture of a camera just before its chest.)
+        const formats::Vec3 trunk[2] = {{inst.transform[12] - 6.0f, inst.transform[13] - 6.0f, inst.transform[14]},
+                                        {inst.transform[12] + 6.0f, inst.transform[13] + 6.0f, inst.transform[14] + 72.0f}};
+        if (whose == shooter &&
+            (inst.owner || (settings.visibility && !settings.visibility->object(inst.leaves, trunk[0], trunk[1])))) {
+            continue;
+        }
+        float d2 = 0.0f;
+        for (std::size_t k = 0; k < 3; ++k) {
+            const float d = std::max({inst.mins[k] - flash.origin[k], 0.0f, flash.origin[k] - inst.maxs[k]});
+            d2 += d * d;
+        }
+        if (d2 > flash.radius * flash.radius || (d2 <= 0.0f && whose != shooter) ||
+            !flash_sees(face, flash.origin, inst.mins, inst.maxs)) {
+            continue;
+        }
+        draw_instance(cmd, view_projection, silhouette, inst, false, true);
+        ++drawn;
+    }
+    return drawn;
+}
+
 void CharacterRenderer::draw_shadows(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                                      const CharacterDrawSettings& settings) {
     if (!shadows_on()) {
@@ -3404,7 +3444,9 @@ std::size_t CharacterRenderer::lit_by_lamps(const LampRows& lamps) const {
     std::size_t count = 0;
     for (const Instance& inst : instances_) {
         const std::array<int, kLampMaps> of = lamps_lights(lamps, shown_lights(inst.shown));
-        count += std::any_of(of.begin(), of.end(), [](int light) { return light >= 0; });
+        count += std::any_of(of.begin(), of.end(), [](int light) { return light >= 0; }) ||
+                 std::any_of(inst.shown.in_cube.begin(), inst.shown.in_cube.end(),
+                             [&](const CubeLamp& l) { return l.used() && lamp_at(lamps, l.position) >= 0; });
     }
     return count;
 }
@@ -4387,8 +4429,14 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             // each such lamp's view from the model's space.
             std::array<float, kLampReceiverFloats> lamp_rows{};
             if (settings.lamp_shadows && !shadow_build) {
+                CubeLampList in_cube = inst.shown.in_cube; // As the cube's faces are drawn.
+                for (CubeLamp& l : in_cube) {
+                    for (std::size_t c = 0; c < 3; ++c) {
+                        l.arriving[c] *= inst.tint[c] * settings.light_scale;
+                    }
+                }
                 lamp_rows = lamp_receiver_rows(*settings.lamp_shadows, m,
-                                               lamps_lights(*settings.lamp_shadows, shown_lights(inst.shown)));
+                                               lamps_lights(*settings.lamp_shadows, shown_lights(inst.shown)), in_cube);
             }
             data.insert(data.end(), lamp_rows.begin(), lamp_rows.end());
             // Then its own shadows on its body (OpenBL's; render/self_shadow.hpp):

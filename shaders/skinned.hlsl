@@ -106,12 +106,18 @@ float face_keep(uint light) {
 // render/lamp_receiver.hpp's lamp_receiver_rows): for each casting lamp four
 // rows, a point's clip x, y and w in the lamp's view from model space, then
 // (the projection's [2][2] and [3][2], the lamp's reach, its weight); then
-// one row: for each lamp 1 + which of the local lights it is, 0 for none.
+// one row: for each lamp 1 + which of the local lights it is, 0 for none;
+// then for each lamp two for its light in the ambient cube: its place in
+// model space (the fourth: whether there is any), its colour at the body.
 static const uint kLampRow = kFaceRow + 4;
 // How much of each local light the lamps' depth maps let through to the
 // pixel (lamp_keeps): set by the pixel shader before it lights the pixel;
 // all of it in the vertex shader.
 static float4 g_lamp_keep = float4(1.0, 1.0, 1.0, 1.0);
+// And of the ambient cube, for those of the lamps whose light is in it.
+static float3 g_cube_keep = float3(1.0, 1.0, 1.0);
+// And of each dynamic light, a flash's own depth map (flash_keeps).
+static float4 g_flash_keep = float4(1.0, 1.0, 1.0, 1.0);
 // OpenBL's: characters shade themselves (docs/RENDERING.md#characters-shade-themselves;
 // render/self_shadow.hpp has the same arithmetic under the same names). For
 // each of the character's shadow lights four rows: a point's clip x, y and w
@@ -119,7 +125,7 @@ static float4 g_lamp_keep = float4(1.0, 1.0, 1.0, 1.0);
 // wholly shadowed pixel loses, 0 for none; which of the local lights it is;
 // 0; the map's texels a side). The first's third float over a half: the
 // body is drawn in the grey of what its lights keep, for looking at.
-static const uint kSelfRow = kLampRow + 17;
+static const uint kSelfRow = kLampRow + 25;
 // How much of each local light the body's own depth maps let through to
 // the pixel (self_keeps): set by the pixel shader before it lights the
 // pixel; all of it in the vertex shader.
@@ -164,13 +170,16 @@ struct VSOutput {
 // first three, y in the last three, z their cross product): the model's own,
 // or with OpenBL's Model Lighting the world's, so that the light stays where
 // it is as the model turns.
-float3 cube_light(float3 n) {
+float3 cube_axes(float3 n) {
     const float3 x = float3(shader_data[0].w, shader_data[1].w, shader_data[2].w);
     const float3 y = float3(shader_data[3].w, shader_data[4].w, shader_data[5].w);
-    const float3 a = float3(dot(x, n), dot(y, n), dot(cross(x, y), n));
+    return float3(dot(x, n), dot(y, n), dot(cross(x, y), n));
+}
+float3 cube_light(float3 n) {
+    const float3 a = cube_axes(n);
     const float3 a2 = a * a;
-    return a2.x * shader_data[a.x >= 0 ? 0 : 1].rgb + a2.y * shader_data[a.y >= 0 ? 2 : 3].rgb +
-           a2.z * shader_data[a.z >= 0 ? 4 : 5].rgb;
+    return (a2.x * shader_data[a.x >= 0 ? 0 : 1].rgb + a2.y * shader_data[a.y >= 0 ? 2 : 3].rgb +
+            a2.z * shader_data[a.z >= 0 ? 4 : 5].rgb) * g_cube_keep;
 }
 
 // The ambient cube and the local lights at a model-space point, unit normal;
@@ -191,10 +200,11 @@ float3 model_light(float3 position, float3 n, bool eased) {
         const uint dl = b + kDynamicRow;
         [unroll] for (uint d = 0; d < 4; ++d) {
             light += dynamic_model_light(shader_data[dl + d * 4], shader_data[dl + d * 4 + 1],
-                                         shader_data[dl + d * 4 + 2], shader_data[dl + d * 4 + 3], position, n, eased);
+                                         shader_data[dl + d * 4 + 2], shader_data[dl + d * 4 + 3], position, n, eased) *
+                     g_flash_keep[d];
         }
     }
-    return light;
+    return held_model_light(light);
 }
 
 // How far a unit normal at a model-space point faces one of the local
@@ -288,10 +298,11 @@ float3 model_light_faced(float3 position, float3 n, float4 facing) {
         const uint dl = b + kDynamicRow;
         [unroll] for (uint d = 0; d < 4; ++d) {
             light += dynamic_model_light(shader_data[dl + d * 4], shader_data[dl + d * 4 + 1],
-                                         shader_data[dl + d * 4 + 2], shader_data[dl + d * 4 + 3], position, n, true);
+                                         shader_data[dl + d * 4 + 2], shader_data[dl + d * 4 + 3], position, n, true) *
+                     g_flash_keep[d];
         }
     }
-    return light;
+    return held_model_light(light);
 }
 
 // How much a base colour (gamma) looks like skin, 0 to 1: its chroma in
@@ -337,8 +348,10 @@ float3 skin_light(float3 position, float3 n, float3 v, float amount, float blood
     const uint dl = b + kDynamicRow;
     [unroll] for (uint d = 0; d < 4; ++d) {
         diffuse += dynamic_model_light(shader_data[dl + d * 4], shader_data[dl + d * 4 + 1], shader_data[dl + d * 4 + 2],
-                                       shader_data[dl + d * 4 + 3], position, n, (pc.flags & kPixelLight) != 0);
+                                       shader_data[dl + d * 4 + 3], position, n, (pc.flags & kPixelLight) != 0) *
+                   g_flash_keep[d];
     }
+    diffuse = held_model_light(diffuse);
     sheen += cube_light(reflect(-v, n)) * (fresnel * kSkinAround);
     return diffuse;
 }
@@ -679,32 +692,72 @@ VSOutput vs_main(VSInput input) {
 #include "lamp_receive.hlsli"
 
 // What casting lamp `lamp` lets through to a model-space point of each of
-// the local lights (kLampRow's rows).
-float4 lamp_share(Texture2D<float> map, uint lamp, float3 position, float3 n, float3 face) {
+// the local lights (kLampRow's rows); `blocked`: what it does not of its
+// light in the ambient cube.
+float4 lamp_share(Texture2D<float> map, uint lamp, float3 position, float3 n, float3 face, out float3 blocked) {
     const uint b = pc.lights_block + kLampRow;
     const uint light = (uint)shader_data[b + 16][lamp];
-    if (light == 0u) {
+    const float4 place = shader_data[b + 17 + lamp * 2];
+    blocked = 0.0;
+    if (light == 0u && place.w < 0.5) {
         return float4(1.0, 1.0, 1.0, 1.0);
     }
     const uint r = b + lamp * 4;
     const float kept = lamp_reaches(map, shader_data[r], shader_data[r + 1], shader_data[r + 2], shader_data[r + 3],
-                                    shader_data[pc.lights_block + (light - 1u) * 4].xyz, position, n, face);
+                                    place.xyz, position, n, face);
+    if (place.w > 0.5 && kept < 1.0) {
+        blocked = shader_data[b + 18 + lamp * 2].rgb *
+                  ((1.0 - kept) * in_cube(cube_axes(n), cube_axes(normalize(place.xyz - position))));
+    }
     return float4(light == 1u ? kept : 1.0, light == 2u ? kept : 1.0, light == 3u ? kept : 1.0,
                   light == 4u ? kept : 1.0);
 }
 
-// g_lamp_keep for a pixel.
+// g_lamp_keep and g_cube_keep for a pixel.
 void lamp_keeps(float3 position, float3 normal, float3 face) {
-    const float4 which = shader_data[pc.lights_block + kLampRow + 16];
+    const uint b = pc.lights_block + kLampRow;
+    const float4 which = shader_data[b + 16] + float4(shader_data[b + 17].w, shader_data[b + 19].w, shader_data[b + 21].w,
+                                                      shader_data[b + 23].w);
     if (which.x + which.y + which.z + which.w <= 0.0) {
         return;
     }
     const float3 n = direction_of(normal);
     // (Written out: glslang drops calls made in an [unroll] loop.)
-    g_lamp_keep *= lamp_share(lamp_map0, 0, position, n, face);
-    g_lamp_keep *= lamp_share(lamp_map1, 1, position, n, face);
-    g_lamp_keep *= lamp_share(lamp_map2, 2, position, n, face);
-    g_lamp_keep *= lamp_share(lamp_map3, 3, position, n, face);
+    float3 b0, b1, b2, b3;
+    g_lamp_keep *= lamp_share(lamp_map0, 0, position, n, face, b0);
+    g_lamp_keep *= lamp_share(lamp_map1, 1, position, n, face, b1);
+    g_lamp_keep *= lamp_share(lamp_map2, 2, position, n, face, b2);
+    g_lamp_keep *= lamp_share(lamp_map3, 3, position, n, face, b3);
+    const float3 blocked = b0 + b1 + b2 + b3;
+    if (blocked.x + blocked.y + blocked.z > 0.0) {
+        g_cube_keep = cube_kept(cube_light(n), blocked);
+    }
+}
+
+#include "flash_shadow.hlsli"
+
+// g_flash_keep for a pixel. The map lies along the world's axes: the
+// model's own turned by the world's x (a light that is no spot has it for
+// its direction, turned with the rest) and z as they lie in the model's.
+float flash_keep(Texture2D<float> map, uint d, float3 position, float3 n, float3 face) {
+    if (d > 3u) {
+        return 1.0;
+    }
+    const uint r = pc.lights_block + kDynamicRow + d * 4;
+    const float3 x = shader_data[r + 2].xyz, z = pc.model_z.xyz;
+    const float3x3 turn = float3x3(x, cross(z, x), z);
+    return flash_reaches(map, mul(turn, position - shader_data[r].xyz), mul(turn, n), mul(turn, face));
+}
+void flash_keeps(float3 position, float3 normal, float3 face) {
+    const uint r = pc.lights_block + kDynamicRow + 3;
+    const float4 which = float4(shader_data[r].w, shader_data[r + 4].w, shader_data[r + 8].w, shader_data[r + 12].w);
+    if (all(which < 0.5)) {
+        return;
+    }
+    const float3 n = direction_of(normal);
+    const float first = flash_keep(lamp_map0, flash_of(which, 1.0), position, n, face);
+    const float second = flash_keep(lamp_map1, flash_of(which, 2.0), position, n, face);
+    g_flash_keep = flash_shares(which, first, second);
 }
 
 // OpenBL's conversation face (docs/RENDERING.md#the-conversation-face), the
@@ -1063,6 +1116,7 @@ float4 ps_colour(VSOutput input) {
     if (pc.lights_block != 0 && (pc.flags & (kBump | kPixelLight)) && !(pc.flags & kUnlit)) {
         // OpenBL's lamp shadows: what stands between the lamps and the body.
         lamp_keeps(input.model_position, input.model_normal, lamp_face);
+        flash_keeps(input.model_position, input.model_normal, lamp_face); // And a flash.
     }
     if (self_pass) {
         // And what of the body itself stands between each of its lights and the pixel.

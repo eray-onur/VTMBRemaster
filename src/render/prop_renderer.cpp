@@ -1901,14 +1901,12 @@ std::vector<ShadowReceiverProp> PropRenderer::shadow_receivers() const {
     return out;
 }
 
-void PropRenderer::draw_shadow_casters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
+void PropRenderer::draw_shadow_casters(rhi::CommandList& cmd, std::span<const LampView> views,
                                        const formats::BspWorldLight& lamp, float reach, LampLayer layer,
                                        LampShadows& shadows, bool cutouts,
                                        const std::vector<MaterialParams>* params,
                                        std::span<const ActorBox> actors) const {
     const formats::Vec3& origin = lamp.origin;
-    const glm::mat4 vp = glm::make_mat4(view_projection.data());
-    const rhi::Buffer* bound = nullptr;
     // A static prop and the lamp's place, for what is kept of the two.
     const auto pair_key = [&](const Instance& inst) {
         std::uint32_t bits[3];
@@ -1922,8 +1920,7 @@ void PropRenderer::draw_shadow_casters(rhi::CommandList& cmd, const std::array<f
     // lamp between them. (By its box, a tree beside a street lamp or a long
     // rail that passes one was a fixture and cast nothing.) A static prop's
     // answer is kept, by the prop and the lamp's place.
-    glm::vec3 along(vp[0][3], vp[1][3], vp[2][3]); // The way the lamp's map looks.
-    along = glm::normalize(along);
+    const glm::vec3 along = lamp_along(lamp);
     const auto fixture = [&](const Instance& inst) {
         std::uint64_t key = 0;
         if (inst.entity < 0) {
@@ -1960,13 +1957,6 @@ void PropRenderer::draw_shadow_casters(rhi::CommandList& cmd, const std::array<f
         }
         return own;
     };
-    // The alpha-tested meshes met on the way, drawn after the solid ones.
-    struct CutOut {
-        const Instance* inst;
-        const Mesh* mesh;
-        glm::mat4 mvp;
-    };
-    std::vector<CutOut> cut;
     // Its box's distance from the lamp, squared; nothing if it never casts.
     const auto distance2 = [&](const Instance& inst) -> std::optional<float> {
         if (inst.hidden || !inst.model || inst.skybox || inst.alpha < 0.5f || !inst.palette.empty() ||
@@ -2010,6 +2000,7 @@ void PropRenderer::draw_shadow_casters(rhi::CommandList& cmd, const std::array<f
             baked_cache_.emplace(unknown[i].second, found[i] != 0);
         }
     }
+    std::vector<const Instance*> cast;
     for (const Instance& inst : instances_) {
         const auto near = distance2(inst);
         if (!near) {
@@ -2030,6 +2021,56 @@ void PropRenderer::draw_shadow_casters(rhi::CommandList& cmd, const std::array<f
             ++shadows.drawn().baked;
         }
         ++shadows.drawn().props;
+        cast.push_back(&inst);
+    }
+    std::vector<const Instance*> seen;
+    for (const LampView& view : views) {
+        seen.clear();
+        std::copy_if(cast.begin(), cast.end(), std::back_inserter(seen),
+                     [&](const Instance* inst) { return view.sees(origin, inst->mins, inst->maxs); });
+        if (!seen.empty()) {
+            shadows.begin_view(cmd, view);
+            draw_casters(cmd, view.view_projection, seen, shadows, cutouts, params);
+        }
+    }
+}
+
+std::size_t PropRenderer::draw_flash_casters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
+                                             const formats::Vec3& origin, float reach, std::size_t face,
+                                             LampShadows& shadows, const std::vector<MaterialParams>* params) const {
+    std::vector<const Instance*> cast;
+    for (const Instance& inst : instances_) {
+        if (inst.hidden || !inst.model || inst.skybox || inst.alpha < 0.5f || !inst.palette.empty() ||
+            inst.skin >= inst.model->skins.size()) {
+            continue;
+        }
+        float d2 = 0.0f;
+        for (std::size_t k = 0; k < 3; ++k) {
+            const float d = std::max({inst.mins[k] - origin[k], 0.0f, origin[k] - inst.maxs[k]});
+            d2 += d * d;
+        }
+        if (d2 <= reach * reach && flash_sees(face, origin, inst.mins, inst.maxs)) {
+            cast.push_back(&inst);
+        }
+    }
+    draw_casters(cmd, view_projection, cast, shadows, true, params);
+    return cast.size();
+}
+
+void PropRenderer::draw_casters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
+                                std::span<const Instance* const> cast, LampShadows& shadows, bool cutouts,
+                                const std::vector<MaterialParams>* params) const {
+    const glm::mat4 vp = glm::make_mat4(view_projection.data());
+    const rhi::Buffer* bound = nullptr;
+    // The alpha-tested meshes met on the way, drawn after the solid ones.
+    struct CutOut {
+        const Instance* inst;
+        const Mesh* mesh;
+        glm::mat4 mvp;
+    };
+    std::vector<CutOut> cut;
+    for (const Instance* const caster : cast) {
+        const Instance& inst = *caster;
         bool any = false;
         const auto placed = [&] {
             glm::mat4 model = glm::make_mat4(inst.transform.data());

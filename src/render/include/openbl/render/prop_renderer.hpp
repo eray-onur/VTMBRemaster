@@ -226,10 +226,16 @@ public:
     // materials' rows (MaterialSystem::params), for a texture transform and
     // $alpha. In the layer Unbaked, without those whose shadow the map's
     // lightmaps hold (baked_props.hpp).
-    void draw_shadow_casters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
+    void draw_shadow_casters(rhi::CommandList& cmd, std::span<const LampView> views,
                              const formats::BspWorldLight& lamp, float reach, LampLayer layer,
                              LampShadows& shadows, bool cutouts,
                              const std::vector<MaterialParams>* params, std::span<const ActorBox> actors) const;
+    // OpenBL's (render/flash_shadow.hpp): the props that stop a flash's
+    // light at `origin` within `reach`, in its view `face`: the same meshes,
+    // whatever the lightmaps hold of them. How many.
+    std::size_t draw_flash_casters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
+                                   const formats::Vec3& origin, float reach, std::size_t face, LampShadows& shadows,
+                                   const std::vector<MaterialParams>* params) const;
 
 private:
     struct Mesh {
@@ -419,6 +425,10 @@ private:
     std::vector<Instance> instances_;
     // draw_shadow_casters: whether a static prop is a lamp's own, by the prop and the lamp's place.
     mutable std::unordered_map<std::uint64_t, bool> fixture_cache_;
+    // Draws them into a depth map with `shadows`' pipelines, the solid one bound.
+    void draw_casters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
+                      std::span<const Instance* const> cast, LampShadows& shadows, bool cutouts,
+                      const std::vector<MaterialParams>* params) const;
     // The same for whether the lightmaps hold its shadow from that lamp.
     mutable std::unordered_map<std::uint64_t, bool> baked_cache_;
     std::vector<float> shader_data_; // Fog rows, eye, material params table, envmap blocks.

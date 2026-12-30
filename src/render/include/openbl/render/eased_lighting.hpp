@@ -34,11 +34,13 @@ struct EasedLighting {
     };
     AmbientCube cube, folded; // ModelLighting's.
     std::array<Light, kEasedLights> lights;
+    CubeLampList in_cube; // ModelLighting's, each at what of its light is in `cube` by now.
 
     // The reading as it is, at once.
     void set(const ModelLighting& lighting) {
         cube = lighting.cube;
         folded = lighting.folded;
+        in_cube = lighting.in_cube;
         lights = {};
         for (std::size_t i = 0; i < lighting.lights.size(); ++i) {
             if (lighting.lights[i].type != LocalLight::Type::None) {
@@ -59,6 +61,7 @@ struct EasedLighting {
         };
         towards(cube, lighting.cube);
         towards(folded, lighting.folded);
+        ease_lamps(lighting.in_cube, share);
         for (Light& l : lights) {
             l.kept = false;
         }
@@ -97,6 +100,53 @@ struct EasedLighting {
             l.weight += ((l.kept ? 1.0f : 0.0f) - l.weight) * share;
             if (!l.kept && l.weight < 1.0f / 512.0f) {
                 l = {};
+            }
+        }
+    }
+
+private:
+    // The cube's lamps go the same share of the way: those of the reading
+    // towards its light, the others towards none. A new one takes a free
+    // place, else that of the faintest the reading has not.
+    void ease_lamps(const CubeLampList& to, float share) {
+        std::array<bool, kCubeLamps> kept{};
+        const auto light = [](const CubeLamp& l) { return l.arriving[0] + l.arriving[1] + l.arriving[2]; };
+        const auto ease_to = [&](CubeLamp& shown, const std::array<float, 3>& arriving) {
+            for (std::size_t c = 0; c < 3; ++c) {
+                shown.arriving[c] += (arriving[c] - shown.arriving[c]) * share;
+            }
+        };
+        std::array<bool, kCubeLamps> found{};
+        for (std::size_t w = 0; w < to.size(); ++w) {
+            for (std::size_t i = 0; i < in_cube.size() && to[w].used() && !found[w]; ++i) {
+                if (!kept[i] && in_cube[i].used() && in_cube[i].position == to[w].position) {
+                    ease_to(in_cube[i], to[w].arriving);
+                    kept[i] = found[w] = true;
+                }
+            }
+        }
+        for (std::size_t w = 0; w < to.size(); ++w) {
+            if (!to[w].used() || found[w]) {
+                continue;
+            }
+            std::size_t at = in_cube.size();
+            for (std::size_t i = 0; i < in_cube.size(); ++i) {
+                if (!kept[i] && (at == in_cube.size() || light(in_cube[i]) < light(in_cube[at]))) {
+                    at = i;
+                }
+            }
+            if (at < in_cube.size()) {
+                in_cube[at] = {to[w].position, {}};
+                ease_to(in_cube[at], to[w].arriving);
+                kept[at] = true;
+            }
+        }
+        for (std::size_t i = 0; i < in_cube.size(); ++i) {
+            if (!kept[i] && in_cube[i].used()) {
+                ease_to(in_cube[i], {});
+                if (light(in_cube[i]) < 1.0f / 1024.0f) {
+                    in_cube[i] = {};
+                }
             }
         }
     }
