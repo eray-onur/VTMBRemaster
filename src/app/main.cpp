@@ -1137,6 +1137,12 @@ public:
     // body (m_bDrawPlayer; client.dll 0x100a7a50 draws the player under a
     // camera only so); nullopt with none.
     virtual void set_shot_body(std::optional<bool>) {}
+    // A camera shot has the view, or flies back from it: the pitch and yaw
+    // the player looks along meanwhile, which the camera holds the shot's in
+    // place of; nullopt with none, or a lock's.
+    virtual void set_shot_player_angles(std::optional<glm::vec2>) {}
+    // A stealth kill's shot has the view, until it has flown back.
+    virtual void set_stealth_shot_seen(bool) {}
     // The console's, on the player (docs/UI.md#the-games-commands): the
     // discipline shown used (vdiscipline_last), an item taken in hand or
     // used (use), a sequence of the body's played (player_sequence; false if
@@ -2014,6 +2020,8 @@ public:
     void set_at_computer(bool at) override { at_computer_ = at; }
     void set_shot_view_model(bool shown) override { shot_view_model_ = shown; }
     void set_shot_body(std::optional<bool> drawn) override { shot_body_ = drawn; }
+    void set_shot_player_angles(std::optional<glm::vec2> angles) override { shot_player_angles_ = angles; }
+    void set_stealth_shot_seen(bool seen) override { stealth_shot_seen_ = seen; }
     bool map_changed() const override { return map_changed_; }
     std::vector<std::string> take_console() override { return std::exchange(console_, {}); }
     std::optional<game::CameraView> player_view() const override {
@@ -3509,8 +3517,16 @@ public:
                                    in_cover ? wall_cover_.left() : options_ && options_->shoulder_left);
         third_person_.set_shoulder_side(in_cover ? std::optional(game::WallCover::kCameraSide) : std::nullopt);
         const formats::Vec3& lean = player.lean();
+        // Under a camera shot the arm keeps to the player's own angles, as
+        // the original's does (the shot's are its camera entity's alone).
+        // Until 2026-12-30 it turned with the shot: seen from the front,
+        // it reached ahead of the player, into the wall a victim faced, and
+        // the body faded out of the stealth kill.
+        const float look_pitch = shot_player_angles_ ? shot_player_angles_->x : camera.pitch;
+        const float look_yaw = shot_player_angles_ ? shot_player_angles_->y : camera.yaw;
         const game::CameraView view = third_person_.update(
-            {eye[0] - lean[0] - cover_step_[0], eye[1] - lean[1] - cover_step_[1], eye[2] - lean[2]}, camera.pitch, camera.yaw + view_cvars_.cam_yaw * third_person_.transition(),
+            {eye[0] - lean[0] - cover_step_[0], eye[1] - lean[1] - cover_step_[1], eye[2] - lean[2]}, look_pitch,
+            look_yaw + view_cvars_.cam_yaw * third_person_.transition(),
             camera_mode_.third_person(), dt,
             [&](const formats::Vec3& from, const formats::Vec3& to, float r) {
                 constexpr std::int32_t mask =
@@ -4604,13 +4620,14 @@ public:
                     const float gap = glm::length(camera.view_position() - e);
                     body_->alpha = std::clamp((gap - 16.0f) / 16.0f, 0.0f, 1.0f);
                 }
-            } else if (body_ && staged && feed_blend_ > 0.0f && third_person_.body_visible()) {
-                // The feeding camera has the view: the body fades as that
+            } else if (body_ && staged && (feed_blend_ > 0.0f || stealth_shot_seen_) && third_person_.body_visible()) {
+                // The feeding camera has the view, or a stealth kill's shot
+                // (until it is back at the player's): the body fades as that
                 // camera nears the eyes (cam_fadestart, cam_fadeend), not as
                 // the third-person arm does, which a wall behind the player
                 // squeezes in to nothing while the feeding camera circles
                 // out (a feed in sm_beachhouse_1's back room left the player
-                // unseen).
+                // unseen; so did a stealth kill beside a wall).
                 const auto eye = staged->eye();
                 const float gap = glm::length(camera.view_position() - glm::vec3(eye[0], eye[1], eye[2]));
                 const float near = game::camera_body_fade(gap, third_person_.settings(), session_.dialogue() != nullptr);
@@ -7532,6 +7549,7 @@ private:
     // A map's camera_cinematic has the view: true, the body drawn as in a
     // scene (spawnflag 2); false, not drawn at all, nor in third person.
     std::optional<bool> shot_body_;
+    std::optional<glm::vec2> shot_player_angles_; // set_shot_player_angles: pitch, yaw.
     game::BossBars boss_bars_;
     game::DamageFloaters floaters_;
     sim::EntityId still_speaking_ = sim::kNoEntity;
@@ -15604,6 +15622,7 @@ private:
     // What the physics hand put away as it took hold of something, to be
     // drawn again as it lets go.
     std::optional<std::pair<int, std::string>> carry_put_away_;
+    bool stealth_shot_seen_ = false; // A kill's shot has the view, or flies back from it.
     std::string stealth_shot_; // The camera shot this kill plays (one of stealth_kill.txt's at random).
     bool fed_in_third_person_ = false;
     float feed_started_ = 0;              // When the embrace began.
@@ -21058,6 +21077,14 @@ int run(const Options& given, Display& kept, Run& state) {
             const bool cine_view = shot_camera && shot_cine && !shot_camera->returning();
             if (scene) {
                 scene->set_shot_body(cine_view ? std::optional<bool>(shot_draws_player) : std::nullopt);
+                // Level in a conversation, as the view comes back from it; a
+                // lock's camera leaves the player looking along it.
+                const bool lock_shot = shot_cut && !shot_talk && !shot_cine;
+                scene->set_shot_player_angles(shot_camera && !lock_shot
+                                                  ? std::optional(glm::vec2(shot_talk ? 0.0f : player_view.pitch,
+                                                                            player_view.yaw))
+                                                  : std::nullopt);
+                scene->set_stealth_shot_seen(shot_camera && !shot_cut);
             }
             // The view drawn: the camera's, but a shot's drawn between its
             // steps (ShotCamera::drawn_view) where nothing else has the
