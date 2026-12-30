@@ -775,17 +775,6 @@ void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target, doub
     const std::string& centre =
         !crosshair_.interactive.empty() ? crosshair_.interactive : alone ? crosshair_.zero : crosshair_.middle;
     middle(centre, tint);
-    if (crosshair_.stopped) {
-        // A small cross, orange over black.
-        const float x = std::round(crosshair_.stopped->first * sw), y = std::round(crosshair_.stopped->second * sh);
-        const float arm = std::max(std::round(6.0f * unit), 4.0f), half_w = std::max(std::round(unit), 1.0f);
-        for (const bool under : {true, false}) {
-            const float m = under ? 1.0f : 0.0f;
-            const render::UiColor c = under ? render::UiColor{0, 0, 0, 0.6f} : render::UiColor{1.0f, 0.45f, 0.1f, 0.95f};
-            ui_.fill({x - arm - m, y - half_w - m, 2 * (arm + m), 2 * (half_w + m)}, c);
-            ui_.fill({x - half_w - m, y - arm - m, 2 * (half_w + m), 2 * (arm + m)}, c);
-        }
-    }
     if (alone) {
         return;
     }

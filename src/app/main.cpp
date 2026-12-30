@@ -1181,8 +1181,6 @@ public:
     // Which way from the eyes what the player uses is looked for: along the
     // view, or over the shoulder to what the crosshair covers.
     virtual glm::vec3 use_direction(const app::Camera& camera) const { return camera.forward(); }
-    // Where a shot would be stopped short of what the crosshair covers.
-    virtual std::optional<glm::vec3> shot_stopped_at() const { return std::nullopt; }
     // The options' Auto Renew Disciplines (vdiscipline_allow_renewables).
     virtual void set_allow_renewables(bool) {}
     // The options as they stand (docs/UI.md#options), before each draw: Bump
@@ -2728,8 +2726,7 @@ public:
         target_iff_ = 0;
         gun_target_ = sim::kNoEntity;
         if (gun_ready_) {
-            const formats::Vec3 eye = player.eye();
-            const formats::Vec3 aim = gun_aim(player, camera); // The shot's own line.
+            const auto [eye, aim] = shot_line(player, camera); // The shot's own line.
             constexpr float kLook = 4000.0f;
             const formats::Vec3 end{eye[0] + aim[0] * kLook, eye[1] + aim[1] * kLook, eye[2] + aim[2] * kLook};
             gun_target_ = sim::gun_target(*simulation_, player.id(), eye, aim);
@@ -2742,20 +2739,6 @@ public:
                 target_iff_ = npc_combat_.hates_player(*simulation_, id)                          ? 2
                               : sim::player_disposition(*e) == sim::Disposition::Like ? 1
                                                                                          : 3;
-            }
-        }
-        // Over the shoulder the crosshair sees past corners that the shot,
-        // from the eyes, does not: where it would stop short is marked.
-        shot_stopped_at_.reset();
-        if (gun_ready_ && third_person_.shoulder() > 0.0f) {
-            if (const auto line = crosshair_line(player, camera, sim::contents::Shot)) {
-                const formats::Vec3 eye = player.eye();
-                constexpr float kShort = 16.0f; // Units short of it.
-                const sim::Trace shot =
-                    simulation_->trace(eye, line->at, {0, 0, 0}, {0, 0, 0}, sim::contents::Shot, player.id());
-                if (std::hypot(line->at[0] - shot.end[0], line->at[1] - shot.end[1], line->at[2] - shot.end[2]) > kShort) {
-                    shot_stopped_at_ = glm::vec3{shot.end[0], shot.end[1], shot.end[2]};
-                }
             }
         }
         camera.punch_yaw = punch_.yaw();
@@ -2966,7 +2949,7 @@ public:
             simulation_->physics().throw_carried(*simulation_);
         } else if (gun_ready_ && (click || (autofire && !simulation_->physics().carried()))) {
             // Along the view and its punch (0x10176520), or at the crosshair in third person.
-            fire(player, gun_aim(player, camera), click);
+            fire(player, shot_line(player, camera), click);
         } else if (click && !fists_ && last_held_.first == 2 && !player.on_ladder() && take_back_gun(player)) {
             // The empty hands' attack takes the last weapon back (item_w_unarmed's
             // ItemPostFrame, vampire.dll 0x103f54a0): a gun comes out here, a
@@ -8641,6 +8624,8 @@ private:
         std::int32_t model = 0; // Its character's entity number, or kViewModel, kPlayerBody.
         sim::EntityId shooter = sim::kNoEntity;
         std::string item;
+        // The player's pellets: where each started and where it struck.
+        std::vector<std::pair<formats::Vec3, formats::Vec3>> tracers;
     };
     std::vector<MuzzleShot> muzzle_shots_;
     std::vector<render::DynamicLight> frame_lights_;       // Alive this frame, lighting the world.
@@ -10608,13 +10593,13 @@ private:
             flying.insert(b.number);
             auto it = bullet_trails_.find(b.number);
             if (it == bullet_trails_.end()) {
-                const auto index = b.particles.empty() ? std::nullopt : particles_->add(b.particles, b.position);
+                const auto index = b.particles.empty() ? std::nullopt : particles_->add(b.particles, b.seen());
                 if (!index) {
                     continue;
                 }
                 it = bullet_trails_.emplace(b.number, *index).first;
             }
-            particles_->place(it->second, b.position, {});
+            particles_->place(it->second, b.seen(), {});
         }
         // A projectile gone: its trail gives off no more, and what it gave
         // off lives out its 10 s (CVampireProjectile's removal, 0x101ee7d0).
@@ -10711,7 +10696,7 @@ private:
                                         static_cast<int>((number & 0x7fffffu) | ((number >> 8) & 0x800000u)));
             };
             for (const PlayerBolt& b : player_bolts_) {
-                burning_light(b.number, b.particles, b.position);
+                burning_light(b.number, b.particles, b.seen());
             }
             for (const StuckBolt& b : stuck_bolts_) {
                 burning_light(b.number, b.particles, b.position);
@@ -10731,7 +10716,7 @@ private:
                 flying[b.model].emplace_back(b.position, b.direction);
             }
             for (const PlayerBolt& b : player_bolts_) {
-                flying[b.model].emplace_back(b.position, b.direction);
+                flying[b.model].emplace_back(b.seen(), b.direction);
             }
             for (const StuckBolt& b : stuck_bolts_) {
                 flying[b.model].emplace_back(b.position, b.direction);
@@ -11047,6 +11032,27 @@ private:
         }
         for (const MuzzleShot& shot : std::exchange(muzzle_shots_, {})) {
             muzzle_light(shot, time);
+            // The player's tracers: the original's from a little ahead of
+            // the eyes (FX_PlayerTracer's start: the source plus 4 along
+            // the view, half a unit down). *OpenBL's:* where the gun is
+            // seen, from its muzzle, as another's shot is drawn.
+            for (const auto& [from, to] : shot.tracers) {
+                formats::Vec3 d{to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+                const float len = std::max(std::hypot(d[0], d[1], d[2]), 1e-3f);
+                d = {d[0] / len, d[1] / len, d[2] / len};
+                if (const auto seen = view_model_ || camera_mode_.third_person() ? seen_muzzle(d) : std::nullopt) {
+                    add_tracer(*seen, to, false, time);
+                } else {
+                    add_tracer({from[0] + d[0] * 4.0f, from[1] + d[1] * 4.0f, from[2] + d[2] * 4.0f - 0.5f}, to, true, time);
+                }
+            }
+        }
+        for (PlayerBolt& b : player_bolts_) {
+            if (std::exchange(b.unseen, false)) {
+                if (const auto seen = seen_muzzle(b.direction)) {
+                    b.aside = {(*seen)[0] - b.start[0], (*seen)[1] - b.start[1], (*seen)[2] - b.start[2]};
+                }
+            }
         }
         // Where NPCs' shots met the world or a prop: the surface's impact
         // (norm, as the player's on the world: OpenBL's) and the bullet's hole.
@@ -12686,6 +12692,86 @@ private:
         const auto line = crosshair_line(player, camera, sim::contents::Shot);
         return line ? line->direction : along;
     }
+    // Where a gun's shot starts and which way it goes. *OpenBL's*
+    // (docs/CAMERA.md#from-the-muzzle): in third person from the gun's
+    // muzzle, to what the aim from the eyes (gun_aim) is at. The original's
+    // starts at the eyes in either view, and so does this one in first
+    // person, where the muzzle is only what is seen (seen_muzzle); with
+    // something between the eyes and the muzzle (a gun through a wall, one
+    // close before the player); and where what is aimed at is nearer than
+    // the muzzle or far aside of it.
+    struct ShotLine {
+        formats::Vec3 from, direction;
+    };
+    ShotLine shot_line(const sim::Player& player, const app::Camera& camera) const {
+        const formats::Vec3 eye = player.eye(), aim = gun_aim(player, camera);
+        if (!camera_mode_.third_person() || view_model_) {
+            return {eye, aim};
+        }
+        // Lowered, the gun comes up with the shot: about where it will be.
+        const float level = std::max(std::hypot(aim[0], aim[1]), 1e-3f);
+        const formats::Vec3 right{aim[1] / level, -aim[0] / level, 0.0f};
+        formats::Vec3 muzzle{eye[0] + aim[0] * 24.0f + right[0] * 7.0f, eye[1] + aim[1] * 24.0f + right[1] * 7.0f,
+                             eye[2] + aim[2] * 24.0f - 4.0f};
+        if (fight_clock_ - last_attack_ < game::kWeaponReadySeconds) {
+            if (const auto seen = seen_muzzle(aim)) {
+                muzzle = *seen;
+            }
+        }
+        if (simulation_->trace(eye, muzzle, {0, 0, 0}, {0, 0, 0}, sim::contents::Shot, player.id()).fraction < 1.0f) {
+            return {eye, aim};
+        }
+        constexpr float kReach = 8192.0f;
+        const auto covered = crosshair_line(player, camera, sim::contents::Shot);
+        const bool at_crosshair = covered && covered->direction == aim;
+        const formats::Vec3 at =
+            at_crosshair ? covered->at
+                         : simulation_->trace(eye, {eye[0] + aim[0] * kReach, eye[1] + aim[1] * kReach, eye[2] + aim[2] * kReach},
+                                              {0, 0, 0}, {0, 0, 0}, sim::contents::Shot, player.id()).end;
+        const formats::Vec3 d{at[0] - muzzle[0], at[1] - muzzle[1], at[2] - muzzle[2]};
+        const float len = std::hypot(d[0], d[1], d[2]);
+        if (len < 1.0f || d[0] * aim[0] + d[1] * aim[1] + d[2] * aim[2] < 0.5f * len) {
+            return {eye, aim};
+        }
+        return {muzzle, {d[0] / len, d[1] / len, d[2] / len}};
+    }
+    // Where the muzzle of the gun in the player's hands is as last drawn, in
+    // the view that shows it: the weapon's own attachment, by the names the
+    // guns' models give it. A crossbow's bolt lies in its groove, its
+    // tail (the model's origin) at the string: the view model's Bone12, and
+    // 19 units behind the groove's front, the wield model's attachment. A weapon with neither (a throwing star) leaves the hand; in
+    // first person, with none, about where a gun is held.
+    std::optional<formats::Vec3> seen_muzzle(const formats::Vec3& aim) const {
+        if (!characters_) {
+            return std::nullopt;
+        }
+        const auto vec = [](const std::array<float, 3>& a) { return formats::Vec3{a[0], a[1], a[2]}; };
+        const bool view = view_model_.has_value();
+        const std::int32_t model = view ? render::CharacterRenderer::kViewModel : render::CharacterRenderer::kPlayerBody;
+        const bool bolts = readied_gun_.find("crossbow") != std::string::npos;
+        if (bolts && view) {
+            if (const auto string = characters_->bone_position(model, "Bone12")) {
+                return vec(*string);
+            }
+        } else if (bolts) {
+            if (const auto front = characters_->attachment_position(model, "muzzleflash", true)) {
+                constexpr float kGroove = 19.0f;
+                return formats::Vec3{(*front)[0] - aim[0] * kGroove, (*front)[1] - aim[1] * kGroove,
+                                     (*front)[2] - aim[2] * kGroove};
+            }
+        }
+        for (const char* name : {"0", "muzzleflash", "muzzle"}) {
+            if (const auto at = characters_->attachment_position(model, name, !view)) {
+                return vec(*at);
+            }
+        }
+        if (!view) {
+            if (const auto hand = characters_->bone_position(model, "Bip01 R Hand")) {
+                return vec(*hand);
+            }
+        }
+        return std::nullopt;
+    }
     // What the crosshair covers in third person, traced through `mask`, and
     // which way it is from the eyes; none where the eyes' own line stands
     // (docs/CAMERA.md#aiming-in-third-person).
@@ -12736,7 +12822,6 @@ private:
         }
         return camera.forward();
     }
-    std::optional<glm::vec3> shot_stopped_at() const override { return shot_stopped_at_; }
     // Whom a power is aimed at: along the view, or as use_direction goes.
     sim::EntityId discipline_target(const sim::Player& player, const app::Camera& camera, float range) const {
         float pitch = camera.pitch, yaw = camera.yaw;
@@ -12748,10 +12833,11 @@ private:
         return sim::find_discipline_target(*simulation_, player, -pitch, yaw, range);
     }
 
-    // A shot along `aim` from the eyes: its pellets scattered by the ranged
+    // A shot along `line` (shot_line): its pellets scattered by the ranged
     // accuracy; each thing they meet is struck once, by the share of them
     // that met it (docs/scripting/melee.md#a-shots-damage).
-    void fire(sim::Player& player, formats::Vec3 aim, bool pressed) {
+    void fire(sim::Player& player, const ShotLine& line, bool pressed) {
+        const formats::Vec3& aim = line.direction;
         if (fight_clock_ < next_shot_) {
             return;
         }
@@ -12823,10 +12909,10 @@ private:
         // punched up and aside, less the better the weapon feat.
         const auto [kick_pitch, kick_yaw] = gun_kick_.roll(skill, melee_rng_);
         punch_.kick(kick_pitch, kick_yaw);
-        const formats::Vec3 eye = player.eye();
+        const formats::Vec3& source = line.from;
         // A gun that fires projectiles (the crossbows: fires_projectile, a
         // projectile_model) launches each pellet as one from the shot's
-        // source, the eyes, at its projectile_velocity over the player's
+        // source (the original's: the eyes) at its projectile_velocity over the player's
         // Celerity divisor (FireBullets, 0x10268b4a: 1 below level 3); it
         // strikes what it touches when it gets there (player_bolts_).
         const formats::ItemDef* gun_def = nullptr;
@@ -12847,8 +12933,23 @@ private:
                 const int level = shooter ? std::clamp(shooter->current("Active_Celerity"), 0, 5) : 0;
                 PlayerBolt b;
                 b.number = ++player_bolt_number_;
-                b.position = eye;
+                b.position = source;
                 b.direction = dir;
+                b.start = source;
+                const ShotPellet way = trace_pellet(player, source, dir, 8192.0f);
+                const formats::Vec3 to = way.at ? *way.at : way.t.end;
+                b.joins = std::hypot(to[0] - source[0], to[1] - source[1], to[2] - source[2]);
+                if (view_model_ || !camera_mode_.third_person()) {
+                    // Seen to leave the crossbow in the view (with no view
+                    // model, as a throwing star's, about where the hand is),
+                    // and on the shot's own line by where it hits.
+                    const formats::Vec3 hand{source[0] + aim[0] * 12.0f + side[0] * -8.0f,
+                                             source[1] + aim[1] * 12.0f + side[1] * -8.0f, source[2] + aim[2] * 12.0f - 8.0f};
+                    const formats::Vec3 seen = view_model_ ? seen_muzzle(aim).value_or(hand) : hand;
+                    b.aside = {seen[0] - source[0], seen[1] - source[1], seen[2] - source[2]};
+                } else {
+                    b.unseen = true;
+                }
                 b.speed = gun_def->projectile_velocity / kSlowBullets[level];
                 b.share = 1.0f / static_cast<float>(shot_pellets);
                 b.weapon = shot_weapon;
@@ -12862,15 +12963,19 @@ private:
             }
             // As far as the original's shots reach (the bullet function's
             // distance, 56755.84 units).
-            pellets.push_back(trace_pellet(player, eye, dir, kShotReach));
+            pellets.push_back(trace_pellet(player, source, dir, kShotReach));
         }
         std::cout << "shot (" << rounds << " left)";
         if (projectile) {
             std::cout << ": " << shot_pellets << (shot_pellets > 1 ? " bolts fly\n" : " bolt flies\n");
             return;
         }
+        // The pellets' tracers, with the flash: once the gun is posed firing.
+        for (const ShotPellet& p : pellets) {
+            muzzle_shots_.back().tracers.emplace_back(p.from, p.at ? *p.at : (p.t.fraction < 1.0f ? p.t.end : p.end));
+        }
         resolve_shot(player, pellets, static_cast<float>(pellets.size()), shot_weapon, readied_gun_, gun_knockback_,
-                     skill, true);
+                     skill);
     }
     // As far as the original's shots reach (the bullet function's distance).
     static constexpr float kShotReach = 56755.84f;
@@ -12971,6 +13076,17 @@ private:
         formats::Vec3 position{}, direction{};
         float speed = 0, share = 1.0f;
         float left = kShotReach; // How much further it flies.
+        // How far aside of its line it is seen as it leaves, none by `joins`
+        // units on. In third person known once the body is posed with the
+        // shot (`unseen` until then).
+        formats::Vec3 start{}, aside{};
+        float joins = 0;
+        bool unseen = false;
+        formats::Vec3 seen() const {
+            const float gone = kShotReach - left;
+            const float k = joins > 1.0f ? std::max(1.0f - gone / joins, 0.0f) : 0.0f;
+            return {position[0] + aside[0] * k, position[1] + aside[1] * k, position[2] + aside[2] * k};
+        }
         sim::MeleeWeapon weapon; // The shot's dice, as fired.
         std::string gun;
         sim::KnockbackDistances knockback;
@@ -12997,7 +13113,7 @@ private:
             b.left -= step;
             if (here) {
                 std::cout << "bolt ";
-                resolve_shot(player, {p}, 1.0f / b.share, b.weapon, b.gun, b.knockback, b.skill, false);
+                resolve_shot(player, {p}, 1.0f / b.share, b.weapon, b.gun, b.knockback, b.skill);
                 // Stuck where it met the world, a prop or an NPC's hitbox.
                 if (p.victim && p.bone >= 0) {
                     stick_bolt(b.number, b.model, b.particles, met, b.direction, p.id, p.bone, b.gun);
@@ -13205,10 +13321,10 @@ private:
     }
     // What a shot's pellets met, struck (docs/scripting/melee.md#a-shots-damage):
     // the instant pellets of a volley, or a bolt that got there (one pellet
-    // of `pellet_count`). `tracers`: draw the pellets' tracers.
+    // of `pellet_count`).
     void resolve_shot(sim::Player& player, const std::vector<ShotPellet>& pellets, float pellet_count,
                       const sim::MeleeWeapon& shot_weapon, const std::string& gun,
-                      const sim::KnockbackDistances& gun_knockback, float skill, bool tracers) {
+                      const sim::KnockbackDistances& gun_knockback, float skill) {
         using Pellet = ShotPellet;
         const formats::Vec3 eye = player.eye();
         const sim::Character* me = player.character();
@@ -13219,13 +13335,6 @@ private:
         std::map<sim::EntityId, const Pellet*> last_on; // The last pellet on each.
         for (const Pellet& p : pellets) {
             push_ragdoll(player, p.from, p.t.fraction < 1.0f ? p.t.end : p.end);
-            // Its tracer, from a little ahead of the eyes (FX_PlayerTracer's
-            // start: the source plus 4 along the view, half a unit down).
-            if (tracers) {
-                const formats::Vec3 source{p.from[0] + p.dir[0] * 4.0f, p.from[1] + p.dir[1] * 4.0f,
-                                           p.from[2] + p.dir[2] * 4.0f - 0.5f};
-                add_tracer(source, p.at ? *p.at : (p.t.fraction < 1.0f ? p.t.end : p.end), true, settings_.time);
-            }
             const bool living = p.victim && !sim::dead(*p.victim);
             if (living || (!p.victim && p.t.fraction < 1.0f && p.t.entity > 0 && p.e)) {
                 ++struck[p.id];
@@ -13476,7 +13585,6 @@ private:
     sim::ScopeSway scope_sway_;
     float unzoomed_fov_ = 0, unzoomed_dpp_ = 0;
     int target_iff_ = 0; // The crosshair's m_targetIFF (ui::Hud::Crosshair::iff).
-    std::optional<glm::vec3> shot_stopped_at_;  // Over the shoulder (shot_stopped_at()).
     sim::EntityId gun_target_ = sim::kNoEntity; // The gun's m_hEntTgt (ui::Hud::Crosshair::interactive).
     // The readied gun's Ammo_Cost (rounds a shot takes) and Ammo_Fired
     // (pellets a shot fires).
@@ -21235,18 +21343,6 @@ int run(const Options& given, Display& kept, Run& state) {
                                 sim::contents::Use | sim::contents::PlayerClip | sim::contents::MonsterClip,
                                 world.player()->id());
                             ch.aimed = aim.entity >= 0 && static_cast<sim::EntityId>(aim.entity) == target;
-                        }
-                        if (const auto stopped = scene->shot_stopped_at()) {
-                            const glm::vec4 at = drawn_view.projection(static_cast<float>(device->frame_width()) /
-                                                                       static_cast<float>(device->frame_height())) *
-                                                 drawn_view.view() * glm::vec4(*stopped, 1.0f);
-                            if (at.w > 1.0f) {
-                                const float x = at.x / at.w, y = at.y / at.w;
-                                // Clear of the crosshair's own middle.
-                                if (std::abs(x) < 1.0f && std::abs(y) < 1.0f && std::hypot(x, y) > 0.02f) {
-                                    ch.stopped = {0.5f + 0.5f * x, 0.5f + 0.5f * y};
-                                }
-                            }
                         }
                         hud->set_crosshair(std::move(ch));
                     }
