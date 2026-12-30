@@ -119,6 +119,11 @@ struct WorldDrawSettings {
     // OpenBL's: the lightmaps filtered by a cubic B-spline in place of
     // bilinear (docs/RENDERING.md#smooth-lighting).
     bool smooth_lightmaps = false;
+    // OpenBL's surface detail (docs/RENDERING.md#surface-detail): the
+    // textures seen close up read by a smoother filter, with their grain
+    // (RenderMaterial::grain) finer than their texels.
+    bool surface_filter = false;
+    bool surface_grain = false;
     // OpenBL's realistic glass (docs/RENDERING.md#realistic-glass); null:
     // the original's.
     const GlassView* glass = nullptr;

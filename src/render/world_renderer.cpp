@@ -152,6 +152,12 @@ constexpr std::size_t kGlassFloats = (5 + kMaxGlassHits * 2) * 4;
 // the side shows, their tangent_t the piece's lean.
 constexpr std::uint32_t kPieces = 131072;
 constexpr std::uint32_t kSolidDrawn = 262144; // A translucent face whose solid part the opaque pass has drawn (OpenBL's).
+// OpenBL's surface detail: the smoother filter for textures drawn larger than
+// themselves, a decal's (its edges crisp, its texture not repeated), and the
+// texture's grain in the detail's place.
+constexpr std::uint32_t kMagnify = 524288;
+constexpr std::uint32_t kMagnifyDecal = 1048576;
+constexpr std::uint32_t kGrain = 2097152;
 // begin_translucent calls (several a frame) before broken glass's old buffers go.
 constexpr std::uint64_t kGlassRetireAfter = 64;
 
@@ -1166,7 +1172,7 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
     auto envmap_or = [&](const RenderMaterial& m) { return m.envmap ? m.envmap : materials.black_cube(); };
     auto mask_or = [&](const RenderMaterial& m) { return m.envmap_mask ? m.envmap_mask : materials.white(); };
     auto bump_or = [&](const RenderMaterial& m) { return m.bumpmap ? m.bumpmap : materials.white(); };
-    auto detail_or = [&](const RenderMaterial& m) { return m.detail ? m.detail : materials.white(); };
+    auto detail_or = [&](const RenderMaterial& m) { return m.detail ? m.detail : m.grain ? m.grain : materials.white(); };
     sampler_ = device.create_sampler({});
     for (auto* list : {&opaque_, &translucent_}) {
         for (Batch& batch : *list) {
@@ -2380,6 +2386,12 @@ void WorldRenderer::draw_batch(rhi::CommandList& cmd, const Batch& batch, const 
                (m.envmap && settings.envmaps ? kEnvmap | (static_cast<std::uint32_t>(m.envmap_mask_mode) << kEnvmapMaskShift) : 0) |
                (m.bumpmap && settings.bumpmaps && !batch.decal ? kBump : 0) | (m.detail && !m.modulate ? kDetail : 0) |
                (settings.lamp_cutouts && casts_cutout(batch) ? kLampCaster : 0);
+    if (settings.surface_filter && batch.monitor < 0) {
+        pc.flags |= kMagnify | (batch.decal && m.translucent && !m.modulate && !m.additive ? kMagnifyDecal : 0u);
+    }
+    if (settings.surface_grain && m.grain && !m.detail && batch.monitor < 0 && !batch.decal) {
+        pc.flags |= kGrain;
+    }
     // An additive material whose base alpha is its self-illumination or
     // envmap mask adds its colour whole (ONE, ONE): the alpha is no opacity
     // (Source's SetAdditiveBlendingShadowState, by TextureIsTranslucent).
@@ -2408,7 +2420,7 @@ void WorldRenderer::draw_batch(rhi::CommandList& cmd, const Batch& batch, const 
         cmd.set_bind_group(pane_group(*view, {&batch, base, nullptr},
                                       {base, layers ? m.base2 : base, lightmap_.get(), m.envmap ? m.envmap : ms.black_cube(),
                                        m.envmap_mask ? m.envmap_mask : ms.white(), m.bumpmap ? m.bumpmap : ms.white(),
-                                       m.detail ? m.detail : ms.white()}));
+                                       m.detail ? m.detail : m.grain ? m.grain : ms.white()}));
     } else {
         cmd.set_bind_group(batch.current_bind_group());
     }

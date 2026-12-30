@@ -74,6 +74,7 @@ add_executable(openbl_tests
     ${PROJECT_SOURCE_DIR}/src/render/lamp_streaks.cpp
     ${PROJECT_SOURCE_DIR}/src/render/light_styles.cpp
     ${PROJECT_SOURCE_DIR}/src/render/prop_lighting.cpp
+    ${PROJECT_SOURCE_DIR}/src/render/surface_grain.cpp
     ${PROJECT_SOURCE_DIR}/src/render/water_sight.cpp
     test_rain_cover.cpp
     test_lasting_blood.cpp
@@ -86,6 +87,7 @@ add_executable(openbl_tests
     test_lamp_shadows.cpp
     test_light_walls.cpp
     test_thin_things.cpp
+    test_surface_grain.cpp
     test_self_shadow.cpp
     test_body_shade.cpp
     test_kindred_skin.cpp

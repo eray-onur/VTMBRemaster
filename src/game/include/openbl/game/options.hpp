@@ -162,6 +162,10 @@ struct Settings {
     // smoother curve, so shadows' edges lose their steps (saved as
     // mat_smooth_lightmaps; docs/RENDERING.md#smooth-lighting).
     bool smooth_lighting = true;
+    // OpenBL's: walls, floors and posters seen close up drawn by a smoother
+    // filter, with their textures' own grain finer than their texels (saved
+    // as mat_surface_detail; docs/RENDERING.md#surface-detail).
+    bool surface_detail = true;
     // OpenBL's: smoke, steam and flames fade out where they meet walls and
     // floors, glows and beams of light likewise, and candle flames turn from
     // one frame into the next (saved as mat_soft_particles;
@@ -244,6 +248,7 @@ inline constexpr OwnVisualOption kOwnVisualOptions[] = {
     {&Settings::lamp_shadows, "Lamp Shadows"},
     {&Settings::dust_in_light, "Dust in the Light"},
     // Surfaces and characters.
+    {&Settings::surface_detail, "Surface Detail"},
     {&Settings::sharp_reflections, "Sharp Reflections"},
     {&Settings::floor_reflections, "Floor Reflections"},
     {&Settings::realistic_glass, "Realistic Glass"},
@@ -263,7 +268,7 @@ inline constexpr OwnVisualOption kOwnVisualOptions[] = {
     {&Settings::sky_flashes, "Sky Flashes"},
 };
 // The boxes in each of the page's columns: the groups above.
-inline constexpr std::size_t kOwnVisualColumns[] = {8, 8, 8};
+inline constexpr std::size_t kOwnVisualColumns[] = {8, 9, 8};
 static_assert(kOwnVisualColumns[0] + kOwnVisualColumns[1] + kOwnVisualColumns[2] == std::size(kOwnVisualOptions));
 
 // The settings a frame is drawn with: these, and with Original look set,

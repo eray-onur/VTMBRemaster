@@ -142,6 +142,11 @@ struct RenderMaterial {
     // $detail: raw (encoded) texels multiplied in at 2x, at the untransformed
     // base coordinates times $detailscale (docs/RENDERING.md). Null if none.
     const rhi::Texture* detail = nullptr;
+    // OpenBL's surface detail (render/surface_grain.hpp): the tile of the
+    // base texture's grain, base2's beside it; the world's shader takes it in
+    // the detail's place. Null with a $detail, and for a material that takes
+    // none.
+    const rhi::Texture* grain = nullptr;
     const rhi::Texture* normal_map = nullptr; // $normalmap, linear; a flat normal if missing.
     const rhi::Texture* dudv = nullptr;       // $bumpmap: signed offsets, biased (0.5 = none).
     bool reflect = false;                     // Has $reflecttexture.
@@ -283,6 +288,15 @@ public:
     // cover_by_share). Off, as at first, each has the sharpened edge at every
     // size. Set before loading materials.
     void set_cover_by_share(bool on) { cover_by_share_ = on; }
+    // OpenBL's surface detail: whether the world's materials loaded from here
+    // on get their grain (RenderMaterial::grain). Set before loading them.
+    void set_grain(bool on) { make_grain_ = on; }
+    struct GrainStats {
+        std::size_t tiles = 0;
+        std::size_t bytes = 0;
+        double seconds = 0.0; // Measuring and making them, all threads together.
+    };
+    const GrainStats& grain_stats() const { return grain_stats_; }
     struct MapCubemap {
         std::array<float, 3> origin;
         const rhi::Texture* texture; // Updatable.
@@ -319,6 +333,9 @@ private:
     std::optional<formats::VtfTexture> read_vtf(const std::string& path);
     std::string cubemap_path(const formats::BspCubemap& cubemap) const;
     const rhi::Texture* sphere_cubemap(const std::string& path);
+    // The tile of these two textures' grain, made if it has not been; null
+    // if neither has any.
+    const rhi::Texture* grain_texture(const std::string& base, const std::string& base2);
 
     rhi::Device& device_;
     const AssetSource& assets_;
@@ -332,6 +349,8 @@ private:
     std::vector<formats::BspCubemap> cubemaps_;
     std::uint32_t cubemap_size_ = 0;
     bool cover_by_share_ = false;
+    bool make_grain_ = false;
+    GrainStats grain_stats_;
     std::unordered_set<std::string> cubemap_paths_; // cubemap_path of each of cubemaps_.
     std::unordered_map<std::string, std::unique_ptr<rhi::Texture>> textures_; // Null entries cache misses.
     // The textures loaded that have an alpha channel (VTF flags ONEBITALPHA
@@ -350,6 +369,11 @@ private:
     std::unordered_map<std::string, std::optional<formats::Material>> prefetched_materials_;
     std::unordered_map<std::string, std::optional<formats::VtfTexture>> prefetched_textures_;
     std::unordered_map<std::string, PreparedTexture> prefetched_uploads_; // Their textures, decoded.
+    struct GrainTile {
+        std::vector<std::vector<std::uint8_t>> mips; // Empty: no grain.
+        double seconds = 0.0;
+    };
+    std::unordered_map<std::string, GrainTile> prefetched_grain_; // By grain_key.
 };
 
 } // namespace openbl::render

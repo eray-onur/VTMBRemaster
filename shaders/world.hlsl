@@ -50,6 +50,13 @@ static const uint kLampCaster = 4096;
 // shadows and the decals) stays.
 static const uint kSolidDrawn = 262144;
 static const float kSolidAlpha = 0.99; // WorldRenderer's.
+// OpenBL's surface detail (docs/RENDERING.md#surface-detail): the texture
+// drawn larger than itself is read by a smoother filter (magnified_texel);
+// a decal's edges are drawn crisp by it as well, and its texture does not
+// repeat; the detail slot holds the texture's grain (render/surface_grain.hpp).
+static const uint kMagnify = 524288;
+static const uint kMagnifyDecal = 1048576;
+static const uint kGrain = 2097152;
 
 // A face's light styles: the eight a Bloodlines face stores, all summed as
 // the original sums them (engine.dll 0x200704d0).
@@ -486,11 +493,116 @@ void add_bumped_smooth_light(uint d, float3 p, float3 s, float3 t, float3 n, ino
     direction[2] += lit * (max(dot(facing, kBumpBasis[2]), 0.0) * over);
 }
 
+// OpenBL's surface detail: `picture` at `uv` where it is drawn larger than
+// itself; `plain`, the sampler's own reading, where its texels are a pixel
+// or smaller, and a blend of the two up to texels of two pixels. The
+// sampler joins four texels by straight lines, which shows each as a small
+// diamond and a slanting line as steps. A cubic B-spline over 16 texels has
+// no such corners but is soft; a wider curve over the same texels taken from
+// it gives the sharpness back (`sharpen`), kept within the texels' own range
+// so that no edge gets a halo.
+// `decal`: the texture ends at its sides and has an alpha that cuts. Its
+// colours are read weighted by their alpha (what lies under a clear texel is
+// not the picture's), and where the alpha goes from none to whole within a
+// texel or two the edge is drawn that is there, seven tenths of a texel wide
+// or a pixel and a half; a stain's soft rim, which takes more texels, stays soft.
+float4 magnified_texel(Texture2D picture, float2 uv, float4 plain, float sharpen, bool decal) {
+    float2 size;
+    picture.GetDimensions(size.x, size.y);
+    const float2 t = uv * size;
+    const float2 across = ddx(t), down = ddy(t);
+    // Texels a pixel, along the longer side of its footprint.
+    const float texels = sqrt(max(dot(across, across), dot(down, down)));
+    const float share = saturate(2.0 - 2.0 * texels);
+    [branch] if (share <= 0.0) {
+        return plain;
+    }
+    const float2 at = t - 0.5;
+    const float2 base = floor(at);
+    const float2 f = at - base;
+    const int2 whole = (int2)size;
+    float4 spline = 0.0, wide = 0.0, low = 1e9, high = -1e9;
+    float2 slope = 0.0; // The spline's alpha's, a texel.
+    float wide_sum = 0.0;
+    [unroll] for (int y = -1; y < 3; ++y) {
+        const float dy = (float)y - f.y, ay = abs(dy);
+        const float wy = ay < 1.0 ? 2.0 / 3.0 - ay * ay + 0.5 * ay * ay * ay : pow(max(2.0 - ay, 0.0), 3.0) / 6.0;
+        const float sy = sign(dy) * (ay < 1.0 ? 2.0 * ay - 1.5 * ay * ay : 0.5 * pow(max(2.0 - ay, 0.0), 2.0));
+        const float qy = pow(max(1.0 - 0.25 * dy * dy, 0.0), 2.0);
+        [unroll] for (int x = -1; x < 3; ++x) {
+            const float dx = (float)x - f.x, ax = abs(dx);
+            const float wx = ax < 1.0 ? 2.0 / 3.0 - ax * ax + 0.5 * ax * ax * ax : pow(max(2.0 - ax, 0.0), 3.0) / 6.0;
+            const float sx = sign(dx) * (ax < 1.0 ? 2.0 * ax - 1.5 * ax * ax : 0.5 * pow(max(2.0 - ax, 0.0), 2.0));
+            const float qx = pow(max(1.0 - 0.25 * dx * dx, 0.0), 2.0);
+            int2 q = (int2)base + int2(x, y);
+            q = decal ? clamp(q, int2(0, 0), whole - 1) : ((q % whole) + whole) % whole;
+            float4 c = picture.Load(int3(q, 0));
+            if (decal) {
+                c.rgb *= c.a;
+            }
+            spline += c * (wx * wy);
+            wide += c * (qx * qy);
+            wide_sum += qx * qy;
+            slope += float2(sx * wy, wx * sy) * c.a;
+            low = min(low, c);
+            high = max(high, c);
+        }
+    }
+    float4 c = clamp(spline + sharpen * (spline - wide / wide_sum), low, high);
+    if (decal) {
+        const float3 colour = c.a > 1e-3 ? saturate(c.rgb / c.a) : plain.rgb;
+        // The edge is where the alpha passes a half; how far off it is, in
+        // pixels, by the alpha's slope.
+        const float steep = length(slope);
+        const float edge = saturate(0.5 + (c.a - 0.5) / max(steep * max(texels * 1.5, 0.7), 1e-4));
+        c = float4(colour, lerp(c.a, edge, smoothstep(0.25, 0.5, steep)));
+        return float4(lerp(plain.rgb, c.rgb, share), lerp(plain.a, c.a, share));
+    }
+    return lerp(plain, c, share);
+}
+
+// The grain of `picture` at `uv` (the tile's channels `rg`, or `ba` for a
+// blend's second layer): twice, about four and fifteen times finer than the
+// texture, the two channels unlike, so that they never line up. The tile's
+// smaller mips are even, so each fades out by itself as its texels get
+// smaller than a pixel: from the first texel over two pixels wide, all of it
+// at four.
+static const float kGrainFine = 4.0;
+static const float kGrainFiner = 14.7;
+static const float kGrainStrength = 0.6;
+static const float kGrainFinerStrength = 0.3;
+float surface_grain(Texture2D picture, float2 uv, bool second) {
+    float2 size, tile;
+    picture.GetDimensions(size.x, size.y);
+    detail.GetDimensions(tile.x, tile.y);
+    const float2 at = uv * size / tile;
+    const float4 fine = detail.Sample(texture_sampler, at * kGrainFine) - 0.5;
+    const float4 finer = detail.Sample(texture_sampler, at * kGrainFiner + 0.37) - 0.5;
+    return second ? fine.b * kGrainStrength + finer.a * kGrainFinerStrength
+                  : fine.r * kGrainStrength + finer.g * kGrainFinerStrength;
+}
+
 // `flags`: pc.flags (glass.hlsl leaves some out).
 float4 ps_colour(VSOutput input, uint flags) {
     float4 base = base_texture.Sample(texture_sampler, input.uv);
+    if (flags & kMagnify) {
+        const bool decal = (flags & kMagnifyDecal) != 0;
+        const float4 near = magnified_texel(base_texture, input.uv, base, 2.0, decal);
+        // (A cut-out's edge is anti-aliasing's: alpha_test has it.)
+        base = float4(near.rgb, decal ? near.a : base.a);
+    }
     if (flags & kBlendLayers) {
-        base = lerp(base, base_texture2.Sample(texture_sampler, input.uv), input.blend);
+        float4 other = base_texture2.Sample(texture_sampler, input.uv);
+        if (flags & kMagnify) {
+            other.rgb = magnified_texel(base_texture2, input.uv, other, 2.0, false).rgb;
+        }
+        if (flags & kGrain) {
+            other.rgb *= 1.0 + surface_grain(base_texture2, input.uv, true);
+            base.rgb *= 1.0 + surface_grain(base_texture, input.uv, false);
+        }
+        base = lerp(base, other, input.blend);
+    } else if (flags & kGrain) {
+        base.rgb *= 1.0 + surface_grain(base_texture, input.uv, false);
     }
     if (flags & kMultiplyLayers) {
         base *= base_texture2.Sample(texture_sampler, input.uv2);

@@ -197,6 +197,8 @@ void Bindings::run(std::string_view text, Settings* settings) {
                 s.conversation_face = on;
             } else if (w[0] == "mat_wet_characters") {
                 s.wet_characters = on;
+            } else if (w[0] == "mat_surface_detail") {
+                s.surface_detail = on;
             } else if (w[0] == "mat_smooth_lightmaps") {
                 s.smooth_lighting = on;
             } else if (w[0] == "mat_soft_particles") {
@@ -340,6 +342,7 @@ std::string config_text(const Bindings& bindings, const Settings& s) {
     cvar("mat_skin_shading", s.skin_shading ? "1" : "0");
     cvar("mat_conversation_face", s.conversation_face ? "1" : "0");
     cvar("mat_wet_characters", s.wet_characters ? "1" : "0");
+    cvar("mat_surface_detail", s.surface_detail ? "1" : "0");
     cvar("mat_smooth_lightmaps", s.smooth_lighting ? "1" : "0");
     cvar("mat_soft_particles", s.soft_particles ? "1" : "0");
     cvar("mat_wind", s.wind ? "1" : "0");

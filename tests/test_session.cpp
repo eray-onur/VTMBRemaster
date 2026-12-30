@@ -744,7 +744,7 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
 }
 
 TEST_CASE("Options: Original look draws none of OpenBL's own visual options") {
-    // The Remaster page's boxes: 24 options, each once, each on by default.
+    // The Remaster page's boxes: 25 options, each once, each on by default.
     const game::Settings defaults;
     std::set<std::string> labels;
     for (const game::OwnVisualOption& option : game::kOwnVisualOptions) {
@@ -757,7 +757,7 @@ TEST_CASE("Options: Original look draws none of OpenBL's own visual options") {
         }
         CHECK(same == 1);
     }
-    CHECK(labels.size() == 24);
+    CHECK(labels.size() == 25);
     // Without it, the settings are drawn as they are.
     game::Settings s;
     s.bloom = false;

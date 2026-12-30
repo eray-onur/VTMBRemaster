@@ -215,7 +215,7 @@ namespace {
 constexpr double kSessionStartHush = 2.0;
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--smooth-gradients on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off|solid|world] [--model-lighting on|off] [--skin on|off|blended] [--conversation-face on|off] [--face-of NAME] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--dynamic-lights luxels|open] [--dynamic-light X Y Z RADIUS] [--thin-things on|off] [--self-shadows on|off|show] [--body-shade on|off] [--lamp-highlights on|off] [--kindred-skin on|off] [--moving-fire on|off] [--hand-maps on|off] [--prop-maps on|off] [--hidden-water skip|draw] [--self-lit-glow on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off] [--original-look on|off] [--as-played]\n"
+    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--smooth-gradients on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off|solid|world] [--model-lighting on|off] [--skin on|off|blended] [--conversation-face on|off] [--face-of NAME] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--surface-detail on|off|filter|grain] [--smooth-lighting on|off] [--dynamic-lights luxels|open] [--dynamic-light X Y Z RADIUS] [--thin-things on|off] [--self-shadows on|off|show] [--body-shade on|off] [--lamp-highlights on|off] [--kindred-skin on|off] [--moving-fire on|off] [--hand-maps on|off] [--prop-maps on|off] [--hidden-water skip|draw] [--self-lit-glow on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off] [--original-look on|off] [--as-played]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--loading-screenshot out.png[,PROGRESS]] [--screenshot out.png [--frames N | --capture-at SECONDS | --drive FILE] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -441,6 +441,8 @@ struct Options {
     std::optional<bool> floor_reflections; // --floor-reflections on|off: polished floors mirroring, likewise.
     std::optional<bool> lasting_blood;     // --lasting-blood on|off: pools under the dead, likewise.
     std::optional<bool> dust;              // --dust on|off: dust in the lamps' light indoors, likewise.
+    std::optional<bool> surface_detail;  // --surface-detail on|off|filter|grain: surface detail, likewise.
+    bool surface_filter = true, surface_grain = true; // (Its two parts; filter or grain draws that one alone.)
     std::optional<bool> smooth_lighting; // --smooth-lighting on|off: smooth lighting, likewise.
     std::optional<bool> soft_particles;  // --soft-particles on|off: soft particles, likewise.
     std::optional<bool> wind;            // --wind on|off: wind, likewise.
@@ -479,6 +481,14 @@ Options parse_args(const std::vector<std::string>& argv) {
             return argv[++i];
         };
         // (The compiler nests no more than 128 blocks, and the chain below is one a flag: these are asked first.)
+        // (On its own: the chain below is as long as the compiler takes.)
+        if (a == "--surface-detail") {
+            const std::string part = next();
+            o.surface_detail = part != "off";
+            o.surface_filter = part != "grain";
+            o.surface_grain = part != "filter";
+            continue;
+        }
         if (a == "--dynamic-lights") {
             const std::string value = next();
             o.dynamic_smooth = value != "luxels";
@@ -1533,6 +1543,9 @@ public:
         lamp_streaks_ = options.lamp_streaks;
         hand_maps_ = options.hand_maps;
         prop_maps_ = options.prop_maps;
+        surface_filter_ = options.surface_filter;
+        surface_grain_ = options.surface_grain;
+        materials_->set_grain(true);
         hidden_water_ = options.hidden_water;
         self_lit_glow_ = options.self_lit_glow;
         materials_->set_cover_by_share(thin_things_);
@@ -2000,6 +2013,10 @@ public:
                   << st.generic_classes.size() << " classes without behaviour yet), " << st.outputs << " outputs\n";
         core::LoadProgress::enter(core::LoadProgress::Stage::Send);
         materials_->end_prefetch();
+        if (const auto& g = materials_->grain_stats(); g.tiles > 0) {
+            std::cout << "surface detail: the grain of " << g.tiles << " textures, "
+                      << static_cast<double>(g.bytes) / 1048576.0 << " MB, " << g.seconds << " s on all threads together\n";
+        }
         uploads.reset();
         std::cout << "loaded in " << std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count()
                   << " s\n";
@@ -4119,6 +4136,7 @@ public:
         record_.floor_reflections = options_ && options_->floor_reflections;
         record_.dust = options_ && options_->dust_in_light;
         record_.smooth_lighting = options_ && options_->smooth_lighting;
+        record_.surface_detail = options_ && options_->surface_detail;
         record_.soft_particles = options_ && options_->soft_particles;
         record_.glass = options_ && options_->realistic_glass;
         record_.glass_hits = glass_hits_;
@@ -5006,6 +5024,8 @@ public:
         }
         lap("draw: shadow textures");
         settings_.smooth_lightmaps = r.smooth_lighting;
+        settings_.surface_filter = r.surface_detail && surface_filter_;
+        settings_.surface_grain = r.surface_detail && surface_grain_;
         // With it the dynamic lights are worked out at the pixel, a soft rim to each (OpenBL's).
         settings_.dynamic_rim = r.smooth_lighting && dynamic_smooth_ ? render::kDynamicLightRim : 0.0f;
         // Monitor pictures first: each camera's view into its monitor's render
@@ -6102,6 +6122,7 @@ private:
         bool floor_reflections = false; // The options' Floor reflections (OpenBL's).
         bool dust = false;              // The options' Dust in the light (OpenBL's).
         bool smooth_lighting = false; // The options' Smooth Lighting (OpenBL's).
+        bool surface_detail = false;  // The options' Surface Detail (OpenBL's).
         bool soft_particles = false;  // The options' Soft Particles (OpenBL's).
         bool glass = false;           // The options' Realistic Glass (OpenBL's).
         std::vector<render::GlassHit> glass_hits;
@@ -8866,6 +8887,8 @@ private:
     // Being traced. After what it reads and writes, so that it has ended before they go.
     std::future<std::shared_ptr<const render::LightWalls>> streak_job_;
     bool prop_maps_ = true;       // false: --prop-maps off.
+    bool surface_filter_ = true;  // false: --surface-detail grain.
+    bool surface_grain_ = true;   // false: --surface-detail filter.
     bool hidden_water_ = false;   // true: --hidden-water draw.
     bool lamp_highlights_ = true; // false: --lamp-highlights off.
     bool self_lit_glow_ = true;   // false: --self-lit-glow off.
@@ -21481,6 +21504,7 @@ int run(const Options& given, Display& kept, Run& state) {
                     shown(options.dust, drawn.dust_in_light);
                     shown(options.wet_characters, drawn.wet_characters);
                     shown(options.smooth_lighting, drawn.smooth_lighting);
+                    shown(options.surface_detail, drawn.surface_detail);
                     shown(options.soft_particles, drawn.soft_particles);
                     shown(options.wet_footsteps, drawn.wet_footsteps);
                     shown(options.realistic_glass, drawn.realistic_glass);

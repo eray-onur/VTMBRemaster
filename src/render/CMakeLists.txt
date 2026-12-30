@@ -28,6 +28,7 @@ add_library(openbl_render
     footstep_renderer.cpp
     sky_renderer.cpp
     sprite_renderer.cpp
+    surface_grain.cpp
     texture_upload.cpp
     ui_renderer.cpp
     world_renderer.cpp)
