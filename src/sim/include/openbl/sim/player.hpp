@@ -222,7 +222,16 @@ public:
     bool deafened() const { return deafened_; }
     // The eyes: 64 above the feet standing and 28 in sneak mode, eased from
     // one to the other while the stance changes.
-    formats::Vec3 eye() const { return {feet_[0], feet_[1], feet_[2] + 64.0f - 36.0f * duck_fraction_}; }
+    formats::Vec3 eye() const {
+        return {feet_[0] + lean_[0], feet_[1] + lean_[1], feet_[2] + 64.0f - 36.0f * duck_fraction_ + lean_[2]};
+    }
+    // *OpenBL's:* leaning out from a wall (game::WallCover,
+    // docs/scripting/wall_cover.md): how far the eyes, and what NPCs aim at,
+    // are from over the feet, which stay; and the way the body faces
+    // meanwhile (none: the view's). Not saved.
+    void set_lean(const formats::Vec3& lean) { lean_ = lean; }
+    const formats::Vec3& lean() const { return lean_; }
+    void set_stand_yaw(std::optional<float> yaw) { stand_yaw_ = yaw; }
     bool on_ground() const { return on_ground_; }
     // The brush entity it stands on (a lift, a fan's blade); kNoEntity for
     // the world or none.
@@ -566,6 +575,8 @@ private:
     bool jump_sustain_ = false; // The button still held since the jump.
     bool jumping_ = false;
     float facing_ = 0;
+    formats::Vec3 lean_{};
+    std::optional<float> stand_yaw_;
     float step_time_ = 0;          // Milliseconds to the next footstep.
     bool step_left_ = false;       // The foot that steps next.
     std::uint32_t steps_taken_ = 0;

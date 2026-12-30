@@ -10,6 +10,7 @@
 #include "openbl/game/wizard.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/game/travel.hpp"
+#include "openbl/game/wall_cover.hpp"
 #include "openbl/render/model_lod.hpp"
 #include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/npc.hpp"
@@ -465,7 +466,7 @@ TEST_CASE("Options: the keys as the Keyboard page lists them") {
     }
     const vfs::GameFileSystem fs(*dir);
     const auto keys = game::key_bindings(fs);
-    REQUIRE(keys.size() == 40); // scripts/kb_act.lst's 39, and OpenBL's own.
+    REQUIRE(keys.size() == (game::kWallCover ? 41 : 40)); // scripts/kb_act.lst's 39, and OpenBL's own.
     // As footage of the original shows them: the higher key number first.
     auto find = [&](std::string_view command) {
         const auto it = std::find_if(keys.begin(), keys.end(), [&](const auto& k) { return k.command == command; });
@@ -486,6 +487,10 @@ TEST_CASE("Options: the keys as the Keyboard page lists them") {
     const auto camera = std::find_if(keys.begin(), keys.end(), [](const auto& k) { return k.command == "togglecamera"; });
     REQUIRE(camera != keys.end());
     CHECK((camera + 1)->command == "swapshoulder");
+    if (game::kWallCover) {
+        CHECK((camera + 2)->command == "takecover");
+        CHECK((camera + 2)->key == "q");
+    }
     // The defaults: m_yaw 0.022 x sensitivity 3.
     CHECK(game::degrees_per_pixel(game::Settings{}) == doctest::Approx(0.066));
 }
@@ -517,6 +522,11 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     game::Bindings own;
     own.add_own();
     CHECK(own.command("x") == "swapshoulder");
+    CHECK(own.command("q") == (game::kWallCover ? "takecover" : ""));
+    // Each on its own: one cleared on purpose is left so.
+    game::Bindings cover_only;
+    cover_only.add_own(false, true);
+    CHECK(cover_only.keys("swapshoulder").empty());
     game::Bindings taken;
     taken.bind("X", "+use");
     taken.add_own();
@@ -541,6 +551,7 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     s.third_person_crosshair_aim = false; // OpenBL's, on by default.
     s.shoulder_view = false;              // Likewise.
     s.shoulder_left = true;
+    s.wall_cover = !game::kWallCover;     // Written only with it built.
     s.auto_renew_disciplines = true;
     s.bump_mapping = false;
     s.geometric_detail = 2.5f;

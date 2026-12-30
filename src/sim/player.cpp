@@ -596,6 +596,9 @@ const formats::SurfaceProperty& Player::ground_surface(const World& world) const
 }
 
 float Player::body_yaw() const {
+    if (stand_yaw_) {
+        return *stand_yaw_;
+    }
     if (on_ladder_ && (ladder_normal_[0] != 0.0f || ladder_normal_[1] != 0.0f)) {
         return std::atan2(-ladder_normal_[1], -ladder_normal_[0]) * 180.0f / 3.14159265f;
     }

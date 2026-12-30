@@ -1,5 +1,7 @@
 #include "openbl/game/options.hpp"
 
+#include "openbl/game/wall_cover.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -93,9 +95,12 @@ Bindings Bindings::defaults(const vfs::GameFileSystem& files) {
     return b;
 }
 
-void Bindings::add_own() {
-    if (command("x").empty() && keys("swapshoulder").empty()) {
+void Bindings::add_own(bool shoulder, bool cover) {
+    if (shoulder && command("x").empty() && keys("swapshoulder").empty()) {
         bind("x", "swapshoulder");
+    }
+    if (kWallCover && cover && command("q").empty() && keys("takecover").empty()) {
+        bind("q", "takecover");
     }
 }
 
@@ -230,6 +235,8 @@ void Bindings::run(std::string_view text, Settings* settings) {
                 s.shoulder_view = on;
             } else if (w[0] == "cl_tp_shoulder_left") {
                 s.shoulder_left = on;
+            } else if (w[0] == "cl_tp_cover") {
+                s.wall_cover = on;
             }
         }
     }
@@ -298,6 +305,9 @@ std::string config_text(const Bindings& bindings, const Settings& s) {
     cvar("cl_tp_crosshair_aim", s.third_person_crosshair_aim ? "1" : "0"); // OpenBL's.
     cvar("cl_tp_shoulder", s.shoulder_view ? "1" : "0");                   // OpenBL's.
     cvar("cl_tp_shoulder_left", s.shoulder_left ? "1" : "0");              // OpenBL's.
+    if (kWallCover) {
+        cvar("cl_tp_cover", s.wall_cover ? "1" : "0"); // OpenBL's.
+    }
     // OpenBL's: the screen, the field of view, anti-aliasing, the frame rate
     // limit (the original's own cvar, which it does not save), vertical sync,
     // sharp reflections, bloom, ambient occlusion, dialogue ducking and 3D
@@ -351,10 +361,14 @@ KeyTable KeyTable::load(const vfs::GameFileSystem& files) {
             t.actions.emplace_back(w[0], w[1]);
         }
     }
-    // OpenBL's own command, after the one it goes with.
+    // OpenBL's own commands, after the one they go with.
     const auto camera = std::find_if(t.actions.begin(), t.actions.end(),
                                      [](const auto& a) { return same(a.first, "togglecamera"); });
-    t.actions.insert(camera == t.actions.end() ? camera : camera + 1, {"swapshoulder", "Swap Shoulder (Guns)"});
+    const auto swap = t.actions.insert(camera == t.actions.end() ? camera : camera + 1,
+                                       {"swapshoulder", "Swap Shoulder (Guns)"});
+    if (kWallCover) {
+        t.actions.insert(swap + 1, {"takecover", "Take Cover at a Wall (Guns)"});
+    }
     for (const auto& w : lines_of(files, "scripts/kb_keys.lst")) {
         if (w.size() >= 2) {
             t.numbers.emplace_back(lower(w[1]), std::atoi(w[0].c_str()));

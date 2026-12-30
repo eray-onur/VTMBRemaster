@@ -199,6 +199,10 @@ struct Settings {
     // one, that swapshoulder changes (cl_tp_shoulder_left; on no page).
     bool shoulder_view = true;
     bool shoulder_left = false;
+    // OpenBL's: takecover puts the player at the end of a wall, a gun in hand
+    // in third person (cl_tp_cover; docs/scripting/wall_cover.md; nothing
+    // with game::kWallCover false).
+    bool wall_cover = true;
 
     bool operator==(const Settings&) const = default;
 };
@@ -318,8 +322,9 @@ public:
     void bind(std::string_view key, std::string_view command);
     void unbind(std::string_view key);
     // The keys of OpenBL's own commands, that no file of the game's binds:
-    // x swaps the shoulder, unless x or the command is bound already.
-    void add_own();
+    // x swaps the shoulder, and q takes cover (with game::kWallCover),
+    // unless the key or the command is bound already. Each if asked.
+    void add_own(bool shoulder = true, bool cover = true);
     void unbind_all() { binds_.clear(); }
     const std::vector<std::pair<std::string, std::string>>& all() const { return binds_; }
     bool operator==(const Bindings&) const = default;
@@ -338,7 +343,7 @@ private:
 std::string config_text(const Bindings& bindings, const Settings& settings);
 
 // The Keyboard tab's rows: scripts/kb_act.lst's actions, in order, and
-// after togglecamera OpenBL's own swapshoulder, each
+// after togglecamera OpenBL's own swapshoulder and takecover, each
 // with the first two keys bound to it, the higher key number first
 // (scripts/kb_keys.lst: UPARROW, then w).
 struct KeyTable {

@@ -160,7 +160,7 @@ CameraView ThirdPersonCamera::update(const formats::Vec3& eye, float pitch, floa
     // shoulder eased.
     formats::Vec3 from = eye;
     {
-        float wanted = s.shoulder_side * (shoulder_left_ ? -1.0f : 1.0f) * over * t;
+        float wanted = shoulder_side_.value_or(s.shoulder_side) * (shoulder_left_ ? -1.0f : 1.0f) * over * t;
         if (over > 0.0f) {
             // Where something behind the shoulder would hold the arm in and
             // there is more room nearer the middle (going in at a door),

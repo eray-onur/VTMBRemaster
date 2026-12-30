@@ -139,7 +139,7 @@ std::string NpcCombat::weapon_suffix(const sim::Rules& rules, std::string_view i
 }
 
 Foe Foe::of(const sim::Player& player) {
-    return {player.id(), true, player.feet(), player.eye(), player.mins(), player.maxs()};
+    return {player.id(), true, player.feet(), player.eye(), player.mins(), player.maxs(), player.lean()};
 }
 
 Foe Foe::of(const sim::World& world, const sim::Entity& npc) {
@@ -867,7 +867,10 @@ std::optional<NpcCombat::Body> NpcCombat::first_body(sim::World& world, sim::Ent
     };
     if (const sim::Player* p = world.player(); p && p->id() != shooter) {
         // (The player's box as the shots have it: 16 across, 72 tall.)
-        meet(sim::kNoEntity, p->feet(), {-16, -16, 0}, {16, 16, 72}, false);
+        // (Leaning out, as far as they lean.)
+        const formats::Vec3& lean = p->lean();
+        meet(sim::kNoEntity, p->feet(), {-16 + std::min(lean[0], 0.0f), -16 + std::min(lean[1], 0.0f), 0},
+             {16 + std::max(lean[0], 0.0f), 16 + std::max(lean[1], 0.0f), 72}, false);
     }
     if (foe != sim::kNoEntity && alive_npc(world, foe)) {
         const Foe v = Foe::of(world, *world.entity(foe));
@@ -891,7 +894,7 @@ bool NpcCombat::friend_on_line(sim::World& world, sim::EntityId id, const sim::E
     const formats::Vec3 muzzle{at[0], at[1], at[2] + 56.0f};
     const sim::EntityId aimed = foe.player ? sim::kNoEntity : foe.id();
     const sim::Player* p = world.player();
-    for (const formats::Vec3& to : {formats::Vec3{feet[0], feet[1], feet[2] + 40.0f}, foe.eye()}) {
+    for (const formats::Vec3& to : {formats::Vec3{feet[0] + foe.lean[0], feet[1] + foe.lean[1], feet[2] + 40.0f}, foe.eye()}) {
         formats::Vec3 dir{to[0] - muzzle[0], to[1] - muzzle[1], to[2] - muzzle[2]};
         const float reach = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
         if (reach < 1.0f) {
@@ -2482,7 +2485,7 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, si
                       std::vector<NpcBlow>& blows, const formats::Vec3* aim_at) {
     const formats::Vec3 at = e.position(), target = foe.feet();
     const sim::EntityId victim = foe.player ? sim::kNoEntity : foe.id();
-    const formats::Vec3 chest = aim_at ? *aim_at : formats::Vec3{target[0], target[1], target[2] + 40.0f};
+    const formats::Vec3 chest = aim_at ? *aim_at : formats::Vec3{target[0] + foe.lean[0], target[1] + foe.lean[1], target[2] + 40.0f};
     const float distance = std::hypot(chest[0] - at[0], chest[1] - at[1]);
     actions.play(world, id, activities, time, std::nullopt, false);
     sim::play_item_sound(world, e.value("additionalequipment"), "attack_npc", id);

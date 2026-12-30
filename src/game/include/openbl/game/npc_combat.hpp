@@ -46,6 +46,7 @@ struct Foe {
     sim::EntityId who = sim::kNoEntity;
     bool player = true;
     formats::Vec3 at{}, eyes{}, lo{}, hi{};
+    formats::Vec3 lean{}; // The player leaning out (sim::Player::lean): where shots are aimed, over the feet.
     sim::EntityId id() const { return who; }
     const formats::Vec3& feet() const { return at; }
     const formats::Vec3& eye() const { return eyes; }

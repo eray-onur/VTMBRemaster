@@ -35,6 +35,10 @@ using ActivitySet = std::set<std::string, ActivityLess>;
 // itself so translated.
 std::vector<std::string> player_weapon_activities(std::string_view item, std::string_view activity);
 
+// The tables of a gun or thrown weapon (its own suffix, then those it falls
+// back on: REM700, TWOHANDED); empty for anything else.
+std::vector<std::string> player_weapon_tables(std::string_view item);
+
 // The same for a view model's activity (ACT_VM_RELOAD, ACT_VM_IDLE2...),
 // whose translation picks the hands' sequence: the weapon's SendWeaponAnim
 // (vampire.dll 0x10253390) passes it through its ActivityOverride

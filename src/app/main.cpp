@@ -59,6 +59,7 @@
 #include "openbl/game/melee.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_bodies.hpp"
+#include "openbl/game/wall_cover.hpp"
 #include "openbl/game/weapon_stances.hpp"
 #include "openbl/game/npc_owner.hpp"
 #include "openbl/game/npc_places.hpp"
@@ -2936,6 +2937,9 @@ public:
                                  simulation_->planting() == sim::kNoEntity && simulation_->dancing() == sim::kNoEntity &&
                                  player.feeding() == sim::kNoEntity && !feed_animation_.active();
         const bool autofire = gun_ready_ && gun_autofire_ && held_attack && !click;
+        // In cover at a wall's end (OpenBL's; docs/scripting/wall_cover.md):
+        // the attack leans out first, and the shot leaves once out.
+        const bool covered = update_cover(player, input, camera, cmd, click, held_attack, beast, dt);
         // A Toggle_Primary_Mode gun's secondary attack (each a press).
         if (gun_ready_ && !beast && !knockdown_ && command_pressed(input, "+wpn_secondaryatk")) {
             if (gun_toggle_ != std::string_view::npos) {
@@ -2947,6 +2951,12 @@ public:
         if (click && simulation_->physics().carried()) {
             // The physics hand: attack throws what it holds (docs/scripting/physics.md#the-physics-hand).
             simulation_->physics().throw_carried(*simulation_);
+        } else if (covered) {
+            if (wall_cover_.may_fire() && !reloading_ && (cover_shot_ || autofire) && fight_clock_ >= next_shot_) {
+                fire(player, shot_line(player, camera), cover_shot_);
+                cover_shot_ = false;
+                cover_fired(player);
+            }
         } else if (gun_ready_ && (click || (autofire && !simulation_->physics().carried()))) {
             // Along the view and its punch (0x10176520), or at the crosshair in third person.
             fire(player, shot_line(player, camera), click);
@@ -3208,6 +3218,11 @@ public:
             }
             warn_npcs(player);
         }
+        if (covered && wall_cover_.active()) {
+            cmd.forward = 0;
+            cmd.side = 0;
+            cmd.driven = wall_cover_.drive();
+        }
         player.move(*simulation_, cmd, dt);
         if (player.on_ladder() != was_on_ladder_) {
             was_on_ladder_ = player.on_ladder();
@@ -3433,9 +3448,15 @@ public:
         // as first person is left or reached.
         third_person_.set_arm(std::max(view_cvars_.cam_idealdist, 1.0f),
                               std::clamp(view_cvars_.cam_targetangle, 0.0f, 89.0f));
-        third_person_.set_shoulder(shoulder_wanted(player), options_ && options_->shoulder_left);
+        // In cover the camera looks past the wall's end, and stays there as
+        // the player leans out and in: what is aimed at does not move.
+        const bool in_cover = wall_cover_.active();
+        third_person_.set_shoulder(shoulder_wanted(player) || in_cover,
+                                   in_cover ? wall_cover_.left() : options_ && options_->shoulder_left);
+        third_person_.set_shoulder_side(in_cover ? std::optional(game::WallCover::kCameraSide) : std::nullopt);
+        const formats::Vec3& lean = player.lean();
         const game::CameraView view = third_person_.update(
-            eye, camera.pitch, camera.yaw + view_cvars_.cam_yaw * third_person_.transition(),
+            {eye[0] - lean[0] - cover_step_[0], eye[1] - lean[1] - cover_step_[1], eye[2] - lean[2]}, camera.pitch, camera.yaw + view_cvars_.cam_yaw * third_person_.transition(),
             camera_mode_.third_person(), dt,
             [&](const formats::Vec3& from, const formats::Vec3& to, float r) {
                 constexpr std::int32_t mask =
@@ -3674,6 +3695,8 @@ public:
             animation.restart = fighter_.count();
         } else if (const game::MeleeAttack* guard = guarding_ && !fighter_.current() ? melee_moves_.reaction("ACT_PREBLOCK") : nullptr) {
             animation.sequence = guard->label; // The guard, held.
+        } else if (wall_cover_.active() && wall_cover_.step() != game::WallCover::Step::Going) {
+            cover_animation(animation);
         } else if (simulation_->frenzy().frenzying() && animation.sequence == "run") {
             // The shadow's run, copied (ACT_RUN_FRENZY; the first of its three).
             animation.sequence = "frenzy_aggressive_run";
@@ -12732,7 +12755,7 @@ private:
         const formats::Vec3 right{aim[1] / level, -aim[0] / level, 0.0f};
         formats::Vec3 muzzle{eye[0] + aim[0] * 24.0f + right[0] * 7.0f, eye[1] + aim[1] * 24.0f + right[1] * 7.0f,
                              eye[2] + aim[2] * 24.0f - 4.0f};
-        if (fight_clock_ - last_attack_ < game::kWeaponReadySeconds) {
+        if (fight_clock_ - last_attack_ < game::kWeaponReadySeconds || wall_cover_.active()) {
             if (const auto seen = seen_muzzle(aim)) {
                 muzzle = *seen;
             }
@@ -12826,12 +12849,156 @@ private:
     // the player: not in a talk, a hold, the war form, a camera's shot, or
     // with the camera turned about the player (cam_yaw).
     bool shoulder_wanted(const sim::Player& player) const {
-        return gun_ready_ && (!options_ || options_->shoulder_view) && !player.dead() && !feed_view_held_ &&
+        return (!options_ || options_->shoulder_view) && gun_has_view(player);
+    }
+    bool gun_has_view(const sim::Player& player) const {
+        return gun_ready_ && !player.dead() && !feed_view_held_ &&
                !stealth_view_held_ && !grab_view_held_ && !plant_view_held_ && !vomit_view_held_ &&
                !lockpick_view_held_ && !wolf_view_held_ && !payphone_.active() && !session_.dialogue() &&
                !simulation_->camera_override() && view_cvars_.cam_yaw == 0.0f;
     }
-    bool over_shoulder() const override { return camera_mode_.third_person() && third_person_.shoulder() > 0.0f; }
+    bool over_shoulder() const override {
+        return camera_mode_.third_person() && third_person_.shoulder() > 0.0f && !wall_cover_.active();
+    }
+
+    // *OpenBL's:* cover at the end of a wall (game::WallCover;
+    // docs/scripting/wall_cover.md): takecover (Q) takes it with a gun
+    // readied in third person, and leaves it. Whether the player is in it
+    // after this frame's keys. Nothing at all with game::kWallCover false.
+    bool update_cover(sim::Player& player, const platform::Input& input, const app::Camera& camera,
+                      const sim::UserCommand& cmd, bool click, bool held_attack, bool beast, float dt) {
+        if constexpr (!game::kWallCover) {
+            return false;
+        }
+        const game::CoverTrace trace = [&](const formats::Vec3& from, const formats::Vec3& to, const formats::Vec3& mins,
+                                           const formats::Vec3& maxs, bool walls) {
+            const sim::Trace t =
+                simulation_->trace(from, to, mins, maxs,
+                                   walls ? sim::contents::Solid | sim::contents::Moveable : sim::contents::PlayerSolid,
+                                   player.id());
+            return game::CoverHit{t.fraction, t.normal, t.start_solid};
+        };
+        const bool may = (!options_ || options_->wall_cover) && gun_has_view(player) && camera_mode_.third_person() &&
+                         !beast && !player.crouched() && !player.changing_stance() && player.water_level() < 2 &&
+                         !player.on_ladder() && !player.noclip() && !player.immobile && zoom_index_ == 0 &&
+                         !knockdown_ && !fighter_.current() && !stealth_kill_.active() && !feed_animation_.active() &&
+                         player.feeding() == sim::kNoEntity && simulation_->planting() == sim::kNoEntity &&
+                         simulation_->dancing() == sim::kNoEntity && !simulation_->physics().carried();
+        const bool was = wall_cover_.active();
+        if (command_pressed(input, "takecover") && was) {
+            wall_cover_.leave();
+        } else if (command_pressed(input, "takecover") && may && player.on_ground()) {
+            if (wall_cover_.take(player.feet(), camera.yaw, trace) && !moves_in_cover()) {
+                wall_cover_.leave(); // (A body or a weapon without the moves.)
+            }
+            std::cout << "cover: " << (wall_cover_.active() ? wall_cover_.left() ? "leaning left" : "leaning right" : "none here")
+                      << '\n';
+            cover_shot_ = false;
+            cover_shown_ = game::WallCover::Step::Going;
+        }
+        if (wall_cover_.active()) {
+            // (The scope is first person's.)
+            const bool scope = gun_zoom_block_ != std::string_view::npos && command_pressed(input, "+wpn_secondaryatk");
+            if (!may || cmd.jump || cmd.crouch || scope || !moves_in_cover()) {
+                wall_cover_.leave();
+            } else {
+                cover_shot_ = cover_shot_ || (click && (!reloading_ || gun_singly_) &&
+                                              (wall_cover_.share() < 1.0f || fight_clock_ >= next_shot_));
+                const sim::Character* c = player.character();
+                game::WallCover::Controls controls;
+                controls.feet = player.feet();
+                controls.yaw = camera.yaw;
+                controls.forward = cmd.forward;
+                controls.side = cmd.side;
+                // (Not out waiting for a slow weapon's next shot: the stars
+                // are thrown every four seconds.)
+                controls.out = (held_attack || cover_shot_) && !reloading_ &&
+                               next_shot_ - fight_clock_ < game::WallCover::kOutSeconds + game::WallCover::kLinger;
+                controls.seconds = dt * (c ? sim::celerity_rate(*c) : 1.0f);
+                wall_cover_.update(controls, trace);
+            }
+        }
+        const bool active = wall_cover_.active();
+        if (active) {
+            player.set_stand_yaw(wall_cover_.body_yaw());
+            player.set_lean(wall_cover_.lean());
+            cover_step_ = wall_cover_.stepped();
+            cover_yaw_ = wall_cover_.body_yaw();
+        } else {
+            if (was) {
+                std::cout << "cover: left\n";
+            }
+            // Back to the view's facing and over the feet in a moment.
+            if (cover_yaw_) {
+                const float off = std::remainder(camera.yaw - *cover_yaw_, 360.0f), most = 720.0f * dt;
+                cover_yaw_ = std::abs(off) <= most ? std::nullopt : std::optional(*cover_yaw_ + std::clamp(off, -most, most));
+            }
+            player.set_stand_yaw(cover_yaw_);
+            formats::Vec3 lean = player.lean();
+            const float keep = std::max(1.0f - dt / 0.08f, 0.0f);
+            for (float& v : lean) {
+                v = std::abs(v) < 0.1f ? 0.0f : v * keep;
+            }
+            player.set_lean(lean);
+            cover_step_ = {cover_step_[0] * keep, cover_step_[1] * keep, 0.0f};
+        }
+        return active;
+    }
+    // The body's moves in cover with the gun in hand.
+    const game::CoverMoves& moves_in_cover() {
+        const std::string key = readied_gun_ + (wall_cover_.left() ? "<" : ">") + moves_model();
+        if (key != cover_moves_for_) {
+            cover_moves_for_ = key;
+            if (body_activities_model_ != moves_model()) {
+                body_activities_ = game::model_activities(gfs_, moves_model());
+                body_activities_model_ = moves_model();
+            }
+            cover_moves_ = game::cover_moves(weapon_kind(readied_gun_), wall_cover_.left(), player_female_, body_activities_);
+        }
+        return cover_moves_;
+    }
+    // A shot left from cover: its move, in place of the layer over the stance.
+    void cover_fired(const sim::Player& player) {
+        if (last_attack_ != fight_clock_) {
+            return; // A click on an empty gun.
+        }
+        body_layer_.reset();
+        ++cover_restart_;
+        cover_shot_until_ = fight_clock_ + cover_seconds(moves_in_cover().attack, player.character(), 1.0f);
+    }
+    float cover_seconds(const std::string& activity, const sim::Character* c, float rate) {
+        return game::sequence_seconds(gfs_, moves_model(), activity) / (rate * (c ? sim::celerity_rate(*c) : 1.0f));
+    }
+    // What the body plays there. The steps out and in are played at
+    // kCoverRate: at their own pace, a gunman's, they take over a second.
+    static constexpr float kCoverRate = 2.0f;
+    void cover_animation(game::BodyAnimation& animation) {
+        using Step = game::WallCover::Step;
+        const game::CoverMoves& moves = moves_in_cover();
+        const sim::Character* c = simulation_->player()->character();
+        const Step step = wall_cover_.step();
+        if (step != cover_shown_) {
+            const bool stepped = step == Step::Out || cover_shown_ == Step::Out;
+            cover_shown_ = step;
+            cover_move_until_ =
+                stepped ? fight_clock_ + cover_seconds(step == Step::Out ? moves.out : moves.in, c, kCoverRate) : 0.0f;
+            cover_shot_until_ = 0.0f;
+        }
+        const bool moving = fight_clock_ < cover_move_until_;
+        animation.move_yaw = 0.0f;
+        animation.speed = 0.0f;
+        animation.rate = 1.0f;
+        if (step == Step::Out && fight_clock_ < cover_shot_until_) {
+            animation.sequence = moves.attack;
+            animation.restart = cover_restart_;
+            cover_move_until_ = 0.0f;
+        } else if (moving) {
+            animation.sequence = step == Step::Out ? moves.out : moves.in;
+            animation.rate = kCoverRate;
+        } else {
+            animation.sequence = step == Step::Out ? moves.aim : moves.hidden;
+        }
+    }
     glm::vec3 use_direction(const app::Camera& camera) const override {
         const sim::Player* p = simulation_ ? simulation_->player() : nullptr;
         if (p && third_person_.shoulder() > 0.0f) {
@@ -13582,6 +13749,18 @@ private:
         float start = 0.0f, seconds = 0.0f;
     };
     std::optional<BodyLayer> body_layer_;
+    // Cover at a wall's end (update_cover): a shot asked for and not yet out;
+    // the body's moves there, for which gun, side and body; what it plays;
+    // and its facing on the way back to the view's.
+    game::WallCover wall_cover_;
+    bool cover_shot_ = false;
+    game::CoverMoves cover_moves_;
+    std::string cover_moves_for_;
+    game::WallCover::Step cover_shown_ = game::WallCover::Step::None;
+    float cover_move_until_ = 0.0f, cover_shot_until_ = 0.0f;
+    std::uint32_t cover_restart_ = 0;
+    std::optional<float> cover_yaw_;
+    formats::Vec3 cover_step_{}; // How far the feet have stepped out (the camera stays).
     sim::MeleeWeapon gun_weapon_;
     float gun_rate_ = 0.5f, next_shot_ = 0;
     // Its fire mode (0 Primary, 1 PrimaryMode2), that mode's activation,
@@ -16932,9 +17111,9 @@ int run(const Options& given, Display& kept, Run& state) {
             if (std::ifstream in{from}) {
                 const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
                 bindings.run(text, &settings);
-                if (text.find("cl_tp_shoulder ") == std::string::npos) {
-                    bindings.add_own(); // Written before the command was there.
-                }
+                // Written before the commands were there.
+                bindings.add_own(text.find("cl_tp_shoulder ") == std::string::npos,
+                                 text.find("cl_tp_cover ") == std::string::npos);
                 if (from != config_path) {
                     // The name is the folder's own (each of the original's
                     // game folders keeps its config.cfg): a new set starts unnamed.
@@ -18125,6 +18304,11 @@ int run(const Options& given, Display& kept, Run& state) {
             console.add_command(name, "", [&, command = std::string(name)](const game::Console::Args&) {
                 pressed_commands.push_back(command);
             });
+        }
+        if (game::kWallCover) { // OpenBL's (docs/scripting/wall_cover.md).
+            polled_commands.insert("takecover");
+            console.add_command("takecover", "Takes cover at the end of a wall, a gun in hand, or leaves it.",
+                                [&](const game::Console::Args&) { pressed_commands.push_back("takecover"); });
         }
         // OpenBL's (docs/CAMERA.md#over-the-shoulder), kept with the options.
         console.add_command("swapshoulder", "Moves the over-the-shoulder camera to the other shoulder.",

@@ -113,6 +113,9 @@ public:
         shoulder_wanted_ = on;
         shoulder_left_ = left;
     }
+    // Over the shoulder, the arm begins this far beside the eyes in place of
+    // shoulder_side (in cover at a wall's end: docs/scripting/wall_cover.md).
+    void set_shoulder_side(std::optional<float> side) { shoulder_side_ = side; }
     // How far the view is over the shoulder, 0 to 1 (before easing).
     float shoulder() const { return transition_ > 0.0f ? shoulder_ : 0.0f; }
 
@@ -157,6 +160,7 @@ private:
     float body_alpha_ = 1.0f;
     bool whole_fade_ = false;
     bool shoulder_wanted_ = false, shoulder_left_ = false;
+    std::optional<float> shoulder_side_;
     bool shoulder_settles_ = true; // At once where it is wanted, with the next update.
     float shoulder_ = 0.0f;
     std::optional<formats::Vec3> last_eye_; // The eyes last frame.

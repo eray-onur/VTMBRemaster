@@ -73,6 +73,7 @@ add_library(openbl_game
     wet_footsteps.cpp
     sound_player.cpp
     voice_levels.cpp
+    wall_cover.cpp
     terminal.cpp
     terminal_display.cpp
     travel.cpp

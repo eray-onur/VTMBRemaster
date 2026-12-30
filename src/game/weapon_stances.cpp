@@ -159,6 +159,15 @@ std::vector<std::string> player_weapon_activities(std::string_view item, std::st
     return out;
 }
 
+std::vector<std::string> player_weapon_tables(std::string_view item) {
+    for (const ItemTable& t : kItems) {
+        if (t.gun && same(t.item, item)) {
+            return weapon_tables(t.suffix);
+        }
+    }
+    return {};
+}
+
 std::vector<std::string> player_view_activities(std::string_view item, std::string_view activity) {
     std::vector<std::string> out;
     for (const ItemTable& t : kItems) {
