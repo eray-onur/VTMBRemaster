@@ -2244,7 +2244,7 @@ void World::take_loot(std::string_view item, int rounds) {
     // GiveAmmo's sound.
     const auto def = rules_ ? rules_->item_defs.find(item) : decltype(rules_->item_defs.end()){};
     if (!rules_ || def == rules_->item_defs.end() || !keeps_rounds(def->second)) {
-        ++c->items[std::string(item)];
+        c->add_item(item);
         play_item_sound(*this, item, "pickup", player_->id());
         return;
     }

@@ -350,6 +350,16 @@ The picture is the item's `infomodel` turned in a [model panel](#model-panels), 
 
 When the figures and the description do not fit, the text scrolls with the mouse wheel, a line a notch (the original's RichText has a scroll bar). OpenBL shows the price as the text's first line; the original has it in a label of its own.
 
+### The keyring
+
+A key the player gets goes on the keyring (`item_g_keyring`, in every starting kit) and has no tile of its own, as in the original.
+- **Which:** every `item_k_` class (`CItemKeyGeneric`), but for the Sarcophagus Key, which has a class of its own and a tile. A mod's `item_k_` items count. Passes that are `item_g_` items (the warrens' Pass Key) do not.
+- **When:** as it is given or picked up (`vampire.dll` `0x10334f3c`, `Inventory_AddLooseKeysToKeyRing` `0x101836d0`). A key that is on it already is not added again (`0x10407c40`), and who has no keyring gets one with the first key.
+- **The window:** "Your keyring contains these keys:", a blank line and the keys' names in yellow, or "No keys" (`UIInfoStrs`' sixth and seventh; `client.dll` `0x101855ec`). *OpenBL's:* the names in their order; the original lists the keys as they were found. A long list scrolls with the wheel.
+- **Locks and scripts** find a key on the ring (`HasItem`, `0x10198727`; the lock's test, `0x10224910`), and a lock that takes its key and `RemoveItem` take it off (`0x101784c0`). A key on it cannot be dropped, sold or put away, as the ring itself cannot.
+
+Code: `Character::add_item` and `keys_on_ring` (`openbl/sim/character.hpp`), `game::keyring_text`. In OpenBL a key stays among the carried items under its own name, so its saves are as they were. An original save's ring is read as well (`m_KeyList`); no save at hand has a key on it, so that is not tested. Test: "Keyring: keys go on it" in `tests/test_character.cpp`.
+
 ### Many items
 
 *OpenBL's* (agreed): the original shows 24 tiles and no more. Code: `openbl/game/item_grid.hpp` (the sorting and the places), `ui::Inventory` (the drawing). Eight items or fewer stand in one column, as they did.
@@ -362,11 +372,11 @@ When the figures and the description do not fit, the text scrolls with the mouse
 | Usable | type `bloodpack`, or `occult_power` `regen` (the Odious Chalice) |
 | Books | an item with `upgrade_ability` |
 | Occult | any other `occult_power`, or an `equip_effect` |
-| Keys | a class beginning `item_k_`, or a name with the word key, keys, keyring or keycard |
+| Keys | the keyring, a class beginning `item_k_`, or a name with the word key, keys, keyring or keycard |
 | Valuables | `worth` over 0 |
 | Other | the rest |
 
-- **New.** What was picked up since the game was started or loaded has "New" over its tile until it is selected, and its tab a gold strip. Another of a kind already carried is not new. It is not kept in saves.
+- **New.** What was picked up since the game was started or loaded has "New" over its tile until it is selected, and its tab a gold strip. A new key marks the keyring. Another of a kind already carried is not new. It is not kept in saves.
 - **Lettering.** A tab's name, the name that stands in for a missing picture and the panel's title are drawn as large as fits their room (`Inventory::fitted`); a title still too long goes on to a second line.
 
 Tests: `tests/test_item_grid.cpp`. In a screenshot run `--menu-clicks "X,Y;X,Y,NOTCHES"` clicks at 1280×720 points in the open inventory, one in eight frames; with a third number it turns the wheel there instead.

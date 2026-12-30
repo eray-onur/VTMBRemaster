@@ -488,6 +488,36 @@ std::string text_of(std::span<const std::byte> data) {
 }
 
 // The i32s of an array field (m_iAmmo, m_iMagazineCurAmts).
+// The keys a saved keyring holds (CItemGKeyring's m_KeyList, entries of a
+// class name and a print name, 96 characters each: vampire.dll 0x10407c40).
+// No test save has a key on it, so how the list is nested is not known: the
+// class names are looked for in all the ring's own bytes.
+std::vector<std::string> saved_keys(const formats::SaveEntity& ring) {
+    std::vector<std::string> out;
+    const auto look = [&](std::span<const std::byte> data) {
+        constexpr std::string_view kKey = "item_k_";
+        const std::string_view text(reinterpret_cast<const char*>(data.data()), data.size());
+        for (std::size_t at = text.find(kKey); at != std::string_view::npos; at = text.find(kKey, at + 1)) {
+            std::size_t end = at;
+            while (end < text.size() && (std::isalnum(static_cast<unsigned char>(text[end])) || text[end] == '_')) {
+                ++end;
+            }
+            out.emplace_back(text.substr(at, end - at));
+        }
+    };
+    const auto walk = [&](const auto& self, const std::vector<formats::SaveStruct>& structs) -> void {
+        for (const formats::SaveStruct& s : structs) {
+            for (const formats::SaveRecord& r : s.fields) {
+                look(r.data);
+                self(self, r.nested);
+            }
+        }
+    };
+    walk(walk, ring.data);
+    look(ring.trailing);
+    return out;
+}
+
 std::vector<std::int32_t> ints_of(std::span<const std::byte> data) {
     std::vector<std::int32_t> out(data.size() / 4);
     for (std::size_t i = 0; i < out.size(); ++i) {
@@ -778,7 +808,12 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
         if (sim::saved_int(fields, "m_hOwnerEntity", -1) != player->id) {
             continue;
         }
-        character.items[e.classname] += std::max(1, sim::saved_int(fields, "m_iItemCount"));
+        character.add_item(e.classname, std::max(1, sim::saved_int(fields, "m_iItemCount")));
+        if (formats::iequals(e.classname, sim::kKeyring)) {
+            for (const std::string& key : saved_keys(e)) {
+                character.add_item(key);
+            }
+        }
         if (const formats::SaveRecord* mags = e.field("m_iMagazineCurAmts")) {
             if (const auto v = ints_of(mags->data); !v.empty() && v[0] >= 0) {
                 character.magazines[e.classname] = v[0];

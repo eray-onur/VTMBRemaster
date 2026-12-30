@@ -136,6 +136,8 @@ private:
     // if they do not all fit.
     void draw_tiles(const sim::Character& character, Side& side, bool theirs, const std::vector<Tile>& tiles,
                     std::optional<std::size_t> selected);
+    // Whether `item` is new to them: the keyring too while a key on it is.
+    bool fresh(const sim::Character& character, const std::string& item) const;
     void draw_tabs(const sim::Character& character, const Category& category);
     // The scroll bar's row for the mouse at `y` (screen).
     void drag(Side& side, float y) const;

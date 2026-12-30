@@ -31,6 +31,16 @@ namespace openbl::game {
 std::vector<std::string> weapon_figures(const sim::Character& character, const std::string& name,
                                         const formats::ItemDef& item);
 
+// What the window says of the keyring in place of its description
+// (client.dll 0x101855ec): UIInfoStrs' "Your keyring contains these keys:"
+// and the keys' names, or its "No keys". (*OpenBL's:* in the names' order;
+// the original's is the one they were found in.)
+struct KeyringText {
+    std::string heading, none;
+    std::vector<std::string> keys;
+};
+KeyringText keyring_text(const sim::Character& character);
+
 // The index a value maps to in an Item_*_Str_Mapping table: how many of its
 // entries come below it (client.dll 0x10160280; whole numbers first, for
 // Range and a single-round reload, 0x10160250).

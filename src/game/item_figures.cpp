@@ -130,4 +130,17 @@ std::vector<std::string> weapon_figures(const sim::Character& character, const s
     return out;
 }
 
+KeyringText keyring_text(const sim::Character& character) {
+    const sim::Rules& rules = character.rules();
+    KeyringText out{name_of(rules, "UIInfoStrs", 5, "Your keyring contains these keys:"),
+                    name_of(rules, "UIInfoStrs", 6, "No keys"),
+                    {}};
+    for (const std::string& key : character.keys_on_ring()) {
+        const auto def = rules.item_defs.find(key);
+        out.keys.push_back(def == rules.item_defs.end() || def->second.print_name.empty() ? key : def->second.print_name);
+    }
+    std::sort(out.keys.begin(), out.keys.end());
+    return out;
+}
+
 } // namespace openbl::game

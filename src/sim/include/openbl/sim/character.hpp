@@ -263,6 +263,11 @@ struct DisciplinePower {
 std::optional<int> clan_number(std::string_view clan);
 std::string_view clan_name(int number);
 
+// The keys that go on the keyring (vampire.dll's CItemKeyGeneric: every
+// item_k_ class but the Sarcophagus Key, which has a class of its own).
+inline constexpr std::string_view kKeyring = "item_g_keyring";
+bool goes_on_keyring(std::string_view item);
+
 class Character {
 public:
     struct Value {
@@ -527,6 +532,13 @@ public:
     // its stack_limit; at the limit it is refused, silently (no second
     // stack). (Inventory slots are not modelled: the rest always fits.)
     bool can_carry_one_more(std::string_view item) const;
+    // `count` more of an item. A key goes on the keyring, once however often
+    // it is had, and makes a keyring for who has none (vampire.dll
+    // 0x10334f3c, 0x10407c40; docs/UI.md#the-keyring). It stays in `items`
+    // under its own name, where locks and scripts look for it.
+    void add_item(std::string_view item, int count = 1);
+    // The keys on the keyring; none without one.
+    std::vector<std::string> keys_on_ring() const;
     // Items carried, by classname, with how many.
     std::map<std::string, int, ILess> items;
     // Presence about it (CBaseCombatCharacter::UpdatePresenceEffect,

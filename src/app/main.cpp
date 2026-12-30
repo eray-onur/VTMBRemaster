@@ -1931,7 +1931,7 @@ public:
         }
         for (const std::string& item : first ? options.gives : std::vector<std::string>{}) {
             if (sim::Player* p = simulation_->player(); p && p->character()) {
-                ++p->character()->items[item];
+                p->character()->add_item(item);
             }
         }
         for (const std::string& spec : first ? options.inputs : std::vector<std::string>{}) {

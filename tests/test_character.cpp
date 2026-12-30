@@ -498,6 +498,40 @@ TEST_CASE("Research books: read by Research and the skill's rating for the grade
     CHECK_FALSE(can_read_book(c, rules.item_defs.at("item_w_knife")));
 }
 
+TEST_CASE("Keyring: keys go on it, once each, and its window names them") {
+    CHECK(sim::goes_on_keyring("item_k_murietta_key"));
+    CHECK(sim::goes_on_keyring("item_k_a_mods_key"));
+    CHECK_FALSE(sim::goes_on_keyring("item_k_sarcophagus_key")); // A class of its own.
+    CHECK_FALSE(sim::goes_on_keyring("item_g_warrens4_passkey"));
+    CHECK_FALSE(sim::goes_on_keyring("item_g_keyring"));
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    auto c = sim::Character::from_template(rules, "Player_Gangrel", 1);
+    REQUIRE(c.items.contains("item_g_keyring")); // The starting kit's.
+    CHECK(game::keyring_text(c).heading == "Your keyring contains these keys:");
+    CHECK(game::keyring_text(c).none == "No keys");
+    CHECK(game::keyring_text(c).keys.empty());
+    c.add_item("item_k_tawni_apartment_key");
+    c.add_item("item_k_fu_cell_key");
+    c.add_item("item_k_fu_cell_key"); // Had already.
+    c.add_item("item_k_sarcophagus_key");
+    c.add_item("item_g_ring_silver", 2);
+    CHECK(c.items.at("item_k_fu_cell_key") == 1);
+    CHECK(c.items.at("item_g_ring_silver") == 2);
+    CHECK(c.keys_on_ring() == std::vector<std::string>{"item_k_fu_cell_key", "item_k_tawni_apartment_key"});
+    CHECK(game::keyring_text(c).keys == std::vector<std::string>{"Barrabus' Cell Key", "Tawni's Apartment Key"});
+    // Without a ring there is nothing on it, and the next key makes one.
+    c.items.erase("item_g_keyring");
+    CHECK(c.keys_on_ring().empty());
+    c.add_item("item_k_murietta_key");
+    CHECK(c.items.at("item_g_keyring") == 1);
+    CHECK(c.keys_on_ring().size() == 3);
+}
+
 TEST_CASE("Barter: what a vendor sells, and at what price") {
     const auto dir = test::game_dir();
     if (!dir) {

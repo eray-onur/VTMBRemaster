@@ -588,6 +588,38 @@ bool Character::can_carry_one_more(std::string_view item) const {
     return had == items.end() || had->second < def->second.stack_limit;
 }
 
+bool goes_on_keyring(std::string_view item) {
+    constexpr std::string_view kKey = "item_k_";
+    return item.size() > kKey.size() && formats::iequals(item.substr(0, kKey.size()), kKey) &&
+           !formats::iequals(item, "item_k_sarcophagus_key");
+}
+
+void Character::add_item(std::string_view item, int count) {
+    int& had = items[std::string(item)];
+    if (!goes_on_keyring(item)) {
+        had += count;
+        return;
+    }
+    had = 1;
+    if (rules().item_defs.contains(std::string(kKeyring))) {
+        int& ring = items[std::string(kKeyring)];
+        ring = std::max(ring, 1);
+    }
+}
+
+std::vector<std::string> Character::keys_on_ring() const {
+    std::vector<std::string> out;
+    if (const auto ring = items.find(std::string(kKeyring)); ring == items.end() || ring->second <= 0) {
+        return out;
+    }
+    for (const auto& [item, count] : items) {
+        if (count > 0 && goes_on_keyring(item)) {
+            out.push_back(item);
+        }
+    }
+    return out;
+}
+
 Character::GunTaken Character::take_gun(std::string_view gun, int rounds) {
     GunTaken out;
     rounds = std::max(rounds, 0);
@@ -1167,7 +1199,7 @@ Character Character::from_template(const Rules& rules, std::string_view template
         const auto& equipment = rules.items.starting_equipment[static_cast<std::size_t>(kit)];
         c.money = equipment.money;
         for (const std::string& item : equipment.items) {
-            ++c.items[item];
+            c.add_item(item);
         }
         // The kit's armour is worn (the original's m_hActiveIArmor names its
         // light clothing from the start).

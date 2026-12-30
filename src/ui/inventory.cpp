@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <set>
 #include <sstream>
 
 namespace openbl::ui {
@@ -110,9 +111,14 @@ const render::UiFont* Inventory::fitted(std::string_view face, int tall, int lea
 
 std::vector<Inventory::Category> Inventory::categories(const sim::Character& character) {
     std::vector<Category> out;
+    const std::vector<std::string> ring = character.keys_on_ring();
+    const std::set<std::string> keys(ring.begin(), ring.end());
     for (const auto& [type, icon] : kCategories) {
         Category c{icon, {}};
         for (const auto& [item, count] : character.items) {
+            if (keys.contains(item)) {
+                continue; // On the keyring.
+            }
             const auto def = character.rules().item_defs.find(item);
             if (count > 0 && def != character.rules().item_defs.end() && in_category(first_word(def->second.type), type)) {
                 c.items.push_back(item);
@@ -149,6 +155,20 @@ std::vector<std::string> Inventory::shown_items(const sim::Character& character,
         std::erase_if(items, [&](const std::string& item) { return game::bag_tab(item, defs.at(item)) != on; });
     }
     return items;
+}
+
+bool Inventory::fresh(const sim::Character& character, const std::string& item) const {
+    if (!known_) {
+        return false;
+    }
+    if (formats::iequals(item, sim::kKeyring)) {
+        for (const std::string& key : character.keys_on_ring()) {
+            if (!known_->contains(key)) {
+                return true;
+            }
+        }
+    }
+    return !known_->contains(item);
 }
 
 void Inventory::track(const sim::Character& character) {
@@ -647,11 +667,11 @@ void Inventory::draw_tabs(const sim::Character& character, const Category& categ
     float y = kTabs.y;
     for (const auto& [tab, name] : game::kBagTabs) {
         std::size_t held = 0;
-        bool fresh = false;
+        bool any_new = false;
         for (const std::string& item : category.items) {
             if (tab == game::BagTab::All || game::bag_tab(item, defs.at(item)) == tab) {
                 ++held;
-                fresh = fresh || (known_ && !known_->contains(item));
+                any_new = any_new || fresh(character, item);
             }
         }
         if (held == 0) {
@@ -668,7 +688,7 @@ void Inventory::draw_tabs(const sim::Character& character, const Category& categ
         const float wide = ui_.text_width(*f, name);
         ui_.text(*f, std::round(place.x + place.w - X(7) - wide), std::round(place.y + (place.h + f->ascent() - f->descent()) * 0.5f),
                  name, on ? kTitle : over ? kButtonOn : kTabOff);
-        if (fresh && tab != game::BagTab::All) {
+        if (any_new && tab != game::BagTab::All) {
             ui_.fill({place.x, place.y, X(2), place.h}, kMoney); // Something new in it.
         }
         tabs_.emplace_back(tab, place);
@@ -726,6 +746,10 @@ void Inventory::draw(const sim::Character& character) {
         selected_ = std::min(selected_, items.size() - 1);
         if (known_ && !vendor_side_) {
             known_->insert(items[selected_]); // Selected: seen.
+            if (formats::iequals(items[selected_], sim::kKeyring)) {
+                const std::vector<std::string> keys = character.keys_on_ring();
+                known_->insert(keys.begin(), keys.end());
+            }
         }
         const auto over = [&](const UiRect& r) {
             return mouse_.first >= X(r.x) && mouse_.first <= X(r.x + r.w) && mouse_.second >= Y(r.y) &&
@@ -744,7 +768,7 @@ void Inventory::draw(const sim::Character& character) {
                              def.stackable ? std::to_string(count) + "/" + std::to_string(def.stack_limit)
                              : count > 1   ? "x" + std::to_string(count)
                                            : std::string(),
-                             false, known_ && !known_->contains(item)});
+                             false, fresh(character, item)});
         }
         draw_tabs(character, cat);
         draw_tiles(character, ours_, false, tiles, vendor_side_ ? std::nullopt : std::optional(selected_));
@@ -853,6 +877,20 @@ void Inventory::draw(const sim::Character& character) {
                     lines.emplace_back(line, kFigures);
                 }
             }
+        }
+        // The keyring's: its keys, in the figures' yellow (0x1018564f).
+        if (formats::iequals(picked->first, sim::kKeyring) && !vendors) {
+            const game::KeyringText ring = game::keyring_text(character);
+            for (const std::string& line : ui_.wrap(*f, ring.heading, X(kTextWidth))) {
+                lines.emplace_back(line, kText);
+            }
+            lines.emplace_back(std::string(), kText);
+            for (const std::string& key : ring.keys.empty() ? std::vector<std::string>{ring.none} : ring.keys) {
+                for (const std::string& line : ui_.wrap(*f, key, X(kTextWidth))) {
+                    lines.emplace_back(line, kFigures);
+                }
+            }
+            paragraphs.clear();
         }
         for (const std::string& paragraph : paragraphs) {
             if (paragraph.empty()) {

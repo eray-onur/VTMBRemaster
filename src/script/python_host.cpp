@@ -700,7 +700,7 @@ PyObject* character_GiveItem(PyObject* self, PyObject* args) {
     }
     const auto had = c->items.find(item);
     const bool gained = had == c->items.end() || had->second <= 0;
-    ++c->items[item];
+    c->add_item(item);
     // The player's: CHL2_Player::GiveNamedItem (vt+0x72c, 0x10171f50) makes
     // the item and puts it through the world pickup (0x10173f90) with the
     // flags that keep its sound and its notice: the item's "pickup" sound,

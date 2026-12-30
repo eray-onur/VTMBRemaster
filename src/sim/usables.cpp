@@ -724,7 +724,7 @@ public:
             if (!c->can_carry_one_more(classname())) {
                 return false;
             }
-            ++c->items[classname()];
+            c->add_item(classname());
         }
         // Its "pickup" sound, from the player (the item goes now). The
         // original's pickup leaves before it for a second of a stack (a
