@@ -187,7 +187,8 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
     case Tab::Gameplay:
         return {check(40, 32, "GameUI_AutoDisc", "Auto Renew Disciplines", s.auto_renew_disciplines),
                 check(40, 60, "GameUI_DamageFloaters", "Show Damage Floaters", s.damage_floaters),
-                check(40, 88, "", "Aim at the Crosshair in Third Person", s.third_person_crosshair_aim)}; // OpenBL's.
+                check(40, 88, "", "Aim at the Crosshair in Third Person", s.third_person_crosshair_aim), // OpenBL's.
+                check(40, 116, "", "Over-the-Shoulder Camera for Guns", s.shoulder_view)};             // OpenBL's.
     case Tab::Remaster: {
         // OpenBL's own visual options, apart from the original's pages.
         // Original Look first: while it is ticked the others are not drawn

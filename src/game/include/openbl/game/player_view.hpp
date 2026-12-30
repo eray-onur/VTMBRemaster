@@ -78,6 +78,14 @@ struct ThirdPersonSettings {
     bool damping = true;
     float hookes_constant = 4.0f;
     float hookes_constant_wall = 15.0f;
+    // Over the shoulder (OpenBL's; docs/CAMERA.md#over-the-shoulder): how
+    // far beside the eyes the arm begins, and what it and its angle are of
+    // ideal_distance and target_angle there.
+    float shoulder_side = 22.0f;
+    float shoulder_arm = 0.8f;
+    float shoulder_angle = 0.45f;
+    float shoulder_speed = 260.0f, shoulder_ease = 0.07f; // The side's moves: units a second at most; seconds.
+    float shoulder_ahead = 0.2f; // How far ahead of a moving player room is looked for, in seconds.
 };
 
 // How opaque client.dll draws the player with a camera `gap` units from the
@@ -97,6 +105,17 @@ public:
     CameraView update(const formats::Vec3& eye, float pitch, float yaw, bool third_person, float seconds,
                       const CameraTrace& trace);
 
+    // OpenBL's: over the shoulder (a gun in hand), the right one or the
+    // left, from the next update. The view glides there and back as between
+    // first and third person; coming out of first person it goes straight to
+    // it, and going in it stays as it is.
+    void set_shoulder(bool on, bool left) {
+        shoulder_wanted_ = on;
+        shoulder_left_ = left;
+    }
+    // How far the view is over the shoulder, 0 to 1 (before easing).
+    float shoulder() const { return transition_ > 0.0f ? shoulder_ : 0.0f; }
+
     // How far the view is into third person, 0 to 1 (before easing).
     float transition() const { return transition_; }
     // The player's model is drawn while the view is not wholly first person,
@@ -115,6 +134,7 @@ public:
     // Wholly in first or third person at once, without the blend.
     void settle(bool third_person) {
         transition_ = third_person ? 1.0f : 0.0f;
+        shoulder_settles_ = true;
         smoothed_.reset();
         damp_.reset();
     }
@@ -136,6 +156,11 @@ private:
     float transition_ = 0.0f;
     float body_alpha_ = 1.0f;
     bool whole_fade_ = false;
+    bool shoulder_wanted_ = false, shoulder_left_ = false;
+    bool shoulder_settles_ = true; // At once where it is wanted, with the next update.
+    float shoulder_ = 0.0f;
+    std::optional<formats::Vec3> last_eye_; // The eyes last frame.
+    float side_ = 0.0f; // How far to the right of the eyes the arm begins now.
     std::optional<Smoothed> smoothed_;
     // The spring's state: the eyes as last frame left them, less the lag
     // the camera had (CInput +0x8), and the camera last frame (+0x14).

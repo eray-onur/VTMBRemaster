@@ -465,7 +465,7 @@ TEST_CASE("Options: the keys as the Keyboard page lists them") {
     }
     const vfs::GameFileSystem fs(*dir);
     const auto keys = game::key_bindings(fs);
-    REQUIRE(keys.size() == 39); // scripts/kb_act.lst.
+    REQUIRE(keys.size() == 40); // scripts/kb_act.lst's 39, and OpenBL's own.
     // As footage of the original shows them: the higher key number first.
     auto find = [&](std::string_view command) {
         const auto it = std::find_if(keys.begin(), keys.end(), [&](const auto& k) { return k.command == command; });
@@ -481,6 +481,11 @@ TEST_CASE("Options: the keys as the Keyboard page lists them") {
     CHECK(find("+moveup").alternate == "'");
     CHECK(find("+left").alternate.empty());
     CHECK(find("+strafe").key.empty());
+    // OpenBL's, after the camera's own switch.
+    CHECK(find("swapshoulder").key == "x");
+    const auto camera = std::find_if(keys.begin(), keys.end(), [](const auto& k) { return k.command == "togglecamera"; });
+    REQUIRE(camera != keys.end());
+    CHECK((camera + 1)->command == "swapshoulder");
     // The defaults: m_yaw 0.022 x sensitivity 3.
     CHECK(game::degrees_per_pixel(game::Settings{}) == doctest::Approx(0.066));
 }
@@ -508,6 +513,15 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     CHECK(b.keys("+forward") == std::vector<std::string>{"UPARROW"});
     b.unbind("UPARROW");
     CHECK(b.keys("+forward").empty());
+    // OpenBL's own key: added where the key and the command are free alone.
+    game::Bindings own;
+    own.add_own();
+    CHECK(own.command("x") == "swapshoulder");
+    game::Bindings taken;
+    taken.bind("X", "+use");
+    taken.add_own();
+    CHECK(taken.command("x") == "+use");
+    CHECK(taken.keys("swapshoulder").empty());
     // The Keyboard page's rows follow the bindings.
     const auto rows = game::key_bindings(game::KeyTable::load(fs), b);
     const auto row = std::find_if(rows.begin(), rows.end(), [](const auto& k) { return k.command == "+jump"; });
@@ -525,6 +539,8 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     s.gamma = 2.0f;
     s.damage_floaters = false;
     s.third_person_crosshair_aim = false; // OpenBL's, on by default.
+    s.shoulder_view = false;              // Likewise.
+    s.shoulder_left = true;
     s.auto_renew_disciplines = true;
     s.bump_mapping = false;
     s.geometric_detail = 2.5f;
@@ -579,6 +595,7 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     CHECK(text.find("m_pitch \"-0.022\"") != std::string::npos);
     CHECK(text.find("damage_floaters \"0\"") != std::string::npos);
     CHECK(text.find("cl_tp_crosshair_aim \"0\"") != std::string::npos);
+    CHECK(text.find("cl_tp_shoulder \"0\"") != std::string::npos);
     CHECK(text.find("mat_antialias \"8\"") != std::string::npos);
     game::Bindings back = game::Bindings::defaults(fs);
     game::Settings read;

@@ -46,7 +46,7 @@ Not yet: the leap's distance (in the footage a running jump carries the player w
 
 The console has `cam_idealdist` (85), `cam_targetangle` (15) and `cam_yaw` (0), read each frame. The game's own content never sets them; the Unofficial Patch binds keys to them and the Antitribu mod's scripts set `cam_idealdist` and `cam_yaw` for its companions' views.
 
-- **`cam_yaw`** turns the camera about the player: `client.dll` adds it to the view's yaw before the aim point and the arm are worked out (`0x100ff27d`), so at 180 the camera looks at the player's face. The player's facing and shots are as before; *OpenBL's* aim at the crosshair (below) is left out while it is not 0, as the crosshair then covers something else. OpenBL brings the turn in with the views' blend, so that the view does not jump as first person is left or reached. The patch's `cam_rotateleft` and `cam_rotateright` are aliases of `incrementvar cam_yaw -180 180 ∓15`, and its `cam_restore` sets the three back.
+- **`cam_yaw`** turns the camera about the player: `client.dll` adds it to the view's yaw before the aim point and the arm are worked out (`0x100ff27d`), so at 180 the camera looks at the player's face. The player's facing and shots are as before; *OpenBL's* aim at the crosshair and view over the shoulder (below) are left out while it is not 0, as the crosshair then covers something else. OpenBL brings the turn in with the views' blend, so that the view does not jump as first person is left or reached. The patch's `cam_rotateleft` and `cam_rotateright` are aliases of `incrementvar cam_yaw -180 180 ∓15`, and its `cam_restore` sets the three back.
 - **`+camin`** and **`+camout`** (the camera's think, `0x100fc669`) shorten and lengthen the arm while held and write the length to `cam_idealdist`: a unit a frame in the original, no shorter than 30 and with no most. *OpenBL's:* 60 units a second, the original's pace at 60 frames a second, at any frame rate.
 - **`+lookup`** and **`+lookdown`** (`AdjustPitch`, `0x101026b0`) tilt the view at `cl_pitchspeed`, 225° a second, times 0.67 while `+speed` is held, as `+left` and `+right` turn it at 210.
 
@@ -57,6 +57,30 @@ Code: the program's map scene (`ViewCvars`), `game::ThirdPersonCamera::set_arm`.
 The original fires a gun from the eyes along the view's angles (`0x10176520`) in third person as in first, and the crosshair stays in the screen's middle (above). The camera looks halfway between the eyes and the aim point 2000 units out, from 82 units behind the eyes and 23 above them, 8° down when the player looks level. So the middle of the screen crosses the eyes' line about 80 units ahead of them, and beyond that the shots pass over the crosshair: about 30 units over it at 300 units, over 120 at 1000. What the crosshair covers at range is missed overhead.
 
 *OpenBL's* (the Gameplay page's Aim at the Crosshair in Third Person, `cl_tp_crosshair_aim`, on by default): in third person the shot aims at what the crosshair covers. The crosshair's line, the view last drawn turned by the view's punch, is traced as a shot (`contents::Shot`, 8192 units, the player left out) from where it passes the eyes, so nothing between the camera and the player is aimed at. The shot then leaves the eyes for that point, so a wall or a corner between the eyes and the target still stops it. The pellets scatter about that line by the player's accuracy as before. The crosshair's colour (the target's IFF) and the interactive target are found along the same line. The original's line is kept while the view is still blending between first and third person, while the feeding camera or a camera track has the view, when the traced point is within a unit of the eyes, and when it lies more than 60° off the crosshair's line. Code: `MapScene::gun_aim` (the program). Not playtested.
+
+## Over the shoulder
+
+*OpenBL's* (2026-12-30, agreed with the owner; the Gameplay page's Over-the-Shoulder Camera for Guns, `cl_tp_shoulder`, on by default). In the original the third-person camera stands straight behind the player whatever is in hand, so with a gun the player's own body stands under the crosshair and before what is aimed at. Now, with a gun or a thrown weapon readied in third person, the camera glides over the right shoulder and a little closer, the player stands left of the middle, and the crosshair is in the clear. With a melee weapon, empty hands or the weapon put away it glides back behind the player, where everything is as described above. First person, conversations, feeding, the war form, scripted cameras and a view turned by `cam_yaw` are as before. A scoped rifle's zoom is as before too.
+
+- **Where it stands.** The arm begins 22 units beside the eyes and not at them, is 0.8 as long (68 units), and its angle is 0.45 of `cam_targetangle`. The camera looks along the line of sight itself and not halfway to the aim point, and its angles do not lag, so what is aimed at does not swim. It trails a run on the walls' stiffer spring, about 10 units and not 48.
+- **The change** takes half a second, eased, as between first and third person. Going between first person and the shoulder, it goes straight there. All of it goes by one weight, at 0 of which the camera is the original's to the number.
+- **The other shoulder.** `swapshoulder` (X, unless X or the command is bound already; the Keyboard page's Swap Shoulder (Guns)) moves the camera across, and the side is kept with the options (`cl_tp_shoulder_left`). It does nothing while the camera is not over the shoulder. A `config.cfg` written before this gets the key when it is next read.
+- **By walls and doors.** The way out to the shoulder is traced with the arm's box, so beside a wall the camera is nearer the middle. Where something behind the shoulder would hold the arm in and there is more room nearer the middle, as in a doorway, the camera goes in only as far as gives it most of that room (of four places from the shoulder to the middle, the outermost with 0.8 of the best). It looks for that room where the eyes are and where they will be 0.2 s on as the player moves, and so is on its way in before the door is come to. The first build without this swung the camera into the player's back at corners: the body vanished.
+- **What the crosshair covers** is what counts: the shot always aims there (Aim at the Crosshair in Third Person only counts for the view from behind), and the use button, the name and glow of what can be used, aimed disciplines and Auspex's focus go by it as well. The reach is still measured from the player.
+- **The blocked shot's mark.** The camera sees past a corner that the player does not, and the shot still leaves the player's eyes. Where it would stop more than 16 units short of what the crosshair covers, a small orange cross shows where it would hit.
+
+Measured as [above](#out-of-the-walls) (along the maps' walkways, walls and static props, 205 units a second, 60 frames a second; here the view turns with the way), from behind and over the shoulder: the share of frames with the body gone, and the times a minute the camera moves over 30 units in a frame.
+
+| Map | Body gone, behind | Over the shoulder | Jumps a minute, behind | Over the shoulder |
+|---|---|---|---|---|
+| `hw_hub_1` | 0.35 % | 0.30 % | 1.8 | 1.9 |
+| `hw_warrens_2` | 3.2 % | 3.5 % | 4.9 | 4.9 |
+| `la_museum_1` | 3.3 % | 3.1 % | 14.3 | 11.1 |
+| `sm_warehouse_1` | 6.9 % | 6.9 % | 11.4 | 11.5 |
+
+Smaller jumps (over 12 units) are more frequent over the shoulder: 10.1 a minute against 3.7 in `hw_hub_1`, 18.6 against 14.4 in `sm_warehouse_1`. It costs about 9 traces a frame in place of 2.
+
+Code: `game::ThirdPersonCamera::set_shoulder`, `ThirdPersonSettings` (`shoulder_*`), the program's map scene (`shoulder_wanted`, `crosshair_line`, `use_direction`). Seen in runs of the game in `la_museum_1` (the hall, a door, the arches beside it) and `hw_hub_1` (an alley, a street). Not playtested.
 
 ## The player's body
 

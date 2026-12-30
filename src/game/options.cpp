@@ -89,7 +89,14 @@ Bindings Bindings::defaults(const vfs::GameFileSystem& files) {
     if (const auto data = files.read("cfg/default.cfg")) {
         b.run(std::string_view(reinterpret_cast<const char*>(data->data()), data->size()), nullptr);
     }
+    b.add_own();
     return b;
+}
+
+void Bindings::add_own() {
+    if (command("x").empty() && keys("swapshoulder").empty()) {
+        bind("x", "swapshoulder");
+    }
 }
 
 void Bindings::run(std::string_view text, Settings* settings) {
@@ -219,6 +226,10 @@ void Bindings::run(std::string_view text, Settings* settings) {
                 s.damage_floaters = on;
             } else if (w[0] == "cl_tp_crosshair_aim") {
                 s.third_person_crosshair_aim = on;
+            } else if (w[0] == "cl_tp_shoulder") {
+                s.shoulder_view = on;
+            } else if (w[0] == "cl_tp_shoulder_left") {
+                s.shoulder_left = on;
             }
         }
     }
@@ -285,6 +296,8 @@ std::string config_text(const Bindings& bindings, const Settings& s) {
     cvar("vdiscipline_allow_renewables", s.auto_renew_disciplines ? "1" : "0");
     cvar("damage_floaters", s.damage_floaters ? "1" : "0");
     cvar("cl_tp_crosshair_aim", s.third_person_crosshair_aim ? "1" : "0"); // OpenBL's.
+    cvar("cl_tp_shoulder", s.shoulder_view ? "1" : "0");                   // OpenBL's.
+    cvar("cl_tp_shoulder_left", s.shoulder_left ? "1" : "0");              // OpenBL's.
     // OpenBL's: the screen, the field of view, anti-aliasing, the frame rate
     // limit (the original's own cvar, which it does not save), vertical sync,
     // sharp reflections, bloom, ambient occlusion, dialogue ducking and 3D
@@ -338,6 +351,10 @@ KeyTable KeyTable::load(const vfs::GameFileSystem& files) {
             t.actions.emplace_back(w[0], w[1]);
         }
     }
+    // OpenBL's own command, after the one it goes with.
+    const auto camera = std::find_if(t.actions.begin(), t.actions.end(),
+                                     [](const auto& a) { return same(a.first, "togglecamera"); });
+    t.actions.insert(camera == t.actions.end() ? camera : camera + 1, {"swapshoulder", "Swap Shoulder (Guns)"});
     for (const auto& w : lines_of(files, "scripts/kb_keys.lst")) {
         if (w.size() >= 2) {
             t.numbers.emplace_back(lower(w[1]), std::atoi(w[0].c_str()));

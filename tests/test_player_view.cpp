@@ -929,3 +929,111 @@ TEST_CASE("Obfuscate's look: the alpha eases under cover, and back the moment th
     look.update(3, true, 0.0f);
     CHECK(look.alpha() == doctest::Approx(1.0f));
 }
+
+TEST_CASE("Third person: over the shoulder with a gun, and back behind the player") {
+    const formats::Vec3 eye{0, 0, 64};
+    const game::CameraTrace open = [](const formats::Vec3&, const formats::Vec3&, float) { return game::CameraHit{}; };
+    constexpr float dt = 1.0f / 60.0f;
+    // Facing east (yaw 0): right is -y.
+    const auto run = [&](game::ThirdPersonCamera& camera, const game::CameraTrace& trace, float seconds, bool third = true,
+                         float pitch = 0.0f) {
+        game::CameraView view;
+        for (float t = 0; t < seconds; t += dt) {
+            view = camera.update(eye, pitch, 0.0f, third, dt, trace);
+        }
+        return view;
+    };
+    game::ThirdPersonCamera camera;
+    const game::CameraView behind = run(camera, open, 3.0f);
+    CHECK(behind.position[1] == doctest::Approx(0.0f));
+    CHECK(camera.shoulder() == 0.0f);
+
+    // Readied: it glides out to the right and closer, never far in a frame,
+    // and looks along the line of sight, not down at the player.
+    camera.set_shoulder(true, false);
+    game::CameraView last = behind, view;
+    float most = 0;
+    for (float t = 0; t < 2.0f; t += dt) {
+        view = camera.update(eye, 0.0f, 0.0f, true, dt, open);
+        most = std::max(most, std::hypot(view.position[0] - last.position[0], view.position[1] - last.position[1],
+                                         view.position[2] - last.position[2]));
+        last = view;
+    }
+    CHECK(most < 2.0f);
+    CHECK(camera.shoulder() == 1.0f);
+    CHECK(view.position[1] == doctest::Approx(-22.0f).epsilon(0.01));
+    CHECK(view.position[0] > behind.position[0] + 10.0f);
+    CHECK(view.position[0] < -50.0f);
+    CHECK(view.position[2] > eye[2]);
+    CHECK(view.position[2] < behind.position[2]);
+    CHECK(view.pitch == doctest::Approx(0.0f));
+    CHECK(view.yaw == doctest::Approx(0.0f));
+    // The view and the line of sight stay one, up and down as well.
+    CHECK(run(camera, open, 1.0f, true, 20.0f).pitch == doctest::Approx(20.0f));
+    run(camera, open, 1.0f);
+
+    // The other shoulder, across.
+    camera.set_shoulder(true, true);
+    view = camera.update(eye, 0.0f, 0.0f, true, dt, open);
+    CHECK(view.position[1] < -15.0f);
+    CHECK(run(camera, open, 1.0f).position[1] == doctest::Approx(22.0f).epsilon(0.01));
+
+    // A wall 20 units to the player's right: the arm's box, 9 units each
+    // way, goes no nearer to it.
+    const game::CameraTrace wall = [](const formats::Vec3& from, const formats::Vec3& to, float radius) {
+        const float reach = -20.0f + radius;
+        if (to[1] >= reach || from[1] <= to[1]) {
+            return game::CameraHit{};
+        }
+        return game::CameraHit{std::max((from[1] - reach) / (from[1] - to[1]), 0.0f), {0, 1, 0}};
+    };
+    camera.set_shoulder(true, false);
+    CHECK(run(camera, wall, 1.0f).position[1] == doctest::Approx(-11.0f).epsilon(0.01));
+
+    // A corner behind the right shoulder: in from the shoulder until the
+    // arm has its room beside it.
+    const game::CameraTrace corner = [](const formats::Vec3& from, const formats::Vec3& to, float radius) {
+        const float side = -20.0f + radius, face = -30.0f + radius; // Solid where y < -20 and x < -30.
+        const float x = from[0] <= face ? 0.0f : to[0] >= face ? 1.0f : (from[0] - face) / (from[0] - to[0]);
+        if (x >= 1.0f || from[1] + (to[1] - from[1]) * x >= side) {
+            return game::CameraHit{}; // (The arm goes straight back: it meets the face or nothing.)
+        }
+        return game::CameraHit{x, {1, 0, 0}};
+    };
+    view = run(camera, corner, 1.0f);
+    CHECK(view.position[1] == doctest::Approx(-22.0f / 3.0f).epsilon(0.01));
+    CHECK(view.position[0] < -50.0f);
+    // Going back towards such a corner, it is in from the shoulder by the
+    // time it gets there: never far across in a frame.
+    game::ThirdPersonCamera backing;
+    backing.set_shoulder(true, false);
+    backing.settle(true);
+    float before = 0.0f, across = 0.0f;
+    for (float x = 200.0f; x > 0.0f; x -= 205.0f * dt) {
+        const formats::Vec3 p = backing.update({x, 0, 64}, 0.0f, 0.0f, true, dt, corner).position;
+        across = std::max(across, x < 199.0f ? std::abs(p[1] - before) : 0.0f);
+        before = p[1];
+    }
+    CHECK(across < 5.0f);
+
+    // Put away: behind the player as before.
+    camera.set_shoulder(false, false);
+    view = run(camera, open, 10.0f); // (Its angle eases over a second.)
+    CHECK(view.position[0] == doctest::Approx(behind.position[0]).epsilon(0.001));
+    CHECK(view.position[1] == doctest::Approx(0.0f));
+    CHECK(view.position[2] == doctest::Approx(behind.position[2]).epsilon(0.001));
+    CHECK(view.pitch == doctest::Approx(behind.pitch).epsilon(0.001));
+
+    // Out of first person it goes straight to the shoulder; and going in
+    // with the gun put away it does not swing behind the player first.
+    game::ThirdPersonCamera first;
+    first.set_shoulder(true, false);
+    first.update(eye, 0.0f, 0.0f, false, dt, open);
+    CHECK(first.shoulder() == 0.0f);
+    first.update(eye, 0.0f, 0.0f, true, dt, open);
+    CHECK(first.shoulder() == 1.0f);
+    run(first, open, 1.0f);
+    first.set_shoulder(false, false);
+    first.update(eye, 0.0f, 0.0f, false, dt, open);
+    CHECK(first.shoulder() == 1.0f);
+}

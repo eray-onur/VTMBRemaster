@@ -145,6 +145,10 @@ public:
         // them (vampire.dll 0x10174580): 1 friend (green), 2 foe (red),
         // else none (grey).
         int iff = 0;
+        // OpenBL's: where a shot would be stopped short of what the
+        // crosshair covers, across and down the screen (0 to 1): a mark is
+        // drawn there (docs/CAMERA.md#over-the-shoulder).
+        std::optional<std::pair<float, float>> stopped;
     };
     void set_crosshair(Crosshair c) { crosshair_ = std::move(c); }
 private:

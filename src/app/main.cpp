@@ -1174,6 +1174,14 @@ public:
     // for a while: kept over level changes.
     virtual bool third_person() const { return false; }
     virtual void set_third_person(bool) {}
+    // Whether the view is over the shoulder (OpenBL's;
+    // docs/CAMERA.md#over-the-shoulder): then swapshoulder changes sides.
+    virtual bool over_shoulder() const { return false; }
+    // Which way from the eyes what the player uses is looked for: along the
+    // view, or over the shoulder to what the crosshair covers.
+    virtual glm::vec3 use_direction(const app::Camera& camera) const { return camera.forward(); }
+    // Where a shot would be stopped short of what the crosshair covers.
+    virtual std::optional<glm::vec3> shot_stopped_at() const { return std::nullopt; }
     // The options' Auto Renew Disciplines (vdiscipline_allow_renewables).
     virtual void set_allow_renewables(bool) {}
     // The options as they stand (docs/UI.md#options), before each draw: Bump
@@ -2735,6 +2743,20 @@ public:
                                                                                          : 3;
             }
         }
+        // Over the shoulder the crosshair sees past corners that the shot,
+        // from the eyes, does not: where it would stop short is marked.
+        shot_stopped_at_.reset();
+        if (gun_ready_ && third_person_.shoulder() > 0.0f) {
+            if (const auto line = crosshair_line(player, camera, sim::contents::Shot)) {
+                const formats::Vec3 eye = player.eye();
+                constexpr float kShort = 16.0f; // Units short of it.
+                const sim::Trace shot =
+                    simulation_->trace(eye, line->at, {0, 0, 0}, {0, 0, 0}, sim::contents::Shot, player.id());
+                if (std::hypot(line->at[0] - shot.end[0], line->at[1] - shot.end[1], line->at[2] - shot.end[2]) > kShort) {
+                    shot_stopped_at_ = glm::vec3{shot.end[0], shot.end[1], shot.end[2]};
+                }
+            }
+        }
         camera.punch_yaw = punch_.yaw();
         // Bach's holy light (CViewEffects::ApplyShake, client.dll 0x10196990):
         // as it begins the view is turned at once to its fixed direction, an
@@ -3427,6 +3449,7 @@ public:
         // as first person is left or reached.
         third_person_.set_arm(std::max(view_cvars_.cam_idealdist, 1.0f),
                               std::clamp(view_cvars_.cam_targetangle, 0.0f, 89.0f));
+        third_person_.set_shoulder(shoulder_wanted(player), options_ && options_->shoulder_left);
         const game::CameraView view = third_person_.update(
             eye, camera.pitch, camera.yaw + view_cvars_.cam_yaw * third_person_.transition(),
             camera_mode_.third_person(), dt,
@@ -3833,8 +3856,7 @@ public:
             const auto shown_now = c->shown_discipline();
             aim_power_ = shown_now ? targeted_power(shown_now->discipline, shown_now->level) : nullptr;
             aim_target_ = aim_power_ && !formats::iequals(aim_power_->affects, "Self")
-                              ? sim::find_discipline_target(*simulation_, player, -camera.pitch, camera.yaw,
-                                                            aim_power_->range)
+                              ? discipline_target(player, camera, aim_power_->range)
                               : sim::kNoEntity;
             // Auspex's focus (game::InsightFocus;
             // docs/scripting/disciplines.md#auspex-focus): *OpenBL's* target
@@ -3844,8 +3866,7 @@ public:
                 const sim::AuraSight sight = sim::aura_sight(*c);
                 std::optional<std::uint32_t> focus;
                 if (sight.kind == sim::AuraSight::Kind::Aura) {
-                    const sim::EntityId seen =
-                        sim::find_discipline_target(*simulation_, player, -camera.pitch, camera.yaw, sight.radius);
+                    const sim::EntityId seen = discipline_target(player, camera, sight.radius);
                     if (seen != sim::kNoEntity) {
                         focus = seen;
                     }
@@ -3865,7 +3886,7 @@ public:
             // The use key tries the stealth kill first (CBasePlayer::PlayerUse).
             try_stealth_kill();
         } else if (command_pressed(input, "+use")) {
-            const glm::vec3 f = camera.forward();
+            const glm::vec3 f = use_direction(camera);
             const sim::EntityId target = simulation_->use_target(player.id(), eye, {f.x, f.y, f.z});
             const sim::Character* sheet = simulation_->character(target);
             // (Planting or picking a lock, use goes to that: World::use.)
@@ -4036,7 +4057,7 @@ public:
         // material's Sine proxy on $alpha, as its vmt has it.
         if (props_) {
             const sim::Player* p = simulation_->player();
-            const glm::vec3 f = camera.forward();
+            const glm::vec3 f = use_direction(camera);
             // (Nothing while a lock is picked: the player's use is the lock's;
             // footage of the original shows its knob unlit then.)
             const bool searched = p && !at_computer_ && simulation_->lockpicking() == sim::kNoEntity;
@@ -11705,8 +11726,7 @@ private:
         }
         const sim::EntityId target = formats::iequals(power->affects, "Self")
                                          ? player.id()
-                                         : sim::find_discipline_target(*simulation_, player, -camera.pitch,
-                                                                       camera.yaw, power->range);
+                                         : discipline_target(player, camera, power->range);
         const sim::UseOutcome outcome =
             simulation_->discipline_hits().use(*simulation_, player, *power, target, melee_rng_);
         const char* said = outcome == sim::UseOutcome::Used         ? "cast"
@@ -12657,10 +12677,25 @@ private:
         const formats::Vec3 along{std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), std::sin(p)};
         // (A camera turned about the player, cam_yaw, looks elsewhere: the
         // shot goes where the player faces, as in the original.)
-        if ((options_ && !options_->third_person_crosshair_aim) || !camera_mode_.third_person() || !player_view_ ||
-            third_person_.transition() < 1.0f || feed_blend_ > 0.0f || simulation_->camera_override() ||
-            view_cvars_.cam_yaw != 0.0f) {
+        // (Over the shoulder it always aims at the crosshair: the eyes' own
+        // line is as far beside it as the camera is.)
+        if (options_ && !options_->third_person_crosshair_aim && third_person_.shoulder() <= 0.0f) {
             return along;
+        }
+        const auto line = crosshair_line(player, camera, sim::contents::Shot);
+        return line ? line->direction : along;
+    }
+    // What the crosshair covers in third person, traced through `mask`, and
+    // which way it is from the eyes; none where the eyes' own line stands
+    // (docs/CAMERA.md#aiming-in-third-person).
+    struct CrosshairLine {
+        formats::Vec3 at, direction;
+    };
+    std::optional<CrosshairLine> crosshair_line(const sim::Player& player, const app::Camera& camera,
+                                                std::int32_t mask) const {
+        if (!camera_mode_.third_person() || !player_view_ || third_person_.transition() < 1.0f || feed_blend_ > 0.0f ||
+            simulation_->camera_override() || view_cvars_.cam_yaw != 0.0f) {
+            return std::nullopt;
         }
         const float vy = glm::radians(player_view_->yaw + camera.punch_yaw);
         const float vp = glm::radians(player_view_->pitch + camera.punch_pitch);
@@ -12672,13 +12707,44 @@ private:
         constexpr float kReach = 8192.0f;
         const sim::Trace t = simulation_->trace(
             from, {from[0] + f[0] * kReach, from[1] + f[1] * kReach, from[2] + f[2] * kReach}, {0, 0, 0}, {0, 0, 0},
-            sim::contents::Shot, player.id());
+            mask, player.id());
         const formats::Vec3 d{t.end[0] - eye[0], t.end[1] - eye[1], t.end[2] - eye[2]};
         const float len = std::hypot(d[0], d[1], d[2]);
         if (len < 1.0f || d[0] * f[0] + d[1] * f[1] + d[2] * f[2] < 0.5f * len) {
-            return along; // Up against something, or turned more than 60 degrees from the crosshair's line.
+            return std::nullopt; // Up against something, or turned more than 60 degrees from the crosshair's line.
         }
-        return {d[0] / len, d[1] / len, d[2] / len};
+        return CrosshairLine{t.end, {d[0] / len, d[1] / len, d[2] / len}};
+    }
+    // *OpenBL's:* over the shoulder (docs/CAMERA.md#over-the-shoulder) with a
+    // gun or a throwing weapon readied, while nothing else has the view or
+    // the player: not in a talk, a hold, the war form, a camera's shot, or
+    // with the camera turned about the player (cam_yaw).
+    bool shoulder_wanted(const sim::Player& player) const {
+        return gun_ready_ && (!options_ || options_->shoulder_view) && !player.dead() && !feed_view_held_ &&
+               !stealth_view_held_ && !grab_view_held_ && !plant_view_held_ && !vomit_view_held_ &&
+               !lockpick_view_held_ && !wolf_view_held_ && !payphone_.active() && !session_.dialogue() &&
+               !simulation_->camera_override() && view_cvars_.cam_yaw == 0.0f;
+    }
+    bool over_shoulder() const override { return camera_mode_.third_person() && third_person_.shoulder() > 0.0f; }
+    glm::vec3 use_direction(const app::Camera& camera) const override {
+        const sim::Player* p = simulation_ ? simulation_->player() : nullptr;
+        if (p && third_person_.shoulder() > 0.0f) {
+            if (const auto line = crosshair_line(*p, camera, sim::contents::Shot | sim::contents::Use)) {
+                return {line->direction[0], line->direction[1], line->direction[2]};
+            }
+        }
+        return camera.forward();
+    }
+    std::optional<glm::vec3> shot_stopped_at() const override { return shot_stopped_at_; }
+    // Whom a power is aimed at: along the view, or as use_direction goes.
+    sim::EntityId discipline_target(const sim::Player& player, const app::Camera& camera, float range) const {
+        float pitch = camera.pitch, yaw = camera.yaw;
+        if (third_person_.shoulder() > 0.0f) {
+            const glm::vec3 f = use_direction(camera);
+            pitch = glm::degrees(std::asin(std::clamp(f.z, -1.0f, 1.0f)));
+            yaw = glm::degrees(std::atan2(f.y, f.x));
+        }
+        return sim::find_discipline_target(*simulation_, player, -pitch, yaw, range);
     }
 
     // A shot along `aim` from the eyes: its pellets scattered by the ranged
@@ -13409,6 +13475,7 @@ private:
     sim::ScopeSway scope_sway_;
     float unzoomed_fov_ = 0, unzoomed_dpp_ = 0;
     int target_iff_ = 0; // The crosshair's m_targetIFF (ui::Hud::Crosshair::iff).
+    std::optional<glm::vec3> shot_stopped_at_;  // Over the shoulder (shot_stopped_at()).
     sim::EntityId gun_target_ = sim::kNoEntity; // The gun's m_hEntTgt (ui::Hud::Crosshair::interactive).
     // The readied gun's Ammo_Cost (rounds a shot takes) and Ammo_Fired
     // (pellets a shot fires).
@@ -16736,6 +16803,9 @@ int run(const Options& given, Display& kept, Run& state) {
             if (std::ifstream in{from}) {
                 const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
                 bindings.run(text, &settings);
+                if (text.find("cl_tp_shoulder ") == std::string::npos) {
+                    bindings.add_own(); // Written before the command was there.
+                }
                 if (from != config_path) {
                     // The name is the folder's own (each of the original's
                     // game folders keeps its config.cfg): a new set starts unnamed.
@@ -17924,6 +17994,14 @@ int run(const Options& given, Display& kept, Run& state) {
                 pressed_commands.push_back(command);
             });
         }
+        // OpenBL's (docs/CAMERA.md#over-the-shoulder), kept with the options.
+        console.add_command("swapshoulder", "Moves the over-the-shoulder camera to the other shoulder.",
+                            [&](const game::Console::Args&) {
+                                if (scene && scene->over_shoulder()) {
+                                    settings.shoulder_left = !settings.shoulder_left;
+                                    save_config();
+                                }
+                            });
         for (const char* name : {"-chareditor", "-questlog"}) {
             console.add_command(name, "", [](const game::Console::Args&) {});
         }
@@ -20910,7 +20988,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 // What use would reach from the camera, for the use cursor.
                 hud_clock = time;
                 sim::World& world = session->world();
-                const glm::vec3 f = camera.forward();
+                const glm::vec3 f = scene->use_direction(camera);
                 // (The scene's own search this frame, when it looked from here.)
                 const std::optional<sim::EntityId> found =
                     world.lockpicking() == sim::kNoEntity ? scene->use_target_found(camera.position, f) : std::nullopt;
@@ -21137,6 +21215,18 @@ int run(const Options& given, Display& kept, Run& state) {
                                 sim::contents::Use | sim::contents::PlayerClip | sim::contents::MonsterClip,
                                 world.player()->id());
                             ch.aimed = aim.entity >= 0 && static_cast<sim::EntityId>(aim.entity) == target;
+                        }
+                        if (const auto stopped = scene->shot_stopped_at()) {
+                            const glm::vec4 at = drawn_view.projection(static_cast<float>(device->frame_width()) /
+                                                                       static_cast<float>(device->frame_height())) *
+                                                 drawn_view.view() * glm::vec4(*stopped, 1.0f);
+                            if (at.w > 1.0f) {
+                                const float x = at.x / at.w, y = at.y / at.w;
+                                // Clear of the crosshair's own middle.
+                                if (std::abs(x) < 1.0f && std::abs(y) < 1.0f && std::hypot(x, y) > 0.02f) {
+                                    ch.stopped = {0.5f + 0.5f * x, 0.5f + 0.5f * y};
+                                }
+                            }
                         }
                         hud->set_crosshair(std::move(ch));
                     }

@@ -194,6 +194,11 @@ struct Settings {
     // OpenBL's: in third person a gun aims at what the crosshair covers, not
     // along the eyes' own line (cl_tp_crosshair_aim; docs/CAMERA.md#aiming-in-third-person).
     bool third_person_crosshair_aim = true;
+    // OpenBL's: with a gun in hand the third-person view is over the
+    // shoulder (cl_tp_shoulder; docs/CAMERA.md#over-the-shoulder), and which
+    // one, that swapshoulder changes (cl_tp_shoulder_left; on no page).
+    bool shoulder_view = true;
+    bool shoulder_left = false;
 
     bool operator==(const Settings&) const = default;
 };
@@ -300,7 +305,7 @@ struct KeyBinding {
 // the console's bind, unbind and unbindall leave them.
 class Bindings {
 public:
-    // cfg/default.cfg's (its unbindall, then its binds).
+    // cfg/default.cfg's (its unbindall, then its binds), and add_own's.
     static Bindings defaults(const vfs::GameFileSystem& files);
     // A config file's lines run over these and over `settings` (null: not
     // read): unbindall, bind KEY COMMAND, unbind KEY, and the options'
@@ -312,6 +317,9 @@ public:
     std::vector<std::string> keys(std::string_view command) const;
     void bind(std::string_view key, std::string_view command);
     void unbind(std::string_view key);
+    // The keys of OpenBL's own commands, that no file of the game's binds:
+    // x swaps the shoulder, unless x or the command is bound already.
+    void add_own();
     void unbind_all() { binds_.clear(); }
     const std::vector<std::pair<std::string, std::string>>& all() const { return binds_; }
     bool operator==(const Bindings&) const = default;
@@ -329,7 +337,8 @@ private:
 // look is +mlook held, in_mlook here).
 std::string config_text(const Bindings& bindings, const Settings& settings);
 
-// The Keyboard tab's rows: scripts/kb_act.lst's actions, in order, each
+// The Keyboard tab's rows: scripts/kb_act.lst's actions, in order, and
+// after togglecamera OpenBL's own swapshoulder, each
 // with the first two keys bound to it, the higher key number first
 // (scripts/kb_keys.lst: UPARROW, then w).
 struct KeyTable {
