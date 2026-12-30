@@ -48,7 +48,7 @@ struct Vertex {
     std::uint8_t weights[4];
     float flex_slot; // Index of this vertex's flex offset, or -1 if no flex moves it.
     // Cloth: ±(particle slot + 1), negative where the vertex faces against its
-    // particle's triangle normal (the back of double-sided cards); 0: skinned.
+    // particle's normal (the back of double-sided cards); 0: skinned.
     float cloth;
     float tangent[4]; // Texture u axis, handedness (for $bumpmap); zero if the model has none.
 };
@@ -3024,11 +3024,10 @@ void CharacterRenderer::build_geometry(Geometry& g, const AssetSource& assets, c
                 }
             }
             // Cloth: LOD 0 of piece p is table slot p. Each cloth vertex
-            // follows one particle; its normal sign is set against the
-            // particle's bind-pose triangle normal.
+            // follows one particle, and takes its normal turned round where
+            // the particle index's bit 15 says so (StudioRender.dll 0x2c02385d).
             std::vector<std::size_t> piece_index(static_cast<std::size_t>(std::max(mo.cloth_pieces, 0)),
                                                  SIZE_MAX);
-            std::vector<std::vector<anim::Vec3>> bind_normals;
             for (const auto& c : mo.cloth) {
                 if (c.slot >= piece_index.size()) {
                     continue;
@@ -3036,12 +3035,9 @@ void CharacterRenderer::build_geometry(Geometry& g, const AssetSource& assets, c
                 ClothPiece piece;
                 piece.cloth = &c;
                 piece.first_slot = cloth_particles;
-                std::vector<anim::Vec3> bind;
                 for (const auto p : c.particles) {
                     piece.particles.push_back(mo.vertices[p]);
-                    bind.push_back(mo.vertices[p].position);
                 }
-                bind_normals.push_back(anim::ClothSimulation(c, bind).normals());
                 cloth_particles += static_cast<std::uint32_t>(c.particles.size());
                 piece_index[c.slot] = cloth.size();
                 cloth.push_back(std::move(piece));
@@ -3053,17 +3049,13 @@ void CharacterRenderer::build_geometry(Geometry& g, const AssetSource& assets, c
                     if (p >= piece_index.size() || piece_index[p] == SIZE_MAX || global >= vertices.size()) {
                         continue;
                     }
-                    const std::size_t first = cloth.size() - bind_normals.size();
-                    const std::size_t local = piece_index[p] - first;
+                    const ClothPiece& piece = cloth[piece_index[p]];
                     const std::uint32_t particle = mesh.cloth_particle[v] & 0x7fffu;
-                    if (particle >= bind_normals[local].size()) {
+                    if (particle >= piece.particles.size()) {
                         continue;
                     }
-                    const auto& n = bind_normals[local][particle];
-                    const auto& vn = vertices[global].normal;
-                    const float facing = n[0] * vn[0] + n[1] * vn[1] + n[2] * vn[2];
-                    const float slot = static_cast<float>(cloth[piece_index[p]].first_slot + particle) + 1.0f;
-                    vertices[global].cloth = facing < 0.0f ? -slot : slot;
+                    const float slot = static_cast<float>(piece.first_slot + particle) + 1.0f;
+                    vertices[global].cloth = (mesh.cloth_particle[v] & 0x8000u) != 0 ? -slot : slot;
                 }
             }
             for (const auto& c : mo.cloth_capsules) {

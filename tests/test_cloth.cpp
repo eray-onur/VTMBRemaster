@@ -248,12 +248,20 @@ TEST_CASE("Cloth: a long frame or a teleport starts the piece again from its ski
     CHECK(c.positions()[1][0] == doctest::Approx(-50.0f));
 }
 
-TEST_CASE("Cloth: triangle normals per particle") {
+TEST_CASE("Cloth: normals per particle, from the edge triangles and not the collisions' triangles") {
     formats::MdlCloth cloth;
-    cloth.particles = {0, 1, 2};
-    cloth.triangles.push_back({0, 1, 2});
-    const std::vector<Vec3> skinned{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+    cloth.particles = {0, 1, 2, 3, 4};
+    cloth.edges = {{0, 1}, {0, 2}, {1, 3}};
+    cloth.edge_triangles.push_back({0, 1, 0, 1, 2}); // The floor: up.
+    cloth.edge_triangles.push_back({1, 2, 1, 3, 2}); // A wall on its far edge: facing +x.
+    cloth.edge_triangles.push_back({0, 9, 0, 1, 2}); // No such edge: left out.
+    cloth.triangles.push_back({0, 2, 1});            // Turned the other way: takes no part.
+    const std::vector<Vec3> skinned{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 0, 1}, {5, 5, 5}};
     ClothSimulation sim(cloth, skinned);
     const auto n = sim.normals();
-    CHECK(n[2][2] == doctest::Approx(1.0f));
+    CHECK(n[0][2] == doctest::Approx(1.0f));
+    CHECK(n[3][0] == doctest::Approx(1.0f));
+    CHECK(n[1][0] == doctest::Approx(std::sqrt(0.5f)));
+    CHECK(n[1][2] == doctest::Approx(std::sqrt(0.5f)));
+    CHECK(n[4] == Vec3{}); // In no triangle.
 }

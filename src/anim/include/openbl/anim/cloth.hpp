@@ -72,8 +72,10 @@ public:
     void restart(std::span<const Vec3> skinned);
 
     const std::vector<Vec3>& positions() const { return positions_; }
-    // Per-particle normals from the piece's triangles (unnormalised sums, then
-    // normalised; zero for particles in no triangle).
+    // Per-particle normals from the piece's edge triangles, as StudioRender.dll
+    // makes them (0x2c002500): each is the cross product of its two edges,
+    // added to its three corners, the sums normalised; zero for particles in
+    // none. Its other triangles are for the collisions and cover half the cloth.
     std::vector<Vec3> normals() const;
 
     std::size_t particle_count() const { return positions_.size(); }
@@ -105,7 +107,9 @@ private:
     float gravity_ = 0.0f; // settings.gravity × the piece's scale.
     std::uint32_t attached_ = 0;
     std::vector<Constraint> primary_, secondary_;
-    std::vector<std::array<std::uint16_t, 3>> triangles_;
+    std::vector<std::array<std::uint16_t, 3>> triangles_; // For the collisions.
+    // For the normals: the first edge's ends, the second's, then the corners.
+    std::vector<std::array<std::uint16_t, 7>> edge_triangles_;
     ClothSettings settings_;
     std::vector<Vec3> positions_;
     std::vector<Vec3> previous_;

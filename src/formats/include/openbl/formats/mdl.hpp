@@ -201,7 +201,8 @@ struct MdlMesh {
     // Cloth binding, one entry per mesh vertex; empty if the mesh has no cloth.
     // cloth_piece is 255 for an ordinary skinned vertex, otherwise the index of
     // its cloth piece. For cloth vertices, cloth_particle & 0x7fff is the
-    // particle the vertex follows (bit 15: meaning unknown) and cloth_slot is
+    // particle the vertex follows (bit 15: it faces against the particle's
+    // normal, the back of a double-sided piece) and cloth_slot is
     // the particle count plus its index into MdlCloth::vertex_data.
     std::vector<std::uint8_t> cloth_piece;
     std::vector<std::uint16_t> cloth_particle;
@@ -311,7 +312,8 @@ struct MdlCloth {
     std::vector<std::array<std::uint16_t, 3>> triangles; // Particle indices.
     std::vector<std::array<std::uint16_t, 2>> edges;     // Particle indices.
     std::uint32_t primary_edges = 0;
-    // Two edge indices, then three particle indices.
+    // Two edge indices, then three particle indices: the whole surface, for
+    // the normals (`triangles` are the collisions' and cover half of it).
     std::vector<std::array<std::uint16_t, 5>> edge_triangles;
     std::vector<std::array<float, 3>> vertex_data; // One per cloth mesh vertex; meaning unknown.
 };

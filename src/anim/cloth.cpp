@@ -64,6 +64,17 @@ ClothSimulation::ClothSimulation(const formats::MdlCloth& cloth, std::span<const
         }
     }
     std::erase_if(triangles_, [n](const auto& t) { return t[0] >= n || t[1] >= n || t[2] >= n; });
+    for (const auto& t : cloth.edge_triangles) {
+        if (t[0] >= cloth.edges.size() || t[1] >= cloth.edges.size()) {
+            continue;
+        }
+        const auto& a = cloth.edges[t[0]];
+        const auto& b = cloth.edges[t[1]];
+        const std::array<std::uint16_t, 7> kept{a[0], a[1], b[0], b[1], t[2], t[3], t[4]};
+        if (std::all_of(kept.begin(), kept.end(), [n](std::uint16_t i) { return i < n; })) {
+            edge_triangles_.push_back(kept);
+        }
+    }
     start(skinned);
 }
 
@@ -339,11 +350,11 @@ void ClothSimulation::collide(std::span<const Capsule> capsules, std::span<const
 
 std::vector<Vec3> ClothSimulation::normals() const {
     std::vector<Vec3> out(positions_.size(), Vec3{});
-    for (const auto& t : triangles_) {
-        const Vec3 n = cross(sub(positions_[t[1]], positions_[t[0]]), sub(positions_[t[2]], positions_[t[0]]));
-        for (const auto i : t) {
+    for (const auto& t : edge_triangles_) {
+        const Vec3 n = cross(sub(positions_[t[1]], positions_[t[0]]), sub(positions_[t[3]], positions_[t[2]]));
+        for (std::size_t c = 4; c < 7; ++c) {
             for (int k = 0; k < 3; ++k) {
-                out[i][k] += n[k];
+                out[t[c]][k] += n[k];
             }
         }
     }

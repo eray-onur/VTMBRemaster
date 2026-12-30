@@ -139,9 +139,9 @@ The arrays:
   - `weight_b` is usually `weight_a − 2`.
   - In the first group, the rest length matches the squared distance between the particles in the bind pose. In the second group it is that squared distance times a constant per piece (0.001, 0.05, 0.2, 0.4, 0.5, 0.7, 0.8 or 1; checked on all 113 pieces). StudioRender holds the second group only as minimum distances ([ANIMATION.md](../ANIMATION.md#cloth)).
 - **Bytes:** values 1 to 4: the constraints in file order cut into batches of that many for StudioRender's four-wide SSE solver, the first group's batches and then the second's (each group's sum is its constraint count).
-- **Triangles (6 bytes):** three particles.
+- **Triangles (6 bytes):** three particles. For the collisions; they cover about half the surface.
 - **Edges (4 bytes):** two particles.
-- **Edge triangles (10 bytes):** two edge indices, then three particles. There are about twice as many as triangles.
+- **Edge triangles (10 bytes):** two edge indices, then three particles. There are about twice as many as triangles: the whole surface, for the normals ([ANIMATION.md](../ANIMATION.md#cloth)). The edges they name are all in the first group (on the seven models checked).
 - **Vertex data (12 bytes):** three floats, one record per cloth mesh vertex. The first float is always 0, and the other two are small. StudioRender reads them only when asked with a flag its draw path never passes, so they go unused.
 
 **Per-mesh arrays** (one entry per mesh vertex):
@@ -149,7 +149,7 @@ The arrays:
 | Array | Contents |
 |---|---|
 | `u8` | the vertex's cloth piece, or 255 for an ordinary skinned vertex |
-| `u16` | the particle the vertex follows (low 15 bits; bit 15 is set on whole meshes, meaning unknown) |
+| `u16` | the particle the vertex follows (low 15 bits; bit 15: the vertex faces against its particle's normal, the back of a double-sided piece) |
 | `u16` | the particle count plus the vertex's index into the vertex data |
 
 **Collision capsule (36 bytes):** `i32 bone`, `i32 bone` (always the same bone), `f32 radius`, `f32 start[3]`, `f32 end[3]`, in model space. There are 196 in all. For example, on `undead_female` one runs up the spine with a radius of 3.9.
