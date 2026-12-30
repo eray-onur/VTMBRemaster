@@ -64,6 +64,16 @@ constexpr std::size_t kOtherWays = 3;
 // One that goes through whoever holds it up: until it is this far clear
 // of them, for this long at most.
 constexpr float kThroughClear = 8.0f, kThroughSeconds = 6.0f;
+// A goal that was straight ahead and is so no more is taken for it again
+// only from this much nearer (OpenBL's). Until 2026-12-30 it was as soon as
+// NavGraph::clear said so, which near a goal that lies in something (a bus
+// stop's place in Santa Monica, in its bench) said yes at one spot and no a
+// step on: the NPC went at the goal, turned round for its way's node, and
+// back, for ever, and as each turn began a way anew it never gave up.
+constexpr float kNearer = 8.0f;
+// How near a goal it may stop short of (NpcWalk::stops_short) the line to
+// where it would stop is looked at too.
+constexpr float kLooksShort = 96.0f;
 constexpr float kBeside = 8.0f; // How near its hull one it stands against is.
 // Looks for a way round, half a second apart, that found none with the same
 // one holding it up in the same place (within kStoodStill units): from the
@@ -186,6 +196,7 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
         w.blocked = w.still = 0;
         w.left = -1;
         w.no_straight_until = 0;
+        w.direct_lost = -1;
         w.pass.through = sim::kNoEntity;
         return true;
     };
@@ -211,7 +222,26 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
     if (look) {
         const float spread = w.next_look == 0.0f ? std::fmod(static_cast<float>(e.id()) * 0.618034f, 1.0f) : 0.0f;
         w.next_look = time + kLook * (1.0f + spread);
-        w.direct = time >= w.no_straight_until && NavGraph::clear(world, e.id(), at, goal);
+        if (w.direct_lost >= 0 &&
+            std::hypot(goal[0] - w.direct_goal[0], goal[1] - w.direct_goal[1]) > kReplanMoved) {
+            w.direct_lost = -1; // Another goal, or one that has moved.
+        }
+        const bool was = w.direct;
+        const bool may = time >= w.no_straight_until;
+        const bool nearer = w.direct_lost < 0 || distance <= w.direct_lost - kNearer;
+        w.direct = may && nearer && NavGraph::clear(world, e.id(), at, goal);
+        if (!w.direct && may && w.stops_short > 0.0f && distance <= kLooksShort) {
+            // Straight to where it may stop short of it: near enough here,
+            // or by a line that is clear so far.
+            const float f = 1.0f - w.stops_short / std::max(distance, w.stops_short);
+            w.direct = f <= 0.0f ||
+                       (nearer && NavGraph::clear(world, e.id(), at,
+                                                  {at[0] + (goal[0] - at[0]) * f, at[1] + (goal[1] - at[1]) * f, at[2]}));
+        }
+        if (was && !w.direct) {
+            w.direct_lost = distance;
+            w.direct_goal = goal;
+        }
     }
     if (!w.direct) {
         if (!graph) {
@@ -432,9 +462,19 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
             w.passed.reset();
             w.avoid = {};
             w.no_straight_until = 0;
+            w.direct_lost = -1;
             w.pass.through = sim::kNoEntity;
             return std::nullopt;
         };
+        // As near as the world or a prop lets it, with the goal next and no
+        // further than its tolerance: there. (CAI_Navigator's
+        // OnObstructionPreSteer, 0x102ef1a0: a move at the goal that is
+        // stopped less than the path's tolerance short of it ends there and
+        // the way is done.)
+        if (w.stops_short > 0.0f && w.path.size() <= 1 && w.blocked >= kStands &&
+            std::hypot(goal[0] - now[0], goal[1] - now[1]) <= w.stops_short && !holder()) {
+            return there();
+        }
         // No way: after three seconds, or for one that gets on all the same
         // as soon as what holds it up has stood through two looks for a
         // way round (kStandsFast).

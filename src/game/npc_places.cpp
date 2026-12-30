@@ -589,6 +589,10 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
             // Held up on its way (someone at a place in a narrow part of
             // it), it gets on all the same: by another way, or through them.
             v.walk.reroute = !rat;
+            // Its goal's tolerance is AI_NavGoal_t's default (-1, 0x1049a1ac),
+            // which SetGoal (0x102ecdf0) makes its hull's width.
+            const sim::NpcHull hull = sim::npc_hull(*e);
+            v.walk.stops_short = hull.maxs[0] - hull.mins[0];
             const int rerouted = v.walk.reroutes, through = v.walk.throughs;
             const auto arrived = npc_walk_to(world, actions, graph, *e, v.walk, v.spot, "ACT_WALK", kReach, time, dt);
             if (v.walk.waiting != waited) {

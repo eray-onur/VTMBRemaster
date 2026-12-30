@@ -78,6 +78,15 @@ struct NpcWalk {
     // whether the goal was then straight ahead with nothing between.
     float next_look = 0;
     bool direct = false;
+    // How far the goal was as it last stopped being straight ahead (< 0:
+    // it has not), and that goal: straight ahead again it is only from
+    // kNearer units nearer (npc_walk_to).
+    float direct_lost = -1;
+    formats::Vec3 direct_goal{};
+    // How near the goal it is there all the same where the world or a prop
+    // lets it no nearer (the original's goal tolerance: a hull's width for
+    // an interesting place); 0: only within `reach`.
+    float stops_short = 0;
     float steer = 0;   // Degrees its steps turn off the way (a rat's weave); 0: none.
     // How fast its gait plays, and it goes as fast with it (the original's
     // SetPlaybackAndSpeedScalar sets both, 0x1008d230: Ming Xiao's).

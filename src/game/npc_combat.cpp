@@ -1299,6 +1299,22 @@ void npc_step(sim::World& world, sim::Entity& e, float dx, float dy, bool aside,
     const sim::Trace down = world.trace(to, {to[0], to[1], to[2] - kStepSize - 1.0f - 8.0f}, hull.mins,
                                         hull.maxs, mask, e.id(), passes);
     if (!down.start_solid && down.fraction < 1.0f) {
+        // Against a side too steep to stand on, higher than it was: that is
+        // the lift, which such a side does not carry. Back down to where it
+        // was, out from the side by as much as it leans, if there is room.
+        // (OpenBL's. Until 2026-12-30 it stayed up there: against a side
+        // that leans, a bench's front, it rose a unit with every step, and
+        // from near the seat stepped up onto it.)
+        const float flat = std::hypot(down.normal[0], down.normal[1]);
+        if (down.end[2] > p[2] && down.normal[2] < kFloorNormal && flat > 1e-3f) {
+            const float out = (down.end[2] - p[2]) * std::max(down.normal[2], 0.0f) / flat + 0.05f;
+            const formats::Vec3 low{down.end[0] + down.normal[0] / flat * out, down.end[1] + down.normal[1] / flat * out,
+                                    p[2]};
+            if (!world.trace(low, low, hull.mins, hull.maxs, mask, e.id(), passes).start_solid) {
+                e.place(world, low, e.yaw());
+                return;
+            }
+        }
         e.place(world, down.end, e.yaw());
         return;
     }

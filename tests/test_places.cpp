@@ -1421,3 +1421,87 @@ TEST_CASE("Interesting places integration: a place someone stands on is left out
     CHECK(m.places.place(who) != sim::kNoEntity);
     CHECK(m.places.place(who) != place);
 }
+
+TEST_CASE("Walkers integration: a place inside a bench is come to before the bench, not walked to and from for ever") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_hub_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.load_prop_collision(fs);
+    world.start();
+    world.spawn_player();
+    world.advance(0.1);
+    const auto graph = game::NavGraph::load(fs, "sm_hub_1");
+    REQUIRE(graph);
+    const auto apart = [](const formats::Vec3& a, const formats::Vec3& b) {
+        return std::hypot(a[0] - b[0], a[1] - b[1]);
+    };
+    // The bus stop by the diner: its place is in its bench, whose front
+    // leans a little and whose seat is 22 units up.
+    std::optional<formats::Vec3> place;
+    for (const sim::EntityId id : world.find_by_class("intersting_place")) {
+        if (const formats::Vec3 o = world.entity(id)->position(); apart(o, {-1330.0f, 1051.0f, 0.0f}) < 2.0f) {
+            place = o;
+        }
+    }
+    REQUIRE(place);
+    sim::Entity* walker = nullptr;
+    for (const sim::EntityId id : world.find_by_class("npc_VPedestrian")) {
+        if (sim::Entity* e = world.entity(id); !walker && e && !e->hidden() && !e->removed()) {
+            walker = e;
+        }
+    }
+    REQUIRE(walker);
+    // Nobody else about.
+    for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+        sim::Entity* e = world.entity(id);
+        if (e && e != walker && e->classname().starts_with("npc_") && apart(e->position(), *place) < 500.0f) {
+            e->place(world, {e->position()[0], e->position()[1], 3000.0f}, 0.0f);
+        }
+    }
+    const sim::NpcHull hull = sim::npc_hull(*walker);
+    const float width = hull.maxs[0] - hull.mins[0];
+    constexpr float kPavement = -112.0f;
+    game::NpcActions actions(fs);
+    float t = 0;
+    for (const bool stops_short : {true, false}) {
+        for (const formats::Vec3 from : {formats::Vec3{-1345.0f, 940.0f, kPavement}, formats::Vec3{-1330.0f, 1200.0f, kPavement}}) {
+            walker->place(world, from, 0.0f);
+            game::NpcWalk walk;
+            walk.reroute = true;
+            walk.stops_short = stops_short ? width : 0.0f;
+            std::optional<bool> came = false;
+            float highest = -1e9f;
+            const float start = t;
+            while (t - start < 40.0f && came && !*came) {
+                t += 1.0f / 60.0f;
+                came = game::npc_walk_to(world, actions, &*graph, *walker, walk, *place, "ACT_WALK", 4.0f, t, 1.0f / 60.0f);
+                highest = std::max(highest, walker->position()[2]);
+            }
+            CAPTURE(stops_short);
+            CAPTURE(from[1]);
+            // Never up the bench's front (it rose a unit with every step
+            // against it, and stood on the seat).
+            CHECK(highest < kPavement + 1.0f);
+            if (stops_short) {
+                // As near as the bench lets it, within its hull's width.
+                REQUIRE(came);
+                CHECK(*came);
+                CHECK(t - start < 12.0f);
+                CHECK(apart(walker->position(), *place) <= width);
+            } else {
+                // A walker that has to be at the goal itself says there is
+                // no way. (Until 2026-12-30 it went at the bench and turned
+                // round before it for as long as one cared to look.)
+                CHECK_FALSE(came);
+            }
+        }
+    }
+}
