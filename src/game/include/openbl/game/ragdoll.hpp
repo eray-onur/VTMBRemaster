@@ -24,8 +24,10 @@ public:
     // From the character's pose (every bone of `mdl` in the world, as the
     // renderer gives it), moving at `velocity`. Nothing if the .phy is not a
     // ragdoll's (fewer than two solids naming bones of the model).
+    // `spin`: the whole of it turning about its root body, radians a second.
     static std::optional<Ragdoll> make(const formats::MdlFile& mdl, const formats::PhyFile& phy,
-                                       const std::vector<formats::MdlMatrix>& pose, const formats::Vec3& velocity);
+                                       const std::vector<formats::MdlMatrix>& pose, const formats::Vec3& velocity,
+                                       const formats::Vec3& spin = {});
     // A map's prop_ragdoll as CRagdollProp's Spawn (vampire.dll 0x10154e40)
     // poses it before its physics takes it: every bone of `mdl` as its first
     // sequence has them at its first frame (SetupBones), placed by the
@@ -108,5 +110,19 @@ public:
     std::optional<Held> held_;
     std::int32_t body_for(std::string_view bone) const;
 };
+
+// A ragdoll's .phy for a model that ships none (the rats and the cat;
+// docs/scripting/animals.md#dead): a solid to each bone with hitboxes, of
+// their size, and joints between each and the nearest above it. A bone
+// without any (the rat's legs and tail) stays as `pose` has it, and counts
+// for the shape of the one that carries it. Nothing for a model without
+// hitboxes on two bones, or of more than one creature (rat_crowd).
+std::optional<formats::PhyFile> hitbox_ragdoll(const formats::MdlFile& mdl,
+                                               const std::vector<formats::MdlMatrix>& pose);
+// The turn that lays one standing on its legs on its side, the way it is
+// thrown (radians a second, about its length), with `velocity` made to lift
+// it off its feet; none for one that does not stand.
+formats::Vec3 topple_spin(const formats::MdlFile& mdl, const std::vector<formats::MdlMatrix>& pose,
+                          formats::Vec3& velocity);
 
 } // namespace openbl::game

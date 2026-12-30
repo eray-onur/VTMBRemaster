@@ -148,6 +148,7 @@ private:
     std::string prefix_ = "FEEDING";                 // RAT_FEED for a rat, SEDUCTIVE for the seduction.
     std::string attacker_size_, victim_size_, side_; // TALLVICTIM, TALLATTACKER, BACK.
     float yaw_ = 0;
+    formats::Vec3 stood_{}; // Where the player stood as it began.
     bool rat_ = false, thrown_ = false, seductive_ = false, zombie_ = false;
     bool partner_male_ = true, player_male_ = true;
     enum class Phase { Engage, Bite, Loop, Release } phase_ = Phase::Engage;

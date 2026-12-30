@@ -4535,6 +4535,9 @@ bool scurrying_class(std::string_view classname) {
 }
 
 bool dog_class(std::string_view classname) { return formats::iequals(classname, "npc_VDog"); }
+bool animal_npc_class(std::string_view classname) {
+    return scurrying_class(classname) || dog_class(classname) || formats::iequals(classname, "npc_VAnimal");
+}
 
 bool dog(const Entity& e) {
     static constexpr std::string_view kDog = "dog";

@@ -1,7 +1,10 @@
+#include "openbl/anim/animation.hpp"
 #include "openbl/formats/bsp.hpp"
+#include "openbl/formats/mdl.hpp"
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_places.hpp"
+#include "openbl/game/ragdoll.hpp"
 #include "openbl/game/rats.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/sim/character.hpp"
@@ -216,4 +219,101 @@ TEST_CASE("Rats: the Santa Monica sewer's rats go from place to place, and none 
         INFO(who);
         CHECK(n < 10);
     }
+}
+
+// The rats and the cat ship no .phy, so nothing made them fall and they went
+// on with what they played (the owner's report of 2026-12-30: a rat fed on
+// still moving, a cat that never died). A body of their hitboxes does.
+TEST_CASE("Rats integration: a dead rat or cat falls over and lies there") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    sim::World world(bsp);
+    world.start();
+    const formats::Vec3 at = world.entity(world.find_by_name("thug_2").at(0))->position();
+    struct Case {
+        const char* model;
+        const char* sequence;
+        float cycle, lift;
+        formats::Vec3 thrown;
+        bool stands;
+    };
+    const Case cases[] = {
+        {"rat/rat", "rat_idle", 0, 0, {0, 0, 0}, true},
+        {"rat/rat", "rat_run", 0.4f, 0, {0, 0, 0}, true},
+        {"rat/rat", "rat_run", 0.7f, 0, {120, 0, 40}, true},
+        {"rat/rat", "rat_run", 0.7f, 0, {0, 120, 40}, true},
+        // Out of the player's hand (event 4006 of the feed's release).
+        {"rat/rat", "rat_feed_victim_tallvictim_front_release", 0.63f, 0, {0, 0, 0}, false},
+        {"rat/rat", "rat_feed_victim_shortvictim_back_release", 0.63f, 0, {0, 0, 0}, false},
+        {"cat/cat", "cat_idle", 0, 0, {0, 0, 0}, true},
+        {"cat/cat", "cat_run", 0.3f, 0, {0, -120, 40}, true},
+        {"cat/cat", "cat_walk", 0.6f, 0, {-120, 0, 40}, true},
+    };
+    for (const Case& c : cases) {
+        CAPTURE(c.model);
+        CAPTURE(c.sequence);
+        const std::string path = std::string("models/character/monster/") + c.model + ".mdl";
+        CHECK_FALSE(fs.read(path.substr(0, path.size() - 4) + ".phy"));
+        const auto mdl = formats::parse_mdl(*fs.read(path));
+        std::size_t s = 0;
+        while (s < mdl.sequences.size() && !formats::iequals(mdl.sequences[s].label, c.sequence)) {
+            ++s;
+        }
+        REQUIRE(s < mdl.sequences.size());
+        auto pose = formats::mdl_world_transforms(mdl.bones, anim::sample_sequence(mdl, s, c.cycle, {}));
+        for (auto& m : pose) {
+            for (std::size_t k = 0; k < 3; ++k) {
+                m[k][3] += at[k];
+            }
+        }
+        const auto phy = game::hitbox_ragdoll(mdl, pose);
+        REQUIRE(phy);
+        formats::Vec3 thrown = c.thrown;
+        const formats::Vec3 spin = game::topple_spin(mdl, pose, thrown);
+        CHECK((spin != formats::Vec3{}) == c.stands);
+        auto body = game::Ragdoll::make(mdl, *phy, pose, thrown, spin);
+        REQUIRE(body);
+        int frames = 0;
+        for (; frames < 60 * 8 && !body->asleep(); ++frames) {
+            body->step(world, 1.0f / 60.0f);
+        }
+        CHECK(body->asleep());
+        const auto lying = body->pose();
+        const auto bone = [&](const char* name) {
+            for (std::size_t b = 0; b < mdl.bones.size(); ++b) {
+                if (formats::iequals(mdl.bones[b].name, name)) {
+                    return b;
+                }
+            }
+            return std::size_t{0};
+        };
+        const auto &l = lying[bone("Bip01 L Thigh")], &r = lying[bone("Bip01 R Thigh")];
+        // Which way its back is: the hips' line from left to right, crossed
+        // with the spine's from hips to shoulders.
+        const auto &hips = lying[bone("Bip01 Pelvis")], &chest = lying[bone("Bip01 Spine2")];
+        const float across[3] = {r[0][3] - l[0][3], r[1][3] - l[1][3], r[2][3] - l[2][3]};
+        const float along[3] = {chest[0][3] - hips[0][3], chest[1][3] - hips[1][3], chest[2][3] - hips[2][3]};
+        const float back[3] = {across[1] * along[2] - across[2] * along[1], across[2] * along[0] - across[0] * along[2],
+                               across[0] * along[1] - across[1] * along[0]};
+        const float up = back[2] / std::sqrt(back[0] * back[0] + back[1] * back[1] + back[2] * back[2]);
+        float lowest = 1e9f, highest = -1e9f, farthest = 0;
+        for (const auto& m : lying) {
+            lowest = std::min(lowest, m[2][3] - at[2]);
+            highest = std::max(highest, m[2][3] - at[2]);
+            farthest = std::max(farthest, std::hypot(m[0][3] - l[0][3], m[1][3] - l[1][3]));
+        }
+        MESSAGE(std::string(c.sequence) << ": asleep after " << frames << " frames, its back up by " << up
+                           << ", bones " << lowest << " to " << highest << " over the floor, reach " << farthest);
+        CHECK(up < 0.5f); // On its side, or its back.
+        CHECK(lowest > -2.0f);
+        CHECK(farthest < 40.0f); // In one piece.
+    }
+    // A pack of rats in one model is no body: it is held still.
+    const auto pack = formats::parse_mdl(*fs.read("models/character/monster/rat/crowd/rat_crowd.mdl"));
+    CHECK_FALSE(game::hitbox_ragdoll(pack, formats::mdl_bind_transforms(pack.bones)));
 }

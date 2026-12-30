@@ -1349,3 +1349,80 @@ TEST_CASE("Payphone integration: a call picks up, talks while the conversation l
     CHECK_FALSE(call.active());
     CHECK_FALSE(actions.playing(phone)); // Its idle: payphone_idle.
 }
+
+// A rat stands closer to a wall than the player fits, and its feed puts the
+// player on its spot: they are left clear of the wall as it ends, and come
+// away (the owner's report of 2026-12-30: stuck after a rat by a gate).
+TEST_CASE("Feeding integration: a rat fed on against a wall leaves the player clear of it") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("hw_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    const sim::EntityId rat = w.find_by_class("npc_VRat").front();
+    sim::Entity* e = w.entity(rat);
+    REQUIRE(e);
+    // The nearest wall to the rat, and the rat against it.
+    const sim::NpcHull hull = sim::npc_hull(e->classname());
+    const formats::Vec3 pos = e->position();
+    const formats::Vec3 up{pos[0], pos[1], pos[2] + 2.0f};
+    float best = 1e9f;
+    formats::Vec3 against{}, way{};
+    for (int i = 0; i < 8; ++i) {
+        const float a = static_cast<float>(i) * 0.7853982f;
+        const formats::Vec3 d{std::cos(a), std::sin(a), 0};
+        const sim::Trace t = w.trace(up, {up[0] + d[0] * 2000, up[1] + d[1] * 2000, up[2]}, hull.mins, hull.maxs,
+                                     sim::contents::PlayerSolid, rat);
+        const float far_off = t.fraction * 2000.0f;
+        const formats::Vec3 back{t.end[0] - d[0] * 40, t.end[1] - d[1] * 40, t.end[2]};
+        if (t.fraction < 1 && std::abs(t.normal[2]) < 0.1f && far_off > 60 && far_off < best && player.teleport(w, back) &&
+            std::hypot(player.feet()[0] - back[0], player.feet()[1] - back[1]) < 2.0f) {
+            best = far_off;
+            against = t.end;
+            way = d;
+        }
+    }
+    REQUIRE(best < 1e9f);
+    e->place(w, against, 0.0f);
+    REQUIRE(player.teleport(w, {against[0] - way[0] * 40, against[1] - way[1] * 40, against[2]}));
+    const formats::Vec3 stood = player.feet();
+    const auto fits = [&] {
+        return !w.trace(player.feet(), player.feet(), player.mins(), player.maxs(), sim::contents::PlayerSolid, player.id())
+                    .start_solid;
+    };
+    REQUIRE(fits());
+    std::mt19937 rng(1);
+    player.character()->set("BloodPool", 1);
+    REQUIRE(sim::attempt_feed(w, player, rat, false, rng) == sim::FeedAttempt::Fed);
+    game::NpcActions actions(gfs);
+    game::FeedAnimation feed(actions);
+    REQUIRE(feed.start(w, actions, player, game::player_body_model(*w.rules(), *player.character()), rat, 0.0f));
+    CHECK(feed.rat());
+    CHECK_FALSE(fits()); // On the rat's spot, in the wall.
+    CHECK(std::hypot(player.feet()[0] - against[0], player.feet()[1] - against[1]) < 2.0f);
+    float t = 0.0f;
+    for (; t < 10.0f && feed.active(); t += 0.05f) {
+        w.advance(0.05);
+        feed.update(w, actions, player.feeding() != sim::kNoEntity, t);
+    }
+    CHECK_FALSE(feed.active());
+    CHECK(sim::dead(*w.character(rat)));
+    CHECK(fits());
+    MESSAGE("stood " << stood[0] << "," << stood[1] << "," << stood[2] << " left at " << player.feet()[0] << ","
+                     << player.feet()[1] << "," << player.feet()[2] << " rat " << against[0] << "," << against[1]);
+    CHECK(std::hypot(player.feet()[0] - against[0], player.feet()[1] - against[1]) < 41.0f);
+    // And away from the wall.
+    sim::UserCommand cmd;
+    cmd.yaw = std::atan2(-way[1], -way[0]) * 57.29578f;
+    cmd.forward = 1.0f;
+    const formats::Vec3 left = player.feet();
+    for (int i = 0; i < 20; ++i) {
+        player.move(w, cmd, 0.05f);
+    }
+    CHECK(std::hypot(player.feet()[0] - left[0], player.feet()[1] - left[1]) > 20.0f);
+}

@@ -199,6 +199,32 @@ bool Player::teleport(World& world, const Vec3& feet) {
     return room;
 }
 
+void Player::enter_grapple(World& world, const Vec3& feet) {
+    feet_ = feet;
+    velocity_ = {};
+    categorize(world);
+}
+
+void Player::leave_grapple(World& world, const Vec3& stood, EntityId partner) {
+    const auto fits = [&](const Vec3& p) {
+        return !world.trace(p, p, mins(), maxs(), contents::PlayerSolid, id(), partner).start_solid;
+    };
+    // The original sweeps from the stand-in it left there (npc_VPlaceholder,
+    // 0x10161d20), and puts the player back on its place if the height
+    // changes on the way. OpenBL's: swept a step up, then set down, so that a
+    // slope or a kerb between the two does not count for a wall.
+    constexpr float kLift = 18.0f;
+    const float lift = fits({stood[0], stood[1], stood[2] + kLift}) ? kLift : 0.0f;
+    const Vec3 from{stood[0], stood[1], stood[2] + lift}, to{feet_[0], feet_[1], feet_[2] + lift};
+    const Trace t = world.trace(from, to, mins(), maxs(), contents::PlayerSolid, id(), partner);
+    const Trace down = world.trace(t.end, {t.end[0], t.end[1], t.end[2] - lift - kLift}, mins(), maxs(),
+                                   contents::PlayerSolid, id(), partner);
+    const Vec3 place = down.fraction < 1.0f ? down.end : Vec3{t.end[0], t.end[1], t.end[2] - lift};
+    feet_ = !t.start_solid && !down.start_solid && fits(place) ? place : stood;
+    velocity_ = {};
+    categorize(world);
+}
+
 void Player::categorize(World& world) {
     const Trace t = world.trace(feet_, {feet_[0], feet_[1], feet_[2] - 2.0f}, mins(), maxs(), contents::PlayerSolid, id(), carried(world));
     on_ground_ = velocity_[2] <= 140.0f && t.fraction < 1 && t.normal[2] >= kFloorNormal;

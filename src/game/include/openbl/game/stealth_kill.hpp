@@ -73,6 +73,7 @@ private:
     NpcActions& models_;
     sim::EntityId victim_ = sim::kNoEntity, killed_ = sim::kNoEntity;
     bool refused_ = false;
+    formats::Vec3 stood_{}; // Where the player stood as it began.
     float yaw_ = 0, started_ = 0, duration_ = 0, shot_from_ = 0, shot_to_ = 0;
     Body body_;
     std::string attacker_sequence_, victim_sequence_;

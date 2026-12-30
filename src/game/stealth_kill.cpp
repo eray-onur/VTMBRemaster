@@ -96,8 +96,8 @@ bool StealthKillAnimation::start(sim::World& world, NpcActions& actions, sim::Pl
     const float c = std::cos(yaw / kDegrees), s = std::sin(yaw / kDegrees);
     const formats::Vec3 origin{at[0] - (c * bx - s * by), at[1] - (s * bx + c * by), at[2]};
     e->place(world, origin, yaw);
-    player.teleport(world, origin);
-    player.set_velocity({}); // Stands there, however fast it came (MOVETYPE_NONE in any grapple).
+    stood_ = feet;
+    player.enter_grapple(world, origin); // Stands there, however fast it came (MOVETYPE_NONE in any grapple).
     // The victim's side, held where it ends (it is dead by then).
     actions.play(world, victim, {theirs->activity}, time, 1.0f, false);
     victim_ = victim;
@@ -119,7 +119,7 @@ bool StealthKillAnimation::start(sim::World& world, NpcActions& actions, sim::Pl
     return true;
 }
 
-std::optional<StealthKillAnimation::Body> StealthKillAnimation::update(sim::World&, float time) {
+std::optional<StealthKillAnimation::Body> StealthKillAnimation::update(sim::World& world, float time) {
     if (!active()) {
         return std::nullopt;
     }
@@ -127,6 +127,9 @@ std::optional<StealthKillAnimation::Body> StealthKillAnimation::update(sim::Worl
         // The attacker's sequence over: the victim dies, the hold ends
         // (CBasePlayer 0x10165d90, then EndGrapple).
         killed_ = victim_;
+        if (sim::Player* player = world.player()) {
+            player->leave_grapple(world, stood_, victim_);
+        }
         victim_ = sim::kNoEntity;
         return std::nullopt;
     }

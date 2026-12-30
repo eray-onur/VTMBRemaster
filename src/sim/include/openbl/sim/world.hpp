@@ -109,6 +109,9 @@ bool scurrying_class(std::string_view classname);
 // Unofficial Patch gives the class a pack of rats' model too, which has none
 // of a dog's animations.
 bool dog_class(std::string_view classname);
+// Any of CNPC_VAnimal's: the rats, the dogs (and the cats, which are dogs by
+// class), npc_VAnimal itself.
+bool animal_npc_class(std::string_view classname);
 bool dog(const Entity& e);
 // npc_VWerewolf (docs/scripting/werewolf.md): its hull is WEREWOLF_HULL, hull
 // 12, 80 by 80 by 110 (0x102d5400).

@@ -8550,10 +8550,21 @@ private:
             }
             const auto mdl_data = gfs_.read(model);
             const auto phy_data = gfs_.read(phy);
-            if (mdl_data && phy_data) {
+            // The rats and the cats ship no .phy: a body made of their
+            // hitboxes, and one with none to make (a pack of rats in one
+            // model) held still (docs/scripting/animals.md#dead).
+            const bool animal = e && !mine && !phy_data && sim::animal_npc_class(e->classname());
+            if (mdl_data && (phy_data || animal)) {
                 try {
-                    if (auto r = game::Ragdoll::make(formats::parse_mdl(*mdl_data), formats::parse_phy(*phy_data), *pose,
-                                                     it->second)) {
+                    const formats::MdlFile mdl = formats::parse_mdl(*mdl_data);
+                    const auto shape = phy_data ? std::optional(formats::parse_phy(*phy_data))
+                                                : game::hitbox_ragdoll(mdl, *pose);
+                    const formats::Vec3 spin =
+                        animal ? game::topple_spin(mdl, *pose, it->second) : formats::Vec3{};
+                    if (animal && !shape) {
+                        npc_actions_.stop(*simulation_, it->first);
+                        characters_->set_ragdoll(drawn(it->first), *pose);
+                    } else if (auto r = game::Ragdoll::make(mdl, *shape, *pose, it->second, spin)) {
                         if (!mine) {
                             npc_actions_.stop(*simulation_, it->first);
                         }

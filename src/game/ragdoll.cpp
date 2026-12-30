@@ -160,7 +160,8 @@ std::vector<formats::MdlMatrix> Ragdoll::placed_pose(const formats::MdlFile& mdl
 }
 
 std::optional<Ragdoll> Ragdoll::make(const formats::MdlFile& mdl, const formats::PhyFile& phy,
-                                     const std::vector<formats::MdlMatrix>& pose, const formats::Vec3& velocity) {
+                                     const std::vector<formats::MdlMatrix>& pose, const formats::Vec3& velocity,
+                                     const formats::Vec3& spin) {
     if (pose.size() != mdl.bones.size()) {
         return std::nullopt;
     }
@@ -366,11 +367,132 @@ std::optional<Ragdoll> Ragdoll::make(const formats::MdlFile& mdl, const formats:
             r.solve_joint(j);
         }
     }
+    const Vec3 middle = r.bodies_[r.root_].x;
     for (Body& b : r.bodies_) {
         b.x_prev = b.x;
         b.q_prev = b.q;
+        b.w = spin;
+        b.v = add(b.v, cross(spin, sub(b.x, middle)));
     }
     return r;
+}
+
+std::optional<formats::PhyFile> hitbox_ragdoll(const formats::MdlFile& mdl,
+                                               const std::vector<formats::MdlMatrix>& pose) {
+    if (mdl.hitbox_sets.empty() || pose.size() != mdl.bones.size()) {
+        return std::nullopt;
+    }
+    // Every bone's solid: its own, else the one of the nearest above it.
+    std::vector<std::int32_t> own(mdl.bones.size(), -1), carrier(mdl.bones.size(), -1);
+    formats::PhyFile phy;
+    std::vector<std::int32_t> bone_of;
+    for (const formats::MdlHitbox& h : mdl.hitbox_sets.front().hitboxes) {
+        std::int32_t& solid = own[static_cast<std::size_t>(h.bone)];
+        if (solid < 0) {
+            solid = static_cast<std::int32_t>(phy.solids.size());
+            phy.solids.emplace_back().pieces.emplace_back();
+            bone_of.push_back(h.bone);
+        }
+        auto& corners = phy.solids[static_cast<std::size_t>(solid)].pieces.front().vertices;
+        for (int i = 0; i < 8; ++i) {
+            corners.push_back({i & 1 ? h.max[0] : h.min[0], i & 2 ? h.max[1] : h.min[1], i & 4 ? h.max[2] : h.min[2]});
+        }
+    }
+    if (phy.solids.size() < 2) {
+        return std::nullopt;
+    }
+    std::int32_t root = -1;
+    for (std::size_t b = 0; b < mdl.bones.size(); ++b) { // (A bone's parent comes before it.)
+        const std::int32_t parent = mdl.bones[b].parent;
+        const std::int32_t above = parent >= 0 ? carrier[static_cast<std::size_t>(parent)] : -1;
+        carrier[b] = own[b] >= 0 ? own[b] : above;
+        if (own[b] < 0) {
+            continue;
+        }
+        formats::PhySolid& solid = phy.solids[static_cast<std::size_t>(own[b])];
+        Vec3 lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
+        for (const auto& v : solid.pieces.front().vertices) {
+            for (std::size_t k = 0; k < 3; ++k) {
+                lo[k] = std::min(lo[k], v[k]);
+                hi[k] = std::max(hi[k], v[k]);
+            }
+        }
+        solid.mass_center = scale(add(lo, hi), 0.5f);
+        solid.radius = 0.5f * length(sub(hi, lo));
+        formats::PhySolidInfo info;
+        info.index = own[b];
+        info.name = mdl.bones[b].name;
+        info.surface_prop = "flesh";
+        // As the characters' ragdolls have them; flesh weighs what water
+        // does, 1 kg to 61 cubic inches (the solver's least is 1 kg).
+        info.mass = std::max((hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]) / 61.0f, 1.0f);
+        info.damping = 0.05f;
+        info.rotation_damping = 4.0f;
+        info.inertia = 2.0f;
+        phy.solid_info.push_back(info);
+        if (above < 0) {
+            if (root >= 0) {
+                return std::nullopt; // Two bodies apart.
+            }
+            root = static_cast<std::int32_t>(b);
+            continue;
+        }
+        formats::PhyRagdollConstraint joint;
+        joint.parent = above;
+        joint.child = own[b];
+        const std::string& name = mdl.bones[b].name;
+        const bool limb = name.find(" L ") != std::string::npos || name.find(" R ") != std::string::npos;
+        joint.limits.fill({limb ? -45.0f : -20.0f, limb ? 45.0f : 20.0f, 0.0f});
+        phy.constraints.push_back(joint);
+    }
+    // One creature: every bone hangs from the root body or is above it.
+    std::vector<bool> over(mdl.bones.size(), false);
+    for (std::int32_t b = root; b >= 0; b = mdl.bones[static_cast<std::size_t>(b)].parent) {
+        over[static_cast<std::size_t>(b)] = true;
+    }
+    for (std::size_t b = 0; b < mdl.bones.size(); ++b) {
+        if (carrier[b] < 0 && !over[b]) {
+            std::int32_t top = static_cast<std::int32_t>(b);
+            while (mdl.bones[static_cast<std::size_t>(top)].parent >= 0) {
+                top = mdl.bones[static_cast<std::size_t>(top)].parent;
+            }
+            if (!over[static_cast<std::size_t>(top)]) {
+                return std::nullopt;
+            }
+        }
+        // A carried bone's own place, for the shape of what carries it.
+        if (carrier[b] >= 0 && own[b] < 0) {
+            const auto s = static_cast<std::size_t>(carrier[b]);
+            const formats::MdlMatrix in = concat(invert(pose[static_cast<std::size_t>(bone_of[s])]), pose[b]);
+            phy.solids[s].pieces.front().vertices.push_back({in[0][3], in[1][3], in[2][3]});
+        }
+    }
+    return phy;
+}
+
+formats::Vec3 topple_spin(const formats::MdlFile& mdl, const std::vector<formats::MdlMatrix>& pose,
+                          formats::Vec3& velocity) {
+    const formats::MdlMatrix *left = nullptr, *right = nullptr;
+    float lowest = 1e9f;
+    for (std::size_t b = 0; b < mdl.bones.size() && b < pose.size(); ++b) {
+        left = formats::iequals(mdl.bones[b].name, "Bip01 L Thigh") ? &pose[b] : left;
+        right = formats::iequals(mdl.bones[b].name, "Bip01 R Thigh") ? &pose[b] : right;
+        lowest = std::min(lowest, pose[b][2][3]);
+    }
+    if (!left || !right) {
+        return {};
+    }
+    Vec3 across = sub(origin_of(*right), origin_of(*left));
+    const float wide = length(across);
+    if (wide < 1e-3f || std::abs(across[2]) > 0.5f * wide) {
+        return {}; // On its side already.
+    }
+    // About its length, its back going over to the side it is thrown to:
+    // fast enough to tip its middle over its feet, the smaller the faster.
+    velocity[2] = std::max(velocity[2], 40.0f); // A blow's (an inch of a hop).
+    const Vec3 along = cross({0, 0, 1}, scale(across, 1.0f / wide));
+    const float high = std::max(0.5f * ((*left)[2][3] + (*right)[2][3]) - lowest, 3.0f);
+    return scale(along, (dot(velocity, across) < 0 ? -20.0f : 20.0f) / std::sqrt(high));
 }
 
 void Ragdoll::solve_joint(const Joint& j) {

@@ -234,7 +234,8 @@ bool FeedAnimation::start(sim::World& world, NpcActions& actions, sim::Player& p
     const float c = std::cos(yaw / kDegrees), s = std::sin(yaw / kDegrees);
     const formats::Vec3 origin{at[0] - (c * bx - s * by), at[1] - (s * bx + c * by), at[2]};
     e->place(world, origin, victim_yaw);
-    player.teleport(world, origin);
+    stood_ = feet;
+    player.enter_grapple(world, origin);
     victim_ = victim;
     begin("ENGAGE", world, actions, time, false);
     return true;
@@ -411,6 +412,9 @@ void FeedAnimation::advance(sim::World& world, NpcActions& actions, bool feeds, 
         }
         if (sim::Player* player = world.player(); player && !zombie_ && player->feeding() == victim_) {
             player->stop_feeding(world); // (No event let go of it.)
+        }
+        if (sim::Player* player = world.player()) {
+            player->leave_grapple(world, stood_, victim_); // Not left in a wall the victim stood against.
         }
         victim_ = sim::kNoEntity;
         phase_ = Phase::Engage;

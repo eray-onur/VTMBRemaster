@@ -78,8 +78,18 @@ It runs there (`ACT_RUN`, within 12 units). Only `COND_LOST_ENEMY` interrupts th
 ## Not built
 
 - **The troika's state machine on rats.** A rat whose `pl_criminal_flee` a crime reaches flees as a person does (`game::NpcReactions`; `hw_hub_1`'s rats have 1). Its alert investigations of sounds are not built.
-- What the client shows when a rat dies, with no `.phy` and no death sequence (a capture is needed). OpenBL treats it as any NPC's death.
 - Whether a full stealth kill works on a rat. `IsValidStealthKillTarget` is always true for one (`0x103ad680`).
+
+<a id="dead"></a>
+## Dead
+
+Everybody else falls limp as they die, by their model's `.phy` ([melee.md](melee.md#ragdolls)). The rats (`rat.mdl`, `rat_swimming.mdl`) and the cat (`cat.mdl`) ship none, and have no death sequence either.
+
+**The original** (`vampire.dll`, read, not seen running): `BecomeClientRagdoll` finds no collision model and refuses (`0x1009032f`), so the schedule is `DIE` and not `SCHED_DIE_RAGDOLL` (`0x1028a8ec`). Its `TASK_DIE` plays the death activity to its end and stops the animation there (`0x10288fc4`): with none in the model, the animal should be left standing, stock-still. Only the feed shows a dead rat: its release has the rat dropped and lying on its side from frame 42 on, sunk halfway into the floor.
+
+***OpenBL's:*** they fall over and lie there. `game::hitbox_ragdoll` makes the missing `.phy` from the model's hitboxes, a body to each bone that has some: the cat's trunk, head and legs; the rat's trunk and head, its legs and tail staying as they were and counting for its shape. `game::topple_spin` turns one that dies on its feet about its length with a small hop, so that it comes down on its side or its back and not on its feet; a rat drained falls from the player's hand as it lies there. A pack of rats in one model (`rat_crowd.mdl`, the Unofficial Patch's in `hw_warrens_1`) is no body and is held still. The classes: `sim::animal_npc_class`. Test: "a dead rat or cat falls over and lies there" in `tests/test_rats.cpp`.
+
+Until 2026-12-30 nothing made them fall, and they went on with what they played, alive to look at (the owner's report). The dead of older saves fall as the game is loaded.
 
 ## Dead or unfinished in the original
 

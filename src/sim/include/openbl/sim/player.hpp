@@ -157,6 +157,14 @@ public:
     // Puts the player at `feet`, lifted out of anything solid (up to 64
     // units); false if there was no room (it is then left at `feet`).
     bool teleport(World& world, const formats::Vec3& feet);
+    // Stood in a grapple at `feet`, on its partner's spot, whether they fit
+    // there or not (a feed, a stealth kill, a zombie's hold).
+    void enter_grapple(World& world, const formats::Vec3& feet);
+    // The grapple over (LeaveGrappleState, 0x10329a70): the player's hull is
+    // swept from where they stood before it (`stood`) to where it holds them
+    // and left where something stops it, on the floor there; back at `stood`
+    // if they fit nowhere (docs/scripting/feeding.md#where-it-leaves-the-player).
+    void leave_grapple(World& world, const formats::Vec3& stood, EntityId partner);
 
     // Put where the player's controller NPC is, facing as it faces
     // (World::follow_controller): no lifting out of anything, no falling.
