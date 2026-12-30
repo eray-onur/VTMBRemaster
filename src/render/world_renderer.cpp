@@ -151,6 +151,7 @@ constexpr std::size_t kGlassFloats = (5 + kMaxGlassHits * 2) * 4;
 // the vertices' blend is the distance from their side, their tangent_s.z how
 // the side shows, their tangent_t the piece's lean.
 constexpr std::uint32_t kPieces = 131072;
+constexpr std::uint32_t kSolidDrawn = 262144; // A translucent face whose solid part the opaque pass has drawn (OpenBL's).
 // begin_translucent calls (several a frame) before broken glass's old buffers go.
 constexpr std::uint64_t kGlassRetireAfter = 64;
 
@@ -2298,9 +2299,12 @@ std::size_t WorldRenderer::build_shader_data(const WorldDrawSettings& settings) 
     return std::max<std::size_t>(rows, 1);
 }
 
+// The alpha from which a translucent material's texel counts as solid.
+constexpr float kSolidAlpha = 0.99f;
+
 void WorldRenderer::draw_batch(rhi::CommandList& cmd, const Batch& batch, const std::array<float, 16>& vp,
                                const WorldDrawSettings& settings, std::size_t rows, const rhi::Pipeline*& bound,
-                               const rhi::ShaderDataRef* data) {
+                               const rhi::ShaderDataRef* data, bool solid) {
     if ((batch.monitor >= 0 && !settings.draw_monitors) || batch.skybox != settings.skybox || hidden(batch)) {
         return;
     }
@@ -2330,8 +2334,20 @@ void WorldRenderer::draw_batch(rhi::CommandList& cmd, const Batch& batch, const 
             return;
         }
     }
-    const GlassView* view = settings.glass && settings.glass->scene && pane(batch) ? settings.glass : nullptr;
-    const rhi::Pipeline& pipeline = view                         ? *pane_pipelines_[m.no_cull ? 1 : 0]
+    // Whether the opaque pass draws what is solid of it: only what hides all
+    // that is behind it.
+    const bool has_solid =
+        (m.translucent || batch.portal_fade) && !batch.decal && m.base && !m.additive && !m.modulate && !m.glass_only &&
+        !m.refract && opacity * batch.opacity >= 0.999f &&
+        (!m.translucent || !settings.material_params || m.params_index >= rows ||
+         (*settings.material_params)[m.params_index].color[3] >= 0.999f);
+    if (solid ? !has_solid : has_solid && !m.translucent) {
+        return; // (An opaque one not faded at all: drawn whole there.)
+    }
+    const GlassView* view =
+        !solid && settings.glass && settings.glass->scene && pane(batch) ? settings.glass : nullptr;
+    const rhi::Pipeline& pipeline = solid                        ? *pipelines_[0][m.no_cull ? 1 : 0]
+                                    : view                       ? *pane_pipelines_[m.no_cull ? 1 : 0]
                                     : batch.decal                ? *decal_pipelines_[m.modulate ? 1 : 0]
                                     : batch.portal_fade && !m.translucent ? *pipelines_[1][m.no_cull ? 1 : 0]
                                                                          : pipeline_for(m);
@@ -2375,6 +2391,15 @@ void WorldRenderer::draw_batch(rhi::CommandList& cmd, const Batch& batch, const 
     pc.opacity = opacity * batch.opacity;
     if (batch.portal_fade) {
         pc.flags |= kTranslucent | (m.translucent ? 0u : kOpacityOnly);
+    }
+    if (solid) {
+        pc.flags &= ~(kTranslucent | kOpacityOnly);
+        if (m.translucent) {
+            pc.flags |= kAlphaTest;
+            pc.alpha_ref = kSolidAlpha;
+        }
+    } else if (has_solid && !m.glass) {
+        pc.flags |= kSolidDrawn; // (Glass is drawn whole over it: its cracks run on across what is painted on it.)
     }
     if (view) {
         MaterialSystem& ms = *materials_;
@@ -2482,6 +2507,13 @@ void WorldRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<float, 1
     const std::size_t rows = build_shader_data(settings);
     const rhi::ShaderDataRef data = cmd.set_shader_data(shader_data_.data(), shader_data_.size() * sizeof(float));
     draw_batches(cmd, opaque_, view_projection, settings, rows, data);
+    // OpenBL's: the solid part of what is translucent, so that the depth has
+    // it (docs/RENDERING.md#the-solid-part-of-the-translucent). The
+    // translucent pass draws the rest.
+    const rhi::Pipeline* bound = nullptr;
+    for (const Batch& batch : translucent_) {
+        draw_batch(cmd, batch, view_projection, settings, rows, bound, &data, true);
+    }
     draw_batches(cmd, decals_, view_projection, settings, rows, data);
     draw_dynamic_decals(cmd, view_projection, settings, rows, data);
 }

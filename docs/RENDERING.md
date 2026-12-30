@@ -422,6 +422,14 @@ The original draws translucent things in BSP order, back to front from the eye, 
 
 OpenBL follows this with one queue per view (`render/translucent.hpp`, `formats/draw_order.hpp`): each renderer lists its translucent items with their BSP slot and distance, and the queue draws them in order. Water comes first. A particle effect is one item, placed by the bounds of its current particles. Sprite bounds are half the picture's larger side around the origin; props use their model bounds, characters a 32 × 32 × 72 box. With the skyline light cones of `sm_hub_1`, placing sprites by their origin alone put the skybox's translucent building facades over them (0.60 of the original's cone light); with their bounds the cones measure 0.87 as before.
 
+### The solid part of the translucent
+
+*OpenBL's:* many maps make a wall and its window of one `$translucent` picture: solid plaster or brick, and panes one sees through (`plaster/muswllb2` in `la_museum_1`'s front office, `brick/muswllg` on its other side). The original blends the whole of it over the view and writes no depth for it, as for anything translucent. OpenBL's own effects ask the depth what stands where, and saw past such a wall: [floor reflections](#floor-reflections) drew the mirror of the hall's polished floor behind it over the wall and the space under the desk, in pale patches, and could not find the wall to mirror it in the office's own floor.
+
+So the opaque pass draws the solid part first, with depth: the texels whose alpha is 0.99 or more of each translucent brush face that is neither additive nor faded (`$alpha`, `renderamt`), and an area portal window's brush where it is not faded at all. The translucent pass then draws the rest (`kSolidDrawn` in `shaders/world.hlsl`), so that ambient occlusion, shadows and decals on the solid part stay. Glass is still drawn whole over it, as its cracks run on across what is painted on it. The wet reflections, the light shafts, soft particles and glass's copy of the view take the depth with these walls in it too. Code: `WorldRenderer::draw_opaque`, `draw_batch`'s `solid`.
+
+**Checked** (2026-12-29), in captures at the owner's settings, the build without it against the one with: `la_museum_1`'s office (10 -1420 62, 14° down, yaw 8) and the hall behind its wall (240 -1420 62, 10° down, yaw 180), the patches gone from both and the office's corner shaded on both its walls; the lab window shot, and the hall's skylight, as before; the [test views](#test-views), where only what moves by itself differs. Not done: props, whose translucent meshes write no depth yet.
+
 ## No base texture
 
 A material that names no `$basetexture` at all (`shadertest/lightmap`) is drawn lit and otherwise plain, as Source draws it. The purple checkerboard is for a texture that is named and missing.

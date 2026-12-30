@@ -394,9 +394,10 @@ private:
                       const WorldDrawSettings& settings, std::size_t rows, rhi::ShaderDataRef data);
     // Fills shader_data_ for `settings`; returns the material params rows it holds.
     std::size_t build_shader_data(const WorldDrawSettings& settings);
+    // `solid`: only the part of a translucent batch that hides what is behind it, as an opaque one (OpenBL's).
     void draw_batch(rhi::CommandList& cmd, const Batch& batch, const std::array<float, 16>& vp,
                     const WorldDrawSettings& settings, std::size_t rows, const rhi::Pipeline*& bound,
-                    const rhi::ShaderDataRef* data);
+                    const rhi::ShaderDataRef* data, bool solid = false);
     const rhi::Pipeline& pipeline_for(const RenderMaterial& m) const;
 
     rhi::Device& device_;

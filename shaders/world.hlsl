@@ -44,6 +44,12 @@ static const uint kSmoothLight = 65536; // OpenBL's: the lightmap filtered by a 
 // texture's holes (a fence, a railing). It would find itself there, so it
 // takes none.
 static const uint kLampCaster = 4096;
+// OpenBL's: a translucent face whose solid part the opaque pass has drawn
+// (docs/RENDERING.md#the-solid-part-of-the-translucent); only the rest is
+// drawn here, so that what lies on the solid part (its corners' shade, the
+// shadows and the decals) stays.
+static const uint kSolidDrawn = 262144;
+static const float kSolidAlpha = 0.99; // WorldRenderer's.
 
 // A face's light styles: the eight a Bloodlines face stores, all summed as
 // the original sums them (engine.dll 0x200704d0).
@@ -491,6 +497,10 @@ float4 ps_colour(VSOutput input, uint flags) {
     }
     if (flags & kAlphaTest) {
         alpha_test(base.a, pc.alpha_ref, minified(base_texture, input.uv));
+    }
+    if (flags & kSolidDrawn) {
+        // Where the opaque pass covered the pixel whole (alpha_test).
+        clip(0.5 * fwidth(base.a) + kSolidAlpha - base.a);
     }
     const float4 fog_color = style_values[kFogStart];
     const float fog = fog_amount(input.depth_z.x, input.depth_z.y, fog_color, style_values[kFogStart + 1]);
