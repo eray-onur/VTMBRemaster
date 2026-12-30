@@ -1220,6 +1220,62 @@ TEST_CASE("Physics integration: props against characters: stopped by them, crush
     }
 }
 
+TEST_CASE("Physics integration: the pieces of a camera broken overhead do not hold the player") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/la_museum_1.bsp"));
+    int held = 0, inside = 0, spots = 0;
+    for (const float off : {-24.0f, -16.0f, -8.0f, 0.0f, 8.0f, 16.0f, 24.0f}) {
+        World world(bsp);
+        world.set_rules(&rules);
+        world.set_player_character(Character::from_template(rules, "Player_Brujah", 1));
+        world.load_prop_collision(fs);
+        world.set_files(&fs);
+        world.start();
+        Player& player = world.spawn_player();
+        world.advance(0.5);
+        const EntityId camera = world.find_by_name("sec_cam_1").at(0);
+        const formats::Vec3 at = world.entity(camera)->origin();
+        const formats::Vec3 under{at[0] + off, at[1], at[2] - 20.0f};
+        const Trace floor = world.trace(under, {under[0], under[1], under[2] - 400.0f}, {0, 0, 0}, {0, 0, 0},
+                                        contents::Solid, player.id(), camera);
+        if (!player.teleport(world, {under[0], under[1], floor.end[2] + 0.1f}) ||
+            std::hypot(player.feet()[0] - under[0], player.feet()[1] - under[1]) > 1.0f) {
+            continue; // In the wall it hangs on.
+        }
+        ++spots;
+        world.fire_input(camera, "Break", "", kNoEntity, kNoEntity);
+        UserCommand still;
+        for (int i = 0; i < 240; ++i) {
+            world.advance(1.0 / 60.0);
+            inside += world.props_overlapping(player.feet(), player.mins(), player.maxs()).empty() ? 0 : 1;
+            player.move(world, still, 1.0f / 60.0f);
+        }
+        const formats::Vec3 stood = player.feet();
+        float gone = 0;
+        // Round about, back and forth over the pieces on the floor.
+        for (const float yaw : {0.0f, 90.0f, 180.0f, 270.0f}) {
+            UserCommand walk;
+            walk.forward = 1.0f;
+            walk.yaw = yaw;
+            for (int i = 0; i < 20; ++i) {
+                world.advance(1.0 / 60.0);
+                player.move(world, walk, 1.0f / 60.0f);
+                gone = std::max(gone, std::hypot(player.feet()[0] - stood[0], player.feet()[1] - stood[1]));
+            }
+        }
+        held += gone < 20.0f ? 1 : 0;
+    }
+    MESSAGE(spots << " spots; ticks with a piece inside the player: " << inside);
+    CHECK(spots >= 3);
+    CHECK(inside > 0);
+    CHECK(held == 0);
+}
+
 TEST_CASE("Physics hand integration: letting go of something heavy swung fast is a throw (the momentum throw)") {
     const auto dir = test::game_dir();
     if (!dir) {

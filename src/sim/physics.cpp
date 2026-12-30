@@ -2281,6 +2281,26 @@ void PhysicsProps::shove_by_npcs(World& world, double seconds) {
     }
 }
 
+void PhysicsProps::shove_out(const World& world, EntityId id, const formats::Vec3& at, EntityId by) {
+    const auto it = bodies_.find(id);
+    if (it == bodies_.end() || it->second.frozen || it->second.mass >= kShoveMass) {
+        return;
+    }
+    Body& b = it->second;
+    Vec3 dir{b.x[0] - at[0], b.x[1] - at[1], 0};
+    const float l = std::hypot(dir[0], dir[1]);
+    dir = l > 1e-3f ? scale(dir, 1.0f / l) : Vec3{1, 0, 0};
+    constexpr float kSpeed = 60.0f;
+    const float have = dot(b.v, dir);
+    if (have >= kSpeed) {
+        return;
+    }
+    wake(id);
+    b.v = vadd(b.v, scale(dir, kSpeed - have));
+    b.pushed_by = by;
+    b.pushed_at = world.time();
+}
+
 void PhysicsProps::save_state(formats::KvNode& out) const {
     for (const auto& [id, b] : bodies_) {
         formats::KvNode& n = formats::add_block(out, std::to_string(id));

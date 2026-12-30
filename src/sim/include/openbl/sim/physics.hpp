@@ -220,6 +220,9 @@ public:
     // box an NPC's hull overlaps is set moving away from it, at least at the
     // NPC's speed over `seconds`.
     void shove_by_npcs(World& world, double seconds);
+    // A light body the player stands in is set moving away from `at` over the
+    // ground, at least at 60 units a second.
+    void shove_out(const World& world, EntityId id, const formats::Vec3& at, EntityId by);
     // A solid brush entity that moved from `before` to `now` (its motion)
     // carries the bodies it moved into, as Source's pushers push
     // (docs/scripting/physics.md#moving-brushes): each such body moved as

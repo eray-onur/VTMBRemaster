@@ -105,7 +105,7 @@ So lifting is supernatural from 136 kg (300 lb: Strength 4 lifts up to 181), dra
 
 ## Pushing
 
-Walking into a physics prop shoves it the way the player goes, at their speed (at least their walk), less for one heavier than 85 kg (by 85 over its mass). *OpenBL's:* the original's player pushes with Ipion's shadow object, not read. Tested: the street's other trash bin walked into moves 39 units in 0.6 s.
+A light thing (under 85 kg) at the feet that stops the player, too slanted to step onto, is pushed along as well (*OpenBL's*, 2026-12-30): until then the push only reached what stands above a step's height. Walking into a physics prop shoves it the way the player goes, at their speed (at least their walk), less for one heavier than 85 kg (by 85 over its mass). *OpenBL's:* the original's player pushes with Ipion's shadow object, not read. Tested: the street's other trash bin walked into moves 39 units in 0.6 s.
 
 ## Damage
 
@@ -299,6 +299,12 @@ Tests: `tests/test_physics.cpp` ("the Society's cave cages swing under their thr
 ## Characters
 
 The player and NPCs stand in a prop's way (`contents::Monster` in the bodies' traces; their hulls as `World::trace` sweeps them, the player's and Source's human hull): a prop lands on them, rolls against their legs and stops. For a prop bigger than they are, whose corners pass on either side of them, the points of their hulls (corners, the middles of faces) are kept out of it too (`PhysicsProps::collide_characters`). They do not move for it. Debris passes through them (Source's collision rules), and what the player carries does not strike the player.
+
+<a id="a-prop-inside-the-player"></a>**A prop inside the player** (*OpenBL's*, 2026-12-30). A loose prop can come to be inside the player: the four pieces of a security camera broken overhead are solid and stay (their `.phy` gives them no `fadetime`), and Prelude II breaks its museum cameras with the use key, from right below. Every step would then begin in something solid, and the player could not move at all. Now the player's moves pass through it until they are clear of it, and one under 85 kg is shoved away from them (`Player::slip_props`, `PhysicsProps::shove_out`). What the player stands on still carries them. The original gets a stuck player out otherwise: 20 times a second it tries a spot close by, until one is free (`CheckStuck`, `vampire.dll` about `0x10124e10`; read, not seen running).
+
+**A box against a turned prop.** A prop's hulls are met in the prop's own space, where an upright box lies turned. Until 2026-12-30 OpenBL took the box about it, square to the prop: for a person, 72 tall and 32 wide, against a tilted prop that was far too wide, and a camera's piece 4 units across held the player from 31 units off. Now the box is met by its own axes: each plane of the hull pushed out by the box's true reach along it, and the box's six faces against the hull's corners (`Collision::trace_hull`). The edges of the two against each other are left out, so past an edge it is still a little wide. Brush models that turn (`trace_moved`: doors, fans) are met as before.
+
+Test: "the pieces of a camera broken overhead do not hold the player".
 
 **NPCs shove light props aside** (*OpenBL's*, as the player pushes: [Pushing](#pushing)). An NPC's own sweeps pass through props under 85 kg. Each tick, a prop whose box its hull overlaps is set moving away from it, at least at the NPC's speed (60 units/s at least). Heavier props stand in its way. Code: `PhysicsProps::shove_by_npcs`. Test: Jack walking through a trash bin shoves it 60 units.
 

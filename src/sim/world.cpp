@@ -2990,6 +2990,48 @@ Trace World::trace_prop(EntityId id, const formats::Vec3& start, const formats::
     return t;
 }
 
+std::vector<EntityId> World::props_overlapping(const formats::Vec3& at, const formats::Vec3& mins,
+                                               const formats::Vec3& maxs) const {
+    std::vector<EntityId> found;
+    const float half = 0.5f * std::sqrt((maxs[0] - mins[0]) * (maxs[0] - mins[0]) +
+                                        (maxs[1] - mins[1]) * (maxs[1] - mins[1]) +
+                                        (maxs[2] - mins[2]) * (maxs[2] - mins[2]));
+    const formats::Vec3 mid{at[0] + (mins[0] + maxs[0]) * 0.5f, at[1] + (mins[1] + maxs[1]) * 0.5f,
+                            at[2] + (mins[2] + maxs[2]) * 0.5f};
+    const auto check = [&](EntityId id, std::size_t group) {
+        const PhysicsProps::Body* b = physics_.body(id);
+        const Entity& e = *entities_[id];
+        if (!b || b->frozen || b->debris || e.removed() || e.hidden() ||
+            (physics_.carried() && physics_.carried()->body == id)) {
+            return;
+        }
+        const formats::Vec3 d{b->x[0] - mid[0], b->x[1] - mid[1], b->x[2] - mid[2]};
+        const float reach = b->radius + half + 1.0f;
+        if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > reach * reach) {
+            return;
+        }
+        Transform pose = prop_map_pose(id);
+        if (const auto moved = render_transform(id)) {
+            pose = moved->after(pose);
+        }
+        if (collision_->trace_group(group, pose, at, at, mins, maxs, contents::PlayerSolid).start_solid) {
+            found.push_back(id);
+        }
+    };
+    if (const std::vector<std::uint32_t>* near = solids_near(mid, mid, half)) {
+        for (const std::uint32_t i : *near) {
+            if (i >= solid_brushes_.size()) {
+                check(solid_props_[i - solid_brushes_.size()].first, solid_props_[i - solid_brushes_.size()].second);
+            }
+        }
+    } else {
+        for (const auto& [id, group] : solid_props_) {
+            check(id, group);
+        }
+    }
+    return found;
+}
+
 EntityId World::family(EntityId id) const {
     for (int depth = 0; depth < 16; ++depth) {
         const Entity* e = entity(id);
@@ -3397,6 +3439,8 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
     // (PhysicsProps::shove_by_npcs; OpenBL's).
     const bool npc_mover = ignore != kNoEntity && ignore < entities_.size() &&
                            npc_solid_class(entities_[ignore]->classname());
+    // The player's own moves, through the props they are stuck in.
+    const bool player_mover = player_ && ignore == player_->id() && mask == contents::PlayerSolid;
     const auto shoved = [&](EntityId id) {
         const PhysicsProps::Body* b = physics_.body(id);
         return b && !b->frozen && b->mass < PhysicsProps::kShoveMass;
@@ -3407,7 +3451,7 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
         const float dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
         for (const TraceFocus::Prop& p : focus_.props) {
             if (p.id == ignore || p.id == ignore2 || (ignored_family != kNoEntity && p.family == ignored_family) ||
-                (debris && p.debris) || (npc_mover && p.light)) {
+                (debris && p.debris) || (npc_mover && p.light) || (player_mover && player_->slips(p.id))) {
                 continue;
             }
             const formats::Vec3 w{p.centre[0] - start[0], p.centre[1] - start[1], p.centre[2] - start[2]};
@@ -3442,7 +3486,7 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
                 return;
             }
             if ((ignored_family != kNoEntity && family(id) == ignored_family) || (debris && physics_.debris(id)) ||
-                (npc_mover && shoved(id))) {
+                (npc_mover && shoved(id)) || (player_mover && player_->slips(id))) {
                 return;
             }
             Transform pose = prop_map_pose(id);

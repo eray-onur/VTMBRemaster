@@ -38,6 +38,10 @@ struct Collision::Sweep {
     Vec3 start, end, delta, extents;
     Vec3 lo, hi; // Bounds of the whole sweep.
     std::int32_t mask = 0;
+    // A turned group's: the box in its space: the box's own axes and
+    // half sizes (extents bounds it there); null for one square to it.
+    const Vec3* axes = nullptr;
+    Vec3 half{};
     Trace result;
 };
 
@@ -556,6 +560,13 @@ Trace Collision::trace_group(std::size_t group, const Transform& transform, cons
         s.hi[k] = std::max(s.start[k], s.end[k]) + s.extents[k] + 1.0f;
     }
     s.mask = mask;
+    // The box stays upright as the group turns: its axes seen from there.
+    const std::array<Vec3, 3> axes{Vec3{r[0], r[1], r[2]}, Vec3{r[3], r[4], r[5]}, Vec3{r[6], r[7], r[8]}};
+    const bool square = std::abs(r[0]) > 0.99999f && std::abs(r[4]) > 0.99999f && std::abs(r[8]) > 0.99999f;
+    if (!square && (e[0] > 0 || e[1] > 0 || e[2] > 0)) {
+        s.axes = axes.data();
+        s.half = e;
+    }
     if (mask & contents::Solid) {
         for (const Hull& h : groups_[group]) {
             if (h.maxs[0] >= s.lo[0] && h.mins[0] <= s.hi[0] && h.maxs[1] >= s.lo[1] && h.mins[1] <= s.hi[1] &&
@@ -580,6 +591,7 @@ std::optional<Collision::Hull> Collision::make_hull(std::span<const Vec3> points
         return std::nullopt;
     }
     Hull h;
+    h.points.assign(points.begin(), points.end());
     h.mins = points[0];
     h.maxs = points[0];
     Vec3 centre{};
@@ -635,17 +647,17 @@ void Collision::trace_hull(Sweep& s, const Hull& hull) const {
     float enter = -1.0f, leave = 1.0f;
     bool start_out = false, end_out = false;
     Vec3 hit_normal{};
-    for (const auto& [n, d] : hull.planes) {
-        const float dist = d + reach(n, s.extents);
+    // Whether the sweep misses it by this plane, pushed out by the box's reach.
+    const auto misses = [&](const Vec3& n, float dist) {
         const float d1 = dot(s.start, n) - dist;
         const float d2 = dot(s.end, n) - dist;
         end_out = end_out || d2 > 0;
         start_out = start_out || d1 > 0;
         if (d1 > 0 && d2 > 0) { // As trace_brush.
-            return;
+            return true;
         }
         if (d1 <= 0 && d2 <= 0) {
-            continue;
+            return false;
         }
         if (d1 > d2) {
             const float f = std::max(d1 - kClipEpsilon, 0.0f) / (d1 - d2);
@@ -655,6 +667,38 @@ void Collision::trace_hull(Sweep& s, const Hull& hull) const {
             }
         } else {
             leave = std::min(leave, (d1 + kClipEpsilon) / (d1 - d2));
+        }
+        return false;
+    };
+    if (!s.axes) {
+        for (const auto& [n, d] : hull.planes) {
+            if (misses(n, d + reach(n, s.extents))) {
+                return;
+            }
+        }
+    } else {
+        // The box turned to the hull: its reach along each plane by its own
+        // axes, and its own six faces against the hull's corners. (Until
+        // 2026-12-30 the box about the turned box stood for it: a person's,
+        // tall and narrow, lay half over in a tilted prop's space, and was
+        // stopped by a small piece 30 units off.)
+        for (const auto& [n, d] : hull.planes) {
+            const Vec3 along{dot(n, s.axes[0]), dot(n, s.axes[1]), dot(n, s.axes[2])};
+            if (misses(n, d + reach(along, s.half))) {
+                return;
+            }
+        }
+        for (std::size_t k = 0; k < 3; ++k) {
+            const Vec3& a = s.axes[k];
+            float lo = dot(hull.points[0], a), hi = lo;
+            for (const Vec3& p : hull.points) {
+                const float v = dot(p, a);
+                lo = std::min(lo, v);
+                hi = std::max(hi, v);
+            }
+            if (misses(a, hi + s.half[k]) || misses({-a[0], -a[1], -a[2]}, -lo + s.half[k])) {
+                return;
+            }
         }
     }
     Trace& r = s.result;

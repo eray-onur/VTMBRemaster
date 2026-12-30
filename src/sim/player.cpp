@@ -847,6 +847,7 @@ void Player::move(World& world, const UserCommand& given, float dt) {
             pass_through_ = kNoEntity; // Clear of it.
         }
     }
+    slip_props(world);
     UserCommand cmd = given;
     if (immobile) {
         // Held (vampire.dll's +0x19f7): the jump and sneak keys are dropped
@@ -1112,6 +1113,28 @@ void Player::move(World& world, const UserCommand& given, float dt) {
     world.update_touches();
 }
 
+void Player::slip_props(World& world) {
+    // OpenBL's: a loose prop that came to be inside the player (the pieces of
+    // a security camera broken overhead) would hold every move, each starting
+    // in something solid. It is passed through until clear, and a light one
+    // shoved away, as NPCs do with those in their way.
+    constexpr float kSlack = 0.25f;
+    const Vec3 lo{mins()[0] + kSlack, mins()[1] + kSlack, mins()[2] + kSlack};
+    const Vec3 hi{maxs()[0] - kSlack, maxs()[1] - kSlack, maxs()[2] - kSlack};
+    overlapped_ = world.props_overlapping(feet_, lo, hi);
+    if (std::find(overlapped_.begin(), overlapped_.end(), ground_entity_) != overlapped_.end()) {
+        // What the player stands on, risen a little into their feet, still
+        // carries them.
+        const auto deep = world.props_overlapping(feet_, {lo[0], lo[1], mins()[2] + 4.0f}, hi);
+        if (std::find(deep.begin(), deep.end(), ground_entity_) == deep.end()) {
+            std::erase(overlapped_, ground_entity_);
+        }
+    }
+    for (const EntityId id : overlapped_) {
+        world.physics().shove_out(world, id, feet_, this->id());
+    }
+}
+
 void Player::push_props(World& world, const UserCommand& cmd) {
     // Walking into a physics prop shoves it the way the player goes, at
     // their speed, less for one heavier than a man (OpenBL's: the
@@ -1131,9 +1154,25 @@ void Player::push_props(World& world, const UserCommand& cmd) {
     dir = {dir[0] / l, dir[1] / l, 0};
     const Vec3 from{feet_[0], feet_[1], feet_[2] + settings.step_size};
     const Vec3 to{from[0] + dir[0] * kReach, from[1] + dir[1] * kReach, from[2]};
-    const Trace t = world.trace(from, to, mins(), {maxs()[0], maxs()[1], maxs()[2] - settings.step_size},
-                                contents::PlayerSolid, id(), carried(world));
+    Trace t = world.trace(from, to, mins(), {maxs()[0], maxs()[1], maxs()[2] - settings.step_size},
+                          contents::PlayerSolid, id(), carried(world));
     PhysicsProps& physics = world.physics();
+    bool low = false;
+    if (t.fraction >= 1.0f && on_ground_ &&
+        velocity_[0] * dir[0] + velocity_[1] * dir[1] < settings.walk_speed * 0.5f) {
+        // Nothing above a step's height, yet held back: by a light thing at
+        // the feet that could not be stepped onto (a broken camera's pieces,
+        // all slants).
+        const Vec3 there{feet_[0] + dir[0] * kReach, feet_[1] + dir[1] * kReach, feet_[2]};
+        const Trace foot = world.trace(feet_, there, mins(), maxs(), contents::PlayerSolid, id(), carried(world));
+        if (foot.fraction < 1.0f && foot.entity >= 0) {
+            const PhysicsProps::Body* f = physics.body(static_cast<EntityId>(foot.entity));
+            if (f && f->mass < PhysicsProps::kShoveMass) {
+                t = foot;
+                low = true;
+            }
+        }
+    }
     if (t.fraction >= 1.0f || t.entity < 0 || !physics.has(static_cast<EntityId>(t.entity))) {
         return;
     }
@@ -1145,7 +1184,9 @@ void Player::push_props(World& world, const UserCommand& cmd) {
         return;
     }
     // At the height of the player's middle, where the hull meets it.
-    const Vec3 at{t.end[0] + dir[0] * 16.0f, t.end[1] + dir[1] * 16.0f, feet_[2] + 36.0f};
+    // A low one through its middle: it slides, it is not tipped over.
+    const Vec3 at = low ? Vec3{b.x[0], b.x[1], b.x[2]}
+                        : Vec3{t.end[0] + dir[0] * 16.0f, t.end[1] + dir[1] * 16.0f, feet_[2] + 36.0f};
     physics.push(static_cast<EntityId>(t.entity), at, {dir[0] * change * b.mass, dir[1] * change * b.mass, 0});
     physics.note_pushed(world, static_cast<EntityId>(t.entity), id());
 }

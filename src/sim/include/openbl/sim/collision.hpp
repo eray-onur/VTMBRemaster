@@ -200,6 +200,7 @@ private:
     std::vector<Node> nodes_;
     struct Hull {
         std::vector<std::pair<formats::Vec3, float>> planes; // Outward normal, distance.
+        std::vector<formats::Vec3> points; // Its corners.
         formats::Vec3 mins, maxs;
         bool shadow = true;
         bool box = false;

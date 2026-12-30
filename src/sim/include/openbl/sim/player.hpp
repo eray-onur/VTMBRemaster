@@ -15,6 +15,7 @@
 #include "openbl/sim/entity.hpp"
 #include "openbl/sim/sound.hpp"
 
+#include <algorithm>
 #include <array>
 #include <map>
 #include <optional>
@@ -242,6 +243,12 @@ public:
     // Moved by a pusher (World::push_player): to `feet`, keeping its speed.
     void shove(World& world, const formats::Vec3& feet);
     EntityId passing_through() const { return pass_through_; }
+    // The loose props that ended up inside the player, as this move began:
+    // their moves pass through these until clear (OpenBL's;
+    // docs/scripting/physics.md#a-prop-inside-the-player).
+    bool slips(EntityId prop) const {
+        return std::find(overlapped_.begin(), overlapped_.end(), prop) != overlapped_.end();
+    }
     // How deep in water (Source's water level): 0 dry, 1 the feet, 2 the
     // waist (swimming from here), 3 the eyes.
     int water_level() const { return water_level_; }
@@ -595,6 +602,8 @@ private:
     std::vector<EntityId> touching_, touched_;
     std::vector<formats::Vec3> touching_velocity_; // touching_'s: the velocity each was first struck at.
     EntityId pass_through_ = kNoEntity;
+    std::vector<EntityId> overlapped_; // slips()'s.
+    void slip_props(World& world);
     int water_level_ = 0;              // 0 dry, 1 the feet, 2 the waist, 3 the eyes.
     std::int32_t water_texinfo_ = -1;  // The water's surface material, for the steps.
     bool on_ladder_ = false;

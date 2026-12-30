@@ -984,6 +984,10 @@ public:
     Trace trace(const formats::Vec3& start, const formats::Vec3& end, const formats::Vec3& mins,
                 const formats::Vec3& maxs, std::int32_t mask = contents::PlayerSolid,
                 EntityId ignore = kNoEntity, EntityId ignore2 = kNoEntity) const;
+    // The loose physics props a box stands in: with a body not frozen, not
+    // debris, not what the player carries.
+    std::vector<EntityId> props_overlapping(const formats::Vec3& at, const formats::Vec3& mins,
+                                            const formats::Vec3& maxs) const;
     // The topmost parent of an entity (itself if it has none).
     EntityId family(EntityId id) const;
     // Until unfocus_traces, trace looks only at the brush entities, props
