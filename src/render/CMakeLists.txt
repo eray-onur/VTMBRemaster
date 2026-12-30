@@ -21,6 +21,7 @@ add_library(openbl_render
     rope_renderer.cpp
     screen_feedback.cpp
     ambient_occlusion.cpp
+    openness.cpp
     bloom.cpp
     shard_renderer.cpp
     water_sight.cpp

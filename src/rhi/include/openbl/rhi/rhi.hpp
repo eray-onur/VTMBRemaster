@@ -119,6 +119,7 @@ struct VertexAttribute {
     std::uint32_t location = 0;
     Format format = Format::RGB32_Float;
     std::uint32_t offset = 0;
+    bool second = false; // From the second vertex buffer (PipelineDesc::second_stride).
 };
 
 enum class CullMode : std::uint8_t { None, Back, Front };
@@ -143,6 +144,9 @@ struct PipelineDesc {
     std::string vertex_entry = "vs_main";
     std::string pixel_entry = "ps_main";
     std::uint32_t vertex_stride = 0;
+    // The stride of a second vertex buffer, stepped with the first
+    // (CommandList::set_second_vertex_buffer); 0: there is none.
+    std::uint32_t second_stride = 0;
     std::vector<VertexAttribute> attributes;
     std::uint32_t texture_count = 1;
     std::uint32_t push_constant_size = 64;
@@ -181,6 +185,7 @@ public:
     virtual void set_pipeline(const Pipeline& pipeline) = 0;
     virtual void set_bind_group(const BindGroup& group) = 0;
     virtual void set_vertex_buffer(const Buffer& buffer, std::size_t offset = 0) = 0;
+    virtual void set_second_vertex_buffer(const Buffer& buffer, std::size_t offset = 0) = 0;
     virtual void set_index_buffer(const Buffer& buffer, std::size_t offset = 0) = 0; // 32-bit indices
     virtual void push_constants(const void* data, std::uint32_t size) = 0;
     // Copies `size` bytes (at most kMaxShaderDataSize) into per-frame memory and
@@ -288,6 +293,9 @@ public:
     // `mips` holds the data for each mip level, largest first; missing levels stay undefined.
     virtual std::unique_ptr<Texture> create_texture(const TextureDesc& desc,
                                                     std::span<const std::span<const std::byte>> mips) = 0;
+    // Writes a plain texture's largest mip anew. For a map's load: no frame
+    // may be under way or still being drawn that reads it.
+    virtual void update_texture(const Texture& texture, std::span<const std::byte> data) = 0;
     // Between begin_uploads and end_uploads (a map's load), buffers and
     // textures made outside a frame are not waited for one by one: what they
     // are made from is kept until a batch of them is in flight, or until

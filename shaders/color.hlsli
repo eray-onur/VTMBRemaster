@@ -357,6 +357,14 @@ float3 dynamic_world_light(float4 r0, float4 r1, float3 position) {
     return r1.rgb * (d2 > 0.0 ? min(r2 / (256.0 * d2), 2.0) : 1.0);
 }
 
+// OpenBL's contact shade (docs/RENDERING.md#contact-shade): the share of the
+// light from all round that is left at a place so open (render/openness.hpp);
+// `laid`: how much of the shade is laid on.
+float contact_shade(float open, float laid) {
+    open = saturate(open);
+    return lerp(1.0, 0.25 + 0.75 * open * open, laid);
+}
+
 // The most light a model takes: 2 as the original's vertex shaders encode it
 // (docs/RENDERING.md#muzzle-flash-light), as the lightmaps' ceiling. Past it
 // all three channels come down together, so its hue stays: a flash a

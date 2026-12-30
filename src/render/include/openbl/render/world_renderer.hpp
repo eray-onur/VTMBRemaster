@@ -9,6 +9,7 @@
 #include "openbl/render/light_walls.hpp"
 #include "openbl/render/entity_state.hpp"
 #include "openbl/formats/bsp.hpp"
+#include "openbl/formats/lightmap_ring.hpp"
 #include "openbl/formats/draw_order.hpp"
 #include "openbl/formats/visibility.hpp"
 #include "openbl/render/fog.hpp"
@@ -72,6 +73,7 @@ struct WorldDrawSettings {
     // Every style's brightness this frame (switchable ones from the
     // simulation); null: LightStyles::values(time).
     const std::array<float, LightStyles::kCount>* style_values = nullptr;
+    float contact_shade = 0.0f; // OpenBL's (set_openness): how much of it is laid on, 0 to 1.
     // Material params table (MaterialSystem::params()); null: defaults only.
     const std::vector<MaterialParams>* material_params = nullptr;
     // false while drawing into a monitor's render target, so no target is
@@ -205,6 +207,12 @@ public:
     WorldRenderer(rhi::Device& device, MaterialSystem& materials, const formats::BspFile& bsp,
                   const std::vector<std::string>& shown = {});
     ~WorldRenderer();
+
+    // OpenBL's contact shade (render/openness.hpp): what the furniture hides
+    // of the light on each face's luxels, put beside the lightmaps
+    // (lightmap_openness; faces with nothing near them empty). Once, as the
+    // map loads.
+    void set_openness(const formats::BspFile& bsp, const std::vector<std::vector<std::uint8_t>>& open);
 
     // OpenBL's lamp shadows (render/lamp_shadows.hpp): the lamps' depth
     // maps the world's shader reads, made with it (sampled depth) since
@@ -425,6 +433,8 @@ private:
     rhi::Device& device_;
     WorldStats stats_;
     std::unique_ptr<rhi::Texture> lightmap_;
+    std::vector<std::uint16_t> lightmap_pixels_; // Its texels, kept until set_openness.
+    std::vector<std::vector<formats::LightmapRingSource>> lightmap_rings_; // Likewise.
     std::unique_ptr<rhi::Sampler> sampler_;
     std::unique_ptr<rhi::Buffer> vertices_;
     std::unique_ptr<rhi::Buffer> indices_;

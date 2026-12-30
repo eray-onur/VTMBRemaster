@@ -321,6 +321,12 @@ public:
         const VkDeviceSize o = offset;
         vkCmdBindVertexBuffers(cmd, 0, 1, &b, &o);
     }
+    void set_second_vertex_buffer(const Buffer& buffer, std::size_t offset) override {
+        ensure_pass();
+        const VkBuffer b = static_cast<const VulkanBuffer&>(buffer).handle();
+        const VkDeviceSize o = offset;
+        vkCmdBindVertexBuffers(cmd, 1, 1, &b, &o);
+    }
     void set_index_buffer(const Buffer& buffer, std::size_t offset) override {
         ensure_pass();
         vkCmdBindIndexBuffer(cmd, static_cast<const VulkanBuffer&>(buffer).handle(), offset, VK_INDEX_TYPE_UINT32);
@@ -936,6 +942,32 @@ public:
         return result;
     }
 
+    void update_texture(const Texture& texture, std::span<const std::byte> data) override {
+        const std::lock_guard lock(mutex_);
+        const TextureDesc& desc = texture.desc();
+        const std::size_t size = format_image_size(desc.format, desc.width, desc.height);
+        if (desc.cube || desc.mip_levels != 1 || data.size() < size) {
+            throw std::invalid_argument("bad texture update");
+        }
+        const VkImage image = static_cast<const VulkanTexture&>(texture).image();
+        Staging staging = create_staging(size);
+        std::memcpy(staging.mapped, data.data(), size);
+        const bool done = submit_upload([&](VkCommandBuffer cmd) {
+            image_barrier(cmd, image, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_UNDEFINED,
+                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                          VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            VkBufferImageCopy region{};
+            region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            region.imageExtent = {desc.width, desc.height, 1};
+            vkCmdCopyBufferToImage(cmd, staging.buffer, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+            image_barrier(cmd, image, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,
+                          VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                          VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        });
+        release_staging(staging, done);
+    }
+
     std::unique_ptr<Sampler> create_sampler(const SamplerDesc& desc) override {
         const std::lock_guard lock(mutex_);
         VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -1113,14 +1145,15 @@ public:
         const VkSpecializationInfo specialization{2, entries, sizeof(constants), constants};
         stages[1].pSpecializationInfo = &specialization;
 
-        const VkVertexInputBindingDescription vertex_binding{0, desc.vertex_stride, VK_VERTEX_INPUT_RATE_VERTEX};
+        const VkVertexInputBindingDescription vertex_bindings[] = {
+            {0, desc.vertex_stride, VK_VERTEX_INPUT_RATE_VERTEX}, {1, desc.second_stride, VK_VERTEX_INPUT_RATE_VERTEX}};
         std::vector<VkVertexInputAttributeDescription> attributes;
         for (const auto& a : desc.attributes) {
-            attributes.push_back({a.location, 0, to_vk(a.format), a.offset});
+            attributes.push_back({a.location, a.second ? 1u : 0u, to_vk(a.format), a.offset});
         }
         VkPipelineVertexInputStateCreateInfo vertex_input{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-        vertex_input.vertexBindingDescriptionCount = 1;
-        vertex_input.pVertexBindingDescriptions = &vertex_binding;
+        vertex_input.vertexBindingDescriptionCount = desc.second_stride ? 2 : 1;
+        vertex_input.pVertexBindingDescriptions = vertex_bindings;
         vertex_input.vertexAttributeDescriptionCount = static_cast<std::uint32_t>(attributes.size());
         vertex_input.pVertexAttributeDescriptions = attributes.data();
 

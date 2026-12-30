@@ -64,7 +64,7 @@ static const uint kLodNext = 1u << 23;
 [[vk::binding(0, 1)]] StructuredBuffer<float4> material_params;
 static const uint kEye = 2;
 static const uint kDynamicLights = 3;
-static const uint kWindNow = 19;    // The wind (wind.hlsli).
+static const uint kWindNow = 19;    // The wind (wind.hlsli); w: how much of the contact shade is laid on.
 static const uint kLampRows = 20;   // OpenBL's lamp shadows: the casting lamps, nine rows each.
 static const uint kFires = 56;
 static const uint kParamsStart = 88;
@@ -77,6 +77,17 @@ static float2 g_lamp_keep = float2(1.0, 1.0);
 static float3 g_cube_keep = float3(1.0, 1.0, 1.0);
 // And of each dynamic light, a flash's own depth map (flash_keeps).
 static float4 g_flash_keep = float4(1.0, 1.0, 1.0, 1.0);
+
+// OpenBL's contact shade (docs/RENDERING.md#contact-shade): the share of the
+// light from all round that reaches the vertex or the pixel, and of the
+// lamps', past what is close by.
+static float g_open = 1.0;
+static float g_open_lamps = 1.0;
+void opened(float open) {
+    const float shade = material_params[kWindNow].w;
+    g_open = contact_shade(open, shade);
+    g_open_lamps = lerp(1.0, smoothstep(0.0, 0.6, open), saturate(shade));
+}
 
 float4 material_param(uint k) {
     return material_params[kParamsStart + (pc.params_index & 0xFFFF) * 8 + k];
@@ -111,6 +122,7 @@ struct VSInput {
     [[vk::location(1)]] float2 uv : TEXCOORD0;
     [[vk::location(2)]] float3 normal : NORMAL;
     [[vk::location(3)]] float4 tangent : TANGENT; // Texture u axis; w: binormal = cross(normal, tangent) * w.
+    [[vk::location(4)]] float4 open : COLOR0;     // How open it is (render/openness.hpp).
 };
 
 struct VSOutput {
@@ -125,6 +137,7 @@ struct VSOutput {
     [[vk::location(7)]] float4 model_tangent : TANGENT;
     [[vk::location(8)]] float3 model_position : TEXCOORD5; // For bump-mapped materials.
     [[vk::location(9)]] float2 detail_uv : TEXCOORD6;
+    [[vk::location(10)]] float open : TEXCOORD7;
 };
 
 float cube_half(uint i) {
@@ -158,13 +171,13 @@ float3x4 model_to_world() {
 // The ambient cube and the local lights at a model-space point, unit normal;
 // `eased`: within_range's.
 float3 model_light(float3 position, float3 n, bool eased) {
-    float3 light = cube_light(n);
+    float3 light = cube_light(n) * g_open;
     if (pc.flags & kLights) {
         const uint b = instance_block();
         light += local_light(material_params[b], material_params[b + 1], material_params[b + 2], material_params[b + 3],
-                             position, n, eased) * g_lamp_keep.x;
+                             position, n, eased) * min(g_lamp_keep.x, g_open_lamps);
         light += local_light(material_params[b + 4], material_params[b + 5], material_params[b + 6],
-                             material_params[b + 7], position, n, eased) * g_lamp_keep.y;
+                             material_params[b + 7], position, n, eased) * min(g_lamp_keep.y, g_open_lamps);
         // Dynamic lights, in the world.
         const float3x4 m = model_to_world();
         const float3 world = mul(m, float4(position, 1.0));
@@ -225,6 +238,8 @@ VSOutput vs_main(VSInput input) {
     output.uv = float2(dot(tu.xyz, float3(input.uv, 1.0)), dot(tv.xyz, float3(input.uv, 1.0)));
     output.detail_uv = input.uv * material_param(7).y;
     output.uv2 = float2(dot(material_param(4).xyz, float3(input.uv, 1.0)), dot(material_param(5).xyz, float3(input.uv, 1.0)));
+    output.open = input.open.r;
+    opened(input.open.r);
     output.light = model_light(input.position, normalize(input.normal), false);
     return output;
 }
@@ -359,6 +374,7 @@ float4 ps_colour(VSOutput input) {
         bumped = bumped_normal(bump.xyz * 2.0 - 1.0, input.model_normal, input.model_tangent);
     }
     if (pc.flags & (kBump | kPixelLight)) {
+        opened(input.open);
         // The lamps' shadows on it (a cut-out, which is in the lamps' maps
         // as a pattern, takes none, as the world's cut-outs take none).
         if ((pc.flags & kLights) && !(pc.flags & (kAlphaTest | kUnlit))) {

@@ -76,6 +76,7 @@ add_executable(openbl_tests
     ${PROJECT_SOURCE_DIR}/src/render/lamp_streaks.cpp
     ${PROJECT_SOURCE_DIR}/src/render/light_styles.cpp
     ${PROJECT_SOURCE_DIR}/src/render/prop_lighting.cpp
+    ${PROJECT_SOURCE_DIR}/src/render/openness.cpp
     ${PROJECT_SOURCE_DIR}/src/render/surface_grain.cpp
     ${PROJECT_SOURCE_DIR}/src/render/water_sight.cpp
     test_rain_cover.cpp
@@ -89,6 +90,7 @@ add_executable(openbl_tests
     test_lamp_shadows.cpp
     test_light_walls.cpp
     test_thin_things.cpp
+    test_openness.cpp
     test_surface_grain.cpp
     test_room_box.cpp
     test_flash_shadow.cpp

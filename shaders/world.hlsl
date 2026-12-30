@@ -113,6 +113,7 @@ static const uint kDynamicLights = 19;
 static const uint kLampShadows = 35;
 static const uint kFires = 71;
 static const uint kGlass = 103; // OpenBL's realistic glass: glass.hlsl.
+static const uint kContactShade = 107; // OpenBL's, in w: how much of the contact shade is laid on.
 static const uint kParamsStart = 132;
 
 float style_value(uint style) {
@@ -708,6 +709,8 @@ float4 ps_colour(VSOutput input, uint flags) {
         }
         const bool directional = (flags & kBump) && input.bump_step > 0.0;
         float3 flat_light = float3(0, 0, 0);
+        // OpenBL's contact shade: how open the place is, in the first style's alpha.
+        float open = (input.styles.x < 64) ? 0.0 : 1.0;
         float3 direction[3] = {float3(0, 0, 0), float3(0, 0, 0), float3(0, 0, 0)};
         if (directional) {
             // The flat lightmap and each direction's, combined over the
@@ -726,7 +729,9 @@ float4 ps_colour(VSOutput input, uint flags) {
                     for (uint q = 0; q < read_count; ++q) {
                         const float2 at = uv + reads.at[q] / lightmap_size;
                         const float share = value * reads.weight[q];
-                        flat_light += lightmap.SampleGrad(texture_sampler, at, uv_dx, uv_dy).rgb * share;
+                        const float4 luxel = lightmap.SampleGrad(texture_sampler, at, uv_dx, uv_dy);
+                        flat_light += luxel.rgb * share;
+                        open += k == 0 ? luxel.a * reads.weight[q] : 0.0;
                         [unroll] for (uint b = 0; b < 3; ++b) {
                             direction[b] += lightmap.SampleGrad(texture_sampler, at + float2(input.bump_step * (b + 1), 0),
                                                                 uv_dx, uv_dy).rgb * share;
@@ -754,8 +759,9 @@ float4 ps_colour(VSOutput input, uint flags) {
                     const float2 uv = input.lightmap_uv + float2(input.style_step * k, 0);
                     const float value = style_value(style);
                     for (uint q = 0; q < read_count; ++q) {
-                        flat_light += lightmap.SampleGrad(texture_sampler, uv + reads.at[q] / lightmap_size, uv_dx, uv_dy).rgb *
-                                 (value * reads.weight[q]);
+                        const float4 luxel = lightmap.SampleGrad(texture_sampler, uv + reads.at[q] / lightmap_size, uv_dx, uv_dy);
+                        flat_light += luxel.rgb * (value * reads.weight[q]);
+                        open += k == 0 ? luxel.a * reads.weight[q] : 0.0;
                     }
                 }
             }
@@ -781,7 +787,8 @@ float4 ps_colour(VSOutput input, uint flags) {
         // flat lightmap, any directions scaled with it. (Here for both kinds
         // of face: it is long, and written twice the driver's compiling took
         // seconds more.)
-        const float3 shadowed = lamp_shadowed(input.world, face_normal, fire_moved(input.world, face_normal, flat_light));
+        const float3 shadowed = lamp_shadowed(input.world, face_normal, fire_moved(input.world, face_normal, flat_light)) *
+                                contact_shade(open, style_values[kContactShade].w);
         if (directional) {
             const float3 k = float3(flat_light.x > 0.0 ? shadowed.x / flat_light.x : 1.0,
                                     flat_light.y > 0.0 ? shadowed.y / flat_light.y : 1.0,

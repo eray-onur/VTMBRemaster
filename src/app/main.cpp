@@ -218,7 +218,7 @@ namespace {
 constexpr double kSessionStartHush = 2.0;
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--smooth-gradients on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off|solid|world] [--model-lighting on|off] [--skin on|off|blended] [--conversation-face on|off] [--face-of NAME] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--room-reflections on|off] [--surface-detail on|off|filter|grain] [--smooth-lighting on|off] [--dynamic-lights luxels|open] [--dynamic-light X Y Z RADIUS] [--flash-shadows on|off] [--muzzle-lights gun|mouth] [--thin-things on|off] [--self-shadows on|off|show] [--body-shade on|off] [--lamp-highlights on|off] [--kindred-skin on|off] [--moving-fire on|off] [--hand-maps on|off] [--prop-maps on|off] [--hidden-water skip|draw] [--self-lit-glow on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off] [--original-look on|off] [--as-played]\n"
+    "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--smooth-gradients on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off|solid|world] [--model-lighting on|off] [--skin on|off|blended] [--conversation-face on|off] [--face-of NAME] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--room-reflections on|off] [--surface-detail on|off|filter|grain] [--smooth-lighting on|off] [--dynamic-lights luxels|open] [--dynamic-light X Y Z RADIUS] [--flash-shadows on|off] [--muzzle-lights gun|mouth] [--thin-things on|off] [--self-shadows on|off|show] [--body-shade on|off] [--contact-shade on|off|SHARE] [--lamp-highlights on|off] [--kindred-skin on|off] [--moving-fire on|off] [--hand-maps on|off] [--prop-maps on|off] [--hidden-water skip|draw] [--self-lit-glow on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off] [--original-look on|off] [--as-played]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--loading-screenshot out.png[,PROGRESS]] [--screenshot out.png [--frames N | --capture-at SECONDS | --drive FILE] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
@@ -375,6 +375,7 @@ struct Options {
     // OpenBL's: the body's ambient shadow, with Ambient Occlusion
     // (docs/RENDERING.md#the-bodys-ambient-shadow); --body-shade off to compare.
     bool body_shade = true;
+    float contact_shade = 1.0f; // --contact-shade on|off|SHARE.
     // OpenBL's: the lamps' highlights on latex, leather and metal, with Model
     // Lighting (docs/RENDERING.md#lamp-highlights); --lamp-highlights off to compare.
     bool lamp_highlights = true;
@@ -497,6 +498,11 @@ Options parse_args(const std::vector<std::string>& argv) {
             o.surface_detail = part != "off";
             o.surface_filter = part != "grain";
             o.surface_grain = part != "filter";
+            continue;
+        }
+        if (a == "--contact-shade") {
+            const std::string value = next();
+            o.contact_shade = value == "off" ? 0.0f : value == "on" ? 1.0f : std::strtof(value.c_str(), nullptr);
             continue;
         }
         if (a == "--dynamic-lights") {
@@ -1555,6 +1561,7 @@ public:
         self_shadows_ = options.self_shadows;
         self_shadows_shown_ = options.self_shadows_shown;
         body_shade_ = options.body_shade;
+        contact_shade_ = options.contact_shade;
         lamp_highlights_ = options.lamp_highlights;
         kindred_skin_ = options.kindred_skin;
         moving_fire_ = options.moving_fire;
@@ -1587,7 +1594,9 @@ public:
         core::LoadProgress::enter(core::LoadProgress::Stage::Props);
         if (options.props) {
             props_ = std::make_unique<render::PropRenderer>(device, *materials_, *assets_, bsp_, options.shown,
-                                                            world_->lamp_shadow_depths());
+                                                            world_->lamp_shadow_depths(),
+                                                            (options.user_dir ? *options.user_dir : platform::user_data_dir()) /
+                                                                "cache" / "contact_shade" / (session.map() + ".bin"));
         }
         core::LoadProgress::enter(core::LoadProgress::Stage::Characters);
         if (options.characters) {
@@ -2035,6 +2044,15 @@ public:
         std::cout << "simulation: " << st.entities << " entities (" << generic << " of "
                   << st.generic_classes.size() << " classes without behaviour yet), " << st.outputs << " outputs\n";
         core::LoadProgress::enter(core::LoadProgress::Stage::Send);
+        if (props_) {
+            // OpenBL's contact shade, worked out meanwhile.
+            const auto waited = std::chrono::steady_clock::now();
+            world_->set_openness(bsp_, props_->take_openness());
+            std::cout << "contact shade: " << props_->stats().openness_seconds
+                      << (props_->stats().openness_kept ? " s, read from its file, " : " s beside the load, ")
+                      << std::chrono::duration<float>(std::chrono::steady_clock::now() - waited).count()
+                      << " s of it waited for\n";
+        }
         materials_->end_prefetch();
         if (const auto& g = materials_->grain_stats(); g.tiles > 0) {
             std::cout << "surface detail: the grain of " << g.tiles << " textures, "
@@ -5062,6 +5080,7 @@ public:
         lap("draw: shadow textures");
         settings_.smooth_lightmaps = r.smooth_lighting;
         settings_.surface_filter = r.surface_detail && surface_filter_;
+        settings_.contact_shade = r.occlusion ? contact_shade_ : 0.0f;
         settings_.surface_grain = r.surface_detail && surface_grain_;
         // With it the dynamic lights are worked out at the pixel, a soft rim to each (OpenBL's).
         settings_.dynamic_rim = r.smooth_lighting && dynamic_smooth_ ? render::kDynamicLightRim : 0.0f;
@@ -5722,6 +5741,7 @@ private:
         prop_settings.pixel_light = record_.model_lighting;
         prop_settings.shipped_bumps = prop_maps_;
         prop_settings.wind = record_.wind;
+        prop_settings.contact_shade = record_.occlusion ? contact_shade_ : 0.0f;
         // The 3D skybox: its area seen from the sky camera plus the eye / scale,
         // same orientation, with its own fog. As client.dll's
         // CViewRender::Draw3dSkyboxworld (0x1019d600) has it, its near and far
@@ -8956,6 +8976,7 @@ private:
     bool self_shadows_ = true;   // false: --self-shadows off.
     bool self_shadows_shown_ = false; // --self-shadows show.
     bool body_shade_ = true;     // false: --body-shade off.
+    float contact_shade_ = 1.0f; // 0: --contact-shade off.
     bool kindred_skin_ = true;    // false: --kindred-skin off.
     bool moving_fire_ = true;     // false: --moving-fire off.
     bool hand_maps_ = true;       // false: --hand-maps off.

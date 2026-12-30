@@ -19,6 +19,7 @@
 #include "openbl/render/asset_source.hpp"
 #include "openbl/render/material_system.hpp"
 #include "openbl/render/model_lod.hpp"
+#include "openbl/render/openness.hpp"
 #include "openbl/render/prop_lighting.hpp"
 #include "openbl/render/shadow_receiver.hpp"
 #include "openbl/render/translucent.hpp"
@@ -27,6 +28,7 @@
 
 #include <array>
 #include <deque>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <span>
@@ -41,6 +43,8 @@ class PropLighting;
 class LampShadows;
 
 struct PropStats {
+    float openness_seconds = 0.0f; // The contact shade's work (take_openness),
+    bool openness_kept = false;    // or it was read from its file.
     std::size_t instances = 0;
     std::size_t models = 0;
     std::size_t missing_models = 0;
@@ -99,6 +103,8 @@ struct PropDrawSettings {
     const LampRows* lamp_shadows = nullptr;
     // OpenBL's: the fires' lights that waver now (render/fire_lights.hpp); null: none.
     const FireRows* fires = nullptr;
+    // OpenBL's contact shade (render/openness.hpp): how much of it is laid on, 0 to 1.
+    float contact_shade = 0.0f;
 };
 
 class PropRenderer {
@@ -107,9 +113,13 @@ public:
     // `lamp_maps`: the casting lamps' depth maps as the shader reads them
     // (WorldRenderer::lamp_shadow_depths), which every material's bind group
     // holds; null ones: none to read.
+    // `openness_file`: where the contact shade found for the map is kept
+    // from one visit to the next (render/openness.hpp); empty: nowhere; none:
+    // it is not worked out, and all is open.
     PropRenderer(rhi::Device& device, MaterialSystem& materials, const AssetSource& assets,
                  const formats::BspFile& bsp, const std::vector<std::string>& shown = {},
-                 const std::array<const rhi::Texture*, kLampMaps>& lamp_maps = {});
+                 const std::array<const rhi::Texture*, kLampMaps>& lamp_maps = {},
+                 const std::optional<std::filesystem::path>& openness_file = {});
     ~PropRenderer();
 
     // The static props' distance fade for this frame. The original computes
@@ -203,6 +213,13 @@ public:
     bool set_entity_model(std::int32_t entity, const std::string& path);
 
     const PropStats& stats() const { return stats_; }
+
+    // OpenBL's contact shade (render/openness.hpp), worked out beside the
+    // rest of the map's load from the constructor on: waits for it, gives
+    // the props theirs, and returns what the static props hide of the light
+    // on the map's own faces (for WorldRenderer::set_openness). Once, before
+    // the first frame.
+    std::vector<std::vector<std::uint8_t>> take_openness();
     // How many props have one of the casting lamps among their local lights
     // (render/lamp_receiver.hpp), for a capture's report.
     std::size_t lit_by_lamps(const LampRows& lamps) const;
@@ -265,6 +282,10 @@ private:
         std::array<float, 3> half_extent{};   // Bounding box half sizes, model space.
         std::vector<formats::Vec3> positions; // LOD 0 triangles, for projecting decals.
         std::vector<std::uint32_t> triangle_indices;
+        std::vector<formats::Vec3> normals;   // Of the same vertices.
+        // OpenBL's contact shade: a texel of openness a vertex, by the model
+        // itself alone (or all open), for a prop with none of its own place.
+        std::unique_ptr<rhi::Buffer> open;
         std::vector<float> lod_switch; // The VTX's switch points, LOD 0's first.
         // Skinned in the shader (kSkinnedPose): each bone's box around the
         // vertices it carries, as stored (lo, hi; empty where it has none).
@@ -274,6 +295,12 @@ private:
     struct Decal {
         std::unique_ptr<rhi::Buffer> vertices;
         std::unique_ptr<rhi::Buffer> indices;
+        std::unique_ptr<rhi::Buffer> open; // Each vertex's openness (Model::open).
+        struct On { // Where a vertex lies on the model.
+            std::array<std::uint32_t, 3> vertex{};
+            std::array<float, 3> share{};
+        };
+        std::vector<On> on;
         std::uint32_t index_count = 0;
         const RenderMaterial* material = nullptr;
         std::unique_ptr<rhi::BindGroup> bind_group;
@@ -307,6 +334,8 @@ private:
         std::int32_t entity = -1;          // Its map entity (prop_* entities); -1: a static prop.
         std::int32_t static_prop = -1;     // Which of the map's static props it is; -1: none.
         bool hidden = false;
+        // Its vertices' openness where it stands (placed_open_), from this one on; -1: the model's own.
+        std::int64_t open_at = -1;
         std::vector<Decal> decals;
         bool skybox = false;               // In the 3D skybox's area.
         WindBend wind;                     // How the wind moves it (outdoors only; OpenBL's).
@@ -341,6 +370,11 @@ private:
                       const std::optional<formats::Vec3>& lighting_origin, const formats::BspStaticProp* static_prop,
                       const std::string& pose, bool light = true);
     void place_decals(const formats::BspFile& bsp);
+    // OpenBL's contact shade: starts working out every instance's openness.
+    void find_openness(const std::filesystem::path& file);
+    std::unique_ptr<rhi::Buffer> decal_open(const Instance& inst, const Decal& decal) const;
+    std::unique_ptr<rhi::Buffer> open_buffer(std::span<const std::uint8_t> open) const;
+    void bind_open(rhi::CommandList& cmd, const Instance& inst) const;
     // Lights `inst` where its transform puts it now: at its model's centre
     // (or `lighting_origin`), else, embedded in the world, from outside each
     // side of its box.
@@ -374,6 +408,7 @@ private:
     struct Bound {
         const rhi::Pipeline* pipeline = nullptr;
         const Model* model = nullptr;
+        const void* open = nullptr; // The instance whose openness is bound.
     };
     // Draws one instance's opaque or translucent part (a fading instance's
     // translucent part is all of it); `data`: shader data to bind, or null to place shader_data_.
@@ -421,6 +456,14 @@ private:
     void prepare_models(const std::vector<std::pair<std::string, std::string>>& models);
     std::unordered_map<std::string, std::unique_ptr<Geometry>> prepared_;
     std::unordered_map<std::string, std::uint32_t> pose_steps_;      // By "path|sequence".
+    // OpenBL's contact shade: each model's own openness by its path (its
+    // poses take it too), and that of the static props where they stand,
+    // one after another.
+    std::unordered_map<std::string, std::vector<std::uint8_t>> own_open_;
+    std::vector<std::uint8_t> placed_open_;
+    std::unique_ptr<rhi::Buffer> placed_open_buffer_;
+    struct Openness;
+    std::unique_ptr<Openness> openness_; // While it is worked out (take_openness).
     std::unordered_map<std::int32_t, std::vector<std::size_t>> entity_instances_; // Built when first asked.
     std::vector<Instance> instances_;
     // draw_shadow_casters: whether a static prop is a lamp's own, by the prop and the lamp's place.

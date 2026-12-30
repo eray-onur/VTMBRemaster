@@ -2237,7 +2237,7 @@ void WorldRenderer::build_lightmap_atlas(const BspFile& bsp, std::vector<std::ar
     black_luxel_ = {6.0f, 2.0f};
 
     // Each face's blocks and their rings, every face writing only its own rect.
-    const auto rings = formats::lightmap_ring_sources(bsp);
+    auto rings = formats::lightmap_ring_sources(bsp);
     core::JobPool::shared().parallel_for(rects.size(), [&](std::size_t i) {
         const BspFace& face = bsp.faces[rects[i].face];
         offsets[rects[i].face] = {static_cast<float>(placed[i][0] + 1), static_cast<float>(placed[i][1] + 1)};
@@ -2278,6 +2278,57 @@ void WorldRenderer::build_lightmap_atlas(const BspFile& bsp, std::vector<std::ar
     });
     const std::span<const std::byte> mip = std::as_bytes(std::span(pixels));
     lightmap_ = device_.create_texture({width, height, 1, rhi::Format::RGBA16_Float}, std::span(&mip, 1));
+    lightmap_pixels_ = std::move(pixels);
+    lightmap_rings_ = std::move(rings);
+}
+
+void WorldRenderer::set_openness(const BspFile& bsp, const std::vector<std::vector<std::uint8_t>>& open) {
+    if (open.size() != bsp.faces.size() || lightmap_pixels_.empty()) {
+        return;
+    }
+    // In the lightmap's alpha, of each face's first block and its ring.
+    const std::vector<std::array<float, 2>>& offsets = dynamic_->lightmap_offsets;
+    const std::size_t width = stats_.lightmap_width;
+    const auto at = [&](std::size_t f, float s, float t) { // Between luxels too.
+        if (f >= open.size() || open[f].empty()) {
+            return 1.0f;
+        }
+        const int w = bsp.faces[f].lightmap_size[0] + 1, h = bsp.faces[f].lightmap_size[1] + 1;
+        const int x = std::clamp(static_cast<int>(s), 0, w - 1), y = std::clamp(static_cast<int>(t), 0, h - 1);
+        const float fx = std::clamp(s - static_cast<float>(x), 0.0f, 1.0f), fy = std::clamp(t - static_cast<float>(y), 0.0f, 1.0f);
+        const auto luxel = [&](int i, int j) {
+            return static_cast<float>(open[f][static_cast<std::size_t>(std::min(j, h - 1) * w + std::min(i, w - 1))]) / 255.0f;
+        };
+        return (luxel(x, y) * (1 - fx) + luxel(x + 1, y) * fx) * (1 - fy) +
+               (luxel(x, y + 1) * (1 - fx) + luxel(x + 1, y + 1) * fx) * fy;
+    };
+    std::vector<std::uint8_t> changed(offsets.size());
+    core::JobPool::shared().parallel_for(offsets.size(), [&](std::size_t f) {
+        const auto& rings = lightmap_rings_[f];
+        if (offsets[f][0] < 0.0f ||
+            (open[f].empty() && std::none_of(rings.begin(), rings.end(), [&](const auto& r) { return !open[r.face].empty(); }))) {
+            return;
+        }
+        changed[f] = 1;
+        const int w = bsp.faces[f].lightmap_size[0] + 1, h = bsp.faces[f].lightmap_size[1] + 1;
+        const auto x0 = static_cast<std::ptrdiff_t>(offsets[f][0]), y0 = static_cast<std::ptrdiff_t>(offsets[f][1]);
+        const auto put = [&](int x, int y, float value) {
+            lightmap_pixels_[static_cast<std::size_t>((y0 + y) * static_cast<std::ptrdiff_t>(width) + x0 + x) * 4 + 3] = to_half(value);
+        };
+        for (int y = -1; y <= h; ++y) {
+            for (int x = -1; x <= w; ++x) {
+                put(x, y, at(f, static_cast<float>(std::clamp(x, 0, w - 1)), static_cast<float>(std::clamp(y, 0, h - 1))));
+            }
+        }
+        for (const auto& r : rings) {
+            put(r.x, r.y, at(r.face, r.s, r.t));
+        }
+    });
+    if (std::find(changed.begin(), changed.end(), std::uint8_t{1}) != changed.end()) {
+        device_.update_texture(*lightmap_, std::as_bytes(std::span(lightmap_pixels_)));
+    }
+    lightmap_pixels_ = {};
+    lightmap_rings_ = {};
 }
 
 const rhi::Pipeline& WorldRenderer::pipeline_for(const RenderMaterial& m) const {
@@ -2339,6 +2390,7 @@ std::size_t WorldRenderer::build_shader_data(const WorldDrawSettings& settings) 
         std::copy(settings.fires->begin(), settings.fires->end(),
                   shader_data_.begin() + kStyleFloats + kFogFloats + kEyeFloats + kLightFloats + kLampFloats);
     }
+    shader_data_[kHeadFloats - kGlassFloats + 19] = settings.contact_shade; // OpenBL's.
     if (settings.glass) {
         float* g = shader_data_.data() + kHeadFloats - kGlassFloats;
         const auto& vp = pass_.view_projection; // (Glass is drawn in the translucent pass alone.)
