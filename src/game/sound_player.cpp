@@ -206,6 +206,8 @@ void SoundPlayer::stop_all() {
     }
     playing_.clear();
     stop_storm();
+    music_.stop();
+    music_tracks_ = {};
     world_ = nullptr;
 }
 
@@ -362,6 +364,73 @@ std::optional<float> SoundPlayer::track_loudness(const std::string& path) {
         return std::nullopt;
     }
     return *it->second.get() + (in ? 20.0f * std::log10(in->gain) : 0.0f);
+}
+
+float SoundPlayer::fight_balance(const std::string& calm, float calm_volume, const std::string& path, float volume) {
+    const auto from = track_loudness(calm), own = track_loudness(path);
+    return from && own ? std::pow(10.0f, fight_track_cut(*from, calm_volume, *own, volume) / 20.0f) : 1.0f;
+}
+
+void SoundPlayer::update_music(const sim::World& world, const Listener& listener, float dt) {
+    using Schemes = sim::SoundSchemes;
+    if (!music_on_beat_) {
+        if (music_.voices() || !music_tracks_[0].file.empty()) {
+            music_.stop();
+            music_tracks_ = {};
+        }
+        return;
+    }
+    const Schemes& schemes = world.sound_schemes();
+    const auto& tracks = schemes.tracks();
+    const Schemes::Track& calm = tracks[Schemes::kMusic];
+    const auto seconds = [](const Schemes::Track& t) { return t.rate > 0.0f ? t.full / t.rate : 2.0f; };
+    for (std::size_t i = 0; i < music_tracks_.size(); ++i) {
+        const Schemes::Track& from = tracks[Schemes::kMusic + i];
+        Music::Track& t = music_tracks_[i];
+        if (from.file.empty()) {
+            t = {};
+            continue;
+        }
+        const sim::StandIn* in = restored_sounds_ ? stand_in(from.file) : nullptr;
+        std::string file = in ? std::string(in->file) : formats::normalize_game_path(from.file);
+        if (file != t.file) {
+            t = {};
+            t.file = std::move(file);
+        }
+        if (!t.clip) {
+            bool pending = false;
+            t.clip = clip(t.file, pending);
+            if (!t.clip && !pending) {
+                t = {}; // Lost, or not to be read: silence.
+                continue;
+            }
+        }
+        t.level = from.full * (in ? in->gain : 1.0f);
+        if (balanced_music_ && i != Music::kCalm && !calm.file.empty() && calm.file != from.file) {
+            t.level *= fight_balance(calm.file, calm.full, from.file, from.full);
+        }
+        t.seconds = seconds(from);
+        t.dry = from.dry;
+        t.no_pause = from.no_pause;
+    }
+    float fade_out = 2.0f;
+    for (const Schemes::Track& t : schemes.fading()) {
+        if (t.music) {
+            fade_out = seconds(t);
+        }
+    }
+    const Schemes::Mood mood = schemes.mood();
+    // Heard on the player, as the world's own.
+    sim::Sound on_player;
+    on_player.source = world.player() ? world.player()->id() : sim::kNoEntity;
+    music_.update(music_tracks_,
+                  mood == Schemes::Mood::Combat  ? Music::kCombat
+                  : mood == Schemes::Mood::Alert ? Music::kAlert
+                                                 : Music::kCalm,
+                  fade_out, dt, [&, mix = mixer_.room_mix()](bool dry, std::optional<audio::RoomRange>& latched) {
+                      on_player.dry = dry;
+                      return room_share(world, on_player, listener, latched, mix);
+                  });
 }
 
 formats::AudioClip SoundPlayer::evened(formats::AudioClip clip, const std::string& path) {
@@ -545,6 +614,7 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
         }
     }
     update_storm(*world, listener, dt);
+    update_music(*world, listener, dt);
     const auto& sounds = world->sounds();
     const audio::Mixer::RoomMix room_mix = mixer_.room_mix();
     for (auto it = playing_.begin(); it != playing_.end();) {
@@ -577,6 +647,14 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
         }
     }
     for (const auto& [id, sound] : sounds) {
+        if (sound.music && music_on_beat_) {
+            // Heard from music_; what was playing before the option was on stops.
+            if (const auto it = playing_.find(id); it != playing_.end()) {
+                mixer_.stop(it->second.handle);
+                playing_.erase(it);
+            }
+            continue;
+        }
         const auto [entry, fresh] = playing_.try_emplace(id);
         Playing& p = entry->second;
         if (fresh && restored_sounds_) {
@@ -604,14 +682,10 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
         p.muffle += (p.muffle_target - p.muffle) * std::min(dt / 0.25f, 1.0f);
         // A fight's track against the calm one (OpenBL's): from its start, or
         // over about half a second where that was not known yet.
-        float balance = 1.0f;
-        if (balanced_music_ && sound.partner) {
-            const auto calm = track_loudness(sound.partner->path), own = track_loudness(sound.path);
-            if (calm && own) {
-                balance = std::pow(
-                    10.0f, fight_track_cut(*calm, sound.partner->volume, *own, sound.partner->own_volume) / 20.0f);
-            }
-        }
+        const float balance = balanced_music_ && sound.partner
+                                  ? fight_balance(sound.partner->path, sound.partner->volume, sound.path,
+                                                  sound.partner->own_volume)
+                                  : 1.0f;
         p.balance += (balance - p.balance) * (p.handle ? std::min(dt / 0.5f, 1.0f) : 1.0f);
         gains.left *= p.obscured * p.balance;
         gains.right *= p.obscured * p.balance;

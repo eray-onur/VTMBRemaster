@@ -151,6 +151,7 @@ add_executable(openbl_tests
     test_wall_cover.cpp
     test_melee_aim.cpp
     test_melee_weight.cpp
+    test_music.cpp
     test_stealth_kill.cpp
     test_terminal.cpp
     test_stacking.cpp

@@ -17949,6 +17949,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 world_sounds->set_storm_sounds(settings.storm_sounds);
                 world_sounds->set_balanced_music(settings.balanced_mix);
                 world_sounds->set_restored_sounds(settings.restored_sounds);
+                world_sounds->set_music_on_beat(settings.music_on_beat);
             }
             if (dialogue_box) {
                 dialogue_box->show_npc_line = options.dialogue_npc_lines || settings.subtitles;

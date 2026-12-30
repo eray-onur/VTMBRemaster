@@ -1,4 +1,4 @@
-# Sound and music plan (2026-12-30; A1 and A2 built)
+# Sound and music plan (2026-12-30; A1 to A3 built)
 
 What could make the game sound better than it does today ([AUDIO.md](AUDIO.md)) without making it sound like another game. All of it OpenBL's own.
 
@@ -29,7 +29,7 @@ Sizes: S a few hours' round, M a round of its own, L several.
 
 **A2. The lost music and backgrounds (S). Built: [Restored Sounds](AUDIO.md#restored-sounds).** Three of the lost backgrounds turned out to be shipped under other names. Each missing file of point 6 gets the nearest one that did ship: *Santa Monica Theme 2* at the pier and the beach hub, the deeper `creepy_ambience.wav` in the Giovanni crypt, and so on, by a short list. A mod or patch that brings the file or its own scheme comes first. *Risk:* taste, place by place: somebody may like the pier with only the surf.
 
-**A3. Music that moves with the fight (M).** The combat track starts on the calm track's next beat where it has one, at once where it has none. It lasts while someone still hunts the player, and leaves at the end of a bar. The calm track takes up where it was, not from its first bar. Loops without the padding. *Risk:* waiting for a bar delays the warning; never more than about half a second. The scripts' outputs (`OnCombatMusicStart` and the rest) must fire when they do now.
+**A3. Music that moves with the fight (M). Built: [Music on the Beat](AUDIO.md#music-on-the-beat).** The combat track starts on the calm track's next beat where it has one, at once where it has none. It lasts while someone still hunts the player, and leaves at the end of a bar. The calm track takes up where it was, not from its first bar. Loops without the padding. *Risk:* waiting for a bar delays the warning; never more than about half a second. The scripts' outputs (`OnCombatMusicStart` and the rest) must fire when they do now.
 
 **A4. Rooms that are never quite silent (M).** For the maps of point 7, small sounds from the game's own library, chosen by the place: old wood and pipes in Grout's mansion, stone and draughts in the crypts, far lifts and ventilation in the towers. Rare, faint, never the same twice in pitch, level and place, and rarer the longer the player stands still. Dead Space's *creepy ambi patch* is the model. *Risk:* too much of it turns to a haunted-house ride; and a sound that seems to be an enemy misleads someone sneaking, so no footsteps, voices or doors.
 

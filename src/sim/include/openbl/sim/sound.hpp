@@ -54,6 +54,9 @@ struct Sound {
         bool operator==(const Partner&) const = default;
     };
     std::optional<Partner> partner;
+    // A scheme's music (not its ambient track), which OpenBL's Music on the
+    // Beat plays itself (game::Music).
+    bool music = false;
     double start = 0;      // The world's clock when it started.
     std::optional<double> end; // When a sound played once is over (from its file's length).
 };
@@ -206,6 +209,7 @@ public:
         float full = 0;   // The scheme's volume for it.
         float rate = 0;   // Volume per second, `full` over the fade time.
         bool dry = false, no_pause = false;
+        bool music = false; // Any slot but the ambient one's.
         SoundId sound = 0;
     };
 

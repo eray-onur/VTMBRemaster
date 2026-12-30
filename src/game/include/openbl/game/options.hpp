@@ -58,6 +58,9 @@ struct Settings {
     // OpenBL's: music and backgrounds the maps name and the game never
     // shipped (sim::sound_stand_in; saved as snd_restored_sounds).
     bool restored_sounds = true;
+    // OpenBL's: the music changes on the beat and is taken up where it was
+    // (game::Music; saved as snd_music_on_beat).
+    bool music_on_beat = true;
     // Video.
     int resolution = 0; // Into the menu's list of screen sizes (not saved: screen_width and screen_height are).
     bool bump_mapping = true;

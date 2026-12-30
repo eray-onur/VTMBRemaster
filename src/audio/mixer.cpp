@@ -100,6 +100,21 @@ Mixer::~Mixer() {
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
 }
 
+namespace {
+
+// The part of a clip a voice goes round, in its frames: the voice's own, the
+// one the clip marks, else all of it.
+std::pair<double, double> loop_of(const formats::AudioClip& clip, const Mixer::Voice& voice) {
+    const auto length = static_cast<double>(clip.frames());
+    if (voice.span) {
+        const double first = std::clamp(std::round(voice.span->first * clip.sample_rate), 0.0, length);
+        return {first, std::clamp(std::round(voice.span->second * clip.sample_rate), first, length)};
+    }
+    return clip.loop ? std::pair<double, double>(clip.loop->first, clip.loop->second) : std::pair(0.0, length);
+}
+
+} // namespace
+
 void Mixer::callback(void* self, SDL_AudioStream* stream, int additional, int) {
     if (additional <= 0) {
         return;
@@ -185,11 +200,17 @@ void Mixer::mix(float* out, float* rear, int frames, bool rear_cue, bool ears) {
             // The dry sounds straight out; the rest through the DSP.
             float* const into = s.voice.dry ? out : wet_.data();
             float* const into_rear = !quad ? nullptr : s.voice.dry ? rear : wet_rear_.data();
+            // Its moment is not yet, or within this buffer.
+            if (s.wait >= frames) {
+                s.wait -= frames;
+                continue;
+            }
+            const int begin = static_cast<int>(s.wait);
+            s.wait = 0;
             const formats::AudioClip& clip = *s.clip;
             const std::size_t length = clip.frames();
-            const bool loops = s.voice.loop || clip.loop.has_value();
-            const double loop_start = clip.loop ? clip.loop->first : 0.0;
-            const double loop_end = clip.loop ? clip.loop->second : static_cast<double>(length);
+            const bool loops = s.voice.loop || s.voice.span || clip.loop.has_value();
+            const auto [loop_start, loop_end] = loop_of(clip, s.voice);
             const double step = static_cast<double>(s.voice.pitch) * clip.sample_rate / kRate;
             if (!s.started) {
                 s.left = s.voice.left;
@@ -283,7 +304,7 @@ void Mixer::mix(float* out, float* rear, int frames, bool rear_cue, bool ears) {
             // Steps up to 1 (the clip at or below the mix's rate) take the
             // table of weights; faster ones have theirs made each frame.
             const bool phased = step <= 1.0;
-            for (int f = 0; f < frames; ++f) {
+            for (int f = begin; f < frames; ++f) {
                 if (s.frame >= (loops ? loop_end : static_cast<double>(length))) {
                     if (!loops || loop_end <= loop_start) {
                         s.finished = true;
@@ -575,6 +596,10 @@ void Mixer::set_spatial(int channel, float value) {
 }
 
 Mixer::Sound Mixer::play(std::shared_ptr<const formats::AudioClip> clip, const Voice& voice) {
+    return play_on(std::move(clip), voice, {});
+}
+
+Mixer::Sound Mixer::play_on(std::shared_ptr<const formats::AudioClip> clip, const Voice& voice, const Cue& cue) {
     if ((!stream_ && !silent_device_) || !clip || clip->samples.empty() || clip->channels == 0 || clip->channels > 2 ||
         clip->sample_rate == 0) {
         return 0;
@@ -584,6 +609,19 @@ Mixer::Sound Mixer::play(std::shared_ptr<const formats::AudioClip> clip, const V
     Playing& p = sounds_[sound];
     p.clip = std::move(clip);
     p.voice = voice;
+    p.frame = std::clamp(voice.start * p.clip->sample_rate, 0.0, static_cast<double>(p.clip->frames() - 1));
+    const auto on = cue.on && cue.period > 0.0 ? sounds_.find(cue.on) : sounds_.end();
+    if (on != sounds_.end() && !on->second.finished && on->second.voice.pitch > 0.0f) {
+        const Playing& o = on->second;
+        const double rate = o.clip->sample_rate;
+        const double now = o.frame / rate, end = loop_of(*o.clip, o.voice).second / rate;
+        // The first of its beats that leaves room for the lead, or its end.
+        double next = cue.first + std::ceil((now + cue.lead - cue.first) / cue.period - 1e-6) * cue.period;
+        if (next > end && now + cue.lead <= end) {
+            next = end;
+        }
+        p.wait = o.wait + std::max<std::int64_t>(0, std::llround((next - cue.lead - now) / o.voice.pitch * kRate));
+    }
     return sound;
 }
 
@@ -597,6 +635,12 @@ bool Mixer::playing(Sound sound) const {
     std::lock_guard lock(mutex_);
     const auto it = sounds_.find(sound);
     return it != sounds_.end() && !it->second.finished;
+}
+
+bool Mixer::waiting(Sound sound) const {
+    std::lock_guard lock(mutex_);
+    const auto it = sounds_.find(sound);
+    return it != sounds_.end() && it->second.wait > 0;
 }
 
 float Mixer::position(Sound sound) const {

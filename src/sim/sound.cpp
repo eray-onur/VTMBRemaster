@@ -909,6 +909,7 @@ void SoundSchemes::set_track(World&, Slot slot, const std::optional<formats::Sch
     t.rate = track->volume / seconds;
     t.dry = track->dry;
     t.no_pause = track->no_pause;
+    t.music = slot != kAmbient;
 }
 
 void SoundSchemes::fade_out(Slot slot, float seconds) {
@@ -946,6 +947,7 @@ bool SoundSchemes::step(World& world, Track& t, float dt) {
         s.loop = true;
         s.dry = t.dry;
         s.no_pause = t.no_pause;
+        s.music = t.music;
         t.sound = world.start_sound(std::move(s));
     }
     return true;

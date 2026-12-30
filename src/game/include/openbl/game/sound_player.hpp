@@ -6,6 +6,7 @@
 
 #include "openbl/audio/mixer.hpp"
 #include "openbl/audio/spatial.hpp"
+#include "openbl/game/music.hpp"
 #include "openbl/game/room_probe.hpp"
 #include "openbl/game/storm_sounds.hpp"
 #include "openbl/game/voice_levels.hpp"
@@ -151,6 +152,10 @@ public:
     void set_balanced_music(bool on) { balanced_music_ = on; }
     // Lost files heard as sim::sound_stand_in has them (Restored Sounds).
     void set_restored_sounds(bool on);
+    // The schemes' music played by game::Music, its changes on the beat
+    // (Music on the Beat; docs/AUDIO.md#music-on-the-beat).
+    void set_music_on_beat(bool on) { music_on_beat_ = on; }
+    const Music& music() const { return music_; }
     // The storm as last heard.
     const StormSounds::State& storm() const { return storm_state_; }
     // A character's line at `path` as Even Voice Levels has it (as it is,
@@ -176,6 +181,12 @@ private:
     // How loud a track is (LUFS), its stand-in's gain with it; nullopt until
     // it has been measured, off this thread, or if it cannot be.
     std::optional<float> track_loudness(const std::string& path);
+
+    // A fight's track against the calm one (Balanced Mix): its gain, 1 until
+    // both have been measured.
+    float fight_balance(const std::string& calm, float calm_volume, const std::string& path, float volume);
+    // The schemes' music, a step of `dt` on.
+    void update_music(const sim::World& world, const Listener& listener, float dt);
 
     // The storm's sounds, a step of `dt` on.
     void update_storm(const sim::World& world, const Listener& listener, float dt);
@@ -211,6 +222,9 @@ private:
     std::map<std::pair<std::string, std::pair<float, float>>, Clip> parts_;
     std::map<std::string, std::shared_future<std::optional<float>>> loudness_; // The tracks', by path.
     bool balanced_music_ = false;
+    bool music_on_beat_ = false;
+    Music music_{mixer_};
+    std::array<Music::Track, 3> music_tracks_; // Their clips are kept while the scheme lasts.
     bool restored_sounds_ = false;
     bool storm_sounds_ = false;
     StormSounds storm_;
