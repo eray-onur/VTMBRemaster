@@ -61,6 +61,9 @@ struct Settings {
     // OpenBL's: the music changes on the beat and is taken up where it was
     // (game::Music; saved as snd_music_on_beat).
     bool music_on_beat = true;
+    // OpenBL's: creaks, drips and draughts in the maps that have next to no
+    // sounds of their own (game::SmallSounds; saved as snd_small_sounds).
+    bool small_sounds = true;
     // Video.
     int resolution = 0; // Into the menu's list of screen sizes (not saved: screen_width and screen_height are).
     bool bump_mapping = true;

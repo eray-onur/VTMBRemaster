@@ -1,4 +1,4 @@
-# Sound and music plan (2026-12-30; A1 to A3 built)
+# Sound and music plan (2026-12-30; A1 to A4 built)
 
 What could make the game sound better than it does today ([AUDIO.md](AUDIO.md)) without making it sound like another game. All of it OpenBL's own.
 
@@ -31,7 +31,7 @@ Sizes: S a few hours' round, M a round of its own, L several.
 
 **A3. Music that moves with the fight (M). Built: [Music on the Beat](AUDIO.md#music-on-the-beat).** The combat track starts on the calm track's next beat where it has one, at once where it has none. It lasts while someone still hunts the player, and leaves at the end of a bar. The calm track takes up where it was, not from its first bar. Loops without the padding. *Risk:* waiting for a bar delays the warning; never more than about half a second. The scripts' outputs (`OnCombatMusicStart` and the rest) must fire when they do now.
 
-**A4. Rooms that are never quite silent (M).** For the maps of point 7, small sounds from the game's own library, chosen by the place: old wood and pipes in Grout's mansion, stone and draughts in the crypts, far lifts and ventilation in the towers. Rare, faint, never the same twice in pitch, level and place, and rarer the longer the player stands still. Dead Space's *creepy ambi patch* is the model. *Risk:* too much of it turns to a haunted-house ride; and a sound that seems to be an enemy misleads someone sneaking, so no footsteps, voices or doors.
+**A4. Rooms that are never quite silent (M). Built: [Small Sounds](AUDIO.md#small-sounds).** For the maps of point 7, small sounds from the game's own library, chosen by the place: old wood and pipes in Grout's mansion, stone and draughts in the crypts, far lifts and ventilation in the towers. Rare, faint, never the same twice in pitch, level and place, and rarer the longer the player stands still. Dead Space's *creepy ambi patch* is the model. *Risk:* too much of it turns to a haunted-house ride; and a sound that seems to be an enemy misleads someone sneaking, so no footsteps, voices or doors.
 
 **A5. Being hunted, and the Beast (M).** Something between calm and combat, made of what is there. While someone searches for the player, the calm track loses its highs and drops back, and the game's `lowrumble.wav` comes up under it. And with the blood pool nearly empty, the hearts of the living close by are heard, faintly, from where they stand (`heartbeat_loop.wav`, now only for feeding): a vampire's own heart is still, so the beat is always someone else's. *Risk:* the hearts tell the player where people are, a small gameplay difference to be agreed on and listed in [GAMEPLAY_DIFFERENCES.md](GAMEPLAY_DIFFERENCES.md).
 

@@ -197,6 +197,29 @@ The beats of 18 shipped files are written down (`game::beat_grid`), measured fro
 
 The start is counted in samples by the mixer (`Mixer::play_on`), so it does not depend on the frame rate. The mood, its times and `events_world`'s outputs are the world's as before, and Balanced Mix and Restored Sounds apply to this music as to any. A track whose file is still being decoded does not cut off what plays: that goes on until the new one is ready.
 
+### Small sounds
+
+*OpenBL's:* the Audio page's Small Sounds (on by default, saved as `snd_small_sounds`; `game::SmallSounds`). Most schemes play a random sound around the player every few seconds; some have none, or name one whose `Frequency` of 0 never beats the roll, and those places are silent but for their music. 28 such maps now make a small sound of their own now and then, all from the game's own files, by the kind of place (`game::place_kind`):
+
+| Place | Maps | Heard |
+|---|---|---|
+| Old houses | `la_malkavian_2` to `4`, `la_chantry_1`, `sp_giovanni_2a` and `2b` | timbers, water in the pipes, draughts, wind at the windows, a clock striking far off |
+| Theatre | `hw_chinese_1` | timbers, a draught, a gust outside, paper |
+| Hotels and flats | `la_empire_1` to `3`, `la_skyline_1` | the lift, pipes, ventilation, a flush |
+| Towers | `la_ventruetower_1`, `1b`, `2` and `3` | the lift, ventilation, gusts outside |
+| Museum | `la_museum_1` | ventilation, a draught, pipes, a creak |
+| Garage | `la_parkinggarage_1` | drips, pipes, a gust outside |
+| Temple | `ch_temple_1`, `ch_temple_2` | a lantern swinging, paper lanterns, timbers, a draught, chimes far off |
+| Under the temple | `ch_temple_3`, `ch_temple_4` | drips, draughts, a lantern |
+| Crypts | `sp_giovanni_3` to `5` | drips, draughts, wind, a rat |
+| Shops | `ch_fishmarket_1`, `ch_tsengs_1`, `ch_ramen_1`, `hw_redspot_1` | pipes, ventilation |
+
+- **Seldom:** 14 to 40 s from the end of one to the next, and up to three times as long for a player who has stood still for over 20 s. One at a time (a drip falls three to seven times in one place), and none of the last three again.
+- **From a place:** a wall or a ceiling the player does not look at, the floor under a ceiling, or the far side of a wall, where [occlusion](#occlusion) dulls it. None under the open sky.
+- **Faint:** each file is brought to about −30 LUFS where it comes from (12 more behind a wall, which takes most of that away), and falls off with distance as a 75 dB sound. Pitch and level differ each time.
+- **Not in the way:** none in a conversation, a scene's shot, a fight or an alert, nor for 14 s after; one that plays goes within a second. None is a step, a voice, a door or a blow, which someone sneaking could take for an enemy, and NPCs do not hear them.
+- **The maps' own first:** a scheme in force with more than one random sound that can be heard keeps them off. So does a map of another name: a mod's.
+
 ### Restored sounds
 
 *OpenBL's:* the Audio page's Restored Sounds (on by default, saved as `snd_restored_sounds`; `sim::sound_stand_in`). Some looping sounds the maps name were never shipped, so those places are silent in the original. Where the file is missing, another is heard:

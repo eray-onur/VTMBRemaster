@@ -130,6 +130,7 @@
 #include "openbl/game/session.hpp"
 #include "openbl/game/sheriff.hpp"
 #include "openbl/game/screen_shake.hpp"
+#include "openbl/game/small_sounds.hpp"
 #include "openbl/game/sound_player.hpp"
 #include "openbl/game/terminal.hpp"
 #include "openbl/game/travel.hpp"
@@ -17535,6 +17536,7 @@ int run(const Options& given, Display& kept, Run& state) {
         // The map's sounds (its schemes' music and ambience, ambient_generic),
         // heard from the view.
         std::unique_ptr<game::SoundPlayer> world_sounds;
+        game::SmallSounds small_sounds{std::random_device{}()};
         if (gfs) {
             world_sounds = std::make_unique<game::SoundPlayer>(mixer, *gfs);
             // The engine's sound effects (docs/AUDIO.md#room-effects).
@@ -20891,15 +20893,24 @@ int run(const Options& given, Display& kept, Run& state) {
                 mixer.set_player_dsp(p ? p->player_dsp(session->world()) : 0);
             }
             if (world_sounds) {
+                const bool stopped = menu_open || creating || paused();
                 // Heard from where the picture is drawn from; Source's +y is left.
                 const float yaw = glm::radians(camera.render_from ? camera.render_from->yaw : camera.yaw);
                 const float pitch = glm::radians(camera.render_from ? camera.render_from->pitch : camera.pitch);
                 const glm::vec3 at = camera.view_position();
-                world_sounds->update(session && scene ? &session->world() : nullptr,
-                                     {{at.x, at.y, at.z},
-                                      {std::sin(yaw), -std::cos(yaw), 0.0f},
-                                      {std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch)}},
-                                     menu_open || creating || paused(), menu_open || creating || paused() ? 0.0f : dt);
+                const game::Listener ear{
+                    {at.x, at.y, at.z},
+                    {std::sin(yaw), -std::cos(yaw), 0.0f},
+                    {std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch)}};
+                sim::World* const heard = session && scene ? &session->world() : nullptr;
+                if (heard && settings.small_sounds) {
+                    // OpenBL's: held in a talk and in a scene's shot.
+                    const bool shown = talk || heard->cinematic_shot() || !heard->player();
+                    small_sounds.update(*heard, session->map(), ear, shown, stopped ? 0.0f : dt);
+                } else {
+                    small_sounds.stop(heard);
+                }
+                world_sounds->update(heard, ear, stopped, stopped ? 0.0f : dt);
             }
             sound_lap("sounds");
             if (!talk) {

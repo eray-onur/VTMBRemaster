@@ -236,11 +236,15 @@ public:
     // The ambient_soundscheme that last faded in (vampire.dll 0x1022b590
     // hands it to the player, +0x1e04) and its RoomDSP: the room the player
     // is in when no trigger_environmental_audio says otherwise. Only the
-    // unused test2.txt has one (111).
-    void set_room_scheme(EntityId scheme, int room_dsp) {
+    // unused test2.txt has one (111). And how many random sounds it has that
+    // are ever heard, for OpenBL's Small Sounds (a Frequency of 0 or 1 never
+    // beats the roll).
+    void set_room_scheme(EntityId scheme, int room_dsp, int random_sounds) {
         room_scheme_ = scheme;
         room_dsp_ = room_dsp;
+        random_sounds_ = random_sounds;
     }
+    int random_sounds() const { return random_sounds_; }
     int room_dsp(const World& world) const;
 
 private:
@@ -261,6 +265,7 @@ private:
     Mood mood_ = Mood::Calm;
     EntityId room_scheme_ = kNoEntity;
     int room_dsp_ = 0;
+    int random_sounds_ = 0;
 };
 
 } // namespace openbl::sim

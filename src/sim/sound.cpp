@@ -1132,7 +1132,9 @@ private:
             return;
         }
         world.sound_schemes().fade_in(world, scheme_, std::max(0.5f, seconds));
-        world.sound_schemes().set_room_scheme(id(), scheme_.room_dsp);
+        const auto heard = std::ranges::count_if(scheme_.random_sounds,
+                                                 [](const formats::SchemeRandomSound& r) { return r.frequency > 1; });
+        world.sound_schemes().set_room_scheme(id(), scheme_.room_dsp, static_cast<int>(heard));
         enabled_ = true;
         set_next_think(world.time() + 0.1);
     }

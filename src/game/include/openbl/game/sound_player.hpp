@@ -164,7 +164,7 @@ public:
     // The room last measured.
     const audio::RoomAcoustics& room() const { return room_; }
     // Sounds playing now.
-    std::size_t playing() const { return playing_.size(); }
+    std::size_t playing() const { return playing_.size() + music_.voices(); }
     // How far into the world's sound `id` its file has played (seconds);
     // nullopt while it has not started (decoding, no file) or once over.
     std::optional<float> position(sim::SoundId id) const;
