@@ -713,6 +713,7 @@ TEST_CASE("Doors integration: a door and its knobs are one thing to use, the kno
     CHECK(aim(at_west) == east);
     CHECK(aim({-2083.0f, -2590.0f, 205.0f}) == east); // The door's middle, off the knob.
     CHECK(aim({-2083.0f, -2575.0f, 170.0f}) == east);
+    CHECK_FALSE(world.use_choice(player.id(), east, player.eye())); // One door: nothing to choose between.
     // Looking down past both, about 20 degrees: the ray passes within a
     // prop's use radius (12) of the west knob and not of the east one. The
     // west one stood beyond the door by less than that radius and was taken
@@ -923,6 +924,7 @@ TEST_CASE("Props integration: of a lift's buttons the one looked at is used, and
             return world.use_target(sim::kNoEntity, eye, {d[0] / len, d[1] / len, d[2] / len});
         };
         for (const sim::EntityId button : {one, five, six}) {
+            CHECK(world.use_choice(sim::kNoEntity, button, eye)); // The others are beside it.
             const formats::Vec3 o = world.entity(button)->origin();
             CHECK(aim(o) == button);
             CHECK(aim({o[0] + 1.2f, o[1], o[2]}) == button);

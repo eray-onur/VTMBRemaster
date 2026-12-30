@@ -13908,7 +13908,9 @@ public:
         const sim::Player* p = simulation_ ? simulation_->player() : nullptr;
         return p ? p->grab_left(*simulation_) : std::nullopt;
     }
-    std::string wielded() const override { return wielded_; }
+    // Nothing once put away: the emblem shows the item in hand, and the
+    // empty hands have no art (client.dll 0x100640c4).
+    std::string wielded() const override { return fists_ ? wielded_ : std::string(); }
     // The item in hand's (C_BaseCombatWeapon::DrawCrosshair, client.dll
     // 0x1009b9e0): a "crosshair" sprite (item_w_unarmed's ring) as it is;
     // else, with uses_accuracycursors, the guns' accuracy crosshair; else
@@ -13934,6 +13936,18 @@ public:
         if (!d.sprite_crosshair.empty()) {
             c.sprite = d.sprite_crosshair;
             c.lit = d.sprite_crosshair_lit;
+            // *OpenBL's* (docs/UI.md#the-ring-in-third-person): in third
+            // person only where it is needed to aim: a discipline chosen
+            // that is aimed at someone (or a choice of things to use, which
+            // the program looks for).
+            c.sparing = third_person() && !(options_ && options_->third_person_ring);
+            if (const sim::Character* me = p->character(); c.sparing && me) {
+                if (const auto shown = me->shown_discipline();
+                    shown && sim::discipline_aimed(me->rules(), shown->discipline)) {
+                    const formats::DisciplineTarget* power = targeted_power(shown->discipline, shown->level);
+                    c.choice = !power || !formats::iequals(power->affects, "Self");
+                }
+            }
         } else if (d.uses_accuracy_cursors) {
             c.accuracy = true;
             c.middle = d.crosshair_x;
@@ -21546,6 +21560,10 @@ int run(const Options& given, Display& kept, Run& state) {
                                 sim::contents::Use | sim::contents::PlayerClip | sim::contents::MonsterClip,
                                 world.player()->id());
                             ch.aimed = aim.entity >= 0 && static_cast<sim::EntityId>(aim.entity) == target;
+                            if (ch.sparing && !ch.choice) {
+                                ch.choice = world.use_choice(world.player()->id(), target,
+                                                             {camera.position.x, camera.position.y, camera.position.z});
+                            }
                         }
                         hud->set_crosshair(std::move(ch));
                     }

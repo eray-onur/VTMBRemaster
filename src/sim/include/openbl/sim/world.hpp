@@ -1184,6 +1184,13 @@ public:
     // What use would reach from `eye` along `direction`, used or not: the
     // nearest brush entity, door volume or small prop; kNoEntity if nothing.
     EntityId use_target(EntityId activator, const formats::Vec3& eye, const formats::Vec3& direction) const;
+    // Whether something else to use stands close by `target` (their middles
+    // within 24 units) in sight of `eye`: a lift's buttons, things on a
+    // shelf. *OpenBL's*, for the crosshair in third person
+    // (docs/UI.md#the-ring-in-third-person). Doors, their knobs and people
+    // are left out, and two things the player could only pick up and carry
+    // are no choice.
+    bool use_choice(EntityId activator, EntityId target, const formats::Vec3& eye) const;
     // What the HUD shows for something the player can use (docs/UI.md#use-icons):
     // client.dll's CHudUseIcon, its icon in the frame at the foot of the
     // screen; the thing itself glowing (highlights/*).

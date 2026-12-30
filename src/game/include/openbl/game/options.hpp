@@ -203,6 +203,10 @@ struct Settings {
     // in third person (cl_tp_cover; docs/scripting/wall_cover.md; nothing
     // with game::kWallCover false).
     bool wall_cover = true;
+    // OpenBL's: the empty hands' ring in third person as in first, where by
+    // default it shows only when it is needed to aim (cl_tp_ring;
+    // docs/UI.md#the-ring-in-third-person).
+    bool third_person_ring = false;
 
     bool operator==(const Settings&) const = default;
 };

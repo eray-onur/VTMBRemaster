@@ -1177,6 +1177,8 @@ TEST_CASE("Disciplines: activating, renewing, effects and running out") {
     // Aimed at others: not yet.
     Character ventrue = Character::from_template(rules, "Player_Ventrue", 1);
     CHECK(activate_discipline(ventrue, "Dominate") == Activation::Targeted);
+    CHECK(discipline_aimed(ventrue.rules(), "Dominate"));
+    CHECK_FALSE(discipline_aimed(ventrue.rules(), "Fortitude"));
 
     // The wheel (vlastdiscipline_next and _prev): each power of a
     // discipline whose powers are chosen, then the next discipline; what is

@@ -68,7 +68,8 @@ public:
         gun_size_ = size;
         gun_carried_ = carried;
     }
-    // The melee weapon in hand (item_w_fists bare-handed), shown in the
+    // The melee weapon in hand (item_w_fists for readied fists; empty with
+    // the hands empty, which show nothing), shown in the
     // emblem while no gun is readied.
     void set_wielded(std::string item) { wielded_ = std::move(item); }
     // The options' Auto Renew Disciplines (vdiscipline_allow_renewables): a
@@ -130,6 +131,11 @@ public:
         // no crosshair at all. The talk icons clear it too (0x10174988),
         // which draw_crosshair tests itself.
         bool hidden = false;
+        // *OpenBL's:* the empty hands' ring in third person, shown only with
+        // `choice`: several things to use close together, or a discipline
+        // chosen that is aimed (docs/UI.md#the-ring-in-third-person).
+        bool sparing = false;
+        bool choice = false;
         bool accuracy = false; // uses_accuracycursors: the guns'.
         // Its sprites: Crosshair_X (the middle), Crosshair_UP (the four
         // pieces), Crosshair_Zero (the middle alone).

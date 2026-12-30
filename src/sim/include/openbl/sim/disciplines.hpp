@@ -36,6 +36,9 @@ enum class Activation {
 // 0x100d8830; docs/scripting/disciplines.md#using-one). `allow_renewables`:
 // the cvar vdiscipline_allow_renewables (the options' Auto Renew
 // Disciplines), under which a renewable one that is on is turned off.
+// Whether using it aims it at someone (its Is_Instant is 0) rather than
+// turning it on.
+bool discipline_aimed(const Rules& rules, std::string_view discipline);
 Activation activate_discipline(Character& character, std::string_view discipline, int level = 0,
                                bool allow_renewables = false);
 // Whether one in force hurries the slow healing for blood (Blood Healing in

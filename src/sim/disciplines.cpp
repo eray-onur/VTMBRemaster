@@ -189,13 +189,18 @@ int renew_cost(std::string_view discipline) {
 
 } // namespace
 
+bool discipline_aimed(const Rules& rules, std::string_view discipline) {
+    const formats::StatDef* def = discipline_def(rules, discipline);
+    return def && formats::vdata_field(def->fields, "Is_Instant") == "0";
+}
+
 Activation activate_discipline(Character& character, std::string_view discipline, int level, bool allow_renewables) {
     const Rules& rules = character.rules();
     const formats::StatDef* def = discipline_def(rules, discipline);
     const std::string name = active_name(def ? std::string_view(def->internal_name) : discipline);
     const formats::StatDef* active = rules.stat(name);
     // An aimed one asks nothing of an active stat: a mod's may have none.
-    const bool aimed = def && formats::vdata_field(def->fields, "Is_Instant") == "0";
+    const bool aimed = discipline_aimed(rules, discipline);
     if (!def || (!active && !aimed)) {
         return Activation::Unknown;
     }

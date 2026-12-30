@@ -191,9 +191,10 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
             check(40, 32, "GameUI_AutoDisc", "Auto Renew Disciplines", s.auto_renew_disciplines),
             check(40, 60, "GameUI_DamageFloaters", "Show Damage Floaters", s.damage_floaters),
             check(40, 88, "", "Aim at the Crosshair in Third Person", s.third_person_crosshair_aim), // OpenBL's.
-            check(40, 116, "", "Over-the-Shoulder Camera for Guns", s.shoulder_view)};               // OpenBL's.
+            check(40, 116, "", "Over-the-Shoulder Camera for Guns", s.shoulder_view),                // OpenBL's.
+            check(40, 144, "", "Always Show the Crosshair in Third Person", s.third_person_ring)};   // OpenBL's.
         if (game::kWallCover) {
-            out.push_back(check(40, 144, "", "Take Cover at Walls with Guns", s.wall_cover)); // OpenBL's.
+            out.push_back(check(40, 172, "", "Take Cover at Walls with Guns", s.wall_cover)); // OpenBL's.
         }
         return out;
     }

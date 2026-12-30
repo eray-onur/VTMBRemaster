@@ -2688,6 +2688,58 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
     return target;
 }
 
+bool World::use_choice(EntityId activator, EntityId target, const formats::Vec3& eye) const {
+    constexpr float kBeside = 24.0f;
+    const auto small = [&](const Entity& e) {
+        return !e.removed() && !e.hidden() && !e.talks() && !npc_characters_.contains(e.id()) &&
+               !e.classname().starts_with("prop_doorknob") && !e.classname().starts_with("func_door") &&
+               !e.classname().starts_with("prop_door");
+    };
+    const auto middle = [&](EntityId id) -> std::optional<formats::Vec3> {
+        const auto box = entity_box(id);
+        if (!box) {
+            return std::nullopt;
+        }
+        return formats::Vec3{(box->first[0] + box->second[0]) * 0.5f, (box->first[1] + box->second[1]) * 0.5f,
+                             (box->first[2] + box->second[2]) * 0.5f};
+    };
+    const Entity* it = target == kNoEntity ? nullptr : entity(target);
+    const auto at = it && small(*it) ? middle(target) : std::nullopt;
+    if (!at) {
+        return false;
+    }
+    const bool carried = physics_.has(target);
+    for (const auto& e : entities_) {
+        if (e->id() == target || (!e->can_use() && !physics_.has(e->id()))) {
+            continue;
+        }
+        // (Far off by its map place and by where it stands: passed over
+        // before anything is asked of its model.)
+        const auto far = [&](const formats::Vec3& p) {
+            constexpr float kNear = 160.0f;
+            return std::abs(p[0] - (*at)[0]) > kNear || std::abs(p[1] - (*at)[1]) > kNear || std::abs(p[2] - (*at)[2]) > kNear;
+        };
+        const bool brush = e->value("model").starts_with('*'); // Its origin may be the map's.
+        if (!small(*e) || (!brush && far(e->origin()) && far(e->position()))) {
+            continue;
+        }
+        if ((carried && physics_.has(e->id())) || e->use_entity(*this, activator) == target ||
+            it->use_entity(*this, activator) == e->id()) {
+            continue; // (A locked container and its lock are one thing.)
+        }
+        const auto other = middle(e->id());
+        if (!other || std::hypot((*other)[0] - (*at)[0], (*other)[1] - (*at)[1], (*other)[2] - (*at)[2]) > kBeside ||
+            !use_icon(e->id())) {
+            continue;
+        }
+        const Trace t = trace(eye, *other, {0, 0, 0}, {0, 0, 0}, contents::Use, activator);
+        if (t.fraction >= 1.0f || t.entity == static_cast<std::int32_t>(e->id())) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void World::update_touches() {
     touch_volumes(true);
 }

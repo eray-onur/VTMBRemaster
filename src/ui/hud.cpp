@@ -735,7 +735,7 @@ void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target, doub
         }
     };
     if (!crosshair_.accuracy) {
-        if (!crosshair_.sprite.empty()) {
+        if (!crosshair_.sprite.empty() && (!crosshair_.sparing || crosshair_.choice)) {
             // Lit (0x1005e8f0 sets 0x103eeddc; DrawCrosshair, 0x1009bb81,
             // then draws "crosshair2" in place of "crosshair"): the use
             // target straight under the view, or an icon its use finder's
@@ -988,8 +988,10 @@ void Hud::draw_item_menu(const sim::World& world) {
 
 void Hud::draw_readied_gun(const sim::World& world) {
     const sim::Rules* rules = world.rules();
-    // The readied gun, else what the hands hold (footage of the original
-    // shows the fists' art in the ring bare-handed).
+    // The item in hand's own art (client.dll 0x10064015: the active
+    // weapon's "weapon" sprite, 0x10065230): the readied gun, else the melee
+    // weapon, readied fists showing theirs. Holstered (item_w_unarmed, whose
+    // file has no such sprite), nothing (0x100640c4).
     const std::string& item = gun_.empty() ? wielded_ : gun_;
     const auto found = rules && !item.empty() ? rules->item_defs.find(item) : decltype(rules->item_defs.end()){};
     if (!rules || item.empty() || found == rules->item_defs.end()) {
