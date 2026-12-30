@@ -5,6 +5,7 @@
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/path.hpp"
 #include "openbl/game/melee.hpp"
+#include "openbl/game/npc_combat.hpp"
 #include "openbl/sim/collision.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
@@ -816,7 +817,11 @@ void NpcActions::update(sim::World& world, float time) {
                 const sim::NpcHull hull = sim::npc_hull(*e);
                 const sim::Trace t = world.trace(lifted, end, hull.mins, hull.maxs, mask, e->id());
                 if (!t.start_solid) {
-                    e->place(world, {t.end[0], t.end[1], p[2]}, e->yaw());
+                    // Over the ground, up and down with it. (Until
+                    // 2026-12-30 at the height it had: staggering up the
+                    // slope of a beach, it went into the sand.)
+                    e->place(world, {t.end[0], t.end[1], grounded_height(world, *e, p, t.end)},
+                             e->yaw());
                 }
             }
             if (cycle < 1.0f || (last && a.hold)) {

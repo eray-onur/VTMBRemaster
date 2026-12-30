@@ -197,6 +197,13 @@ bool kick_hint_valid(const sim::World& world, sim::EntityId npc, std::uint32_t g
 // right of its facing when it leans out to the left, left when right.
 formats::Vec3 cover_stand(const sim::CoverHint& hint, const formats::Vec3& floor, bool lean_left);
 
+// The height of an NPC at `to`, whose hull a sweep a little off the ground
+// has brought there from where it stands, `from`: on the ground there, up to
+// a step lower (one that stood on none, in the air, no lower than it was).
+// With nothing it can stand on there, the height it had.
+float grounded_height(const sim::World& world, const sim::Entity& e, const formats::Vec3& from,
+                      const formats::Vec3& to);
+
 // Moves an NPC's body by (dx, dy) over the ground as a walking one goes:
 // stepping aside from someone in the way, up steps, sliding along walls,
 // down to the floor (NpcCombat's and NpcReactions' walking). Without

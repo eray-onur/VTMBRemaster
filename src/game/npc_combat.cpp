@@ -1117,6 +1117,19 @@ std::optional<float> line_box(const formats::Vec3& from, const formats::Vec3& di
     return t0 <= t1 ? std::optional(t0) : std::nullopt;
 }
 
+float grounded_height(const sim::World& world, const sim::Entity& e, const formats::Vec3& from,
+                      const formats::Vec3& to) {
+    constexpr float kLift = 2.0f; // As far off the ground as one who stands on it may be.
+    const sim::NpcHull hull = sim::npc_hull(e);
+    const auto down = [&](const formats::Vec3& at, float top, float bottom) {
+        return world.trace({at[0], at[1], top}, {at[0], at[1], bottom}, hull.mins, hull.maxs, kMask, e.id());
+    };
+    const sim::Trace here = down(from, from[2] + kLift, from[2] - kLift);
+    const bool stood = !here.start_solid && here.fraction < 1.0f;
+    const sim::Trace there = down(to, to[2], from[2] - (stood ? kStepSize : 0.0f));
+    return !there.start_solid && there.fraction < 1.0f && there.normal[2] >= kFloorNormal ? there.end[2] : from[2];
+}
+
 void npc_step(sim::World& world, sim::Entity& e, float dx, float dy, bool aside, NpcPass* pass) {
     // Its class's hull (a rat's is small); the player never blocks a rat
     // (CNPC_VRat's slot 0x110, 0x103ad6d0, true for the player).
@@ -1163,7 +1176,7 @@ void npc_step(sim::World& world, sim::Entity& e, float dx, float dy, bool aside,
     }
     if (!aside && t.fraction < 1.0f && (t.contents & sim::contents::Monster)) {
         // An attack's movement: up to them and no further.
-        e.place(world, {t.end[0], t.end[1], p[2]}, e.yaw());
+        e.place(world, {t.end[0], t.end[1], grounded_height(world, e, p, t.end)}, e.yaw());
         return;
     }
     if (t.fraction < 0.5f && (t.contents & sim::contents::Monster)) {

@@ -631,6 +631,82 @@ TEST_CASE("Melee integration: a throw that does not come off is a stagger on the
     CHECK(*actions.last_thrown(id) == 7.0f);
 }
 
+TEST_CASE("Melee integration: staggering over sloping ground, an NPC stays on it") {
+    // The thin-bloods' beach: a displacement, 30 units over a flat floor of
+    // brushes, falling to the sea.
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_pier_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.start();
+    world.advance(0.1);
+    game::NpcActions actions(fs);
+    std::mt19937 rng(1);
+    const sim::EntityId id = world.find_by_name("Copper").front();
+    sim::Entity& e = *world.entity(id);
+    // The ground under it, looked for from over its head.
+    const sim::NpcHull hull = sim::npc_hull(e);
+    const auto ground = [&](const formats::Vec3& p) {
+        return world.trace({p[0], p[1], p[2] + 60}, {p[0], p[1], p[2] - 200}, hull.mins, hull.maxs, sim::contents::Solid, id)
+            .end[2];
+    };
+    const std::array<std::vector<std::string>, 4> blow{{{"ACT_KNOCKBACK_NORMAL_HIGH_BACK"},
+                                                        {"ACT_KNOCKBACK_NORMAL_HIGH_LEFT"},
+                                                        {"ACT_KNOCKBACK_NORMAL_HIGH_FORWARD"},
+                                                        {"ACT_KNOCKBACK_NORMAL_HIGH_RIGHT"}}};
+    float t = 1.0f, lowest = 0.0f, highest = 0.0f, climbed = 0.0f;
+    int falls = 0;
+    // At 60 frames a second and at 240: a move less than the lift it is
+    // swept with went into the ground, unseen by the sweep.
+    for (const auto& [spot, frames] : {std::pair{formats::Vec3{2930, -1160, -560}, 60}, {formats::Vec3{3000, -1210, -560}, 240},
+                                       {formats::Vec3{2860, -1050, -560}, 240}, {formats::Vec3{3100, -1100, -560}, 60}}) {
+        for (int side = 0; side < 8; ++side) {
+            const float a = static_cast<float>(side) * 0.7853982f;
+            e.place(world, {spot[0], spot[1], ground(spot)}, 0.0f);
+            // Three blows, a second apart, from the one side, and a few
+            // steps on the same way.
+            for (int k = 0; k < 3; ++k) {
+                const formats::Vec3 p = e.position();
+                const formats::Vec3 from{p[0] + 50 * std::cos(a), p[1] + 50 * std::sin(a), p[2]};
+                REQUIRE_FALSE(actions.react(world, id, from, sim::DefenderReaction::Hit, &blow, {}, false, 3.0f, t, rng).empty());
+                for (int i = 0; i < frames; ++i) {
+                    t += 1.0f / static_cast<float>(frames);
+                    actions.update(world, t);
+                    const float off = e.position()[2] - ground(e.position());
+                    lowest = std::min(lowest, off);
+                    highest = std::max(highest, off);
+                }
+                climbed = std::max(climbed, e.position()[2] - p[2]);
+            }
+            actions.stop(world, id);
+            for (int i = 0; i < 10; ++i) {
+                game::npc_step(world, e, -2.0f * std::cos(a), -2.0f * std::sin(a));
+            }
+            falls += e.position()[2] - ground(e.position()) < -3.0f;
+        }
+    }
+    MESSAGE("off the ground by " << lowest << " to " << highest << ", " << climbed << " up in one stagger, " << falls << " fell");
+    CHECK(lowest > -0.5f);
+    CHECK(highest < 0.5f);
+    CHECK(climbed > 3.0f); // It did go up the slope.
+    CHECK(falls == 0);
+    // One already on the flat floor under the sand (a game saved before)
+    // comes up out of it as it walks.
+    e.place(world, {2930, -1160, -655.9f}, 0.0f);
+    const float deep = ground(e.position()) - e.position()[2];
+    CHECK(deep > 25.0f);
+    for (int i = 0; i < 80; ++i) {
+        game::npc_step(world, e, i % 40 < 20 ? 2.0f : -2.0f, 0.0f);
+    }
+    CHECK(e.position()[2] == doctest::Approx(ground(e.position())).epsilon(0.0005));
+}
+
 TEST_CASE("Melee integration: a thrown NPC sends whom it flies into flying") {
     const auto dir = test::game_dir();
     if (!dir) {

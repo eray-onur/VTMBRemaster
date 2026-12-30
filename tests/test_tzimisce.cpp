@@ -874,7 +874,7 @@ TEST_CASE("Tzimisce integration: a creation pushes the physics prop in its way a
 
     // A barrel (a physics prop) on the floor just ahead of it, settled.
     const sim::NpcHull hull = sim::npc_hull(*world.entity(id));
-    const float ahead = hull.maxs[0] * 1.42f + 30.0f; // Past its box's corner, within the 24-unit sweep.
+    const float ahead = hull.maxs[0] * 1.42f + 22.0f; // Past its box's corner, within the 24-unit sweep.
     char origin[96];
     std::snprintf(origin, sizeof origin, "%g %g %g", home[0] + forward[0] * ahead,
                   home[1] + forward[1] * ahead, home[2] + 26.0f);

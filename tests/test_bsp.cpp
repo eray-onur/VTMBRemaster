@@ -4,6 +4,7 @@
 #include "openbl/formats/visibility.hpp"
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/zip.hpp"
+#include "openbl/sim/collision.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
 
@@ -362,6 +363,33 @@ TEST_CASE("BSP face meshes") {
     CHECK(disp.alphas[4] == 1.0f);
     // Texture coordinates use the undisplaced surface.
     CHECK(disp.uvs[4][0] == doctest::Approx(0.25f));
+}
+
+TEST_CASE("Collision: a box already in a displacement drops no further in, and moves out or along freely") {
+    // One of 64 x 64, its middle 10 up; a character's box in it to 5 under
+    // that top, as one pushed up a slope at a level.
+    const auto bsp = parse_bsp(build_bsp());
+    const sim::Collision world(bsp);
+    const Vec3 mins{-16, -16, 0}, maxs{16, 16, 72};
+    const auto sweep = [&](const Vec3& from, const Vec3& to) {
+        return world.trace(0, from, to, mins, maxs, sim::contents::Solid);
+    };
+    const Vec3 in{32, 32, 5};
+    const auto down = sweep(in, {32, 32, -100});
+    CHECK(down.fraction == 0.0f);
+    CHECK(down.normal[2] > 0.7f);
+    CHECK_FALSE(down.start_solid);
+    CHECK(sweep(in, {32, 32, 60}).fraction == 1.0f);
+    CHECK(sweep(in, {36, 32, 5}).fraction == 1.0f);
+    // From above it, down onto it as ever; and from under it, up against
+    // where the box's sides meet it, 5 up.
+    const auto onto = sweep({32, 32, 40}, {32, 32, -100});
+    CHECK(onto.end[2] == doctest::Approx(10.0f).epsilon(0.01));
+    CHECK(sweep({32, 32, -100}, {32, 32, 40}).end[2] == doctest::Approx(-67.0f).epsilon(0.01));
+    // Resting on it, it moves off to every side.
+    for (const auto& way : {Vec3{40, 0, 0}, Vec3{-40, 0, 0}, Vec3{0, 40, 0}, Vec3{0, -40, 0}}) {
+        CHECK(sweep(onto.end, {onto.end[0] + way[0], onto.end[1] + way[1], onto.end[2]}).fraction == 1.0f);
+    }
 }
 
 TEST_CASE("BSP world lights and line of sight") {

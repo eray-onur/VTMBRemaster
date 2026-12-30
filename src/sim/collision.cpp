@@ -842,8 +842,33 @@ void Collision::trace_chunk(Sweep& s, const Displacement& d, const Displacement:
                 leave = std::min(leave, t1);
                 separated = enter > leave;
             }
-            // Overlapping already at the start: let it move out (as resting on a surface).
-            if (separated || enter < 0 || enter > 1 || enter >= s.result.fraction) {
+            if (separated || enter > 1 || enter >= s.result.fraction) {
+                continue;
+            }
+            if (enter < 0) {
+                // Overlapping already at the start: free to go on, but for
+                // a drop into ground it could stand on, which that ground
+                // stops at once. (The original stops every sweep that goes
+                // further in through a triangle's front, engine.dll
+                // 0x2005bb70, where a start before 0 counts as 0. All of
+                // that here, and the player sneaking up sm_warehouse_1's
+                // rubble, always a hair in one of its faces, stuck. Until
+                // 2026-12-30 nothing was stopped: an NPC pushed into the
+                // sand of Santa Monica's beach fell through it.)
+                // A face's corners go round clockwise seen from its front,
+                // and its grid's triangles with them: the front is against
+                // their planes' normals.
+                constexpr float kStandsOn = 0.7f; // The least upward normal of a floor.
+                const Vec3& back = d.planes[ti].first;
+                const Vec3 n{-back[0], -back[1], -back[2]};
+                const float length = std::sqrt(dot(s.delta, s.delta));
+                if (length < 1e-6f || n[2] < kStandsOn || s.delta[2] > -kStandsOn * length) {
+                    continue;
+                }
+                s.result.fraction = 0.0f;
+                s.result.normal = n;
+                s.result.contents = contents::Solid;
+                s.result.texinfo = d.texinfo;
                 continue;
             }
             const float approach = -dot(normal, s.delta);
