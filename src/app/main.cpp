@@ -59,6 +59,8 @@
 #include "openbl/game/melee.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_bodies.hpp"
+#include "openbl/game/melee_aim.hpp"
+#include "openbl/game/melee_weight.hpp"
 #include "openbl/game/wall_cover.hpp"
 #include "openbl/game/weapon_stances.hpp"
 #include "openbl/game/npc_owner.hpp"
@@ -2340,6 +2342,10 @@ public:
         if (third_person_.transition() > 0.0f) {
             camera.render_from = app::Camera::Eye{{view.position[0], view.position[1], view.position[2]},
                                                      view.pitch, view.yaw};
+            // A blow's jolt (OpenBL's: docs/scripting/melee.md#the-weight-of-a-blow):
+            // seen, not aimed by.
+            camera.render_from->pitch += blow_feel_.pitch();
+            camera.render_from->yaw += blow_feel_.yaw();
         } else {
             camera.render_from.reset();
         }
@@ -2363,6 +2369,7 @@ public:
             camera.shake_roll = 0.0f;
             camera.punch_pitch = camera.punch_yaw = 0.0f;
             punch_.reset();
+            blow_feel_.reset();
             return;
         }
         sim::Player& player = simulation_->spawn_player();
@@ -2668,7 +2675,11 @@ public:
         // its next. Z with them readied holsters them (unarmed, first person).
         // The world's clock, slowed by Celerity, and the player's, which is
         // not (docs/scripting/disciplines.md#celerity).
-        player_clock_ += dt;
+        // Their swing stands still for a moment as a blow lands (OpenBL's:
+        // docs/scripting/melee.md#the-weight-of-a-blow).
+        const float swing_dt = game::kMeleeWeight ? blow_feel_.step(dt) : dt;
+        player_clock_ += swing_dt;
+        guard_clock_ += dt; // (A guard is as quick as ever.)
         // The item in hand, for the scripts' HasWeaponEquipped: the readied
         // gun, the fists or melee weapon readied, else unarmed (holstered).
         player.set_active_weapon(gun_ready_ ? readied_gun_ : fists_ ? wielded_ : std::string("item_w_unarmed"));
@@ -2927,6 +2938,15 @@ public:
             frenzy_drive(player, camera, cmd, dt);
         }
         // (In the embrace a click lets the victim go, below, and does nothing else.)
+        const auto moves_held = [&] {
+            std::uint32_t held = 0;
+            held |= command_down(input, "+forward") ? game::buttons::Forward : 0;
+            held |= command_down(input, "+back") ? game::buttons::Back : 0;
+            held |= command_down(input, "+moveleft") ? game::buttons::MoveLeft : 0;
+            held |= command_down(input, "+moveright") ? game::buttons::MoveRight : 0;
+            held |= command_down(input, "+jump") ? game::buttons::Jump : 0;
+            return held;
+        };
         const bool click = !beast && command_pressed(input, "+attack") && !knockdown_ && !menu_click &&
                            simulation_->lockpicking() == sim::kNoEntity && simulation_->planting() == sim::kNoEntity &&
                            simulation_->dancing() == sim::kNoEntity && player.feeding() == sim::kNoEntity &&
@@ -2974,12 +2994,16 @@ public:
                     characters_->set_player_weapon(wield_model_);
                 }
             }
-            std::uint32_t held = 0;
-            held |= command_down(input, "+forward") ? game::buttons::Forward : 0;
-            held |= command_down(input, "+back") ? game::buttons::Back : 0;
-            held |= command_down(input, "+moveleft") ? game::buttons::MoveLeft : 0;
-            held |= command_down(input, "+moveright") ? game::buttons::MoveRight : 0;
-            held |= command_down(input, "+jump") ? game::buttons::Jump : 0;
+            std::uint32_t held = moves_held();
+            // Steered to one off to the side, the attack is one going
+            // forward: it turns there first (OpenBL's: melee_aim).
+            if (const game::MeleeAttack* ahead = melee_moves_.choose(game::buttons::Forward, false);
+                game::kMeleeAim && ahead && player.on_ground()) {
+                const auto aim = aim_attack(player, camera.yaw, held, player_reach(player, *ahead).ahead);
+                if (aim && aim->steered) {
+                    held = game::buttons::Forward;
+                }
+            }
             fighter_.press(melee_moves_, held, !player.on_ground(), player_clock_);
             last_attack_ = fight_clock_; // Readied for 5 s (0x1015fdf0).
             simulation_->perception().note_player_action(sim::kObfuscateAttacking);
@@ -3001,16 +3025,46 @@ public:
             if (fighter_.count() != faced_attack_) {
                 faced_attack_ = fighter_.count();
                 attack_yaw_ = camera.yaw;
-                std::cout << "attack: " << fighter_.current()->label << "\n";
+                std::cout << "attack: " << fighter_.current()->label;
+                // OpenBL's: at an enemy about there instead, and a little
+                // further to one just out of reach
+                // (docs/scripting/melee.md#attacks-that-find-their-target).
+                if (game::kMeleeAim && !beast && !fighter_.current()->hits.empty()) {
+                    const game::MeleeReach reach = player_reach(player, *fighter_.current());
+                    if (const auto aim = aim_attack(player, camera.yaw, moves_held(), reach.ahead)) {
+                        attack_yaw_ = aim->yaw;
+                        aimed_attack_ = faced_attack_;
+                        aimed_step_ = player.on_ground() ? game::melee_step(reach.ahead, aim->distance) : 0.0f;
+                        aimed_when_ = reach.when;
+                        const sim::Entity* at = simulation_->entity(aim->id);
+                        std::cout << " at " << (at->targetname().empty() ? at->classname() : at->targetname()) << ", "
+                                  << std::lround(aim->distance) << " away, "
+                                  << std::lround(std::remainder(aim->yaw - camera.yaw, 360.0f)) << " degrees off the view";
+                        if (aimed_step_ > 0.0f) {
+                            std::cout << ", a step of " << std::lround(aimed_step_) << " more";
+                        }
+                    }
+                }
+                std::cout << "\n";
             }
             cmd.forward = 0;
             cmd.side = 0;
             cmd.jump = false;
             cmd.yaw = attack_yaw_;
+            const bool aimed = aimed_attack_ == faced_attack_ && aimed_attack_ != 0;
+            if (aimed) { // Turned there, not at once.
+                const float turn = game::kAimTurn * dt;
+                cmd.yaw = player.facing() + std::clamp(std::remainder(attack_yaw_ - player.facing(), 360.0f), -turn, turn);
+            }
             // Its root motion over this frame, as a velocity (the player's
             // move keeps it within the fastest pace, as the original's does).
             if (dt > 0) {
-                const auto step = fighter_.root_motion(player_clock_ - dt, player_clock_, attack_yaw_);
+                auto step = fighter_.root_motion(player_clock_ - swing_dt, player_clock_, attack_yaw_);
+                if (aimed && aimed_step_ > 0.0f && player_clock_ - fighter_.started() < aimed_when_) {
+                    const float more = aimed_step_ * swing_dt / aimed_when_, way = attack_yaw_ / 57.29577951308232f;
+                    step[0] += more * std::cos(way);
+                    step[1] += more * std::sin(way);
+                }
                 cmd.driven = std::array<float, 2>{step[0] / dt, step[1] / dt};
                 // (A frenzy's blows are the shadow's, an NPC's: its motion whole.)
                 if (!beast) {
@@ -3202,7 +3256,7 @@ public:
         // ACT_PREBLOCK or ACT_BLOCK, 0x10160e90), for a second attacker's;
         // OpenBL's: a heavy one's too, while the key is held.
         const bool guard_key = command_down(input, "+wpn_secondaryatk");
-        guard_.update(guard_key, player_clock_);
+        guard_.update(guard_key, guard_clock_);
         const game::MeleeAttack* move = fighter_.current();
         guarding_ = fists_ && !beast && !knockdown_ &&
                     (move ? move == melee_moves_.reaction("ACT_BLOCK") ||
@@ -3693,6 +3747,9 @@ public:
         } else if (const game::MeleeAttack* a = fighter_.current()) {
             animation.sequence = a->label;
             animation.restart = fighter_.count();
+            if (blow_feel_.holding()) {
+                animation.rate = 0.0f;
+            }
         } else if (const game::MeleeAttack* guard = guarding_ && !fighter_.current() ? melee_moves_.reaction("ACT_PREBLOCK") : nullptr) {
             animation.sequence = guard->label; // The guard, held.
         } else if (wall_cover_.active() && wall_cover_.step() != game::WallCover::Step::Going) {
@@ -4197,6 +4254,7 @@ public:
                     states[i].poses = p->poses;
                     states[i].flexes = p->flexes;
                     states[i].sequence_rate = p->rate;
+                    states[i].sequence_paused = npc_actions_.held(static_cast<sim::EntityId>(i), fight_clock_);
                     key = (std::uint64_t{1} << 32) | p->number;
                 } else if (const auto shown = bodies_.shown(static_cast<sim::EntityId>(i))) {
                     states[i].sequence = shown->label;
@@ -7947,6 +8005,9 @@ private:
             std::cout << "\n";
             show_impact(blow_hit, wielded_, through > 0.0f ? sim::ImpactOutcome::Norm : sim::ImpactOutcome::Soak);
             npc_combat_.count_blow(id); // Dodged and blocked count too.
+            if (sim::blocks(reaction)) {
+                feel_blow(player, strike, game::blocked_weight(), played.empty() ? sim::kNoEntity : id);
+            }
             return;
         }
         float points = sim::melee_damage(*victim, roll, melee_weapon_.damage);
@@ -8015,6 +8076,14 @@ private:
         if (headclaw && !played.empty()) {
             tzimisce_headclaw_.interrupt(id);
         }
+        {
+            const auto item = me->rules().item_defs.find(wielded_);
+            const float heavy = game::weapon_heaviness(
+                melee_weapon_.base_lethality, item != me->rules().item_defs.end() ? item->second.knockback_chance : 0.0f);
+            feel_blow(player, strike,
+                      game::landed_weight(heavy, reactions && game::blow_throws(*reactions), killed, points <= 0.0f),
+                      played.empty() || killed ? sim::kNoEntity : id);
+        }
         if (!played.empty()) {
             crouchers_.interrupt(id); // (A ghoul croucher's madness is over.)
             hengeyokai_.interrupt(id);
@@ -8046,6 +8115,78 @@ private:
             const formats::Vec3 laid = last->position();
             std::cout << "  dropped " << last->classname() << " at " << laid[0] << " " << laid[1] << " " << laid[2] << "\n";
         }
+    }
+    // OpenBL's: the weight of a blow of the player's (docs/scripting/melee.md#the-weight-of-a-blow):
+    // their swing and what `victim` plays (none: nothing) stand still for a
+    // moment, and the camera jolts the way the blow goes. Not in a frenzy.
+    void feel_blow(const sim::Player& player, const game::MeleeStrike& strike, const game::BlowWeight& weight,
+                   sim::EntityId victim) {
+        if (!game::kMeleeWeight || simulation_->frenzy().frenzying()) {
+            return;
+        }
+        formats::Vec3 way{};
+        if (!strike.rays.empty()) {
+            const auto& [from, to] = strike.rays.back();
+            way = unit({to[0] - from[0], to[1] - from[1], to[2] - from[2]});
+        }
+        const float yaw = player.facing() / 57.29577951308232f;
+        const float ahead = std::abs(way[0] * std::cos(yaw) + way[1] * std::sin(yaw));
+        // (A blow straight ahead dips the view a little.)
+        blow_feel_.land(weight, way[1] * std::cos(yaw) - way[0] * std::sin(yaw), 0.5f * ahead - way[2]);
+        hold_npc(victim, weight.hold);
+    }
+    // One the player takes or blocks, from `from`: the view thrown away from it.
+    void feel_struck(const sim::Player& player, const formats::Vec3& from, const game::BlowWeight& weight,
+                     sim::EntityId attacker = sim::kNoEntity) {
+        if (!game::kMeleeWeight || simulation_->frenzy().frenzying()) {
+            return;
+        }
+        const formats::Vec3 to = unit({from[0] - player.feet()[0], from[1] - player.feet()[1], 0.0f});
+        const float yaw = player.facing() / 57.29577951308232f;
+        const float ahead = to[0] * std::cos(yaw) + to[1] * std::sin(yaw);
+        const float left = to[1] * std::cos(yaw) - to[0] * std::sin(yaw);
+        blow_feel_.land(weight, -left, -0.7f * ahead);
+        hold_npc(attacker, weight.hold);
+    }
+    // (The world's clock is slower by the player's Celerity.)
+    void hold_npc(sim::EntityId id, float seconds) {
+        const sim::Player* player = simulation_->player();
+        const float celerity = player && player->character() ? sim::celerity_rate(*player->character()) : 1.0f;
+        if (id != sim::kNoEntity) {
+            npc_actions_.hold(id, seconds / celerity, fight_clock_);
+        }
+    }
+    // OpenBL's: whom an attack of the player's goes for
+    // (docs/scripting/melee.md#attacks-that-find-their-target), of those who
+    // hate them, alive and with no wall between; `ahead` its reach.
+    std::optional<game::MeleeAim> aim_attack(const sim::Player& player, float yaw, std::uint32_t held, float ahead) const {
+        const float reach = game::melee_aim_reach(ahead);
+        const formats::Vec3 feet = player.feet(), eye = player.eye();
+        std::vector<game::MeleeTarget> targets;
+        for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
+            const sim::Entity* e = simulation_->entity(id);
+            if (!e || e->hidden() || e->removed() || !sim::npc_character_class(e->classname())) {
+                continue;
+            }
+            const formats::Vec3 at = e->position();
+            const sim::Character* who = simulation_->character(id);
+            if (std::hypot(at[0] - feet[0], at[1] - feet[1]) > reach || !who || sim::dead(*who) || dying_.count(id) != 0 ||
+                !npc_combat_.hates_player(*simulation_, id)) {
+                continue;
+            }
+            const sim::Trace t = simulation_->trace(eye, {at[0], at[1], at[2] + 48.0f}, {0, 0, 0}, {0, 0, 0},
+                                                    sim::contents::Solid | sim::contents::Window | sim::contents::Moveable,
+                                                    player.id());
+            if (t.fraction >= 1.0f || static_cast<sim::EntityId>(t.entity) == id) {
+                targets.push_back({id, at, npc_actions_.thrown(id)});
+            }
+        }
+        return game::melee_aim(targets, feet, yaw, game::steer_of(held), reach);
+    }
+    // How far an attack of theirs strikes, moved at no more than their fastest pace.
+    static game::MeleeReach player_reach(const sim::Player& player, const game::MeleeAttack& attack) {
+        const auto& s = player.settings;
+        return game::melee_reach(attack, s.paces ? s.paces->max : s.run_speed);
     }
     // NPCs' weapons in their hands (docs/scripting/melee.md#weapons-in-hand):
     // their "additionalequipment" item's wield model, a woman's for models
@@ -16120,7 +16261,7 @@ private:
         std::cout << (e->targetname().empty() ? e->classname() : e->targetname()) << " hits you with "
                   << blow.attack->label << ": attack " << roll.attack << " - defence " << roll.defense << " - soak "
                   << roll.soak << " = " << roll.margin();
-        const bool timed = guarded && guard_.timed(player_clock_);
+        const bool timed = guarded && guard_.timed(guard_clock_);
         const game::GuardedBlow guard =
             guarded ? game::guard_blow(reaction, timed, game::strikes_through_guards(e->classname()),
                                        attacker->boss || !attacker->knockbacks || e->number("is_bossmonster") != 0)
@@ -16145,9 +16286,13 @@ private:
                     npc_actions_.react(*simulation_, blow.attacker, at, sim::DefenderReaction::Hit, &kThrownOff, {}, false,
                                        0.0f, fight_clock_, melee_rng_);
                 std::cout << "; it staggers (" << played << ")";
+                feel_struck(player, from, game::guard_weight(true), blow.attacker);
             } else if (sim::attacker_reaction(me->rules().health, roll.margin()) != sim::AttackerReaction::Hit) {
                 npc_combat_.recoil(*simulation_, npc_actions_, blow.attacker, fight_clock_);
                 std::cout << "; it recoils";
+            }
+            if (!guard.staggers && sim::blocks(guard.reaction)) {
+                feel_struck(player, from, game::guard_weight(timed));
             }
             // Blocked, even in time, an attacker's Potence comes through (OpenBL's).
             const float through =
@@ -16173,6 +16318,10 @@ private:
         const int taken = player.hurt(*simulation_, points, weapon->damage.bits);
         if (guarded) {
             std::cout << ", through the guard";
+        }
+        if (taken > 0) {
+            feel_struck(player, from,
+                        game::taken_weight(static_cast<float>(taken) / static_cast<float>(std::max(me->current("Max_Health"), 1))));
         }
         show_impact(blow_hit, blow_item, taken > 0 ? sim::ImpactOutcome::Crit : sim::ImpactOutcome::Soak);
         if (points >= 1.0f) {
@@ -16262,6 +16411,12 @@ private:
     std::optional<float> player_thrown_at_; // When the player was last thrown, on fight_clock_.
     float fight_clock_ = 0; // Seconds walked on the world's clock (slowed by Celerity): NPCs, feeding.
     float player_clock_ = 0; // Seconds walked on the player's: their attacks.
+    float guard_clock_ = 0;          // The same, never held by a blow's weight.
+    game::BlowFeel blow_feel_;       // The weight of the last blows (OpenBL's).
+    // The attack that turns to an enemy (OpenBL's), how much further than its
+    // own motion it steps, and until when from its start.
+    std::uint32_t aimed_attack_ = 0;
+    float aimed_step_ = 0, aimed_when_ = 0;
     // The world's clock against the scene's: slower by the player's
     // Celerity rate; the scene's when it goes back.
     float world_clock_ = 0;

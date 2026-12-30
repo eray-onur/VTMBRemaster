@@ -864,6 +864,7 @@ private:
         std::optional<float> hold;
         bool held = false;
         bool frozen = false; // EntityState::frozen.
+        bool wanted_paused = false, paused = false; // EntityState::sequence_paused, and whether it is.
         bool unblinking = false; // EntityState::unblinking.
         bool faded = false;  // Drawn at EntityState::alpha (a body fading out).
         // Idling (no sequence asked for, or ACT_IDLE): the idle picked by

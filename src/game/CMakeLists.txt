@@ -74,6 +74,8 @@ add_library(openbl_game
     sound_player.cpp
     voice_levels.cpp
     wall_cover.cpp
+    melee_aim.cpp
+    melee_weight.cpp
     terminal.cpp
     terminal_display.cpp
     travel.cpp

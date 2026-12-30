@@ -128,6 +128,11 @@ public:
     // Playing a knockback, a flying one too: nothing it decides for itself
     // cuts it short (the original's knockback schedules have no interrupts).
     bool knocked(sim::EntityId id) const;
+    // *OpenBL's* (docs/scripting/melee.md#the-weight-of-a-blow): what NPC `id`
+    // plays stands still from `time` for `seconds`, its motion and flight
+    // too, then goes on from there. Nothing for one playing nothing or a loop.
+    void hold(sim::EntityId id, float seconds, float time);
+    bool held(sim::EntityId id, float time) const;
     // Thrown: in the air, or landed and not up yet (the original's
     // activities 0x8b to 0x93, 0x10344da0).
     bool thrown(sim::EntityId id) const;
@@ -296,6 +301,7 @@ private:
         float started = 0;     // Of the step.
         float last_cycle = 0;  // Root motion taken up to here.
         float event_time = 0;  // A loop's animation events fired up to here.
+        float held_until = 0;  // hold()'s.
         float rate = 1;        // Playback rate: a pass of `s` takes s.duration / rate.
         float multiplier = 1;  // SetMovementMultiplier's part of it.
         std::optional<float> hold;

@@ -3322,6 +3322,7 @@ void CharacterRenderer::apply_state(Instance& inst, const EntityState& state, in
     inst.wanted_number = state.sequence_number;
     inst.wanted_cycle = state.sequence_cycle;
     inst.wanted_rate = state.sequence_rate;
+    inst.wanted_paused = state.sequence_paused;
     inst.hold = state.sequence_hold;
     if (inst.player && !inst.path.empty() && state.move_yaw != inst.move_yaw) {
         inst.move_yaw = state.move_yaw;
@@ -3512,6 +3513,7 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
             inst.played_number = inst.wanted_number;
             inst.replay = false;
             inst.held = false;
+            inst.paused = false;
             std::optional<ModelLibrary::SequenceRef> found;
             inst.idling = inst.wanted.empty() || formats::iequals(inst.wanted, "ACT_IDLE");
             inst.cinematic = false;
@@ -3565,6 +3567,10 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
             }
         }
         inst.cut = false;
+        if (inst.player && !inst.held && inst.wanted_paused != inst.paused) {
+            inst.paused = inst.wanted_paused;
+            inst.player->set_rate(time, inst.paused ? 0.0f : inst.wanted_rate);
+        }
         if (inst.player && inst.hold && !inst.held && inst.player->cycle(time) >= *inst.hold) {
             inst.player->set_rate(time, 0.0f);
             inst.held = true;

@@ -39,6 +39,9 @@ struct EntityState {
     // How fast it plays, the idle the sequence asks for too (1: as
     // authored; the original's m_flPlaybackRate, as the simulation sets it).
     float sequence_rate = 1.0f;
+    // Standing still where it is in it for a moment, to go on from there
+    // (`frozen` stops it for good).
+    bool sequence_paused = false;
     // NPCs in a choreographed scene: the models the sequence may come from
     // after its own (the gendered, then BaseAnim; game paths), and the bone
     // prefix the actor's skeleton takes there (bonerename: from, to).

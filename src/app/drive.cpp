@@ -2,6 +2,7 @@
 
 #include "openbl/game/dialogue.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -187,10 +188,17 @@ void Drive::update(float dt, game::Session* session, Camera& camera, platform::I
         return next();
     }
     if (s.verb == "hold") {
-        if (first) {
-            input.press(std::string_view(s.words.at(0)));
-        } else {
-            input.hold(std::string_view(s.words.at(0)));
+        // (Several at once: "hold A+MOUSE1 0.1".)
+        std::string_view keys = s.words.at(0);
+        while (!keys.empty()) {
+            const std::size_t end = std::min(keys.find('+'), keys.size());
+            const std::string_view key = keys.substr(0, end);
+            if (first) {
+                input.press(key);
+            } else {
+                input.hold(key);
+            }
+            keys.remove_prefix(std::min(end + 1, keys.size()));
         }
         if (stepped_ >= number(s.words, 1, 1.0f)) {
             next();

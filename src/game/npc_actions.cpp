@@ -653,6 +653,30 @@ bool NpcActions::knocked(sim::EntityId id) const {
     return it != actors_.end() && it->second.knocked;
 }
 
+void NpcActions::hold(sim::EntityId id, float seconds, float time) {
+    const auto it = actors_.find(id);
+    if (it == actors_.end() || !it->second.looping.empty() || seconds <= 0.0f) {
+        return;
+    }
+    Actor& a = it->second;
+    // Its clocks put forward by as much as it now stands longer.
+    const float more = time + seconds - std::max(a.held_until, time);
+    if (more <= 0.0f) {
+        return;
+    }
+    a.started += more;
+    a.event_time += more;
+    if (a.flight) {
+        a.flight->last += more;
+    }
+    a.held_until = time + seconds;
+}
+
+bool NpcActions::held(sim::EntityId id, float time) const {
+    const auto it = actors_.find(id);
+    return it != actors_.end() && time < it->second.held_until;
+}
+
 bool NpcActions::thrown(sim::EntityId id) const {
     const auto it = actors_.find(id);
     return it != actors_.end() && it->second.thrown;
@@ -746,6 +770,10 @@ void NpcActions::update(sim::World& world, float time) {
         sim::Entity* e = world.entity(it->first);
         if (!e || e->removed()) {
             it = actors_.erase(it);
+            continue;
+        }
+        if (time < a.held_until) {
+            ++it;
             continue;
         }
         if (!a.looping.empty() && !a.chain.empty() && a.chain[0].duration > 0) {

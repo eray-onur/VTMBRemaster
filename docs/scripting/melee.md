@@ -33,6 +33,21 @@ An NPC's attack is not held back: its motion is applied as it is (`AutoMovement`
 
 Each attack faces where the view looks as it starts (`cl_meleefaceattack` 1; a combo's next attack too) and keeps that facing, its motion with it, while the camera turns freely around the player, as footage of the original shows (the camera swung right round during a chain of attacks, the body holding each attack's direction). Footage of the original (Chinatown, running into a chain of attacks) also shows the stop: the street scrolls on after the attack starts and slows over about a second, rather than stopping dead.
 
+### Attacks that find their target
+
+*OpenBL's*, agreed with the user on 2026-12-30: do not change it to match. In the original an attack faces exactly where the view looks. A player seen from behind has to line it up by eye, and most misses are of an enemy a few degrees off or a hand's breadth too far. Now an attack goes for somebody, if an enemy is about there:
+
+- **Ahead.** The enemy most in line with the view, within 45 degrees either way; of two as much in line the nearer, and one thrown to the ground last.
+- **To the side.** With a strafe key held, the enemy that way first (within 45 degrees of it; with forward held too, of the diagonal), though another stands ahead. One more than 45 degrees off the view is attacked with the attack for going forward, since that is what the player does once turned. Nobody there: the strafe's own attack, at whoever is ahead. Every attack of a combo picks anew, so a chain can go from one enemy to the next.
+- **Back** does not turn the player round: in every weapon's moves it is a leap ahead.
+- **A longer step.** An enemy just out of reach is stepped to, by up to 40 units more than the attack's own motion, spread until the moment it strikes furthest. The step keeps to the [fastest pace](#the-lunge), so a lunge that is held to it already gains nothing.
+
+How far an attack reaches is read off its own swing (`game::melee_reach`: its hit records' points, the body carried by its motion at the player's pace), from 42 units for the fists in the air to 188 for the sledgehammer's leap.
+
+It is a nudge, not a lock. The body turns there at 1,080 degrees a second and then keeps its facing as every attack does; it does not follow somebody who steps aside. The camera is not touched. Only enemies count: whoever hates the player, alive, within 60 units of their height, no wall between. For anybody else, and with nobody about, the attack faces where the view looks. A frenzy's blows, picked by the Beast, are as they were.
+
+The whole of it hangs on `game::kMeleeAim` (`melee_aim.hpp`): false brings the original's facing back. Code: `src/game/melee_aim.cpp`; the program's `aim_attack`. The log says whom an attack goes for ("attack: fists_attack_JabLeft at thug_2, 90 away, -25 degrees off the view, a step of 5 more"). Tests: `tests/test_melee_aim.cpp`. Not playtested.
+
 ## Combos
 
 `0x10160dc0` tells whether the attack under way is in its combo window: its cycle between the window's first and second values (0.5 to 0.9 on most fist attacks, 0.65 on the jab). An attack pressed then chains the sequence's next attack; OpenBL starts it when the cycle reaches the window's third value (0.91). Outside the window the original loses the press. The fists' chains: jab, long right, roundhouse kick; right jab, left jab, roundhouse; W1, W2 (whose next, `Fists_attack_W3`, does not exist); jump attack, roundhouse.
@@ -159,6 +174,30 @@ OpenBL: `NpcActions::fly`, `take_bowled`, `bowl`; the program's `bowl_over`, whi
 - A thrown NPC struck from the side or behind is turned square to that side, as for the lighter knockbacks; the original turns every thrown one to face the attacker (`0x10344b2f`).
 
 **Dying.** The original's NPCs die as ragdolls (`ACT_DIERAGDOLL` is a single pose to start one from); with no physics yet, OpenBL throws the dead NPC as a flying knockback, away from the blow (`ACT_KNOCKBACK_FLYING_INTO_` the knockback's direction), and holds the landing where it lies (frame 15 of its 90). Footage of the original shows the dead lying flat and the melee weapons they held dropped beside them (not yet).
+
+### The weight of a blow
+
+*OpenBL's*, agreed with the user on 2026-12-30: do not change it to match. In the original a fist and a sledgehammer land alike. Now, as a blow lands, the player's swing and the reaction of whoever is struck stand still for a moment, and the camera jolts the way the blow went. Only those two stop; everybody else, and the sounds, go on.
+
+| | Still for | The camera |
+|---|---|---|
+| A blow of the player's | 0.04 s, up to 0.07 for a heavy weapon | 0.4 degrees, up to 1 |
+| One made to throw (a combo's last) | 0.03 s more | 0.5 more |
+| One that kills | 0.02 s more | 0.3 more |
+| Soaked to nothing | 0.03 s | 0.25 |
+| Blocked by the NPC, or by the player | 0.04 s | 0.3, 0.4 |
+| Blocked by the player [on time](#a-guard-worth-raising) | 0.12 s, the attacker too | 1.2 |
+| One the player takes | 0.03 to 0.07 s, by the share of their health it costs | 0.5 to 1.7 |
+
+No blow holds longer than 0.12 s. How heavy a weapon is comes from its item file, by `BaseLethality` or `knockback_chance`, whichever says more (tire iron 0.1, fists 0.3, katana 0.56, sledgehammer 0.9 of 1). A swing through several people is felt once, as the heaviest of its blows. The jolt is over in about a fifth of a second. It moves the picture alone, not where the player looks or aims, and only in third person, where hand-to-hand fighting is seen.
+
+- One who is struck and plays no reaction (a boss who stands the blow, a zombie, the dead going limp) is not held; the player's swing is.
+- An NPC whose blow lands on the player is not held, only the player's reaction to it.
+- The time a guard counts as [on time](#a-guard-worth-raising) is not stretched by it, nor anything in a frenzy.
+
+*The original* has a jolt of its own, for blows the player takes. It is not built. The view is kicked at random on all three axes, by up to 10 either way, or 50 for the first blow in 5 seconds (as a gun's recoil counts them: a kick of 1 swings the view a little over a degree) (`0x10160a60`, with `player_damage_kick_knockback_scalar` 10, `melee_flinch_time` 1 and `melee_flinch_big_time` 5), and by up to 10 times the seconds the knockback lasts when one knocks the player back (`0x101606e0`). *Read, not seen running.* OpenBL applies such a punch in first person alone, so it would only show with a gun in hand.
+
+The whole of it hangs on `game::kMeleeWeight` (`melee_weight.hpp`). Code: `src/game/melee_weight.cpp` (`BlowFeel`, on the player's clock), `NpcActions::hold`, `render::EntityState::sequence_paused`; the program's `feel_blow` and `feel_struck`. Tests: `tests/test_melee_weight.cpp`. Not playtested.
 
 ## NPCs fighting back
 
