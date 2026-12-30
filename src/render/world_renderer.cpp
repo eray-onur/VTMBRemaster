@@ -600,7 +600,7 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
             }
             int owner = kUnordered;
             std::int64_t owner_id = 0;
-            if ((mat.translucent || portal_window) && !mat.water) {
+            if ((mat.translucent || mat.modulate || portal_window) && !mat.water) {
                 if (inst.entity) {
                     owner = kEntity;
                     owner_id = entity_number;
@@ -868,7 +868,7 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
             }
         }
         // Translucent faces on nodes are culled by the leaves around them too.
-        if ((owner == kEntity || owner == kFace || (mat.translucent && !mat.water)) && batch.leaves.empty() &&
+        if ((owner == kEntity || owner == kFace || ((mat.translucent || mat.modulate) && !mat.water)) && batch.leaves.empty() &&
             !faces.empty()) {
             batch.leaves = formats::leaves_in_box(bsp, {lo[0], lo[1], lo[2]}, {hi[0], hi[1], hi[2]});
         }
@@ -877,7 +877,7 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
                 batch.portal_fade = it->second;
             }
         }
-        (mat.water ? water_ : (mat.translucent || batch.portal_fade) ? translucent_ : opaque_).push_back(std::move(batch));
+        (mat.water ? water_ : (mat.translucent || mat.modulate || batch.portal_fade) ? translucent_ : opaque_).push_back(std::move(batch));
     }
 
     // infodecals: the base texture's size times $decalscale, projected onto
@@ -2348,7 +2348,7 @@ void WorldRenderer::draw_batch(rhi::CommandList& cmd, const Batch& batch, const 
         !solid && settings.glass && settings.glass->scene && pane(batch) ? settings.glass : nullptr;
     const rhi::Pipeline& pipeline = solid                        ? *pipelines_[0][m.no_cull ? 1 : 0]
                                     : view                       ? *pane_pipelines_[m.no_cull ? 1 : 0]
-                                    : batch.decal                ? *decal_pipelines_[m.modulate ? 1 : 0]
+                                    : batch.decal || m.modulate  ? *decal_pipelines_[m.modulate ? 1 : 0]
                                     : batch.portal_fade && !m.translucent ? *pipelines_[1][m.no_cull ? 1 : 0]
                                                                          : pipeline_for(m);
     if (&pipeline != bound) {
@@ -2375,7 +2375,7 @@ void WorldRenderer::draw_batch(rhi::CommandList& cmd, const Batch& batch, const 
     pc.flags = (m.alpha_test ? kAlphaTest : 0) | (m.blend_layers ? kBlendLayers : 0) |
                (settings.smooth_lightmaps ? kSmoothLight : 0) |
                ((m.unlit || settings.fullbright) ? kUnlit : 0) | (m.self_illum ? kSelfIllum : 0) |
-               ((m.translucent || batch.decal) ? kTranslucent : 0) | ((batch.decal && m.modulate) ? kModulate : 0) |
+               ((m.translucent || batch.decal) ? kTranslucent : 0) | (m.modulate ? kModulate : 0) |
                (m.multiply_layers ? kMultiplyLayers : 0) | ((m.additive && !batch.decal) ? kAdditive : 0) |
                (m.envmap && settings.envmaps ? kEnvmap | (static_cast<std::uint32_t>(m.envmap_mask_mode) << kEnvmapMaskShift) : 0) |
                (m.bumpmap && settings.bumpmaps && !batch.decal ? kBump : 0) | (m.detail && !m.modulate ? kDetail : 0) |
@@ -2610,6 +2610,7 @@ void WorldRenderer::collect_translucent(const formats::BspDrawOrder& order, cons
         item.world = !b.entity;
         const float dx = b.center[0] - eye[0], dy = b.center[1] - eye[1], dz = b.center[2] - eye[2];
         item.distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+        item.middle = {b.center[0], b.center[1], b.center[2]};
         item.source = source;
         item.index = static_cast<std::uint32_t>(i);
         out.push_back(item);

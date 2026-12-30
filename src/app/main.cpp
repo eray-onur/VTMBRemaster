@@ -5978,6 +5978,7 @@ private:
             particles_->collect_translucent(draw_order, {eye.x, eye.y, eye.z}, skybox, kParticles, translucent_,
                                             settings_.visibility);
         }
+        render::set_depths(translucent_, {eye.x, eye.y, eye.z}, {-view[2], -view[6], -view[10]});
         render::sort_back_to_front(translucent_);
         world_->begin_translucent(cmd, m, settings_);
         if (props_) {

@@ -276,6 +276,7 @@ void SpriteRenderer::collect_translucent(const formats::BspDrawOrder& order, con
         TranslucentItem item;
         const float dx = s.origin[0] - eye[0], dy = s.origin[1] - eye[1], dz = s.origin[2] - eye[2];
         item.distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+        item.middle = s.origin;
         if (visibility) {
             // Outside the view's sides: not drawn, and a glow's sight lines not traced.
             const float r = s.radius * glow_size(s.mode, s.fx, item.distance);

@@ -4931,6 +4931,8 @@ void CharacterRenderer::collect_translucent(const formats::BspDrawOrder& order, 
         const float dx = inst.transform[12] - settings.eye[0], dy = inst.transform[13] - settings.eye[1],
                     dz = inst.transform[14] - settings.eye[2];
         item.distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+        item.middle = {(inst.mins[0] + inst.maxs[0]) * 0.5f, (inst.mins[1] + inst.maxs[1]) * 0.5f,
+                       (inst.mins[2] + inst.maxs[2]) * 0.5f};
         item.source = source;
         item.index = static_cast<std::uint32_t>(i);
         out.push_back(item);

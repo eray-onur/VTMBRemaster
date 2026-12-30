@@ -308,7 +308,8 @@ float4 ps_colour(VSOutput input) {
     if (pc.flags & kSelfIllum) {
         color = lerp(color, albedo * material_param(3).rgb, base.a);
     }
-    const float fog = fog_amount(input.depth_z.x, input.depth_z.y, material_params[0], material_params[1]);
+    const float fog = fog_amount(input.depth_z.x, input.depth_z.y, material_params[0], material_params[1]) *
+                      (1.0 - material_param(7).w); // $nofog.
     float3 encoded = to_gamma(color);
     if (pc.flags & kDetail) {
         encoded = apply_detail(encoded, detail.Sample(texture_sampler, input.detail_uv).rgb);

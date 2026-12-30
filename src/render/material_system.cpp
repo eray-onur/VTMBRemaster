@@ -717,6 +717,7 @@ void MaterialSystem::register_dynamic(RenderMaterial& material, const formats::M
     }
     MaterialParams initial = params_from(proxies);
     initial.envmap_tone[2] = material.envmap_soften;
+    initial.envmap_tone[3] = material.no_fog ? 1.0f : 0.0f;
     if (proxies.empty() && is_default(initial)) {
         return;
     }
@@ -799,6 +800,7 @@ void MaterialSystem::update(const formats::ProxyContext& context) {
         d.proxies.evaluate(context);
         params_[d.material->params_index] = params_from(d.proxies);
         params_[d.material->params_index].envmap_tone[2] = d.material->envmap_soften;
+        params_[d.material->params_index].envmap_tone[3] = d.material->no_fog ? 1.0f : 0.0f;
         auto frame = [&](const std::string& var, std::size_t count) -> std::uint32_t {
             const auto* v = var.empty() ? nullptr : d.proxies.var(var);
             if (!v || count == 0) {
@@ -881,6 +883,9 @@ RenderMaterial MaterialSystem::load(const std::string& name, std::optional<forma
     }
     out.cover_by_share = cover_by_share_ && covers_by_share(out.alpha_test, out.alpha_ref);
     out.additive = flag(*mat, "$additive");
+    // Every fog helper of the original's shaders turns the fog off for it
+    // (stdshader_dx8.dll 0x10016ca0 to 0x10016d60, the material flag 0x4000).
+    out.no_fog = flag(*mat, "$nofog");
     out.translucent = flag(*mat, "$translucent") || out.additive;
     out.self_illum = flag(*mat, "$selfillum");
     // LightmappedGeneric and VertexLitGeneric drop $selfillum and

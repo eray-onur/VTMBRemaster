@@ -503,7 +503,8 @@ float4 ps_colour(VSOutput input, uint flags) {
         clip(0.5 * fwidth(base.a) + kSolidAlpha - base.a);
     }
     const float4 fog_color = style_values[kFogStart];
-    const float fog = fog_amount(input.depth_z.x, input.depth_z.y, fog_color, style_values[kFogStart + 1]);
+    const float fog = fog_amount(input.depth_z.x, input.depth_z.y, fog_color, style_values[kFogStart + 1]) *
+                      (1.0 - material_param(7).w); // $nofog.
     if (flags & kModulate) {
         // The blend computes 2 * src * dst on encoded values: the original's
         // "2 x texture" in gamma space, exactly. Fog fades it to neutral (0.5).

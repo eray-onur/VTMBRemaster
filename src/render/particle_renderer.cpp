@@ -561,6 +561,9 @@ void ParticleRenderer::collect_translucent(const formats::BspDrawOrder& order, c
         // Effects around the viewer (rain) are nearest of all.
         const float dx = em.origin[0] - eye[0], dy = em.origin[1] - eye[1], dz = em.origin[2] - eye[2];
         item.distance = em.placement.precipitation_bounds > 0 ? 0.0f : std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (em.placement.precipitation_bounds <= 0) {
+            item.middle = {em.origin[0], em.origin[1], em.origin[2]};
+        }
         item.source = source;
         item.index = static_cast<std::uint32_t>(i);
         out.push_back(item);
