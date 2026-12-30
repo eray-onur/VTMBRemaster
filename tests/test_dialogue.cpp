@@ -8,6 +8,7 @@
 #include "openbl/game/npc_walk.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/script/python_host.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -462,6 +463,60 @@ TEST_CASE("Dialogue integration: WillTalk, OnDialogBegin and End, StartPlayerDia
     session.advance(0.1);
     session.advance(0.1);
     CHECK_FALSE(session.dialogue());
+}
+
+// Prelude II's goth girl: her script, which cannot be interrupted, asks her
+// to talk as its action ends (OnEndSequence, StartPlayerDialogRemote), its
+// post-idle still to play.
+TEST_CASE("Dialogue integration: asked to talk by the map as an uninterruptible script's action ends, an NPC turns to "
+          "the player; talked to by use it stays as the script has it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    for (const bool asked : {true, false}) {
+        CAPTURE(asked);
+        game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+        session.start("sm_diner_1");
+        session.advance(0.1);
+        sim::World& world = session.world();
+        const sim::EntityId id = world.find_by_name("Killer").front();
+        auto* killer = dynamic_cast<sim::Npc*>(world.entity(id));
+        REQUIRE(killer);
+        const sim::EntityId script = world.create({{"classname", "scripted_sequence"},
+                                                   {"targetname", "rise"},
+                                                   {"m_iszEntity", "Killer"},
+                                                   {"m_iszPlay", "wave"},
+                                                   {"m_iszPostIdle", "rest"},
+                                                   {"spawnflags", "96"}});
+        world.queue_input("rise", "BeginSequence", "", 0.0, sim::kNoEntity, sim::kNoEntity);
+        session.advance(0.1);
+        REQUIRE(killer->script() == script);
+        killer->set_script(script, sim::ScriptState::PostIdle); // (As the program's update reports it.)
+        const float before = killer->yaw();
+        if (asked) {
+            world.queue_input("Killer", "StartPlayerDialogRemote", "", 0.0, sim::kNoEntity, sim::kNoEntity);
+        } else {
+            REQUIRE(session.start_dialogue(id));
+        }
+        for (int i = 0; i < 20; ++i) {
+            session.advance(0.05);
+        }
+        REQUIRE(session.dialogue());
+        CHECK(session.dialogue()->npc() == id);
+        if (asked) {
+            CHECK(killer->script() == sim::kNoEntity);
+            const auto from = killer->position();
+            const auto to = world.player()->feet();
+            const float want = std::atan2(to[1] - from[1], to[0] - from[0]) * 57.29578f;
+            CHECK(std::abs(std::remainder(want - before, 360.0f)) > 45.0f);
+            CHECK(std::abs(std::remainder(want - killer->yaw(), 360.0f)) < 0.01f);
+        } else {
+            CHECK(killer->script() == script);
+            CHECK(killer->yaw() == before);
+        }
+    }
 }
 
 TEST_CASE("Dialogue integration: an NPC starting a conversation walks up to the player first") {

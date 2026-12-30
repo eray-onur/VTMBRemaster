@@ -1307,6 +1307,18 @@ void Session::start_npc_dialogue(sim::EntityId npc) {
         }
         return;
     }
+    // The schedule the talk runs in (0x6d and 0x6e, set by the NPC's inputs
+    // whatever it is doing) takes it from a scripted_sequence, one that
+    // cannot be interrupted too, and turns it to the player as it talks
+    // (TASK_RUN_DIALOG, 0x102ab303). OpenBL lets it go only once the
+    // script's action is over: Prelude II's goth girl, asked to talk as she
+    // rises from her prayer, talked on with her back to the player.
+    if (const auto* n = dynamic_cast<const sim::Npc*>(current_->world->entity(npc));
+        n && n->script_state() == sim::ScriptState::PostIdle) {
+        if (auto* s = dynamic_cast<sim::ScriptedSequence*>(current_->world->entity(n->script()))) {
+            s->release(*current_->world);
+        }
+    }
     start_dialogue(npc);
 }
 

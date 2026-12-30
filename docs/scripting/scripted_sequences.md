@@ -86,7 +86,16 @@ The `LookAtEntityEye`, `LookAtEntityCenter` and `LookAtEntityDefault` inputs are
 - `CancelSequence` makes every script of that name let its NPC go, with no `OnEndSequence`. `Kill` lets the script's own NPC go first.
 - An NPC that dies is let go.
 - A script that can be interrupted lets its NPC go when the NPC starts to fight, flees, cowers, is held, or is talked to. Zygaena's stool script is begun again by her `OnDialogEnd` for this reason.
-- A script with spawnflag 32 keeps its NPC: it does not hear noises, react to the player's acts or fight. Talked to, it talks as the script has it and does not turn (the Prince at his desk). From the take (on its way to the mark too) until the script lets it go, the NPC is [oblivious](squads.md#oblivious) (`m_interruptable` false, `0x101a7082`; `PossessEntity` `0x101a916b` to `CineCleanup` `0x1027d1c8`): it senses nothing, is out of its squad, and a stealth kill may come from any side. Saves keep it so.
+- A script with spawnflag 32 keeps its NPC: it does not hear noises, react to the player's acts or fight. Talked to by use, it talks as the script has it and does not turn (the Prince at his desk); asked to talk by the map it may ([below](#asked-to-talk-by-the-map)). From the take (on its way to the mark too) until the script lets it go, the NPC is [oblivious](squads.md#oblivious) (`m_interruptable` false, `0x101a7082`; `PossessEntity` `0x101a916b` to `CineCleanup` `0x1027d1c8`): it senses nothing, is out of its squad, and a stealth kill may come from any side. Saves keep it so.
+
+### Asked to talk by the map
+
+A script with spawnflag 32 often has its NPC talk as its action ends (`OnEndSequence`, `StartPlayerDialog` or `StartPlayerDialogRemote`), with a post-idle still to play. The NPC then turns to the player: `Session::start_npc_dialogue` has the script let it go first, if its action is over (its state is the post-idle).
+
+- **The original** (read in `vampire.dll`, not seen running): the inputs set a schedule of their own, whatever the NPC is doing (`StartPlayerDialogRemote`, `0x1029f060`: 0x6e, `SCHED_TROIKA_START_PLAYER_DIALOG_REMOTE`), so the script's no longer runs. `StartDialog` (`0x102c0270`) has the NPC look at the player unless its spawnflag 8 is set, and the schedule's `TASK_RUN_DIALOG` (`0x102ab303`) plays the conversation's animations and turns it. One talked to by use keeps the script's schedule, which has no such task.
+- ***OpenBL's:*** an NPC asked while it still walks to its mark, waits there or plays its action is left to its script as before. What the original's NPC does about its script once the talk is over was not determined; OpenBL's is free of it.
+- **Seen:** in Prelude II's church (`bp_church_1`) the goth girl rises from her prayer, asks to talk and has `alert_180_into` as her post-idle. Until 2026-12-30 she talked through the whole conversation with her back to the player, who stands at the entrance (the owner's report). Of the shipped maps this reaches Barabus in `ch_fulab_1`, who talks after each of his two hacks (`barabus_hack_1`, `barabus_hack_info_script`, their post-idle `operate_computer`): he turns from the computer. Read in the map, not run.
+- Test: "Dialogue integration: asked to talk by the map as an uninterruptible script's action ends ..." in `tests/test_dialogue.cpp`.
 
 ## The walk
 
