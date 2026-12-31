@@ -15,6 +15,7 @@ add_library(openbl_ui
     sign.cpp
     hud_text.cpp
     info_window.cpp
+    mod_elements.cpp
     travel_map.cpp
     loading_screen.cpp
     terminal_screen.cpp)

@@ -6,6 +6,7 @@
 // once the game's step is over, never in the middle of it.
 
 #include "openbl/formats/keyvalues.hpp"
+#include "openbl/game/mod_interface.hpp"
 #include "openbl/script/python_host.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -44,6 +45,9 @@ public:
     ModEvents(const vfs::GameFileSystem& files, script::PythonHost& scripts, script::OutputSink output);
 
     bool any() const { return !mods_.empty(); }
+    // What the mods' scripts show (docs/MODS.md#interface), for the program to
+    // draw; a mod without a script has one too if it says so.
+    ModInterface& elements() { return interface_; }
 
     // A new game's first map is up, or a loaded one's (`save`: its root, null
     // for a save of the original's): the scripts are run anew, with what the
@@ -111,7 +115,7 @@ private:
     void tell(std::string_view event, const Values& values, int only = -1);
     void call(Mod& mod, const std::string& function, const std::function<script::PythonHost::ModCall()>& run);
     std::optional<Value> ask(Mod& mod, const std::string& function, const Values& values); // Nothing: no answer.
-    void take_timers();
+    void take_timers(); // And what they show.
     static Seen look(const sim::World& world);
     void watch(sim::World& world, const std::vector<sim::World::Happening>& happened);
     void print(const std::string& text) const;
@@ -120,6 +124,7 @@ private:
     script::PythonHost& scripts_;
     script::OutputSink output_;
     std::vector<Mod> mods_; // In load order.
+    ModInterface interface_;
     std::vector<Timer> timers_;
     std::vector<Told> queue_;
     std::vector<formats::KvNode> kept_; // Blocks of mods that have no script running now.

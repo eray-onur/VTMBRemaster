@@ -19,6 +19,13 @@
 		"max"		"5"
 		"default"	"1"
 	}
+	"count"
+	{
+		"name"		"Show the count"
+		"help"		"How far the hunt has come, at the top right of the screen."
+		"type"		"switch"
+		"default"	"1"
+	}
 	"tell"
 	{
 		"name"		"Say so"

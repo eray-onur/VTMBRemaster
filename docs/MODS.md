@@ -410,6 +410,7 @@ It is Python 2.1, as the game's scripts are. It has all that the level scripts h
 | `after(seconds, function, ...)` | calls the function after so much time played, with the values given, which are those `data` can keep. It is kept in the save. The function must be one of the script's top level |
 | `notice(text)` | a line for the player at the top left |
 | `clan_of(who)`, `is_vampire(who)`, `template_of(who)`, `stat_of(who, name)` | of the player or an NPC: `"Tzimisce"` (`"None"` for a mortal), 1 or 0, their `TemplateName`, a stat, ability or discipline as it is now |
+| `show(element, key=value, ...)`, `hide(element)` | an [element of the interface](#interface) of the mod's own |
 | `map_name()`, `mod_played(id)` | `"sm_hub_1"`; 1 if that mod is played |
 
 - **After the fact.** Everything is told once the game's step is over, so a script never changes a blow that is being worked out; for that there are [two functions that decide](#deciding). What it does itself is told with the next step.
@@ -452,6 +453,85 @@ def change_damage(victim, attacker, amount, kind):
 
 Code: `World::Rulings`, `ModEvents::may_use`, `ModEvents::change_damage`, `PythonHost::ask_mod`.
 
+<a id="interface"></a>
+
+## Interface elements of a mod's own
+
+`openbl/interface.txt` (format 1.10) adds elements to the HUD: a counter, a bar, a dial, a list. It says how each looks and where it goes; the mod's [script](#events) says what it shows, and when. One layout fits every screen, from 640x480 to an ultrawide one.
+
+```
+"Interface"
+{
+	"count"                                  // Its name, for the script.
+	{
+		"place"       "top right"
+		"layout"      "row"                  // Its boxes beside each other.
+		"padding"     "10 6"
+		"background"  "0 0 0 130"
+
+		"Picture" { "picture" "drop.png"  "height" "30" }
+		"Column"
+		{
+			"Text" { "text" "The hunt: {kills} of {needed}"  "font" "small" }
+			"Bar"  { "value" "{kills}"  "of" "{needed}"  "height" "7"  "colour" "170 12 12" }
+		}
+		"Values" { "kills" "3"  "needed" "5" }
+	}
+}
+```
+
+```python
+show("count", kills=data["kills"], needed=settings["kills"])   # There from now on, with these values.
+show("count", kills=4)                                         # The others stay as they are.
+hide("count")
+```
+
+[examples/spoils_of_the_hunt](examples/spoils_of_the_hunt) has this one, with its picture and a setting to turn it off. What is on the screen is not kept in the save: show it again in `on_loaded`, and in `on_character` for a new game.
+
+**How it fits the screen**
+
+- **A length** is in 768ths of the screen's height, as the game's own HUD is laid out: `"30"` is as large a part of a screen of 720 lines as of one of 2160. A width can be a part of the screen's (`"25%"`; in a box, of the box's), `fill` (what the others in the row leave) or `auto` (as wide as what is in it, the default). `min_width` and `max_width` limit it. A height in per cent is a part of the screen's.
+- **A place** is a corner, an edge or the middle, never a number of pixels. The elements of all mods in one place stack, in the mods' order; `"order"` puts one before (`-1`) or after others. They keep clear of each other, of the health and blood bars, and of what the game shows at the top and the foot of the screen (message lines, a boss's health), for which they move aside while it is there.
+- **A `Row` goes on in a new line** where the screen has no room for all of it (`"wrap" "0"`: it does not), a `Grid` has as many columns as fit, and a `Text` wraps and makes its box taller. No element is wider than the room there is.
+- **For some screens only:** `"wider_than" "1.5"` and `"narrower_than" "1.5"` in any box, by the screen's width over its height (4:3 is 1.33, 16:9 is 1.78, 21:9 is 2.33).
+- **`openbl-cli mods check`** lays every element out on eight screens, alone and with the mod's others, with its `Values`, and says what is taller than the screen, has no room for its width or breaks a word in two.
+
+**An element's own keys**
+
+| Key | |
+| --- | --- |
+| `place` | `top left`, `top`, `top right`, `left`, `middle`, `right`, `bottom left`, `bottom`, `bottom right`; or beside another of the mod's: `below count`, `above count`, `left of count`, `right of count`. That one goes to the other side, or below, where the screen ends, and to the other's place while it is not shown. `top right` if not said |
+| `layout` | how what is in it is laid out: `column` (one under the other, if not said), `row` or `grid` |
+| `margin` | from the screen's edge: 16 |
+| `order` | in its place: 0 |
+| `show` | `1`: there from the start, without a script |
+| `stays` | seconds until it goes by itself, from the last `show` |
+| `fade` | seconds it takes to come and go: 0.25 |
+| `scale` | everything in it larger or smaller, 0.25 to 4: `"{$size}"` lets the player choose |
+| `Values` | what it shows until the script gives other values. The mod check lays it out with these, so give them all. A block is a list: `"items" { "1" "First"  "2" "Second" }` |
+
+**Boxes.** An element, a `Column`, a `Row` and a `Grid` hold other boxes, up to 8 in one another. Every box can have `width`, `min_width`, `max_width`, `height`, `if`, `wider_than` and `narrower_than`.
+
+| Box | Its keys |
+| --- | --- |
+| `Column`, `Row`, `Grid` | `gap` between its boxes (4); `padding`: one number, two (across, down) or four (left, top, right, bottom); `align`: `left`, `middle` or `right`, in a `Row` `top`, `middle` or `bottom` (there `middle` if not said); `background` and `border`: colours; `frame`: a picture behind it, with `slice` the size of its corners in the picture's pixels, which stay as they are while its sides stretch; `wrap` (`Row`); `columns`, or `cell`, the least width of one (`Grid`) |
+| `Text` | `text`, where `\n` begins a new line; `size` (14); `font`: `text`, `title`, `small`, `plain`, `digits`, `hand`, or a face in `materials/fonts`; `colour`; `align`; `lines`, at most; `shadow` (1) |
+| `Picture` | `picture`; `colour`, a tint. With one side given it keeps its shape, with none it has its own size; `max_height` |
+| `Bar` | `value` and `of`; `colour`; or `picture`, of which as much shows as it is full, over `empty`; `background`, `border`; `direction`: `right`, `left`, `up` or `down`; `smooth` (1). As wide as what it is with, if nothing is said, and 10 high |
+| `Dial` | `picture`, and `needle` over it, turned from `turn_from` (-120) to `turn_to` (120) degrees clockwise as `value` goes from 0 to `of`; `smooth` |
+| `Space` | nothing: a gap, or with `"width" "fill"` what pushes the others to the end of a row |
+
+- **A picture** is a PNG in the mod's `openbl/interface/`, named with its `.png` (8 bits a channel, not interlaced), or a material of the game's, `hud/new_ui/useicon`. Make a PNG two or three times as large as it is on a screen of 768 lines, so that it is sharp on a tall one.
+- **A colour** is `"red green blue"` or `"red green blue alpha"`, 0 to 255.
+- **Values:** `{kills}` in a text, colour, picture's name, `value` or `of` is what the script gave, `{$needed}` the mod's [setting](#settings), which follows what the player sets at once.
+- **`"if" "kills"`** has a box there only while the value is not 0 nor empty, `"!kills"` only while it is; `"kills >= 3"` compares (`=`, `!=`, `<`, `>`, `<=`, `>=`).
+- **Lists:** `"items" "quests"` in a `Column`, `Row` or `Grid` repeats what is in it for each entry of the list the script gave, `most` at most. An entry is a text or a number, `{item}`, or a dictionary with names of its own: `show("log", quests=[{"name": "The rat king", "done": 1}])`.
+- **When it shows:** with the HUD, so not in conversations, cutscenes and windows, and it fades with it.
+
+*Not built:* windows with buttons, and moving or hiding the game's own parts: the next steps of the [plan](MODDING_PLAN.md).
+
+Code: `game::ModInterface` (the file, its layout), `game::InterfaceAssets` (fonts and pictures), `ui::draw_mod_elements`, `ui::Hud::taken`.
+
 ## Checking a mod
 
 `openbl-cli mods check <mod>` lists the mistakes in a mod (its id, folder's name or path) without starting the game:
@@ -464,7 +544,7 @@ Code: `World::Rulings`, `ModEvents::may_use`, `ModEvents::change_damage`, `Pytho
 - lines of the NPC's with no recording, or with one that says the text before the change (notes);
 - materials' textures;
 - in its [changes to maps](#maps): blocks that cannot be applied, a model there is not, a sky without its six materials, and an output, `target` or `parentname` of its own that names nothing in the map; in its [static props](#static-props): blocks that cannot be applied, values that are no numbers, keys they do not have and models there are not;
-- in its `openbl/` folder: [settings](#settings) and [rules](#group-rules) that cannot be read, stats, weapons and maps there are not, and rules that fit nobody; its [script](#events): syntax, what fails as it is read, functions named for events there are not, or that want more than they are told;
+- in its `openbl/` folder: [settings](#settings) and [rules](#group-rules) that cannot be read, stats, weapons and maps there are not, and rules that fit nobody; its [script](#events): syntax, what fails as it is read, functions named for events there are not, or that want more than they are told; its [interface](#interface): keys, pictures, fonts and settings there are not, and what does not fit a screen;
 - whole files that could be patches.
 
 It checks the mod over the game and the mods it needs, and leaves out what is wrong without it too. It does not call the scripts' functions, so a misspelt name in one is not found. It does not look into models or into a mod's own copies of maps, and it does not know the entity classes: a misspelt `classname` is not found. Code: `modding::check_mod`.
@@ -515,7 +595,7 @@ A mod without one, as those made for the original, goes by its folder's name in 
 
 ### The format
 
-`"format"` says which version of the mod format a mod is made for: what the manifest, the patches and OpenBL's own keys in the tables may hold. This OpenBL reads up to **1.9**.
+`"format"` says which version of the mod format a mod is made for: what the manifest, the patches and OpenBL's own keys in the tables may hold. This OpenBL reads up to **1.10**.
 
 | | |
 | --- | --- |
@@ -529,6 +609,7 @@ A mod without one, as those made for the original, goes by its folder's name in 
 | 1.7 | [settings](#settings) and [rules for groups](#group-rules) (`openbl/settings.txt`, `openbl/rules.txt`) |
 | 1.8 | [a script of the mod's own](#events) (`openbl/main.py`) |
 | 1.9 | [its functions that decide](#deciding) (`may_use`, `change_damage`) |
+| 1.10 | [interface elements of its own](#interface) (`openbl/interface.txt`) |
 
 - Name the lowest version that has all the mod uses, so that it loads in as many versions of OpenBL as it can.
 - A mod made for a later format than the program reads is not loaded: the mod menu, `mods list` and the console say it needs a newer OpenBL. A program from before 1.1 does not know the key and loads the mod without what it cannot read.

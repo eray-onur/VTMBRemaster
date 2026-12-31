@@ -9,6 +9,7 @@
 #include "openbl/formats/vmt.hpp"
 #include "openbl/game/dialogue.hpp"
 #include "openbl/game/mod_events.hpp"
+#include "openbl/game/mod_interface.hpp"
 #include "openbl/modding/dialogue.hpp"
 #include "openbl/modding/mod_patches.hpp"
 #include "openbl/script/python_host.hpp"
@@ -408,6 +409,79 @@ std::vector<Finding> check_material(const std::string& path, const std::string& 
     return found;
 }
 
+// Pictures and fonts an element names that there are not, values nobody can
+// know before its script gives them, and what does not fit some screen.
+std::vector<Finding> check_interface(game::ModInterface own, std::size_t mod, const vfs::ModSettings& settings,
+                                     const vfs::GameFileSystem& files) {
+    std::vector<Finding> found;
+    const std::string path(game::kModInterface);
+    game::InterfaceAssets assets(files);
+    own.set_settings(settings);
+    std::vector<std::size_t> all;
+    std::set<std::string> said;
+    const auto say = [&](Kind kind, std::size_t line, std::string text) {
+        if (said.insert(text).second) {
+            found.push_back({kind, path, line, std::move(text)});
+        }
+    };
+    for (std::size_t i = 0; i < own.elements().size(); ++i) {
+        const game::ModInterface::Element& e = own.elements()[i];
+        if (e.mod != mod) {
+            continue;
+        }
+        all.push_back(i);
+        const auto names = [&](const auto& self, const game::ModInterface::Box& b, bool in_list) -> void {
+            in_list = in_list || !b.items.empty();
+            for (const std::string* text : {&b.text, &b.background, &b.border, &b.colour, &b.frame, &b.picture, &b.empty, &b.needle, &b.value, &b.of}) {
+                for (std::size_t at = 0; (at = text->find('{', at)) != text->npos; ++at) {
+                    const std::string name = lower(text->substr(at + 1, text->find('}', at) - at - 1));
+                    if (name.starts_with('$')) {
+                        if (!settings.find(e.mod_id, name.substr(1))) {
+                            say(Kind::Error, b.line, e.id + ": there is no setting " + name.substr(1));
+                        }
+                    } else if (!in_list && !e.values.contains(name)) {
+                        say(Kind::Note, b.line, e.id + ": {" + name + "} is empty until the script gives it; with one in \"Values\" it is checked as it will look");
+                    }
+                }
+            }
+            for (const std::string* picture : {&b.frame, &b.picture, &b.empty, &b.needle}) {
+                if (!picture->empty() && picture->find('{') == picture->npos && !assets.picture(mod, *picture)) {
+                    say(Kind::Error, b.line, e.id + ": there is no picture " + *picture +
+                                                 (picture->ends_with(".png") ? " in " + std::string(game::kModPictures) : ""));
+                }
+            }
+            if (b.kind == game::ModInterface::Box::Kind::Text && !assets.font(b.font, b.size)) {
+                say(Kind::Error, b.line, e.id + ": there is no font " + b.font);
+            }
+            for (const auto& child : b.children) {
+                self(self, child, in_list);
+            }
+        };
+        names(names, e.box, false);
+    }
+    static constexpr std::pair<int, int> kScreens[] = {{640, 480},   {1024, 768},  {1280, 720},  {1280, 800}, {1920, 1080},
+                                                       {2560, 1080}, {3840, 2160}, {5120, 1440}};
+    const auto lay = [&](std::span<const std::size_t> which) {
+        for (const auto& [w, h] : kScreens) {
+            const auto frame = own.try_out(assets, static_cast<float>(w), static_cast<float>(h), which);
+            for (const auto& c : frame.complaints) {
+                const auto& e = own.elements()[c.element];
+                if (said.insert(e.id + c.message).second) {
+                    say(Kind::Warning, e.box.line,
+                        e.id + ": at " + std::to_string(w) + " by " + std::to_string(h) + ", " + c.message);
+                }
+            }
+        }
+    };
+    for (const std::size_t& i : all) {
+        lay({&i, 1});
+    }
+    if (all.size() > 1) {
+        lay(all);
+    }
+    return found;
+}
+
 // What a mod's changes to a map's entities leave amiss (docs/MODS.md#maps):
 // `before` the map's entities without the mod, `now` with it. Only what the
 // mod itself brings is looked at: the game's own maps name things that are
@@ -575,6 +649,16 @@ std::vector<Finding> check_mod(const std::filesystem::path& game_dir, const std:
             }
         }
 
+        // Its elements for the interface, laid out as the game would on screens
+        // of every shape: each alone, then all of them together.
+        const game::ModInterface interface_file(files, &own_files);
+        for (const auto& p : own_files) {
+            if (p.mod == index && p.path == game::kModInterface) {
+                found.push_back({Kind::Error, p.path, p.line, p.message});
+            }
+        }
+        add(check_interface(interface_file, index, settings, files));
+
         // Its changes to maps' entities and static props.
         for (const std::string& map : files.patched_maps()) {
             const std::string patch = patch_path(map), props = props_patch_path(map);
@@ -625,6 +709,7 @@ std::vector<Finding> check_mod(const std::filesystem::path& game_dir, const std:
                 }
             }
             printed.clear();
+            python.set_mod_elements(it.id, interface_file.names(it.id));
             if (const auto m = python.syntax(text, Syntax::File)) {
                 found.push_back({Kind::Error, path, m->line, said(*m)});
             } else if (!python.load_mod(it.id, text, path, values)) {

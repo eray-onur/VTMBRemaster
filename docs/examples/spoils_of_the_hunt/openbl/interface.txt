@@ -1,0 +1,48 @@
+// What the mod shows on the screen: docs/MODS.md#interface. The numbers are in
+// 768ths of the screen's height, so it is as large on every screen.
+"Interface"
+{
+	// How far the hunt has come. main.py shows it, and gives it its values.
+	"count"
+	{
+		"place"			"top right"
+		"layout"		"row"
+		"gap"			"8"
+		"padding"		"10 6"
+		"background"	"0 0 0 130"
+		"border"		"120 20 20 180"
+
+		"Picture"
+		{
+			"picture"	"drop.png"		// In openbl/interface/.
+			"height"	"30"
+		}
+		"Column"
+		{
+			"gap"		"3"
+			"Text"
+			{
+				"text"		"The hunt: {kills} of {needed}"
+				"font"		"small"
+				"size"		"15"
+				"colour"	"225 205 185"
+			}
+			"Bar"						// As wide as the text over it.
+			{
+				"value"			"{kills}"
+				"of"			"{needed}"
+				"height"		"7"
+				"colour"		"170 12 12"
+				"background"	"40 8 8 200"
+			}
+		}
+
+		// What it has until the script says otherwise, and what the mod check
+		// lays it out with.
+		"Values"
+		{
+			"kills"		"3"
+			"needed"	"5"
+		}
+	}
+}

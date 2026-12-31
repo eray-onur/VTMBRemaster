@@ -40,6 +40,11 @@ public:
     // rest show one at a time at the top centre between two of their icon.
     void infobar(const sim::World::InfobarMessage& m, double now);
 
+    // What it shows at the top and the foot of the screen now, apart from the
+    // bars at the sides, for the mods' own elements to keep clear of
+    // (docs/MODS.md#interface): as last drawn.
+    std::vector<render::UiRect> taken(double now) const;
+
     // Draws the HUD for the player of `world` (none if null) at time `now`.
     // `use_target`: what the player is looking at within use reach.
     // `crosshair`: false at a computer, whose screen has the view.

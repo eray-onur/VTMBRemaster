@@ -163,6 +163,23 @@ public:
     };
     std::vector<ModTimer> take_mod_timers();
     ModCall call_mod_timer(const ModTimer& timer, double seconds = 0.5);
+    // What `show(element, key=value, ...)` and `hide(element)` asked for since
+    // last taken (docs/MODS.md#interface; game::ModInterface): the elements
+    // are those of the mod's openbl/interface.txt, whose names it is given
+    // before its script is loaded.
+    struct ShownValue {
+        std::string text; // A number as it is written; "" for None.
+        bool list = false;
+        std::vector<std::map<std::string, std::string>> rows; // A list's: a dictionary each, or its "item".
+    };
+    using ShownValues = std::map<std::string, ShownValue>; // Keys in lower case.
+    struct ModShow {
+        std::string mod, element;
+        bool on = true;
+        ShownValues values;
+    };
+    void set_mod_elements(const std::string& id, std::vector<std::string> names);
+    std::vector<ModShow> take_mod_shows();
     // `data` for a save: a literal "(key, value)" for each entry that can be
     // written as one, the others told; and back: what the mod's script made
     // it as it was loaded, then these over it.

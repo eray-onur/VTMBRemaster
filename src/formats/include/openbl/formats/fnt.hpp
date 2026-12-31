@@ -27,6 +27,8 @@ struct FntGlyph {
     // C widths: signed.
     int left_bearing() const { return static_cast<std::int8_t>(unknown[16]); }
     int right_bearing() const { return static_cast<std::int8_t>(unknown2 & 0xff); }
+    // How far it moves the pen.
+    int advance() const { return left_bearing() + width + right_bearing(); }
 };
 
 struct FntPage {

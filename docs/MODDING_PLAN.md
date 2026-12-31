@@ -1,4 +1,4 @@
-# Modding plan (2026-12-31; agreed; M1 to M4 built)
+# Modding plan (2026-12-31; agreed; M1 to M4 built, and of M9 the elements that show)
 
 What would bring OpenBL's mods ([MODS.md](MODS.md)) closer to what Bethesda's games allow: many small mods by different people, played together, each with its own scripts, settings and saved state. And how older mods, made for the original, keep their place beside them.
 
@@ -116,13 +116,46 @@ Built otherwise than first planned: the rules change each NPC's own sheet as the
 
 What `mods conflicts` knows, one click from the mod list: which two mods, what both change, whose is used. New: script functions two mods both replace, two rules that set one stat, patches lost to a whole file lower down (point 7).
 
-### M9. Changing the interface (L)
+### M9. The interface: elements of a mod's own, and changes to the game's (L). First step built: [MODS.md](MODS.md#interface)
 
-Today a mod can change the interface's pictures, fonts and texts and a few of the dialogue's colours, by whole files. Places, sizes and what is shown are in the program. In three steps, each useful alone:
+The aim is new elements (a meter, a tracker, a window with buttons) that fit any screen, not only new pictures for the old ones. Today a mod can change the interface's pictures, fonts and texts and a few of the dialogue's colours, by whole files; places, sizes and what is shown are in the program, whose own parts are laid out in 768ths of the screen's height.
 
-1. **PNG for interface art (S):** a mod brings `x.png` where the game has `x.vmt` and its texture. The first part of M7, as flat pictures are the simple case.
-2. **A layout file (M):** `openbl/interface.txt` gives a part of the HUD or a window another place, size or colour, or hides it, one entry each, so that two mods that move different things go together.
-3. **Panels of a mod's own (M, after M2):** a script shows text, a picture, a bar or a list of buttons in a place it names, and hears of clicks as an event.
+**One layout language,** in the mod's `openbl/interface/`, for its own elements and for the game's. A sketch; as built, in one file, `openbl/interface.txt`, some names are others (MODS.md):
+
+```
+"Element"
+{
+	"id"      "hunt"
+	"show"    "$show_hunt"          // A setting, or what the script says.
+	"anchor"  "top right"           // Of the screen, or "below" another element.
+	"margin"  "16"
+	"width"   "22%"  "min" "180"  "max" "320"
+	"Column"
+	{
+		"Text" { "text" "{title}"  "wrap" "1" }
+		"Bar"  { "value" "{kills}"  "of" "5"  "picture" "interface/hunt/bar.png" }
+	}
+}
+```
+
+**How it fits the screen:**
+
+- Sizes are in 768ths of the screen's height, as the game's, so an element is as large at 720 lines as at 2160; or in parts of the screen's width or of what holds it, with a least and a most.
+- Everything hangs on a corner, an edge or the middle of the screen, or on another element, never on a pixel. 4:3, 16:9 and 32:9 need no files of their own.
+- Rows, columns and grids place what is in them, and go on in the next line where there is no room. Texts wrap, and an element grows with its text, so translations fit.
+- A block can count only on wide or narrow screens, for what has to look different there.
+- Elements of several mods on one corner stack, and keep clear of the game's own bars.
+- A change of resolution or window size lays everything out anew at once.
+
+**Steps,** each useful alone:
+
+1. **Elements that show (M; built):** texts, pictures (PNG too), bars, dials and lists in the HUD, fed by the script with values (`show("hunt", kills=3)`). The mod check lays each out at several sizes and warns of what does not fit.
+2. **Windows (L):** buttons, ticks, sliders and lists that scroll, by mouse and keys, on a key of the mod's own; the script hears of what is pressed. They pause the game as the inventory does.
+3. **The game's own parts (M):** the same file moves, resizes, recolours or hides them, one entry each, so that two mods that change different things go together. First the HUD, then the windows one by one.
+
+A preview in the mod editor, at any screen size, comes with or after the second step.
+
+*Looked into:* the game's font files go up to 88 pixels (the menus' face; 37 the dialogue's), and text of 14 units is 39 high at 4K, so mods need no TrueType fonts of their own.
 
 A full language for interfaces, such as Skyrim's Flash files, is left out: mods there replace whole menus, shut each other out, and break with every update.
 
@@ -138,10 +171,10 @@ A full language for interfaces, such as Skyrim's Flash files, is left out: mods 
 1. **M1** (built) alone: it is small, seen at once, and the rest needs the two kinds told apart.
 2. **M3 and M4** (built), with Hunters of Faith rewritten as their example: less risk than events, and useful without any script.
 3. **M2,** first the events that only tell, with a small example mod, then the two that decide (built).
-4. **M9**, whose third step needs M2's events; its first two can go before.
+4. **M9:** elements that show, then windows, then changes to the game's own parts.
 5. **M5.**
 
-M1 made the mod format 1.6, for the key `made_for`; M3 and M4 made it 1.7, M2 made it 1.8 and, with the functions that decide, 1.9. Older OpenBL mods go on as they are.
+M1 made the mod format 1.6, for the key `made_for`; M3 and M4 made it 1.7, M2 made it 1.8 and, with the functions that decide, 1.9, and the first step of M9 1.10. Older OpenBL mods go on as they are.
 
 ## Not checked
 

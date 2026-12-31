@@ -155,6 +155,7 @@
 #include "openbl/ui/credits.hpp"
 #include "openbl/ui/hud_text.hpp"
 #include "openbl/ui/info_window.hpp"
+#include "openbl/ui/mod_elements.hpp"
 #include "openbl/ui/travel_map.hpp"
 #include "openbl/ui/main_menu.hpp"
 #include "openbl/ui/load_dialog.hpp"
@@ -17799,6 +17800,7 @@ int run(const Options& given, Display& kept, Run& state) {
         // and the loading screen shown as a level loads.
         std::unique_ptr<ui::TravelMap> travel_map;
         std::unique_ptr<ui::InfoWindow> info_window; // game_text's DisplayWindow, a computer's note.
+        std::unique_ptr<game::InterfaceAssets> interface_assets; // For the mods' own elements (docs/MODS.md#interface).
         std::string terminal_note;                   // The note it shows (game::Terminal::note).
         std::unique_ptr<ui::HudText> hud_text;       // game_text's Display.
         std::unique_ptr<ui::Credits> credits;        // PlayEndCredits (docs/UI.md#the-credits).
@@ -18578,6 +18580,7 @@ int run(const Options& given, Display& kept, Run& state) {
             sign_window = std::make_unique<ui::Sign>(*ui_renderer);
             travel_map = std::make_unique<ui::TravelMap>(*ui_renderer);
             info_window = std::make_unique<ui::InfoWindow>(*ui_renderer);
+            interface_assets = std::make_unique<game::InterfaceAssets>(*gfs);
             hud_text = std::make_unique<ui::HudText>(*ui_renderer);
             credits = std::make_unique<ui::Credits>(*ui_renderer);
             terminal_screen = std::make_unique<ui::TerminalScreen>(*ui_renderer);
@@ -22542,6 +22545,17 @@ int run(const Options& given, Display& kept, Run& state) {
                     ui_renderer->set_opacity(1.0f);
                     hud->draw_lines(&world, time);
                     hud->draw_notices(time);
+                    if (game::ModInterface& own = session->mod_interface(); !own.elements().empty()) {
+                        // What mods' scripts show, clear of all that.
+                        std::vector<game::InterfaceRect> taken;
+                        for (const render::UiRect& r : hud->taken(time)) {
+                            taken.push_back({r.x, r.y, r.w, r.h});
+                        }
+                        const auto& shown = own.frame(*interface_assets, ui_renderer->width(), ui_renderer->height(), time, taken);
+                        ui_renderer->set_opacity(hud_opacity);
+                        ui::draw_mod_elements(*ui_renderer, shown.draws);
+                        ui_renderer->set_opacity(1.0f);
+                    }
                 }
                 if (sign_window) {
                     sign_window->draw(wall_clock);

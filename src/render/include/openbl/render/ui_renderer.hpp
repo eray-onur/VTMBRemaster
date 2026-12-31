@@ -85,6 +85,10 @@ public:
     // As image(), turned about its middle by any angle, degrees clockwise (a
     // dial's arrow).
     void image_rotated(std::string_view material, const UiRect& rect, float degrees, UiColor tint = {});
+    // As image(), a PNG in a mod's own openbl/ folder (docs/MODS.md#interface):
+    // `mod` its index in the file system's mods(). image_rotated's turn too.
+    void image_own(std::size_t mod, std::string_view path, const UiRect& rect, UiColor tint = {}, const UiRect& uv = {0, 0, 1, 1},
+                   float degrees = 0);
     // A texture drawn as it is (a render target's: a model panel), alpha-blended.
     void texture(const rhi::Texture& texture, const UiRect& rect);
     void fill(const UiRect& rect, UiColor color);
@@ -104,6 +108,9 @@ public:
     // screens whose fonts the scheme does not name; the nearest size within
     // four pixels. Null if there is none.
     const UiFont* face(std::string_view face, int tall, int weight = 1000);
+    // A font file by its name ("vamp_dialog_base_15_900_000"), drawn this much
+    // larger than it is. Null if there is none.
+    const UiFont* font_file(std::string_view file, float scale);
     // Draws `text` (Windows-1252) with its baseline at `y`; returns its width.
     // Wraps nothing: see wrap().
     float text(const UiFont& font, float x, float y, std::string_view text, UiColor color);
@@ -157,6 +164,7 @@ private:
     void push(const rhi::Texture* texture, Blend blend, const UiRect& rect, const UiRect& uv, UiColor color);
     void load_scheme();
     void load_font(std::unique_ptr<UiFont>& slot, std::string_view face, int tall, int weight, int flags = 0);
+    void read_font(std::unique_ptr<UiFont>& slot, const std::string& file, float scale);
 
     rhi::Device& device_;
     const vfs::GameFileSystem& files_;
@@ -168,6 +176,7 @@ private:
     // Textures turned by quarter turns (image_turned), by path and turns;
     // null if the texture would not decode.
     std::map<std::pair<std::string, int>, std::unique_ptr<rhi::Texture>> turned_;
+    std::map<std::pair<std::size_t, std::string>, std::unique_ptr<rhi::Texture>> own_; // image_own's; null if it cannot be read.
     std::map<std::string, MaterialInfo, std::less<>> materials_;
     std::map<std::pair<const rhi::Texture*, Blend>, std::unique_ptr<rhi::BindGroup>> bind_groups_;
     std::vector<const rhi::Texture*> borrowed_; // The caller's textures drawn this frame (texture()).

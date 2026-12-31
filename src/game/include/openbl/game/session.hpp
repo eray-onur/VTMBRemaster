@@ -127,6 +127,8 @@ public:
     // (ModSetting), and new ones: at once, for those already met too.
     const vfs::ModSettings& mod_settings() const { return group_rules_.settings(); }
     void set_mod_settings(vfs::ModSettings settings);
+    // The interface elements of the mods played (docs/MODS.md#interface).
+    ModInterface& mod_interface() { return mod_events_->elements(); }
     // Text for the console and the HUD's message lines, as scripts print
     // (SessionOptions::output; standard output if none).
     void print(std::string_view text) const;

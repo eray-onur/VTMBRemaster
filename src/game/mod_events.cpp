@@ -86,6 +86,14 @@ ModEvents::ModEvents(const vfs::GameFileSystem& files, script::PythonHost& scrip
             mods_.push_back(std::move(mod));
         }
     }
+    std::vector<vfs::ModFileProblem> problems;
+    interface_ = ModInterface(files, &problems);
+    for (const auto& p : problems) {
+        print("mods: " + ids[p.mod] + ": " + p.path + (p.line > 0 ? ", line " + std::to_string(p.line) : "") + ": " + p.message + "\n");
+    }
+    for (const Mod& mod : mods_) {
+        scripts_.set_mod_elements(mod.id, interface_.names(mod.id));
+    }
     scripts_.set_mods_played(std::move(ids));
 }
 
@@ -110,6 +118,9 @@ void ModEvents::take_settings(Mod& mod, const vfs::ModSettings& settings) {
 
 void ModEvents::load_scripts(const vfs::ModSettings& settings) {
     (void)scripts_.take_mod_timers();
+    (void)scripts_.take_mod_shows();
+    interface_.reset();
+    interface_.set_settings(settings);
     timers_.clear();
     queue_.clear();
     kept_.clear();
@@ -236,6 +247,7 @@ float ModEvents::change_damage(sim::EntityId victim, sim::EntityId attacker, flo
 }
 
 void ModEvents::rest() {
+    interface_.reset();
     for (Mod& mod : mods_) {
         mod.functions.clear();
     }
@@ -249,6 +261,13 @@ void ModEvents::take_timers() {
         }
         const double at = now_ + t.seconds;
         timers_.push_back({at, std::move(t)});
+    }
+    for (const auto& s : scripts_.take_mod_shows()) {
+        if (s.on) {
+            interface_.show(s.mod, s.element, s.values);
+        } else {
+            interface_.hide(s.mod, s.element);
+        }
     }
 }
 
@@ -429,6 +448,7 @@ void ModEvents::talk(sim::EntityId npc, bool begins) {
 }
 
 void ModEvents::set_settings(const vfs::ModSettings& settings) {
+    interface_.set_settings(settings);
     for (std::size_t i = 0; i < mods_.size(); ++i) {
         const auto before = mods_[i].settings;
         take_settings(mods_[i], settings);

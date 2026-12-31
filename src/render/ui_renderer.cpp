@@ -2,6 +2,7 @@
 
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/image_decode.hpp"
+#include "openbl/formats/image_read.hpp"
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/tth.hpp"
 #include "openbl/formats/vmt.hpp"
@@ -348,6 +349,70 @@ void UiRenderer::image_turned(std::string_view name, const UiRect& rect, int qua
     }
 }
 
+void UiRenderer::image_own(std::size_t mod, std::string_view path, const UiRect& rect, UiColor tint, const UiRect& uv,
+                           float degrees) {
+    const auto [it, fresh] = own_.try_emplace({mod, std::string(path)});
+    if (fresh) {
+        try {
+            if (const auto data = files_.read_own(mod, path)) {
+                formats::Image image = formats::decode_png(*data);
+                // Every mip, as it is often drawn smaller than it is: each
+                // texel the mean of four, by how opaque they are, so that a
+                // clear one's colour does not show at an edge.
+                rhi::TextureDesc desc;
+                desc.width = image.width;
+                desc.height = image.height;
+                std::vector<std::vector<std::uint8_t>> mips;
+                mips.push_back(std::move(image.rgba));
+                std::uint32_t w = desc.width, h = desc.height;
+                while (w > 1 || h > 1) {
+                    const std::uint32_t nw = std::max(w / 2, 1u), nh = std::max(h / 2, 1u);
+                    const std::vector<std::uint8_t>& from = mips.back();
+                    std::vector<std::uint8_t> to(std::size_t{nw} * nh * 4);
+                    for (std::uint32_t y = 0; y < nh; ++y) {
+                        for (std::uint32_t x = 0; x < nw; ++x) {
+                            float sum[4] = {}, plain[3] = {};
+                            for (std::uint32_t k = 0; k < 4; ++k) {
+                                const std::size_t sx = std::min(x * 2 + k % 2, w - 1), sy = std::min(y * 2 + k / 2, h - 1);
+                                const std::uint8_t* t = &from[(sy * w + sx) * 4];
+                                for (int c = 0; c < 3; ++c) {
+                                    sum[c] += static_cast<float>(t[c]) * static_cast<float>(t[3]);
+                                    plain[c] += static_cast<float>(t[c]);
+                                }
+                                sum[3] += static_cast<float>(t[3]);
+                            }
+                            std::uint8_t* t = &to[(std::size_t{y} * nw + x) * 4];
+                            for (int c = 0; c < 3; ++c) {
+                                t[c] = static_cast<std::uint8_t>(std::lround(sum[3] > 0 ? sum[c] / sum[3] : plain[c] / 4));
+                            }
+                            t[3] = static_cast<std::uint8_t>(std::lround(sum[3] / 4));
+                        }
+                    }
+                    mips.push_back(std::move(to));
+                    w = nw;
+                    h = nh;
+                }
+                desc.mip_levels = static_cast<std::uint32_t>(mips.size());
+                std::vector<std::span<const std::byte>> texels;
+                for (const auto& m : mips) {
+                    texels.push_back(std::as_bytes(std::span(m)));
+                }
+                it->second = device_.create_texture(desc, texels);
+                ++stats_.textures;
+            }
+        } catch (const formats::FormatError& e) {
+            std::fprintf(stderr, "ui picture %s: %s\n", it->first.second.c_str(), e.what());
+        }
+        if (!it->second) {
+            ++stats_.missing;
+        }
+    }
+    if (it->second) {
+        push(it->second.get(), Blend::Alpha, rect, uv, tint);
+        quads_.back().turn = degrees * 3.14159265f / 180.0f;
+    }
+}
+
 void UiRenderer::texture(const rhi::Texture& texture, const UiRect& rect) {
     borrowed_.push_back(&texture);
     push(&texture, Blend::Alpha, rect, {0, 0, 1, 1}, {});
@@ -406,6 +471,17 @@ const UiFont* UiRenderer::face(std::string_view face, int tall, int weight) {
     return slot.get();
 }
 
+const UiFont* UiRenderer::font_file(std::string_view file, float scale) {
+    char key[160];
+    std::snprintf(key, sizeof(key), "file:%.*s*%.4f", static_cast<int>(std::min<std::size_t>(file.size(), 120)), file.data(), static_cast<double>(scale));
+    if (const auto it = fonts_.find(key); it != fonts_.end()) {
+        return it->second.get();
+    }
+    auto& slot = fonts_[key];
+    read_font(slot, std::string(file), scale);
+    return slot.get();
+}
+
 void UiRenderer::load_font(std::unique_ptr<UiFont>& slot, std::string_view face_name, int wanted, int weight,
                            int flags) {
     std::string face = lower(face_name);
@@ -420,33 +496,37 @@ void UiRenderer::load_font(std::unique_ptr<UiFont>& slot, std::string_view face_
             }
             char file[128];
             std::snprintf(file, sizeof(file), "%s_%02d_%03d_%03d", face.c_str(), tall, weight, flags);
-            const auto data = files_.read(std::string("materials/fonts/") + file + ".fnt");
-            if (!data || slot) {
-                continue;
-            }
-            try {
-                auto f = std::make_unique<UiFont>();
-                f->file_ = file;
-                f->fnt_ = formats::parse_fnt(*data);
-                // A page is a material, which may draw another font's texture:
-                // the Unofficial Patch's sizes for tall screens reuse those of
-                // its smaller ones (docs/formats/fonts.md).
-                for (std::size_t p = 0; p < f->fnt_.pages.size(); ++p) {
-                    f->pages_.push_back(material("fonts/" + f->file_ + "-page" + std::to_string(p)).texture);
-                }
-                if (std::ranges::all_of(f->pages_, [](const rhi::Texture* t) { return !t; })) {
-                    std::fprintf(stderr, "font %s: no page textures\n", file);
-                    continue; // The next nearest size, rather than blank text.
-                }
-                if (delta > 4) {
-                    f->scale_ = static_cast<float>(wanted) / static_cast<float>(tall);
-                }
-                slot = std::move(f);
-                ++stats_.fonts;
-            } catch (const formats::FormatError& e) {
-                std::fprintf(stderr, "font %s: %s\n", file, e.what());
+            if (!slot) { // Without its pages: the next nearest size, rather than blank text.
+                read_font(slot, file, delta > 4 ? static_cast<float>(wanted) / static_cast<float>(tall) : 1.0f);
             }
         }
+    }
+}
+
+void UiRenderer::read_font(std::unique_ptr<UiFont>& slot, const std::string& file, float scale) {
+    const auto data = files_.read("materials/fonts/" + file + ".fnt");
+    if (!data) {
+        return;
+    }
+    try {
+        auto f = std::make_unique<UiFont>();
+        f->file_ = file;
+        f->scale_ = scale;
+        f->fnt_ = formats::parse_fnt(*data);
+        // A page is a material, which may draw another font's texture: the
+        // Unofficial Patch's sizes for tall screens reuse those of its smaller
+        // ones (docs/formats/fonts.md).
+        for (std::size_t p = 0; p < f->fnt_.pages.size(); ++p) {
+            f->pages_.push_back(material("fonts/" + file + "-page" + std::to_string(p)).texture);
+        }
+        if (std::ranges::all_of(f->pages_, [](const rhi::Texture* t) { return !t; })) {
+            std::fprintf(stderr, "font %s: no page textures\n", file.c_str());
+            return;
+        }
+        slot = std::move(f);
+        ++stats_.fonts;
+    } catch (const formats::FormatError& e) {
+        std::fprintf(stderr, "font %s: %s\n", file.c_str(), e.what());
     }
 }
 
@@ -457,7 +537,7 @@ namespace {
 // right bearing. A space is its placeholder glyph's (docs/formats/fonts.md).
 float advance(const UiFont& font, const formats::FntFile& fnt, unsigned char c) {
     const formats::FntGlyph* g = fnt.glyph_for(c);
-    return g ? static_cast<float>(g->left_bearing() + g->width + g->right_bearing()) * font.scale() : 0.0f;
+    return g ? static_cast<float>(g->advance()) * font.scale() : 0.0f;
 }
 
 } // namespace

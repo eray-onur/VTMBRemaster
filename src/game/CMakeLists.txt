@@ -23,6 +23,8 @@ add_library(openbl_game
     stealth_kill.cpp
     map_fixes.cpp
     mod_events.cpp
+    mod_interface.cpp
+    interface_assets.cpp
     ming_xiao.cpp
     ming_xiao_tentacle.cpp
     melee.cpp

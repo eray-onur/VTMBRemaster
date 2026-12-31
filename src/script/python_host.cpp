@@ -66,6 +66,8 @@ struct PythonHost::Impl {
     };
     std::map<std::string, Mod> mods;
     std::vector<ModTimer> mod_timers;
+    std::map<std::string, std::vector<std::string>> mod_elements; // Of each mod's interface.
+    std::vector<ModShow> mod_shows;
     std::string map_name;
     std::vector<std::string> mods_played;
 
@@ -2046,7 +2048,121 @@ PyObject* openbl_after(PyObject*, PyObject* args) {
     return none();
 }
 
+// A number or a text as the interface shows it; nothing for anything else.
+std::optional<std::string> shown_text(PyObject* value) {
+    if (value == Py_None) {
+        return std::string();
+    }
+    if (PyString_Check(value)) {
+        return std::string(PyString_AsString(value), static_cast<std::size_t>(PyString_Size(value)));
+    }
+    if (PyInt_Check(value)) {
+        return std::to_string(PyInt_AsLong(value));
+    }
+    if (PyLong_Check(value) || PyFloat_Check(value)) {
+        PyObject* real = PyNumber_Float(value);
+        if (!real) {
+            return std::nullopt;
+        }
+        char buf[40];
+        std::snprintf(buf, sizeof(buf), "%.6g", PyFloat_AsDouble(real));
+        Py_DECREF(real);
+        return std::string(buf);
+    }
+    return std::nullopt;
+}
+
+std::string lower_key(std::string key) {
+    for (char& c : key) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return key;
+}
+
+// The mod whose script calls, and that it has an element of this name.
+bool of_caller(const char* function, const char* element, PythonHost::ModShow& out) {
+    PyObject* globals = PyEval_GetGlobals();
+    const auto mod = std::find_if(g_host->mods.begin(), g_host->mods.end(), [&](const auto& m) { return m.second.dict == globals; });
+    if (mod == g_host->mods.end()) {
+        PyErr_Format(PyExc_RuntimeError, "%.20s is for a mod's own script, openbl/main.py", function);
+        return false;
+    }
+    out.mod = mod->first;
+    out.element = lower_key(element);
+    const auto& names = g_host->mod_elements[mod->first];
+    if (std::find(names.begin(), names.end(), out.element) == names.end()) {
+        PyErr_Format(PyExc_ValueError, "%.20s: there is no element %.100s in openbl/interface.txt", function, element);
+        return false;
+    }
+    return true;
+}
+
+PyObject* openbl_show(PyObject*, PyObject* args, PyObject* keywords) {
+    char* element = nullptr;
+    PythonHost::ModShow show;
+    if (!PyArg_ParseTuple(args, cs("s:show"), &element) || !of_caller("show", element, show)) {
+        return nullptr;
+    }
+    PyObject *key = nullptr, *value = nullptr;
+    int pos = 0;
+    const auto refuse = [&](const char* why) -> PyObject* {
+        PyErr_Format(PyExc_TypeError, "show: %.100s %.200s", PyString_AsString(key), why);
+        return nullptr;
+    };
+    while (keywords && PyDict_Next(keywords, &pos, &key, &value)) {
+        PythonHost::ShownValue shown;
+        if (const auto text = shown_text(value)) {
+            shown.text = *text;
+        } else if (PyList_Check(value) || PyTuple_Check(value)) {
+            shown.list = true;
+            const int count = std::min(PySequence_Length(value), 1000);
+            for (int i = 0; i < count; ++i) {
+                PyObject* entry = PyList_Check(value) ? PyList_GetItem(value, i) : PyTuple_GetItem(value, i);
+                std::map<std::string, std::string> row;
+                if (const auto text = shown_text(entry)) {
+                    row["item"] = *text;
+                } else if (PyDict_Check(entry)) {
+                    PyObject *k = nullptr, *v = nullptr;
+                    for (int at = 0; PyDict_Next(entry, &at, &k, &v);) {
+                        const auto field = shown_text(v);
+                        if (!PyString_Check(k) || !field) {
+                            return refuse("has an entry whose names are not texts, or whose values are not texts and numbers");
+                        }
+                        row[lower_key(PyString_AsString(k))] = *field;
+                    }
+                } else {
+                    return refuse("is a list, whose entries can be texts, numbers and dictionaries of them");
+                }
+                shown.rows.push_back(std::move(row));
+            }
+        } else {
+            return refuse("can be a number, a text or a list; for an entity give its name");
+        }
+        show.values[lower_key(PyString_AsString(key))] = std::move(shown);
+    }
+    if (g_host->mod_shows.size() < 1000) {
+        g_host->mod_shows.push_back(std::move(show));
+    }
+    return none();
+}
+
+PyObject* openbl_hide(PyObject*, PyObject* args) {
+    char* element = nullptr;
+    PythonHost::ModShow show;
+    if (!PyArg_ParseTuple(args, cs("s:hide"), &element) || !of_caller("hide", element, show)) {
+        return nullptr;
+    }
+    show.on = false;
+    if (g_host->mod_shows.size() < 1000) {
+        g_host->mod_shows.push_back(std::move(show));
+    }
+    return none();
+}
+
 PyMethodDef openbl_functions[] = {
+    {cs("show"), reinterpret_cast<PyCFunction>(openbl_show), METH_VARARGS | METH_KEYWORDS,
+     cs("show(element, key=value, ...): shows an element of openbl/interface.txt, with these values")},
+    {cs("hide"), openbl_hide, METH_VARARGS, cs("hide(element): takes it away again")},
     {cs("after"), openbl_after, METH_VARARGS, cs("after(seconds, function, ...): calls the function after that time")},
     {cs("notice"), openbl_notice, METH_VARARGS, cs("notice(text): a line for the player at the top left")},
     {cs("clan_of"), openbl_clan_of, METH_VARARGS, cs("clan_of(character) -> \"Brujah\"; \"None\" for a mortal")},
@@ -2673,6 +2789,14 @@ PythonHost::ModAnswer PythonHost::ask_mod(const std::string& id, const std::stri
 
 std::vector<PythonHost::ModTimer> PythonHost::take_mod_timers() {
     return std::exchange(impl_->mod_timers, {});
+}
+
+void PythonHost::set_mod_elements(const std::string& id, std::vector<std::string> names) {
+    impl_->mod_elements[id] = std::move(names);
+}
+
+std::vector<PythonHost::ModShow> PythonHost::take_mod_shows() {
+    return std::exchange(impl_->mod_shows, {});
 }
 
 PythonHost::ModCall PythonHost::call_mod_timer(const ModTimer& timer, double seconds) {

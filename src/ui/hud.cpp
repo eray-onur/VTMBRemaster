@@ -1260,6 +1260,39 @@ void Hud::draw(const sim::World* world, sim::EntityId use_target, double now, bo
     draw_boss_bars(now);
 }
 
+std::vector<render::UiRect> Hud::taken(double now) const {
+    std::vector<render::UiRect> out;
+    const float w = ui_.width(), s = ui_.height() / 768.0f;
+    const auto middle = [&](float across, float top, float tall) { out.push_back({(w - across * s) / 2, top * s, across * s, tall * s}); };
+    // The message lines: room for two whether or not there are any, so that
+    // what is under them does not move with each.
+    out.push_back({0, 0, 420 * s, (8 + 20.3f * static_cast<float>(std::max<std::size_t>(lines_.size() + 1, 3))) * s});
+    if (!notices_.empty() && notices_.front().shown >= 0) {
+        const render::UiFont* font = ui_.font("PercolatorMedium");
+        middle((font ? ui_.text_width(*font, notices_.front().text) / s : 300) + 100, 16, 44);
+    }
+    if (std::any_of(timer_alpha_.begin(), timer_alpha_.end(), [](const auto& t) { return t.second > 0; })) {
+        middle(260, 36, 40);
+    }
+    if (!bosses_.empty()) {
+        middle(512, 47, 64 * static_cast<float>(std::min<std::size_t>(bosses_.size(), 2)));
+    } else if (feed_alpha_ > 0) {
+        middle(512, 47, 64);
+    }
+    if (visage_radar.frame() > 0) {
+        out.push_back({w - 138 * s, 20 * s, 128 * s, 128 * s});
+    }
+    // The use icon comes and goes with every glance: its place is always its own.
+    middle(120, 630, 138);
+    if (bar_alpha_ > 0) {
+        middle(270, 630, 44);
+    }
+    if (frenzy_fill_ > 0 && now < frenzy_bar_until_) {
+        out.push_back({w / 4, 564 * s, w / 2, 64 * s});
+    }
+    return out;
+}
+
 void Hud::draw_notices(double now) {
     draw_notice(now);
 }
