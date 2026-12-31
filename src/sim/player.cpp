@@ -1051,7 +1051,11 @@ void Player::move(World& world, const UserCommand& given, float dt) {
     jump_held_ = cmd.jump;
 
     // Driven by an animation: its velocity over the ground, no friction or
-    // acceleration (also when a lunge leaves the ground for a moment).
+    // acceleration. In the air a sequence's motion does not set the speed:
+    // the original's walk alone takes it outright, and AirMove (0x10121120)
+    // makes of it a wish as of the controls, so what the player left the
+    // ground with is kept.
+    std::optional<std::array<float, 2>> driven_wish;
     if (cmd.driven) {
         float scale = 1.0f;
         if (cmd.driven_up) {
@@ -1063,8 +1067,13 @@ void Player::move(World& world, const UserCommand& given, float dt) {
                 scale = max / speed;
             }
         }
-        velocity_[0] = (*cmd.driven)[0] * scale;
-        velocity_[1] = (*cmd.driven)[1] * scale;
+        const std::array<float, 2> way{(*cmd.driven)[0] * scale, (*cmd.driven)[1] * scale};
+        if (cmd.driven_up && !on_ground_ && water_level_ < 2) {
+            driven_wish = way;
+        } else {
+            velocity_[0] = way[0];
+            velocity_[1] = way[1];
+        }
     }
     // Friction on the ground.
     if (on_ground_ && !cmd.driven && water_level_ < 2) {
@@ -1119,9 +1128,14 @@ void Player::move(World& world, const UserCommand& given, float dt) {
     }
 
     wish_speed /= move_divisor(world);
+    if (driven_wish) {
+        wish_speed = std::hypot((*driven_wish)[0], (*driven_wish)[1]);
+        amount = wish_speed > 0 ? 1.0f : 0.0f;
+        wish = amount > 0 ? Vec3{(*driven_wish)[0] / wish_speed, (*driven_wish)[1] / wish_speed, 0} : Vec3{};
+    }
 
     // Accelerate towards it (in the air only a little).
-    const float accel = cmd.driven ? 0.0f : on_ground_ ? s.accelerate : s.air_accelerate;
+    const float accel = cmd.driven && !driven_wish ? 0.0f : on_ground_ ? s.accelerate : s.air_accelerate;
     const float capped = on_ground_ ? wish_speed : std::min(wish_speed, s.air_speed_cap);
     const float add = capped - dot(velocity_, wish);
     if (add > 0 && amount > 0 && water_level_ < 2) {

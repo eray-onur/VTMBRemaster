@@ -1792,6 +1792,11 @@ std::optional<int> Character::field(std::string_view name) const {
     if (iequals(name, "vhistory")) {
         return history_;
     }
+    if (name == "health") {
+        // The entity's hit points (m_iHealth, "health" in its datadesc): what
+        // is left. The damage taken, the stat, is "vhealth".
+        return std::max(0, max_health() - health());
+    }
     const bool base = name.size() > 5 && iequals(name.substr(0, 5), "base_");
     if (base) {
         name.remove_prefix(5);

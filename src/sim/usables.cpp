@@ -126,7 +126,8 @@ public:
             state_ = kOpen;
             fire_output(world, "OnSkillSuccess", player->id());
             world.criminal_act(1, -1, "LockPick"); // 0x1017e900
-            world.infobar("Lockpicking_Skill_Success", 75);
+            // With the lock's difficulty, as the other (0x10225006).
+            world.infobar("Lockpicking_Skill_Success", 75, std::to_string(difficulty));
         } else {
             fire_output(world, "OnSkillFail", player->id());
             world.infobar("Lockpicking_Skill_Too_Low", 24, std::to_string(difficulty));
@@ -945,7 +946,8 @@ private:
             return {};
         }
         const auto doc =
-            formats::parse_keyvalues(std::string_view(reinterpret_cast<const char*>(data->data()), data->size()));
+            formats::parse_keyvalues(std::string_view(reinterpret_cast<const char*>(data->data()), data->size()),
+                                     {.escaped_quotes = true});
         for (const formats::KvNode& root : doc.roots) {
             for (const formats::KvNode& b : root.children) {
                 const formats::KvNode* dependency = b.is_block && iequals(b.key, "Show") ? b.find("dependency") : nullptr;
@@ -1063,7 +1065,13 @@ void World::infobar(std::string_view name, int index, std::string_view detail) {
         (iequals(type->print_type, "Passed_Str") || iequals(name, "award_table_experience"))) {
         m.text = std::string(detail);
     } else {
-        m.text = (text.empty() ? std::string(name) : text) + std::string(detail);
+        m.text = text.empty() ? std::string(name) : text;
+        // A Data type's number goes straight after its string (client.dll's
+        // "%s%d", 0x1005706b). *OpenBL's:* not after a finished sentence:
+        // vanilla's "Lockpicking skill succeeded." has no place for one.
+        if (!iequals(name, "Lockpicking_Skill_Success") || !m.text.ends_with('.')) {
+            m.text += detail;
+        }
     }
     if (type) {
         m.hud = type->hud_msg;

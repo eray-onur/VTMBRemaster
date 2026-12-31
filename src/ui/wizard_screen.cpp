@@ -102,23 +102,17 @@ std::optional<std::size_t> WizardScreen::click(const game::Wizard& wizard, float
     if (!p) {
         return std::nullopt;
     }
-    for (const std::size_t i : wizard.shown_actions()) {
-        const game::Wizard::Action& a = p->actions[i];
-        if (!vgui::inside(rect(a.region), x, y)) {
-            continue;
+    const auto on = wizard.action_at(x * 1024.0f / ui_.width(), y * 768.0f / ui_.height());
+    if (on && p->actions[*on].check_box) {
+        const auto it = std::find(ticked_.begin(), ticked_.end(), *on);
+        if (it == ticked_.end()) {
+            ticked_.push_back(*on);
+        } else {
+            ticked_.erase(it);
         }
-        if (a.check_box) {
-            const auto it = std::find(ticked_.begin(), ticked_.end(), i);
-            if (it == ticked_.end()) {
-                ticked_.push_back(i);
-            } else {
-                ticked_.erase(it);
-            }
-            return std::nullopt;
-        }
-        return i;
+        return std::nullopt;
     }
-    return std::nullopt;
+    return on;
 }
 
 std::optional<std::size_t> WizardScreen::key(const game::Wizard& wizard, int number) const {

@@ -83,7 +83,7 @@ The flat parameter tables:
 ## Syntax used by these files beyond materials
 
 - **`/* … */` block comments**, used in particle files to disable sections.
-- **`\"` inside quoted strings**, used in 8 places (signs, hacking terminals) to quote words in text. The parser only honours it when `KvOptions::escaped_quotes` is set, which vdata loaders do. Materials must not use it, because their paths contain backslashes.
+- **`\"` inside quoted strings**, used in 8 places (signs, hacking terminals) to quote words in text. The parser only honours it when `KvOptions::escaped_quotes` is set, which vdata loaders do. (Until 2026-12-31 the signs, notes and tutorial pop-ups, the loading tips, the creation wizard, the keypads' titles, the radio and the maps' names were read without it, so a text ended at its first quoted word: "A prince does not \".) Materials must not use it, because their paths contain backslashes.
 
 ## Damage in the shipped files
 

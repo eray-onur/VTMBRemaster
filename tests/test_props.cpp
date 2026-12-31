@@ -899,6 +899,44 @@ TEST_CASE("Props integration: an item lying on a table, its origin inside the to
     CHECK(session.scripts().eval("G.Netcafe_Key") == "2");
 }
 
+// Prelude II's watch under a bench of bp_chase_1 could not be taken (the
+// owner's report, 2026-12-31): the bench's collision is one solid piece.
+TEST_CASE("Props integration: an item under a bench is taken from its open sides, not through the seat or a wall") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto rules = sim::Rules::load(fs);
+    formats::BspFile bsp;
+    bsp.entity_pairs = formats::parse_bsp_entity_pairs(R"({ "classname" "worldspawn" }
+{ "classname" "item_g_watch_fancy" "targetname" "watch" "origin" "-10 0 2" })");
+    bsp.static_prop_models = {"models/scenery/furniture/bench/bencha.mdl"};
+    formats::BspStaticProp bench{};
+    bench.solid = 6;
+    bsp.static_props = {bench};
+    sim::World world(bsp);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    REQUIRE(world.load_prop_collision(fs) == 1);
+    world.start();
+    const sim::EntityId player = world.spawn_player().id();
+    const sim::EntityId watch = world.find_by_name("watch").front();
+    const auto from = [&](const formats::Vec3& eye) {
+        formats::Vec3 d{-10.0f - eye[0], -eye[1], 2.5f - eye[2]};
+        const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        return world.use_target(player, eye, {d[0] / len, d[1] / len, d[2] / len});
+    };
+    // Its front, standing and crouched, straight and at an angle.
+    CHECK(from({-60.0f, 0.0f, 64.0f}) == watch);
+    CHECK(from({-60.0f, 0.0f, 30.0f}) == watch);
+    CHECK(from({-50.0f, 30.0f, 40.0f}) == watch);
+    // Its back, and from above the seat.
+    CHECK(from({50.0f, 0.0f, 64.0f}) == sim::kNoEntity);
+    CHECK(from({-5.0f, 0.0f, 80.0f}) == sim::kNoEntity);
+}
+
 TEST_CASE("Props integration: of a lift's buttons the one looked at is used, and none beside them (the Empire Arms)") {
     const auto dir = test::game_dir();
     if (!dir) {

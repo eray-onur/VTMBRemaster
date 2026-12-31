@@ -1014,6 +1014,11 @@ PyObject* entity_getattr(PyObject* self, char* name) {
     if (std::strcmp(name, "skin") == 0 && e->skin() >= 0) {
         return PyInt_FromLong(e->skin());
     }
+    if (std::strcmp(name, "health") == 0) {
+        if (const sim::Character* c = g_host->world->character(e->id())) {
+            return PyInt_FromLong(*c->field(name)); // An NPC's too is what it has left.
+        }
+    }
     if (has_value(*e, name)) {
         return to_python(e->value(name));
     }

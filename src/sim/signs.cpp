@@ -38,7 +38,7 @@ protected:
             return file;
         }
         const auto doc = formats::parse_keyvalues(
-            std::string_view(reinterpret_cast<const char*>(data->data()), data->size()));
+            std::string_view(reinterpret_cast<const char*>(data->data()), data->size()), {.escaped_quotes = true});
         for (const formats::KvNode& root : doc.roots) {
             for (const formats::KvNode& b : root.children) {
                 if (!b.is_block || !iequals(b.key, "Sign")) {

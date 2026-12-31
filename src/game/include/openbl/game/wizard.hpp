@@ -65,6 +65,10 @@ public:
     const std::string& background() const { return background_; }
     // The current pop-up's actions that show (with text, prerequisites met).
     std::vector<std::size_t> shown_actions() const;
+    // The action shown at a point of the file's 1024x768 screen. Answers'
+    // regions overlap (a line's words lie in the end of the one's above
+    // it); the later action is on top, as in the original.
+    std::optional<std::size_t> action_at(float x, float y) const;
     // Chooses an action of the current pop-up; `ticked`: its check boxes
     // that are ticked. Then the next pop-up, or the end.
     void choose(std::size_t action, const std::vector<std::size_t>& ticked = {});

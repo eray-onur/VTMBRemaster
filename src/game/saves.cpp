@@ -81,7 +81,8 @@ std::map<std::string, std::string> map_titles(const vfs::GameFileSystem& files) 
     if (!data) {
         return out;
     }
-    const auto doc = formats::parse_keyvalues(std::string_view(reinterpret_cast<const char*>(data->data()), data->size()));
+    const auto doc = formats::parse_keyvalues(std::string_view(reinterpret_cast<const char*>(data->data()), data->size()),
+                                              {.escaped_quotes = true});
     for (const auto& root : doc.roots) {
         for (const auto& entry : root.children) {
             if (!entry.is_block) {

@@ -126,8 +126,8 @@ public:
     // a noise looked into) waits, their body being the hold's.
     void set_held(std::function<bool(sim::EntityId)> held) { held_ = std::move(held); }
     // NPCs something else has taken from what they were at, by its state: a
-    // choreographed scene its actors, a scripted_sequence one that looks
-    // around. The reaction is over at once, and lets the body be: it is the
+    // choreographed scene its actors, a scripted_sequence or a talk one that
+    // looks around or into a noise. The reaction is over at once, and lets the body be: it is the
     // taker's now, playing what the taker gave it.
     void set_taken(std::function<bool(sim::EntityId, State)> taken) { taken_ = std::move(taken); }
     // An idle NPC looks around where it stands (ALERT_LOOK_AROUND_NI: 3 s
@@ -190,6 +190,8 @@ private:
     // The player seen far off as an unknown: what each NPC does about it.
     void see_unknowns(sim::World& world, NpcActions& actions, NpcCombat& combat, const sim::Player& player, float time,
                       std::mt19937& rng);
+    // The player in the sight of those that fear them: they run.
+    void fear(sim::World& world, NpcActions& actions, NpcCombat& combat, float time);
     // Struck and out of sight: its run to the shelter, its waits there, the walk back.
     void shelter(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::Entity& e, Npc& n, float time,
                  float dt, std::mt19937& rng);

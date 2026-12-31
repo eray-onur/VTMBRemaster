@@ -51,7 +51,7 @@ TEST_CASE("Characters: fields by the original's keyvalue names, and limits") {
     CHECK(c.field("auspex") == 1);
     CHECK(c.field("base_auspex") == 1);
     CHECK(c.field("computers") == 0); // Not "computer".
-    CHECK(c.field("vhealth") == 0);   // Not "health".
+    CHECK(c.field("vhealth") == 0);   // The damage taken; "health" is what is left of it.
     CHECK_FALSE(c.field("times_talked"));
     CHECK(c.set_field("stealth", 3));
     CHECK(c.field("stealth") == 3);

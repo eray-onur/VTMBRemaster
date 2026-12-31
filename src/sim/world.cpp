@@ -2478,9 +2478,31 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
         }
         return at;
     };
+    constexpr float kItemBox = 16.0f; // Half of it.
     const auto seen = [&](const Entity& e, const formats::Vec3& at) {
         const Trace t = trace(eye, at, {0, 0, 0}, {0, 0, 0}, contents::Use, activator);
-        return t.fraction >= 1.0f || t.entity == static_cast<std::int32_t>(e.id());
+        if (t.fraction >= 1.0f || t.entity == static_cast<std::int32_t>(e.id())) {
+            return true;
+        }
+        // An item lying inside a static prop's collision, which is often one
+        // solid piece down to the floor (the watch under a bench in Prelude
+        // II's bp_chase_1). The original makes an item's box at least 8
+        // units each way, 8 more for what touches it, and gives it a body
+        // that is awake (FallInit, 0x1024f840): the prop pushes it out.
+        // *OpenBL's:* it stays where the map has it, and is reached where
+        // the line enters the prop within that box: from an open side, not
+        // through the seat above it, nor through a wall.
+        if (t.entity >= 0 || !e.classname().starts_with("item_")) {
+            return false;
+        }
+        for (int a = 0; a < 3; ++a) {
+            if (std::abs(t.end[a] - at[a]) > kItemBox) {
+                return false;
+            }
+        }
+        constexpr std::int32_t kBrushes = contents::Use | contents::SkipProps;
+        return trace(at, at, {0, 0, 0}, {0, 0, 0}, contents::Use, activator).start_solid &&
+               trace(eye, at, {0, 0, 0}, {0, 0, 0}, kBrushes, activator).fraction >= 1.0f;
     };
     // Small props near the ray, nearer than what it hit, and seen: the one
     // whose middle is the least angle off the view, as the original's search
@@ -2517,7 +2539,9 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
         }
         const formats::Vec3 w{o[0] - eye[0], o[1] - eye[1], o[2] - eye[2]};
         const float along = w[0] * direction[0] + w[1] * direction[1] + w[2] * direction[2];
-        if (along < 0 || along > limit + radius) {
+        // (An item within a prop may lie further in: seen() tells.)
+        const float in = e->classname().starts_with("item_") ? kItemBox : 0.0f;
+        if (along < 0 || along > std::min(limit + in, kReach) + radius) {
             continue;
         }
         const float off = w[0] * w[0] + w[1] * w[1] + w[2] * w[2] - along * along;

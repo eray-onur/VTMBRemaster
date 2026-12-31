@@ -344,6 +344,12 @@ TEST_CASE("Travel: the loading screen's tips") {
         formats::parse_keyvalues(std::string_view(reinterpret_cast<const char*>(data->data()), data->size())));
     MESSAGE(tips.size() << " tips");
     CHECK(tips.size() > 100);
+    // A quotation in a tip (Prelude II's) does not end it.
+    const auto quoted = game::parse_loading_tips(formats::parse_keyvalues(
+        R"(LoadingTips { World { Tip { "Type" "World" "Text" "A prince does not \"rule\" a city." } } })",
+        {.escaped_quotes = true}));
+    REQUIRE(quoted.size() == 1);
+    CHECK(quoted[0].text == R"(A prince does not "rule" a city.)");
     std::mt19937 rng(3);
     const auto first = game::pick_loading_tip(tips, -6, "Player_Brujah", rng);
     REQUIRE(first);
@@ -1395,6 +1401,26 @@ TEST_CASE("Creation wizard: questions to a clan, then its help") {
     w.choose(w.shown_actions().at(1));
     CHECK_FALSE(w.running());
     CHECK(w.clan().empty());
+}
+
+TEST_CASE("Creation wizard: where answers' regions overlap, a click is the later one's") {
+    // As Prelude II's first question, whose second answer's words lie in the
+    // end of the first's region.
+    const auto doc = formats::parse_keyvalues(R"(CharCreateWizard { Strings { PopUpGroups { Name0 Help } } Help {
+        InternalName G
+        Popup { InternalName Help_Popup0 Text a
+            Action { Text "1. Import" Next a Region { X 30 Y 500 Width 965 Height 70 } }
+            Action { Text "2. Create" Next b Region { X 30 Y 550 Width 965 Height 70 } }
+            Action { Text "" Next c Region { X 30 Y 550 Width 965 Height 70 } } }
+    } })");
+    game::Wizard w(doc);
+    w.start();
+    REQUIRE(w.running());
+    CHECK(w.action_at(200, 520) == 0u);
+    CHECK(w.action_at(200, 560) == 1u); // On its words; the one without text is not there.
+    CHECK(w.action_at(200, 610) == 1u);
+    CHECK_FALSE(w.action_at(200, 640));
+    CHECK_FALSE(w.action_at(10, 560));
 }
 
 TEST_CASE("Creation wizard: a pop-up without an image keeps the last one's") {

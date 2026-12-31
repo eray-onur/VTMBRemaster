@@ -516,6 +516,17 @@ std::vector<std::size_t> Wizard::shown_actions() const {
     return out;
 }
 
+std::optional<std::size_t> Wizard::action_at(float x, float y) const {
+    const std::vector<std::size_t> shown = shown_actions();
+    for (auto it = shown.rbegin(); it != shown.rend(); ++it) {
+        const Rect& r = current()->actions[*it].region;
+        if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) {
+            return *it;
+        }
+    }
+    return std::nullopt;
+}
+
 void Wizard::choose(std::size_t action, const std::vector<std::size_t>& ticked) {
     if (!current_ || action >= popups_[*current_].actions.size()) {
         return;

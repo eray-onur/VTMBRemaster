@@ -1905,10 +1905,20 @@ public:
         npc_combat_.set_rooted([this](sim::EntityId id) { return bach_.rooted(*simulation_, id); });
         // Nor does the NPC talked to, one held, or one in a script react to
         // what it hears.
-        npc_reactions_.set_held([this](sim::EntityId id) { return discipline_victims_.held(id); });
+        // (One in its shelter that is talked to: that waits too.)
+        npc_reactions_.set_held([this](sim::EntityId id) {
+            return discipline_victims_.held(id) ||
+                   (talking(id) && npc_reactions_.state(id) == game::NpcReactions::State::Sheltering);
+        });
+        // A talk, or a scripted_sequence, is a schedule of its own in the
+        // original, put in the place of what the NPC was at: a noise it was
+        // on its way to is let go, not walked on to through the talk. A
+        // fright is stronger than a script that can be interrupted.
         npc_reactions_.set_taken([this](sim::EntityId id, game::NpcReactions::State state) {
-            return choreo_.held(id) ||
-                   (state == game::NpcReactions::State::LookAround && scripted_.possessed(id));
+            using State = game::NpcReactions::State;
+            const bool errand = state == State::Alert || state == State::LookAround || state == State::Investigating ||
+                                state == State::Leaving;
+            return choreo_.held(id) || scripted_.shielded(id) || (errand && (scripted_.possessed(id) || talking(id)));
         });
         npc_reactions_.set_skip([this](sim::EntityId id) {
             const sim::Player* p = simulation_->player();
@@ -17694,7 +17704,7 @@ int run(const Options& given, Display& kept, Run& state) {
         auto keypad_title = [&](const sim::Entity& keypad) {
             if (const auto data = gfs->read("vdata/hackterminals/prop_keypad.txt")) {
                 return formats::keypad_title(formats::parse_keyvalues(std::string_view(
-                                                 reinterpret_cast<const char*>(data->data()), data->size())),
+                                                 reinterpret_cast<const char*>(data->data()), data->size()), {.escaped_quotes = true}),
                                              keypad.value("text_id"))
                     .value_or("");
             }
@@ -18436,7 +18446,7 @@ int run(const Options& given, Display& kept, Run& state) {
             loading_screen = std::make_unique<ui::LoadingScreen>(*ui_renderer);
             if (const auto data = gfs->read("vdata/system/loadingtips.txt")) {
                 loading_tips = game::parse_loading_tips(formats::parse_keyvalues(
-                    std::string_view(reinterpret_cast<const char*>(data->data()), data->size())));
+                    std::string_view(reinterpret_cast<const char*>(data->data()), data->size()), {.escaped_quotes = true}));
             }
             dialogue_box = std::make_unique<ui::DialogueBox>(*ui_renderer);
             sheet = std::make_unique<ui::CharacterSheet>(*ui_renderer);
@@ -18462,7 +18472,7 @@ int run(const Options& given, Display& kept, Run& state) {
             map_titles = game::map_titles(*gfs);
             if (const auto data = gfs->read("vdata/system/charcreatewizard.txt")) {
                 wizard_doc = formats::parse_keyvalues(
-                    std::string_view(reinterpret_cast<const char*>(data->data()), data->size()));
+                    std::string_view(reinterpret_cast<const char*>(data->data()), data->size()), {.escaped_quotes = true});
             }
             wizard_screen = std::make_unique<ui::WizardScreen>(*ui_renderer);
             if (options.sheet) {
@@ -19797,7 +19807,7 @@ int run(const Options& given, Display& kept, Run& state) {
                     death_shown = true;
                     if (const auto data = gfs->read("vdata/signs/death.txt")) {
                         const std::string text(reinterpret_cast<const char*>(data->data()), data->size());
-                        death_sign->open(ui::SignData::parse(formats::parse_keyvalues(text)), wall_clock, 0.5f);
+                        death_sign->open(ui::SignData::parse(formats::parse_keyvalues(text, {.escaped_quotes = true})), wall_clock, 0.5f);
                     } else {
                         menu_open = true;
                     }
@@ -20291,7 +20301,8 @@ int run(const Options& given, Display& kept, Run& state) {
                         ui::SignData data;
                         if (const auto bytes = gfs->read(formats::normalize_game_path(r.file))) {
                             data = ui::SignData::parse(formats::parse_keyvalues(
-                                std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size())));
+                                std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()),
+                                {.escaped_quotes = true}));
                         } else {
                             std::cout << "sign " << r.file << ": not found\n";
                         }

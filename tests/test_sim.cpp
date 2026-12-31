@@ -1993,6 +1993,14 @@ TEST_CASE("Locks integration: lockpicks, the time it takes, skill against diffic
     Player& player = world.spawn_player();
     Character& c = *player.character();
     REQUIRE(c.trait("Intrusion") == 4);
+    // "health", as scripts ask it: the hit points left; "vhealth", the stat:
+    // the damage taken.
+    REQUIRE(c.max_health() > 80);
+    c.set("Health", 80);
+    CHECK(c.field("health") == c.max_health() - 80);
+    CHECK(c.field("vhealth") == 80);
+    c.set("Health", 0);
+    CHECK(c.field("health") == c.max_health());
     const EntityId easy = named(world, "easy"), hard = named(world, "hard"), keyed = named(world, "keyed");
     CHECK(world.entity(easy)->is_locked(world));
     CHECK(world.use_icon(easy)->material == "hud/context_icons/Intrusion");
@@ -2030,6 +2038,16 @@ TEST_CASE("Locks integration: lockpicks, the time it takes, skill against diffic
     CHECK(world.progress_bar()->flags == (World::kBarLockpick | World::kBarHidden | World::kBarSuccess));
     CHECK(world.progress_bar()->percent == 100);
     CHECK(infobar_texts(world) == std::vector<std::string>{"Lockpicking skill succeeded."});
+    // The notice: vanilla's is a finished sentence, a mod's ends open and
+    // has the lock's difficulty after it.
+    {
+        Rules open = rules;
+        open.name_tables["Infobar_Strings"].at(75) = "Lockpicking succeeded at lock difficulty of ";
+        world.set_rules(&open);
+        world.infobar("Lockpicking_Skill_Success", 75, "3");
+        CHECK(infobar_texts(world).back() == "Lockpicking succeeded at lock difficulty of 3");
+        world.set_rules(&rules);
+    }
     CHECK(world.use_icon(easy)->material == "hud/context_icons/Portal");
     CHECK(c.items["item_g_lockpick"] == 1); // Not used up.
 
@@ -3209,6 +3227,37 @@ TEST_CASE("Player: walks, runs and creeps at its body's paces, as vampire.dll re
     lunge.driven_up = 0.0f;
     player.move(world, lunge, 1.0f / 60.0f);
     CHECK(player.velocity()[1] == doctest::Approx(-100.0f));
+
+    // In the air it only pulls, as the controls would (AirMove, 0x10121120):
+    // an attack in a running jump goes on at the speed of the run.
+    REQUIRE(player.teleport(world, {300, -2300, -100}));
+    speed_after({}, 0.5f);
+    UserCommand up; // The key again: out of the crouch.
+    up.crouch = true;
+    player.move(world, up, 1.0f / 60.0f);
+    speed_after({}, 0.5f);
+    UserCommand leap;
+    leap.forward = 1;
+    leap.yaw = 270;
+    const float ran = speed_after(leap, 1.5f);
+    CHECK(ran > 150.0f);
+    leap.jump = true;
+    player.move(world, leap, 1.0f / 60.0f);
+    REQUIRE_FALSE(player.on_ground());
+    UserCommand air;
+    air.yaw = 270;
+    air.driven = std::array<float, 2>{0.0f, 0.0f}; // A swing that stays where it is.
+    air.driven_up = 0.0f;
+    CHECK(speed_after(air, 0.2f) == doctest::Approx(ran).epsilon(0.02));
+    REQUIRE_FALSE(player.on_ground());
+    air.driven = std::array<float, 2>{150.0f, 0.0f}; // One that goes aside: 30 units a second at most.
+    speed_after(air, 0.1f);
+    CHECK(player.velocity()[0] == doctest::Approx(30.0f).epsilon(0.02));
+    CHECK(player.velocity()[1] == doctest::Approx(-ran).epsilon(0.02));
+    // Down again, the ground takes the swing's own motion.
+    air.driven = std::array<float, 2>{0.0f, 0.0f};
+    CHECK(speed_after(air, 1.0f) == doctest::Approx(0.0f));
+    CHECK(player.on_ground());
 }
 
 TEST_CASE("Player: sneak mode: a press of the key goes down in 0.4 s, a second stands in 0.2 s") {

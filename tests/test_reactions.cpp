@@ -1118,6 +1118,64 @@ TEST_CASE("Reactions integration: a noise heard while held or talked to is not a
     CHECK(reactions.state(s.pedestrian) == State::Alert);
 }
 
+// Prelude II's security guard walked on to a footstep he had heard through
+// the talk with him and the script after it (the owner's report, 2026-12-31).
+TEST_CASE("Reactions integration: a talk or a script ends the way to a noise, and one that fears the player runs at "
+          "their sight") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Scene s(*game);
+    sim::World& w = *s.w;
+    s.face(s.pedestrian);
+    sim::Entity* ped = w.entity(s.pedestrian);
+    game::NpcActions actions(s.gfs);
+    game::NpcCombat combat(s.gfs);
+    combat.reset(game::NavGraph::load(s.gfs, "sm_hub_1"));
+    game::NpcReactions reactions;
+    reactions.reset(combat.graph());
+    std::mt19937 rng(5);
+    float t = 0;
+    using State = game::NpcReactions::State;
+    ped->set_value("allow_alert_lookaround", "0");
+    ped->set_value("investigate_mode", "3"); // Any player's noise.
+    bool taken = false;
+    reactions.set_skip([&](sim::EntityId id) { return taken && id == s.pedestrian; });
+    reactions.set_taken([&](sim::EntityId id, State state) {
+        return taken && id == s.pedestrian && state != State::Fleeing && state != State::Cowering;
+    });
+    footstep(w, *s.player);
+    run(s, actions, combat, reactions, t, 0.2f, rng);
+    REQUIRE(reactions.state(s.pedestrian) == State::Alert);
+    // Taken: it is let go, not taken up again after, and its alert is over.
+    taken = true;
+    run(s, actions, combat, reactions, t, 0.1f, rng);
+    CHECK(reactions.state(s.pedestrian) == State::None);
+    const formats::Vec3 stood = ped->position();
+    // Made to fear the player meanwhile: that waits for the end of it.
+    w.fire_input(s.pedestrian, "SetRelationship", "player D_FR 10", sim::kNoEntity, sim::kNoEntity);
+    run(s, actions, combat, reactions, t, 0.5f, rng);
+    REQUIRE(sim::player_disposition(*ped) == sim::Disposition::Fear);
+    CHECK(reactions.state(s.pedestrian) == State::None);
+    CHECK(std::hypot(ped->position()[0] - stood[0], ped->position()[1] - stood[1]) < 1.0f);
+    reactions.take_log();
+    taken = false;
+    REQUIRE(w.perception().awareness(s.pedestrian)->sees);
+    run(s, actions, combat, reactions, t, 0.1f, rng);
+    CHECK(reactions.state(s.pedestrian) == State::Fleeing);
+    CHECK(reactions.take_log().back() == "pedestrian_male flees (afraid of the player)");
+    for (int i = 0; i < 40 && reactions.state(s.pedestrian) != State::Cowering; ++i) {
+        run(s, actions, combat, reactions, t, 0.5f, rng);
+    }
+    CHECK(reactions.state(s.pedestrian) == State::Cowering);
+    // Its fear over, it gets up in the end, and is not frightened anew.
+    ped->set_value("player_reaction", "D_NU 0");
+    run(s, actions, combat, reactions, t, 26.0f, rng);
+    CHECK(reactions.state(s.pedestrian) == State::None);
+}
+
 TEST_CASE("Reactions integration: a gunshot heard is heightened at once and run to; no_alert_state hears nothing") {
     auto game = test::game_dir();
     if (!game) {

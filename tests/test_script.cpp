@@ -575,6 +575,34 @@ TEST_CASE("Python host: the player's character") {
     CHECK(host.stats().unhandled_inputs.empty());
 }
 
+// Prelude II's church ended its visions at the first blow: "pc.health <= 25"
+// was answered with the damage taken (the owner's report, 2026-12-31).
+TEST_CASE("Python host integration: a character's health is what it has left, vhealth the damage taken") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    std::string out;
+    PythonHost host(script::read_from(fs), [&](std::string_view text) { out += text; });
+    const sim::Rules rules = sim::Rules::load(fs);
+    sim::World world(map_from(R"({ "classname" "worldspawn" }
+{ "classname" "npc_VHuman" "targetname" "ash" "origin" "0 64 0" "health" "7" "stattemplate" "Player_Malkavian" })"),
+                     &host);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Malkavian", 0));
+    host.bind(&world);
+    world.start();
+    sim::Character& c = *world.spawn_player().character();
+    REQUIRE(c.max_health() == 100);
+    CHECK(host.eval("FindPlayer().health") == "100");
+    c.set("Health", 20);
+    CHECK(host.eval("FindPlayer().health") == "80");
+    CHECK(host.eval("FindPlayer().vhealth") == "20");
+    // An NPC's too, whatever its "health" key says.
+    CHECK(host.eval("Find('ash').health") == "100");
+}
+
 TEST_CASE("Python host: followers (IsFollowerOf, SetFollowerBoss) and HasWeaponEquipped") {
     Files files;
     std::string out;

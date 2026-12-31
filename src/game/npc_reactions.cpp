@@ -61,6 +61,7 @@ constexpr float kShelterTolerance = 12.0f; // TASK_SET_TOLERANCE_DISTANCE 12.
 constexpr float kShelterLook = 5.0f;       // Each look about, and the first idle: 5 s and up to 5 more;
 constexpr float kShelterLastIdle = 20.0f;  // the last idle 20 s and up to 5 more.
 constexpr float kShelterRandom = 5.0f;
+constexpr float kFearSeen = 3.0f;         // Seconds one that fears the player cowers on once they are out of its sight (OpenBL's).
 constexpr float kFleeRadius = 1500.0f;     // Nodes considered when running away.
 constexpr float kFleeStraight = 400.0f;    // Without a graph: this far straight away.
 constexpr float kFleeBlocked = 1.5f;       // Seconds a fleeing NPC gets no nearer before it cowers (OpenBL's)
@@ -598,6 +599,43 @@ void NpcReactions::hear(sim::World& world, NpcActions& actions, NpcCombat& comba
 
 // An unknown seen: the player far off, to an NPC that looks into what it
 // sees (sim::Awareness::unknown; docs/scripting/reactions.md#an-unknown-seen).
+// One that fears the player (IRelationType D_FR, by SetRelationship or the
+// map's player_reaction) and sees them: they are its enemy (BestEnemy,
+// 0x102743c0, takes the feared as it does the hated), and what it does about
+// one it sees is to make its sound of fear and run (0x102afd0f, 0x1028a703:
+// SCHED_RUN_FROM_ENEMY). *OpenBL's:* by the flight and the cowering of any
+// frightened NPC, that schedule's tasks not having been found; and it does
+// not get up while it still sees them.
+void NpcReactions::fear(sim::World& world, NpcActions& actions, NpcCombat& combat, float time) {
+    for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+        const sim::Awareness* a = world.perception().awareness(id);
+        if (!a || !a->sees) {
+            continue;
+        }
+        const sim::Entity* e = world.entity(id);
+        if (!e || sim::player_disposition(*e) != sim::Disposition::Fear || e->hidden() || e->removed() ||
+            e->think_disabled() || !sim::npc_character_class(e->classname()) ||
+            sim::scurrying_class(e->classname()) || own_fight(*e) || combat.fighting(id) || (skip_ && skip_(id))) {
+            continue;
+        }
+        const sim::Character* c = world.character(id);
+        if (!c || sim::dead(*c)) {
+            continue;
+        }
+        Npc& n = npcs_[id];
+        if (n.state == State::Fleeing || n.state == State::Cowering) {
+            n.until = std::max(n.until, time + kFearSeen);
+            continue;
+        }
+        if (n.state == State::Leaving) {
+            continue; // Told to go: it is on its way.
+        }
+        begin(world, actions, id, n, State::Fleeing, time);
+        log_.push_back(name_of(*e) + " flees (afraid of the player)");
+        cues_.push_back({id, Cue::Fear});
+    }
+}
+
 void NpcReactions::see_unknowns(sim::World& world, NpcActions& actions, NpcCombat& combat, const sim::Player& player,
                                 float time, std::mt19937& rng) {
     for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
@@ -868,6 +906,7 @@ void NpcReactions::update(sim::World& world, NpcActions& actions, NpcCombat& com
     // The noises heard, and the player seen far off.
     hear(world, actions, combat, time, rng);
     see_unknowns(world, actions, combat, player, time, rng);
+    fear(world, actions, combat, time);
     // Each under way.
     const formats::Vec3 feet = player.feet();
     for (auto it = npcs_.begin(); it != npcs_.end();) {
@@ -886,6 +925,8 @@ void NpcReactions::update(sim::World& world, NpcActions& actions, NpcCombat& com
         if (taken_ && taken_(id, n.state)) {
             n.state = State::None; // (Not begin(): that would stop what the taker has it play.)
             n.path.clear();
+            n.noise_owner = sim::kNoEntity;
+            world.perception().set_alert(id, false);
             ++it;
             continue;
         }
