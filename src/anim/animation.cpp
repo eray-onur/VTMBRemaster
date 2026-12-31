@@ -656,14 +656,18 @@ void AnimationPlayer::lay(const MdlFile& file, std::size_t sequence, const std::
     }
 }
 
-bool AnimationPlayer::add_gesture(std::shared_ptr<const MdlFile> file, std::size_t sequence, float time) {
+bool AnimationPlayer::add_gesture(std::shared_ptr<const MdlFile> file, std::size_t sequence, float time, float duration) {
     if (!file || sequence >= file->sequences.size()) {
         return false;
     }
     const MdlSequence& seq = file->sequences[sequence];
-    const float length = sequence_duration(*file, seq);
+    float length = sequence_duration(*file, seq);
     if (length <= 0.0f) {
         return false;
+    }
+    // Its rate the sequence's length over the time asked for (vampire.dll 0x10099297).
+    if (duration > 0.0f) {
+        length = duration;
     }
     // Those over free their layers (pose() drops them too, but only for an
     // instance posed since).

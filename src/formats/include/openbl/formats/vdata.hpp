@@ -300,6 +300,7 @@ struct ItemDef {
     std::string info_model; // The model the inventory turns in its window.
     std::string world_model; // playermodel: drawn lying in the world (w_null.mdl: none).
     std::string view_model;  // viewmodel: in first person (w_null.mdl: none).
+    std::string camera_class; // Whether readying it changes the view (game::parse_camera_class).
     bool hides_hands = false; // hides_hands_model: that model has its own.
     // wieldmodel_m, wieldmodel_f: in a man's or a woman's hands, bone-merged.
     std::string wield_model_m, wield_model_f;

@@ -5,6 +5,7 @@
 #include "openbl/formats/pickle.hpp"
 #include "openbl/formats/sav.hpp"
 #include "openbl/formats/save_state.hpp"
+#include "openbl/formats/vpk.hpp"
 #include "openbl/game/options.hpp"
 #include "openbl/game/saves.hpp"
 #include "openbl/game/wizard.hpp"
@@ -504,6 +505,51 @@ TEST_CASE("Options: the keys as the Keyboard page lists them") {
     CHECK(game::degrees_per_pixel(game::Settings{}) == doctest::Approx(0.066));
 }
 
+TEST_CASE("Options: a mod's own casting command takes the game's place") {
+    // A folder of files standing for a mod over the game: its Keyboard page's
+    // actions, and the config files it ships.
+    const auto cast_of = [](const char* act, const char* defaults, const char* config, const char* saved) {
+        const auto root = std::filesystem::temp_directory_path() / "openbl_mod_cast";
+        std::filesystem::remove_all(root);
+        std::filesystem::create_directories(root / "Vampire" / "cfg");
+        std::filesystem::create_directories(root / "Vampire" / "scripts");
+        const auto put = [&](const char* path, const char* text) {
+            if (*text) {
+                std::ofstream(root / "Vampire" / path) << text;
+            }
+        };
+        put("scripts/kb_act.lst", act);
+        put("cfg/default.cfg", defaults);
+        put("cfg/config.cfg", config);
+        formats::write_vpk(root / "Vampire" / "pack000.vpk", {});
+        const vfs::GameFileSystem fs(root);
+        game::Bindings b = game::Bindings::defaults(fs);
+        b.run(saved, nullptr);
+        b.use_cast(game::Bindings::mod_cast(fs));
+        return b;
+    };
+    const char* kGame = "unbindall\nbind \"MOUSE2\" \"vdiscipline_last\"\nbind \"f\" \"+feed\"\n";
+    const char* kOwn = "bind \"MOUSE2\" \"vm_discipline\"\n";
+    const char* kOwnPage = "\"vm_discipline\" \"Use Discipline\"\n\"+feed\" \"Feed\"\n";
+    // Clan Quest Mod's way (default.cfg) and The Final Nights' (config.cfg
+    // alone), over a set that saved the game's cast; the rest stays.
+    for (const auto& b : {cast_of(kOwnPage, kOwn, "", kGame), cast_of(kOwnPage, kGame, kOwn, kGame)}) {
+        CHECK(b.command("MOUSE2") == "vm_discipline");
+        CHECK(b.command("f") == "+feed");
+    }
+    // On a key of the player's own choice too; another command on MOUSE2 stays.
+    const auto moved = cast_of(kOwnPage, kOwn, "", "unbindall\nbind \"g\" \"vdiscipline_last\"\nbind \"MOUSE2\" \"+jump\"\n");
+    CHECK(moved.command("g") == "vm_discipline");
+    CHECK(moved.command("MOUSE2") == "+jump");
+    // The game itself, and a mod whose page keeps the game's cast: as they are.
+    CHECK(cast_of("\"vdiscipline_last\" \"Use Discipline\"\n", kGame, "", kGame).command("MOUSE2") == "vdiscipline_last");
+    CHECK(cast_of("\"vdiscipline_last\" \"Vampire Power\"\n", kGame, "bind \"MOUSE2\" \"m_cast\"\n", kGame).command("MOUSE2") ==
+          "vdiscipline_last");
+    // One that has something else than a cast there.
+    CHECK(cast_of("\"+feed\" \"Feed\"\n", "bind \"MOUSE2\" \"+ironsights\"\n", "", kGame).command("MOUSE2") ==
+          "vdiscipline_last");
+}
+
 TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     const auto dir = test::game_dir();
     if (!dir) {
@@ -518,6 +564,8 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     CHECK(b.command("MOUSE1") == "+attack");
     CHECK(b.command("MWHEELDOWN") == "invnext");
     CHECK(b.command("F9") == "save quick");
+    CHECK(b.command("MOUSE2") == "vdiscipline_last");
+    CHECK(game::Bindings::mod_cast(fs).empty());
     const auto forward = b.keys("+forward");
     CHECK(std::find(forward.begin(), forward.end(), "UPARROW") != forward.end());
     CHECK(std::find(forward.begin(), forward.end(), "w") != forward.end());

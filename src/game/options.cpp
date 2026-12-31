@@ -84,6 +84,9 @@ std::vector<std::vector<std::string>> lines_of(const vfs::GameFileSystem& files,
     return out;
 }
 
+// The game's own command that casts the discipline in hand.
+constexpr std::string_view kCast = "vdiscipline_last";
+
 } // namespace
 
 Bindings Bindings::defaults(const vfs::GameFileSystem& files) {
@@ -91,8 +94,42 @@ Bindings Bindings::defaults(const vfs::GameFileSystem& files) {
     if (const auto data = files.read("cfg/default.cfg")) {
         b.run(std::string_view(reinterpret_cast<const char*>(data->data()), data->size()), nullptr);
     }
+    b.use_cast(mod_cast(files));
     b.add_own();
     return b;
+}
+
+std::string Bindings::mod_cast(const vfs::GameFileSystem& files) {
+    const auto actions = lines_of(files, "scripts/kb_act.lst");
+    const auto listed = [&](std::string_view command) {
+        return std::any_of(actions.begin(), actions.end(),
+                           [&](const auto& w) { return w.size() >= 2 && same(w[0], command); });
+    };
+    if (listed(kCast)) {
+        return {};
+    }
+    // config.cfg first: it ran after default.cfg in the original.
+    for (const char* file : {"cfg/config.cfg", "cfg/default.cfg"}) {
+        if (const auto data = files.read(file)) {
+            Bindings b;
+            b.run(std::string_view(reinterpret_cast<const char*>(data->data()), data->size()), nullptr);
+            if (const std::string cast = b.command("MOUSE2"); !cast.empty() && listed(cast)) {
+                return cast;
+            }
+        }
+    }
+    return {};
+}
+
+void Bindings::use_cast(std::string_view cast) {
+    if (cast.empty()) {
+        return;
+    }
+    for (auto& [key, command] : binds_) {
+        if (same(command, kCast)) {
+            command = cast;
+        }
+    }
 }
 
 void Bindings::add_own(bool shoulder, bool cover) {

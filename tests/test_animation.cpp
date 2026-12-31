@@ -291,6 +291,11 @@ TEST_CASE("Animation integration: gestures added over the sequence, four layers 
     CHECK(player.add_gesture(file, regrow[2], 22.0f));
     CHECK_FALSE(player.add_gesture(file, regrow[3], 22.0f));
     CHECK(player.layers(23.0f).size() == 4);
+    // Stretched to the seconds asked for.
+    CHECK(player.add_gesture(file, regrow[0], 40.0f, 1.5f));
+    REQUIRE(player.layers(40.75f).size() == 1);
+    CHECK(player.layers(40.75f)[0].cycle == doctest::Approx(0.5f));
+    CHECK(player.layers(41.6f).empty());
 }
 
 TEST_CASE("Animation integration: a gun's shot laid over the player's aim moves the arms, and is gone after it") {

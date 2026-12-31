@@ -3660,7 +3660,7 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
                     return formats::iequals(s.activity_name, l.sequence) || formats::iequals(s.label, l.sequence);
                 });
                 if (found) {
-                    inst.player->add_gesture(found->file, found->sequence, time - l.age);
+                    inst.player->add_gesture(found->file, found->sequence, time - l.age, l.seconds);
                 }
             }
         }

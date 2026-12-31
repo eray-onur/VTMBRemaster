@@ -8,6 +8,7 @@
 #include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/ming_xiao.hpp"
 #include "openbl/sim/npc.hpp"
+#include "openbl/sim/player.hpp"
 #include "openbl/sim/reactions.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/sim/zombie.hpp"
@@ -256,6 +257,21 @@ bool DisciplineVictims::knock_back(sim::World& world, NpcActions& actions, NpcCo
     return true;
 }
 
+// An effect block's Gesture_Anim over whoever it is applied to (0x101dea19),
+// for its Gesture_Duration. A hit's own block and its end's are applied by the
+// same code (0x101de660). The shipped files have it in OnEnd alone; the mods'
+// powers cast one back at the player for the gesture of casting (Use_Spell).
+void DisciplineVictims::gesture(sim::World& world, const formats::DisciplineBlock& block, sim::EntityId target) {
+    const std::string_view name = block.field("Gesture_Anim");
+    const sim::Player* player = world.player();
+    const sim::Character* c = player && player->id() == target ? player->character() : world.character(target);
+    if (name.empty() || !c || sim::dead(*c)) {
+        return;
+    }
+    gestures_.push_back({target, std::string(name), world.time(),
+                         static_cast<float>(std::atof(std::string(block.field("Gesture_Duration")).c_str()))});
+}
+
 void DisciplineVictims::start(sim::World& world, NpcActions& actions, NpcCombat& combat, NpcReactions& reactions,
                               const sim::DisciplineHit& hit, float time) {
     const std::string& s = hit.schedule;
@@ -276,6 +292,7 @@ void DisciplineVictims::start(sim::World& world, NpcActions& actions, NpcCombat&
         if (const std::string_view x = table->field("Expression"); !x.empty()) {
             expressions_[hit.target] = {std::string(x), hit.until};
         }
+        gesture(world, *table, hit.target);
     }
     if (s.empty() || !e) {
         return;
@@ -475,13 +492,7 @@ void DisciplineVictims::end(sim::World& world, NpcActions& actions, NpcCombat& c
             if (std::atoi(std::string(after->field("Clear_Copy_Prop")).c_str()) != 0) {
                 copies_.clear(hit.target);
             }
-            if (const std::string_view g = after->field("Gesture_Anim"); !g.empty()) {
-                const sim::Character* alive = world.character(hit.target);
-                if (alive && !sim::dead(*alive)) {
-                    gestures_.push_back({hit.target, std::string(g), world.time(),
-                                         static_cast<float>(std::atof(std::string(after->field("Gesture_Duration")).c_str()))});
-                }
-            }
+            gesture(world, *after, hit.target);
         }
     }
     const bool was_possessed = possessed_.erase(hit.target) != 0;
@@ -753,7 +764,7 @@ void DisciplineVictims::update(sim::World& world, NpcActions& actions, NpcCombat
         it = next;
     }
     copies_.update(world, actions, time);
-    std::erase_if(gestures_, [&](const Gesture& g) { return world.time() > g.start + g.seconds; });
+    std::erase_if(gestures_, [&](const Gesture& g) { return world.time() > g.start + (g.seconds > 0.0f ? g.seconds : 1.0f); });
     // The holds whose schedule has changed, let go (OnScheduleChange,
     // 0x102a0a45): a chain over or on to the disoriented end, a knockback
     // played out.

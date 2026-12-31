@@ -312,6 +312,7 @@ ItemDef parse_item_def(const KvDocument& doc) {
         d.bucket_position = static_cast<int>(number(root, "bucket_position"));
         d.world_model = text(root, "playermodel");
         d.view_model = text(root, "viewmodel");
+        d.camera_class = text(root, "camera_class");
         d.hides_hands = number(root, "hides_hands_model") != 0;
         d.wield_model_m = text(root, "wieldmodel_m");
         d.wield_model_f = text(root, "wieldmodel_f");

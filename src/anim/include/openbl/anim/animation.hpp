@@ -197,13 +197,14 @@ public:
     bool gesturing() const { return gesture_.has_value(); }
     // A gesture added over the others (Source's AddGesture: an NPC's own
     // code playing an activity as an overlay layer, Ming Xiao's regrowth),
-    // `sequence` of `file` from `time` at its own length, played once and
+    // `sequence` of `file` from `time` at its own length, or stretched to
+    // `duration` seconds when over 0 (as AddGesture's), played once and
     // gone at its end (autokill), weighed as gesture()'s. The same sequence
     // playing already starts over (IsPlayingGesture, RestartGesture). Source
     // has four overlay layers, gesture()'s among them: with all four taken
     // nothing is added (AddLayeredSequence's -1). False if not added.
     static constexpr std::size_t kLayers = 4;
-    bool add_gesture(std::shared_ptr<const formats::MdlFile> file, std::size_t sequence, float time);
+    bool add_gesture(std::shared_ptr<const formats::MdlFile> file, std::size_t sequence, float time, float duration = 0.0f);
     // A jerk from a hit (the client's m_Flinch layers, client.dll
     // 0x10097be8 to 0x10097d84; docs/scripting/melee.md#the-flinch): the
     // first frame of `sequence` (hit_head, hit_torso), its hit_yaw at `yaw`

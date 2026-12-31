@@ -343,6 +343,15 @@ class Bindings {
 public:
     // cfg/default.cfg's (its unbindall, then its binds), and add_own's.
     static Bindings defaults(const vfs::GameFileSystem& files);
+    // The command a mod casts the discipline in hand with, in place of the
+    // game's vdiscipline_last (its casting hands start from there): what its
+    // cfg/config.cfg or cfg/default.cfg binds to the game's casting key,
+    // MOUSE2, where its Keyboard page (scripts/kb_act.lst) lists that and
+    // not the game's. Empty: none.
+    static std::string mod_cast(const vfs::GameFileSystem& files);
+    // The keys bound to the game's cast run `cast` (mod_cast's) instead; nothing
+    // if it is empty.
+    void use_cast(std::string_view cast);
     // A config file's lines run over these and over `settings` (null: not
     // read): unbindall, bind KEY COMMAND, unbind KEY, and the options'
     // cvars (config_text's).

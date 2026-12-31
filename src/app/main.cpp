@@ -3487,7 +3487,7 @@ public:
                 if (!gun_scopes_.empty()) {
                     drop_zoom();
                 }
-                camera_mode_.toggle(game::CameraClass::Ranged);
+                camera_mode_.toggle(gun_camera_class());
             } else if (fists_) {
                 put_away(); // By inven_holster, so H takes it out again; the claws stay.
             } else {
@@ -3934,6 +3934,15 @@ public:
             animation.restart = p->number;
             animation.move_yaw = 0;
             animation.speed = npc_actions_.ground_speed(*simulation_, puppet, animation.sequence);
+        }
+        // A gesture a power played over the player (the mods' casting one).
+        for (const game::DisciplineVictims::Gesture& g : discipline_victims_.gestures()) {
+            if (g.id == player.id() && gesture_from_ != g.start) {
+                gesture_from_ = g.start;
+                if (const float own = game::sequence_seconds(gfs_, moves_model(), g.activity); own > 0.0f) {
+                    body_layer_ = BodyLayer{g.activity, fight_clock_, g.seconds > 0.0f ? g.seconds : own};
+                }
+            }
         }
         // A move that takes the whole body (a stealth kill, the embrace, a
         // knockdown, a scene's, the war form's change...) ends the gun's layer
@@ -4441,7 +4450,8 @@ public:
                 // (DisciplineVictims::gestures: Blood Strike's flinch).
                 for (const game::DisciplineVictims::Gesture& g : discipline_victims_.gestures()) {
                     if (g.id == static_cast<sim::EntityId>(i)) {
-                        states[i].layers.push_back({g.activity, g.start, static_cast<float>(simulation_->time() - g.start)});
+                        states[i].layers.push_back(
+                            {g.activity, g.start, static_cast<float>(simulation_->time() - g.start), g.seconds});
                     }
                 }
                 if (auto it = sequence_stamps_.find(i); it == sequence_stamps_.end()) {
@@ -12140,6 +12150,14 @@ private:
         const sim::Rules* rules = simulation_ ? simulation_->rules() : nullptr;
         return rules ? rules->weapon_kind(item) : item;
     }
+    // The view the readied gun asks for: by the choice kept for guns, or as it
+    // is, for one whose camera_class is noswitch (the mods' casting hands).
+    game::CameraClass gun_camera_class() const {
+        const auto& items = simulation_->rules()->item_defs;
+        const auto item = items.find(readied_gun_);
+        return item != items.end() && formats::iequals(item->second.camera_class, "noswitch") ? game::CameraClass::NoSwitch
+                                                                                              : game::CameraClass::Ranged;
+    }
     // The bare hands' weapons: the fists and the claws that take their place.
     static bool bare_hands(std::string_view item) {
         return formats::iequals(item, "item_w_fists") || formats::iequals(item, "item_w_claws") ||
@@ -12177,15 +12195,18 @@ private:
         if (restore && usable(restore->melee) && (restore->kind != 2 || usable(restore->gun)) &&
             (restore->kind != 0 || hands_ok)) {
             // Back as it was: the melee weapon chosen, and what was in hand.
+            const bool kept_view = gun_ready_ && gun_camera_class() == game::CameraClass::NoSwitch;
             wield(restore->melee);
             gun_ready_ = false;
             fists_ = restore->kind == 1;
             if (restore->kind == 2 && ready_gun(restore->gun)) {
                 readied_gun_ = restore->gun;
             }
-            camera_mode_.wield(gun_ready_ ? game::CameraClass::Ranged : game::CameraClass::Melee);
+            const bool view = camera_mode_.third_person();
+            camera_mode_.wield(gun_ready_ ? gun_camera_class() : game::CameraClass::Melee);
             if (!gun_ready_ && !fists_) {
-                camera_mode_.set_third_person(false);
+                // (Empty hands leave the view a noswitch item was held in.)
+                camera_mode_.set_third_person(kept_view && view);
             }
             if (characters_) {
                 characters_->set_player_weapon(gun_ready_ ? gun_model_ : fists_ ? wield_model_ : std::string());
@@ -12218,7 +12239,7 @@ private:
         if ((sim::ranged_item(def->second) || def->second.fires_projectile) && ready_gun(best)) {
             readied_gun_ = best;
             fists_ = false;
-            camera_mode_.wield(game::CameraClass::Ranged);
+            camera_mode_.wield(gun_camera_class());
             if (characters_) {
                 characters_->set_player_weapon(gun_model_);
             }
@@ -12798,7 +12819,7 @@ private:
                 return;
             }
             readied_gun_ = h.now.item;
-            camera_mode_.wield(game::CameraClass::Ranged);
+            camera_mode_.wield(gun_camera_class());
         } else {
             if (!wield(h.now.item)) {
                 return; // The body has none of its attacks.
@@ -13672,7 +13693,9 @@ private:
     // the player: not in a talk, a hold, the war form, a camera's shot, or
     // with the camera turned about the player (cam_yaw).
     bool shoulder_wanted(const sim::Player& player) const {
-        return (!options_ || options_->shoulder_view) && gun_has_view(player);
+        return (!options_ || options_->shoulder_view) && gun_has_view(player) &&
+               // A cast's hands keep the view of what they took the place of.
+               (gun_camera_class() != game::CameraClass::NoSwitch || (held_before_ && held_before_->kind == 2));
     }
     bool gun_has_view(const sim::Player& player) const {
         return gun_ready_ && !player.dead() && !feed_view_held_ &&
@@ -14596,6 +14619,7 @@ private:
         float start = 0.0f, seconds = 0.0f;
     };
     std::optional<BodyLayer> body_layer_;
+    double gesture_from_ = -1.0; // When the last gesture given to it began, on the world's clock.
     // Cover at a wall's end (update_cover): a shot asked for and not yet out;
     // the body's moves there, for which gun, side and body; what it plays;
     // and its facing on the way back to the view's.
@@ -18326,6 +18350,9 @@ int run(const Options& given, Display& kept, Run& state) {
             if (std::ifstream in{from}) {
                 const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
                 bindings.run(text, &settings);
+                // A mod's own casting command over the game's, which the
+                // settings of the game without mods bring to a new set.
+                bindings.use_cast(game::Bindings::mod_cast(*gfs));
                 // Written before the commands were there.
                 bindings.add_own(text.find("cl_tp_shoulder ") == std::string::npos,
                                  text.find("cl_tp_cover ") == std::string::npos);

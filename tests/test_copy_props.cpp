@@ -263,6 +263,26 @@ TEST_CASE("Discipline victims: a hit's Expression on the face for its time, its 
     w.advance(1.0);
     victims.update(w, actions, combat, 6.0f);
     CHECK(victims.gestures().empty());
+    // A hit's own block plays one as it lands, the player among those it may
+    // land on (the mods' Use_Spell, the gesture of casting).
+    auto& powers = const_cast<sim::Rules*>(w.rules())->discipline_targets;
+    for (formats::DisciplineTarget& p : powers) {
+        if (formats::iequals(p.internal_name, "Dementation_Hysteria")) {
+            for (auto& [table, b] : p.hits) {
+                b.fields.emplace_back("Gesture_Anim", "ACT_CAST_RESET_LAYER_THAUMATURGY");
+                b.fields.emplace_back("Gesture_Duration", "1.5");
+            }
+        }
+    }
+    sim::DisciplineHit cast = hit_of("Dementation_Hysteria", "Hit_Human", "", 2.0);
+    cast.target = player.id();
+    victims.begin(w, actions, combat, reactions, cast, 6.5f);
+    REQUIRE(victims.gestures().size() == 1);
+    CHECK(victims.gestures()[0].id == player.id());
+    CHECK(victims.gestures()[0].seconds == doctest::Approx(1.5f));
+    w.advance(2.0);
+    victims.update(w, actions, combat, 6.9f);
+    CHECK(victims.gestures().empty());
     // The Communion on a stratum-1 vampire: its bats on the victim until
     // the hit ends (Clear_Copy_Prop in the table's OnEnd), not through the
     // disoriented end. (A human's table has none: they stay to its end.)

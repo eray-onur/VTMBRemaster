@@ -59,11 +59,13 @@ struct EntityState {
     // NPCs: gestures its own code added over what it plays (Source's
     // AddGesture: Ming Xiao's regrowths), by activity or label, each begun
     // `age` seconds ago; a new `key` (the simulation's start time) plays it
-    // anew. Each plays once at its own length (AnimationPlayer::add_gesture).
+    // anew. Each plays once, at its own length or, over 0, in `seconds`
+    // (AnimationPlayer::add_gesture).
     struct Layer {
         std::string sequence;
         double key = 0;
         float age = 0;
+        float seconds = 0;
         bool operator==(const Layer&) const = default;
     };
     std::vector<Layer> layers;

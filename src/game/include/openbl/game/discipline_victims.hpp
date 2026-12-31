@@ -123,9 +123,10 @@ public:
                    ? std::string_view()
                    : std::string_view(it->second.name);
     }
-    // Gestures the hits' ends played over their victims (Gesture_Anim): an
-    // activity begun at a world time, for its seconds. Over ones go at
-    // the next update.
+    // Gestures the hits and their ends played over their victims
+    // (Gesture_Anim), the player among them: an activity begun at a world
+    // time, stretched to its seconds (0: its own length). Over ones go at the
+    // next update.
     struct Gesture {
         sim::EntityId id = sim::kNoEntity;
         std::string activity;
@@ -159,6 +160,7 @@ private:
         bool burns = false;   // Pestilence's: burnt away and disarmed as the way in ends.
         float copy_fade = 0;  // Its creatures' fade before the way out (seconds; 0 none).
     };
+    void gesture(sim::World& world, const formats::DisciplineBlock& block, sim::EntityId target);
     void start(sim::World& world, NpcActions& actions, NpcCombat& combat, NpcReactions& reactions,
                const sim::DisciplineHit& hit, float time);
     bool knock_back(sim::World& world, NpcActions& actions, NpcCombat& combat, const sim::DisciplineHit& hit, float time);
