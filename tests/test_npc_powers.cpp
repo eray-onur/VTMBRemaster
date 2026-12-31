@@ -93,6 +93,15 @@ struct Fight {
     void hurt(sim::EntityId id, float share) {
         world.hurt_npc(id, share * static_cast<float>(world.character(id)->max_health()), 0, player->id());
     }
+    int level(sim::EntityId id, NpcPower p) { return game::NpcPowers::levels(world, id)[static_cast<std::size_t>(p)]; }
+    // Before it until it calls on something, or `tries` steps have gone.
+    bool until_cast(sim::EntityId id, float away, int tries = 200) {
+        for (int i = 0; i < tries && !powers.casting(id); ++i) {
+            face(id, away);
+            run(0.05f);
+        }
+        return powers.casting(id);
+    }
     bool logged(std::string_view what) const {
         return std::any_of(log.begin(), log.end(), [&](const std::string& l) { return l.find(what) != std::string::npos; });
     }
@@ -154,6 +163,27 @@ TEST_CASE("Enemy powers: when each is wanted") {
     CHECK(power_urgency(NpcPower::Protean, 3, w) == 1);
     w.health = 0.5f;
     CHECK(power_urgency(NpcPower::BloodShield, 3, w) == 2);
+
+    // The hunters'.
+    FightView h;
+    h.distance = 200;
+    CHECK(power_urgency(NpcPower::HolyLight, 1, h) == 1);
+    CHECK(power_urgency(NpcPower::DivineVision, 1, h) == 0);
+    h.lost = 0.1f;
+    CHECK(power_urgency(NpcPower::HolyLight, 1, h) == 2);
+    CHECK(power_urgency(NpcPower::ShieldOfFaith, 1, h) == 1);
+    h.foe_kindred = false;
+    CHECK(power_urgency(NpcPower::HolyLight, 1, h) == 0); // A mortal is not blinded.
+    h.foe_kindred = true;
+    h.distance = 900;
+    CHECK(power_urgency(NpcPower::HolyLight, 1, h) == 0);
+    h.distance = 200;
+    h.sees = false;
+    h.unseen = 1;
+    CHECK(power_urgency(NpcPower::HolyLight, 1, h) == 0);
+    CHECK(power_urgency(NpcPower::DivineVision, 1, h) == 0);
+    h.unseen = 2.5f;
+    CHECK(power_urgency(NpcPower::DivineVision, 1, h) == 2);
 }
 
 TEST_CASE("Enemy powers integration: the blood hunt's Potence vampire uses his, pays for it and waits") {
@@ -277,4 +307,111 @@ TEST_CASE("Enemy powers integration: Bishop Vick's shield, once, at half health;
     CHECK(game::own_quickness(*f.world.entity(id)) == game::kGunmanSpeed); // His own pace is the faster.
     f.run(14.5f);
     CHECK(dynamic_cast<sim::Npc*>(f.world.entity(id))->quickness() == 1.0f);
+}
+
+TEST_CASE("Enemy powers integration: an elite Leopold hunter's shield, sight and holy light") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Fight f(*dir, "sp_soc_3");
+    const sim::EntityId id = f.of("SOC_elite");
+    REQUIRE(id != sim::kNoEntity);
+    sim::Character& c = *f.world.character(id);
+    REQUIRE_FALSE(c.kindred);
+    // His Numina block's; the vampires' powers are none of his, nor any
+    // for the ordinary ones.
+    CHECK(f.level(id, NpcPower::ShieldOfFaith) == 5);
+    CHECK(f.level(id, NpcPower::DivineVision) == 5);
+    CHECK(f.level(id, NpcPower::HolyLight) == 0);
+    c.set("Fortitude", 3);
+    CHECK(f.level(id, NpcPower::Fortitude) == 0);
+    c.set("Fortitude", -1);
+    const sim::EntityId plain = f.of("SOC_average");
+    REQUIRE(plain != sim::kNoEntity);
+    CHECK(f.level(plain, NpcPower::ShieldOfFaith) == 0);
+    const int blood = c.current("BloodPool"), soak = c.current("Soak_Pool");
+
+    SUBCASE("the shield, for 20 s and again after 20") {
+        f.face(id, 500);
+        f.run(1.0f);
+        f.hurt(id, 0.15f);
+        REQUIRE(f.until_cast(id, 500, 60));
+        f.run(game::NpcPowers::kWarning + 0.05f);
+        CHECK(c.own("Active_Shield_of_Faith") == 5);
+        CHECK(c.current("Soak_Pool") == soak + 5);
+        CHECK(c.current("BloodPool") == blood);
+        f.run(19.0f);
+        CHECK(c.own("Active_Shield_of_Faith") == 5);
+        f.run(1.5f);
+        CHECK(c.own("Active_Shield_of_Faith") == 0);
+        CHECK(c.current("Soak_Pool") == soak);
+        CHECK(f.logged("Shield_of_Faith ends"));
+        f.hurt(id, 0.15f);
+        CHECK_FALSE(f.until_cast(id, 500, 300)); // 15 s.
+    }
+    SUBCASE("the holy light blinds who stands in its way") {
+        c.set("Holy_Light", 5);
+        CHECK(f.level(id, NpcPower::HolyLight) == game::NpcPowers::kMostLight);
+        c.set("Holy_Light", 1);
+        REQUIRE(f.until_cast(id, 200));
+        CHECK(f.powers.casts().at(id).power == NpcPower::HolyLight);
+        f.run(0.4f);
+        CHECK(f.powers.take_blinding() == 0.0f); // The warning.
+        SUBCASE("seen") {
+            f.run(0.3f);
+            CHECK(f.powers.take_blinding() == doctest::Approx(1.0f));
+            CHECK(f.logged("blinds the player"));
+        }
+        SUBCASE("behind something by then") {
+            f.player->teleport(f.world, {0, 0, -20000});
+            f.run(0.3f);
+            CHECK(f.powers.take_blinding() == 0.0f);
+            CHECK(f.logged("does not reach"));
+        }
+        f.run(1.0f);
+        CHECK_FALSE(f.powers.casting(id));
+        CHECK(f.powers.take_lowered() == std::vector<sim::EntityId>{id});
+    }
+    SUBCASE("the sight, once the player is lost") {
+        f.face(id, 500);
+        f.run(1.5f);
+        REQUIRE(f.combat.fighting(id));
+        f.player->teleport(f.world, {0, 0, -20000});
+        f.run(12.0f);
+        CHECK(f.logged("calls on Divine_Vision 5"));
+        CHECK(f.world.perception().sees_through(f.world, id));
+    }
+    SUBCASE("without the option, none") {
+        f.on = false;
+        c.set("Holy_Light", 1);
+        CHECK_FALSE(f.until_cast(id, 200, 100));
+    }
+}
+
+TEST_CASE("Enemy powers integration: the mod Hunters of Faith") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const auto rated = [](const sim::Rules& rules, const char* who, const char* what) {
+        return sim::Character::from_template(rules, who, 0).current(what);
+    };
+    const std::filesystem::path folder = std::filesystem::path(OPENBL_EXAMPLES_DIR) / "hunters_of_faith";
+    const vfs::GameFileSystem plain(*dir), modded(*dir, {folder.string()});
+    CHECK(modded.patch_problems().empty());
+    const sim::Rules game = sim::Rules::load(plain), mod = sim::Rules::load(modded);
+    CHECK(rated(game, "SOC_average", "Shield_of_Faith") == -1);
+    CHECK(rated(mod, "SOC_average", "Shield_of_Faith") == 2);
+    CHECK(rated(game, "SOC_elite", "Holy_Light") == 0);
+    CHECK(rated(mod, "SOC_elite", "Holy_Light") == 1);
+    CHECK(rated(mod, "SOC_elite", "Shield_of_Faith") == 5);
+    CHECK(rated(game, "HunterSafeArea2", "Shield_of_Faith") == 3);
+    CHECK(rated(game, "HunterSafeArea2", "Divine_Vision") == -1);
+    CHECK(rated(mod, "HunterSafeArea2", "Divine_Vision") == 1);
+    CHECK(rated(mod, "HunterSafeArea", "Divine_Vision") == -1);
+    CHECK(rated(mod, "HunterHuntingAshElite", "Divine_Vision") == 1);
+    CHECK(rated(mod, "HunterHuntingAshElite", "Shield_of_Faith") == 3);
 }

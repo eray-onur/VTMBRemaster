@@ -132,6 +132,7 @@ struct CharTemplate {
     // The character screen's Info tab: the clan's advantage and penalty.
     std::string short_description, short_penalty;
     VdataFields general, attributes, abilities, disciplines, numina, resistances;
+    bool disciplines_block = false; // It has one, if empty: its Numina are then not read.
     VdataFields reactions_to;     // Reactions/To: clan -> reaction.
     VdataFields loiter_activities; // Activity -> weight.
 };

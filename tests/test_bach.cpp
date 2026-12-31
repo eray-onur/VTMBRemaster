@@ -180,14 +180,15 @@ TEST_CASE("Bach integration: the warned shot, the grenade for a camper, the holy
     CHECK(s.starting_position);
     CHECK_FALSE(s.can_move);
 
-    // Hidden, in the map's grenade zone 9 there: past 4 s without moving
+    // Hidden, across the edge of the map's grenade zones 6 and 9 (6,
+    // touched last, counts: docs/scripting/triggers.md): past 4 s without moving
     // he has a camper, and a grenade comes from the zone's spawn point to
     // go off 3 s on.
     REQUIRE(player.teleport(world, *hidden));
     player.move(world, {}, 1.0f / 60.0f);
     run(5.0f);
-    CHECK(s.grenade_zone == 9);
-    CHECK(said("throws a grenade from grenade_spawn_9") == 1);
+    CHECK(s.grenade_zone == 6);
+    CHECK(said("throws a grenade from grenade_spawn_6") == 1);
     CHECK_FALSE(s.camper); // Cleared by the throw.
     run(3.5f);
     CHECK(said("'s grenade goes off") == 1);

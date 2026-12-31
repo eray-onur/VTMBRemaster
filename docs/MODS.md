@@ -426,6 +426,17 @@ Two small mods put right the faults below that change play. They hold patches on
 - Aaron Cutter's reply for those with Research 3 is offered;
 - the ghouls under the church burst as on the oil rig.
 
+## Hunters of Faith
+
+[examples/hunters_of_faith](examples/hunters_of_faith) gives the game's hunters more [holy powers](scripting/enemy_powers.md#hunters) than their tables do. Copy it to `mods/` and tick it in the Mods menu; the option Alternative Balancing must be on (it is by default). It adds:
+
+- the ordinary Leopold hunters: Shield of Faith 2;
+- the elite ones: Holy Light 1, beside their Shield of Faith 5 and Divine Vision 5;
+- the second street hunter: Divine Vision 1, beside Shield of Faith 3;
+- those hunting Ash in the sewers: Divine Vision 1, beside Shield of Faith 3.
+
+It is three small patches of `npctemplate` tables, so it goes with mods that bring those tables whole, and is an example of one that changes who can do what: the ratings are the numbers to change, 0 for none.
+
 ## Bloodlines Prelude I
 
 The first part (v1.8), whose player is a hunter of the Society of Leopold until the Embrace at its end. Its DLLs are Prelude II's byte for byte, so its hunter is made of data and scripts, and these work in OpenBL:

@@ -519,6 +519,7 @@ std::vector<CharTemplate> parse_char_templates(const KvDocument& doc) {
             t.attributes = fields(c.find("Attributes"));
             t.abilities = fields(c.find("Abilities"));
             t.disciplines = fields(c.find("Disciplines"));
+            t.disciplines_block = c.find("Disciplines") != nullptr;
             t.numina = fields(c.find("Numina"));
             t.resistances = fields(c.find("Resistances"));
             t.loiter_activities = fields(c.find("LoiterActivities"));
@@ -568,7 +569,10 @@ CharTemplate resolve_char_template(const std::vector<CharTemplate>& templates, s
         merge(out.general, t.general);
         merge(out.attributes, t.attributes);
         merge(out.abilities, t.abilities);
-        merge(out.disciplines, t.disciplines);
+        // The hunters' disciplines are in a Numina block, which the original
+        // reads for a template without a Disciplines one (vampire.dll
+        // 0x101d4671 to 0x101d469f).
+        merge(out.disciplines, t.disciplines_block || !t.disciplines.empty() ? t.disciplines : t.numina);
         merge(out.numina, t.numina);
         merge(out.resistances, t.resistances);
         merge(out.reactions_to, t.reactions_to);

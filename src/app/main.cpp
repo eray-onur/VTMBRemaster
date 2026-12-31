@@ -1745,6 +1745,7 @@ public:
         simulation_ = &session.world();
         npc_combat_.reset(game::NavGraph::load(gfs_, session.map()));
         npc_powers_.reset();
+        crosses_.clear();
         player_bolts_.clear();
         stuck_bolts_.clear();
         muzzle_shots_.clear();
@@ -10378,8 +10379,14 @@ private:
             // The same visuals on NPCs (UpdateDisciplineVisuals runs from
             // the NPCs' think too, 0x103246d0: Bach's shield), the screen's
             // borders aside.
+            const auto casting = npc_powers_.casts().find(id);
             for (const Visual& v : kVisuals) {
-                const int level = c->current(std::string("Active_") + v.discipline);
+                int level = c->current(std::string("Active_") + v.discipline);
+                if (casting != npc_powers_.casts().end() && game::power_name(casting->second.power) == v.discipline) {
+                    // Called on: from the warning on, the holy light's as it flashes.
+                    const bool shows = casting->second.power != game::NpcPower::HolyLight || casting->second.flashed;
+                    level = shows ? std::max(level, casting->second.level) : level;
+                }
                 if (level <= 0 || v.kind == Visual::Border || with_particles.contains(v.discipline)) {
                     continue;
                 }
@@ -14767,13 +14774,42 @@ private:
                 {200, 210, 255}, // Celerity.
                 {60, 90, 255},   // Potence.
                 {255, 60, 30},   // Protean.
+                {255, 220, 130}, // Holy Light.
+                {90, 255, 110},  // Divine Vision.
+                {150, 255, 150}, // Shield of Faith.
             }};
             const auto& [r, g, b] = kColours[static_cast<std::size_t>(power)];
             const formats::Vec3 at = e->position();
             // Before them, so that it falls on them too.
             const float yaw = glm::radians(e->yaw());
-            dynamic_lights_.add({at[0] + 36.0f * std::cos(yaw), at[1] + 36.0f * std::sin(yaw), at[2] + 44.0f}, r, g, b, 7,
-                                220.0f, game::NpcPowers::kWarning + 0.3f, 100.0f, time);
+            dynamic_lights_.add({at[0] + 36.0f * std::cos(yaw), at[1] + 36.0f * std::sin(yaw), at[2] + 44.0f}, r, g, b, 2,
+                                260.0f, game::NpcPowers::kWarning + 0.3f, 100.0f, time)
+                .steady = true; // A torch's even fall-off, which keeps the colour.
+        }
+        // A hunter's holy light: the cross in their hand while they cast it
+        // (only seen: their own weapon stays what they fight with), and the
+        // player blinded as by Bach's.
+        if (characters_ && simulation_->rules()) {
+            for (const auto& [id, cast] : npc_powers_.casts()) {
+                const auto item = simulation_->rules()->item_defs.find("item_d_holy_light");
+                if (cast.power != game::NpcPower::HolyLight || crosses_.contains(id) ||
+                    item == simulation_->rules()->item_defs.end()) {
+                    continue;
+                }
+                crosses_.insert(id);
+                const std::string model = formats::normalize_game_path(simulation_->entity(id)->value("model"));
+                characters_->set_weapon(static_cast<std::int32_t>(id), model.find("female") != std::string::npos
+                                                                           ? item->second.wield_model_f
+                                                                           : item->second.wield_model_m);
+            }
+            for (const sim::EntityId id : npc_powers_.take_lowered()) {
+                crosses_.erase(id);
+                characters_->set_weapon(static_cast<std::int32_t>(id), "");
+                arm_npc(id);
+            }
+        }
+        if (const float blind = npc_powers_.take_blinding(); blind > 0.0f) {
+            bach_.blind(simulation_->time() + blind);
         }
     }
     void update_npcs(float time) {
@@ -15925,6 +15961,7 @@ private:
     }
     game::NpcCombat npc_combat_{gfs_};
     game::NpcPowers npc_powers_; // OpenBL's: enemies' own disciplines.
+    std::set<sim::EntityId> crosses_; // Those with the holy light's cross in hand.
     std::function<bool(sim::EntityId)> npc_held_; // Something else than the fight has it.
     game::NpcReactions npc_reactions_;
     game::NpcPatrols patrols_;

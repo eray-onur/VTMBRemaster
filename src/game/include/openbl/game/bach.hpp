@@ -56,6 +56,8 @@ public:
     // Until when the player is blinded by his holy light (world time; the
     // player's m_flHolyLightEndTime, +0x13d4), 0 if never.
     double holy_light_until() const { return holy_light_until_; }
+    // OpenBL's: blinded by another's (game::NpcPowers), the same way.
+    void blind(double until) { holy_light_until_ = std::max(holy_light_until_, until); }
     // The player's view of it (client.dll 0x1019231d, CViewEffects): on
     // while blinded, its fades put on the world's screen (white: in over
     // 0.5 s and out to its end as it begins, in over 0.75 s as it ends).

@@ -1,0 +1,12 @@
+// Those hunting Ash in the sewers under Hollywood. They have Shield of Faith 3
+// in the game's data; the two other kinds take theirs from this one.
+"ClanDataTables"
+{
+	"ClanData[Text/TemplateName=HunterHuntingAshCrossbows]"
+	{
+		"Disciplines"
+		{
+			"Divine_Vision"		"1"
+		}
+	}
+}

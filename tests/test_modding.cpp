@@ -57,7 +57,7 @@ TEST_CASE("Checking a mod: the examples have no mistakes") {
         MESSAGE("OPENBL_GAME_DIR not set; skipping");
         return;
     }
-    for (const char* name : {"example_clan", "example_discipline"}) {
+    for (const char* name : {"example_clan", "example_discipline", "hunters_of_faith"}) {
         CAPTURE(name);
         for (const Finding& f : modding::check_mod(*dir, {}, (std::filesystem::path(OPENBL_EXAMPLES_DIR) / name).string())) {
             CHECK_MESSAGE(false, f.path << ": " << f.message);
