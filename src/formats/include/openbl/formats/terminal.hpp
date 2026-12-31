@@ -39,7 +39,7 @@ struct TerminalDefinition {
     std::string screen_saver;
     std::string brackets = "{}"; // Around the prompt.
     std::string email_username, email_password;
-    std::optional<int> difficulty; // Hacking the email's password.
+    std::optional<int> difficulty; // Meant for the email's password; the game never reads it.
     std::vector<std::string> logon; // LogonScreen's lines.
     std::vector<TerminalEmail> emails;
     std::vector<TerminalMenu> menus;

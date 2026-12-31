@@ -7,7 +7,7 @@ Door knobs, padlocks and locked containers: picking them, and keys. Code: `Lock`
 | Key | |
 |---|---|
 | `difficulty` | Lockpicking needed; 0 (561 of 692 knobs) an open knob |
-| `skilltype` | 1 (all knobs): the skill picked with, Lockpicking; computers and keypads 2, hacking |
+| `skilltype` | 1 (all knobs): the skill picked with, Lockpicking; computers go by hacking whatever it says, and keypads by nothing ([computers.md](computers.md#hacking)) |
 | `key_name` | The item that opens it (`item_k_*`) |
 | `delete_key` | Using the key takes it |
 | `requires_key` | Only its key opens it (no picking). Every `prop_doorknob_electronic` has it, whatever the map says: its spawn (`0x102262f0`) sets `m_bRequiresKey` (`+0x815`) after the knob's |

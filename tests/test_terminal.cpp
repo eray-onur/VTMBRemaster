@@ -13,6 +13,7 @@
 #include <array>
 #include <cctype>
 #include <span>
+#include <ranges>
 #include <string>
 #include <vector>
 
@@ -337,22 +338,50 @@ TEST_CASE("Terminals: hacking a menu's password with the Hacking feat; a command
     // A menu's password screen says which menu it is for.
     CHECK(t.screen()[6] == " A password is required to enter");
     CHECK(t.screen()[7] == " subdirectory {Reports}");
-    // Hacking 3 against its difficulty 4: not even an attempt.
-    t.ctrl_c();
-    CHECK(shows(t, " Skill too low to make hack attempt")); // Wrapped at the margin.
-    CHECK(shows(t, " at difficulty: 4"));
-    CHECK_FALSE(t.hacking());
-    CHECK(attempts == std::vector<bool>{false});
-    // Hacking 4: the attempt takes (5 - 4 / 4) = 4 seconds, then it is in.
-    skill = 4;
+    CHECK(t.note() == "Press CTRL-C to use the Hacking feat");
+    // Hacking 3 against its difficulty 4: the attempt is made all the same,
+    // (5 - 3 / 4) = 4.25 seconds of it, and types letters that are not the
+    // password; then the home menu, and only now what it needs.
     t.ctrl_c();
     CHECK(t.hacking());
-    CHECK(shows(t, " Making hack attempt at skill: 4"));
+    CHECK(t.note() == "Making hack attempt at skill: 3");
+    CHECK(attempts == std::vector<bool>{false});
+    t.advance(4.2);
+    CHECK(t.hacking());
+    CHECK_FALSE(shows(t, "griff"));
+    // Meanwhile it takes no key, Escape neither.
+    line(t, "griff");
+    t.ctrl_c();
+    t.escape();
+    CHECK(t.hacking());
+    CHECK_FALSE(t.closed());
+    CHECK(attempts.size() == 1);
+    t.advance(0.1);
+    CHECK_FALSE(t.hacking());
+    CHECK_FALSE(t.asks_password());
+    CHECK(shows(t, " Home Menu"));
+    CHECK(t.note() == "Skill too low to make hack attempt at difficulty: 4");
+    line(t, "reports"); // The next line given closes the note.
+    REQUIRE(t.asks_password());
+    CHECK(t.note() == "Press CTRL-C to use the Hacking feat");
+    // Hacking 4: the attempt takes (5 - 4 / 4) = 4 seconds, then it is in.
+    // "break" typed is what CTRL-C sends.
+    skill = 4;
+    line(t, "break");
+    CHECK(t.hacking());
+    CHECK(t.note() == "Making hack attempt at skill: 4");
     CHECK(attempts == std::vector<bool>{false, true});
-    t.advance(3.9);
+    // The password fills in from the left as the time goes: at half of it
+    // two letters of five.
+    t.advance(2.0);
+    CHECK(t.screen()[23].starts_with(" Password:gr"));
+    CHECK_FALSE(shows(t, "griff"));
+    t.advance(1.9);
+    CHECK(t.screen()[23].starts_with(" Password:grif"));
     CHECK(t.asks_password());
     t.advance(0.2);
     CHECK_FALSE(t.asks_password());
+    CHECK(t.note().empty());
     CHECK(t.screen()[2] == " |       Password Succeeded       |");
     CHECK(t.screen()[6] == " Password accepted: <griff>.");
     CHECK(t.screen()[7] == " Entering menu  {Reports}");
@@ -386,6 +415,54 @@ TEST_CASE("Terminals: hacking a menu's password with the Hacking feat; a command
     CHECK(shows(t, " Reports Menu"));
 }
 
+TEST_CASE("Terminals: the Hacking a password needs, and the ways back from one") {
+    int skill = 0;
+    game::TerminalHooks hooks;
+    hooks.hacking = [&]() { return skill; };
+    hooks.hack_seconds = [](int) { return 1.0; };
+    formats::TerminalDefinition def = formats::parse_terminal(formats::parse_keyvalues(kTerminal));
+    const auto check_needs = [&](std::string_view what, int own, int needed) {
+        for (skill = 0; skill <= needed; ++skill) {
+            game::Terminal t(def, hacking_strings(), "Bailey", 36, 24, own, hooks);
+            line(t, what);
+            REQUIRE(t.asks_password());
+            t.ctrl_c();
+            t.advance(1.1);
+            CHECK(shows(t, "Password Succeeded") == (skill >= needed));
+            CHECK(t.note() == (skill >= needed ? std::string()
+                                               : "Skill too low to make hack attempt at difficulty: " +
+                                                     std::to_string(needed)));
+        }
+    };
+    // The email's is the computer's own, whatever the top of its file says
+    // (the Fu lab's 7, where the computer has 1); a menu's its own if it is
+    // above 0, else the computer's.
+    def.difficulty = 7;
+    check_needs("email", 1, 1);
+    check_needs("email", 5, 5);
+    check_needs("reports", 1, 4);
+    def.menus[0].difficulty = 0;
+    check_needs("reports", 3, 3);
+
+    // Nothing given, "quit" or Escape at a password: home, not away.
+    game::Terminal t(def, hacking_strings(), "Bailey", 36, 24, 0, hooks);
+    for (int way = 0; way < 3; ++way) {
+        line(t, "email");
+        REQUIRE(t.asks_password());
+        way == 0 ? t.enter() : way == 1 ? line(t, "quit") : t.escape();
+        CHECK(shows(t, " Home Menu"));
+        CHECK(t.note().empty());
+        CHECK_FALSE(t.closed());
+    }
+    // CTRL-C where none is asked: a command there is not.
+    t.ctrl_c();
+    CHECK_FALSE(t.hacking());
+    CHECK(shows(t, "Invalid command"));
+    t.enter();
+    t.escape();
+    CHECK(t.closed());
+}
+
 TEST_CASE("Terminals: the sounds of typing, of passwords and of menus") {
     using Sound = game::TerminalSound;
     game::Terminal t(formats::parse_terminal(formats::parse_keyvalues(kTerminal)), hacking_strings(), "Bailey", 36, 24, 0,
@@ -395,7 +472,7 @@ TEST_CASE("Terminals: the sounds of typing, of passwords and of menus") {
     CHECK(t.take_sounds().empty());
     line(t, "ail"); // The password screen comes with the error sound.
     CHECK(t.take_sounds() == std::vector<Sound>{Sound::Error});
-    t.enter(); // A wrong password (none).
+    line(t, "sunset"); // A wrong password.
     CHECK(t.take_sounds() == std::vector<Sound>{Sound::Error});
     line(t, "sunrise");
     CHECK(t.take_sounds().back() == Sound::Accept);
@@ -409,8 +486,8 @@ TEST_CASE("Terminals: the sounds of typing, of passwords and of menus") {
     t.take_sounds();
 
     // The typing is the Hacking feat's: it starts with the attempt, which
-    // types a letter at random for each of the password's, and stops as
-    // the attempt is done.
+    // types as many letters as the password has, and stops as the attempt
+    // is done.
     game::TerminalHooks hooks;
     hooks.hacking = []() { return 9; };
     hooks.hack_seconds = [](int) { return 2.0; };
@@ -428,7 +505,19 @@ TEST_CASE("Terminals: the sounds of typing, of passwords and of menus") {
     }
     h.advance(1.0);
     CHECK(h.take_sounds().empty());
-    CHECK(h.screen()[23] == typed);
+    CHECK(h.screen()[23].size() == typed.size());
+    // Its letters change 20 times a second, however often it is asked.
+    int changes = 0;
+    for (std::string before = h.screen()[23]; const int frame : std::views::iota(0, 200)) {
+        h.advance(0.0025); // Half a second at 400 frames a second.
+        CHECK(h.hacking());
+        const std::string now = h.screen()[23];
+        changes += now != before;
+        before = now;
+        (void)frame;
+    }
+    CHECK(changes >= 8);
+    CHECK(changes <= 10);
     h.advance(1.5);
     CHECK(h.take_sounds() == std::vector<Sound>{Sound::Quiet, Sound::Accept});
 }
@@ -555,19 +644,17 @@ TEST_CASE("Terminals: a keypad's title, a wrong code, the right one, quitting") 
     pad.advance(0.02); // And the player is let go at once.
     CHECK(pad.closed());
 
-    // Hacking: Hacking 6 against difficulty 10 is too low; quitting by typing.
-    game::Terminal hard("Glaze", "725", hacking_strings(), 20, 6, 10, hooks);
+    // No hacking it, whatever the skill: CTRL-C is a wrong code. Quitting by typing.
+    game::Terminal hard("Skyline", "9648", hacking_strings(), 20, 6, 5, hooks);
+    CHECK(hard.note().empty());
     hard.ctrl_c();
     CHECK_FALSE(hard.hacking());
+    CHECK(wrong == 2);
+    CHECK(hard.screen()[4] == "PASSWORD FAILED");
+    CHECK(hard.note().empty());
     line(hard, "exit");
     CHECK(hard.closed());
-    game::Terminal easy("Skyline", "9648", hacking_strings(), 20, 6, 5, hooks);
-    easy.ctrl_c();
-    REQUIRE(easy.hacking());
-    easy.advance(1.1);
-    CHECK(easy.solved());
-    CHECK(easy.closed());
-    CHECK(right == 2);
+    CHECK(right == 1);
 
     // Its screen kept: a keypad solved shows so again (on its screen in
     // the world, and when a save is loaded).

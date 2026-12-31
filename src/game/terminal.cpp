@@ -14,6 +14,7 @@ namespace {
 
 // Hacking_Strings' numbers.
 enum : int {
+    kPressCtrlC = 0,
     kChangedToMenu = 1,
     kAvailableMenus = 2,
     kAvailableCommands = 3,
@@ -75,6 +76,8 @@ std::string format(std::string pattern, const std::vector<std::string>& args) {
 }
 
 constexpr std::size_t kEmailsPerPage = 10;
+constexpr const char* kBreak = "break"; // What CTRL-C sends.
+constexpr double kFlicker = 0.05;       // Seconds between a hack's changes of its letters.
 
 std::string trim(std::string s) {
     while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) {
@@ -117,7 +120,6 @@ Terminal::Terminal(std::string title, std::string passcode, std::vector<std::str
 }
 
 void Terminal::keypad_code(const std::string& code) {
-    message_.clear();
     if (formats::iequals(code, str(kQuit)) || formats::iequals(code, "exit")) {
         closed_ = true;
     } else if (solved_) {
@@ -249,11 +251,6 @@ TerminalDisplay Terminal::display() const {
         d.margins(0, 0);
         d.clear();
         d.print(title_);
-        if (!message_.empty()) {
-            // (A hack's news under the title: OpenBL's; the original's keypad shows none.)
-            d.print("\n");
-            d.print(message_);
-        }
         if (solved_) {
             d.cursor(0, rows_ - 1);
             d.print(str(kPasswordSucceeded));
@@ -342,11 +339,6 @@ TerminalDisplay Terminal::display() const {
         }
         if (password_failed_) {
             d.print(str(kEnterToGoBack));
-        }
-        if (!message_.empty()) {
-            // (A hack's news: where OpenBL tells of it.)
-            d.print("\n");
-            d.print(message_);
         }
         d.cursor(0, rows_ - 1);
         d.print(str(kPassword) + (hacking() ? hack_text_ : input_));
@@ -448,67 +440,123 @@ void Terminal::backspace() {
 }
 
 void Terminal::escape() {
+    if (hacking()) {
+        return; // "hackcmd quit", which AcceptCmd ignores meanwhile (0x1021a8d2).
+    }
+    if (mode_ == Mode::Password && !keypad_) {
+        go_home(); // "quit" where a password is asked (0x10217f50, 0x1021c6a0).
+        return;
+    }
     closed_ = true;
 }
 
 void Terminal::ctrl_c() {
-    if (mode_ == Mode::Email && !keypad_ && !hacking()) {
-        email_key('\x03'); // CTRL is a key there like any other: back to the list.
+    if (hacking() || solved_) {
         return;
     }
-    if (mode_ != Mode::Password || hacking() || solved_) {
+    switch (mode_) {
+    case Mode::Email:
+        if (!keypad_) {
+            email_key('\x03'); // CTRL is a key there like any other: back to the list.
+        }
+        return;
+    case Mode::Text:
+    case Mode::Invalid:
+    case Mode::Granted:
+        return; // The client sends only Enter and Escape there.
+    default:
+        // "hackcmd break" (client.dll 0x100c7159): the line "break", at
+        // once. Only a computer's password makes an attempt of it
+        // (0x1021a93b); elsewhere it is a line like any other, so a keypad
+        // takes it for a wrong code (0x1021deb0).
+        input_ = kBreak;
+        enter();
         return;
     }
-    // The hack: the guarded menu's difficulty, else the terminal's, else the
-    // entity's; the Hacking feat at least that makes the attempt.
-    int difficulty = difficulty_;
-    if (menu_ >= 0 && def_.menus[static_cast<std::size_t>(menu_)].difficulty) {
-        difficulty = *def_.menus[static_cast<std::size_t>(menu_)].difficulty;
-    } else if (menu_ < 0 && def_.difficulty) {
-        difficulty = *def_.difficulty;
+}
+
+const std::string& Terminal::asked_password() const {
+    return menu_ >= 0 ? def_.menus[static_cast<std::size_t>(menu_)].password : def_.email_password;
+}
+
+int Terminal::hack_difficulty() const {
+    // 0x1021cae0: the menu's, if it has one above 0; else the computer's
+    // own key. The email's is always the computer's: a "difficulty" at the
+    // top of the file (seven have one) is never read (0x1021cba0).
+    if (menu_ >= 0) {
+        if (const int d = def_.menus[static_cast<std::size_t>(menu_)].difficulty.value_or(0); d > 0) {
+            return d;
+        }
     }
+    return difficulty_;
+}
+
+char Terminal::random_letter() {
+    // 0x10217200: of either case, as likely.
+    hack_roll_ = hack_roll_ * 1664525u + 1013904223u;
+    const std::uint32_t r = hack_roll_ >> 8;
+    return static_cast<char>(((r >> 8) & 1 ? 'A' : 'a') + r % 26);
+}
+
+void Terminal::begin_hack() {
+    // 0x10217b30. The roll is made at once, and its outputs fired, but the
+    // player learns of it only when the time is up: with enough skill the
+    // password is what gets typed, without it letters at random.
     const int skill = hooks_.hacking ? hooks_.hacking() : 0;
+    hack_enough_ = skill >= hack_difficulty();
     if (hooks_.attempted) {
-        hooks_.attempted(skill >= difficulty);
+        hooks_.attempted(hack_enough_);
     }
-    if (skill < difficulty) {
-        message_ = str(kSkillTooLow) + std::to_string(difficulty);
-        return;
+    hack_roll_ = static_cast<std::uint32_t>(clock_ * 1000.0) * 2654435761u + 12345u;
+    hack_line_ = asked_password();
+    if (!hack_enough_) {
+        for (char& c : hack_line_) {
+            c = random_letter();
+        }
     }
-    message_ = str(kMakingAttempt) + std::to_string(skill);
-    hack_until_ = clock_ + (hooks_.hack_seconds ? hooks_.hack_seconds(skill) : 0.0);
-    // 0x10217b30: a character at random for each of the password's (a
-    // keypad's: figures; a computer's: letters of either case) is typed in
-    // its place, to the sound of typing.
-    const std::string& password = keypad_ ? passcode_
-                                  : menu_ >= 0 ? def_.menus[static_cast<std::size_t>(menu_)].password
-                                               : def_.email_password;
-    input_.clear();
-    hack_text_.clear();
-    std::uint32_t roll = static_cast<std::uint32_t>(clock_ * 1000.0) * 2654435761u + 12345u;
-    for (std::size_t i = 0; i < password.size(); ++i) {
-        roll = roll * 1664525u + 1013904223u;
-        const std::uint32_t r = roll >> 8;
-        hack_text_ += keypad_ ? static_cast<char>('0' + r % 10)
-                              : static_cast<char>(((r >> 8) & 1 ? 'A' : 'a') + r % 26);
-    }
+    hack_seconds_ = hooks_.hack_seconds ? hooks_.hack_seconds(skill) : 0.0;
+    hack_until_ = clock_ + hack_seconds_;
+    note_ = str(kMakingAttempt) + std::to_string(skill);
+    type_hack();
     sounds_.push_back(TerminalSound::Typing);
+}
+
+void Terminal::type_hack() {
+    // 0x10217d60: as much of the line as the time gone, from the left, and
+    // letters at random, new ones each time, for the rest. (OpenBL's: 20
+    // times a second, not each frame: a new text is a new picture of the
+    // screen to make, some 3.5 ms.)
+    hack_typed_ = clock_;
+    const double gone = hack_seconds_ > 0 ? 1.0 - (hack_until_ - clock_) / hack_seconds_ : 1.0;
+    const auto known = static_cast<std::size_t>(std::clamp(gone, 0.0, 1.0) * static_cast<double>(hack_line_.size()));
+    hack_text_ = hack_line_.substr(0, known);
+    while (hack_text_.size() < hack_line_.size()) {
+        hack_text_ += random_letter();
+    }
 }
 
 void Terminal::advance(double seconds) {
     clock_ += std::max(seconds, 0.0);
-    if (hacking() && clock_ >= hack_until_) {
-        // Done: the typing stops, and the password stands where it typed.
-        sounds_.push_back(TerminalSound::Quiet);
+    if (hacking() && clock_ < hack_until_) {
+        if (clock_ - hack_typed_ >= kFlicker) {
+            type_hack();
+        }
+    } else if (hacking()) {
+        // Done: the typing stops, and what it typed is given as the password.
+        hack_until_ = -1;
         hack_text_.clear();
-    }
-    if (hacking() && clock_ >= hack_until_ && keypad_) {
-        hack_until_ = -1;
-        input_.clear();
-        keypad_code(passcode_);
-    } else if (hacking() && clock_ >= hack_until_) {
-        hack_until_ = -1;
-        granted(menu_ >= 0 ? def_.menus[static_cast<std::size_t>(menu_)].password : def_.email_password);
+        note_.clear();
+        sounds_.push_back(TerminalSound::Quiet);
+        if (hack_enough_) {
+            granted(asked_password());
+        } else {
+            // 0x1021c560: not "PASSWORD FAILED", as for the player's own,
+            // but home, and why in the note.
+            const int difficulty = hack_difficulty();
+            go_home();
+            sounds_.push_back(TerminalSound::Accept); // (The menu's: 0x1021c890.)
+            note_ = str(kSkillTooLow) + std::to_string(difficulty);
+        }
     }
     // A solved keypad lets the player go at its next tick (CPropKeypad's
     // slot 0xa4, 0x1021de70: the call "quit" makes, 0x10167fd0).
@@ -517,10 +565,17 @@ void Terminal::advance(double seconds) {
     }
 }
 
+void Terminal::go_home() {
+    mode_ = Mode::Home;
+    menu_ = -1;
+    password_failed_ = false;
+    input_.clear();
+    note_.clear();
+}
+
 void Terminal::granted(const std::string& password) {
     // The password shown, and on Enter the menu or the email it guarded.
     input_.clear();
-    message_.clear();
     password_failed_ = false;
     if (menu_ >= 0) {
         unlocked_[static_cast<std::size_t>(menu_)] = true;
@@ -534,12 +589,12 @@ void Terminal::granted(const std::string& password) {
 
 void Terminal::open_menu(int menu) {
     menu_ = menu;
-    message_.clear();
     input_.clear();
     const bool open = menu < 0 ? email_unlocked_ : unlocked_[static_cast<std::size_t>(menu)];
     if (!open) {
         mode_ = Mode::Password;
         password_failed_ = false;
+        note_ = str(kPressCtrlC);
         sounds_.push_back(TerminalSound::Error); // The password screen's (0x1021b5e0).
         return;
     }
@@ -630,7 +685,6 @@ void Terminal::read_email(std::size_t index) {
     email_ = index;
     mode_ = Mode::Email;
     input_.clear();
-    message_.clear();
     if (!read_[index]) {
         read_[index] = true;
         if (!def_.emails[index].runscript.empty() && hooks_.run) {
@@ -665,7 +719,6 @@ void Terminal::email_key(char key) {
     case 'q':
         mode_ = Mode::Home;
         menu_ = -1;
-        message_.clear();
         return;
     default: // 'm', and any other key.
         mode_ = Mode::EmailList;
@@ -679,6 +732,7 @@ void Terminal::enter() {
     }
     const std::string line = trim(input_);
     input_.clear();
+    note_.clear(); // A line given closes the note (the InfoCtrl message 2).
     if (keypad_) {
         keypad_code(line);
         return;
@@ -690,24 +744,20 @@ void Terminal::enter() {
         if (mode_ != Mode::Menu) {
             menu_ = -1;
         }
-        message_.clear();
         return;
     case Mode::Granted:
         open_menu(menu_);
         return;
     case Mode::Password: {
-        const std::string& password = menu_ >= 0 ? def_.menus[static_cast<std::size_t>(menu_)].password
-                                                 : def_.email_password;
-        message_.clear();
-        if (formats::iequals(line, password)) {
-            granted(password);
-        } else if (password_failed_ && line.empty()) {
-            // "Press 'ENTER' to go back".
-            password_failed_ = false;
-            mode_ = Mode::Home;
-            menu_ = -1;
+        if (formats::iequals(line, kBreak)) {
+            begin_hack(); // CTRL-C, or the word typed (0x1021a93b).
+        } else if (line.empty() || formats::iequals(line, str(kQuit))) {
+            go_home(); // 0x10217f50, 0x1021c6a0.
+        } else if (formats::iequals(line, asked_password())) {
+            granted(asked_password());
         } else {
             password_failed_ = true;
+            note_ = str(kPressCtrlC);
             sounds_.push_back(TerminalSound::Error);
         }
         return;
@@ -729,7 +779,6 @@ void Terminal::enter() {
         } else if (key == 'q') {
             mode_ = Mode::Home;
             menu_ = -1;
-            message_.clear();
         }
         return;
     }
@@ -743,7 +792,6 @@ void Terminal::enter() {
 }
 
 void Terminal::command(const std::string& line) {
-    message_.clear();
     if (line.empty()) {
         return;
     }

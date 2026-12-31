@@ -200,3 +200,4 @@ The ones found while building OpenBL's features, below; a survey of the whole of
 | `particleimpacttable.txt`'s comments give stale material letters for six materials | [damage.md](scripting/damage.md#impact-effects) |
 | 51 I/O sends in `sp_observatory_2` name hints and door parts that do not exist (the relays were written for a fuller set) | [werewolf.md](scripting/werewolf.md) |
 | The experience table calls the crush "Killed the Werwewolf" | 〃 |
+| Six terminals name the Hacking their email needs where the engine never looks, so five need another (the Fu lab's 1 for 7, the net cafe's 5 for 2, 3 and 4, the museum's 2 for 3). Kept | [computers.md](scripting/computers.md#hacking) |

@@ -25,8 +25,10 @@ class InfoWindow {
 public:
     explicit InfoWindow(render::UiRenderer& ui) : ui_(ui) {}
 
-    // An InfoCtrl message: opened with this text, or closed.
-    void message(bool open, std::string text);
+    // An InfoCtrl message: opened with this text, or closed. `note`: a
+    // computer's, on hacking (the cases 3 to 6: 0x10055da7 on), white with a
+    // black shadow two pixels off, no box, at the foot of the screen.
+    void message(bool open, std::string text, bool note = false);
     bool shown() const { return !text_.empty(); }
     // Fades by the time passed since the last draw (seconds).
     void draw(double now);
@@ -34,6 +36,7 @@ public:
 private:
     render::UiRenderer& ui_;
     std::string text_;
+    bool note_ = false;   // The panel's +0x178.
     int state_ = 0;       // 0 still, 1 fading in, 2 fading out.
     float alpha_ = 0;     // 0..210.
     double last_ = -1;

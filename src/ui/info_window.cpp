@@ -17,8 +17,9 @@ constexpr float kTextAlpha = 32;  // Added to the box's for the text (0x10224064
 
 } // namespace
 
-void InfoWindow::message(bool open, std::string text) {
+void InfoWindow::message(bool open, std::string text, bool note) {
     if (open) {
+        note_ = note;
         state_ = 1;
         text_ = std::move(text);
     } else {
@@ -55,16 +56,22 @@ void InfoWindow::draw(double now) {
     }
     const float line = font ? font->ascent() + font->descent() : 0.0f;
     const float h = line * static_cast<float>(lines.size()) + 2 * kMargin;
-    const float x = std::floor((sw - w) / 2), y = std::floor((sh - h) / 2);
-    ui_.fill({x, y, w, h}, render::UiColor::rgba8(0, 0, 0, static_cast<int>(alpha_)));
+    const float x = std::floor((sw - w) / 2), y = note_ ? sh - h : std::floor((sh - h) / 2);
+    if (!note_) {
+        ui_.fill({x, y, w, h}, render::UiColor::rgba8(0, 0, 0, static_cast<int>(alpha_)));
+    }
     if (!font) {
         return;
     }
     const float in = std::max(std::floor((w - text_width - 2 * kMargin) / 2), kMargin);
-    const render::UiColor color =
-        render::UiColor::rgba8(200, 200, 200, std::min(static_cast<int>(alpha_ + kTextAlpha), 255));
+    const int alpha = std::min(static_cast<int>(alpha_ + kTextAlpha), 255);
+    const int grey = note_ ? 255 : 200;
+    const render::UiColor color = render::UiColor::rgba8(grey, grey, grey, alpha);
     float top = y + kMargin;
     for (const std::string& l : lines) {
+        if (note_) {
+            ui_.text(*font, x + in + 2, top + 2 + font->ascent(), l, render::UiColor::rgba8(0, 0, 0, alpha));
+        }
         ui_.text(*font, x + in, top + font->ascent(), l, color);
         top += line;
     }

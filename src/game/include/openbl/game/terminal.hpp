@@ -14,6 +14,7 @@
 #include "openbl/sim/terminal_state.hpp"
 #include "openbl/sim/world.hpp"
 
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
@@ -63,7 +64,7 @@ public:
     // the foot; Enter gives the code typed. Right, it fires `correct` and
     // shows "Password Succeeded" (the keypad is done with); wrong,
     // `incorrect` and "PASSWORD FAILED". "quit" or "exit" leaves it.
-    // CTRL-C hacks it as a computer's password.
+    // It cannot be hacked: CTRL-C is a wrong code to it (0x1021deb0).
     Terminal(std::string title, std::string passcode, std::vector<std::string> strings, int columns, int rows,
              int difficulty, TerminalHooks hooks);
     // A keypad whose code was given (or hacked).
@@ -86,15 +87,20 @@ public:
     // somewhere on an empty screen, `u` and `v` (0 to 1) saying where, in
     // inverse video or not.
     static TerminalDisplay screen_saver(std::string_view text, int columns, int rows, float u, float v, bool inverse);
-    // Whether the HUD shows "Press CTRL-C to use the Hacking feat" (a password asked).
     bool asks_password() const { return mode_ == Mode::Password && !solved_; }
+    // What the HUD's info window says meanwhile (the InfoCtrl message's cases
+    // 3, 5 and 6; 2 closes it): "Press CTRL-C to use the Hacking feat" while
+    // a computer asks a password, the attempt's skill while it lasts, and
+    // after one that failed the difficulty, until the next line given.
+    const std::string& note() const { return note_; }
     // A hack under way.
     bool hacking() const { return hack_until_ >= 0; }
     // Done with (the player quit): the game closes it.
     bool closed() const { return closed_; }
 
     // Keys: printable characters, Enter, Backspace, CTRL-C (hacking a
-    // password), Escape (quit). A line is given with Enter, but an email
+    // computer's password), Escape (quit; from a password asked, home). None
+    // does anything while a hack is under way. A line is given with Enter, but an email
     // takes each key as it is pressed (below, email_key).
     void type(std::string_view text);
     void enter();
@@ -120,6 +126,13 @@ private:
     void command(const std::string& line);
     void open_menu(int menu); // -1: email.
     void granted(const std::string& password);
+    void go_home();
+    // The password asked now, and the Hacking needed for it.
+    const std::string& asked_password() const;
+    int hack_difficulty() const;
+    void begin_hack();
+    void type_hack();
+    char random_letter();
     void read_email(std::size_t index);
     // A key on an email's screen: [n]ext, [p]rev, [d]elete, [m]enu, [q]uit;
     // any other goes back to the list.
@@ -137,14 +150,18 @@ private:
     std::vector<bool> read_, deleted_;
     std::size_t email_ = 0, page_ = 0;
     std::string input_;
-    std::string message_;  // A hack's news, under a password screen's words (OpenBL's).
+    std::string note_;
     std::string text_;     // Mode::Text's words, Mode::Invalid's command, Mode::Granted's password.
     std::string text_title_;
     Mode after_text_ = Mode::Home;
     bool password_failed_ = false;
     std::vector<TerminalSound> sounds_;
-    std::string hack_text_; // What a hack types meanwhile: letters at random, as many as the password's.
-    double hack_until_ = -1, clock_ = 0;
+    // A hack: what it will have typed (the password, or letters at random
+    // if the skill is not enough) and what stands on the screen meanwhile.
+    std::string hack_line_, hack_text_;
+    bool hack_enough_ = false;
+    std::uint32_t hack_roll_ = 0;
+    double hack_until_ = -1, hack_seconds_ = 0, hack_typed_ = 0, clock_ = 0;
     bool closed_ = false;
     // Keypads.
     bool keypad_ = false, solved_ = false, failed_ = false;

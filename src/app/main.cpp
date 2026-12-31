@@ -477,6 +477,8 @@ struct Options {
     std::optional<std::string> barter; // --barter VENDOR: barter with a vendor (vendors.txt) at story stage 0.
     std::optional<std::string> talk;   // --talk NAME: start talking with that NPC once the map runs.
     std::optional<std::string> computer; // --use NAME (--computer): use that computer, keypad or container once the map runs.
+    // --computer "NAME;LINE@SECONDS;...": lines given to it, in order ("break": CTRL-C).
+    std::vector<std::pair<float, std::string>> typed;
     std::vector<int> picks;            // --pick N[,N...]: then choose those replies (1-based).
 };
 
@@ -851,7 +853,12 @@ Options parse_args(const std::vector<std::string>& argv) {
         } else if (a == "--talk") {
             o.talk = next();
         } else if (a == "--computer" || a == "--use") {
-            o.computer = next();
+            std::istringstream list(next());
+            std::getline(list, o.computer.emplace(), ';');
+            for (std::string p; std::getline(list, p, ';');) {
+                const auto at = p.find('@');
+                o.typed.emplace_back(at == std::string::npos ? 0.0f : std::stof(p.substr(at + 1)), p.substr(0, at));
+            }
         } else if (a == "--pick") {
             std::istringstream list(next());
             for (std::string n; std::getline(list, n, ',');) {
@@ -17795,7 +17802,8 @@ int run(const Options& given, Display& kept, Run& state) {
         // Travel (docs/scripting/travel.md): the cab's and the sewers' maps,
         // and the loading screen shown as a level loads.
         std::unique_ptr<ui::TravelMap> travel_map;
-        std::unique_ptr<ui::InfoWindow> info_window; // game_text's DisplayWindow.
+        std::unique_ptr<ui::InfoWindow> info_window; // game_text's DisplayWindow, a computer's note.
+        std::string terminal_note;                   // The note it shows (game::Terminal::note).
         std::unique_ptr<ui::HudText> hud_text;       // game_text's Display.
         std::unique_ptr<ui::Credits> credits;        // PlayEndCredits (docs/UI.md#the-credits).
         std::optional<double> credits_end;           // When the fade after them is over (the world's clock).
@@ -20599,6 +20607,11 @@ int run(const Options& given, Display& kept, Run& state) {
                         world.play_sound(terminal_entity, "environmental/electronic/pad_keystroke_1.wav");
                     }
                     terminal->type(input.text());
+                    while (!options.typed.empty() && run_time >= options.typed.front().first) {
+                        terminal->type(options.typed.front().second); // --computer's lines.
+                        terminal->enter();
+                        options.typed.erase(options.typed.begin());
+                    }
                     if (input.pressed(platform::Key::Enter)) {
                         terminal->enter();
                     }
@@ -22543,29 +22556,23 @@ int run(const Options& given, Display& kept, Run& state) {
                 if (travel_map) {
                     travel_map->draw();
                 }
+                if (terminal && terminal_screen && !terminal_font) {
+                    // Without the game's font for its monitor, over the view.
+                    terminal_screen->draw(*terminal, time);
+                }
                 if (info_window) {
                     for (sim::World::InfoWindowMessage& m : world.take_info_windows()) {
                         info_window->message(m.open, std::move(m.text));
+                    }
+                    // A computer's note on hacking, at the foot of the screen.
+                    if (const std::string note = terminal ? terminal->note() : std::string(); note != terminal_note) {
+                        info_window->message(!note.empty(), note, true);
+                        terminal_note = note;
                     }
                     info_window->draw(time);
                 }
                 if (hotkeys_window) {
                     hotkeys_window->draw();
-                }
-                if (terminal && terminal_screen) {
-                    std::string hint;
-                    if (terminal->asks_password()) {
-                        if (const sim::Rules* rules = session->world().rules()) {
-                            if (const auto it = rules->name_tables.find("Hacking_Strings");
-                                it != rules->name_tables.end() && !it->second.empty()) {
-                                hint = it->second[0];
-                            }
-                        }
-                    }
-                    // On its monitor (or a keypad's screen), the terminal
-                    // needs only the hint; without the game's font it is
-                    // drawn over the view.
-                    terminal_screen->draw(*terminal, hint, time, terminal_font.has_value());
                 }
                 dialogue_box->draw(box_opacity);
                 ui_later = true;

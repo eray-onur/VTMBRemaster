@@ -153,7 +153,7 @@ The window (`ui::InfoWindow`) is laid out as the message's case 1 lays it out (`
 - **Box:** black. Its alpha rises to 210 at 280 a second when opened, and falls back to 0 when closed, when the text is cleared.
 - **Text:** the scheme's `Trebuchet` by the screen's width (`Trebuchet_1280` …), (200, 200, 200) at the box's alpha plus 32. It sits 35 down, and (width − its width − 70) / 2 in, at least 35.
 
-*OpenBL's:* text wider than the box is drawn wrapped, line under line, as the box's height already allows; the original draws one line. The same window shows the computers' hacking notes in the original (the message's cases 3 to 6, `Hacking_Strings`), which OpenBL's computers do not send yet. Code: `GameText` in `src/sim/logic.cpp`, `World::info_window`, `ui::InfoWindow`. Test: "game_text: …" in `tests/test_map_classes.cpp`.
+*OpenBL's:* text wider than the box is drawn wrapped, line under line, as the box's height already allows; the original draws one line. The same window shows the computers' [notes on hacking](computers.md#hacking) (the message's cases 3 to 6, `Hacking_Strings`): (255, 255, 255) over a black copy two pixels right and down, no box, at the foot of the screen (its `+0x178`: `0x10055cf5`, `0x10055af9`, `0x10055b74`). Case 4, "Difficulty: N", nothing sends. Code: `GameText` in `src/sim/logic.cpp`, `World::info_window`, `ui::InfoWindow`. Test: "game_text: …" in `tests/test_map_classes.cpp`.
 
 ## Text on the screen
 
