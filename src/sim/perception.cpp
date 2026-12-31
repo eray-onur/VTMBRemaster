@@ -674,7 +674,11 @@ void Perception::update_cover(World& world, double seconds) {
     // Breaking (0x10147710): said once, as the cover goes, and the reset
     // delay runs from then. It stays broken while what breaks it goes on,
     // and is back the moment that has stopped and the delay has passed.
-    if (const std::uint32_t breaking = bits & obfuscate_breaking(level)) {
+    std::uint32_t breaking = bits & obfuscate_breaking(level);
+    if (talking_breaks_cover && p->talking()) {
+        breaking |= kObfuscateUsing; // OpenBL's: at level 5 too.
+    }
+    if (breaking) {
         if (cover_) {
             cover_broken_ = say_cover_break(world, level, breaking);
             cover_back_at_ = now + delay;

@@ -302,6 +302,11 @@ public:
     // and comes back once that has stopped and Obf_Broke_Reset_Delay
     // seconds have passed since it broke).
     bool cover() const { return cover_; }
+    // OpenBL's (Alternative Balancing): talking breaks the cover whatever its
+    // level, and the use key begins a conversation from it at once
+    // (World::talk_refusal). Off, as in the original: at level 5 it holds,
+    // and below, the key's press breaks it and the next one talks.
+    bool talking_breaks_cover = true;
     // Whether an NPC sees an Obfuscated player regardless (0x10146b20):
     // Auspex or Divine Vision in force, or its template's true sight
     // within its distance, origin to origin.

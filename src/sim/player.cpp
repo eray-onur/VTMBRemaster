@@ -1966,14 +1966,25 @@ void Player::discipline_sounds(World& world) {
         world.play_sound(id(), sound(power, "Snd_ActivateUI"), 1.0f, 0);
     }
     // Every one in force has its loop, one a save was made under too: its
-    // end is told by it.
+    // end is told by it. Obfuscate's is heard only while its cover holds
+    // (OpenBL's: docs/AUDIO.md#effects).
     for (const auto& [power, time] : c->discipline_time) {
-        if (!maintain_sounds_.contains(power)) {
+        const bool obfuscate = iequals(power, "Active_Obfuscate"), sounds = !obfuscate || world.perception().cover();
+        const auto [loop, begun] = maintain_sounds_.try_emplace(power, 0);
+        if (!begun && (!obfuscate || sounds == obfuscate_loop_)) {
+            continue;
+        }
+        if (obfuscate) {
+            obfuscate_loop_ = sounds;
+        }
+        if (!sounds) {
+            world.stop_sound(std::exchange(loop->second, 0));
+        } else {
             Sound s;
             s.path = sound(power, "Snd_MaintainUI");
             s.source = id();
             s.loop = true;
-            maintain_sounds_[power] = s.path.empty() ? 0 : world.start_sound(std::move(s));
+            loop->second = s.path.empty() ? 0 : world.start_sound(std::move(s));
         }
     }
     // Ended: the loop stops, its deactivation sound plays.

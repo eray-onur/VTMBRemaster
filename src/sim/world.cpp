@@ -2756,7 +2756,7 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
         const auto talker = [&](const Trace& t) {
             const Entity* npc = t.entity >= 0 ? entity(static_cast<EntityId>(t.entity)) : nullptr;
             return npc && !npc->removed() && npc->talks() && dynamic_cast<const Npc*>(npc) &&
-                           talk_refusal(npc->id()).empty()
+                           talk_refusal(npc->id(), true).empty()
                        ? npc->id()
                        : kNoEntity;
         };

@@ -5,6 +5,7 @@
 #include "openbl/game/npc_reactions.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/perception.hpp"
 #include "openbl/sim/player.hpp"
@@ -234,6 +235,88 @@ TEST_CASE("Monstrous visage integration: one with a conversation of his own (Kno
     ws->set_value("safearea", "1");
     ws->set_value("nosferatu_tolerrant", "1");
     CHECK_FALSE(sim::visage_matters(w));
+}
+
+TEST_CASE("Monstrous visage integration: Obfuscate hides it, for as long as the cover of its level holds") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Scene s(*dir);
+    sim::World& w = *s.w;
+    w.perception().set_player_light(1.0f);
+    // A Nosferatu before the pedestrian, 50 units off, with Obfuscate of
+    // `level` (0: none) begun out of everyone's sight: whether they flee
+    // within `seconds`, the player keeping still or going to and fro.
+    const auto flees = [&](int level, bool walking, bool crouched, double seconds) {
+        *s.player->character() = sim::Character::from_template(s.session.rules(), "Player_Nosferatu", 1);
+        sim::Character& me = *s.player->character();
+        me.set("Obfuscate", level);
+        me.set("BloodPool", me.current("BloodPool_Max"));
+        s.face(s.pedestrian);
+        const formats::Vec3 at = w.entity(s.pedestrian)->position();
+        const float yaw = w.entity(s.pedestrian)->yaw(), r = yaw * 3.14159265f / 180.0f;
+        s.player->teleport(w, {at[0], at[1], at[2] + 4000});
+        for (int i = 0; i < 70; ++i) {
+            w.advance(0.1);
+        }
+        w.reactions().reset();
+        w.reactions().take();
+        if (level > 0) {
+            REQUIRE(sim::activate_discipline(me, "Obfuscate", level) == sim::Activation::Activated);
+            w.advance(0.1);
+            CHECK(w.perception().obfuscated(w));
+        }
+        if (s.player->crouched() != crouched) { // The key's press changes the stance.
+            sim::UserCommand press;
+            press.crouch = true;
+            s.player->move(w, press, 1.0f / 60.0f);
+            s.player->move(w, {}, 1.0f / 60.0f);
+        }
+        s.player->teleport(w, {at[0] + 50 * std::cos(r), at[1] + 50 * std::sin(r), at[2]});
+        for (int i = 0; i < static_cast<int>(seconds * 60); ++i) {
+            sim::UserCommand cmd;
+            cmd.yaw = yaw + 90;
+            cmd.walk = true;
+            cmd.forward = !walking ? 0.0f : i / 15 % 4 == 0 || i / 15 % 4 == 3 ? 1.0f : -1.0f;
+            s.player->move(w, cmd, 1.0f / 60.0f);
+            w.advance(1.0 / 60.0);
+            for (const sim::Reaction& x : w.reactions().take()) {
+                if (x.npc == s.pedestrian && x.supernatural) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    CHECK(flees(0, false, false, 3));
+    CHECK(w.reactions().visage_threat() != sim::kNoEntity);
+    for (int level = 1; level <= 5; ++level) {
+        CAPTURE(level);
+        CHECK_FALSE(flees(level, false, false, 8));
+        // Nor does the warning speak of whom it hides the player from; it
+        // does again within half a second of the cover breaking.
+        CHECK(w.reactions().visage_threat() == sim::kNoEntity);
+        w.perception().note_player_action(sim::kObfuscateFeeding);
+        for (int i = 0; i < 30; ++i) {
+            w.advance(1.0 / 60.0);
+        }
+        CHECK(w.reactions().visage_threat() != sim::kNoEntity);
+        // Walking upright is hidden from level 4 on, crouched from 2.
+        CHECK(flees(level, true, false, 3) == (level < 4));
+        CHECK(flees(level, true, true, 3) == (level < 2));
+    }
+
+    // The use key may begin a conversation with one it hides the player from
+    // (OpenBL's), who would not begin it themselves; not with the rule off.
+    CHECK_FALSE(flees(5, false, false, 0.1));
+    REQUIRE(w.perception().obfuscated(w));
+    const sim::EntityId knox = w.find("Knox").front();
+    CHECK(w.talk_refusal(knox) == "does not notice the player");
+    CHECK(w.talk_refusal(knox, true).empty());
+    w.perception().talking_breaks_cover = false;
+    CHECK(w.talk_refusal(knox, true) == "does not notice the player");
 }
 
 TEST_CASE("Visage warning: it fades in with nearness, flashes close by, and its arrow turns the short way") {

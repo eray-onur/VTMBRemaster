@@ -13,6 +13,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -764,12 +765,21 @@ TEST_CASE("Perception integration: Obfuscate 1 breaks as the player walks, and t
         session.advance(1.0 / 30.0);
     }
     CHECK(world.perception().obfuscated(world));
+    // The power's loop (stats.txt's Snd_MaintainUI) is heard while the cover
+    // holds, once, and not while it is broken.
+    const auto loops = [&] {
+        return std::count_if(world.sounds().begin(), world.sounds().end(), [](const auto& s) {
+            return s.second.loop && formats::normalize_game_path(s.second.path).find("obfuscate/maintain") != std::string::npos;
+        });
+    };
+    CHECK(loops() == 1);
     const auto still = lines();
     CHECK(std::find(still.begin(), still.end(), "Lurking: Obfuscate Timer Paused") != still.end());
     // Walking: broken at once, the line on the HUD (Obfuscate_Failed_Walking),
     // and the timer running.
     pace(walk, 0.5f, 180);
     CHECK_FALSE(world.perception().obfuscated(world));
+    CHECK(loops() == 0);
     const auto said = lines();
     CHECK(has(said, "Level One Obfuscate Failed: Walking"));
     CHECK(has(said, "Obfuscate Timer Running"));
@@ -780,6 +790,7 @@ TEST_CASE("Perception integration: Obfuscate 1 breaks as the player walks, and t
     pace({}, 1.0f);
     CHECK(world.perception().obfuscated(world));
     CHECK(world.perception().take_cover_regained());
+    CHECK(loops() == 1);
     // Broken for a moment only, it is back when the delay has passed.
     world.perception().note_player_action(sim::kObfuscateUsing);
     pace({}, 1.0f);
@@ -822,6 +833,33 @@ TEST_CASE("Perception integration: Obfuscate 1 breaks as the player walks, and t
     const auto struck = world.perception().take_cover_broken();
     REQUIRE(struck);
     CHECK(struck->reason == sim::kObfuscateAttackingNotStealth);
+
+    // Level 5: a conversation breaks it all the same (OpenBL's); as in the
+    // original, with the rule off, it does not.
+    sim::end_discipline(c, "Obfuscate");
+    pace({}, 3.0f);
+    CHECK(loops() == 0);
+    c.set("Obfuscate", 5);
+    c.set("BloodPool", c.current("BloodPool_Max"));
+    REQUIRE(sim::activate_discipline(c, "Obfuscate", 5) == sim::Activation::Activated);
+    pace({}, 0.2f);
+    REQUIRE(world.perception().obfuscated(world));
+    world.perception().talking_breaks_cover = false;
+    player.set_talking(true);
+    pace({}, 0.2f);
+    CHECK(world.perception().obfuscated(world));
+    world.perception().talking_breaks_cover = true;
+    lines();
+    pace({}, 0.2f);
+    CHECK_FALSE(world.perception().obfuscated(world));
+    CHECK(loops() == 0);
+    const auto talked = lines();
+    CHECK(std::any_of(talked.begin(), talked.end(),
+                      [](const std::string& l) { return l.starts_with("Level Five Obfuscate Failed: "); }));
+    player.set_talking(false);
+    pace({}, 3.0f);
+    CHECK(world.perception().obfuscated(world));
+    CHECK(loops() == 1);
 }
 
 TEST_CASE("Perception integration: an NPC's eyes are its model's, or three quarters up its hull") {

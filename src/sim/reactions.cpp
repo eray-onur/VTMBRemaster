@@ -294,6 +294,9 @@ void Reactions::find_visage_threat(World& world) {
     if (!me || p->dead() || !monstrous_visage(*me) || !visage_matters(world)) {
         return;
     }
+    // OpenBL's: hidden by Obfuscate, only those who see through it are warned
+    // of (the original's asks nothing of it).
+    const bool hidden = world.perception().obfuscated(world);
     const formats::Vec3 from = p->feet();
     float nearest = kVisageRadar;
     for (EntityId id = 0; id < world.entity_count(); ++id) {
@@ -303,7 +306,8 @@ void Reactions::find_visage_threat(World& world) {
         }
         const formats::Vec3 at = e->position();
         const float d = std::hypot(at[0] - from[0], at[1] - from[1], at[2] - from[2]);
-        if (d < nearest && visage_frightens(world, id)) {
+        if (d < nearest && visage_frightens(world, id) &&
+            (!hidden || world.perception().sees_through(world, id))) {
             nearest = d;
             visage_threat_ = id;
         }

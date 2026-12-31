@@ -38,6 +38,8 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 | Holding the trigger while drawing a gun | The shot can come before the gun is up | The gun is drawn first | [melee.md](scripting/melee.md#the-draw) |
 | After the claws or the war form | The heaviest thing carried may come to hand | What was held before comes back | [melee.md](scripting/melee.md#claws) |
 | Obfuscate's stealth blow | At levels 1 and 2, and just after it has run out, the blow does no damage (a slip) | An ordinary blow's damage | [perception.md](scripting/perception.md#obfuscate) |
+| **Talking from Obfuscate** (agreed; Alternative Balancing) | Nobody it hides the player from answers. Below level 5 the use key breaks it and the next press talks; at 5 it holds | One press talks, and a conversation breaks it at every level | [perception.md](scripting/perception.md#obfuscate) |
+| The warning of a frightening face | Goes on while Obfuscate hides the player | Is gone while it does | [reactions.md](scripting/reactions.md#a-monstrous-visage) |
 
 ## Bosses
 

@@ -3318,6 +3318,7 @@ public:
         // is using, feed held an attack; so is being at a computer (the
         // player's use entity). A stealth kill under way is neither feeding
         // nor an attack on someone.
+        simulation_->perception().talking_breaks_cover = !options_ || options_->alternative_balancing;
         if (command_down(input, "+use") || at_computer_) {
             simulation_->perception().note_player_action(sim::kObfuscateUsing);
         }
@@ -4075,7 +4076,7 @@ public:
                 // Its notice (the troika NPC's vt+0x49c, 0x102c21c0, which
                 // PlayerUse asks, 0x10167a87): refused (hidden from it by
                 // Obfuscate, fighting, fleeing, afraid ...), nothing is used.
-                if (const std::string_view why = simulation_->talk_refusal(target); !why.empty()) {
+                if (const std::string_view why = simulation_->talk_refusal(target, true); !why.empty()) {
                     if (why == "does not notice the player") {
                         std::cout << npc->targetname() << " does not notice the player\n";
                     } else {

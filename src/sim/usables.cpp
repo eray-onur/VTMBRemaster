@@ -1084,7 +1084,7 @@ void World::infobar(std::string_view name, int index, std::string_view detail) {
     infobars_.push_back(std::move(m));
 }
 
-std::string_view World::talk_refusal(EntityId npc) const {
+std::string_view World::talk_refusal(EntityId npc, bool player_asks) const {
     // In CanTalk's order (0x102c21c0), each refusal named.
     const Entity* e = entity(npc);
     if (!e) {
@@ -1123,7 +1123,8 @@ std::string_view World::talk_refusal(EntityId npc) const {
     // Seen (0x10146b20): Obfuscate's cover, unless the NPC sees through it.
     // (sees_through keeps the NPC's senses worked out: a cache.)
     World& self = const_cast<World&>(*this);
-    if (perception_.obfuscated(self) && !self.perception_.sees_through(self, npc)) {
+    if (!(player_asks && perception_.talking_breaks_cover) && perception_.obfuscated(self) &&
+        !self.perception_.sees_through(self, npc)) {
         return "does not notice the player";
     }
     // IsBusyWithDiscipline (0x1033e2b0): D_IS_BUSY.
@@ -1199,7 +1200,7 @@ std::optional<World::UseIcon> World::use_icon(EntityId target) const {
     }
     // Someone to talk to: their gender's mouth (the footage; no glow); one
     // that will not now shows nothing (0x102c0220 asks CanTalk).
-    if (e->talks() && dynamic_cast<const Npc*>(e) && !talk_refusal(target).empty()) {
+    if (e->talks() && dynamic_cast<const Npc*>(e) && !talk_refusal(target, true).empty()) {
         return std::nullopt;
     }
     if (e->talks()) {

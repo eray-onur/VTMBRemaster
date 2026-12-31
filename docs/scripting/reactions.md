@@ -58,9 +58,11 @@ OpenBL (`sim::Reactions`): the same, each perception tick, for NPCs the percepti
 
 **Where.** Only in a Masquerade area (safe area 1). In Elysium (2) faces frighten nobody (`0x1028f09b`), though other supernatural acts count there; until 2026-12-31 OpenBL had the 19 there with such a level run too. `nosferatu_tolerrant` areas and combat areas are free of it.
 
-**The warning.** Every third of a second the player's think finds the nearest such NPC within 512 units and tells the client (`m_idxNosferatuRadarNPC`), which draws a dial with an arrow towards them (turned by 180 degrees less the direction from them to the player, the picture's own pointing up) ([UI.md](../UI.md#the-visage-warning)). It asks neither whether they see the player nor whether they are near enough yet.
+**The warning.** Every third of a second the player's think finds the nearest such NPC within 512 units and tells the client (`m_idxNosferatuRadarNPC`), which draws a dial with an arrow towards them (turned by 180 degrees less the direction from them to the player, the picture's own pointing up) ([UI.md](../UI.md#the-visage-warning)). It asks neither whether they see the player nor whether they are near enough yet. *OpenBL's* (2026-12-31): while Obfuscate hides the player it counts only those who see through it, so the dial goes, and is back when the cover breaks with somebody near.
 
-Tests: "Monstrous visage", "Monstrous visage integration" and "Visage warning" in `tests/test_reactions.cpp`.
+**Obfuscate** protects from all of it, as in the original: a face frightens only one who sees the player (`COND_SEE_PLAYER`), so nobody while [the cover](perception.md#obfuscate) holds.
+
+Tests: "Monstrous visage", the two "Monstrous visage integration" and "Visage warning" in `tests/test_reactions.cpp`.
 
 ## What they do
 

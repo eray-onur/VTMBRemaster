@@ -1284,7 +1284,9 @@ public:
     // "the player is in frenzy"); a level change on its way (the game
     // rules' +0x4ac: "the level is changing"); fearing the player
     // ("afraid"; hating them is talks'). docs/scripting/perception.md#its-notice.
-    std::string_view talk_refusal(EntityId npc) const;
+    // `player_asks`: it is the player's use key that would begin the talk,
+    // which hides from nobody (OpenBL's: Perception::talking_breaks_cover).
+    std::string_view talk_refusal(EntityId npc, bool player_asks = false) const;
     // The game's part of that: an NPC in a state of the game layer's that
     // refuses (NpcReactions' flight, cowering and suspicion).
     void set_npc_refuses_talk(std::function<bool(EntityId)> refuses) { npc_refuses_talk_ = std::move(refuses); }

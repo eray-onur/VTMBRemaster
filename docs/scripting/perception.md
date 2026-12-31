@@ -143,6 +143,9 @@ The gameplay footage (`docs/gameplay_footages/obfuscate.mp4`, not in the reposit
 - Bumping is moving, or trying to, with an NPC standing within 34 units, not the move's own touch.
 - A break plays `Obfuscate_Unhidden.wav` and the cover's return `Obfuscate_Hidden.wav` (the discipline's `Snd_Extra` sounds); where the original plays them on a break was not found.
 
+- **Talking breaks it** (the owner's wish, 2026-12-31; [Alternative Balancing](../UI.md#alternative-balancing)): a conversation the player is in breaks the cover at every level, said as "using" is. The use key may begin one with somebody the cover hides the player from: the mouth icon shows, and one press talks. With the option off it is as in the original: such a person shows no icon; below level 5 the key's press breaks the cover and the next one talks; at 5 it holds, in a conversation too. An NPC who would begin one still does not while the player is hidden. Code: `Perception::talking_breaks_cover`, `World::talk_refusal`.
+- **The loop is the cover's** (2026-12-31): the discipline's `Snd_MaintainUI` stops while the cover is broken and starts again as it comes back ([AUDIO.md](../AUDIO.md#effects)).
+
 *Not built:*
 - The rest of the NPC's notice test above.
 

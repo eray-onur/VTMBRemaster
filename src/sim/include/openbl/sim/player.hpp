@@ -631,6 +631,7 @@ private:
     formats::Vec3 water_jump_velocity_{};
     float swim_sound_time_ = 0; // Until swimming up by the jump key sounds again.
     std::map<std::string, SoundId, std::less<>> maintain_sounds_; // Active powers' loops.
+    bool obfuscate_loop_ = false; // Obfuscate's plays: its cover holds.
     struct Feeding {
         EntityId victim = kNoEntity;
         double next_pulse = 0;

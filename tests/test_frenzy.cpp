@@ -137,6 +137,73 @@ TEST_CASE("Frenzy integration: a check lost gives the Beast ten seconds, then th
     CHECK(h.me->current("Strength") == strength);
 }
 
+TEST_CASE("Frenzy integration: under Obfuscate it runs and ends as ever, whatever becomes of either meanwhile") {
+    // (The original can crash there, as the owner has seen.)
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Hub h(*dir);
+    sim::World& w = *h.w;
+    sim::Frenzy& frenzy = w.frenzy();
+    const formats::Vec3 at = h.player->feet();
+    enum class Way { Holds, Ended, Begun, Renewed, Struck, Ran, Fed };
+    for (const char* clan : {"Player_Nosferatu", "Player_Malkavian", "Player_Gangrel"}) {
+        for (int level = 1; level <= 5; ++level) {
+            for (const Way way : {Way::Holds, Way::Ended, Way::Begun, Way::Renewed, Way::Struck, Way::Ran, Way::Fed}) {
+                CAPTURE(clan);
+                CAPTURE(level);
+                CAPTURE(static_cast<int>(way));
+                // Out of everyone's sight, so that Obfuscate starts.
+                h.player->teleport(w, {at[0], at[1], at[2] + 4000});
+                *h.me = sim::Character::from_template(h.session.rules(), clan, 1);
+                h.me->set("Obfuscate", level);
+                h.me->set("BloodPool", h.me->current("BloodPool_Max"));
+                w.advance(5.5);
+                const int strength = h.me->current("Strength");
+                if (way != Way::Begun) {
+                    REQUIRE(sim::activate_discipline(*h.me, "Obfuscate", level) == sim::Activation::Activated);
+                    w.advance(0.1);
+                    REQUIRE(w.perception().obfuscated(w));
+                }
+                h.player->teleport(w, at);
+                REQUIRE(frenzy.check(w, 99999) == sim::Frenzy::Outcome::Frenzied);
+                CHECK(w.find_by_class("npc_VFrenzyShadow").size() == 1);
+                sim::UserCommand run;
+                run.forward = 1;
+                for (int i = 0; i < 11 * 30; ++i) {
+                    if (i == 90) {
+                        switch (way) {
+                        case Way::Holds: break;
+                        case Way::Ended: sim::end_discipline(*h.me, "Obfuscate"); break;
+                        case Way::Begun:
+                        case Way::Renewed: sim::activate_discipline(*h.me, "Obfuscate", level); break;
+                        case Way::Struck: h.player->hurt(w, 5, 0); break;
+                        case Way::Ran:
+                            for (auto& [power, time] : h.me->discipline_time) {
+                                time.remaining = 0.01;
+                            }
+                            break;
+                        case Way::Fed: frenzy.fed(w); break;
+                        }
+                    }
+                    run.yaw = static_cast<float>(i * 12 % 360);
+                    h.player->move(w, run, 1.0f / 30.0f);
+                    h.session.advance(1.0 / 30.0);
+                }
+                CHECK_FALSE(frenzy.frenzying());
+                CHECK(h.me->current("Strength") == strength);
+                CHECK(w.find_by_class("npc_VFrenzyShadow").empty());
+                if (way == Way::Holds) {
+                    CHECK(h.me->current("Active_Obfuscate") == level);
+                }
+                sim::end_discipline(*h.me, "Obfuscate");
+            }
+        }
+    }
+}
+
 TEST_CASE("Frenzy integration: blows, hunger, a script's trigger, and a no-frenzy area") {
     const auto dir = test::game_dir();
     if (!dir) {

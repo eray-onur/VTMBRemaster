@@ -123,7 +123,8 @@ public:
     void add_scared(EntityId npc, double now);
     const std::vector<Scared>& scared() const { return scared_; }
     // The nearest NPC within 512 units whom the player's face would frighten,
-    // looked for every third of a second (0x10181be0, m_idxNosferatuRadarNPC);
+    // looked for every third of a second (0x10181be0, m_idxNosferatuRadarNPC),
+    // and, OpenBL's, whom Obfuscate does not hide the player from now;
     // kNoEntity: none, or a face that frightens nobody here.
     EntityId visage_threat() const { return visage_threat_; }
     void reset() {
