@@ -54,7 +54,7 @@ An NPC with `m_bInvincible` set takes no damage at all. Every NPC class's `OnTak
 
 The cabbies' class has an `OnTakeDamage` of its own (`npc_VTaxiDriver`, `0x103b3910`), which returns 0 and fires nothing, whatever the flag.
 
-OpenBL: `World::hurt_npc` refuses the damage and fires the output, and `sim::Npc` takes the input. Test: "Invincible NPCs refuse all damage…" in `tests/test_ming_xiao.cpp`. Until 2026-12-28 the output was not built (its name had not been found), and one struck ran off as any unarmed NPC did: Jack fled the player's fists.
+OpenBL: `World::hurt_npc` refuses the damage and fires the output, and `sim::Npc` takes the input. Test: "Invincible NPCs refuse all damage…" in `tests/test_ming_xiao.cpp`. Until 2026-12-28 the output was not built (its name had not been found), and one struck ran off as any unarmed NPC did: Jack fled the player's fists. Until 2027-01-01 one struck or shot by another *NPC* still turned on it: Barabus on the guards of `ch_fulab_1` ([scripted_sequences.md](scripted_sequences.md#interruptions)).
 
 ## Falls
 

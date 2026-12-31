@@ -3,6 +3,7 @@
 #include "openbl/sim/loose_things.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/perception.hpp"
+#include "openbl/sim/scripted.hpp"
 #include "openbl/sim/zombie.hpp"
 
 #include "openbl/formats/keyvalues.hpp"
@@ -112,6 +113,16 @@ bool alive_npc(sim::World& world, sim::EntityId id) {
     const sim::Entity* e = world.entity(id);
     const sim::Character* c = world.character(id);
     return e && !e->hidden() && !e->removed() && sim::npc_character_class(e->classname()) && c && !sim::dead(*c);
+}
+
+// Whether a script that cannot be interrupted has it: it does not fight
+// (docs/scripting/scripted_sequences.md#interruptions).
+bool scripts_own(sim::World& world, sim::EntityId id) {
+    const auto* npc = dynamic_cast<const sim::Npc*>(world.entity(id));
+    const auto* script = npc && npc->script() != sim::kNoEntity
+                             ? dynamic_cast<const sim::ScriptedSequence*>(world.entity(npc->script()))
+                             : nullptr;
+    return script && !script->interruptible();
 }
 
 std::string upper(std::string s) {
@@ -305,7 +316,7 @@ void NpcCombat::join_followers_fights(sim::World& world, float time) {
     }
     any_followers_ = !followers.empty() || !haters.empty();
     const auto join = [&](sim::EntityId a, sim::EntityId b) {
-        if (fighting(a) || (busy_ && busy_(a)) || (handled_ && handled_(a))) {
+        if (fighting(a) || (busy_ && busy_(a)) || (handled_ && handled_(a)) || scripts_own(world, a)) {
             return;
         }
         const sim::Entity* e = world.entity(a);
@@ -1071,6 +1082,12 @@ void NpcCombat::provoke(sim::World& world, sim::EntityId id) {
 }
 
 void NpcCombat::provoke(sim::World& world, sim::EntityId id, sim::EntityId by) {
+    // One that takes no damage does nothing about the blow
+    // (docs/scripting/damage.md#invincible); one a script has does not fight.
+    const sim::Entity* struck = world.entity(id);
+    if (!struck || struck->number("invincible") != 0 || scripts_own(world, id)) {
+        return;
+    }
     const sim::Player* p = world.player();
     if (p && by == p->id()) {
         provoke(world, id);
@@ -1770,7 +1787,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             continue;
         }
         if (!e || e->hidden() || e->removed() || e->think_disabled() || unarmed_.count(id) ||
-            !sim::npc_character_class(e->classname()) || !e->hates_player()) {
+            !sim::npc_character_class(e->classname()) || !e->hates_player() || scripts_own(world, id)) {
             continue;
         }
         // (However far, when its squad remembers the player: below.)
@@ -1812,7 +1829,10 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 }
             }
         } hunt_step{f, f.hunt};
-        if (!choose_foe(world, id, f, *e, time)) {
+        // A script that cannot be interrupted takes it out of its fight
+        // (MakeOblivious clears its enemy, 0x1026d130), and plays it.
+        const bool scripted = scripts_own(world, id);
+        if (scripted || !choose_foe(world, id, f, *e, time)) {
             // No one left it hates: it stops (a follower follows again).
             log_.push_back(name_of(*e) + " stops fighting");
             brawl_leave(id, f);
@@ -1825,7 +1845,9 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             f.hunt = Fighter::Hunt::None;
             f.occluded = {};
             f.fighter.stop();
-            actions.stop(world, id);
+            if (!scripted) {
+                actions.stop(world, id);
+            }
             world.perception().set_fighting(id, false);
             continue;
         }

@@ -1548,3 +1548,56 @@ TEST_CASE("Scripted sequences integration: Grout's library ghoul pulls the sconc
     CHECK(sent["greathall3.Open"] >= 1);
     CHECK(sent["greathall4.Open"] >= 1);
 }
+
+TEST_CASE("Scripted sequences integration: shot at, Barabus is not drawn off his script into a fight") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/ch_fulab_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    const sim::Player& player = world.spawn_player();
+    world.advance(0.1);
+    game::NpcCombat combat(fs);
+    game::NpcActions actions(fs);
+    std::mt19937 rng(3);
+    const auto only = [&](std::string_view name) {
+        const auto found = world.find_by_name(name);
+        REQUIRE(found.size() == 1);
+        return found.front();
+    };
+    const sim::EntityId barabus = only("Barabus"), guard = only("guard_1"), script = only("barabus_hack_1");
+    const auto send = [&](sim::EntityId id, const char* input, const char* parameter = "") {
+        world.fire_input(id, input, parameter, sim::kNoEntity, sim::kNoEntity);
+    };
+    // He takes no damage: a blow is nothing to him, whoever struck it.
+    REQUIRE(world.entity(barabus)->number("invincible") == 1);
+    combat.provoke(world, barabus, guard);
+    CHECK_FALSE(combat.fighting(barabus));
+    combat.provoke(world, barabus, player.id());
+    CHECK_FALSE(combat.fighting(barabus));
+    // As any other, he answers one.
+    send(barabus, "MakeInvincible", "0");
+    combat.provoke(world, barabus, guard);
+    CHECK(combat.fighting(barabus));
+    // The script that sends him to the servers (spawnflag 32) takes him out
+    // of the fight, and no blow brings him back into it.
+    REQUIRE_FALSE(dynamic_cast<const sim::ScriptedSequence&>(*world.entity(script)).interruptible());
+    send(script, "BeginSequence");
+    REQUIRE(dynamic_cast<const sim::Npc&>(*world.entity(barabus)).script() == script);
+    world.advance(0.05);
+    combat.update(world, actions, player, 0.05f, rng);
+    CHECK_FALSE(combat.fighting(barabus));
+    combat.provoke(world, barabus, guard);
+    CHECK_FALSE(combat.fighting(barabus));
+    // Let go, he fights again.
+    send(script, "CancelSequence");
+    REQUIRE(dynamic_cast<const sim::Npc&>(*world.entity(barabus)).script() == sim::kNoEntity);
+    combat.provoke(world, barabus, guard);
+    CHECK(combat.fighting(barabus));
+}

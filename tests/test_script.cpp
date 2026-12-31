@@ -611,6 +611,13 @@ TEST_CASE("Python host integration: a character's health is what it has left, vh
     CHECK(host.eval("FindPlayer().vhealth") == "20");
     // An NPC's too, whatever its "health" key says.
     CHECK(host.eval("Find('ash').health") == "100");
+    // IsAlive: no longer once dead, the body still there (sp_giovanni_3
+    // counts its zombies so).
+    CHECK(host.eval("Find('ash').IsAlive()") == "1");
+    CHECK(host.eval("FindPlayer().IsAlive()") == "1");
+    REQUIRE(host.exec("Find('ash').TakeDamage(1000)"));
+    CHECK(host.eval("Find('ash').IsAlive()") == "0");
+    CHECK(host.eval("FindPlayer().IsAlive()") == "1");
 }
 
 TEST_CASE("Python host: followers (IsFollowerOf, SetFollowerBoss) and HasWeaponEquipped") {

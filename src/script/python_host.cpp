@@ -486,7 +486,13 @@ PyObject* entity_IsAlive(PyObject* self, PyObject* args) {
     if (!PyArg_ParseTuple(args, cs(":IsAlive"))) {
         return nullptr;
     }
-    return live(self) ? PyInt_FromLong(1) : nullptr;
+    const sim::Entity* e = live(self);
+    if (!e) {
+        return nullptr;
+    }
+    // m_lifeState alive (0x100b4dc0): a body not yet gone answers 0.
+    const sim::Character* c = g_host->world->character(e->id());
+    return PyInt_FromLong(c && sim::dead(*c) ? 0 : 1);
 }
 
 // npc.SetDisposition("Anger", 3): its mood, which its face and stance
@@ -721,7 +727,7 @@ PyMethodDef entity_methods[] = {
     {cs("SetModel"), entity_SetModel, METH_VARARGS, cs("SetModel(path): its model, if the model loads")},
     {cs("SetOrigin"), entity_SetOrigin, METH_VARARGS, cs("SetOrigin((x, y, z)): where it is")},
     {cs("SetAngles"), entity_SetAngles, METH_VARARGS, cs("SetAngles((pitch, yaw, roll)): how it is turned")},
-    {cs("IsAlive"), entity_IsAlive, METH_VARARGS, cs("IsAlive() -> 1 while the entity exists")},
+    {cs("IsAlive"), entity_IsAlive, METH_VARARGS, cs("IsAlive() -> 1 if the entity is alive, otherwise 0")},
     {cs("StartBarter"), entity_StartBarter, METH_VARARGS,
      cs("StartBarter(stage, restrict_flags=0, vendor_state=0): the barter screen with this vendor")},
     {cs("WorldMap"), entity_WorldMap, METH_VARARGS, cs("WorldMap(state=0): the cab's travel map")},
