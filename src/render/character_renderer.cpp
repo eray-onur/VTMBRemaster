@@ -798,6 +798,26 @@ std::optional<CharacterRenderer::AttachmentFrame> CharacterRenderer::attachment_
     return std::nullopt;
 }
 
+std::optional<CharacterRenderer::AttachmentFrame> CharacterRenderer::muzzle_frame(std::int32_t entity) const {
+    const Instance* inst = instance_of(entity);
+    if (!inst) {
+        return std::nullopt;
+    }
+    if (const Instance* weapon = weapon_of(*inst)) {
+        return frame_of(*weapon, 0);
+    }
+    const auto index = static_cast<std::size_t>(inst - instances_.data());
+    for (const Instance& o : instances_) {
+        if (o.owner && *o.owner == index && o.slot == Instance::Slot::Ornament && o.model && o.model->mdl &&
+            o.path.find("weapons/") != std::string::npos) {
+            if (const auto at = frame_of(o, 0)) {
+                return at;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 std::optional<CharacterRenderer::AttachmentFrame> CharacterRenderer::frame_of(const Instance& inst,
                                                                                 std::size_t index) {
     if (!inst.posed || index >= inst.model->mdl->attachments.size()) {

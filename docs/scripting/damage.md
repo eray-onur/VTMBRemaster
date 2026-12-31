@@ -233,7 +233,7 @@ Every shot and every pellet, the player's and NPCs', draws a tracer (`FireSingle
 
 *OpenBL's:* the player's tracers start at the gun's muzzle and are drawn as another's shot, since the owner's word of 2026-12-30 ([CAMERA.md](../CAMERA.md#from-the-muzzle)); the original's own is left for a shot through a scope.
 
-*OpenBL's:* an NPC's tracer starts at the muzzle of the gun in their hands as last drawn (its model's first attachment, where the flash is), in a fight as in a script. The shot itself is worked out as before, from 56 units above their feet, so what it hits is unchanged. Until 2026-12-31 a fighter's streak came from there too, the middle of the body.
+*OpenBL's:* an NPC's tracer starts at the muzzle of the gun in their hands as last drawn (its model's first attachment, where the flash is), in a fight as in a script. With their weapon put away it is the muzzle of a gun hung on them as an ornament (`CharacterRenderer::muzzle_frame`): the Antitribu mod's near raider in `sp_tutorial_1` fires so, and his streaks came out of his chest. With no gun at all it is the right hand. The shot itself is worked out as before, from 56 units above their feet, so what it hits is unchanged. Until 2026-12-31 a fighter's streak came from there too, the middle of the body.
 
 OpenBL: the program's `add_tracer` and `tracer_beams`, drawn by the beam renderer; NPCs' hitscan shots to the world or the player's box (`game::NpcCombat::take_tracers`, with who fired; the program's `npc_muzzle`; test: `tests/test_melee.cpp`, the gunman). NPCs' projectiles (crossbow bolts, Celerity's slow bullets) fly as their own effects instead.
 

@@ -406,6 +406,12 @@ public:
     // weapon in its hands).
     std::optional<AttachmentFrame> attachment_frame(std::int32_t entity, std::string_view attachment,
                                                     bool weapon = false) const;
+    // The muzzle of the gun in its hands: its weapon's first attachment
+    // (every held gun's is the muzzle), or with no weapon out that of a gun
+    // hung on it as an ornament (a model under models/weapons: the Antitribu
+    // mod's raider in the tutorial, his own put away). nullopt with neither,
+    // or where the gun has no attachments.
+    std::optional<AttachmentFrame> muzzle_frame(std::int32_t entity) const;
     // The characters with one of these models in their hands (set_weapon,
     // set_player_weapon; normalized game paths): their entity numbers,
     // kPlayerBody for the player's body.

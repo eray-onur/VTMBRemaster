@@ -9569,11 +9569,17 @@ private:
             }
         }
     }
-    // Where the muzzle of the gun in an NPC's hands is, as last drawn: the
-    // weapon model's first attachment, as its flash's.
+    // Where an NPC's shot is seen to leave, as last drawn: the muzzle of the
+    // gun in their hands, be it only an ornament; with none, the right hand.
     std::optional<formats::Vec3> npc_muzzle(std::int32_t entity) const {
-        const auto at = characters_ ? characters_->attachment_frame(entity, std::size_t{1}, true) : std::nullopt;
-        return at ? std::optional(formats::Vec3{at->origin[0], at->origin[1], at->origin[2]}) : std::nullopt;
+        if (!characters_) {
+            return std::nullopt;
+        }
+        if (const auto at = characters_->muzzle_frame(entity)) {
+            return formats::Vec3{at->origin[0], at->origin[1], at->origin[2]};
+        }
+        const auto hand = characters_->bone_position(entity, "Bip01 R Hand");
+        return hand ? std::optional(formats::Vec3{(*hand)[0], (*hand)[1], (*hand)[2]}) : std::nullopt;
     }
     // A shot's light (C_BaseAnimating::DoAnimationEvents, client.dll
     // 0x100933d1): the weapon's fire marks its owner EF_MUZZLEFLASH unless its
@@ -9600,10 +9606,8 @@ private:
         bool at_gun = false;
         if (options_ && options_->smooth_lighting && dynamic_smooth_ && muzzle_lights_ &&
             shot.model != render::CharacterRenderer::kViewModel) {
-            for (const char* name : {"0", "muzzleflash", "muzzle"}) {
-                if (!at) {
-                    at = characters_->attachment_position(shot.model, name, true);
-                }
+            if (const auto muzzle = characters_->muzzle_frame(shot.model)) {
+                at = muzzle->origin;
             }
             at_gun = at.has_value();
             // (Ahead from the hand on the grip: the guns' attachments look aside.)

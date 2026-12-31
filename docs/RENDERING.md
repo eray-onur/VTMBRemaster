@@ -1333,7 +1333,7 @@ A gun's shot (the player's, an NPC's, a scripted gunman's) lights what is around
 
 **The stand-in of that scene.** In the original's close-up of the near gunman his whole face, neck and chest are lit, from in front. That light is not his: the map has a second model of him just behind the camera (`sabbat_redshirt_2_proxy`), which fires for him. So with the [shadows](#shadows-from-a-flash) on, under a scene's own camera a shooter whose body the camera does not see keeps no light from anyone.
 
-**At the gun** (*OpenBL's*, with Smooth Lighting). The original's light at the mouth lights a shooter's own face from within, most of all round the eyes. OpenBL makes it 10 units ahead of the gun's muzzle, short of a wall the gun is held up to; at the mouth still where the weapon has no such attachment. `--muzzle-lights mouth` has the original's place. In that scene's footage the light also comes with only some of the shots (2 in 1.8 s); OpenBL makes one with each, which was left.
+**At the gun** (*OpenBL's*, with Smooth Lighting). The original's light at the mouth lights a shooter's own face from within, most of all round the eyes. OpenBL makes it 10 units ahead of the gun's muzzle, short of a wall the gun is held up to; at the mouth still where the weapon has no such attachment. With the weapon put away, the muzzle is that of a gun hung on the shooter as an ornament (2026-12-31). `--muzzle-lights mouth` has the original's place. In that scene's footage the light also comes with only some of the shots (2 in 1.8 s); OpenBL makes one with each, which was left.
 
 ## Night vision
 
