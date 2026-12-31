@@ -8,6 +8,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <random>
+#include <set>
+#include <string>
 #include <vector>
 
 using namespace openbl;
@@ -381,7 +384,7 @@ TEST_CASE("Camera shots: live points, a None start, snapping, leaving") {
     CHECK(cut.view().yaw == doctest::Approx(0.0f));
     CHECK(cut.view().pitch == doctest::Approx(-std::atan2(1.0f, 40.0f) * 57.2958f));
 
-    // A stealth kill's camera flies back; a conversation's cuts.
+    // Flown back, or cut back (as every shot of the game's is).
     cut.leave({{0, 0, 64}, 5.0f, 10.0f, 60.0f}, false);
     CHECK(cut.returning());
     CHECK_FALSE(cut.reached());
@@ -398,6 +401,51 @@ TEST_CASE("Camera shots: live points, a None start, snapping, leaving") {
     CHECK(talk.reached());
     CHECK(near(talk.view().position, {1.0f, 2.0f, 3.0f}));
     CHECK(talk.view().fov == 75.0f);
+}
+
+TEST_CASE("Camera shots: one of a set, of those with nothing in the way (a stealth kill's)") {
+    // Three shots about a head at 60 up: before it, to its left, and behind.
+    std::vector<formats::CameraShot> set(3);
+    const formats::Vec3 offsets[] = {{64, 0, 60}, {0, 64, 60}, {-64, 0, 60}};
+    for (std::size_t i = 0; i < set.size(); ++i) {
+        set[i].name = "Kill_" + std::to_string(i + 1);
+        set[i].start = formats::ShotPoint{formats::ShotAnchor::GrappleAttacker, "Origin", formats::ShotAttach::Follow,
+                                          offsets[i]};
+        set[i].targets.push_back(
+            {formats::ShotAnchor::GrappleVictim, "Bone: Bip01 Head", formats::ShotAttach::Follow, {}});
+    }
+    const auto find = [&](std::string_view name) -> const formats::CameraShot* {
+        for (const auto& s : set) {
+            if (s.name == name) {
+                return &s;
+            }
+        }
+        return nullptr;
+    };
+    bool victim = true;
+    const game::ShotLocator locate = [&](const formats::ShotPoint& p, game::ShotSlot) -> std::optional<game::ShotPlacement> {
+        if (p.anchor == formats::ShotAnchor::GrappleVictim) {
+            return victim ? std::optional(game::ShotPlacement{{0, 0, 60}, 0.0f}) : std::nullopt;
+        }
+        return game::ShotPlacement{};
+    };
+    std::mt19937 rng(7);
+    std::set<std::string> seen;
+    // A wall 32 units ahead: the first is behind it, and never taken.
+    const game::ShotClear wall = [](const formats::Vec3& from, const formats::Vec3& to) {
+        return std::max(from[0], to[0]) < 32.0f;
+    };
+    for (int i = 0; i < 100; ++i) {
+        const formats::CameraShot* shot = game::pick_shot("Kill", find, locate, wall, rng);
+        REQUIRE(shot);
+        seen.insert(shot->name);
+    }
+    CHECK(seen == std::set<std::string>{"Kill_2", "Kill_3"});
+    // None in the clear, nobody to look at, no such set: no shot.
+    CHECK_FALSE(game::pick_shot("Kill", find, locate, [](const auto&, const auto&) { return false; }, rng));
+    CHECK_FALSE(game::pick_shot("Killed", find, locate, wall, rng));
+    victim = false;
+    CHECK_FALSE(game::pick_shot("Kill", find, locate, wall, rng));
 }
 
 TEST_CASE("Camera shots: drawn between the steps, moving on every frame (OpenBL's)") {

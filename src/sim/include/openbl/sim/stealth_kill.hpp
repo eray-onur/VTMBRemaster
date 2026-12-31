@@ -42,9 +42,9 @@ enum class StealthKillRefusal {
     None,
     NotSneaking, // The player stands (FL_DUCKING is the original's test).
     NoWeapon,    // Nothing but a melee weapon can (CWeaponMelee's m_bCanStealthKill).
-    NoVictim,    // Nothing it could kill in reach along the view.
+    NoVictim,    // Nothing it could kill in reach the way the player looks.
     NotKillable, // Dead, invincible or otherwise not a target (IsValidStealthKillTarget).
-    Aware,       // It sees or hears the player, is alert, or busy (`busy`).
+    Aware,       // It sees or hears the player now, or is in a conversation (`talking`).
     NotBehind,   // Outside the deaf arc (and not oblivious, Npc::oblivious).
     TooFar,      // Beyond StealthKillDistMax over the ground.
 };
@@ -52,11 +52,12 @@ struct StealthKillTarget {
     EntityId victim = kNoEntity; // Who, when `refusal` is None.
     StealthKillRefusal refusal = StealthKillRefusal::NoVictim;
 };
-// CStealthKillRules::FindVictim: the NPC the player's view rests on within
-// StealthKillDistMax, if the player may kill it now. `melee_weapon`: the
-// player holds one. `busy`: the game's say on an NPC being otherwise
-// engaged (fighting, in a conversation); none: no NPC is.
-StealthKillTarget find_stealth_victim(World& world, const Player& player, float pitch, float yaw, bool melee_weapon,
-                                      const std::function<bool(EntityId)>& busy = {});
+// CStealthKillRules::FindVictim: the NPC the player faces (`yaw`; how far
+// up or down they look does not count) within StealthKillDistMax, if the
+// player may kill it now. `melee_weapon`: the player holds one. `talking`:
+// whether an NPC is in a conversation; none: no NPC is. One that is alert or
+// fights can be killed while it neither sees nor hears the player.
+StealthKillTarget find_stealth_victim(World& world, const Player& player, float yaw, bool melee_weapon,
+                                      const std::function<bool(EntityId)>& talking = {});
 
 } // namespace openbl::sim

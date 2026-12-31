@@ -45,6 +45,49 @@ std::array<float, 2> angles_of(const formats::Vec3& d) {
 
 } // namespace
 
+bool shot_fits(const formats::CameraShot& shot, const ShotLocator& locate, const ShotClear& clear) {
+    const auto placed = [&](const formats::ShotPoint& p, ShotSlot slot) -> std::optional<formats::Vec3> {
+        const auto at = locate(p, slot);
+        return at ? std::optional(ShotCamera::place(p, *at)) : std::nullopt;
+    };
+    formats::Vec3 look{};
+    for (std::size_t i = 0; i < shot.targets.size(); ++i) {
+        const auto p = placed(shot.targets[i], i == 0 ? ShotSlot::Target1 : ShotSlot::Target2);
+        if (!p) {
+            return false;
+        }
+        for (std::size_t k = 0; k < 3; ++k) {
+            look[k] += (*p)[k] / static_cast<float>(shot.targets.size());
+        }
+    }
+    const auto open = [&](const std::optional<formats::ShotPoint>& p, ShotSlot slot) {
+        if (!p) {
+            return true;
+        }
+        const auto at = placed(*p, slot);
+        return at && (shot.targets.empty() || clear(*at, look));
+    };
+    return open(shot.start, ShotSlot::Start) && open(shot.end, ShotSlot::End);
+}
+
+const formats::CameraShot* pick_shot(std::string_view name, const ShotFinder& find, const ShotLocator& locate,
+                                     const ShotClear& clear, std::mt19937& rng) {
+    std::vector<const formats::CameraShot*> fit;
+    for (int i = 1;; ++i) {
+        const formats::CameraShot* shot = find(std::string(name) + "_" + std::to_string(i));
+        if (!shot) {
+            break;
+        }
+        if (shot_fits(*shot, locate, clear)) {
+            fit.push_back(shot);
+        }
+    }
+    if (fit.empty()) {
+        return nullptr;
+    }
+    return fit[std::uniform_int_distribution<std::size_t>(0, fit.size() - 1)(rng)];
+}
+
 ShotCamera::ShotCamera(formats::CameraShot shot, CameraView from, float shot_fov)
     : shot_(std::move(shot)), view_(from), before_(from), from_(from), shot_fov_(shot_fov),
       snap_(shot_.snap_on_shot_change),

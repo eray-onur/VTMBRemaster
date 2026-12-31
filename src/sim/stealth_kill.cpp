@@ -66,8 +66,8 @@ bool in_deaf_zone(const formats::StealthKillRules& rules, int sneaking, float he
            dx * dx + dy * dy <= deaf_zone_depth(rules, hearing) * deaf_zone_depth(rules, hearing);
 }
 
-StealthKillTarget find_stealth_victim(World& world, const Player& player, float pitch, float yaw, bool melee_weapon,
-                                      const std::function<bool(EntityId)>& busy) {
+StealthKillTarget find_stealth_victim(World& world, const Player& player, float yaw, bool melee_weapon,
+                                      const std::function<bool(EntityId)>& talking) {
     StealthKillTarget out;
     const Rules* rules = world.rules();
     const Character* me = player.character();
@@ -83,19 +83,17 @@ StealthKillTarget find_stealth_victim(World& world, const Player& player, float 
         out.refusal = StealthKillRefusal::NoWeapon;
         return out;
     }
-    // FindVictim: the view's line from the eye, StealthKillDistMax long, to
-    // an NPC's hitboxes (a thin hull here; the mask 0x201400b).
+    // FindVictim: a line from the eye, StealthKillDistMax long, level
+    // whatever the view's pitch (BodyDirection2D, 0x101be2d5), to an NPC's
+    // box (the mask 0x201400b, MASK_PLAYERSOLID, has no hitboxes).
     const formats::StealthKillRules& sk = rules->stealth_kill;
     if (sk.dist_max <= 0) {
         return out;
     }
-    const float p = pitch * kRadians, y = yaw * kRadians;
-    const formats::Vec3 forward{std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), -std::sin(p)};
+    const float y = yaw * kRadians;
     const formats::Vec3 eye = player.eye();
-    const formats::Vec3 end{eye[0] + forward[0] * sk.dist_max, eye[1] + forward[1] * sk.dist_max,
-                            eye[2] + forward[2] * sk.dist_max};
-    const Trace t = world.trace(eye, end, {-4, -4, -4}, {4, 4, 4},
-                                contents::Solid | contents::Moveable | contents::Window | contents::Monster, player.id());
+    const formats::Vec3 end{eye[0] + std::cos(y) * sk.dist_max, eye[1] + std::sin(y) * sk.dist_max, eye[2]};
+    const Trace t = world.trace(eye, end, {0, 0, 0}, {0, 0, 0}, contents::PlayerSolid, player.id());
     if (t.fraction >= 1.0f || t.entity < 0) {
         return out;
     }
@@ -107,8 +105,11 @@ StealthKillTarget find_stealth_victim(World& world, const Player& player, float 
     }
     out.victim = id;
     // IsValidStealthKillTarget (CAI_BaseNPCTroika's): alive, not in a
-    // conversation, not invincible, idle, and neither seeing nor hearing
-    // the player (COND_SEE_PLAYER, COND_HEAR_PLAYER). An undisturbed ghoul
+    // conversation, not invincible, and neither seeing nor hearing the
+    // player as of its last think (COND_SEE_PLAYER, COND_HEAR_PLAYER, which
+    // each think gathers anew). Alert, fighting or in a script it can be
+    // killed all the same: only without debug_allow_non_idle_auto_sk, which
+    // is 1, must it be idle (0x102c2332). An undisturbed ghoul
     // croucher's (0x1037bbc0) asks none of it: always.
     // Nor is the Gargoyle ever a grapple's partner, a stealth kill's or a
     // feed's; nor, *OpenBL's*, a dog, whose model has none of its part.
@@ -125,8 +126,8 @@ StealthKillTarget find_stealth_victim(World& world, const Player& player, float 
         const Perception& perception = world.perception();
         const Awareness* a = perception.awareness(id);
         const bool noticed =
-            a && (a->sees || (a->heard_player_at >= 0 && world.time() - a->heard_player_at < 1.0));
-        if (noticed || perception.alert(id) || (busy && busy(id))) {
+            a && (a->sees || (a->heard_player_at >= 0 && world.time() - a->heard_player_at < Perception::kThink));
+        if (noticed || (talking && talking(id))) {
             out.refusal = StealthKillRefusal::Aware;
             return out;
         }
