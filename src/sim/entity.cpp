@@ -15,13 +15,10 @@
 
 namespace openbl::sim {
 
-bool iequals(std::string_view a, std::string_view b) {
+bool iequals_same_length(std::string_view a, std::string_view b) {
     // ASCII's letters only, as the game's names are: the C library's
     // tolower goes through the locale, and names are compared for every
     // key read and every entity looked up.
-    if (a.size() != b.size()) {
-        return false;
-    }
     const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; };
     for (std::size_t i = 0; i < a.size(); ++i) {
         if (a[i] != b[i] && lower(a[i]) != lower(b[i])) {
@@ -31,7 +28,26 @@ bool iequals(std::string_view a, std::string_view b) {
     return true;
 }
 
+namespace {
+
+// A key's tag: its length and its first and last letter, without case. Two
+// keys that iequals calls the same have the same.
+std::uint16_t key_tag(std::string_view key) {
+    if (key.empty()) {
+        return 0;
+    }
+    // (Bit 0x20 is a letter's case.)
+    const auto letter = [](char c) { return static_cast<unsigned>(static_cast<unsigned char>(c) & 0x1f); };
+    return static_cast<std::uint16_t>((key.size() & 0x3f) | letter(key.front()) << 6 | letter(key.back()) << 11);
+}
+
+} // namespace
+
 Entity::Entity(EntityId id, formats::BspEntityPairs keyvalues) : id_(id), keyvalues_(std::move(keyvalues)) {
+    key_tags_.reserve(keyvalues_.size());
+    for (const auto& pair : keyvalues_) {
+        key_tags_.push_back(key_tag(pair.first));
+    }
     classname_ = std::string(value("classname"));
     targetname_ = std::string(value("targetname"));
     // StartHidden runs ScriptHide (0x100aafc8), and so does a func_brush's
@@ -56,12 +72,23 @@ Entity::Entity(EntityId id, formats::BspEntityPairs keyvalues) : id_(id), keyval
 }
 
 std::string_view Entity::value(std::string_view key) const {
-    for (auto it = keyvalues_.rbegin(); it != keyvalues_.rend(); ++it) {
-        if (iequals(it->first, key)) {
-            return it->second;
+    const std::uint16_t tag = key_tag(key);
+    for (std::size_t i = key_tags_.size(); i-- > 0;) {
+        if (key_tags_[i] == tag && iequals(keyvalues_[i].first, key)) {
+            return keyvalues_[i].second;
         }
     }
     return {};
+}
+
+void Entity::add_pair(std::string key, std::string value) {
+    key_tags_.push_back(key_tag(key));
+    keyvalues_.emplace_back(std::move(key), std::move(value));
+}
+
+void Entity::clear_pairs() {
+    key_tags_.clear();
+    keyvalues_.clear();
 }
 
 void Entity::set_value(std::string_view key, std::string value) {
@@ -78,7 +105,7 @@ void Entity::set_value(std::string_view key, std::string value) {
             return;
         }
     }
-    keyvalues_.emplace_back(std::string(key), std::move(value));
+    add_pair(std::string(key), std::move(value));
 }
 
 float Entity::number(std::string_view key, float fallback) const {
@@ -398,9 +425,9 @@ void Entity::save_state(formats::KvNode& out) const {
 
 void Entity::load_state(World& world, const formats::KvNode& in) {
     if (const formats::KvNode* kv = formats::block_of(in, "keyvalues")) {
-        keyvalues_.clear();
+        clear_pairs();
         for (const formats::KvNode& pair : kv->children) {
-            keyvalues_.emplace_back(pair.key, pair.value);
+            add_pair(pair.key, pair.value);
         }
         targetname_ = std::string(value("targetname"));
         keyvalues_changed_ = true;
@@ -769,7 +796,7 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
                 outputs_changed_ = true;
             }
         } else {
-            keyvalues_.emplace_back(key, rest);
+            add_pair(key, rest);
             keyvalues_changed_ = true;
             origin_.reset();
             think_disabled_.reset();

@@ -1608,6 +1608,7 @@ public:
         materials_->prefetch(render::map_material_names(*assets_, bsp_));
         core::LoadProgress::enter(core::LoadProgress::Stage::World);
         world_ = std::make_unique<render::WorldRenderer>(device, *materials_, bsp_, options.shown);
+        begin_rooms(session.world().collision());
         world_fog_ = render::Fog::from_entity(bsp_.entities.at(0));
         fog_allowed_ = options.fog;
         world_fog_.enabled = world_fog_.enabled && fog_allowed_;
@@ -1693,10 +1694,12 @@ public:
         if (options.cull) {
             visibility_ = std::make_unique<formats::ViewVisibility>(bsp_);
             main_visibility_ = std::make_unique<formats::ViewVisibility>(bsp_);
+            sky_visibility_ = std::make_unique<formats::ViewVisibility>(bsp_);
             if (!options.area_portals) {
                 for (const formats::BspAreaPortal& portal : bsp_.area_portals) {
                     visibility_->set_portal_open(portal.key, true);
                     main_visibility_->set_portal_open(portal.key, true);
+                    sky_visibility_->set_portal_open(portal.key, true);
                 }
             }
         }
@@ -4201,6 +4204,7 @@ public:
     void update(const glm::mat4& projection, const glm::mat4& view, const app::Camera& camera,
                 float scene_time) override {
         const float time = frame_time_;
+        view_from_ = formats::Vec3{camera.position.x, camera.position.y, camera.position.z};
         Profile::Lap lap;
         for (const auto& [id, controllers] : pending_faces_) {
             if (characters_) {
@@ -4352,12 +4356,17 @@ public:
                               << " " << e->position()[2] << "\n";
                 }
             }
-            std::vector<render::EntityState> states(simulation_->entity_count());
+            // (The frame before's memory: a map's two thousand made and let
+            // go every frame cost more than what is written into them.)
+            std::vector<render::EntityState>& states = entity_states_;
+            states.resize(simulation_->entity_count());
             std::map<sim::EntityId, sim::EntityId> changing;
             animated_props_.clear();
             std::map<sim::EntityId, std::string> worn;
             for (std::size_t i = 0; i < states.size(); ++i) {
                 const sim::Entity* e = simulation_->entity(static_cast<sim::EntityId>(i));
+                const sim::Npc* const npc = e->as_npc();
+                states[i] = {};
                 states[i].hidden = e->hidden() || e->removed() || zombies_.buried(e->id()) ||
                                    // A pane falling out whole: its pieces fall instead (OpenBL's).
                                    (options_ && options_->realistic_glass && e->classname() == "window_pane");
@@ -4369,12 +4378,12 @@ public:
                                                   : nullptr) {
                     states[i].kindred = game::kindred_skin(c->kindred, e->value("stattemplate"), e->value("model"));
                 }
-                if (const auto* npc = dynamic_cast<const sim::Npc*>(e)) {
+                if (npc) {
                     states[i].frozen = npc->corpse_fade_start() >= 0; // CorpseFade's StopAnimation.
                     states[i].unblinking = npc->staked();
                 }
                 // A boss changing shape: it and its double, until the change is over.
-                if (const auto* boss = sim::npc_character_class(e->classname()) ? dynamic_cast<const sim::Npc*>(e) : nullptr;
+                if (const sim::Npc* const boss = npc && sim::npc_character_class(e->classname()) ? npc : nullptr;
                     boss && !e->removed() && boss->transform_start() >= 0 && !boss->transform_double()) {
                     changing[e->id()] = boss->transform_partner();
                 }
@@ -4407,8 +4416,8 @@ public:
                     states[i].sequence = "ACT_TZ_IDLE2"; // A runner small in a pipe idles crawling.
                 }
                 // Ming Xiao's regrowth gestures (her overlay layers).
-                if (formats::iequals(e->classname(), "npc_VMingXiao") && !e->removed()) {
-                    if (const auto* npc = dynamic_cast<const sim::Npc*>(e); npc && npc->ming_xiao()) {
+                if (npc && formats::iequals(e->classname(), "npc_VMingXiao") && !e->removed()) {
+                    if (npc->ming_xiao()) {
                         const sim::MingXiaoState& m = *npc->ming_xiao();
                         for (int t = 0; t < sim::kMingTentacles; ++t) {
                             const double start = m.regrow_gestures[static_cast<std::size_t>(t)];
@@ -4548,23 +4557,8 @@ public:
                 // And one for the dynamic lights' tables of walls (light_walls_at),
                 // traced on a thread of their own while the frame is made ready.
                 light_collision_ = std::make_unique<sim::Collision>(simulation_->collision());
-                // Faces drawn cut out or translucent (a fence, a pane that is
-                // solid to walk into): a glow is seen through them, as
-                // through the holes of the original's depth.
-                auto see_through = std::make_shared<std::vector<bool>>(bsp_.texinfos.size(), false);
-                for (const formats::BspFace& face : bsp_.faces) {
-                    if (face.texinfo >= bsp_.texinfos.size()) {
-                        continue;
-                    }
-                    const std::int32_t texdata = bsp_.texinfos[face.texinfo].texdata;
-                    if (texdata >= 0 && static_cast<std::size_t>(texdata) < bsp_.texdatas.size()) {
-                        const render::RenderMaterial& m =
-                            materials_->material(bsp_.texdatas[static_cast<std::size_t>(texdata)].material);
-                        (*see_through)[face.texinfo] = m.alpha_test || m.translucent;
-                    }
-                }
-                light_see_through_ = see_through; // A dynamic light shines through them too.
-                fit_rooms(*see_through);
+                const std::shared_ptr<const std::vector<bool>> see_through = light_see_through_;
+                take_rooms();
                 sprites_->set_sight([c = sight_collision_.get(), see_through](const std::array<float, 3>& from,
                                                                               const std::array<float, 3>& to) {
                     formats::Vec3 a{from[0], from[1], from[2]};
@@ -4623,6 +4617,7 @@ public:
                 for (const auto& [portal, open] : simulation_->portals()) {
                     visibility_->set_portal_open(static_cast<std::uint16_t>(portal), open);
                     main_visibility_->set_portal_open(static_cast<std::uint16_t>(portal), open);
+                    sky_visibility_->set_portal_open(static_cast<std::uint16_t>(portal), open);
                     for (const auto& m : monitor_visibility_) {
                         m->set_portal_open(static_cast<std::uint16_t>(portal), open);
                     }
@@ -5843,10 +5838,23 @@ private:
         // pictures the sky's own draw takes it, each place by its brightness,
         // and what is drawn on the sky after it stands dark against it.
         const bool sky_lights_itself = sky_ && sky_seen && sky_->lights_itself(record_.smooth_gradients);
-        if (sky_ && sky_seen) {
-            // OpenBL's, with Smooth Gradients: the sky's repaired pictures.
-            sky_->draw(cmd, to_array(projection * glm::mat4(glm::mat3(view))), record_.smooth_gradients,
-                       sky_lights_itself ? v.flash : 0.0f);
+        const auto draw_sky_box = [&] {
+            if (sky_ && sky_seen) {
+                // OpenBL's, with Smooth Gradients: the sky's repaired pictures.
+                sky_->draw(cmd, to_array(projection * glm::mat4(glm::mat3(view))), record_.smooth_gradients,
+                           sky_lights_itself ? v.flash : 0.0f);
+            }
+        };
+        // OpenBL's: the main view draws the sky after its solid things, not
+        // before them, and so only the pixels it shows in (docs/ARCHITECTURE.md,
+        // decision 9). The picture is the same: the 3D skybox shares the
+        // world's depth (below), and the nearer of the two shows in either
+        // order. Not where the depth is cleared after it (the water's
+        // views), nor under a flash laid over the sky alone.
+        const bool sky_last = v.timed && sky_seen && v.clip_projection == v.projection &&
+                              !(v.flash > 0.0f && !sky_lights_itself);
+        if (!sky_last) {
+            draw_sky_box();
         }
         render::PropDrawSettings prop_settings{settings_.light_scale, settings_.fullbright, &materials_->params()};
         prop_settings.pixel_light = record_.model_lighting;
@@ -5865,7 +5873,12 @@ private:
         // nodraw brush, face 9255) stay hidden behind the skybox's copy.
         // The water views clip the world with an oblique projection whose
         // depths are not the skybox's: there the depth is cleared after it.
-        if (const auto& sky = world_->sky_camera(); sky && sky_seen) {
+        auto draw_skybox_scene = [&, prop_settings]() mutable {
+            const auto& sky = world_->sky_camera();
+            if (!sky || !sky_seen) {
+                return;
+            }
+            const render::WorldDrawSettings kept = settings_;
             const glm::vec3 sky_eye = glm::vec3(sky->origin[0], sky->origin[1], sky->origin[2]) + eye / sky->scale;
             glm::mat4 sky_projection = projection;
             sky_projection[3][2] /= sky->scale;
@@ -5874,7 +5887,13 @@ private:
             settings_.camera_position = {sky_eye.x, sky_eye.y, sky_eye.z};
             settings_.skybox = true;
             settings_.dynamic_lights = nullptr;
-            settings_.visibility = view_visibility({sky_eye.x, sky_eye.y, sky_eye.z}, sm);
+            if (sky_last && sky_visibility_) {
+                // (Of its own: the view's is still in use.)
+                sky_visibility_->update({sky_eye.x, sky_eye.y, sky_eye.z}, sm);
+                settings_.visibility = sky_visibility_.get();
+            } else {
+                settings_.visibility = view_visibility({sky_eye.x, sky_eye.y, sky_eye.z}, sm);
+            }
             prop_settings.visibility = settings_.visibility;
             // Fog distances are world units: the skybox is 1/scale size.
             render::Fog sky_fog = sky->fog;
@@ -5898,12 +5917,17 @@ private:
                 ropes_->draw_opaque(cmd, sm, {sky_eye.x, sky_eye.y, sky_eye.z}, sky_fog, true, record_.wind,
                                     record_.rope_shake, thin_ropes);
             }
+            if (sky_last) {
+                draw_sky_box(); // Behind the skybox's solid things, under what is seen through.
+            }
             draw_translucent(cmd, sm, to_array(view), sky_eye, sky_fog, true, sky->scale, prop_settings, nullptr);
             if (v.clip_projection != v.projection) {
                 cmd.clear_depth();
             }
-            settings_.skybox = false;
-            prop_settings.skybox = false;
+            settings_ = kept;
+        };
+        if (!sky_last) {
+            draw_skybox_scene();
         }
         // Without them: the sky as drawn so far lit up evenly; what is
         // drawn on it from here on covers it.
@@ -6003,17 +6027,23 @@ private:
                                   if (characters_ && !v.cubemap) {
                                       characters_->draw_opaque(c, m, character_settings);
                                   }
-                              },
-                              [&](rhi::CommandList& c) {
-                                  if (ropes_) {
-                                      ropes_->draw_opaque(c, m, {eye.x, eye.y, eye.z}, fog, false, record_.wind,
-                                                          record_.rope_shake, thin_ropes);
-                                  }
-                                  if (detail_props_) {
-                                      detail_props_->draw(c, m, {eye.x, eye.y, eye.z}, fog, settings_.visibility,
-                                                          record_.wind);
-                                  }
                               }});
+        if (sky_last) {
+            view_scope(cmd, "sky");
+            if (world_->sky_camera()) {
+                draw_skybox_scene();
+            } else {
+                draw_sky_box();
+            }
+            view_scope(cmd, "opaque");
+        }
+        // (Detail props fade out blended, over the sky too.)
+        if (ropes_) {
+            ropes_->draw_opaque(cmd, m, {eye.x, eye.y, eye.z}, fog, false, record_.wind, record_.rope_shake, thin_ropes);
+        }
+        if (detail_props_) {
+            detail_props_->draw(cmd, m, {eye.x, eye.y, eye.z}, fog, settings_.visibility, record_.wind);
+        }
         // Whether the water is in sight, for the frames to come (draw_water_targets).
         if (v.timed && water_look_) {
             if (!water_sight_renderer_) {
@@ -6355,7 +6385,8 @@ private:
     render::WorldDrawSettings settings_;
     // What the view being drawn can see (null with --no-cull), and what the
     // main camera sees (for animating characters).
-    std::unique_ptr<formats::ViewVisibility> visibility_, main_visibility_;
+    std::unique_ptr<formats::ViewVisibility> visibility_, main_visibility_, sky_visibility_;
+    std::vector<render::EntityState> entity_states_; // What update() tells the renderers, its memory kept.
     std::vector<std::unique_ptr<formats::ViewVisibility>> monitor_visibility_; // Each monitor's camera's.
     std::vector<const formats::ViewVisibility*> monitor_seen_;
     const formats::ViewVisibility* view_visibility(const formats::Vec3& eye, const std::array<float, 16>& m,
@@ -9117,24 +9148,74 @@ private:
     // cubemaps drawn from the map alone (Sharp Reflections).
     bool room_reflections_ = true; // false: --room-reflections off.
     std::vector<render::RoomBox> rooms_;
-    void fit_rooms(const std::vector<bool>& see_through) {
-        if (!cubemap_target_ || !room_reflections_) {
+    // Begun as the map's surfaces are ready and worked out beside the rest of
+    // the load, on threads of its own; take_rooms has them as the map starts.
+    // First, from the materials: which faces are drawn cut out or translucent
+    // (a fence, a pane that is solid to walk into). A glow is seen through
+    // them, as through the holes of the original's depth, and a dynamic light
+    // shines through them.
+    void begin_rooms(const sim::Collision& collision) {
+        auto see_through = std::make_shared<std::vector<bool>>(bsp_.texinfos.size(), false);
+        for (const formats::BspFace& face : bsp_.faces) {
+            if (face.texinfo >= bsp_.texinfos.size()) {
+                continue;
+            }
+            const std::int32_t texdata = bsp_.texinfos[face.texinfo].texdata;
+            if (texdata >= 0 && static_cast<std::size_t>(texdata) < bsp_.texdatas.size()) {
+                const render::RenderMaterial& m =
+                    materials_->material(bsp_.texdatas[static_cast<std::size_t>(texdata)].material);
+                (*see_through)[face.texinfo] = m.alpha_test || m.translucent;
+            }
+        }
+        light_see_through_ = see_through;
+        if (!cubemap_target_ || !room_reflections_ || bsp_.cubemaps.empty()) {
+            return;
+        }
+        rooms_coming_ = std::async(std::launch::async, [&bsp = bsp_, see_through,
+                                                        world = std::make_shared<const sim::Collision>(collision)] {
+            return fit_rooms(bsp, *see_through, *world);
+        });
+    }
+    void take_rooms() {
+        if (!rooms_coming_.valid()) {
             return;
         }
         const auto start = std::chrono::steady_clock::now();
-        const std::vector<render::RoomLine> lines = render::room_lines();
-        rooms_.assign(bsp_.cubemaps.size(), {});
-        // Each group of them with a copy of the map's collision, which keeps notes as it traces.
-        const std::size_t groups = std::min<std::size_t>(rooms_.size(), core::JobPool::shared().workers() + 1);
-        std::vector<std::unique_ptr<sim::Collision>> copies(groups);
-        for (auto& copy : copies) {
-            copy = std::make_unique<sim::Collision>(*light_collision_);
+        double seconds = 0.0;
+        std::tie(rooms_, seconds) = rooms_coming_.get();
+        std::size_t fitted = 0;
+        for (const render::RoomBox& r : rooms_) {
+            fitted += r.strength > 0.0f;
         }
-        core::JobPool::shared().parallel_for(groups, [&](std::size_t group) {
-            const sim::Collision& c = *copies[group];
+        std::cout << "room reflections: " << fitted << " of " << rooms_.size() << " cubemaps in a room (" << seconds * 1000.0
+                  << " ms beside the load, "
+                  << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()
+                  << " of it waited for)\n";
+        if (std::getenv("OPENBL_ROOMS")) {
+            for (const render::RoomBox& r : rooms_) {
+                std::cout << "  room " << r.origin[0] << " " << r.origin[1] << " " << r.origin[2] << ": sides";
+                for (const float s : r.sides) {
+                    std::cout << " " << s;
+                }
+                std::cout << ", turned " << std::atan2(r.turn_sin, r.turn_cos) * 57.29578f << ", error " << r.error
+                          << ", strength " << r.strength << "\n";
+            }
+        }
+    }
+    // The rooms, and the seconds they took.
+    static std::pair<std::vector<render::RoomBox>, double> fit_rooms(const formats::BspFile& bsp,
+                                                                     const std::vector<bool>& see_through,
+                                                                     const sim::Collision& world) {
+        const auto start = std::chrono::steady_clock::now();
+        const std::vector<render::RoomLine> lines = render::room_lines();
+        std::vector<render::RoomBox> rooms(bsp.cubemaps.size());
+        // Each group of them with a copy of the map's collision, which keeps notes as it traces.
+        const std::size_t groups = std::min<std::size_t>(rooms.size(), kRoomThreads);
+        const auto fit = [&](std::size_t group) {
+            const sim::Collision c(world);
             std::vector<render::RoomHit> hits(lines.size());
-            for (std::size_t i = group; i < rooms_.size(); i += groups) {
-                const auto& o = bsp_.cubemaps[i].origin;
+            for (std::size_t i = group; i < rooms.size(); i += groups) {
+                const auto& o = bsp.cubemaps[i].origin;
                 const formats::Vec3 from{static_cast<float>(o[0]), static_cast<float>(o[1]), static_cast<float>(o[2])};
                 for (std::size_t l = 0; l < lines.size(); ++l) {
                     const auto& d = lines[l].direction;
@@ -9148,8 +9229,8 @@ private:
                         if (t.fraction >= 1.0f) {
                             break;
                         }
-                        const bool known = t.texinfo >= 0 && static_cast<std::size_t>(t.texinfo) < bsp_.texinfos.size();
-                        if (known && (bsp_.texinfos[static_cast<std::size_t>(t.texinfo)].flags &
+                        const bool known = t.texinfo >= 0 && static_cast<std::size_t>(t.texinfo) < bsp.texinfos.size();
+                        if (known && (bsp.texinfos[static_cast<std::size_t>(t.texinfo)].flags &
                                       (formats::surf_flags::Sky | formats::surf_flags::Sky2D))) {
                             break;
                         }
@@ -9165,26 +9246,21 @@ private:
                         at = {t.end[0] + d[0] * 2.0f, t.end[1] + d[1] * 2.0f, t.end[2] + d[2] * 2.0f};
                     }
                 }
-                rooms_[i] = render::fit_room_box({from[0], from[1], from[2]}, lines, hits);
+                rooms[i] = render::fit_room_box({from[0], from[1], from[2]}, lines, hits);
             }
-        });
-        std::size_t fitted = 0;
-        for (const render::RoomBox& r : rooms_) {
-            fitted += r.strength > 0.0f;
+        };
+        std::vector<std::future<void>> others;
+        for (std::size_t group = 1; group < groups; ++group) {
+            others.push_back(std::async(std::launch::async, fit, group));
         }
-        std::cout << "room reflections: " << fitted << " of " << rooms_.size() << " cubemaps in a room ("
-                  << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() << " ms)\n";
-        if (std::getenv("OPENBL_ROOMS")) {
-            for (const render::RoomBox& r : rooms_) {
-                std::cout << "  room " << r.origin[0] << " " << r.origin[1] << " " << r.origin[2] << ": sides";
-                for (const float s : r.sides) {
-                    std::cout << " " << s;
-                }
-                std::cout << ", turned " << std::atan2(r.turn_sin, r.turn_cos) * 57.29578f << ", error " << r.error
-                          << ", strength " << r.strength << "\n";
-            }
+        fit(0);
+        for (std::future<void>& other : others) {
+            other.get();
         }
+        return {std::move(rooms), std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()};
     }
+    static constexpr std::size_t kRoomThreads = 6;
+    std::future<std::pair<std::vector<render::RoomBox>, double>> rooms_coming_; // begin_rooms'.
     bool prop_maps_ = true;       // false: --prop-maps off.
     bool surface_filter_ = true;  // false: --surface-detail grain.
     bool surface_grain_ = true;   // false: --surface-detail filter.
@@ -15571,7 +15647,7 @@ private:
         // the NPCs nothing else has, a patrol included.
         places_.update(
             *simulation_, npc_actions_, time, dt, melee_rng_, [this](sim::EntityId id) { return owner(id); },
-            [this](sim::EntityId id) { return in_player_pvs(id); });
+            [this](sim::EntityId id) { return in_player_pvs(id); }, [this](sim::EntityId id) { return may_show(id); });
         for (const std::string& line : places_.take_log()) {
             std::cout << "place: " << line << "\n";
         }
@@ -15836,6 +15912,41 @@ private:
         body_->speed = 0.0f;
     }
 
+    // Whether a picture may show an NPC where it stands: from where the
+    // player is, from where the last view was drawn (a shot of a
+    // conversation or a cutscene), or on a monitor.
+    bool may_show(sim::EntityId id) {
+        if (!monitor_visibility_.empty() || in_player_pvs(id)) {
+            return true;
+        }
+        const formats::BspFile& bsp = simulation_->bsp();
+        if (!view_from_) {
+            return true;
+        }
+        const std::int32_t mine = bsp.leafs[bsp.leaf_at(*view_from_)].cluster;
+        if (mine < 0) {
+            return true;
+        }
+        if (mine != view_cluster_) {
+            view_cluster_ = mine;
+            view_bits_ = bsp.visibility.decompress(mine);
+        }
+        // Its middle, and as far to each side as an arm or a stride reaches
+        // round a corner; a place inside a wall tells nothing.
+        const formats::Vec3 at = simulation_->entity(id)->position();
+        static constexpr float kSides[][2] = {{0, 0}, {32, 0}, {-32, 0}, {0, 32}, {0, -32}};
+        for (const auto& side : kSides) {
+            const std::int32_t its = bsp.leafs[bsp.leaf_at({at[0] + side[0], at[1] + side[1], at[2] + 36.0f})].cluster;
+            const auto in = [its](const std::vector<std::uint8_t>& bits) {
+                return static_cast<std::size_t>(its >> 3) < bits.size() &&
+                       ((bits[static_cast<std::size_t>(its >> 3)] >> (its & 7)) & 1) != 0;
+            };
+            if (its < 0 ? side[0] == 0 && side[1] == 0 : in(view_bits_) || in(pvs_bits_)) {
+                return true;
+            }
+        }
+        return false;
+    }
     // Whether NPC `id` stands in the player's potentially visible set (all
     // of the map, where it has no visibility data).
     bool in_player_pvs(sim::EntityId id) {
@@ -16031,6 +16142,9 @@ private:
     game::NpcVoices npc_voices_;
     std::int32_t pvs_cluster_ = -2;      // The player's cluster the bits below are of.
     std::vector<std::uint8_t> pvs_bits_; // Its potentially visible set, a bit a cluster.
+    std::optional<formats::Vec3> view_from_; // Where the last view was drawn from (may_show),
+    std::int32_t view_cluster_ = -2;         // its cluster, and what is visible from there.
+    std::vector<std::uint8_t> view_bits_;
     game::ScriptedSequences scripted_;
     game::ChoreoScenes choreo_;
     game::ChangBrothers chang_;

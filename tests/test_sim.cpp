@@ -184,6 +184,52 @@ TEST_CASE("Entity I/O: fire counts, activator, Kill, FireUser") {
     CHECK(world.find("victim").empty());
 }
 
+TEST_CASE("Entities: found by class and by key as they come, go and are put back from a save") {
+    const auto map = map_from(R"(
+{ "classname" "info_target" "targetname" "first" "Message" "one" "message" "two" }
+{ "classname" "env_sprite" }
+)");
+    const auto pairs = [](const char* classname) {
+        formats::BspEntityPairs p;
+        p.emplace_back("classname", classname);
+        return p;
+    };
+    World world(map, nullptr);
+    const std::vector<EntityId> first = world.find_by_class("info_target");
+    REQUIRE(first.size() == 1);
+    CHECK(world.find_by_class("INFO_Target") == first);
+    CHECK(world.find_by_class("info_targe").empty());
+    CHECK(world.find_by_class("").empty());
+    // One made later is found, one removed no longer is.
+    const EntityId made = world.create(pairs("Info_Target"));
+    CHECK(world.find_by_class("info_target") == std::vector<EntityId>{first[0], made});
+    CHECK(world.find_by_class("info_*") == std::vector<EntityId>{first[0], made});
+    world.fire_input(first[0], "Kill", {}, kNoEntity, kNoEntity);
+    world.advance(0.1);
+    CHECK(world.find_by_class("info_target") == std::vector<EntityId>{made});
+    // A save's, put in the place kept for it, after its class was asked for.
+    formats::KvNode saved;
+    world.save_state(saved);
+    auto with_place = map;
+    with_place.entity_pairs.emplace_back();
+    World other(with_place, nullptr);
+    REQUIRE(other.entity_count() == made + 1);
+    CHECK(other.find_by_class("info_target") == first);
+    other.load_state(saved);
+    CHECK(other.find_by_class("info_target") == std::vector<EntityId>{made});
+
+    // Keys: whatever the case, the last of two alike; set, added and read back.
+    World keys(map, nullptr);
+    Entity& e = *keys.entity(keys.find_by_class("info_target").front());
+    CHECK(e.value("MESSAGE") == "two");
+    CHECK(e.value("massage").empty()); // As long, with the same ends.
+    CHECK(e.value("messag").empty());
+    e.set_value("Message", "three");
+    e.set_value("new_key", "four");
+    CHECK(e.value("message") == "three");
+    CHECK(e.value("NEW_KEY") == "four");
+}
+
 TEST_CASE("Entity I/O: timers and oscillators") {
     RecordingScriptHost scripts;
     World world(map_from(R"(

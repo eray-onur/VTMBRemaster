@@ -42,10 +42,14 @@ float saved_float(const SavedFields& fields, std::string_view name);
 // and the value in a record of its own. None if the bytes are not so.
 std::optional<float> saved_output_value(const SavedFields& fields, std::string_view name);
 
+class Npc;
+
 class Entity {
 public:
     Entity(EntityId id, formats::BspEntityPairs keyvalues);
     virtual ~Entity() = default;
+    // Itself if it is an Npc, else null: a dynamic_cast's answer, sooner.
+    virtual const Npc* as_npc() const { return nullptr; }
     Entity(const Entity&) = delete;
     Entity& operator=(const Entity&) = delete;
 
@@ -345,6 +349,11 @@ private:
 
     EntityId id_;
     formats::BspEntityPairs keyvalues_;
+    // A tag a key (key_tag), beside them: a key looked for, which most
+    // entities have not, is compared with those of its tag only.
+    std::vector<std::uint16_t> key_tags_;
+    void add_pair(std::string key, std::string value);
+    void clear_pairs();
     std::string classname_;
     std::string targetname_;
     std::vector<Connection> outputs_;
@@ -389,6 +398,9 @@ private:
 };
 
 // Case-insensitive comparison, as entity names, classes and inputs use.
-bool iequals(std::string_view a, std::string_view b);
+bool iequals_same_length(std::string_view a, std::string_view b);
+inline bool iequals(std::string_view a, std::string_view b) {
+    return a.size() == b.size() && iequals_same_length(a, b);
+}
 
 } // namespace openbl::sim

@@ -95,9 +95,14 @@ public:
     // one talked to keeps it and goes on after). `in_player_pvs`: whether
     // the player could see where an NPC stands; one that has finished at a
     // place waits to be so before it sets off again (TASK_WAIT_PVS).
+    // `may_show`: whether any picture could show it there (none given: each
+    // may); one that none could walks ten times a second, as the
+    // original's NPCs think, and as far (OpenBL's; docs/ARCHITECTURE.md,
+    // decision 9).
     void update(sim::World& world, NpcActions& actions, float time, float dt, std::mt19937& rng,
                 const std::function<NpcOwner(sim::EntityId)>& owner,
-                const std::function<bool(sim::EntityId)>& in_player_pvs = {});
+                const std::function<bool(sim::EntityId)>& in_player_pvs = {},
+                const std::function<bool(sim::EntityId)>& may_show = {});
 
     enum class Stage : std::uint8_t {
         None,   // Nowhere to be yet.
@@ -151,6 +156,7 @@ private:
         sim::EntityId place = sim::kNoEntity, last = sim::kNoEntity;
         formats::Vec3 spot{};
         NpcWalk walk;
+        float owed = 0; // Walking unseen: the time not walked yet.
         float retry_at = 0;
         float stay_until = 0;  // The place's time is up.
         float next_change = 0; // The activity is picked again.

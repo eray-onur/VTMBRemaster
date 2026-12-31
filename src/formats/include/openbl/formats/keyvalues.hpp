@@ -60,6 +60,10 @@ struct KvOptions {
 //   - Unclosed blocks are closed at end of input; stray '}' at top level are ignored.
 KvDocument parse_keyvalues(std::string_view text, const KvOptions& options = {});
 
-bool iequals(std::string_view a, std::string_view b);
+// (The length first, where it is called: most names asked about differ in it.)
+bool iequals_same_length(std::string_view a, std::string_view b);
+inline bool iequals(std::string_view a, std::string_view b) {
+    return a.size() == b.size() && iequals_same_length(a, b);
+}
 
 } // namespace openbl::formats

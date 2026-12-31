@@ -36,6 +36,7 @@ public:
     // docs/scripting/ghoul_crouchers.md): its template and its model by its
     // fire and its sex, its claws or knife, its hatred of the player.
     Npc(EntityId id, formats::BspEntityPairs kv);
+    const Npc* as_npc() const override { return this; }
 
     // How many times it has been struck (every hit that reaches its
     // OnTakeDamage, hurting or not): a zombie flinches at each.

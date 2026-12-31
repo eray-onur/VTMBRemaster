@@ -205,6 +205,7 @@ EntityId World::create(formats::BspEntityPairs pairs) {
     made->created_ = true;
     if (kept) {
         entities_[id] = std::move(made);
+        class_lists_.clear(); // Another of its class may have stood there.
     } else {
         entities_.push_back(std::move(made));
     }
@@ -968,9 +969,25 @@ std::vector<EntityId> World::player_events() const {
 
 std::vector<EntityId> World::find_by_class(std::string_view classname) const {
     std::vector<EntityId> out;
-    for (const auto& e : entities_) {
-        if (!classname.empty() && !e->removed() && name_matches(classname, e->classname())) {
-            out.push_back(e->id());
+    if (classname.empty()) {
+        return out;
+    }
+    // An entity's class never changes: those of one are listed once, and
+    // only the entities made since are looked at (asked of every frame, by
+    // the HUD, the bosses' systems and the zones' among others).
+    auto it = class_lists_.find(classname);
+    if (it == class_lists_.end()) {
+        it = class_lists_.emplace(std::string(classname), ClassIds{}).first;
+    }
+    ClassIds& c = it->second;
+    for (; c.cast < entities_.size(); ++c.cast) {
+        if (name_matches(classname, entities_[c.cast]->classname())) {
+            c.ids.push_back(static_cast<EntityId>(c.cast));
+        }
+    }
+    for (const EntityId id : c.ids) {
+        if (!entities_[id]->removed()) {
+            out.push_back(id);
         }
     }
     return out;
@@ -1573,6 +1590,7 @@ Player& World::spawn_player() {
     }
     if (kept) {
         entities_[id] = std::move(player);
+        class_lists_.clear();
     } else {
         entities_.push_back(std::move(player));
     }
@@ -4729,10 +4747,10 @@ bool World::sequence_loops(std::string_view model, std::string_view label) const
     return s && s->loops;
 }
 
-bool npc_character_class(std::string_view classname) {
+bool npc_character_name(std::string_view classname) {
     static constexpr std::string_view kNot[] = {"npc_VCamera", "npc_VCameraSecurity", "npc_payphone", "npc_VFrenzyShadow",
                                                 "npc_VNewscaster"};
-    return classname.starts_with("npc_") && !classname.starts_with("npc_maker") &&
+    return !classname.starts_with("npc_maker") &&
            std::none_of(std::begin(kNot), std::end(kNot), [&](std::string_view n) { return classname == n; });
 }
 
@@ -4783,15 +4801,16 @@ NpcHull npc_hull(const Entity& e) {
         return wolf ? NpcHull{kWerewolfSmallHullMins, kWerewolfSmallHullMaxs}
                     : NpcHull{kRunnerSmallHullMins, kRunnerSmallHullMaxs};
     }
-    if (const auto* npc = dynamic_cast<const Npc*>(&e); npc && npc->ming_transformed()) {
+    const Npc* const npc = e.as_npc();
+    if (npc && npc->ming_transformed()) {
         return {kMingXiaoHullMins, kMingXiaoHullMaxs};
     }
-    if (const auto* npc = dynamic_cast<const Npc*>(&e); npc && npc->hengeyokai_changed()) {
+    if (npc && npc->hengeyokai_changed()) {
         return {kHengeyokaiHullMins, kHengeyokaiHullMaxs};
     }
     // A severed tentacle of Ming Xiao's: the hull its last CHANGE_MODEL gave
     // it, else the human one its constructor set.
-    if (const auto* npc = dynamic_cast<const Npc*>(&e); npc && npc->ming_xiao_tentacle()) {
+    if (npc && npc->ming_xiao_tentacle()) {
         const std::size_t hull = npc->ming_xiao_tentacle()->hull;
         if (hull == kMingTentacleHull) {
             return {kMingTentacleHullMins, kMingTentacleHullMaxs};

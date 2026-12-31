@@ -65,7 +65,12 @@ struct WorldStats {
 // One delivered input or script statement, for tools that show the I/O as it runs.
 // NPC classes that are characters, with sheets, struck by blows (not the
 // makers, cameras, payphones or newscasters).
-bool npc_character_class(std::string_view classname);
+// (Whether it is an npc_ at all is asked first, where it is called: every
+// entity of a map is.)
+bool npc_character_name(std::string_view classname);
+inline bool npc_character_class(std::string_view classname) {
+    return classname.starts_with("npc_") && npc_character_name(classname);
+}
 // Those standing in the way (not rats, the prone, or taxi drivers in their
 // cars): an upright hull, Source's human one.
 bool npc_solid_class(std::string_view classname);
@@ -1648,6 +1653,7 @@ private:
         std::size_t cast = 0; // Entities looked at so far.
     };
     mutable std::unordered_map<std::type_index, ClassIds> class_ids_; // ids_of's.
+    mutable std::unordered_map<std::string, ClassIds, IHash, IEqual> class_lists_; // find_by_class's, the removed too.
     std::map<int, bool> portals_;
     std::unique_ptr<Collision> collision_;
     Player* player_ = nullptr; // Owned by entities_.

@@ -7,6 +7,10 @@
       <consoleAllocationPolicy xmlns="http://schemas.microsoft.com/SMI/2024/WindowsSettings">detached</consoleAllocationPolicy>
       <!-- Paths and arguments in UTF-8: a game folder can have any name. -->
       <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+      <!-- Windows' newer memory allocator: quicker, on several threads above
+           all (docs/ARCHITECTURE.md, decision 9). Windows before 10 2004
+           passes over it. -->
+      <heapType xmlns="http://schemas.microsoft.com/SMI/2020/WindowsSettings">SegmentHeap</heapType>
     </windowsSettings>
   </application>
 </assembly>

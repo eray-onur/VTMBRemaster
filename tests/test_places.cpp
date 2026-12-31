@@ -223,11 +223,13 @@ struct PlacesRun {
         world.advance(0.1);
         places.reset(graph ? &*graph : nullptr);
     }
+    // Where given: whether a picture may show an NPC (NpcPlaces::update).
+    std::function<bool(sim::EntityId)> may_show;
     void run(float seconds) {
         for (int i = 0; i < static_cast<int>(seconds * 60); ++i) {
             t += 1.0f / 60.0f;
             world.advance(1.0 / 60.0);
-            places.update(world, actions, t, 1.0f / 60.0f, rng, {});
+            places.update(world, actions, t, 1.0f / 60.0f, rng, {}, {}, may_show);
             actions.update(world, t);
         }
         for (const std::string& line : places.take_log()) {
@@ -1504,4 +1506,51 @@ TEST_CASE("Walkers integration: a place inside a bench is come to before the ben
             }
         }
     }
+}
+
+TEST_CASE("Walkers integration: one that no picture shows walks a think at a time, and as far") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    PlacesRun seen(fs, rules, "hw_hub_1"), unseen(fs, rules, "hw_hub_1");
+    seen.may_show = [](sim::EntityId) { return true; };
+    unseen.may_show = [](sim::EntityId) { return false; };
+    std::map<sim::EntityId, formats::Vec3> from;
+    for (const sim::EntityId id : seen.world.find_by_class("npc_VPedestrian")) {
+        from[id] = seen.world.entity(id)->position();
+    }
+    seen.run(2.0f);
+    // Unseen, it moves in one frame of six.
+    unseen.run(1.5f);
+    std::map<sim::EntityId, int> moved;
+    for (int i = 0; i < 30; ++i) {
+        std::map<sim::EntityId, formats::Vec3> before;
+        for (const auto& [id, at] : from) {
+            before[id] = unseen.world.entity(id)->position();
+        }
+        unseen.run(1.0f / 60.0f + 0.001f);
+        for (const auto& [id, at] : before) {
+            const formats::Vec3 now = unseen.world.entity(id)->position();
+            moved[id] += std::hypot(now[0] - at[0], now[1] - at[1]) > 0.01f;
+        }
+    }
+    int walkers = 0, alike = 0;
+    for (const auto& [id, at] : from) {
+        const formats::Vec3 a = seen.world.entity(id)->position(), b = unseen.world.entity(id)->position();
+        const float far = std::hypot(a[0] - at[0], a[1] - at[1]);
+        if (far < 60.0f || seen.places.place(id) != unseen.places.place(id)) {
+            continue; // It stands, or the two runs' picks parted.
+        }
+        ++walkers;
+        CHECK(moved[id] <= 6);
+        // (A think's walk is some ten units.)
+        alike += std::hypot(a[0] - b[0], a[1] - b[1]) < 16.0f;
+        MESSAGE(id << ": " << far << " units, " << std::hypot(a[0] - b[0], a[1] - b[1]) << " apart, moved in " << moved[id]);
+    }
+    CHECK(walkers >= 3);
+    CHECK(alike * 4 >= walkers * 3);
 }

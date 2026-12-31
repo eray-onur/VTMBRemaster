@@ -62,7 +62,7 @@ SkyRenderer::SkyRenderer(rhi::Device& device, MaterialSystem& materials, const s
     pd.vertex_stride = sizeof(Vertex);
     pd.attributes = {{0, rhi::Format::RGB32_Float, 0}, {1, rhi::Format::RG32_Float, 12}};
     pd.cull = rhi::CullMode::None;
-    pd.depth_test = false;
+    pd.depth_test = true; // At the far end (draw): only where nothing is drawn yet.
     pd.depth_write = false;
     pipeline_ = device.create_pipeline(pd);
     // Clamp so that the edges of neighbouring faces do not bleed into each other.
@@ -118,7 +118,7 @@ void SkyRenderer::make_repaired(rhi::Device& device, MaterialSystem& materials, 
     pd.attributes = {{0, rhi::Format::RGB32_Float, 0}, {1, rhi::Format::RG32_Float, 12}};
     pd.push_constant_size = sizeof(SmoothConstants);
     pd.cull = rhi::CullMode::None;
-    pd.depth_test = false;
+    pd.depth_test = true;
     pd.depth_write = false;
     smooth_pipeline_ = device.create_pipeline(pd);
     smooth_sampler_ = device.create_sampler({rhi::Filter::Linear, rhi::AddressMode::Clamp, 1.0f});
@@ -147,12 +147,16 @@ void SkyRenderer::make_repaired(rhi::Device& device, MaterialSystem& materials, 
 void SkyRenderer::draw(rhi::CommandList& cmd, const std::array<float, 16>& rotation_projection, bool smooth,
                        float flash) {
     smooth = smooth && repair_.made;
+    // Its depth is the far end's (0) everywhere, so it is drawn alike before
+    // the view's solid things and, sparing the pixels they cover, after them.
+    std::array<float, 16> at_far = rotation_projection;
+    at_far[2] = at_far[6] = at_far[10] = at_far[14] = 0.0f;
     cmd.set_pipeline(smooth ? *smooth_pipeline_ : *pipeline_);
     cmd.set_vertex_buffer(*vertices_);
     cmd.set_index_buffer(*indices_);
     if (smooth) {
         SmoothConstants constants{};
-        std::memcpy(constants.mvp, rotation_projection.data(), sizeof(constants.mvp));
+        std::memcpy(constants.mvp, at_far.data(), sizeof(constants.mvp));
         constants.face[0] = static_cast<float>(repair_.size);
         constants.face[1] = static_cast<float>(kSkyRing);
         // The flash's shape: sky_flash_share's two numbers and the sky's mean.
@@ -164,7 +168,7 @@ void SkyRenderer::draw(rhi::CommandList& cmd, const std::array<float, 16>& rotat
         constants.flash[3] = kSkyFlashMost;
         cmd.push_constants(&constants, sizeof(constants));
     } else {
-        cmd.push_constants(rotation_projection.data(), sizeof(rotation_projection));
+        cmd.push_constants(at_far.data(), sizeof(at_far));
     }
     for (std::uint32_t i = 0; i < 6; ++i) {
         cmd.set_bind_group(smooth ? *smooth_faces_[i] : *faces_[i]);

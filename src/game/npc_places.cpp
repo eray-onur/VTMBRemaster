@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cmath>
 #include <cstdlib>
+#include <utility>
 
 namespace openbl::game {
 namespace {
@@ -358,7 +359,8 @@ void NpcPlaces::start_activity(sim::World& world, NpcActions& actions, sim::Enti
 
 void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float dt, std::mt19937& rng,
                        const std::function<NpcOwner(sim::EntityId)>& owner,
-                       const std::function<bool(sim::EntityId)>& in_player_pvs) {
+                       const std::function<bool(sim::EntityId)>& in_player_pvs,
+                       const std::function<bool(sim::EntityId)>& may_show) {
     for (; counted_ < world.entity_count(); ++counted_) {
         if (dynamic_cast<sim::Npc*>(world.entity(static_cast<sim::EntityId>(counted_)))) {
             npcs_.push_back(static_cast<sim::EntityId>(counted_));
@@ -577,6 +579,7 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
             v.place = found;
             v.spot = *spot;
             v.walk = {};
+            v.owed = 0;
             v.stage = Stage::Walk;
             log_.push_back(name_of(*e) + " goes to " + name_of(*to) + " (" + std::string(to->type()) + ")");
             break;
@@ -584,6 +587,12 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
         case Stage::Walk: {
             // Its goal is the original's type 8 (TASK_GET_PATH_TO_INTERESTING_PLACE, 0x102a1fc3),
             // the one whose ways stop at crossings (0x102a0bc0).
+            // (Where nothing shows it, a think's walk at a time.)
+            if (may_show && v.owed + dt < kThink && !may_show(id)) {
+                v.owed += dt;
+                break;
+            }
+            const float since = std::exchange(v.owed, 0.0f) + dt;
             const bool waited = v.walk.waiting;
             v.walk.crosswalks = rat || crosswalks_.empty() ? nullptr : &crosswalks_;
             // Held up on its way (someone at a place in a narrow part of
@@ -594,7 +603,7 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
             const sim::NpcHull hull = sim::npc_hull(*e);
             v.walk.stops_short = hull.maxs[0] - hull.mins[0];
             const int rerouted = v.walk.reroutes, through = v.walk.throughs;
-            const auto arrived = npc_walk_to(world, actions, graph, *e, v.walk, v.spot, "ACT_WALK", kReach, time, dt);
+            const auto arrived = npc_walk_to(world, actions, graph, *e, v.walk, v.spot, "ACT_WALK", kReach, time, since);
             if (v.walk.waiting != waited) {
                 log_.push_back(name_of(*e) + (waited ? " crosses" : " waits at a crossing"));
             }
