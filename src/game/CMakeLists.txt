@@ -72,6 +72,7 @@ add_library(openbl_game
     room_probe.cpp
     storm_sounds.cpp
     small_sounds.cpp
+    hungry_hearts.cpp
     wet_footsteps.cpp
     sound_player.cpp
     voice_levels.cpp

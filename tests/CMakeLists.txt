@@ -153,6 +153,7 @@ add_executable(openbl_tests
     test_melee_weight.cpp
     test_music.cpp
     test_small_sounds.cpp
+    test_hunted.cpp
     test_stealth_kill.cpp
     test_terminal.cpp
     test_stacking.cpp

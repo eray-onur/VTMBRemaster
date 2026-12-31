@@ -111,6 +111,11 @@ public:
         const auto it = npcs_.find(id);
         return it == npcs_.end() ? 0 : it->second.alert_level;
     }
+    // Whether anyone who does not fight the player is after them: looking
+    // into a place they acted in, sent for them, suspecting them, or, hating
+    // them, turned to or on the way to a noise of theirs or to where it saw
+    // someone; not on its way back. For OpenBL's Hunted Music.
+    bool searching(sim::World& world) const;
     // Whether the reactions move or turn NPC `id` now (NpcCombat leaves its
     // own turning to noises to them then).
     bool handling(sim::EntityId id) const { return state(id) != State::None; }
@@ -152,6 +157,7 @@ private:
         int alert_level = 0;
         float ignore_until = 0;                   // Hears nothing until then (two seconds after a combat sound).
         sim::EntityId noise_owner = sim::kNoEntity; // Whose noise it is looking into.
+        bool sent = false;                        // Sent to the player (send).
         double last_noise = -1;                   // The last noise it weighed (Awareness::heard_at).
         float next_roll = 0;                      // When it may next roll to look around.
         float line_at = 0, move_at = 0;           // When it says its line, when it sets off.

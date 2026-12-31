@@ -156,7 +156,9 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
                 check(40, 232, "", "Balanced Mix", s.balanced_mix),                      // OpenBL's.
                 check(420, 232, "", "Restored Sounds", s.restored_sounds),               // OpenBL's.
                 check(40, 256, "", "Music on the Beat", s.music_on_beat),                // OpenBL's.
-                check(420, 256, "", "Small Sounds", s.small_sounds)};                    // OpenBL's.
+                check(420, 256, "", "Small Sounds", s.small_sounds),                     // OpenBL's.
+                check(40, 280, "", "Hunted Music", s.hunted_music),                      // OpenBL's.
+                check(420, 280, "", "Hungry Hearts", s.hungry_hearts)};                  // OpenBL's.
     case Tab::Video: {
         // OpenBL's: the whole screen or a window (ticked: not windowed),
         // vertical sync and the field of view, under Bump Mapping;

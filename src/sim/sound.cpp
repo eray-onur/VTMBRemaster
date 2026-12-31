@@ -457,6 +457,12 @@ void World::set_sound_volume(SoundId id, float volume) {
     }
 }
 
+void World::set_sound_pitch(SoundId id, float pitch) {
+    if (const auto it = sounds_.find(id); it != sounds_.end()) {
+        it->second.pitch = pitch;
+    }
+}
+
 void World::set_sound_partner(SoundId id, std::optional<Sound::Partner> partner) {
     if (const auto it = sounds_.find(id); it != sounds_.end() && it->second.partner != partner) {
         it->second.partner = std::move(partner);
@@ -982,6 +988,17 @@ void SoundSchemes::update(World& world, double dt_seconds) {
                                                 : "OnNormalMusicEnd",
                            activator);
         }
+    }
+    const auto within = [&](const std::optional<double>& at, double seconds) {
+        return at && world.time() - *at < seconds;
+    };
+    if (mood_ == Mood::Calm) {
+        hunted_ = within(world.last_search(), kSearchHeld);
+    } else if (mood_ == Mood::Alert || world.cops().pursuing() > 0 || world.cops().hunting() > 0 ||
+               within(world.last_seen_fighting(), kUnseen)) {
+        hunted_ = false;
+    } else if (within(world.last_combat(), 1.0)) {
+        hunted_ = true; // They are still at it. (Once they give up, it stays till the mood goes.)
     }
     // It fades one music track up to its full volume and the other two down.
     tracks_[kMusic].target = mood_ == Mood::Calm ? tracks_[kMusic].full : 0.0f;

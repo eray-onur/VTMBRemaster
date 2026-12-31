@@ -64,6 +64,12 @@ struct Settings {
     // OpenBL's: creaks, drips and draughts in the maps that have next to no
     // sounds of their own (game::SmallSounds; saved as snd_small_sounds).
     bool small_sounds = true;
+    // OpenBL's: the music dull and low over a rumble while someone looks for
+    // the player (SoundPlayer::set_hunted_music; saved as snd_hunted_music).
+    bool hunted_music = true;
+    // OpenBL's: the hearts of the living heard by a player with next to no
+    // blood (game::HungryHearts; saved as snd_hungry_hearts).
+    bool hungry_hearts = true;
     // Video.
     int resolution = 0; // Into the menu's list of screen sizes (not saved: screen_width and screen_height are).
     bool bump_mapping = true;

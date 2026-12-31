@@ -1105,6 +1105,14 @@ bool NpcCombat::fighting_anyone(sim::World& world) const {
     return false;
 }
 
+bool NpcCombat::seeing_anyone(sim::World& world) const {
+    return std::ranges::any_of(fighters_, [&](const auto& entry) {
+        const sim::Entity* e = world.entity(entry.first);
+        const sim::Character* c = world.character(entry.first);
+        return fighting(entry.first) && entry.second.lost_at < 0 && e && !e->removed() && c && !sim::dead(*c);
+    });
+}
+
 const sim::MeleeWeapon* NpcCombat::weapon(sim::EntityId id) const {
     const auto it = fighters_.find(id);
     return it == fighters_.end() ? nullptr : &it->second.weapon;

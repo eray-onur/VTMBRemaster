@@ -139,6 +139,14 @@ bool thrown_back(const World& world, EntityId victim, EntityId player) {
     return t.fraction < 1.0f || t.start_solid || t.all_solid;
 }
 
+bool prey(World& world, EntityId id) {
+    const Entity* e = world.entity(id);
+    const Character* c = e ? world.character(id) : nullptr;
+    return c && npc_character_class(e->classname()) && !scurrying_class(e->classname()) &&
+           !zombie_class(e->classname()) && !dog(*e) && !c->kindred && !dead(*c) && c->current("BloodPool") > 0 &&
+           !general_flag(template_of(world, id), "NoBiting");
+}
+
 FeedAttempt attempt_feed(World& world, Player& player, EntityId victim, bool fighting, std::mt19937& rng) {
     Character* me = player.character();
     Character* them = victim != kNoEntity ? world.character(victim) : nullptr;

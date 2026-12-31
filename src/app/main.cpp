@@ -121,6 +121,7 @@
 #include "openbl/game/discipline_victims.hpp"
 #include "openbl/game/npc_reactions.hpp"
 #include "openbl/game/hitboxes.hpp"
+#include "openbl/game/hungry_hearts.hpp"
 #include "openbl/game/ragdoll.hpp"
 #include "openbl/formats/error.hpp"
 #include "openbl/game/player_body.hpp"
@@ -14771,7 +14772,7 @@ private:
                 }
             }
             if (npc_combat_.fighting_anyone(*simulation_)) {
-                simulation_->note_combat(); // The schemes' combat music.
+                simulation_->note_combat(npc_combat_.seeing_anyone(*simulation_)); // The schemes' combat music.
             }
             for (const sim::PhysicsProps::Incoming& in : simulation_->physics().take_incoming()) {
                 resolve_incoming(in);
@@ -14784,6 +14785,9 @@ private:
             }
             lap("npcs: combat");
             npc_reactions_.update(*simulation_, npc_actions_, npc_combat_, *player, time, dt, melee_rng_);
+            if (npc_reactions_.searching(*simulation_)) {
+                simulation_->note_search(); // OpenBL's Hunted Music.
+            }
             lap("npcs: reactions");
             // Comforting (docs/scripting/squads.md#comfort): the victims of
             // the comfort hits under way are the list.
@@ -17537,6 +17541,7 @@ int run(const Options& given, Display& kept, Run& state) {
         // heard from the view.
         std::unique_ptr<game::SoundPlayer> world_sounds;
         game::SmallSounds small_sounds{std::random_device{}()};
+        game::HungryHearts hungry_hearts;
         if (gfs) {
             world_sounds = std::make_unique<game::SoundPlayer>(mixer, *gfs);
             // The engine's sound effects (docs/AUDIO.md#room-effects).
@@ -17952,6 +17957,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 world_sounds->set_balanced_music(settings.balanced_mix);
                 world_sounds->set_restored_sounds(settings.restored_sounds);
                 world_sounds->set_music_on_beat(settings.music_on_beat);
+                world_sounds->set_hunted_music(settings.hunted_music);
             }
             if (dialogue_box) {
                 dialogue_box->show_npc_line = options.dialogue_npc_lines || settings.subtitles;
@@ -20903,12 +20909,20 @@ int run(const Options& given, Display& kept, Run& state) {
                     {std::sin(yaw), -std::cos(yaw), 0.0f},
                     {std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch)}};
                 sim::World* const heard = session && scene ? &session->world() : nullptr;
+                // OpenBL's: held in a talk and in a scene's shot.
+                const bool shown = talk || (heard && (heard->cinematic_shot() || !heard->player()));
                 if (heard && settings.small_sounds) {
-                    // OpenBL's: held in a talk and in a scene's shot.
-                    const bool shown = talk || heard->cinematic_shot() || !heard->player();
                     small_sounds.update(*heard, session->map(), ear, shown, stopped ? 0.0f : dt);
                 } else {
                     small_sounds.stop(heard);
+                }
+                if (heard && settings.hungry_hearts) {
+                    hungry_hearts.update(
+                        *heard, shown,
+                        [&](sim::EntityId id) { return scene->face_state(id) == game::NpcFaceState::Fleeing; },
+                        stopped ? 0.0f : dt);
+                } else {
+                    hungry_hearts.stop(heard);
                 }
                 world_sounds->update(heard, ear, stopped, stopped ? 0.0f : dt);
             }
@@ -22512,6 +22526,13 @@ int run(const Options& given, Display& kept, Run& state) {
                         std::cout << ", roof " << storm.heard.roof.gain << "/" << storm.heard.roof.muffle << ", "
                                   << storm.thunders << " thunders\n";
                     }
+                    std::cout << "hunted: " << world_sounds->hunted() << ", music " << world_sounds->music().playing()
+                              << ", hearts";
+                    for (const sim::EntityId id : hungry_hearts.heard()) {
+                        const sim::Entity* e = session->world().entity(id);
+                        std::cout << " " << (e ? e->targetname().empty() ? e->classname() : e->targetname() : "?");
+                    }
+                    std::cout << "\n";
                     std::cout << "sounds: " << world_sounds->playing() << " playing of "
                               << session->world().sounds().size() << " the map has\n";
                 }

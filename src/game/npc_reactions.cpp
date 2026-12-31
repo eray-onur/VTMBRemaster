@@ -197,6 +197,7 @@ void NpcReactions::begin(sim::World& world, NpcActions& actions, sim::EntityId i
     n.arrived = false;
     n.returning = false;
     n.said = false;
+    n.sent = false;
     n.vanishes = false;
     const formats::Vec3 at = e->position();
     switch (state) {
@@ -421,6 +422,34 @@ bool NpcReactions::schedule(sim::World& world, NpcActions& actions, NpcCombat& c
     return true;
 }
 
+bool NpcReactions::searching(sim::World& world) const {
+    const sim::Player* p = world.player();
+    return p && std::ranges::any_of(npcs_, [&](const auto& entry) {
+        const Npc& n = entry.second;
+        const sim::Entity* e = world.entity(entry.first);
+        const sim::Character* c = e && !e->removed() && !e->hidden() ? world.character(entry.first) : nullptr;
+        if (!c || sim::dead(*c)) {
+            return false;
+        }
+        switch (n.state) {
+        case State::Suspicion:
+            return true;
+        case State::Investigating:
+            if (n.returning) {
+                return false;
+            }
+            if (n.errand == Errand::Zone || n.sent) {
+                return true;
+            }
+            [[fallthrough]];
+        case State::Alert:
+            return n.noise_owner == p->id() && sim::player_disposition(*e) == sim::Disposition::Hate;
+        default:
+            return false;
+        }
+    });
+}
+
 void NpcReactions::send(sim::World& world, NpcActions& actions, sim::EntityId id, const formats::Vec3& where,
                         float time) {
     const sim::Entity* e = world.entity(id);
@@ -437,6 +466,7 @@ void NpcReactions::send(sim::World& world, NpcActions& actions, sim::EntityId id
     n.line_at = n.move_at = time;
     begin(world, actions, id, n, State::Investigating, time);
     n.said = true; // No line: it was sent.
+    n.sent = true;
     log_.push_back(name_of(*e) + " is sent to the scene");
 }
 

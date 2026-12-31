@@ -1,4 +1,4 @@
-# Sound and music plan (2026-12-30; A1 to A4 built)
+# Sound and music plan (2026-12-30; A1 to A5 built)
 
 What could make the game sound better than it does today ([AUDIO.md](AUDIO.md)) without making it sound like another game. All of it OpenBL's own.
 
@@ -33,7 +33,7 @@ Sizes: S a few hours' round, M a round of its own, L several.
 
 **A4. Rooms that are never quite silent (M). Built: [Small Sounds](AUDIO.md#small-sounds).** For the maps of point 7, small sounds from the game's own library, chosen by the place: old wood and pipes in Grout's mansion, stone and draughts in the crypts, far lifts and ventilation in the towers. Rare, faint, never the same twice in pitch, level and place, and rarer the longer the player stands still. Dead Space's *creepy ambi patch* is the model. *Risk:* too much of it turns to a haunted-house ride; and a sound that seems to be an enemy misleads someone sneaking, so no footsteps, voices or doors.
 
-**A5. Being hunted, and the Beast (M).** Something between calm and combat, made of what is there. While someone searches for the player, the calm track loses its highs and drops back, and the game's `lowrumble.wav` comes up under it. And with the blood pool nearly empty, the hearts of the living close by are heard, faintly, from where they stand (`heartbeat_loop.wav`, now only for feeding): a vampire's own heart is still, so the beat is always someone else's. *Risk:* the hearts tell the player where people are, a small gameplay difference to be agreed on and listed in [GAMEPLAY_DIFFERENCES.md](GAMEPLAY_DIFFERENCES.md).
+**A5. Being hunted, and the Beast (M). Built: [Hunted Music](AUDIO.md#hunted-music) and [Hungry Hearts](AUDIO.md#hungry-hearts).** Something between calm and combat, made of what is there. While someone searches for the player, the calm track loses its highs and drops back, and the game's `lowrumble.wav` comes up under it. And with the blood pool nearly empty, the hearts of the living close by are heard, faintly, from where they stand (`heartbeat_loop.wav`, now only for feeding): a vampire's own heart is still, so the beat is always someone else's. *Risk:* the hearts tell the player where people are, a small gameplay difference, agreed on and listed in [GAMEPLAY_DIFFERENCES.md](GAMEPLAY_DIFFERENCES.md#feeding-and-frenzy).
 
 **A6. Sound that comes through the door (L).** Today a wall makes a sound quieter and duller, but it still comes straight through the wall. It should come from the open doorway, louder as the door swings open, and round a corner from the corner: Thief had this in 1998 with a second, simple map of rooms, and Wwise's rooms and portals are the same idea. The maps' area portals (518) and doors (1,300) are a start for such a map, not all of it. It would matter most for clubs, guards talking in the next room, and the sewers. *Risk:* the largest item; some clubs already have a recording made to sound shut in, which must not be muffled twice. What NPCs hear stays as it is.
 
@@ -61,7 +61,7 @@ No costs are given: none of this has been built.
 
 - The recordings were of two maps, with no NPC shooting back; the warehouse one never clipped.
 - The tempi come from a program, not an ear: the regular ones agree with the tracks' lengths, the ambient ones are not given.
-- Nothing here was judged by ear.
+- Nothing here was judged by ear, nor A1 to A5 as built: they were measured in recordings.
 
 ## Sources
 

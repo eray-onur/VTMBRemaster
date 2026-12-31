@@ -197,8 +197,10 @@ void Music::update(const std::array<Track, 3>& tracks, Slot now, float fade_out,
         if (v.state == State::Playing && v.slot == kCalm && mixer_.playing(v.sound)) {
             where_[v.file] = mixer_.position(v.sound);
         }
-        const float gain = gain_of(v.level, v.fade);
+        const float dulled = v.slot == kCalm ? hunted_ : 0.0f;
+        const float gain = gain_of(v.level, v.fade) * hunted_gain(dulled);
         mixer_.set_gains(v.sound, gain, gain);
+        mixer_.set_muffle(v.sound, hunted_muffle(dulled));
         if (room) {
             mixer_.set_room(v.sound, room(t.dry, v.room));
         }

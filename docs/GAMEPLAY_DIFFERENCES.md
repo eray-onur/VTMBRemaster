@@ -67,6 +67,7 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 | Letting go early | Any key counts at once before the bite, even the one that began the hold. A rat can be let go | Not in the hold's first second; a rat cannot be let go | [feeding.md](scripting/feeding.md#the-feed-key) |
 | A blow in the middle of a feed | Ends it at once | Ends it, and the victim's release is played | [feeding.md](scripting/feeding.md#the-feed-key) |
 | A rat's feed | Silent, though the game has the sounds for it | The sounds are played | [feeding.md](scripting/feeding.md#rats) |
+| **Hungry hearts** (agreed) | A heart is heard only while feeding on its owner | With 3 blood points or fewer, the hearts of the nearest people one could feed on are faintly heard from where they stand, through walls too. An option, on by default | [AUDIO.md](AUDIO.md#hungry-hearts) |
 | The Beast's choice of prey | Whoever it can reach, hates the player, or is in sight, before the nearest | The nearest; one it gets no closer to is let be for three seconds and the next taken | [frenzy.md](scripting/frenzy.md#openbl) |
 
 ## The camera and the controls

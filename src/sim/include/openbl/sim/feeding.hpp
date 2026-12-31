@@ -72,6 +72,11 @@ enum class FeedAttempt {
 // Feed, 0x1033a762), and it makes no noise.
 FeedAttempt seductive_feed(World& world, Player& player, EntityId victim);
 
+// Whether `id` is someone alive with blood the player can take: no vampire,
+// no animal, and not a template's "NoBiting". For OpenBL's Hungry Hearts
+// (docs/AUDIO.md#hungry-hearts).
+bool prey(World& world, EntityId id);
+
 // Blood packs (item_type "bloodpack": item_g_bloodpack, item_g_bluebloodpack;
 // docs/scripting/feeding.md#blood-packs), drunk as their PrimaryAttack drinks
 // them (CBloodPack 0x103fc060, CBlueBloodPack 0x103fc4e0): not while the pool

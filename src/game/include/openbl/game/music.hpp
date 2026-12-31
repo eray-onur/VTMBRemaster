@@ -62,6 +62,12 @@ public:
     // Once a frame: `now` is the slot the mood asks for. `fade_out`: how long
     // a scheme that has gone takes to fade (seconds).
     void update(const std::array<Track, 3>& tracks, Slot now, float fade_out, float dt, const RoomShare& room = {});
+    // OpenBL's Hunted Music (docs/AUDIO.md#hunted-music), 0..1: the calm
+    // music back and without its highs, from the next update() on.
+    void set_hunted(float share) { hunted_ = share; }
+    // What that does to a calm track: its gain and its muffle.
+    static float hunted_gain(float share) { return 1.0f - 0.42f * share; }
+    static float hunted_muffle(float share) { return 0.85f * share; }
     // Stops it all and forgets where the calm tracks were (another map).
     void stop();
 
@@ -96,6 +102,7 @@ private:
 
     audio::Mixer& mixer_;
     std::vector<Voice> voices_;
+    float hunted_ = 0;
     std::map<std::string, double, std::less<>> where_; // The calm tracks': seconds into each.
 };
 

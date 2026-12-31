@@ -1054,6 +1054,12 @@ TEST_CASE("Reactions integration: noises heard, the alert level rising from a tu
     CHECK(reactions.errand(s.pedestrian) == Errand::Sound);
     CHECK(reactions.alert_level(s.pedestrian) == game::NpcReactions::kHeightened);
     CHECK(reactions.take_log().back() == "pedestrian_male investigates a noise (alert 3)");
+    // Neutral, it is after no one; one that hates the player is.
+    CHECK_FALSE(reactions.searching(w));
+    const std::string reaction(ped->value("player_reaction"));
+    ped->set_value("player_reaction", "D_HT 5");
+    CHECK(reactions.searching(w));
+    ped->set_value("player_reaction", reaction);
     const bool moved_off = s.player->teleport(w, {noise_at[0] + 120.0f, noise_at[1], noise_at[2]}) ||
                            s.player->teleport(w, {noise_at[0] - 120.0f, noise_at[1], noise_at[2]}) ||
                            s.player->teleport(w, {noise_at[0], noise_at[1] + 120.0f, noise_at[2]});

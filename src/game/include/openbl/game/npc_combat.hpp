@@ -295,6 +295,8 @@ public:
     }
     // Whether any NPC alive fights the player (the schemes' combat music).
     bool fighting_anyone(sim::World& world) const;
+    // Whether one of those sees whom it fights (OpenBL's Hunted Music).
+    bool seeing_anyone(sim::World& world) const;
     // NPCs something else moves or turns now (NpcReactions::handling): a
     // hater not yet fighting leaves its turning to noises to that.
     void set_handled(std::function<bool(sim::EntityId)> handled) { handled_ = std::move(handled); }

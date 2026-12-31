@@ -125,6 +125,14 @@ private:
 // fight to be far louder, it still is.
 float fight_track_cut(float calm_lufs, float calm_volume, float lufs, float volume);
 
+// Hunted Music's rumble under a calm track this loud as it plays (none: as
+// under a quiet one): 6 LU under it, so that with the dulled track the two
+// together are a little fainter than the track alone was.
+float rumble_gain(std::optional<float> calm_lufs);
+// A steady clip that can go round: its last `seconds` crossed into its first,
+// by which it is shorter.
+formats::AudioClip seamless(const formats::AudioClip& clip, double seconds);
+
 class SoundPlayer {
 public:
     SoundPlayer(audio::Mixer& mixer, const vfs::GameFileSystem& files) : mixer_(mixer), files_(files) {}
@@ -156,6 +164,13 @@ public:
     // (Music on the Beat; docs/AUDIO.md#music-on-the-beat).
     void set_music_on_beat(bool on) { music_on_beat_ = on; }
     const Music& music() const { return music_; }
+    // The music while someone looks for the player and nobody sees them
+    // (sim::SoundSchemes::hunted; docs/AUDIO.md#hunted-music): the calm track
+    // dull and further off, over a low rumble, and with Music on the Beat it
+    // takes a fight's place once all have lost them.
+    void set_hunted_music(bool on) { hunted_music_ = on; }
+    // How much of that is heard now, 0..1.
+    float hunted() const { return hunted_; }
     // The storm as last heard.
     const StormSounds::State& storm() const { return storm_state_; }
     // A character's line at `path` as Even Voice Levels has it (as it is,
@@ -187,6 +202,9 @@ private:
     float fight_balance(const std::string& calm, float calm_volume, const std::string& path, float volume);
     // The schemes' music, a step of `dt` on.
     void update_music(const sim::World& world, const Listener& listener, float dt);
+
+    // The hunt's share and its rumble, a step of `dt` on.
+    void update_hunted(const sim::World& world, float dt);
 
     // The storm's sounds, a step of `dt` on.
     void update_storm(const sim::World& world, const Listener& listener, float dt);
@@ -225,6 +243,10 @@ private:
     bool music_on_beat_ = false;
     Music music_{mixer_};
     std::array<Music::Track, 3> music_tracks_; // Their clips are kept while the scheme lasts.
+    bool hunted_music_ = false;
+    float hunted_ = 0;
+    Clip rumble_clip_; // Made to go round.
+    audio::Mixer::Sound rumble_ = 0;
     bool restored_sounds_ = false;
     bool storm_sounds_ = false;
     StormSounds storm_;

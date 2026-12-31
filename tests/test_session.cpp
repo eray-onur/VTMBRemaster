@@ -597,6 +597,8 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     s.restored_sounds = false;
     s.music_on_beat = false;
     s.small_sounds = false;
+    s.hunted_music = false;
+    s.hungry_hearts = false;
     s.sky_flashes = false;
     s.wet_footsteps = false;
     s.realistic_glass = false;
@@ -714,6 +716,8 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     CHECK_FALSE(read.restored_sounds);
     CHECK_FALSE(read.music_on_beat);
     CHECK_FALSE(read.small_sounds);
+    CHECK_FALSE(read.hunted_music);
+    CHECK_FALSE(read.hungry_hearts);
     CHECK_FALSE(read.sky_flashes);
     CHECK_FALSE(read.wet_footsteps);
     CHECK_FALSE(read.realistic_glass);
@@ -726,6 +730,8 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     CHECK(game::Settings{}.restored_sounds);
     CHECK(game::Settings{}.music_on_beat);
     CHECK(game::Settings{}.small_sounds);
+    CHECK(game::Settings{}.hunted_music);
+    CHECK(game::Settings{}.hungry_hearts);
     CHECK(game::Settings{}.sky_flashes);
     CHECK(text.find("mat_wet_footsteps \"0\"") != std::string::npos);
     CHECK(game::Settings{}.wet_footsteps);

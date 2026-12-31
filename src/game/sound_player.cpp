@@ -196,6 +196,30 @@ int obscured_traces(const sim::World& world, const sim::Sound& sound, const List
     return count;
 }
 
+float rumble_gain(std::optional<float> calm_lufs) {
+    // The file is at -13.1 LUFS, 3 more from both sides.
+    constexpr float kFile = -10.1f, kUnder = 6.0f, kAlone = -34.0f;
+    return std::pow(10.0f, (std::clamp(calm_lufs.value_or(kAlone), -45.0f, -22.0f) - kUnder - kFile) / 20.0f);
+}
+
+formats::AudioClip seamless(const formats::AudioClip& clip, double seconds) {
+    const std::size_t channels = clip.channels, frames = clip.frames();
+    const std::size_t cross = std::min(static_cast<std::size_t>(seconds * clip.sample_rate), frames / 2);
+    const std::size_t kept = frames - cross;
+    formats::AudioClip out = clip;
+    out.samples.resize(kept * channels);
+    for (std::size_t i = 0; i < cross; ++i) {
+        // Two parts of a noise are unlike: their powers add up.
+        const float t = static_cast<float>(i) / static_cast<float>(cross) * 1.5707963f;
+        for (std::size_t c = 0; c < channels; ++c) {
+            const float v = std::sin(t) * static_cast<float>(clip.samples[i * channels + c]) +
+                            std::cos(t) * static_cast<float>(clip.samples[(kept + i) * channels + c]);
+            out.samples[i * channels + c] = static_cast<std::int16_t>(std::clamp(std::lround(v), -32768L, 32767L));
+        }
+    }
+    return out;
+}
+
 SoundPlayer::~SoundPlayer() {
     stop_all();
 }
@@ -208,6 +232,9 @@ void SoundPlayer::stop_all() {
     stop_storm();
     music_.stop();
     music_tracks_ = {};
+    mixer_.stop(rumble_);
+    rumble_ = 0;
+    hunted_ = 0;
     world_ = nullptr;
 }
 
@@ -371,6 +398,39 @@ float SoundPlayer::fight_balance(const std::string& calm, float calm_volume, con
     return from && own ? std::pow(10.0f, fight_track_cut(*from, calm_volume, *own, volume) / 20.0f) : 1.0f;
 }
 
+void SoundPlayer::update_hunted(const sim::World& world, float dt) {
+    // In over two and a half seconds; out in one, a fight's music coming in.
+    const bool hunted = hunted_music_ && world.sound_schemes().hunted();
+    hunted_ = std::clamp(hunted_ + (hunted ? dt / 2.5f : -dt), 0.0f, 1.0f);
+    music_.set_hunted(hunted_);
+    // The rumble goes by the calm track, which is measured before a hunt.
+    const auto& calm = world.sound_schemes().tracks()[sim::SoundSchemes::kMusic];
+    const auto lufs = hunted_music_ && !calm.file.empty() ? track_loudness(calm.file) : std::nullopt;
+    const float level = rumble_gain(lufs ? std::optional(*lufs + 20.0f * std::log10(std::max(calm.full, 0.01f)))
+                                         : std::nullopt);
+    if (hunted_ <= 0.0f) {
+        mixer_.stop(rumble_);
+        rumble_ = 0;
+        return;
+    }
+    if (!rumble_clip_) {
+        bool pending = false;
+        if (const Clip file = clip("environmental/spooky/lowrumble.wav", pending)) {
+            rumble_clip_ = std::make_shared<const formats::AudioClip>(seamless(*file, 2.0));
+        }
+    }
+    const float gain = level * hunted_ * hunted_;
+    if (rumble_) {
+        mixer_.set_gains(rumble_, gain, gain);
+    } else if (rumble_clip_) {
+        audio::Mixer::Voice v;
+        v.left = v.right = gain;
+        v.loop = true;
+        v.dry = true;
+        rumble_ = mixer_.play(rumble_clip_, v);
+    }
+}
+
 void SoundPlayer::update_music(const sim::World& world, const Listener& listener, float dt) {
     using Schemes = sim::SoundSchemes;
     if (!music_on_beat_) {
@@ -419,7 +479,9 @@ void SoundPlayer::update_music(const sim::World& world, const Listener& listener
             fade_out = seconds(t);
         }
     }
-    const Schemes::Mood mood = schemes.mood();
+    // Lost by all who are after them, the player has the calm music, dulled.
+    const Schemes::Mood mood =
+        hunted_music_ && schemes.hunted() && !calm.file.empty() ? Schemes::Mood::Calm : schemes.mood();
     // Heard on the player, as the world's own.
     sim::Sound on_player;
     on_player.source = world.player() ? world.player()->id() : sim::kNoEntity;
@@ -614,6 +676,7 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
         }
     }
     update_storm(*world, listener, dt);
+    update_hunted(*world, dt);
     update_music(*world, listener, dt);
     const auto& sounds = world->sounds();
     const audio::Mixer::RoomMix room_mix = mixer_.room_mix();
@@ -699,6 +762,12 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
         }
         const std::optional<float> distance = placed_distance(*world, sound, listener);
         float pitch = sound.pitch, muffle = p.muffle;
+        if (hunted_ > 0.0f && id == world->sound_schemes().tracks()[sim::SoundSchemes::kMusic].sound) {
+            // The calm music, Music on the Beat off.
+            gains.left *= Music::hunted_gain(hunted_);
+            gains.right *= Music::hunted_gain(hunted_);
+            muffle = Music::hunted_muffle(hunted_);
+        }
         if (distance && distance_effects_) {
             muffle = 1.0f - (1.0f - muffle) * (1.0f - distance_muffle(*distance));
             pitch *= p.doppler.update(world->sound_position(sound), listener.position, dt);

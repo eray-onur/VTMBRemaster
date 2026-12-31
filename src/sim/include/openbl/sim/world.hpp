@@ -469,6 +469,7 @@ public:
     const vfs::GameFileSystem* files() const { return files_; }
     SoundId start_sound(Sound sound);
     void set_sound_volume(SoundId id, float volume);
+    void set_sound_pitch(SoundId id, float pitch);
     void set_sound_partner(SoundId id, std::optional<Sound::Partner> partner);
     void stop_sound(SoundId id);
     bool sound_playing(SoundId id) const { return sounds_.contains(id); }
@@ -674,7 +675,16 @@ public:
     // The game says the player is fighting (striking, struck, or an NPC
     // after them): the schemes' combat music plays until
     // soundscheme_combat_music_time (15 s) after the last time.
-    void note_combat() { last_combat_ = time_; }
+    // `seen`: false while everyone after them has lost sight of them, which
+    // is the same to the mood and tells OpenBL's Hunted Music.
+    void note_combat(bool seen = true) {
+        last_combat_ = time_;
+        if (seen) {
+            last_seen_fighting_ = time_;
+        }
+    }
+    // Someone who does not fight the player is looking for them (Hunted Music).
+    void note_search() { last_search_ = time_; }
     // Damage as it lands on a character (an NPC, or the player), for the
     // client's damage effects (docs/scripting/damage.md#damage-effects): who,
     // how much arrived, its bits. The latest 64 are kept until taken.
@@ -830,6 +840,8 @@ public:
     // Returns the percent of the damage that counts; 0, all of it.
     int special_damage(EntityId victim, EntityId attacker);
     std::optional<double> last_combat() const { return last_combat_; }
+    std::optional<double> last_seen_fighting() const { return last_seen_fighting_; }
+    std::optional<double> last_search() const { return last_search_; }
     // Surfaces (scripts/surfaceproperties.txt): what a trace's texinfo is
     // made of, by its material's "$surfaceprop" ("default" if it has none,
     // or without files).
@@ -1754,7 +1766,7 @@ private:
     std::optional<EntityId> loot_request_;
     SoundSchemes sound_schemes_;
     mutable std::map<std::string, std::optional<SoundFile>, std::less<>> sound_files_;
-    std::optional<double> last_combat_;
+    std::optional<double> last_combat_, last_seen_fighting_, last_search_;
     std::vector<DamageEvent> damage_events_;
     struct NpcFire {
         double out_at = 0; // When it goes out by itself.

@@ -227,6 +227,10 @@ void Bindings::run(std::string_view text, Settings* settings) {
                 s.music_on_beat = on;
             } else if (w[0] == "snd_small_sounds") {
                 s.small_sounds = on;
+            } else if (w[0] == "snd_hunted_music") {
+                s.hunted_music = on;
+            } else if (w[0] == "snd_hungry_hearts") {
+                s.hungry_hearts = on;
             } else if (w[0] == "mat_wet_footsteps") {
                 s.wet_footsteps = on;
             } else if (w[0] == "mat_realistic_glass") {
@@ -365,6 +369,8 @@ std::string config_text(const Bindings& bindings, const Settings& s) {
     cvar("snd_restored_sounds", s.restored_sounds ? "1" : "0");
     cvar("snd_music_on_beat", s.music_on_beat ? "1" : "0");
     cvar("snd_small_sounds", s.small_sounds ? "1" : "0");
+    cvar("snd_hunted_music", s.hunted_music ? "1" : "0");
+    cvar("snd_hungry_hearts", s.hungry_hearts ? "1" : "0");
     cvar("mat_wet_footsteps", s.wet_footsteps ? "1" : "0");
     cvar("mat_realistic_glass", s.realistic_glass ? "1" : "0");
     cvar("mat_sky_flashes", s.sky_flashes ? "1" : "0");

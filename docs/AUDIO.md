@@ -189,7 +189,7 @@ A line that would pass full scale is lowered round its peaks (`audio::louder`) a
 *OpenBL's:* the Audio page's Music on the Beat (on by default, saved as `snd_music_on_beat`; `game::Music`). In the original a fight's track fades in over the calm one wherever that is, and the calm one starts over after every fight. With the option on, the client plays the schemes' music itself (the calm, combat and alert tracks; the ambient ones stay as they are):
 
 - **A fight comes in on the beat.** Its track begins, with its own first beat, on the next beat of the music that plays: never more than 0.52 s later (`Music::kLongestWait`; a slower pulse is taken by its halves). It is there at half its volume at once and at all of it in a second, and the calm track goes in 1.2 s from that beat. Every fight's track begins at its beginning, as in the original.
-- **It leaves at the end of a bar**, four beats, at most 2.5 s on; the two cross over 2.5 s. How long a fight's music lasts is the original's rule, unchanged: 15 s after the last blow, and as long as someone who has noticed the player still fights or searches for them.
+- **It leaves at the end of a bar**, four beats, at most 2.5 s on; the two cross over 2.5 s. How long a fight's music lasts is the original's rule, unchanged: 15 s after the last blow, and as long as someone who has noticed the player still fights or searches for them (but see [Hunted music](#hunted-music) for those who have lost them).
 - **The calm music is taken up where it was**, from the start of the bar it was in: after a fight, and when a scheme gives way to another on the same map and comes back (the street after the sewers). Another map or a loaded game starts it anew.
 - **Loops have no hole.** MP3 files carry some 50 ms of silence at the start and 20 at the end; a track goes round without them, and over a whole number of beats where its file ends within a sixteenth of a second of one (nine of the measured files). A longer silence is the track's own and stays.
 
@@ -219,6 +219,26 @@ The start is counted in samples by the mixer (`Mixer::play_on`), so it does not 
 - **Faint:** each file is brought to about −30 LUFS where it comes from (12 more behind a wall, which takes most of that away), and falls off with distance as a 75 dB sound. Pitch and level differ each time.
 - **Not in the way:** none in a conversation, a scene's shot, a fight or an alert, nor for 14 s after; one that plays goes within a second. None is a step, a voice, a door or a blow, which someone sneaking could take for an enemy, and NPCs do not hear them.
 - **The maps' own first:** a scheme in force with more than one random sound that can be heard keeps them off. So does a map of another name: a mod's.
+
+### Hunted music
+
+*OpenBL's:* the Audio page's Hunted Music (on by default, saved as `snd_hunted_music`). In the original there is calm music and fight music, and nothing for the time between, when someone looks for the player and does not see them. With the option on that time has a sound of its own, made of the map's calm track: 4.7 dB lower and without its highs (two low-passes at about 1.6 kHz), over the game's `environmental/spooky/lowrumble.wav`. It comes in over 2.5 s and goes in one. It is heard (`sim::SoundSchemes::hunted`):
+
+- **while the music is calm**, when an NPC suspects the player, looks into a place they acted in, or is a cop sent for them; or when one that hates them turns to a noise of theirs, walks to it, looks about there, or goes to where it saw someone ([reactions.md](scripting/reactions.md#noises)). It lasts 4 s longer than the search. An NPC on its way back to its post has given up, and one that only looks around looks for nobody;
+- **in place of a fight's music**, once nobody who is after the player has seen them for 8 s. In the original the fight's music goes on at full strength for as long as anyone searches, up to a minute. As soon as one of them sees the player it is back, on the beat. If they give up, the dull music goes on until the 15 s of the fight's mood are over. This part needs Music on the Beat, which plays the tracks itself, and a scheme with a calm track. Cops or hunters in pursuit keep the fight's music.
+
+The world's mood does not know of it: `events_world`'s `OnCombatMusicStart` and the others fire as they did. The rumble is 10.6 s long and was not made to go round; its last two seconds are crossed into its first two (`game::seamless`). It is set 6 LU under the map's calm track (`game::rumble_gain`), so the two together are a little fainter than the calm track alone: in `sm_warehouse_1` about 2.5 LU. It lies around 67 Hz, so small speakers may not give it at all.
+
+### Hungry hearts
+
+*OpenBL's:* the Audio page's Hungry Hearts (on by default, saved as `snd_hungry_hearts`; `game::HungryHearts`). A vampire with next to no blood left hears the hearts of the living close by: `interface/heartbeat_loop.wav`, which the game plays only while feeding.
+
+- **When:** with three blood points or fewer, where the game itself speaks of needing blood. That is a point sooner than the [Beast](scripting/frenzy.md#the-check) first tries to take over with someone near (under 3), so the hearts are a warning as well. Faint at three points, loudest at none.
+- **Whose:** those the player could feed on (`sim::prey`): alive, with blood left, no vampire, no animal, and not one the game lets nobody bite. The three nearest within 640 units (12 m), one more every third of a second.
+- **From where they stand**, evenly fainter up to those 640 units; a wall dulls them as any sound. Each has a pace of its own, always the same for the same person. In fright it goes up by nearly half, and it stops with their death.
+- **Not** in a conversation, a scene's shot, a feed or a fight; but in the hunt after one, when nobody sees the player.
+
+It tells the player where people are, and who among them is no prey: a difference in how the game plays ([GAMEPLAY_DIFFERENCES.md](GAMEPLAY_DIFFERENCES.md#feeding-and-frenzy)). NPCs hear nothing of it.
 
 ### Restored sounds
 

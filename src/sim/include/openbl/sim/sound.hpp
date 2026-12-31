@@ -221,6 +221,14 @@ public:
     void update(World& world, double dt);
 
     Mood mood() const { return mood_; }
+    // OpenBL's, for the client's Hunted Music (docs/AUDIO.md#hunted-music):
+    // someone looks for the player and nobody sees them. In a calm mood, an
+    // NPC in search of them (World::note_search), up to kSearchHeld after;
+    // in a combat one, once everyone after them has not seen them for
+    // kUnseen, until someone does or the mood is over; never while cops or
+    // hunters pursue them. The mood itself and its outputs know nothing of it.
+    bool hunted() const { return hunted_; }
+    static constexpr double kSearchHeld = 4.0, kUnseen = 8.0;
     const std::array<Track, 4>& tracks() const { return tracks_; }
     const std::vector<Track>& fading() const { return fading_; }
 
@@ -263,6 +271,7 @@ private:
     };
     std::vector<Random> randoms_;
     Mood mood_ = Mood::Calm;
+    bool hunted_ = false;
     EntityId room_scheme_ = kNoEntity;
     int room_dsp_ = 0;
     int random_sounds_ = 0;
