@@ -510,6 +510,11 @@ void Terminal::advance(double seconds) {
         hack_until_ = -1;
         granted(menu_ >= 0 ? def_.menus[static_cast<std::size_t>(menu_)].password : def_.email_password);
     }
+    // A solved keypad lets the player go at its next tick (CPropKeypad's
+    // slot 0xa4, 0x1021de70: the call "quit" makes, 0x10167fd0).
+    if (keypad_ && solved_) {
+        closed_ = true;
+    }
 }
 
 void Terminal::granted(const std::string& password) {

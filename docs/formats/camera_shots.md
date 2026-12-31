@@ -55,7 +55,7 @@ Constraints (the DLLs' defaults for those a shot leaves out in brackets, client.
 | `SyncRotateOnMove` | while it moves, it turns so as to finish as it arrives |
 | `SnapOnShotChange` | the shot starts on its end point, looking at its target: a cut (`tTherese`, `tJeanette`, `Lu`) |
 | `ShowHud` | the HUD under a map's shot ([the maps' cameras](#the-maps-cameras)); only `special-case.txt`'s `Intrusion` and `Hacking` set it, to 1 (`hackcam.txt` and `npcfollowcut.txt` write 0) |
-| `DrawViewmodel` | the weapon in view, and only while the camera is not moving: `client.dll` `0x100019a0` asks for the shot's flag and the camera's move speed (`+0x4a4`) at most 1, which it is before it sets off and once it arrives (`game::ShotCamera::draws_view_model`). Done for the lockpick's view model under `Intrusion` ([scripting/locks.md](../scripting/locks.md#the-attempt)), the only one OpenBL draws under a shot |
+| `DrawViewmodel` | the weapon in view, and only while the camera is not moving: `client.dll` `0x100019a0` asks for the shot's flag and the camera's move speed (`+0x4a4`) at most 1, which it is before it sets off and once it arrives (`game::ShotCamera::draws_view_model`). No weapon is in view under a computer's or a keypad's `Hacking` ([scripting/computers.md](../scripting/computers.md#the-view)). Done for the lockpick's view model under `Intrusion` ([scripting/locks.md](../scripting/locks.md#the-attempt)), the only one OpenBL draws under a shot |
 
 ## Conversations
 

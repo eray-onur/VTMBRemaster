@@ -17613,6 +17613,7 @@ int run(const Options& given, Display& kept, Run& state) {
         // entities its Named points follow, by slot, and whether the
         // player's body is drawn.
         bool shot_cine = false;
+        bool shot_screen = false; // It is a computer's or a keypad's in use.
         std::array<sim::EntityId, 4> shot_named{sim::kNoEntity, sim::kNoEntity, sim::kNoEntity, sim::kNoEntity};
         bool shot_draws_player = false;
         std::uint64_t shot_serial_seen = 0;       // The world's shot_serial() last followed,
@@ -17729,6 +17730,7 @@ int run(const Options& given, Display& kept, Run& state) {
         constexpr float kTerminalViewTime = 0.5f; // The move to the screen and back (footage).
         // The screen fills this much of the view's height (footage: 355 of 720 rows).
         constexpr float kTerminalViewFill = 0.493f;
+        constexpr float kTerminalViewNearest = 9.0f; // A keypad's: nearer, the picture would be cut away.
         std::unique_ptr<ui::LoadingScreen> loading_screen;
         std::vector<game::LoadingTip> loading_tips;
         std::mt19937 tip_rng(std::random_device{}());
@@ -21187,6 +21189,19 @@ int run(const Options& given, Display& kept, Run& state) {
             if (stealth_shot.empty() && picking != sim::kNoEntity) {
                 stealth_shot = "Intrusion";
             }
+            // Or a computer's or a keypad's in use: its Hacking, from the
+            // model's screen_axis looking at its screen (vampire.dll
+            // 0x1021ddf0, 0x1021a5b0; docs/scripting/computers.md#the-view).
+            const sim::EntityId screen_used =
+                stealth_shot.empty() && terminal && terminal_font && session && scene &&
+                        session->world().attachment_position(terminal_entity, "screen_axis") &&
+                        session->world().attachment_position(terminal_entity, "screen") &&
+                        session->camera_shot("Hacking", true)
+                    ? terminal_entity
+                    : sim::kNoEntity;
+            if (screen_used != sim::kNoEntity) {
+                stealth_shot = "Hacking";
+            }
             if (scene) {
                 scene->settle_zoom(camera);
             }
@@ -21279,16 +21294,18 @@ int run(const Options& given, Display& kept, Run& state) {
                 static const platform::Input nothing;
                 const Profile::Scope profile("walk");
                 scene->walk(nothing, camera, std::min(dt, 0.1f));
-            } else if (sheet_open || inventory_open || (travel_map && travel_map->is_open()) || terminal ||
+            } else if (sheet_open || inventory_open || (travel_map && travel_map->is_open()) ||
+                       (terminal && !(shot_camera && shot_screen && scene->walking())) ||
                        (hotkeys_window && hotkeys_window->is_open())) {
                 // A screen is up: the player stands still.
-            } else if (shot_camera && shot_cine && !shot_camera->returning() && scene->walking()) {
+            } else if (shot_camera && (shot_cine || shot_screen) && !shot_camera->returning() && scene->walking()) {
                 // A map's shot has the view (camera_cinematic,
                 // docs/formats/camera_shots.md#the-maps-cameras): the player
                 // is held (World::start_shot) and still falls and touches
                 // triggers, facing as before it; the keys do nothing.
                 // *OpenBL's:* the original holds only the walk, the jump and
                 // the attacks, and its use still reaches from the eyes, unseen.
+                // Or a computer's or a keypad's: the player faces it.
                 static const platform::Input nothing;
                 app::Camera eyes = camera;
                 eyes.pitch = player_view.pitch;
@@ -21513,17 +21530,32 @@ int run(const Options& given, Display& kept, Run& state) {
                     if (!shot_camera) {
                         player_view = eyes;
                     }
-                    shot_npc = talk ? talk->npc() : picking;
+                    shot_npc = talk ? talk->npc() : picking != sim::kNoEntity ? picking : screen_used;
+                    shot_screen = !talk && picking == sim::kNoEntity && screen_used != sim::kNoEntity;
+                    if (shot_screen) {
+                        // The original keeps the player turned to its middle
+                        // while it is used (0x102182b0), and so they are
+                        // left when the view is theirs again.
+                        if (const auto box = session->world().entity_box(screen_used)) {
+                            const float x = (box->first[0] + box->second[0]) * 0.5f - eyes.position[0];
+                            const float y = (box->first[1] + box->second[1]) * 0.5f - eyes.position[1];
+                            const float z = (box->first[2] + box->second[2]) * 0.5f - eyes.position[2];
+                            if (std::hypot(x, y) > 1e-3f) {
+                                player_view.pitch = glm::degrees(std::atan2(z, std::hypot(x, y)));
+                                player_view.yaw = glm::degrees(std::atan2(y, x));
+                            }
+                        }
+                    }
                     // The shot's field of view is the game's: horizontal at 4:3.
                     const float fov = glm::degrees(2.0f * std::atan(std::tan(glm::radians(shot->fov) * 0.5f) * 0.75f));
                     const bool reached = shot_camera && shot_camera->reached();
                     shot_camera.emplace(*shot, here, fov);
                     shot_talk = talk != nullptr;
                     // A conversation's camera is gone at its end, and so is a
-                    // lock's (0x10225140 takes the player's view back), and a
-                    // map's at its EndShot.
+                    // lock's (0x10225140 takes the player's view back), a
+                    // screen's (0x10218220), and a map's at its EndShot.
                     shot_cine = cine_started.has_value();
-                    shot_cut = talk != nullptr || picking != sim::kNoEntity || shot_cine;
+                    shot_cut = talk != nullptr || picking != sim::kNoEntity || shot_screen || shot_cine;
                     shot_named = shot_cine ? cine_started->named : decltype(shot_named){sim::kNoEntity, sim::kNoEntity,
                                                                                         sim::kNoEntity, sim::kNoEntity};
                     shot_draws_player = shot_cine && cine_started->draw_player;
@@ -21554,7 +21586,7 @@ int run(const Options& given, Display& kept, Run& state) {
                         back.pitch = drawn->pitch;
                         back.yaw = drawn->yaw;
                     }
-                    if (shot_cut && !shot_talk && !shot_cine) {
+                    if (shot_cut && !shot_talk && !shot_cine && !shot_screen) {
                         back.pitch = shot_camera->view().pitch; // Looking at the lock.
                         back.yaw = shot_camera->view().yaw;
                     }
@@ -21583,7 +21615,7 @@ int run(const Options& given, Display& kept, Run& state) {
                     // footage, twice: the yaw kept, the pitch 0).
                     camera.pitch = shot_talk ? 0.0f : player_view.pitch;
                     camera.yaw = player_view.yaw; // (After a map's shot, as before it: OpenBL's.)
-                    if (shot_cut && !shot_talk && !shot_cine) {
+                    if (shot_cut && !shot_talk && !shot_cine && !shot_screen) {
                         // From a lock: looking at it, as the original turns
                         // the player to it (0x10224440's last call).
                         camera.pitch = v.pitch;
@@ -21605,7 +21637,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 scene->set_shot_body(cine_view ? std::optional<bool>(shot_draws_player) : std::nullopt);
                 // Level in a conversation, as the view comes back from it; a
                 // lock's camera leaves the player looking along it.
-                const bool lock_shot = shot_cut && !shot_talk && !shot_cine;
+                const bool lock_shot = shot_cut && !shot_talk && !shot_cine && !shot_screen;
                 scene->set_shot_player_angles(shot_camera && !lock_shot
                                                   ? std::optional(glm::vec2(shot_talk ? 0.0f : player_view.pitch,
                                                                             player_view.yaw))
@@ -21683,11 +21715,14 @@ int run(const Options& given, Display& kept, Run& state) {
                 const float step = dt / 0.5f;
                 cinebars = cinebars <= target ? std::min(cinebars + step, target) : std::max(cinebars - step, target);
             }
-            // A computer in use: the view goes up to its screen, square on,
-            // over half a second, and back as the player leaves it (footage
-            // of the original; the screen fills about half the view's height).
+            // *OpenBL's:* a computer in use whose model lacks the points the
+            // Hacking shot goes by (furniture/computer_new/monitor.mdl, or a
+            // mod's): the view goes up to its screen, square on, over half a
+            // second, and back as the player leaves it; the screen fills
+            // about half the view's height, as under the shot.
             {
-                const bool at_screen = terminal && terminal_font && scene && session;
+                const bool at_screen = terminal && terminal_font && scene && session &&
+                                       screen_used == sim::kNoEntity && !(shot_camera && shot_screen);
                 if (at_screen && !terminal_rect) {
                     terminal_rect = scene->screen_rect(terminal_entity, camera.position);
                 }
@@ -21698,7 +21733,8 @@ int run(const Options& given, Display& kept, Run& state) {
                         const glm::vec3 centre(r.centre[0], r.centre[1], r.centre[2]);
                         const glm::vec3 normal(r.normal[0], r.normal[1], r.normal[2]);
                         const float distance =
-                            r.height * 0.5f / (kTerminalViewFill * std::tan(glm::radians(camera.fov) * 0.5f));
+                            std::max(r.height * 0.5f / (kTerminalViewFill * std::tan(glm::radians(camera.fov) * 0.5f)),
+                                     kTerminalViewNearest);
                         const float w = terminal_blend * terminal_blend * (3.0f - 2.0f * terminal_blend);
                         const glm::vec3 eye = camera.position, ahead = camera.forward();
                         const glm::vec3 from = glm::mix(eye, centre + normal * distance, w);

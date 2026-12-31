@@ -551,7 +551,8 @@ TEST_CASE("Terminals: a keypad's title, a wrong code, the right one, quitting") 
     CHECK_FALSE(pad.asks_password());
     line(pad, "725"); // Done with: nothing more.
     CHECK(right == 1);
-    line(pad, "quit");
+    CHECK_FALSE(pad.closed());
+    pad.advance(0.02); // And the player is let go at once.
     CHECK(pad.closed());
 
     // Hacking: Hacking 6 against difficulty 10 is too low; quitting by typing.
@@ -565,6 +566,7 @@ TEST_CASE("Terminals: a keypad's title, a wrong code, the right one, quitting") 
     REQUIRE(easy.hacking());
     easy.advance(1.1);
     CHECK(easy.solved());
+    CHECK(easy.closed());
     CHECK(right == 2);
 
     // Its screen kept: a keypad solved shows so again (on its screen in
