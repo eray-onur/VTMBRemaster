@@ -13,11 +13,24 @@ A filter says whether an activator passes. Six classes appear in the shipped map
 | `filter_activator_class` | 6 in 6 maps | class matches `filterclass` (`player`, `npc_vzombie`) |
 | `filter_multi` | 3 in 3 maps | `Filter01`…`Filter05` all pass (`filtertype` 0) or any does (1) |
 | `filter_activator_feat` | 1 | feat is at least `feat_level` (Bloodlines': `la_malkavian_2`'s bookshelf, Inspection 5) |
-| `filter_activator_mass` | 1 | mass is above `filtermass` (`ch_temple_2`'s weight plate, 25) |
+| `filter_activator_mass` | 1 | physics object's mass is above `filtermass` (`ch_temple_2`'s weight plates, 25; [below](#the-weight-plates)) |
 
-Each takes `reverse_outcome`, which turns its answer round, and the input `TestActivator`, which fires `OnPass` or `OnFail` with the activator (the theatre asks every 1.5 s, showing or hiding an inspection point). A name that finds no filter lets the activator through, as in Source. OpenBL's physics objects have no mass yet, so the mass filter passes nothing; the player is not weighed.
+Each takes `reverse_outcome`, which turns its answer round, and the input `TestActivator`, which fires `OnPass` or `OnFail` with the activator (the theatre asks every 1.5 s, showing or hiding an inspection point). A name that finds no filter lets the activator through, as in Source.
+
+<a id="the-weight-plates"></a>**`filter_activator_mass`** (`CFilterMass`, `vampire.dll` `0x10107f80`) asks the activator's physics object (`+0x36c`) for its mass: above `filtermass` it passes, and one with no physics object does not. A character's is its physics shadow, so the player standing on a plate counts too; its mass, 85 kg, is Source's, not read here. Until 2027-01-01 nothing passed, so `ch_temple_2`'s two plates never moved and the way down under the Buddha stayed shut.
 
 **Who asks.** A trigger with `filtername` fires only for an activator that passes: 71 triggers in 22 maps name one. Until now OpenBL treated any of them as never firing. Most (55) accept only NPCs (`spawnflags` 2) and name an NPC (Ash, Venus, Kiki, the prostitutes); they wait for NPCs touching triggers. The player-touched ones are the idol and camera triggers (`filter_multi` over inventory filters) and a few name and mass filters. A `func_button` with `use_filter_name` (5 in 3 maps) refuses an activator that does not pass as if it were locked: `OnUseLocked`, its locked sound and the locked use icon. So the theatre's camera mounts take a camera only from a player carrying one.
+
+## Buttons to step on (`func_button`, spawnflag 256)
+
+`CBaseButton`'s Spawn (`0x100c8d60`) gives a button with spawnflag 256 a touch (`ButtonTouch`, `0x100c9430`), and makes it usable only with 1024 (`ObjectCaps`, `0x100c9670`). Ten in the maps have 256, all traps: six in `ch_temple_2` (the spikes, the bamboo), four in `ch_temple_3` (the blades).
+
+- Touched by the player (run into or stood on) while it is out, it is pressed: `OnPressed`, `OnIn`, and `OnOut` after `wait`. While it is in nothing more happens; out again, it can be pressed again.
+- Locked, a touch does nothing at all, not even `OnUseLocked`. The lever in `ch_temple_3` locks the blades' four that way.
+- NPCs press none: that takes spawnflag 4096, which no map sets.
+- 21 more have neither flag (the `Door_Block` brushes before doors that are blown open): no use of them, and no icon.
+
+Until 2027-01-01 OpenBL had no touch, so no trap in the temple went off by itself, and the 30 of these without 1024 took a press of the use key. Code: `FuncButton::player_touch` (`src/sim/usables.cpp`). Test: "a button to step on" in `tests/test_sim.cpp`.
 
 ## NPCs
 

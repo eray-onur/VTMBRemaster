@@ -1492,6 +1492,39 @@ TEST_CASE("Use: buttons") {
     CHECK(calls == std::vector<std::string>{"pressed()", "out()", "locked()"});
 }
 
+TEST_CASE("Use: a button to step on (spawnflag 256) is pressed by the player's touch, never by use") {
+    // Bloodlines' ButtonTouch (vampire.dll 0x100c9430): the temple's traps.
+    RecordingScriptHost scripts;
+    World world(map_from(R"(
+{ "classname" "func_button" "targetname" "step" "wait" "2" "spawnflags" "256" "OnPressed" ",,,0,-1,step()," }
+{ "classname" "func_button" "targetname" "plain" "wait" "2" "spawnflags" "1024" "OnPressed" ",,,0,-1,plain()," }
+{ "classname" "func_button" "targetname" "block" "spawnflags" "8193" }
+)"),
+                &scripts);
+    world.start();
+    Entity& step = *world.entity(named(world, "step"));
+    CHECK_FALSE(step.can_use());
+    CHECK(world.entity(named(world, "plain"))->can_use());
+    CHECK_FALSE(world.entity(named(world, "block"))->can_use());
+    const auto touch = [&] {
+        step.player_touch(world, kNoEntity, {0, 0, 0});
+        world.entity(named(world, "plain"))->player_touch(world, kNoEntity, {0, 0, 0});
+        world.advance(0.1);
+    };
+    touch();
+    touch(); // Still in.
+    CHECK(scripts.calls.size() == 1);
+    world.advance(2.1);
+    touch(); // Out again.
+    CHECK(scripts.calls.size() == 2);
+    world.advance(2.1);
+    // Locked (the temple's lever), a step on it is nothing at all.
+    world.queue_input("step", "Lock", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.1);
+    touch();
+    CHECK(scripts.calls.size() == 2);
+}
+
 TEST_CASE("Use: a toggle button comes back out when used again, one that stays in does not") {
     // The havens' TVs: spawnflags 1057 (toggle, does not move, use activates),
     // wait -1. CBaseButton::ButtonUse (vampire.dll 0x100c9250).

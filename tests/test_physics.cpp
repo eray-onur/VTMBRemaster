@@ -3,6 +3,7 @@
 #include "openbl/formats/state_tree.hpp"
 #include "openbl/sim/breakable_surf.hpp"
 #include "openbl/sim/env_particle.hpp"
+#include "openbl/sim/filters.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/physics.hpp"
@@ -2169,4 +2170,134 @@ TEST_CASE("Physics integration: the Society's cave cages swing under their thrus
     world.advance(2.0);
     CHECK_FALSE(again.entity(thrusters[0])->next_think());
     CHECK_FALSE(world.entity(thrusters[0])->next_think());
+}
+
+TEST_CASE("Physics integration: ch_temple_2's vases open its plates, its bar comes off the doors, its traps strike") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/ch_temple_2.bsp"));
+    World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(Character::from_template(rules, "Player_Brujah", 1));
+    world.set_files(&fs);
+    world.load_prop_collision(fs);
+    world.start();
+    Player& player = world.spawn_player();
+    PhysicsProps& physics = world.physics();
+    int opened = 0, closed = 0, unlocked = 0;
+    world.set_trace([&](const TraceEntry& e) {
+        opened += e.target == "temple2_pressureplate_1" && e.input == "Open";
+        closed += e.target == "temple2_pressureplate_1" && e.input == "Close";
+        unlocked += e.target == "fr_door01" && e.input == "Unlock";
+    });
+    const auto step = [&](const UserCommand& cmd, int ticks) {
+        for (int i = 0; i < ticks; ++i) {
+            player.move(world, cmd, 1.0f / 60.0f);
+            world.advance(1.0 / 60.0);
+        }
+    };
+    const auto walk = [&](const formats::Vec3& from, float yaw, int ticks) {
+        REQUIRE(player.teleport(world, from));
+        UserCommand cmd;
+        cmd.yaw = yaw;
+        cmd.forward = 1;
+        step(cmd, ticks);
+    };
+    const UserCommand still;
+    step(still, 60);
+
+    // CPushable's own mass and damping, on every one of them.
+    const std::vector<EntityId> pushables = world.find_by_class("func_pushable");
+    REQUIRE(pushables.size() == 7);
+    const EntityId vase = world.find_by_name("Pushable_3").front(), bar = world.find_by_name("Barracade_Bar").front();
+    REQUIRE(physics.has(vase));
+    REQUIRE(physics.has(bar));
+    CHECK(physics.body(vase)->mass == doctest::Approx(60.0f));
+    CHECK(physics.body(vase)->damping == doctest::Approx(10.0f));
+    CHECK(physics.body(vase)->rot_damping == doctest::Approx(10.0f));
+    CHECK(physics.body(bar)->mass == doctest::Approx(100.0f));
+
+    // Pushed west, then south onto the plate: the vase on it goes along, the
+    // two never strike each other, and its weight (60 kg over 25) opens it.
+    for (int i = 0; i < 20 && physics.body(vase)->x[0] > 180.0f; ++i) {
+        walk({physics.body(vase)->x[0] + 42.0f, -2320, -130}, 180.0f, 6);
+    }
+    CHECK(physics.body(vase)->x[0] == doctest::Approx(176.0f).epsilon(0.04));
+    step(still, 30);
+    CHECK(opened == 0);
+    const float started = physics.body(vase)->x[1];
+    walk({physics.body(vase)->x[0], -2275, -130}, -90.0f, 30);
+    const float early = physics.body(vase)->x[1];
+    {
+        // As fast at 300 frames a second as at 60.
+        UserCommand cmd;
+        cmd.yaw = -90.0f;
+        cmd.forward = 1;
+        step(cmd, 30);
+        const float at_60 = early - physics.body(vase)->x[1], half = physics.body(vase)->x[1];
+        for (int i = 0; i < 150; ++i) {
+            player.move(world, cmd, 1.0f / 300.0f);
+            world.advance(1.0 / 300.0);
+        }
+        CHECK(started - early > 10.0f);
+        CHECK(at_60 > 30.0f);
+        CHECK(half - physics.body(vase)->x[1] == doctest::Approx(at_60).epsilon(0.1));
+        for (int i = 0; i < 90 && physics.body(vase)->x[1] > -2456.0f; ++i) {
+            step(cmd, 1);
+        }
+    }
+    step(still, 120);
+    CHECK(physics.body(vase)->x[1] == doctest::Approx(-2464.0f).epsilon(0.008));
+    CHECK(physics.body(vase)->x[2] == doctest::Approx(-124.0f).epsilon(0.03));
+    CHECK(opened >= 1);
+    CHECK(closed == 0);
+
+    // The player on the plate counts as well; off it, it closes again.
+    const auto filter = world.find_by_name("mass_filter");
+    REQUIRE(filter.size() == 1);
+    CHECK(passes_filter(world, "mass_filter", player.id()));
+    CHECK(passes_filter(world, "mass_filter", vase));
+    CHECK_FALSE(passes_filter(world, "mass_filter", filter.front())); // (No physics object.)
+
+    // The bar across the doors: damped so that nothing moves it, not even its
+    // own weight, until the hand takes it (113 kg at Strength 3).
+    const formats::Vec3 hung = physics.body(bar)->x;
+    physics.push(bar, hung, {0, 100.0f * 200.0f, 0});
+    step(still, 60);
+    CHECK(distance(physics.body(bar)->x, hung) < 0.1f);
+    REQUIRE(player.teleport(world, {0, 60, -130}));
+    CHECK(unlocked == 0);
+    CHECK_FALSE(physics.grab(world, bar, hung));
+    player.character()->set("Strength", 3);
+    REQUIRE(physics.grab(world, bar, hung));
+    UserCommand back;
+    back.yaw = -90.0f;
+    back.forward = -1;
+    step(back, 40);
+    physics.drop(world);
+    step(still, 60);
+    CHECK(distance(physics.body(bar)->x, hung) > 40.0f);
+    CHECK(physics.body(bar)->x[2] < hung[2] - 20.0f);
+    CHECK(unlocked >= 1);
+
+    // The first trap: stepped on (no press of a key), 0.3 s later its panels
+    // break and the spikes shoot out through them in the same frame.
+    const EntityId button = world.find_by_name("Button_Trap_1").front();
+    CHECK_FALSE(world.entity(button)->can_use());
+    const EntityId spikes = world.find_by_name("spikesA1").front();
+    const float before = physics.body(spikes)->x[0];
+    CHECK(player.character()->current("Health") == 0);
+    walk({0, -560, 9}, 90.0f, 25);
+    CHECK(physics.body(spikes)->x[0] == doctest::Approx(before).epsilon(0.01));
+    float out = before;
+    for (int i = 0; i < 30; ++i) {
+        step(still, 1);
+        out = std::max(out, physics.has(spikes) ? physics.body(spikes)->x[0] : out);
+    }
+    CHECK(out > before + 40.0f);
+    CHECK(player.character()->current("Health") > 0); // (Damage taken.)
 }

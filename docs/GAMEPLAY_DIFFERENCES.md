@@ -111,6 +111,8 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 | Frightened with the way blocked | Not traced | Cowers where they are after a second and a half | [reactions.md](scripting/reactions.md#what-they-do) |
 | Coming up to the player to talk | Not traced for one who is held up | After 3 s with no way on, the talk begins from where they stand | [dialogue.md](formats/dialogue.md) |
 | A door blocked by the one who opened it | They step back, let it be for 5 to 20 s and try again | It opens through them | [movement.md](scripting/movement.md#moving-brushes) |
+| Pushing vases and crates (`func_pushable`) | Not traced: the player's physics shadow pushes them | They slide without tipping, at the same speed whatever the player's own | [physics.md](scripting/physics.md#func_pushable) |
+| The bar across the temple's doors | Damped so that nothing moves it; what the hand makes of that was not traced | Lifted off with Strength 3, and it falls when let go | [physics.md](scripting/physics.md#func_pushable) |
 | Light things in the way | Not traced | People push them aside as they walk | [physics.md](scripting/physics.md#characters) |
 
 ## Maps and saves

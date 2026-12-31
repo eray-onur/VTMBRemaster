@@ -807,6 +807,45 @@ bool known_item(const sim::Character& c, const char* name) {
     return true;
 }
 
+// A container's HasItem and RemoveItem (CItemContainer is a
+// CBaseCombatCharacter, whose inventory is what it holds: the temple's
+// pedestals ask theirs for the idol, temple.py's InsertIdol).
+PyObject* container_HasItem(PyObject* self, PyObject* args) {
+    char* item = nullptr;
+    if (!PyArg_ParseTuple(args, cs("s:HasItem"), &item)) {
+        return nullptr;
+    }
+    const sim::Entity* e = live(self);
+    if (!e) {
+        return nullptr;
+    }
+    const std::vector<std::string>* held = e->contents();
+    return PyInt_FromLong(held && std::any_of(held->begin(), held->end(),
+                                              [&](const std::string& i) { return formats::iequals(i, item); }));
+}
+
+PyObject* container_RemoveItem(PyObject* self, PyObject* args) {
+    if (answering()) {
+        return nullptr;
+    }
+    char* item = nullptr;
+    if (!PyArg_ParseTuple(args, cs("s:RemoveItem"), &item)) {
+        return nullptr;
+    }
+    sim::Entity* e = live(self);
+    if (!e) {
+        return nullptr;
+    }
+    e->remove_item(*g_host->world, item);
+    return none();
+}
+
+PyMethodDef container_methods[] = {
+    {cs("HasItem"), container_HasItem, METH_VARARGS, nullptr},
+    {cs("RemoveItem"), container_RemoveItem, METH_VARARGS, nullptr},
+    {nullptr, nullptr, 0, nullptr},
+};
+
 PyObject* character_HasItem(PyObject* self, PyObject* args) {
     char* item = nullptr;
     if (!PyArg_ParseTuple(args, cs("s:HasItem"), &item)) {
@@ -1162,6 +1201,13 @@ PyObject* entity_getattr(PyObject* self, char* name) {
         }
         if (const auto v = c->field(name)) {
             return PyInt_FromLong(*v);
+        }
+    }
+    if (e->contents()) {
+        for (PyMethodDef* m = container_methods; m->ml_name; ++m) {
+            if (std::strcmp(name, m->ml_name) == 0) {
+                return PyCFunction_New(m, self);
+            }
         }
     }
     if (std::strcmp(name, "skin") == 0 && e->skin() >= 0) {

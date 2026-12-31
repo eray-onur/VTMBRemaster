@@ -85,17 +85,24 @@ protected:
     }
 };
 
-// filter_activator_mass (ch_temple_2's mass_filter, "filtermass" 25): the
-// activator's mass above it, as Source's filter_activator_mass_greater.
-// Only physics objects have a mass to weigh, and OpenBL's have none yet,
-// so nothing passes (the player is not weighed: the trigger is for things
-// set on it).
+// filter_activator_mass (CFilterMass, vampire.dll 0x10107f80; ch_temple_2's
+// mass_filter, "filtermass" 25): the mass of the activator's physics object
+// above "filtermass"; one with none does not pass. A character's is its
+// shadow's: 85 kg, Source's player's, not read in Bloodlines.
 class FilterMass final : public Filter {
 public:
     using Filter::Filter;
 
 protected:
-    bool test(World&, EntityId) override { return false; }
+    bool test(World& world, EntityId activator) override {
+        constexpr float kCharacterMass = 85.0f;
+        const float least = number("filtermass");
+        if (const PhysicsProps::Body* b = world.physics().body(activator)) {
+            return b->mass > least;
+        }
+        const Player* player = world.player();
+        return ((player && player->id() == activator) || world.character(activator)) && kCharacterMass > least;
+    }
 };
 
 // filter_multi: Filter01..Filter05, all of them passing (filtertype 0) or

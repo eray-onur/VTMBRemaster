@@ -424,6 +424,21 @@ void PhysicsProps::add(World& world, EntityId id, const PhysicsShape& shape, boo
         // CPhysBox's Spawn (0x1004e260): spawnflag 16 debris.
         b.frozen = held;
         b.debris = (flags & 16) != 0;
+    } else if (e->classname() == "func_pushable") {
+        // CPushable's CreateVPhysics (0x1010f3d0): SetMass and SetDamping
+        // with its own keys (their defaults, 0x1010f130).
+        const auto key = [&](const char* name, float fallback) {
+            return e->value(name).empty() ? fallback : e->number(name);
+        };
+        const float was = b.mass;
+        b.mass = std::clamp(key("mass", 30.0f), 1.0f, 1000000.0f);
+        for (float& i : b.inv_inertia) {
+            i *= was / b.mass;
+        }
+        b.damping = key("speed_damp", 0.1f);
+        b.rot_damping = key("rotate_damp", 0.1f);
+        b.family = id;
+        b.frozen = held;
     } else {
         b.frozen = held; // Made by phys_convert: as it says (World::convert_to_physics).
     }
@@ -1036,7 +1051,7 @@ std::optional<formats::Vec3> PhysicsProps::free_point(const World& world, Entity
     // body's own inside is clear of what it touches.
     for (const float f : {0.0f, 0.03f, 0.1f, 0.25f, 0.5f}) {
         const Vec3 at = vadd(p, scale(sub(b.x, p), f));
-        if (!world.trace(at, at, {0, 0, 0}, {0, 0, 0}, mask_of(b), id).start_solid) {
+        if (!world.trace(at, at, {0, 0, 0}, {0, 0, 0}, mask_of(b), id, b.family).start_solid) {
             return at;
         }
     }
@@ -1415,6 +1430,12 @@ bool PhysicsProps::grab(World& world, EntityId id, const formats::Vec3& at) {
     c.throw_level = act_level(world, "Physics_Throw_Criminal_Value", pounds);
     carry_ = c;
     b.hurled = {};
+    if (b.damping * static_cast<float>(kTick) / kSubsteps >= 1.0f) {
+        // OpenBL's: a thing damped so that nothing moves it (the bar across
+        // ch_temple_2's doors) is free once the hand has taken it, or it
+        // could not be lifted away, and would hang in the air let go.
+        b.damping = 0;
+    }
     wake(id);
     world.touch();
     return true;
@@ -1541,7 +1562,11 @@ void PhysicsProps::ignore_collisions(EntityId id, EntityId who, double until) {
 
 EntityId PhysicsProps::ignored_by(EntityId id) const {
     const auto it = ignores_.find(id);
-    return it != ignores_.end() && now_ < it->second.until ? it->second.who : kNoEntity;
+    if (it != ignores_.end() && now_ < it->second.until) {
+        return it->second.who;
+    }
+    const auto b = bodies_.find(id);
+    return b != bodies_.end() ? b->second.family : kNoEntity;
 }
 
 void PhysicsProps::pull_links(World& world, float h) {
@@ -2166,6 +2191,9 @@ void PhysicsProps::advance(World& world, double seconds) {
             for (const EntityId id : active) {
                 Body& b = bodies_.at(id);
                 b.v[2] -= kGravity * h;
+                if (b.damping * h >= 1.0f) {
+                    b.v = {}; // (Damped away at once: ch_temple_2's bar, 20,000, hangs where it is.)
+                }
                 b.x = vadd(b.x, scale(b.v, h));
                 b.q = turned(b.q, scale(b.w, h));
             }

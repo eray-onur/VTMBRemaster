@@ -464,6 +464,17 @@ public:
         return true;
     }
     const std::vector<std::string>* contents() const override { return &items_; }
+    void remove_item(World& world, std::string_view item) override {
+        const auto it = std::find_if(items_.begin(), items_.end(), [&](const std::string& i) { return iequals(i, item); });
+        if (it == items_.end()) {
+            return;
+        }
+        if (const auto at = it - items_.begin(); at < static_cast<std::ptrdiff_t>(cash_.size())) {
+            cash_.erase(cash_.begin() + at);
+        }
+        items_.erase(it);
+        world.touch();
+    }
     bool take_item(World& world, std::size_t index, EntityId taker) override {
         Player* player = world.player();
         Character* c = player ? player->character() : nullptr;
@@ -755,7 +766,11 @@ public:
 // other does nothing. Going in it plays its soundgroup's switch "on", coming
 // out its "off", unless spawnflag 8192; the "sounds" key is not read (only
 // worldspawn's is, 0x1023b6b5). Spawnflag 2048 starts it locked: then it
-// fires OnUseLocked. Lock and Unlock. *OpenBL's:* it does not move, so it is
+// fires OnUseLocked. Lock and Unlock. Spawnflag 1024 makes it usable (Spawn,
+// 0x100c8d60, ObjectCaps, 0x100c9670; the door_block brushes are not), 256 a
+// thing to step on (ButtonTouch, 0x100c9430: the Chinese temple's traps):
+// touched by the player while out it is pressed; locked, nothing at all
+// happens. *OpenBL's:* it does not move, so it is
 // never between in and out; a toggle button turned out early does not come
 // out again when its wait runs out.
 class FuncButton final : public Entity {
@@ -763,7 +778,12 @@ public:
     FuncButton(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
         locked_ = (spawnflags() & 2048) != 0;
     }
-    bool can_use() const override { return true; }
+    bool can_use() const override { return (spawnflags() & 1024) != 0; }
+    void player_touch(World& world, EntityId by, const formats::Vec3&) override {
+        if ((spawnflags() & 256) != 0 && !in_ && !locked_ && !hidden()) {
+            use(world, by);
+        }
+    }
     // "use_filter_name" (5 buttons: the theatre's camera mounts, the
     // Malkavian mansion's bookshelf): one the activator does not pass is as
     // good as locked for them (its locked sound and icon).

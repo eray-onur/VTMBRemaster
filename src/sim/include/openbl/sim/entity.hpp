@@ -233,6 +233,8 @@ public:
     virtual const std::vector<std::string>* contents() const { return nullptr; }
     virtual bool take_item(World&, std::size_t, EntityId) { return false; }
     virtual bool give_item(World&, std::string_view, EntityId) { return false; }
+    // One of that item gone from it (scripts' RemoveItem), no output fired.
+    virtual void remove_item(World&, std::string_view) {}
     virtual void close_container(World&, EntityId) {}
     // NPCs (and payphones) with a dialogue file ("dialogname"): using them
     // starts talking, which the game layer runs; not while a WillTalk 0 has

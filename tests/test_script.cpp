@@ -551,6 +551,16 @@ TEST_CASE("Python host: the player's character") {
     CHECK(host.exec("pc.RemoveItem('item_k_key')"));
     CHECK(host.exec("pc.RemoveItem('item_k_key')"));
     CHECK(host.eval("pc.HasItem('item_k_key')") == "0");
+    // A container holds items as a character does (CItemContainer is a
+    // CBaseCombatCharacter): the temple's pedestals are asked for the idol.
+    world.create({{"classname", "item_container_one_item_filtered"}, {"targetname", "pedestal"}, {"equip0", "item_k_key"}});
+    REQUIRE(host.exec("box = FindEntityByName('pedestal')"));
+    CHECK(host.eval("box.HasItem('item_k_key')") == "1");
+    CHECK(host.eval("box.HasItem('item_w_fists')") == "0");
+    CHECK(host.exec("box.RemoveItem('item_w_fists')"));
+    CHECK(host.eval("box.HasItem('item_k_key')") == "1");
+    CHECK(host.exec("box.RemoveItem('item_k_key')"));
+    CHECK(host.eval("box.HasItem('item_k_key')") == "0");
     out.clear();
     CHECK_FALSE(host.exec("pc.GiveItem('item_k_nothing')"));
     CHECK(out.find("invalid item name") != std::string::npos);

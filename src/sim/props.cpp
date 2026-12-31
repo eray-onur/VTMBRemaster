@@ -1266,6 +1266,21 @@ public:
     }
 };
 
+// func_pushable (CPushable, over CBreakable; vampire.dll 0x1010f130 to
+// 0x1010f470): a brush that moves as a physics object, with its own "mass"
+// (30), "speed_damp" and "rotate_damp" (0.1), which PhysicsProps::add
+// reads; the vases of ch_temple_2, each a prop parented to one. It hurts
+// nothing it strikes and is hurt by nothing (vt+0x124, +0x128). Only
+// spawnflag 128 makes it a breakable as well (no map has one).
+// docs/scripting/physics.md#func_pushable
+class Pushable final : public Entity {
+public:
+    using Entity::Entity;
+
+    bool can_use() const override { return true; }
+    bool use(World& world, EntityId activator) override { return grab_with_hand(world, id(), activator); }
+};
+
 // phys_convert (CPhysConvert, datadesc 0x1053d364): ConvertTarget makes the
 // entities "target" names physics objects where they stand (InputConvertTarget,
 // 0x100502b0; World::convert_to_physics), debris if "makedebris", and fires
@@ -1823,6 +1838,10 @@ private:
         broken_ = true;
         touchable_ = false;
         break_at_ = -1;
+        // Not solid from here on (AddSolidFlags(4), 0x1010ec25), though gone
+        // only 0.1 s later: ch_temple_2's spikes shoot out through their
+        // panel in the frame it breaks.
+        world.set_brush_solid(id(), false);
         throw_pieces(world);
         fire_output(world, "OnBreak", breaker);
         if (const std::string_view params = value("explosion_params"); !params.empty()) {
@@ -2315,6 +2334,7 @@ void add_prop_classes(EntityClasses& classes) {
     classes["prop_physics_contested"] = make<PhysicsProp>();
     classes["env_physexplosion"] = make<PhysExplosion>();
     classes["func_physbox"] = make<PhysBox>();
+    classes["func_pushable"] = make<Pushable>();
     classes["func_breakable"] = make<FuncBreakable>();
     classes["phys_convert"] = make<PhysConvert>();
     classes["point_explosion"] = make<PointExplosion>();

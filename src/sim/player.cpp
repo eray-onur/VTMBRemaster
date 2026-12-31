@@ -1317,11 +1317,25 @@ void Player::push_props(World& world, const UserCommand& cmd) {
             }
         }
     }
-    if (t.fraction >= 1.0f || t.entity < 0 || !physics.has(static_cast<EntityId>(t.entity))) {
+    if (t.fraction >= 1.0f || t.entity < 0) {
+        return;
+    }
+    if (const EntityId whole = world.family(static_cast<EntityId>(t.entity)); whole != static_cast<EntityId>(t.entity)) {
+        if (const PhysicsProps::Body* f = physics.body(whole); f && f->family == whole) {
+            t.entity = static_cast<int>(whole); // The vase on a func_pushable.
+        }
+    }
+    if (!physics.has(static_cast<EntityId>(t.entity))) {
         return;
     }
     const PhysicsProps::Body& b = *physics.body(static_cast<EntityId>(t.entity));
-    const float want = std::max(settings.walk_speed, std::sqrt(velocity_[0] * velocity_[0] + velocity_[1] * velocity_[1]));
+    // A func_pushable goes at a steady speed, through its middle: theirs, as
+    // they run into it again and again, would hang on the frame rate.
+    constexpr float kPushableSpeed = 90.0f;
+    const bool pushable = b.family != kNoEntity;
+    low = low || pushable;
+    const float want = pushable ? kPushableSpeed
+                                : std::max(settings.walk_speed, std::sqrt(velocity_[0] * velocity_[0] + velocity_[1] * velocity_[1]));
     const float have = b.v[0] * dir[0] + b.v[1] * dir[1];
     const float change = (want - have) * std::min(1.0f, kPushMass / b.mass);
     if (change <= 0) {

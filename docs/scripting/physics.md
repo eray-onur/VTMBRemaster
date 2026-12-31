@@ -206,6 +206,19 @@ In `hw_ash_sewer_1` the wall's 22 pieces lie in each other, hidden; the relay sh
 
 `la_bradbury_2`'s doors that blow open: a relay kills the whole door's brush, shows its ten physbox pieces and, 0.1 s on, sets off an `env_physexplosion` aimed at them; nine of the ten fly (the tenth's line from the blast meets another piece first).
 
+## func_pushable
+
+Ten in the maps: `ch_temple_2`'s six vases and the bar across its double doors, a crate in `sm_oceanhouse_2`, two in `sm_warehouse_1`. A brush the player pushes along: `CPushable`, over `CBreakable` (`vampire.dll`, constructor `0x1010f130`). Code: `sim::Pushable` (`src/sim/props.cpp`), its body made as a `func_physbox`'s. Test: "ch_temple_2's vases" in `tests/test_physics.cpp`.
+
+- **Its mass and damping** are its own keys, set on the body as it is made (`0x1010f3d0`): `mass` (30 when not given), `speed_damp` and `rotate_damp` (0.1 each). A vase weighs 60 kg and has 10 and 10.
+- **What is parented to it is part of it.** The vases are `prop_dynamic`s, each on a block of 24 units that is the pushable. The block passes through its own vase, and running into the vase pushes the block.
+- **Damage** does nothing to it (`0x1010f440`), unless spawnflag 128 makes it breakable, which no map does. It neither hurts what it strikes nor is hurt (`+0x124`, `+0x128`).
+- **The physics hand** takes it, if the player's Strength can lift it ([above](#the-physics-hand)): the vases (60 kg) and the bar (100 kg) take Strength 3.
+- **Pushing it** (*OpenBL's:* the original's player pushes by their physics shadow, not read): it goes through its middle, so that it slides and does not tip, at a steady 90 units a second, whatever the player's speed and the frame rate. The damping and the floor bring that down to some 75.
+- **The bar** has a `speed_damp` of 20,000: nothing moves it, its own weight neither. *OpenBL's:* once the hand has taken it that damping is gone, so it can be lifted off the doors, and falls when let go (the original's hand sets only a body's turning damping, `0x10148829`; what its physics makes of 20,000 was not read). Off its place, it leaves the two triggers there (`Bar_Filter`), which unlock the doors.
+
+**`ch_temple_2`'s plates:** a vase, or the player, on a plate weighs more than its filter's 25 kg ([triggers.md](triggers.md#the-weight-plates)); it sinks, and with both down the Buddha slides back from the stairs.
+
 ## phys_convert
 
 54 in the maps, most aimed at doors (32 `func_door_rotating`, 27 `func_brush`, 7 `prop_dynamic`): Bradbury's doors torn off, `hw_chinese_1`'s. `ConvertTarget` (`CPhysConvert`, `0x100502b0`) fires `OnConvert` and makes each entity `target` names a physics object where it stands, awake: the original swaps it for a `simple_physics_brush` (a brush model) or `simple_physics_prop` of the same model, name and pose (`0x1004ff40`), off its parent, debris if `makedebris`, and removes it. *OpenBL's:* the entity itself becomes the physics object (`World::convert_to_physics`): its body is a brush model's from the collision lump or a model's `.phy`, its class's own behaviour stops (only the inputs every entity has reach it: a door no longer opens), its parent no longer carries it, and damage pushes it. It keeps its classname. Saves keep what was converted and where it lies. Not built: `swapmodel` (no map sets it), `make_physhand_target` (an `AddFlag2(2)`).
@@ -326,6 +339,8 @@ Test: "the pieces of a camera broken overhead do not hold the player".
 - **The line:** towards the middle of the entity `directionentityname` names (as long as to that entity's origin), else towards `target_position` (as far as it). Spawnflag 2 makes it far longer (56,756 units).
 - **The push:** where the line meets the object, against the surface it meets. Its size is `magnitude`, less by how far along the line it met it unless spawnflag 1 or 2, times the object's mass with spawnflag 4 (so a speed whatever the mass).
 - **Spawnflag 8** (with a direction entity): no line; that entity is pushed at its middle, back along the direction, as the code has it.
+
+`ch_temple_2`'s spikes are pushed so: from inside them, so back along the direction is out into the corridor, at 5,000 units a second. Their panel breaks in the same frame, after the push. It is no longer solid from then on (`CBreakable::Die`, `0x1010ec25`), though it is only gone 0.1 s later. Until 2027-01-01 OpenBL's was solid for that 0.1 s, and the spikes bounced off it. They cause impact damage: at that speed the table's most, five times a character's health.
 
 In `sm_junkyard_1` the killers' scripted sequences knock three cars this way (spawnflag 5: no falloff, a speed of `magnitude`). The first flies into `car_hit_crates`, a trigger physics objects touch ([Triggers](#triggers-touched-by-props)), which blows the crates apart.
 

@@ -112,6 +112,10 @@ public:
         // Its material's (surfaceproperties.txt): friction and elasticity.
         float friction = 0.8f, elasticity = 0.25f;
         float damping = 0, rot_damping = 0; // The .phy's.
+        // A func_pushable: what is parented to it (a vase) is part of it, so
+        // it passes through its own family (this id's), and it is pushed
+        // through its middle.
+        EntityId family = 0xffffffffu;
         std::vector<Vec3> points; // Relative to the mass centre, along the model's axes.
         std::vector<bool> buried; // Points that began inside something: not pushed out until they leave it.
         std::vector<Vec3> outside; // Where each point was last outside everything, in the world.

@@ -4120,12 +4120,12 @@ std::size_t World::load_prop_collision(const vfs::GameFileSystem& files) {
             }
         }
     }
-    // func_physbox: brush entities with bodies, from the map's own
-    // collision for their brush models.
+    // func_physbox and func_pushable: brush entities with bodies, from the
+    // map's own collision for their brush models.
     for (EntityId id = 0; id < entities_.size(); ++id) {
         const Entity& e = *entities_[id];
         const std::string_view model = e.value("model");
-        if (e.classname() != "func_physbox" || model.size() < 2 || model[0] != '*') {
+        if ((e.classname() != "func_physbox" && e.classname() != "func_pushable") || model.size() < 2 || model[0] != '*') {
             continue;
         }
         const auto index = static_cast<std::size_t>(std::strtoul(std::string(model.substr(1)).c_str(), nullptr, 10));
