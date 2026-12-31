@@ -3330,6 +3330,7 @@ public:
         // player's use entity). A stealth kill under way is neither feeding
         // nor an attack on someone.
         simulation_->perception().talking_breaks_cover = !options_ || options_->alternative_balancing;
+        simulation_->reactions().animals_tell_nobody = !options_ || options_->alternative_balancing;
         if (command_down(input, "+use") || at_computer_) {
             simulation_->perception().note_player_action(sim::kObfuscateUsing);
         }

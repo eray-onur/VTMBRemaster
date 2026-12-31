@@ -159,6 +159,11 @@ bool innocent(World& world, EntityId npc) {
         return false;
     }
     const formats::CharTemplate t = template_of(world, npc);
+    // OpenBL's: before AlwaysInnocent, which the Unofficial Patch gives
+    // NPCGeneric, the template of some mods' rats.
+    if (world.reactions().animals_tell_nobody && animal(*e)) {
+        return false;
+    }
     if (template_flag(t, "AlwaysInnocent")) {
         return true;
     }
@@ -223,6 +228,10 @@ bool visage_frightens(World& world, EntityId npc) {
         return false;
     }
     if (const auto* n = dynamic_cast<const Npc*>(e); n && n->oblivious()) {
+        return false;
+    }
+    // OpenBL's: an animal has nobody to tell.
+    if (world.reactions().animals_tell_nobody && animal(*e)) {
         return false;
     }
     const int flee = reaction_level(*e, "pl_supernatural_flee"), attack = reaction_level(*e, "pl_supernatural_attack");
@@ -350,9 +359,14 @@ void Reactions::react(World& world, EntityId npc, Witness& w, bool supernatural,
         return;
     }
     w.where = where;
+    const Entity* e = world.entity(npc);
+    const bool tells = !animals_tell_nobody || !e || !animal(*e);
     if (supernatural) {
         w.supernatural_level = std::max(w.supernatural_level, level);
         w.supernatural_at = now;
+        if (!tells) {
+            return;
+        }
         if (face) {
             add_scared(npc, now);
         }
@@ -363,7 +377,9 @@ void Reactions::react(World& world, EntityId npc, Witness& w, bool supernatural,
         w.criminal_level = std::max(w.criminal_level, level);
         w.criminal_at = now;
         // CriminalActWitnessed (0x1017f2a0): the cops hear of it.
-        world.cops().witnessed(world, level, npc, where);
+        if (tells) {
+            world.cops().witnessed(world, level, npc, where);
+        }
     }
 }
 

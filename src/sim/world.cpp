@@ -4751,6 +4751,22 @@ bool animal_npc_class(std::string_view classname) {
     return scurrying_class(classname) || dog_class(classname) || formats::iequals(classname, "npc_VAnimal");
 }
 
+bool animal(const Entity& e) {
+    if (animal_npc_class(e.classname())) {
+        return true;
+    }
+    if (!npc_character_class(e.classname())) {
+        return false;
+    }
+    std::string model(e.value("model"));
+    std::transform(model.begin(), model.end(), model.begin(), [](char c) {
+        return c == '\\' ? '/' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    });
+    static constexpr std::string_view kModels[] = {"/monster/rat/", "/monster/cat/", "/monster/dog/"};
+    return std::any_of(std::begin(kModels), std::end(kModels),
+                       [&](std::string_view m) { return model.find(m) != std::string::npos; });
+}
+
 bool dog(const Entity& e) {
     static constexpr std::string_view kDog = "dog";
     const std::string_view model = e.value("model");

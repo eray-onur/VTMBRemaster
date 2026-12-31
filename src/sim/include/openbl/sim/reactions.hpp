@@ -121,6 +121,12 @@ public:
     int scared_count = 3;        // scarednpc_count
     double scared_seconds = 180; // scarednpc_time
     void add_scared(EntityId npc, double now);
+    // OpenBL's (Alternative Balancing; the owner's wish): an animal (sim::animal)
+    // that witnesses the player's acts flees or attacks as its keys say, but
+    // tells nobody, neither the cops nor a Masquerade violation, and none is an
+    // innocent, whatever its template. Off, as in the original: the rats' and
+    // the dogs' classes report as people do, and AlwaysInnocent is asked first.
+    bool animals_tell_nobody = true;
     const std::vector<Scared>& scared() const { return scared_; }
     // The nearest NPC within 512 units whom the player's face would frighten,
     // looked for every third of a second (0x10181be0, m_idxNosferatuRadarNPC),

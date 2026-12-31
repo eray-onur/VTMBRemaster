@@ -561,6 +561,66 @@ TEST_CASE("Reactions integration: pedestrians flee crimes and the supernatural, 
     CHECK(rs[0].kind == sim::ReactionKind::Investigate);
 }
 
+TEST_CASE("Animals integration: a rat, a cat or a dog flees a crime and tells nobody, and none is an innocent") {
+    const sim::Entity rat(0, {{"classname", "npc_VRat"}}), cat(1, {{"classname", "npc_VDog"}}),
+        made(2, {{"classname", "npc_VPedestrian"}, {"model", "models/Character\\monster/rat/rat.mdl"}}),
+        man(3, {{"classname", "npc_VPedestrian"}, {"model", "models/character/npc/common/bum/bum.mdl"}}),
+        prop(4, {{"classname", "prop_dynamic"}, {"model", "models/character/monster/rat/rat.mdl"}});
+    CHECK(sim::animal(rat));
+    CHECK(sim::animal(cat));
+    CHECK(sim::animal(made)); // Prelude II's rat_spawner2 makes such ones.
+    CHECK_FALSE(sim::animal(man));
+    CHECK_FALSE(sim::animal(prop));
+
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Scene s(*dir);
+    sim::World& w = *s.w;
+    // The pedestrian made a rat; nobody else about takes anything in.
+    s.face(s.pedestrian);
+    w.reactions().set_busy([&](sim::EntityId id) { return id != s.pedestrian; });
+    CHECK(sim::innocent(w, s.pedestrian));
+    w.entity(s.pedestrian)->set_value("model", "models/character/monster/rat/rat.mdl");
+    const auto fled = [&] {
+        const auto rs = w.reactions().take();
+        return rs.size() == 1 && rs[0].npc == s.pedestrian && rs[0].kind == sim::ReactionKind::Flee;
+    };
+    sim::Character& me = *s.player->character();
+    const int before = me.current("Masquerade");
+    REQUIRE(w.reactions().animals_tell_nobody); // The default.
+    w.criminal_act(3, -1, "knife");
+    w.advance(0.2);
+    CHECK(fled());
+    CHECK(w.cops().due() < 0);
+    w.supernatural_act(2, -1, "Protean");
+    w.advance(0.2);
+    CHECK(fled());
+    CHECK(me.current("Masquerade") == before);
+    CHECK_FALSE(sim::visage_frightens(w, s.pedestrian));
+    CHECK_FALSE(sim::innocent(w, s.pedestrian));
+
+    // Without Alternative Balancing it reports as anybody does.
+    w.reactions().animals_tell_nobody = false;
+    w.criminal_act(3, -1, "knife");
+    w.advance(0.2);
+    CHECK(fled());
+    CHECK(w.cops().due() >= 0);
+    w.supernatural_act(2, -1, "Protean");
+    w.advance(0.2);
+    CHECK(fled());
+    CHECK(me.current("Masquerade") == before + 1);
+    CHECK(sim::innocent(w, s.pedestrian));
+
+    // Killed by the player's hand, it costs no Humanity.
+    w.reactions().animals_tell_nobody = true;
+    me.set("Humanity", 7);
+    REQUIRE(w.hurt_npc(s.pedestrian, 10000, 0, s.player->id()));
+    CHECK(me.current("Humanity") == 7);
+}
+
 TEST_CASE("Reactions integration: a pedestrian runs from the player and cowers") {
     auto game = test::game_dir();
     if (!game) {

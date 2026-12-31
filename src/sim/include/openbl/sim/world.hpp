@@ -113,6 +113,9 @@ bool dog_class(std::string_view classname);
 // Any of CNPC_VAnimal's: the rats, the dogs (and the cats, which are dogs by
 // class), npc_VAnimal itself.
 bool animal_npc_class(std::string_view classname);
+// One of those, or one that a map makes of a person's class with a rat's, a
+// cat's or a dog's model (Prelude II's rat_spawner2, npc_VPedestrian).
+bool animal(const Entity& e);
 bool dog(const Entity& e);
 // npc_VWerewolf (docs/scripting/werewolf.md): its hull is WEREWOLF_HULL, hull
 // 12, 80 by 80 by 110 (0x102d5400).

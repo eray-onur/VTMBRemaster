@@ -77,7 +77,7 @@ It runs there (`ACT_RUN`, within 12 units). Only `COND_LOST_ENEMY` interrupts th
 
 ## Not built
 
-- **The troika's state machine on rats.** A rat whose `pl_criminal_flee` a crime reaches flees as a person does (`game::NpcReactions`; `hw_hub_1`'s rats have 1). Its alert investigations of sounds are not built.
+- **The troika's state machine on rats.** A rat whose `pl_criminal_flee` a crime reaches flees as a person does (`game::NpcReactions`; one of `hw_hub_1`'s has 1), but tells nobody ([reactions.md](reactions.md#animals)). Its alert investigations of sounds are not built.
 - Whether a full stealth kill works on a rat. `IsValidStealthKillTarget` is always true for one (`0x103ad680`).
 
 <a id="dead"></a>
