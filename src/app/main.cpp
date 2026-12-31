@@ -17924,6 +17924,10 @@ int run(const Options& given, Display& kept, Run& state) {
         // A question over the menus, and what OK then does.
         std::unique_ptr<ui::ConfirmDialog> confirm_dialog;
         std::unique_ptr<ui::HotkeysWindow> hotkeys_window; // K (docs/UI.md#hotkeys).
+        // A mod's window (docs/MODS.md#windows): how long it has been up, for
+        // --menu-clicks, and whether the click that closed it is still held.
+        std::size_t mod_window_frames = 0;
+        bool mod_window_click = false;
         std::function<void()> on_confirm;
         bool quit_requested = false;
         bool changes_asked = false; // mods_reload: the mods' files read anew.
@@ -19527,7 +19531,8 @@ int run(const Options& given, Display& kept, Run& state) {
             // (The options that open one for a picture let the game run.)
             const bool items = inventory_open && !options.inventory && inventory && !inventory->shopping() &&
                                !inventory->looting();
-            return session && (sign_paused || console_paused || key_paused || items || (sheet_open && !options.sheet) ||
+            return session && (sign_paused || console_paused || key_paused || items || session->mod_interface().window_pauses() ||
+                               (sheet_open && !options.sheet) ||
                                (hotkeys_window && hotkeys_window->is_open()));
         };
         const auto paused = [&]() { return clock_held || window_pauses(); };
@@ -19927,6 +19932,8 @@ int run(const Options& given, Display& kept, Run& state) {
                     travel_map->close();
                 } else if (hotkeys_window && hotkeys_window->is_open()) {
                     hotkeys_window->close(); // unpause.
+                } else if (session && session->mod_interface().window_up()) {
+                    session->mod_interface().close_window();
                 } else if (sheet_open || inventory_open) {
                     sheet_open = false;
                     inventory_open = false;
@@ -19963,6 +19970,76 @@ int run(const Options& given, Display& kept, Run& state) {
                     last_save.reset();
                     window.set_title("VTMBRemastered - " + info.adapter);
                     menu_open = true;
+                }
+            }
+            // A window of a mod's own (docs/MODS.md#windows): up while nothing
+            // else is over the game, it takes the mouse and the keys.
+            if (session && scene && !session->mod_interface().elements().empty()) {
+                game::ModInterface& own = session->mod_interface();
+                if (player_dead()) {
+                    own.close_window();
+                }
+                own.allow_window(!menu_open && !creating && !sheet_open && !inventory_open && !session->dialogue() && !terminal &&
+                                 !player_dead() && !(travel_map && travel_map->is_open()) &&
+                                 !(hotkeys_window && hotkeys_window->is_open()) && !(console_dialog && console_dialog->is_open()) &&
+                                 !(sign_window && sign_window->is_open()) && !death_sign->is_open() &&
+                                 !session->world().camera_override());
+                const bool was_up = own.window_up(), left = input.down(platform::MouseButton::Left);
+                const bool picture = command_pressed(input, "snapshot");
+                own.window_key(input.pressed_names());
+                if (was_up && own.window_up()) {
+                    using Step = game::ModInterface::Step;
+                    static constexpr std::pair<std::string_view, Step> kSteps[] = {
+                        {"UPARROW", Step::Up},     {"DOWNARROW", Step::Down}, {"LEFTARROW", Step::Left}, {"RIGHTARROW", Step::Right},
+                        {"ENTER", Step::Press},    {"SPACE", Step::Press},    {"PGUP", Step::PageUp},    {"PGDN", Step::PageDown}};
+                    // (Scripted runs press keys, and type none.)
+                    for (const std::string& name : interactive ? input.typed_names() : input.pressed_names()) {
+                        if (formats::iequals(name, "TAB")) {
+                            own.step(input.down("SHIFT") ? Step::Previous : Step::Next);
+                        }
+                        for (const auto& [key, step] : kSteps) {
+                            if (formats::iequals(name, key)) {
+                                own.step(step);
+                            }
+                        }
+                    }
+                    const auto [ww, wh] = window.size();
+                    float mx = input.mouse_x() * static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));
+                    float my = input.mouse_y() * static_cast<float>(device->frame_height()) / static_cast<float>(std::max(wh, 1));
+                    float wheel = input.wheel();
+                    bool clicked = input.pressed(platform::MouseButton::Left);
+                    // The next of --menu-clicks, one in eight frames.
+                    if (!options.menu_clicks.empty()) {
+                        const std::size_t at = std::min<std::size_t>(mod_window_frames / 8, options.menu_clicks.size() - 1);
+                        const bool now = mod_window_frames % 8 == 4 && mod_window_frames / 8 < options.menu_clicks.size();
+                        const glm::vec3& c = options.menu_clicks[at];
+                        mx = c.x * static_cast<float>(device->frame_width()) / 1280.0f;
+                        my = c.y * static_cast<float>(device->frame_height()) / 720.0f;
+                        clicked = clicked || (now && c.z == 0.0f);
+                        wheel += now ? c.z : 0.0f;
+                        ++mod_window_frames;
+                    }
+                    own.point(mx, my, left || clicked, clicked, wheel);
+                }
+                // Told at once: no step of the game may come while it is up.
+                session->deliver_mod_windows();
+                const auto sounds = own.take_sounds();
+                if (sounds.press) {
+                    play_ui("interface/mm_click_on.wav");
+                } else if (sounds.over) {
+                    play_ui("interface/mm_cursor_over.wav");
+                }
+                // Nothing of it is for the game: the click that closed it
+                // neither, until the button is let go.
+                if (was_up || own.window_up()) {
+                    mod_window_click = left && !own.window_up();
+                    held_input = {};
+                    if (picture) {
+                        held_input.press(console_key("snapshot"));
+                    }
+                } else if (mod_window_click) {
+                    mod_window_click = left;
+                    held_input = {};
                 }
             }
             // The main menu: the mouse lights a button (a sound as it comes
@@ -21011,7 +21088,8 @@ int run(const Options& given, Display& kept, Run& state) {
             // held, so turning does not stop at the screen's edge). Flying,
             // the right button turns it.
             const bool travelling = (travel_map && travel_map->is_open()) || terminal;
-            const bool screen_up = menu_open || creating || sheet_open || inventory_open || travelling ||
+            const bool mod_window = session && session->mod_interface().window_up();
+            const bool screen_up = menu_open || creating || sheet_open || inventory_open || travelling || mod_window ||
                                    (hotkeys_window && hotkeys_window->is_open()) ||
                                    (console_dialog && console_dialog->is_open());
             const bool hide_pointer = interactive && !screen_up && (scene->walking() || input.down(platform::MouseButton::Right));
@@ -21075,7 +21153,7 @@ int run(const Options& given, Display& kept, Run& state) {
             game::Dialogue* talk = session ? session->dialogue() : nullptr;
             // A window or a conversation that takes the keys stops the player
             // where they are, whether or not it pauses the game.
-            const bool held = talk || window_pauses() || sheet_open || inventory_open || travelling ||
+            const bool held = talk || window_pauses() || sheet_open || inventory_open || travelling || mod_window ||
                               (sign_window && sign_window->is_open());
             const bool held_now = held && !was_held;
             was_held = held;
@@ -21482,10 +21560,11 @@ int run(const Options& given, Display& kept, Run& state) {
                     const Profile::Scope profile("walk");
                     scene->walk(nothing, camera, std::min(dt, 0.1f));
                 }
-            } else if (scene->walking() && inventory_open && inventory &&
-                       (inventory->shopping() || inventory->looting())) {
-                // Loot, or a shop with no conversation under it: the game goes
-                // on and the player is held (vsetmove).
+            } else if (scene->walking() && (mod_window || (inventory_open && inventory &&
+                                                          (inventory->shopping() || inventory->looting())))) {
+                // Loot, a shop with no conversation under it, or a window of
+                // a mod's that lets the game run: it goes on and the player is
+                // held (vsetmove).
                 static const platform::Input nothing;
                 const Profile::Scope profile("walk");
                 scene->walk(nothing, camera, std::min(dt, 0.1f));
@@ -22434,6 +22513,9 @@ int run(const Options& given, Display& kept, Run& state) {
                     inventory->set_picture(scene->panel_texture());
                     inventory->draw(*pc);
                     inventory->set_picture(nullptr);
+                } else if (session->mod_interface().window_pauses()) {
+                    // A mod's window: nothing of the HUD behind it, as behind
+                    // the inventory. Its messages wait.
                 } else if (cvar_hides_hud) {
                     // Nothing of the HUD; its messages pass unseen.
                     for (const sim::World::InfobarMessage& m : scene->take_infobars()) {
@@ -22584,6 +22666,12 @@ int run(const Options& given, Display& kept, Run& state) {
                 }
                 if (hotkeys_window) {
                     hotkeys_window->draw();
+                }
+                if (session->mod_interface().window_up()) {
+                    ui::draw_mod_elements(*ui_renderer, session->mod_interface()
+                                                            .window_frame(*interface_assets, ui_renderer->width(),
+                                                                          ui_renderer->height(), wall_clock)
+                                                            .draws);
                 }
                 dialogue_box->draw(box_opacity);
                 ui_later = true;

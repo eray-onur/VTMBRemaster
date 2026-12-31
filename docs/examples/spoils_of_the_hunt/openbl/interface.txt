@@ -45,4 +45,75 @@
 			"needed"	"5"
 		}
 	}
+
+	// A window: docs/MODS.md#windows. The key set in Options > Mods opens and
+	// closes it, and so does Escape; main.py fills it in on_opened.
+	"journal"
+	{
+		"window"		"1"
+		"key"			"{$journal}"
+		"width"			"46%"
+		"min_width"		"440"
+		"max_width"		"640"
+		"padding"		"22 18"
+		"gap"			"12"
+		"background"	"10 6 5 235"
+		"border"		"130 40 30 255"
+
+		"Row"
+		{
+			"width"		"fill"
+			"Picture"	{ "picture" "drop.png"  "height" "40" }
+			"Text"		{ "text" "The Hunt"  "font" "title"  "size" "30"  "colour" "225 205 185" }
+			"Space"		{ "width" "fill" }
+			"Text"		{ "text" "{all} dead"  "size" "16"  "colour" "200 60 45"  "if" "all" }
+		}
+		"Text"
+		{
+			"text"		"{left} more before blood is given back."
+			"size"		"15"
+			"colour"	"190 170 150"
+		}
+		"Scroll"						// As tall as what is in it, and as the screen allows.
+		{
+			"width"			"fill"
+			"height"		"300"
+			"padding"		"10 8"
+			"gap"			"7"
+			"background"	"0 0 0 110"
+
+			"Text"	{ "if" "!prey"  "text" "Nobody yet."  "size" "15"  "colour" "150 135 120" }
+			"Column"
+			{
+				"width"		"fill"
+				"gap"		"7"
+				"items"		"prey"			// Once for each entry of the list.
+				"Row"
+				{
+					"width"		"fill"
+					"Text"		{ "text" "{number}"  "font" "small"  "size" "14"  "colour" "140 60 45"  "min_width" "34" }
+					"Text"		{ "text" "{who}"  "width" "fill"  "size" "15" }
+					"Text"		{ "text" "{how}"  "size" "14"  "colour" "175 155 135" }
+				}
+			}
+		}
+		"Row"
+		{
+			"width"		"fill"
+			"Button"	{ "text" "Forget them"  "press" "forget"  "enabled" "prey" }
+			"Space"		{ "width" "fill" }
+			"Button"	{ "text" "Close"  "closes" "1" }
+		}
+
+		"Values"
+		{
+			"all"	"12"
+			"left"	"3"
+			"prey"
+			{
+				"1"	{ "number" "12"  "who" "A vampire, Tzimisce"  "how" "left to the sun" }
+				"2"	{ "number" "11"  "who" "A mortal"  "how" "shot" }
+			}
+		}
+	}
 }

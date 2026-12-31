@@ -75,6 +75,9 @@ public:
     // The step is over: everything that happened in it, then the calls whose
     // time has come. `now` is the time played.
     void deliver(sim::World& world, double now);
+    // What the player did in a mod's window, to that mod: at once, as the game
+    // may be paused while one is up.
+    void deliver_windows(double now);
     // Before the player leaves a map, and once they are in the next.
     void map_left(sim::World& world, double now);
     void map_entered(sim::World& world, const std::string& map, bool first);

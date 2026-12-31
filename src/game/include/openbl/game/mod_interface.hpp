@@ -9,6 +9,10 @@
 // is laid out, or in parts of the width. An element hangs on a corner, an edge
 // or the middle of the screen, or on another element. Those of one place stack
 // and keep clear of each other and of the game's HUD.
+//
+// An element may be a window: over the game, one at a time, with boxes that
+// are pressed (docs/MODS.md#windows). It is laid out by the same rules, and
+// takes the pointer and the keys here, so that it needs no renderer either.
 
 #include "openbl/game/interface_assets.hpp"
 #include "openbl/script/python_host.hpp"
@@ -21,6 +25,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace openbl::vfs {
@@ -51,6 +56,7 @@ struct InterfaceDraw {
     std::string name;               // The picture's, or the font's file.
     std::string text;
     float scale = 1; // The font's.
+    std::optional<InterfaceRect> clip; // Only what is in it shows.
 };
 
 class ModInterface {
@@ -64,8 +70,9 @@ public:
         float value = 0;
     };
     struct Box {
-        enum class Kind { Column, Row, Grid, Text, Picture, Bar, Dial, Space };
+        enum class Kind { Column, Row, Grid, Text, Picture, Bar, Dial, Space, Button, Tick, Slider, Scroll };
         Kind kind = Kind::Column;
+        Kind lay = Kind::Column; // How what is in it is laid out: Column, Row or Grid.
         std::size_t line = 0;
         Length width, height;
         float min_width = 0, max_width = 0, max_height = 0; // Units; 0: none. (max_height: a Picture's.)
@@ -94,7 +101,19 @@ public:
         std::string value = "0", of = "1";
         int direction = 0;    // A Bar's: 0 right, 1 left, 2 up, 3 down.
         bool smooth = true;
+        // What can be pressed, in windows.
+        std::string press;    // What the script is told.
+        std::string enabled;  // "if": what has to hold for it to work.
+        std::string hover, hover_frame; // A Button's while it is pointed at.
+        std::string mark;     // The colour of a Tick's mark, a Slider's and a Scroll's grip.
+        std::string from = "0", to = "100", step = "1"; // A Slider's.
+        bool closes = false;  // A Button's: the window with it.
         std::vector<Box> children;
+
+        bool holds() const { // Other boxes.
+            return kind == Kind::Column || kind == Kind::Row || kind == Kind::Grid || kind == Kind::Button || kind == Kind::Tick ||
+                   kind == Kind::Scroll;
+        }
     };
     enum class Place { TopLeft, TopRight, BottomLeft, BottomRight, Top, Bottom, Left, Right, Middle };
     enum class Beside { None, Below, Above, Left, Right };
@@ -113,6 +132,10 @@ public:
         float stays = 0;       // Seconds; 0: until it is hidden.
         std::string scale;     // Everything's in it, a number: "{$size}".
         Values values;         // Until the script says otherwise.
+        bool window = false;
+        std::string key;       // A window's, by the original's name of it: opens and closes it. "{$key}" too.
+        bool pauses = true;    // The game while a window is up; else it only holds the player.
+        std::string dim = "0 0 0 120"; // Over what is behind a window.
     };
 
     // Those of the mods mounted that are made for OpenBL.
@@ -138,10 +161,30 @@ public:
         std::size_t element = 0;
         std::string message;
     };
+    // What of a window can be pressed or dragged, in the order it is drawn.
+    struct Hit {
+        std::uint64_t path = 0; // Which box, the same from one frame to the next.
+        Box::Kind kind = Box::Kind::Button; // Or Tick, Slider, Scroll (its bar).
+        InterfaceRect at, seen;             // All of it; and what of it shows.
+        std::uint64_t scroll = 0;           // The Scroll it is in; 0: none.
+        std::string press, value;
+        std::string own, list;  // The value it changes itself; the list whose entry `index` has it.
+        std::size_t index = 0;
+        float from = 0, to = 0, step = 0; // A Slider's.
+        float grip = 0;                   // How long what is dragged is, in pixels.
+        bool closes = false;
+    };
+    struct Scroller {
+        std::uint64_t path = 0;
+        InterfaceRect at;
+        float offset = 0, most = 0, unit = 1; // Units down from its top, now and at most; pixels a unit.
+    };
     struct Frame {
         std::vector<InterfaceDraw> draws;
         std::vector<Placed> placed;
         std::vector<Complaint> complaints;
+        std::vector<Hit> hits;
+        std::vector<Scroller> scrollers;
     };
     // Laid out for a screen of this size at `now` (seconds, for the fades).
     // `taken`: what the game's HUD shows there now. The same as the last while
@@ -149,6 +192,39 @@ public:
     const Frame& frame(InterfaceAssets& assets, float width, float height, double now, std::span<const InterfaceRect> taken = {});
     // For the mod check: these alone, whole, with the values they begin with.
     Frame try_out(InterfaceAssets& assets, float width, float height, std::span<const std::size_t> elements) const;
+
+    // The windows. One that a script or its key has asked for is up while the
+    // program lets it (`allowed`: no menu, conversation or other window), and
+    // else waits.
+    void allow_window(bool allowed);
+    bool window_up() const { return window_ && allowed_; }
+    bool window_pauses() const { return window_up() && elements_[*window_].pauses; }
+    void close_window();
+    // The keys gone down, by the original's names: the one of a window opens
+    // it, or closes it if it is up. False: they are nobody's.
+    bool window_key(std::span<const std::string> names);
+    enum class Step { Next, Previous, Up, Down, Left, Right, Press, PageUp, PageDown };
+    void step(Step step); // The keyboard's: from one box to the next, and pressed.
+    void point(float x, float y, bool down, bool pressed, float wheel); // In pixels of the last window_frame.
+    // The window as window_up() has it; `now` goes on while the game is paused.
+    const Frame& window_frame(InterfaceAssets& assets, float width, float height, double now);
+    // What a mod's script is to be told, in order.
+    struct Told {
+        enum class Kind { Opened, Closed, Pressed };
+        Kind kind = Kind::Opened;
+        std::string mod, window, button, value;
+    };
+    std::vector<Told> take_told() { return std::exchange(told_, {}); }
+    // Sounds for the program to play: another box is pointed at; one was pressed.
+    struct Sounds {
+        bool over = false, press = false;
+    };
+    Sounds take_sounds() { return std::exchange(sounds_, {}); }
+
+    // The boxes the pointer and the keyboard are on; 0: none.
+    struct Live {
+        std::uint64_t hover = 0, held = 0, focus = 0;
+    };
 
 private:
     struct State {
@@ -167,6 +243,28 @@ private:
     Frame last_;
     std::vector<InterfaceRect> last_taken_;
     bool changed_ = true; // Since `last_` was laid out; or something in it still moves.
+
+    std::optional<std::size_t> window_; // Asked for.
+    bool allowed_ = false, opened_ = false; // `opened_`: its script was told.
+    std::optional<double> window_since_;
+    double window_clock_ = -1;
+    float pointer_x_ = -1, pointer_y_ = -1;
+    Live live_;
+    std::uint64_t dragging_ = 0;
+    std::map<std::uint64_t, float> scrolls_; // Units.
+    std::vector<Told> told_;
+    Sounds sounds_;
+    Frame last_window_;
+    float window_width_ = 0, window_height_ = 0;
+    bool window_changed_ = true;
+
+    void open_window(std::size_t element);
+    void activate(const Hit& hit, float x);
+    void drag(const Hit& hit, float x);
+    void change(const Hit& hit, const std::string& value);
+    void scroll_to(const Scroller& scroller, float offset);
+    Frame lay_out_window(InterfaceAssets& assets, float width, float height, std::size_t element, State& state, const Live& live,
+                         const std::map<std::uint64_t, float>& scrolls, float dt, bool& moves) const;
 
     Frame lay_out(InterfaceAssets& assets, float width, float height, std::vector<State>& states, float dt,
                   std::span<const InterfaceRect> taken, bool& moves) const;

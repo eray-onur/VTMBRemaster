@@ -61,6 +61,12 @@ std::string ModSetting::valid(std::string_view text) const {
             }
         }
         return standard;
+    case Kind::Key: {
+        const bool good = !text.empty() && text.size() <= 24 && std::none_of(text.begin(), text.end(), [](char c) {
+            return static_cast<unsigned char>(c) <= ' ' || c == '"';
+        });
+        return good ? std::string(text) : standard;
+    }
     }
     return standard;
 }
@@ -74,6 +80,11 @@ std::string ModSetting::shown(std::string_view value) const {
             return o.name;
         }
     }
+    if (kind == Kind::Key) {
+        std::string out(value);
+        std::transform(out.begin(), out.end(), out.begin(), [](char c) { return c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c; });
+        return out;
+    }
     return std::string(value);
 }
 
@@ -83,6 +94,9 @@ std::string ModSetting::next(std::string_view value, int steps) const {
     }
     if (kind == Kind::Number) {
         return valid(text_of(number_in(value).value_or(min) + steps * step));
+    }
+    if (kind == Kind::Key) {
+        return std::string(value);
     }
     const auto count = static_cast<int>(options.size());
     const auto at = static_cast<int>(
@@ -162,8 +176,17 @@ ModSettings::ModSettings(const GameFileSystem& files, std::vector<ModFileProblem
                     wrong(n.line, n.key + ": a choice needs \"options\"");
                     continue;
                 }
+            } else if (type == "key") {
+                s.kind = ModSetting::Kind::Key;
+                if (s.valid(standard).empty()) {
+                    wrong(n.line, n.key + ": a key needs a \"default\": \"j\", \"F6\"");
+                    continue;
+                }
+                s.standard = s.valid(standard);
+                group.settings.push_back(std::move(s));
+                continue;
             } else {
-                wrong(n.line, n.key + ": \"type\" is \"" + type + "\", not switch, number or choice");
+                wrong(n.line, n.key + ": \"type\" is \"" + type + "\", not switch, number, choice or key");
                 continue;
             }
             s.standard = s.kind == ModSetting::Kind::Choice   ? s.options.front().value

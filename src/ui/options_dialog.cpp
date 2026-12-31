@@ -326,6 +326,10 @@ void OptionsDialog::click_mods(float x, float y) {
     if (row.setting->kind != vfs::ModSetting::Kind::Switch && !on_value) {
         return;
     }
+    if (row.setting->kind == vfs::ModSetting::Kind::Key) {
+        mod_capture_ = at;
+        return;
+    }
     mods_.set(row.group->mod, row.setting->key,
               row.setting->next(mods_.value(row.group->mod, row.setting->key).value_or(""), x < from + width / 2 ? -1 : 1));
 }
@@ -364,6 +368,14 @@ void OptionsDialog::scroll(int rows) {
 }
 
 void OptionsDialog::key(std::string_view name) {
+    if (const auto at = std::exchange(mod_capture_, std::nullopt)) {
+        // (The left button is what windows are pressed with.)
+        const auto rows = mod_rows();
+        if (*at < rows.size() && rows[*at].setting && !name.empty() && name != "ESCAPE" && name != "MOUSE1") {
+            mods_.set(rows[*at].group->mod, rows[*at].setting->key, name);
+        }
+        return;
+    }
     if (!capturing_ || name.empty()) {
         return;
     }
@@ -623,6 +635,13 @@ void OptionsDialog::draw_mods() {
             const UiRect b = px(0, 0, 14, 14);
             const UiRect cb{v.x + std::floor((v.w - b.h) / 2), r.y + std::floor((r.h - b.h) / 2), b.h, b.h};
             draw_check(cb, value == "1", false);
+            continue;
+        }
+        if (s.kind == vfs::ModSetting::Kind::Key) {
+            const bool asked = mod_capture_ == mod_first_ + i;
+            box(ui_, v, asked ? kSelected : kFrame);
+            const std::string key = cut(*font, asked ? text("OpenBL_PressKey", "Press a key") : shown, v.w - px(0, 0, 8, 0).w);
+            ui_.text(*font, std::floor(v.x + (v.w - ui_.text_width(*font, key)) / 2), r.y + base, key, kBright);
             continue;
         }
         const float arrow_w = px(0, 0, kModArrowW, 0).w;

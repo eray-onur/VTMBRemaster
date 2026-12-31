@@ -26,6 +26,13 @@
 		"type"		"switch"
 		"default"	"1"
 	}
+	"journal"
+	{
+		"name"		"The hunt's journal"
+		"help"		"The key that opens and closes it."
+		"type"		"key"
+		"default"	"o"
+	}
 	"tell"
 	{
 		"name"		"Say so"

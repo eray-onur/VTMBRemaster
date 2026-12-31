@@ -197,6 +197,7 @@ void UiRenderer::begin(std::uint32_t width, std::uint32_t height, double time) {
     width_ = static_cast<float>(width);
     height_ = static_cast<float>(height);
     opacity_ = 1;
+    clip_.reset();
     time_ = time;
     quads_.clear();
     // The caller's own textures drawn last frame: their bind groups go, as
@@ -211,8 +212,23 @@ void UiRenderer::begin(std::uint32_t width, std::uint32_t height, double time) {
     borrowed_.clear();
 }
 
-void UiRenderer::push(const rhi::Texture* texture, Blend blend, const UiRect& rect, const UiRect& uv,
-                      UiColor color) {
+void UiRenderer::push(const rhi::Texture* texture, Blend blend, UiRect rect, UiRect uv,
+                      UiColor color, float degrees) {
+    if (clip_ && degrees != 0) {
+        const float x = rect.x + rect.w / 2, y = rect.y + rect.h / 2;
+        if (x < clip_->x || x > clip_->x + clip_->w || y < clip_->y || y > clip_->y + clip_->h) {
+            return;
+        }
+    } else if (clip_) {
+        const float x0 = std::max(rect.x, clip_->x), x1 = std::min(rect.x + rect.w, clip_->x + clip_->w);
+        const float y0 = std::max(rect.y, clip_->y), y1 = std::min(rect.y + rect.h, clip_->y + clip_->h);
+        if (x1 <= x0 || y1 <= y0) {
+            return;
+        }
+        uv = {uv.x + uv.w * (x0 - rect.x) / rect.w, uv.y + uv.h * (y0 - rect.y) / rect.h, uv.w * (x1 - x0) / rect.w,
+              uv.h * (y1 - y0) / rect.h};
+        rect = {x0, y0, x1 - x0, y1 - y0};
+    }
     if (blend == Blend::Opaque && opacity_ < 1.0f) {
         blend = Blend::Alpha; // Fading: blended after all (its clear parts show then).
     }
@@ -227,7 +243,8 @@ void UiRenderer::push(const rhi::Texture* texture, Blend blend, const UiRect& re
     quads_.push_back({texture,
                       blend,
                       {rect.x, rect.y, rect.x + rect.w, rect.y + rect.h, uv.x, uv.y, uv.x + uv.w, uv.y + uv.h, color.r,
-                       color.g, color.b, color.a}});
+                       color.g, color.b, color.a},
+                      degrees * 3.14159265f / 180.0f});
 }
 
 const UiRenderer::MaterialInfo& UiRenderer::material(std::string_view name) {
@@ -282,7 +299,12 @@ void UiRenderer::image(std::string_view name, const UiRect& rect, UiColor tint, 
 
 void UiRenderer::image_rotated(std::string_view name, const UiRect& rect, float degrees, UiColor tint) {
     const std::size_t before = quads_.size();
-    image(name, rect, tint);
+    const auto clip = std::exchange(clip_, std::nullopt); // For what is not turned.
+    const float x = rect.x + rect.w / 2, y = rect.y + rect.h / 2;
+    if (!clip || (x >= clip->x && x <= clip->x + clip->w && y >= clip->y && y <= clip->y + clip->h)) {
+        image(name, rect, tint);
+    }
+    clip_ = clip;
     if (quads_.size() > before) {
         quads_.back().turn = degrees * 3.14159265f / 180.0f;
     }
@@ -408,8 +430,7 @@ void UiRenderer::image_own(std::size_t mod, std::string_view path, const UiRect&
         }
     }
     if (it->second) {
-        push(it->second.get(), Blend::Alpha, rect, uv, tint);
-        quads_.back().turn = degrees * 3.14159265f / 180.0f;
+        push(it->second.get(), Blend::Alpha, rect, uv, tint, degrees);
     }
 }
 

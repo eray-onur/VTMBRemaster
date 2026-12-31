@@ -69,7 +69,7 @@ struct Install {
     }
     void add(const std::string& id, const std::string& layout) {
         const auto dir = tmp.path() / id;
-        write(dir / "openbl_mod.txt", "Mod { id " + id + " format 1.10 }");
+        write(dir / "openbl_mod.txt", "Mod { id " + id + " format 1.11 }");
         write(dir / "openbl/interface.txt", "Interface {\n" + layout + "\n}");
         mods.push_back(dir.string());
     }
@@ -481,4 +481,317 @@ TEST_CASE("Mod interface integration: the example counts a kill on the screen, a
     s.advance(0.05);
     CHECK(shown(s) == "The hunt: 1 of 5");
     CHECK_MESSAGE(out.find("Python error") == std::string::npos, out);
+}
+
+namespace {
+
+// A window as the program has it: laid out, and pointed at in its last frame.
+struct Shown {
+    ModInterface& ui;
+    game::InterfaceAssets& assets;
+    float w = 1280, h = 720;
+    double now = 100;
+
+    ModInterface::Frame frame() { return ui.window_frame(assets, w, h, now += 1); }
+    // What is pressed as `press`; the `nth` of them.
+    ModInterface::Hit hit(std::string_view press, std::size_t nth = 0) {
+        for (const auto& hit : frame().hits) {
+            if (hit.press == press && nth-- == 0) {
+                return hit;
+            }
+        }
+        FAIL("nothing is pressed as ", press);
+        return {};
+    }
+    void click(const ModInterface::Hit& at, float along = 0.5f) {
+        const float x = at.seen.x + at.seen.w * along, y = at.seen.y + at.seen.h / 2;
+        ui.point(x, y, true, true, 0);
+        frame();
+        ui.point(x, y, false, false, 0);
+    }
+    bool says(std::string_view text) {
+        const auto f = frame();
+        return std::any_of(f.draws.begin(), f.draws.end(), [&](const InterfaceDraw& d) { return d.text == text; });
+    }
+};
+
+std::string told(ModInterface& ui) {
+    std::string out;
+    for (const auto& t : ui.take_told()) {
+        using Kind = ModInterface::Told::Kind;
+        out += (out.empty() ? "" : " ") + (t.kind == Kind::Opened ? "+" + t.window : t.kind == Kind::Closed ? "-" + t.window : t.button + "=" + t.value);
+    }
+    return out;
+}
+
+bool within(const InterfaceRect& in, const InterfaceRect& of) {
+    return in.x >= of.x - 1 && in.y >= of.y - 1 && in.x + in.w <= of.x + of.w + 1 && in.y + in.h <= of.y + of.h + 1;
+}
+
+} // namespace
+
+TEST_CASE("Mod windows: what is wrong in the file is said") {
+    const Install in("hud { key j Button { press a } Column { Tick { } } }\n"
+                     "good { window 1 key j pauses 0 dim \"0 0 0 0\" Button { text Hi press a } Slider { from 1 to 5 } }\n"
+                     "bad { window 1 show 1 stays 3 place \"below good\" Button { text Nothing } Scroll { layout pile } Slider { Text { } } }\n"
+                     "beside { place \"below good\" }\n");
+    const auto files = in.files();
+    std::vector<vfs::ModFileProblem> problems;
+    ModInterface ui(files, &problems);
+    std::string all;
+    for (const auto& p : problems) {
+        all += p.message + "\n";
+    }
+    CAPTURE(all);
+    CHECK_MESSAGE(problems.size() == 10, all);
+    for (const char* part : {"\"key\" is for windows", "work in windows only", "\"bad\" has no key \"show\"", "\"bad\" has no key \"stays\"",
+                             "a window is at a corner", "a Button does nothing", "\"layout\" is \"pile\"", "a Slider holds no other boxes",
+                             "there is no element good it could be beside"}) {
+        CHECK_MESSAGE(all.find(part) != std::string::npos, part);
+    }
+    CHECK(ui.elements()[1].window);
+    CHECK_FALSE(ui.elements()[1].pauses);
+    CHECK(ui.elements()[1].place == ModInterface::Place::Middle);
+}
+
+TEST_CASE("Mod windows: one fits every screen, its list scrolls, and what is out of sight is not pressed") {
+    std::string rows;
+    for (int i = 0; i < 40; ++i) {
+        rows += "\"" + std::to_string(i) + "\" { id " + std::to_string(i) + " } ";
+    }
+    const Install in("shop { window 1 width 60% min_width 300 padding 20 gap 10 Text { text Shop size 30 }\n"
+                     " Scroll { width fill Column { width fill items goods Row { width fill Text { text \"Thing {id}\" width fill }\n"
+                     "  Button { text Buy press buy value \"{id}\" } } } }\n"
+                     " Row { width fill Space { width fill } Button { text Close closes 1 press done } }\n"
+                     " Values { goods { " + rows + "} } }\n"
+                     "tall { window 1 Column { items goods Text { text \"Line {id}\" size 40 } } Button { text Ok closes 1 press ok }\n"
+                     " Values { goods { " + rows + "} } }\n");
+    const auto files = in.files();
+    ModInterface ui(files);
+    Plain assets(files);
+    ui.allow_window(true);
+    for (const auto& [w, h] : kScreens) {
+        CAPTURE(w);
+        Shown s{ui, assets, w, h};
+        ui.hide("a", "tall");
+        ui.show("a", "shop", {});
+        auto f = s.frame();
+        CHECK(f.complaints.empty());
+        REQUIRE(f.placed.size() == 1);
+        const InterfaceRect at = f.placed[0].at;
+        CHECK(within(at, {0, 0, w, h}));
+        CHECK(at.x + at.w / 2 == doctest::Approx(w / 2).epsilon(0.01)); // In the middle.
+        CHECK(at.h > 0.85f * h);                                         // As much of the list as there is room for.
+        REQUIRE(f.scrollers.size() == 1);
+        const auto list = f.scrollers[0];
+        CHECK(list.most > 0);
+        std::size_t seen = 0;
+        for (const auto& hit : f.hits) {
+            seen += hit.press == "buy" && hit.seen.h > 0;
+            CHECK((hit.seen.h <= 0 || within(hit.seen, at)));
+        }
+        CHECK(seen > 2);
+        CHECK(seen < 40);
+        for (const auto& d : f.draws) { // Cut off at the list's edge, or outside of it.
+            CHECK((d.kind != InterfaceDraw::Kind::Text || !d.text.starts_with("Thing") || (d.clip && within(*d.clip, at))));
+        }
+        // The wheel: down to the last.
+        for (int i = 0; i < 200; ++i) {
+            ui.point(list.at.x + 5, list.at.y + 5, false, false, -1);
+            s.frame();
+        }
+        f = s.frame();
+        CHECK(f.scrollers[0].offset == doctest::Approx(f.scrollers[0].most).epsilon(0.01));
+        ui.take_told();
+        s.click(s.hit("buy", 39));
+        CHECK(told(ui) == "buy=39");
+        CHECK(s.says("Thing 39"));
+
+        // Without a Scroll all of it does, and the check says so.
+        ui.show("a", "tall", {});
+        f = s.frame();
+        REQUIRE(f.placed.size() == 1);
+        CHECK(within(f.placed[0].at, {0, 0, w, h}));
+        REQUIRE(f.complaints.size() == 1);
+        CHECK(f.complaints[0].message.find("put what may be long in a Scroll") != std::string::npos);
+        CHECK(s.hit("ok").seen.h <= 0);
+        ui.step(ModInterface::Step::Next); // The keyboard has it in sight.
+        CHECK(s.hit("ok").seen.h > 0);
+        ui.step(ModInterface::Step::Press);
+        CHECK_FALSE(ui.window_up());
+        ui.take_told();
+    }
+    const auto all = std::array<std::size_t, 2>{0, 1};
+    CHECK(ui.try_out(assets, 1280, 720, all).complaints.size() == 1);
+}
+
+TEST_CASE("Mod windows: buttons, ticks and sliders tell the script, and change their own values") {
+    const Install in("w { window 1 width 400 gap 10 Text { text \"{sound} {level} {name}\" }\n"
+                     " Button { text Plain press plain value 007 }\n"
+                     " Button { text Off press off enabled \"{level} > 5\" }\n"
+                     " Tick { text Sound press sound value \"{sound}\" }\n"
+                     " Slider { press level value \"{level}\" from 0 to 10 step 2 }\n"
+                     " Slider { press fixed value 3 from 0 to 10 }\n"
+                     " Column { items them Tick { text \"{who}\" press \"with_{who}\" value \"{on}\" } }\n"
+                     " Button { text Close press bye closes 1 }\n"
+                     " Values { sound 0 level 4 name x them { 1 { who ann on 1 } 2 { who bob on 0 } } } }");
+    const auto files = in.files();
+    ModInterface ui(files);
+    Plain assets(files);
+    Shown s{ui, assets};
+    ui.show("a", "w", {});
+    CHECK_FALSE(ui.window_up()); // Something else is over the game: it waits.
+    CHECK(told(ui).empty());
+    CHECK(s.frame().draws.empty());
+    ui.allow_window(true);
+    CHECK(ui.window_up());
+    CHECK(ui.window_pauses());
+    CHECK(told(ui) == "+w");
+
+    s.click(s.hit("plain"));
+    CHECK(told(ui) == "plain=007");
+    for (const auto& h : s.frame().hits) {
+        CHECK(h.press != "off");
+    }
+    s.click(s.hit("sound"));
+    CHECK(told(ui) == "sound=1");
+    CHECK(s.says("1 4 x"));
+    s.click(s.hit("sound"));
+    CHECK(told(ui) == "sound=0");
+    s.click(s.hit("with_bob"));
+    CHECK(told(ui) == "with_bob=1");
+    CHECK(s.hit("with_bob").value == "1");
+    CHECK(s.hit("with_ann").value == "1");
+
+    // Dragged beyond its end, in steps; each new value once.
+    const auto slider = s.hit("level");
+    const float y = slider.at.y + slider.at.h / 2;
+    ui.point(slider.at.x + slider.at.w * 0.41f, y, true, true, 0);
+    CHECK(told(ui).empty()); // It is at 4 already.
+    s.frame();
+    ui.point(slider.at.x + slider.at.w * 0.62f, y, true, false, 0);
+    s.frame();
+    ui.point(slider.at.x + slider.at.w * 0.63f, y + 200, true, false, 0);
+    s.frame();
+    ui.point(slider.at.x + slider.at.w * 5, y, true, false, 0);
+    s.frame();
+    ui.point(slider.at.x, y, false, false, 0);
+    CHECK(told(ui) == "level=6 level=10");
+    CHECK(s.says("0 10 x"));
+    s.click(s.hit("off")); // The level lets it now.
+    CHECK(told(ui) == "off=");
+    s.click(s.hit("fixed"), 0.8f);
+    CHECK(told(ui) == "fixed=8");
+    CHECK(s.hit("fixed").value == "3"); // Not its own to change.
+
+    // Shown again it stays as it is; a menu over it, and it is back after.
+    ui.show("a", "w", values({{"name", "y"}}));
+    CHECK(told(ui).empty());
+    CHECK(s.says("0 10 y"));
+    ui.allow_window(false);
+    CHECK_FALSE(ui.window_up());
+    ui.allow_window(true);
+    CHECK(told(ui).empty());
+    s.click(s.hit("bye"));
+    CHECK(told(ui) == "bye= -w");
+    CHECK_FALSE(ui.window_up());
+    CHECK(s.frame().draws.empty());
+    CHECK(ui.frame(assets, 1280, 720, 1).draws.empty()); // Never among the HUD's.
+}
+
+TEST_CASE("Mod windows: the keyboard, keys that open them, and one at a time") {
+    Install in("a { window 1 key \"{$key}\" Row { Button { text 1 press r1 } Button { text 2 press r2 } }\n"
+               " Row { Button { text 3 press r3 } Button { text 4 press r4 } } Slider { press s value \"{v}\" from 0 to 1 step 0.25 }\n"
+               " Values { v 0 } }\n"
+               "b { window 1 key F6 pauses 0 Text { text b } }");
+    write(in.tmp.path() / "a/openbl/settings.txt", "Settings { key { type key default j } nokey { type key } odd { type key default \"a b\" } }");
+    const auto files = in.files();
+    std::vector<vfs::ModFileProblem> problems;
+    vfs::ModSettings settings(files, &problems);
+    CHECK(problems.size() == 2);
+    ModInterface ui(files);
+    ui.set_settings(settings);
+    Plain assets(files);
+    Shown s{ui, assets};
+    using Step = ModInterface::Step;
+    const auto key = [&](std::vector<std::string> names) { return ui.window_key(names); };
+    CHECK_FALSE(key({"J"})); // Not over a menu.
+    ui.allow_window(true);
+    CHECK_FALSE(key({"K"}));
+    CHECK(key({"J"}));
+    CHECK(told(ui) == "+a");
+    const auto press = [&](std::initializer_list<Step> steps) {
+        for (const Step step : steps) {
+            s.frame();
+            ui.step(step);
+        }
+        return told(ui);
+    };
+    CHECK(press({Step::Press}).empty()); // On nothing yet.
+    CHECK(press({Step::Down, Step::Press}) == "r1=");
+    CHECK(press({Step::Right, Step::Press}) == "r2=");
+    CHECK(press({Step::Down, Step::Press}) == "r4=");
+    CHECK(press({Step::Left, Step::Press}) == "r3=");
+    CHECK(press({Step::Up, Step::Press}) == "r1=");
+    CHECK(press({Step::Previous, Step::Right, Step::Right, Step::Left}) == "s=0.25 s=0.5 s=0.25");
+    CHECK(press({Step::Next, Step::Press}) == "r1="); // Round to the first.
+    CHECK_FALSE(key({"F6"})); // Its own key alone, while it is up.
+    ui.show("a", "b", {});
+    CHECK(told(ui) == "-a +b");
+    CHECK_FALSE(ui.window_pauses());
+    CHECK(key({"F6"}));
+    CHECK(told(ui) == "-b");
+    settings.set("a", "key", "MOUSE3");
+    CHECK(settings.find("a", "key")->shown("u") == "U");
+    ui.set_settings(settings);
+    CHECK_FALSE(key({"J"}));
+    CHECK(key({"x", "mouse3"}));
+    CHECK(told(ui) == "+a");
+    ui.reset(); // Another game.
+    CHECK_FALSE(ui.window_up());
+    CHECK(told(ui).empty());
+}
+
+TEST_CASE("Mod windows integration: a script fills its window and hears of its buttons while the game waits") {
+    const auto dir = game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const std::string id = "openbl.spoils_of_the_hunt";
+    const vfs::GameFileSystem files(*dir, {(std::filesystem::path(OPENBL_EXAMPLES_DIR) / "spoils_of_the_hunt").string()});
+    std::string out;
+    const game::SessionOptions options{"Tremere", false, [&](std::string_view t) { out += t; }, {}};
+    game::InterfaceAssets assets(files);
+    game::Session s(files, options);
+    s.start("sm_diner_1");
+    s.advance(0.05);
+    ModInterface& ui = s.mod_interface();
+    Shown window{ui, assets};
+    const std::vector<std::string> o{"O"};
+    ui.allow_window(true);
+    REQUIRE(ui.window_key(o));
+    s.deliver_mod_windows(); // No step of the game between.
+    CHECK(window.says("Nobody yet."));
+    for (const auto& h : window.frame().hits) {
+        CHECK(h.press != "forget"); // Nothing to forget.
+    }
+    REQUIRE(ui.window_key(o));
+    sim::World& w = s.world();
+    w.hurt_npc(w.find("Doris").front(), 1.0e6f, sim::damage_bits::Bullet, w.player()->id(), {.certain = true});
+    s.advance(0.05);
+    s.deliver_mod_windows();
+    REQUIRE(ui.window_key(o));
+    s.deliver_mod_windows();
+    CHECK(window.says("1 dead"));
+    CHECK(window.says("A mortal"));
+    CHECK(window.says("shot"));
+    window.click(window.hit("forget"));
+    s.deliver_mod_windows();
+    CHECK(window.says("Nobody yet."));
+    CHECK(window.says("1 dead"));
+    ui.close_window();
+    s.deliver_mod_windows();
+    CAPTURE(out);
+    CHECK(out.find("rror") == std::string::npos);
 }

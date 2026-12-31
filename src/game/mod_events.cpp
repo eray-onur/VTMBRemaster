@@ -40,6 +40,9 @@ constexpr ModEvent kEvents[] = {
     {"on_used", "entity", 1},
     {"on_talk", "npc", 1},
     {"on_talk_ended", "npc", 1},
+    {"on_opened", "window", 1},
+    {"on_closed", "window", 1},
+    {"on_pressed", "window, button, value", 3},
     {"may_use", "entity", 1, true},
     {"change_damage", "victim, attacker, amount, kind", 4, true},
 };
@@ -431,6 +434,40 @@ void ModEvents::deliver(sim::World& world, double now) {
         const auto mod = std::find_if(mods_.begin(), mods_.end(), [&](const Mod& m) { return m.id == t.call.mod; });
         if (mod != mods_.end()) {
             call(*mod, t.call.function, [&] { return scripts_.call_mod_timer(t.call); });
+        }
+    }
+}
+
+void ModEvents::deliver_windows(double now) {
+    using Did = ModInterface::Told::Kind;
+    now_ = now;
+    // What a script does of it may open or close one again: so that it is seen
+    // in the same frame, but no two scripts go on for ever.
+    for (int round = 0; round < 4; ++round) {
+        const auto told = interface_.take_told();
+        if (told.empty()) {
+            break;
+        }
+        for (const auto& t : told) {
+            const auto mod = std::find_if(mods_.begin(), mods_.end(), [&](const Mod& m) { return m.id == t.mod; });
+            if (mod == mods_.end()) {
+                continue;
+            }
+            const int only = static_cast<int>(mod - mods_.begin());
+            if (t.kind != Did::Pressed) {
+                tell(t.kind == Did::Opened ? "on_opened" : "on_closed", {t.window}, only);
+                continue;
+            }
+            // A number is one again, unless it was written otherwise ("007").
+            Value value = t.value;
+            char* end = nullptr;
+            const double v = std::strtod(t.value.c_str(), &end);
+            char written[40];
+            std::snprintf(written, sizeof(written), "%.6g", v);
+            if (!t.value.empty() && *end == '\0' && t.value == written && std::abs(v) < 1e9) {
+                value = v == std::floor(v) ? Value(static_cast<long>(v)) : Value(v);
+            }
+            tell("on_pressed", {t.window, t.button, value}, only);
         }
     }
 }

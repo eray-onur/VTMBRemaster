@@ -37,7 +37,7 @@ public:
     Tab tab() const { return tab_; }
     // Set New Key was clicked: the next key or button pressed (by its name,
     // platform::Input's) is bound to the selected action; Escape gives up.
-    bool capturing() const { return capturing_; }
+    bool capturing() const { return capturing_ || mod_capture_; }
     void key(std::string_view name);
 
     enum class Action { None, Ok, Cancel };
@@ -101,6 +101,7 @@ private:
     std::vector<float> fps_values_;
     int fps_choice_ = 0;
     bool capturing_ = false;
+    std::optional<std::size_t> mod_capture_; // The row of the Mods page whose key is asked for.
     Tab tab_ = Tab::Keyboard;
     std::optional<std::size_t> dragging_; // A slider, by its index in controls().
     std::optional<std::size_t> dropped_;  // An open drop-down list.

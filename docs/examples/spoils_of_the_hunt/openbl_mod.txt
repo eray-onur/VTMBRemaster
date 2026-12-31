@@ -1,13 +1,13 @@
 // A small mod with a script of its own, as an example: docs/MODS.md#events.
 // The script is openbl/main.py; what can be set in Options > Mods is in
-// openbl/settings.txt,
-// and what it shows on the screen in openbl/interface.txt.
+// openbl/settings.txt, and what it shows on the screen, with a window of its own,
+// in openbl/interface.txt.
 "Mod"
 {
 	"id"          "openbl.spoils_of_the_hunt"
-	"format"      "1.10"
+	"format"      "1.11"
 	"name"        "Spoils of the Hunt"
-	"version"     "1.1"
+	"version"     "1.2"
 	"author"      "OpenBL"
-	"description" "Every few people you kill in any way but by drinking from them give you back a little blood. How many, and how much, is set in Options > Mods."
+	"description" "Every few people you kill in any way but by drinking from them give you back a little blood. The journal of the hunt (O) tells whom and how. How many, how much, and the key are set in Options > Mods."
 }

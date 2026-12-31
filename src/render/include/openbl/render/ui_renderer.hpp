@@ -72,6 +72,10 @@ public:
     // 0..1: fades.
     void set_opacity(float opacity) { opacity_ = opacity; }
     float opacity() const { return opacity_; }
+    // Only what is within `clip` of everything drawn from now on (until the
+    // next begin); none: all of it. A turned picture shows whole while its
+    // middle is within.
+    void set_clip(const std::optional<UiRect>& clip) { clip_ = clip; }
     float width() const { return width_; }
     float height() const { return height_; }
 
@@ -161,7 +165,7 @@ private:
     const std::vector<std::unique_ptr<rhi::Texture>>& load_frames(const std::string& path);
     const rhi::BindGroup& bind_group(const rhi::Texture* texture, Blend blend);
     const rhi::Pipeline& pipeline(Blend blend) const;
-    void push(const rhi::Texture* texture, Blend blend, const UiRect& rect, const UiRect& uv, UiColor color);
+    void push(const rhi::Texture* texture, Blend blend, UiRect rect, UiRect uv, UiColor color, float degrees = 0);
     void load_scheme();
     void load_font(std::unique_ptr<UiFont>& slot, std::string_view face, int tall, int weight, int flags = 0);
     void read_font(std::unique_ptr<UiFont>& slot, const std::string& file, float scale);
@@ -186,6 +190,7 @@ private:
     std::vector<Quad> quads_;
     float width_ = 0, height_ = 0;
     float opacity_ = 1;
+    std::optional<UiRect> clip_;
     double time_ = 0;
     Stats stats_;
 };

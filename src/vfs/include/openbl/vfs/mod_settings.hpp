@@ -17,7 +17,7 @@ namespace openbl::vfs {
 class GameFileSystem;
 
 struct ModSetting {
-    enum class Kind { Switch, Number, Choice };
+    enum class Kind { Switch, Number, Choice, Key };
     struct Option {
         std::string value, name;
     };
@@ -25,7 +25,7 @@ struct ModSetting {
     std::string key;  // As scripts and rules name it, in lower case.
     std::string name; // As the page shows it.
     std::string help; // A line under the list while it is pointed at.
-    std::string standard;            // Its value until the player changes it.
+    std::string standard;            // (A Key's value: its name in scripts/kb_keys.lst, "j", "F5", "MOUSE3".) Its value until the player changes it.
     double min = 0, max = 1, step = 1; // A Number's.
     std::vector<Option> options;       // A Choice's.
 
@@ -34,7 +34,7 @@ struct ModSetting {
     // As the page shows it: "On", "3", a Choice's name.
     std::string shown(std::string_view value) const;
     // The value `steps` on from this one: a Switch and a Choice go round, a
-    // Number stops at its ends.
+    // Number stops at its ends, a Key is as it is.
     std::string next(std::string_view value, int steps) const;
 };
 

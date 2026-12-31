@@ -184,7 +184,7 @@ Where OpenBL differs: the numbers are drawn over the picture, so nothing in the 
 
 ### Mods' own elements
 
-*OpenBL's:* a mod's `openbl/interface.txt` adds elements to the HUD, which its script shows and gives values ([MODS.md](MODS.md#interface)). They are laid out in the same 768ths of the screen's height, over the HUD and with its fades, and keep clear of it: 88 units at each side from 146 down, and 118 from 520, are the bars', and `ui::Hud::taken` says what else is there now (two message lines always count, and the use icon). Without such a mod nothing is drawn or laid out.
+*OpenBL's:* a mod's `openbl/interface.txt` adds elements to the HUD, which its script shows and gives values ([MODS.md](MODS.md#interface)). They are laid out in the same 768ths of the screen's height, over the HUD and with its fades, and keep clear of it: 88 units at each side from 146 down, and 118 from 520, are the bars', and `ui::Hud::taken` says what else is there now (two message lines always count, and the use icon). Without such a mod nothing is drawn or laid out. Its windows are [below](#windows-and-the-game).
 
 ## Weapon menus
 
@@ -327,6 +327,7 @@ What the original does as a window opens over the game (`client.dll`):
 Until 2026-12-25 the game went on under OpenBL's inventory and character sheet, and under a sign that pauses it the player still slid to a stop. Now nothing moves while it is paused. *OpenBL's:*
 - A window or a conversation that takes the keys also stops the player where they stand, swim or climb, with no slide; in the air they fly on, once the game does. This does not depend on the pause, so it holds for a game of several players, which could not pause.
 - The model in the inventory's and the sheet's panel goes on moving, and the sounds of what is done in the inventory (a weapon equipped) are heard at once.
+- A [window of a mod's](MODS.md#windows) pauses the game as the inventory does, unless the mod says that the game goes on under it, and then holds the player as loot does. While it is up no key reaches the game but Escape, which closes it, and the one for pictures. The click that closes it does nothing more until the button is let go.
 
 Code: the program's `window_pauses`, `sim::Player::halt`. Test: "Player: a window opening stops them on the ground, not in the air" in `tests/test_sim.cpp`.
 

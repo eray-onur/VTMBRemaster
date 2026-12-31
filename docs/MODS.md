@@ -291,6 +291,12 @@ A mod for OpenBL says in `openbl/settings.txt` what the player can change, and *
 		"options"  { "calm" "Calm"  "tense" "Tense" }  // A value and how it is shown.
 		"default"  "calm"                      // The first if not said.
 	}
+	"journal"
+	{
+		"name"     "The journal"
+		"type"     "key"                       // For a window of the mod's own; format 1.11.
+		"default"  "o"
+	}
 }
 ```
 
@@ -400,6 +406,7 @@ It is Python 2.1, as the game's scripts are. It has all that the level scripts h
 | `on_humanity(now, change)`, `on_masquerade(now, change)`, `on_experience(now, change)` | each changed; for the Masquerade the number of violations |
 | `on_used(entity)` | the player used something that is still there: a door, a switch, a cat. For a person it is `on_talk` |
 | `on_talk(npc)`, `on_talk_ended(npc)` | a conversation begins, and ends |
+| `on_opened(window)`, `on_closed(window)`, `on_pressed(window, button, value)` | the mod's own [window](#windows) opened or closed, and something in it was pressed; only that mod is told |
 
 `kind` is how the blow came: `"bullet"`, `"blade"`, `"blunt"`, `"claws"`, `"fire"`, `"blast"`, `"fall"`, `"sunlight"`, `"faith"`, `"other"`, and `"feeding"` for one drained. A function may take fewer values than there are, the first ones: `def on_npc_died(npc):`.
 
@@ -457,7 +464,7 @@ Code: `World::Rulings`, `ModEvents::may_use`, `ModEvents::change_damage`, `Pytho
 
 ## Interface elements of a mod's own
 
-`openbl/interface.txt` (format 1.10) adds elements to the HUD: a counter, a bar, a dial, a list. It says how each looks and where it goes; the mod's [script](#events) says what it shows, and when. One layout fits every screen, from 640x480 to an ultrawide one.
+`openbl/interface.txt` (format 1.10) adds elements to the HUD: a counter, a bar, a dial, a list; and [windows](#windows) with buttons. It says how each looks and where it goes; the mod's [script](#events) says what it shows, and when. One layout fits every screen, from 640x480 to an ultrawide one.
 
 ```
 "Interface"
@@ -524,13 +531,79 @@ hide("count")
 - **A picture** is a PNG in the mod's `openbl/interface/`, named with its `.png` (8 bits a channel, not interlaced), or a material of the game's, `hud/new_ui/useicon`. Make a PNG two or three times as large as it is on a screen of 768 lines, so that it is sharp on a tall one.
 - **A colour** is `"red green blue"` or `"red green blue alpha"`, 0 to 255.
 - **Values:** `{kills}` in a text, colour, picture's name, `value` or `of` is what the script gave, `{$needed}` the mod's [setting](#settings), which follows what the player sets at once.
-- **`"if" "kills"`** has a box there only while the value is not 0 nor empty, `"!kills"` only while it is; `"kills >= 3"` compares (`=`, `!=`, `<`, `>`, `<=`, `>=`).
+- **`"if" "kills"`** has a box there only while the value is not 0 nor empty, `"!kills"` only while it is; `"kills >= 3"` compares (`=`, `!=`, `<`, `>`, `<=`, `>=`). `{kills}` does there too.
 - **Lists:** `"items" "quests"` in a `Column`, `Row` or `Grid` repeats what is in it for each entry of the list the script gave, `most` at most. An entry is a text or a number, `{item}`, or a dictionary with names of its own: `show("log", quests=[{"name": "The rat king", "done": 1}])`.
 - **When it shows:** with the HUD, so not in conversations, cutscenes and windows, and it fades with it.
 
-*Not built:* windows with buttons, and moving or hiding the game's own parts: the next steps of the [plan](MODDING_PLAN.md).
+*Not built:* moving or hiding the game's own parts, the next step of the [plan](MODDING_PLAN.md).
 
 Code: `game::ModInterface` (the file, its layout), `game::InterfaceAssets` (fonts and pictures), `ui::draw_mod_elements`, `ui::Hud::taken`.
+
+<a id="windows"></a>
+
+### Windows
+
+An element with `"window" "1"` (format 1.11) is a window over the game, with buttons, ticks, sliders and lists that scroll:
+
+```
+"journal"
+{
+	"window"   "1"
+	"key"      "{$journal}"                  // The key that opens and closes it: a setting, or "o".
+	"width"    "46%"  "min_width" "440"  "max_width" "640"
+	"padding"  "22 18"
+	"background" "10 6 5 235"
+
+	"Text" { "text" "The Hunt"  "font" "title"  "size" "30" }
+	"Scroll"
+	{
+		"width" "fill"  "height" "300"
+		"Column" { "items" "prey"  "Text" { "text" "{who}, {how}" } }
+	}
+	"Button" { "text" "Forget them"  "press" "forget"  "enabled" "prey" }
+	"Button" { "text" "Close"  "closes" "1" }
+}
+```
+
+```python
+def on_opened(window):                       # The key opened it, or show("journal").
+    show("journal", prey=data["prey"])
+
+def on_pressed(window, button, value):
+    if button == "forget":
+        data["prey"] = []
+        show("journal", prey=[])             # It changes at once.
+```
+
+- **One at a time.** `show` opens it, or gives an open one other values; another window closes it. `hide`, its key, Escape and a button with `closes` close it. While a menu, a conversation, a cutscene or a window of the game's is up it waits, and comes after it; its key does nothing then.
+- **The game** pauses, the player stops where they stand, and the HUD is gone, as with the inventory. With `"pauses" "0"` the game goes on, and only the player is held.
+- **What the script is told** it is told at once, not with the next step, so a window answers while the game is paused. What it does to the game counts at once too, but nothing moves, and `after` waits, until the window is closed; so do lines by `notice`.
+- **By the keyboard** as well as the mouse: the arrows and Tab go from one box to the next, Enter and Space press, left and right move a slider, Page Up and Page Down scroll.
+- **It fits every screen** by the same rules as the other elements. One too tall for the screen makes its `Scroll`s shorter; if it has none, or that is not enough, all of it scrolls, and the mod check says so. So put what may be long in a `Scroll`.
+
+| Key of a window | |
+| --- | --- |
+| `window` | `1` |
+| `key` | opens and closes it: a name in `scripts/kb_keys.lst` (`o`, `F6`, `MOUSE3`), better `"{$name}"` with a [setting](#settings) of the type `key`, so that the player can change it. The window takes the key from the game's own command on it; the mod check says if there is one |
+| `place`, `margin`, `scale`, `layout`, `Values` | as for other elements; in the `middle` if no place is said, and never beside another |
+| `pauses` | `1`: the game waits |
+| `dim` | the colour over what is behind it: `0 0 0 120`; `0 0 0 0` for none |
+| `fade` | seconds it takes to come: 0.1 |
+
+| Box | Its keys, beside those of every box |
+| --- | --- |
+| `Button` | what the script is told: `press`, a name, and `value`; `closes` `1`: closes the window. `text`, with `font`, `size` and `colour`, or any boxes in it, laid out by `layout`. `background`, `border`, `frame` and `padding` as a `Column`'s, `hover` and `hover_frame` in their place while it is pointed at |
+| `Tick` | a box that is on or off, `size` (14) high, with a `text` or other boxes beside it; `value`: on unless it is 0 or empty; `press`: told with the new `value`, 1 or 0. `mark`: the mark's colour, or `picture` for one of its own, over `empty` |
+| `Slider` | `value`, `from` (0), `to` (100), `step` (1; 0: none); `press`: told with the new `value`, as it moves. `colour`, `background` and `mark`, the grip's |
+| `Scroll` | holds boxes, laid out by `layout`; as tall as they are, `height` at most, and scrolled by the wheel or its bar if they need more. `mark`: the bar's colour |
+
+- **`"value" "{sound}"`** in a `Tick` or a `Slider` changes that value itself when it is pressed or moved, before the script is told, so nothing has to be shown again. In a list it is the entry's own.
+- **`"enabled" "blood >= 3"`**, as `if`, in a `Button`, `Tick` or `Slider`: while it does not hold, it is dim and does nothing.
+- **In a list,** `"press" "take"  "value" "{id}"` says which entry it was. A value that is a number is one for the script.
+
+Text cannot be typed into a window.
+
+Code: `game::ModInterface::window_frame`, `point`, `step`; `game::ModEvents::deliver_windows`.
 
 ## Checking a mod
 
@@ -544,7 +617,7 @@ Code: `game::ModInterface` (the file, its layout), `game::InterfaceAssets` (font
 - lines of the NPC's with no recording, or with one that says the text before the change (notes);
 - materials' textures;
 - in its [changes to maps](#maps): blocks that cannot be applied, a model there is not, a sky without its six materials, and an output, `target` or `parentname` of its own that names nothing in the map; in its [static props](#static-props): blocks that cannot be applied, values that are no numbers, keys they do not have and models there are not;
-- in its `openbl/` folder: [settings](#settings) and [rules](#group-rules) that cannot be read, stats, weapons and maps there are not, and rules that fit nobody; its [script](#events): syntax, what fails as it is read, functions named for events there are not, or that want more than they are told; its [interface](#interface): keys, pictures, fonts and settings there are not, and what does not fit a screen;
+- in its `openbl/` folder: [settings](#settings) and [rules](#group-rules) that cannot be read, stats, weapons and maps there are not, and rules that fit nobody; its [script](#events): syntax, what fails as it is read, functions named for events there are not, or that want more than they are told; its [interface](#interface): keys, pictures, fonts and settings there are not, what does not fit a screen, and a window's key that the game uses;
 - whole files that could be patches.
 
 It checks the mod over the game and the mods it needs, and leaves out what is wrong without it too. It does not call the scripts' functions, so a misspelt name in one is not found. It does not look into models or into a mod's own copies of maps, and it does not know the entity classes: a misspelt `classname` is not found. Code: `modding::check_mod`.
@@ -595,7 +668,7 @@ A mod without one, as those made for the original, goes by its folder's name in 
 
 ### The format
 
-`"format"` says which version of the mod format a mod is made for: what the manifest, the patches and OpenBL's own keys in the tables may hold. This OpenBL reads up to **1.10**.
+`"format"` says which version of the mod format a mod is made for: what the manifest, the patches and OpenBL's own keys in the tables may hold. This OpenBL reads up to **1.11**.
 
 | | |
 | --- | --- |
@@ -610,6 +683,7 @@ A mod without one, as those made for the original, goes by its folder's name in 
 | 1.8 | [a script of the mod's own](#events) (`openbl/main.py`) |
 | 1.9 | [its functions that decide](#deciding) (`may_use`, `change_damage`) |
 | 1.10 | [interface elements of its own](#interface) (`openbl/interface.txt`) |
+| 1.11 | [windows of its own](#windows), and settings of the type `key` |
 
 - Name the lowest version that has all the mod uses, so that it loads in as many versions of OpenBL as it can.
 - A mod made for a later format than the program reads is not loaded: the mod menu, `mods list` and the console say it needs a newer OpenBL. A program from before 1.1 does not know the key and loads the mod without what it cannot read.
@@ -754,7 +828,7 @@ It is the example for [settings](#settings) and [rules for groups](#group-rules)
 
 ## Spoils of the Hunt
 
-[examples/spoils_of_the_hunt](examples/spoils_of_the_hunt) is the example for [scripts](#events): every fifth person the player kills, in any way but by drinking from them, gives back a point of blood. *Options > Mods* sets how many, how much, and whether a line says so. The count is kept in the save.
+[examples/spoils_of_the_hunt](examples/spoils_of_the_hunt) is the example for [scripts](#events): every fifth person the player kills, in any way but by drinking from them, gives back a point of blood. *Options > Mods* sets how many, how much, and whether a line says so. The count is kept in the save. Its [window](#windows), the journal of the hunt (O, or the key set there), lists the last fifty.
 
 ## Bloodlines Prelude I
 

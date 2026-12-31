@@ -21,7 +21,8 @@ using Length = ModInterface::Length;
 using Place = ModInterface::Place;
 using Beside = ModInterface::Beside;
 
-constexpr int kDeepest = 8; // Boxes in boxes.
+constexpr int kDeepest = 8;        // Boxes in boxes.
+constexpr float kScrollBar = 7; // Units wide.
 
 std::string lower(std::string_view s) {
     std::string out(s);
@@ -98,8 +99,11 @@ struct Reader {
     // A key every box has, or one of its kind's. False: it has no such key.
     bool key(Box& b, const formats::KvNode& n, const std::string& k) const {
         using Kind = Box::Kind;
-        const bool holds = b.kind == Kind::Column || b.kind == Kind::Row || b.kind == Kind::Grid;
+        const bool holds = b.holds();
         const bool fills = b.kind == Kind::Bar || b.kind == Kind::Dial;
+        // What is pressed, and what of it has a text of its own.
+        const bool pressed = b.kind == Kind::Button || b.kind == Kind::Tick || b.kind == Kind::Slider;
+        const bool says = b.kind == Kind::Text || b.kind == Kind::Button || b.kind == Kind::Tick;
         if (k == "width") {
             b.width = length(n, true);
         } else if (k == "height") {
@@ -158,21 +162,54 @@ struct Reader {
         } else if (holds && k == "items") {
             b.items = lower(n.value);
         } else if (holds && k == "most") {
-            b.most = static_cast<int>(number(n, 1, 100, 100));
-        } else if (b.kind == Kind::Row && k == "wrap") {
+            b.most = static_cast<int>(number(n, 1, 1000, 100));
+        } else if ((b.kind == Kind::Button || b.kind == Kind::Scroll) && k == "layout") {
+            const auto kind = kind_named(lower(n.value));
+            if (kind && (*kind == Kind::Column || *kind == Kind::Row || *kind == Kind::Grid)) {
+                b.lay = *kind;
+            } else {
+                wrong(n.line, "\"layout\" is \"" + n.value + "\", not column, row or grid");
+            }
+        } else if (pressed && k == "press") {
+            b.press = n.value;
+        } else if (pressed && k == "value") {
+            b.value = n.value;
+        } else if (pressed && k == "enabled") {
+            b.enabled = n.value;
+        } else if (b.kind == Kind::Button && k == "closes") {
+            b.closes = yes(n);
+        } else if (b.kind == Kind::Button && k == "hover") {
+            b.hover = n.value;
+        } else if (b.kind == Kind::Button && k == "hover_frame") {
+            b.hover_frame = n.value;
+        } else if ((b.kind == Kind::Tick || b.kind == Kind::Slider || b.kind == Kind::Scroll) && k == "mark") {
+            b.mark = n.value;
+        } else if (b.kind == Kind::Tick && k == "picture") {
+            b.picture = n.value;
+        } else if (b.kind == Kind::Tick && k == "empty") {
+            b.empty = n.value;
+        } else if (b.kind == Kind::Slider && k == "background") {
+            b.background = n.value;
+        } else if (b.kind == Kind::Slider && k == "from") {
+            b.from = n.value;
+        } else if (b.kind == Kind::Slider && k == "to") {
+            b.to = n.value;
+        } else if (b.kind == Kind::Slider && k == "step") {
+            b.step = n.value;
+        } else if (b.lay == Kind::Row && k == "wrap") {
             b.wrap = yes(n);
-        } else if (b.kind == Kind::Grid && k == "columns") {
+        } else if (b.lay == Kind::Grid && k == "columns") {
             b.columns = static_cast<int>(number(n, 1, 100, 1));
-        } else if (b.kind == Kind::Grid && k == "cell") {
+        } else if (b.lay == Kind::Grid && k == "cell") {
             b.cell = number(n, 1, 10000, 64);
-        } else if (b.kind == Kind::Text && k == "text") {
+        } else if (says && k == "text") {
             b.text = n.value;
             for (std::size_t at = 0; (at = b.text.find("\\n", at)) != std::string::npos;) {
                 b.text.replace(at, 2, "\n");
             }
-        } else if (b.kind == Kind::Text && k == "font") {
+        } else if (says && k == "font") {
             b.font = n.value;
-        } else if (b.kind == Kind::Text && k == "size") {
+        } else if (says && k == "size") {
             b.size = number(n, 4, 400, 14);
         } else if (b.kind == Kind::Text && k == "lines") {
             b.lines = static_cast<int>(number(n, 1, 1000, 0));
@@ -217,7 +254,8 @@ struct Reader {
         using Kind = Box::Kind;
         static constexpr std::pair<std::string_view, Kind> kKinds[] = {
             {"column", Kind::Column},   {"row", Kind::Row}, {"grid", Kind::Grid}, {"text", Kind::Text},
-            {"picture", Kind::Picture}, {"bar", Kind::Bar}, {"dial", Kind::Dial}, {"space", Kind::Space}};
+            {"picture", Kind::Picture}, {"bar", Kind::Bar}, {"dial", Kind::Dial}, {"space", Kind::Space},
+            {"button", Kind::Button},   {"tick", Kind::Tick}, {"slider", Kind::Slider}, {"scroll", Kind::Scroll}};
         for (const auto& [name, kind] : kKinds) {
             if (k == name) {
                 return kind;
@@ -229,8 +267,15 @@ struct Reader {
     // The boxes and keys in a block. `also`: a key that is the element's own.
     using Also = std::function<bool(const formats::KvNode&, const std::string&)>;
     void read(Box& b, const formats::KvNode& block, int deep, const Also& also) const {
-        const bool holds = b.kind == Box::Kind::Column || b.kind == Box::Kind::Row || b.kind == Box::Kind::Grid;
+        const bool holds = b.holds();
+        // How it is laid out first: which other keys it has depends on it.
+        const auto first = [](const formats::KvNode& n) { return !n.is_block && lower(n.key) == "layout"; };
+        std::vector<const formats::KvNode*> nodes;
         for (const formats::KvNode& n : block.children) {
+            first(n) ? nodes.insert(nodes.begin(), &n) : nodes.insert(nodes.end(), &n);
+        }
+        for (const formats::KvNode* node : nodes) {
+            const formats::KvNode& n = *node;
             const std::string k = lower(n.key);
             if (also && also(n, k)) {
                 continue;
@@ -238,7 +283,7 @@ struct Reader {
             if (n.is_block) {
                 const auto kind = kind_named(k);
                 if (!kind) {
-                    wrong(n.line, "there is no box \"" + n.key + "\": Column, Row, Grid, Text, Picture, Bar, Dial and Space");
+                    wrong(n.line, "there is no box \"" + n.key + "\": Column, Row, Grid, Text, Picture, Bar, Dial, Space, and in windows Button, Tick, Slider and Scroll");
                 } else if (!holds) {
                     wrong(n.line, "a " + block.key + " holds no other boxes");
                 } else if (deep >= kDeepest) {
@@ -247,8 +292,33 @@ struct Reader {
                     Box child;
                     child.kind = *kind;
                     child.line = n.line;
-                    child.align = child.kind == Box::Kind::Row ? 0 : -1;
+                    child.align = child.kind == Box::Kind::Row || child.kind == Box::Kind::Button || child.kind == Box::Kind::Tick ? 0 : -1;
+                    if (child.kind == Box::Kind::Row || child.kind == Box::Kind::Grid) {
+                        child.lay = child.kind;
+                    } else if (child.kind == Box::Kind::Tick) {
+                        child.lay = Box::Kind::Row;
+                        child.wrap = false;
+                    } else if (child.kind == Box::Kind::Button) {
+                        child.value.clear();
+                        child.padding[0] = child.padding[2] = 12;
+                        child.padding[1] = child.padding[3] = 6;
+                    }
                     read(child, n, deep + 1, {});
+                    if (child.holds() && !child.text.empty()) {
+                        // A Button's or a Tick's own text, before what else is in it.
+                        Box text;
+                        text.kind = Box::Kind::Text;
+                        text.line = child.line;
+                        text.text = std::exchange(child.text, {});
+                        text.font = child.font;
+                        text.size = child.size;
+                        text.colour = child.colour;
+                        text.align = child.kind == Box::Kind::Button ? child.align : -1;
+                        child.children.insert(child.children.begin(), std::move(text));
+                    }
+                    if (child.kind == Box::Kind::Button && child.press.empty() && !child.closes) {
+                        wrong(n.line, "a Button does nothing without \"press\" or \"closes\"");
+                    }
                     b.children.push_back(std::move(child));
                 }
             } else if (!key(b, n, k)) {
@@ -332,16 +402,38 @@ ModInterface::ModInterface(const vfs::GameFileSystem& files, std::vector<vfs::Mo
             if (const formats::KvNode* lay = n.find("layout")) {
                 const auto kind = Reader::kind_named(lower(lay->value));
                 if (kind && (*kind == Box::Kind::Column || *kind == Box::Kind::Row || *kind == Box::Kind::Grid)) {
-                    e.box.kind = *kind;
+                    e.box.kind = e.box.lay = *kind;
                 } else {
                     r.wrong(lay->line, "\"layout\" is \"" + lay->value + "\", not column, row or grid");
                 }
             }
             e.box.align = e.box.kind == Box::Kind::Row ? 0 : -1;
             e.box.line = n.line;
+            if (const formats::KvNode* window = n.find("window")) {
+                e.window = r.yes(*window);
+            }
+            if (e.window) {
+                e.place = Place::Middle;
+                e.fade = 0.1f;
+            }
             r.read(e.box, n, 1, [&](const formats::KvNode& k, const std::string& name) {
-                if (name == "layout") {
+                if (name == "layout" || name == "window") {
                     return true;
+                }
+                if (name == "key" || name == "pauses" || name == "dim") {
+                    if (!e.window) {
+                        r.wrong(k.line, "\"" + k.key + "\" is for windows: the element needs \"window\" \"1\"");
+                    } else if (name == "key") {
+                        e.key = k.value;
+                    } else if (name == "pauses") {
+                        e.pauses = r.yes(k);
+                    } else {
+                        e.dim = k.value;
+                    }
+                    return true;
+                }
+                if (e.window && (name == "order" || name == "show" || name == "stays")) {
+                    return false; // One at a time, opened by its key or the script.
                 }
                 if (name == "place") {
                     if (!read_place(e, k.value)) {
@@ -382,6 +474,20 @@ ModInterface::ModInterface(const vfs::GameFileSystem& files, std::vector<vfs::Mo
                 }
                 return true;
             });
+            if (e.window && e.beside != Beside::None) {
+                r.wrong(n.line, e.id + ": a window is at a corner, an edge or in the middle, not beside something");
+                e.beside = Beside::None;
+                e.place = Place::Middle;
+            }
+            if (!e.window) {
+                const std::function<void(const Box&)> look = [&](const Box& b) {
+                    if (b.kind >= Box::Kind::Button) {
+                        r.wrong(b.line, e.id + ": Button, Tick, Slider and Scroll work in windows only (\"window\" \"1\")");
+                    }
+                    std::for_each(b.children.begin(), b.children.end(), look);
+                };
+                look(e.box);
+            }
             lines.push_back(n.line);
             elements_.push_back(std::move(e));
         }
@@ -390,7 +496,7 @@ ModInterface::ModInterface(const vfs::GameFileSystem& files, std::vector<vfs::Mo
             Element& e = elements_[i];
             const auto find = [&](const std::string& id) {
                 return std::find_if(elements_.begin() + static_cast<std::ptrdiff_t>(first), elements_.end(),
-                                    [&](const Element& o) { return o.id == id; });
+                                    [&](const Element& o) { return o.id == id && !o.window; });
             };
             if (e.beside == Beside::None) {
                 continue;
@@ -425,7 +531,10 @@ std::vector<std::string> ModInterface::names(std::string_view mod) const {
 }
 
 void ModInterface::reset() {
-    changed_ = true;
+    changed_ = window_changed_ = true;
+    window_.reset();
+    opened_ = false;
+    told_.clear();
     states_.assign(elements_.size(), {});
     for (std::size_t i = 0; i < elements_.size(); ++i) {
         states_[i].on = elements_[i].at_once;
@@ -434,7 +543,7 @@ void ModInterface::reset() {
 }
 
 void ModInterface::set_settings(const vfs::ModSettings& settings) {
-    changed_ = true;
+    changed_ = window_changed_ = true;
     settings_.clear();
     for (const auto& group : settings.groups()) {
         for (const auto& s : group.settings) {
@@ -444,11 +553,15 @@ void ModInterface::set_settings(const vfs::ModSettings& settings) {
 }
 
 void ModInterface::show(std::string_view mod, std::string_view element, const Values& values) {
-    changed_ = true;
+    changed_ = window_changed_ = true;
     for (std::size_t i = 0; i < elements_.size(); ++i) {
         if (elements_[i].mod_id == mod && formats::iequals(elements_[i].id, element)) {
-            states_[i].on = true;
-            states_[i].since.reset();
+            if (elements_[i].window) {
+                open_window(i);
+            } else {
+                states_[i].on = true;
+                states_[i].since.reset();
+            }
             for (const auto& [key, value] : values) {
                 states_[i].values[key] = value;
             }
@@ -461,6 +574,9 @@ void ModInterface::hide(std::string_view mod, std::string_view element) {
     for (std::size_t i = 0; i < elements_.size(); ++i) {
         if (elements_[i].mod_id == mod && formats::iequals(elements_[i].id, element)) {
             states_[i].on = false;
+            if (window_ == i) {
+                close_window();
+            }
         }
     }
 }
@@ -483,8 +599,10 @@ float ease(float v, float goal, float dt) {
 // What a layout is worked out with.
 struct Scope {
     const ModInterface::Values* values = nullptr;
-    const std::map<std::string, std::string>* row = nullptr; // An entry of a list.
+    const std::map<std::string, std::string>* row = nullptr; // An entry of a list, `index` of `list`.
     const std::map<std::string, std::string>* settings = nullptr;
+    std::string_view list;
+    std::size_t index = 0;
 
     const script::PythonHost::ShownValue* value(const std::string& key) const {
         const auto it = values->find(key);
@@ -523,14 +641,18 @@ struct Scope {
         return out;
     }
     float number(std::string_view text, float otherwise) const { return number_in(filled(text)).value_or(otherwise); }
-    // "kills", "!kills", "kills >= 3".
+    // "kills", "!kills", "kills >= 3"; "{kills}" for it too.
     bool holds(std::string_view condition) const {
         auto w = words(condition);
         if (w.empty()) {
             return true;
         }
         const bool no = w[0].starts_with('!');
-        const std::string is = this->text(std::string_view(w[0]).substr(no ? 1 : 0));
+        std::string_view name = std::string_view(w[0]).substr(no ? 1 : 0);
+        if (name.size() > 2 && name.front() == '{' && name.back() == '}') {
+            name = name.substr(1, name.size() - 2);
+        }
+        const std::string is = this->text(name);
         const auto a = number_in(is);
         if (w.size() < 3) {
             return (!is.empty() && a.value_or(1) != 0) != no;
@@ -562,6 +684,7 @@ struct Laid {
     Scope scope;
     std::uint64_t path = 0;
     float x = 0, y = 0, w = 0, h = 0;
+    float full = 0, offset = 0; // Of a Scroll: how tall what is in it is, and how far down it is.
     std::vector<Laid> in;
     std::vector<std::string> lines; // A Text's.
     const InterfaceAssets::Font* font = nullptr;
@@ -569,8 +692,10 @@ struct Laid {
 
 class Layout {
 public:
-    Layout(InterfaceAssets& assets, std::size_t mod, float unit, float aspect, std::vector<std::string>& complaints)
-        : assets_(assets), mod_(mod), unit_(unit), aspect_(aspect), complaints_(complaints) {}
+    // `tallest`: a Scroll at most, in pixels.
+    Layout(InterfaceAssets& assets, std::size_t mod, float unit, float aspect, std::vector<std::string>& complaints,
+           float tallest = 1e9f, const std::map<std::uint64_t, float>* scrolls = nullptr)
+        : assets_(assets), mod_(mod), unit_(unit), aspect_(aspect), complaints_(complaints), tallest_(tallest), scrolls_(scrolls) {}
 
     // Sized for at most `room` across; `whole`: exactly that, if it can stretch.
     std::optional<Laid> measure(const Box& b, const Scope& scope, std::uint64_t path, float room, bool whole) {
@@ -602,7 +727,24 @@ public:
         case Box::Kind::Column:
         case Box::Kind::Row:
         case Box::Kind::Grid:
+        case Box::Kind::Button:
             hold(b, scope, path, across, set, out);
+            break;
+        case Box::Kind::Tick:
+            hold(b, scope, path, across, set, out);
+            out.h = std::max(out.h, b.size * unit_);
+            break;
+        case Box::Kind::Scroll:
+            hold(b, scope, path, across, set, out);
+            out.full = out.h;
+            out.h = std::min({out.h, tallest_,
+                              b.height.kind == Length::Kind::Units     ? b.height.value * unit_
+                              : b.height.kind == Length::Kind::Percent ? b.height.value * 768.0f * unit_
+                                                                       : out.h});
+            break;
+        case Box::Kind::Slider:
+            out.w = set ? across : std::min(limited(b, 160 * unit_), room);
+            out.h = 18 * unit_;
             break;
         case Box::Kind::Text:
             write(b, scope, across, set, out);
@@ -619,7 +761,7 @@ public:
             out.w = set ? across : 0;
             break;
         }
-        if (b.kind != Box::Kind::Picture && b.kind != Box::Kind::Dial) {
+        if (b.kind != Box::Kind::Picture && b.kind != Box::Kind::Dial && b.kind != Box::Kind::Scroll) {
             if (b.height.kind == Length::Kind::Units) {
                 out.h = std::max(b.height.value * unit_, held(b) || b.kind == Box::Kind::Text ? out.h : 0.0f);
             } else if (b.height.kind == Length::Kind::Percent) {
@@ -632,6 +774,11 @@ public:
     void place(Laid& l, float x, float y) const {
         l.x = x;
         l.y = y;
+        if (l.full > l.h && scrolls_) {
+            const auto it = scrolls_->find(l.path);
+            l.offset = std::clamp(it == scrolls_->end() ? 0.0f : std::round(it->second * unit_), 0.0f, l.full - l.h);
+            y -= l.offset;
+        }
         for (Laid& in : l.in) { // Placed about their box's corner until now.
             place(in, x + in.x, y + in.y);
         }
@@ -641,9 +788,9 @@ private:
     bool there(const Box& b, const Scope& scope) const {
         return !(b.wider > 0 && aspect_ <= b.wider) && !(b.narrower > 0 && aspect_ >= b.narrower) && scope.holds(b.condition);
     }
-    static bool held(const Box& b) { return b.kind == Box::Kind::Column || b.kind == Box::Kind::Row || b.kind == Box::Kind::Grid; }
+    static bool held(const Box& b) { return b.holds(); }
     static std::string kind_name(const Box& b) {
-        static constexpr std::string_view kNames[] = {"Column", "Row", "Grid", "Text", "Picture", "Bar", "Dial", "Space"};
+        static constexpr std::string_view kNames[] = {"Column", "Row", "Grid", "Text", "Picture", "Bar", "Dial", "Space", "Button", "Tick", "Slider", "Scroll"};
         return std::string(kNames[static_cast<std::size_t>(b.kind)]);
     }
     float limited(const Box& b, float w) const {
@@ -748,8 +895,9 @@ private:
     };
 
     void hold(const Box& b, const Scope& scope, std::uint64_t path, float across, bool set, Laid& out) {
-        const float left = b.padding[0] * unit_, top = b.padding[1] * unit_;
-        const float sides = left + b.padding[2] * unit_, ends = top + b.padding[3] * unit_, gap = b.gap * unit_;
+        // Room for a Tick's box before what is in it, and a Scroll's bar after.
+        const float left = (b.padding[0] + (b.kind == Box::Kind::Tick ? b.size + 6 : 0)) * unit_, top = b.padding[1] * unit_;
+        const float sides = left + (b.padding[2] + (b.kind == Box::Kind::Scroll ? kScrollBar + 6 : 0)) * unit_, ends = top + b.padding[3] * unit_, gap = b.gap * unit_;
         std::vector<Item> items;
         const auto add = [&](const Scope& s, std::uint64_t at) {
             for (std::size_t i = 0; i < b.children.size(); ++i) {
@@ -762,6 +910,8 @@ private:
             for (std::size_t i = 0; i < list->rows.size() && i < static_cast<std::size_t>(b.most); ++i) {
                 Scope s = scope;
                 s.row = &list->rows[i];
+                s.list = b.items;
+                s.index = i;
                 add(s, path * 1099511628211ull + 7919 * (i + 1));
             }
         }
@@ -769,7 +919,7 @@ private:
         const float least = std::max(b.min_width * unit_ - sides, 0.0f);
         std::vector<std::optional<Laid>> laid(items.size());
         float w = 0, h = 0;
-        if (b.kind == Box::Kind::Column) {
+        if (b.lay == Box::Kind::Column) {
             // What has a width of its own first; the rest is as wide as that.
             float widest = 0;
             for (std::size_t i = 0; i < items.size(); ++i) {
@@ -792,7 +942,7 @@ private:
                 laid[i]->y = h;
                 h += laid[i]->h;
             }
-        } else if (b.kind == Box::Kind::Row) {
+        } else if (b.lay == Box::Kind::Row) {
             struct Line {
                 std::vector<std::size_t> in;
                 float w = 0;
@@ -908,7 +1058,14 @@ private:
     std::size_t mod_;
     float unit_, aspect_;
     std::vector<std::string>& complaints_;
+    float tallest_;
+    const std::map<std::uint64_t, float>* scrolls_;
 };
+
+InterfaceRect common(const InterfaceRect& a, const InterfaceRect& b) {
+    const float x = std::max(a.x, b.x), y = std::max(a.y, b.y);
+    return {x, y, std::max(std::min(a.x + a.w, b.x + b.w) - x, 0.0f), std::max(std::min(a.y + a.h, b.y + b.h) - y, 0.0f)};
+}
 
 struct Painter {
     InterfaceAssets& assets;
@@ -917,11 +1074,28 @@ struct Painter {
     std::map<std::uint64_t, float>& eased;
     bool& moves;
     std::vector<InterfaceDraw>& out;
+    // A window's.
+    ModInterface::Live live;
+    ModInterface::Frame* window = nullptr; // Where its hits go.
+    std::optional<InterfaceRect> clip;
+    std::uint64_t scroll = 0;
 
+    void put(InterfaceDraw d) {
+        if (clip) {
+            const bool text = d.kind == InterfaceDraw::Kind::Text; // By its baseline: more than it covers.
+            const float tall = text ? 100 * d.scale : 0;
+            const float top = d.at.y - tall, bottom = d.at.y + (text ? tall : d.at.h);
+            if (bottom <= clip->y || top >= clip->y + clip->h) {
+                return;
+            }
+            d.clip = clip;
+        }
+        out.push_back(std::move(d));
+    }
     void fill(const InterfaceRect& r, InterfaceColour c) {
         c.a *= alpha;
         if (r.w > 0 && r.h > 0 && c.a > 0) {
-            out.push_back({.kind = InterfaceDraw::Kind::Fill, .at = r, .colour = c});
+            put({.kind = InterfaceDraw::Kind::Fill, .at = r, .colour = c});
         }
     }
     void picture(const std::string& name, const InterfaceRect& r, InterfaceColour c, const InterfaceRect& part = {0, 0, 1, 1},
@@ -929,7 +1103,7 @@ struct Painter {
         const auto* p = name.empty() ? nullptr : assets.picture(mod, name);
         c.a *= alpha;
         if (p && r.w > 0 && r.h > 0 && c.a > 0) {
-            out.push_back({.kind = InterfaceDraw::Kind::Picture, .at = r, .colour = c, .part = part, .turned = turned, .mod = p->mod, .name = p->name});
+            put({.kind = InterfaceDraw::Kind::Picture, .at = r, .colour = c, .part = part, .turned = turned, .mod = p->mod, .name = p->name});
         }
     }
     void border(const InterfaceRect& r, const std::optional<InterfaceColour>& c) {
@@ -969,20 +1143,155 @@ struct Painter {
         return it->second;
     }
 
+    void hit(const Laid& l, const InterfaceRect& at, ModInterface::Hit h) {
+        if (!window) {
+            return;
+        }
+        h.path = l.path;
+        h.kind = l.box->kind;
+        h.at = at;
+        h.seen = clip ? common(at, *clip) : at;
+        h.scroll = scroll;
+        h.press = l.scope.filled(l.box->press);
+        h.closes = l.box->closes;
+        // A value that is one the script gave is changed with it.
+        const std::string& v = l.box->value;
+        if (h.kind == Box::Kind::Button) {
+            h.value = l.scope.filled(v);
+        } else if (v.size() > 2 && v.front() == '{' && v.find('}') == v.size() - 1 && v[1] != '$') {
+            h.own = lower(std::string_view(v).substr(1, v.size() - 2));
+            if (l.scope.row && l.scope.row->contains(h.own)) {
+                h.list = l.scope.list;
+                h.index = l.scope.index;
+            }
+        }
+        window->hits.push_back(std::move(h));
+    }
+    InterfaceColour colour(const Scope& scope, const std::string& text, InterfaceColour otherwise) const {
+        return text.empty() ? otherwise : scope.colour(text).value_or(otherwise);
+    }
+    // Lighter while it is pointed at, and more so while it is pressed.
+    void lighten(const Laid& l, const InterfaceRect& r) {
+        if (live.held == l.path || live.hover == l.path || live.focus == l.path) {
+            fill(r, {1, 0.92f, 0.8f, live.held == l.path ? 0.2f : 0.1f});
+        }
+        if (live.focus == l.path) {
+            border({r.x - unit, r.y - unit, r.w + 2 * unit, r.h + 2 * unit}, InterfaceColour{0.95f, 0.82f, 0.6f, 1});
+        }
+    }
+    void slide(const Laid& l, const InterfaceRect& r) {
+        const Box& b = *l.box;
+        const float from = l.scope.number(b.from, 0), to = l.scope.number(b.to, 100);
+        const float part = to != from ? std::clamp((l.scope.number(b.value, from) - from) / (to - from), 0.0f, 1.0f) : 0.0f;
+        const float grip = std::min(std::round(9 * unit), r.w), thick = std::max(std::round(5 * unit), 2.0f);
+        const float x = std::round(r.x + part * (r.w - grip)), y = std::round(r.y + (r.h - thick) / 2);
+        fill({r.x, y, r.w, thick}, colour(l.scope, b.background, {0.16f, 0.06f, 0.05f, 0.9f}));
+        fill({r.x, y, x - r.x, thick}, colour(l.scope, b.colour, {0.6f, 0.08f, 0.06f, 1}));
+        const InterfaceRect thumb{x, r.y, grip, r.h};
+        fill(thumb, colour(l.scope, b.mark, {0.72f, 0.6f, 0.46f, 1}));
+        lighten(l, thumb);
+        if (l.scope.holds(b.enabled)) {
+            char now[40];
+            std::snprintf(now, sizeof(now), "%.6g", static_cast<double>(l.scope.number(b.value, from)));
+            hit(l, r, {.value = now, .from = from, .to = to, .step = l.scope.number(b.step, 1), .grip = grip});
+        }
+    }
+    void tick(const Laid& l) {
+        const Box& b = *l.box;
+        const float side = std::round(b.size * unit);
+        const InterfaceRect box{std::round(l.x + b.padding[0] * unit), std::round(l.y + (l.h - side) / 2), side, side};
+        const std::string value = l.scope.filled(b.value);
+        const bool on = !value.empty() && number_in(value).value_or(1) != 0;
+        if (b.empty.empty()) {
+            fill(box, {0.05f, 0.02f, 0.02f, 0.85f});
+            border(box, InterfaceColour{0.6f, 0.46f, 0.34f, 1});
+        } else {
+            picture(l.scope.filled(b.empty), box, {});
+        }
+        if (on && b.picture.empty()) {
+            const float in = std::max(std::round(side * 0.22f), 2.0f);
+            fill({box.x + in, box.y + in, side - 2 * in, side - 2 * in}, colour(l.scope, b.mark, {0.78f, 0.12f, 0.08f, 1}));
+        } else if (on) {
+            picture(l.scope.filled(b.picture), box, {});
+        }
+        lighten(l, box);
+        if (l.scope.holds(b.enabled)) {
+            hit(l, {l.x, l.y, l.w, l.h}, {.value = on ? "1" : "0"});
+        }
+    }
+    // What is in one that is less tall than that, and its bar.
+    void scrolled(const Laid& l, const InterfaceRect& r) {
+        const auto outer = std::exchange(clip, clip ? common(r, *clip) : r);
+        const auto around = std::exchange(scroll, l.path);
+        const float most = l.full - l.h;
+        if (window) {
+            window->scrollers.push_back({l.path, *clip, l.offset / unit, most / unit, unit});
+        }
+        for (const Laid& in : l.in) {
+            paint(in);
+        }
+        clip = outer;
+        scroll = around;
+        const float wide = std::round(kScrollBar * unit), grip = std::min(std::max(std::round(l.h * l.h / l.full), 18 * unit), r.h);
+        const InterfaceRect bar{r.x + r.w - wide, r.y, wide, r.h};
+        fill(bar, {0, 0, 0, 0.45f});
+        const InterfaceRect thumb{bar.x, std::round(bar.y + (r.h - grip) * l.offset / most), wide, grip};
+        fill(thumb, colour(l.scope, l.box->mark, {0.5f, 0.38f, 0.28f, 1}));
+        lighten(l, thumb);
+        hit(l, bar, {.grip = grip});
+        if (window) {
+            window->hits.back().kind = Box::Kind::Scroll; // The window itself may be one.
+        }
+    }
+
     void paint(const Laid& l) {
+        const Box& b = *l.box;
+        const bool pressed = b.kind == Box::Kind::Button || b.kind == Box::Kind::Tick || b.kind == Box::Kind::Slider;
+        const float whole = alpha;
+        if (pressed && !l.scope.holds(b.enabled)) {
+            alpha *= 0.4f;
+        }
+        paint_box(l);
+        alpha = whole;
+    }
+
+    void paint_box(const Laid& l) {
         const Box& b = *l.box;
         const float x0 = std::round(l.x), y0 = std::round(l.y);
         const InterfaceRect r{x0, y0, std::round(l.x + l.w) - x0, std::round(l.y + l.h) - y0};
         const InterfaceColour tint = b.colour.empty() ? InterfaceColour{} : l.scope.colour(b.colour).value_or(InterfaceColour{});
-        if (!b.background.empty()) {
-            if (const auto c = l.scope.colour(b.background)) {
+        const bool button = b.kind == Box::Kind::Button;
+        const bool over = button && (live.held == l.path || live.hover == l.path || live.focus == l.path);
+        const std::string& background = over && !b.hover.empty() ? b.hover : b.background;
+        const std::string& framed = over && !b.hover_frame.empty() ? b.hover_frame : b.frame;
+        if (!background.empty() && b.kind != Box::Kind::Slider) {
+            if (const auto c = l.scope.colour(background)) {
                 fill(r, *c);
             }
+        } else if (button && b.frame.empty()) {
+            fill(r, {0.2f, 0.05f, 0.04f, 0.9f});
         }
-        if (!b.frame.empty()) {
-            frame(l.scope.filled(b.frame), r, b.slice);
+        if (!framed.empty()) {
+            frame(l.scope.filled(framed), r, b.slice);
+        }
+        if (button) {
+            if (b.border.empty() && b.frame.empty()) {
+                border(r, InterfaceColour{0.5f, 0.2f, 0.14f, 1});
+            }
+            if ((b.hover.empty() && b.hover_frame.empty()) || live.held == l.path) {
+                lighten(l, r);
+            }
+            if (l.scope.holds(b.enabled)) {
+                hit(l, r, {});
+            }
         }
         switch (b.kind) {
+        case Box::Kind::Slider:
+            slide(l, r);
+            break;
+        case Box::Kind::Tick:
+            tick(l);
+            break;
         case Box::Kind::Text: {
             float y = r.y;
             for (const std::string& line : l.lines) {
@@ -995,11 +1304,11 @@ struct Painter {
                     s.at.x += off;
                     s.at.y += off;
                     s.colour = {0, 0, 0, 0.8f * tint.a * alpha};
-                    out.push_back(std::move(s));
+                    put(std::move(s));
                 }
                 d.colour = tint;
                 d.colour.a *= alpha;
-                out.push_back(std::move(d));
+                put(std::move(d));
                 y += std::ceil(l.font->line);
             }
             break;
@@ -1039,6 +1348,10 @@ struct Painter {
         if (!b.border.empty()) {
             border(r, l.scope.colour(b.border));
         }
+        if (l.full > l.h) {
+            scrolled(l, r);
+            return;
+        }
         for (const Laid& in : l.in) {
             paint(in);
         }
@@ -1070,7 +1383,7 @@ ModInterface::Frame ModInterface::lay_out(InterfaceAssets& assets, float width, 
     std::vector<Sized> sized;
     for (std::size_t i = 0; i < elements_.size(); ++i) {
         const Element& e = elements_[i];
-        if (states[i].alpha <= 0) {
+        if (states[i].alpha <= 0 || e.window) {
             continue;
         }
         const auto own = settings_.find(e.mod_id);
@@ -1272,7 +1585,364 @@ ModInterface::Frame ModInterface::try_out(InterfaceAssets& assets, float width, 
         states[i].values = elements_[i].values;
     }
     bool moves = false;
-    return lay_out(assets, width, height, states, 0, {}, moves);
+    Frame out = lay_out(assets, width, height, states, 0, {}, moves);
+    for (const std::size_t i : elements) {
+        if (elements_[i].window) {
+            Frame w = lay_out_window(assets, width, height, i, states[i], {}, {}, 0, moves);
+            const auto add = [](auto& to, auto& from) { to.insert(to.end(), from.begin(), from.end()); };
+            add(out.draws, w.draws);
+            add(out.placed, w.placed);
+            add(out.complaints, w.complaints);
+            add(out.hits, w.hits);
+            add(out.scrollers, w.scrollers);
+        }
+    }
+    return out;
+}
+
+ModInterface::Frame ModInterface::lay_out_window(InterfaceAssets& assets, float width, float height, std::size_t element,
+                                                 State& state, const Live& live, const std::map<std::uint64_t, float>& scrolls,
+                                                 float dt, bool& moves) const {
+    Frame out;
+    const Element& e = elements_[element];
+    const auto own = settings_.find(e.mod_id);
+    const Scope scope{&state.values, nullptr, own == settings_.end() ? nullptr : &own->second};
+    const float scale = e.scale.empty() ? 1.0f : std::clamp(scope.number(e.scale, 1), 0.25f, 4.0f);
+    const float unit = height / 768.0f * scale, margin = e.margin * height / 768.0f;
+    const float room = std::max(width - 2 * margin, 0.25f * width), most = std::max(height - 2 * margin, 0.25f * height);
+    const bool part = e.box.width.kind == Length::Kind::Percent;
+    const float across = part ? std::clamp(e.box.width.value * width, std::min(e.box.min_width * unit, room), room) : room;
+    std::vector<std::string> complaints;
+    const auto measured = [&](float tallest) {
+        complaints.clear();
+        return Layout(assets, e.mod, unit, width / height, complaints, tallest)
+            .measure(e.box, scope, element + 1, across, part || e.box.width.kind == Length::Kind::Fill);
+    };
+    auto laid = measured(1e9f);
+    if (!laid) {
+        return out;
+    }
+    const std::function<bool(const Laid&)> scrolls_in = [&](const Laid& l) {
+        return l.box->kind == Box::Kind::Scroll || std::any_of(l.in.begin(), l.in.end(), scrolls_in);
+    };
+    if (laid->h > most && scrolls_in(*laid)) {
+        // Its Scrolls are as tall as the screen leaves room for.
+        float low = 48 * unit, high = most;
+        laid = measured(low);
+        if (laid->h <= most) {
+            for (int i = 0; i < 10; ++i) {
+                const float middle = (low + high) / 2;
+                (measured(middle)->h <= most ? low : high) = middle;
+            }
+            laid = measured(std::floor(low));
+        }
+    }
+    if (laid->h > most) {
+        complaints.push_back("it is taller than the screen, and all of it scrolls: put what may be long in a Scroll");
+        laid->full = laid->h;
+        laid->h = most;
+    }
+    for (std::string& c : complaints) {
+        out.complaints.push_back({element, std::move(c)});
+    }
+    const auto along = [&](int side, float whole, float size) {
+        return std::round(side < 0 ? margin : side > 0 ? whole - margin - size : (whole - size) / 2);
+    };
+    const bool left = e.place == Place::TopLeft || e.place == Place::Left || e.place == Place::BottomLeft;
+    const bool right = e.place == Place::TopRight || e.place == Place::Right || e.place == Place::BottomRight;
+    const bool top = e.place == Place::TopLeft || e.place == Place::Top || e.place == Place::TopRight;
+    const bool bottom = e.place == Place::BottomLeft || e.place == Place::Bottom || e.place == Place::BottomRight;
+    const float x = along(left ? -1 : right ? 1 : 0, width, laid->w), y = along(top ? -1 : bottom ? 1 : 0, height, laid->h);
+    Layout(assets, e.mod, unit, width / height, complaints, 0, &scrolls).place(*laid, x, y);
+    Painter painter{assets, e.mod, unit, state.alpha, dt, state.eased, moves, out.draws, live, &out};
+    if (const auto dim = scope.colour(e.dim)) {
+        painter.fill({0, 0, width, height}, *dim);
+    }
+    painter.paint(*laid);
+    out.placed.push_back({element, {laid->x, laid->y, laid->w, laid->h}});
+    return out;
+}
+
+const ModInterface::Frame& ModInterface::window_frame(InterfaceAssets& assets, float width, float height, double now) {
+    const float dt = window_clock_ < 0 ? 0.0f : static_cast<float>(std::clamp(now - window_clock_, 0.0, 0.25));
+    window_clock_ = now;
+    if (!window_up()) {
+        last_window_ = {};
+        window_changed_ = true;
+        return last_window_;
+    }
+    if (!window_since_) {
+        window_since_ = now;
+    }
+    State& state = states_[*window_];
+    const float fade = elements_[*window_].fade;
+    const float alpha = fade > 0 ? static_cast<float>(std::clamp((now - *window_since_) / fade, 0.0, 1.0)) : 1.0f;
+    if (window_changed_ || alpha != state.alpha || width != window_width_ || height != window_height_) {
+        window_changed_ = false;
+        state.alpha = alpha;
+        window_width_ = width;
+        window_height_ = height;
+        last_window_ = width >= 1 && height >= 1 ? lay_out_window(assets, width, height, *window_, state, live_, scrolls_, dt, window_changed_)
+                                                 : Frame{};
+    }
+    return last_window_;
+}
+
+void ModInterface::open_window(std::size_t element) {
+    if (window_ == element) {
+        return;
+    }
+    close_window();
+    window_ = element;
+    window_since_.reset();
+    window_changed_ = true;
+    scrolls_.clear();
+    live_ = {};
+    dragging_ = 0;
+    states_[element].alpha = 0;
+    states_[element].eased.clear();
+    last_window_ = {};
+    allow_window(allowed_);
+}
+
+void ModInterface::close_window() {
+    if (!window_) {
+        return;
+    }
+    const Element& e = elements_[*window_];
+    if (std::exchange(opened_, false)) {
+        told_.push_back({Told::Kind::Closed, e.mod_id, e.id, {}, {}});
+    }
+    states_[*window_].alpha = 0;
+    window_.reset();
+    last_window_ = {};
+}
+
+void ModInterface::allow_window(bool allowed) {
+    allowed_ = allowed;
+    if (window_up() && !opened_) {
+        opened_ = true;
+        told_.push_back({Told::Kind::Opened, elements_[*window_].mod_id, elements_[*window_].id, {}, {}});
+    }
+}
+
+bool ModInterface::window_key(std::span<const std::string> names) {
+    const auto pressed = [&](const Element& e) {
+        if (!e.window || e.key.empty()) {
+            return false;
+        }
+        const auto own = settings_.find(e.mod_id);
+        const std::string key = Scope{&e.values, nullptr, own == settings_.end() ? nullptr : &own->second}.filled(e.key);
+        return !key.empty() && std::any_of(names.begin(), names.end(), [&](const std::string& n) { return formats::iequals(n, key); });
+    };
+    if (names.empty() || !allowed_) {
+        return false;
+    }
+    if (window_) {
+        if (!pressed(elements_[*window_])) {
+            return false;
+        }
+        close_window();
+        return true;
+    }
+    const auto e = std::find_if(elements_.begin(), elements_.end(), pressed);
+    if (e == elements_.end()) {
+        return false;
+    }
+    open_window(static_cast<std::size_t>(e - elements_.begin()));
+    return true;
+}
+
+void ModInterface::change(const Hit& hit, const std::string& value) {
+    const Element& e = elements_[*window_];
+    if (!hit.own.empty()) {
+        auto& values = states_[*window_].values;
+        if (hit.list.empty()) {
+            values[hit.own] = {value, false, {}};
+        } else if (auto& rows = values[hit.list].rows; hit.index < rows.size()) {
+            rows[hit.index][hit.own] = value;
+        }
+    }
+    window_changed_ = true;
+    if (!hit.press.empty()) {
+        told_.push_back({Told::Kind::Pressed, e.mod_id, e.id, hit.press, value});
+    }
+}
+
+void ModInterface::drag(const Hit& hit, float x) {
+    const float room = hit.at.w - hit.grip;
+    const float part = room > 0 ? std::clamp((x - hit.at.x - hit.grip / 2) / room, 0.0f, 1.0f) : 0.0f;
+    float v = hit.from + part * (hit.to - hit.from);
+    if (hit.step > 0) {
+        v = hit.from + std::round((v - hit.from) / hit.step) * hit.step;
+    }
+    v = std::clamp(v, std::min(hit.from, hit.to), std::max(hit.from, hit.to));
+    char text[40];
+    std::snprintf(text, sizeof(text), "%.6g", static_cast<double>(v));
+    if (hit.value != text) {
+        change(hit, text);
+    }
+}
+
+void ModInterface::activate(const Hit& hit, float x) {
+    live_.held = hit.path;
+    window_changed_ = true;
+    switch (hit.kind) {
+    case Box::Kind::Button: {
+        sounds_.press = true;
+        const Hit pressed = hit; // Closing forgets the frame it is in.
+        change(pressed, pressed.value);
+        if (pressed.closes) {
+            close_window();
+        }
+        break;
+    }
+    case Box::Kind::Tick:
+        sounds_.press = true;
+        change(hit, hit.value == "1" ? "0" : "1");
+        break;
+    default:
+        dragging_ = hit.path;
+        if (hit.kind == Box::Kind::Slider) {
+            drag(hit, x);
+        }
+        break;
+    }
+}
+
+void ModInterface::scroll_to(const Scroller& scroller, float offset) {
+    scrolls_[scroller.path] = std::clamp(offset, 0.0f, scroller.most);
+    window_changed_ = true;
+}
+
+void ModInterface::point(float x, float y, bool down, bool pressed, float wheel) {
+    if (!window_up()) {
+        return;
+    }
+    const auto inside = [&](const InterfaceRect& r) { return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; };
+    const bool moved = x != pointer_x_ || y != pointer_y_;
+    pointer_x_ = x;
+    pointer_y_ = y;
+    if (!down) {
+        dragging_ = 0;
+        window_changed_ = window_changed_ || live_.held != 0;
+        live_.held = 0;
+    }
+    const auto hit = std::find_if(last_window_.hits.rbegin(), last_window_.hits.rend(), [&](const Hit& h) { return inside(h.seen); });
+    const std::uint64_t over = hit == last_window_.hits.rend() ? 0 : hit->path;
+    if (!dragging_ && over != live_.hover && !last_window_.hits.empty()) {
+        sounds_.over = over != 0 && moved && hit->kind != Box::Kind::Scroll;
+        live_.hover = over;
+        window_changed_ = true;
+    }
+    if (moved && live_.focus != 0) {
+        live_.focus = 0;
+        window_changed_ = true;
+    }
+    const auto scroller = [&](std::uint64_t path) {
+        return std::find_if(last_window_.scrollers.begin(), last_window_.scrollers.end(), [&](const Scroller& s) { return s.path == path; });
+    };
+    if (dragging_ && moved) {
+        const auto h = std::find_if(last_window_.hits.begin(), last_window_.hits.end(), [&](const Hit& o) { return o.path == dragging_; });
+        if (h != last_window_.hits.end() && h->kind == Box::Kind::Slider) {
+            drag(*h, x);
+        }
+    }
+    if (wheel != 0 && !last_window_.scrollers.empty()) {
+        // The one under the pointer, the innermost; the first if it is on none.
+        const auto at = std::find_if(last_window_.scrollers.rbegin(), last_window_.scrollers.rend(), [&](const Scroller& s) { return inside(s.at); });
+        const Scroller s = at == last_window_.scrollers.rend() ? last_window_.scrollers.front() : *at;
+        scroll_to(s, s.offset - wheel * 60);
+    }
+    if (pressed && over != 0) {
+        const Hit h = *hit;
+        activate(h, x);
+    }
+    if (dragging_ && window_up()) {
+        const auto h = std::find_if(last_window_.hits.begin(), last_window_.hits.end(), [&](const Hit& o) { return o.path == dragging_; });
+        const auto s = scroller(dragging_);
+        if (h != last_window_.hits.end() && h->kind == Box::Kind::Scroll && s != last_window_.scrollers.end() && h->at.h > h->grip) {
+            scroll_to(*s, (y - h->at.y - h->grip / 2) / (h->at.h - h->grip) * s->most);
+        }
+    }
+}
+
+void ModInterface::step(Step step) {
+    if (!window_up()) {
+        return;
+    }
+    std::vector<const Hit*> hits;
+    for (const Hit& h : last_window_.hits) {
+        if (h.kind != Box::Kind::Scroll) {
+            hits.push_back(&h);
+        }
+    }
+    const auto& scrollers = last_window_.scrollers;
+    if (step == Step::PageUp || step == Step::PageDown) {
+        if (!scrollers.empty()) {
+            const Scroller s = scrollers.front();
+            scroll_to(s, s.offset + (step == Step::PageUp ? -0.8f : 0.8f) * s.at.h / s.unit);
+        }
+        return;
+    }
+    if (hits.empty()) {
+        if (!scrollers.empty() && (step == Step::Up || step == Step::Down)) {
+            const Scroller s = scrollers.front();
+            scroll_to(s, s.offset + (step == Step::Up ? -60.0f : 60.0f));
+        }
+        return;
+    }
+    const auto at = std::find_if(hits.begin(), hits.end(), [&](const Hit* h) { return h->path == live_.focus; });
+    const Hit* from = at == hits.end() ? nullptr : *at;
+    if (step == Step::Press) {
+        if (from && from->kind != Box::Kind::Slider) {
+            const Hit h = *from;
+            activate(h, 0);
+        }
+        return;
+    }
+    if (from && from->kind == Box::Kind::Slider && (step == Step::Left || step == Step::Right)) {
+        const float by = (from->step > 0 ? from->step : (from->to - from->from) / 20) * (step == Step::Left ? -1.0f : 1.0f);
+        const float room = from->to - from->from, now = number_in(from->value).value_or(from->from) + by;
+        const Hit h = *from;
+        drag(h, h.at.x + h.grip / 2 + (room != 0 ? (now - h.from) / room : 0.0f) * (h.at.w - h.grip));
+        return;
+    }
+    const Hit* to = from;
+    if (!from) {
+        to = step == Step::Previous ? hits.back() : hits.front();
+    } else if (step == Step::Next || step == Step::Previous) {
+        const auto i = static_cast<std::size_t>(at - hits.begin());
+        to = hits[(i + (step == Step::Next ? 1 : hits.size() - 1)) % hits.size()];
+    } else {
+        // The nearest that way, those in line with it before others.
+        const bool across = step == Step::Left || step == Step::Right;
+        const float sign = step == Step::Left || step == Step::Up ? -1.0f : 1.0f;
+        float best = 0;
+        for (const Hit* h : hits) {
+            const float dx = h->at.x + h->at.w / 2 - (from->at.x + from->at.w / 2), dy = h->at.y + h->at.h / 2 - (from->at.y + from->at.h / 2);
+            const float ahead = sign * (across ? dx : dy);
+            // Between their edges, the other way.
+            const float aside = across ? std::max({from->at.y - (h->at.y + h->at.h), h->at.y - (from->at.y + from->at.h), 0.0f})
+                                       : std::max({from->at.x - (h->at.x + h->at.w), h->at.x - (from->at.x + from->at.w), 0.0f});
+            const float far = ahead + 4 * aside + 0.1f * std::abs(across ? dy : dx);
+            if (h != from && ahead > 1 && (to == from || far < best)) {
+                best = far;
+                to = h;
+            }
+        }
+    }
+    sounds_.over = to != from;
+    live_.focus = to->path;
+    window_changed_ = true;
+    // All of it where it can be seen.
+    const auto in = std::find_if(scrollers.begin(), scrollers.end(), [&](const Scroller& s) { return s.path == to->scroll; });
+    if (in != scrollers.end()) {
+        const float above = in->at.y - to->at.y, below = to->at.y + to->at.h - (in->at.y + in->at.h);
+        if (above > 0 || below > 0) {
+            scroll_to(*in, in->offset + (above > 0 ? -above : below) / in->unit);
+        }
+    }
 }
 
 } // namespace openbl::game

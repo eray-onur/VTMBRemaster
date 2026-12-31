@@ -129,6 +129,7 @@ public:
     void set_mod_settings(vfs::ModSettings settings);
     // The interface elements of the mods played (docs/MODS.md#interface).
     ModInterface& mod_interface() { return mod_events_->elements(); }
+    void deliver_mod_windows() { mod_events_->deliver_windows(play_time_); }
     // Text for the console and the HUD's message lines, as scripts print
     // (SessionOptions::output; standard output if none).
     void print(std::string_view text) const;

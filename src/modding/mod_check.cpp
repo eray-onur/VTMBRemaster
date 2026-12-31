@@ -10,6 +10,7 @@
 #include "openbl/game/dialogue.hpp"
 #include "openbl/game/mod_events.hpp"
 #include "openbl/game/mod_interface.hpp"
+#include "openbl/game/options.hpp"
 #include "openbl/modding/dialogue.hpp"
 #include "openbl/modding/mod_patches.hpp"
 #include "openbl/script/python_host.hpp"
@@ -416,6 +417,9 @@ std::vector<Finding> check_interface(game::ModInterface own, std::size_t mod, co
     std::vector<Finding> found;
     const std::string path(game::kModInterface);
     game::InterfaceAssets assets(files);
+    const auto keys = game::KeyTable::load(files);
+    auto bindings = game::Bindings::defaults(files);
+    bindings.add_own();
     own.set_settings(settings);
     std::vector<std::size_t> all;
     std::set<std::string> said;
@@ -432,7 +436,8 @@ std::vector<Finding> check_interface(game::ModInterface own, std::size_t mod, co
         all.push_back(i);
         const auto names = [&](const auto& self, const game::ModInterface::Box& b, bool in_list) -> void {
             in_list = in_list || !b.items.empty();
-            for (const std::string* text : {&b.text, &b.background, &b.border, &b.colour, &b.frame, &b.picture, &b.empty, &b.needle, &b.value, &b.of}) {
+            for (const std::string* text : {&b.text, &b.background, &b.border, &b.colour, &b.frame, &b.picture, &b.empty, &b.needle, &b.value, &b.of, &b.press,
+                                            &b.hover, &b.hover_frame, &b.mark, &b.from, &b.to, &b.step}) {
                 for (std::size_t at = 0; (at = text->find('{', at)) != text->npos; ++at) {
                     const std::string name = lower(text->substr(at + 1, text->find('}', at) - at - 1));
                     if (name.starts_with('$')) {
@@ -444,7 +449,7 @@ std::vector<Finding> check_interface(game::ModInterface own, std::size_t mod, co
                     }
                 }
             }
-            for (const std::string* picture : {&b.frame, &b.picture, &b.empty, &b.needle}) {
+            for (const std::string* picture : {&b.frame, &b.picture, &b.empty, &b.needle, &b.hover_frame}) {
                 if (!picture->empty() && picture->find('{') == picture->npos && !assets.picture(mod, *picture)) {
                     say(Kind::Error, b.line, e.id + ": there is no picture " + *picture +
                                                  (picture->ends_with(".png") ? " in " + std::string(game::kModPictures) : ""));
@@ -458,6 +463,24 @@ std::vector<Finding> check_interface(game::ModInterface own, std::size_t mod, co
             }
         };
         names(names, e.box, false);
+        if (e.window) {
+            // Its key: one there is, that the game does not use.
+            std::string key = e.key;
+            if (key.starts_with("{$") && key.ends_with('}')) {
+                const vfs::ModSetting* s = settings.find(e.mod_id, lower(key.substr(2, key.size() - 3)));
+                if (!s) {
+                    say(Kind::Error, e.box.line, e.id + ": there is no setting " + key.substr(2, key.size() - 3));
+                }
+                key = s ? s->standard : "";
+            }
+            if (const auto& known = keys.numbers; !key.empty()) {
+                if (!known.empty() && std::none_of(known.begin(), known.end(), [&](const auto& k) { return k.first == lower(key); })) {
+                    say(Kind::Error, e.box.line, e.id + ": there is no key " + key + " (scripts/kb_keys.lst has their names)");
+                } else if (const std::string command = bindings.command(key); !command.empty()) {
+                    say(Kind::Warning, e.box.line, e.id + ": the key " + key + " is the game's for " + command + ", which the window takes from it");
+                }
+            }
+        }
     }
     static constexpr std::pair<int, int> kScreens[] = {{640, 480},   {1024, 768},  {1280, 720},  {1280, 800}, {1920, 1080},
                                                        {2560, 1080}, {3840, 2160}, {5120, 1440}};
