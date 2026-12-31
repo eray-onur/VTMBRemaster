@@ -128,13 +128,13 @@ public:
     // it raised or did not end.
     using ModSettingValues = std::vector<std::pair<std::string, std::string>>; // By key: numbers, or a choice's text.
     bool load_mod(const std::string& id, std::string_view source, std::string_view path, const ModSettingValues& settings = {});
-    // Its functions by the names of events ("on_..."), and what they take
-    // (at least, at most).
+    // The functions its script defines at its top level, and what they take (at
+    // least, at most).
     struct ModFunction {
         std::string name;
         int least = 0, most = 0;
     };
-    std::vector<ModFunction> mod_events(const std::string& id) const;
+    std::vector<ModFunction> mod_functions(const std::string& id) const;
     struct ModEntity {
         sim::EntityId id = sim::kNoEntity;
     };
@@ -145,6 +145,15 @@ public:
     // it; one call of the engine's or of Python's own C code is not broken off.
     ModCall call_mod(const std::string& id, const std::string& function, const std::vector<ModValue>& args,
                      double seconds = 0.5);
+    // The same for one that answers: what it gave back, nothing for None or
+    // what is neither a number nor a text (told). While it runs it can look
+    // at everything and change nothing but its own `data`: what would change
+    // the game raises.
+    struct ModAnswer {
+        ModCall call = ModCall::Fine;
+        ModValue value;
+    };
+    ModAnswer ask_mod(const std::string& id, const std::string& function, const std::vector<ModValue>& args, double seconds = 0.5);
     // Calls asked for by `after(seconds, function, ...)` since last taken; the
     // arguments a literal tuple. call_mod_timer calls one.
     struct ModTimer {

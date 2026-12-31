@@ -1,4 +1,4 @@
-# Modding plan (2026-12-31; agreed; M1, M3 and M4 built, and M2 but for the two functions that decide)
+# Modding plan (2026-12-31; agreed; M1 to M4 built)
 
 What would bring OpenBL's mods ([MODS.md](MODS.md)) closer to what Bethesda's games allow: many small mods by different people, played together, each with its own scripts, settings and saved state. And how older mods, made for the original, keep their place beside them.
 
@@ -70,9 +70,9 @@ All six older mods tried so far come out as Legacy with no change to their folde
 
 *Risk:* a mod for OpenBL whose author forgot the manifest counts as Legacy; the check says so if it finds a `patches/` folder.
 
-### M2. Events, and a script and saved data for each mod (L). First part built: [MODS.md](MODS.md#events)
+### M2. Events, and a script and saved data for each mod (L). Built: [MODS.md](MODS.md#events)
 
-(As built the events have a few other names and values than planned here: MODS.md has them. Removing a mod's data from a save by the command line is not built.)
+(As built the events and the two functions that decide have a few other names and values than planned here: MODS.md has them. Removing a mod's data from a save by the command line is not built.)
 
 A mod's `openbl/main.py` is a module of its own, so names in two mods never clash. It is loaded once the game's scripts are, and defines functions by name for what it wants to hear of:
 
@@ -137,11 +137,11 @@ A full language for interfaces, such as Skyrim's Flash files, is left out: mods 
 
 1. **M1** (built) alone: it is small, seen at once, and the rest needs the two kinds told apart.
 2. **M3 and M4** (built), with Hunters of Faith rewritten as their example: less risk than events, and useful without any script.
-3. **M2,** first the events that only tell (built), then the two that decide, with a small example mod.
+3. **M2,** first the events that only tell, with a small example mod, then the two that decide (built).
 4. **M9**, whose third step needs M2's events; its first two can go before.
 5. **M5.**
 
-M1 made the mod format 1.6, for the key `made_for`; M3 and M4 made it 1.7, M2 made it 1.8. Older OpenBL mods go on as they are.
+M1 made the mod format 1.6, for the key `made_for`; M3 and M4 made it 1.7, M2 made it 1.8 and, with the functions that decide, 1.9. Older OpenBL mods go on as they are.
 
 ## Not checked
 

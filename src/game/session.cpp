@@ -138,7 +138,13 @@ Session::Map& Session::load(std::string_view name, const formats::KvNode* saved)
     if (!group_rules_.empty()) {
         map->world->set_group_rules(&group_rules_, map->name);
     }
-    map->world->set_telling(mod_events_->any());
+    if (mod_events_->any()) {
+        map->world->set_telling(true);
+        map->world->set_rulings({[this, world = map->world.get()](sim::EntityId target) { return mod_events_->may_use(*world, target); },
+                                 [this](sim::EntityId victim, sim::EntityId attacker, float points, int bits) {
+                                     return mod_events_->change_damage(victim, attacker, points, bits);
+                                 }});
+    }
     core::LoadProgress::enter(Stage::Collision);
     map->world->load_prop_collision(files_);
     core::LoadProgress::enter(Stage::Start);
@@ -184,6 +190,7 @@ void Session::start(std::string_view name) {
 
 void Session::start(std::string_view name, sim::Character character) {
     play_time_ = 0;
+    mod_events_->rest();
     scripts_->bind(nullptr);
     current_ = nullptr;
     maps_.clear();
@@ -905,6 +912,7 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
         }
     }
 
+    mod_events_->rest();
     scripts_->bind(nullptr);
     current_ = nullptr;
     dialogue_.reset();
@@ -988,6 +996,7 @@ std::array<float, 2> Session::load_game(std::string_view text) {
     if (!maps || current.empty()) {
         throw std::runtime_error("OpenBL save without maps");
     }
+    mod_events_->rest();
     scripts_->bind(nullptr);
     current_ = nullptr;
     dialogue_.reset();

@@ -997,7 +997,7 @@ std::vector<NpcBlow> Werewolf::update(sim::World& world, NpcActions& actions, si
         if (w.doing == Doing::DeathHint && w.activity == "ACT_DEATH_ATTACK" && door_state(*e) == 1) {
             e->fire_output(world, "OnConditionDeathTriggered", player.id());
             say(*e, "is caught between the closing doors");
-            world.hurt_npc(id, static_cast<float>(sim::hit_points(*c)) + 1000.0f, 0, player.id());
+            world.hurt_npc(id, static_cast<float>(sim::hit_points(*c)) + 1000.0f, 0, player.id(), {.certain = true});
             continue;
         }
         const formats::Vec3 at = e->position();

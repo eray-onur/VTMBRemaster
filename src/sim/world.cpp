@@ -1871,6 +1871,9 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker, con
         ignitions_.push_back({id, seconds});
         return false;
     }
+    if (!finished && !from.certain) {
+        points = change_damage(id, attacker, points, bits);
+    }
     // hw_609_1's Andrei (CNPC_VAndreiBlood::OnTakeDamage_Alive, 0x1035e6d0):
     // out of reach while untouchable; before his fight every blow zeroed;
     // in it each counts, and the one that would bring his Health to
@@ -2513,12 +2516,19 @@ EntityId World::use(EntityId activator, const formats::Vec3& eye, const formats:
                       : lockpicking_ != kNoEntity ? lockpicking_
                       : dancing_ != kNoEntity     ? dancing_
                                                   : use_target(activator, eye, direction);
+    // (Not what lets go of something begun: that is never refused.)
+    const bool ask = player_ && activator == player_->id() && planting_ == kNoEntity && lockpicking_ == kNoEntity &&
+                     dancing_ == kNoEntity;
+    if (ask && target != kNoEntity && !may_use(target)) {
+        return kNoEntity;
+    }
     Entity* e = entity(target);
     if (!e || !e->use(*this, activator)) {
         const Entity* site = entity(bomb_site_);
         const EntityId floor = site && !site->removed() ? bomb_site_ : dance_floor_;
         Entity* f = entity(floor);
-        if (!f || f->removed() || !player_ || activator != player_->id() || !f->use(*this, activator)) {
+        if (!f || f->removed() || !player_ || activator != player_->id() || (ask && !may_use(floor)) ||
+            !f->use(*this, activator)) {
             return kNoEntity;
         }
         target = floor;

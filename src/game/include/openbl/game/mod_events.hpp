@@ -13,6 +13,7 @@
 
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -27,6 +28,7 @@ struct ModEvent {
     std::string_view name;       // "on_npc_died".
     std::string_view parameters; // "npc, killer, kind".
     int count = 0;               // Of parameters. A function may take fewer: the first ones.
+    bool answers = false;        // Asked before it happens, and decides (docs/MODS.md#deciding).
 };
 // Every event there is, as docs/MODS.md#events lists them.
 std::span<const ModEvent> mod_events();
@@ -51,6 +53,15 @@ public:
     // The save's block "mod_data", if there is anything to keep: what mods not
     // played now had is kept as it was.
     void save(formats::KvNode& root) const;
+
+    // For World::set_rulings. The player may use `target` unless a mod's
+    // may_use gives back 0, or a text, which says why; and a blow's points as
+    // the mods' change_damage leave them, in load order.
+    bool may_use(sim::World& world, sim::EntityId target);
+    float change_damage(sim::EntityId victim, sim::EntityId attacker, float points, int bits);
+    // A game is about to begin or be loaded: nobody is asked until its scripts
+    // are read.
+    void rest();
 
     // To be told with the next step.
     void character_made();
@@ -99,6 +110,7 @@ private:
     bool wants(std::string_view event) const;
     void tell(std::string_view event, const Values& values, int only = -1);
     void call(Mod& mod, const std::string& function, const std::function<script::PythonHost::ModCall()>& run);
+    std::optional<Value> ask(Mod& mod, const std::string& function, const Values& values); // Nothing: no answer.
     void take_timers();
     static Seen look(const sim::World& world);
     void watch(sim::World& world, const std::vector<sim::World::Happening>& happened);

@@ -456,7 +456,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Mods made for the original (legacy) told from those made for OpenBL, in the menu, the load order, the check and the editor ([MODS.md](MODS.md#kinds)): the first step of the [modding plan](MODDING_PLAN.md)
 - [x] Mods' own settings, on a page of the options, and rules that give every NPC of a kind stats, disciplines or weapons, whichever mod brought them ([MODS.md](MODS.md#settings)); Hunters of Faith uses both
 - [x] Mods' own scripts, told what happens in the game, with a dictionary the save keeps and a limit on their time ([MODS.md](MODS.md#events)); Spoils of the Hunt is the example
-- [ ] The rest of the [modding plan](MODDING_PLAN.md): script functions that decide before something happens, then changes to the interface, then conflicts shown in the menu
+- [x] Mods' script functions that decide: whether the player may use something or talk to somebody, and how much a blow takes ([MODS.md](MODS.md#deciding))
+- [ ] The rest of the [modding plan](MODDING_PLAN.md): changes to the interface, then conflicts shown in the menu
 - [x] Mods that change parts of tables, scripts and dialogue instead of whole files ([MODS.md](MODS.md#patches)), and with them optional fixes for the two Preludes ([MODS.md](MODS.md#fixes-for-the-preludes))
 - [x] Mods' scripts: files read and written in a folder of the set's own ([scripting/README.md](scripting/README.md#files)), and the console commands, cvars and aliases they use ([UI.md](UI.md#the-games-commands))
 - [x] Mods' own disciplines and feats, with an example ([MODS.md](MODS.md#a-new-discipline), [examples/example_discipline](examples/example_discipline)), and a versioned mod format ([MODS.md](MODS.md#the-format))

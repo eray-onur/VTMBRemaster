@@ -4092,6 +4092,9 @@ public:
                     }
                     return;
                 }
+                if (!simulation_->may_use(target)) {
+                    return; // A mod's script refuses it, and says why.
+                }
                 if (session_.start_dialogue(target)) {
                     std::cout << "talking to " << npc->targetname() << "\n";
                 } else {

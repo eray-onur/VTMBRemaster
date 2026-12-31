@@ -40,6 +40,8 @@ constexpr ModEvent kEvents[] = {
     {"on_used", "entity", 1},
     {"on_talk", "npc", 1},
     {"on_talk_ended", "npc", 1},
+    {"may_use", "entity", 1, true},
+    {"change_damage", "victim, attacker, amount, kind", 4, true},
 };
 
 constexpr int kRaisesAllowed = 10;    // Running, of one function.
@@ -124,10 +126,12 @@ void ModEvents::load_scripts(const vfs::ModSettings& settings) {
         if (!mod.runs) {
             continue;
         }
-        for (auto& f : scripts_.mod_events(mod.id)) {
+        for (auto& f : scripts_.mod_functions(mod.id)) {
             const ModEvent* event = mod_event(f.name);
             if (!event) {
-                print("mods: " + mod.id + ": there is no event " + f.name + "\n");
+                if (f.name.starts_with("on_")) {
+                    print("mods: " + mod.id + ": there is no event " + f.name + "\n");
+                }
             } else if (f.least > event->count) {
                 print("mods: " + mod.id + ": " + f.name + " is told (" + std::string(event->parameters) + "), not " +
                       std::to_string(f.least) + " values\n");
@@ -169,6 +173,72 @@ void ModEvents::call(Mod& mod, const std::string& function, const std::function<
         print("mods: " + mod.id + "'s " + function + " is not called again until the next load: " + why + "\n");
     }
     take_timers();
+}
+
+std::optional<ModEvents::Value> ModEvents::ask(Mod& mod, const std::string& function, const Values& values) {
+    const auto f = mod.functions.find(function);
+    if (f == mod.functions.end() || mod.off.contains(function)) {
+        return std::nullopt;
+    }
+    const auto most = static_cast<std::size_t>(std::max(f->second.most, 0));
+    const Values given(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(std::min(values.size(), most)));
+    std::optional<Value> out;
+    call(mod, function, [&] {
+        auto answer = scripts_.ask_mod(mod.id, function, given);
+        if (answer.call == script::PythonHost::ModCall::Fine && !std::holds_alternative<std::monostate>(answer.value)) {
+            out = std::move(answer.value);
+        }
+        return answer.call;
+    });
+    return out;
+}
+
+bool ModEvents::may_use(sim::World& world, sim::EntityId target) {
+    for (Mod& mod : mods_) {
+        const auto answer = ask(mod, "may_use", {script::PythonHost::ModEntity{target}});
+        if (!answer) {
+            continue;
+        }
+        if (const auto* why = std::get_if<std::string>(&*answer)) {
+            if (!why->empty()) {
+                world.notice(*why);
+            }
+            return false;
+        }
+        const auto* i = std::get_if<long>(&*answer);
+        const auto* d = std::get_if<double>(&*answer);
+        if ((i && *i == 0) || (d && *d == 0)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+float ModEvents::change_damage(sim::EntityId victim, sim::EntityId attacker, float points, int bits) {
+    using Entity = script::PythonHost::ModEntity;
+    constexpr double kMost = 100000; // More than anybody has.
+    for (Mod& mod : mods_) {
+        const auto answer = ask(mod, "change_damage", {Entity{victim}, Entity{attacker}, static_cast<double>(points),
+                                                       std::string(damage_word(bits))});
+        if (!answer) {
+            continue;
+        }
+        const auto* i = std::get_if<long>(&*answer);
+        const auto* d = std::get_if<double>(&*answer);
+        if (const double now = i ? static_cast<double>(*i) : d ? *d : static_cast<double>(points); now == now) {
+            points = static_cast<float>(std::clamp(now, 0.0, kMost));
+        }
+        if (points <= 0) {
+            break; // Nothing is left of it to change.
+        }
+    }
+    return points;
+}
+
+void ModEvents::rest() {
+    for (Mod& mod : mods_) {
+        mod.functions.clear();
+    }
 }
 
 void ModEvents::take_timers() {

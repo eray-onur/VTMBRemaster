@@ -725,7 +725,7 @@ void DisciplineHits::blood_explode(World& world, EntityId victim, EntityId kille
             }
         }
     }
-    world.hurt_npc(victim, 1.0e6f, 0, killer);
+    world.hurt_npc(victim, 1.0e6f, 0, killer, {.certain = true});
     gib_corpse(world, victim);
 }
 

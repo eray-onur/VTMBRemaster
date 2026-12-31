@@ -398,7 +398,7 @@ It is Python 2.1, as the game's scripts are. It has all that the level scripts h
 | `on_item_gained(item, count)`, `on_item_lost(item, count)` | the player has more, or fewer, of an item: `"item_g_lockpick"` |
 | `on_quest(quest, state)` | a quest is given or moves on |
 | `on_humanity(now, change)`, `on_masquerade(now, change)`, `on_experience(now, change)` | each changed; for the Masquerade the number of violations |
-| `on_used(entity)` | the player used something that is still there: a door, a switch, a person |
+| `on_used(entity)` | the player used something that is still there: a door, a switch, a cat. For a person it is `on_talk` |
 | `on_talk(npc)`, `on_talk_ended(npc)` | a conversation begins, and ends |
 
 `kind` is how the blow came: `"bullet"`, `"blade"`, `"blunt"`, `"claws"`, `"fire"`, `"blast"`, `"fall"`, `"sunlight"`, `"faith"`, `"other"`, and `"feeding"` for one drained. A function may take fewer values than there are, the first ones: `def on_npc_died(npc):`.
@@ -412,16 +412,45 @@ It is Python 2.1, as the game's scripts are. It has all that the level scripts h
 | `clan_of(who)`, `is_vampire(who)`, `template_of(who)`, `stat_of(who, name)` | of the player or an NPC: `"Tzimisce"` (`"None"` for a mortal), 1 or 0, their `TemplateName`, a stat, ability or discipline as it is now |
 | `map_name()`, `mod_played(id)` | `"sm_hub_1"`; 1 if that mod is played |
 
-- **After the fact.** Everything is told once the game's step is over, so a script never changes a blow that is being worked out. What it does itself is told with the next step.
+- **After the fact.** Everything is told once the game's step is over, so a script never changes a blow that is being worked out; for that there are [two functions that decide](#deciding). What it does itself is told with the next step.
 - **A game begins with the script read anew,** and so does each load. What it keeps outside `data` is forgotten.
 - **Mistakes** are written to the console with the mod's name, the function and the line, and the game goes on. A function that fails ten times running is not called again until the next load.
 - **Half a second at most.** A function that runs longer is stopped, and one stopped twice is not called again until the next load. The script as a whole has two seconds as it is read. What the game's own scripts take that it sets off does not count.
 - **A mod taken out** leaves its data in the save, and has it again when it is back.
 - **No functions for "every frame",** as in the community's mods for the original: `after` calling itself again does for a clock.
 
-*Not built:* a function that decides, before something happens, whether it does (the next step of the [plan](MODDING_PLAN.md)); removing a mod's data from a save.
+*Not built:* removing a mod's data from a save.
 
 Code: `game::ModEvents`, `script::PythonHost::load_mod`, `cmake/python21/sigcheck.c` (the time limit), `World::tell`.
+
+<a id="deciding"></a>
+
+### Functions that decide
+
+Two functions of `openbl/main.py` (format 1.9) are asked before something happens, and it goes as they answer:
+
+```python
+def may_use(entity):
+    if entity.GetName() == "crypt_door" and clan_of(FindPlayer()) != "Nosferatu":
+        return "Only the hidden know how this opens"
+
+def change_damage(victim, attacker, amount, kind):
+    if kind == "fire" and is_vampire(victim):
+        return amount * 2
+```
+
+| Function | Asked | Its answer |
+| --- | --- | --- |
+| `may_use(entity)` | as the player is about to use a thing, or to talk to somebody | `0` refuses. A text refuses too, and is shown at the top left. Anything else, or nothing, allows it |
+| `change_damage(victim, attacker, amount, kind)` | as the player or an NPC is about to lose health | the points of health to lose instead, 0 for none. Nothing given back leaves them as they are |
+
+- **The amount** is what is left after the victim's soak, for the player as for NPCs. `attacker` and `kind` are as in [`on_hurt`](#events), which then tells what was really lost.
+- **Several mods:** all are asked, in load order. One that refuses a use is enough, and the mods after it are not asked. Each mod's `change_damage` gets what the one before it left.
+- **Not asked:** whether the player may let go of something begun (a lock being picked, a bomb being planted, a dance, a thing carried); talks that somebody else or the map begins; and deaths that are no matter of points: a stake through the heart, a stealth kill, one drained, one whose blood boils, the werewolf between the doors.
+- **They can look, but change nothing** in the game: setting an entity's field, or a function such as `SetName`, `Kill` or `CreateEntityNoSpawn`, is an error there. `data` and `notice` are free, and `after(0, function, ...)` does the rest once the step is over.
+- **Mistakes and time** are as for the others. A function that fails or takes too long has not answered, so the game goes on as without it.
+
+Code: `World::Rulings`, `ModEvents::may_use`, `ModEvents::change_damage`, `PythonHost::ask_mod`.
 
 ## Checking a mod
 
@@ -486,7 +515,7 @@ A mod without one, as those made for the original, goes by its folder's name in 
 
 ### The format
 
-`"format"` says which version of the mod format a mod is made for: what the manifest, the patches and OpenBL's own keys in the tables may hold. This OpenBL reads up to **1.8**.
+`"format"` says which version of the mod format a mod is made for: what the manifest, the patches and OpenBL's own keys in the tables may hold. This OpenBL reads up to **1.9**.
 
 | | |
 | --- | --- |
@@ -499,6 +528,7 @@ A mod without one, as those made for the original, goes by its folder's name in 
 | 1.6 | [`made_for`](#kinds); an OpenBL from before does not know the key and takes the mod for one of its own |
 | 1.7 | [settings](#settings) and [rules for groups](#group-rules) (`openbl/settings.txt`, `openbl/rules.txt`) |
 | 1.8 | [a script of the mod's own](#events) (`openbl/main.py`) |
+| 1.9 | [its functions that decide](#deciding) (`may_use`, `change_damage`) |
 
 - Name the lowest version that has all the mod uses, so that it loads in as many versions of OpenBL as it can.
 - A mod made for a later format than the program reads is not loaded: the mod menu, `mods list` and the console say it needs a newer OpenBL. A program from before 1.1 does not know the key and loads the mod without what it cannot read.

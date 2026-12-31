@@ -576,7 +576,7 @@ void DisciplineVictims::finish(sim::World& world, NpcActions& actions, NpcCombat
             victims_.erase(id);
             return;
         }
-        world.hurt_npc(id, 1.0e6f, 0, p ? p->id() : sim::kNoEntity);
+        world.hurt_npc(id, 1.0e6f, 0, p ? p->id() : sim::kNoEntity, {.certain = true});
         log_.push_back(name_of(world, id) + " dies");
         victims_.erase(id);
         return;

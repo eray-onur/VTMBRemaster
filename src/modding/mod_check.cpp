@@ -633,9 +633,11 @@ std::vector<Finding> check_mod(const std::filesystem::path& game_dir, const std:
                 }
                 found.push_back({Kind::Error, path, 0, "fails as it is read: " + printed.substr(printed.rfind('\n') + 1)});
             } else {
-                for (const auto& f : python.mod_events(it.id)) {
+                for (const auto& f : python.mod_functions(it.id)) {
                     if (const game::ModEvent* event = game::mod_event(f.name); !event) {
-                        found.push_back({Kind::Warning, path, 0, "there is no event " + f.name + ": the function is never called"});
+                        if (f.name.starts_with("on_")) {
+                            found.push_back({Kind::Warning, path, 0, "there is no event " + f.name + ": the function is never called"});
+                        }
                     } else if (f.least > event->count) {
                         found.push_back({Kind::Error, path, 0,
                                          f.name + " is told (" + std::string(event->parameters) + "), not " +

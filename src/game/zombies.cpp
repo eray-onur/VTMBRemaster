@@ -324,7 +324,7 @@ std::vector<NpcBlow> Zombies::update(sim::World& world, NpcActions& actions, con
                 // fires: OpenBL leaves that out.)
                 if (e->value("should_ragdoll") != "1") {
                     say(*e, "is struck as it crawls out, and dies");
-                    world.hurt_npc(id, static_cast<float>(sim::hit_points(*c)) + 1.0f, 0, npc->last_attacker());
+                    world.hurt_npc(id, static_cast<float>(sim::hit_points(*c)) + 1.0f, 0, npc->last_attacker(), {.certain = true});
                     continue;
                 }
             } else {
@@ -352,7 +352,7 @@ std::vector<NpcBlow> Zombies::update(sim::World& world, NpcActions& actions, con
                 player_distance > e->number("remove_distance", 1024.0f)) {
                 // "player too far away, killing self": a death.
                 say(*e, "is too far from the player and dies");
-                world.hurt_npc(id, static_cast<float>(sim::hit_points(*c)) + 1.0f, 0, sim::kNoEntity);
+                world.hurt_npc(id, static_cast<float>(sim::hit_points(*c)) + 1.0f, 0, sim::kNoEntity, {.certain = true});
                 continue;
             }
             // Its groans (0x103e0fa0, 0x103e1080): within Float_Sound_Info's

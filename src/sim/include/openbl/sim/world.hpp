@@ -177,6 +177,9 @@ struct HurtFrom {
     std::optional<std::int32_t> group;
     // Where it struck (the damage position); none: the victim's middle.
     std::optional<formats::Vec3> at;
+    // A death the game has decided on, not a wound: mods' scripts are not
+    // asked about it (World::Rulings).
+    bool certain = false;
 };
 
 // A model's collision shape for traces: its .phy's pieces (VPhysics), else
@@ -763,6 +766,18 @@ public:
         if (telling_ && happenings_.size() < 1024) {
             happenings_.push_back(std::move(h));
         }
+    }
+    // What mods' scripts decide (docs/MODS.md#deciding; OpenBL's), asked
+    // before it happens: whether the player may use `target`, and the points
+    // of health a blow is to take. Neither set, nobody is asked.
+    struct Rulings {
+        std::function<bool(EntityId target)> may_use;
+        std::function<float(EntityId victim, EntityId attacker, float points, int bits)> change_damage;
+    };
+    void set_rulings(Rulings r) { rulings_ = std::move(r); }
+    bool may_use(EntityId target) const { return !rulings_.may_use || rulings_.may_use(target); }
+    float change_damage(EntityId victim, EntityId attacker, float points, int bits) const {
+        return points > 0 && rulings_.change_damage ? rulings_.change_damage(victim, attacker, points, bits) : points;
     }
     std::vector<Happening> take_happenings() { return std::exchange(happenings_, {}); }
     // A number to float over an NPC (docs/UI.md#damage-floaters): the
@@ -1638,6 +1653,7 @@ private:
     std::map<EntityId, Character> npc_characters_;
     bool telling_ = false;
     std::vector<Happening> happenings_;
+    Rulings rulings_;
     const GroupRules* group_rules_ = nullptr;
     std::string group_map_;
     void take_group_rules(EntityId id, Character& c);

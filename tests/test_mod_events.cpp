@@ -87,7 +87,7 @@ struct Install {
     std::string out;
     explicit Install(const std::string& script, const std::string& version = "1.0") { put(script, version); }
     void put(const std::string& script, const std::string& version) {
-        write(mod / "openbl_mod.txt", "Mod { id teller format 1.8 " + (version.empty() ? "" : "version " + version) + " }");
+        write(mod / "openbl_mod.txt", "Mod { id teller format 1.9 " + (version.empty() ? "" : "version " + version) + " }");
         write(mod / "openbl/settings.txt", "Settings { n { type number min 0 max 9 default 3 } }");
         write(mod / "openbl/main.py", script);
     }
@@ -138,11 +138,12 @@ TEST_CASE("Mod scripts: each in a module of its own, with its settings and what 
     CHECK(host.call_mod("b", "on_new_game", {}) == ModCall::Fine);
     CHECK(host.eval("G.Seen") == "2");
     CHECK(host.eval("count") == "100"); // The game's own is not touched.
-    const auto events = host.mod_events("a");
+    const auto events = host.mod_functions("a"); // (Double is vamputil's.)
     REQUIRE(events.size() == 3);
     CHECK(events[0].name == "on_hurt");
     CHECK(events[0].least == 2);
     CHECK(events[0].most == 255);
+    CHECK(events[1].name == "on_new_game");
     CHECK(events[2].name == "on_talk");
     CHECK(events[2].least == 1);
     CHECK(events[2].most == 2);
@@ -155,7 +156,7 @@ TEST_CASE("Mod scripts: each in a module of its own, with its settings and what 
     CHECK(out.find("cannot be saved", out.find("cannot be saved") + 1) == std::string::npos);
     // Back over what the script begins with: a new version's new entries are there.
     REQUIRE(host.load_mod("a", "data['x'] = 0\ndata['new'] = 1\ndef on_talk(n):\n    G.Is = data['x']['k'][1], data[3], data['new']\n", "a"));
-    CHECK(host.mod_events("a").size() == 1); // Nothing of the script of before.
+    CHECK(host.mod_functions("a").size() == 1); // Nothing of the script of before.
     host.set_mod_data("a", kept);
     CHECK(host.call_mod("a", "on_talk", {std::monostate{}}) == ModCall::Fine);
     CHECK(host.eval("G.Is == (2.5, 'it\\'s \"so\"\\n', 1)") == "1");
@@ -622,4 +623,149 @@ TEST_CASE("Mod scripts integration: the player's model is there as a map starts,
     s.give_player_character(sim::Character::from_template(s.rules(), "Player_Tremere", 1));
     s.advance(0.1);
     CHECK(told(s) == std::vector<std::string>{"models/character/pc/male/tremere/armor0/tremere_Male_Armor_0.mdl"});
+}
+
+TEST_CASE("Mod scripts: a function that answers can look, but change nothing") {
+    std::string out;
+    PythonHost host(reader(), [&](std::string_view t) { out += t; });
+    formats::BspFile bsp;
+    bsp.entity_pairs = formats::parse_bsp_entity_pairs(
+        "{ \"classname\" \"worldspawn\" }\n{ \"classname\" \"prop_dynamic\" \"targetname\" \"thing\" \"health\" \"5\" }");
+    sim::World world(bsp, &host);
+    host.bind(&world);
+    world.start();
+    REQUIRE(host.load_mod("a",
+                          "def number(e): return 3\ndef real(e): return 2.5\ndef text(e): return e.GetName()\ndef nothing(e): pass\n"
+                          "def wrong(e): return [1]\n"
+                          "def looks(e):\n    data['seen'] = e.health\n    after(1, nothing, 1)\n    notice('so')\n    return e.health\n"
+                          "def renames(e): e.SetName('other')\ndef sets(e): e.health = 9\ndef kills(e): e.Kill()\n"
+                          "def makes(e): CreateEntityNoSpawn('prop_dynamic', (0, 0, 0), (0, 0, 0))\n"
+                          "def on_used(e): e.SetName('used')\n",
+                          "a"));
+    const PythonHost::ModValue thing = PythonHost::ModEntity{world.find("thing").front()};
+    const auto ask = [&](const char* function) { return host.ask_mod("a", function, {thing}); };
+    CHECK(std::get<long>(ask("number").value) == 3);
+    CHECK(std::get<double>(ask("real").value) == 2.5);
+    CHECK(std::get<std::string>(ask("text").value) == "thing");
+    CHECK(std::holds_alternative<std::monostate>(ask("nothing").value));
+    CHECK(std::get<long>(ask("looks").value) == 5);
+    CHECK(host.take_mod_timers().size() == 1);
+    CHECK(out.empty());
+    CHECK(ask("wrong").call == ModCall::Raised);
+    for (const char* function : {"renames", "sets", "kills", "makes"}) {
+        out.clear();
+        CHECK_MESSAGE(ask(function).call == ModCall::Raised, function);
+        CHECK_MESSAGE(out.find("can change nothing") != std::string::npos, out);
+    }
+    CHECK(world.find("thing").size() == 1);
+    CHECK(host.call_mod("a", "on_used", {thing}) == ModCall::Fine); // Afterwards everything goes.
+    CHECK(world.find("used").size() == 1);
+    host.bind(nullptr);
+}
+
+TEST_CASE("Mod events integration: a script changes a blow, and refuses a use") {
+    const auto dir = game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Install in(std::string(kTeller) + R"PY(
+data["closed"] = 0
+def change_damage(victim, attacker, amount, kind):
+    if kind == "bullet":
+        return amount / 2.0
+    if kind == "fall":
+        return 0
+    if kind == "fire":
+        return "much"
+    if kind == "blunt":
+        return amount * 2
+def may_use(entity):
+    if data["closed"] == 1:
+        return "It will not move"
+    if data["closed"] == 2:
+        return 0
+)PY");
+    // Another, after it, that is told what the first left.
+    const auto second = in.tmp.path() / "second";
+    write(second / "openbl_mod.txt", "Mod { id second format 1.9 }");
+    write(second / "openbl/main.py", "def change_damage(victim, attacker, amount):\n    return amount + 1\n");
+    const vfs::GameFileSystem files(*dir, {in.mod.string(), second.string()});
+    game::Session s(files, in.options());
+    s.start("sm_diner_1");
+    s.advance(0.1);
+    (void)told(s);
+    sim::World& w = s.world();
+    sim::Player& me = *w.player();
+    const sim::EntityId doris = w.find("Doris").front();
+    using namespace sim::damage_bits;
+    const auto health = [&](sim::EntityId id) { return w.character(id) ? w.character(id)->current("Health") : 0; };
+    REQUIRE(w.character(doris));
+    w.entity(doris)->set_value("invincible", "0");
+    const auto blow = [&](int bits) {
+        w.character(doris)->set("Health", 0);
+        w.hurt_npc(doris, 10, bits, me.id());
+        return health(doris);
+    };
+    CHECK(blow(Bullet) == 6);
+    CHECK(blow(Slash) == 11);
+    CHECK(blow(Fall) == 0); // Nothing is left, so the second is not asked.
+    CHECK(blow(Club) == 21);
+    s.advance(0.05);
+    CHECK(has(told(s), "hurt Doris me 6 bullet"));
+    // The player's, dice or not.
+    me.character()->set("Health", 0);
+    CHECK(me.hurt(w, 20, Fall, sim::kNoEntity) == 0);
+    CHECK(me.character()->current("Health") == 0);
+    const int plain = [&] {
+        const int before = me.character()->current("Health");
+        me.hurt(w, 20, Slash, doris);
+        return me.character()->current("Health") - before;
+    }();
+    CHECK(plain == 21);
+
+    // A use: nothing is told when it is refused, and the reason is shown.
+    const auto use = [&] {
+        for (sim::EntityId id = 1; id < w.entity_count(); ++id) {
+            const sim::Entity* e = w.entity(id);
+            if (!e || e->removed() || !e->classname().starts_with("prop_")) {
+                continue;
+            }
+            for (const float d : {30.0f, -30.0f}) {
+                for (const std::size_t axis : {0u, 1u}) {
+                    formats::Vec3 eye = e->position(), to{};
+                    eye[axis] += d;
+                    to[axis] = d > 0 ? -1.0f : 1.0f;
+                    if (const sim::EntityId used = w.use(me.id(), eye, to); used != sim::kNoEntity) {
+                        return used;
+                    }
+                }
+            }
+        }
+        return sim::kNoEntity;
+    };
+    const auto set_closed = [&](int n) {
+        s.scripts().exec("import sys; sys.modules['mod:teller'].data['closed'] = " + std::to_string(n));
+    };
+    const auto refused = [&] {
+        const auto lines = w.take_infobars();
+        return std::any_of(lines.begin(), lines.end(), [](const auto& m) { return m.text == "It will not move"; });
+    };
+    set_closed(1);
+    (void)w.take_infobars();
+    CHECK(use() == sim::kNoEntity);
+    CHECK(refused());
+    CHECK_FALSE(w.may_use(doris)); // A talk is asked for so.
+    CHECK(refused());
+    set_closed(2);
+    CHECK(use() == sim::kNoEntity);
+    CHECK_FALSE(refused());
+    set_closed(0);
+    CHECK(w.may_use(doris));
+    CHECK(use() != sim::kNoEntity);
+    // A death the game has decided on is none of theirs.
+    w.character(doris)->set("Health", 0);
+    CHECK_FALSE(w.hurt_npc(doris, 1.0e6f, Fall, me.id()));
+    CHECK(w.hurt_npc(doris, 1.0e6f, Fall, me.id(), {.certain = true}));
+    CHECK_MESSAGE(in.out.find("Python error") == std::string::npos, in.out);
 }

@@ -1374,6 +1374,7 @@ int Player::hurt(World& world, float amount, int bits, EntityId attacker) {
     if (!c || dead() || god) {
         return 0; // god: OnTakeDamage returns first (0x1016307e).
     }
+    amount = world.change_damage(id(), attacker, amount, bits);
     if (amount > 0) {
         world.note_struck(id());
         world.note_damage({id(), amount, bits, attacker});
@@ -1403,7 +1404,8 @@ int Player::hurt(World& world, const DiceDamage& damage, EntityId attacker) {
         world.note_struck(id());
         struck_while_feeding(world);
     }
-    const int points = roll_damage(*c, damage, rng_);
+    const int points =
+        static_cast<int>(std::lround(world.change_damage(id(), attacker, static_cast<float>(roll_damage(*c, damage, rng_)), damage.bits)));
     if (points > 0) {
         world.note_damage({id(), static_cast<float>(points), damage.bits, attacker});
     }
