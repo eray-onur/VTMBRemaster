@@ -115,6 +115,9 @@ public:
     std::vector<std::string> take_console_commands();
     void set_cvar(std::string_view name, std::string value);
     std::optional<std::string> cvar(std::string_view name) const;
+    // Where ModSetting(mod, name) finds what the player has set of a mod
+    // (docs/MODS.md#settings): nothing if the mod has no such setting.
+    void set_mod_settings(std::function<std::optional<std::string>(std::string_view, std::string_view)> find);
 
     const ScriptStats& stats() const;
 

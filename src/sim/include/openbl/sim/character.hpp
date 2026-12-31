@@ -500,6 +500,10 @@ public:
     // drink_chalice): kills left before its next blood point
     // (m_iRechargeKillCounter) and the blood it holds (m_iStolenBloodCount).
     int chalice_kills = 0, chalice_blood = 0;
+    // What the mods' group rules gave an NPC (sim::GroupRules; OpenBL's), by
+    // stat: so that a rule changed or gone later is known from what has
+    // happened to the NPC since.
+    std::map<std::string, int, ILess> by_rules;
     // Quest states by quest title.
     std::map<std::string, int, ILess> quests;
     // The quests the journal shows as new, in green, until the log is

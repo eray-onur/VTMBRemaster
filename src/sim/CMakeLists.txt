@@ -47,6 +47,7 @@ add_library(openbl_sim
     cops.cpp
     frenzy.cpp
     visage_radar.cpp
+    group_rules.cpp
     world.cpp
     werewolf.cpp
     zombie.cpp

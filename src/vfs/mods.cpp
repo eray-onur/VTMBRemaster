@@ -66,7 +66,7 @@ std::optional<std::string> read_text(const fs::path& file) {
     return text;
 }
 
-constexpr std::string_view kContentFolders[] = {"cfg",     "dlg",    "maps",     "materials", "media", "models", "particles",
+constexpr std::string_view kContentFolders[] = {"cfg",     "dlg",    "maps",     "materials", "media", "models", "openbl", "particles",
                                                 "patches", "python", "resource", "scripts",   "sound", "vdata"};
 
 bool has_content(const fs::path& dir) {

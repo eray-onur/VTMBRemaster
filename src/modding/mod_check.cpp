@@ -13,6 +13,7 @@
 #include "openbl/script/python_host.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/discipline_art.hpp"
+#include "openbl/sim/group_rules.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "openbl/vfs/mods.hpp"
 
@@ -473,6 +474,40 @@ std::vector<Finding> check_map_entities(const std::string& patch, const std::str
     return found;
 }
 
+// A rule for a group of NPCs (openbl/rules.txt): stats, weapons and maps the
+// game has, and somebody it fits.
+std::vector<Finding> check_rule(const sim::GroupRule& rule, const sim::GroupRules& groups, const sim::Rules& rules,
+                                const vfs::GameFileSystem& files) {
+    std::vector<Finding> found;
+    const auto note = [&](Kind kind, const std::string& message) {
+        found.push_back({kind, "openbl/rules.txt", rule.line, rule.name + ": " + message});
+    };
+    for (const auto& c : rule.changes) {
+        if (!rules.stat(c.stat)) {
+            note(Kind::Error, "there is no stat \"" + c.stat + "\"");
+        }
+    }
+    for (const auto& [stat, least] : rule.has) {
+        if (!rules.stat(stat)) {
+            note(Kind::Error, "there is no stat \"" + stat + "\"");
+        }
+    }
+    for (const std::string& weapon : {rule.weapon, rule.second_weapon}) {
+        if (!weapon.empty() && !rules.item_names.contains(weapon)) {
+            note(Kind::Error, "there is no weapon \"" + weapon + "\"");
+        }
+    }
+    for (const std::string& map : rule.maps) {
+        if (map.find('*') == std::string::npos && !files.exists("maps/" + lower(map) + ".bsp")) {
+            note(Kind::Warning, "there is no map \"" + map + "\"");
+        }
+    }
+    if (found.empty() && groups.about(rule, rules).empty()) {
+        note(Kind::Warning, "it fits nobody: no NPC template is all it says");
+    }
+    return found;
+}
+
 bool within(const std::filesystem::path& file, const std::filesystem::path& dir) {
     const auto rel = file.lexically_relative(dir);
     return !rel.empty() && *rel.begin() != "..";
@@ -522,6 +557,22 @@ std::vector<Finding> check_mod(const std::filesystem::path& game_dir, const std:
             }
         }
 
+        // What it says is there to set, and its rules for groups of NPCs.
+        const sim::Rules rules = sim::Rules::load(files), before = sim::Rules::load(without);
+        std::vector<vfs::ModFileProblem> own_files;
+        const vfs::ModSettings settings(files, &own_files);
+        const sim::GroupRules groups(files, &own_files);
+        for (const auto& p : own_files) {
+            if (p.mod == index) {
+                found.push_back({Kind::Error, p.path, p.line, p.message});
+            }
+        }
+        for (const sim::GroupRule& rule : groups.rules()) {
+            if (rule.mod == index) {
+                add(check_rule(rule, groups, rules, files));
+            }
+        }
+
         // Its changes to maps' entities and static props.
         for (const std::string& map : files.patched_maps()) {
             const std::string patch = patch_path(map), props = props_patch_path(map);
@@ -550,7 +601,6 @@ std::vector<Finding> check_mod(const std::filesystem::path& game_dir, const std:
         }
 
         // Tables, all together and each by itself.
-        const sim::Rules rules = sim::Rules::load(files), before = sim::Rules::load(without);
         {
             Tables now(rules, files);
             const Tables then(before, without);

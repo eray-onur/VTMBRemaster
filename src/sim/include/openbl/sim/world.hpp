@@ -43,6 +43,7 @@ namespace openbl::sim {
 
 class Player;
 class Trigger;
+class GroupRules;
 
 // Light styles 32..63 belong to switchable lights; the map compiler gives each
 // named light (or group of lights with one name) its own.
@@ -1130,6 +1131,13 @@ public:
     // The character rules from the game data; must outlive the world.
     void set_rules(const Rules* rules) { rules_ = rules; }
     const Rules* rules() const { return rules_; }
+    // The mods' rules for groups of NPCs (openbl/sim/group_rules.hpp) and this
+    // map's name, by which they may say who; both outlive the world. The map's
+    // NPCs are given their weapons now, each its stats as its sheet is made.
+    void set_group_rules(const GroupRules* rules, std::string map);
+    // The rules or what they are set to have changed: NPCs whose sheets are
+    // made take what they give now, where a stat is still as it was given.
+    void take_group_rules();
     void set_player_character(Character character) { player_character_.emplace(std::move(character)); }
     Player* player() { return player_; }
     const Player* player() const { return player_; }
@@ -1601,6 +1609,10 @@ private:
     const Rules* rules_ = nullptr;
     std::optional<Character> player_character_;
     std::map<EntityId, Character> npc_characters_;
+    const GroupRules* group_rules_ = nullptr;
+    std::string group_map_;
+    void take_group_rules(EntityId id, Character& c);
+    void give_weapons(Entity& e);
     std::optional<LevelChange> level_change_;
     std::vector<Fade> fades_;
     bool fade_over(const Fade& f) const;

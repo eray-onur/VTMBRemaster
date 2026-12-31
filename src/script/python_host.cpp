@@ -45,6 +45,7 @@ struct PythonHost::Impl {
     // takes them; the variables `cvar` reads and sets.
     std::vector<std::string> console_commands;
     std::map<std::string, std::string, std::less<>> cvars;
+    std::function<std::optional<std::string>(std::string_view, std::string_view)> mod_settings;
     // __main__.Character: the class entities answer to for what scripts set
     // on it (the original's entities are instances of such classes).
     PyObject* character_class = nullptr;
@@ -1563,6 +1564,17 @@ PyObject* vampire_IsPCMalk(PyObject*, PyObject*) {
     return PyInt_FromLong(pc && pc->current("Clan") == *sim::clan_number("Malkavian") ? 1 : 0);
 }
 
+// OpenBL's: a setting of a mod's openbl/settings.txt, an int, a float or a
+// string by its text, as a cvar.
+PyObject* vampire_ModSetting(PyObject*, PyObject* args) {
+    char *mod = nullptr, *name = nullptr;
+    if (!PyArg_ParseTuple(args, cs("ss:ModSetting"), &mod, &name)) {
+        return nullptr;
+    }
+    const auto value = g_host->mod_settings ? g_host->mod_settings(mod, name) : std::nullopt;
+    return value ? to_python(*value) : none();
+}
+
 PyObject* vampire_SquadSeesPlayer(PyObject*, PyObject* args) {
     char* name = nullptr;
     if (!PyArg_ParseTuple(args, cs("s:SquadSeesPlayer"), &name)) {
@@ -1621,6 +1633,8 @@ PyMethodDef vampire_functions[] = {
     {cs("OneOfSet"), vampire_OneOfSet, METH_VARARGS,
      cs("OneOfSet(which, of) -> 1 for one of `of` choices, changing each frame")},
     {cs("IsPCMalk"), vampire_IsPCMalk, METH_VARARGS, cs("Returns 1 if the player is Malkavian, otherwise returns 0.")},
+    {cs("ModSetting"), vampire_ModSetting, METH_VARARGS,
+     cs("ModSetting(mod, name): what the player has set of a mod for OpenBL, None if it has no such setting.")},
     {cs("SquadSeesPlayer"), vampire_SquadSeesPlayer, METH_VARARGS,
      cs("Returns 1 if NPCs in the squad can see the player.")},
     {nullptr, nullptr, 0, nullptr},
@@ -2194,6 +2208,10 @@ std::vector<std::string> PythonHost::take_console_commands() {
 
 void PythonHost::set_cvar(std::string_view name, std::string value) {
     impl_->cvars[lower(name)] = std::move(value);
+}
+
+void PythonHost::set_mod_settings(std::function<std::optional<std::string>(std::string_view, std::string_view)> find) {
+    impl_->mod_settings = std::move(find);
 }
 
 std::optional<std::string> PythonHost::cvar(std::string_view name) const {

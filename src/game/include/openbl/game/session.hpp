@@ -11,6 +11,7 @@
 #include "openbl/game/dialogue.hpp"
 #include "openbl/script/python_host.hpp"
 #include "openbl/sim/character.hpp"
+#include "openbl/sim/group_rules.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 
@@ -57,6 +58,9 @@ struct SessionOptions {
     // Called as a level change is about to load or enter a map it can (the
     // loading screen), the world still the one being left.
     std::function<void()> on_level_change;
+    // What the player has set of the mods (docs/MODS.md#settings), if not all
+    // is as they come.
+    std::optional<vfs::ModSettings> mod_settings;
 };
 
 class Session {
@@ -118,6 +122,10 @@ public:
     sim::World& world() { return *current_->world; }
     script::PythonHost& scripts() { return *scripts_; }
     const sim::Rules& rules() const { return rules_; }
+    // The mods' settings, for their group rules and their scripts
+    // (ModSetting), and new ones: at once, for those already met too.
+    const vfs::ModSettings& mod_settings() const { return group_rules_.settings(); }
+    void set_mod_settings(vfs::ModSettings settings);
     // Text for the console and the HUD's message lines, as scripts print
     // (SessionOptions::output; standard output if none).
     void print(std::string_view text) const;
@@ -235,6 +243,7 @@ private:
     const vfs::GameFileSystem& files_;
     SessionOptions options_;
     sim::Rules rules_;
+    sim::GroupRules group_rules_;
     std::vector<std::unique_ptr<Map>> maps_; // In the order first visited.
     // After the maps: it goes first, while the worlds it is bound to exist.
     std::unique_ptr<script::PythonHost> scripts_;

@@ -129,6 +129,7 @@ add_executable(openbl_tests
     test_map_edit.cpp
     test_map_patches.cpp
     test_nav_build.cpp
+    test_mod_settings.cpp
     test_mods.cpp
     test_image_decode.cpp
     test_image_io.cpp

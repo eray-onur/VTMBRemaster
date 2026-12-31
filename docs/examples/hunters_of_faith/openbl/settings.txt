@@ -1,0 +1,29 @@
+// What the player can set, in Options > Mods: docs/MODS.md#settings.
+"Settings"
+{
+	"shield"
+	{
+		"name"		"Shield of Faith of ordinary Leopold hunters"
+		"help"		"How strong it is, so that they take less damage while it lasts; 0 for none. The elite have 5 in the game itself."
+		"type"		"number"
+		"min"		"0"
+		"max"		"5"
+		"default"	"2"
+	}
+	"light"
+	{
+		"name"		"Holy Light of the elite Leopold hunters"
+		"help"		"How long it blinds a vampire near them: 1 for one second, 2 for 2.7, 3 for 4.8; 0 for none. Get behind something, or strike first."
+		"type"		"number"
+		"min"		"0"
+		"max"		"3"
+		"default"	"1"
+	}
+	"vision"
+	{
+		"name"		"Divine Vision for the hunters outside the monastery"
+		"help"		"The second kind of street hunter and those hunting Ash see a vampire who hides from them in a fight, even one under Obfuscate."
+		"type"		"switch"
+		"default"	"1"
+	}
+}

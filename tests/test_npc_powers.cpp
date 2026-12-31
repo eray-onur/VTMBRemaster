@@ -7,6 +7,7 @@
 #include "openbl/game/npc_powers.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/disciplines.hpp"
+#include "openbl/sim/group_rules.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
@@ -396,22 +397,26 @@ TEST_CASE("Enemy powers integration: the mod Hunters of Faith") {
         MESSAGE("OPENBL_GAME_DIR not set; skipping");
         return;
     }
-    const auto rated = [](const sim::Rules& rules, const char* who, const char* what) {
-        return sim::Character::from_template(rules, who, 0).current(what);
-    };
     const std::filesystem::path folder = std::filesystem::path(OPENBL_EXAMPLES_DIR) / "hunters_of_faith";
-    const vfs::GameFileSystem plain(*dir), modded(*dir, {folder.string()});
-    CHECK(modded.patch_problems().empty());
-    const sim::Rules game = sim::Rules::load(plain), mod = sim::Rules::load(modded);
-    CHECK(rated(game, "SOC_average", "Shield_of_Faith") == -1);
-    CHECK(rated(mod, "SOC_average", "Shield_of_Faith") == 2);
-    CHECK(rated(game, "SOC_elite", "Holy_Light") == 0);
-    CHECK(rated(mod, "SOC_elite", "Holy_Light") == 1);
-    CHECK(rated(mod, "SOC_elite", "Shield_of_Faith") == 5);
-    CHECK(rated(game, "HunterSafeArea2", "Shield_of_Faith") == 3);
-    CHECK(rated(game, "HunterSafeArea2", "Divine_Vision") == -1);
-    CHECK(rated(mod, "HunterSafeArea2", "Divine_Vision") == 1);
-    CHECK(rated(mod, "HunterSafeArea", "Divine_Vision") == -1);
-    CHECK(rated(mod, "HunterHuntingAshElite", "Divine_Vision") == 1);
-    CHECK(rated(mod, "HunterHuntingAshElite", "Shield_of_Faith") == 3);
+    const vfs::GameFileSystem files(*dir, {folder.string()});
+    const sim::Rules game = sim::Rules::load(files);
+    std::vector<vfs::ModFileProblem> problems;
+    const sim::GroupRules rules(files, &problems);
+    CHECK(problems.empty());
+    const auto rated = [&](const char* who, const char* what, bool with) {
+        const auto plain = sim::Character::from_template(game, who, 1);
+        const auto now = rules.stats(game, {who, "npc_VHumanCombatant", "", "sp_soc_3", 1}, plain);
+        return with && now.contains(what) ? now.at(what) : plain.current(what);
+    };
+    CHECK(rated("SOC_average", "Shield_of_Faith", false) == -1);
+    CHECK(rated("SOC_average", "Shield_of_Faith", true) == 2);
+    CHECK(rated("SOC_elite", "Holy_Light", false) == 0);
+    CHECK(rated("SOC_elite", "Holy_Light", true) == 1);
+    CHECK(rated("SOC_elite", "Shield_of_Faith", true) == 5);
+    CHECK(rated("HunterSafeArea2", "Shield_of_Faith", false) == 3);
+    CHECK(rated("HunterSafeArea2", "Divine_Vision", false) == -1);
+    CHECK(rated("HunterSafeArea2", "Divine_Vision", true) == 1);
+    CHECK(rated("HunterSafeArea", "Divine_Vision", true) == -1);
+    CHECK(rated("HunterHuntingAshElite", "Divine_Vision", true) == 1);
+    CHECK(rated("HunterHuntingAshElite", "Shield_of_Faith", true) == 3);
 }

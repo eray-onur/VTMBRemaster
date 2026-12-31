@@ -73,6 +73,7 @@ Every name below is imported into `__main__`, so scripts call them bare or as `_
 | `IsPCMalk()` | 1 if the player is Malkavian, otherwise 0; `None` with no player (`0x10196bb0`: the player's character template against `Player_Malkavian`). Nine news stories test it ([news.md](news.md)). | Yes, by the player's clan |
 | `OneOfSet(which, of)` | 1 for one of `of` choices a frame ([formats/dialogue.md](../formats/dialogue.md)). | Yes |
 | `SquadSeesPlayer(name)` | 1 if an NPC within 4096 units of the player, in the squad of that name, has the player in its view cone (`0x10196f30`; no line of sight asked). No shipped script calls it. | Yes ([squads.md](squads.md#entities-and-script)) |
+| `ModSetting(mod, name)` | *OpenBL's:* what the player has set of a mod for OpenBL ([MODS.md](../MODS.md#settings)), a number or a text; `None` if the mod is not played or has no such setting. | Yes |
 | the `*_Open` flags | Named in the DLL; unused by the shipped scripts or not yet understood. | No |
 
 ## Entities

@@ -17970,6 +17970,18 @@ int run(const Options& given, Display& kept, Run& state) {
         }
         g_bindings = &bindings;
         g_console = &console;
+        // The mods' own settings (docs/MODS.md#settings), the set's.
+        const std::filesystem::path mod_settings_path = play_dir / "mod_settings.txt";
+        vfs::ModSettings mod_settings;
+        if (gfs) {
+            std::vector<vfs::ModFileProblem> problems;
+            mod_settings = vfs::ModSettings(*gfs, &problems);
+            mod_settings.read(mod_settings_path);
+            const sim::GroupRules group_rules(*gfs, &problems); // Each session makes its own: for what is wrong in them.
+            for (const auto& p : problems) {
+                std::cout << "mod " << gfs->mods()[p.mod].id << ": " << p.path << " line " << p.line << ": " << p.message << "\n";
+            }
+        }
         auto save_config = [&]() {
             std::error_code ec;
             std::filesystem::create_directories(config_path.parent_path(), ec);
@@ -18249,6 +18261,7 @@ int run(const Options& given, Display& kept, Run& state) {
         auto new_session = [&]() {
             end_game();
             game::SessionOptions session_options{options.clan, options.female, {}, {}};
+            session_options.mod_settings = mod_settings;
             // Script output (print statements): the console alone, as the
             // original's goes to its console and not onto the screen.
             session_options.output = [](std::string_view text) {
@@ -19414,11 +19427,11 @@ int run(const Options& given, Display& kept, Run& state) {
             }
         }
         if (gfs && options.options_menu) {
-            const std::string names[] = {"keyboard", "mouse", "audio", "video", "visual", "gameplay", "remaster"};
+            const std::string names[] = {"keyboard", "mouse", "audio", "video", "visual", "gameplay", "remaster", "mods"};
             const auto at = std::find(std::begin(names), std::end(names), *options.options_menu);
             menu_open = true;
             options_open = true;
-            options_dialog->open(settings, bindings,
+            options_dialog->open(settings, bindings, mod_settings,
                                  static_cast<ui::OptionsDialog::Tab>(at == std::end(names) ? 0 : at - names));
         }
         if (gfs && options.load_menu) {
@@ -20022,6 +20035,15 @@ int run(const Options& given, Display& kept, Run& state) {
                             }
                             apply_settings();
                             save_config();
+                            if (!mod_settings.groups().empty()) {
+                                mod_settings = options_dialog->mod_settings();
+                                if (!mod_settings.write(mod_settings_path)) {
+                                    std::cout << "mod settings: cannot write " << mod_settings_path.string() << "\n";
+                                }
+                                if (session) {
+                                    session->set_mod_settings(mod_settings);
+                                }
+                            }
                             options_open = false;
                             break;
                         }
@@ -20291,7 +20313,7 @@ int run(const Options& given, Display& kept, Run& state) {
                         mods_open = true;
                         break;
                     case B::Options:
-                        options_dialog->open(settings, bindings);
+                        options_dialog->open(settings, bindings, mod_settings);
                         options_open = true;
                         break;
                     case B::LoadGame:

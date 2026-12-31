@@ -810,6 +810,12 @@ void Character::save_state(formats::KvNode& out) const {
     formats::add_number(out, "stealth_bonus", stealth_bonus);
     formats::add_number(out, "chalice_kills", chalice_kills);
     formats::add_number(out, "chalice_blood", chalice_blood);
+    if (!by_rules.empty()) {
+        formats::KvNode& given = formats::add_block(out, "by_rules");
+        for (const auto& [stat, value] : by_rules) {
+            formats::add_number(given, stat, value);
+        }
+    }
     formats::KvNode& q = formats::add_block(out, "quests");
     for (const auto& [title, state] : quests) {
         formats::add_number(q, title, state);
@@ -918,6 +924,7 @@ void Character::load_state(const formats::KvNode& in) {
             }
         }
     };
+    counts("by_rules", by_rules);
     counts("quests", quests);
     counts("quest_order", quest_order);
     for (const auto& [title, state] : quests) {

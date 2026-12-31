@@ -7,6 +7,7 @@
 #include "openbl/sim/camera_track.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/feeding.hpp"
+#include "openbl/sim/group_rules.hpp"
 #include "openbl/sim/ming_xiao.hpp"
 #include "openbl/sim/npc_camera.hpp"
 #include "openbl/sim/player.hpp"
@@ -228,6 +229,9 @@ void World::spawn(EntityId id) {
             }
         }
         e->spawned_ = true;
+        if (e->created_) {
+            give_weapons(*e);
+        }
         lay_brush(*e);
         e->spawn(*this);
         if (!e->removed()) {
@@ -625,6 +629,7 @@ void World::load_state(const formats::KvNode& in) {
         for (const formats::KvNode& sheet : npcs->children) {
             if (Character* c = character(static_cast<EntityId>(std::strtol(sheet.key.c_str(), nullptr, 10)))) {
                 c->load_state(sheet);
+                take_group_rules(static_cast<EntityId>(std::strtol(sheet.key.c_str(), nullptr, 10)), *c);
             }
         }
     }
@@ -1595,7 +1600,87 @@ Character* World::character(EntityId id) {
     }
     Character c = Character::from_template(*rules_, name, 1);
     c.npc = true;
+    take_group_rules(id, c);
     return &npc_characters_.emplace(id, std::move(c)).first->second;
+}
+
+namespace {
+
+// The template an NPC's character is made from, as World::character has it.
+std::string template_of(const Entity& e, const Rules& rules) {
+    const std::string_view name = e.value("stattemplate");
+    const bool known = std::any_of(rules.templates.begin(), rules.templates.end(),
+                                   [&](const formats::CharTemplate& t) { return formats::iequals(t.template_name, name); });
+    return !name.empty() && known ? std::string(name) : "NPCGeneric";
+}
+
+} // namespace
+
+void World::take_group_rules(EntityId id, Character& c) {
+    const Entity* e = entity(id);
+    if (!e || !rules_ || ((!group_rules_ || group_rules_->empty()) && c.by_rules.empty())) {
+        return;
+    }
+    const std::string name = template_of(*e, *rules_);
+    const Character plain = Character::from_template(*rules_, name, 1);
+    auto now = group_rules_ ? group_rules_->stats(*rules_, {name, e->classname(), e->targetname(), group_map_, id}, plain)
+                            : std::map<std::string, int, ILess>();
+    // Each stat a rule gives or gave: from what it was given to what it is
+    // given now, unless something has changed it since.
+    const auto change = [&](const std::string& stat, int to) {
+        const auto had = c.by_rules.find(stat);
+        const int from = had != c.by_rules.end() ? had->second : plain.current(stat);
+        if (to != from && c.current(stat) == from) {
+            c.set(stat, to);
+        }
+    };
+    for (const auto& [stat, value] : c.by_rules) {
+        if (!now.contains(stat)) {
+            change(stat, plain.current(stat));
+        }
+    }
+    for (const auto& [stat, value] : now) {
+        change(stat, value);
+    }
+    c.by_rules = std::move(now);
+}
+
+void World::take_group_rules() {
+    for (auto& [id, c] : npc_characters_) {
+        if (!dead(c)) {
+            take_group_rules(id, c);
+        }
+    }
+}
+
+void World::set_group_rules(const GroupRules* rules, std::string map) {
+    group_rules_ = rules;
+    group_map_ = std::move(map);
+    for (const auto& e : entities_) {
+        give_weapons(*e);
+    }
+}
+
+void World::give_weapons(Entity& e) {
+    const auto arms = [](const GroupRule& r) { return !r.weapon.empty() || !r.second_weapon.empty(); };
+    if (!group_rules_ || !rules_ || !npc_character_class(e.classname()) ||
+        std::none_of(group_rules_->rules().begin(), group_rules_->rules().end(), arms)) {
+        return;
+    }
+    const std::string name = template_of(e, *rules_);
+    if (name == "NPCGeneric" && std::none_of(rules_->templates.begin(), rules_->templates.end(), [&](const auto& t) {
+            return formats::iequals(t.template_name, name);
+        })) {
+        return;
+    }
+    const auto given = group_rules_->weapons(*rules_, {name, e.classname(), e.targetname(), group_map_, e.id()},
+                                             Character::from_template(*rules_, name, 1));
+    if (!given.first.empty()) {
+        e.set_value("additionalequipment", given.first);
+    }
+    if (!given.second.empty()) {
+        e.set_value("alternateequipment", given.second);
+    }
 }
 
 void World::note_struck(EntityId victim) {

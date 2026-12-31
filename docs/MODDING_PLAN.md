@@ -1,4 +1,4 @@
-# Modding plan (2026-12-31; agreed, M1 built)
+# Modding plan (2026-12-31; agreed; M1, M3 and M4 built)
 
 What would bring OpenBL's mods ([MODS.md](MODS.md)) closer to what Bethesda's games allow: many small mods by different people, played together, each with its own scripts, settings and saved state. And how older mods, made for the original, keep their place beside them.
 
@@ -10,7 +10,7 @@ What would bring OpenBL's mods ([MODS.md](MODS.md)) closer to what Bethesda's ga
 - **Text files, one job each,** that the mod check and the mod editor can read.
 - **A mod's mistake costs that mod, not the game:** it is reported with the mod's name, and the game goes on.
 
-## What is there today
+## What there was at the start
 
 Better than in Bethesda's games: patches change single entries, script functions, dialogue lines and map entities, so two mods can share a file without a merged patch. In Skyrim the last mod to touch a record wins all of it, which is why tools such as Bashed Patch and Mator Smash exist. Each set of mods has its own saves and settings, and a mod can be checked without playing.
 
@@ -100,54 +100,29 @@ def on_npc_died(npc, killer, how):
 
 *Risks:* the interpreter is Python 2.1, 25 years old; a function that never ends would hang the game, so there must be a limit on its time, which has to be tried first. Events for things that happen often (`on_hurt`) must cost nothing when no mod listens. Where an event belongs has to be found for each in OpenBL's own code; feeding, death and quests have one place each, items several.
 
-### M3. A settings page (M)
+### M3. A settings page (M). Built: [MODS.md](MODS.md#settings)
 
-`openbl/settings.txt` says what the player can change, and *Options* gets a **Mods** page, there only if a mod played has settings:
+`openbl/settings.txt` says what the player can change: a switch, a number with its limits, or a choice from a list, with a line of help. *Options* has a **Mods** page while a mod played has settings, a heading for each mod. The values are the mod set's, count at once, and are read by group rules (`"$shield"`) and scripts (`ModSetting`).
 
-```
-"Settings"
-{
-	"fiends_needed" { "type" "number" "name" "Fiends to kill" "min" "1" "max" "20" "default" "5" }
-	"elite_shield"  { "type" "switch" "name" "Elite hunters have Shield of Faith" "default" "1" }
-}
-```
+### M4. Rules for groups (M). Built: [MODS.md](MODS.md#group-rules)
 
-A switch, a number with its limits, or a choice from a list, with a line of help. Values are kept with the mod set, read by scripts as `settings["name"]`, and by group rules (M4). They take effect at once, but for those a table hangs on, which say "from the next map".
+`openbl/rules.txt` says what a whole group gets, whatever mod brought its members: by template (with `*`), clan, class, name, map, human or vampire, or what they already have; stats and disciplines set, added, raised or lowered, or other weapons; with a chance, or while a setting is on. Bosses are left out unless a rule means them. `openbl-cli mods rules` lists who gets what, and the check warns of a rule that fits nobody.
 
-*Risk:* room on the page with many mods; it scrolls, a heading for each mod.
-
-### M4. Rules for groups (M)
-
-`openbl/rules.txt` says what a whole group gets, whatever mod brought its members. Most of Hunters of Faith, for example:
-
-```
-"Rules"
-{
-	"Leopold hunters"
-	{
-		"who"      { "template" "SOC_*" }
-		"at_least" { "Shield_of_Faith" "2" }
-	}
-	"Street hunters see through Obfuscate"
-	{
-		"who"      { "template" "HunterSafeArea*" }
-		"at_least" { "Divine_Vision" "1" }
-		"if"       "divine_vision"          // A switch of the mod's settings page.
-	}
-}
-```
-
-- **Who:** by template (with `*`), clan, kindred or human, entity class, map, or a stat's range; several together must all hold.
-- **What:** `set`, `add`, `at_least` for stats and disciplines; `give` for items and weapons.
-- **Chance:** `"chance" "30"` gives it to three in ten. Who gets it is worked out from the map and the person's place in it, so it is the same after every load.
-- **When:** after all patches, on the tables as the mods played leave them; those with a map or a chance, as the person appears. Bosses are left out unless a rule names them.
-- `openbl-cli mods rules` lists who gets what, and the check warns of a rule that fits nobody.
-
-*Risk:* a careless rule changes the balance of the whole game. The list of who gets what is the answer to that, and belongs in the editor too.
+Built otherwise than first planned: the rules change each NPC's own sheet as they are met, not the tables. So they need no order after the patches, may differ by map and by person, and a setting changed in the middle of a game reaches those already met. What a rule gave is kept in the save, so that it can be taken back. Weapons alone are given once, as an NPC is made. Giving other items is not built; it waits for a mod that needs it.
 
 ### M5. Conflicts in the menu and the editor (M)
 
 What `mods conflicts` knows, one click from the mod list: which two mods, what both change, whose is used. New: script functions two mods both replace, two rules that set one stat, patches lost to a whole file lower down (point 7).
+
+### M9. Changing the interface (L)
+
+Today a mod can change the interface's pictures, fonts and texts and a few of the dialogue's colours, by whole files. Places, sizes and what is shown are in the program. In three steps, each useful alone:
+
+1. **PNG for interface art (S):** a mod brings `x.png` where the game has `x.vmt` and its texture. The first part of M7, as flat pictures are the simple case.
+2. **A layout file (M):** `openbl/interface.txt` gives a part of the HUD or a window another place, size or colour, or hides it, one entry each, so that two mods that move different things go together.
+3. **Panels of a mod's own (M, after M2):** a script shows text, a picture, a bar or a list of buttons in a place it names, and hears of clicks as an event.
+
+A full language for interfaces, such as Skyrim's Flash files, is left out: mods there replace whole menus, shut each other out, and break with every update.
 
 ### Later
 
@@ -158,12 +133,13 @@ What `mods conflicts` knows, one click from the mod list: which two mods, what b
 
 ## Order proposed
 
-1. **M1** alone: it is small, seen at once, and the rest needs the two kinds told apart.
-2. **M3 and M4,** with Hunters of Faith rewritten as their example: less risk than events, and useful without any script.
+1. **M1** (built) alone: it is small, seen at once, and the rest needs the two kinds told apart.
+2. **M3 and M4** (built), with Hunters of Faith rewritten as their example: less risk than events, and useful without any script.
 3. **M2,** first the events that only tell, then the two that decide, with a small example mod.
-4. **M5.**
+4. **M9**, whose third step needs M2's events; its first two can go before.
+5. **M5.**
 
-M1 made the mod format 1.6, for the key `made_for`; M3 and M4 make 1.7, M2 1.8. Older OpenBL mods go on as they are.
+M1 made the mod format 1.6, for the key `made_for`; M3 and M4 made it 1.7, M2 will make it 1.8. Older OpenBL mods go on as they are.
 
 ## Not checked
 

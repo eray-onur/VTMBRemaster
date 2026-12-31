@@ -75,7 +75,7 @@ The mods load in the order asked, and the last one wins. A mod's manifest can ch
 - what it **needs** loads before it, and is added if it was not asked for;
 - what it comes **after** loads before it, if it is played at all.
 
-**Legacy mods go first.** They bring whole files, and a [patch](#patches) of a mod below the one that brings the file whole is lost: Hunters of Faith above Clan Quest Mod in the list loses its change to the street hunters, one of its three files. The menu keeps legacy mods first. The command line and sets made before take the order given; then the console and the menu say how many of a mod's changes are lost, and to which mod. A set without a name that was played in another order is a set of its own, so its saves stay with it, and the menu says which it is.
+**Legacy mods go first.** They bring whole files, and a [patch](#patches) of a mod below the one that brings the file whole is lost: Clan Quest Mod brings 553 table files, and every patch of one of them by a mod above it does nothing. The menu keeps legacy mods first. The command line and sets made before take the order given; then the console and the menu say how many of a mod's changes are lost, and to which mod. A set without a name that was played in another order is a set of its own, so its saves stay with it, and the menu says which it is.
 
 A mod that is missing, too old, in conflict with another, or in a circle stops the game from starting, with the reason. `openbl-cli` tells the rest:
 
@@ -261,6 +261,101 @@ Whichever the file, a patch of a mod below one that brings the whole file is los
 
 Code: `formats::diff_keyvalues`, `formats::diff_dlg`, `formats::diff_entities`, `modding::patches_for_whole_files`.
 
+## Settings
+
+A mod for OpenBL says in `openbl/settings.txt` what the player can change, and *Options* gets a page more, **Mods**, while such a mod is played (format 1.7):
+
+```
+"Settings"
+{
+	"shield"                                   // Its key: what rules and scripts call it.
+	{
+		"name"     "Hunters' Shield of Faith"  // As the page shows it.
+		"help"     "How strong it is; 0 for none."
+		"type"     "number"
+		"min"      "0"
+		"max"      "5"
+		"step"     "1"                         // 1 if not said.
+		"default"  "2"
+	}
+	"vision"
+	{
+		"name"     "Hunters see through Obfuscate"
+		"type"     "switch"
+		"default"  "1"                         // 0 (off) if not said.
+	}
+	"mood"
+	{
+		"name"     "The city's mood"
+		"type"     "choice"
+		"options"  { "calm" "Calm"  "tense" "Tense" }  // A value and how it is shown.
+		"default"  "calm"                      // The first if not said.
+	}
+}
+```
+
+- The page lists each mod's settings under its name, in the load order; pointing at one shows its `help`, in two lines at most. OK keeps what was changed, and it counts at once; Cancel drops it. Use Defaults puts back what the mods say.
+- The values are the set's: `mod_settings.txt` in its folder, beside its saves. Only what differs from the default is written, so the rest follows the mod's next version. A mod taken out leaves its values there.
+- [Rules for groups](#group-rules) use a setting's value as `"$shield"`, scripts read it with `ModSetting` of the `vampire` module: `import vampire`, then `vampire.ModSetting("example.mod", "shield")` gives a number, or a choice's text, and `None` if the mod is not played or has no such setting ([scripting/README.md](scripting/README.md#the-vampire-module)).
+- The `openbl/` folder is each mod's own and no part of the game's files, so two mods' never get in each other's way. In a [legacy](#kinds) mod it is not read.
+
+Code: `vfs::ModSettings`, `ui::OptionsDialog`, `GameFileSystem::read_own`.
+
+<a id="group-rules"></a>
+
+## Rules for groups
+
+`openbl/rules.txt` (format 1.7) gives everyone of a kind the same, whichever mod brought them, where a [patch](#tables) changes one entry of one table:
+
+```
+"Rules"
+{
+	"The elite see through Obfuscate"          // Its name, for messages.
+	{
+		"who"
+		{
+			"template"  "SOC_*"                // One of these...
+			"template"  "Hunter*"
+			"has"       { "Shield_of_Faith" "3" }  // ...and this, at least.
+		}
+		"at_least"  { "Divine_Vision" "1" }
+		"if"        "vision"
+	}
+	"Some guards have better guns"
+	{
+		"who"       { "template" "Guard*"  "map" "la_*" }
+		"weapon"    "item_w_deserteagle"
+		"chance"    "30"
+	}
+}
+```
+
+| Who | |
+| --- | --- |
+| `template` | the NPC's `stattemplate`, a `TemplateName` of the `npctemplate` tables; `NPCGeneric` for one without |
+| `clan` | the template's `Clan` |
+| `kindred`, `supernatural`, `boss` | `1` or `0`: what the template says |
+| `has` | stats of the template's, each at least the number |
+| `class`, `name`, `map` | the entity's `classname` and `targetname`, and the map it is in |
+
+`*` stands for any text, and case does not matter. Of several lines of one kind one must fit, and every kind that is there. **Bosses are left out** unless a rule names their template in full or says `boss`: those whose template has `Boss 1`, and Bach and Andrei (`AndreiBlood`), whose templates do not.
+
+| What | |
+| --- | --- |
+| `set`, `add`, `at_least`, `at_most` | stats, abilities and disciplines by their internal names. One the NPC does not have counts as 0 for `add`, and 0 or less leaves it without. What a stat cannot be is cut to what it can |
+| `weapon`, `second_weapon` | in place of the one in hand and the one put away |
+| `chance` | so many in a hundred of those who fit. Who they are goes by the rule, the map and the NPC's place in it, so it is the same after every load |
+| `if` | only while that setting of the mod's is on; `"!key"`: off |
+
+Numbers may be [settings](#settings): `"$key"`.
+
+- **After everything else.** The rules see the tables as all the mods' files and patches leave them, so no order of mods loses them. They are applied in load order, each on what those before it made.
+- **They count for each NPC as they are met,** also in a game begun without the mod. A setting changed, a new version of the rules or the mod taken out changes those already met too, but not a stat that a script or a power has changed since, nor the dead. What the rules gave an NPC is in the save ([formats/openbl_saves.md](formats/openbl_saves.md)).
+- **Weapons are given as an NPC is made:** in maps not yet visited, or to those a maker or a script makes later. One given stays.
+- `openbl-cli mods rules` lists, for the mods in `OPENBL_MODS`, every setting, every rule, and the templates it is about with what they have. The [check](#checking-a-mod) finds stats, weapons and maps there are not, and rules that fit nobody.
+
+Code: `sim::GroupRules`, `World::take_group_rules`, `World::give_weapons`.
+
 ## Checking a mod
 
 `openbl-cli mods check <mod>` lists the mistakes in a mod (its id, folder's name or path) without starting the game:
@@ -273,6 +368,7 @@ Code: `formats::diff_keyvalues`, `formats::diff_dlg`, `formats::diff_entities`, 
 - lines of the NPC's with no recording, or with one that says the text before the change (notes);
 - materials' textures;
 - in its [changes to maps](#maps): blocks that cannot be applied, a model there is not, a sky without its six materials, and an output, `target` or `parentname` of its own that names nothing in the map; in its [static props](#static-props): blocks that cannot be applied, values that are no numbers, keys they do not have and models there are not;
+- in its `openbl/` folder: [settings](#settings) and [rules](#group-rules) that cannot be read, stats, weapons and maps there are not, and rules that fit nobody;
 - whole files that could be patches.
 
 It checks the mod over the game and the mods it needs, and leaves out what is wrong without it too. It does not run the scripts, so a misspelt function is not found. It does not look into models or into a mod's own copies of maps, and it does not know the entity classes: a misspelt `classname` is not found. Code: `modding::check_mod`.
@@ -323,7 +419,7 @@ A mod without one, as those made for the original, goes by its folder's name in 
 
 ### The format
 
-`"format"` says which version of the mod format a mod is made for: what the manifest, the patches and OpenBL's own keys in the tables may hold. This OpenBL reads up to **1.6**.
+`"format"` says which version of the mod format a mod is made for: what the manifest, the patches and OpenBL's own keys in the tables may hold. This OpenBL reads up to **1.7**.
 
 | | |
 | --- | --- |
@@ -334,6 +430,7 @@ A mod without one, as those made for the original, goes by its folder's name in 
 | 1.4 | [changes to maps' static props](#static-props) (`patches/maps/<map>.props`) |
 | 1.5 | an item's [`DamageRange`](#a-new-item) |
 | 1.6 | [`made_for`](#kinds); an OpenBL from before does not know the key and takes the mod for one of its own |
+| 1.7 | [settings](#settings) and [rules for groups](#group-rules) (`openbl/settings.txt`, `openbl/rules.txt`) |
 
 - Name the lowest version that has all the mod uses, so that it loads in as many versions of OpenBL as it can.
 - A mod made for a later format than the program reads is not loaded: the mod menu, `mods list` and the console say it needs a newer OpenBL. A program from before 1.1 does not know the key and loads the mod without what it cannot read.
@@ -468,14 +565,13 @@ Two small mods put right the faults below that change play. They hold patches on
 
 ## Hunters of Faith
 
-[examples/hunters_of_faith](examples/hunters_of_faith) gives the game's hunters more [holy powers](scripting/enemy_powers.md#hunters) than their tables do. Copy it to `mods/` and tick it in the Mods menu; the option Alternative Balancing must be on (it is by default). It adds:
+[examples/hunters_of_faith](examples/hunters_of_faith) gives the game's hunters more [holy powers](scripting/enemy_powers.md#hunters) than their tables do. Copy it to `mods/` and tick it in the Mods menu; the option Alternative Balancing must be on (it is by default). It adds, and *Options > Mods* sets how much of it:
 
-- the ordinary Leopold hunters: Shield of Faith 2;
-- the elite ones: Holy Light 1, beside their Shield of Faith 5 and Divine Vision 5;
-- the second street hunter: Divine Vision 1, beside Shield of Faith 3;
-- those hunting Ash in the sewers: Divine Vision 1, beside Shield of Faith 3.
+- the ordinary Leopold hunters: Shield of Faith 2 (0 to 5);
+- the elite ones: Holy Light 1 (0 to 3), beside their Shield of Faith 5 and Divine Vision 5;
+- the second street hunter and those hunting Ash in the sewers: Divine Vision 1 (on or off), beside Shield of Faith 3.
 
-It is three small patches of `npctemplate` tables, so it goes with mods that bring those tables whole, and is an example of one that changes who can do what: the ratings are the numbers to change, 0 for none.
+It is the example for [settings](#settings) and [rules for groups](#group-rules): three of each and no patch, so no mod that brings the `npctemplate` tables whole takes it away. Version 1.0 was three patches of those tables.
 
 ## Bloodlines Prelude I
 

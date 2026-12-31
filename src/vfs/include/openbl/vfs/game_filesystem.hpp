@@ -71,6 +71,11 @@ public:
     std::optional<Source> source_of(std::string_view path) const;
     std::optional<std::vector<std::byte>> read(std::string_view path) const;
 
+    // What a mod made for OpenBL has in its own openbl/ folder, which is no
+    // part of the game's files: each mod's is its own (docs/MODS.md#settings,
+    // #group-rules). `mod` is its index in mods(). Nothing for a legacy mod's.
+    std::optional<std::vector<std::byte>> read_own(std::size_t mod, std::string_view path) const;
+
     // The model at `path` parsed (formats::parse_mdl) once, and shared by
     // everyone who asks for it: the renderers, NPC actions, the player's
     // moves... (null if it is missing or malformed). Thread-safe.
@@ -184,6 +189,7 @@ private:
     std::unordered_map<std::string, std::vector<std::byte>> patched_;
     std::map<std::string, std::vector<Resolved>> map_patches_; // By map; lowest mod first.
     std::map<std::string, std::vector<Resolved>> map_prop_patches_; // Their static props', likewise.
+    std::map<std::pair<std::size_t, std::string>, Resolved> own_; // openbl/..., by mod.
     std::vector<PatchNote> patch_problems_;
     std::vector<PatchConflict> patch_conflicts_;
     std::unordered_set<std::string> directories_;

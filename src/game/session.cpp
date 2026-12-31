@@ -42,13 +42,24 @@ std::string map_name(std::string_view name) {
 }
 
 Session::Session(const vfs::GameFileSystem& files, SessionOptions options)
-    : files_(files), options_(std::move(options)), rules_(sim::Rules::load(files)) {
+    : files_(files), options_(std::move(options)), rules_(sim::Rules::load(files)), group_rules_(files) {
+    if (options_.mod_settings) {
+        group_rules_.set_settings(*options_.mod_settings);
+    }
     core::LoadProgress::within(1, 3);
     // Checks the clan now rather than at the first map.
     (void)sim::Character::from_template(rules_, "Player_" + options_.clan, options_.female ? 0 : 1);
     scripts_ = std::make_unique<script::PythonHost>(script::read_from(files_), options_.output,
                                                     files_.played_folder(),
                                                     options_.script_files ? options_.script_files() : nullptr);
+    scripts_->set_mod_settings([this](std::string_view mod, std::string_view key) { return mod_settings().value(mod, key); });
+}
+
+void Session::set_mod_settings(vfs::ModSettings settings) {
+    group_rules_.set_settings(std::move(settings));
+    for (const auto& map : maps_) {
+        map->world->take_group_rules();
+    }
 }
 
 Session::~Session() {
@@ -121,6 +132,9 @@ Session::Map& Session::load(std::string_view name, const formats::KvNode* saved)
     }
     map->world = std::make_unique<sim::World>(*map->bsp, scripts_.get());
     map->world->set_rules(&rules_);
+    if (!group_rules_.empty()) {
+        map->world->set_group_rules(&group_rules_, map->name);
+    }
     core::LoadProgress::enter(Stage::Collision);
     map->world->load_prop_collision(files_);
     core::LoadProgress::enter(Stage::Start);

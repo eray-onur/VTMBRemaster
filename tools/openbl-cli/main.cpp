@@ -49,6 +49,7 @@
 #include "openbl/modding/project.hpp"
 #include "openbl/platform/window.hpp"
 #include "openbl/script/python_host.hpp"
+#include "openbl/sim/group_rules.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -81,6 +82,7 @@ void usage() {
                  "  openbl-cli mods list [game-dir]        the mods installed\n"
                  "  openbl-cli mods order [game-dir]       the load order of OPENBL_MODS, what they need included\n"
                  "  openbl-cli mods check <mod> [game-dir]   the mistakes in a mod: patches, tables, scripts, dialogue, materials\n"
+                 "  openbl-cli mods rules [game-dir]       the settings and rules for groups of OPENBL_MODS, and whom they are about\n"
                  "  openbl-cli mods patch <mod> <out-dir> [game-dir]   the tables, dialogues and maps a mod brings whole, as patches\n"
                  "  openbl-cli mods pack <mod> <out.zip|out-dir> [game-dir]   a mod in one file to share\n"
                  "  openbl-cli mods install <mod.zip> [game-dir]   puts the mods in it in OpenBL's mods folder\n"
@@ -1923,6 +1925,40 @@ int cmd_mods(const std::vector<std::string_view>& args) {
             }
             for (const auto& file : mod.native_code) {
                 std::cout << "  not run (32-bit code for the original's program): " << file.string() << "\n";
+            }
+        }
+        return 0;
+    }
+    if (sub == "rules") {
+        const vfs::GameFileSystem files = open_game(game_dir_arg(args, 2));
+        const sim::Rules rules = sim::Rules::load(files);
+        const sim::GroupRules groups(files);
+        for (const auto& group : groups.settings().groups()) {
+            for (const auto& s : group.settings) {
+                std::cout << group.mod << ": $" << s.key << " = " << s.standard << " (" << s.name << ")\n";
+            }
+        }
+        for (const sim::GroupRule& rule : groups.rules()) {
+            std::cout << rule.mod_id << ": " << rule.name;
+            for (const auto& [what, values] : {std::pair{" class ", &rule.classes}, std::pair{" name ", &rule.names}, std::pair{" map ", &rule.maps}}) {
+                for (std::size_t i = 0; i < values->size(); ++i) {
+                    std::cout << (i ? " or " : std::string(",") + what) << (*values)[i];
+                }
+            }
+            std::cout << (rule.chance.empty() ? "" : ", chance " + rule.chance)
+                      << (rule.only_if.empty() ? "" : ", if " + rule.only_if)
+                      << (rule.weapon.empty() ? "" : ", weapon " + rule.weapon)
+                      << (rule.second_weapon.empty() ? "" : ", second weapon " + rule.second_weapon) << "\n";
+            for (const std::string& name : groups.about(rule, rules)) {
+                std::cout << "    " << name;
+                const sim::Character plain = sim::Character::from_template(rules, name, 1);
+                for (const auto& c : rule.changes) {
+                    using K = sim::GroupRule::Change::Kind;
+                    std::cout << "  " << c.stat << " " << plain.current(c.stat)
+                              << (c.kind == K::Set ? " set " : c.kind == K::Add ? " + " : c.kind == K::AtLeast ? " at least " : " at most ")
+                              << c.amount;
+                }
+                std::cout << "\n";
             }
         }
         return 0;

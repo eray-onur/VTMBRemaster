@@ -226,6 +226,10 @@ void GameFileSystem::mount(Folder folder, std::size_t mod, bool hide_user_files)
             }
             return;
         }
+        if (mod != kGame && path.starts_with("openbl/")) {
+            own_.insert_or_assign({mod, path}, std::move(file)); // Loose over packed.
+            return;
+        }
         const auto [it, inserted] = files_.try_emplace(path, std::move(file));
         if (!inserted) { // (`file` is untouched then.)
             ++shadowed_count_;
@@ -270,6 +274,11 @@ void GameFileSystem::mount(Folder folder, std::size_t mod, bool hide_user_files)
 const GameFileSystem::Resolved* GameFileSystem::resolve(std::string_view path) const {
     auto it = files_.find(formats::normalize_game_path(path));
     return it == files_.end() ? nullptr : &it->second;
+}
+
+std::optional<std::vector<std::byte>> GameFileSystem::read_own(std::size_t mod, std::string_view path) const {
+    const auto it = own_.find({mod, formats::normalize_game_path(path)});
+    return it != own_.end() && !mods_[mod].legacy() ? read(it->second) : std::nullopt;
 }
 
 bool GameFileSystem::exists(std::string_view path) const {
