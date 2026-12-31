@@ -53,6 +53,7 @@ Session::Session(const vfs::GameFileSystem& files, SessionOptions options)
                                                     files_.played_folder(),
                                                     options_.script_files ? options_.script_files() : nullptr);
     scripts_->set_mod_settings([this](std::string_view mod, std::string_view key) { return mod_settings().value(mod, key); });
+    mod_events_ = std::make_unique<ModEvents>(files_, *scripts_, options_.output);
 }
 
 void Session::set_mod_settings(vfs::ModSettings settings) {
@@ -60,6 +61,7 @@ void Session::set_mod_settings(vfs::ModSettings settings) {
     for (const auto& map : maps_) {
         map->world->take_group_rules();
     }
+    mod_events_->set_settings(mod_settings());
 }
 
 Session::~Session() {
@@ -135,6 +137,7 @@ Session::Map& Session::load(std::string_view name, const formats::KvNode* saved)
     if (!group_rules_.empty()) {
         map->world->set_group_rules(&group_rules_, map->name);
     }
+    map->world->set_telling(mod_events_->any());
     core::LoadProgress::enter(Stage::Collision);
     map->world->load_prop_collision(files_);
     core::LoadProgress::enter(Stage::Start);
@@ -186,6 +189,8 @@ void Session::start(std::string_view name, sim::Character character) {
         sim::auto_level(*c);
     }
     patch(map);
+    // (The box of character creation: the character comes later.)
+    mod_events_->start_game(*map.world, map.name, mod_settings(), map.name != "sp_genesisdevice_1");
 }
 
 void Session::give_player_character(sim::Character character) {
@@ -194,6 +199,7 @@ void Session::give_player_character(sim::Character character) {
     if (sim::Character* c = player.character()) {
         sim::auto_level(*c);
     }
+    mod_events_->character_made();
 }
 
 namespace {
@@ -916,6 +922,7 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
         }
     }
     patch(m);
+    mod_events_->load_game(*m.world, m.name, mod_settings(), nullptr);
     return view;
 }
 
@@ -944,6 +951,7 @@ std::string Session::save_game(std::array<float, 2> view, std::string_view title
     for (auto& [name, literal] : scripts_->saved_globals()) {
         formats::add_value(g, name, literal);
     }
+    mod_events_->save(root);
     formats::KvNode& maps = formats::add_block(root, "maps");
     for (const auto& m : maps_) {
         formats::KvNode& world = formats::add_block(maps, m->name);
@@ -1006,6 +1014,7 @@ std::array<float, 2> Session::load_game(std::string_view text) {
     // Restored as a loaded game, not a level change: logic_auto fires
     // OnMapLoad only with spawnflag 2, switches keep their state.
     now->world->revisit(false);
+    mod_events_->load_game(*now->world, now->name, mod_settings(), &*root);
     return {static_cast<float>(formats::number_of(*root, "pitch")), static_cast<float>(formats::number_of(*root, "yaw"))};
 }
 
@@ -1068,6 +1077,7 @@ bool Session::start_dialogue(sim::EntityId npc) {
         return false;
     }
     talker_ = npc;
+    mod_events_->talk(npc, true);
     // The player is held (0x10178280: 0x1015ef40, m_bIsImmobilized) and the
     // conversation's shot takes the player's camera (0x1017d020 sets it on
     // the camera there is): a map's shot running is gone.
@@ -1083,6 +1093,7 @@ bool Session::start_dialogue(sim::EntityId npc) {
 
 void Session::end_dialogue() {
     if (talker_ != sim::kNoEntity && current_) {
+        mod_events_->talk(talker_, false);
         if (sim::Entity* e = current_->world->entity(talker_); e && !e->removed()) {
             const sim::Player* player = current_->world->player();
             e->fire_output(*current_->world, "OnDialogEnd", player ? player->id() : sim::kNoEntity);
@@ -1294,6 +1305,8 @@ bool Session::advance(double seconds) {
             }
         }
     }
+    // What happened, to the mods' scripts; one may ask for a level change too.
+    mod_events_->deliver(w, play_time_);
     return change_level();
 }
 
@@ -1373,6 +1386,13 @@ bool Session::change_level() {
         scripts().exec("__main__.G.Story_State=-3");
         change = sim::LevelChange{"sp_tutorial_1", "tutorial", {}};
     }
+    // The mods' scripts, before the player's sheet goes along.
+    if (find(change->map) || files_.exists("maps/" + map_name(change->map) + ".bsp")) {
+        if (talker_ != sim::kNoEntity) {
+            mod_events_->talk(talker_, false);
+        }
+        mod_events_->map_left(*current_->world, play_time_);
+    }
     dialogue_.reset();
     waiting_talk_.reset();
     talker_ = sim::kNoEntity; // (Its id means nothing in the next map.)
@@ -1407,6 +1427,7 @@ bool Session::change_level() {
     // the save has it (load_save), its queued events once the player is in.
     std::optional<formats::SaveState> state;
     std::map<std::int32_t, sim::EntityId> ids;
+    bool been_there = !fresh;
     if (fresh) {
         to->world->start(false);
         if (const auto it = saved_maps_.find(to->name); it != saved_maps_.end()) {
@@ -1414,6 +1435,7 @@ bool Session::change_level() {
             loaded_ = {};
             ids = restore_entities(*to->world, *state, loaded_);
             saved_maps_.erase(it);
+            been_there = true;
         }
     } else {
         to->world->revisit();
@@ -1429,6 +1451,7 @@ bool Session::change_level() {
     }
     patch(*to);
     ++level_changes_;
+    mod_events_->map_entered(*to->world, to->name, !been_there);
     return true;
 }
 

@@ -237,6 +237,9 @@ void World::spawn(EntityId id) {
         if (!e->removed()) {
             e->activate(*this);
         }
+        if (telling_ && e->created_ && !e->removed() && npc_character_class(e->classname())) {
+            tell({Happening::Kind::Made, id, kNoEntity, 0, 0, {}});
+        }
         touch();
     }
 }
@@ -2139,6 +2142,7 @@ bool World::kill_npc(EntityId id, EntityId attacker, bool gibbed) {
 void World::die(EntityId id, Entity& entity, const Character& character, EntityId attacker, bool gibbed) {
     Entity* e = &entity;
     deaths_.push_back(id);
+    tell({Happening::Kind::Died, id, attacker, 0, 0, {}});
     play_character_sound(*this, id, "death");
     e->fire_output(*this, "OnDeath", attacker);
     maker_child_died(*this, id);
@@ -2521,6 +2525,7 @@ EntityId World::use(EntityId activator, const formats::Vec3& eye, const formats:
     }
     if (player_ && activator == player_->id()) {
         perception_.note_player_action(kObfuscateUsing); // Breaks Obfuscate below level 5.
+        tell({Happening::Kind::Used, target, activator, 0, 0, {}});
     }
     return target;
 }

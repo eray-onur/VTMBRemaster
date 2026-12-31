@@ -76,6 +76,8 @@ Every name below is imported into `__main__`, so scripts call them bare or as `_
 | `ModSetting(mod, name)` | *OpenBL's:* what the player has set of a mod for OpenBL ([MODS.md](../MODS.md#settings)), a number or a text; `None` if the mod is not played or has no such setting. | Yes |
 | the `*_Open` flags | Named in the DLL; unused by the shipped scripts or not yet understood. | No |
 
+The module `openbl` (`after`, `notice`, `clan_of` ...) is *OpenBL's* and for [mods' own scripts](../MODS.md#events), each of which is a module `mod:<id>` (its dots as `/`) that no `import` names.
+
 ## Entities
 
 Entities reach scripts as objects of one Python class per entity, so `Find("a") is Find("a")` holds. An object made for an entity of an earlier map, or for one that was killed, raises `RuntimeError: game entity has been deleted` (the original's message).

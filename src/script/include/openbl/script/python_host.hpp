@@ -22,6 +22,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace openbl::script {
@@ -118,6 +119,52 @@ public:
     // Where ModSetting(mod, name) finds what the player has set of a mod
     // (docs/MODS.md#settings): nothing if the mod has no such setting.
     void set_mod_settings(std::function<std::optional<std::string>(std::string_view, std::string_view)> find);
+
+    // The scripts of mods for OpenBL (docs/MODS.md#events; game::ModEvents):
+    // each mod's openbl/main.py is a module of its own, out of the game's
+    // scripts' sight, with what `vampire`, vamputil and the module `openbl`
+    // have, its `data` (a dictionary the save keeps) and its `settings`.
+    // `path` is what tracebacks call it. Loaded again it starts anew. False if
+    // it raised or did not end.
+    using ModSettingValues = std::vector<std::pair<std::string, std::string>>; // By key: numbers, or a choice's text.
+    bool load_mod(const std::string& id, std::string_view source, std::string_view path, const ModSettingValues& settings = {});
+    // Its functions by the names of events ("on_..."), and what they take
+    // (at least, at most).
+    struct ModFunction {
+        std::string name;
+        int least = 0, most = 0;
+    };
+    std::vector<ModFunction> mod_events(const std::string& id) const;
+    struct ModEntity {
+        sim::EntityId id = sim::kNoEntity;
+    };
+    using ModValue = std::variant<std::monostate, long, double, std::string, ModEntity>;
+    enum class ModCall { Fine, Raised, TooLong };
+    // Calls one of a mod's functions. It is broken off after `seconds`
+    // (TooLong), not counting what the game's own scripts take that run from
+    // it; one call of the engine's or of Python's own C code is not broken off.
+    ModCall call_mod(const std::string& id, const std::string& function, const std::vector<ModValue>& args,
+                     double seconds = 0.5);
+    // Calls asked for by `after(seconds, function, ...)` since last taken; the
+    // arguments a literal tuple. call_mod_timer calls one.
+    struct ModTimer {
+        std::string mod;
+        double seconds = 0;
+        std::string function, args;
+    };
+    std::vector<ModTimer> take_mod_timers();
+    ModCall call_mod_timer(const ModTimer& timer, double seconds = 0.5);
+    // `data` for a save: a literal "(key, value)" for each entry that can be
+    // written as one, the others told; and back: what the mod's script made
+    // it as it was loaded, then these over it.
+    std::vector<std::string> mod_data(const std::string& id);
+    void set_mod_data(const std::string& id, const std::vector<std::string>& entries);
+    void set_mod_values(const std::string& id, const ModSettingValues& values); // `settings`.
+
+    // For the module `openbl`: map_name() and mod_played().
+    void set_map_name(std::string name);
+    const std::string& map_name() const;
+    void set_mods_played(std::vector<std::string> ids);
 
     const ScriptStats& stats() const;
 

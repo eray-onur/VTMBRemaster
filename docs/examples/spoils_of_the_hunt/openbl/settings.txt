@@ -1,0 +1,29 @@
+// What the player can set, in Options > Mods: docs/MODS.md#settings.
+"Settings"
+{
+	"kills"
+	{
+		"name"		"Kills for each reward"
+		"help"		"How many people you kill, other than by drinking from them, before blood is given back."
+		"type"		"number"
+		"min"		"1"
+		"max"		"20"
+		"default"	"5"
+	}
+	"blood"
+	{
+		"name"		"Blood given back"
+		"help"		"Points of blood each time."
+		"type"		"number"
+		"min"		"1"
+		"max"		"5"
+		"default"	"1"
+	}
+	"tell"
+	{
+		"name"		"Say so"
+		"help"		"A line at the top left when blood is given back."
+		"type"		"switch"
+		"default"	"1"
+	}
+}

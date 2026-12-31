@@ -8,6 +8,7 @@
 #include "openbl/formats/static_props.hpp"
 #include "openbl/formats/vmt.hpp"
 #include "openbl/game/dialogue.hpp"
+#include "openbl/game/mod_events.hpp"
 #include "openbl/modding/dialogue.hpp"
 #include "openbl/modding/mod_patches.hpp"
 #include "openbl/script/python_host.hpp"
@@ -18,6 +19,7 @@
 #include "openbl/vfs/mods.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <exception>
 #include <fstream>
 #include <iterator>
@@ -608,7 +610,40 @@ std::vector<Finding> check_mod(const std::filesystem::path& game_dir, const std:
             add(std::move(now.found));
         }
 
-        script::PythonHost python(script::read_from(files), [](std::string_view) {});
+        std::string printed; // What scripts printed, tracebacks too.
+        script::PythonHost python(script::read_from(files), [&](std::string_view text) { printed += text; });
+        // Its own script (docs/MODS.md#events), read as the game reads it.
+        if (const auto main = files.read_own(index, game::kModScript)) {
+            const std::string path(game::kModScript);
+            const std::string text(reinterpret_cast<const char*>(main->data()), main->size());
+            std::vector<std::pair<std::string, std::string>> values;
+            for (const auto& group : settings.groups()) {
+                if (group.mod == it.id) {
+                    for (const auto& s : group.settings) {
+                        values.emplace_back(s.key, s.standard);
+                    }
+                }
+            }
+            printed.clear();
+            if (const auto m = python.syntax(text, Syntax::File)) {
+                found.push_back({Kind::Error, path, m->line, said(*m)});
+            } else if (!python.load_mod(it.id, text, path, values)) {
+                while (!printed.empty() && std::isspace(static_cast<unsigned char>(printed.back()))) {
+                    printed.pop_back();
+                }
+                found.push_back({Kind::Error, path, 0, "fails as it is read: " + printed.substr(printed.rfind('\n') + 1)});
+            } else {
+                for (const auto& f : python.mod_events(it.id)) {
+                    if (const game::ModEvent* event = game::mod_event(f.name); !event) {
+                        found.push_back({Kind::Warning, path, 0, "there is no event " + f.name + ": the function is never called"});
+                    } else if (f.least > event->count) {
+                        found.push_back({Kind::Error, path, 0,
+                                         f.name + " is told (" + std::string(event->parameters) + "), not " +
+                                             std::to_string(f.least) + " values"});
+                    }
+                }
+            }
+        }
         std::set<std::string> patched;
         for (const auto& p : files.patched_files()) {
             patched.insert(p);

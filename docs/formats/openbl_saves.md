@@ -17,11 +17,14 @@ A tree of KeyValues text, `.oblsave`. Keys and values are always quoted, and `%`
 	"play_time" "754.2"     // Seconds played, for the lists.
 	"mods" { "unofficial_patch" "" ... }   // The mods played, in load order, with their versions; absent before 2026-12-24.
 	"G" { "Story_State" "7" ... "morgue" "{}" }
+	"mod_data" { "<mod>" { ... } ... }   // What the mods' own scripts keep; absent if there is nothing.
 	"maps" { "<map>" { <world> } ... }   // Every map visited, in the order first visited.
 }
 ```
 
 **G** holds the scripts' global variables as Python literals: each variable whose `repr()` evaluates back to an equal value (numbers, strings, and lists, tuples and dictionaries of them; the shipped scripts store nothing else), and the morgue. Loading empties `G` and sets each one.
+
+**mod_data** holds a block for each mod whose [script](../MODS.md#events) keeps something: the mod's `version`, `data` (an `entry` for each of its dictionary, the literal `(key, value)`), and a `timer` block for each call that waits (`in` seconds of play, `function`, `arguments`: a tuple's literal). A block of a mod that is not played, or whose script cannot be read, is written back as it was.
 
 **A world** holds its clock (`time`), `next_order` (the event queue's tie-breaker), `new_game`, the wetness's fade (`wetness`: `from`, `target`, `since`), the 64 light styles on or off (`styles`), the area portals (`portals`), the touch triggers the player stands in (`touched`, entity ids), the queued inputs and statements (`events`: `input` or `script` blocks with their time, order, target, input or statement, parameter, activator and caller), and `entities`.
 

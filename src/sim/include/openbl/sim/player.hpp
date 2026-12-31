@@ -405,6 +405,9 @@ public:
 
     // Feeding (openbl/sim/feeding.hpp): on whom, kNoEntity if not.
     EntityId feeding() const { return feeding_ ? feeding_->victim : kNoEntity; }
+    // Of the feed under way: the teeth are in; the points of blood gained.
+    bool feeding_bitten() const { return feeding_ && feeding_->bitten; }
+    int feeding_drunk() const { return feeding_ ? feeding_->drunk : 0; }
     // The item in hand (GetActiveWeapon), its classname: a readied gun, the
     // fists or a melee weapon readied, else item_w_unarmed (holstered). The
     // game keeps it (the scripts' HasWeaponEquipped reads it).

@@ -356,6 +356,73 @@ Numbers may be [settings](#settings): `"$key"`.
 
 Code: `sim::GroupRules`, `World::take_group_rules`, `World::give_weapons`.
 
+<a id="events"></a>
+
+## A script of the mod's own
+
+`openbl/main.py` (format 1.8) is a script that is told what happens in the game, by functions with the names below, and that the save keeps a dictionary for:
+
+```python
+data["fiends"] = 0                          # In a new game, and in one saved before the mod was added.
+
+def on_npc_died(npc, killer, kind):
+    if killer == FindPlayer() and clan_of(npc) == "Tzimisce":
+        data["fiends"] = data["fiends"] + 1
+        if data["fiends"] == settings["fiends_needed"]:
+            after(2, thanks, 50)            # In two seconds.
+
+def thanks(money):
+    FindPlayer().MoneyAdd(money)
+    notice("Somebody is glad of it")        # A line at the top left.
+```
+
+It is Python 2.1, as the game's scripts are. It has all that the level scripts have: `Find`, `FindPlayer`, `G` and the rest of the [`vampire` module](scripting/README.md#the-vampire-module), and the functions of `vamputil`. It is a module of its own, so two mods can use the same names, and neither takes the other's function away; each mod's function is called, in load order. [examples/spoils_of_the_hunt](examples/spoils_of_the_hunt) is a whole mod.
+
+| Function | Told when |
+| --- | --- |
+| `on_new_game()` | a new game's first map is up |
+| `on_character()` | the player's character is there: once creation is done, or a new game begins without it |
+| `on_loaded(version)` | a save is loaded. `version` is the mod's when it was saved: `""` if it was not played then, `"0"` if it did not say |
+| `on_map(map, first)` | the player is in a map; `first` is 1 the first time |
+| `on_map_left(map)` | just before they leave it |
+| `on_settings()` | the player changed the mod's [settings](#settings) |
+| `on_npc_made(npc)` | a person or creature is made while playing, by a maker or a script; those a map begins with are not told |
+| `on_hurt(victim, attacker, amount, kind)` | somebody lost health; `attacker` is `None` if nobody did it |
+| `on_npc_died(npc, killer, kind)` | an NPC died |
+| `on_player_died(killer, kind)` | the player did |
+| `on_fight_began()`, `on_fight_ended()` | the player is in a fight, and out of it for 5 seconds |
+| `on_bite(victim)` | the player's teeth are in |
+| `on_fed(victim, blood)` | they let go, or the victim died; `blood` is what they had, in points |
+| `on_discipline(name, level, target)` | the player used one: `"Celerity"`. `target` is whom it was aimed at, or `None`. One made to last longer is not told again |
+| `on_frenzy(begins)` | 1 as a frenzy begins, 0 as it ends |
+| `on_item_gained(item, count)`, `on_item_lost(item, count)` | the player has more, or fewer, of an item: `"item_g_lockpick"` |
+| `on_quest(quest, state)` | a quest is given or moves on |
+| `on_humanity(now, change)`, `on_masquerade(now, change)`, `on_experience(now, change)` | each changed; for the Masquerade the number of violations |
+| `on_used(entity)` | the player used something that is still there: a door, a switch, a person |
+| `on_talk(npc)`, `on_talk_ended(npc)` | a conversation begins, and ends |
+
+`kind` is how the blow came: `"bullet"`, `"blade"`, `"blunt"`, `"claws"`, `"fire"`, `"blast"`, `"fall"`, `"sunlight"`, `"faith"`, `"other"`, and `"feeding"` for one drained. A function may take fewer values than there are, the first ones: `def on_npc_died(npc):`.
+
+| Beside the game's own | |
+| --- | --- |
+| `data` | the mod's own dictionary, kept in the save: numbers, texts, `None`, and lists, tuples and dictionaries of them. Anything else is not kept, and the console says so; for an entity keep its name. What the script puts in as it is read is there first, and a save's over it, so an entry that a new version adds is there in an old game too |
+| `settings` | the mod's [settings](#settings), by key |
+| `after(seconds, function, ...)` | calls the function after so much time played, with the values given, which are those `data` can keep. It is kept in the save. The function must be one of the script's top level |
+| `notice(text)` | a line for the player at the top left |
+| `clan_of(who)`, `is_vampire(who)`, `template_of(who)`, `stat_of(who, name)` | of the player or an NPC: `"Tzimisce"` (`"None"` for a mortal), 1 or 0, their `TemplateName`, a stat, ability or discipline as it is now |
+| `map_name()`, `mod_played(id)` | `"sm_hub_1"`; 1 if that mod is played |
+
+- **After the fact.** Everything is told once the game's step is over, so a script never changes a blow that is being worked out. What it does itself is told with the next step.
+- **A game begins with the script read anew,** and so does each load. What it keeps outside `data` is forgotten.
+- **Mistakes** are written to the console with the mod's name, the function and the line, and the game goes on. A function that fails ten times running is not called again until the next load.
+- **Half a second at most.** A function that runs longer is stopped, and one stopped twice is not called again until the next load. The script as a whole has two seconds as it is read. What the game's own scripts take that it sets off does not count.
+- **A mod taken out** leaves its data in the save, and has it again when it is back.
+- **No functions for "every frame",** as in the community's mods for the original: `after` calling itself again does for a clock.
+
+*Not built:* a function that decides, before something happens, whether it does (the next step of the [plan](MODDING_PLAN.md)); removing a mod's data from a save.
+
+Code: `game::ModEvents`, `script::PythonHost::load_mod`, `cmake/python21/sigcheck.c` (the time limit), `World::tell`.
+
 ## Checking a mod
 
 `openbl-cli mods check <mod>` lists the mistakes in a mod (its id, folder's name or path) without starting the game:
@@ -368,10 +435,10 @@ Code: `sim::GroupRules`, `World::take_group_rules`, `World::give_weapons`.
 - lines of the NPC's with no recording, or with one that says the text before the change (notes);
 - materials' textures;
 - in its [changes to maps](#maps): blocks that cannot be applied, a model there is not, a sky without its six materials, and an output, `target` or `parentname` of its own that names nothing in the map; in its [static props](#static-props): blocks that cannot be applied, values that are no numbers, keys they do not have and models there are not;
-- in its `openbl/` folder: [settings](#settings) and [rules](#group-rules) that cannot be read, stats, weapons and maps there are not, and rules that fit nobody;
+- in its `openbl/` folder: [settings](#settings) and [rules](#group-rules) that cannot be read, stats, weapons and maps there are not, and rules that fit nobody; its [script](#events): syntax, what fails as it is read, functions named for events there are not, or that want more than they are told;
 - whole files that could be patches.
 
-It checks the mod over the game and the mods it needs, and leaves out what is wrong without it too. It does not run the scripts, so a misspelt function is not found. It does not look into models or into a mod's own copies of maps, and it does not know the entity classes: a misspelt `classname` is not found. Code: `modding::check_mod`.
+It checks the mod over the game and the mods it needs, and leaves out what is wrong without it too. It does not call the scripts' functions, so a misspelt name in one is not found. It does not look into models or into a mod's own copies of maps, and it does not know the entity classes: a misspelt `classname` is not found. Code: `modding::check_mod`.
 
 ## Sharing a mod
 
@@ -419,7 +486,7 @@ A mod without one, as those made for the original, goes by its folder's name in 
 
 ### The format
 
-`"format"` says which version of the mod format a mod is made for: what the manifest, the patches and OpenBL's own keys in the tables may hold. This OpenBL reads up to **1.7**.
+`"format"` says which version of the mod format a mod is made for: what the manifest, the patches and OpenBL's own keys in the tables may hold. This OpenBL reads up to **1.8**.
 
 | | |
 | --- | --- |
@@ -431,6 +498,7 @@ A mod without one, as those made for the original, goes by its folder's name in 
 | 1.5 | an item's [`DamageRange`](#a-new-item) |
 | 1.6 | [`made_for`](#kinds); an OpenBL from before does not know the key and takes the mod for one of its own |
 | 1.7 | [settings](#settings) and [rules for groups](#group-rules) (`openbl/settings.txt`, `openbl/rules.txt`) |
+| 1.8 | [a script of the mod's own](#events) (`openbl/main.py`) |
 
 - Name the lowest version that has all the mod uses, so that it loads in as many versions of OpenBL as it can.
 - A mod made for a later format than the program reads is not loaded: the mod menu, `mods list` and the console say it needs a newer OpenBL. A program from before 1.1 does not know the key and loads the mod without what it cannot read.
@@ -572,6 +640,10 @@ Two small mods put right the faults below that change play. They hold patches on
 - the second street hunter and those hunting Ash in the sewers: Divine Vision 1 (on or off), beside Shield of Faith 3.
 
 It is the example for [settings](#settings) and [rules for groups](#group-rules): three of each and no patch, so no mod that brings the `npctemplate` tables whole takes it away. Version 1.0 was three patches of those tables.
+
+## Spoils of the Hunt
+
+[examples/spoils_of_the_hunt](examples/spoils_of_the_hunt) is the example for [scripts](#events): every fifth person the player kills, in any way but by drinking from them, gives back a point of blood. *Options > Mods* sets how many, how much, and whether a line says so. The count is kept in the save.
 
 ## Bloodlines Prelude I
 

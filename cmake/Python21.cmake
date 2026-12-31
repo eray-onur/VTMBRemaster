@@ -15,6 +15,7 @@ set(_py ${python21_SOURCE_DIR})
 add_library(openbl_python21 STATIC
     ${CMAKE_CURRENT_LIST_DIR}/python21/config.c
     ${CMAKE_CURRENT_LIST_DIR}/python21/getpath.c
+    ${CMAKE_CURRENT_LIST_DIR}/python21/sigcheck.c
     ${CMAKE_CURRENT_LIST_DIR}/python21/stackcheck.c
     # Parser
     ${_py}/Parser/acceler.c
@@ -78,7 +79,6 @@ add_library(openbl_python21 STATIC
     ${_py}/Python/pyfpe.c
     ${_py}/Python/pystate.c
     ${_py}/Python/pythonrun.c
-    ${_py}/Python/sigcheck.c
     ${_py}/Python/structmember.c
     ${_py}/Python/symtable.c
     ${_py}/Python/sysmodule.c
@@ -104,6 +104,8 @@ add_library(openbl_python21 STATIC
     ${_py}/Modules/structmodule.c
     ${_py}/Modules/timemodule.c
     ${_py}/Modules/xreadlinesmodule.c)
+# ceval.c asks sigcheck.c whether a script is to stop (python21/config.h).
+set_source_files_properties(${_py}/Python/ceval.c PROPERTIES COMPILE_DEFINITIONS OPENBL_CHECKED_SCRIPTS)
 # config.h comes first; Include/ holds the rest of the API.
 target_include_directories(openbl_python21 SYSTEM PUBLIC ${CMAKE_CURRENT_LIST_DIR}/python21 ${_py}/Include)
 if(MSVC)

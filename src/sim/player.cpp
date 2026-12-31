@@ -1962,6 +1962,8 @@ void Player::discipline_sounds(World& world) {
     for (const std::string& power : std::exchange(c->discipline_activations, {})) {
         on_activate(power);
         added(power, false);
+        world.tell({World::Happening::Kind::Power, kNoEntity, id(), static_cast<float>(c->current(power)), 0,
+                    power.starts_with("Active_") ? power.substr(7) : power});
         world.infobar("Discipline_Activated", discipline_feedback(*c, power, c->current(power), false));
         world.play_sound(id(), sound(power, "Snd_ActivateUI"), 1.0f, 0);
     }

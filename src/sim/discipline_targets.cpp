@@ -382,6 +382,7 @@ UseOutcome DisciplineHits::use(World& world, Player& player, const formats::Disc
     }
     if (!affected.empty()) {
         added_discipline_event(world, player, power.discipline, power.level, false); // A mod's own.
+        world.tell({World::Happening::Kind::Power, target, player.id(), static_cast<float>(power.level), 0, power.discipline});
     }
     // A power cast at someone is an attack to Obfuscate's cover, at any level
     // (the caster's misc flag 0x200000, vampire.dll 0x101e35d0).

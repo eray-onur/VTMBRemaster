@@ -18,7 +18,12 @@
 #define HAVE_STDLIB_H 1
 #define HAVE_STDARG_H 1
 #define HAVE_FCNTL_H 1
+/* Not for ceval.c (Python21.cmake): without it the interpreter calls
+   PyErr_CheckSignals (sigcheck.c beside this file) every few instructions, by
+   which a script can be stopped. */
+#ifndef OPENBL_CHECKED_SCRIPTS
 #define HAVE_SIGNAL_H 1
+#endif
 #define HAVE_LONG_LONG 1
 #define HAVE_HYPOT 1
 #define HAVE_CLOCK 1

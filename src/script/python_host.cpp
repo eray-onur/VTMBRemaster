@@ -1,12 +1,14 @@
 // Python.h first: it sets macros the C library headers read.
 #include "Python.h"
 #include "compile.h"
+#include "eval.h"
 #include "marshal.h"
 
 #include "openbl/script/python_host.hpp"
 
 #include "python_files.hpp"
 
+#include "openbl/formats/vdata.hpp"
 #include "openbl/sim/feeding.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/npc_camera.hpp"
@@ -17,12 +19,17 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <set>
 #include <stdexcept>
 #include <utility>
+
+// cmake/python21/sigcheck.c: asked every few instructions of a script.
+extern "C" int (*openbl_script_check)(void);
 
 namespace openbl::script {
 
@@ -50,6 +57,17 @@ struct PythonHost::Impl {
     // on it (the original's entities are instances of such classes).
     PyObject* character_class = nullptr;
     std::uint64_t frame = 0; // next_frame()'s count, for OneOfSet.
+    // Mods' scripts, by the mod's id: their module's dictionary (borrowed),
+    // and `data` as the script made it when it was loaded.
+    struct Mod {
+        PyObject* dict = nullptr;
+        std::vector<std::string> first_data;
+        std::set<std::string> told; // Entries of `data` that cannot be saved, said once.
+    };
+    std::map<std::string, Mod> mods;
+    std::vector<ModTimer> mod_timers;
+    std::string map_name;
+    std::vector<std::string> mods_played;
 
     void write(std::string_view text) const { output(text); }
     void report_error(std::string_view what);
@@ -62,6 +80,67 @@ struct PythonHost::Impl {
 namespace {
 
 PythonHost::Impl* g_host = nullptr;
+
+// How long a mod's function may run (docs/MODS.md#events). Once over, every
+// instruction raises, so that no `except` in a loop keeps it going.
+struct ScriptLimit {
+    using Clock = std::chrono::steady_clock;
+    bool on = false, over = false;
+    Clock::time_point until{};
+    double seconds = 0;
+};
+ScriptLimit g_limit;
+constexpr int kCheckInterval = 10; // Python's own.
+
+extern "C" int check_script_limit(void) {
+    if (!g_limit.on || (!g_limit.over && ScriptLimit::Clock::now() < g_limit.until)) {
+        return 0;
+    }
+    g_limit.over = true;
+    PyThreadState_Get()->interp->checkinterval = 0;
+    char text[64];
+    std::snprintf(text, sizeof(text), "stopped: it ran for more than %g seconds", g_limit.seconds);
+    PyErr_SetString(PyExc_RuntimeError, text);
+    return -1;
+}
+
+class Limited {
+public:
+    explicit Limited(double seconds) : before_(g_limit) {
+        openbl_script_check = check_script_limit;
+        g_limit.on = true;
+        g_limit.over = false;
+        g_limit.seconds = seconds;
+        g_limit.until = ScriptLimit::Clock::now() +
+                        std::chrono::duration_cast<ScriptLimit::Clock::duration>(std::chrono::duration<double>(seconds));
+    }
+    ~Limited() {
+        PyThreadState_Get()->interp->checkinterval = kCheckInterval;
+        g_limit = before_;
+    }
+    Limited(const Limited&) = delete;
+    Limited& operator=(const Limited&) = delete;
+
+private:
+    ScriptLimit before_;
+};
+
+// The game's own scripts, run while a mod's function runs: they have all the
+// time they take, and it is not the mod's.
+class Unlimited {
+public:
+    Unlimited() : was_(g_limit.on), from_(ScriptLimit::Clock::now()) { g_limit.on = false; }
+    ~Unlimited() {
+        g_limit.on = was_;
+        g_limit.until += ScriptLimit::Clock::now() - from_;
+    }
+    Unlimited(const Unlimited&) = delete;
+    Unlimited& operator=(const Unlimited&) = delete;
+
+private:
+    bool was_;
+    ScriptLimit::Clock::time_point from_;
+};
 
 // Python 2.1 takes names and code as char* but never writes to them.
 char* cs(const char* s) {
@@ -1739,6 +1818,160 @@ PyObject* host_import(PyObject*, PyObject* args) {
     return PyObject_CallObject(g_host->builtin_import, args);
 }
 
+// ---------------------------------------------------------------------------
+// The module `openbl`, for mods' scripts (docs/MODS.md#events).
+
+// A mod's module's __name__, which no import can say. (Not with the id's
+// dots, by which Python would take it for one in a package.)
+std::string mod_module(std::string id) {
+    std::replace(id.begin(), id.end(), '.', '/');
+    return "mod:" + id;
+}
+
+std::optional<std::string> literal_of(PyObject* value, PyObject* scope);
+
+sim::Entity* live_argument(PyObject* args, const char* format, char** text = nullptr) {
+    PyObject* o = nullptr;
+    if (!(text ? PyArg_ParseTuple(args, cs(format), &o, text) : PyArg_ParseTuple(args, cs(format), &o))) {
+        return nullptr;
+    }
+    if (!is_entity(o)) {
+        PyErr_SetString(PyExc_TypeError, "an entity is needed");
+        return nullptr;
+    }
+    return live(o);
+}
+
+sim::Character* character_of(sim::Entity& e) {
+    return e.character() ? e.character() : g_host->world->character(e.id());
+}
+
+formats::CharTemplate stats_of(const sim::Entity& e) {
+    const auto& templates = g_host->world->rules()->templates;
+    if (const sim::Character* c = e.character()) {
+        return formats::resolve_char_template(templates, c->clan_template());
+    }
+    auto t = formats::resolve_char_template(templates, e.value("stattemplate"));
+    return t.template_name.empty() ? formats::resolve_char_template(templates, "NPCGeneric") : t;
+}
+
+// The entity, if it is a character; else an error is set.
+sim::Entity* character_argument(PyObject* args, const char* format, char** text = nullptr) {
+    sim::Entity* e = live_argument(args, format, text);
+    if (e && (!g_host->world->rules() || !character_of(*e))) {
+        PyErr_SetString(PyExc_TypeError, "an NPC or the player is needed");
+        return nullptr;
+    }
+    return e;
+}
+
+PyObject* openbl_clan_of(PyObject*, PyObject* args) {
+    const sim::Entity* e = character_argument(args, "O:clan_of");
+    if (!e) {
+        return nullptr;
+    }
+    const std::string clan = e->character() ? e->character()->clan() : std::string(formats::vdata_field(stats_of(*e).general, "Clan"));
+    return PyString_FromString(clan.empty() ? "None" : clan.c_str());
+}
+
+PyObject* openbl_template_of(PyObject*, PyObject* args) {
+    const sim::Entity* e = character_argument(args, "O:template_of");
+    return e ? PyString_FromString(stats_of(*e).template_name.c_str()) : nullptr;
+}
+
+PyObject* openbl_is_vampire(PyObject*, PyObject* args) {
+    const sim::Entity* e = character_argument(args, "O:is_vampire");
+    return e ? PyInt_FromLong(std::atoi(std::string(formats::vdata_field(stats_of(*e).general, "Kindred")).c_str()) != 0) : nullptr;
+}
+
+PyObject* openbl_stat_of(PyObject*, PyObject* args) {
+    char* name = nullptr;
+    sim::Entity* e = character_argument(args, "Os:stat_of", &name);
+    if (!e) {
+        return nullptr;
+    }
+    if (!g_host->world->rules()->stat(name)) {
+        PyErr_Format(PyExc_ValueError, "there is no stat %.100s", name);
+        return nullptr;
+    }
+    return PyInt_FromLong(character_of(*e)->current(name));
+}
+
+PyObject* openbl_notice(PyObject*, PyObject* args) {
+    char* text = nullptr;
+    if (!PyArg_ParseTuple(args, cs("s:notice"), &text)) {
+        return nullptr;
+    }
+    sim::World* world = need_world();
+    if (!world) {
+        return nullptr;
+    }
+    world->notice(text);
+    return none();
+}
+
+PyObject* openbl_map_name(PyObject*, PyObject* args) {
+    return PyArg_ParseTuple(args, cs(":map_name")) ? PyString_FromString(g_host->map_name.c_str()) : nullptr;
+}
+
+PyObject* openbl_mod_played(PyObject*, PyObject* args) {
+    char* id = nullptr;
+    if (!PyArg_ParseTuple(args, cs("s:mod_played"), &id)) {
+        return nullptr;
+    }
+    const auto& ids = g_host->mods_played;
+    return PyInt_FromLong(std::any_of(ids.begin(), ids.end(), [&](const std::string& s) { return sim::iequals(s, id); }));
+}
+
+// after(seconds, function, ...): a function of the script's top level, by
+// its name, so that a save can keep the call; its arguments so too.
+PyObject* openbl_after(PyObject*, PyObject* args) {
+    const int count = PyTuple_Size(args);
+    PyObject* function = count >= 2 ? PyTuple_GetItem(args, 1) : nullptr;
+    const double seconds = count >= 1 ? PyFloat_AsDouble(PyTuple_GetItem(args, 0)) : 0;
+    if (PyErr_Occurred()) {
+        return nullptr;
+    }
+    if (!function || !PyFunction_Check(function)) {
+        PyErr_SetString(PyExc_TypeError, "after(seconds, function, ...): a function of the script's own is needed");
+        return nullptr;
+    }
+    PyObject* globals = PyFunction_GetGlobals(function);
+    const auto mod = std::find_if(g_host->mods.begin(), g_host->mods.end(), [&](const auto& m) { return m.second.dict == globals; });
+    const std::string name = PyString_AsString(reinterpret_cast<PyFunctionObject*>(function)->func_name);
+    if (mod == g_host->mods.end() || PyDict_GetItemString(globals, cs(name.c_str())) != function) {
+        PyErr_Format(PyExc_TypeError, "after: %.100s is no function of the top level of the mod's script", name.c_str());
+        return nullptr;
+    }
+    PyObject* rest = PyTuple_GetSlice(args, 2, count);
+    if (!rest) {
+        return nullptr;
+    }
+    const auto literal = literal_of(rest, g_host->main_dict);
+    Py_DECREF(rest);
+    if (!literal) {
+        PyErr_SetString(PyExc_ValueError,
+                        "after: its arguments can be numbers, texts, and lists of them; for an entity give its name");
+        return nullptr;
+    }
+    if (g_host->mod_timers.size() < 1000) {
+        g_host->mod_timers.push_back({mod->first, std::max(seconds, 0.0), name, *literal});
+    }
+    return none();
+}
+
+PyMethodDef openbl_functions[] = {
+    {cs("after"), openbl_after, METH_VARARGS, cs("after(seconds, function, ...): calls the function after that time")},
+    {cs("notice"), openbl_notice, METH_VARARGS, cs("notice(text): a line for the player at the top left")},
+    {cs("clan_of"), openbl_clan_of, METH_VARARGS, cs("clan_of(character) -> \"Brujah\"; \"None\" for a mortal")},
+    {cs("is_vampire"), openbl_is_vampire, METH_VARARGS, cs("is_vampire(character) -> 1 or 0")},
+    {cs("template_of"), openbl_template_of, METH_VARARGS, cs("template_of(character) -> its TemplateName")},
+    {cs("stat_of"), openbl_stat_of, METH_VARARGS, cs("stat_of(character, name) -> the stat, ability or discipline now")},
+    {cs("map_name"), openbl_map_name, METH_VARARGS, cs("map_name() -> \"sm_hub_1\"")},
+    {cs("mod_played"), openbl_mod_played, METH_VARARGS, cs("mod_played(id) -> 1 if that mod is played")},
+    {nullptr, nullptr, 0, nullptr},
+};
+
 PyMethodDef host_import_def = {cs("__import__"), host_import, METH_VARARGS, nullptr};
 
 bool is_identifier(std::string_view name) {
@@ -1957,6 +2190,7 @@ PythonHost::PythonHost(FileReader read, OutputSink output, const std::string& mo
         Py_INCREF(impl_->character_class);
         PyModule_AddObject(vampire, cs("Character"), impl_->character_class);
     }
+    Py_InitModule4(cs("openbl"), openbl_functions, cs("For the scripts of mods for OpenBL."), nullptr, PYTHON_API_VERSION);
     install_files(impl_->files.get());
 
     impl_->main_dict = PyModule_GetDict(PyImport_AddModule(cs("__main__")));
@@ -1978,6 +2212,7 @@ PythonHost::PythonHost(FileReader read, OutputSink output, const std::string& mo
 }
 
 PythonHost::~PythonHost() {
+    openbl_script_check = nullptr;
     impl_->clear_entities();
     Py_XDECREF(impl_->builtin_import);
     Py_XDECREF(impl_->character_class);
@@ -2010,6 +2245,7 @@ void PythonHost::run(std::string_view statement, const sim::ScriptContext&) {
 }
 
 bool PythonHost::exec(std::string_view source) {
+    const Unlimited unlimited;
     ++impl_->stats.statements;
     PyObject* result =
         PyRun_String(cs(unix_lines(source).c_str()), Py_file_input, impl_->main_dict, impl_->main_dict);
@@ -2022,6 +2258,7 @@ bool PythonHost::exec(std::string_view source) {
 }
 
 bool PythonHost::exec_single(std::string_view source) {
+    const Unlimited unlimited;
     ++impl_->stats.statements;
     PyObject* result =
         PyRun_String(cs(unix_lines(source).c_str()), Py_single_input, impl_->main_dict, impl_->main_dict);
@@ -2034,6 +2271,7 @@ bool PythonHost::exec_single(std::string_view source) {
 }
 
 bool PythonHost::exec_console(std::string_view source) {
+    const Unlimited unlimited;
     ++impl_->stats.statements;
     PyObject* result =
         PyRun_String(cs(unix_lines(source).c_str()), Py_single_input, impl_->main_dict, impl_->main_dict);
@@ -2092,6 +2330,7 @@ std::optional<PythonHost::SyntaxMistake> PythonHost::syntax(std::string_view sou
 }
 
 std::optional<std::string> PythonHost::eval(std::string_view expression) {
+    const Unlimited unlimited;
     ++impl_->stats.statements;
     const std::string code(expression);
     PyObject* result = PyRun_String(cs(code.c_str()), Py_eval_input, impl_->main_dict, impl_->main_dict);
@@ -2176,6 +2415,7 @@ FileReader read_from(const vfs::GameFileSystem& files) {
 }
 
 std::optional<bool> PythonHost::test(std::string_view expression) {
+    const Unlimited unlimited;
     ++impl_->stats.statements;
     const std::string code(expression);
     PyObject* result = PyRun_String(cs(code.c_str()), Py_eval_input, impl_->main_dict, impl_->main_dict);
@@ -2190,6 +2430,234 @@ std::optional<bool> PythonHost::test(std::string_view expression) {
         return std::nullopt;
     }
     return truth != 0;
+}
+
+namespace {
+
+PyObject* value_of(const PythonHost::ModValue& v) {
+    if (const auto* i = std::get_if<long>(&v)) {
+        return PyInt_FromLong(*i);
+    }
+    if (const auto* d = std::get_if<double>(&v)) {
+        return PyFloat_FromDouble(*d);
+    }
+    if (const auto* s = std::get_if<std::string>(&v)) {
+        return PyString_FromStringAndSize(s->data(), static_cast<int>(s->size()));
+    }
+    if (const auto* e = std::get_if<PythonHost::ModEntity>(&v); e && g_host->world) {
+        const sim::Entity* there = g_host->world->entity(e->id);
+        return there && !there->removed() ? wrap(e->id) : none();
+    }
+    return none();
+}
+
+// Calls `function` of a mod's with `args` (whose reference it takes).
+PythonHost::ModCall run_mod(const std::string& id, const std::string& function, PyObject* args, double seconds) {
+    const auto it = g_host->mods.find(id);
+    PyObject* f = it != g_host->mods.end() ? PyDict_GetItemString(it->second.dict, cs(function.c_str())) : nullptr;
+    PythonHost::ModCall out = PythonHost::ModCall::Fine;
+    if (f && args) {
+        Py_INCREF(f); // The call may put another in its place.
+        PyObject* result = nullptr;
+        {
+            const Limited limit(seconds);
+            result = PyObject_CallObject(f, args);
+            // (One that ended by itself just as its time ran out is fine.)
+            out = result ? PythonHost::ModCall::Fine : g_limit.over ? PythonHost::ModCall::TooLong : PythonHost::ModCall::Raised;
+        }
+        Py_DECREF(f);
+        Py_XDECREF(result);
+        if (!result) {
+            g_host->report_error("the mod " + id + "'s " + function);
+        }
+    } else if (!args) {
+        out = PythonHost::ModCall::Raised;
+        g_host->report_error("the mod " + id + "'s " + function);
+    }
+    Py_XDECREF(args);
+    return out;
+}
+
+} // namespace
+
+bool PythonHost::load_mod(const std::string& id, std::string_view source, std::string_view path,
+                          const ModSettingValues& settings) {
+    const std::string name = mod_module(id);
+    PyObject* module = PyImport_AddModule(cs(name.c_str()));
+    if (!module) {
+        impl_->report_error("the mod " + id);
+        return false;
+    }
+    Impl::Mod& mod = impl_->mods[id];
+    mod = {};
+    mod.dict = PyModule_GetDict(module);
+    PyDict_Clear(mod.dict);
+    const auto put = [&](const char* name, PyObject* value) {
+        PyDict_SetItemString(mod.dict, cs(name), value);
+        Py_XDECREF(value);
+    };
+    put("__name__", PyString_FromString(name.c_str()));
+    PyDict_SetItemString(mod.dict, cs("__builtins__"), PyDict_GetItemString(impl_->main_dict, cs("__builtins__")));
+    std::string names = "from vampire import *\n";
+    if (impl_->read("python/vamputil.py") || impl_->read("python/vamputil.pyc")) {
+        names += "from vamputil import *\n";
+    }
+    names += "from openbl import *\n";
+    PyObject* done = PyRun_String(cs(names.c_str()), Py_file_input, mod.dict, mod.dict);
+    if (!done) {
+        impl_->report_error("the mod " + id);
+    }
+    Py_XDECREF(done);
+    PyDict_SetItemString(mod.dict, cs("G"), PyDict_GetItemString(impl_->main_dict, cs("G")));
+    put("data", PyDict_New());
+    set_mod_values(id, settings);
+    PyObject* code = Py_CompileString(cs(unix_lines(source).c_str()), cs(std::string(path).c_str()), Py_file_input);
+    PyObject* result = nullptr;
+    if (code) {
+        const Limited limit(2.0);
+        result = PyEval_EvalCode(reinterpret_cast<PyCodeObject*>(code), mod.dict, mod.dict);
+    }
+    Py_XDECREF(code);
+    if (!result) {
+        impl_->report_error("the mod " + id);
+        return false;
+    }
+    Py_DECREF(result);
+    mod.first_data = mod_data(id);
+    return true;
+}
+
+std::vector<PythonHost::ModFunction> PythonHost::mod_events(const std::string& id) const {
+    std::vector<ModFunction> out;
+    const auto it = impl_->mods.find(id);
+    if (it == impl_->mods.end()) {
+        return out;
+    }
+    PyObject *key = nullptr, *value = nullptr;
+    int pos = 0;
+    while (PyDict_Next(it->second.dict, &pos, &key, &value)) {
+        if (!PyString_Check(key) || !PyFunction_Check(value)) {
+            continue;
+        }
+        const std::string name = PyString_AsString(key);
+        const auto* code = reinterpret_cast<PyCodeObject*>(PyFunction_GetCode(value));
+        PyObject* defaults = reinterpret_cast<PyFunctionObject*>(value)->func_defaults;
+        if (name.starts_with("on_")) {
+            const int most = code->co_argcount, spare = defaults ? PyTuple_Size(defaults) : 0;
+            out.push_back({name, most - spare, code->co_flags & CO_VARARGS ? 255 : most});
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const ModFunction& a, const ModFunction& b) { return a.name < b.name; });
+    return out;
+}
+
+PythonHost::ModCall PythonHost::call_mod(const std::string& id, const std::string& function, const std::vector<ModValue>& args,
+                                         double seconds) {
+    PyObject* tuple = PyTuple_New(static_cast<int>(args.size()));
+    for (std::size_t i = 0; tuple && i < args.size(); ++i) {
+        PyTuple_SetItem(tuple, static_cast<int>(i), value_of(args[i]));
+    }
+    return run_mod(id, function, tuple, seconds);
+}
+
+std::vector<PythonHost::ModTimer> PythonHost::take_mod_timers() {
+    return std::exchange(impl_->mod_timers, {});
+}
+
+PythonHost::ModCall PythonHost::call_mod_timer(const ModTimer& timer, double seconds) {
+    PyObject* args = PyRun_String(cs(timer.args.c_str()), Py_eval_input, impl_->main_dict, impl_->main_dict);
+    if (args && !PyTuple_Check(args)) {
+        Py_DECREF(args);
+        args = nullptr;
+        PyErr_SetString(PyExc_ValueError, "the save's arguments are no tuple");
+    }
+    return run_mod(timer.mod, timer.function, args, seconds);
+}
+
+std::vector<std::string> PythonHost::mod_data(const std::string& id) {
+    std::vector<std::string> out;
+    const auto it = impl_->mods.find(id);
+    PyObject* data = it != impl_->mods.end() ? PyDict_GetItemString(it->second.dict, cs("data")) : nullptr;
+    if (!data || !PyDict_Check(data)) {
+        return out;
+    }
+    PyObject *key = nullptr, *value = nullptr;
+    int pos = 0;
+    while (PyDict_Next(data, &pos, &key, &value)) {
+        PyObject* pair = Py_BuildValue(cs("(OO)"), key, value);
+        if (auto literal = pair ? literal_of(pair, impl_->main_dict) : std::nullopt) {
+            out.push_back(std::move(*literal));
+        } else {
+            PyObject* name = PyObject_Repr(key);
+            const std::string shown = name && PyString_Check(name) ? PyString_AsString(name) : "?";
+            Py_XDECREF(name);
+            if (it->second.told.insert(shown).second) {
+                impl_->write("the mod " + id + ": data[" + shown +
+                             "] cannot be saved: only numbers, texts, and lists, tuples and dictionaries of them can\n");
+            }
+        }
+        Py_XDECREF(pair);
+        PyErr_Clear();
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+void PythonHost::set_mod_data(const std::string& id, const std::vector<std::string>& entries) {
+    const auto it = impl_->mods.find(id);
+    if (it == impl_->mods.end()) {
+        return;
+    }
+    PyObject* data = PyDict_GetItemString(it->second.dict, cs("data"));
+    if (!data || !PyDict_Check(data)) {
+        data = PyDict_New();
+        PyDict_SetItemString(it->second.dict, cs("data"), data);
+        Py_DECREF(data); // The module's.
+    }
+    PyDict_Clear(data);
+    const std::vector<std::string>& first = it->second.first_data;
+    for (const auto* list : {&first, &entries}) {
+        for (const std::string& entry : *list) {
+            PyObject* pair = PyRun_String(cs(entry.c_str()), Py_eval_input, impl_->main_dict, impl_->main_dict);
+            if (pair && PyTuple_Check(pair) && PyTuple_Size(pair) == 2) {
+                PyDict_SetItem(data, PyTuple_GetItem(pair, 0), PyTuple_GetItem(pair, 1));
+            }
+            Py_XDECREF(pair);
+            PyErr_Clear();
+        }
+    }
+}
+
+void PythonHost::set_mod_values(const std::string& id, const ModSettingValues& values) {
+    const auto it = impl_->mods.find(id);
+    if (it == impl_->mods.end()) {
+        return;
+    }
+    PyObject* dict = it->second.dict;
+    PyObject* settings = PyDict_GetItemString(dict, cs("settings"));
+    if (!settings || !PyDict_Check(settings)) {
+        settings = PyDict_New();
+        PyDict_SetItemString(dict, cs("settings"), settings);
+        Py_DECREF(settings);
+    }
+    PyDict_Clear(settings);
+    for (const auto& [key, value] : values) {
+        PyObject* v = to_python(value);
+        PyDict_SetItemString(settings, cs(key.c_str()), v);
+        Py_XDECREF(v);
+    }
+}
+
+void PythonHost::set_map_name(std::string name) {
+    impl_->map_name = std::move(name);
+}
+
+const std::string& PythonHost::map_name() const {
+    return impl_->map_name;
+}
+
+void PythonHost::set_mods_played(std::vector<std::string> ids) {
+    impl_->mods_played = std::move(ids);
 }
 
 void PythonHost::set_entity(std::string_view name, sim::EntityId id) {

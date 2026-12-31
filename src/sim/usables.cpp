@@ -1030,6 +1030,13 @@ void World::infobar(std::string_view name, std::string_view detail) {
     infobar(name, index, detail);
 }
 
+void World::notice(std::string text) {
+    InfobarMessage m;
+    m.type = "mod";
+    m.text = std::move(text);
+    infobars_.push_back(std::move(m));
+}
+
 void World::infobar_text(std::string_view name, std::string text) {
     const std::size_t before = infobars_.size();
     infobar(name);

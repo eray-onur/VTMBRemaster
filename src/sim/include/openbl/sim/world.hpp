@@ -739,9 +739,32 @@ public:
             damage_events_.erase(damage_events_.begin());
         }
         damage_events_.push_back(event);
+        tell({Happening::Kind::Hurt, event.victim, event.attacker, event.points, event.bits, {}});
         discipline_hits_.on_damage(*this, event.victim); // ShouldRemove_OnTakeDamage.
     }
     std::vector<DamageEvent> take_damage_events() { return std::exchange(damage_events_, {}); }
+    // What mods' scripts may hear of (docs/MODS.md#events; OpenBL's), for
+    // game::ModEvents: kept only while a mod listens (set_telling), the
+    // latest step's, in order.
+    struct Happening {
+        // Power: a discipline of the player's, `who` the one aimed at.
+        enum class Kind { Hurt, Died, Used, Made, Power } kind = Kind::Hurt;
+        EntityId who = kNoEntity, by = kNoEntity;
+        float amount = 0; // Hurt: the points; Power: its level.
+        int bits = 0;     // Hurt: the damage's.
+        std::string name; // Power: the discipline's internal name.
+    };
+    void set_telling(bool on) {
+        telling_ = on;
+        happenings_.clear();
+    }
+    bool telling() const { return telling_; }
+    void tell(Happening h) {
+        if (telling_ && happenings_.size() < 1024) {
+            happenings_.push_back(std::move(h));
+        }
+    }
+    std::vector<Happening> take_happenings() { return std::exchange(happenings_, {}); }
     // A number to float over an NPC (docs/UI.md#damage-floaters): the
     // server's queue (0x1023e4b0), which the base damage code fills with the
     // points taken and a boss's code with its own (Ming Xiao's tentacles).
@@ -1315,6 +1338,8 @@ public:
     // (Obfuscate's failures, UIHudObfFeedbackStrs' "Level Two Obfuscate
     // Failed: " before the type's string).
     void infobar_text(std::string_view name, std::string text);
+    // OpenBL's: a line of a mod's own (docs/MODS.md#events), silent.
+    void notice(std::string text);
     // OpenBL's: for the next `seconds` of this map's time the centred
     // notices (the types that are not HudMsg) are neither shown nor heard.
     // The game asks it as a session begins, a new game's Accept or a loaded
@@ -1611,6 +1636,8 @@ private:
     const Rules* rules_ = nullptr;
     std::optional<Character> player_character_;
     std::map<EntityId, Character> npc_characters_;
+    bool telling_ = false;
+    std::vector<Happening> happenings_;
     const GroupRules* group_rules_ = nullptr;
     std::string group_map_;
     void take_group_rules(EntityId id, Character& c);

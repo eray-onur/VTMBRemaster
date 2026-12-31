@@ -9,6 +9,7 @@
 #include "openbl/formats/camera_shot.hpp"
 #include "openbl/formats/vdata.hpp"
 #include "openbl/game/dialogue.hpp"
+#include "openbl/game/mod_events.hpp"
 #include "openbl/script/python_host.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/group_rules.hpp"
@@ -247,6 +248,7 @@ private:
     std::vector<std::unique_ptr<Map>> maps_; // In the order first visited.
     // After the maps: it goes first, while the worlds it is bound to exist.
     std::unique_ptr<script::PythonHost> scripts_;
+    std::unique_ptr<ModEvents> mod_events_; // Of the mods' own scripts (docs/MODS.md#events).
     Map* current_ = nullptr;
     std::unique_ptr<Dialogue> dialogue_;
     bool walk_ups_ = false;
