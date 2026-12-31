@@ -198,7 +198,7 @@ GameFileSystem::GameFileSystem(const std::filesystem::path& game_dir, const std:
 
 std::size_t GameFileSystem::played_mod() const {
     for (std::size_t i = mods_.size(); i-- > 0;) {
-        if (!mods_[i].manifest) {
+        if (mods_[i].legacy()) {
             return i;
         }
     }

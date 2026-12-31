@@ -6,6 +6,28 @@ The game without mods is the default; a mod is only ever loaded when asked for.
 
 [The mod editor](MOD_EDITOR.md) makes tables and scripts for a mod without writing patches by hand; this page is how mods work and what they can hold.
 
+<a id="kinds"></a>
+## Legacy mods and OpenBL mods
+
+Every mod is one of two kinds, and the menu shows which:
+
+- <a id="legacy"></a>**Legacy:** made for the original game. Any mod without a [manifest](#the-manifest) counts as one: the Unofficial Patch, Clan Quest Mod, The Final Nights, Antitribu, the two Preludes. So does a mod whose manifest says `"made_for" "original"`, for an author who wants to give an old mod a name, a version or needs.
+- **OpenBL:** made for this program. It has a manifest that does not say so.
+
+| | Legacy | OpenBL |
+| --- | --- | --- |
+| In the menu's order | first | after them |
+| Files | as the original and the community's loader mount them | the same, and [patches](#patches) |
+| Its dlls | not run; the menu says so | none: the [check](#checking-a-mod) calls one an error |
+| [The folder played](#folder-played) | the last legacy mod's | never, if a legacy mod is played |
+| [The mod editor](MOD_EDITOR.md) | shows it, never writes to it; a new mod can be built on it | changes it |
+
+**Names.** The six above are listed by their own names and authors, with the version their readmes tell. OpenBL knows them by the folder's name and a file only that mod has; any other goes by its folder's name. The readme's version is shown and nothing more: saves and other mods' `needs` do not go by it. Nothing is written to a mod's folder.
+
+**Two big ones together.** If two legacy mods both bring 50 or more tables, scripts and dialogues of the same names that differ, the menu and the console say that the lower one wins. They can still be played, and nothing is said if the lower one needs or follows the other. Only loose files are counted, and those of one size are taken for the same.
+
+Code: `vfs::ModKind`, `ModInfo::legacy`, `src/vfs/legacy_mods.cpp`.
+
 ## Playing
 
 A mod is a folder laid out like `Vampire` (`vdata/`, `python/`, `maps/`, packs, ...). Put it in either place:
@@ -20,7 +42,7 @@ VTMBRemastered --mod-set "My game" --mod a --mod b             # makes the set "
 VTMBRemastered --mod-set "My game"                             # plays it
 ```
 
-<a id="menu"></a>**From the menu.** The main menu's Mods button lists the mods in both places: tick the mods, put them in order, name the set if it is to have a name, and click Play. The game changes to them in the same window, in a few seconds: it closes everything but the window and the renderer's device, mounts the mods, and loads its rules, scripts, interface, settings and saves anew, as at a start. It plays the same ones at every plain start until the menu says otherwise. If they cannot be loaded, it says why and goes back to the mods before. From a game under way, go to the main menu first. Play with nothing ticked, or `--no-mods` for one run, is the game alone. If mods end the program before its menu shows, the next plain start leaves them out. Code: `vfs::ModList`, `ui::ModsDialog`, `Run` and `main` in `src/app/main.cpp`.
+<a id="menu"></a>**From the menu.** The main menu's Mods button lists the mods in both places, the [legacy](#kinds) ones under a heading of their own and above OpenBL's: tick the mods, put them in order within their kind, name the set if it is to have a name, and click Play. The game changes to them in the same window, in a few seconds: it closes everything but the window and the renderer's device, mounts the mods, and loads its rules, scripts, interface, settings and saves anew, as at a start. It plays the same ones at every plain start until the menu says otherwise. If they cannot be loaded, it says why and goes back to the mods before. From a game under way, go to the main menu first. Play with nothing ticked, or `--no-mods` for one run, is the game alone. If mods end the program before its menu shows, the next plain start leaves them out. Code: `vfs::ModList`, `ui::ModsDialog`, `Run` and `main` in `src/app/main.cpp`.
 
 `--mod` takes a mod's id, its folder's name (either case) or a full path.
 
@@ -32,7 +54,7 @@ VTMBRemastered --mod-set "My game"                             # plays it
 
 **Saves** record the mods they were made with ([formats/openbl_saves.md](formats/openbl_saves.md)). Loading one with other mods works as far as it can, and the console says what differs. Saves from before the sets do not say, and are all in the user folder's `save/`, so every set's load menu shows them too.
 
-<a id="folder-played"></a>**The folder played** is the last mod made for the original, that is, the last without a manifest: scripts know its name (`sys.moddir`), and its settings and saves count. An add-on with a [manifest](#the-manifest) played over it does not take its place. If all have manifests, it is the last one. Code: `GameFileSystem::played_dir`.
+<a id="folder-played"></a>**The folder played** is the last [legacy](#kinds) mod: scripts know its name (`sys.moddir`), and its settings and saves count. An add-on with a [manifest](#the-manifest) played over it does not take its place. If there is no legacy mod, it is the last one. Code: `GameFileSystem::played_dir`.
 
 ## Changes while playing
 
@@ -52,6 +74,8 @@ The mods load in the order asked, and the last one wins. A mod's manifest can ch
 
 - what it **needs** loads before it, and is added if it was not asked for;
 - what it comes **after** loads before it, if it is played at all.
+
+**Legacy mods go first.** They bring whole files, and a [patch](#patches) of a mod below the one that brings the file whole is lost: Hunters of Faith above Clan Quest Mod in the list loses its change to the street hunters, one of its three files. The menu keeps legacy mods first. The command line and sets made before take the order given; then the console and the menu say how many of a mod's changes are lost, and to which mod. A set without a name that was played in another order is a set of its own, so its saves stay with it, and the menu says which it is.
 
 A mod that is missing, too old, in conflict with another, or in a circle stops the game from starting, with the reason. `openbl-cli` tells the rest:
 
@@ -241,7 +265,7 @@ Code: `formats::diff_keyvalues`, `formats::diff_dlg`, `formats::diff_entities`, 
 
 `openbl-cli mods check <mod>` lists the mistakes in a mod (its id, folder's name or path) without starting the game:
 
-- its manifest, and patches that do not apply;
+- its manifest, and patches that do not apply; `patches/` in a mod that counts as [legacy](#kinds), whose author probably forgot the manifest; dlls in one made for OpenBL;
 - names in the tables that nothing has: stats, trait effects, leveling templates, items for sale; a discipline without its `Active_` stat or with too few powers; two of one name; missing models, pictures and sounds;
 - scripts' syntax, those in dialogue cells too, a cell read as the game reads it;
 - links in dialogue to lines there are not, and lines nothing in the dialogue leads to;
@@ -281,6 +305,7 @@ Code: `vfs::pack_mod`, `vfs::open_mod_package`, `vfs::install_mod_package`, `mod
 	"id"          "example.clan"      // Letters, digits, '.', '_' and '-'. Never change it: saves and other mods use it.
 	"format"      "1.1"               // The mod format it is made for (below). 1.0 if not said.
 	"name"        "An Example Clan"
+	"made_for"    "openbl"            // Or "original" for a legacy mod. openbl if not said.
 	"version"     "1.2"               // Dotted numbers: 1.10 is later than 1.9.
 	"author"      "..."
 	"description" "..."
@@ -298,7 +323,7 @@ A mod without one, as those made for the original, goes by its folder's name in 
 
 ### The format
 
-`"format"` says which version of the mod format a mod is made for: what the manifest, the patches and OpenBL's own keys in the tables may hold. This OpenBL reads up to **1.5**.
+`"format"` says which version of the mod format a mod is made for: what the manifest, the patches and OpenBL's own keys in the tables may hold. This OpenBL reads up to **1.6**.
 
 | | |
 | --- | --- |
@@ -308,6 +333,7 @@ A mod without one, as those made for the original, goes by its folder's name in 
 | 1.3 | [changes to maps](#maps) (`patches/maps/<map>.ent`) |
 | 1.4 | [changes to maps' static props](#static-props) (`patches/maps/<map>.props`) |
 | 1.5 | an item's [`DamageRange`](#a-new-item) |
+| 1.6 | [`made_for`](#kinds); an OpenBL from before does not know the key and takes the mod for one of its own |
 
 - Name the lowest version that has all the mod uses, so that it loads in as many versions of OpenBL as it can.
 - A mod made for a later format than the program reads is not loaded: the mod menu, `mods list` and the console say it needs a newer OpenBL. A program from before 1.1 does not know the key and loads the mod without what it cannot read.

@@ -177,7 +177,7 @@ TEST_CASE("Script files: another set's settings stand for its folder's config.cf
     legacy.dir = p.root / "Part_One";
     addon.id = "some.fixes";
     addon.dir = p.root / "fixes_folder";
-    addon.manifest = true;
+    addon.kind = vfs::ModKind::OpenBL;
     CHECK(vfs::played_folder_of({"part_one", "some.fixes"}, {legacy, addon}) == "part_one");
     CHECK(vfs::played_folder_of({"some.fixes"}, {legacy, addon}) == "fixes_folder");
     CHECK(vfs::played_folder_of({"Unknown_Mod", "some.fixes"}, {legacy, addon}) == "unknown_mod");

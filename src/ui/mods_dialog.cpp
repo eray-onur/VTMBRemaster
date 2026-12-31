@@ -17,21 +17,21 @@ using namespace vgui;
 
 // In the load menu's units (1024x768, from the frame's corner), its frame
 // made taller for the details and the set's name.
-constexpr float kFrameW = 786, kFrameH = 560;
+constexpr float kFrameW = 786, kFrameH = 645;
 constexpr UiRect kDivider{21, 25.7f, 497, 32};
 constexpr float kTitleBaseline = 28, kHelpBaseline = 70.6f, kHelpPitch = 23.5f;
-constexpr UiRect kList{20, 106, 750, 214};
+constexpr UiRect kList{20, 106, 750, 257};
 constexpr float kRowsTop = 4, kRowPitch = 21.33f, kRowHeight = 19.2f, kRowBaseline = 15.9f;
-constexpr float kTick = 13, kNameX = 26, kVersionX = 440, kNoteX = 540;
-constexpr UiRect kDetails{20, 328, 750, 142};
+constexpr float kTick = 13, kNameX = 26, kVersionX = 430, kKindX = 510, kNoteX = 590;
+constexpr UiRect kDetails{20, 371, 750, 184};
 constexpr float kDetailPitch = 21;
-constexpr UiRect kName{190, 480, 330, 24};
-constexpr float kButtonsY = 522, kButtonH = 24, kButtonTextX = 6, kButtonBaseline = 18.7f;
+constexpr UiRect kName{190, 565, 330, 24};
+constexpr float kButtonsY = 607, kButtonH = 24, kButtonTextX = 6, kButtonBaseline = 18.7f;
 struct Button {
     float x, w;
 };
 constexpr Button kUp{20, 110}, kDown{136, 126}, kPlay{286, 136}, kCancel{430, 90}, kGameFolder{550, 220}, kInstall{550, 220}; // Install: beside the name.
-constexpr std::size_t kRows = 9;
+constexpr std::size_t kRows = 11;
 
 } // namespace
 
@@ -75,16 +75,32 @@ std::string ModsDialog::text(const char* token, const char* fallback) const {
 }
 
 void ModsDialog::scroll(int rows) {
-    const std::size_t count = list_.entries().size();
+    const std::size_t count = list_rows().size();
     const auto last = static_cast<long long>(count > kRows ? count - kRows : 0);
     first_ = static_cast<std::size_t>(std::clamp<long long>(static_cast<long long>(first_) + rows, 0, last));
 }
 
+std::vector<ModsDialog::Row> ModsDialog::list_rows() const {
+    std::vector<Row> out;
+    const auto& entries = list_.entries(); // The legacy mods first.
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        const bool legacy = entries[i].mod.legacy();
+        if (i == 0 || legacy != entries[i - 1].mod.legacy()) {
+            out.push_back({kNoEntry, legacy});
+        }
+        out.push_back({i, legacy});
+    }
+    return out;
+}
+
 void ModsDialog::show_selected() {
-    if (selected_ < first_) {
-        first_ = selected_;
-    } else if (selected_ >= first_ + kRows) {
-        first_ = selected_ - kRows + 1;
+    const std::vector<Row> all = list_rows();
+    const auto at = static_cast<std::size_t>(
+        std::find_if(all.begin(), all.end(), [&](const Row& r) { return r.entry == selected_; }) - all.begin());
+    if (at < first_ + 1) {
+        first_ = at > 0 && all[at - 1].entry == kNoEntry ? at - 1 : at; // With its heading.
+    } else if (at < all.size() && at >= first_ + kRows) {
+        first_ = at - kRows + 1;
     }
 }
 
@@ -123,13 +139,18 @@ ModsDialog::Action ModsDialog::click(float x, float y, bool double_click) {
         show_selected();
         return Action::None;
     }
-    for (std::size_t i = 0; i < kRows && first_ + i < list_.entries().size(); ++i) {
+    const std::vector<Row> all = list_rows();
+    for (std::size_t i = 0; i < kRows && first_ + i < all.size(); ++i) {
         const float top = kList.y + kRowsTop + kRowPitch * static_cast<float>(i);
         if (!in({kList.x + 1, top, kList.w - 2, kRowPitch})) {
             continue;
         }
-        const bool again = selected_ == first_ + i;
-        selected_ = first_ + i;
+        const std::size_t entry = all[first_ + i].entry;
+        if (entry == kNoEntry) {
+            break;
+        }
+        const bool again = selected_ == entry;
+        selected_ = entry;
         // The tick, or a double click anywhere on the row.
         if (in({kList.x + 1, top, kNameX - 2, kRowPitch}) || (again && double_click)) {
             list_.toggle(selected_);
@@ -188,10 +209,20 @@ void ModsDialog::draw() {
         const UiRect at = rect(kList.x + 8, kList.y + kRowsTop + kRowBaseline, 0, 0);
         ui_.text(*row_font, at.x, at.y, "No mods found beside the game or in OpenBL's mods folder.", kRowText);
     }
-    for (std::size_t i = 0; i < kRows && first_ + i < entries.size(); ++i) {
-        const std::size_t row = first_ + i;
-        const vfs::ModList::Entry& e = entries[row];
+    const std::vector<Row> all = list_rows();
+    for (std::size_t i = 0; i < kRows && first_ + i < all.size(); ++i) {
+        const std::size_t row = all[first_ + i].entry;
         const float top = kList.y + kRowsTop + kRowPitch * static_cast<float>(i);
+        if (row == kNoEntry) {
+            if (small) {
+                const UiRect at = rect(kList.x + 6, top + kRowBaseline, 0, 0);
+                ui_.text(*small, at.x, at.y, all[first_ + i].legacy ? "Made for the original game" : "Made for OpenBL", kHighlight);
+                const UiRect line = rect(kList.x + 6, top + kRowHeight - 1, kList.w - 30, 0);
+                ui_.fill({line.x, line.y, line.w, 1}, kBorderDark);
+            }
+            continue;
+        }
+        const vfs::ModList::Entry& e = entries[row];
         if (row == selected_) {
             const UiRect r = rect(kList.x, top, kList.w, kRowHeight);
             ui_.fill({r.x + 1, r.y, r.w - 2, r.h}, kSelected);
@@ -211,17 +242,18 @@ void ModsDialog::draw() {
                                                 [&](const vfs::ModInfo& m) { return m.id == e.mod.id; });
         const std::string note = !e.mod.problem.empty() ? "cannot be used" : added ? "added: needed" : "";
         const UiColor color = !e.mod.problem.empty() ? kDim : row == selected_ ? kBright : kRowText;
+        const std::string kind = e.mod.legacy() ? "Legacy" : "OpenBL";
         const std::pair<float, const std::string*> cells[] = {
-            {kNameX, &e.mod.name}, {kVersionX, &e.mod.version}, {kNoteX, &note}};
-        for (std::size_t c = 0; c < 3; ++c) {
-            const float end = c + 1 < 3 ? cells[c + 1].first : kList.w - 20;
+            {kNameX, &e.mod.name}, {kVersionX, &e.mod.shown_version()}, {kKindX, &kind}, {kNoteX, &note}};
+        for (std::size_t c = 0; c < 4; ++c) {
+            const float end = c + 1 < 4 ? cells[c + 1].first : kList.w - 20;
             const UiRect at = rect(kList.x + cells[c].first, top + kRowBaseline, end - cells[c].first - 6, 0);
             ui_.text(*row_font, at.x, at.y, cut(*row_font, *cells[c].second, at.w), color);
         }
     }
     // More rows above or below.
     for (const bool up : {true, false}) {
-        if (up ? first_ > 0 : first_ + kRows < entries.size()) {
+        if (up ? first_ > 0 : first_ + kRows < all.size()) {
             const UiRect at = rect(kList.x + kList.w - 10, up ? kList.y + 10 : kList.y + kList.h - 10, 0, 0);
             arrow(ui_, at.x, at.y, std::floor(5 * h / 768.0f), up, kBright);
         }
@@ -273,9 +305,9 @@ void ModsDialog::draw() {
                          (need.version.empty() ? "" : " " + need.version);
             }
             add(needs, kRowText);
-            if (!mod.manifest) {
-                add("Made for the original game" +
-                        std::string(mod.native_code.empty() ? "." : "; its own program code (dlls) does not run in OpenBL."),
+            if (mod.legacy()) {
+                add("Legacy: made for the original game" +
+                        std::string(mod.native_code.empty() ? "." : ". Its own program code (dlls) does not run in OpenBL."),
                     kRowText);
             }
             add(reinterpret_cast<const char*>(std::filesystem::path(mod.dir).make_preferred().u8string().c_str()), kDim);
@@ -304,8 +336,8 @@ void ModsDialog::draw() {
             ui_.text(*caps, at.x, at.y, label, enabled ? kBright : kDim);
         }
     };
-    button(kUp, "Move up", selected_ > 0 && selected_ < entries.size());
-    button(kDown, "Move down", selected_ + 1 < entries.size());
+    button(kUp, "Move up", list_.can_move(selected_, -1));
+    button(kDown, "Move down", list_.can_move(selected_, 1));
     button(kPlay, "Play", can_play());
     button(kCancel, text("GameUI_Cancel", "Cancel"), true);
     button(kGameFolder, "Game folder...", true);

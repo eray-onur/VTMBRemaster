@@ -22,7 +22,8 @@ public:
 
     // `playing`: the mods mounted now, ticked, in their order (one played
     // from a folder of its own is listed with the installed ones). The rest
-    // follow by name.
+    // follow by name. The legacy mods come first, so that they load first and
+    // what OpenBL's mods change in their files holds.
     ModList() = default;
     ModList(std::filesystem::path game_dir, std::filesystem::path user_mods, const std::vector<ModInfo>& playing);
 
@@ -30,10 +31,11 @@ public:
     // Ticks or unticks it. A mod whose manifest cannot be used is not ticked.
     void toggle(std::size_t index);
     // One just installed: in the place of the one of its id, if there is one,
-    // else the last, not ticked. Where it is.
+    // else the last of its kind, not ticked. Where it is.
     std::size_t put(const ModInfo& mod);
-    // One place up (-1) or down (1); where it is now.
+    // One place up (-1) or down (1) among those of its kind; where it is now.
     std::size_t move(std::size_t index, int by);
+    bool can_move(std::size_t index, int by) const;
 
     // The ticked mods, lowest priority first, as resolve_mods takes them.
     std::vector<std::string> wanted() const;
@@ -46,6 +48,7 @@ private:
 
     std::filesystem::path game_dir_, user_mods_;
     std::vector<Entry> entries_;
+    std::string reordered_; // Said until the ticks or the order change.
     ModOrder order_;
     std::string problem_;
 };

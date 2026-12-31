@@ -1,0 +1,178 @@
+# Modding plan (2026-12-31; agreed, M1 built)
+
+What would bring OpenBL's mods ([MODS.md](MODS.md)) closer to what Bethesda's games allow: many small mods by different people, played together, each with its own scripts, settings and saved state. And how older mods, made for the original, keep their place beside them.
+
+## Rules
+
+- **Without mods the game is as it is now.** Everything here does nothing until a mod asks for it.
+- **Legacy mods play as in the original.** Nothing here changes how they load or run; what is new is for mods made for OpenBL.
+- **No program code in mods.** A mod is data and Python inside the game's sandbox, so it cannot touch the computer and an update of OpenBL does not break it. Script extenders and their plugins are what breaks in Bethesda's games at every update.
+- **Text files, one job each,** that the mod check and the mod editor can read.
+- **A mod's mistake costs that mod, not the game:** it is reported with the mod's name, and the game goes on.
+
+## What is there today
+
+Better than in Bethesda's games: patches change single entries, script functions, dialogue lines and map entities, so two mods can share a file without a merged patch. In Skyrim the last mod to touch a record wins all of it, which is why tools such as Bashed Patch and Mator Smash exist. Each set of mods has its own saves and settings, and a mod can be checked without playing.
+
+Missing:
+
+1. **A mod cannot follow what happens** (a kill, a bite, a new map) but by replacing the game's functions, and two mods that replace the same one shut each other out, unseen by `mods conflicts`.
+2. **It has no place of its own in a save.** All share `G`, where names can clash.
+3. **It has no settings** the player can change in the game.
+4. **"All hunters" cannot be said.** [Hunters of Faith](MODS.md#hunters-of-faith) names templates one by one in three files, and misses any a legacy mod adds.
+5. **Conflicts show only on the command line.**
+6. **The two kinds of mod are told apart, but hardly shown.** A mod without `openbl_mod.txt` is taken for one made for the original. The menu says so only in the details of the mod selected, and the list mixes both.
+7. **The wrong order loses changes.** A patch is lost if a mod lower in the list brings the same file whole. Clan Quest Mod brings 553 table files, and any an OpenBL mod above it patches is lost: one of Hunters of Faith's three. Only `mods conflicts` says so.
+
+## Items
+
+Sizes: S a small round, M a round of its own, L several.
+
+### M1. Legacy mods and OpenBL mods (S to M). Built: [MODS.md](MODS.md#kinds)
+
+**Two kinds, decided in one place** (`ModInfo::kind`), and asked for by everything else:
+
+- **Legacy:** made for the original. Any mod without a manifest, and one whose manifest says `"made_for" "original"`, so that an author can give an old mod a name, a version and needs without its becoming something else.
+- **OpenBL:** has a manifest and does not say that.
+
+All six older mods tried so far come out as Legacy with no change to their folders: the Unofficial Patch, Clan Quest Mod, The Final Nights, Antitribu and both Preludes. The two Preludes' fixes and Hunters of Faith come out as OpenBL.
+
+| | Legacy | OpenBL |
+| --- | --- | --- |
+| Loads | first | after the legacy ones |
+| Files | as now | as now, with patches |
+| Its dlls | not run, and the menu says so | has none; the check calls them a mistake |
+| The folder played, `sys.moddir`, its `config.cfg` | as now | never takes that place from a legacy mod |
+| Events, settings, group rules (M2 to M4) | not read | yes |
+| The mod check | mistakes in it are listed as the mod's own, for information | as now |
+| Mod editor | opened to look at; changes go into a new OpenBL mod that needs it | edited |
+| Packed for sharing | only with a manifest, as now | yes |
+
+**In the menu,** two groups under headings of their own, in the order they load:
+
+```
+  MADE FOR THE ORIGINAL GAME
+  [x] Clan Quest Mod                4.1     Legacy
+  [ ] The Final Nights              1.6     Legacy
+  [ ] Bloodlines Prelude II                 Legacy
+  MADE FOR OPENBL
+  [x] Hunters of Faith              1.0
+  [ ] Prelude II: Fixes             1.2     needs Bloodlines Prelude II
+```
+
+(The versions of the legacy mods are examples.) *Move up* and *Move down* stay within a group. The details say in plain words what does not run and what the mod is.
+
+**Proper names.** A legacy mod is listed by its folder today: "CQM", "tfn". A short list shipped with OpenBL gives the known ones their name and author, recognised by the folder's name and a file only that mod has. A version is shown only where the mod's readme says it for certain, and only shown: saves and other mods' needs do not go by it. An unknown mod keeps its folder's name. Nothing is written into a mod's folder.
+
+**Two big ones at once.** Ticking two legacy mods that both bring the same scripts or tables whole shows a warning, not a refusal: "Both change most of the game; the lower one wins." The Unofficial Patch under another is a common wish, and Clan Quest Mod has its own copy of it.
+
+**Sets made before** keep their order, as a set without a name is found by it, and its saves with it. If an OpenBL mod stands above a legacy one in such a set, the console says what is lost, and the menu puts it right at the next Play and says so.
+
+*Risk:* a mod for OpenBL whose author forgot the manifest counts as Legacy; the check says so if it finds a `patches/` folder.
+
+### M2. Events, and a script and saved data for each mod (L)
+
+A mod's `openbl/main.py` is a module of its own, so names in two mods never clash. It is loaded once the game's scripts are, and defines functions by name for what it wants to hear of:
+
+```python
+# openbl/main.py
+def on_npc_died(npc, killer, how):
+    if killer is FindPlayer() and npc.clan == "Tzimisce":
+        data["fiends"] = data.get("fiends", 0) + 1
+        if data["fiends"] == settings["fiends_needed"]:
+            killer.AwardExperience("fiend_hunter")
+```
+
+(A sketch; the names may change.) Every mod's function is called, in load order.
+
+| | |
+| --- | --- |
+| The game | `on_new_game`, `on_loaded(version)`, `on_map(map, first_visit)`, `on_map_left` |
+| People | `on_npc_seen` (one comes into being), `on_hurt(victim, attacker, weapon, amount)`, `on_npc_died(npc, killer, how)`, `on_fight_began`, `on_fight_ended` |
+| The player | `on_fed(victim, blood)`, `on_discipline(name, level)`, `on_item(item, gained)`, `on_item_used`, `on_quest(quest, state)`, `on_humanity`, `on_masquerade`, `on_frenzy`, `on_experience` |
+| Things | `on_used(entity)`, `on_talk(npc)`, `on_talk_ended` |
+| Time | `after(seconds, function)`, kept in saves; no function called every frame |
+
+- **After the fact.** Events are queued and delivered when the game's step is done, so a mod never kills someone in the middle of the blow that is being worked out.
+- **Two that decide,** as the second part: `may_use(entity)`, which can refuse, and `damage(victim, attacker, weapon, amount)`, which gives back another amount. These are called at once and may change nothing else.
+- **`data`** is the mod's own dictionary, saved with the game as `G` is (numbers, strings, lists). It stays in the save if the mod is taken out, so that putting it back works, and `openbl-cli` can remove it. A mod with a newer version gets `on_loaded` with the old one, to bring its data up to date.
+- **Mistakes:** an error is reported with the mod's name, the event and the line. A function that fails ten times running is not called again until the next load.
+
+*Risks:* the interpreter is Python 2.1, 25 years old; a function that never ends would hang the game, so there must be a limit on its time, which has to be tried first. Events for things that happen often (`on_hurt`) must cost nothing when no mod listens. Where an event belongs has to be found for each in OpenBL's own code; feeding, death and quests have one place each, items several.
+
+### M3. A settings page (M)
+
+`openbl/settings.txt` says what the player can change, and *Options* gets a **Mods** page, there only if a mod played has settings:
+
+```
+"Settings"
+{
+	"fiends_needed" { "type" "number" "name" "Fiends to kill" "min" "1" "max" "20" "default" "5" }
+	"elite_shield"  { "type" "switch" "name" "Elite hunters have Shield of Faith" "default" "1" }
+}
+```
+
+A switch, a number with its limits, or a choice from a list, with a line of help. Values are kept with the mod set, read by scripts as `settings["name"]`, and by group rules (M4). They take effect at once, but for those a table hangs on, which say "from the next map".
+
+*Risk:* room on the page with many mods; it scrolls, a heading for each mod.
+
+### M4. Rules for groups (M)
+
+`openbl/rules.txt` says what a whole group gets, whatever mod brought its members. Most of Hunters of Faith, for example:
+
+```
+"Rules"
+{
+	"Leopold hunters"
+	{
+		"who"      { "template" "SOC_*" }
+		"at_least" { "Shield_of_Faith" "2" }
+	}
+	"Street hunters see through Obfuscate"
+	{
+		"who"      { "template" "HunterSafeArea*" }
+		"at_least" { "Divine_Vision" "1" }
+		"if"       "divine_vision"          // A switch of the mod's settings page.
+	}
+}
+```
+
+- **Who:** by template (with `*`), clan, kindred or human, entity class, map, or a stat's range; several together must all hold.
+- **What:** `set`, `add`, `at_least` for stats and disciplines; `give` for items and weapons.
+- **Chance:** `"chance" "30"` gives it to three in ten. Who gets it is worked out from the map and the person's place in it, so it is the same after every load.
+- **When:** after all patches, on the tables as the mods played leave them; those with a map or a chance, as the person appears. Bosses are left out unless a rule names them.
+- `openbl-cli mods rules` lists who gets what, and the check warns of a rule that fits nobody.
+
+*Risk:* a careless rule changes the balance of the whole game. The list of who gets what is the answer to that, and belongs in the editor too.
+
+### M5. Conflicts in the menu and the editor (M)
+
+What `mods conflicts` knows, one click from the mod list: which two mods, what both change, whose is used. New: script functions two mods both replace, two rules that set one stat, patches lost to a whole file lower down (point 7).
+
+### Later
+
+- **M6. Quest files of a mod's own,** with a page in the log, and destinations for the cab (M). Quests can be added now, but only to the four regions the original has.
+- **M7. PNG textures and glTF models** without converting them first (L). *To look into first:* skeletons and faces.
+- **M8. New maps** (L): on the [roadmap](ROADMAP.md) as part of the mod editor.
+- Small ones: optional parts chosen at install, translations as add-ons, `.7z` archives.
+
+## Order proposed
+
+1. **M1** alone: it is small, seen at once, and the rest needs the two kinds told apart.
+2. **M3 and M4,** with Hunters of Faith rewritten as their example: less risk than events, and useful without any script.
+3. **M2,** first the events that only tell, then the two that decide, with a small example mod.
+4. **M5.**
+
+M1 made the mod format 1.6, for the key `made_for`; M3 and M4 make 1.7, M2 1.8. Older OpenBL mods go on as they are.
+
+## Not checked
+
+- The time limit for a mod's script in Python 2.1.
+- What the events cost in a crowded map.
+
+## Sources
+
+- LOOT, *Introduction to Load Orders* (the last loaded wins the whole record): <https://loot.github.io/docs/help/Introduction-To-Load-Orders>
+- Mator Smash, merged patches: <https://www.nexusmods.com/skyrim/mods/90987>
+- Spell Perk Item Distributor, the model for M4: <https://mythiq.net/mods/game/skyrim-special-edition/spell-perk-item-distributor/>
+- OpenMW's Lua scripting, the model for M2: <https://openmw.readthedocs.io/en/latest/reference/lua-scripting/overview.html> and its handlers: <https://openmw.readthedocs.io/en/latest/reference/lua-scripting/engine_handlers.html>

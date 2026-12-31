@@ -1,6 +1,7 @@
 add_library(openbl_vfs
     game_filesystem.cpp
     mod_changes.cpp
+    legacy_mods.cpp
     mod_list.cpp
     mod_package.cpp
     mods.cpp

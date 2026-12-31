@@ -575,8 +575,8 @@ void Editor::draw_start() {
         std::string wanted;
         bool any = false;
         for (const vfs::ModInfo& m : mods_) {
-            const bool in_game = m.dir.parent_path() != mods_dir();
-            if (in_game != game) {
+            const bool kept = m.legacy() || m.dir.parent_path() != mods_dir(); // As it is: never written to.
+            if (kept != game) {
                 continue;
             }
             any = true;
@@ -601,7 +601,11 @@ void Editor::draw_start() {
             ImGui::SameLine();
             ImGui::TextUnformatted((m.name.empty() ? m.id : m.name).c_str());
             ImGui::SameLine();
-            ImGui::TextColored(kPale, "%s", m.version.c_str());
+            ImGui::TextColored(kPale, "%s", m.shown_version().c_str());
+            if (m.legacy()) {
+                ImGui::SameLine();
+                ImGui::TextColored(kPale, "Legacy: made for the original game");
+            }
             if (!m.problem.empty()) {
                 ImGui::SameLine();
                 ImGui::TextColored(kError, "%s", m.problem.c_str());
@@ -615,7 +619,7 @@ void Editor::draw_start() {
     };
     std::string wanted = list(false);
     ImGui::Spacing();
-    ImGui::SeparatorText("Mods in the game's folder");
+    ImGui::SeparatorText("Mods made for the original game, or in its folder");
     ImGui::TextColored(kPale, "These are never changed. A new mod can be built on top of one.");
     if (const std::string w = list(true); !w.empty()) {
         wanted = w;
@@ -681,7 +685,8 @@ void Editor::draw_menu() {
         const std::string& name = project_->info().name.empty() ? project_->info().id : project_->info().name;
         ImGui::TextColored(kPale, "  %s", name.c_str());
         if (!project_->editable()) {
-            ImGui::TextColored(kChanged, "  read only: it is in the game's folder");
+            ImGui::TextColored(kChanged, project_->info().legacy() ? "  read only: it was made for the original game"
+                                                                   : "  read only: it is in the game's folder");
         }
         ImGui::EndMenuBar();
     }

@@ -52,9 +52,9 @@ public:
     // The mods mounted, lowest priority first.
     const std::vector<ModInfo>& mods() const { return mods_; }
     // The folder played, whose name the scripts know and whose settings and
-    // saves count: the last mod's made for the original (no manifest of
-    // OpenBL's), which an add-on played over it does not take the place of;
-    // the last mod's if all have one; the game's without mods.
+    // saves count: the last legacy mod's (ModKind), which an add-on made for
+    // OpenBL and played over it does not take the place of; the last mod's if
+    // there is none; the game's without mods.
     const std::filesystem::path& played_dir() const { return mods_.empty() ? content_dir_ : mods_[played_mod()].dir; }
     // Its name (sys.moddir, which the mod loader sets for the scripts).
     std::string played_folder() const { return played_dir().filename().string(); }

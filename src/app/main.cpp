@@ -17558,8 +17558,8 @@ int run(const Options& given, Display& kept, Run& state) {
             std::cout << "files found in "
                       << std::chrono::duration<float>(std::chrono::steady_clock::now() - mounting).count() << " s\n";
             for (const vfs::ModInfo& mod : gfs->mods()) {
-                std::cout << "mod: " << mod.name << (mod.version.empty() ? "" : " " + mod.version) << " ("
-                          << mod.dir.string() << ")\n";
+                std::cout << "mod: " << mod.name << (mod.shown_version().empty() ? "" : " " + mod.shown_version()) << " ("
+                          << mod.dir.string() << ")" << (mod.legacy() ? ", made for the original game" : "") << "\n";
             }
             for (const std::string& note : order.notes) {
                 std::cout << "mods: " << note << "\n";
@@ -20059,7 +20059,9 @@ int run(const Options& given, Display& kept, Run& state) {
                             mods_dialog->put(done.mods);
                             std::string names;
                             for (const vfs::ModInfo& m : done.mods) {
-                                names += (names.empty() ? "" : ", ") + m.name + (m.version.empty() ? "" : " " + m.version);
+                                names += (names.empty() ? "" : ", ") + m.name +
+                                         (m.shown_version().empty() ? "" : " " + m.shown_version()) +
+                                         (m.legacy() ? " (Legacy: made for the original game)" : "");
                             }
                             mods_dialog->say("Installed " + names + ". Tick it to play it.");
                             std::cout << "mods: installed " << names << "\n";

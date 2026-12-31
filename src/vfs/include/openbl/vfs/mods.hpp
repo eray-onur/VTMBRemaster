@@ -15,7 +15,11 @@ inline constexpr std::string_view kModManifest = "openbl_mod.txt";
 // The mod format this OpenBL reads (docs/MODS.md#the-format): the second
 // number goes up as mods can do more, the first when a mod of before would
 // be read otherwise.
-inline constexpr std::string_view kModFormat = "1.5";
+inline constexpr std::string_view kModFormat = "1.6";
+
+// Legacy: made for the original, by a manifest that says so (`made_for`) or by
+// having none. OpenBL: made for this program (docs/MODS.md#kinds).
+enum class ModKind { Legacy, OpenBL };
 
 struct ModInfo {
     struct Need {
@@ -28,6 +32,9 @@ struct ModInfo {
     std::string id;
     std::string name;
     std::string version; // Dotted numbers; empty if it does not say.
+    // A known legacy mod's, from its readme: to be shown, and nothing else. No
+    // save and no other mod's `needs` goes by it.
+    std::string readme_version;
     // The mod format it is made for; 1.0 if it does not say. A later one than
     // kModFormat is a `problem`.
     std::string format = "1.0";
@@ -37,12 +44,16 @@ struct ModInfo {
     std::vector<std::string> after;     // Load before it if they are played too.
     std::vector<std::string> conflicts; // Cannot be played with it.
     std::filesystem::path dir;
+    ModKind kind = ModKind::Legacy;
     bool manifest = false;
     bool installed = false; // In one of find_mods' folders, so its id finds it again.
     // Its own dlls, 32-bit code for the original's program, which OpenBL
     // cannot run.
     std::vector<std::filesystem::path> native_code;
     std::string problem; // Why its manifest cannot be used; empty if it can.
+
+    bool legacy() const { return kind == ModKind::Legacy; }
+    const std::string& shown_version() const { return version.empty() ? readme_version : version; }
 };
 
 // The mod in a folder. Never throws on a bad manifest: `problem` says.
@@ -88,8 +99,7 @@ bool valid_set_name(std::string_view name);
 // The set's list of mods, its folder's set.txt, as resolve_mods takes them.
 // Reading throws formats::FormatError if there is none.
 std::vector<std::string> read_mod_set(const std::filesystem::path& set_dir);
-// The folder a set's mods play, in lower case: the last mod's without a
-// manifest, else the last's (GameFileSystem::played_folder, without mounting
+// The folder a set's mods play, in lower case: the last legacy mod's, else the last's (GameFileSystem::played_folder, without mounting
 // anything). `set_mods` as read_mod_set gives them; one not among `known` is
 // taken for a folder of that name. Empty for no mods.
 std::string played_folder_of(const std::vector<std::string>& set_mods, const std::vector<ModInfo>& known);

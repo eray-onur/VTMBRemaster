@@ -6,6 +6,8 @@
 #include "openbl/formats/state_tree.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 
+#include "legacy_mods.hpp"
+
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
@@ -13,6 +15,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <optional>
 
 namespace openbl::vfs {
@@ -141,6 +144,12 @@ void read_manifest(ModInfo& mod, std::string_view text) {
             mod.author = n.value;
         } else if (is("description")) {
             mod.description = n.value;
+        } else if (is("made_for")) {
+            if (formats::iequals(n.value, "original")) {
+                mod.kind = ModKind::Legacy;
+            } else if (!formats::iequals(n.value, "openbl") && mod.problem.empty()) {
+                mod.problem = "\"made_for\" is \"" + n.value + "\", not \"original\" or \"openbl\"";
+            }
         } else if (is("after")) {
             mod.after.push_back(known(lower(n.value)));
         } else if (is("conflicts")) {
@@ -160,6 +169,74 @@ std::string label(const ModInfo& mod) {
     return mod.id + (mod.version.empty() ? "" : " " + mod.version);
 }
 
+// A mod's loose files in one of its folders, by their paths from there in lower
+// case, with their sizes.
+std::map<std::string, std::uintmax_t> loose_files(const fs::path& dir) {
+    std::map<std::string, std::uintmax_t> out;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code each;
+        if (it->is_regular_file(each)) {
+            out.emplace(lower(utf8(it->path().lexically_relative(dir))), it->file_size(each));
+        }
+    }
+    return out;
+}
+
+bool meant_over(const ModInfo& upper, const ModInfo& lower_one) {
+    return std::any_of(upper.needs.begin(), upper.needs.end(), [&](const ModInfo::Need& n) { return n.id == lower_one.id; }) ||
+           std::find(upper.after.begin(), upper.after.end(), lower_one.id) != upper.after.end();
+}
+
+// What the player should know of the order: patches lost to a whole file that
+// loads after them, and two mods for the original that are each most of a game.
+// Only loose files are looked at; `mods conflicts` knows all.
+void note_losses(ModOrder& order) {
+    constexpr std::size_t kMostOfAGame = 50; // Tables, scripts and dialogues of one name.
+    constexpr const char* kStory[] = {"vdata", "python", "dlg"};
+    std::vector<std::map<std::string, std::uintmax_t>> story(order.mods.size());
+    if (std::count_if(order.mods.begin(), order.mods.end(), [](const ModInfo& m) { return m.legacy(); }) > 1) {
+        for (std::size_t i = 0; i < order.mods.size(); ++i) {
+            for (const char* folder : kStory) {
+                if (order.mods[i].legacy()) {
+                    for (auto& [path, size] : loose_files(order.mods[i].dir / folder)) {
+                        if (!path.ends_with(".pyc")) {
+                            story[i].emplace(std::string(folder) + "/" + path, size);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (std::size_t i = 0; i < order.mods.size(); ++i) {
+        const ModInfo& mod = order.mods[i];
+        const auto patches = i + 1 < order.mods.size() ? loose_files(mod.dir / "patches") : std::map<std::string, std::uintmax_t>();
+        for (std::size_t j = i + 1; j < order.mods.size(); ++j) {
+            const ModInfo& later = order.mods[j];
+            const auto lost = std::count_if(patches.begin(), patches.end(), [&](const auto& patch) {
+                fs::path whole = from_utf8(patch.first);
+                if (const std::string end = utf8(whole.extension()); end == ".ent" || end == ".props") {
+                    whole.replace_extension(".bsp");
+                }
+                std::error_code ec;
+                return fs::exists(later.dir / whole, ec);
+            });
+            if (lost) {
+                order.notes.push_back(mod.name + " loses its changes to " + std::to_string(lost) + " of " + std::to_string(patches.size()) +
+                                      " files: " + later.name + " loads after it and brings those whole");
+            }
+            const auto both = std::count_if(story[i].begin(), story[i].end(), [&](const auto& file) {
+                const auto other = story[j].find(file.first);
+                return other != story[j].end() && other->second != file.second;
+            });
+            if (static_cast<std::size_t>(both) >= kMostOfAGame && !meant_over(later, mod)) {
+                order.notes.push_back(mod.name + " and " + later.name + " each change most of the game, " + std::to_string(both) +
+                                      " tables, scripts and dialogues in their own ways: " + later.name + ", the lower one, wins");
+            }
+        }
+    }
+}
+
 } // namespace
 
 bool is_content_folder(std::string_view name) {
@@ -171,6 +248,7 @@ void read_mod_manifest(ModInfo& mod, std::string_view text) {
         text.remove_prefix(3);
     }
     mod.manifest = true;
+    mod.kind = ModKind::OpenBL; // If it does not say otherwise.
     read_manifest(mod, text);
 }
 
@@ -184,6 +262,8 @@ ModInfo read_mod(const fs::path& dir) {
     add_dlls(mod.native_code, dir / "cl_dlls");
     if (const auto text = read_text(dir / kModManifest)) {
         read_mod_manifest(mod, *text);
+    } else {
+        name_legacy_mod(mod);
     }
     return mod;
 }
@@ -346,6 +426,7 @@ ModOrder resolve_mods(const fs::path& game_dir, const fs::path& user_mods, const
     for (std::size_t i = 0; i < chosen.size(); ++i) {
         place(i);
     }
+    note_losses(out);
     return out;
 }
 
@@ -437,7 +518,7 @@ std::string played_folder_of(const std::vector<std::string>& set_mods, const std
             }
         }
         const std::string folder = lower(utf8(mod ? mod->dir.filename() : as_path.filename()));
-        if (!mod || !mod->manifest) {
+        if (!mod || mod->legacy()) {
             return folder;
         }
         if (last.empty()) {

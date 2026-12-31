@@ -453,6 +453,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Legacy mod folders as the original and the community's mod loader mount them: pack order, hidden saves and settings, `sys.moddir`, plugins reported as not run ([formats/vpk.md](formats/vpk.md#mod-folders))
 - [x] Mod sets: a manifest (id, version, dependencies, load order), saves and settings per set, conflict reporting ([MODS.md](MODS.md))
 - [x] A menu for choosing mods ([MODS.md](MODS.md#menu))
+- [x] Mods made for the original (legacy) told from those made for OpenBL, in the menu, the load order, the check and the editor ([MODS.md](MODS.md#kinds)): the first step of the [modding plan](MODDING_PLAN.md)
+- [ ] The rest of the [modding plan](MODDING_PLAN.md): a settings page for mods and rules for groups, then script events with saved data for each mod, then conflicts shown in the menu
 - [x] Mods that change parts of tables, scripts and dialogue instead of whole files ([MODS.md](MODS.md#patches)), and with them optional fixes for the two Preludes ([MODS.md](MODS.md#fixes-for-the-preludes))
 - [x] Mods' scripts: files read and written in a folder of the set's own ([scripting/README.md](scripting/README.md#files)), and the console commands, cvars and aliases they use ([UI.md](UI.md#the-games-commands))
 - [x] Mods' own disciplines and feats, with an example ([MODS.md](MODS.md#a-new-discipline), [examples/example_discipline](examples/example_discipline)), and a versioned mod format ([MODS.md](MODS.md#the-format))

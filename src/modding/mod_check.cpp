@@ -504,10 +504,16 @@ std::vector<Finding> check_mod(const std::filesystem::path& game_dir, const std:
         if (!it.manifest) {
             found.push_back({Kind::Note, {}, 0,
                              std::string("no ") + std::string(vfs::kModManifest) +
-                                 ": it goes by its folder's name, and has no version, author or description"});
+                                 ": it is taken for one made for the original, goes by its folder's name, and has no version, author or description"});
+        }
+        if (std::error_code ec; it.legacy() && std::filesystem::is_directory(it.dir / "patches", ec)) {
+            found.push_back({Kind::Warning, {}, 0,
+                             "it has patches/, which only OpenBL reads, but is taken for a mod made for the original: " +
+                                 std::string(it.manifest ? "\"made_for\" says so" : "it needs an " + std::string(vfs::kModManifest))});
         }
         for (const auto& file : it.native_code) {
-            found.push_back({Kind::Warning, file.lexically_relative(it.dir).generic_string(), 0,
+            // Of an older mod only to be known; a mod for OpenBL has no use for any.
+            found.push_back({it.legacy() ? Kind::Note : Kind::Error, file.lexically_relative(it.dir).generic_string(), 0,
                              "32-bit code for the original's program, which OpenBL does not run"});
         }
         for (const auto& p : files.patch_problems()) {

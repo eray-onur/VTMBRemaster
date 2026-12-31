@@ -84,7 +84,7 @@ class Tables {
 public:
     explicit Tables(ModProject& project) : project_(project) {
         if (!project.editable()) {
-            fail("this mod is in the game's own folder, which is not written to: make a mod that needs it");
+            fail("this mod was made for the original or is in the game's own folder, and is not written to: make a mod that needs it");
         }
     }
     std::vector<KvNode>& of(const std::string& path) {

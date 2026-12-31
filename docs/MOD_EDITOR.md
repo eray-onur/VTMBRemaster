@@ -6,9 +6,9 @@ It does tables, dialogues, scripts, the entities of maps, new things from templa
 
 ## Making a mod
 
-*New mod...* asks for a name and an id. Saves know the mod by its id, so it should not change later. *Build on it...*, beside a mod in the game's folder, makes one that needs that mod and starts from its files.
+*New mod...* asks for a name and an id. Saves know the mod by its id, so it should not change later. *Build on it...*, beside one of those, makes one that needs that mod and starts from its files.
 
-Mods in the game's own folder are never written to: *Look inside* opens one to read only.
+Mods made for the original game ([legacy](MODS.md#kinds)), wherever they are, and any in the game's own folder are never written to: *Look inside* opens one to read only.
 
 ## Tables
 

@@ -124,7 +124,7 @@ ModProject::ModProject(const fs::path& game_dir, const fs::path& user_mods, cons
     std::vector<std::string> below = folders_;
     below.pop_back();
     base_ = std::make_unique<vfs::GameFileSystem>(game_dir_, below);
-    editable_ = !within(mod_.dir, base_->content_dir().parent_path());
+    editable_ = !mod_.legacy() && !within(mod_.dir, base_->content_dir().parent_path());
 }
 
 void ModProject::read_again() { with_ = std::make_unique<vfs::GameFileSystem>(game_dir_, folders_); }
@@ -315,7 +315,7 @@ std::optional<std::string> ModProject::text(const std::string& path) const {
 
 void ModProject::write(const fs::path& file, const std::string& text) const {
     if (!editable_) {
-        throw std::runtime_error("this mod is in the game's own folder, which is not written to: make a mod that needs it");
+        throw std::runtime_error("this mod was made for the original or is in the game's own folder, and is not written to: make a mod that needs it");
     }
     std::error_code ec;
     fs::create_directories(file.parent_path(), ec);
@@ -566,7 +566,7 @@ Shared pack_to_share(const fs::path& game_dir, const fs::path& user_mods, const 
 
 void ModProject::revert(const std::string& path) {
     if (!editable_) {
-        throw std::runtime_error("this mod is in the game's own folder, which is not written to");
+        throw std::runtime_error("this mod was made for the original or is in the game's own folder, and is not written to");
     }
     std::vector<fs::path> its{own(path), own_patch(path)};
     if (kind_of(path) == Kind::Map) {

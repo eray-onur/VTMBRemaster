@@ -35,8 +35,9 @@ public:
     const vfs::ModInfo& info() const { return mod_; }
     // The game and what the mod needs, without the mod.
     const vfs::GameFileSystem& base() const { return *base_; }
-    // False for one in the game's own folder, as those made for the original
-    // are: OpenBL never writes there. A new mod that needs it can change it.
+    // False for a legacy mod, wherever it is, and for any in the game's own
+    // folder: OpenBL never writes to those. A new mod that needs it can change
+    // it.
     bool editable() const { return editable_; }
 
     // The first four are changed in the editor, the rest shown.

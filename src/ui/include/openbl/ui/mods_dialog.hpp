@@ -1,8 +1,9 @@
 #pragma once
 
 // The mod menu (OpenBL's; docs/MODS.md#menu), in the look of the original's
-// load menu: the installed mods in a list, a tick at each one played, in the
-// order they load; what the selected one says of itself; a name for the set,
+// load menu: the installed mods in a list, those made for the original under
+// one heading and those made for OpenBL under another, a tick at each one
+// played, in the order they load; what the selected one says of itself; a name for the set,
 // if it is to have one; Play, which starts the game with them; Install a
 // mod, from a .zip; and Game folder, for another install of the game.
 
@@ -46,13 +47,21 @@ private:
     render::UiRect rect(float x, float y, float w, float h) const;
     std::string text(const char* token, const char* fallback) const;
     void show_selected();
+    // The list's rows: a heading (kNoEntry; which one by `legacy`) or a mod.
+    struct Row {
+        std::size_t entry;
+        bool legacy;
+    };
+    static constexpr std::size_t kNoEntry = static_cast<std::size_t>(-1);
+    std::vector<Row> list_rows() const;
 
     render::UiRenderer& ui_;
     const formats::Localization& strings_;
     vfs::ModList list_;
     std::string set_, message_;
     bool busy_ = false;
-    std::size_t selected_ = 0, first_ = 0;
+    std::size_t selected_ = 0; // Of the list's entries.
+    std::size_t first_ = 0;    // Of the rows, the first shown.
 };
 
 } // namespace openbl::ui

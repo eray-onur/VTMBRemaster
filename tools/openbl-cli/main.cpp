@@ -1906,13 +1906,14 @@ int cmd_mods(const std::vector<std::string_view>& args) {
             std::cout << "the one before is kept in " << file.string() << "\n";
         }
         for (const auto& mod : done.mods) {
-            std::cout << "installed " << mod_label(mod) << " in " << mod.dir.string() << "\n";
+            std::cout << "installed " << mod_label(mod) << (mod.legacy() ? " (legacy: made for the original)" : "") << " in " << mod.dir.string() << "\n";
         }
         return 0;
     }
     if (sub == "list") {
         for (const auto& mod : vfs::find_mods(game_dir_arg(args, 2), user_mods())) {
-            std::cout << mod_label(mod) << (mod.manifest ? "  " + mod.name + " (format " + mod.format + ")" : std::string()) << "\n  "
+            std::cout << mod_label(mod) << "  " << mod.name << (mod.version.empty() && !mod.readme_version.empty() ? " " + mod.readme_version : "")
+                      << (mod.legacy() ? " (legacy: made for the original)" : " (format " + mod.format + ")") << "\n  "
                       << mod.dir.string() << "\n";
             if (!mod.problem.empty()) {
                 std::cout << "  cannot be used: " << vfs::kModManifest << ": " << mod.problem << "\n";

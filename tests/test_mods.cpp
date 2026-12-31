@@ -10,6 +10,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <fstream>
 #include <iterator>
@@ -275,6 +276,105 @@ TEST_CASE("Mods: the menu's list") {
     CHECK(list.problem().empty());
     list.toggle(bad);
     CHECK_FALSE(list.entries()[bad].on);
+}
+
+TEST_CASE("Mods: legacy ones and those made for OpenBL") {
+    Install in;
+    const auto legacy = [&](const std::string& folder, const std::string& file, const std::string& text = "x") {
+        write_raw(in.root / folder / file, bytes(text));
+    };
+    legacy("Old", "vdata/system/a.txt");
+    legacy("Old", "maps/m.bsp");
+    legacy("CQM", "python/cqm_brujah.py");
+    legacy("CQM", "cqm-readme.txt", "\t\tVTMB - Clan Quest Mod 4.1\r\n");
+    legacy("tfn", "vdata/x.txt"); // The name alone: not The Final Nights.
+    in.add("wrapped", "\"id\" \"wrapped\" \"name\" \"Wrapped\" \"version\" \"2.0\" \"made_for\" \"Original\"");
+    in.add("own", "\"id\" \"own\" \"name\" \"Own\"");
+    in.add("said", "\"id\" \"said\" \"name\" \"Said\" \"made_for\" \"openbl\"");
+    in.add("odd", "\"id\" \"odd\" \"made_for\" \"windows\"");
+    write_raw(in.user / "own" / "patches" / "vdata" / "system" / "a.txt", bytes("\"X\" { }"));
+    write_raw(in.user / "own" / "patches" / "vdata" / "system" / "b.txt", bytes("\"X\" { }"));
+    write_raw(in.user / "own" / "patches" / "maps" / "m.ent", bytes(""));
+
+    for (const vfs::ModInfo& m : vfs::find_mods(in.root, in.user)) {
+        CAPTURE(m.id);
+        CHECK(m.legacy() == (m.id == "old" || m.id == "cqm" || m.id == "tfn" || m.id == "wrapped"));
+        if (m.id == "cqm") {
+            CHECK(m.name == "Clan Quest Mod");
+            CHECK(m.author == "Burgermeister01");
+            // To be shown only: a mod that needs it is told as before.
+            CHECK(m.version.empty());
+            CHECK(m.shown_version() == "4.1");
+        }
+        if (m.id == "tfn") {
+            CHECK(m.name == "tfn");
+            CHECK(m.shown_version().empty());
+        }
+        CHECK(has(m.problem, "made_for") == (m.id == "odd"));
+    }
+
+    // The folder played is the last legacy mod's, with a manifest or without.
+    const auto played = [&](const std::vector<std::string>& wanted) {
+        std::vector<std::string> folders;
+        for (const auto& m : vfs::resolve_mods(in.root, in.user, wanted).mods) {
+            folders.push_back(m.dir.string());
+        }
+        const std::string mounted = vfs::GameFileSystem(in.root, folders).played_folder();
+        std::string known = vfs::played_folder_of(wanted, vfs::find_mods(in.root, in.user));
+        CHECK(known.size() == mounted.size());
+        return mounted;
+    };
+    CHECK(played({"old", "own"}) == "Old");
+    CHECK(played({"old", "wrapped", "own"}) == "wrapped");
+    CHECK(played({"said", "own"}) == "own");
+
+    // Two of the three files it patches are brought whole by one after it.
+    CHECK(vfs::resolve_mods(in.root, in.user, {"old", "own"}).notes.empty());
+    const auto wrong = vfs::resolve_mods(in.root, in.user, {"own", "old"});
+    CHECK(wrong.mods.front().id == "own"); // As asked: a set keeps its order.
+    REQUIRE(wrong.notes.size() == 1);
+    CHECK(has(wrong.notes[0], "Own loses its changes to 2 of 3 files: Old"));
+
+    // The menu keeps them apart, the legacy ones first, and says so if they
+    // were played otherwise.
+    vfs::ModList list(in.root, in.user, wrong.mods);
+    using Strings = std::vector<std::string>;
+    CHECK(list.wanted() == Strings{"old", "own"});
+    REQUIRE(list.order().notes.size() == 1);
+    CHECK(has(list.order().notes[0], "+own+old"));
+    CHECK(std::is_partitioned(list.entries().begin(), list.entries().end(), [](const auto& e) { return e.mod.legacy(); }));
+    CHECK(list.entries()[0].mod.id == "old");
+    CHECK(list.entries()[4].mod.id == "own");
+    CHECK_FALSE(list.can_move(0, -1));
+    CHECK(list.can_move(3, -1));
+    CHECK_FALSE(list.can_move(3, 1)); // The next is OpenBL's.
+    CHECK_FALSE(list.can_move(4, -1));
+    CHECK(list.move(4, -1) == 4);
+    CHECK(list.move(0, 1) == 1);
+    CHECK(list.order().notes.empty());
+    // One just installed goes to the end of its kind.
+    vfs::ModInfo fresh;
+    fresh.id = fresh.name = "fresh";
+    CHECK(list.put(fresh) == 4);
+    fresh.id = "newest";
+    fresh.kind = vfs::ModKind::OpenBL;
+    CHECK(list.put(fresh) == list.entries().size() - 1);
+}
+
+TEST_CASE("Mods: two legacy ones that are each most of a game") {
+    Install in;
+    for (int i = 0; i < 60; ++i) {
+        const std::string file = "vdata/t" + std::to_string(i) + ".txt";
+        write_raw(in.root / "Big" / file, bytes("one"));
+        write_raw(in.root / "Large" / file, bytes("another"));
+        write_raw(in.root / "Copy" / file, bytes("one"));
+    }
+    const auto notes = [&](const std::vector<std::string>& wanted) { return vfs::resolve_mods(in.root, in.user, wanted).notes; };
+    REQUIRE(notes({"big", "large"}).size() == 1);
+    CHECK(has(notes({"big", "large"})[0], "60 tables"));
+    CHECK(has(notes({"big", "large"})[0], "Large, the lower one, wins"));
+    CHECK(notes({"big", "copy"}).empty());
+    CHECK(notes({"big"}).empty());
 }
 
 TEST_CASE("Mods: the game's folder the user chose") {
