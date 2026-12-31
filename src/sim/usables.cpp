@@ -261,17 +261,16 @@ private:
     // The player put in front of the lock to pick it (0x10224440): the spot
     // 31 units out from the lock along its model's camera_position less its
     // camera_target (level), ground found under it within 1024 units, and
-    // the player swept there from where they stand, facing the lock. A lock
-    // whose model has no such attachments, or a spot in something solid or
-    // over nothing, leaves the player where they are (the original says so
-    // on the console).
+    // the player swept there from where they stand, facing the lock. A spot
+    // in something solid or over nothing leaves the player where they are
+    // (the original says so on the console). A lock whose model has no such
+    // attachments: World::lock_view.
     void place_player(World& world, Player& player) const {
-        const auto from = world.attachment_position(id(), "camera_position");
-        const auto to = world.attachment_position(id(), "camera_target");
-        if (!from || !to) {
+        const auto view = world.lock_view(id());
+        if (!view) {
             return;
         }
-        float ax = (*from)[0] - (*to)[0], ay = (*from)[1] - (*to)[1];
+        float ax = view->from[0] - view->to[0], ay = view->from[1] - view->to[1];
         const float len = std::sqrt(ax * ax + ay * ay);
         if (len <= 0.0f) {
             return;

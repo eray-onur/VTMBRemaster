@@ -19,6 +19,7 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <cstring>
 #include <set>
 
 using namespace openbl;
@@ -259,6 +260,44 @@ TEST_CASE("Sound schemes: tracks fade, the same file carries on, the mood picks 
     schemes.fade_out(world, 0.5f);
     world.advance(1.0);
     CHECK(world.sounds().empty());
+}
+
+TEST_CASE("ambient_soundscheme: one at a time is on, so one replaced can be faded in again") {
+    test::TempDir tmp;
+    const auto scheme = [&](std::string_view name, std::string_view text) {
+        std::vector<std::byte> bytes(text.size());
+        std::memcpy(bytes.data(), text.data(), text.size());
+        test::write_raw(tmp.path() / "Vampire" / "sound" / "schemes" / name, bytes);
+    };
+    scheme("street.txt", R"("SoundScheme" { "Music" { "Filename" "music/calm.mp3" "Volume" "50" } })");
+    scheme("vision.txt", R"("SoundScheme" { "Music" { "Filename" "music/dread.mp3" "Volume" "50" }
+"Combat" { "Filename" "music/fight.mp3" "Volume" "50" } })");
+    formats::write_vpk(tmp.path() / "Vampire" / "pack000.vpk", {});
+    const vfs::GameFileSystem files(tmp.path());
+    const formats::BspFile bsp = map_from(R"({ "classname" "worldspawn" }
+{ "classname" "ambient_soundscheme" "targetname" "street" "scheme_file" "sound/schemes/street.txt" "start_enabled" "1" }
+{ "classname" "ambient_soundscheme" "targetname" "vision" "scheme_file" "sound/schemes/vision.txt" })");
+    sim::World world(bsp);
+    world.set_files(&files);
+    world.start();
+    world.advance(2.5);
+    CHECK(playing(world) == std::multiset<std::string>{"music/calm.mp3"});
+    const auto input = [&](std::string_view name, std::string_view what) {
+        world.entity(world.find(name).front())->input(world, what, "1", sim::kNoEntity, sim::kNoEntity);
+    };
+    // Prelude II's church: no FadeOut between them, and a fight in the second.
+    input("vision", "FadeIn");
+    world.note_combat();
+    world.advance(1.5);
+    CHECK(playing(world) == std::multiset<std::string>{"music/fight.mp3"});
+    // The first again, the mood still the fight's: the fight's track goes.
+    input("street", "FadeIn");
+    world.advance(1.5);
+    CHECK(world.sounds().empty());
+    // The replaced one's FadeOut is no longer its to give.
+    input("vision", "FadeOut");
+    world.advance(15.0);
+    CHECK(playing(world) == std::multiset<std::string>{"music/calm.mp3"});
 }
 
 TEST_CASE("ambient_generic: loops, one-shots, silence, volume and fades") {

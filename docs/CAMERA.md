@@ -133,7 +133,9 @@ What the body plays depends on what is in hand. `SetAnimation` (above) picks the
 
 | Items | Tiers |
 | --- | --- |
-| katana, occult blade | `KATANA`, `MELEESHARED_ONEHAND`, `BASEBALLBAT` |
+| katana, occult blade, the Shin Gunto (`item_w_avamp_blade`, whose table is the katana's row for row) | `KATANA`, `MELEESHARED_ONEHAND`, `BASEBALLBAT` |
+| Chang's blade | `CHANG_BLADE`, then the katana's |
+| the Sheriff's sword | `SHERIFFSWORD` alone |
 | baseball bat | `BASEBALLBAT`, `MELEESHARED_ONEHAND`, `KATANA` |
 | sledgehammer, fire axe | `SLEDGEHAMMER`, `MELEESHARED_TWOHAND`, `BUSHHOOK` |
 | bush hook | `BUSHHOOK`, `MELEESHARED_TWOHAND`, `SLEDGEHAMMER` |

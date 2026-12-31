@@ -1066,6 +1066,9 @@ double parameter_number(std::string_view parameter) {
 // ambient_soundscheme: names a scheme file ("scheme_file", with sound/ in
 // front) that fades in when the map starts if "start_enabled", or on its
 // FadeIn input (seconds, at least 0.5; 2 at the start), and out on FadeOut.
+// Only one is ever enabled: the one that fades in last (CSoundSchemeManager,
+// 0x10229270, has each of the others go off first, 0x1022b660), so a scheme
+// faded in once and replaced can be faded in again.
 // While enabled it thinks every 0.1 s: one of its random sounds in turn may
 // play, if fewer than its RandomSoundCount (all schemes') are playing and
 // that one is not, with a chance of Frequency in 1000.
@@ -1147,6 +1150,12 @@ private:
     void fade_in(World& world, float seconds) {
         if (enabled_) {
             return;
+        }
+        for (const EntityId id : world.find_by_class("ambient_soundscheme")) {
+            if (auto* other = dynamic_cast<AmbientSoundScheme*>(world.entity(id))) {
+                other->enabled_ = false;
+                other->set_next_think(std::nullopt);
+            }
         }
         world.sound_schemes().fade_in(world, scheme_, std::max(0.5f, seconds));
         const auto heard = std::ranges::count_if(scheme_.random_sounds,

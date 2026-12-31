@@ -2399,7 +2399,12 @@ public:
             while (!name.empty() && name.front() == ' ') {
                 name.remove_prefix(1);
             }
-            if (const auto p = characters_ ? characters_.peek()->attachment_position(drawn, name) : std::nullopt) {
+            const bool lock_from = formats::iequals(name, "camera_position");
+            if (const auto view = id == simulation_->lockpicking() && (lock_from || formats::iequals(name, "camera_target"))
+                                      ? simulation_->lock_view(id)
+                                      : std::nullopt) {
+                at.position = lock_from ? view->from : view->to; // The lock's camera, its model's points or not.
+            } else if (const auto p = characters_ ? characters_.peek()->attachment_position(drawn, name) : std::nullopt) {
                 at.position = *p;
             } else if (const auto q = simulation_->attachment_position(id, name)) {
                 at.position = *q; // A prop's (a lock's camera_position), as its model rests.
@@ -2696,10 +2701,10 @@ public:
                         // the guns are (the grenade's throw is not built).
                         const auto def = simulation_->rules()->item_defs.find(picked);
                         if (def != simulation_->rules()->item_defs.end() && sim::ranged_item(def->second)) {
-                            hold(2, picked, player);
+                            pick(2, picked, player);
                         }
                     } else {
-                        hold(menu_kind_, picked, player);
+                        pick(menu_kind_, picked, player);
                     }
                     item_menu_.clear();
                     menu_kind_ = 0;
@@ -2862,11 +2867,14 @@ public:
         }
         // Reloading (docs/scripting/melee.md#reloading): R, or by itself
         // with the magazine empty and the fire buttons up (ItemPostFrame,
-        // 0x10254125); a reload is let go if the gun is put away.
+        // 0x10254125); a reload is let go if the gun is put away. None in a
+        // feed, a zombie's grab or a stealth kill: the weapon does nothing
+        // then (CBasePlayer::ItemPostFrame, 0x10174ce0), and a reload it cut
+        // into ends after it.
         if (!gun_ready_) {
             reloading_ = false;
         }
-        if (gun_ready_) {
+        if (gun_ready_ && !grappling()) {
             const bool firing = command_down(input, "+attack") || command_down(input, "+wpn_secondaryatk");
             if (reloading_ && gun_singly_ && firing && magazine(readied_gun_) > 0) {
                 reload_stop_ = true; // The shells in end it after this one (0x10239680).
@@ -2878,13 +2886,6 @@ public:
             } else if (gun_auto_reload_ && !reloading_ && !firing && magazine(readied_gun_) <= 0 && c &&
                        c->ammo.contains(readied_gun_) && c->ammo.at(readied_gun_) > 0 && fight_clock_ >= next_shot_) {
                 start_reload(player);
-            } else if (gun_auto_switch_ && !reloading_ && !firing && !command_down(input, "+reload") && c &&
-                       magazine(readied_gun_) <= 0 && (!c->ammo.contains(readied_gun_) || c->ammo.at(readied_gun_) <= 0) &&
-                       fight_clock_ > next_shot_) {
-                // Out of ammunition altogether: the next best weapon
-                // (docs/scripting/melee.md#out-of-ammunition; ItemPostFrame's
-                // ReloadOrSwitchWeapons, vampire.dll 0x102540d4).
-                switch_from_empty(player);
             }
         }
         // The gun in first person: at the eyes, facing the view. Not before
@@ -3043,7 +3044,7 @@ public:
         // the attack leans out first, and the shot leaves once out.
         const bool covered = update_cover(player, input, camera, cmd, click, held_attack, beast, dt);
         // A Toggle_Primary_Mode gun's secondary attack (each a press).
-        if (gun_ready_ && !beast && !knockdown_ && command_pressed(input, "+wpn_secondaryatk")) {
+        if (gun_ready_ && !beast && !knockdown_ && !grappling() && command_pressed(input, "+wpn_secondaryatk")) {
             if (gun_toggle_ != std::string_view::npos) {
                 toggle_fire_mode(player);
             } else if (gun_zoom_block_ != std::string_view::npos) {
@@ -3416,7 +3417,7 @@ public:
         // switches to item_w_unarmed); dropitem (Backspace) drops the
         // weapon in hand (inven_drop_curr, 0x100d5e30: Weapon_Drop);
         // lastinv (\) takes back the weapon held before.
-        if (!beast && command_pressed(input, "holster")) {
+        if (!beast && command_pressed(input, "holster") && !grappling()) {
             holster_command(false); // client.dll 0x101023d0 sends inven_holster.
         }
         if (!beast && command_pressed(input, "dropitem")) {
@@ -3425,7 +3426,7 @@ public:
                 inventory_action(ui::Inventory::Request::Drop, item);
             }
         }
-        if (!beast && command_pressed(input, "lastinv")) {
+        if (!beast && command_pressed(input, "lastinv") && !grappling()) {
             select_last_item(player, true);
         }
         if (command_pressed(input, "togglecamera") && !beast) {
@@ -3995,7 +3996,7 @@ public:
                         const std::size_t n = all.size();
                         const std::size_t to = at == n ? (previous ? n - 1 : 0) : (at + (previous ? n - 1 : 1)) % n;
                         if (to != at) {
-                            hold(all[to].first, all[to].second, player);
+                            pick(all[to].first, all[to].second, player);
                         }
                     }
                 }
@@ -12449,37 +12450,13 @@ private:
         }
         std::cout << "in hand: " << h.now.item << "\n";
     }
-    // A gun with no rounds in it or carried, its attack time passed and no
-    // attack, secondary or reload held (ReloadOrSwitchWeapons, inlined in
-    // ItemPostFrame, vampire.dll 0x102540d4; item_flags 4 would keep it,
-    // and no item sets it): the game rules' next best weapon is taken
-    // (SwitchToNextBestWeapon, GetNextBestWeapon 0x101413e0). That is
-    // another weapon as heavy, failing that the heaviest, that has
-    // ammunition (HasAnyAmmo: a gun with rounds in it or carried) and may be
-    // wielded. Every gun and thrown weapon weighs 3, the melee weapons 2,
-    // the fists 1. The gun's next attack is then 0.3 s on. Nothing to take:
-    // it stays in hand.
-    void switch_from_empty(sim::Player& player) {
-        const sim::Character* c = player.character();
-        if (!c) {
-            return;
+    // The player's own switch to another weapon (the menus, the wheel, the
+    // hotkeys, the inventory): none while in a pair with someone, a feed, a
+    // zombie's grab or a stealth kill (SelectItem, vampire.dll 0x100b7fe0).
+    void pick(int kind, const std::string& picked, sim::Player& player) {
+        if (kind == 3 || !grappling()) {
+            hold(kind, picked, player);
         }
-        const auto& items = simulation_->rules()->item_defs;
-        const std::string best = c->next_best_weapon(readied_gun_, [&](const std::string& item) {
-            const auto def = items.find(item);
-            if (def == items.end() || !sim::ranged_item(def->second)) {
-                return true; // No ammunition to run out of (a thrown weapon's is itself).
-            }
-            const auto loaded = c->magazines.find(item);
-            const auto carried = c->ammo.find(item);
-            return loaded == c->magazines.end() || loaded->second > 0 || (carried != c->ammo.end() && carried->second > 0);
-        });
-        if (best.empty()) {
-            return;
-        }
-        next_shot_ = fight_clock_ + 0.3f;
-        const auto def = items.find(best);
-        hold(def != items.end() && def->second.type.starts_with("weapon_melee") ? 1 : 2, best, player);
     }
     // Takes `picked` in hand as its menu's pick does (1 melee, F1: wielded;
     // 2 a gun, F2: readied; 3 clothes, F3: worn). `keep_view`: a gun leaves
@@ -12607,7 +12584,7 @@ public:
             }
             const int kind = sim::melee_item(it->second) ? 1 : sim::ranged_item(it->second) ? 2 : 0;
             if (kind != 0) {
-                hold(kind, h.name, *player);
+                pick(kind, h.name, *player);
             }
             break;
         }
@@ -12723,7 +12700,7 @@ public:
             if (kind == 0) {
                 std::cout << item << ": nothing holds it yet\n";
             }
-            hold(kind, item, *player);
+            pick(kind, item, *player);
             return;
         }
         // Drop: out of the hands if it is the last one there, then on the
@@ -12823,7 +12800,6 @@ private:
         }
         gun_singly_ = item->second.reload_single;
         gun_auto_reload_ = (item->second.item_flags & 2) == 0;
-        gun_auto_switch_ = (item->second.item_flags & 4) == 0;
         reloading_ = false; // (Another gun's reload is let go.)
         gun_ready_ = true;
         // The draw (docs/scripting/melee.md#the-draw): nothing fires,
@@ -14300,7 +14276,7 @@ private:
     float draw_until_ = 0; // The readied gun's draw ends.
     bool talk_take_back_ = false; // A conversation put a weapon away (player +0x1e01).
     bool holster_flag_ = false;   // inven_holster's dontunholster flag (0x106e7e90).
-    bool gun_singly_ = false, gun_auto_reload_ = true, gun_auto_switch_ = true;
+    bool gun_singly_ = false, gun_auto_reload_ = true;
     // The player's ranged accuracy (docs/scripting/melee.md#ranged-accuracy):
     // the readied gun's Crosshair* sizes, and the item in hand it was last
     // updated for (another restarts it).

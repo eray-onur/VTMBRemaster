@@ -3922,6 +3922,44 @@ TEST_CASE("Ropes: Break lets a rope's start go, and the end of every rope that l
     CHECK(free_of(again, "other_a") == 0);
 }
 
+TEST_CASE("Locks: one whose model has no camera points is seen straight out from its door") {
+    // The leaf is built along x and turned to stand along y, a knob on either
+    // face of it, one of them turned along the leaf (as sm_hub_1's gallery's).
+    formats::BspFile bsp = map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "0 0 0" }
+{ "classname" "func_door_rotating" "targetname" "door" "model" "*1" "origin" "100 0 0" "angles" "0 90 0" "distance" "90"
+  "speed" "100" "wait" "-1" "spawnflags" "272" }
+{ "classname" "prop_doorknob" "targetname" "out" "parentname" "door" "origin" "103 44 0" "angles" "0 0 0" "difficulty" "3" }
+{ "classname" "prop_doorknob" "targetname" "in" "parentname" "door" "origin" "97 44 0" "angles" "0 90 0" "difficulty" "3" }
+{ "classname" "prop_doorknob" "targetname" "loose" "origin" "300 200 40" "angles" "0 270 0" "difficulty" "3" }
+)");
+    bsp.models.resize(2);
+    bsp.models[1].mins = {-1, -2, -50};
+    bsp.models[1].maxs = {47, 2, 50};
+    World world(bsp);
+    world.start();
+    Player& player = world.spawn_player();
+    const auto seen = [&](std::string_view name) {
+        const auto view = world.lock_view(named(world, std::string(name)));
+        REQUIRE(view);
+        CHECK(view->from[2] == doctest::Approx(view->to[2] + 3));
+        return std::array{std::lround(view->to[0]), std::lround(view->to[1]), std::lround(view->from[0] - view->to[0]),
+                          std::lround(view->from[1] - view->to[1])};
+    };
+    // Wherever the player is: against the door, to one side, in a jump.
+    for (const formats::Vec3& p : {formats::Vec3{140, 44, 0}, formats::Vec3{116, 80, 0}, formats::Vec3{116, 80, 45}}) {
+        player.teleport(world, p);
+        CHECK(seen("out") == std::array{103L, 44L, 20L, 0L});
+        CHECK(seen("in") == std::array{97L, 44L, -20L, 0L});
+        CHECK(seen("loose") == std::array{300L, 200L, 0L, -20L});
+    }
+    // Open, it is seen from the face it is on still.
+    world.queue_input("door", "Open", "", 0, kNoEntity, kNoEntity);
+    world.advance(1.2);
+    CHECK(seen("out") == std::array{56L, 3L, 0L, 20L});
+}
+
 TEST_CASE("Locks: every roll fires OnSkillAttemptCycle, then OnSkillSuccess or OnSkillFail") {
     const auto dir = test::game_dir();
     if (!dir) {

@@ -815,6 +815,14 @@ TEST_CASE("Weapon stances: vampire.dll's tables, in order, then the player's tra
     CHECK(game::first_present(game::player_weapon_activities("item_w_katana", "ACT_RUN_RELAXED"), have) ==
           "ACT_RUN_RELAXED_KATANA");
     CHECK(game::first_present(game::player_weapon_activities("item_w_katana", "ACT_AIM"), have) == "ACT_READY_KATANA");
+    // The Shin Gunto's class has the katana's table; Chang's blade falls back on it.
+    for (const char* act : {"ACT_IDLE", "ACT_AIM", "ACT_WALK", "ACT_RUN", "ACT_WALK_RELAXED", "ACT_RUN_RELAXED"}) {
+        CHECK(game::player_weapon_activities("item_w_avamp_blade", act) ==
+              game::player_weapon_activities("item_w_katana", act));
+    }
+    CHECK(game::first_present(game::player_weapon_activities("item_w_chang_blade", "ACT_RUN_RELAXED"), have) ==
+          game::first_present(game::player_weapon_activities("item_w_katana", "ACT_RUN_RELAXED"), have));
+    CHECK(game::player_weapon_activities("item_w_sheriff_sword", "ACT_AIM").front() == "ACT_READY_SHERIFFSWORD");
     CHECK(game::first_present(game::player_weapon_activities("item_w_thirtyeight", "ACT_IDLE"), have) == "ACT_IDLE_SMITH");
     // The fists have no idle of their own: the plain one.
     CHECK(game::first_present(game::player_weapon_activities("item_w_fists", "ACT_IDLE"), have) == "ACT_IDLE");

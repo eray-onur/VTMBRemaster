@@ -22,7 +22,9 @@ Sound files are named under `sound/` with the data's own capitals and backslashe
 
 `Dry` is sound flag 0x800 (no room effects; `ambient_generic`'s `flag_no_sfx` sets the same bit) and `NoPause` 0x2000 (plays on while the game is paused). A random sound's `NoPause` sets the bit on the `Combat` track instead, a slip in the parser; it changes nothing that plays.
 
-**Turning on and off.** A scheme with `start_enabled` fades in over 2 s when the map starts. Its `FadeIn` and `FadeOut` inputs take seconds (at least 0.5). The 29 maps whose outputs switch schemes use only these two inputs. Entering a map again fades its enabled schemes in again, as the original does when it restores a map.
+**Turning on and off.** A scheme with `start_enabled` fades in over 2 s when the map starts. Its `FadeIn` and `FadeOut` inputs take seconds (at least 0.5). The 29 maps whose outputs switch schemes use only these two inputs. Entering a map again fades its enabled scheme in again, as the original does when it restores a map.
+
+Only one scheme is on at a time. A `FadeIn` on a scheme that is on already does nothing (`0x1022b590`). On any other, the manager first turns all the rest off (`0x10229270`, each by `0x1022b660`: its think stops and it counts as off), so a scheme that another replaced can be faded in again, and its own `FadeOut` does nothing until then. (Until 2026-12-31 OpenBL left the replaced one on. Prelude II's church goes back to its first scheme after the visions, that `FadeIn` was ignored, and the vision's fight music played on.)
 
 **The tracks.** One manager holds four track slots, ambient, music, combat and alert, for all the map's schemes; the last scheme to fade in owns them. Each slot keeps a volume, a target, a full volume (the scheme's `Volume`) and a rate (the full volume over the fade time). A scheme fading in hands each slot its track:
 

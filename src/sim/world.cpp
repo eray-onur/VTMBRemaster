@@ -4413,6 +4413,52 @@ std::optional<formats::Vec3> World::attachment_position(EntityId id, std::string
     return frame ? std::optional(frame->origin) : std::nullopt;
 }
 
+std::optional<World::LockView> World::lock_view(EntityId id) const {
+    const Entity* e = entity(id);
+    if (!e) {
+        return std::nullopt;
+    }
+    const auto from = attachment_position(id, "camera_position"), to = attachment_position(id, "camera_target");
+    if (from && to) {
+        return LockView{*from, *to};
+    }
+    // Straight out from the leaf it hangs on, off the face it is on; without
+    // one, the way it is turned.
+    const auto carried = render_transform(id);
+    const formats::Vec3 at = carried ? carried->apply(e->origin()) : e->origin();
+    const float yaw = e->yaw() / 57.2957795f;
+    float ox = std::cos(yaw), oy = std::sin(yaw);
+    const Entity* leaf = entity(e->parent());
+    const std::string_view model = leaf ? leaf->value("model") : std::string_view{};
+    const auto index = model.starts_with("*")
+                           ? static_cast<std::size_t>(std::strtoul(std::string(model.substr(1)).c_str(), nullptr, 10))
+                           : std::size_t{0};
+    if (index > 0 && index < bsp_.models.size()) {
+        const formats::BspModel& m = bsp_.models[index];
+        const float wide = m.maxs[0] - m.mins[0], deep = m.maxs[1] - m.mins[1];
+        if (std::min(wide, deep) < 0.5f * std::max(wide, deep)) {
+            Transform pose = Transform::translate(leaf->origin());
+            if (const auto moved = render_transform(leaf->id())) {
+                pose = moved->after(pose);
+            }
+            formats::Vec3 middle{};
+            for (std::size_t k = 0; k < 3; ++k) {
+                middle[k] = (m.mins[k] + m.maxs[k]) * 0.5f;
+            }
+            formats::Vec3 off = middle;
+            off[wide < deep ? 0 : 1] += 1.0f;
+            const formats::Vec3 a = pose.apply(middle), b = pose.apply(off);
+            const float x = b[0] - a[0], y = b[1] - a[1], n = std::sqrt(x * x + y * y);
+            if (n > 0.5f) {
+                const float side = x * (at[0] - a[0]) + y * (at[1] - a[1]) < 0 ? -1.0f : 1.0f;
+                ox = side * x / n;
+                oy = side * y / n;
+            }
+        }
+    }
+    return LockView{{at[0] + 20.0f * ox, at[1] + 20.0f * oy, at[2] + 3.0f}, at};
+}
+
 std::optional<World::AttachmentFrame> World::attachment_frame(EntityId id, std::string_view name) const {
     const Entity* e = entity(id);
     if (!e) {

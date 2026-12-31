@@ -1413,6 +1413,15 @@ public:
     // model has no such attachment. An item lying about has the model it is
     // drawn with (its playermodel).
     std::optional<formats::Vec3> attachment_position(EntityId id, std::string_view name) const;
+    // Where a lock's camera is while it is picked and what it looks at: its
+    // model's camera_position and camera_target. *OpenBL's:* a model with
+    // neither (the antique knobs' _static, doorknoba, the safe's handle) is
+    // seen from 20 units before it and 3 up, as the round brass knob is:
+    // out from the face of the door it hangs on (docs/scripting/locks.md).
+    struct LockView {
+        formats::Vec3 from{}, to{};
+    };
+    std::optional<LockView> lock_view(EntityId id) const;
     // The same with the attachment's axes in the world (x forward, y left,
     // z up, unit).
     struct AttachmentFrame {
