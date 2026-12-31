@@ -22569,6 +22569,16 @@ int run(const Options& given, Display& kept, Run& state) {
                         std::cout << " " << (e ? e->targetname().empty() ? e->classname() : e->targetname() : "?");
                     }
                     std::cout << "\n";
+                    if (const audio::RoomAcoustics& room = world_sounds->room(); room.level > 0.0f) {
+                        std::cout << "room: " << room.size << " m, " << room.seconds << " s (lows x " << room.low << ", highs x "
+                                  << room.high << "), level " << room.level << ", echoes";
+                        for (const audio::FirstEcho& e : room.echoes) {
+                            if (e.left + e.right > 0.0f) {
+                                std::cout << " " << std::lround(e.seconds * 1000.0f) << " ms " << e.left << "/" << e.right;
+                            }
+                        }
+                        std::cout << "\n";
+                    }
                     std::cout << "sounds: " << world_sounds->playing() << " playing of "
                               << session->world().sounds().size() << " the map has\n";
                 }

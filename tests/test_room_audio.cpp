@@ -147,6 +147,148 @@ TEST_CASE("Room reverb: none asked for, none given; a change of room does not cl
     CHECK(reverb.silent());
 }
 
+TEST_CASE("Room reverb: the lows and the highs die in their own time") {
+    // How far a tone's reverb falls in half a second, in a room of 1.5 s.
+    const auto fell = [](float hz, float low, float high) {
+        audio::RoomReverb reverb;
+        audio::RoomAcoustics room{6.0f, 1.5f, 16000.0f, 0.3f};
+        room.low = low;
+        room.high = high;
+        reverb.set_room(room);
+        std::vector<float> out;
+        for (int b = 0; b < 300; ++b) {
+            std::vector<float> in(1024, 0.0f), back(1024, 0.0f);
+            for (int f = 0; f < 512 && b < 200; ++f) {
+                in[2 * f] = in[2 * f + 1] = 1000.0f * std::sin(2.0f * kPi * hz * static_cast<float>(b * 512 + f) / kRate);
+            }
+            reverb.process(in.data(), back.data(), 512);
+            out.insert(out.end(), back.begin(), back.end());
+        }
+        const double end = 200 * 512.0 / kRate;
+        return decibels(energy(out, end + 0.1, end + 0.3), energy(out, end + 0.6, end + 0.8));
+    };
+    CHECK(fell(700.0f, 1.0f, 1.0f) == doctest::Approx(20.0).epsilon(0.25));
+    CHECK(fell(700.0f, 2.0f, 0.4f) == doctest::Approx(20.0).epsilon(0.35));
+    CHECK(fell(70.0f, 2.0f, 0.4f) < 14.0);
+    CHECK(fell(70.0f, 0.5f, 1.0f) > 28.0);
+    CHECK(fell(8000.0f, 1.0f, 0.4f) > 35.0);
+    CHECK(fell(8000.0f, 1.0f, 1.0f) < 28.0);
+}
+
+TEST_CASE("Room reverb: a wall's echo comes when it should, from its side, and makes the whole no louder") {
+    audio::RoomAcoustics room{20.0f, 1.5f, 16000.0f, 0.3f};
+    room.echoes[0] = {0.05f, 0.1f, 0.6f};
+    room.tail = std::sqrt(1.0f - (0.01f + 0.36f) / 2.0f);
+    audio::RoomReverb reverb;
+    reverb.set_room(room);
+    std::vector<float> out;
+    for (int b = 0; b < 200; ++b) {
+        std::vector<float> in(1024, 0.0f), back(1024, 0.0f);
+        if (b == 100) {
+            in[0] = in[1] = 10000.0f; // A click, once the room is there.
+        }
+        reverb.process(in.data(), back.data(), 512);
+        out.insert(out.end(), back.begin(), back.end());
+    }
+    const auto at = [&](double seconds, int side) {
+        return std::fabs(out[(100 * 512 + static_cast<std::size_t>(std::lround(seconds * kRate))) * 2 + side]);
+    };
+    CHECK(at(0.05, 1) > 1000.0f);
+    CHECK(at(0.05, 1) > 4.0f * at(0.05, 0));
+    CHECK(at(0.04, 1) < 10.0f);
+    // A steady noise's reverb is as loud with it as without.
+    audio::RoomReverb with, without;
+    with.set_room(room);
+    room.echoes = {};
+    room.tail = 1.0f;
+    without.set_room(room);
+    CHECK(std::fabs(decibels(energy(reverb_of(with, 6.0, 6.0), 4, 6), energy(reverb_of(without, 6.0, 6.0), 4, 6))) < 0.8);
+}
+
+TEST_CASE("Room reverb: it costs the audio thread little") {
+    audio::RoomReverb reverb;
+    audio::RoomAcoustics room{6.0f, 1.5f, 8000.0f, 0.3f, 1.6f, 0.5f};
+    for (std::size_t i = 0; i < room.echoes.size(); ++i) {
+        room.echoes[i] = {0.01f + 0.01f * static_cast<float>(i), 0.2f, 0.2f};
+    }
+    reverb.set_room(room);
+    const auto start = std::chrono::steady_clock::now();
+    reverb_of(reverb, 2.0, 2.0);
+    const double share = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() / 2.0;
+    MESSAGE("the reverb takes " << share * 100.0 << "% of the time it sounds");
+    CHECK(share < 0.5); // (This build is not optimised.)
+}
+
+TEST_CASE("Rooms: the first echoes are the near walls' own") {
+    // A room of 10 x 10 x 3 m, the listener 1.6 m up and 2 m from the wall
+    // at -x, looking along +y: that wall is on the left.
+    const formats::Vec3 at{0.0f, 0.0f, 1.6f / 0.0254f};
+    const float lo[3] = {-2.0f, -5.0f, -1.6f}, hi[3] = {8.0f, 5.0f, 1.4f};
+    std::vector<game::RoomRay> rays;
+    for (int i = 0; i < 64; ++i) {
+        const float z = 1.0f - (2.0f * static_cast<float>(i) + 1.0f) / 64.0f, r = std::sqrt(1.0f - z * z);
+        const float turn = static_cast<float>(i) * kPi * (3.0f - std::sqrt(5.0f));
+        const float d[3] = {r * std::cos(turn), r * std::sin(turn), z};
+        game::RoomRay ray{1e9f, 1.0f, 0.03f, false, 0.02f, 0.06f};
+        for (int a = 0; a < 3; ++a) {
+            const float t = (d[a] > 0 ? hi[a] : lo[a]) / d[a];
+            if (t < ray.distance) {
+                ray.distance = t;
+                ray.slant = std::fabs(d[a]);
+                ray.normal = {};
+                ray.normal[static_cast<std::size_t>(a)] = d[a] > 0 ? -1.0f : 1.0f;
+                ray.plane = (d[a] > 0 ? -1.0f : 1.0f) * ((d[a] > 0 ? hi[a] : lo[a]) + (a == 2 ? 1.6f : 0.0f));
+            }
+        }
+        rays.push_back(ray);
+    }
+    audio::RoomAcoustics room = game::room_acoustics(rays.data(), rays.size());
+    CHECK(room.low > 1.0f);  // Stone: a dark tail.
+    CHECK(room.high < 0.9f);
+    game::first_echoes(room, rays.data(), rays.size(), at, {1.0f, 0.0f, 0.0f});
+    float power = 0.0f;
+    bool left = false, right = false, floor = false;
+    int count = 0;
+    for (const audio::FirstEcho& e : room.echoes) {
+        power += (e.left * e.left + e.right * e.right) / 2.0f;
+        count += e.left + e.right > 0.0f;
+        left = left || (std::fabs(e.seconds - 4.0f / 343.0f) < 1e-3f && e.left > 2.0f * e.right);
+        right = right || (std::fabs(e.seconds - 16.0f / 343.0f) < 1e-3f && e.right > 2.0f * e.left);
+        floor = floor || std::fabs(e.seconds - 3.2f / 343.0f) < 1e-4f;
+    }
+    CHECK(count == 5); // Four walls and the ceiling.
+    CHECK(left);
+    CHECK(right);
+    CHECK_FALSE(floor);
+    CHECK(power <= game::kEchoShare + 1e-4f);
+    CHECK(power + room.tail * room.tail == doctest::Approx(1.0f));
+    // Tile keeps its highs longer than stone, and carpet nothing for long.
+    const auto of = [&](game::Absorption a) {
+        for (auto& r : rays) {
+            r.low = a.low;
+            r.absorbed = a.mid;
+            r.high = a.high;
+        }
+        return game::room_acoustics(rays.data(), rays.size());
+    };
+    formats::SurfaceProperty tile, stone;
+    tile.game_material = 'T';
+    stone.game_material = 'C';
+    const auto highs = [&](const formats::SurfaceProperty& s) {
+        const audio::RoomAcoustics r = of(game::absorption(s));
+        return r.seconds * r.high;
+    };
+    CHECK(highs(tile) > 1.05f * highs(stone));
+    CHECK(of({0.08f, 0.35f, 0.6f}).seconds < 0.4f * of(game::absorption(stone)).seconds);
+    // The same way under an open sky: nothing to come back.
+    for (auto& r : rays) {
+        r.open = true;
+    }
+    room = game::room_acoustics(rays.data(), rays.size());
+    game::first_echoes(room, rays.data(), rays.size(), at, {1.0f, 0.0f, 0.0f});
+    CHECK(room.echoes == decltype(room.echoes){});
+}
+
 TEST_CASE("Headphones: the far ear hears later and duller") {
     const audio::EarPath ahead = audio::ear_path(0.0f), near = audio::ear_path(1.0f), far = audio::ear_path(-1.0f);
     CHECK(near.delay == doctest::Approx(0.0f));
@@ -371,7 +513,7 @@ TEST_CASE("Rooms integration: a street is open, rooms ring by their size and sur
         const auto start = std::chrono::steady_clock::now();
         audio::RoomAcoustics r;
         for (int i = 0; i < 16; ++i) {
-            r = probe.update(w, w.player()->eye());
+            r = probe.update(w, w.player()->eye(), {0, -1, 0});
         }
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         MESSAGE(std::string(map) << ": " << r.size << " m, " << r.seconds << " s, " << r.damping << " Hz, level " << r.level << "; "
@@ -381,7 +523,7 @@ TEST_CASE("Rooms integration: a street is open, rooms ring by their size and sur
         // Standing still, it settles where it is.
         audio::RoomAcoustics again;
         for (int i = 0; i < 64; ++i) {
-            again = probe.update(w, w.player()->eye());
+            again = probe.update(w, w.player()->eye(), {0, -1, 0});
         }
         CHECK(again.size == doctest::Approx(r.size));
         rooms.emplace(map, r);

@@ -654,7 +654,7 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
     if (!room_reverb_) {
         room_ = {};
     } else if (dt > 0.0f) {
-        room_ = probe_.update(*world, listener.position);
+        room_ = probe_.update(*world, listener.position, listener.right);
     }
     mixer_.set_room_reverb(room_);
     // The fight's tracks are measured before there is a fight.
