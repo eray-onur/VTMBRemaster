@@ -100,48 +100,6 @@ constexpr float kNameMiddle = 65, kNameTop = 42, kNameWidth = 129, kNameEdge = 5
 constexpr const char* kAreaIcons[] = {"hud/area_icons/area_icon_combat", "hud/area_icons/area_icon_safearea",
                                       "hud/area_icons/area_icon_elysium"};
 
-// A discipline's orb: hud/disciplines/<name>_hud, the art of the HUD
-// script's discipline_N sprite (scripts/640_hud.txt): Blood Buff's
-// (discipline_4, Corpus Vampirus) is blood_strength, the fist and blood.
-// A mod's own may name another's art: "Gfx_Orb" (OpenBL's), a material.
-std::string orb_material(const sim::Rules& rules, std::string_view discipline) {
-    if (const formats::StatDef* d = rules.stat(discipline)) {
-        if (const auto own = formats::vdata_field(d->fields, "Gfx_Orb"); !own.empty()) {
-            return std::string(own);
-        }
-    }
-    static constexpr std::pair<std::string_view, std::string_view> art[] = {
-        {"Blood_Healing", "bloodheal"}, {"Corpus_Vampirus", "blood_strength"}, {"Shield_of_Faith", "shieldoffaith"},
-        {"Divine_Vision", "holysight"}, {"Holy_Light", "divinelight"},          {"Mind_Shield", "mindshield"},
-    };
-    std::string base(discipline);
-    for (const auto& [name, file] : art) {
-        if (name == discipline) {
-            base = file;
-        }
-    }
-    std::transform(base.begin(), base.end(), base.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return "hud/disciplines/" + base + "_hud";
-}
-
-// A discipline's tile in the selection panel (the HUD script's
-// discipline_unsel_N and discipline_sel_N): hud/disciplines/<name> and
-// <name>_sel, Blood Buff's under the script's own spelling.
-std::string tile_material(std::string_view discipline, bool selected) {
-    static constexpr std::pair<std::string_view, std::string_view> art[] = {
-        {"Blood_Healing", "bloodheal"}, {"Corpus_Vampirus", "bloodstregth"}, {"Shield_of_Faith", "shieldoffaith"},
-        {"Divine_Vision", "holysight"}, {"Holy_Light", "divinelight"},       {"Mind_Shield", "mindshield"},
-    };
-    std::string base(discipline);
-    for (const auto& [name, file] : art) {
-        if (name == discipline) {
-            base = file;
-        }
-    }
-    std::transform(base.begin(), base.end(), base.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return "hud/disciplines/" + base + (selected ? "_sel" : "");
-}
-
 // The art's own tint (the blood bar's).
 UiColor tint_of(const BarArt& art) {
     return UiColor::rgba8(art.tint_r, art.tint_g, art.tint_b);
@@ -175,7 +133,7 @@ struct BarPart {
 
 void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fraction, UiColor tint,
               const sim::DisciplinePower* power = nullptr, BarPart above = {}, bool power_dimmed = false,
-              BarPart band = {}, const sim::Rules* rules = nullptr, float glow = 0, float lit = 0) {
+              BarPart band = {}, std::string_view power_art = {}, float glow = 0, float lit = 0) {
     const float h = ui.height();
     const float k = h * kFrameScale;
     const float x0 = right ? ui.width() - kFrameWidth * k : 0;
@@ -221,14 +179,13 @@ void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fract
             level = next;
         }
     }
-    if (power && rules) {
+    if (!power_art.empty()) {
         // The shown discipline's orb over the emblem (additive: the
         // emblem's dark disc is its backing).
         // Not to be used now (its power recovering, or the discipline on
         // and renewable): tinted (0, 170, 200) at 125 of 255
         // (CHUDSprite::drawColorTint, client.dll 0x1004c0b7).
-        ui.image(orb_material(*rules, power->discipline),
-                 {ui.width() - kOrbX * k, h - kOrbY * k, kOrb * k, kOrb * k},
+        ui.image(power_art, {ui.width() - kOrbX * k, h - kOrbY * k, kOrb * k, kOrb * k},
                  power_dimmed ? UiColor::rgba8(0, 170, 200, 125) : UiColor{});
     }
 
@@ -478,7 +435,7 @@ void Hud::draw_bars(const sim::World& world, double now) {
     // the fourth (client.dll 0x1004c0ec, 0x100642c6).
     const float lit = std::clamp(4.0f - static_cast<float>(now - side_flash_), 0.0f, 1.0f);
     draw_bar(ui_, kHealth, false, low / 100.0f, tint, nullptr, {aggravated, UiColor::rgba8(255, 175, 26)}, false,
-             {(high - low) / 100.0f, UiColor{tint.r, 1.0f, tint.b, tint.a}}, nullptr, 0, side_weapons_ ? lit : 0.0f);
+             {(high - low) / 100.0f, UiColor{tint.r, 1.0f, tint.b, tint.a}}, {}, 0, side_weapons_ ? lit : 0.0f);
     // Full at 15, whatever the character's maximum. The bar moves towards the
     // blood a tenth of a point a frame (client.dll's CBloodBar, 0x1004cef8, at
     // 60 frames a second), and glows for a second as blood is spent
@@ -497,8 +454,8 @@ void Hud::draw_bars(const sim::World& world, double now) {
     const float glow = std::clamp(1.0f - static_cast<float>(now - blood_spent_), 0.0f, 1.0f);
     const auto power = c->shown_discipline();
     draw_bar(ui_, kBlood, true, shown_blood_ / 15.0f, tint_of(kBlood), power ? &*power : nullptr, {},
-             power && sim::discipline_unready(world, *c, *power, allow_renewables_), {}, &c->rules(), glow,
-             side_weapons_ ? 0.0f : lit);
+             power && sim::discipline_unready(world, *c, *power, allow_renewables_), {},
+             power ? discipline_art_.orb(c->rules(), power->discipline) : std::string(), glow, side_weapons_ ? 0.0f : lit);
     draw_time_bars(ui_, *c);
     // The area the player is in, from the map's worldspawn.
     const auto world_spawn = world.find_by_class("worldspawn");
@@ -922,13 +879,17 @@ void Hud::draw_item_menu(const sim::World& world) {
             const bool on = i == menu_highlight_;
             const bool in_use = character && character->current("Active_" + menu_[i]) != 0;
             ui_.image(in_use ? "hud/itemframe_active" : "hud/itemframe", at(100, y, 100, step), {}, {0, 0, 100.0f / 128, 1});
-            const std::string art = tile_material(menu_[i], on);
-            if (const auto size = ui_.image_size(art)) {
+            const std::string art = discipline_art_.tile(*rules, menu_[i], on);
+            const auto size = ui_.image_size(art);
+            if (size && size->second <= 64) {
                 ui_.image(art, at(100, y, 100, step), {},
                           {0, 0, std::min(100.0f, size->first) / size->first, std::min(64.0f, size->second) / size->second});
             } else {
-                // A mod's discipline without tiles: its orb.
-                ui_.image(orb_material(*rules, menu_[i]), at(118, y, 64, 64));
+                // A mod's discipline without a tile, or whose tile is an
+                // orb (Bloodlines Antitribu's Vicissitude), which the
+                // original cuts to its first 100 by 64: the orb whole
+                // (OpenBL's).
+                ui_.image(size ? art : discipline_art_.orb(*rules, menu_[i]), at(118, y, 64, 64));
             }
             if (on) {
                 ui_.image("hud/selectionframe", at(100, y - 30, 135, 135));

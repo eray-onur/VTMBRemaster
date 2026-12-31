@@ -12,6 +12,7 @@
 // 1024x768 units).
 
 #include "openbl/render/ui_renderer.hpp"
+#include "openbl/sim/discipline_art.hpp"
 #include "openbl/sim/world.hpp"
 
 #include <deque>
@@ -25,6 +26,10 @@ namespace openbl::ui {
 class Hud {
 public:
     explicit Hud(render::UiRenderer& ui) : ui_(ui) {}
+
+    // The disciplines' pictures (scripts/640_hud.txt), of the game and the
+    // mods played.
+    void set_discipline_art(sim::DisciplineArt art) { discipline_art_ = std::move(art); }
 
     // Adds message lines (split at newlines; empty lines dropped), shown from
     // `now` (seconds) for a few seconds.
@@ -201,6 +206,7 @@ private:
     void draw_readied_gun(const sim::World& world);
 
     render::UiRenderer& ui_;
+    sim::DisciplineArt discipline_art_;
     std::deque<Line> lines_;
     std::deque<Notice> notices_;
     float notice_alpha_ = 0;

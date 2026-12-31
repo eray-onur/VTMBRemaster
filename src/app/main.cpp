@@ -18447,6 +18447,7 @@ int run(const Options& given, Display& kept, Run& state) {
         if (gfs) {
             ui_renderer = std::make_unique<render::UiRenderer>(*device, *gfs);
             hud = std::make_unique<ui::Hud>(*ui_renderer);
+            hud->set_discipline_art(sim::DisciplineArt::load(*gfs));
             death_sign = std::make_unique<ui::Sign>(*ui_renderer);
             sign_window = std::make_unique<ui::Sign>(*ui_renderer);
             travel_map = std::make_unique<ui::TravelMap>(*ui_renderer);

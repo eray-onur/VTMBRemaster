@@ -343,7 +343,7 @@ Three keys of the discipline's stat are OpenBL's:
 
 | | |
 | --- | --- |
-| `Gfx_Orb` | the picture in the HUD's orb, a material; without it `hud/disciplines/<InternalName>_hud` |
+| `Gfx_Orb` | the picture in the HUD's orb, a material; without it the `discipline_N` sprite of `scripts/640_hud.txt`, N the discipline's place in the list from 0, and without that `hud/disciplines/<InternalName>_hud` |
 | `OnActivate` | a Python statement run as it is used: put on, raised or renewed by itself, or when an aimed power reaches somebody. `{level}` in it is the level |
 | `OnDeactivate` | one run as it ends |
 

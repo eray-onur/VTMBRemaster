@@ -10,6 +10,7 @@ add_library(openbl_sim
     cover_hint.cpp
     creation.cpp
     damage.cpp
+    discipline_art.cpp
     discipline_targets.cpp
     disciplines.cpp
     effects.cpp

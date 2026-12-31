@@ -12,6 +12,7 @@
 #include "openbl/modding/mod_patches.hpp"
 #include "openbl/script/python_host.hpp"
 #include "openbl/sim/character.hpp"
+#include "openbl/sim/discipline_art.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "openbl/vfs/mods.hpp"
 
@@ -90,6 +91,7 @@ private:
 
     void disciplines() {
         const std::string stats = "vdata/system/stats.txt", powers = "vdata/system/disciplinetgt_*.txt";
+        const sim::DisciplineArt art = sim::DisciplineArt::load(files_);
         for (const auto& category : rules_.stats) {
             std::set<std::string> names;
             for (const auto& s : category.stats) {
@@ -131,9 +133,8 @@ private:
                         file(stats, s.internal_name, key, "sound/" + std::string(sound));
                     }
                 }
-                const auto orb = formats::vdata_field(s.fields, "Gfx_Orb");
                 file(stats, s.internal_name, "picture for the HUD's orb,",
-                     "materials/" + (orb.empty() ? "hud/disciplines/" + s.internal_name + "_hud" : std::string(orb)) + ".vmt");
+                     "materials/" + art.orb(rules_, s.internal_name) + ".vmt");
             }
         }
         std::set<std::string> names;

@@ -5,6 +5,7 @@
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/creation.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/discipline_art.hpp"
 #include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
@@ -1722,6 +1723,64 @@ TEST_CASE("The example mod's clan, over the game's own tables") {
     creation.auto_level(*creation.chargen_template());
     CHECK(creation.character().current("Dexterity") == 2);
     CHECK(creation.character().current("Stealth") == 2);
+}
+
+TEST_CASE("The disciplines' pictures go by their number in stats.txt, as the HUD's script has them") {
+    // As Bloodlines Antitribu: other disciplines under the original's names,
+    // their pictures given by number.
+    Rules rules;
+    rules.stats = formats::parse_stats(formats::parse_keyvalues(R"(StatData {
+        Disciplines {
+            Costs { }
+            Stat { Name Dominate InternalName Animalism Max 5 }
+            Stat { Name "Blood Buff" InternalName Shield_of_Faith Max 5 }
+            Stat { Name Other InternalName Corpus_Vampirus Max 5 }
+            Stat { Name Own InternalName My_Own Max 5 Gfx_Orb "hud/My_Orb" }
+        } })"));
+    const DisciplineArt art(formats::parse_keyvalues(R"("640_hud" { SpriteData {
+        "discipline_0"  // Dominate
+        { "640" { "file" "hud/Disciplines/Dominate_Base" "x" "0" "y" "0" "width" "128" "height" "128" } }
+        "discipline_unsel_0" { "640" { "file" "hud/Disciplines/Dominate" } }
+        "discipline_sel_0" { "640" { "file" "hud/Disciplines/Dominate_Sel" } }
+        "discipline_1" { "640" { "file" "hud/Disciplines/blood_strength_base" } }
+        "discipline_3" { "640" { "file" "hud/other" } }
+        } })"));
+    CHECK(art.orb(rules, "Animalism") == "hud/disciplines/dominate_base");
+    CHECK(art.tile(rules, "animalism", false) == "hud/disciplines/dominate");
+    CHECK(art.tile(rules, "Animalism", true) == "hud/disciplines/dominate_sel");
+    CHECK(art.orb(rules, "Shield_of_Faith") == "hud/disciplines/blood_strength_base");
+    // None in the script: by the name.
+    CHECK(art.tile(rules, "Shield_of_Faith", true) == "hud/disciplines/shieldoffaith_sel");
+    CHECK(art.orb(rules, "Corpus_Vampirus") == "hud/disciplines/blood_strength_hud");
+    CHECK(art.tile(rules, "Corpus_Vampirus", false) == "hud/disciplines/bloodstregth");
+    CHECK(DisciplineArt().orb(rules, "Animalism") == "hud/disciplines/animalism_hud");
+    // A mod's own word comes first.
+    CHECK(art.orb(rules, "My_Own") == "hud/my_orb");
+
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules game = Rules::load(fs);
+    const DisciplineArt own = DisciplineArt::load(fs);
+    CHECK(own.orb(game, "Animalism") == "hud/disciplines/animalism_base");
+    CHECK(own.orb(game, "Corpus_Vampirus") == "hud/disciplines/blood_strength_base");
+    CHECK(own.orb(game, "Mind_Shield") == "hud/disciplines/mindshield_base");
+    for (const formats::StatCategory& category : game.stats) {
+        if (!formats::iequals(category.key, "Disciplines")) {
+            continue;
+        }
+        CHECK(category.stats.size() == 17);
+        for (const formats::StatDef& d : category.stats) {
+            CAPTURE(d.internal_name);
+            CHECK(fs.exists("materials/" + own.orb(game, d.internal_name) + ".vmt"));
+            // The tiles are those OpenBL named them by before.
+            CHECK(own.tile(game, d.internal_name, false) == DisciplineArt().tile(game, d.internal_name, false));
+            CHECK(own.tile(game, d.internal_name, true) == DisciplineArt().tile(game, d.internal_name, true));
+        }
+    }
 }
 
 TEST_CASE("The example mod's disciplines and feat, over the game's own tables") {
