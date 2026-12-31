@@ -2538,10 +2538,14 @@ public:
         camera_pull_ += ((command_down(input, "+camout") ? 1.0f : 0.0f) - (command_down(input, "+camin") ? 1.0f : 0.0f)) *
                         60.0f * dt;
         sim::Player& player = simulation_->spawn_player();
-        // A teleport that turns the view (point_teleport): level, along its facing.
+        // A teleport that turns the view (point_teleport: level, along
+        // its facing; trigger_teleport).
         if (const auto yaw = player.take_view_yaw()) {
             camera.yaw = cmd.yaw = *yaw;
-            camera.pitch = cmd.pitch = 0.0f;
+            if (const auto pitch = player.turned_pitch()) {
+                cmd.pitch = std::clamp(*pitch, -89.0f, 89.0f);
+                camera.pitch = -cmd.pitch;
+            }
         }
         // Frenzying, the Beast has the controls (docs/scripting/frenzy.md):
         // the keys and buttons do nothing until it passes.
@@ -3553,6 +3557,9 @@ public:
         // teleport, a scene's cut) is not seen sprung across.
         if (simulation_->screen_fade() > 0.0f) {
             third_person_.snap();
+        }
+        if (const auto t = simulation_->take_carried()) {
+            third_person_.carry(t->from, t->to, t->yaw);
         }
         // Held in third person (client.dll 0x100a5e8c: in any grapple),
         // whatever becomes of the weapon in hand meanwhile: put away, its
@@ -5008,6 +5015,18 @@ public:
         record_.projection = projection;
         record_.view = view;
         record_.viewpoint = viewpoint;
+        // A teleport's crossfade (docs/scripting/triggers.md#a-teleports-crossfade):
+        // the same view from the place left behind.
+        record_.crossfade = 0.0f;
+        if (const auto cross = simulation_ ? simulation_->crossfade() : std::nullopt) {
+            const glm::mat4 to_new =
+                glm::translate(glm::mat4(1.0f), glm::vec3(cross->to[0], cross->to[1], cross->to[2])) *
+                glm::rotate(glm::mat4(1.0f), glm::radians(cross->yaw), glm::vec3(0.0f, 0.0f, 1.0f)) *
+                glm::translate(glm::mat4(1.0f), -glm::vec3(cross->from[0], cross->from[1], cross->from[2]));
+            record_.crossfade = cross->share;
+            record_.old_view = view * to_new;
+            record_.old_viewpoint = glm::vec3(glm::inverse(to_new) * glm::vec4(viewpoint, 1.0f));
+        }
         record_.time = time;
         record_.panel = panel_;
         record_.trail = trail;
@@ -5244,7 +5263,7 @@ public:
         // docs/PARTICLES.md#refracting) need the frame's copy too; whether
         // there are any is known once a view is drawn, so the frame after.
         if (r.trail > 0 || r.hidden > 0.0f || r.shielded || r.insight > 0.0f || !r.shielded_npcs.empty() ||
-            particles_refracting_ || r.red) {
+            particles_refracting_ || r.red || r.crossfade > 0.0f) {
             if (!feedback_) {
                 feedback_ = std::make_unique<render::ScreenFeedback>(device_);
             }
@@ -5252,6 +5271,20 @@ public:
             const bool sampled = r.occlusion || main.shafts || main.wet > 0.0f || main.floors || main.soft || main.glass;
             const rhi::RenderTarget& scene = feedback_->scene(sampled, r.tone_mapping);
             main.depth_target = sampled ? &scene : nullptr;
+            if (r.crossfade > 0.0f) {
+                // The place left first, alone in the last combined frame,
+                // for the new one to be combined with (CViewRender::
+                // SetupCrossfadeView, DrawCrossfadeOverlay). *OpenBL's:* it is
+                // drawn as a monitor's picture is, without ambient occlusion,
+                // light shafts, rain and reflections.
+                cmd.gpu_scope("crossfade");
+                feedback_->reset();
+                cmd.begin_render_target(scene, black);
+                View old{r.projection, r.projection, r.old_view, r.old_viewpoint};
+                draw_view(cmd, old);
+                cmd.end_render_target();
+                feedback_->combine(cmd, 0.0f, 0.0f);
+            }
             cmd.begin_render_target(scene, black);
             draw_view(cmd, main);
             cmd.gpu_scope("resolve");
@@ -5305,7 +5338,9 @@ public:
                 }
                 cmd.end_render_target();
             }
-            if (r.hidden > 0.0f) {
+            if (r.crossfade > 0.0f) {
+                feedback_->combine(cmd, 0.0f, r.crossfade);
+            } else if (r.hidden > 0.0f) {
                 feedback_->combine(cmd, 0.0f, 0.6f * r.hidden, 0.002f, overlay_mask("obfuscate_overlay"));
             } else if (r.shielded) {
                 feedback_->combine(cmd, 0.0f, 0.6f, 0.002f, overlay_mask("bloodshield_overlay"));
@@ -6187,6 +6222,11 @@ private:
         glm::mat4 projection{1.0f}, view{1.0f};
         glm::vec3 viewpoint{};
         float time = 0;
+        // A teleport's crossfade: how much of the place left shows, and the
+        // view in it.
+        float crossfade = 0;
+        glm::mat4 old_view{1.0f};
+        glm::vec3 old_viewpoint{};
         std::optional<PanelRequest> panel;
         // The screen's overlays, and the bodies drawn refracting what is
         // behind them (Celerity, Obfuscate, Blood Shield, Fortitude).
@@ -15285,18 +15325,22 @@ private:
         // graph's way, its relaxed run (FORCE_RELAXED_ANIMS; it walks if it
         // set off within its distance, TASK_WALK_RUN_PATH_FOR_DIALOG), to
         // within the session's reach of where the player stood as it set
-        // off (its goal a place, not the player). No way there: the
-        // conversation begins where it stands (OpenBL's).
+        // off (its goal a place, not the player). No way there: it asks
+        // again ten times a second (Session::approach_blocked).
         if (const auto& approach = session_.approach()) {
-            if (sim::Entity* e = simulation_->entity(approach->npc)) {
+            if (sim::Entity* e = simulation_->entity(approach->npc); e && time >= approach_again_) {
                 const formats::Vec3 to = approach->goal;
                 const auto there = game::npc_walk_to(*simulation_, npc_actions_, npc_combat_.graph(), *e, approach_walk_,
                                                      to, approach->walk ? "ACT_WALK" : "ACT_RUN_RELAXED", session_.approach_reach(),
                                                      time, dt);
-                if (!there) {
+                // (On the spot of another floor is not there.)
+                if (!there || (*there && std::abs(e->position()[2] - to[2]) > kApproachFloor)) {
                     approach_walk_ = {};
-                    session_.end_approach();
-                } else if (*there) {
+                    approach_again_ = time + 0.1f;
+                    session_.approach_blocked();
+                } else if (!*there) {
+                    session_.approach_open();
+                } else {
                     // Arrived: the conversation begins (TASK_WALK_RUN_PATH_FOR_DIALOG
                     // done). (The session's own reach test alone came up short
                     // by the walk's half-unit slack, and Jack stood before the
@@ -15306,8 +15350,9 @@ private:
                     session_.end_approach();
                 }
             }
-        } else if (!approach_walk_.path.empty() || approach_walk_.next) {
+        } else if (!approach_walk_.path.empty() || approach_walk_.next || approach_again_ > 0.0f) {
             approach_walk_ = {};
+            approach_again_ = 0.0f;
         }
         lap("npcs: cops, approach");
         // The NPCs scripted_sequences have (docs/scripting/scripted_sequences.md).
@@ -15957,6 +16002,8 @@ private:
     bool feed_refused_ = false; // A feed tried while F is down was refused: not again before a new press.
     bool seduced_ = false;      // The embrace is the seductive one: the seduction camera.
     game::NpcWalk approach_walk_; // The way of the NPC walking up to talk.
+    float approach_again_ = 0.0f; // With no way there, when it looks for one again.
+    static constexpr float kApproachFloor = 128.0f;
     ViewCvars view_cvars_;
     float camera_pull_ = 0.0f; // +camin and +camout, until main takes it.
     float feed_blend_ = 0;        // The feeding camera's share of the view (eased in and out).

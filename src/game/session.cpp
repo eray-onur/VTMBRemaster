@@ -1270,7 +1270,7 @@ bool Session::advance(double seconds) {
         } else {
             const formats::Vec3 a = e->position(), b = approach_->goal;
             const float d = std::hypot(a[0] - b[0], a[1] - b[1]);
-            if (d < approach_->nearest - 8.0f) {
+            if (!approach_->blocked && d < approach_->nearest - 8.0f) {
                 approach_->nearest = d;
                 approach_->nearest_at = w.time();
             }
@@ -1292,6 +1292,34 @@ void Session::end_approach() {
     if (const auto a = std::exchange(approach_, std::nullopt); a && !dialogue()) {
         start_npc_dialogue(a->npc);
     }
+}
+
+void Session::approach_open() {
+    if (approach_) {
+        approach_->blocked = false;
+    }
+}
+
+void Session::approach_blocked() {
+    if (!approach_ || dialogue()) {
+        return;
+    }
+    const sim::World& w = *current_->world;
+    const sim::Entity* e = w.entity(approach_->npc);
+    const sim::Player* player = w.player();
+    if (!e || !player) {
+        return end_approach();
+    }
+    formats::Vec3 eyes = e->position();
+    eyes[2] += 64.0f;
+    if (w.trace(eyes, player->eye(), {}, {}, sim::contents::Solid, approach_->npc).fraction >= 1.0f) {
+        return end_approach();
+    }
+    const formats::Vec3 a = e->position();
+    approach_->goal = player->feet();
+    approach_->walk = std::hypot(a[0] - approach_->goal[0], a[1] - approach_->goal[1]) < approach_->distance;
+    approach_->nearest = 1e30f;
+    approach_->blocked = true;
 }
 
 void Session::start_npc_dialogue(sim::EntityId npc) {

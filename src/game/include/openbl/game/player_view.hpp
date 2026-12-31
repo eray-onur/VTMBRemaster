@@ -134,6 +134,10 @@ public:
         smoothed_.reset();
         damp_.reset();
     }
+    // The player was teleported, `from` to `to` and turned by `turn` degrees
+    // about it: the camera and its spring go with them, so that the new place
+    // is seen from where the old one was (OpenBL's: docs/CAMERA.md).
+    void carry(const formats::Vec3& from, const formats::Vec3& to, float turn);
     // Wholly in first or third person at once, without the blend.
     void settle(bool third_person) {
         transition_ = third_person ? 1.0f : 0.0f;

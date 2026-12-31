@@ -193,6 +193,58 @@ TEST_CASE("env_spark: the forklift's spark is registered and takes its inputs") 
     CHECK(spark->input(*run.world, "StopSpark", "", sim::kNoEntity, sim::kNoEntity));
 }
 
+// docs/scripting/triggers.md#a-teleports-crossfade.
+TEST_CASE("trigger_teleport: past a landmark the player keeps their place, facing and speed, and the place left fades out") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    // The Warrens' shaft: from about SewerPoint1A, in the upper sewer, to
+    // SewerPoint1B in the lower one, in 2 seconds.
+    MapRun run(*dir, "hw_warrens_2");
+    sim::World& world = *run.world;
+    sim::Player& player = *world.player();
+    CHECK_FALSE(world.crossfade());
+    const formats::Vec3 above = world.entity(run.only("SewerPoint1A"))->position();
+    const formats::Vec3 below = world.entity(run.only("SewerPoint1B"))->position();
+    sim::EntityId shaft = sim::kNoEntity;
+    for (const sim::EntityId id : world.find_by_class("trigger_teleport")) {
+        if (world.entity(id)->value("target") == "SewerPoint1B") {
+            shaft = id;
+        }
+    }
+    REQUIRE(shaft != sim::kNoEntity);
+    const auto box = world.entity_box(shaft);
+    REQUIRE(box);
+    const formats::Vec3 at{(box->first[0] + box->second[0]) / 2, (box->first[1] + box->second[1]) / 2, box->second[2] - 1};
+    player.teleport(world, at);
+    const formats::Vec3 in = player.feet();
+    player.set_velocity({30, 0, -300});
+    world.update_touches();
+    const formats::Vec3 out = player.feet();
+    for (std::size_t k = 0; k < 2; ++k) {
+        CHECK(std::abs((out[k] - below[k]) - (in[k] - above[k])) <= 1.0f);
+    }
+    CHECK(std::abs((out[2] - below[2]) - (in[2] - above[2])) <= 64.0f); // (Lifted out of what is solid.)
+    CHECK(player.velocity()[0] == doctest::Approx(30.0f));
+    CHECK(player.velocity()[2] == doctest::Approx(-300.0f));
+    CHECK_FALSE(player.take_view_yaw()); // The two points face alike.
+    auto cross = world.crossfade();
+    REQUIRE(cross);
+    CHECK(cross->share == doctest::Approx(1.0f));
+    CHECK(cross->from == above);
+    CHECK(cross->to == below);
+    CHECK(cross->yaw == doctest::Approx(0.0f));
+    world.advance(1.0);
+    cross = world.crossfade();
+    REQUIRE(cross);
+    CHECK(cross->share == doctest::Approx(0.5f).epsilon(0.05));
+    CHECK(player.feet()[2] < below[2] + 100.0f); // Not sent back up by the trigger down there.
+    world.advance(1.1);
+    CHECK_FALSE(world.crossfade());
+}
+
 TEST_CASE("trigger_impact: the Malkavian teleport's blast kicks the view of a player inside") {
     const auto dir = test::game_dir();
     if (!dir) {

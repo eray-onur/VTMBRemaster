@@ -165,6 +165,7 @@ public:
         double since = 0;   // World time it set off.
         float nearest = 1e30f; // The nearest it has got to the goal,
         double nearest_at = 0; // and when.
+        bool blocked = false;  // No way there at the last look (approach_blocked).
     };
     const std::optional<Approach>& approach() const { return approach_; }
     // How near its goal an approach ends (dialog_reach).
@@ -179,8 +180,16 @@ public:
     static float dialog_reach(const sim::Entity& npc);
     // The height within which the reach counts (the NPC's 0x828, 0x101a6b40).
     static constexpr float kDialogHeight = 18.0f;
-    // The NPC cannot get there (no way): the conversation begins where it stands.
+    // The NPC is there: the conversation begins.
     void end_approach();
+    // It has no way there. As the original's schedule, whose failure runs it
+    // again, it asks anew, each time for where the player stands now: the
+    // player may be elsewhere by then (Prelude II's nurse is asked half a
+    // second before a teleport brings them to her floor). *OpenBL's:* one
+    // that sees the player talks from where it stands, and so does any after
+    // kApproachStall; the original's never would.
+    void approach_blocked();
+    void approach_open(); // It has a way there (again).
     // A conversation the NPC starts (StartPlayerDialog's, at once or once
     // walked up): only if it will talk now (World::talk_refusal).
     void start_npc_dialogue(sim::EntityId npc);

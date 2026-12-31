@@ -241,10 +241,12 @@ private:
     }
 };
 
-// trigger_teleport: moves the player to its target's origin (an
-// info_teleport_destination), an NPC there facing as the target does. The
-// landmark offset and the destination's angles for the player wait for the
-// player's view to live on the server.
+// trigger_teleport (CTriggerTeleport, vampire.dll 0x101c92c0): moves who
+// touches it to its target (an info_teleport_destination), facing as the
+// target does. With a landmark they keep their place from it at the target,
+// and their facing and speed, turned by the angle between the two. The
+// player's crossfade: World::start_crossfade
+// (docs/scripting/triggers.md#a-teleports-crossfade).
 class TriggerTeleport final : public Trigger {
 public:
     using Trigger::Trigger;
@@ -255,11 +257,37 @@ public:
             return;
         }
         const Entity& to = *world.entity(targets.front());
+        const std::string_view name = value("landmark");
+        const auto landmarks = name.empty() ? std::vector<EntityId>{} : world.find(name);
+        const Entity* landmark = landmarks.empty() ? nullptr : world.entity(landmarks.front());
+        const formats::Vec3 there = to.position();
+        const auto place = [&](const formats::Vec3& at) {
+            const formats::Vec3 from = landmark ? landmark->position() : at;
+            return formats::Vec3{there[0] + at[0] - from[0], there[1] + at[1] - from[1], there[2] + at[2] - from[2]};
+        };
         Player* player = world.player();
         if (player && activator == player->id()) {
-            player->teleport(world, to.origin());
+            const formats::Vec3 feet = player->feet();
+            formats::Vec3 speed = player->velocity();
+            const float facing = player->angles()[1];
+            const float turn = to.yaw() - (landmark ? landmark->yaw() : facing);
+            player->teleport(world, place(feet));
+            if (landmark) {
+                const float a = turn / 57.2957795f, c = std::cos(a), s = std::sin(a);
+                speed = {speed[0] * c - speed[1] * s, speed[0] * s + speed[1] * c, speed[2]};
+            }
+            player->set_velocity(speed);
+            // (With a landmark the pitch is kept, OpenBL's: the original
+            // gives the view the body's angles.)
+            if (!landmark) {
+                player->turn_view(to.yaw(), std::remainder(world.world_angles(to.id())[0], 360.0f));
+            } else if (turn != 0.0f) {
+                player->turn_view(facing + turn, std::nullopt);
+            }
+            world.start_crossfade(landmark ? landmark->position() : feet, there, turn,
+                                  static_cast<float>(number("crossfade")));
         } else if (Entity* e = world.entity(activator); e && npc_character_class(e->classname())) {
-            e->place(world, to.origin(), to.yaw());
+            e->place(world, place(e->position()), landmark ? e->yaw() + to.yaw() - landmark->yaw() : to.yaw());
         }
     }
 };

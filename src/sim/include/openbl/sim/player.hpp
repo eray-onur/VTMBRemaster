@@ -174,8 +174,14 @@ public:
 
     // A teleport that turns the view too (point_teleport): the yaw to look
     // along, until the client takes it.
-    void turn_view(float yaw) { view_yaw_ = yaw; }
+    // `pitch`: how far down to look, as the maps' angles have it; none: as
+    // they looked (a trigger_teleport's landmark).
+    void turn_view(float yaw, std::optional<float> pitch = 0.0f) {
+        view_yaw_ = yaw;
+        turned_pitch_ = pitch;
+    }
     std::optional<float> take_view_yaw() { return std::exchange(view_yaw_, std::nullopt); }
+    std::optional<float> turned_pitch() const { return turned_pitch_; } // That turn's.
 
     const formats::Vec3& feet() const { return feet_; }
     const formats::Vec3& velocity() const { return velocity_; }
@@ -653,6 +659,7 @@ private:
     std::optional<Grab> grab_;
     std::optional<Vomit> vomit_;
     void start_vomit(World& world, int blood);
+    std::optional<float> turned_pitch_;
     std::optional<float> view_yaw_;
     float view_pitch_ = 0; // Degrees, down positive.
     std::optional<Character> character_;

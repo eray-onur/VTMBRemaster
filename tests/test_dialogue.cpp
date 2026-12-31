@@ -631,6 +631,40 @@ TEST_CASE("Dialogue integration: an NPC starting a conversation walks up to the 
     }
     CHECK(session.dialogue());
     CHECK(waited == doctest::Approx(game::Session::kApproachStall).epsilon(0.1));
+    session.dialogue()->end();
+    // With no way to a player out of sight (far under the diner, as Prelude
+    // II's nurse is asked with them 2,048 units below her) nothing
+    // begins: she asks again, for where the player is then, and with them
+    // back on her floor she sets off as if just asked.
+    player.teleport(world, {at[0], at[1], at[2] - 2048.0f});
+    world.queue_input("Doris", "StartPlayerDialog", "", 0.0, sim::kNoEntity, sim::kNoEntity);
+    session.advance(0.1);
+    for (int i = 0; i < 5; ++i) {
+        REQUIRE(session.approach());
+        session.approach_blocked();
+        session.advance(0.1);
+        CHECK_FALSE(session.dialogue());
+    }
+    REQUIRE(player.teleport(world, *away));
+    REQUIRE(session.approach());
+    session.approach_blocked(); // (Seen from where she stands, she talks at once: OpenBL's.)
+    CHECK((session.dialogue() || apart(session.approach()->goal, player.feet()) < 0.01f));
+    if (session.dialogue()) {
+        session.dialogue()->end();
+    }
+    // Never back: she talks all the same, kApproachStall on (OpenBL's).
+    player.teleport(world, {at[0], at[1], at[2] - 2048.0f});
+    session.advance(0.1);
+    world.queue_input("Doris", "StartPlayerDialog", "", 0.0, sim::kNoEntity, sim::kNoEntity);
+    session.advance(0.1);
+    waited = 0;
+    while (!session.dialogue() && waited < 10.0) {
+        session.approach_blocked();
+        session.advance(0.1);
+        waited += 0.1;
+    }
+    CHECK(session.dialogue());
+    CHECK(waited == doctest::Approx(game::Session::kApproachStall).epsilon(0.1));
 }
 
 // The Grout mansion's gate: MingStartDialog (OnMapLoad) puts the player by

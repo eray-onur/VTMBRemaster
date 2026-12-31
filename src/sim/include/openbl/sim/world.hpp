@@ -248,6 +248,37 @@ public:
     // The screen fades to black over `seconds` from now and stays so
     // (scripts' ChangeMap, before it changes the map).
     void fade_out(float seconds) { screen_fade(Fade{Fade::Kind::Stay, {0, 0, 0}, 1.0f, seconds, 0.0f}); }
+    // A trigger_teleport's `crossfade`: the place left behind still seen
+    // from where the view stood in it, over the new one, going in `seconds`
+    // (CTriggerTeleport 0x101c958a sends it, client.dll's CViewRender draws
+    // it, 0x10192550; docs/scripting/triggers.md#a-teleports-crossfade).
+    // `from` in the place left is `to` in the new one, turned by `yaw`.
+    struct Crossfade {
+        formats::Vec3 from{}, to{};
+        float yaw = 0;
+        float share = 0; // How much of the old place shows now: 1 to 0, evenly.
+    };
+    void start_crossfade(const formats::Vec3& from, const formats::Vec3& to, float yaw, float seconds) {
+        crossfade_ = Crossfade{from, to, yaw, 1.0f};
+        crossfade_start_ = time();
+        crossfade_seconds_ = seconds;
+        carried_ = crossfade_;
+    }
+    // Such a teleport since last asked, faded or not: what follows the
+    // player from behind goes with them (game::ThirdPersonCamera::carry).
+    std::optional<Crossfade> take_carried() { return std::exchange(carried_, std::nullopt); }
+    std::optional<Crossfade> crossfade() const {
+        if (!crossfade_ || crossfade_seconds_ <= 0.0f) {
+            return std::nullopt;
+        }
+        const float share = 1.0f - static_cast<float>(time() - crossfade_start_) / crossfade_seconds_;
+        if (share <= 0.0f) {
+            return std::nullopt;
+        }
+        Crossfade now = *crossfade_;
+        now.share = share < 1.0f ? share : 1.0f;
+        return now;
+    }
     // The fades under way are dropped (FFADE_PURGE, which the console's
     // fadeout and fadein send before their own).
     void purge_fades() { fades_.clear(); }
@@ -1580,6 +1611,10 @@ private:
         bool head = false; // An NPC as the target: its head, not its middle.
     };
     std::array<CameraRole, 2> camera_; // The position's track, the target's.
+    std::optional<Crossfade> crossfade_; // The last teleport's.
+    std::optional<Crossfade> carried_;   // The same, until take_carried.
+    double crossfade_start_ = 0;
+    float crossfade_seconds_ = 0;
     // The look crossing from the target before to the one now.
     struct CameraCross {
         EntityId from = kNoEntity;

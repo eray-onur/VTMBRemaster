@@ -129,6 +129,23 @@ float camera_approach(float current, float target, float tolerance, float speed,
     return current + step;
 }
 
+void ThirdPersonCamera::carry(const formats::Vec3& from, const formats::Vec3& to, float turn) {
+    const float c = std::cos(turn / kDegrees), s = std::sin(turn / kDegrees);
+    const auto moved = [&](const formats::Vec3& p) {
+        const float x = p[0] - from[0], y = p[1] - from[1];
+        return formats::Vec3{to[0] + x * c - y * s, to[1] + x * s + y * c, to[2] + p[2] - from[2]};
+    };
+    if (damp_) {
+        damp_ = Damp{moved(damp_->eye), moved(damp_->camera)};
+    }
+    if (last_eye_) {
+        last_eye_ = moved(*last_eye_);
+    }
+    if (smoothed_) {
+        smoothed_->arm_yaw = angle_normalize(smoothed_->arm_yaw + turn);
+    }
+}
+
 CameraView ThirdPersonCamera::update(const formats::Vec3& eye, float pitch, float yaw, bool third_person,
                                      float seconds, const CameraTrace& trace) {
     const ThirdPersonSettings& s = settings_;

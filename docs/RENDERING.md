@@ -1465,6 +1465,10 @@ The frenzy's red (`CViewRender::DrawRedVision`, `client.dll` `0x1019f480`) runs 
 
 OpenBL applies the same colours as the screen feedback presents the frame (`ScreenFeedback::present`, `shaders/feedback.hlsl`); the view is drawn through the feedback whenever the red is on. The blur radius is not applied, since the material does not take it.
 
+### A teleport's crossfade
+
+A `trigger_teleport` with a `crossfade` dissolves from the place left to the new one ([triggers.md](scripting/triggers.md#a-teleports-crossfade)). While it runs the map is drawn twice: first the view from the old place, alone in the combined frame, then the new one, combined with it at what is left of the old one's share, before tone mapping. One overlay a frame: it goes over the others. *OpenBL's:* the old place is drawn as a monitor's picture is, without ambient occlusion, light shafts, rain and reflections.
+
 ## Feeding view
 
 While the player feeds, and as the player dies, the world goes grey and dark around a pool of light; the player and the victim keep their colour. `client.dll` draws the view a second time for it (`DrawHelper`, `0x1019a950`) with two shaders of `stdshader_dx8.dll`, `desaturatespotlight` for the world and `colorspotlight` for the pair, and puts it over the ordinary view.

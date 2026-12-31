@@ -262,6 +262,34 @@ TEST_CASE("Third-person camera: its spring, as client.dll's") {
     CHECK(stiff.update(eye, 0, 0, true, 1.0f / 60.0f, open).position[2] == doctest::Approx(eye[2] + rest[2]).epsilon(1e-4));
 }
 
+TEST_CASE("Third-person camera: a teleport carries it along") {
+    // Two runs, one moved two floors up and turned a quarter: the camera
+    // stands by the player in the one as in the other, trailing as it did.
+    game::ThirdPersonCamera stayed, went;
+    stayed.settle(true);
+    went.settle(true);
+    const float dt = 1.0f / 60.0f;
+    formats::Vec3 eye{0, 0, 64};
+    for (int i = 0; i < 60; ++i) {
+        eye[0] += 205.0f * dt;
+        stayed.update(eye, 0, 0, true, dt, open);
+        went.update(eye, 0, 0, true, dt, open);
+    }
+    const formats::Vec3 from{100, 0, 0}, to{500, 300, 2048};
+    went.carry(from, to, 90.0f);
+    for (int i = 0; i < 5; ++i) {
+        eye[0] += 205.0f * dt;
+        const formats::Vec3 a = minus(stayed.update(eye, 0, 0, true, dt, open).position, from);
+        const formats::Vec3 e{to[0] - eye[1], to[1] + eye[0] - from[0], to[2] + eye[2]};
+        const game::CameraView v = went.update(e, 0, 90, true, dt, open);
+        CAPTURE(i);
+        CHECK(v.position[0] == doctest::Approx(to[0] - a[1]).epsilon(1e-4));
+        CHECK(v.position[1] == doctest::Approx(to[1] + a[0]).epsilon(1e-4));
+        CHECK(v.position[2] == doctest::Approx(to[2] + a[2]).epsilon(1e-4));
+        CHECK(v.yaw == doctest::Approx(90).epsilon(1e-3));
+    }
+}
+
 TEST_CASE("Third-person camera: trailing a player who moves, it stays out of the walls") {
     // OpenBL's: the original traces the arm and not the camera on its
     // spring. The trace's box is 9 units each way, so the camera keeps that

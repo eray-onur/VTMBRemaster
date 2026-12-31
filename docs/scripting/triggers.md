@@ -25,10 +25,17 @@ NPCs touch the triggers whose spawnflag 2 lets them, as Source's `PassesTriggerF
 
 - A trigger with a `filtername` asks its filter about the NPC, as it does about the player. Most name an NPC (`prostitut*`, `Ash`, `Kiki`).
 - The NPC is the outputs' activator.
-- `trigger_once`, `trigger_multiple` (its `OnTrigger` again every `wait` seconds while the NPC stays), `trigger_hurt` (`OnHurt`) and `trigger_teleport` (the NPC is put at the target, facing as it does) work for NPCs.
+- `trigger_once`, `trigger_multiple` (its `OnTrigger` again every `wait` seconds while the NPC stays), `trigger_hurt` (`OnHurt`) and `trigger_teleport` ([below](#a-teleports-crossfade)) work for NPCs.
 - A dead, hidden or removed NPC is not there: its touch ends. Shown again, it touches what it stands in.
 - A trigger that is enabled is touched by whoever stands in it already. So the Santa Monica prophet sets off his own `prophet_trigger` as the map starts.
 - On `trigger_changelevel` spawnflag 2 means something else (not touched at all), so NPCs never change the level.
+
+<a id="a-teleports-crossfade"></a>**`trigger_teleport`** (`CTriggerTeleport`, touch `0x101c92c0`) puts whoever touches it at its `target`.
+- Without a `landmark` they stand at the target's origin and face as it faces, the player's view up and down too. Their speed is kept.
+- With one they keep their place from it: as far from the target as they were from the landmark. Their facing and their speed are turned by the angle from the landmark to the target. *OpenBL's:* the player's view keeps its pitch, where the original gives it the body's angles.
+- **`crossfade`** (seconds) shows the player the place left behind over the new one, going evenly to nothing. The server sends the two points, the angle between them, the time and the length (`0x101c958a`: the landmark's place, or the player's own without one, and the target's). While it runs `client.dll` draws the map a second time, from where the view would stand in the old place (`CViewRender::SetupCrossfadeView`, `0x10192550`), and lays it over the frame (`DrawCrossfadeOverlay`, `0x1019f940`). So it moves with the player, and with a conversation's camera.
+- Shipped: `sm_oceanhouse_2`'s burnt room and sun room (6 and 2 s), `hw_warrens_2`'s shaft (2 and 0.5 s). Prelude II's hospital goes between its two times by it (1.5 s).
+- Code: `World::start_crossfade`; drawn by the program ([RENDERING.md](../RENDERING.md#a-teleports-crossfade)). Test: `tests/test_map_classes.cpp`. Until 2026-12-31 OpenBL cut to the target's origin, whatever the landmark, and stopped the player there. A crossfade under way is not kept in saves.
 
 **How.** NPCs only move when the game places them (`Entity::place`), which notes them; as the clock advances, the noted NPCs are checked against the NPC triggers (23 at most in a map), and those already inside are checked again. Code: `World::touch_npcs`.
 
