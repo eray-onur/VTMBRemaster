@@ -21,7 +21,7 @@ namespace {
 
 // What the player's own traces pass: what they carry with the physics hand
 // (Source lets the held object through its holder), or a moving brush that
-// pinned them (World::push_player).
+// pinned them (World::push_characters).
 EntityId carried(const World& world) {
     if (const Player* p = world.player(); p && p->passing_through() != kNoEntity) {
         return p->passing_through();

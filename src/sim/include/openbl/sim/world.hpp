@@ -1789,10 +1789,15 @@ private:
     // Those phys_convert made physical, and whether as debris.
     std::map<EntityId, bool> converted_;
     // Pushers (docs/scripting/movement.md#moving-brushes): each solid brush
-    // entity's motion when last looked at; push_player moves the player
+    // entity's motion when last looked at; push_characters moves the player
     // with those that moved into them or carry them.
     std::map<EntityId, Transform> brush_poses_;
-    void push_player(double seconds);
+    void push_characters(double seconds);
+    // The NPCs' part of it for one brush that moved; adds those it could
+    // not push clear to `pinned` and those it leaves inside to `inside`.
+    void push_npcs(EntityId brush, std::size_t model, const Transform& before, const Transform& now,
+                   std::vector<EntityId>& carried, std::vector<std::pair<EntityId, EntityId>>& pinned,
+                   std::vector<std::pair<EntityId, EntityId>>& crushed);
     std::priority_queue<Event, std::vector<Event>, Later> events_;
     std::uint64_t next_order_ = 0;
     double time_ = 0.0;

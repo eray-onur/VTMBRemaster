@@ -145,25 +145,50 @@ public:
         return locked_;
     }
 
-    // Moving into the player and unable to push them clear. As a blocking
+    // Moving into someone and unable to push them clear. As a blocking
     // begins (CBaseDoor::StartBlocked, vampire.dll 0x100f1340):
     // OnBlockedClosing while it closes (m_toggle_state 3), else
     // OnBlockedOpening, the blocker the activator. Each time
     // (CBaseDoor::Blocked, 0x100f14b0): one with a wait (m_flWait >= 0)
     // that is not opening (state 2) goes back open (its virtual +0x3cc, read
-    // as that; a flag at +0x654, 1 from its constructor, also asks for it).
-    // Not done: Blocked's damage to the blocker ("dmg"), and the doors that
-    // share its name going back with it.
+    // as that; a flag at +0x654, 1 from its constructor, also asks for it);
+    // a swinging one goes by its own rule (turns_back). Then each other door
+    // of its class and name with a wait goes the way it now goes (0x100f12a0
+    // on): the two halves of a lift's. An opening one blocked is let be by
+    // NPCs for a while (0x1027de00, 0x1027dfb0).
     void blocked(World& world, EntityId other) override {
         const bool closing = target_ == 0.0 && position_ > 0.0;
         if (world.time() - blocked_at_ > 2.5 * kMoveStep) {
             fire_output(world, closing ? "OnBlockedClosing" : "OnBlockedOpening", other);
         }
         blocked_at_ = world.time();
-        if (closing && wait_ >= 0) {
-            move(world, 1.0, activator_);
+        if (target_ == position_) {
+            return;
+        }
+        if (!closing && other == activator_) {
+            // Who opened it does not hold it up (OpenBL's: the original's
+            // NPC steps back and tries it again, 0x1027dfb0, schedule 0x34;
+            // the walkers here have no such step).
+            return;
+        }
+        if (!closing) {
+            npcs_wait_until_ = world.time() + kNpcsWait;
+        }
+        if (turns_back(world, other, closing)) {
+            move(world, closing ? 1.0 : 0.0, activator_);
+        }
+        if (wait_ < 0 || targetname().empty()) {
+            return;
+        }
+        for (const EntityId id : world.find_by_name(targetname())) {
+            Entity* e = world.entity(id);
+            Door* d = e && e != this && !e->removed() && e->classname() == classname() ? dynamic_cast<Door*>(e) : nullptr;
+            if (d && d->wait_ >= 0) {
+                d->move(world, target_, activator_);
+            }
         }
     }
+    float crush_damage() const override { return number("dmg", 0.0f); }
 
     // Where the save has it, and which way it was going (m_toggle_state:
     // Source's 0 open, 1 closed, 2 opening, 3 closing). How far open comes
@@ -246,7 +271,7 @@ public:
     }
 
     bool open_for(World& world, EntityId activator) override {
-        if (!(spawnflags() & kUseOpens) || locked_for(world, activator)) {
+        if (!(spawnflags() & kUseOpens) || locked_for(world, activator) || world.time() < npcs_wait_until_) {
             return false;
         }
         // Not for an NPC told AllowOpenDoors 0 (0x1027f550).
@@ -302,6 +327,13 @@ protected:
         return apart(knobs[1]) <= apart(knobs[0]) ? knobs[1] : knobs[0]; // A tie: the second.
     }
 
+    // Blocked by `other`: whether it turns back.
+    virtual bool turns_back(World&, EntityId /*other*/, bool closing) const { return closing && wait_ >= 0; }
+
+    // How long NPCs let a door be whose opening was blocked. (The original:
+    // 5 s for one it was blocked by, and 20 for the one who opened it, or 5;
+    // *OpenBL's*: 5 for all.)
+    static constexpr double kNpcsWait = 5.0;
     static constexpr int kStartsOpen = 1;
     static constexpr int kOneWay = 16;
     static constexpr int kUseOpens = 256;
@@ -415,6 +447,7 @@ protected:
     double target_ = 0.0;
     EntityId activator_ = kNoEntity;
     double blocked_at_ = -1e9; // When it was last blocked.
+    double npcs_wait_until_ = -1e9; // NPCs let it be until then (its opening was blocked).
 };
 
 // func_door: slides along its "angles" direction by its size along that
@@ -480,8 +513,9 @@ public:
     }
 
     std::optional<Doorway> doorway() const override { return std::nullopt; } // In no frame.
-    // Not a door's: CFuncMoveLinear's own Blocked is not read, so nothing.
+    // CFuncMoveLinear's own Blocked (0x101174a0): "blockdamage", no more.
     void blocked(World&, EntityId) override {}
+    float crush_damage() const override { return number("blockdamage", 0.0f); }
 
     bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
                EntityId caller) override {
@@ -629,9 +663,37 @@ public:
         // Where the centre goes when the angle grows: axis x arm.
         const formats::Vec3 swing{axis_[1] * arm[2] - axis_[2] * arm[1], axis_[2] * arm[0] - axis_[0] * arm[2],
                                   axis_[0] * arm[1] - axis_[1] * arm[0]};
-        const formats::Vec3 p = world.player() && activator == world.player()->id() ? world.player()->feet() : who->origin();
+        const formats::Vec3 p = world.player() && activator == world.player()->id() ? world.player()->feet() : who->position();
         const float toward = swing[0] * (p[0] - centre[0]) + swing[1] * (p[1] - centre[1]);
         (swapped_ ? swing_ : degrees_) = (toward > 0 ? -1.0f : 1.0f) * std::abs(degrees_);
+    }
+
+    // A swinging door's own rule (CRotDoor::Blocked, 0x100f3900): opening or
+    // closing, with a wait or without, it turns back if who blocks it is
+    // ahead of it, nearer than it is, by the angle about its axis, to where
+    // it is going. One behind it does not turn it. (The original then holds
+    // it still, and turns it at the fifteenth try; here it goes on through
+    // them, as through the player: World::push_characters.)
+    bool turns_back(World& world, EntityId other, bool closing) const override {
+        const Entity* who = world.entity(other);
+        const std::string_view model = value("model");
+        if (!who || model.size() < 2 || model[0] != '*') {
+            return false;
+        }
+        const auto index = static_cast<std::size_t>(std::strtoul(std::string(model.substr(1)).c_str(), nullptr, 10));
+        if (index >= world.bsp().models.size()) {
+            return false;
+        }
+        const auto& m = world.bsp().models[index];
+        const formats::Vec3 o = origin();
+        formats::Vec3 centre{o[0] + (m.mins[0] + m.maxs[0]) * 0.5f, o[1] + (m.mins[1] + m.maxs[1]) * 0.5f,
+                             o[2] + (m.mins[2] + m.maxs[2]) * 0.5f};
+        if (rest()) {
+            centre = rest()->apply(centre);
+        }
+        const formats::Vec3 p = world.player() && other == world.player()->id() ? world.player()->feet() : who->position();
+        const formats::Vec3 goal = motion_at(closing ? 0.0 : 1.0).apply(centre);
+        return angle_between(p, goal) < angle_between(motion_at(position_).apply(centre), goal);
     }
 
     // Which way it swings, as the last opening chose (before the door's own
@@ -666,6 +728,17 @@ protected:
         swing_ = -degrees_;
         pivot_ = origin();
         return std::abs(degrees_);
+    }
+    // The angle about its axis between two points, in radians.
+    float angle_between(const formats::Vec3& a, const formats::Vec3& b) const {
+        const auto arm = [&](const formats::Vec3& p) {
+            formats::Vec3 d{p[0] - pivot_[0], p[1] - pivot_[1], p[2] - pivot_[2]};
+            const float along = d[0] * axis_[0] + d[1] * axis_[1] + d[2] * axis_[2];
+            return formats::Vec3{d[0] - axis_[0] * along, d[1] - axis_[1] * along, d[2] - axis_[2] * along};
+        };
+        const formats::Vec3 u = arm(a), v = arm(b);
+        const float size = std::sqrt((u[0] * u[0] + u[1] * u[1] + u[2] * u[2]) * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]));
+        return size < 1e-3f ? 0.0f : std::acos(std::clamp((u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / size, -1.0f, 1.0f));
     }
     // Whether one that starts open stands as its brushes were built, turned
     // by the map and swung back: shut in its frame, for all it is "open"
@@ -768,6 +841,9 @@ public:
         set_next_think(speed_ != 0 ? std::optional<double>(world.time() + kMoveStep) : std::nullopt);
         return true;
     }
+
+    // CFuncRotating::Blocked (0x100c0cd0): "dmg".
+    float crush_damage() const override { return number("dmg", 0.0f); }
 
 private:
     formats::Vec3 axis_;

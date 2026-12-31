@@ -292,7 +292,10 @@ void World::start(bool new_game) {
             cls == "func_precipitation" || (cls == "func_lod" && e->number("Solid", 0.0f) != 0.0f) ||
             cls == "func_ladder" || cls == "func_monitor" || cls == "func_occluder" ||
             (cls == "func_brush" && e->value("Solidity") == "1") ||
-            (cls == "func_rotating" && (e->spawnflags() & 64))) {
+            (cls == "func_rotating" && (e->spawnflags() & 64)) ||
+            // (CFuncKeyframedMover::Spawn, 0x10223d73: spawnflag 1 is
+            // FSOLID_NOT_SOLID: the Giovanni truck, the sewer train.)
+            (cls == "func_keyframed_mover" && (e->spawnflags() & 1))) {
             continue;
         }
         const auto index = static_cast<std::size_t>(std::strtoul(std::string(model.substr(1)).c_str(), nullptr, 10));
@@ -850,7 +853,7 @@ void World::advance(double seconds) {
             e->input(*this, "ConstraintBroken", "", kNoEntity, kNoEntity);
         }
     }
-    push_player(seconds);
+    push_characters(seconds);
     follow_controller();
     if (camera_restore_ && time_ >= camera_restore_->start + camera_restore_->seconds) {
         camera_ = {}; // The camera is the player's again.
@@ -2930,7 +2933,99 @@ void World::touch_volumes(bool fire) {
 }
 
 
-void World::push_player(double seconds) {
+namespace {
+
+// What stops an NPC a brush pushes: what stops its steps (npc_walk.cpp's),
+// and whoever stands there.
+constexpr std::int32_t kNpcPushMask = contents::Solid | contents::Window | contents::Grate | contents::Moveable |
+                                      contents::MonsterClip | contents::Monster;
+
+} // namespace
+
+void World::push_npcs(EntityId brush, std::size_t model, const Transform& before, const Transform& now,
+                      std::vector<EntityId>& carried, std::vector<std::pair<EntityId, EntityId>>& pinned,
+                      std::vector<std::pair<EntityId, EntityId>>& crushed) {
+    const Entity& e = *entities_[brush];
+    const Transform origin = Transform::translate(e.origin());
+    const auto& m = bsp_.models[model];
+    const formats::Vec3 centre = now.after(origin).apply(
+        {(m.mins[0] + m.maxs[0]) * 0.5f, (m.mins[1] + m.maxs[1]) * 0.5f, (m.mins[2] + m.maxs[2]) * 0.5f});
+    float reach = 0;
+    for (int k = 0; k < 3; ++k) {
+        reach += (m.maxs[k] - m.mins[k]) * (m.maxs[k] - m.mins[k]) * 0.25f;
+    }
+    reach = std::sqrt(reach) + 8.0f;
+    const Transform delta = now.after(inverse(before));
+    for (const EntityId id : npc_solids()) {
+        Entity& npc = *entities_[id];
+        if (npc.removed() || npc.hidden() || npc.parent() != kNoEntity) {
+            continue; // (One parented to something is carried by it.)
+        }
+        const formats::Vec3 at = npc.position();
+        const NpcHull hull = npc_hull(npc);
+        float near = 0;
+        for (int k = 0; k < 3; ++k) {
+            const float d = std::max({centre[k] - (at[k] + hull.maxs[k]), at[k] + hull.mins[k] - centre[k], 0.0f});
+            near += d * d;
+        }
+        if (near > reach * reach) {
+            continue;
+        }
+        const Character* c = character(id);
+        if (c && (dead(*c) || c->paired)) {
+            continue; // (One in a paired act stands where the act has them.)
+        }
+        const auto swept = [&](const Transform& motion, const formats::Vec3& a, const formats::Vec3& b) {
+            return collision_->trace_moved(model, motion.after(origin), a, b, hull.mins, hull.maxs,
+                                           kNpcPushMask & ~contents::Monster);
+        };
+        const auto inside = [&](const Transform& motion, const formats::Vec3& p) { return swept(motion, p, p).start_solid; };
+        const bool was_inside = inside(before, at);
+        if (was_inside) {
+            if (e.crush_damage() != 0.0f && inside(now, at)) {
+                crushed.emplace_back(brush, id);
+            }
+            continue;
+        }
+        // Standing on it (it was under them before it moved), unless
+        // another part of the same lift has carried them this step.
+        bool riding = false;
+        if (std::find(carried.begin(), carried.end(), id) == carried.end()) {
+            const Trace under = swept(before, {at[0], at[1], at[2] + 1.0f}, {at[0], at[1], at[2] - 2.0f});
+            riding = !under.start_solid && under.fraction < 1.0f && under.normal[2] > 0.7f;
+        }
+        if (!riding && !inside(now, at)) {
+            continue;
+        }
+        const formats::Vec3 to = delta.apply(at);
+        // Swept there past the brush and its family, never into the world;
+        // held by the floor or a step (OpenBL's: the original's push is the
+        // one sweep), over it, 18 units up at most.
+        Trace t = trace(at, to, hull.mins, hull.maxs, kNpcPushMask, id, brush);
+        formats::Vec3 end = t.start_solid ? at : t.end;
+        if (t.start_solid || t.fraction < 1.0f) {
+            constexpr float kStep = 18.0f;
+            const formats::Vec3 up{at[0], at[1], at[2] + kStep}, over{to[0], to[1], std::max(at[2], to[2]) + kStep};
+            if (const Trace a = trace(up, over, hull.mins, hull.maxs, kNpcPushMask, id, brush);
+                !a.start_solid && a.fraction >= 1.0f) {
+                const Trace down = trace(over, to, hull.mins, hull.maxs, kNpcPushMask, id, brush);
+                end = down.end;
+            }
+        }
+        if (end != at) {
+            const float turn = riding ? std::atan2(delta.rotation[3], delta.rotation[0]) * 57.29577951308232f : 0.0f;
+            npc.place(*this, end, npc.yaw() + turn);
+        }
+        if (riding) {
+            carried.push_back(id);
+        }
+        if (inside(now, end)) {
+            pinned.emplace_back(brush, id);
+        }
+    }
+}
+
+void World::push_characters(double seconds) {
     // Source's pushers (SV_Push, SV_PushRotate; CPhysicsPushedEntities): a
     // solid brush entity that moved carries the player standing on it, and
     // shoves the player it moved into, by its own motion over the step, so
@@ -2950,7 +3045,10 @@ void World::push_player(double seconds) {
         }
         return true;
     };
-    std::vector<EntityId> blocked;
+    // Whom each could not push clear, and whom it moves on into: told once
+    // all have moved.
+    std::vector<std::pair<EntityId, EntityId>> pinned, crushed;
+    std::vector<EntityId> carried;
     for (const auto& [id, model] : solid_brushes_) {
         const Entity& e = *entities_[id];
         const Transform now = render_transform(id).value_or(Transform{});
@@ -2964,6 +3062,7 @@ void World::push_player(double seconds) {
             // It pushes the props it moves into too (a door swung into a
             // stack of cars).
             physics_.push_by_brush(*this, id, model, before, now, seconds);
+            push_npcs(id, model, before, now, carried, pinned, crushed);
         }
         if (!player_ || player_->dead() || e.removed() || e.hidden() || same(before, now)) {
             continue;
@@ -2977,6 +3076,9 @@ void World::push_player(double seconds) {
         };
         const bool riding = player_->ground_entity() == id;
         if (!riding && (!inside(now) || inside(before))) {
+            if (e.crush_damage() != 0.0f && player_->passing_through() == id && inside(now)) {
+                crushed.emplace_back(id, player_->id());
+            }
             continue;
         }
         // Swept there, past the brush itself: never into the world.
@@ -2991,13 +3093,29 @@ void World::push_player(double seconds) {
         // Source pusher would stall).
         if (inside(now)) {
             player_->pass_through(id);
-            blocked.push_back(id);
+            pinned.emplace_back(id, player_->id());
         }
     }
-    // Blocked by the player it pins (Source's pusher calls the pusher's
-    // Blocked as a push fails): a door fires OnBlockedClosing and goes back.
-    for (const EntityId id : blocked) {
-        entities_[id]->blocked(*this, player_->id());
+    // Blocked by whom it pins (Source's pusher calls the pusher's Blocked as
+    // a push fails): it hurts them, and a door fires OnBlockedClosing and
+    // goes back.
+    const auto crush = [this](EntityId brush, EntityId who) {
+        const float points = entities_[brush]->crush_damage();
+        if (points == 0.0f) {
+            return;
+        }
+        if (player_ && who == player_->id()) {
+            player_->hurt(*this, points, damage_bits::Crush, brush);
+        } else {
+            hurt_npc(who, points, damage_bits::Crush, brush);
+        }
+    };
+    for (const auto& [brush, who] : crushed) {
+        crush(brush, who);
+    }
+    for (const auto& [brush, who] : pinned) {
+        crush(brush, who);
+        entities_[brush]->blocked(*this, who);
     }
 }
 

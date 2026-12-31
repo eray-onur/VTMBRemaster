@@ -86,15 +86,32 @@ A `trigger_push` gives the player a base velocity for its next move ([triggers.m
 
 ## Moving brushes
 
-Doors, lifts, trains and fans are solid brush entities that move (their own motion, or a parent's carrying them: the blades of `hw_warrens_4`'s fan are three `func_brush`es parented to the `func_rotating` hub). As Source's pushers do (`SV_Push`, `SV_PushRotate`), each one that moved over a step moves the player by its own motion over that step if the player stands on it, or if it moved into the player (clear of it before, inside it now): the player keeps its place against it, so a lift carries them and a blade sweeps them along its face. Code: `World::push_player`, after each step's thinks; `Player::ground_entity`. A player already inside it before it moved is left alone, so nothing carries a stuck player round.
+Doors, lifts, trains and fans are solid brush entities that move (their own motion, or a parent's carrying them: the blades of `hw_warrens_4`'s fan are three `func_brush`es parented to the `func_rotating` hub). As Source's pushers do (`SV_Push`, `SV_PushRotate`), each one that moved over a step moves the player by its own motion over that step if the player stands on it, or if it moved into the player (clear of it before, inside it now): the player keeps its place against it, so a lift carries them and a blade sweeps them along its face. Code: `World::push_characters`, after each step's thinks; `Player::ground_entity`. A player already inside it before it moved is left alone, so nothing carries a stuck player round.
 
 The push is swept, past the brush and everything parented with it (`World::family`), and stops at anything else solid: nothing pushes the player into the world.
 
 **Pinned** (the push held back, the player still inside the brush): *OpenBL's*, the player slips through. Their own moves pass that brush and its family until they are clear of it (`Player::pass_through`). So a player who drops onto the fan in `hw_warrens_4` lands on a blade, is carried round into the clip bar across the shaft, slips through and falls to the bottom, as footage of the original shows. A Source pusher held back stalls instead (a door going back, a fan stopping); what lets the original's player through there was not read.
 
-Tested (`tests/test_sim.cpp`, "Pushers"): dropped onto that fan, the player is carried round, slips through and lands at the bottom of the shaft. Not built: NPCs and props pushed by moving brushes; a door's `dmg` to what blocks it; the doors that share a blocked door's name going back with it.
+Tested (`tests/test_sim.cpp`, "Pushers"): dropped onto that fan, the player is carried round, slips through and lands at the bottom of the shaft.
 
-**Blocked.** A pinned player blocks the brush that pins them: the brush's `Entity::blocked` runs on each step while it lasts, as Source's pusher calls `Blocked`. A door (`func_door`, `func_door_rotating`; not `func_movelinear`, whose own `Blocked` is not read), as a blocking begins, fires `OnBlockedClosing` while it closes and `OnBlockedOpening` otherwise, the player the activator (`CBaseDoor::StartBlocked`, `vampire.dll` `0x100f1340`, by `m_toggle_state`). Then, each step, a door with a `wait` of 0 or more that is closing goes back open (`CBaseDoor::Blocked`, `0x100f14b0`: not while opening, and only with a flag at `+0x654` that its constructor sets). The tutorial's warehouse lift relies on it: its doorway's halves close toward each other, and each one's `OnBlockedClosing` opens all four. OpenBL had no blocking until 2026-12-07, so the doors closed through the player (`Door::blocked` in `src/sim/movers.cpp`, `World::push_player`; test in `tests/test_feeding.cpp`).
+**NPCs** (since 2026-12-31). Source's push takes every solid entity the brush meets or that stands on it, characters alike. So a lift carries the NPCs on its floor (turned with it, if it turns), and a door moves the ones in its way aside, by its own motion over the step, swept with their own hull past the brush and its family. The world, a prop, another NPC or the player stops the push. *OpenBL's:* a push held by the floor or a low step is tried again 18 units up. Left alone are the dead, the hidden, those parented to something, those in a paired act (a feed, a stealth kill), rats, and one who was inside the brush before it moved. Code: `World::push_npcs`. Loose props are pushed too ([physics.md](physics.md)). Until then doors and lifts passed through NPCs.
+
+**Not solid.** A `func_keyframed_mover` with spawnflag 1 stops nobody and pushes nobody (`CFuncKeyframedMover::Spawn`, `0x10223d73`: `FSOLID_NOT_SOLID`): the truck of `sp_giovanni_1`, the train of `hw_ash_sewer_1` (its two `func_brush`es are solid) and two of the taxi ride's buildings.
+
+**Blocked.** Someone the brush cannot push clear blocks it: its `Entity::blocked` runs as they are pinned, as Source's pusher calls `Blocked`.
+
+- **A door** (`func_door`, `func_door_rotating`), as a blocking begins, fires `OnBlockedClosing` while it closes and `OnBlockedOpening` otherwise, the one in its way the activator (`CBaseDoor::StartBlocked`, `vampire.dll` `0x100f1340`, by `m_toggle_state`).
+- **A sliding door** with a `wait` of 0 or more that is closing goes back open (`CBaseDoor::Blocked`, `0x100f14b0`: not while opening, and only with a flag at `+0x654` that its constructor sets).
+- **A swinging door** goes by a rule of its own (`CRotDoor::Blocked`, `0x100f3900`): opening or closing, whatever its `wait`, it turns back if who blocks it is ahead of it, that is nearer than it is, by the angle about its hinge, to where it is going. One behind it does not turn it. (Stuck at one angle for fifteen tries, the original's turns back anyway. OpenBL's passes through whom it cannot turn from, so it is never stuck.)
+- **Doors of one name**: the others of its class and `targetname` with a `wait` of 0 or more go the way the blocked one now goes (`0x100f12a0` on), so both halves of a lift's doors open again. 24 names are shared so in the shipped maps.
+- **Damage** (`Entity::crush_damage`): a door's and a `func_rotating`'s `dmg`, a `func_movelinear`'s `blockdamage` (`0x100c0cd0`, `0x101174a0`), as crushing damage each step it moves on into them. In the shipped maps: 10 for `sm_junkyard_1`'s `car_stack_tipper`, 3 for the blades of `ch_fulab_1`, 1 for the observatory's telescope doors.
+- **NPCs let a door be** whose opening was blocked: the original's for 5 or 20 seconds (`0x1027de00`, `0x1027dfb0`), *OpenBL's* for 5. *OpenBL's* too: the one who opened it does not turn it back, but is passed through; the original's NPC steps back and tries again.
+
+The tutorial's warehouse lift relies on it: its doorway's halves close toward each other, and each one's `OnBlockedClosing` opens all four. OpenBL had no blocking until 2026-12-07 (`Door::blocked` in `src/sim/movers.cpp`, `World::push_characters`; tests in `tests/test_feeding.cpp` and `tests/test_sim.cpp`).
+
+On all 101 maps, every door opened and shut with the NPCs where the maps put them, some ten doors meet an NPC at all.
+
+Not built: NPCs kicking doors in.
 
 ## Water
 

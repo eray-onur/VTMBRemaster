@@ -39,7 +39,9 @@ The claws go as the frenzy ends, while the embrace has only begun, and with them
 
 **With no prey left** the shadow stands alert (`SCHED_TROIKA_ALERT_WAIT`: `TASK_RUN_DISPOSITION 5`, interrupted by `COND_INVESTIGATE_SOUND` among others) and turns to a noise (`ALERT_TURN_TO_SOUND`). OpenBL turns the player to face any noise not the player's own that reaches their ears: within its volume, an occludable one not stopped by the world (`frenzy: turns to a noise`). *OpenBL's:* the shadow's `investigate_mode` is not read, so every such noise counts, and the walks of the higher alert levels are not built. Not playtested.
 
-*Not built yet:* the frenzying player hated by every character, its camera mode (7, not traced).
+**Who hates whom.** Nobody comes to hate a player for frenzying, and nothing a frenzy does to feelings outlasts it. The player's class stays `CLASS_PLAYER` (`Classify`, `0x1016a9e0`); `CLASS_PLAYER_FRENZY` is only the shadow's (`0x10375d70`), and no class is given a relationship to it (all fifteen callers of `AddClassRelationship`, `0x10332aa0`). It goes the other way: a frenzying character whose template asks for it hates everyone (`CBaseCombatCharacter::IRelationType`, `0x10333340`, asked anew each time). A follower hates whom its boss hates and still likes the boss (`0x10299da0`), so in the original a frenzying player's followers may go for whoever is near until it passes. *Not built:* OpenBL's followers do not join in. Until 2026-12-31 this page had it that every character hates the frenzying player, and listed it as missing.
+
+*Not built yet:* its camera mode (7, not traced).
 
 ## The original's slips
 

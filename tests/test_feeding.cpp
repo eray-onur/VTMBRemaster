@@ -1283,6 +1283,47 @@ TEST_CASE("Tutorial integration: the lift's doors, closing on the player between
     CHECK(least > 1.0f);
     CHECK(open_by(a) > least);
     CHECK(open_by(b) > 1.0f);
+
+    // One with "dmg" hurts whom it pins, here the player (this door has 0),
+    // and an NPC in the doorway stops them too.
+    const auto health = [&](sim::EntityId id) {
+        const sim::Character* c = id == player.id() ? player.character() : w.character(id);
+        REQUIRE(c);
+        return c->current("Health");
+    };
+    const auto shut_on = [&](sim::EntityId who) {
+        for (int i = 0; i < 40; ++i) {
+            w.advance(0.1);
+        }
+        const auto before = health(who);
+        w.fire_input(a, "Close", "", sim::kNoEntity, sim::kNoEntity);
+        w.fire_input(b, "Close", "", sim::kNoEntity, sim::kNoEntity);
+        least = fully;
+        for (int i = 0; i < 40; ++i) {
+            w.advance(0.05);
+            least = std::min(least, open_by(a));
+        }
+        CHECK(least > 1.0f);
+        CHECK(least < fully - 1.0f);
+        CHECK(open_by(a) > least);
+        return health(who) - before;
+    };
+    CHECK(shut_on(player.id()) == 0);
+    w.entity(a)->set_value("dmg", "10");
+    CHECK(shut_on(player.id()) > 0);
+    sim::EntityId other = sim::kNoEntity;
+    for (const sim::EntityId n : w.npc_solids()) {
+        const sim::Character* c = w.character(n);
+        if (c && !sim::dead(*c) && !w.entity(n)->hidden() && w.entity(n)->parent() == sim::kNoEntity &&
+            w.entity(n)->number("invincible") == 0) { // (Not Jack.)
+            other = n;
+            break;
+        }
+    }
+    REQUIRE(other != sim::kNoEntity);
+    REQUIRE(player.teleport(w, {down.end[0], down.end[1] - 80.0f, down.end[2]}));
+    w.entity(other)->place(w, down.end, 0.0f);
+    CHECK(shut_on(other) > 0);
 }
 
 // The unarmed lesson's shovelhead (thug_maker's thug_1, additionalequipment

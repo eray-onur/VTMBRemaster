@@ -109,6 +109,7 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 | A place somebody stands on | May be chosen all the same | Not chosen while there is another | [interesting_places.md](scripting/interesting_places.md#where-openbl-differs) |
 | Frightened with the way blocked | Not traced | Cowers where they are after a second and a half | [reactions.md](scripting/reactions.md#what-they-do) |
 | Coming up to the player to talk | Not traced for one who is held up | After 3 s with no way on, the talk begins from where they stand | [dialogue.md](formats/dialogue.md) |
+| A door blocked by the one who opened it | They step back, let it be for 5 to 20 s and try again | It opens through them | [movement.md](scripting/movement.md#moving-brushes) |
 | Light things in the way | Not traced | People push them aside as they walk | [physics.md](scripting/physics.md#characters) |
 
 ## Maps and saves

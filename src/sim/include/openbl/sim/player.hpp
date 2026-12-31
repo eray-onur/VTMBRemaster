@@ -257,10 +257,10 @@ public:
     // The brush entity it stands on (a lift, a fan's blade); kNoEntity for
     // the world or none.
     EntityId ground_entity() const { return ground_entity_; }
-    // A moving brush that pinned the player (World::push_player): their
+    // A moving brush that pinned the player (World::push_characters): their
     // moves pass through it until they are clear of it.
     void pass_through(EntityId brush) { pass_through_ = brush; }
-    // Moved by a pusher (World::push_player): to `feet`, keeping its speed.
+    // Moved by a pusher (World::push_characters): to `feet`, keeping its speed.
     void shove(World& world, const formats::Vec3& feet);
     EntityId passing_through() const { return pass_through_; }
     // The loose props that ended up inside the player, as this move began:

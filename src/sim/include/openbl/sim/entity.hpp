@@ -192,10 +192,12 @@ public:
                        EntityId caller);
     // Called when the world's clock reaches next_think().
     virtual void think(World& world);
-    // A solid brush entity moved into `other` and could not push it clear
-    // (Source's Blocked: World::push_player, the player pinned), each step
-    // while that lasts.
+    // A solid brush entity moved into `other` (the player or an NPC) and
+    // could not push it clear (Source's Blocked: World::push_characters).
     virtual void blocked(World&, EntityId /*other*/) {}
+    // What it does to one it cannot push clear, each step it moves on into
+    // them: its "dmg" or "blockdamage" as crushing damage, 0 none.
+    virtual float crush_damage() const { return 0.0f; }
     // The player pressed use on it; false if this class cannot be used.
     virtual bool use(World& world, EntityId activator);
     // What `activator` aiming at it uses: itself, or what stands in for it

@@ -3546,6 +3546,106 @@ TEST_CASE("Pushers: hw_warrens_4's fan carries the player, and they slip through
     CHECK(player.passing_through() == kNoEntity);
 }
 
+// (vampire.dll: CBaseDoor::Blocked 0x100f14b0, CRotDoor::Blocked 0x100f3900.)
+TEST_CASE("Pushers integration: sm_asylum_1's lift carries an NPC, and its doors and a swinging one turn back at one") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_asylum_1.bsp"));
+    World world(bsp);
+    world.load_prop_collision(fs);
+    world.set_files(&fs);
+    world.start();
+    world.advance(0.1);
+    const auto run = [&](double seconds) {
+        for (int i = 0; i < static_cast<int>(seconds * 60); ++i) {
+            world.advance(1.0 / 60.0);
+        }
+    };
+    EntityId id = kNoEntity;
+    for (const EntityId n : world.npc_solids()) {
+        if (!world.entity(n)->hidden() && world.entity(n)->parent() == kNoEntity) {
+            id = n;
+            break;
+        }
+    }
+    REQUIRE(id != kNoEntity);
+    Entity& npc = *world.entity(id);
+    const formats::Vec3 away{-1181, 601, 300};
+    // The lower doorway's halves, two pairs: how far each has slid.
+    const std::vector<EntityId> halves = world.find_by_name("elev");
+    REQUIRE(halves.size() == 4);
+    const auto slid = [&](EntityId d) {
+        const auto t = world.render_transform(d);
+        return t ? std::abs(t->translation[0]) : 0.0f;
+    };
+    for (const EntityId d : halves) {
+        world.fire_input(d, "Open", "", kNoEntity, kNoEntity);
+    }
+    run(2);
+    REQUIRE(slid(halves[0]) == doctest::Approx(23.0f));
+    npc.place(world, {-1184, 537, -198}, 0);
+    float least = 23.0f;
+    for (int i = 0; i < 60 * 6; ++i) {
+        world.advance(1.0 / 60.0);
+        least = std::min(least, slid(halves[0]));
+    }
+    CHECK(least > 10.0f); // Closing after their wait, they stop at the NPC, 26 units across...
+    CHECK(least < 16.0f);
+    for (const EntityId d : halves) {
+        CHECK(slid(d) > least + 1.0f); // ...and all four, one name, go back.
+    }
+    // (A door's "dmg", a func_movelinear's "blockdamage".)
+    CHECK(world.entity(halves[0])->crush_damage() == 0.0f);
+    world.entity(halves[0])->set_value("dmg", "10");
+    CHECK(world.entity(halves[0])->crush_damage() == 10.0f);
+
+    // Out of the way, the doors shut and unlock the lift, which carries the
+    // NPC on its floor up its 48.5 + 215 units.
+    npc.place(world, {-1181, 601, -281.969f}, 30.0f);
+    run(8);
+    CHECK(slid(halves[0]) == 0.0f);
+    world.queue_input("elevator", "GotoFloor", "2", 0, kNoEntity, kNoEntity);
+    run(8);
+    const auto car = world.render_transform(world.find_by_name("elevator").front());
+    REQUIRE(car);
+    CHECK(car->translation[2] == doctest::Approx(263.5f));
+    CHECK(npc.position()[2] == doctest::Approx(-281.969f + 263.5f).epsilon(0.01));
+    CHECK(npc.position()[0] == doctest::Approx(-1181.0f));
+    CHECK(npc.yaw() == doctest::Approx(30.0f));
+
+    // The bathroom's door swings into the corridor, 50 units wide: an NPC
+    // there with the wall beside them turns it back shut; with nobody there
+    // it opens.
+    const EntityId bath = world.find_by_name("bathroom_door").front();
+    const auto swung = [&] {
+        const auto t = world.render_transform(bath);
+        return t ? std::abs(std::atan2(t->rotation[3], t->rotation[0])) * 57.29578f : 0.0f;
+    };
+    const auto most = [&](EntityId by) {
+        float m = 0;
+        world.fire_input(bath, "Open", "", by, kNoEntity);
+        for (int i = 0; i < 90; ++i) {
+            world.advance(1.0 / 60.0);
+            m = std::max(m, swung());
+        }
+        return m;
+    };
+    npc.place(world, {-1010, 360, -14.96f}, 0);
+    CHECK(most(kNoEntity) < 45.0f);
+    CHECK(swung() == 0.0f);
+    CHECK_FALSE(world.entity(bath)->open_for(world, id)); // NPCs let it be for a while.
+    npc.place(world, away, 0);
+    CHECK(most(kNoEntity) == doctest::Approx(90.0f));
+    run(8);
+    CHECK(swung() == 0.0f);
+    // Who opens it does not turn it back (OpenBL's).
+    npc.place(world, {-1010, 360, -14.96f}, 0);
+    CHECK(most(id) == doctest::Approx(90.0f));
+}
+
 TEST_CASE("Pushes: sm_junkyard_1's trigger_push drives a falling player down; disabled it does not; SetTargetSpeed eases its speed") {
     const auto dir = test::game_dir();
     if (!dir) {
