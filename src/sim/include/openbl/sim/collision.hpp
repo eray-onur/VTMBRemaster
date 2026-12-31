@@ -93,8 +93,8 @@ public:
     Trace trace(std::size_t model, const formats::Vec3& start, const formats::Vec3& end, const formats::Vec3& mins,
                 const formats::Vec3& maxs, std::int32_t mask) const;
     // The same through a moved model: `transform` takes its model space to
-    // the world (map pose and motion). A rotated box is traced as the box
-    // around it.
+    // the world (map pose and motion). The box stays upright however the
+    // model is turned.
     Trace trace_moved(std::size_t model, const Transform& transform, const formats::Vec3& start,
                       const formats::Vec3& end, const formats::Vec3& mins, const formats::Vec3& maxs,
                       std::int32_t mask) const;
@@ -112,7 +112,7 @@ public:
     // Hull groups: the convex pieces of a model that moves (a prop entity's
     // collision hulls), in its own space. add_group_hull adds a piece to a
     // group (made as add_hull makes them); trace_group sweeps a box against
-    // the group posed by `transform`, a rotated box as the box around it.
+    // the group posed by `transform`, the box upright however it is turned.
     std::size_t add_group();
     void add_group_hull(std::size_t group, std::span<const formats::Vec3> points,
                         std::span<const std::array<std::uint32_t, 3>> triangles);
@@ -138,6 +138,12 @@ public:
 
 private:
     struct Sweep;
+    // trace, for a box that is turned in the model's space: `axes` its own
+    // three axes there and `half` its half sizes, [mins, maxs] the box about
+    // it. Null: a box square to the model.
+    Trace trace_turned(std::size_t model, const formats::Vec3& start, const formats::Vec3& end,
+                       const formats::Vec3& mins, const formats::Vec3& maxs, std::int32_t mask,
+                       const formats::Vec3* axes, const formats::Vec3& half) const;
     void trace_node(Sweep& s, std::int32_t node) const;
     void trace_brush(Sweep& s, std::size_t brush) const;
     void trace_displacements(Sweep& s) const;

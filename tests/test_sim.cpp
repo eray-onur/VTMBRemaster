@@ -1748,6 +1748,61 @@ TEST_CASE("Movement: sneaking up sm_warehouse_1's tunnel ramp into the station")
     CHECK(stood[1] < -1900);
 }
 
+TEST_CASE("Movement: along sm_beachhouse_1's slanted railing, and into its vent under the open cover") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_beachhouse_1.bsp"));
+    World world(bsp);
+    world.load_prop_collision(fs);
+    world.start();
+    Player& player = world.spawn_player();
+    UserCommand cmd;
+    const auto walk = [&](const formats::Vec3& from, float yaw, float seconds) {
+        REQUIRE(player.teleport(world, from));
+        player.set_velocity({0, 0, 0});
+        cmd.yaw = yaw;
+        cmd.forward = 1;
+        for (int i = 0; i < static_cast<int>(seconds * 60); ++i) {
+            player.move(world, cmd, 1.0f / 60);
+        }
+        cmd.forward = 0;
+        return player.feet();
+    };
+    // The walkway's lower landing: holding forward along its railing, which
+    // is 7 degrees off the way there, stopped dead (x 3017, 3045 and 3071)
+    // once the 1/32 unit kept before it was used up.
+    for (const float y : {-1586.0f, -1589.0f, -1592.0f, -1598.0f}) {
+        CAPTURE(y);
+        CHECK(walk({2985, y, -363.6f}, 0, 2)[0] > 3080);
+    }
+    // The vent by the washing machine: its cover, 120 degrees up, is clear
+    // of the sneak hull, though the box about the turned hull is not.
+    EntityId cover = kNoEntity;
+    for (const EntityId id : world.find_by_class("func_door_rotating")) {
+        const formats::Vec3 at = world.entity(id)->position();
+        if (std::abs(at[0] - 3231.5f) < 1 && std::abs(at[1] + 2781) < 1) {
+            cover = id;
+        }
+    }
+    REQUIRE(cover != kNoEntity);
+    cmd.crouch = true;
+    player.move(world, cmd, 1.0f / 60);
+    cmd.crouch = false;
+    for (int i = 0; i < 60; ++i) {
+        player.move(world, cmd, 1.0f / 60);
+    }
+    REQUIRE(player.crouched());
+    CHECK(walk({3180, -2779.5f, -111}, 0, 2)[0] < 3216); // Shut, it is in the way.
+    REQUIRE(player.teleport(world, {3180, -2779.5f, -111}));
+    world.fire_input(cover, "Unlock", "", kNoEntity, kNoEntity);
+    world.fire_input(cover, "Open", "", kNoEntity, kNoEntity);
+    world.advance(1.5);
+    CHECK(walk({3180, -2779.5f, -111}, 0, 2)[0] > 3260);
+}
+
 TEST_CASE("Collision: static props and prop entities stand in the way") {
     const auto dir = test::game_dir();
     if (!dir) {

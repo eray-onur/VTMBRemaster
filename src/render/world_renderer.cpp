@@ -550,10 +550,12 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
         // unnamed (the Ocean House boiler room's chain-link gate, opened by
         // use): each has batches of its own. Unnamed doors were drawn where
         // the map put them until 2026-12-10, though they swung.
+        // And one with render keys can be left out by them (sim::has_render_keys).
+        const auto keyed = [&](const char* key) { return std::atoi(entity_value(*inst.entity, key).c_str()) != 0; };
         const std::int64_t own_batches =
             inst.entity && (!entity_value(*inst.entity, "targetname").empty() ||
                             !entity_value(*inst.entity, "parentname").empty() ||
-                            own_place(*inst.entity))
+                            own_place(*inst.entity) || keyed("rendermode") || keyed("renderfx"))
                 ? entity_index
                 : -1;
         if (inst.entity && entity_value(*inst.entity, "StartHidden") == "1" &&

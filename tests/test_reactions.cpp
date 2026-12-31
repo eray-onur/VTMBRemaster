@@ -6,6 +6,7 @@
 #include "openbl/game/session.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/disciplines.hpp"
+#include "openbl/sim/feeding.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/perception.hpp"
 #include "openbl/sim/player.hpp"
@@ -400,6 +401,34 @@ TEST_CASE("Static acts integration: a body in a pedestrian's view is fled, and t
         CHECK(r.npc != s.pedestrian);
     }
     CHECK(w.reactions().static_acts().size() == 1); // For good.
+}
+
+TEST_CASE("Humanity integration: an NPC of a template no table has is not NPCGeneric") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Scene s(*dir);
+    sim::World& w = *s.w;
+    // As in the Unofficial Patch, whose NPCGeneric is always innocent; the
+    // beach house's Dennis has a stattemplate that is in no table.
+    sim::Rules rules = s.session.rules();
+    for (formats::CharTemplate& t : rules.templates) {
+        if (formats::iequals(t.template_name, "NPCGeneric")) {
+            t.general.clear();
+            t.general.emplace_back("AlwaysInnocent", "1");
+        }
+    }
+    w.set_rules(&rules);
+    sim::Entity* e = w.entity(s.pedestrian);
+    e->set_value("player_reaction", "D_HT 5");
+    e->set_value("stattemplate", "NPCGeneric");
+    CHECK(sim::innocent(w, s.pedestrian));
+    e->set_value("stattemplate", "BeachhouseThugDennis");
+    CHECK_FALSE(sim::innocent(w, s.pedestrian));
+    CHECK(formats::iequals(sim::template_of(w, s.pedestrian).template_name, "Clear"));
+    w.set_rules(&s.session.rules());
 }
 
 TEST_CASE("Humanity integration: killing an innocent in the hub, and HumanityAdd") {

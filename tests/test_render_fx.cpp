@@ -74,6 +74,9 @@ TEST_CASE("Render keys: read from a model entity, changed by the Color input") {
 { "classname" "prop_dynamic" "targetname" "unseen" "model" "models/a.mdl" "renderfx" "6" }
 { "classname" "prop_dynamic" "targetname" "red" "model" "models/a.mdl" "rendercolor" "155 55 55" }
 { "classname" "prop_dynamic" "targetname" "glassy" "model" "models/a.mdl" "rendermode" "2" "renderamt" "128" }
+{ "classname" "func_brush" "targetname" "slab" "model" "*1" "rendermode" "5" "renderfx" "14" "renderamt" "0" }
+{ "classname" "func_brush" "targetname" "block" "model" "*2" "renderfx" "6" }
+{ "classname" "func_brush" "targetname" "wall" "model" "*3" "rendermode" "0" "renderamt" "0" "rendercolor" "155 55 55" }
 { "classname" "env_sprite" "targetname" "sprite" "model" "sprites/glow.vmt" "rendermode" "5" "rendercolor" "255 0 0" }
 )");
     sim::World world(bsp);
@@ -82,6 +85,13 @@ TEST_CASE("Render keys: read from a model entity, changed by the Color input") {
     // An amount alone changes nothing in the normal mode; a sprite is not a model.
     CHECK_FALSE(sim::has_render_keys(of("plain")));
     CHECK_FALSE(sim::has_render_keys(of("sprite")));
+    // Brush entities: left out by them (the Unofficial Patch's slab over the
+    // beach house's beach), not tinted.
+    REQUIRE(sim::has_render_keys(of("slab")));
+    CHECK_FALSE(sim::model_look(of("slab"), 1.0).drawn);
+    REQUIRE(sim::has_render_keys(of("block")));
+    CHECK_FALSE(sim::model_look(of("block"), 1.0).drawn);
+    CHECK_FALSE(sim::has_render_keys(of("wall")));
     REQUIRE(sim::has_render_keys(of("unseen")));
     CHECK_FALSE(sim::model_look(of("unseen"), 1.0).drawn);
     REQUIRE(sim::has_render_keys(of("red")));

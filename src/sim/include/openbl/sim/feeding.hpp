@@ -20,7 +20,7 @@ class Player;
 class Character;
 
 // An entity's character template: the player's clan's, an NPC's
-// stattemplate (else NPCGeneric).
+// stattemplate (else Clear).
 formats::CharTemplate template_of(const World& world, EntityId id);
 
 // The victim the feed key would take: the character a box 8 units each way,

@@ -4484,7 +4484,7 @@ public:
             shape_changes_ = std::move(changing);
             // Models drawn by their render keys (docs/RENDERING.md#render-keys):
             // left out, see-through or tinted, as the original's client
-            // draws them. The map's are found once; the Color input adds to them.
+            // draws them; brush entities left out only. The map's are found once; the Color input adds to them.
             {
                 const double now = simulation_->time();
                 if (render_keyed_world_ != simulation_ || render_keyed_count_ != states.size() ||

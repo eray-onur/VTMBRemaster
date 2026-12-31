@@ -38,7 +38,10 @@ ModelLook model_look(int mode, int fx, int amount, const std::array<int, 3>& col
 
 // Whether an entity is a model (its model a .mdl) with a render key that
 // changes how it is drawn: a rendermode or renderfx other than 0, or a
-// rendercolor other than white.
+// rendercolor other than white. Or a brush entity with a rendermode or
+// renderfx: the world renderer leaves out one that is not drawn (the
+// Unofficial Patch's slab over the beach house's beach, renderamt 0), and
+// draws the others as if they had none.
 bool has_render_keys(const Entity& e);
 // Its look by its keys now (the Color and Alpha inputs change them).
 ModelLook model_look(const Entity& e, double time);

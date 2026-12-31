@@ -20,7 +20,7 @@ namespace openbl::sim {
 namespace {
 
 // A character's template: the player's clan's ("Player_Ventrue"), an NPC's
-// stattemplate (else NPCGeneric).
+// stattemplate (else Clear).
 } // namespace
 
 formats::CharTemplate template_of(const World& world, EntityId id) {
@@ -35,7 +35,15 @@ formats::CharTemplate template_of(const World& world, EntityId id) {
                  : formats::CharTemplate{};
     }
     const std::string name(e->value("stattemplate"));
-    auto t = formats::resolve_char_template(rules->templates, name.empty() ? "NPCGeneric" : name);
+    if (auto t = formats::resolve_char_template(rules->templates, name); !name.empty() && !t.template_name.empty()) {
+        return t;
+    }
+    // None, or one no table has: the original leaves the NPC on the first of
+    // its templates (SetTemplate, 0x10206c30, does nothing for an unknown
+    // name), clandoc000's Clear. Not NPCGeneric, which the Unofficial Patch
+    // makes AlwaysInnocent: Dennis (BeachhouseThugDennis, in no table) cost
+    // Humanity.
+    auto t = formats::resolve_char_template(rules->templates, "Clear");
     return t.template_name.empty() ? formats::resolve_char_template(rules->templates, "NPCGeneric") : t;
 }
 

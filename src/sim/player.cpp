@@ -1784,6 +1784,17 @@ void Player::slide(World& world, float dt) {
             velocity_ = {};
             return;
         }
+        // Stopped at once by a surface it already slides along (only rounding:
+        // a step nearly along a slanted face uses up the last 1/32 unit left
+        // before it, and each move along it then ends a hair on either side):
+        // a unit a second away from it. OpenBL's, as Quake 3's PM_SlideMove
+        // (docs/scripting/movement.md#along-what-is-in-the-way).
+        if (std::any_of(planes.begin(), planes.begin() + count, [&](const Vec3& p) { return dot(p, t.normal) > 0.999f; })) {
+            for (int k = 0; k < 3; ++k) {
+                velocity_[k] += t.normal[k];
+            }
+            continue;
+        }
         planes[static_cast<std::size_t>(count++)] = t.normal;
         // A velocity that slides along every plane hit so far, or along the
         // crease of two of them; none: stop.
