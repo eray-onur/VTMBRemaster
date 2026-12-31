@@ -2970,6 +2970,40 @@ std::optional<std::pair<formats::Vec3, formats::Vec3>> World::entity_box(EntityI
     return std::pair{lo, hi};
 }
 
+std::vector<SoundBlocker> World::sound_blockers() const {
+    std::vector<SoundBlocker> out;
+    out.reserve(solid_brushes_.size());
+    for (const auto& [id, model] : solid_brushes_) {
+        const Entity& e = *entities_[id];
+        if (e.removed() || e.hidden()) {
+            continue;
+        }
+        SoundBlocker b;
+        b.model = model;
+        b.pose = Transform::translate(e.origin());
+        if (const auto door = e.doorway()) {
+            b.open = door->open;
+            b.pose = door->shut.after(e.rest().value_or(Transform{})).after(b.pose);
+            if (const auto carried = carrier(e)) {
+                b.pose = carried->after(b.pose);
+            }
+        } else if (const auto moved = render_transform(id)) {
+            b.pose = moved->after(b.pose);
+        }
+        const formats::BspModel& m = bsp_.models[model];
+        for (int corner = 0; corner < 8; ++corner) {
+            const formats::Vec3 p = b.pose.apply({corner & 1 ? m.maxs[0] : m.mins[0], corner & 2 ? m.maxs[1] : m.mins[1],
+                                                  corner & 4 ? m.maxs[2] : m.mins[2]});
+            for (int k = 0; k < 3; ++k) {
+                b.lo[k] = corner == 0 ? p[k] : std::min(b.lo[k], p[k]);
+                b.hi[k] = corner == 0 ? p[k] : std::max(b.hi[k], p[k]);
+            }
+        }
+        out.push_back(b);
+    }
+    return out;
+}
+
 void World::set_brush_solid(EntityId id, bool solid) {
     const auto it = std::find_if(solid_brushes_.begin(), solid_brushes_.end(), [&](const auto& b) { return b.first == id; });
     if (!solid) {

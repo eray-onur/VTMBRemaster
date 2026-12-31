@@ -1,4 +1,4 @@
-# Sound and music plan (2026-12-30; A1 to A5 and A7 built)
+# Sound and music plan (2026-12-30; all built by 2026-12-31)
 
 What could make the game sound better than it does today ([AUDIO.md](AUDIO.md)) without making it sound like another game. All of it OpenBL's own.
 
@@ -35,7 +35,7 @@ Sizes: S a few hours' round, M a round of its own, L several.
 
 **A5. Being hunted, and the Beast (M). Built: [Hunted Music](AUDIO.md#hunted-music) and [Hungry Hearts](AUDIO.md#hungry-hearts).** Something between calm and combat, made of what is there. While someone searches for the player, the calm track loses its highs and drops back, and the game's `lowrumble.wav` comes up under it. And with the blood pool nearly empty, the hearts of the living close by are heard, faintly, from where they stand (`heartbeat_loop.wav`, now only for feeding): a vampire's own heart is still, so the beat is always someone else's. *Risk:* the hearts tell the player where people are, a small gameplay difference, agreed on and listed in [GAMEPLAY_DIFFERENCES.md](GAMEPLAY_DIFFERENCES.md#feeding-and-frenzy).
 
-**A6. Sound that comes through the door (L).** Today a wall makes a sound quieter and duller, but it still comes straight through the wall. It should come from the open doorway, louder as the door swings open, and round a corner from the corner: Thief had this in 1998 with a second, simple map of rooms, and Wwise's rooms and portals are the same idea. The maps' area portals (518) and doors (1,300) are a start for such a map, not all of it. It would matter most for clubs, guards talking in the next room, and the sewers. *Risk:* the largest item; some clubs already have a recording made to sound shut in, which must not be muffled twice. What NPCs hear stays as it is.
+**A6. Sound that comes through the door (L). Built, part of [Distance Effects](AUDIO.md#round-walls), from the maps' own space rather than the area portals.** Today a wall makes a sound quieter and duller, but it still comes straight through the wall. It should come from the open doorway, louder as the door swings open, and round a corner from the corner: Thief had this in 1998 with a second, simple map of rooms, and Wwise's rooms and portals are the same idea. The maps' area portals (518) and doors (1,300) are a start for such a map, not all of it. It would matter most for clubs, guards talking in the next room, and the sewers. *Risk:* the largest item; some clubs already have a recording made to sound shut in, which must not be muffled twice. What NPCs hear stays as it is.
 
 **A7. Stone, tile and tunnels (M). Built, part of [Room Reverb](AUDIO.md#room-reverb), its level left as it was.** Room Reverb gives every room one smooth tail. Add the first few echoes off the nearest walls, which tell the ear a room's size, and let the highs die sooner than the lows by what the walls are made of: a long dark tail in the Giovanni crypts, the church and the temples, a short hard one in tiled rooms. *First:* its present level was worked out and never judged by ear; the owner listens before anything is added.
 
@@ -55,13 +55,13 @@ Sizes: S a few hours' round, M a round of its own, L several.
 4. **A7**, after the owner has listened to the reverb as it is.
 5. **A6** last, by its size, though it may be the finest of them.
 
-No costs are given: none of this has been built.
+No costs are given: none of this had been built then.
 
 ## Not checked
 
 - The recordings were of two maps, with no NPC shooting back; the warehouse one never clipped.
 - The tempi come from a program, not an ear: the regular ones agree with the tracks' lengths, the ambient ones are not given.
-- Nothing here was judged by ear, nor A1 to A5 and A7 as built: they were measured in recordings.
+- Nothing here was judged by ear, nor A1 to A7 as built: they were measured in recordings.
 
 ## Sources
 

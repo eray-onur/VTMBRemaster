@@ -108,6 +108,7 @@ add_executable(openbl_tests
     test_sound.cpp
     test_dsp.cpp
     test_room_audio.cpp
+    test_sound_ways.cpp
     test_storm_sounds.cpp
     test_wind.cpp
     test_wet_footsteps.cpp

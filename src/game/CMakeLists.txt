@@ -70,6 +70,7 @@ add_library(openbl_game
     rain_cover.cpp
     session.cpp
     room_probe.cpp
+    sound_ways.cpp
     storm_sounds.cpp
     small_sounds.cpp
     hungry_hearts.cpp

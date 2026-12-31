@@ -186,6 +186,14 @@ struct PropShape {
     std::optional<std::pair<formats::Vec3, formats::Vec3>> box;
 };
 
+// A brush entity in the way of sounds (World::sound_blockers).
+struct SoundBlocker {
+    std::size_t model = 0;       // Its brush model, and
+    Transform pose;              // where it is: model space to the world.
+    formats::Vec3 lo{}, hi{};    // The box about it there.
+    float open = 0;              // A door: how far open, 0 to 1 (its pose is the shut one).
+};
+
 class World {
 public:
     // Creates an entity per map entity; `scripts` (may be null) runs the
@@ -1321,6 +1329,10 @@ public:
     // makes it: traces go through one that is not (a func_breakable_surf
     // once broken). Only those the map made solid (solid_brushes_).
     void set_brush_solid(EntityId id, bool solid);
+    // The solid brush entities as they stand in the way of a sound (OpenBL's;
+    // game::SoundWays): doors as they are shut, with how far open they are;
+    // the rest where they are now. Not hidden or removed ones.
+    std::vector<SoundBlocker> sound_blockers() const;
     // A model's bounds, the header's hull; nullopt if it cannot be read.
     std::optional<std::pair<formats::Vec3, formats::Vec3>> model_bounds(std::string_view model) const;
     // A container opened: the game shows its loot screen (docs/scripting/containers.md).

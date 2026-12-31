@@ -8,6 +8,7 @@
 #include "openbl/audio/spatial.hpp"
 #include "openbl/game/music.hpp"
 #include "openbl/game/room_probe.hpp"
+#include "openbl/game/sound_ways.hpp"
 #include "openbl/game/storm_sounds.hpp"
 #include "openbl/game/voice_levels.hpp"
 #include "openbl/sim/world.hpp"
@@ -59,13 +60,17 @@ private:
 // that a sound in front plays at its full volume. The player's own sounds
 // (music on the player) are in front at full volume, as Source treats the
 // view entity's.
-audio::Stereo sound_gains(const sim::World& world, const sim::Sound& sound, const Listener& listener);
+// `aside`: how far another way in turns the direction it is heard from
+// (HeardPast::aside).
+audio::Stereo sound_gains(const sim::World& world, const sim::Sound& sound, const Listener& listener,
+                          const formats::Vec3& aside = {});
 
 // How far ahead of the listener a sound is (audio::Mixer::Voice::front):
 // the listener's forward . the unit direction to it, as the original's
 // SpatializeChannel takes it for its four speakers; 1 (ahead) for the
 // player's own sounds, sounds heard everywhere and sounds at the listener.
-float sound_front(const sim::World& world, const sim::Sound& sound, const Listener& listener);
+float sound_front(const sim::World& world, const sim::Sound& sound, const Listener& listener,
+                  const formats::Vec3& aside = {});
 
 // Occlusion (engine.dll 0x2011a6a8..0x2011aec1, docs/AUDIO.md#occlusion):
 // the gain a sound behind walls aims for. A trace from the listener to the
@@ -85,6 +90,19 @@ float obscured_gain(int traces);
 // the share of the five traces blocked: a fifth for one heard round a
 // corner, which the original does not lower at all (docs/AUDIO.md#occlusion).
 inline float obscured_muffle(int traces) { return static_cast<float>(traces) / 5.0f; }
+
+// OpenBL's: how a sound with `traces` of its lines blocked is heard, through
+// the wall and by the way round it (SoundWays::way; none: through the wall
+// alone, as above): docs/AUDIO.md#round-walls. Never quieter nor duller than
+// through the wall alone, never louder than in the open.
+struct HeardPast {
+    float gain = 1, muffle = 0;
+    float share = 0;         // Of the way round, in where it is heard from, 0..1.
+    formats::Vec3 aside{};   // Added to the unit direction to it.
+    float farther = 0;       // Units, added to how far away it sounds.
+};
+HeardPast heard_past(const sim::World& world, const sim::Sound& sound, const Listener& listener, int traces,
+                     const std::optional<SoundWays::Way>& way);
 
 // The share of a sound painted into dsp_room's bus (SND_GetDspMix,
 // audio::room_share): 0 for a dry one; else along the range it latched when
@@ -148,7 +166,7 @@ public:
     void update(const sim::World* world, const Listener& listener, bool paused, float dt = 0.0f);
     void stop_all();
     // OpenBL's options: the room's reverb (Room Reverb), a sound's distance
-    // and movement (Distance Effects), the characters' voices brought to one
+    // and movement, and its way round walls (Distance Effects), the characters' voices brought to one
     // level (Even Voice Levels; also for the conversation's own voice).
     void set_room_reverb(bool on) { room_reverb_ = on; }
     void set_distance_effects(bool on) { distance_effects_ = on; }
@@ -178,6 +196,9 @@ public:
     formats::AudioClip evened(formats::AudioClip clip, const std::string& path);
     // The room last measured.
     const audio::RoomAcoustics& room() const { return room_; }
+    // How sound `id` is heard past the walls as last traced: how far it turns
+    // it aside, and how much farther it sounds.
+    std::optional<HeardPast> past(sim::SoundId id) const;
     // Sounds playing now.
     std::size_t playing() const { return playing_.size() + music_.voices(); }
     // How far into the world's sound `id` its file has played (seconds);
@@ -206,6 +227,9 @@ private:
     // The hunt's share and its rumble, a step of `dt` on.
     void update_hunted(const sim::World& world, float dt);
 
+    // How a blocked sound is heard, by the way round with Distance Effects on.
+    HeardPast heard_now(const sim::World& world, const sim::Sound& sound, const Listener& listener);
+
     // The storm's sounds, a step of `dt` on.
     void update_storm(const sim::World& world, const Listener& listener, float dt);
     void stop_storm();
@@ -220,6 +244,8 @@ private:
         // a quarter of a second); not traced yet (or not heard since).
         float obscured = 1.0f, obscured_target = 1.0f;
         float muffle = 0.0f, muffle_target = 0.0f; // OpenBL's (obscured_muffle), eased as the gain.
+        formats::Vec3 aside{}, aside_target{};     // The way round the wall's (heard_past), likewise.
+        float farther = 0.0f, farther_target = 0.0f;
         bool traced = false;
         // The room range it latched when first placed (audio::room_range).
         std::optional<audio::RoomRange> room;
@@ -230,6 +256,10 @@ private:
     double clock_ = 0.0; // Seconds of updates.
     bool room_reverb_ = true, distance_effects_ = true;
     std::atomic<bool> even_voices_{false};
+    std::future<std::unique_ptr<SoundWays>> ways_coming_; // Made off this thread.
+    std::unique_ptr<SoundWays> ways_;                     // world_'s.
+    formats::Vec3 flooded_at_{};
+    double flooded_ = -1.0; // By clock_; under 0: not yet.
     RoomProbe probe_;
     audio::RoomAcoustics room_;
     VoiceLevels levels_{files_}; // Outlives clips_, whose threads ask it.

@@ -134,7 +134,7 @@ A sound behind walls is quieter (`engine.dll` `0x2011a6a8`..`0x2011aec1`; `game:
 - The gain eases toward that over a quarter of a second (`0x2011a460`). Sounds on the player and sounds heard everywhere are never obscured.
 - Two sounds are traced again each frame, in turn (the engine traces two channels a frame). *OpenBL's:* a new sound is traced at once and starts at its target; a sound too far to be heard (at the floor its level falls to, a thousandth of its volume) is not traced, and counts as new when it is heard again.
 
-**Muffled** (*OpenBL's*). The original only lowers a sound behind walls. OpenBL also takes away its highs, by the share of the five traces blocked (`game::obscured_muffle`): a fifth for a sound whose straight line alone is blocked (heard round a corner, which the original does not lower at all), all of it with every trace blocked. It eases as the gain does, over a quarter of a second. The mixer runs two one-pole low-passes on each side of such a sound, after resampling, their cutoff 20 kHz × (1/20)^muffle (`audio::Mixer::muffle_cutoff`): about 11 kHz round a corner, 1 kHz with every trace blocked. They start from the sound as it is, so no click. None run with Environmental Effects off (`dsp_on` 0), which also stops the room effects.
+**Muffled** (*OpenBL's*). The original only lowers a sound behind walls. OpenBL also takes away its highs, by the share of the five traces blocked (`game::obscured_muffle`): a fifth for a sound whose straight line alone is blocked (heard round a corner, which the original does not lower at all), all of it with every trace blocked. It eases as the gain does, over a quarter of a second. The mixer runs two one-pole low-passes on each side of such a sound, after resampling, their cutoff 20 kHz × (1/20)^muffle (`audio::Mixer::muffle_cutoff`): about 11 kHz round a corner, 1 kHz with every trace blocked. They start from the sound as it is, so no click. None run with Environmental Effects off (`dsp_on` 0), which also stops the room effects. With Distance Effects on, a sound also comes [round the wall](#round-walls).
 
 **Ducking.** The engine's ducking (`snd_duckvolume` 0.4, `snd_duckattacktime` 0.25 s, `snd_duckreleasetime` 3.0 s; `0x20120560`) answers only voice-chat sources (the channels whose source says it is voice, its virtual at `+0x10`). The second kind it measures (`+0x44`) only drives the speakers' mouths (`0x20118880`). So nothing lowers the game's sounds under an NPC's speech in single player, and OpenBL lowers nothing either. `ambient_generic`'s `flag_no_voice_duck` has nothing to opt out of.
 
@@ -164,6 +164,21 @@ Not built: the original's near-sound blend in `SND_Spatialize` (`0x2011ebcf`), w
 - **Doppler** (`game::Doppler`): a sound's pitch follows its source's speed toward the listener, 1 / (1 − v / 13,504 units a second). The speed is taken over a twentieth of a second and eased over a tenth. Under 0.5% of sound's speed (68 units a second) there is none, and past 3,000 units a second the source was put there rather than moved. The listener's own movement counts for nothing, as the camera cuts.
 
 Neither touches the player's own sounds or those heard everywhere.
+
+### Round walls
+
+*OpenBL's*, part of Distance Effects. The original knows only the straight line: a sound in the next room comes through the wall, quieter, from where it is ([above](#occlusion)). Here a sound whose straight line is blocked is also looked for the way round, and is heard mostly from the first corner or doorway on it.
+
+- **The map's openings** (`game::SoundWays`). The BSP tree cuts the map's open space into convex cells; the polygons between them are cut from its planes as a map compiler cuts its portals, cracks narrower than 3 units left out. That gives every doorway, vent and corner of any map as it is, mods' too: up to some 6,200 cells and 5,200 openings, in 0.1 s at most, off the main thread. Static props and displacements are not in it.
+- **The search** goes out from the listener over the openings, the shortest way first, 3,000 units at most. It starts again every quarter of a second, or once the listener has moved 24 units, and takes 200 openings a frame; until it is done the last one is used.
+- **Doors** (`World::sound_blockers`): a shut one on the way leaves 0.15 of a sound (−16 dB), dulls it, and counts as 500 units more; one swinging open lets by more with the root of how far open it is. Any other solid brush entity is as a shut door where it stands. Windows let sound by, as they do in the original's traces.
+- **The way pulled tight:** each point on it is moved to where the way past it is shortest, until none moves, so that it hugs the corners. That gives its length, how far it turns in all, and its first corner.
+- **How it is heard** (`game::heard_past`). By the way round it has the level of its length, less 6 dB for each right angle turned (15 dB at most) and what the doors take, and is muffled by a quarter for each right angle. The two are added up, and the direction goes to the stronger, the wall's part counted at −20 dB for that. It is never quieter or duller than through the wall alone, and never louder than in the open. A recording already made to sound shut in is therefore not muffled twice.
+- **With no way round** (a sound placed inside a wall, a room shut off) all is as before.
+
+Its changes ease over a quarter of a second, as the walls' do. What NPCs hear is unchanged, and so are conversations' voices, the player's own sounds and those heard everywhere.
+
+**Checked:** over the 101 maps, of 1,538 characters and placed sounds within 1,500 units of the start and behind something, 1,092 have a way round; all of them together come 2 dB louder on average, 224 by more than 6. A fire in the next corridor of `la_hospital_1` comes 26 dB stronger in the ear toward the corner instead of 6, 7 dB louder and with its highs. A search takes 4 ms at most (`sm_beachhouse_1`), under 1 ms of it in one frame; walking through `sm_beachhouse_1` and `ch_hub_1`, the sounds took 0.13 ms a frame more than before, and the whole mix was as loud within 0.1 dB. Not judged by ear.
 
 ### Headphones
 

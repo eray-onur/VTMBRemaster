@@ -209,6 +209,14 @@ public:
     // Locked (doors, door knobs by their door, buttons): the HUD shows its
     // locked_icon instead of its use_icon.
     virtual bool is_locked(const World&) const { return false; }
+    // A door in its frame, for the sounds that go by it (OpenBL's;
+    // World::sound_blockers): how far open it stands, 0 to 1, and the motion
+    // that shuts it. nullopt for anything else.
+    struct Doorway {
+        float open = 0;
+        Transform shut;
+    };
+    virtual std::optional<Doorway> doorway() const { return std::nullopt; }
     // A lock being picked: how far, 0 to 1 (the HUD's lockpick bar); nullopt
     // when not.
     virtual std::optional<float> lock_progress(const World&) const { return std::nullopt; }

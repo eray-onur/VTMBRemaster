@@ -22613,6 +22613,15 @@ int run(const Options& given, Display& kept, Run& state) {
                         }
                         std::cout << "\n";
                     }
+                    for (const auto& [id, sound] : session->world().sounds()) {
+                        const auto past = world_sounds->past(id);
+                        if (past && past->muffle > 0.0f) {
+                            const sim::Entity* e = session->world().entity(sound.source);
+                            std::cout << "past walls: " << sound.path << " (" << (e ? e->classname() : "?") << "), gain " << past->gain
+                                      << ", muffle " << past->muffle << ", aside " << past->aside[0] << " " << past->aside[1]
+                                      << " " << past->aside[2] << ", " << past->farther << " farther\n";
+                        }
+                    }
                     std::cout << "sounds: " << world_sounds->playing() << " playing of "
                               << session->world().sounds().size() << " the map has\n";
                 }

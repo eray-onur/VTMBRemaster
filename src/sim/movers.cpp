@@ -124,6 +124,9 @@ public:
     }
 
     bool locked() const { return locked_; }
+    std::optional<Doorway> doorway() const override {
+        return Doorway{static_cast<float>(std::abs(position_ - framed())), motion_at(framed())};
+    }
     // To the player (the use icon, the knob's glow).
     bool is_locked(const World& world) const override {
         return locked_for(world, world.player() ? world.player()->id() : kNoEntity);
@@ -476,6 +479,7 @@ public:
         position_ = target_ = std::clamp(static_cast<double>(number("startposition", 0.0f)), 0.0, 1.0);
     }
 
+    std::optional<Doorway> doorway() const override { return std::nullopt; } // In no frame.
     // Not a door's: CFuncMoveLinear's own Blocked is not read, so nothing.
     void blocked(World&, EntityId) override {}
 
