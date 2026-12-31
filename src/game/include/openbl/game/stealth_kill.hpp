@@ -40,6 +40,8 @@ public:
                sim::EntityId victim, std::string_view weapon, float time);
     // Each frame: what the player's body plays (by activity name: the
     // labels repeat across the shared weapon models); empty once it is over.
+    // OpenBL's: the player dead, it is over at once; the victim dies with
+    // them if the blow has landed, else is let go, alive, where it stood.
     struct Body {
         std::string sequence;
         std::uint32_t restart = 0;
@@ -49,6 +51,11 @@ public:
     sim::EntityId victim() const { return victim_; }
     // The last start() refused by its victim.
     bool refused() const { return refused_; }
+    // The deadly blow has landed: from the first event 5118 (the weapon's
+    // blood) of the victim's sequence on; from halfway through the move with
+    // those that have none (the fists, the tire iron, the Sheriff's sword),
+    // OpenBL's.
+    bool landed(float time) const { return active() && time >= started_ + lands_; }
     // The victim, once, when the attacker's sequence has ended: the caller
     // kills it (it stays as its own sequence left it).
     sim::EntityId take_killed() { return std::exchange(killed_, sim::kNoEntity); }
@@ -73,7 +80,9 @@ private:
     NpcActions& models_;
     sim::EntityId victim_ = sim::kNoEntity, killed_ = sim::kNoEntity;
     bool refused_ = false;
-    formats::Vec3 stood_{}; // Where the player stood as it began.
+    formats::Vec3 stood_{}; // Where the player stood as it began,
+    formats::Vec3 victim_stood_{}; // and the victim.
+    float lands_ = 0; // When the blow lands, from the start.
     float yaw_ = 0, started_ = 0, duration_ = 0, shot_from_ = 0, shot_to_ = 0;
     Body body_;
     std::string attacker_sequence_, victim_sequence_;

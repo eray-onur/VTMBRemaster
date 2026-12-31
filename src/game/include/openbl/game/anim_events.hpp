@@ -42,6 +42,7 @@ struct AnimEventAction {
         OrnamentOn,  // `path`: a model bone-merged onto it (a cigarette, a bottle).
         OrnamentOff, // Its ornament goes.
         Sound,       // `path`: a sound from it.
+        WeaponPound, // `name` where the weapon in its hands strikes, its model's "slampoint"; none, nothing.
         MuzzleFlash, // A gun fired: its flash at the weapon's attachment number `attachment`, `smoke` with it.
         WeaponFire,  // Its weapon fires a shot (3030-3044).
     } kind = Kind::None;
@@ -51,12 +52,16 @@ struct AnimEventAction {
 };
 
 // The action for event `id` with `options`, on a character of `model` (its
-// attachments name the bones for 5115 "eyes", 5116 "mouth", 5119 "crotch",
-// 5120 "slampoint"; null: the origin), a woman if `female` (the sex-specific
+// attachments name the bones for 5115 "eyes", 5116 "mouth", 5119 "crotch";
+// null: the origin), a woman if `female` (the sex-specific
 // ornament models of 4102 and sounds of 4150). `exists`: whether a game
 // file is there (the sounds try the sex's folder first).
-// - 5111-5120: a particle emitter (particles/<options>.txt); 5118's options
+// - 5111-5119: a particle emitter (particles/<options>.txt); 5118's options
 //   are "<bone>;<emitter>".
+// - 5120: one at the "slampoint" of the weapon in its hands, not of itself
+//   (client.dll 0x10099d63: GetActiveWeapon, LookupAttachment, nothing if it
+//   has none): the sledgehammer's head, but not the fire axe, whose moves
+//   are the sledgehammer's.
 // - 4100: ornament <options>.mdl; 4102: <options>_<male|female>.mdl; 4101: off.
 // - 4150, 4151, 4154: Interesting_places/<sex>/<options>.wav, else
 //   Interesting_places/<options>.wav. 5005: the sound named.
@@ -106,10 +111,13 @@ AnimEventAction anim_event_action(std::int32_t id, std::string_view options, con
     case 5115:
     case 5116:
     case 5119:
-    case 5120:
         a.kind = AnimEventAction::Kind::Particles;
         a.name = std::string(options);
-        a.bone = attachment_bone(id == 5115 ? "eyes" : id == 5116 ? "mouth" : id == 5119 ? "crotch" : "slampoint");
+        a.bone = attachment_bone(id == 5115 ? "eyes" : id == 5116 ? "mouth" : "crotch");
+        break;
+    case 5120:
+        a.kind = AnimEventAction::Kind::WeaponPound;
+        a.name = std::string(options);
         break;
     case 5118: {
         a.kind = AnimEventAction::Kind::Particles;

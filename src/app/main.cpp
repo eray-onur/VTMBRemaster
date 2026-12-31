@@ -1285,6 +1285,8 @@ public:
     // The player holds someone, or is held: a feed until its release has
     // played out, a stealth kill, a zombie's grab.
     virtual bool grappling() const { return false; }
+    // A stealth kill under way: the player can do nothing else.
+    virtual bool stealth_killing() const { return false; }
     virtual int frenzy_count() const { return 0; }
     // Held by a zombie: how much of the hold is left, 0 to 1.
     virtual std::optional<float> grab_left() const { return std::nullopt; }
@@ -2498,8 +2500,11 @@ public:
         camera.position = {eye[0], eye[1], eye[2]};
     }
 
-    void walk(const platform::Input& input, app::Camera& camera, float dt) override {
+    void walk(const platform::Input& given, app::Camera& camera, float dt) override {
         using platform::Key;
+        // During a stealth kill no key or button does anything
+        // (docs/scripting/stealth_kills.md#nothing-else-meanwhile).
+        platform::Input input = stealth_kill_.active() ? platform::Input{} : given;
         sim::UserCommand cmd;
         cmd.forward = (command_down(input, "+forward") ? 1.0f : 0.0f) - (command_down(input, "+back") ? 1.0f : 0.0f);
         cmd.forward = std::clamp(cmd.forward + camera.mouse_forward, -1.0f, 1.0f); // Mouse look off.
@@ -3024,6 +3029,10 @@ public:
             std::cout << "stealth kill: " << simulation_->entity(stealth_target_)->targetname() << " ("
                       << stealth_kill_.attacker_sequence() << ")\n";
             npc_combat_.interrupt(stealth_target_);
+            input = {}; // From this frame on.
+            item_menu_.clear();
+            menu_kind_ = 0;
+            fighter_.stop();
             simulation_->criminal_act(1, -1, "Grapple"); // StartGrappleAttack's.
             sim::play_item_sound(*simulation_, wielded_, "stealth_kill_success", player.id());
             // A stealth kill is an attack that keeps Obfuscate 3's cover.
@@ -3327,6 +3336,7 @@ public:
         // nor an attack on someone.
         simulation_->perception().talking_breaks_cover = !options_ || options_->alternative_balancing;
         simulation_->reactions().animals_tell_nobody = !options_ || options_->alternative_balancing;
+        simulation_->frenzy().waits_for_hands = !options_ || options_->alternative_balancing;
         if (command_down(input, "+use") || at_computer_) {
             simulation_->perception().note_player_action(sim::kObfuscateUsing);
         }
@@ -3361,11 +3371,13 @@ public:
         // which blocks or dodges blows it faces (docs/scripting/melee.md).
         // It holds while a block plays too (the original's asks for
         // ACT_PREBLOCK or ACT_BLOCK, 0x10160e90), for a second attacker's;
-        // OpenBL's: a heavy one's too, while the key is held.
-        const bool guard_key = command_down(input, "+wpn_secondaryatk");
-        guard_.update(guard_key, guard_clock_);
+        // OpenBL's: a heavy one's too, while the key is held. It is raised
+        // on the ground only (0x10160ec0), and the player stands still in it.
+        const bool guard_held = command_down(input, "+wpn_secondaryatk");
+        const bool guard_key = guard_held && player.on_ground() && player.water_level() < 2;
+        guard_.update(guard_held, guard_clock_);
         const game::MeleeAttack* move = fighter_.current();
-        guarding_ = fists_ && !beast && !knockdown_ &&
+        guarding_ = fists_ && !beast && !knockdown_ && !stealth_kill_.active() &&
                     (move ? move == melee_moves_.reaction("ACT_BLOCK") ||
                                 (guard_key && move == melee_moves_.reaction("ACT_BLOCK_HEAVY"))
                           : guard_key);
@@ -3379,6 +3391,7 @@ public:
             }
             warn_npcs(player);
         }
+        cmd.guard = guarding_ && !move && !player.noclip();
         if (covered && wall_cover_.active()) {
             cmd.forward = 0;
             cmd.side = 0;
@@ -9468,6 +9481,9 @@ private:
                     timed_effects_.push_back(std::move(*fx));
                 }
                 break;
+            case game::AnimEventAction::Kind::WeaponPound:
+                weapon_pound(ev.entity, a.name, time);
+                break;
             case game::AnimEventAction::Kind::OrnamentOn:
                 characters_->set_ornament(ev.entity, a.path);
                 std::cout << "ornament: " << (e ? e->targetname() : std::string("player")) << " holds " << a.path
@@ -9558,6 +9574,43 @@ private:
             const sim::EntityId gib = sim::throw_point_gib(*simulation_, model, {f.origin[0], f.origin[1], f.origin[2]},
                                                            v, spin, 5.0f + uniform(0.0f, 1.0f));
             sim::set_gib_sounds(*simulation_, gib, game::ejection_sounds(ej.type), game::ejection_volume(ej.type));
+        }
+    }
+    // The ground struck by the weapon in `entity`'s hands (event 5120, the
+    // sledgehammer's cracks; docs/scripting/melee.md#the-pound): at its
+    // model's "slampoint", none for a weapon without one (the fire axe).
+    // OpenBL's: on the surface under it, where the original leaves it at the
+    // head's own height; over nothing, no cracks hang in the air.
+    void weapon_pound(std::int32_t entity, const std::string& effect, float time) {
+        const auto head = characters_ ? characters_->attachment_frame(entity, "slampoint", true) : std::nullopt;
+        if (!particles_ || !head) {
+            return;
+        }
+        constexpr float kAbove = 24.0f, kBelow = 32.0f;
+        const formats::Vec3 at{head->origin[0], head->origin[1], head->origin[2]};
+        const formats::Vec3 from{at[0], at[1], at[2] + kAbove}, to{at[0], at[1], at[2] - kBelow};
+        constexpr std::int32_t kGround =
+            sim::contents::Solid | sim::contents::Window | sim::contents::Grate | sim::contents::Moveable;
+        const sim::Trace t = simulation_->trace(from, to, {0, 0, 0}, {0, 0, 0}, kGround,
+                                                simulation_->player() ? simulation_->player()->id() : sim::kNoEntity);
+        std::cout << "pound: head at " << at[0] << " " << at[1] << " " << at[2] << ", surface "
+                  << (t.fraction < 1.0f && !t.start_solid ? std::to_string(t.end[2]) : std::string("none")) << "\n";
+        if (t.fraction >= 1.0f || t.start_solid) {
+            return;
+        }
+        // A unit off it and lying along it, so that a slope does not cut the rings.
+        const glm::vec3 up(t.normal[0], t.normal[1], t.normal[2]);
+        const glm::vec3 forward =
+            glm::normalize(glm::cross(std::abs(up.y) < 0.9f ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0), up));
+        const glm::vec3 left = glm::cross(up, forward);
+        const std::array<float, 3> on{t.end[0] + up.x, t.end[1] + up.y, t.end[2] + up.z};
+        if (const auto index = particles_->add(effect, {on[0], on[1], on[2]})) {
+            particles::SystemPlacement lying;
+            lying.axes = {{{forward.x, forward.y, forward.z}, {left.x, left.y, left.z}, {up.x, up.y, up.z}}};
+            particles_->place(*index, on, lying);
+            timed_effects_.push_back(CharacterEffect{*index, entity, {}, false, CharacterEffect::Screen::No,
+                                                     {0, 0, 0}, time + 10.0f});
+            timed_effects_.back().fixed = on;
         }
     }
     void muzzle_flash(std::int32_t entity, const std::string& item, const game::AnimEventAction& a, bool view,
@@ -12263,7 +12316,11 @@ private:
     // knockback moved a held player away from the zombie, whose hold went
     // on from there. (A feed is ended by the blow before this is asked:
     // sim::Player::struck_while_feeding.)
-    static bool can_be_knocked(const sim::Player& player) { return player.grabbed_by() == sim::kNoEntity; }
+    // Nor in a stealth kill, a grapple they began: it goes on, and the
+    // damage is taken.
+    bool can_be_knocked(const sim::Player& player) const {
+        return player.grabbed_by() == sim::kNoEntity && !stealth_kill_.active();
+    }
     // The player thrown (a flying knockback, a blast): off the ground at
     // `velocity`, playing `into` (an ACT_KNOCKBACK_FLYING_INTO_* reaction)
     // facing square to `from`, then the flight's loop in the air and the
@@ -12527,7 +12584,7 @@ private:
     // hotkeys, the inventory): none while in a pair with someone, a feed, a
     // zombie's grab or a stealth kill (SelectItem, vampire.dll 0x100b7fe0).
     void pick(int kind, const std::string& picked, sim::Player& player) {
-        if (kind == 3 || !grappling()) {
+        if (kind == 3 ? !stealth_kill_.active() : !grappling()) {
             hold(kind, picked, player);
         }
     }
@@ -12628,7 +12685,7 @@ public:
     void run_hotkey(int slot) override {
         sim::Player* player = simulation_ ? simulation_->player() : nullptr;
         if (!player || !player->character() || !simulation_->rules() || slot < 0 || slot >= 10 ||
-            simulation_->frenzy().frenzying()) {
+            simulation_->frenzy().frenzying() || stealth_kill_.active()) {
             return;
         }
         sim::Character& c = *player->character();
@@ -12679,7 +12736,7 @@ public:
     void use_discipline(const app::Camera& camera) override {
         sim::Player* who = simulation_ ? simulation_->player() : nullptr;
         sim::Character* c = who ? who->character() : nullptr;
-        if (!c || who->dead() || simulation_->frenzy().frenzying()) {
+        if (!c || who->dead() || simulation_->frenzy().frenzying() || stealth_kill_.active()) {
             return;
         }
         sim::Player& player = *who;
@@ -12736,7 +12793,7 @@ public:
     void inventory_action(ui::Inventory::Request request, const std::string& item) override {
         sim::Player* player = simulation_ ? simulation_->player() : nullptr;
         sim::Character* c = player ? player->character() : nullptr;
-        if (!player || !c || !simulation_->rules()) {
+        if (!player || !c || !simulation_->rules() || stealth_kill_.active()) {
             return;
         }
         const auto& defs = simulation_->rules()->item_defs;
@@ -14449,6 +14506,7 @@ public:
                                     p->feed_bitten()};
     }
     // (The original's m_GrapplePartner and m_GrappleRole.)
+    bool stealth_killing() const override { return stealth_kill_.active(); }
     bool grappling() const override {
         const sim::Player* p = simulation_ ? simulation_->player() : nullptr;
         return p && (p->feeding() != sim::kNoEntity || p->grabbed_by() != sim::kNoEntity ||
@@ -18385,6 +18443,10 @@ int run(const Options& given, Display& kept, Run& state) {
         const auto can_save = [&] { return session && !save_refusal(); };
         // OpenBL's own save of the game being played; refused, a line on the
         // HUD says why (engine.dll 0x200957f0).
+        game::AutosaveClock autosave_clock;
+        const auto save_time = [] {
+            return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        };
         auto write_save = [&](const std::filesystem::path& path, const std::string& title) {
             if (const auto why = save_refusal()) {
                 std::cout << "not saved: " << why->type << '\n';
@@ -18398,6 +18460,7 @@ int run(const Options& given, Display& kept, Run& state) {
             out << text;
             std::cout << (out ? "saved " : "could not save ") << path.string() << '\n';
             if (out) {
+                autosave_clock.saved(save_time()); // (0x20098f63.)
                 session->world().infobar("Game_Saved"); // (engine.dll 0x20098f55.)
             } else {
                 hud->message("Could not save the game.\n", hud_clock);
@@ -18976,6 +19039,9 @@ int run(const Options& given, Display& kept, Run& state) {
         console.add_cvar("draw_hud", "1", "Whether the HUD is drawn.");
         console.add_cvar("hidehud", "0", "4 hides the whole HUD; 1 the weapon selection (OpenBL's).");
         // autosave (engine.dll): the autosave, as trigger_autosave asks it.
+        // autosave_on 0 writes none; none within autosave_time_delay seconds of a save.
+        console.add_cvar("autosave_on", "1", "Whether the game saves itself.");
+        console.add_cvar("autosave_time_delay", "300", "The least time from a save to the next autosave, in seconds.");
         console.add_command("autosave", "Saves the game as the autosave.", [&](const game::Console::Args&) {
             if (session) {
                 session->world().request_autosave();
@@ -20925,7 +20991,7 @@ int run(const Options& given, Display& kept, Run& state) {
             if (inventory && session && !menu_open && !creating && !terminal &&
                 (!session->dialogue() || inventory->shopping()) && session->world().player() &&
                 session->world().player()->character()) {
-                if (command_pressed(input, "slot6") && !inventory->shopping()) {
+                if (command_pressed(input, "slot6") && !inventory->shopping() && !(scene && scene->stealth_killing())) {
                     inventory_open = !inventory_open;
                     sheet_open = false;
                 }
@@ -20968,7 +21034,7 @@ int run(const Options& given, Display& kept, Run& state) {
             if (hotkeys_window && session && !menu_open && !creating && !session->dialogue() && !terminal &&
                 session->world().player() && session->world().player()->character()) {
                 sim::Character& hc = *session->world().player()->character();
-                if (command_pressed(input, "showhotkeys")) {
+                if (command_pressed(input, "showhotkeys") && !(scene && scene->stealth_killing())) {
                     if (hotkeys_window->is_open()) {
                         hotkeys_window->close();
                     } else if (!death_sign->is_open() && !(sign_window && sign_window->is_open())) {
@@ -21010,7 +21076,9 @@ int run(const Options& given, Display& kept, Run& state) {
             // 0x10173570, do not check: either would put the panel back in
             // its in-game mode, [panel+0x274] = 0, where createplayer set 1.)
             if (sheet && session && !menu_open && !creating && !session->dialogue() && !terminal) {
-                const bool editor = command_pressed(input, "+chareditor"), log = command_pressed(input, "+questlog");
+                const bool free = !(scene && scene->stealth_killing());
+                const bool editor = free && command_pressed(input, "+chareditor"),
+                           log = free && command_pressed(input, "+questlog");
                 if (editor || log) {
                     inventory_open = false;
                 }
@@ -22092,13 +22160,24 @@ int run(const Options& given, Display& kept, Run& state) {
                     load_game(quick);
                 }
             }
-            // An autosave the map asked for (trigger_autosave; the engine's
-            // "autosave" writes autosave.sav), as OpenBL's own save beside
-            // the quick save. Played runs only: test runs leave the folder be.
-            // Asked for while the game cannot be saved, it waits until it can
+            // An autosave asked for (arriving on a map, trigger_autosave, the
+            // console; the engine's "autosave" writes autosave.sav), as
+            // OpenBL's own save beside the quick save, the ones before kept as
+            // autosave01 to 09. Played runs only: test runs leave the folder
+            // be. Too soon after another save it is forgotten (0x20099071);
+            // asked for while the game cannot be saved, it waits until it can
             // (engine.dll 0x20099184, 0x20095420).
-            if (can_save() && session->world().take_autosave() && interactive) {
-                write_save(user_saves / "autosave.oblsave", "Autosave");
+            if (session && session->world().take_autosave()) {
+                const bool on = std::atoi(console.cvar("autosave_on").value_or("1").c_str()) != 0;
+                const auto delay = static_cast<float>(std::atof(console.cvar("autosave_time_delay").value_or("300").c_str()));
+                if (!on || !autosave_clock.due(save_time(), delay)) {
+                    std::cout << "autosave: " << (on ? "none, saved a short while ago" : "off") << '\n';
+                } else if (!can_save()) {
+                    session->world().request_autosave();
+                } else if (interactive) {
+                    game::roll_saves(user_saves, "autosave");
+                    write_save(user_saves / "autosave.oblsave", "Autosave");
+                }
             }
             if (input.pressed(platform::Key::F8)) {
                 char args[128];

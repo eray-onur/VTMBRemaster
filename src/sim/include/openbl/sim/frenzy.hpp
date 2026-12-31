@@ -55,6 +55,12 @@ public:
     // A blow on the player: a check at the default difficulty when it is
     // Dmg_Amount or more, or aggravated and AggrDmg_Amount or more.
     void on_damage(World& world, int points, int bits);
+    // OpenBL's (Alternative Balancing; docs/scripting/frenzy.md#hands-full):
+    // a check while the player feeds or is in a stealth kill waits until
+    // their hands are free, where the original counts it as resisted.
+    bool waits_for_hands = false;
+    // Such a check waiting (the hardest of those asked).
+    bool waiting() const { return waiting_.has_value(); }
     // World::advance: hunger checks with the blood under
     // BloodPool_Min_For_Hunger (difficulty Hunger_Difficulty less the
     // blood), the frenzy's seconds counted down, its end.
@@ -90,6 +96,7 @@ private:
     bool hunger_ = false;
     bool grapple_ = false;
     double next_check_ = -1, next_update_ = -1;
+    std::optional<int> waiting_; // The difficulty of the check that waits.
     EntityId shadow_ = kNoEntity;
     std::string effect_; // The clan's FrenzyEffect while it is on.
     std::optional<bool> change_;

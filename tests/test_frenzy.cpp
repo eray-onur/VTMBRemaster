@@ -90,6 +90,57 @@ TEST_CASE("Frenzy integration: scripts' npc_VFrenzyShadow, there as long as the 
     CHECK(frenzy.shadow() == sim::kNoEntity);
 }
 
+TEST_CASE("Frenzy integration: none begins during a stealth kill") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Hub h(*dir);
+    sim::World& w = *h.w;
+    h.player->set_stealth_victim(w.find("pedestrian_male").front());
+    CHECK(w.frenzy().check(w, 99999) == sim::Frenzy::Outcome::Resisted);
+    CHECK_FALSE(w.frenzy().frenzying());
+    h.player->set_stealth_victim(sim::kNoEntity); // Over: the Beast may come again.
+    CHECK(w.frenzy().check(w, 99999) == sim::Frenzy::Outcome::Frenzied);
+}
+
+TEST_CASE("Frenzy integration: OpenBL's, a check during a stealth kill waits until it is over") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Hub h(*dir);
+    sim::World& w = *h.w;
+    sim::Frenzy& frenzy = w.frenzy();
+    frenzy.waits_for_hands = true;
+    const sim::EntityId victim = w.find("pedestrian_male").front();
+    h.player->set_stealth_victim(victim);
+    CHECK(frenzy.check(w, 99999) == sim::Frenzy::Outcome::Skipped);
+    CHECK(frenzy.waiting());
+    CHECK(frenzy.next_check() < w.time()); // No cooldown for it.
+    w.advance(1.0);
+    CHECK_FALSE(frenzy.frenzying());
+    h.player->set_stealth_victim(sim::kNoEntity);
+    w.advance(0.1);
+    CHECK(frenzy.frenzying());
+    CHECK_FALSE(frenzy.waiting());
+    // Hunger waits for nothing: it asks by itself, if the blood is still low.
+    w.advance(11.0);
+    REQUIRE_FALSE(frenzy.frenzying());
+    h.player->set_stealth_victim(victim);
+    CHECK(frenzy.hunger_check(w, 99999) == sim::Frenzy::Outcome::Skipped);
+    CHECK_FALSE(frenzy.waiting());
+    // The player dead, nothing waits any more.
+    frenzy.check(w, 99999);
+    CHECK(frenzy.waiting());
+    sim::take_damage(*h.me, 1000.0f, 0);
+    REQUIRE(h.player->dead());
+    w.advance(0.1);
+    CHECK_FALSE(frenzy.waiting());
+}
+
 TEST_CASE("Frenzy integration: a check lost gives the Beast ten seconds, then the cooldown") {
     const auto dir = test::game_dir();
     if (!dir) {

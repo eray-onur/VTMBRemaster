@@ -56,6 +56,9 @@ bool frenzy_prey(World& world, const Player& player, EntityId id) {
            std::abs(o[2] - at[2]) <= Frenzy::kReachUp;
 }
 
+// The player holds a feed's victim or a stealth kill's.
+static bool hands_full(const Player& p) { return p.feeding() != kNoEntity || p.stealth_victim() != kNoEntity; }
+
 Frenzy::Outcome Frenzy::check(World& world, int difficulty) {
     Player* p = world.player();
     Character* c = p ? p->character() : nullptr;
@@ -74,6 +77,10 @@ Frenzy::Outcome Frenzy::check(World& world, int difficulty) {
         return Outcome::Skipped;
     }
     if (now < next_check_ && difficulty < kForced) {
+        return Outcome::Skipped;
+    }
+    if (waits_for_hands && hands_full(*p)) {
+        waiting_ = std::max(waiting_.value_or(difficulty), difficulty);
         return Outcome::Skipped;
     }
     const HealthRules& r = world.rules()->health;
@@ -101,6 +108,11 @@ Frenzy::Outcome Frenzy::hunger_check(World& world, int difficulty) {
     if (count_ > 0) {
         return Outcome::Skipped;
     }
+    // Nothing to wait for: hunger asks again by itself (advance), if the
+    // blood is still low by then.
+    if (const Player* p = world.player(); waits_for_hands && p && hands_full(*p)) {
+        return Outcome::Skipped;
+    }
     const Outcome outcome = check(world, difficulty);
     if (outcome == Outcome::Frenzied) {
         hunger_ = true;
@@ -125,9 +137,9 @@ bool Frenzy::begin(World& world, bool anyone) {
         return false;
     }
     // The player's own start (CheckForPlayerFrenzy): not while it holds
-    // someone, and only with someone near to turn on; a script's trigger
-    // begins it regardless.
-    if (!anyone && (p->feeding() != kNoEntity || !anyone_near(world, *p))) {
+    // someone (0x10161fc3), a feed's victim or a stealth kill's, and only
+    // with someone near to turn on; a script's trigger begins it regardless.
+    if (!anyone && (hands_full(*p) || !anyone_near(world, *p))) {
         return false;
     }
     count_ = kCount;
@@ -164,7 +176,13 @@ void Frenzy::advance(World& world) {
         return;
     }
     if (p->dead()) {
+        waiting_.reset();
         return;
+    }
+    if (waiting_ && !hands_full(*p)) {
+        if (check(world, *std::exchange(waiting_, std::nullopt)) == Outcome::Frenzied) {
+            return;
+        }
     }
     const HealthRules& r = world.rules()->health;
     const int blood = c->current("BloodPool");

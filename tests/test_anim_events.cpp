@@ -53,8 +53,8 @@ TEST_CASE("Animation events: what each asks of the game") {
     a = game::anim_event_action(5116, "x", nullptr, false, none);
     CHECK(a.bone.empty());
     a = game::anim_event_action(5120, "Sledgehammer_Pound_emitter", &model, false, none);
-    CHECK(a.kind == Kind::Particles);
-    CHECK(a.bone.empty()); // No slampoint attachment: the origin.
+    CHECK(a.kind == Kind::WeaponPound); // At the weapon's slampoint, never the body's place.
+    CHECK(a.name == "Sledgehammer_Pound_emitter");
 
     a = game::anim_event_action(4100, "models/items/cards/cards_left_hold", &model, false, none);
     CHECK(a.kind == Kind::OrnamentOn);
@@ -100,6 +100,26 @@ TEST_CASE("Animation events: what each asks of the game") {
 
     CHECK(game::anim_event_action(2050, "", &model, false, none).kind == Kind::None);
     CHECK(game::anim_event_action(4050, "Stealth_Kill", &model, false, none).kind == Kind::None);
+}
+
+TEST_CASE("Animation events integration: the sledgehammer pounds the ground, the fire axe with its moves does not") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::NpcActions actions(gfs);
+    const auto slams = [&](const std::string& path) {
+        const auto mdl = actions.model(path);
+        REQUIRE(mdl);
+        return std::any_of(mdl->attachments.begin(), mdl->attachments.end(),
+                           [](const formats::MdlAttachment& a) { return formats::iequals(a.name, "slampoint"); });
+    };
+    CHECK(slams("models/weapons/sledgehammer/wield/w_m_sledgehammer.mdl"));
+    CHECK(slams("models/weapons/sledgehammer/wield/w_f_sledgehammer.mdl"));
+    CHECK_FALSE(slams("models/weapons/fire_axe/wield/w_m_fire_axe.mdl"));
+    CHECK_FALSE(slams("models/weapons/fire_axe/wield/w_f_fire_axe.mdl"));
 }
 
 TEST_CASE("Animation events integration: the shipped models' events, by sequence") {

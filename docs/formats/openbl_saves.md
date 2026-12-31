@@ -60,6 +60,18 @@ Before 2026-12-25 the entities created while playing were created again only if 
 
 Not saved yet: the level scripts' own module variables (the shipped scripts keep their state in `G`), the random numbers' state (a random `logic_timer` draws new waits after loading), anything that only exists while a conversation, barter or menu is open.
 
+<a id="autosaves"></a>
+## Autosaves
+
+The original saves the game by itself **as the player arrives on a map**: `LevelInit` sends the engine's `autosave` command when the map is loaded with an old level to come from (`vampire.dll` `0x1011a94f`), the first visit as any later one, but not for a game loaded or begun. The two [`trigger_autosave`](../scripting/triggers.md#autosaves-trigger_autosave) send it too, and mods' scripts can. The command (`engine.dll` `0x20099010`) then
+
+- does nothing with `autosave_on` 0 (1 by default);
+- does nothing until `autosave_time_delay` seconds (300) have passed since the last save of any kind, the player's own too (`0x20099071`; the time goes on through maps and loaded games): going in and out of a house does not save each time. There is no clock that saves on its own, however long the player stays on a map;
+- waits while the game cannot be saved (below), and is then tried anew, the five minutes too (`0x20095420`);
+- keeps the nine before: `autosave.sav` becomes `autosave01.sav`, that one `02`, up to `09` (`0x200956e0`).
+
+OpenBL does the same with `autosave.oblsave` (`Session::change_level` asks, `game::AutosaveClock`, `game::roll_saves`). Until 2026-12-31 (the owner's report) only the triggers' two were written, over the one before and at any time. The original keeps nine quick saves the same way; OpenBL keeps one. Tests: "Saves: autosaves, none soon after another save" and "Level changes: a session walks out of the White Cloud and back" in `tests/test_session.cpp`.
+
 ## When it cannot be saved
 
 Some of what the player is in, a save does not keep: a grapple, a conversation, a window. The original does not save during those (none of its grapple's fields is in `vampire.dll`'s save tables), and since 2026-12-28 neither does OpenBL. Each frame the player answers why the game cannot be saved now (`0x10174f80`) and the engine is told (`0x101755ee`; kept by its save object, `engine.dll` `0x20095420`). In the order it asks:

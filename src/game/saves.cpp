@@ -229,6 +229,22 @@ std::string elapsed_text(double seconds) {
     return text;
 }
 
+void roll_saves(const std::filesystem::path& dir, const std::string& name, int keep) {
+    const auto numbered = [&](int n) {
+        char number[16] = "";
+        if (n > 0) {
+            std::snprintf(number, sizeof(number), "%02d", n);
+        }
+        return dir / (name + number + ".oblsave");
+    };
+    std::error_code ec;
+    for (int n = keep; n > 0; --n) {
+        if (std::filesystem::exists(numbered(n - 1), ec)) {
+            std::filesystem::rename(numbered(n - 1), numbered(n), ec); // (Over the one there.)
+        }
+    }
+}
+
 std::filesystem::path new_save_path(const std::filesystem::path& dir) {
     for (int n = 0;; ++n) {
         char name[32];

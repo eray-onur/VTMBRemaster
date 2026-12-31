@@ -63,6 +63,24 @@ std::string elapsed_text(double seconds);
 // first number free (the original names its saves Vampire-NNN.sav).
 std::filesystem::path new_save_path(const std::filesystem::path& dir);
 
+// When an autosave may be written (engine.dll's "autosave" command,
+// 0x20099010; docs/formats/openbl_saves.md#autosaves): not within
+// autosave_time_delay seconds of the last save of any kind. The time is the
+// program's, which goes on through maps and loaded games.
+class AutosaveClock {
+public:
+    static constexpr float kDelay = 300.0f; // autosave_time_delay.
+    bool due(double now, float delay = kDelay) const { return !saved_ || now > *saved_ + delay; }
+    void saved(double now) { saved_ = now; }
+
+private:
+    std::optional<double> saved_;
+};
+// Makes room for a new NAME.oblsave in `dir`: the one there becomes
+// NAME01, that one NAME02 and so on up to `keep`, whose own is gone
+// (engine.dll 0x200956e0, which keeps nine).
+void roll_saves(const std::filesystem::path& dir, const std::string& name, int keep = 9);
+
 // What the player is in that keeps the game from being saved
 // (docs/formats/openbl_saves.md#when-it-cannot-be-saved).
 struct PlayerHeld {

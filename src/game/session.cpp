@@ -1420,6 +1420,7 @@ bool Session::change_level() {
     waiting_talk_.reset();
     talker_ = sim::kNoEntity; // (Its id means nothing in the next map.)
     sim::World& from = *current_->world;
+    from.take_autosave(); // One still waiting there: the arrival asks anew.
     const sim::Player* player = from.player();
     sim::Character character = player && player->character()
                                    ? *player->character()
@@ -1475,6 +1476,9 @@ bool Session::change_level() {
     dress_player(*to->world);
     patch(*to);
     ++level_changes_;
+    // Each arrival by a level change asks for an autosave (LevelInit,
+    // vampire.dll 0x1011a94f: loading with an old level, so the first visit too).
+    to->world->request_autosave();
     mod_events_->map_entered(*to->world, to->name, !been_there);
     return true;
 }

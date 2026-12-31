@@ -60,6 +60,9 @@ struct UserCommand {
     // a second carries the player at about 208. Unset: `driven` as it is
     // (the frenzy's run, which copies the shadow's own place).
     std::optional<float> driven_up;
+    // The guard up: the player stands still while on the ground
+    // (docs/scripting/melee.md#standing-in-the-guard).
+    bool guard = false;
 };
 
 // The player's speeds the way vampire.dll has them (docs/scripting/movement.md#speeds;
@@ -164,6 +167,10 @@ public:
     // and left where something stops it, on the floor there; back at `stood`
     // if they fit nowhere (docs/scripting/feeding.md#where-it-leaves-the-player).
     void leave_grapple(World& world, const formats::Vec3& stood, EntityId partner);
+    // Whom the player holds in a stealth kill, as long as it lasts: no
+    // frenzy begins meanwhile (sim::Frenzy).
+    void set_stealth_victim(EntityId victim) { stealth_victim_ = victim; }
+    EntityId stealth_victim() const { return stealth_victim_; }
 
     // Put where the player's controller NPC is, facing as it faces
     // (World::follow_controller): no lifting out of anything, no falling.
@@ -661,6 +668,7 @@ private:
         float break_time = 9.0f;
     };
     std::optional<Grab> grab_;
+    EntityId stealth_victim_ = kNoEntity;
     std::optional<Vomit> vomit_;
     void start_vomit(World& world, int blood);
     std::optional<float> turned_pitch_;

@@ -132,9 +132,12 @@ TEST_CASE("Level changes: a session walks out of the White Cloud and back") {
     session.world().remove(doomed.front());
 
     session.world().queue_input("trig_cloud", "ChangeLevel", "", 0, kNoEntity, kNoEntity);
+    CHECK_FALSE(session.world().take_autosave()); // The first map asks for none.
     CHECK(session.advance(0.1));
     CHECK(session.map() == "ch_hub_1");
+    CHECK(session.world().take_autosave()); // Arriving asks for an autosave, once.
     CHECK_FALSE(session.advance(0.1));
+    CHECK_FALSE(session.world().take_autosave());
     CHECK(out.find("*** In Chinatown ***") != std::string::npos); // The hub's start-up scripts ran.
     const Player* player = session.world().player();
     REQUIRE(player);
@@ -968,6 +971,38 @@ TEST_CASE("Saves: OpenBL's own in the lists, their play time and file names") {
     CHECK(list[0].name == "Haven \"test\"");
     CHECK(list[0].map == "Santa Monica (Haven)");
     CHECK(list[0].elapsed == "62:05");
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("Saves: autosaves, none soon after another save, nine older ones kept") {
+    game::AutosaveClock clock;
+    CHECK(clock.due(5.0)); // The first at once.
+    clock.saved(5.0);
+    CHECK_FALSE(clock.due(304.0));
+    CHECK(clock.due(306.0));
+    CHECK(clock.due(16.0, 10.0f)); // autosave_time_delay 10.
+
+    const auto dir = std::filesystem::temp_directory_path() / "openbl_test_autosaves";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto read = [&](const char* name) {
+        std::ifstream in(dir / name);
+        std::string text;
+        std::getline(in, text);
+        return text;
+    };
+    game::roll_saves(dir, "autosave"); // None yet.
+    for (int n = 1; n <= 12; ++n) {
+        game::roll_saves(dir, "autosave");
+        std::ofstream(dir / "autosave.oblsave") << "save " << n;
+    }
+    std::ofstream(dir / "quick.oblsave") << "quick";
+    game::roll_saves(dir, "autosave");
+    CHECK_FALSE(std::filesystem::exists(dir / "autosave.oblsave"));
+    CHECK(read("autosave01.oblsave") == "save 12");
+    CHECK(read("autosave09.oblsave") == "save 4");
+    CHECK_FALSE(std::filesystem::exists(dir / "autosave10.oblsave"));
+    CHECK(read("quick.oblsave") == "quick");
     std::filesystem::remove_all(dir);
 }
 

@@ -13,6 +13,7 @@ namespace {
 
 constexpr float kDegrees = 57.29577951308232f;
 constexpr std::int32_t kShotBegins = 4050, kShotEnds = 4051;
+constexpr std::int32_t kBlood = 5118; // An emitter at a bone: "Bip01 Neck;stealth_knife_emitter".
 
 } // namespace
 
@@ -97,16 +98,25 @@ bool StealthKillAnimation::start(sim::World& world, NpcActions& actions, sim::Pl
     const formats::Vec3 origin{at[0] - (c * bx - s * by), at[1] - (s * bx + c * by), at[2]};
     e->place(world, origin, yaw);
     stood_ = feet;
+    victim_stood_ = at;
     player.enter_grapple(world, origin); // Stands there, however fast it came (MOVETYPE_NONE in any grapple).
     // The victim's side, held where it ends (it is dead by then).
     actions.play(world, victim, {theirs->activity}, time, 1.0f, false);
     victim_ = victim;
+    player.set_stealth_victim(victim);
     victim_sequence_ = theirs->label;
     yaw_ = yaw;
     started_ = time;
     duration_ = mine->duration;
     body_ = {mine->activity, ++number_};
     attacker_sequence_ = mine->label;
+    lands_ = duration_ * 0.5f;
+    for (const formats::MdlEvent& ev : file.sequences[theirs->index].events) {
+        if (ev.id == kBlood) {
+            lands_ = ev.cycle * theirs->duration;
+            break;
+        }
+    }
     // The camera shot's span, from the attacker's events (none: no shot).
     shot_from_ = shot_to_ = 0;
     for (const formats::MdlEvent& ev : mine->file->sequences[mine->index].events) {
@@ -123,12 +133,24 @@ std::optional<StealthKillAnimation::Body> StealthKillAnimation::update(sim::Worl
     if (!active()) {
         return std::nullopt;
     }
+    if (sim::Player* player = world.player(); player && player->dead()) {
+        if (landed(time)) {
+            killed_ = victim_;
+        } else if (sim::Entity* e = world.entity(victim_)) {
+            models_.stop(world, victim_);
+            e->place(world, victim_stood_, e->yaw());
+        }
+        player->set_stealth_victim(sim::kNoEntity);
+        victim_ = sim::kNoEntity;
+        return std::nullopt;
+    }
     if (time >= started_ + duration_) {
         // The attacker's sequence over: the victim dies, the hold ends
         // (CBasePlayer 0x10165d90, then EndGrapple).
         killed_ = victim_;
         if (sim::Player* player = world.player()) {
             player->leave_grapple(world, stood_, victim_);
+            player->set_stealth_victim(sim::kNoEntity);
         }
         victim_ = sim::kNoEntity;
         return std::nullopt;

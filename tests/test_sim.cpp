@@ -3150,6 +3150,25 @@ TEST_CASE("Player: walks, runs and creeps at its body's paces, as vampire.dll re
         player.move(world, lunge, 1.0f / 60.0f);
         CHECK(player.velocity()[1] == doctest::Approx(-190.0f));
     }
+    // Guarding, the player stands still at once, whatever the keys; a jump
+    // still leaves the ground, and in the air the guard holds nothing.
+    {
+        REQUIRE(player.teleport(world, {300, -2300, -100}));
+        CHECK(speed_after(walk, 1.0f) > 80.0f);
+        UserCommand guard = walk;
+        guard.guard = true;
+        const formats::Vec3 at = player.feet();
+        CHECK(speed_after(guard, 0.5f) == 0.0f);
+        CHECK(std::hypot(player.feet()[0] - at[0], player.feet()[1] - at[1]) < 0.1f);
+        guard.jump = true;
+        player.move(world, guard, 1.0f / 60.0f);
+        CHECK_FALSE(player.on_ground());
+        CHECK(player.velocity()[2] > 0.0f);
+        guard.jump = false;
+        CHECK(speed_after(guard, 0.1f) > 0.0f);
+        guard.guard = false;
+        CHECK(speed_after(guard, 1.5f) > 80.0f); // Let go: walking again.
+    }
 
     // The male Brujah's body: its walk is move_and_ranged's, its run its own.
     player.set_value("model", "models/character/pc/male/brujah/armor0/brujah_male_armor_0.mdl");

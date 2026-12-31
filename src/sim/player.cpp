@@ -978,6 +978,14 @@ void Player::move(World& world, const UserCommand& given, float dt) {
         cmd.driven.reset();
         velocity_[0] = velocity_[1] = 0;
     }
+    if (cmd.guard && on_ground_ && water_level_ < 2) {
+        // Guarding: each frame's SetAnimation (0xd, ACT_PREBLOCK) takes the
+        // speed over the ground away, and leaves the one up (vampire.dll
+        // 0x10165091), so a jump still leaves the ground.
+        cmd.forward = cmd.side = 0;
+        cmd.driven.reset();
+        velocity_[0] = velocity_[1] = 0;
+    }
     dt = std::min(dt, 0.1f);
     facing_ = cmd.yaw;
     view_pitch_ = cmd.pitch;

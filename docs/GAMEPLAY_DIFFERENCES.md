@@ -74,6 +74,7 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 | A blow in the middle of a feed | Ends it at once | Ends it, and the victim's release is played | [feeding.md](scripting/feeding.md#the-feed-key) |
 | A rat's feed | Silent, though the game has the sounds for it | The sounds are played | [feeding.md](scripting/feeding.md#rats) |
 | **Hungry hearts** (agreed) | A heart is heard only while feeding on its owner | With 3 blood points or fewer, the hearts of the nearest people one could feed on are faintly heard from where they stand, through walls too. An option, on by default | [AUDIO.md](AUDIO.md#hungry-hearts) |
+| **A frenzy with the hands full** (agreed; Alternative Balancing) | A check during a feed or a stealth kill counts as resisted, and none comes for 120 s | It waits, and is rolled as soon as the player's hands are free | [frenzy.md](scripting/frenzy.md#hands-full) |
 | The Beast's choice of prey | Whoever it can reach, hates the player, or is in sight, before the nearest | The nearest; one it gets no closer to is let be for three seconds and the next taken | [frenzy.md](scripting/frenzy.md#openbl) |
 
 ## The camera and the controls
@@ -92,6 +93,8 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 | Field of view and frame rate | Fixed; a wider screen sees no more | Options, and a wider screen sees more at the sides | [UI.md](UI.md#options) |
 | Ladders | The climb slows to a crawl near 45 degrees down | Full speed, whatever the view; and the side keys do not slide the player off the edge | [movement.md](scripting/movement.md#ladders) |
 | A window or a talk opening | The player slides to a stop | They stop at once | [UI.md](UI.md#windows-and-the-game) |
+| **During a stealth kill** (the owner's wish) | The weapon in hand does nothing and cannot be changed; the other keys were not traced | No key does anything until the victim is dead, but for looking about and the main menu | [stealth_kills.md](scripting/stealth_kills.md#nothing-else-meanwhile) |
+| **The player dying in a stealth kill** (agreed) | Not traced | It ends at once: the victim dies too if the blow has landed, else it lives | [stealth_kills.md](scripting/stealth_kills.md#the-player-dies) |
 | Crushed by a moving brush | Not traced | The player slips through it and does not get stuck | [movement.md](scripting/movement.md#moving-brushes) |
 
 ## Other characters

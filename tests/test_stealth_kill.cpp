@@ -184,6 +184,53 @@ TEST_CASE("Stealth kill integration: the victim found, the move, the kill") {
     CHECK(kill.take_killed() == sim::kNoEntity);
 }
 
+TEST_CASE("Stealth kill integration: the player dead before the blow lands, the victim lives; after it, they die together") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    struct Case {
+        const char* weapon;
+        float before, after; // Seconds in, either side of the blow.
+    };
+    // The knife's blood at 0.62 of 101 frames, 2.07 s; the fists have none:
+    // halfway through 91 frames, 1.5 s.
+    for (const Case& c : {Case{"KNIFE", 1.9f, 2.2f}, Case{"FISTS", 1.4f, 1.6f}}) {
+        for (const bool landed : {false, true}) {
+            CAPTURE(c.weapon);
+            CAPTURE(landed);
+            game::Session session(gfs, {});
+            session.start("sm_hub_1");
+            sim::World& w = session.world();
+            sim::Player& player = *w.player();
+            const sim::EntityId victim = w.find("pedestrian_male").front();
+            const formats::Vec3 at = w.entity(victim)->position();
+            REQUIRE(player.teleport(w, {at[0] - 40.0f, at[1], at[2]}));
+            game::NpcActions actions(gfs);
+            game::StealthKillAnimation kill(actions);
+            const std::string body = game::player_body_model(*w.rules(), *player.character());
+            REQUIRE(kill.start(w, actions, player, body, victim, c.weapon, 0.0f));
+            CHECK(player.stealth_victim() == victim);
+            const float time = landed ? c.after : c.before;
+            CHECK(kill.landed(time) == landed);
+            CHECK(kill.update(w, time)); // Alive, it goes on.
+            sim::take_damage(*player.character(), 1000.0f, 0);
+            REQUIRE(player.dead());
+            CHECK_FALSE(kill.update(w, time));
+            CHECK_FALSE(kill.active());
+            CHECK(player.stealth_victim() == sim::kNoEntity);
+            CHECK(kill.take_killed() == (landed ? victim : sim::kNoEntity));
+            if (!landed) {
+                CHECK_FALSE(actions.playing(victim));
+                const formats::Vec3 now = w.entity(victim)->position();
+                CHECK(std::hypot(now[0] - at[0], now[1] - at[1]) < 1.0f);
+            }
+        }
+    }
+}
+
 TEST_CASE("Stealth kill integration: NPCs do not hear the player sneaking in their deaf zone") {
     auto game = test::game_dir();
     if (!game) {
