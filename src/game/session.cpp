@@ -1,6 +1,7 @@
 #include "openbl/core/load_progress.hpp"
 #include "openbl/game/map_fixes.hpp"
 #include "openbl/game/nav_build.hpp"
+#include "openbl/game/player_body.hpp"
 #include "openbl/game/saves.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/sim/npc.hpp"
@@ -168,6 +169,15 @@ void Session::patch(const Map& map) {
     scripts_->exec("if globals().has_key('" + name + "'): " + name + "()");
 }
 
+void Session::dress_player(sim::World& world) {
+    sim::Player* p = world.player();
+    if (const sim::Character* c = p ? p->character() : nullptr; c && world.rules()) {
+        if (const std::string model = player_model_name(*world.rules(), *c, c->armor_index()); !model.empty()) {
+            p->set_value("model", model);
+        }
+    }
+}
+
 void Session::start(std::string_view name) {
     start(name, sim::Character::from_template(rules_, "Player_" + options_.clan, options_.female ? 0 : 1));
 }
@@ -188,6 +198,7 @@ void Session::start(std::string_view name, sim::Character character) {
     if (sim::Character* c = map.world->spawn_player().character()) {
         sim::auto_level(*c);
     }
+    dress_player(*map.world);
     patch(map);
     // (The box of character creation: the character comes later.)
     mod_events_->start_game(*map.world, map.name, mod_settings(), map.name != "sp_genesisdevice_1");
@@ -199,6 +210,7 @@ void Session::give_player_character(sim::Character character) {
     if (sim::Character* c = player.character()) {
         sim::auto_level(*c);
     }
+    dress_player(*current_->world);
     mod_events_->character_made();
 }
 
@@ -921,6 +933,7 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
             }
         }
     }
+    dress_player(*m.world);
     patch(m);
     mod_events_->load_game(*m.world, m.name, mod_settings(), nullptr);
     return view;
@@ -1010,6 +1023,7 @@ std::array<float, 2> Session::load_game(std::string_view text) {
         }
         scripts_->restore_globals(literals);
     }
+    dress_player(*now->world);
     patch(*now);
     // Restored as a loaded game, not a level change: logic_auto fires
     // OnMapLoad only with spawnflag 2, switches keep their state.
@@ -1449,6 +1463,7 @@ bool Session::change_level() {
         }
         queue_saved_events(*to->world, *state, ids, loaded_);
     }
+    dress_player(*to->world);
     patch(*to);
     ++level_changes_;
     mod_events_->map_entered(*to->world, to->name, !been_there);

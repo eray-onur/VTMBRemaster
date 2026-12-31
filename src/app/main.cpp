@@ -2585,7 +2585,8 @@ public:
             if (key != body_key_) {
                 body_key_ = key;
                 body_model_ = game::player_body_model(*simulation_->rules(), c, c.armor_index());
-                player.set_value("model", body_model_); // What its controller NPC is made with.
+                // What its controller NPC is made with, and scripts read.
+                player.set_value("model", game::player_model_name(*simulation_->rules(), c, c.armor_index()));
                 feed_animation_.preload(body_model_);
                 player_female_ = !c.male();
                 if (!hands_taken_up_) {

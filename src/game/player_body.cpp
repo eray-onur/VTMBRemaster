@@ -29,9 +29,13 @@ constexpr float kLandHardTime = 70.0f / 30.0f; // "land_hard": its 71.
 
 } // namespace
 
-std::string player_body_model(const sim::Rules& rules, const sim::Character& character, int armor) {
+std::string player_model_name(const sim::Rules& rules, const sim::Character& character, int armor) {
     const std::string key = (character.male() ? "M_Body" : "F_Body") + std::to_string(std::clamp(armor, 0, 5));
-    const std::string path = sim::template_field(rules, character.clan_template(), key);
+    return std::string(sim::template_field(rules, character.clan_template(), key));
+}
+
+std::string player_body_model(const sim::Rules& rules, const sim::Character& character, int armor) {
+    const std::string path = player_model_name(rules, character, armor);
     return path.empty() ? std::string{} : formats::normalize_game_path(path);
 }
 

@@ -240,6 +240,9 @@ private:
     // the map is as it is to be (LevelInitPostEntity, vampire.dll
     // 0x1019a7a5), each time it is entered or loaded.
     void patch(const Map& map);
+    // The player's `model`, which mods' scripts read as a map starts (Clan
+    // Quest Mod's OnEnterMap): the game's own look at it comes a frame later.
+    static void dress_player(sim::World& world);
 
     const vfs::GameFileSystem& files_;
     SessionOptions options_;

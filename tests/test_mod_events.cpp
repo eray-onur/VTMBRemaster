@@ -592,3 +592,34 @@ TEST_CASE("Mod events integration: the example, Spoils of the Hunt") {
     CHECK(std::any_of(said.begin(), said.end(), [](const auto& m) { return m.text == "The hunt gives you back 2 blood"; }));
     CHECK_MESSAGE(out.find("Python error") == std::string::npos, out);
 }
+
+// Clan Quest Mod's OnEnterMap asks whether the player is one of the models the
+// clans' table names, by its spelling, before a frame is drawn.
+TEST_CASE("Mod scripts integration: the player's model is there as a map starts, as the table spells it") {
+    const auto dir = game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Install in("data['log'] = []\ndef on_new_game(): data['log'].append(FindPlayer().model)\n"
+               "def on_map(map): data['log'].append(FindPlayer().model)\n"
+               "def on_character(): data['log'].append(FindPlayer().model)\n"
+               "def on_loaded(): data['log'].append(FindPlayer().model)\n");
+    const vfs::GameFileSystem files(*dir, {in.mod.string()});
+    auto options = in.options();
+    options.clan = "Gangrel";
+    options.female = true;
+    game::Session s(files, options);
+    s.start("sm_diner_1");
+    const std::string model = "models/character/pc/female/gangrel/armor0/Gangrel_female_Armor_0.mdl";
+    CHECK(told(s) == std::vector<std::string>(3, model));
+    s.world().request_level_change("sm_pawnshop_1", "");
+    s.advance(0.1);
+    REQUIRE(s.map() == "sm_pawnshop_1");
+    CHECK(told(s) == std::vector<std::string>{model});
+    s.load_game(s.save_game({0, 0}));
+    CHECK(told(s) == std::vector<std::string>{model});
+    s.give_player_character(sim::Character::from_template(s.rules(), "Player_Tremere", 1));
+    s.advance(0.1);
+    CHECK(told(s) == std::vector<std::string>{"models/character/pc/male/tremere/armor0/tremere_Male_Armor_0.mdl"});
+}

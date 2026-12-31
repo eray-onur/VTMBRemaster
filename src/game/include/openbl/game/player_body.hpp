@@ -15,6 +15,10 @@ namespace openbl::game {
 // The template's M_Body<armor> or F_Body<armor> ("Player_<clan>" in
 // clandoc000.txt), as a normalised game path; empty if it names none.
 std::string player_body_model(const sim::Rules& rules, const sim::Character& character, int armor = 0);
+// The same as the clan's table spells it, capitals and all: what scripts read
+// as `pc.model`, and mods compare with the table's spelling (vampire.dll keeps
+// the string as it is, 0x101d40e8).
+std::string player_model_name(const sim::Rules& rules, const sim::Character& character, int armor = 0);
 
 // What the body plays: a sequence (by label), the direction of travel
 // relative to its facing (the move_yaw pose parameter, degrees, right
