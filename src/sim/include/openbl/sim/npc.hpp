@@ -149,6 +149,10 @@ public:
     // as a power's hold is not.
     bool staked() const { return staked_; }
     void set_staked(bool on) { staked_ = on; }
+    // *OpenBL's:* how fast it moves and shoots by a Celerity it uses itself
+    // (game::NpcPowers sets it each frame; docs/scripting/enemy_powers.md).
+    float quickness() const { return quickness_; }
+    void set_quickness(float times) { quickness_ = times; }
 
     // What a map has its eyes on (LookAtEntityEye, LookAtEntityCenter,
     // LookAtEntityOrigin, LookAtEntityDefault; docs/ANIMATION.md#eyes): the
@@ -339,6 +343,7 @@ private:
     int oblivious_ = 0;
     bool one_hit_kill_ = false;
     bool staked_ = false;
+    float quickness_ = 1.0f;
     EntityId look_at_ = kNoEntity;
     int look_at_mode_ = 0;
     std::vector<std::string> sold_goods_;

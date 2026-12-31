@@ -197,9 +197,10 @@ public:
     // Presence about its bearer (docs/scripting/disciplines.md#presence).
     // Fx_Presence, which Discipline (Presence-Awe) raises while
     // Active_Presence is up, has a character on the list of those with
-    // Presence about them (AddToPresenceList, vampire.dll 0x10323370); here
-    // the player, the NPCs using no disciplines yet. Every other character
-    // looks at that list every 0.2 to 0.4 seconds
+    // Presence about them (AddToPresenceList, vampire.dll 0x10323370): the
+    // player, or an NPC a map gave it to (SetScriptedDiscipline). Every
+    // other character, the player too, looks at that list every 0.2 to 0.4
+    // seconds
     // (CBaseCombatCharacter::UpdatePresenceEffect, 0x10322b40):
     // - the level's power (Presence_Level1 to 5) lands its hit on it while
     //   it stands within the power's Range (150 to 700) in sight of the
@@ -207,10 +208,13 @@ public:
     //   (0x101e34c0, CanAffect 0x101e1a60); out of the Range, the hit ends.
     //   So the chance to be mesmerized is rolled once each time it comes
     //   within reach;
+    // - of several bearers' in reach, OpenBL lands the highest level's;
     // - within the discipline's Presence_Effect_Radius (512 to 1024), one
     //   who is no friend has the level as its presence_penalty, a friend
     //   its presence_benefit by Presence_Combat_Benefit (3 near to 1 far,
-    //   over Presence_Combat_Ranges' ten bands).
+    //   over Presence_Combat_Ranges' ten bands), the highest of several;
+    // - the player among the enemies has their view shaken and punched, the
+    //   more the nearer (Presence_Jitter_Scalar and _Speed).
     // With no one on the list every Presence hit ends and the numbers go.
     void update_presence(World& world);
     const std::vector<DisciplineFlight>& flights() const { return flights_; }

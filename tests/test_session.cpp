@@ -557,6 +557,7 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     s.third_person_crosshair_aim = false; // OpenBL's, on by default.
     s.shoulder_view = false;              // Likewise.
     s.third_person_ring = true;           // OpenBL's, off by default.
+    s.alternative_balancing = false;      // OpenBL's, on by default.
     s.shoulder_left = true;
     s.wall_cover = !game::kWallCover;     // Written only with it built.
     s.auto_renew_disciplines = true;
@@ -621,6 +622,7 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     CHECK(text.find("cl_tp_crosshair_aim \"0\"") != std::string::npos);
     CHECK(text.find("cl_tp_shoulder \"0\"") != std::string::npos);
     CHECK(text.find("cl_tp_ring \"1\"") != std::string::npos);
+    CHECK(text.find("sv_alternative_balancing \"0\"") != std::string::npos);
     CHECK(text.find("mat_antialias \"8\"") != std::string::npos);
     game::Bindings back = game::Bindings::defaults(fs);
     game::Settings read;

@@ -25,10 +25,32 @@ float movement_multiplier(const sim::Entity& e) {
         return 0.001f; // npc_freeze: its playback rate 0 (sim::npc_toggle_freeze).
     }
     const std::string_view v = e.value("movement_multiplier");
+    if (sabbat_gunman_class(e.classname())) {
+        return 1.0f; // Its own pace takes the place of a script's as each activity starts.
+    }
     return v.empty() ? 1.0f : std::max(static_cast<float>(std::atof(std::string(v).c_str())), 0.001f);
 }
 
+// The NPC's own part of it: a gunman's while its sequence moves.
+float own_multiplier(const sim::Entity& e, const formats::MdlFile& file, const formats::MdlSequence& sequence) {
+    const float quick = own_quickness(e);
+    return quick != 1.0f && anim::sequence_ground_speed(file, sequence) > kGunmanMoving ? quick : 1.0f;
+}
+
 } // namespace
+
+bool sabbat_gunman_class(std::string_view classname) { return formats::iequals(classname, "npc_VSabbatGunman"); }
+
+float own_quickness(const sim::Entity& e) {
+    const auto* npc = dynamic_cast<const sim::Npc*>(&e);
+    return std::max(sabbat_gunman_class(e.classname()) ? kGunmanSpeed : 1.0f, npc ? npc->quickness() : 1.0f);
+}
+
+float NpcActions::own_pace(sim::EntityId id) const {
+    const auto it = actors_.find(id);
+    return it == actors_.end() ? 1.0f : it->second.own;
+}
+
 namespace {
 
 constexpr float kDegrees = 57.29577951308232f;
@@ -363,7 +385,7 @@ float NpcActions::ground_speed(const sim::World& world, sim::EntityId id, std::s
             seq.animation = seq.blend(row, 0);
         }
     }
-    return anim::sequence_ground_speed(*s->file, seq) * movement_multiplier(*e);
+    return anim::sequence_ground_speed(*s->file, seq) * movement_multiplier(*e) * own_multiplier(*e, *s->file, seq);
 }
 
 void NpcActions::set_extra_models(sim::EntityId id, std::vector<std::string> models) {
@@ -575,7 +597,7 @@ bool NpcActions::loop(sim::World& world, sim::EntityId id, std::string_view acti
     activity = crawl_activity(*e, activity);
     if (const auto it = actors_.find(id);
         it != actors_.end() && formats::iequals(it->second.looping, activity) &&
-        it->second.multiplier == movement_multiplier(*e)) {
+        it->second.multiplier == movement_multiplier(*e) && it->second.quick == own_quickness(*e)) {
         return true;
     }
     auto s = find_for(*e, formats::normalize_game_path(e->value("model")), activity);
@@ -585,7 +607,9 @@ bool NpcActions::loop(sim::World& world, sim::EntityId id, std::string_view acti
     Actor actor;
     actor.looping = std::string(activity);
     actor.multiplier = movement_multiplier(*e);
-    actor.rate = (rate > 0.0f ? rate : 1.0f) * actor.multiplier;
+    actor.quick = own_quickness(*e);
+    actor.own = own_multiplier(*e, *s->file, s->file->sequences[s->index]);
+    actor.rate = (rate > 0.0f ? rate : 1.0f) * actor.multiplier * actor.own;
     actor.chain.push_back(std::move(*s));
     start(actor, 0, time);
     actors_[id] = std::move(actor);
@@ -726,7 +750,14 @@ bool NpcActions::play(sim::World& world, sim::EntityId id, const std::vector<std
     actor.hold = hold;
     actor.moving = moving;
     actor.multiplier = movement_multiplier(*e);
-    actor.rate = (rate > 0.0f ? rate : 1.0f) * actor.multiplier;
+    // A step back or aside, not an attack (by its label: its rate is set
+    // after it, 0x103ea297). (OpenBL's: nor a knockback or a death, which the
+    // original hurries too.)
+    if (moving && !hold && actor.chain.size() == 1 && activities.front().starts_with("ACT_") &&
+        activities.front().find("KNOCKBACK") == std::string::npos) {
+        actor.own = own_multiplier(*e, *actor.chain[0].file, actor.chain[0].file->sequences[actor.chain[0].index]);
+    }
+    actor.rate = (rate > 0.0f ? rate : 1.0f) * actor.multiplier * actor.own;
     start(actor, 0, time);
     if (from > 0.0f) {
         actor.playing.from = actor.last_cycle = from;

@@ -534,6 +534,15 @@ bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const Foe& p
     } else {
         f.seek_cover_at = -1;
     }
+    // Told to seek none (npc_VLasombra's DisableCover, 0x103893f0; its
+    // ShouldSeekCover, 0x103893c0): the hint it has let go for a second.
+    if (const std::string_view off = e.value("cover_off_until");
+        !off.empty() && world.time() < std::atof(std::string(off).c_str())) {
+        if (c.hint != sim::kNoEntity) {
+            leave_cover(world, id, f, 1.0f, time);
+        }
+        return false;
+    }
     // The hint it holds, no longer good (COND_HINT_INVALID): given up.
     if (c.hint != sim::kNoEntity && time >= c.next_check) {
         c.next_check = time + 0.1f;

@@ -551,6 +551,22 @@ void NpcCombat::change_weapon(sim::World& world, sim::EntityId id, float time, s
     log_.push_back(name_of(*e) + (f->ranged ? " goes back to its gun: " : " draws its other weapon: ") + next);
 }
 
+bool NpcCombat::hold_weapon(sim::World& world, sim::EntityId id, const std::string& item) {
+    sim::Entity* e = world.entity(id);
+    const sim::Rules* rules = world.rules();
+    if (!e || !rules) {
+        return false;
+    }
+    const auto def = rules->item_defs.find(item);
+    if (def == rules->item_defs.end() || !melee_moves(e->value("model"), def->first, def->second.anim_prefix)) {
+        return false;
+    }
+    e->set_value("additionalequipment", item);
+    rearm(world, id);
+    rearmed_.push_back(id);
+    return true;
+}
+
 void NpcCombat::rearm(sim::World& world, sim::EntityId id) {
     unarmed_.erase(id);
     const auto it = fighters_.find(id);
@@ -2609,7 +2625,9 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, si
         --*f.fake_reload_count; // A shot, not a pellet (FireBullets, 0x10268919).
     }
     const float pause = std::uniform_real_distribution<float>(f.npc_rate_min, f.npc_rate_max)(rng);
-    f.next_attack = time + npc_shot_pause(f.attack_rate, pause, distance, f.npc_rate_range);
+    // (*OpenBL's:* sooner by a Celerity it uses itself, sim::Npc::quickness.)
+    const auto* npc = dynamic_cast<const sim::Npc*>(&e);
+    f.next_attack = time + npc_shot_pause(f.attack_rate, pause, distance, f.npc_rate_range) / (npc ? npc->quickness() : 1.0f);
     // The shot: at the player's chest (or the point given), each of its
     // Ammo_Fired pellets off by up to half the spread.
     const formats::Vec3 muzzle{at[0], at[1], at[2] + 56.0f};

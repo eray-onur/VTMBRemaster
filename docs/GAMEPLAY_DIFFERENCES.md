@@ -10,6 +10,8 @@ It is about how the game plays. Elsewhere:
 
 The other pages mark the same things as *OpenBL's*. A new difference in how the game plays gets a line here as well.
 
+**Alternative Balancing** marks a rule that this option of the Gameplay page turns off ([UI.md](UI.md#alternative-balancing)): new differences in how the game plays go under it from 2026-12-31 on.
+
 **Agreed** marks a rule the project's owner has asked for or approved: do not change it to match the original.
 
 ## Fighting
@@ -52,6 +54,7 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 | What | In the original | In OpenBL | More |
 |---|---|---|---|
 | **Potence** (agreed) | Its help says that its extra damage cannot be defended against; it is Strength like any other | At least as many points as its level come through a block, the player's guard and a soak. A dodged blow misses. For the player and everybody else alike | [disciplines.md](scripting/disciplines.md#potence) |
+| **Enemy vampires' powers** (agreed; Alternative Balancing) | An enemy has a discipline only where a map's script switches it on | Those rated in Celerity, Potence, Fortitude, Presence or Protean use it when it serves them, for a point of blood, after a warning of 0.6 s that only a stake stops. Bishop Vick raises a Blood Shield once | [enemy_powers.md](scripting/enemy_powers.md) |
 | **Blood Healing** (agreed; only mods give it) | Healing speeds up after a wait of up to 2 s, or 4.4 s with aggravated damage, out of the 5 s it lasts. Used again meanwhile, it takes blood and gives nothing | It speeds up at once, so every use heals as much. Used again, it goes on for as long again. Blows do not hold it up. Unhurt, it takes no blood and does nothing | [disciplines.md](scripting/disciplines.md#blood-healing) |
 | Presence's trance | The step back that comes with it takes its place, so the trance is never seen (a slip) | The trance follows the step back | [disciplines.md](scripting/disciplines.md#knocked-back) |
 | Presence's penalty | An enemy that walks out of its reach keeps the penalty until the Presence ends (a slip) | It is gone at once | [disciplines.md](scripting/disciplines.md#presence) |

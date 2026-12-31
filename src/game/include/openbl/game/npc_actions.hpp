@@ -47,6 +47,20 @@ std::string_view knockback_direction(std::string_view activity);
 // long guns' on TWOHANDED. A suffix the tables do not know: itself alone.
 std::vector<std::string> weapon_tables(std::string_view suffix);
 
+// npc_VSabbatGunman's own Celerity (docs/scripting/disciplines.md#the-sabbat-gunmens;
+// CNPC_VSabbatGunman, vampire.dll 0x103a56f0, asked as its activity changes):
+// one whose sequence covers more than sabbat_gunman_speed_threshold (0.1)
+// units a second plays it sabbat_gunman_speed_scalar (3) times as fast, with
+// sabbat_gunman_speed_trails (3) levels of the trail of copies; any other at
+// its own pace. Its steps back and its circling last a third of the time
+// (0x103a5650).
+bool sabbat_gunman_class(std::string_view classname);
+inline constexpr float kGunmanSpeed = 3.0f;
+inline constexpr float kGunmanMoving = 0.1f;
+// A Celerity an NPC uses itself has it move the faster too (*OpenBL's*:
+// sim::Npc::quickness); a gunman no faster than his own pace.
+float own_quickness(const sim::Entity& e);
+
 class NpcActions {
 public:
     explicit NpcActions(const vfs::GameFileSystem& files) : files_(files) {}
@@ -80,6 +94,9 @@ public:
     void stop(sim::World& world, sim::EntityId id);
     // Playing a chain (a reaction or an attack), not a loop.
     bool reacting(sim::EntityId id) const;
+    // How many times as fast as it is made what NPC `id` plays goes by the
+    // NPC's own nature (sabbat_gunman_class); 1 for most.
+    float own_pace(sim::EntityId id) const;
     // To `time`: moves the NPCs playing by their root motion, starts their
     // next sequences, and ends their chains.
     void update(sim::World& world, float time);
@@ -304,6 +321,8 @@ private:
         float held_until = 0;  // hold()'s.
         float rate = 1;        // Playback rate: a pass of `s` takes s.duration / rate.
         float multiplier = 1;  // SetMovementMultiplier's part of it.
+        float own = 1;         // The NPC's own (sabbat_gunman_class).
+        float quick = 1;       // own_quickness as a loop began: another begins it anew.
         std::optional<float> hold;
         Playing playing;
     };

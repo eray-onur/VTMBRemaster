@@ -250,10 +250,10 @@ bool NpcCombat::occluded_think(sim::World& world, NpcActions& actions, const Foe
             o.until = time + uniform(rng, 0.0f, 1.0f);
             break;
         case 2: {
-            const float lasts = 0.5f + uniform(rng, 0.0f, 0.5f);
+            const float lasts = (0.5f + uniform(rng, 0.0f, 0.5f)) / own_quickness(e);
             const formats::Vec3 back{at[0] - f.known[0], at[1] - f.known[1], 0.0f};
             const float len = std::hypot(back[0], back[1]);
-            const float go = kStepBackPace * lasts;
+            const float go = kStepBackPace * own_quickness(e) * lasts;
             const formats::Vec3 spot{at[0] + back[0] / std::max(len, 1e-3f) * go,
                                      at[1] + back[1] / std::max(len, 1e-3f) * go, at[2]};
             if (len < 1e-3f || !NavGraph::clear(world, id, at, spot)) {

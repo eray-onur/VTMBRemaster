@@ -253,6 +253,8 @@ void Bindings::run(std::string_view text, Settings* settings) {
                 s.wall_cover = on;
             } else if (w[0] == "cl_tp_ring") {
                 s.third_person_ring = on;
+            } else if (w[0] == "sv_alternative_balancing") {
+                s.alternative_balancing = on;
             }
         }
     }
@@ -322,6 +324,7 @@ std::string config_text(const Bindings& bindings, const Settings& s) {
     cvar("cl_tp_shoulder", s.shoulder_view ? "1" : "0");                   // OpenBL's.
     cvar("cl_tp_shoulder_left", s.shoulder_left ? "1" : "0");              // OpenBL's.
     cvar("cl_tp_ring", s.third_person_ring ? "1" : "0"); // OpenBL's.
+    cvar("sv_alternative_balancing", s.alternative_balancing ? "1" : "0"); // OpenBL's.
     if (kWallCover) {
         cvar("cl_tp_cover", s.wall_cover ? "1" : "0"); // OpenBL's.
     }

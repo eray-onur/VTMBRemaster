@@ -644,6 +644,13 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
         set_value("stay_entrenched", std::atoi(std::string(parameter).c_str()) != 0 ? "1" : "0");
         return true;
     }
+    if (iequals(name, "DisableCover") && iequals(classname(), "npc_VLasombra")) {
+        // CNPC_VLasombra's (0x103893f0): it seeks no cover for so many
+        // seconds and lets go of the hint it has; 0 lets it again
+        // (la_bradbury_2's, while they go from shadow to shadow).
+        set_value("cover_off_until", std::to_string(world.time() + std::atof(std::string(parameter).c_str())));
+        return true;
+    }
     if (iequals(name, "SetMovementMultiplier") && world.character(id_)) {
         // 0x102c3580, SetPlaybackAndSpeedScalar (0x1008d230): how fast it
         // plays its animations and moves by them. Below 0 it is 1 again; 0

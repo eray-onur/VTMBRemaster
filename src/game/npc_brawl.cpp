@@ -14,6 +14,7 @@
 #include "openbl/game/npc_combat.hpp"
 
 #include "openbl/sim/collision.hpp"
+#include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/sound.hpp"
 
@@ -70,6 +71,14 @@ std::string first_of(sim::World& world, NpcActions& actions, sim::EntityId id, c
         }
     }
     return {};
+}
+
+// How fast NPC `id`'s melee attacks go: by its Active_Celerity, 1.19 to 2.5
+// times (+0x1488, 0x103ea21a), which scripts give it (SetScriptedDiscipline).
+// Its walk and its shots do not.
+float attack_pace(sim::World& world, sim::EntityId id) {
+    const sim::Character* c = world.character(id);
+    return c && c->any_active_discipline() ? sim::celerity_rate(*c) : 1.0f;
 }
 
 // TASK_CIRCLE_ENEMY's direction (0x102b59e0), against the facing: toward the
@@ -363,9 +372,9 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
     const auto can_move = [&](float angle) {
         return !first_of(world, actions, id, move_names).empty() && room_to_move(world, id, e, angle, b.wait);
     };
-    const auto start_move = [&](float angle) {
+    const auto start_move = [&](float angle, bool melee) {
         b.angle = angle;
-        b.move_until = time + b.wait;
+        b.move_until = time + b.wait / (melee ? 1.0f : own_quickness(e));
         const auto info = actions.sequence(world, id, first_of(world, actions, id, move_names));
         b.cycle = info && info->duration > 0.05f ? info->duration : 1.0f;
         b.cycle_end = time + b.cycle;
@@ -384,7 +393,7 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
         for (int attempt = 0; attempt < 2; ++attempt, side = -side) {
             const float angle = static_cast<float>(side) * uniform(rng, 80.0f, 120.0f);
             if (can_move(angle)) {
-                start_move(angle);
+                start_move(angle, true);
                 return true;
             }
         }
@@ -394,7 +403,7 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
         for (int attempt = 0; attempt < 2; ++attempt) {
             const float angle = circle_angle(flat, wanted, rng);
             if (can_move(angle)) {
-                start_move(angle);
+                start_move(angle, false);
                 return true;
             }
         }
@@ -662,8 +671,9 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
         // SCHED_TROIKA_MELEE_ATTACK1: the attack, its own movement carrying
         // it; the next may follow as it ends (the weapon's next attack time
         // is the swing's end, 0x103e9e00).
-        f.fighter.start(*attack, time);
-        actions.play(world, id, {attack->label}, time);
+        const float quick = attack_pace(world, id);
+        f.fighter.start(*attack, time, quick);
+        actions.play(world, id, {attack->label}, time, std::nullopt, true, quick);
         if (runner) {
             sim::play_runner_exert(world, id); // (TASK_MELEE_ATTACK1's start.)
         }
@@ -806,7 +816,7 @@ bool NpcCombat::clear_shot_think(sim::World& world, NpcActions& actions, const F
             const float angle = circle_angle(flat, kCombatMove, rng);
             if (room_to_move(world, id, e, angle, wait)) {
                 l.angle = angle;
-                l.move_until = time + wait;
+                l.move_until = time + wait / own_quickness(e);
                 if (l.shielded) {
                     l.blocked_until = l.shield_since = l.move_until; // Then he fires again.
                 }
@@ -976,8 +986,9 @@ bool NpcCombat::counter_start(sim::World& world, NpcActions& actions, sim::Entit
     if (!attack || attack->hits.empty()) {
         return false;
     }
-    f.fighter.start(*attack, time);
-    actions.play(world, id, {attack->label}, time);
+    const float quick = attack_pace(world, id);
+    f.fighter.start(*attack, time, quick);
+    actions.play(world, id, {attack->label}, time, std::nullopt, true, quick);
     // (OpenBL's: the attack's sounds, as an attack of its own.)
     if (!sim::play_item_sound(world, e.value("additionalequipment"), "attack_npc", id)) {
         sim::play_item_sound(world, e.value("additionalequipment"), "swish", id);

@@ -69,6 +69,8 @@ struct StatDef {
     // Its Table blocks by InternalName, values by index ("Attribute_Order_Lookups":
     // which attribute group each order puts first, second and third).
     std::map<std::string, std::vector<int>> tables;
+    // The first value of each of those tables as written ("Presence_Jitter_Scalar" "1.25").
+    std::map<std::string, float> table_first;
     // "Max" naming another stat ("Max" "Celerity": an active discipline's
     // level goes up to the discipline's); empty if a number.
     std::string max_stat;

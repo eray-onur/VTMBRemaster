@@ -186,6 +186,9 @@ std::vector<StatCategory> parse_stats(const KvDocument& doc) {
                             values.resize(index + 1);
                         }
                         values[index] = std::atoi(v.value.c_str());
+                        if (index == 0) {
+                            d.table_first[text(t, "InternalName")] = static_cast<float>(std::atof(v.value.c_str()));
+                        }
                     }
                 });
                 c.stats.push_back(std::move(d));

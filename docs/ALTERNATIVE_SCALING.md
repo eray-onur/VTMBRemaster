@@ -4,6 +4,8 @@ OpenBL's proposals for rules that make the player's attributes, abilities and di
 
 **Everything proposed on this page is OpenBL's, not the original's.** The original stays the default. An alternative is built as an option a player turns on, never as a silent change.
 
+**The option.** Since 2026-12-31 there is one for all of them, *Alternative Balancing* on the Gameplay page ([UI.md](UI.md#alternative-balancing)), by the owner's wish: what changes how the game plays from then on hangs on it. It is on by default, as the owner chose; off, such rules are the original's. Its first is not from this page: [enemy vampires use their disciplines](scripting/enemy_powers.md). None of the proposals below is built under it yet.
+
 **Status of each alternative:**
 - **Proposed:** worked out here, not built.
 - **Built (opt-in):** in OpenBL behind an option; the original's rule is still the default.

@@ -922,6 +922,64 @@ TEST_CASE("Actions integration: SetMovementMultiplier slows an NPC's walk, and 1
     CHECK(set("1") == doctest::Approx(speed));
 }
 
+TEST_CASE("Actions integration: a Sabbat gunman moves three times as fast, by its own Celerity") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    vfs::GameFileSystem gfs(*dir);
+    game::Session session(gfs, {});
+    session.start("la_bradbury_2");
+    sim::World& w = session.world();
+    const auto gunmen = w.find("f1_r_celerity_2");
+    REQUIRE(gunmen.size() == 1);
+    const sim::EntityId id = gunmen.front();
+    REQUIRE(game::sabbat_gunman_class(w.entity(id)->classname()));
+    game::NpcActions actions(gfs);
+    // Another NPC of its model and gun, of a common class.
+    sim::EntityId plain = sim::kNoEntity;
+    for (sim::EntityId i = 0; i < w.entity_count(); ++i) {
+        const sim::Entity* e = w.entity(i);
+        if (e && w.character(i) && e->value("model") == w.entity(id)->value("model") &&
+            !game::sabbat_gunman_class(e->classname())) {
+            plain = i;
+            break;
+        }
+    }
+    REQUIRE(plain != sim::kNoEntity);
+    w.entity(plain)->set_value("additionalequipment", std::string(w.entity(id)->value("additionalequipment")));
+    for (const char* a : {"ACT_WALK", "ACT_RUN"}) {
+        const float pace = actions.ground_speed(w, plain, a);
+        REQUIRE(pace > 10.0f);
+        CHECK(actions.ground_speed(w, id, a) == doctest::Approx(pace * 3.0f));
+    }
+    // Running, its animation as much faster; standing, its own pace, and the
+    // loop kept as it is meanwhile.
+    REQUIRE(actions.loop(w, id, "ACT_RUN", 1.0f));
+    CHECK(actions.own_pace(id) == 3.0f);
+    CHECK(actions.playing(id)->rate == doctest::Approx(3.0f));
+    const auto number = actions.playing(id)->number;
+    REQUIRE(actions.loop(w, id, "ACT_RUN", 1.1f));
+    CHECK(actions.playing(id)->number == number);
+    REQUIRE(actions.loop(w, id, "ACT_IDLE", 1.2f));
+    CHECK(actions.own_pace(id) == 1.0f);
+    CHECK(actions.playing(id)->rate == doctest::Approx(1.0f));
+    REQUIRE(actions.loop(w, plain, "ACT_RUN", 1.0f));
+    CHECK(actions.own_pace(plain) == 1.0f);
+    // The Lasombra's DisableCover: the moment it may seek cover again.
+    const auto shadows = w.find("Lasombra_2");
+    REQUIRE(shadows.size() == 1);
+    const auto off = [&] { return std::atof(std::string(w.entity(shadows.front())->value("cover_off_until")).c_str()); };
+    w.fire_input(shadows.front(), "ScriptUnhide", "", sim::kNoEntity, sim::kNoEntity); // (A hidden one takes no other input.)
+    CHECK(w.fire_input(shadows.front(), "DisableCover", "100", sim::kNoEntity, sim::kNoEntity));
+    w.advance(0.01);
+    CHECK(off() == doctest::Approx(w.time() + 100.0).epsilon(0.001));
+    CHECK(w.fire_input(shadows.front(), "DisableCover", "0", sim::kNoEntity, sim::kNoEntity));
+    w.advance(0.01);
+    CHECK(off() <= w.time() + 1e-3);
+}
+
 TEST_CASE("Noises: their classes, and whose an NPC's investigate_mode looks into") {
     using sim::Disposition;
     using sim::NoiseClass;

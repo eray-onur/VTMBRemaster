@@ -934,6 +934,117 @@ TEST_CASE("Discipline targets integration: Presence about the player, its hits b
     CHECK(plain >= 26);
 }
 
+TEST_CASE("Discipline targets integration: an NPC's Presence, by a script, weighs on the player and helps its squad") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    vfs::GameFileSystem gfs(*dir);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    sim::Character& me = *player.character();
+    const auto folk = w.find("pedestrian_male");
+    const auto cops = w.find_by_class("npc_VCop");
+    REQUIRE_FALSE(folk.empty());
+    REQUIRE_FALSE(cops.empty());
+    const sim::EntityId bearer = folk.front(), other = cops.front();
+    const formats::Vec3 at = player.feet();
+    const auto stand = [&](float away) {
+        for (int i = 0; i < 6; ++i) {
+            w.entity(bearer)->place(w, {at[0] + away, at[1], at[2]}, 180.0f);
+            w.entity(other)->place(w, {at[0] + away, at[1] + 60.0f, at[2]}, 180.0f);
+            w.advance(0.1);
+        }
+    };
+    sim::DisciplineHits& hits = w.discipline_hits();
+    const auto under = [&](sim::EntityId id) -> const sim::DisciplineHit* {
+        for (const sim::DisciplineHit& h : hits.hits()) {
+            if (h.aura && h.target == id) {
+                return &h;
+            }
+        }
+        return nullptr;
+    };
+    stand(100.0f);
+    CHECK(under(player.id()) == nullptr);
+    w.take_shakes();
+    w.take_view_kicks();
+    const int brawl = *me.trait("Close_Combat_Brawl"), ranged = *me.trait("Ranged_Combat");
+
+    // As la_bradbury_2's Sabbat are given it. The player within 350 units
+    // takes the level's hit, its group with it; their attack feats are down
+    // by the level; and their view shakes and is punched, a little.
+    w.fire_input(bearer, "SetScriptedDiscipline", "presence 3", sim::kNoEntity, sim::kNoEntity);
+    stand(100.0f);
+    CHECK(w.character(bearer)->fx("Fx_Presence") >= 1);
+    const sim::DisciplineHit* h = under(player.id());
+    REQUIRE(h);
+    CHECK(h->power == "Presence_Level3");
+    CHECK(h->table == "Hit_Player_Supernatural");
+    CHECK(h->caster == bearer);
+    CHECK(std::count(me.effects().begin(), me.effects().end(), std::string("Discipline (Presence-Level3)")) == 1);
+    CHECK(me.presence_penalty == 3);
+    CHECK(me.presence_benefit == 0);
+    CHECK(*me.trait("Close_Combat_Brawl") <= std::max(brawl - 3, 0));
+    CHECK(*me.trait("Ranged_Combat") <= std::max(ranged - 3, 0));
+    const auto shakes = w.take_shakes();
+    REQUIRE_FALSE(shakes.empty());
+    const float deep = (768.0f - 100.0f) / 768.0f;
+    CHECK(shakes.back().amplitude == doctest::Approx(1.25f * deep).epsilon(0.02));
+    CHECK(shakes.back().frequency == doctest::Approx(0.75f * deep).epsilon(0.02));
+    const auto kicks = w.take_view_kicks();
+    REQUIRE_FALSE(kicks.empty());
+    for (const auto& k : kicks) {
+        CHECK(std::abs(k[0]) <= 0.075f);
+        CHECK(std::abs(k[1]) <= 0.075f);
+    }
+    // The bearer has nothing of its own; the officer by them is no friend.
+    CHECK(under(bearer) == nullptr);
+    CHECK(w.character(bearer)->presence_penalty == 0);
+    CHECK(w.character(other)->presence_penalty == 3);
+
+    // Farther than the power reaches, within the radius: the hit off, the
+    // penalty left. Beyond it, nothing.
+    stand(500.0f);
+    CHECK(under(player.id()) == nullptr);
+    CHECK(me.presence_penalty == 3);
+    stand(900.0f);
+    CHECK(me.presence_penalty == 0);
+    CHECK(*me.trait("Close_Combat_Brawl") == brawl);
+
+    // The player's own beside it: each weighs on the other.
+    me.set("Presence", 1);
+    me.set("BloodPool", 10);
+    REQUIRE(sim::activate_discipline(me, "Presence") == sim::Activation::Activated);
+    stand(100.0f);
+    CHECK(me.presence_penalty == 3);
+    CHECK(w.character(bearer)->presence_penalty == 1);
+    CHECK(w.character(other)->presence_penalty == 3); // The higher of the two.
+    REQUIRE(under(other));
+    CHECK(under(other)->caster == bearer);
+    sim::end_discipline(me, "Presence");
+    stand(100.0f);
+    CHECK(w.character(bearer)->presence_penalty == 0);
+    CHECK(me.presence_penalty == 3);
+
+    // Set to 0, or its bearer dead: over.
+    w.fire_input(bearer, "SetScriptedDiscipline", "presence 0", sim::kNoEntity, sim::kNoEntity);
+    stand(100.0f);
+    CHECK(under(player.id()) == nullptr);
+    CHECK(me.presence_penalty == 0);
+    CHECK(*me.trait("Close_Combat_Brawl") == brawl);
+    w.fire_input(bearer, "SetScriptedDiscipline", "presence 3", sim::kNoEntity, sim::kNoEntity);
+    stand(100.0f);
+    CHECK(me.presence_penalty == 3);
+    w.kill_npc(bearer, sim::kNoEntity);
+    w.advance(0.5);
+    CHECK(under(player.id()) == nullptr);
+    CHECK(me.presence_penalty == 0);
+}
+
 TEST_CASE("Discipline targets integration: Blood Shield takes half of each damage until its buffer is spent") {
     const auto dir = test::game_dir();
     if (!dir) {

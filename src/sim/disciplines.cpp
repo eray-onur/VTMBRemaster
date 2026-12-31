@@ -394,6 +394,28 @@ bool set_scripted_discipline(Character& character, std::string_view discipline, 
     return true;
 }
 
+bool begin_discipline(Character& character, std::string_view discipline, int level) {
+    const formats::StatDef* def = discipline_def(character.rules(), discipline);
+    const std::string name = active_name(def ? std::string_view(def->internal_name) : discipline);
+    const formats::StatDef* active = character.rules().stat(name);
+    if (!def || !active || level < 1 || level > 5) {
+        return false;
+    }
+    remove_effects_at(character, *active, character.own(name));
+    character.set(name, level);
+    for (const std::string& e : effects_at(character, *active, level)) {
+        character.add_effect(e);
+    }
+    const double seconds = duration_for(character, def->internal_name, duration_of(active->initial_durations, level));
+    character.discipline_time[name] = {seconds, seconds, 1};
+    return true;
+}
+
+float own_celerity(const Character& character) {
+    const auto it = character.discipline_time.find("Active_Celerity");
+    return it != character.discipline_time.end() && it->second.remaining > 0 ? celerity_rate(character) : 1.0f;
+}
+
 bool original_discipline(std::string_view discipline) {
     static constexpr std::string_view kNames[] = {
         "Animalism", "Auspex", "Blood_Healing", "Celerity", "Corpus_Vampirus", "Dementation", "Dominate",
@@ -604,6 +626,20 @@ std::vector<DisciplineParticle> discipline_particles(const Character& character)
                     for (const auto& p : a.particles) {
                         out.push_back({s.internal_name.substr(7), p, a.value});
                     }
+                }
+            }
+        }
+    }
+    return out;
+}
+
+std::vector<DisciplineParticle> discipline_particles(const Character& character, std::string_view discipline, int level) {
+    std::vector<DisciplineParticle> out;
+    if (const formats::StatDef* active = character.rules().stat(active_name(discipline))) {
+        for (const auto& a : active->actions) {
+            if (a.triggers.empty() && value_holds(a.value, level) && action_allowed(character, a)) {
+                for (const auto& p : a.particles) {
+                    out.push_back({std::string(discipline), p, a.value});
                 }
             }
         }

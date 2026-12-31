@@ -1186,14 +1186,32 @@ TEST_CASE("Melee integration: an NPC with fists fights the player on sight") {
     REQUIRE(placed);
     player.move(world, {}, 1.0f / 60.0f);
     int blows = 0;
-    for (int i = 1; i <= 60 * 15; ++i) {
-        const float t = i / 60.0f;
-        world.advance(1.0 / 60.0); // His senses run with the world.
-        blows += static_cast<int>(combat.update(world, actions, player, t, rng).size());
-        actions.update(world, t);
-    }
+    float quickest = 0;
+    const auto fight = [&](int from, int seconds) {
+        blows = 0;
+        quickest = 0;
+        for (int i = from * 60 + 1; i <= (from + seconds) * 60; ++i) {
+            const float t = i / 60.0f;
+            world.advance(1.0 / 60.0); // His senses run with the world.
+            blows += static_cast<int>(combat.update(world, actions, player, t, rng).size());
+            actions.update(world, t);
+            if (const auto* p = actions.playing(thug)) {
+                quickest = std::max(quickest, p->rate);
+            }
+        }
+    };
+    fight(0, 15);
     CHECK(combat.fighting(thug));
     CHECK(blows >= 2);
+    CHECK(quickest == doctest::Approx(1.0f));
+    // Celerity by a script: his attacks 2.5 times as fast at level 5, his
+    // walk as before (docs/scripting/disciplines.md#scripted-disciplines).
+    const float walk = actions.ground_speed(world, thug, "ACT_RUN");
+    world.fire_input(thug, "SetScriptedDiscipline", "celerity 5", sim::kNoEntity, sim::kNoEntity);
+    fight(15, 15);
+    CHECK(blows >= 2);
+    CHECK(quickest == doctest::Approx(2.5f));
+    CHECK(actions.ground_speed(world, thug, "ACT_RUN") == doctest::Approx(walk));
 }
 
 TEST_CASE("Melee integration: an NPC whose way is blocked kicks a kickable prop at the player") {

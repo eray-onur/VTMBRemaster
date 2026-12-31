@@ -230,6 +230,10 @@ struct Settings {
     // default it shows only when it is needed to aim (cl_tp_ring;
     // docs/UI.md#the-ring-in-third-person).
     bool third_person_ring = false;
+    // OpenBL's: rules of the fight beyond the original's, new ones from
+    // 2026-12-31 on (sv_alternative_balancing; docs/UI.md#alternative-balancing):
+    // enemy vampires use their disciplines (game::NpcPowers).
+    bool alternative_balancing = true;
 
     bool operator==(const Settings&) const = default;
 };

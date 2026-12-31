@@ -525,6 +525,10 @@ public:
     // The NPCs whose weapon in hand changed in their fights since the last
     // call (the program puts the new one in their hands).
     std::vector<sim::EntityId> take_rearmed() { return std::exchange(rearmed_, {}); }
+    // Puts the melee weapon `item` in NPC `id`'s hand in place of its own, if
+    // its model can fight with it (*OpenBL's:* the claws of a Protean it
+    // uses, game::NpcPowers). Whether it did.
+    bool hold_weapon(sim::World& world, sim::EntityId id, const std::string& item);
     // The original's figures for changing it (docs as above).
     static constexpr float kTooCloseForRanged = 100.0f; // COND_TOO_CLOSE_FOR_RANGED (0x1024f670).
     static constexpr float kMeleeForMin = 7.5f, kMeleeForMax = 15.0f;     // In the melee, gun put away (+0x6074).

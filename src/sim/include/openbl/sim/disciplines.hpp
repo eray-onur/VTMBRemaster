@@ -56,6 +56,15 @@ void end_discipline(Character& character, std::string_view discipline);
 // mind_shield; false (nothing done) for another name or level. *OpenBL's:*
 // a mod's own discipline too, by its internal name, if it is an instant one.
 bool set_scripted_discipline(Character& character, std::string_view discipline, int level);
+// *OpenBL's* (docs/scripting/enemy_powers.md): an NPC uses a discipline of
+// its own at `level`: its effects, for the time the player's lasts
+// (Character::discipline_time, which run_disciplines ends); the blood is the
+// caller's to take. False for one the rules do not have.
+bool begin_discipline(Character& character, std::string_view discipline, int level);
+// How fast a character moves and acts by a Celerity it uses itself: 1
+// without, and for one a script gave (set_scripted_discipline), which
+// quickens melee attacks alone.
+float own_celerity(const Character& character);
 void end_all_disciplines(Character& character);
 
 // One of the disciplines the original's program knows by name (stats.txt's),
@@ -93,6 +102,8 @@ struct DisciplineParticle {
     std::string value; // The action's Value ("3", ">0"): a level leaving it ends the effect, one entering starts it anew.
 };
 std::vector<DisciplineParticle> discipline_particles(const Character& character);
+// Those `discipline` at `level` would show on it.
+std::vector<DisciplineParticle> discipline_particles(const Character& character, std::string_view discipline, int level);
 
 // Celerity: how much faster than the world the character acts (vampire.dll
 // keeps it on the player, 0x1488, as 1 / a table of the level,

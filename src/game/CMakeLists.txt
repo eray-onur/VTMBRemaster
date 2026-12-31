@@ -59,6 +59,7 @@ add_library(openbl_game
     npc_combat.cpp
     npc_cover.cpp
     npc_occluded.cpp
+    npc_powers.cpp
     npc_reactions.cpp
     options.cpp
     player_body.cpp

@@ -119,6 +119,7 @@
 #include "openbl/sim/stealth_kill.hpp"
 #include "openbl/game/npc_combat.hpp"
 #include "openbl/game/discipline_victims.hpp"
+#include "openbl/game/npc_powers.hpp"
 #include "openbl/game/npc_reactions.hpp"
 #include "openbl/game/hitboxes.hpp"
 #include "openbl/game/hungry_hearts.hpp"
@@ -1743,6 +1744,7 @@ public:
         // The game session runs the map, with its scripts and the player.
         simulation_ = &session.world();
         npc_combat_.reset(game::NavGraph::load(gfs_, session.map()));
+        npc_powers_.reset();
         player_bolts_.clear();
         stuck_bolts_.clear();
         muzzle_shots_.clear();
@@ -1871,7 +1873,7 @@ public:
                                          float enters) { return body_on_line(id, from, to, enters); });
         // Held by a power (entranced, choking), it does not fight either; nor
         // one fed on, the grapple its schedule till the release.
-        npc_combat_.set_busy([this](sim::EntityId id) {
+        npc_held_ = [this](sim::EntityId id) {
             // The stealth kill's victim finds no one: it is already dying.
             // A boss changing shape stands through it (its schedule has no
             // interrupts: SCHED_VSABBATLEADER_TRANSFORM_TO_BEAST).
@@ -1884,7 +1886,9 @@ public:
                    discipline_victims_.held(id) || stealth_kill_.victim() == id || feed_animation_.victim() == id ||
                    (p && p->feeding() == id) || npc_fires_.burning(id) ||
                    (npc && npc->transform_start() >= 0) || crouchers_.driving(id);
-        });
+        };
+        // (Nor through the warning of a power it calls on.)
+        npc_combat_.set_busy([this](sim::EntityId id) { return npc_powers_.casting(id) || npc_held_(id); });
         npc_combat_.set_harmless([this](sim::EntityId id) { return dogs_.harmless(*simulation_, id); });
         // Andrei's beast and the Chang brothers pick their own schedules
         // first at the end of each of the melee's
@@ -4948,12 +4952,17 @@ public:
             const sim::Character* c = (!player || id != player->id()) && !e->hidden() && !e->removed()
                                           ? simulation_->character(id)
                                           : nullptr;
-            // Celerity's copies behind it, and a script's SetMovementMultiplier's.
+            // Celerity's copies behind it, a script's SetMovementMultiplier's,
+            // and a Sabbat gunman's own (game::sabbat_gunman_class).
             sim::MotionTrail copies;
             if (c && !sim::dead(*c)) {
                 const std::string_view pace = e->value("movement_multiplier");
                 copies = sim::motion_trail(
-                    *c, pace.empty() ? 1.0f : static_cast<float>(std::atof(std::string(pace).c_str())), false);
+                    *c,
+                    game::sabbat_gunman_class(e->classname()) ? npc_actions_.own_pace(id)
+                    : pace.empty()                            ? 1.0f
+                                   : static_cast<float>(std::atof(std::string(pace).c_str())),
+                    false);
             }
             characters_->set_trail(static_cast<std::int32_t>(id), copies.count, copies.interval);
             if (c && !sim::dead(*c) && sim::blood_shield_look(*c)) {
@@ -10290,9 +10299,9 @@ private:
         // the player, and on an NPC a script gives a discipline
         // (SetScriptedDiscipline: the alley fight's Jack, Potence 5), whose
         // screen effects are nobody's to see.
-        const auto stat_particles = [&](const sim::Character& who, std::int32_t body, const std::string& prefix,
-                                        std::set<std::string>& with_particles) {
-            for (const sim::DisciplineParticle& d : sim::discipline_particles(who)) {
+        const auto stat_particles = [&](const std::vector<sim::DisciplineParticle>& particles, std::int32_t body,
+                                        const std::string& prefix, std::set<std::string>& with_particles) {
+            for (const sim::DisciplineParticle& d : particles) {
                 std::string type = d.particle.attach_type;
                 std::transform(type.begin(), type.end(), type.begin(),
                                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -10360,7 +10369,12 @@ private:
             }
             std::set<std::string> with_particles;
             const std::string prefix = "npc" + std::to_string(id) + "|";
-            stat_particles(*c, static_cast<std::int32_t>(id), prefix, with_particles);
+            stat_particles(sim::discipline_particles(*c), static_cast<std::int32_t>(id), prefix, with_particles);
+            // One it calls on shows from the warning on (game::NpcPowers).
+            if (const auto cast = npc_powers_.casts().find(id); cast != npc_powers_.casts().end()) {
+                stat_particles(sim::discipline_particles(*c, game::power_name(cast->second.power), cast->second.level),
+                               static_cast<std::int32_t>(id), prefix, with_particles);
+            }
             // The same visuals on NPCs (UpdateDisciplineVisuals runs from
             // the NPCs' think too, 0x103246d0: Bach's shield), the screen's
             // borders aside.
@@ -10391,7 +10405,8 @@ private:
         }
         if (walking_ && player && player->character()) {
             std::set<std::string> with_particles; // Disciplines with one: no hard-coded visuals.
-            stat_particles(*player->character(), render::CharacterRenderer::kPlayerBody, "", with_particles);
+            stat_particles(sim::discipline_particles(*player->character()), render::CharacterRenderer::kPlayerBody, "",
+                           with_particles);
             for (const Visual& v : kVisuals) {
                 const int level = player->character()->current(std::string("Active_") + v.discipline);
                 if (level <= 0 || with_particles.contains(v.discipline)) {
@@ -10613,6 +10628,24 @@ private:
             for (const formats::DisciplineTarget& p : simulation_->rules()->discipline_targets) {
                 if (formats::iequals(p.discipline, "Presence") && p.level == rating) {
                     lasting("presence", p.source_instant, player->id());
+                    break;
+                }
+            }
+        }
+        // An NPC's, by the level a map gave it or it uses, from its warning on.
+        for (const sim::EntityId id : simulation_->ids_of<sim::Npc>()) {
+            const sim::Entity* e = simulation_->entity(id);
+            const sim::Character* c = simulation_->character(id);
+            const auto cast = npc_powers_.casts().find(id);
+            const bool calls = cast != npc_powers_.casts().end() && cast->second.power == game::NpcPower::Presence;
+            if (!e || !c || e->hidden() || e->removed() || (player && id == player->id()) || sim::dead(*c) ||
+                (!calls && (!c->any_active_discipline() || c->fx("Fx_Presence") <= 0))) {
+                continue;
+            }
+            const int level = calls ? cast->second.level : std::clamp(c->current("Active_Presence"), 1, 5);
+            for (const formats::DisciplineTarget& p : simulation_->rules()->discipline_targets) {
+                if (formats::iequals(p.discipline, "Presence") && p.level == level) {
+                    lasting("presence|" + std::to_string(id), p.source_instant, id);
                     break;
                 }
             }
@@ -14708,6 +14741,41 @@ private:
     // has a screen up, as the original's server runs on: fights and their
     // blows on the player, reactions, the cops, the sequences played.
     float npc_time_ = -1.0f;
+    // OpenBL's: enemy vampires' own disciplines (game::NpcPowers;
+    // docs/scripting/enemy_powers.md), part of Alternative Balancing.
+    void update_npc_powers(float time) {
+        const game::NpcPowers::PlayerState state{guarding_, gun_ready_ && !readied_gun_.empty()};
+        npc_powers_.update(*simulation_, npc_actions_, npc_combat_, state,
+                           [this](sim::EntityId id) {
+                               return npc_held_(id) || talking(id) || scripted_.possessed(id) || choreo_.held(id) ||
+                                      discipline_victims_.possessed(id);
+                           },
+                           !options_ || options_->alternative_balancing, time);
+        for (const std::string& line : npc_powers_.take_log()) {
+            std::cout << "combat: " << line << "\n";
+        }
+        // The warning's light, in the power's colour.
+        for (const auto& [id, power] : npc_powers_.take_begun()) {
+            const sim::Entity* e = simulation_->entity(id);
+            if (!e || !combat_effects_) {
+                continue;
+            }
+            static constexpr std::array<std::array<int, 3>, game::kNpcPowers> kColours{{
+                {200, 20, 20},   // Blood Shield.
+                {60, 200, 200},  // Fortitude.
+                {255, 190, 60},  // Presence.
+                {200, 210, 255}, // Celerity.
+                {60, 90, 255},   // Potence.
+                {255, 60, 30},   // Protean.
+            }};
+            const auto& [r, g, b] = kColours[static_cast<std::size_t>(power)];
+            const formats::Vec3 at = e->position();
+            // Before them, so that it falls on them too.
+            const float yaw = glm::radians(e->yaw());
+            dynamic_lights_.add({at[0] + 36.0f * std::cos(yaw), at[1] + 36.0f * std::sin(yaw), at[2] + 44.0f}, r, g, b, 7,
+                                220.0f, game::NpcPowers::kWarning + 0.3f, 100.0f, time);
+        }
+    }
     void update_npcs(float time) {
         const float dt = npc_time_ < 0.0f ? 0.0f : std::clamp(time - npc_time_, 0.0f, 0.1f);
         // --hurt-npc: the NPCs named take their damage as its time comes.
@@ -14801,6 +14869,7 @@ private:
                 player->character() ? std::clamp(player->character()->current("Active_Celerity"), 0, 5) : 0;
             npc_combat_.set_slow_bullets(kSlowBullets[level]);
             npc_combat_.set_player_gun(gun_ready_ && !readied_gun_.empty());
+            update_npc_powers(time);
             for (const game::NpcBlow& blow : npc_combat_.update(*simulation_, npc_actions_, *player, time, melee_rng_)) {
                 if (blow.victim != sim::kNoEntity) {
                     resolve_blow_on_npc(blow);
@@ -15855,6 +15924,8 @@ private:
         }
     }
     game::NpcCombat npc_combat_{gfs_};
+    game::NpcPowers npc_powers_; // OpenBL's: enemies' own disciplines.
+    std::function<bool(sim::EntityId)> npc_held_; // Something else than the fight has it.
     game::NpcReactions npc_reactions_;
     game::NpcPatrols patrols_;
     game::NpcPlaces places_{gfs_};
