@@ -2,6 +2,8 @@
 
 Each phase ends with something that can be demonstrated. Faithfulness is measured against the original game (see "Parity testing" below), not judged by eye.
 
+**Current phase: 3, single-player parity** (as of 2026-12-31). Phases 1 and 2 are built but for the items still open in them, most of them comparisons with the original and small leftovers. Two larger ones, the client/server split and the registries, are needed before Phase 5. Phase 4 is being built alongside.
+
 ## Phase 0: game data formats *(complete)*
 
 Read every file type the game ships, and write the ones that tools will need. Each format gets a spec, unit tests and an integration test against the real install.
@@ -54,7 +56,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Save games: the original game loads a save written by OpenBL
 - [x] Python: the engine embeds Python 2.1 (`.pyc` magic 60202); every compiled script has its source shipped (docs/formats/python.md)
 
-## Phase 1: rendering and map viewer *(in progress)*
+## Phase 1: rendering and map viewer *(built; comparisons, Direct3D 12 and Linux open)*
 
 - [x] Window and input (SDL3)
 - [x] Rendering hardware interface (RHI) with a Vulkan 1.3 backend
@@ -122,7 +124,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Eyes looking at a target: each iris projected toward a view target as StudioRender's `R_StudioEyeballPosition` does (the eyeball's up, forward, z offset and iris scale), the lids following the gaze (`R_StudioEyelidFACS`); NPCs talked to look at the player and glance aside every few seconds as their disposition's `EyeTarget` has it ([RENDERING.md](RENDERING.md#eyes-eyes), [ANIMATION.md](ANIMATION.md#eyes))
 - [x] Facial flexes: controllers through the flex rules and mesh-flex ramps to GPU vertex offsets; program `--flex`
 - [x] Animation: flex normal offsets (creases shade as faces move)
-- [ ] Animation: root motion, flex drivers (expressions, lip-sync; Phase 2)
+- [x] Animation: root motion, flex drivers (expressions, lip-sync), built with Phase 2 ([ANIMATION.md](ANIMATION.md#lip-sync))
 - [x] Free-fly map view on Windows: the cursor held while looking, position, angles and frame rate in the title, **C** copies the view as `--pos`/`--angles` (and a `--shots` line), **P** pauses the scene clock
 - [ ] The program on Linux (SDL3 and Vulkan, untried)
 - [x] Material proxies at runtime: Sine, LinearRamp, noise, arithmetic chains, AnimatedTexture (base and water normal frames), TextureScroll, TextureTransform, driving the base texture transform, `$color`/`$alpha` and `$selfillumtint` on the world and props; `--time` for fixed-clock renders
@@ -144,7 +146,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [ ] Cloth: props, once physics and scripts move them (the only animated ones are `ch_temple_2`'s hidden broken panels; [ANIMATION.md](ANIMATION.md#cloth)); the LOD transfer data, comparison with the running game
 - [ ] Animation: confirm the third fade time (+620) and the last two combo-window values in the running game
 
-## Phase 2: simulation core
+## Phase 2: simulation core *(built; client/server split, registries and leftovers open)*
 
 - [x] Entity I/O on the server (`src/sim`): every map entity created (unknown classes inert), outputs with delays, fire counts, wildcard and `!activator`/`!caller` targets and Bloodlines' Python field; Kill, ScriptHide/ScriptUnhide, FireUser, AddOutput; `logic_auto`, `logic_relay`, `logic_timer`, switchable lights. All 101 maps run ([formats/maps.md](formats/maps.md#entities))
 - [x] The program runs the server: the renderers draw its state (hidden and shown entities, sprites switched on and off, model skins, switchable light styles in lightmaps and model lighting); `sm_hub_1`'s traffic lights cycle; `env_sprite`, `Skin`; `openbl-cli sim MAP` traces the I/O
@@ -442,7 +444,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] UI screens: inventory, character sheet, journal, menus ([UI.md](UI.md)); the last of them: the load and save lists' sorting and scroll bar thumb, the new save's row, New Game's loading screen
 - [x] Input bindings, audio: every command `client.dll` binds ([UI.md](UI.md#options)), the sound options and the mixer ([AUDIO.md](AUDIO.md))
 
-## Phase 3: single-player parity
+## Phase 3: single-player parity *(current)*
 
 - [ ] Character creation through to every ending
 - [x] Load original saves, first part: the map, the player's position, view and character sheet, the scripts' `G` (`--load SAVE`; [formats/saves.md](formats/saves.md#loading-a-save))
@@ -457,7 +459,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] The developer console: only with `-console`, `-toconsole` or `-dev`; its window, completion and history as the original's; commands, cvars, aliases, binds, map, save, load and give; anything else typed runs as Python ([UI.md](UI.md#console)); the cheats (`sv_cheats`, noclip, god, notarget, buddha, kill, giftxp, fov, impulse 101; [UI.md](UI.md#cheats))
 - [ ] Parity test suite passes for every map
 
-## Phase 4: modding API
+## Phase 4: modding API *(in progress, alongside Phase 3)*
 
 - [ ] Registries become stable, documented and versioned
 - [x] Legacy mod folders as the original and the community's mod loader mount them: pack order, hidden saves and settings, `sys.moddir`, plugins reported as not run ([formats/vpk.md](formats/vpk.md#mod-folders))
@@ -470,7 +472,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Mods' own interface elements in the HUD, which fit any screen: texts, pictures (PNG too), bars, dials and lists, fed by their scripts ([MODS.md](MODS.md#interface)); Spoils of the Hunt has one
 - [x] Windows of mods' own, with buttons, ticks, sliders and lists that scroll, on a key the player can change, laid out for any screen (OpenBL's; [MODS.md](MODS.md#windows))
 - [x] Mods move, resize, tint and hide the parts of the game's own HUD, and put PNGs in the place of its pictures, several mods together ([MODS.md](MODS.md#the-games-hud))
-- [ ] The rest of the [modding plan](MODDING_PLAN.md): changes to the game's own interface, then conflicts shown in the menu
+- [ ] The rest of the [modding plan](MODDING_PLAN.md): changes to the game's own windows and menus and a preview of the interface, conflicts shown in the menu, quest files of a mod's own, PNG textures and glTF models
 - [x] Mods that change parts of tables, scripts and dialogue instead of whole files ([MODS.md](MODS.md#patches)), and with them optional fixes for the two Preludes ([MODS.md](MODS.md#fixes-for-the-preludes))
 - [x] Mods' scripts: files read and written in a folder of the set's own ([scripting/README.md](scripting/README.md#files)), and the console commands, cvars and aliases they use ([UI.md](UI.md#the-games-commands))
 - [x] Mods' own disciplines and feats, with an example ([MODS.md](MODS.md#a-new-discipline), [examples/example_discipline](examples/example_discipline)), and a versioned mod format ([MODS.md](MODS.md#the-format))
@@ -489,13 +491,13 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [ ] Mod editor: visibility, terrain sculpted, and new maps from nothing
 - [x] Example mod that adds a new clan without overriding an existing one ([MODS.md](MODS.md#a-new-clan), [examples/example_clan](examples/example_clan))
 
-## Phase 5: multiplayer
+## Phase 5: multiplayer *(not started)*
 
 - [ ] Research the cut multiplayer content left in the game data
 - [ ] Network replication on top of the Phase 2 client/server split
 - [ ] Vampire and hunter factions with the cut hunter abilities, plus a human faction
 
-## Phase 6: content tools
+## Phase 6: content tools *(not started; the mod editor is in Phase 4)*
 
 - [ ] Map, dialogue and asset pipelines for new content
 

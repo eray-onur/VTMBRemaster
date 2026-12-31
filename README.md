@@ -13,20 +13,20 @@ OpenBL is an unofficial fan project. It is not affiliated with or endorsed by Pa
 
 ## Status
 
-Early Phase 0 (game data formats). See [docs/ROADMAP.md](docs/ROADMAP.md).
+**Phase 3: single-player parity.** The game runs on the original's data, with its scripts, dialogue, combat, disciplines and saves. What this phase still needs is a playthrough from character creation to every ending, and the parity tests passing on every map. The modding phase (Phase 4) is being built alongside and is well along; multiplayer (Phase 5) has not been started. [docs/ROADMAP.md](docs/ROADMAP.md) lists what is done and what is open, item by item.
 
-What works today:
+Many parts have been checked against the original by tests, captures and reading its code, but not yet by playing through them, so expect bugs.
 
-| Component | State |
+| Part | State |
 |---|---|
-| VPK archives (read and write) | Verified against all 15 archives of the Steam release |
-| Virtual filesystem (loose files over packs, override order) | Working |
-| Textures (`.tth`/`.ttz`, VTF 7.1, DXT decoding) | Verified against all 10,909 textures of the Steam release |
-| Materials (`.vmt`, KeyValues text) | Verified against all 11,052 materials of the Steam release |
-| Model geometry (`.mdl` v2531, `.vtx` v107) | Verified against all 4,255 models of the Steam release; animations not yet |
-| Maps (`.bsp` v17: faces, displacements, static props, entities, pakfile) | Verified against all 101 maps of the Steam release |
-| `openbl-cli` inspection tool | Working |
-| The game, `VTMBRemastered`: window, input, Vulkan 1.3 backend | Draws maps with textures, lightmaps, props, animated NPCs, the sky and placeholder water |
+| Game data formats | Complete: archives, textures, materials, models, animations, maps and rule tables, verified against the whole Steam release (all 10,909 textures, 11,052 materials, 4,255 models and 101 maps) |
+| Rendering (Vulkan 1.3) | The original's look, with optional improvements that can be turned off. Open: some comparisons with the original, and the Direct3D 12 backend |
+| Simulation | Entities, physics, NPCs, combat, stealth, disciplines, feeding, dialogue, quests, sound and the original's Python scripts. Open: small leftovers, the client/server split and the content registries |
+| Saves | OpenBL's own; the original's can be loaded too |
+| Mods | Mods made for the original, such as the Unofficial Patch, and OpenBL's own kind, which change parts of files, have settings, scripts and interface elements, and are chosen in a menu ([docs/MODS.md](docs/MODS.md)) |
+| Mod editor, `VTMBModEditor` | Tables, dialogue, scripts, new content from templates, and the entities and static props of maps ([docs/MOD_EDITOR.md](docs/MOD_EDITOR.md)). Open: walls, floors and lighting |
+| `openbl-cli` | Inspects, extracts and checks the game's files and mods |
+| Linux | Untried |
 
 ## Building
 
