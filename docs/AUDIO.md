@@ -196,10 +196,11 @@ A line that would pass full scale is lowered round its peaks (`audio::louder`) a
 
 ### Balanced mix
 
-*OpenBL's:* the Audio page's Balanced Mix (on by default, saved as `snd_balanced_mix`). Two things the original does not do:
+*OpenBL's:* the Audio page's Balanced Mix (on by default, saved as `snd_balanced_mix`). Three things the original does not do:
 
 - **Loud moments are turned down, not cut off** (`audio::Limiter`, `Mixer::set_limiter`). The original's mixer cuts samples over full scale, and so does OpenBL without this, at twice its levels: one submachine gun over `la_hub_1`'s combat music cut 1.2 to 1.9% of the frames, a rough crackle. With it, the mix is heard 2.9 ms late, and by the time a peak comes the whole mix has been turned down to where the peak just fits (0.3 dB under full scale); it comes back up over about 0.12 s. A mix that stays under that goes through sample for sample. All speakers are turned down alike.
 - **A fight's music comes in nearer the calm music** (`game::fight_track_cut`). The combat tracks were recorded up to 7 LU louder than those they take over from (*Mission Impossible* −15.4 and −8.4 LUFS, *Crypts* −15.9 and −9.8), and some schemes raise them further. Each file is measured by ITU-R BS.1770 as the map starts, off the main thread, and taken at its scheme's volume; what is more than 4 LU over the calm track is taken off the combat or alert track, 4 dB at most. Of the 96 pairs in the scheme files, 39 stay as they were, and none that was over comes out less than 4 LU over: Santa Monica's streets go from 11 to 7, downtown from 9 to 5, the Warrens from 6 to 4. Nothing is made louder.
+- **The broken fluorescent tube is turned down** (`game::softened`; the owner's wish, 2026-12-31). `environmental/machines/floresent light2.wav` is a hard buzz at 1.2 kHz that cuts in and out by some 15 dB, some twenty times in its 3.8 s; the original's maps place it four times (`sm_medical_1`, at full volume, `sm_warehouse_1`, `hw_luckystar_1`, `hw_warrens_5`). It is played 8 dB quieter and muffled by 0.6 (a cutoff of 3.3 kHz), in mods' maps as well. The steady hum of the other 210 or so tubes, `floresent light.wav`, is as it was.
 
 ### Music on the beat
 

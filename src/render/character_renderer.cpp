@@ -767,8 +767,12 @@ std::size_t CharacterRenderer::decal_count(std::int32_t entity) const {
 }
 
 std::optional<CharacterRenderer::AttachmentFrame> CharacterRenderer::attachment_frame(std::int32_t entity,
-                                                                                        std::size_t number) const {
+                                                                                        std::size_t number,
+                                                                                        bool weapon) const {
     const Instance* inst = instance_of(entity);
+    if (inst && weapon && entity != kViewModel) {
+        inst = weapon_of(*inst);
+    }
     if (!inst || number == 0) {
         return std::nullopt;
     }

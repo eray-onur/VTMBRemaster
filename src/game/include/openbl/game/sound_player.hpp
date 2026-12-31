@@ -22,6 +22,7 @@
 #include <optional>
 #include <vector>
 #include <string>
+#include <string_view>
 
 namespace openbl::game {
 
@@ -143,6 +144,14 @@ private:
 // fight to be far louder, it still is.
 float fight_track_cut(float calm_lufs, float calm_volume, float lufs, float volume);
 
+// OpenBL's: a shipped sound that grates is turned down and dulled (Balanced
+// Mix; docs/AUDIO.md#balanced-mix): the broken fluorescent tube's, a hard
+// buzz at 1.2 kHz that cuts in and out. Any other file: as it is.
+struct Softened {
+    float gain = 1, muffle = 0;
+};
+Softened softened(std::string_view path);
+
 // Hunted Music's rumble under a calm track this loud as it plays (none: as
 // under a quiet one): 6 LU under it, so that with the dulled track the two
 // together are a little fainter than the track alone was.
@@ -173,7 +182,8 @@ public:
     void set_even_voices(bool on);
     // Rain from where it lands, and thunder (Storm Sounds; docs/AUDIO.md#storm-sounds).
     void set_storm_sounds(bool on) { storm_sounds_ = on; }
-    // A fight's music nearer the calm music's level (Balanced Mix, with
+    // A fight's music nearer the calm music's level, and what grates turned
+    // down (Balanced Mix, with
     // audio::Mixer::set_limiter).
     void set_balanced_music(bool on) { balanced_music_ = on; }
     // Lost files heard as sim::sound_stand_in has them (Restored Sounds).
@@ -251,6 +261,7 @@ private:
         std::optional<audio::RoomRange> room;
         Doppler doppler;
         const sim::StandIn* lost = nullptr; // What it is heard as.
+        Softened soft;                      // As Balanced Mix has it.
         float balance = 1.0f;               // Balanced Mix's gain, eased.
     };
     double clock_ = 0.0; // Seconds of updates.

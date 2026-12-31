@@ -42,11 +42,11 @@ struct AnimEventAction {
         OrnamentOn,  // `path`: a model bone-merged onto it (a cigarette, a bottle).
         OrnamentOff, // Its ornament goes.
         Sound,       // `path`: a sound from it.
-        MuzzleFlash, // A gun fired: its flash at the weapon's attachment `attachment` ("0"), `smoke` with it.
+        MuzzleFlash, // A gun fired: its flash at the weapon's attachment number `attachment`, `smoke` with it.
         WeaponFire,  // Its weapon fires a shot (3030-3044).
     } kind = Kind::None;
     std::string name, bone, path;
-    std::string attachment;
+    std::size_t attachment = 1; // By number, as Source's GetAttachment counts (1 the model's first).
     bool smoke = false;
 };
 
@@ -64,11 +64,14 @@ struct AnimEventAction {
 //   HandleAnimEvent, 0x1032e330, passes 3000-3999 to the weapon; the
 //   guns' Operator_HandleAnimEvent, 0x10238160, fires on these): a scripted
 //   gunman's shots (the tutorial's raid).
-// - 5001, 5003, 5011 (with smoke), 5013, 5021, 5023 (without): a gun's
-//   muzzle flash at its weapon model's attachment "0", "1" or "2"
-//   (client.dll 0x1009c970: 5001 and 5013 the first, 5003 and 5021 the
-//   second, 5011 and 5023 the third). The game picks the emitter by the
-//   item (muzzleflash_particle...).
+// - 5001, 5011, 5021, 5031 (with smoke), 5003, 5013, 5023, 5033 (without):
+//   a gun's muzzle flash at its weapon model's first, second, third or
+//   fourth attachment (client.dll 0x1009c970, its table at 0x1009ccd0). The
+//   first is the muzzle of every gun, by whatever name ("0", "muzzleflash").
+//   The game picks the emitter by the item (muzzleflash_particle...).
+//   (Until 2026-12-31 the ids were taken for others' attachments: 5003,
+//   most guns' in the characters' hands, for the second, where the shells
+//   come out by the hand.)
 // Other ids (footsteps 2050-2053, the grapples' 4006 and 4007, the stealth
 // kill's 4050 and 4051, weapons' other 3000s, 5000s and 6000s) are the game's
 // elsewhere, or not built: None.
@@ -154,9 +157,11 @@ AnimEventAction anim_event_action(std::int32_t id, std::string_view options, con
     case 5013:
     case 5021:
     case 5023:
+    case 5031:
+    case 5033:
         a.kind = AnimEventAction::Kind::MuzzleFlash;
-        a.attachment = id == 5001 || id == 5013 ? "0" : id == 5003 || id == 5021 ? "1" : "2";
-        a.smoke = id <= 5011;
+        a.attachment = static_cast<std::size_t>((id - 5001) / 10 + 1);
+        a.smoke = id % 10 == 1;
         break;
     default:
         if (id >= 3030 && id <= 3044) {

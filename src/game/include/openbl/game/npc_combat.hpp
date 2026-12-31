@@ -418,7 +418,11 @@ public:
     // The NPCs' hitscan shots since the last call, each from the muzzle to
     // where it meets the world or the player (or 8192 units on): their
     // tracers (MakeTracer, 0x10267260, a tracer every shot).
-    std::vector<std::array<formats::Vec3, 2>> take_tracers() { return std::exchange(tracers_, {}); }
+    struct Tracer {
+        sim::EntityId shooter = sim::kNoEntity;
+        formats::Vec3 from{}, to{};
+    };
+    std::vector<Tracer> take_tracers() { return std::exchange(tracers_, {}); }
     // The NPCs that fired a gun since the last call (shoot, stray_shot), once
     // a shot: their muzzle flashes' lights.
     std::vector<sim::EntityId> take_shooters() { return std::exchange(shooters_, {}); }
@@ -1082,7 +1086,7 @@ private:
     std::uint32_t bullet_number_ = 0;
     std::vector<EnergyBall> balls_;
     std::vector<formats::Vec3> bursts_;
-    std::vector<std::array<formats::Vec3, 2>> tracers_;
+    std::vector<Tracer> tracers_;
     std::vector<sim::EntityId> shooters_;
     std::vector<WorldHit> world_hits_;
     std::vector<Landed> landed_;

@@ -75,18 +75,22 @@ TEST_CASE("Animation events: what each asks of the game") {
     CHECK(a.kind == Kind::Sound);
     CHECK(a.path == "Animalism/x.wav");
 
-    // Guns: the flash's attachment by id, smoke with the first three.
+    // Guns: the flash's attachment by the id's tens, the first the muzzle;
+    // smoke with those ending in 1.
     a = game::anim_event_action(5001, "4", &model, false, none);
     CHECK(a.kind == Kind::MuzzleFlash);
-    CHECK(a.attachment == "0");
+    CHECK(a.attachment == 1);
     CHECK(a.smoke);
     a = game::anim_event_action(5003, "", &model, false, none);
-    CHECK(a.attachment == "1");
-    CHECK(a.smoke);
-    a = game::anim_event_action(5013, "", &model, false, none);
-    CHECK(a.attachment == "0");
+    CHECK(a.attachment == 1);
     CHECK_FALSE(a.smoke);
-    CHECK(game::anim_event_action(5023, "", &model, false, none).attachment == "2");
+    a = game::anim_event_action(5013, "", &model, false, none);
+    CHECK(a.attachment == 2);
+    CHECK_FALSE(a.smoke);
+    a = game::anim_event_action(5021, "", &model, false, none);
+    CHECK(a.attachment == 3);
+    CHECK(a.smoke);
+    CHECK(game::anim_event_action(5023, "", &model, false, none).attachment == 3);
     // The weapon's fire: 3030 to 3044 (submachinegun_attack's 3031).
     CHECK(game::anim_event_action(3031, "", &model, false, none).kind == Kind::WeaponFire);
     CHECK(game::anim_event_action(3030, "", &model, false, none).kind == Kind::WeaponFire);

@@ -2166,13 +2166,14 @@ TEST_CASE("Melee integration: an NPC with a gun shoots the player from where he 
         for (const std::string& line : combat.take_log()) {
             reloads += line.find("reload") != std::string::npos ? 1 : 0;
         }
-        for (const auto& [from, to] : combat.take_tracers()) {
+        for (const auto& [shooter, from, to] : combat.take_tracers()) {
             // A tracer every shot, hit or miss, from his muzzle to what it
             // met: the player's box, else the world, before 8192 units.
             if (i <= 60 * 15) {
                 ++tracers;
             }
             const float d = std::hypot(to[0] - from[0], to[1] - from[1]);
+            CHECK(shooter == gun);
             CHECK(d > 0.0f);
             CHECK(d < 8192.0f);
         }

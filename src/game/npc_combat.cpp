@@ -1223,6 +1223,17 @@ void npc_step(sim::World& world, sim::Entity& e, float dx, float dy, bool aside,
         // In something (a door's leaf that swung against it, a wall it
         // touches): out of it by the nearest free spot, a few units off at
         // most, and on from there the next time.
+        // Set a little into the floor (a script's teleport or its mark: the
+        // Sheriff's, a unit under the alley's floor), straight up out of it:
+        // no spot aside is any freer. (OpenBL's; until 2026-12-31 only spots
+        // aside were tried, and he stood where he was as the raid ended.)
+        for (const float rise : {1.0f, 2.0f, 4.0f}) {
+            const formats::Vec3 spot{lifted[0], lifted[1], lifted[2] + rise};
+            if (!world.trace(spot, spot, hull.mins, hull.maxs, mask, e.id(), passes).start_solid) {
+                e.place(world, {p[0], p[1], p[2] + rise}, e.yaw());
+                return;
+            }
+        }
         for (const float r : {1.0f, 2.0f, 4.0f}) {
             for (int k = 0; k < 8; ++k) {
                 const float a = static_cast<float>(k) * 0.7853982f;
@@ -2389,7 +2400,7 @@ void NpcCombat::stray_shot(sim::World& world, sim::EntityId id, const formats::V
     const sim::Trace line = world.trace(muzzle, {muzzle[0] + dir[0] * kFar, muzzle[1] + dir[1] * kFar, muzzle[2] + dir[2] * kFar},
                                         {0, 0, 0}, {0, 0, 0}, kBulletMask, id);
     const float reach = line.fraction * kFar;
-    tracers_.push_back({muzzle, formats::Vec3{muzzle[0] + dir[0] * reach, muzzle[1] + dir[1] * reach, muzzle[2] + dir[2] * reach}});
+    tracers_.push_back({id, muzzle, formats::Vec3{muzzle[0] + dir[0] * reach, muzzle[1] + dir[1] * reach, muzzle[2] + dir[2] * reach}});
     if (line.fraction < 1.0f && !line.start_solid) {
         world_hits_.push_back({id, line});
     }
@@ -2648,8 +2659,8 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, si
         const bool itself = victim != sim::kNoEntity && line.entity == static_cast<std::int32_t>(victim);
         const auto met = first_body(world, id, victim, muzzle, dir, itself ? kShotReach : wall);
         const float reach = met ? met->at : wall;
-        tracers_.push_back({muzzle, formats::Vec3{muzzle[0] + dir[0] * reach, muzzle[1] + dir[1] * reach,
-                                                  muzzle[2] + dir[2] * reach}});
+        tracers_.push_back({id, muzzle, formats::Vec3{muzzle[0] + dir[0] * reach, muzzle[1] + dir[1] * reach,
+                                                      muzzle[2] + dir[2] * reach}});
         // (Whoever stands before the shield is met before it.)
         const bool shielded = shot.shield && (!met || met->at > shot.shield->fraction * kShotReach);
         if (shielded) {

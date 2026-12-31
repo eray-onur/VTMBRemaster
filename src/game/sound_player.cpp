@@ -238,6 +238,13 @@ HeardPast heard_past(const sim::World& world, const sim::Sound& sound, const Lis
     return out;
 }
 
+Softened softened(std::string_view path) {
+    if (formats::normalize_game_path(path).ends_with("environmental/machines/floresent light2.wav")) {
+        return {0.4f, 0.6f}; // -8 dB, and past 3.3 kHz next to nothing.
+    }
+    return {};
+}
+
 float rumble_gain(std::optional<float> calm_lufs) {
     // The file is at -13.1 LUFS, 3 more from both sides.
     constexpr float kFile = -10.1f, kUnder = 6.0f, kAlone = -34.0f;
@@ -822,6 +829,9 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
         if (fresh && restored_sounds_) {
             p.lost = stand_in(sound.path);
         }
+        if (fresh) {
+            p.soft = softened(sound.path);
+        }
         if (p.failed) {
             continue;
         }
@@ -866,6 +876,10 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
             gains.left *= p.lost->gain;
             gains.right *= p.lost->gain;
         }
+        if (balanced_music_) {
+            gains.left *= p.soft.gain;
+            gains.right *= p.soft.gain;
+        }
         if (own_rain_ > 0.0f && !placed_distance(*world, sound, listener) && StormSounds::replaces(sound.path)) {
             gains.left *= 1.0f - own_rain_;
             gains.right *= 1.0f - own_rain_;
@@ -881,6 +895,9 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
         if (distance && distance_effects_) {
             muffle = 1.0f - (1.0f - muffle) * (1.0f - distance_muffle(*distance + p.farther));
             pitch *= p.doppler.update(world->sound_position(sound), listener.position, dt);
+        }
+        if (balanced_music_) {
+            muffle = 1.0f - (1.0f - muffle) * (1.0f - p.soft.muffle);
         }
         const float echo = room_reverb_ ? echo_share(*world, sound, listener) : 0.0f;
         if (p.handle) {

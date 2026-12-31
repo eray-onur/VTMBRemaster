@@ -9468,14 +9468,13 @@ private:
                 break;
             case game::AnimEventAction::Kind::WeaponFire:
                 // A scripted gunman's shot (a fighter's are NpcCombat::shoot's,
-                // its attack's event aside): from its gun's muzzle (attachment
-                // "0"), straight ahead the way it faces (OpenBL's: the
+                // its attack's event aside): from its gun's muzzle
+                // (npc_muzzle), straight ahead the way it faces (OpenBL's: the
                 // original's weapon aims at its enemy; these have none).
                 if (!mine && e && !npc_combat_.fighting(id) &&
                     !sim::tzimisce_headclaw_class(e->classname()) && !sim::ming_xiao_class(e->classname())) {
-                    const auto muzzle = characters_->attachment_position(ev.entity, "0", true);
-                    const formats::Vec3 at = muzzle ? formats::Vec3{(*muzzle)[0], (*muzzle)[1], (*muzzle)[2]}
-                                                    : formats::Vec3{e->position()[0], e->position()[1], e->position()[2] + 56.0f};
+                    const formats::Vec3 at = npc_muzzle(ev.entity).value_or(
+                        formats::Vec3{e->position()[0], e->position()[1], e->position()[2] + 56.0f});
                     const float yaw = glm::radians(e->yaw());
                     npc_combat_.stray_shot(*simulation_, id, at, {std::cos(yaw), std::sin(yaw), 0.0f});
                     std::cout << "shot: " << e->targetname() << " fires (" << ev.sequence << ")\n";
@@ -9551,10 +9550,8 @@ private:
         if (flash.empty()) {
             flash = "MuzzleFlash_Emitter";
         }
-        auto at = characters_->attachment_position(entity, a.attachment, !view);
-        if (!at) {
-            at = characters_->attachment_position(entity, "0", !view);
-        }
+        const auto frame = characters_->attachment_frame(entity, a.attachment, !view);
+        const auto at = frame ? std::optional(frame->origin) : std::nullopt;
         if (!at) {
             std::cout << "muzzle flash: no attachment " << a.attachment << " on " << item << "\n";
             return;
@@ -9571,6 +9568,12 @@ private:
                 timed_effects_.back().fixed = *at;
             }
         }
+    }
+    // Where the muzzle of the gun in an NPC's hands is, as last drawn: the
+    // weapon model's first attachment, as its flash's.
+    std::optional<formats::Vec3> npc_muzzle(std::int32_t entity) const {
+        const auto at = characters_ ? characters_->attachment_frame(entity, std::size_t{1}, true) : std::nullopt;
+        return at ? std::optional(formats::Vec3{at->origin[0], at->origin[1], at->origin[2]}) : std::nullopt;
     }
     // A shot's light (C_BaseAnimating::DoAnimationEvents, client.dll
     // 0x100933d1): the weapon's fire marks its owner EF_MUZZLEFLASH unless its
@@ -11553,8 +11556,12 @@ private:
                 it = attached_effects_.erase(it);
             }
         }
-        for (const auto& [from, to] : npc_combat_.take_tracers()) {
-            add_tracer(from, to, false, time);
+        // (*OpenBL's:* seen to leave the gun. The shot itself is worked out
+        // from 56 units above the shooter's feet, in the middle of their
+        // body, and until 2026-12-31 its streak came from there.)
+        for (const game::NpcCombat::Tracer& shot : npc_combat_.take_tracers()) {
+            const auto seen = npc_muzzle(static_cast<std::int32_t>(shot.shooter));
+            add_tracer(seen.value_or(shot.from), shot.to, false, time);
         }
         // The shots' muzzle flash lights: the NPCs' and the player's since
         // the last frame, each where its model is posed now.

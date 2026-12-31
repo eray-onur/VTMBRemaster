@@ -2,6 +2,7 @@
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/path.hpp"
 #include "openbl/game/choreo_scenes.hpp"
+#include "openbl/game/npc_combat.hpp"
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_places.hpp"
@@ -1018,6 +1019,32 @@ TEST_CASE("Tutorial integration: the raid's wolves, solid 6 without a .phy, stan
                                      sim::contents::Solid, sabbat);
     CHECK_FALSE(t.start_solid);
     CHECK(t.fraction == doctest::Approx(1.0f));
+}
+
+TEST_CASE("Tutorial integration: the Sheriff, set a unit into the alley's floor by his scripts, walks out of it") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sp_tutorial_1");
+    sim::World& world = session.world();
+    world.advance(0.1);
+    // Where the raid leaves him: 1 unit under the floor, which is at -40.
+    const sim::EntityId id = world.find("sheriff").front();
+    world.fire_input(id, "ScriptUnhide", "", sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.05);
+    sim::Entity& sheriff = *world.entity(id);
+    sheriff.place(world, {-284, -131, -41}, 180);
+    for (int i = 0; i < 10; ++i) {
+        game::npc_step(world, sheriff, -5.0f, 0.0f);
+    }
+    // The first step takes him up out of the floor, the others on.
+    CHECK(sheriff.position()[0] == doctest::Approx(-284 - 9 * 5).epsilon(0.001));
+    CHECK(sheriff.position()[1] == doctest::Approx(-131));
+    CHECK(sheriff.position()[2] == doctest::Approx(-39.97).epsilon(0.002));
 }
 
 TEST_CASE("Tutorial integration: the raid's effects, env_particles the scripts turn on, follow whom they are on") {

@@ -288,6 +288,17 @@ TEST_CASE("Ways round walls: heard from the corner, clearer and no quieter, as i
     CHECK(db(corner.high, wall.high) > db(corner.right, wall.right));
 }
 
+TEST_CASE("Balanced Mix: the broken fluorescent tube is turned down and dulled, the others are not") {
+    const auto broken = game::softened("Environmental\\Machines\\Floresent Light2.wav");
+    CHECK(broken.gain == 0.4f);
+    CHECK(broken.muffle == 0.6f);
+    CHECK(audio::Mixer::muffle_cutoff(broken.muffle) == doctest::Approx(3314.0f).epsilon(0.01));
+    for (const char* path : {"Environmental/Machines/Floresent Light.wav", "Environmental/Machines/transformer_hum.wav", ""}) {
+        CHECK(game::softened(path).gain == 1.0f);
+        CHECK(game::softened(path).muffle == 0.0f);
+    }
+}
+
 TEST_CASE("Ways round walls: every map's (a survey)" * doctest::skip()) {
     auto game = test::game_dir();
     if (!game) {
