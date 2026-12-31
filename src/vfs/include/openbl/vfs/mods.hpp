@@ -15,7 +15,7 @@ inline constexpr std::string_view kModManifest = "openbl_mod.txt";
 // The mod format this OpenBL reads (docs/MODS.md#the-format): the second
 // number goes up as mods can do more, the first when a mod of before would
 // be read otherwise.
-inline constexpr std::string_view kModFormat = "1.11";
+inline constexpr std::string_view kModFormat = "1.12";
 
 // Legacy: made for the original, by a manifest that says so (`made_for`) or by
 // having none. OpenBL: made for this program (docs/MODS.md#kinds).

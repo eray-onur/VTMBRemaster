@@ -1,4 +1,4 @@
-# Modding plan (2026-12-31; agreed; M1 to M4 built, and of M9 the elements that show and the windows)
+# Modding plan (2026-12-31; agreed; M1 to M4 built, and of M9 the elements that show, the windows and changes to the HUD)
 
 What would bring OpenBL's mods ([MODS.md](MODS.md)) closer to what Bethesda's games allow: many small mods by different people, played together, each with its own scripts, settings and saved state. And how older mods, made for the original, keep their place beside them.
 
@@ -116,7 +116,7 @@ Built otherwise than first planned: the rules change each NPC's own sheet as the
 
 What `mods conflicts` knows, one click from the mod list: which two mods, what both change, whose is used. New: script functions two mods both replace, two rules that set one stat, patches lost to a whole file lower down (point 7).
 
-### M9. The interface: elements of a mod's own, and changes to the game's (L). Two steps built: [MODS.md](MODS.md#interface)
+### M9. The interface: elements of a mod's own, and changes to the game's (L). Built but for the game's own windows and the preview: [MODS.md](MODS.md#interface)
 
 The aim is new elements (a meter, a tracker, a window with buttons) that fit any screen, not only new pictures for the old ones. Today a mod can change the interface's pictures, fonts and texts and a few of the dialogue's colours, by whole files; places, sizes and what is shown are in the program, whose own parts are laid out in 768ths of the screen's height.
 
@@ -151,7 +151,7 @@ The aim is new elements (a meter, a tracker, a window with buttons) that fit any
 
 1. **Elements that show (M; built):** texts, pictures (PNG too), bars, dials and lists in the HUD, fed by the script with values (`show("hunt", kills=3)`). The mod check lays each out at several sizes and warns of what does not fit.
 2. **Windows (L; built):** buttons, ticks, sliders and lists that scroll, by mouse and keys, on a key of the mod's own; the script hears of what is pressed. They pause the game as the inventory does. As built, the key can be a setting of the new type `key`, and what is pressed is told at once, while the game waits.
-3. **The game's own parts (M):** the same file moves, resizes, recolours or hides them, one entry each, so that two mods that change different things go together. First the HUD, then the windows one by one.
+3. **The game's own parts (M; the HUD built):** the same file moves, resizes, recolours or hides them, one entry each, so that two mods that change different things go together. First the HUD, then the windows one by one. As built, it also puts PNGs in the place of the interface's pictures ([MODS.md](MODS.md#the-games-hud)).
 
 A preview in the mod editor, at any screen size, is still to come.
 
@@ -174,7 +174,7 @@ A full language for interfaces, such as Skyrim's Flash files, is left out: mods 
 4. **M9:** elements that show, then windows, then changes to the game's own parts.
 5. **M5.**
 
-M1 made the mod format 1.6, for the key `made_for`; M3 and M4 made it 1.7, M2 made it 1.8 and, with the functions that decide, 1.9, the first step of M9 1.10 and its second 1.11. Older OpenBL mods go on as they are.
+M1 made the mod format 1.6, for the key `made_for`; M3 and M4 made it 1.7, M2 made it 1.8 and, with the functions that decide, 1.9, the first step of M9 1.10, its second 1.11 and its third 1.12. Older OpenBL mods go on as they are.
 
 ## Not checked
 

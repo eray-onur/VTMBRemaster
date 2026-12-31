@@ -18577,6 +18577,15 @@ int run(const Options& given, Display& kept, Run& state) {
         };
         if (gfs) {
             ui_renderer = std::make_unique<render::UiRenderer>(*device, *gfs);
+            {
+                // Mods' own pictures in place of the game's (docs/MODS.md#pictures-of-the-games).
+                std::map<std::string, std::pair<std::size_t, std::string>, std::less<>> swaps;
+                const game::ModInterface of_mods(*gfs);
+                for (const auto& s : of_mods.swaps()) {
+                    swaps[s.material] = {s.mod, std::string(game::kModPictures) + s.picture};
+                }
+                ui_renderer->set_swaps(std::move(swaps));
+            }
             hud = std::make_unique<ui::Hud>(*ui_renderer);
             hud->set_discipline_art(sim::DisciplineArt::load(*gfs));
             death_sign = std::make_unique<ui::Sign>(*ui_renderer);
@@ -22545,7 +22554,8 @@ int run(const Options& given, Display& kept, Run& state) {
                     inventory->set_picture(scene->panel_texture());
                     inventory->draw(*pc);
                     inventory->set_picture(nullptr);
-                } else if (session->mod_interface().window_pauses()) {
+                } else if (hud->set_looks(session->mod_interface().hud(ui_renderer->width(), ui_renderer->height()));
+                           session->mod_interface().window_pauses()) {
                     // A mod's window: nothing of the HUD behind it, as behind
                     // the inventory. Its messages wait.
                 } else if (cvar_hides_hud) {

@@ -35,6 +35,35 @@ constexpr double kNoticeSeconds = 4.0;
 constexpr float kNoticeAlpha = 210.0f / 255.0f, kNoticeRate = 420.0f / 255.0f;
 constexpr double kRecentSeconds = 12.0;
 
+// While there is one, what is drawn is a part of the HUD by this name, as a
+// mod has it.
+class InPart {
+public:
+    // `place_only`: its place and size, but neither its colour nor whether it shows.
+    InPart(render::UiRenderer& ui, const game::HudLooks& looks, std::string_view name, bool place_only = false) {
+        if (const auto it = looks.find(name); it != looks.end()) {
+            const game::HudLook& l = it->second;
+            render::UiRenderer::Part part{l.scale, l.dx, l.dy, {}, false, l.alone};
+            if (!place_only) {
+                part.tint = {l.colour.r, l.colour.g, l.colour.b, l.colour.a};
+                part.hidden = l.hidden;
+            }
+            ui.push_part(part);
+            ui_ = &ui;
+        }
+    }
+    ~InPart() {
+        if (ui_) {
+            ui_->pop_part();
+        }
+    }
+    InPart(const InPart&) = delete;
+    InPart& operator=(const InPart&) = delete;
+
+private:
+    render::UiRenderer* ui_ = nullptr;
+};
+
 // The bar art, in its textures' pixels, and placed as overlaying footage of
 // the original shows. The frames are 128x1024. The fills are 64x512; the part
 // of one that is drawn is its columns from 21 and its rows from `fill_row`,
@@ -131,7 +160,7 @@ struct BarPart {
     UiColor tint;
 };
 
-void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fraction, UiColor tint,
+void draw_bar(render::UiRenderer& ui, const game::HudLooks& looks, const BarArt& art, bool right, float fraction, UiColor tint,
               const sim::DisciplinePower* power = nullptr, BarPart above = {}, bool power_dimmed = false,
               BarPart band = {}, std::string_view power_art = {}, float glow = 0, float lit = 0) {
     const float h = ui.height();
@@ -180,6 +209,7 @@ void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fract
         }
     }
     if (!power_art.empty()) {
+        const InPart part(ui, looks, "disciplines");
         // The shown discipline's orb over the emblem (additive: the
         // emblem's dark disc is its backing).
         // Not to be used now (its power recovering, or the discipline on
@@ -208,6 +238,7 @@ void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fract
     }
 
     if (power) {
+        const InPart part(ui, looks, "disciplines");
         // Its power's name under it, a word or two a line.
         if (const render::UiFont* font = ui.font("Copperplate")) {
             float y = std::round(h - kNameTop * k) + font->ascent();
@@ -361,6 +392,7 @@ void Hud::infobar(const sim::World::InfobarMessage& m, double now) {
 // 32 units square) 48 units left of the text and 16 right of it, all in
 // 1024x768 units by the height; held 4 s between its fades, then the next.
 void Hud::draw_notice(double now) {
+    const InPart part(ui_, looks_, "notice");
     const double dt = std::clamp(now - notice_clock_, 0.0, 0.25);
     notice_clock_ = now;
     if (notices_.empty()) {
@@ -434,8 +466,16 @@ void Hud::draw_bars(const sim::World& world, double now) {
     // toggleuiside's side: its ring lit for three seconds and fading over
     // the fourth (client.dll 0x1004c0ec, 0x100642c6).
     const float lit = std::clamp(4.0f - static_cast<float>(now - side_flash_), 0.0f, 1.0f);
-    draw_bar(ui_, kHealth, false, low / 100.0f, tint, nullptr, {aggravated, UiColor::rgba8(255, 175, 26)}, false,
+    {
+        const InPart part(ui_, looks_, "health");
+        draw_bar(ui_, looks_, kHealth, false, low / 100.0f, tint, nullptr, {aggravated, UiColor::rgba8(255, 175, 26)}, false,
              {(high - low) / 100.0f, UiColor{tint.r, 1.0f, tint.b, tint.a}}, {}, 0, side_weapons_ ? lit : 0.0f);
+        // The area the player is in, from the map's worldspawn.
+        const auto world_spawn = world.find_by_class("worldspawn");
+        const sim::Entity* ws = world_spawn.empty() ? nullptr : world.entity(world_spawn.front());
+        const InPart area(ui_, looks_, "area");
+        draw_area_icon(ui_, ws ? static_cast<int>(ws->number("safearea", 0.0f)) : 0);
+    }
     // Full at 15, whatever the character's maximum. The bar moves towards the
     // blood a tenth of a point a frame (client.dll's CBloodBar, 0x1004cef8, at
     // 60 frames a second), and glows for a second as blood is spent
@@ -453,17 +493,16 @@ void Hud::draw_bars(const sim::World& world, double now) {
     last_blood_ = blood;
     const float glow = std::clamp(1.0f - static_cast<float>(now - blood_spent_), 0.0f, 1.0f);
     const auto power = c->shown_discipline();
-    draw_bar(ui_, kBlood, true, shown_blood_ / 15.0f, tint_of(kBlood), power ? &*power : nullptr, {},
+    const InPart part(ui_, looks_, "blood");
+    draw_bar(ui_, looks_, kBlood, true, shown_blood_ / 15.0f, tint_of(kBlood), power ? &*power : nullptr, {},
              power && sim::discipline_unready(world, *c, *power, allow_renewables_), {},
              power ? discipline_art_.orb(c->rules(), power->discipline) : std::string(), glow, side_weapons_ ? 0.0f : lit);
+    const InPart powers(ui_, looks_, "disciplines");
     draw_time_bars(ui_, *c);
-    // The area the player is in, from the map's worldspawn.
-    const auto world_spawn = world.find_by_class("worldspawn");
-    const sim::Entity* ws = world_spawn.empty() ? nullptr : world.entity(world_spawn.front());
-    draw_area_icon(ui_, ws ? static_cast<int>(ws->number("safearea", 0.0f)) : 0);
 }
 
 void Hud::draw_use_icon(const sim::World& world, sim::EntityId use_target, double now) {
+    const InPart part(ui_, looks_, "use");
     const double dt = std::clamp(now - use_clock_, 0.0, 0.25);
     use_clock_ = now;
     const bool alive = world.player() && !world.player()->dead();
@@ -517,6 +556,7 @@ void Hud::draw_use_icon(const sim::World& world, sim::EntityId use_target, doubl
 }
 
 void Hud::draw_progress_bar(const sim::World& world, double now) {
+    const InPart part(ui_, looks_, "progress");
     const float dt = bar_time_ < 0 ? 0.0f : static_cast<float>(std::max(now - bar_time_, 0.0));
     bar_time_ = now;
     // The messages (handler 0x1005fe40; SetVisible 0x1005fdd0 by byte 0's
@@ -631,6 +671,7 @@ void Hud::draw_progress_bar(const sim::World& world, double now) {
 }
 
 void Hud::draw_timers(const sim::World& world, double now) {
+    const InPart part(ui_, looks_, "timer");
     const float dt = timer_clock_ < 0 ? 0.0f : static_cast<float>(std::max(now - timer_clock_, 0.0));
     timer_clock_ = now;
     // client.dll's C_HudTimer (draw 0x1005dc60, layout 0x1005db50): the time
@@ -656,6 +697,7 @@ void Hud::draw_timers(const sim::World& world, double now) {
 }
 
 void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target, double now) {
+    const InPart part(ui_, looks_, "crosshair");
     (void)now;
     if (world.player() && world.player()->dead()) {
         return; // The original's death shows none.
@@ -757,6 +799,7 @@ void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target, doub
 }
 
 void Hud::draw_messages(const sim::World* world, double now) {
+    const InPart part(ui_, looks_, "messages");
     while (!lines_.empty() && now - lines_.front().shown > kMessageSeconds) {
         lines_.pop_front();
     }
@@ -852,6 +895,7 @@ void Hud::set_item_menu(std::vector<std::string> items, std::size_t highlighted,
 // right and 17 up (the original draws them under the art, so the opaque
 // selected art hides the highlighted gun's; OpenBL draws them over it).
 void Hud::draw_item_menu(const sim::World& world) {
+    const InPart part(ui_, looks_, "menu");
     const sim::Rules* rules = world.rules();
     if (menu_.empty() || !rules) {
         return;
@@ -948,6 +992,8 @@ void Hud::draw_item_menu(const sim::World& world) {
 }
 
 void Hud::draw_readied_gun(const sim::World& world) {
+    const InPart bar(ui_, looks_, "health");
+    const InPart part(ui_, looks_, "weapon");
     const sim::Rules* rules = world.rules();
     // The item in hand's own art (client.dll 0x10064015: the active
     // weapon's "weapon" sprite, 0x10065230): the readied gun, else the melee
@@ -992,6 +1038,7 @@ void Hud::draw_readied_gun(const sim::World& world) {
 // points to the nearest person the player's face would frighten. OpenBL's:
 // placed by the screen's height across too, from the right edge.
 void Hud::draw_visage_radar(double now) {
+    const InPart part(ui_, looks_, "visage");
     visage_radar.update(visage_threat_, now, now - visage_clock_);
     visage_clock_ = now;
     const float s = ui_.height() / 768.0f;
@@ -1018,6 +1065,8 @@ void Hud::draw_visage_radar(double now) {
 // Obfuscate hides the player, its mask (hud/sneak_icon_obfuscated), which
 // shows standing too.
 void Hud::draw_sneak(const sim::World& world, double now) {
+    const InPart bar(ui_, looks_, "health", true); // Beside it.
+    const InPart part(ui_, looks_, "sneak");
     const double dt = std::clamp(now - sneak_clock_, 0.0, 0.25);
     sneak_clock_ = now;
     const bool alive = world.player() && !world.player()->dead();
@@ -1096,6 +1145,7 @@ void Hud::draw_sneak(const sim::World& world, double now) {
 // A second boss's bar is a bar's height below. The element fades in over
 // half a second as it comes on.
 void Hud::draw_boss_bars(double now) {
+    const InPart part(ui_, looks_, "boss");
     if (bosses_.empty()) {
         return;
     }
@@ -1145,6 +1195,7 @@ void Hud::set_frenzy_count(int count, double now) {
 // keeps to the right end and shrinks toward it as the frenzy runs out.
 // (OpenBL's: shown at once; the original steps its alpha 5 a paint.)
 void Hud::draw_frenzy_bar(double now) {
+    const InPart part(ui_, looks_, "frenzy");
     if (frenzy_fill_ <= 0 || now >= frenzy_bar_until_) {
         return;
     }
@@ -1209,6 +1260,7 @@ void Hud::set_feed(const std::optional<FeedReading>& feed, double now) {
 // original also drops it a bar's height under a HUD flag (0x100000), not
 // read.
 void Hud::draw_feed_bar(double now) {
+    const InPart part(ui_, looks_, "feeding");
     const double dt = feed_clock_ < 0 ? 0.0 : std::clamp(now - feed_clock_, 0.0, 0.25);
     feed_clock_ = now;
     const bool shown = feed_fill_ > 0 && now < feed_until_;
@@ -1263,32 +1315,60 @@ void Hud::draw(const sim::World* world, sim::EntityId use_target, double now, bo
 std::vector<render::UiRect> Hud::taken(double now) const {
     std::vector<render::UiRect> out;
     const float w = ui_.width(), s = ui_.height() / 768.0f;
-    const auto middle = [&](float across, float top, float tall) { out.push_back({(w - across * s) / 2, top * s, across * s, tall * s}); };
+    // As a mod has the part, if one has changed it.
+    const auto add = [&](std::string_view part, render::UiRect r) {
+        if (const auto it = looks_.find(part); it != looks_.end()) {
+            const game::HudLook& l = it->second;
+            if (l.hidden) {
+                return;
+            }
+            r = {r.x * l.scale + l.dx, r.y * l.scale + l.dy, r.w * l.scale, r.h * l.scale};
+        }
+        out.push_back(r);
+    };
+    const auto middle = [&](std::string_view part, float across, float top, float tall) {
+        add(part, {(w - across * s) / 2, top * s, across * s, tall * s});
+    };
     // The message lines: room for two whether or not there are any, so that
     // what is under them does not move with each.
-    out.push_back({0, 0, 420 * s, (8 + 20.3f * static_cast<float>(std::max<std::size_t>(lines_.size() + 1, 3))) * s});
+    add("messages", {0, 0, 420 * s, (8 + 20.3f * static_cast<float>(std::max<std::size_t>(lines_.size() + 1, 3))) * s});
     if (!notices_.empty() && notices_.front().shown >= 0) {
         const render::UiFont* font = ui_.font("PercolatorMedium");
-        middle((font ? ui_.text_width(*font, notices_.front().text) / s : 300) + 100, 16, 44);
+        middle("notice", (font ? ui_.text_width(*font, notices_.front().text) / s : 300) + 100, 16, 44);
     }
     if (std::any_of(timer_alpha_.begin(), timer_alpha_.end(), [](const auto& t) { return t.second > 0; })) {
-        middle(260, 36, 40);
+        middle("timer", 260, 36, 40);
     }
     if (!bosses_.empty()) {
-        middle(512, 47, 64 * static_cast<float>(std::min<std::size_t>(bosses_.size(), 2)));
+        middle("boss", 512, 47, 64 * static_cast<float>(std::min<std::size_t>(bosses_.size(), 2)));
     } else if (feed_alpha_ > 0) {
-        middle(512, 47, 64);
+        middle("feeding", 512, 47, 64);
     }
     if (visage_radar.frame() > 0) {
-        out.push_back({w - 138 * s, 20 * s, 128 * s, 128 * s});
+        add("visage", {w - 138 * s, 20 * s, 128 * s, 128 * s});
     }
     // The use icon comes and goes with every glance: its place is always its own.
-    middle(120, 630, 138);
+    middle("use", 120, 630, 138);
     if (bar_alpha_ > 0) {
-        middle(270, 630, 44);
+        middle("progress", 270, 630, 44);
     }
     if (frenzy_fill_ > 0 && now < frenzy_bar_until_) {
-        out.push_back({w / 4, 564 * s, w / 2, 64 * s});
+        add("frenzy", {w / 4, 564 * s, w / 2, 64 * s});
+    }
+    // The sneaking gauge is beside the health bar, whose side is left free
+    // anyway; with that gone from there it counts by itself.
+    const auto bar = looks_.find("health");
+    if (sneak_alpha_ > 0 && bar != looks_.end() && (bar->second.hidden || bar->second.moved)) {
+        const auto own = looks_.find("sneak");
+        render::UiRect r{30 * s, 110 * s, 66 * s, 512 * s};
+        for (const auto* l : {own == looks_.end() ? nullptr : &own->second, own != looks_.end() && own->second.alone ? nullptr : &bar->second}) {
+            if (l) {
+                r = {r.x * l->scale + l->dx, r.y * l->scale + l->dy, r.w * l->scale, r.h * l->scale};
+            }
+        }
+        if (own == looks_.end() || !own->second.hidden) {
+            out.push_back(r);
+        }
     }
     return out;
 }

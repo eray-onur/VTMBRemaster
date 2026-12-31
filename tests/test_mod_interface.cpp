@@ -69,7 +69,7 @@ struct Install {
     }
     void add(const std::string& id, const std::string& layout) {
         const auto dir = tmp.path() / id;
-        write(dir / "openbl_mod.txt", "Mod { id " + id + " format 1.11 }");
+        write(dir / "openbl_mod.txt", "Mod { id " + id + " format 1.12 }");
         write(dir / "openbl/interface.txt", "Interface {\n" + layout + "\n}");
         mods.push_back(dir.string());
     }
@@ -794,4 +794,86 @@ TEST_CASE("Mod windows integration: a script fills its window and hears of its b
     s.deliver_mod_windows();
     CAPTURE(out);
     CHECK(out.find("rror") == std::string::npos);
+}
+
+TEST_CASE("Mod HUD: a mod moves, resizes, tints and hides the game's own parts, and two mods go together") {
+    Install in("game { health { scale 0.5 colour \"255 0 0 128\" } blood { hide \"{$plain}\" } crosshair { scale 2 move \"3 3\" }\n"
+               " messages { place \"bottom right\" margin 20 } use { move \"0 -100\" if low } weapon { move \"10 0\" }\n"
+               " visage { wider_than 2 hide 1 } nonsense { } Pictures { \"materials\\HUD/Frame.vmt\" frame.png other thing } Values { low 0 } }");
+    write(in.tmp.path() / "a/openbl/settings.txt", "Settings { plain { type switch default 0 } }");
+    in.add("b", "game { health { scale 0.8 } blood { colour \"0 255 0\" } Pictures { hud/frame b.png } }");
+    const auto files = in.files();
+    std::vector<vfs::ModFileProblem> problems;
+    ModInterface ui(files, &problems);
+    CHECK(problems.size() == 3); // The crosshair's move, a part there is not, and a picture that is none.
+    vfs::ModSettings settings(files);
+    ui.set_settings(settings);
+    for (const auto& [w, h] : kScreens) {
+        CAPTURE(w);
+        const float unit = h / 768;
+        const auto& hud = ui.hud(w, h);
+        const auto at = [&](const char* part) { return hud.find(part)->second; };
+        // The last mod's size, the other's colour: from its foot, at the left edge.
+        CHECK(at("health").scale == doctest::Approx(0.8f));
+        CHECK(at("health").colour.a == doctest::Approx(128.0f / 255));
+        CHECK(at("health").at.x == doctest::Approx(0));
+        CHECK(at("health").at.y + at("health").at.h == doctest::Approx(h).epsilon(0.002));
+        CHECK_FALSE(at("health").moved);
+        CHECK_FALSE(at("blood").hidden);
+        CHECK(at("blood").colour.g == 1);
+        CHECK(at("crosshair").at.x + at("crosshair").at.w / 2 == doctest::Approx(w / 2).epsilon(0.002));
+        CHECK_FALSE(at("crosshair").moved);
+        CHECK(at("messages").at.x + at("messages").at.w == doctest::Approx(w - 20 * unit).epsilon(0.002));
+        CHECK(at("messages").at.y + at("messages").at.h == doctest::Approx(h - 20 * unit).epsilon(0.002));
+        CHECK_FALSE(hud.contains("use"));
+        CHECK(hud.contains("visage") == (w / h > 2));
+        // The weapon goes with the bar it is in.
+        CHECK(at("weapon").at.x == doctest::Approx((14 * 0.8f) * unit).epsilon(0.1));
+    }
+    // The script and the settings.
+    ui.show("a", "game", values({{"low", "1"}}));
+    CHECK(ui.hud(1024, 768).find("use")->second.dy == doctest::Approx(-100));
+    settings.set("a", "plain", "1");
+    ui.set_settings(settings);
+    CHECK(ui.hud(1024, 768).find("blood")->second.hidden);
+    ui.hide("a", "game");
+    CHECK_FALSE(ui.hud(1024, 768).contains("use"));
+    CHECK(ui.hud(1024, 768).find("health")->second.colour.a == 1);
+    ui.reset();
+    CHECK(ui.hud(1024, 768).find("health")->second.colour.a < 1);
+
+    REQUIRE(ui.swaps().size() == 2);
+    CHECK(ui.swaps()[0].material == "hud/frame");
+    const auto clashes = ui.clashes();
+    REQUIRE(clashes.size() == 2);
+    CHECK(clashes[0].what == "the HUD's health, scale");
+    CHECK(clashes[0].winner == 1);
+    CHECK(clashes[1].what == "hud/frame");
+    CHECK(ui.names("a") == std::vector<std::string>{"game"});
+    CHECK(ui.names("b") == std::vector<std::string>{"game"});
+}
+
+TEST_CASE("Mod HUD: other elements take the room a bar has left, and keep clear of where it went") {
+    const std::string mark = "mark { place left show 1 width 100 Text { text x } }";
+    const Install plain(mark), hidden(mark + " game { health { hide 1 } }"), smaller(mark + " game { health { scale 0.5 } }"),
+        moved(mark + " game { health { place left margin 0 scale 0.5 } }");
+    const auto x_of = [&](const Install& in, float w, float h) {
+        const auto files = in.files();
+        ModInterface ui(files);
+        Plain assets(files);
+        double now = 0;
+        const auto f = settled(ui, assets, w, h, now);
+        REQUIRE(f.placed.size() == 1);
+        return f.placed[0].at;
+    };
+    for (const auto& [w, h] : kScreens) {
+        CAPTURE(w);
+        const float unit = h / 768;
+        CHECK(x_of(plain, w, h).x == doctest::Approx((88 + 16) * unit).epsilon(0.05));
+        CHECK(x_of(hidden, w, h).x == doctest::Approx(16 * unit).epsilon(0.05));
+        CHECK(x_of(smaller, w, h).x == doctest::Approx((44 + 16) * unit).epsilon(0.05));
+        const auto files = moved.files();
+        const InterfaceRect bar = ModInterface(files).hud(w, h).find("health")->second.at;
+        CHECK_FALSE(overlap(x_of(moved, w, h), bar));
+    }
 }

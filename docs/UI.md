@@ -184,7 +184,7 @@ Where OpenBL differs: the numbers are drawn over the picture, so nothing in the 
 
 ### Mods' own elements
 
-*OpenBL's:* a mod's `openbl/interface.txt` adds elements to the HUD, which its script shows and gives values ([MODS.md](MODS.md#interface)). They are laid out in the same 768ths of the screen's height, over the HUD and with its fades, and keep clear of it: 88 units at each side from 146 down, and 118 from 520, are the bars', and `ui::Hud::taken` says what else is there now (two message lines always count, and the use icon). Without such a mod nothing is drawn or laid out. Its windows are [below](#windows-and-the-game).
+*OpenBL's:* a mod's `openbl/interface.txt` adds elements to the HUD, which its script shows and gives values ([MODS.md](MODS.md#interface)). They are laid out in the same 768ths of the screen's height, over the HUD and with its fades, and keep clear of it: 88 units at each side from 146 down, and 118 from 520, are the bars', and `ui::Hud::taken` says what else is there now (two message lines always count, and the use icon). Without such a mod nothing is drawn or laid out. Its windows are [below](#windows-and-the-game). It can also move, resize, tint and hide the HUD's own parts and give its pictures others ([MODS.md](MODS.md#the-games-hud)): `ui::Hud` draws each part between `push_part` and `pop_part`, which scale and shift all that is drawn between them.
 
 ## Weapon menus
 

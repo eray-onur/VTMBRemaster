@@ -462,6 +462,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Mods' script functions that decide: whether the player may use something or talk to somebody, and how much a blow takes ([MODS.md](MODS.md#deciding))
 - [x] Mods' own interface elements in the HUD, which fit any screen: texts, pictures (PNG too), bars, dials and lists, fed by their scripts ([MODS.md](MODS.md#interface)); Spoils of the Hunt has one
 - [x] Windows of mods' own, with buttons, ticks, sliders and lists that scroll, on a key the player can change, laid out for any screen (OpenBL's; [MODS.md](MODS.md#windows))
+- [x] Mods move, resize, tint and hide the parts of the game's own HUD, and put PNGs in the place of its pictures, several mods together ([MODS.md](MODS.md#the-games-hud))
 - [ ] The rest of the [modding plan](MODDING_PLAN.md): changes to the game's own interface, then conflicts shown in the menu
 - [x] Mods that change parts of tables, scripts and dialogue instead of whole files ([MODS.md](MODS.md#patches)), and with them optional fixes for the two Preludes ([MODS.md](MODS.md#fixes-for-the-preludes))
 - [x] Mods' scripts: files read and written in a folder of the set's own ([scripting/README.md](scripting/README.md#files)), and the console commands, cvars and aliases they use ([UI.md](UI.md#the-games-commands))

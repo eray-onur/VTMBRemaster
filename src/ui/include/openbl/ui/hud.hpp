@@ -11,6 +11,7 @@
 // with the screen height (the sneak gauge's is the original's own, in its
 // 1024x768 units).
 
+#include "openbl/game/mod_interface.hpp"
 #include "openbl/render/ui_renderer.hpp"
 #include "openbl/sim/discipline_art.hpp"
 #include "openbl/sim/visage_radar.hpp"
@@ -31,6 +32,10 @@ public:
     // The disciplines' pictures (scripts/640_hud.txt), of the game and the
     // mods played.
     void set_discipline_art(sim::DisciplineArt art) { discipline_art_ = std::move(art); }
+
+    // What mods make of its parts (docs/MODS.md#the-games-hud), for what is
+    // drawn from now on; empty: all as the game has it.
+    void set_looks(const game::HudLooks& looks) { looks_ = looks; }
 
     // Adds message lines (split at newlines; empty lines dropped), shown from
     // `now` (seconds) for a few seconds.
@@ -217,6 +222,7 @@ private:
     void draw_readied_gun(const sim::World& world);
 
     render::UiRenderer& ui_;
+    game::HudLooks looks_;
     sim::DisciplineArt discipline_art_;
     std::deque<Line> lines_;
     std::deque<Notice> notices_;

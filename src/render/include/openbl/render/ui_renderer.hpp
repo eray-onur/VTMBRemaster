@@ -126,6 +126,21 @@ public:
     // written, which only some colours mean (Dlg_FillBkg's is the fill's opacity).
     std::optional<UiColor> scheme_color(std::string_view name) const;
 
+    // Everything drawn from now on, until pop_part(), at x * scale + dx and
+    // times `tint`, or not at all: a part of the HUD that a mod has changed.
+    // One within another goes with it, unless it is `alone`.
+    struct Part {
+        float scale = 1, dx = 0, dy = 0;
+        UiColor tint;
+        bool hidden = false, alone = false;
+    };
+    void push_part(const Part& part);
+    void pop_part() { parts_.pop_back(); }
+    // Materials that image() draws a mod's PNG for (docs/MODS.md#pictures-of-the-games),
+    // by their names in lower case: the mod's index in the file system's
+    // mods(), and the PNG's path in its folder. Before anything is drawn.
+    void set_swaps(std::map<std::string, std::pair<std::size_t, std::string>, std::less<>> swaps) { swaps_ = std::move(swaps); }
+
     // Draws what was collected since begin().
     void draw(rhi::CommandList& cmd);
 
@@ -158,6 +173,8 @@ private:
         float frame_rate = 0; // AnimatedTexture's frames per second; 0: still.
         Blend blend = Blend::Alpha;
         std::string path; // The texture's ("materials/hud/..."), without extension.
+        bool own = false; // A mod's PNG in its place, a still picture.
+        std::pair<float, float> size{0, 0}; // The game's texture, whatever is drawn for it.
     };
     const MaterialInfo& material(std::string_view name);
     const rhi::Texture* load_texture(const std::string& path);
@@ -166,6 +183,8 @@ private:
     const rhi::BindGroup& bind_group(const rhi::Texture* texture, Blend blend);
     const rhi::Pipeline& pipeline(Blend blend) const;
     void push(const rhi::Texture* texture, Blend blend, UiRect rect, UiRect uv, UiColor color, float degrees = 0);
+    const rhi::Texture* own_texture(std::size_t mod, std::string_view path);
+    const UiFont* fitted(const UiFont& font, float scale);
     void load_scheme();
     void load_font(std::unique_ptr<UiFont>& slot, std::string_view face, int tall, int weight, int flags = 0);
     void read_font(std::unique_ptr<UiFont>& slot, const std::string& file, float scale);
@@ -191,6 +210,8 @@ private:
     float width_ = 0, height_ = 0;
     float opacity_ = 1;
     std::optional<UiRect> clip_;
+    std::vector<Part> parts_; // Each with those it is within.
+    std::map<std::string, std::pair<std::size_t, std::string>, std::less<>> swaps_;
     double time_ = 0;
     Stats stats_;
 };

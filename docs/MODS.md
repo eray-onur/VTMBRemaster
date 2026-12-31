@@ -535,7 +535,7 @@ hide("count")
 - **Lists:** `"items" "quests"` in a `Column`, `Row` or `Grid` repeats what is in it for each entry of the list the script gave, `most` at most. An entry is a text or a number, `{item}`, or a dictionary with names of its own: `show("log", quests=[{"name": "The rat king", "done": 1}])`.
 - **When it shows:** with the HUD, so not in conversations, cutscenes and windows, and it fades with it.
 
-*Not built:* moving or hiding the game's own parts, the next step of the [plan](MODDING_PLAN.md).
+The game's own parts can be moved, resized and hidden too: [below](#the-games-hud).
 
 Code: `game::ModInterface` (the file, its layout), `game::InterfaceAssets` (fonts and pictures), `ui::draw_mod_elements`, `ui::Hud::taken`.
 
@@ -605,6 +605,72 @@ Text cannot be typed into a window.
 
 Code: `game::ModInterface::window_frame`, `point`, `step`; `game::ModEvents::deliver_windows`.
 
+<a id="the-games-hud"></a>
+
+### The game's own HUD
+
+The block `Game` in the same file (format 1.12) changes the parts of the game's own HUD, on every screen and without copies of its files:
+
+```
+"Interface"
+{
+	"Game"
+	{
+		"health"      { "scale" "{$size}" }                       // A setting of the mod's.
+		"blood"       { "scale" "{$size}" }
+		"messages"    { "place" "bottom left"  "margin" "24" }
+		"disciplines" { "move" "0 -20"  "wider_than" "2" }        // Only on wide screens.
+		"weapon"      { "hide" "{calm}" }                         // What the script says.
+		"crosshair"   { "colour" "120 255 140 200" }
+
+		"Values"   { "calm" "0" }
+		"Pictures" { "hud/new_ui/useicon" "hand.png" }
+	}
+}
+```
+
+| Part | What it is |
+| --- | --- |
+| `health` | the health bar at the left, with `area`, `weapon` and `sneak` in it |
+| `area` | the icon that tells an elysium from a place to fight |
+| `weapon` | the emblem at its foot: the weapon and its rounds |
+| `sneak` | the gauge while sneaking. It takes `health`'s place and moves and resizes with it, but not its colour, and it still shows where `health` is hidden |
+| `blood` | the blood bar at the right, with `disciplines` in it |
+| `disciplines` | the orb at its foot, with the discipline's name and the bars of those that are active |
+| `crosshair` | the ring and its dot. It shows where the player aims, so it cannot be moved |
+| `use` | the icon of what can be used |
+| `messages` | the lines at the top left |
+| `notice` | the line at the top, in the middle |
+| `timer` | a script's clock |
+| `boss` | a boss's bar |
+| `feeding` | the bar of the one fed on |
+| `frenzy` | the bar of a frenzy |
+| `progress` | the bar of picking a lock and the like |
+| `visage` | the dial of a [monstrous visage](#a-monstrous-visage) |
+| `menu` | the lists of weapons and disciplines |
+
+| Key of a part | |
+| --- | --- |
+| `hide` | `1`: it is not drawn |
+| `scale` | 0.25 to 4 times its size. It grows from the side it is on: the bars from the foot of the screen, the messages from its corner |
+| `move` | `"across down"`, in 768ths of the screen's height, from where it would be |
+| `place`, `margin` | a corner, an edge or the middle, as for an element, in place of where it is. A part of another part then stands alone: `"weapon" { "place" "bottom" }` leaves the health bar |
+| `colour` | what its colours are multiplied by; the last number makes it see-through |
+| `if`, `wider_than`, `narrower_than` | when the block counts |
+
+- **Values** go in as `{name}`, given by the script with `show("game", calm=1)`, and settings as `{$name}`. A value that is empty says nothing. `hide("game")` takes back all the mod does to the HUD until it shows it again; pictures stay.
+- **Several blocks** for one part, with different conditions, are read in order: each key counts as the last one that says it. So it is **between mods** too: one makes the health bar smaller and another tints it, and it is both. Where two say the same key the later mod's counts, and `mods conflicts` names it.
+- **Elements of mods** keep clear of the bars where they are now, and take the room of those that are hidden.
+- The game's pictures get a little soft above twice their size; the letters stay sharp, as the font is taken at the size it is drawn.
+
+<a id="pictures-of-the-games"></a>
+
+**Pictures.** `Pictures` puts a PNG from the mod's `openbl/interface/` in the place of a picture of the game's interface, named by its material without `materials/`, in the HUD, the menus and the windows alike. It is drawn as large as the game's is, whatever its own size, so it can be two or four times as fine; keep its shape. It is still, where a material may move, and it is read as the game starts, so no setting or value can choose it. For the 3D world a material is changed as before, by its own file.
+
+*Not built:* moving the parts of the game's windows and menus, the next step of the [plan](MODDING_PLAN.md).
+
+Code: `game::ModInterface::hud`, `ui::Hud::set_looks`, `render::UiRenderer::push_part`, `set_swaps`.
+
 ## Checking a mod
 
 `openbl-cli mods check <mod>` lists the mistakes in a mod (its id, folder's name or path) without starting the game:
@@ -617,7 +683,7 @@ Code: `game::ModInterface::window_frame`, `point`, `step`; `game::ModEvents::del
 - lines of the NPC's with no recording, or with one that says the text before the change (notes);
 - materials' textures;
 - in its [changes to maps](#maps): blocks that cannot be applied, a model there is not, a sky without its six materials, and an output, `target` or `parentname` of its own that names nothing in the map; in its [static props](#static-props): blocks that cannot be applied, values that are no numbers, keys they do not have and models there are not;
-- in its `openbl/` folder: [settings](#settings) and [rules](#group-rules) that cannot be read, stats, weapons and maps there are not, and rules that fit nobody; its [script](#events): syntax, what fails as it is read, functions named for events there are not, or that want more than they are told; its [interface](#interface): keys, pictures, fonts and settings there are not, what does not fit a screen, and a window's key that the game uses;
+- in its `openbl/` folder: [settings](#settings) and [rules](#group-rules) that cannot be read, stats, weapons and maps there are not, and rules that fit nobody; its [script](#events): syntax, what fails as it is read, functions named for events there are not, or that want more than they are told; its [interface](#interface): keys, pictures, fonts and settings there are not, what does not fit a screen, a part of the HUD that leaves it, a window's key that the game uses, and pictures to replace that the game does not have;
 - whole files that could be patches.
 
 It checks the mod over the game and the mods it needs, and leaves out what is wrong without it too. It does not call the scripts' functions, so a misspelt name in one is not found. It does not look into models or into a mod's own copies of maps, and it does not know the entity classes: a misspelt `classname` is not found. Code: `modding::check_mod`.
@@ -668,7 +734,7 @@ A mod without one, as those made for the original, goes by its folder's name in 
 
 ### The format
 
-`"format"` says which version of the mod format a mod is made for: what the manifest, the patches and OpenBL's own keys in the tables may hold. This OpenBL reads up to **1.11**.
+`"format"` says which version of the mod format a mod is made for: what the manifest, the patches and OpenBL's own keys in the tables may hold. This OpenBL reads up to **1.12**.
 
 | | |
 | --- | --- |
@@ -684,6 +750,7 @@ A mod without one, as those made for the original, goes by its folder's name in 
 | 1.9 | [its functions that decide](#deciding) (`may_use`, `change_damage`) |
 | 1.10 | [interface elements of its own](#interface) (`openbl/interface.txt`) |
 | 1.11 | [windows of its own](#windows), and settings of the type `key` |
+| 1.12 | [changes to the game's HUD](#the-games-hud), and [pictures](#pictures-of-the-games) in place of the interface's |
 
 - Name the lowest version that has all the mod uses, so that it loads in as many versions of OpenBL as it can.
 - A mod made for a later format than the program reads is not loaded: the mod menu, `mods list` and the console say it needs a newer OpenBL. A program from before 1.1 does not know the key and loads the mod without what it cannot read.

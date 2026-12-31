@@ -482,6 +482,32 @@ std::vector<Finding> check_interface(game::ModInterface own, std::size_t mod, co
             }
         }
     }
+    // What it makes of the game's HUD.
+    for (const auto& c : own.hud_changes()) {
+        if (c.mod != mod) {
+            continue;
+        }
+        for (const std::string* text : {&c.condition, &c.hide, &c.scale, &c.move, &c.colour}) {
+            for (std::size_t at = 0; (at = text->find("{$", at)) != text->npos; ++at) {
+                const std::string name = lower(text->substr(at + 2, text->find('}', at) - at - 2));
+                if (!settings.find(c.mod_id, name)) {
+                    say(Kind::Error, c.line, c.part + ": there is no setting " + name);
+                }
+            }
+        }
+    }
+    for (const auto& s : own.swaps()) {
+        if (s.mod != mod) {
+            continue;
+        }
+        if (!assets.picture(mod, s.picture)) {
+            say(Kind::Error, s.line, "there is no picture " + s.picture + " in " + std::string(game::kModPictures));
+        }
+        const std::string material = "materials/" + s.material;
+        if (!files.exists(material + ".vmt") && !files.exists(material + ".tth") && !files.exists(material + ".vtf")) {
+            say(Kind::Warning, s.line, "the game has no picture " + s.material + " to put another in the place of");
+        }
+    }
     static constexpr std::pair<int, int> kScreens[] = {{640, 480},   {1024, 768},  {1280, 720},  {1280, 800}, {1920, 1080},
                                                        {2560, 1080}, {3840, 2160}, {5120, 1440}};
     const auto lay = [&](std::span<const std::size_t> which) {
@@ -498,6 +524,17 @@ std::vector<Finding> check_interface(game::ModInterface own, std::size_t mod, co
     };
     for (const std::size_t& i : all) {
         lay({&i, 1});
+    }
+    for (const auto& [w, h] : kScreens) {
+        for (const auto& [part, look] : own.hud(static_cast<float>(w), static_cast<float>(h))) {
+            const auto c = std::find_if(own.hud_changes().begin(), own.hud_changes().end(),
+                                        [&](const auto& o) { return o.mod == mod && o.part == part; });
+            const game::InterfaceRect& at = look.at;
+            const bool out = at.x < -2 || at.y < -2 || at.x + at.w > static_cast<float>(w) + 2 || at.y + at.h > static_cast<float>(h) + 2;
+            if (c != own.hud_changes().end() && !look.hidden && out && said.insert(part + " is off").second) {
+                say(Kind::Warning, c->line, part + ": at " + std::to_string(w) + " by " + std::to_string(h) + ", part of it is off the screen");
+            }
+        }
     }
     if (all.size() > 1) {
         lay(all);

@@ -361,7 +361,54 @@ bool read_place(Element& e, std::string_view text) {
     return any && w.size() <= 2;
 }
 
+// A block is a list: each of its blocks an entry, or each of its values.
+void read_values(const formats::KvNode& block, ModInterface::Values& values) {
+    for (const formats::KvNode& v : block.children) {
+        script::PythonHost::ShownValue& to = values[lower(v.key)];
+        to.text = v.value;
+        to.list = v.is_block;
+        for (const formats::KvNode& row : v.children) {
+            std::map<std::string, std::string> entry;
+            if (!row.is_block) {
+                entry["item"] = row.value;
+            }
+            for (const formats::KvNode& f : row.children) {
+                entry[lower(f.key)] = f.value;
+            }
+            to.rows.push_back(std::move(entry));
+        }
+    }
+}
+
+// Where client.dll and the footage have them (ui::Hud), in units.
+constexpr HudPart kHudParts[] = {
+    {"health", 0, 1, 0, 157, 116, 611},
+    {"area", 0, 0, 3, 157, 49, 49, true, "health"},
+    {"weapon", 0, 1, 4, 638, 116, 116, true, "health"},
+    {"sneak", 0, 1, 30, 110, 66, 512, true, "health"},
+    {"blood", 1, 1, 0, 182, 128, 586},
+    {"disciplines", 1, 1, 0, 625, 128, 143, true, "blood"},
+    {"crosshair", 0.5f, 0.5f, 0, 368, 32, 32, false},
+    {"use", 0.5f, 1, 0, 633, 120, 128},
+    {"messages", 0, 0, 9, 4, 411, 60},
+    {"notice", 0.5f, 0, 0, 18, 420, 40},
+    {"timer", 0.5f, 0, 0, 36, 260, 40},
+    {"boss", 0.5f, 0, 0, 47, 512, 80},
+    {"feeding", 0.5f, 0, 0, 47, 512, 64},
+    {"frenzy", 0.5f, 1, 0, 564, 0, 64},
+    {"progress", 0.5f, 1, 0, 633, 256, 32},
+    {"visage", 1, 0, 10, 20, 128, 128},
+    {"menu", 0, 0, 100, 0, 135, 420},
+};
+
 } // namespace
+
+std::span<const HudPart> hud_parts() { return kHudParts; }
+
+const HudPart* hud_part(std::string_view name) {
+    const auto it = std::find_if(std::begin(kHudParts), std::end(kHudParts), [&](const HudPart& p) { return formats::iequals(p.name, name); });
+    return it == std::end(kHudParts) ? nullptr : it;
+}
 
 ModInterface::ModInterface(const vfs::GameFileSystem& files, std::vector<vfs::ModFileProblem>* problems) {
     for (std::size_t mod = 0; mod < files.mods().size(); ++mod) {
@@ -385,6 +432,82 @@ ModInterface::ModInterface(const vfs::GameFileSystem& files, std::vector<vfs::Mo
         const std::size_t first = elements_.size();
         std::vector<std::size_t> lines;
         for (const formats::KvNode& n : root->children) {
+            if (n.is_block && lower(n.key) == "game") {
+                // The game's own HUD.
+                Game& game = game_[files.mods()[mod].id];
+                for (const formats::KvNode& p : n.children) {
+                    const std::string name = lower(p.key);
+                    if (name == "values" && p.is_block) {
+                        read_values(p, game.standard);
+                        continue;
+                    }
+                    if (name == "pictures" && p.is_block) {
+                        for (const formats::KvNode& s : p.children) {
+                            std::string from = lower(s.key);
+                            std::replace(from.begin(), from.end(), '\\', '/');
+                            if (from.starts_with("materials/")) {
+                                from.erase(0, 10);
+                            }
+                            if (from.ends_with(".vmt")) {
+                                from.resize(from.size() - 4);
+                            }
+                            if (s.is_block || !lower(s.value).ends_with(".png")) {
+                                r.wrong(s.line, "\"" + s.key + "\" needs a PNG in " + std::string(kModPictures));
+                            } else {
+                                swaps_.push_back({from, mod, s.value, s.line});
+                            }
+                        }
+                        continue;
+                    }
+                    const HudPart* part = hud_part(name);
+                    if (!part || !p.is_block) {
+                        std::string all;
+                        for (const HudPart& k : kHudParts) {
+                            all += (all.empty() ? "" : ", ") + std::string(k.name);
+                        }
+                        r.wrong(p.line, "there is no part \"" + p.key + "\" of the HUD: " + all + ", and the blocks Pictures and Values");
+                        continue;
+                    }
+                    HudChange c;
+                    c.mod = mod;
+                    c.mod_id = files.mods()[mod].id;
+                    c.part = part->name;
+                    c.line = p.line;
+                    for (const formats::KvNode& k : p.children) {
+                        const std::string key = lower(k.key);
+                        if (key == "if") {
+                            c.condition = k.value;
+                        } else if (key == "hide") {
+                            c.hide = k.value;
+                        } else if (key == "scale") {
+                            c.scale = k.value;
+                        } else if (key == "colour" || key == "color") {
+                            c.colour = k.value;
+                        } else if (key == "wider_than") {
+                            c.wider = r.number(k, 0.1f, 20, 0);
+                        } else if (key == "narrower_than") {
+                            c.narrower = r.number(k, 0.1f, 20, 0);
+                        } else if (!part->moves && (key == "move" || key == "place" || key == "margin")) {
+                            r.wrong(k.line, "the " + c.part + " shows where the player aims, so it cannot be moved");
+                        } else if (key == "move") {
+                            c.move = k.value;
+                        } else if (key == "margin") {
+                            c.margin = r.number(k, 0, 1000, 16);
+                        } else if (key == "place") {
+                            Element at;
+                            if (read_place(at, k.value) && at.beside == Beside::None) {
+                                c.place = at.place;
+                            } else {
+                                r.wrong(k.line, "\"place\" is \"" + k.value + "\", not \"top right\", \"bottom\", \"middle\" ...");
+                            }
+                        } else {
+                            r.wrong(k.line, "\"" + p.key + "\" has no key \"" + k.key + "\"");
+                        }
+                    }
+                    hud_changes_.push_back(std::move(c));
+                }
+                continue;
+            }
             Element e;
             e.id = lower(n.key);
             e.mod = mod;
@@ -453,22 +576,7 @@ ModInterface::ModInterface(const vfs::GameFileSystem& files, std::vector<vfs::Mo
                 } else if (name == "scale") {
                     e.scale = k.value;
                 } else if (name == "values" && k.is_block) {
-                    for (const formats::KvNode& v : k.children) {
-                        // A block is a list: each of its blocks an entry, or each of its values.
-                        script::PythonHost::ShownValue& to = e.values[lower(v.key)];
-                        to.text = v.value;
-                        to.list = v.is_block;
-                        for (const formats::KvNode& row : v.children) {
-                            std::map<std::string, std::string> entry;
-                            if (!row.is_block) {
-                                entry["item"] = row.value;
-                            }
-                            for (const formats::KvNode& f : row.children) {
-                                entry[lower(f.key)] = f.value;
-                            }
-                            to.rows.push_back(std::move(entry));
-                        }
-                    }
+                    read_values(k, e.values);
                 } else {
                     return false;
                 }
@@ -527,6 +635,9 @@ std::vector<std::string> ModInterface::names(std::string_view mod) const {
             out.push_back(e.id);
         }
     }
+    if (game_.contains(mod)) {
+        out.push_back("game");
+    }
     return out;
 }
 
@@ -535,6 +646,11 @@ void ModInterface::reset() {
     window_.reset();
     opened_ = false;
     told_.clear();
+    hud_changed_ = true;
+    for (auto& [mod, game] : game_) {
+        game.on = true;
+        game.values = game.standard;
+    }
     states_.assign(elements_.size(), {});
     for (std::size_t i = 0; i < elements_.size(); ++i) {
         states_[i].on = elements_[i].at_once;
@@ -543,7 +659,7 @@ void ModInterface::reset() {
 }
 
 void ModInterface::set_settings(const vfs::ModSettings& settings) {
-    changed_ = window_changed_ = true;
+    changed_ = window_changed_ = hud_changed_ = true;
     settings_.clear();
     for (const auto& group : settings.groups()) {
         for (const auto& s : group.settings) {
@@ -554,6 +670,14 @@ void ModInterface::set_settings(const vfs::ModSettings& settings) {
 
 void ModInterface::show(std::string_view mod, std::string_view element, const Values& values) {
     changed_ = window_changed_ = true;
+    if (const auto game = game_.find(mod); game != game_.end() && formats::iequals(element, "game")) {
+        hud_changed_ = true;
+        game->second.on = true;
+        for (const auto& [key, value] : values) {
+            game->second.values[key] = value;
+        }
+        return;
+    }
     for (std::size_t i = 0; i < elements_.size(); ++i) {
         if (elements_[i].mod_id == mod && formats::iequals(elements_[i].id, element)) {
             if (elements_[i].window) {
@@ -571,6 +695,11 @@ void ModInterface::show(std::string_view mod, std::string_view element, const Va
 
 void ModInterface::hide(std::string_view mod, std::string_view element) {
     changed_ = true;
+    if (const auto game = game_.find(mod); game != game_.end() && formats::iequals(element, "game")) {
+        hud_changed_ = true;
+        game->second.on = false; // The HUD is as the game has it, but for other mods' changes.
+        return;
+    }
     for (std::size_t i = 0; i < elements_.size(); ++i) {
         if (elements_[i].mod_id == mod && formats::iequals(elements_[i].id, element)) {
             states_[i].on = false;
@@ -1365,6 +1494,135 @@ bool meet(const InterfaceRect& a, const InterfaceRect& b, float apart) {
 
 } // namespace
 
+HudLooks ModInterface::looks(float width, float height) const {
+    HudLooks out;
+    if (hud_changes_.empty()) {
+        return out;
+    }
+    const float unit = height / 768.0f, aspect = width / height;
+    // What the mods say of each part, key by key.
+    struct Said {
+        std::string hide, scale, move, colour;
+        std::optional<Place> place;
+        float margin = 16;
+    };
+    std::map<std::string, Said> said;
+    for (const HudChange& c : hud_changes_) {
+        const Game& game = game_.find(c.mod_id)->second;
+        const auto own = settings_.find(c.mod_id);
+        const Scope scope{&game.values, nullptr, own == settings_.end() ? nullptr : &own->second};
+        if (!game.on || (c.wider > 0 && aspect <= c.wider) || (c.narrower > 0 && aspect >= c.narrower) || !scope.holds(c.condition)) {
+            continue;
+        }
+        Said& s = said[c.part];
+        const auto say = [&](std::string& to, const std::string& from) {
+            if (const std::string text = scope.filled(from); !text.empty()) {
+                to = text;
+            }
+        };
+        say(s.hide, c.hide);
+        say(s.scale, c.scale);
+        say(s.move, c.move);
+        say(s.colour, c.colour);
+        if (c.place) {
+            s.place = c.place;
+            s.margin = c.margin;
+        }
+    }
+    for (const auto& [name, s] : said) {
+        const HudPart& part = *hud_part(name);
+        HudLook l;
+        l.hidden = number_in(s.hide).value_or(0) != 0;
+        l.scale = std::clamp(number_in(s.scale).value_or(1), 0.25f, 4.0f);
+        if (const auto c = Scope{}.colour(s.colour)) {
+            l.colour = *c;
+        }
+        const float w = part.w > 0 ? part.w * unit : width / 2, h = part.h * unit;
+        const float x = part.across == 0 ? part.x * unit : part.across == 1 ? width - part.x * unit - w : (width - w) / 2 + part.x * unit;
+        const float y = part.y * unit;
+        // It grows from its side, or stands where it is put.
+        l.dx = (x + part.across * w) * (1 - l.scale);
+        l.dy = (y + part.down * h) * (1 - l.scale);
+        if (s.place) {
+            const auto along = [&](int side, float whole, float size) {
+                const float margin = s.margin * unit;
+                return side < 0 ? margin : side > 0 ? whole - margin - size : (whole - size) / 2;
+            };
+            const Place p = *s.place;
+            const int across = p == Place::TopLeft || p == Place::Left || p == Place::BottomLeft      ? -1
+                               : p == Place::TopRight || p == Place::Right || p == Place::BottomRight ? 1
+                                                                                                      : 0;
+            const int down = p == Place::TopLeft || p == Place::Top || p == Place::TopRight            ? -1
+                             : p == Place::BottomLeft || p == Place::Bottom || p == Place::BottomRight ? 1
+                                                                                                       : 0;
+            l.dx = along(across, width, w * l.scale) - x * l.scale;
+            l.dy = along(down, height, h * l.scale) - y * l.scale;
+            l.moved = l.alone = true;
+        }
+        if (const auto by = words(s.move); by.size() == 2) {
+            const float mx = number_in(by[0]).value_or(0), my = number_in(by[1]).value_or(0);
+            l.dx += mx * unit;
+            l.dy += my * unit;
+            l.moved = l.moved || mx != 0 || my != 0;
+        }
+        l.dx = std::round(l.dx);
+        l.dy = std::round(l.dy);
+        l.at = {x * l.scale + l.dx, y * l.scale + l.dy, w * l.scale, h * l.scale};
+        out.emplace(name, l);
+    }
+    for (auto& [name, l] : out) {
+        if (const auto with = out.find(hud_part(name)->within); with != out.end() && !l.alone) {
+            const HudLook& p = with->second;
+            l.at = {l.at.x * p.scale + p.dx, l.at.y * p.scale + p.dy, l.at.w * p.scale, l.at.h * p.scale};
+        }
+    }
+    return out;
+}
+
+const HudLooks& ModInterface::hud(float width, float height) {
+    if (hud_changed_ || width != hud_width_ || height != hud_height_) {
+        hud_changed_ = false;
+        hud_width_ = width;
+        hud_height_ = height;
+        hud_ = width >= 1 && height >= 1 ? looks(width, height) : HudLooks{};
+    }
+    return hud_;
+}
+
+std::vector<ModInterface::Clash> ModInterface::clashes() const {
+    std::vector<Clash> out;
+    const auto add = [&](std::string what, std::size_t winner, std::size_t loser) {
+        if (winner != loser && std::none_of(out.begin(), out.end(), [&](const Clash& c) {
+                return c.what == what && c.winner == winner && c.loser == loser;
+            })) {
+            out.push_back({std::move(what), winner, loser});
+        }
+    };
+    for (std::size_t i = 0; i < hud_changes_.size(); ++i) {
+        for (std::size_t j = i + 1; j < hud_changes_.size(); ++j) {
+            const HudChange &a = hud_changes_[i], &b = hud_changes_[j];
+            if (a.part != b.part) {
+                continue;
+            }
+            for (const auto& [key, both] : {std::pair("hide", !a.hide.empty() && !b.hide.empty()), std::pair("scale", !a.scale.empty() && !b.scale.empty()),
+                                            std::pair("colour", !a.colour.empty() && !b.colour.empty()), std::pair("move", !a.move.empty() && !b.move.empty()),
+                                            std::pair("place", a.place && b.place)}) {
+                if (both) {
+                    add("the HUD's " + a.part + ", " + key, b.mod, a.mod);
+                }
+            }
+        }
+    }
+    for (std::size_t i = 0; i < swaps_.size(); ++i) {
+        for (std::size_t j = i + 1; j < swaps_.size(); ++j) {
+            if (swaps_[i].material == swaps_[j].material) {
+                add(swaps_[i].material, swaps_[j].mod, swaps_[i].mod);
+            }
+        }
+    }
+    return out;
+}
+
 ModInterface::Frame ModInterface::lay_out(InterfaceAssets& assets, float width, float height, std::vector<State>& states,
                                           float dt, std::span<const InterfaceRect> taken, bool& moves) const {
     Frame out;
@@ -1373,7 +1631,22 @@ ModInterface::Frame ModInterface::lay_out(InterfaceAssets& assets, float width, 
     // from under the corners, always.
     constexpr float kSide = 88, kSideTop = 146, kApart = 6;
     constexpr float kEmblem = 118, kEmblemTop = 520; // Wider at their foot.
-    const auto side_from = [&](float bottom) { return (bottom > kEmblemTop * unit ? kEmblem : kSide) * unit; };
+    // As mods have them: smaller, or not there.
+    const HudLooks hud = looks(width, height);
+    std::vector<InterfaceRect> bars; // Those that a mod has put elsewhere.
+    const auto bar_size = [&](std::string_view part) {
+        const auto it = hud.find(part);
+        if (it == hud.end()) {
+            return 1.0f;
+        }
+        if (it->second.moved && !it->second.hidden) {
+            bars.push_back(it->second.at);
+        }
+        return it->second.hidden || it->second.moved ? 0.0f : it->second.scale;
+    };
+    const float left_bar = bar_size("health"), right_bar = bar_size("blood"), larger_bar = std::max(left_bar, right_bar);
+    const auto down_to = [&](float y, float size) { return (768.0f - (768.0f - y) * size) * unit; }; // They grow from their foot.
+    const auto side_from = [&](float bottom, float size) { return (bottom > down_to(kEmblemTop, size) ? kEmblem : kSide) * unit * size; };
     struct Sized {
         std::size_t element = 0;
         Laid laid;
@@ -1391,7 +1664,7 @@ ModInterface::Frame ModInterface::lay_out(InterfaceAssets& assets, float width, 
         const float scale = e.scale.empty() ? 1.0f : std::clamp(scope.number(e.scale, 1), 0.25f, 4.0f);
         std::vector<std::string> complaints;
         Layout layout(assets, e.mod, unit * scale, width / height, complaints);
-        const float room = std::max(width - 2 * (kEmblem + e.margin) * unit, 0.25f * width);
+        const float room = std::max(width - 2 * (kEmblem * larger_bar + e.margin) * unit, 0.25f * width);
         // A part of the width is one of the whole screen's.
         const bool part = e.box.width.kind == Length::Kind::Percent;
         const float across = part ? std::clamp(e.box.width.value * width, std::min(e.box.min_width * unit * scale, room), room) : room;
@@ -1408,7 +1681,7 @@ ModInterface::Frame ModInterface::lay_out(InterfaceAssets& assets, float width, 
     std::stable_sort(sized.begin(), sized.end(),
                      [&](const Sized& a, const Sized& b) { return elements_[a.element].order < elements_[b.element].order; });
 
-    std::vector<InterfaceRect> there; // The elements placed.
+    std::vector<InterfaceRect> there = bars; // The elements placed.
     // Past whatever is in the way, `way` 1 down or -1 up; where it was, if the screen ends first.
     const auto clear = [&](InterfaceRect r, float way, std::span<const InterfaceRect> of_game) {
         const float from = r.y;
@@ -1498,12 +1771,12 @@ ModInterface::Frame ModInterface::lay_out(InterfaceAssets& assets, float width, 
         const bool top = place == Place::TopLeft || place == Place::Top || place == Place::TopRight;
         const bool bottom = place == Place::BottomLeft || place == Place::Bottom || place == Place::BottomRight;
         // In an upper corner it may be over the bars, if all of it is.
-        const auto high = [&](const Sized* s) { return elements_[s->element].margin * unit + tall <= kSideTop * unit; };
+        const auto high = [&](const Sized* s) { return elements_[s->element].margin * unit + tall <= down_to(kSideTop, left ? left_bar : right_bar); };
         const bool over = top && std::all_of(stack.begin(), stack.end(), high);
         float along = 0;
         for (Sized* s : stack) {
             const float margin = elements_[s->element].margin * unit, w = s->laid.w, h = s->laid.h;
-            const float in = margin + (over ? 0 : bottom ? kEmblem * unit : kSide * unit);
+            const float in = margin + (over ? 0 : (bottom ? kEmblem : kSide) * unit * (left ? left_bar : right_bar));
             const float x = left ? in : right ? width - in - w : (width - w) / 2;
             const float y = top      ? std::max(margin, along)
                             : bottom ? std::min(height - margin - h, along > 0 ? along - h : height)
@@ -1515,11 +1788,11 @@ ModInterface::Frame ModInterface::lay_out(InterfaceAssets& assets, float width, 
     }
     // Clear of the bars at the sides, whatever pushed it there.
     for (Placed& p : out.placed) {
-        const float bottom = p.at.y + p.at.h, side = side_from(bottom);
-        if (bottom > kSideTop * unit && p.at.x < side) {
-            p.at.x = std::min(side + kApart * unit, std::max(width - p.at.w, 0.0f));
-        } else if (bottom > kSideTop * unit && p.at.x + p.at.w > width - side) {
-            p.at.x = std::max(width - side - kApart * unit - p.at.w, 0.0f);
+        const float bottom = p.at.y + p.at.h, left = side_from(bottom, left_bar), right = side_from(bottom, right_bar);
+        if (bottom > down_to(kSideTop, left_bar) && p.at.x < left) {
+            p.at.x = std::min(left + kApart * unit, std::max(width - p.at.w, 0.0f));
+        } else if (bottom > down_to(kSideTop, right_bar) && p.at.x + p.at.w > width - right) {
+            p.at.x = std::max(width - right - kApart * unit - p.at.w, 0.0f);
         }
     }
     for (const Placed& p : out.placed) {

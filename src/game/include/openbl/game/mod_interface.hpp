@@ -19,6 +19,7 @@
 #include "openbl/vfs/mod_settings.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -43,6 +44,33 @@ struct InterfaceRect {
 struct InterfaceColour {
     float r = 1, g = 1, b = 1, a = 1;
 };
+
+// The parts of the game's own HUD that a mod can change
+// (docs/MODS.md#the-games-hud).
+struct HudPart {
+    std::string_view name;
+    // Where the game has it, in units: `x` from the left edge, from the right
+    // one (across 1: to its right side), or from the middle (across 0.5). It
+    // grows from that side: `down` 0 its top, 1 its foot. No width: half the
+    // screen's.
+    float across = 0, down = 0;
+    float x = 0, y = 0, w = 0, h = 0;
+    bool moves = true;       // Else only larger, tinted or hidden: what aims.
+    std::string_view within; // The part it goes with.
+};
+std::span<const HudPart> hud_parts();
+const HudPart* hud_part(std::string_view name);
+
+// How one is drawn: a pixel at x goes to x * scale + dx.
+struct HudLook {
+    bool hidden = false;
+    bool moved = false; // Not only larger or smaller where it is.
+    bool alone = false; // It has a place of its own: the part it goes with is nothing to it.
+    float scale = 1, dx = 0, dy = 0;
+    InterfaceColour colour;
+    InterfaceRect at; // In pixels, as HudPart has it.
+};
+using HudLooks = std::map<std::string, HudLook, std::less<>>; // Only those that are changed.
 
 // What to paint, in order, in pixels.
 struct InterfaceDraw {
@@ -143,7 +171,36 @@ public:
     explicit ModInterface(const vfs::GameFileSystem& files, std::vector<vfs::ModFileProblem>* problems = nullptr);
 
     const std::vector<Element>& elements() const { return elements_; }
-    std::vector<std::string> names(std::string_view mod) const; // The ids of a mod's.
+    std::vector<std::string> names(std::string_view mod) const; // The ids of a mod's; "game" if it changes the HUD.
+
+    // What the mods make of the game's HUD on a screen of this size, each key
+    // of a part as the last of them has it.
+    const HudLooks& hud(float width, float height);
+    // Pictures of the game's interface that a mod's own PNG is drawn for.
+    struct Swap {
+        std::string material; // In lower case.
+        std::size_t mod = 0;
+        std::string picture; // In its openbl/interface/.
+        std::size_t line = 0;
+    };
+    const std::vector<Swap>& swaps() const { return swaps_; } // In load order; the last of one name counts.
+    // A block for a part, as one mod has it: an empty text is not said.
+    struct HudChange {
+        std::size_t mod = 0;
+        std::string mod_id, part;
+        std::size_t line = 0;
+        std::string condition, hide, scale, move, colour;
+        std::optional<Place> place;
+        float margin = 16, wider = 0, narrower = 0;
+    };
+    const std::vector<HudChange>& hud_changes() const { return hud_changes_; }
+    // Where two mods want something of the same key or picture: the one whose
+    // is used, and the other.
+    struct Clash {
+        std::string what;
+        std::size_t winner = 0, loser = 0;
+    };
+    std::vector<Clash> clashes() const;
 
     // As a game begins: nothing shown but what is there from the start.
     void reset();
@@ -257,6 +314,18 @@ private:
     Frame last_window_;
     float window_width_ = 0, window_height_ = 0;
     bool window_changed_ = true;
+
+    std::vector<HudChange> hud_changes_;
+    std::vector<Swap> swaps_;
+    struct Game {
+        bool on = true;
+        Values values, standard;
+    };
+    std::map<std::string, Game, std::less<>> game_; // By mod.
+    HudLooks hud_;
+    float hud_width_ = 0, hud_height_ = 0;
+    bool hud_changed_ = true;
+    HudLooks looks(float width, float height) const;
 
     void open_window(std::size_t element);
     void activate(const Hit& hit, float x);
