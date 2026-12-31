@@ -86,12 +86,15 @@ TEST_CASE("Render keys: read from a model entity, changed by the Color input") {
     CHECK_FALSE(sim::has_render_keys(of("plain")));
     CHECK_FALSE(sim::has_render_keys(of("sprite")));
     // Brush entities: left out by them (the Unofficial Patch's slab over the
-    // beach house's beach), not tinted.
+    // beach house's beach), and tinted.
     REQUIRE(sim::has_render_keys(of("slab")));
     CHECK_FALSE(sim::model_look(of("slab"), 1.0).drawn);
     REQUIRE(sim::has_render_keys(of("block")));
     CHECK_FALSE(sim::model_look(of("block"), 1.0).drawn);
-    CHECK_FALSE(sim::has_render_keys(of("wall")));
+    REQUIRE(sim::has_render_keys(of("wall")));
+    CHECK(sim::model_look(of("wall"), 1.0).drawn);
+    CHECK(sim::model_look(of("wall"), 1.0).alpha == 1.0f);
+    CHECK(sim::model_look(of("wall"), 1.0).color[1] == doctest::Approx(55 / 255.0f));
     REQUIRE(sim::has_render_keys(of("unseen")));
     CHECK_FALSE(sim::model_look(of("unseen"), 1.0).drawn);
     REQUIRE(sim::has_render_keys(of("red")));

@@ -98,7 +98,10 @@ struct PushConstants {
     float opacity; // Scales the output alpha (area portal windows); 1 otherwise.
     // A moved brush entity: the shader data element of its 3 transform rows (0: none).
     std::uint32_t transform_row;
-    float pad[2];
+    // A brush entity's rendercolor in place of the material's $color: its
+    // three bytes, red lowest, with bit 24 set; 0: none.
+    std::uint32_t entity_color;
+    float pad;
 };
 static_assert(sizeof(PushConstants) == 96);
 
@@ -480,6 +483,7 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
     // their own so scripts can hide and show it), else -1.
     std::map<std::tuple<std::string, int, bool, int, std::int64_t, std::int64_t>, std::vector<FaceRef>> by_material;
     entity_hidden_.assign(bsp.entities.size(), 0);
+    entity_looks_.assign(bsp.entities.size(), {});
     caster_entities_.resize(bsp.entities.size());
     std::transform(bsp.entities.begin(), bsp.entities.end(), caster_entities_.begin(), [](const formats::BspEntity& e) {
         return static_cast<std::uint8_t>(moving_class(entity_value(e, "classname")));
@@ -551,11 +555,17 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
         // use): each has batches of its own. Unnamed doors were drawn where
         // the map put them until 2026-12-10, though they swung.
         // And one with render keys can be left out by them (sim::has_render_keys).
+        // or tinted.
         const auto keyed = [&](const char* key) { return std::atoi(entity_value(*inst.entity, key).c_str()) != 0; };
+        const auto tinted = [&] {
+            const std::string c = entity_value(*inst.entity, "rendercolor");
+            return !c.empty() && c != "255 255 255";
+        };
         const std::int64_t own_batches =
             inst.entity && (!entity_value(*inst.entity, "targetname").empty() ||
                             !entity_value(*inst.entity, "parentname").empty() ||
-                            own_place(*inst.entity) || keyed("rendermode") || keyed("renderfx"))
+                            own_place(*inst.entity) || keyed("rendermode") || keyed("renderfx") ||
+                            tinted())
                 ? entity_index
                 : -1;
         if (inst.entity && entity_value(*inst.entity, "StartHidden") == "1" &&
@@ -2531,6 +2541,13 @@ void WorldRenderer::draw_batch(rhi::CommandList& cmd, const Batch& batch, const 
             return;
         }
     }
+    // A brush entity's rendercolor and, out of the normal mode, its
+    // renderamt (docs/RENDERING.md#render-keys).
+    const EntityLook look = batch.entity_index >= 0 && !batch.decal
+                                ? entity_looks_[static_cast<std::size_t>(batch.entity_index)] : EntityLook{};
+    if (m.translucent) {
+        opacity *= look.alpha;
+    }
     // Whether the opaque pass draws what is solid of it: only what hides all
     // that is behind it.
     const bool has_solid =
@@ -2592,6 +2609,7 @@ void WorldRenderer::draw_batch(rhi::CommandList& cmd, const Batch& batch, const 
     }
     pc.params_index = m.params_index < rows ? m.params_index : 0;
     pc.opacity = opacity * batch.opacity;
+    pc.entity_color = look.color;
     if (batch.portal_fade) {
         pc.flags |= kTranslucent | (m.translucent ? 0u : kOpacityOnly);
     }
@@ -2786,10 +2804,23 @@ void WorldRenderer::draw_water_surfaces(rhi::CommandList& cmd, const std::array<
     draw_water(cmd, view_projection, settings);
 }
 
+WorldRenderer::EntityLook WorldRenderer::entity_look(const EntityState& state) {
+    EntityLook look;
+    look.alpha = std::clamp(state.alpha, 0.0f, 1.0f);
+    if (state.color != std::array<float, 3>{1.0f, 1.0f, 1.0f}) {
+        look.color = 1u << 24;
+        for (std::size_t k = 0; k < 3; ++k) {
+            look.color |= static_cast<std::uint32_t>(std::lround(std::clamp(state.color[k], 0.0f, 1.0f) * 255.0f)) << (8 * k);
+        }
+    }
+    return look;
+}
+
 void WorldRenderer::set_entity_states(const std::vector<EntityState>& states) {
     for (std::size_t i = 0; i < entity_hidden_.size(); ++i) {
         entity_hidden_[i] = i < states.size() && states[i].hidden;
         entity_transforms_[i] = i < states.size() ? states[i].transform : std::nullopt;
+        entity_looks_[i] = i < states.size() ? entity_look(states[i]) : EntityLook{};
     }
 }
 

@@ -12,7 +12,10 @@ struct PushConstants {
     // A moved brush entity (door, fan): the element of style_values holding its
     // 3x4 transform rows; 0: in its map pose.
     uint transform_row;
-    float2 pad;
+    // A brush entity's rendercolor, in place of the material's $color: the
+    // three bytes, red lowest, and kTinted over them; 0: none.
+    uint entity_color;
+    float pad;
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
@@ -834,7 +837,10 @@ float4 ps_colour(VSOutput input, uint flags) {
         }
         light = max(light, 0.0);
     }
-    const float4 tint = material_param(2); // $color, $alpha.
+    float4 tint = material_param(2); // $color, $alpha.
+    if (pc.entity_color != 0) {
+        tint.rgb = to_linear(float3(pc.entity_color & 255, (pc.entity_color >> 8) & 255, (pc.entity_color >> 16) & 255) / 255.0);
+    }
     const float3 albedo = to_linear(base.rgb);
     float3 color = albedo * tint.rgb * light;
     if (flags & kSelfIllum) {

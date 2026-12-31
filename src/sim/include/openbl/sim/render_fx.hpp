@@ -36,12 +36,12 @@ int fx_blend(int mode, int fx, int amount, double time, int index);
 
 ModelLook model_look(int mode, int fx, int amount, const std::array<int, 3>& color, double time, int index);
 
-// Whether an entity is a model (its model a .mdl) with a render key that
+// Whether an entity is a model (its model a .mdl) or a brush entity with a
+// render key that
 // changes how it is drawn: a rendermode or renderfx other than 0, or a
-// rendercolor other than white. Or a brush entity with a rendermode or
-// renderfx: the world renderer leaves out one that is not drawn (the
-// Unofficial Patch's slab over the beach house's beach, renderamt 0), and
-// draws the others as if they had none.
+// rendercolor other than white. (A brush entity: the Unofficial Patch's
+// slab over the beach house's beach, renderamt 0, or the door 0 0 0 in
+// sm_basement_1.)
 bool has_render_keys(const Entity& e);
 // Its look by its keys now (the Color and Alpha inputs change them).
 ModelLook model_look(const Entity& e, double time);
