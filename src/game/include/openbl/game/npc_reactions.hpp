@@ -24,7 +24,8 @@
 // where it stands (allow_alert_lookaround, ALERT_LOOK_AROUND_NI);
 // no_alert_state hears nothing; full_investigate starts heightened.
 //
-// Struck (docs/scripting/reactions.md#struck): a pedestrian flees; anyone
+// Struck (docs/scripting/reactions.md#struck): a pedestrian flees; a cop
+// the player strikes fights them; anyone
 // else who does not hate who struck it takes shelter out of their sight,
 // looks about there, and walks back (SCHED_TROIKA_SHOT_BY_UNKNOWN).
 
@@ -80,7 +81,8 @@ public:
     // NPC `id` struck by `by` (a blow, a shot) and not fighting for it
     // (NpcCombat::struck, asked first): what its class's SelectIdealState
     // makes of the damage conditions. A pedestrian flees (0x103a2e30); one
-    // that suspected the player fights (0x102adceb); anyone else takes
+    // that suspected the player fights (0x102adceb), and a cop the player
+    // strikes whatever it was at (0x103723f0); anyone else takes
     // shelter (from idle to NPC_STATE_ALERT, 0x102ad6bb, and there
     // SCHED_TROIKA_SHOT_BY_UNKNOWN, 0x102b8c40), or, with no_alert_state,
     // does nothing; nor does an invincible one, which had no damage. One
@@ -99,6 +101,16 @@ public:
     // NPC `id` sent to `where` at a run, heightened (a cop made for the
     // player's crime: the original tells them where the player was).
     void send(sim::World& world, NpcActions& actions, sim::EntityId id, const formats::Vec3& where, float time);
+    // NPC `id` turns on the player: hating them, it fights; unarmed, it
+    // runs (OpenBL's). Not the dead, nor one that flees already. `why` for
+    // the log.
+    void turn_on_player(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id, float time,
+                        std::string_view why);
+    // Cop `id`, idle, wanders (docs/scripting/reactions.md#cops): to a
+    // random node within 4096 units (SCHED_VCOP_WANDER_PATROL), or, to
+    // vanish there if the player cannot see it, within 2048
+    // (SCHED_VCOP_WANDER_AND_VANISH); 3 to 6 s there, then idle again.
+    void wander(sim::World& world, NpcActions& actions, sim::EntityId id, bool vanish, float time, std::mt19937& rng);
     State state(sim::EntityId id) const {
         const auto it = npcs_.find(id);
         return it == npcs_.end() ? State::None : it->second.state;
@@ -164,6 +176,8 @@ private:
         float walk_until = 0;                     // Step: walks towards the noise until then.
         bool run = false;                         // A combat sound: at a run.
         bool vanishes = false;                    // Fleeing: gone once unseen (FLEE_AND_DIE), never cowering.
+        bool wanders = false;                     // Leaving: a cop's own wandering (wander),
+        bool stays = false;                       // and not to vanish.
         bool said = false;
         int phase = 0;                            // Sheltering: which of the schedule's waits.
         formats::Vec3 blow_from{};                // Sheltering: where the blow came from,

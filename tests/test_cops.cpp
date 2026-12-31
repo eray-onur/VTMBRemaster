@@ -1,9 +1,12 @@
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_combat.hpp"
 #include "openbl/game/npc_reactions.hpp"
+#include "openbl/game/police.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/sim/cops.hpp"
+#include "openbl/sim/perception.hpp"
 #include "openbl/sim/player.hpp"
+#include "openbl/sim/reactions.hpp"
 #include "openbl/sim/script_host.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -11,7 +14,9 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <random>
 #include <string>
 
 using namespace openbl;
@@ -294,4 +299,286 @@ TEST_CASE("Cops integration: the cops left waiting outside come along to the nex
     change->cop_alert_left = 12;
     CHECK(arrive(*change) == "here();none();pursuit();alert();");
     CHECK(alert);
+}
+
+namespace {
+
+// Santa Monica's street with everything that runs its police.
+struct Beat {
+    vfs::GameFileSystem gfs;
+    game::Session session;
+    sim::World& w;
+    sim::Player& player;
+    game::NpcActions actions;
+    game::NpcCombat combat;
+    game::NpcReactions reactions;
+    game::Police police;
+    std::mt19937 rng{5};
+    float t = 0;
+    sim::EntityId cop = sim::kNoEntity;
+    std::vector<std::string> log;
+
+    static game::Session& started(game::Session& s) {
+        s.start("sm_hub_1");
+        return s;
+    }
+    explicit Beat(const std::filesystem::path& game)
+        : gfs(game), session(gfs, {}), w(started(session).world()), player(*w.player()), actions(gfs), combat(gfs) {
+        combat.reset(game::NavGraph::load(gfs, "sm_hub_1"));
+        reactions.reset(combat.graph());
+        police.reset(w, combat.graph());
+        cop = w.find("patrol_cop").front();
+    }
+    void run(float seconds, const std::function<bool()>& until = {}) {
+        constexpr float kStep = 0.05f;
+        for (const float end = t + seconds; t < end; t += kStep) {
+            w.advance(kStep);
+            combat.update(w, actions, player, t, rng); // (Its blows are nobody's here.)
+            reactions.update(w, actions, combat, player, t, kStep, rng);
+            police.update(w, actions, combat, reactions, t, rng, [](sim::EntityId) { return true; });
+            actions.update(w, t);
+            for (auto lines : {combat.take_log(), reactions.take_log()}) {
+                log.insert(log.end(), lines.begin(), lines.end());
+            }
+            if (until && until()) {
+                return;
+            }
+        }
+    }
+    // patrol_cop the only cop there (the other joins a chase he sees).
+    void alone() {
+        for (const sim::EntityId id : w.find_by_class("npc_VCop")) {
+            if (id != cop) {
+                w.remove(id);
+            }
+        }
+    }
+    bool said(std::string_view what) const {
+        return std::any_of(log.begin(), log.end(),
+                           [&](const std::string& l) { return l.find(what) != std::string::npos; });
+    }
+    bool hates(sim::EntityId id) const { return sim::player_disposition(*w.entity(id)) == sim::Disposition::Hate; }
+    // The player in front of NPC `id`, which looks at them.
+    void face(sim::EntityId id) {
+        sim::Entity* e = w.entity(id);
+        const formats::Vec3 at = e->position();
+        for (const float degrees : {0.0f, 180.0f, 90.0f, -90.0f}) {
+            const float yaw = (e->yaw() + degrees) * 3.14159265f / 180.0f;
+            for (const float d : {80.0f, 60.0f, 48.0f}) {
+                if (player.teleport(w, {at[0] + d * std::cos(yaw), at[1] + d * std::sin(yaw), at[2]})) {
+                    e->face(w, e->yaw() + degrees);
+                    return;
+                }
+            }
+        }
+        FAIL("no room before it");
+    }
+    // The player to the node farthest from NPC `id` and from where they are.
+    void hide(sim::EntityId id) {
+        const formats::Vec3 at = w.entity(id)->position();
+        std::vector<formats::Vec3> nodes = combat.graph()->nodes();
+        const formats::Vec3 here = player.feet();
+        const auto off = [&](const formats::Vec3& n) {
+            return std::min(std::hypot(n[0] - at[0], n[1] - at[1]), std::hypot(n[0] - here[0], n[1] - here[1]));
+        };
+        std::sort(nodes.begin(), nodes.end(),
+                  [&](const formats::Vec3& a, const formats::Vec3& b) { return off(a) > off(b); });
+        for (const formats::Vec3& n : nodes) {
+            if (player.teleport(w, n)) {
+                return;
+            }
+        }
+        FAIL("nowhere to hide");
+    }
+};
+
+} // namespace
+
+TEST_CASE("Police integration: the player is wanted by every cop for a while, and none comes while hunters chase") {
+    const auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Beat b(*game);
+    sim::CopResponse& cops = b.w.cops();
+    b.hide(b.cop);
+    b.run(0.1f);
+    CHECK_FALSE(cops.wanted(b.w.time()));
+    CHECK_FALSE(b.hates(b.cop));
+    // A response's cops made: the one who was there hates the player too,
+    // for 30 s, his own relationship as it was.
+    const std::string own(b.w.entity(b.cop)->value("player_reaction"));
+    const sim::EntityId witness = b.w.find("pedestrian_male").front();
+    // While hunters chase the player: the line, and no cops asked for.
+    cops.set_hunting(b.w, 1);
+    b.w.take_infobars();
+    cops.witnessed(b.w, 3, witness, b.player.feet());
+    CHECK(cops.due() < 0);
+    CHECK(b.w.take_infobars().size() == 1);
+    cops.witnessed(b.w, 3, witness, b.player.feet());
+    CHECK(b.w.take_infobars().empty()); // Not for each witness.
+    cops.set_hunting(b.w, 0);
+    cops.suspect(b.w.time());
+    b.run(0.1f);
+    CHECK(b.hates(b.cop));
+    CHECK(b.w.entity(b.cop)->value("player_reaction") == own);
+    b.run(29.5f);
+    CHECK(b.hates(b.cop));
+    b.run(1.0f);
+    CHECK_FALSE(b.hates(b.cop));
+}
+
+TEST_CASE("Police integration: a cop struck fights at once, gives the player up and is neutral once the alert is over") {
+    const auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Beat b(*game);
+    sim::CopResponse& cops = b.w.cops();
+    b.alone();
+    b.face(b.cop);
+    b.run(0.3f);
+    REQUIRE_FALSE(b.combat.fighting(b.cop));
+    b.combat.struck(b.w, b.cop, b.player.id());
+    b.reactions.struck(b.w, b.actions, b.combat, b.cop, b.player.id(), b.t);
+    REQUIRE(b.combat.fighting(b.cop));
+    CHECK(b.reactions.take_log().back() == "patrol_cop attacks (struck)");
+    b.run(0.2f);
+    CHECK(cops.pursuing() == 1);
+    CHECK(b.w.entity(b.cop)->value("player_reaction") == "D_HT 10");
+    // Out of his sight for a minute: the chase over, the alert on, nobody's
+    // own hatred left.
+    // (He knows where they are for 2.5 s more: they move on after.)
+    b.hide(b.cop);
+    b.run(3.0f);
+    b.hide(b.cop);
+    b.run(75.0f, [&] { return cops.heightened(); });
+    REQUIRE(cops.heightened());
+    CHECK_FALSE(b.combat.fighting(b.cop));
+    CHECK(b.w.entity(b.cop)->value("player_reaction") == "D_NU 10");
+    CHECK(b.w.entity(b.cop)->number("was_hateful") == 1);
+    // During the alert he fights on sight again.
+    b.run(1.0f);
+    CHECK(b.hates(b.cop));
+    b.face(b.cop);
+    b.run(2.0f, [&] { return b.combat.fighting(b.cop); });
+    CHECK(b.combat.fighting(b.cop));
+    CHECK_FALSE(cops.heightened());
+    // Lost once more and the alert run out, he lets them pass.
+    b.hide(b.cop);
+    b.run(3.0f);
+    b.hide(b.cop);
+    b.run(75.0f, [&] { return cops.heightened(); });
+    REQUIRE(cops.heightened());
+    b.run(42.0f, [&] { return !cops.heightened(); });
+    b.run(0.2f);
+    REQUIRE_FALSE(cops.heightened());
+    CHECK_FALSE(b.hates(b.cop));
+    b.face(b.cop);
+    b.run(3.0f);
+    CHECK_FALSE(b.combat.fighting(b.cop));
+}
+
+TEST_CASE("Police integration: a cop with a gun may give up long before the minute is over") {
+    const auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    for (const char* plan : {"percent_occluded_wait", "percent_occluded_cover"}) {
+        CAPTURE(plan);
+        Beat b(*game);
+        b.alone();
+        sim::Entity* cop = b.w.entity(b.cop);
+        cop->set_value("additionalequipment", "item_w_glock_17c");
+        for (const char* key : {"percent_occluded_wait", "percent_occluded_cover", "percent_occluded_walk",
+                                "percent_occluded_flank", "percent_occluded_chase"}) {
+            cop->set_value(key, std::string_view(key) == plan ? "100" : "0");
+        }
+        b.face(b.cop);
+        b.run(0.3f);
+        b.reactions.struck(b.w, b.actions, b.combat, b.cop, b.player.id(), b.t);
+        REQUIRE(b.combat.fighting(b.cop));
+        b.run(0.5f);
+        b.hide(b.cop);
+        const float from = b.t;
+        b.run(40.0f, [&] { return !b.combat.fighting(b.cop); });
+        CHECK_FALSE(b.combat.fighting(b.cop));
+        CHECK(b.t - from < 35.0f);
+        CHECK(b.said("patrol_cop gives up looking"));
+        CHECK(b.w.cops().heightened());
+    }
+}
+
+TEST_CASE("Police integration: a suspecting cop joins the chase that begins") {
+    const auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Beat b(*game);
+    b.face(b.cop);
+    b.run(0.3f);
+    b.w.reactions().take();
+    b.w.criminal_act(2, -1, "test");
+    b.run(0.3f);
+    REQUIRE(b.reactions.state(b.cop) == game::NpcReactions::State::Suspicion);
+    // Another cop somewhere takes up the chase.
+    const sim::EntityId other = sim::spawn_from_maker(b.w, b.w.find_by_name("CopGenerator").front(), true);
+    REQUIRE(other != sim::kNoEntity);
+    b.combat.provoke(b.w, other);
+    b.run(0.1f);
+    CHECK(b.combat.fighting(b.cop));
+    CHECK(b.said("patrol_cop attacks (the chase begins)"));
+}
+
+TEST_CASE("Police integration: a crime's cops come from out of sight, look about, and leave but for a few") {
+    const auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Beat b(*game);
+    const sim::EntityId witness = b.w.find("pedestrian_male").front();
+    const formats::Vec3 scene = b.player.feet();
+    const auto old = b.w.find_by_class("npc_VCop");
+    b.w.cops().witnessed(b.w, 6, witness, scene);
+    std::vector<sim::EntityId> made;
+    b.run(8.0f, [&] {
+        for (const sim::EntityId id : b.w.find_by_class("npc_VCop")) {
+            if (std::find(old.begin(), old.end(), id) == old.end()) {
+                made.push_back(id);
+            }
+        }
+        return !made.empty();
+    });
+    REQUIRE(made.size() == 5);
+    for (const sim::EntityId id : made) {
+        const formats::Vec3 at = b.w.entity(id)->position();
+        CHECK(std::hypot(at[0] - scene[0], at[1] - scene[1], at[2] - scene[2]) > 450.0f);
+        CHECK(b.w.trace(b.player.eye(), {at[0], at[1], at[2] + 30.0f}, {0, 0, 0}, {0, 0, 0}, 0x2804091, b.player.id())
+                  .fraction < 1.0f);
+        for (const sim::EntityId other : made) {
+            const formats::Vec3 o = b.w.entity(other)->position();
+            CHECK((other == id || std::hypot(at[0] - o[0], at[1] - o[1]) > 30.0f));
+        }
+        CHECK(b.reactions.state(id) == game::NpcReactions::State::Investigating);
+    }
+    // Nobody at the scene.
+    b.hide(made.front());
+    const auto alive = [&] {
+        return std::count_if(made.begin(), made.end(), [&](sim::EntityId id) {
+            const sim::Entity* e = b.w.entity(id);
+            return e && !e->removed();
+        });
+    };
+    const auto most = 3 - std::min<std::ptrdiff_t>(3, static_cast<std::ptrdiff_t>(old.size()));
+    b.run(300.0f, [&] { return alive() <= std::max<std::ptrdiff_t>(most, 2); });
+    MESSAGE("after " << b.t << " s " << alive() << " of the five are left, " << old.size() << " were there before");
+    CHECK(b.said("found nobody at the scene"));
+    CHECK(b.said("wanders off"));
+    CHECK(b.said("is gone, unseen"));
+    CHECK(alive() < 5);
 }

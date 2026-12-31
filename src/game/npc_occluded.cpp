@@ -5,6 +5,7 @@
 // of its percent_occluded keys, 0x102990f3) and the schedules it picks
 // that are not the hunt's (SCHED_TROIKA_WAIT_FOR_OCCLUDED_ENEMY and _LOOK,
 // _COVER_FROM_OCCLUDED_ENEMY, _CHASE_ENEMY_LKP_FLANK, and their squads'),
+// a cop's own of them (SCHED_VCOP_...), which end in it giving up,
 // and a hand-to-hand fighter's cover from a player it sees but cannot
 // reach (CNPC_VHuman's melee choice, 0x10385e40: TAKE_COVER_FROM_ENEMY).
 
@@ -29,6 +30,16 @@ std::string name_of(const sim::Entity& e) {
 
 float uniform(std::mt19937& rng, float lo, float hi) {
     return std::uniform_real_distribution<float>(lo, hi)(rng);
+}
+
+bool cop(const sim::Entity& e) {
+    return formats::iequals(e.classname(), "npc_VCop");
+}
+
+// The wait's first idle: 3 to 7 s; a cop's (SCHED_VCOP_WAIT_FOR_OCCLUDED_ENEMY,
+// vampire.dll 0x106354b0) 1 to 3.
+float first_idle(const sim::Entity& e, std::mt19937& rng) {
+    return cop(e) ? 1.0f + uniform(rng, 0.0f, 2.0f) : 3.0f + uniform(rng, 0.0f, 4.0f);
 }
 
 float distance(const formats::Vec3& a, const formats::Vec3& b) {
@@ -97,14 +108,14 @@ void NpcCombat::occluded_choose(sim::World& world, sim::EntityId id, Fighter& f,
     // what sets them was not traced.)
     if (f.unreachable_at) {
         plan(Fighter::Occluded::Plan::Wait, "waits for the player to show (out of reach)");
-        f.occluded.until = time + 3.0f + uniform(rng, 0.0f, 4.0f);
+        f.occluded.until = time + first_idle(e, rng);
         return;
     }
     const int roll = std::uniform_int_distribution<int>(0, 99)(rng);
     const auto& t = f.occluded_shares;
     if (roll < t[0]) {
         plan(Fighter::Occluded::Plan::Wait, "waits for the player to show");
-        f.occluded.until = time + 3.0f + uniform(rng, 0.0f, 4.0f);
+        f.occluded.until = time + first_idle(e, rng);
     } else if (roll < t[1]) {
         plan(Fighter::Occluded::Plan::Cover, "takes cover from where the player was");
     } else if (roll < t[2]) {
@@ -189,6 +200,16 @@ bool NpcCombat::occluded_think(sim::World& world, NpcActions& actions, const Foe
         }
         return true;
     };
+    // A cop's wait, look and cover end in SCHED_VCOP_WAIT_FOR_OCCLUDED_ENEMY_LOOK_DONE
+    // (0x106349a0), whose TASK_SUGGEST_STATE ALERT takes it out of the
+    // fight: it gives the player up there and then.
+    const bool gives_up = foe.player && cop(e);
+    const auto give_up = [&] {
+        log_.push_back(name_of(e) + " gives up looking");
+        o = {};
+        stop_hating(world, actions, id);
+        return true;
+    };
     // SCHED_TROIKA_WAIT_FOR_OCCLUDED_ENEMY_LOOK (_SQUAD), from its step 5:
     // facing them, it looks about 3 to 6 s, idles up to 1 s and waits 3 s,
     // then again with a wait of 2 s; _LOOK_DONE waits 0.1 s.
@@ -203,7 +224,9 @@ bool NpcCombat::occluded_think(sim::World& world, NpcActions& actions, const Foe
         // last knew them throughout (TASKS_FACE_ENEMY) but in its step
         // back: it idles 3 to 7 s, looks about 1 to 4 s, idles up to 1 s,
         // steps back 0.5 to 1 s, waits up to 4 s; then the look (a step back
-        // that fails goes there at once).
+        // that fails goes there at once). A cop's idles 1 to 3 s first,
+        // waits up to 2 s after the step back and gives up there; its look
+        // (a step back that fails) gives up after the first wait of 3 s.
         if (o.step != 3) {
             face(f.known);
         }
@@ -233,7 +256,7 @@ bool NpcCombat::occluded_think(sim::World& world, NpcActions& actions, const Foe
             const auto there = walk_to(*o.spot, "ACT_WALK", kSpotReach);
             if (!there || *there || time >= o.until) {
                 o.step = 4;
-                o.until = time + uniform(rng, 0.0f, 4.0f);
+                o.until = time + uniform(rng, 0.0f, gives_up ? 2.0f : 4.0f);
             }
             return true;
         }
@@ -266,6 +289,9 @@ bool NpcCombat::occluded_think(sim::World& world, NpcActions& actions, const Foe
             break;
         }
         case 4:
+            if (gives_up) {
+                return give_up();
+            }
             to_look();
             break;
         case 5:
@@ -277,6 +303,9 @@ bool NpcCombat::occluded_think(sim::World& world, NpcActions& actions, const Foe
             o.until = time + 3.0f;
             break;
         case 7:
+            if (gives_up) {
+                return give_up();
+            }
             o.step = 8;
             o.until = time + 3.0f + uniform(rng, 0.0f, 3.0f);
             break;
@@ -301,14 +330,15 @@ bool NpcCombat::occluded_think(sim::World& world, NpcActions& actions, const Foe
         // SCHED_TROIKA_COVER_FROM_OCCLUDED_ENEMY (_SQUAD): cover from where
         // it last knew them (TASK_FIND_COVER_FROM_LASTENEMY_LKP), run there
         // (FORCE_RELAXED_ANIMS: ACT_RUN), then the wait's look. None found,
-        // or the run failing: the wait (its fail schedule).
+        // or the run failing: the wait (its fail schedule). A cop gives up
+        // once there.
         if (o.step == 0) {
             const auto spot = graph_ ? graph_->cover_node(world, id, at, f.known, known_eye, kOccludedCoverReach)
                                      : std::nullopt;
             if (!spot) {
                 o.plan = Fighter::Occluded::Plan::Wait;
                 o.step = 0;
-                o.until = time + 3.0f + uniform(rng, 0.0f, 4.0f);
+                o.until = time + first_idle(e, rng);
                 return true;
             }
             start_walk(*spot);
@@ -318,8 +348,11 @@ bool NpcCombat::occluded_think(sim::World& world, NpcActions& actions, const Foe
         if (!there || time >= o.until) {
             o.plan = Fighter::Occluded::Plan::Wait;
             o.step = 0;
-            o.until = time + 3.0f + uniform(rng, 0.0f, 4.0f);
+            o.until = time + first_idle(e, rng);
         } else if (*there) {
+            if (gives_up) {
+                return give_up();
+            }
             to_look();
         }
         return true;

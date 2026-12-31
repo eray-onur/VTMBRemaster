@@ -234,7 +234,13 @@ public:
     // Nor one that hates the player: there is no talking to an enemy (no
     // mouth icon on a Chang brother once the fight is on).
     bool talks() const { return has_dialogue() && value("will_talk") != "0" && !hates_player(); }
-    bool hates_player() const { return value("player_reaction").starts_with("D_HT"); }
+    bool hates_player() const { return wanted_ || value("player_reaction").starts_with("D_HT"); }
+    // A cop while the player is wanted (CNPC_VCop's IRelationType,
+    // vampire.dll 0x10372b70; sim::CopResponse::wanted): it hates them
+    // whatever its own relationship says, which is as it was once they no
+    // longer are. Set by game::Police, not kept in a save.
+    bool wanted() const { return wanted_; }
+    void set_wanted(bool wanted) { wanted_ = wanted; }
     // Has a dialogue file, whether or not it will talk now.
     bool has_dialogue() const { return !value("dialogname").empty(); }
     // Usable from a distance without solid geometry (props): within this
@@ -349,6 +355,7 @@ private:
     bool fake_silence_ = false;
     std::string sound_override_; // m_iszScriptedSoundOverrideEnt: a name.
     bool removed_ = false;
+    bool wanted_ = false; // set_wanted.
     std::int32_t skin_ = -1;
     std::int32_t body_ = 0;
     std::optional<Animation> animation_;

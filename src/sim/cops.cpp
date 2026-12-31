@@ -35,6 +35,15 @@ void CopResponse::witnessed(World& world, int level, EntityId npc, const formats
     if (level <= 0 || safe_area(world) == 0) {
         return; // Combat areas have no law.
     }
+    // Hunters are on the player: the line, and no cops (0x1017ed03).
+    // *OpenBL's:* the line once in a response's time, not for each witness.
+    if (hunting_ > 0) {
+        if (world.time() >= told_until_) {
+            world.infobar("Criminal_Violation", kCriminalViolation);
+            told_until_ = world.time() + kResponseMax;
+        }
+        return;
+    }
     // SpawnResponseCops: a new request, or the pending one raised.
     if (due_ < 0) {
         world.infobar("Criminal_Violation", kCriminalViolation);
@@ -81,6 +90,9 @@ void CopResponse::respond(World& world, int level, EntityId npc, const formats::
         outside_ = std::max(outside_, all);
         return;
     }
+    if (cops > 0) {
+        suspect(now); // With each it makes (0x1017f0a7).
+    }
     // The CopGenerator makes them (the original's CopGenerator: "Could not
     // find NPCMaker( CopGenerator )" without one), as many as the level says,
     // and they go to the scene (take_spawned).
@@ -89,8 +101,16 @@ void CopResponse::respond(World& world, int level, EntityId npc, const formats::
         return;
     }
     for (int i = 0; i < cops; ++i) {
+        const auto at = place_ ? place_(world) : std::nullopt;
+        if (place_ && !at) {
+            continue; // Nowhere out of the player's sight: none is made.
+        }
         const EntityId cop = spawn_from_maker(world, makers.front(), true);
         if (cop != kNoEntity) {
+            if (at) {
+                Entity* e = world.entity(cop);
+                e->place(world, *at, e->yaw());
+            }
             spawned_.push_back({cop, where});
         }
     }
@@ -117,6 +137,7 @@ void CopResponse::advance(World& world) {
     }
     if (alert_ && pursuing_ == 0 && now >= alert_until_) {
         alert_ = false;
+        suspect_until_ = -1;
         fire(world, "OnEndCopAlertMode");
         world.infobar("Cop_Heightened_Alert_End", kAlertEnd);
     }
@@ -131,6 +152,7 @@ void CopResponse::set_pursuing(World& world, int count) {
         fire(world, "OnEndCopPursuitMode");
         // The heightened alert: 40 seconds of it, unless they take up the chase again.
         alert_ = true;
+        suspect_until_ = -1;
         alert_until_ = world.time() + kAlertSeconds;
         fire(world, "OnStartCopAlertMode");
         world.infobar("Cop_Heightened_Alert_Start", kAlertStart);

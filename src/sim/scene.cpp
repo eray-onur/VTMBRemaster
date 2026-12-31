@@ -140,7 +140,7 @@ void SceneEntity::start(World& world) {
                 continue;
             }
             const Character* c = world.character(id);
-            if ((c && dead(*c)) || !e->value("player_reaction").starts_with("D_HT")) {
+            if ((c && dead(*c)) || !e->hates_player()) {
                 continue;
             }
             world.fire_input(id, "ScriptHide", {}, this->id(), this->id());

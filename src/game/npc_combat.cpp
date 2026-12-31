@@ -29,6 +29,12 @@ void found_enemy(sim::World& world, sim::EntityId id, sim::EntityId foe) {
         return;
     }
     if (foe == sim::kNoEntity) {
+        // A cop's own hatred, for as long as it fights them (its
+        // OnStateChange, 0x10371c20: "Player D_HT 10"; stop_hating).
+        if (formats::iequals(e->classname(), "npc_VCop")) {
+            e->set_value("player_reaction", "D_HT 10");
+            e->set_value("was_hateful", "1"); // Kept for Humanity (sim::innocent).
+        }
         e->fire_output(world, "OnFoundPlayer", id);
     }
     e->fire_output(world, "OnFoundEnemy", id);
@@ -1100,6 +1106,39 @@ void NpcCombat::provoke(sim::World& world, sim::EntityId id, sim::EntityId by) {
     }
 }
 
+void NpcCombat::stop_hating(sim::World& world, NpcActions& actions, sim::EntityId id) {
+    sim::Entity* e = world.entity(id);
+    if (!e) {
+        return;
+    }
+    e->set_value("player_reaction", "D_NU 10");
+    const auto it = fighters_.find(id);
+    if (it == fighters_.end()) {
+        return;
+    }
+    Fighter& f = it->second;
+    f.player_enemy = false;
+    if (f.foe != sim::kNoEntity) {
+        return; // It fights another.
+    }
+    if (f.hostile && f.next_look < 0) {
+        f.gave_up_at = world.time();
+        cues_.push_back({id, Cue::Lost});
+        log_.push_back(name_of(*e) + " lets the player be");
+        actions.stop(world, id);
+        world.perception().set_fighting(id, false);
+    }
+    brawl_leave(id, f);
+    f.cover = {};
+    f.brain.dodge_due = f.brain.block_due = false;
+    f.hostile = false;
+    f.next_look = 0;
+    f.lost_at = -1;
+    f.hunt = Fighter::Hunt::None;
+    f.occluded = {};
+    f.fighter.stop();
+}
+
 bool NpcCombat::fighting(sim::EntityId id) const {
     const auto it = fighters_.find(id);
     return it != fighters_.end() && it->second.hostile && it->second.next_look < 0;
@@ -1729,7 +1768,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             continue;
         }
         if (!e || e->hidden() || e->removed() || e->think_disabled() || unarmed_.count(id) ||
-            !sim::npc_character_class(e->classname()) || !std::string_view(e->value("player_reaction")).starts_with("D_HT")) {
+            !sim::npc_character_class(e->classname()) || !e->hates_player()) {
             continue;
         }
         // (However far, when its squad remembers the player: below.)
@@ -1930,6 +1969,9 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 f.fighter.stop();
                 actions.stop(world, id);
                 world.perception().set_fighting(id, false);
+                if (foe.player && formats::iequals(e->classname(), "npc_VCop")) {
+                    stop_hating(world, actions, id); // Out of combat, a cop is neutral again.
+                }
                 continue;
             }
         }

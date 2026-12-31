@@ -625,6 +625,10 @@ public:
         }
         fighters_.erase(id);
     }
+    // Cop `id` no longer hates the player (CNPC_VCop's StopHating,
+    // vampire.dll 0x10372dd0): its relationship "D_NU 10", its fight with
+    // them over. It fights them again on sight while they are wanted.
+    void stop_hating(sim::World& world, NpcActions& actions, sim::EntityId id);
     // Its model changed (a script's SetModel: the serial killer's beast
     // form): its moves read from the new model, its fight kept.
     void refit(sim::World& world, sim::EntityId id);

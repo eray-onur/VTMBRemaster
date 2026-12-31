@@ -88,6 +88,9 @@ int reaction_level(const Entity& npc, std::string_view key) {
 }
 
 Disposition player_disposition(const Entity& npc) {
+    if (npc.wanted()) {
+        return Disposition::Hate;
+    }
     const std::string_view v = npc.value("player_reaction");
     if (v.starts_with("D_HT")) {
         return Disposition::Hate;
@@ -163,7 +166,8 @@ bool innocent(World& world, EntityId npc) {
         template_flag(t, "Boss") || animal_class(e->classname())) {
         return false;
     }
-    if (player_disposition(*e) == Disposition::Hate || world.perception().alert(npc)) {
+    // (Was_Hateful: a cop that has fought the player and let them be since.)
+    if (player_disposition(*e) == Disposition::Hate || e->number("was_hateful") != 0 || world.perception().alert(npc)) {
         return false;
     }
     const int area = safe_area_of(world);

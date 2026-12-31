@@ -145,6 +145,21 @@ public:
                                         const std::function<bool(std::size_t)>& locked,
                                         const std::function<bool(const formats::Vec3&)>& shoots) const;
 
+    // Where a cop is made for the player's crime (CopGenerator, vampire.dll
+    // 0x10310d70): outward over the links from the node nearest the player
+    // at `feet`, the node nearest them first, the first at least 512 units
+    // off that `eye` has no clear line to (mask 0x2804091) and where
+    // `free` holds. Not searched past 8192 units, nor made at a climbing
+    // node. The node; nothing if none.
+    std::optional<formats::Vec3> unseen_node(const sim::World& world, sim::EntityId player, const formats::Vec3& feet,
+                                             const formats::Vec3& eye,
+                                             const std::function<bool(const formats::Vec3&)>& free) const;
+    // A node between `nearest` and `reach` units across the floor from
+    // `at`, any of them (TASK_GET_PATH_TO_RANDOM_NODE's, as OpenBL's cops
+    // have it); nothing if none.
+    std::optional<formats::Vec3> random_node(const formats::Vec3& at, float nearest, float reach,
+                                             std::mt19937& rng) const;
+
     // A random way of at least `min` units for NPC `id`
     // (CAI_Pathfinder::FindShortRandomPath, 0x102ff3e0, as
     // TASK_GET_PATH_TO_RANDOM_NODE's SetRandomGoal asks it: `direction` the
@@ -174,6 +189,7 @@ public:
     const Links& links_for(const sim::World& world, sim::EntityId id) const;
 
     std::vector<formats::Vec3> nodes_;
+    std::vector<bool> climbs_; // A climbing node (type 4).
     Links links_;
     Links runner_links_; // In a human's graph.
     // Whether a prop solid as a box stands in the way of a hull along a

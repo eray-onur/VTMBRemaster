@@ -102,6 +102,7 @@
 #include "openbl/sim/light_dynamic.hpp"
 #include "openbl/game/choreo_scenes.hpp"
 #include "openbl/game/npc_patrols.hpp"
+#include "openbl/game/police.hpp"
 #include "openbl/game/scripted_sequences.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/render_fx.hpp"
@@ -1769,6 +1770,7 @@ public:
         streak_picks_.reset();
         streak_clock_ = -1.0f;
         npc_reactions_.reset(npc_combat_.graph());
+        police_.reset(*simulation_, npc_combat_.graph());
         patrols_.reset(npc_combat_.graph());
         rats_.reset(session.map());
         dogs_.reset();
@@ -15411,23 +15413,12 @@ private:
         lap("npcs: werewolf");
         // The cops (docs/scripting/reactions.md#cops): those fighting the
         // player are its pursuit; those made for a crime are sent to the scene.
-        int pursuing = 0, hunting = 0;
-        for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
-            const sim::Entity* e = simulation_->entity(id);
-            if (!e || e->removed() || !npc_combat_.fighting(id)) {
-                continue;
-            }
-            if (formats::iequals(e->classname(), "npc_VCop")) {
-                ++pursuing;
-            } else if (formats::iequals(e->classname(), "npc_VHunter")) {
-                ++hunting;
-            }
-        }
-        simulation_->cops().set_pursuing(*simulation_, pursuing);
-        simulation_->cops().set_hunting(*simulation_, hunting);
-        for (const sim::CopResponse::Spawned& s : simulation_->cops().take_spawned()) {
-            npc_reactions_.send(*simulation_, npc_actions_, s.cop, s.where, time);
-        }
+        police_.update(*simulation_, npc_actions_, npc_combat_, npc_reactions_, time, melee_rng_,
+                       [this](sim::EntityId id) {
+                           const game::NpcOwner o = owner(id);
+                           return o == game::NpcOwner::Idle || o == game::NpcOwner::Visiting ||
+                                  o == game::NpcOwner::Patrolling;
+                       });
         for (const std::string& line : npc_reactions_.take_log()) {
             std::cout << "reaction: " << line << "\n";
         }
@@ -15977,6 +15968,7 @@ private:
     std::function<bool(sim::EntityId)> npc_held_; // Something else than the fight has it.
     game::NpcReactions npc_reactions_;
     game::NpcPatrols patrols_;
+    game::Police police_;
     game::NpcPlaces places_{gfs_};
     game::Followers followers_;
     game::NpcVoices npc_voices_;
