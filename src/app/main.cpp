@@ -327,7 +327,8 @@ struct Options {
     // <game>/<last --mod, or Vampire>/save).
     std::optional<std::filesystem::path> save_dir;
     // --user-dir DIR: where OpenBL's own saves go (else the system's
-    // per-user data folder): F9 writes save/quick.oblsave there, F12 loads it.
+    // per-user data folder): F9 writes save/quick.oblsave there (the nine before
+    // kept as quick01 to 09), F12 loads it.
     std::optional<std::filesystem::path> user_dir;
     // --save PATH: write an OpenBL save of the game once a screenshot run ends.
     std::optional<std::filesystem::path> save_to;
@@ -18456,6 +18457,12 @@ int run(const Options& given, Display& kept, Run& state) {
             std::error_code ec;
             std::filesystem::create_directories(path.parent_path(), ec);
             const std::string text = session->save_game({-camera.pitch, camera.yaw}, title);
+            // The quick save and the autosave keep the nine before them
+            // (engine.dll 0x20095be9).
+            if (const std::string stem = path.stem().string();
+                path.parent_path() == user_saves && (formats::iequals(stem, "quick") || formats::iequals(stem, "autosave"))) {
+                game::roll_saves(user_saves, stem);
+            }
             std::ofstream out(path, std::ios::binary);
             out << text;
             std::cout << (out ? "saved " : "could not save ") << path.string() << '\n';
@@ -22175,7 +22182,6 @@ int run(const Options& given, Display& kept, Run& state) {
                 } else if (!can_save()) {
                     session->world().request_autosave();
                 } else if (interactive) {
-                    game::roll_saves(user_saves, "autosave");
                     write_save(user_saves / "autosave.oblsave", "Autosave");
                 }
             }

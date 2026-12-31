@@ -186,6 +186,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Sight tests: `logic_visibility_test` (the clinic guard's warning, the Glaze bodyguard finding Ricky) ([scripting/triggers.md](scripting/triggers.md))
 - [x] Volume checks: `trigger_checkvolume` (the warehouse blast whites the screen of a player inside) ([scripting/triggers.md](scripting/triggers.md#checking-who-is-inside-trigger_checkvolume))
 - [x] Autosaves: `trigger_autosave` (the tutorial's and the pawnshop's), written as OpenBL's own save ([scripting/triggers.md](scripting/triggers.md#autosaves-trigger_autosave))
+- [x] The nine quick saves before the last are kept, as in the original (2026-12-31, the owner's wish) ([formats/openbl_saves.md](formats/openbl_saves.md#autosaves)); not playtested
 - [x] An autosave on arriving on each map, as in the original: none within five minutes of another save, and the nine before it kept (2026-12-31, the owner's report) ([formats/openbl_saves.md](formats/openbl_saves.md#autosaves)); not playtested
 - [x] The info window: `game_text`'s `DisplayWindow` and `CloseWindow`, `client.dll`'s `CHudInfo` box ([scripting/triggers.md](scripting/triggers.md#info-window-game_text))
 - [x] Screen effects: `env_particle_hud` (the Ocean House's flash) on the player's view ([PARTICLES.md](PARTICLES.md#screen-effects-env_particle_hud))

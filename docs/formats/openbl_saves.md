@@ -70,7 +70,7 @@ The original saves the game by itself **as the player arrives on a map**: `Level
 - waits while the game cannot be saved (below), and is then tried anew, the five minutes too (`0x20095420`);
 - keeps the nine before: `autosave.sav` becomes `autosave01.sav`, that one `02`, up to `09` (`0x200956e0`).
 
-OpenBL does the same with `autosave.oblsave` (`Session::change_level` asks, `game::AutosaveClock`, `game::roll_saves`). Until 2026-12-31 (the owner's report) only the triggers' two were written, over the one before and at any time. The original keeps nine quick saves the same way; OpenBL keeps one. Tests: "Saves: autosaves, none soon after another save" and "Level changes: a session walks out of the White Cloud and back" in `tests/test_session.cpp`.
+OpenBL does the same with `autosave.oblsave` (`Session::change_level` asks, `game::AutosaveClock`, `game::roll_saves`). Until 2026-12-31 (the owner's report) only the triggers' two were written, over the one before and at any time. The quick save (`quick.oblsave`, F9 or the console's `save quick`) keeps its nine the same way, `quick01` to `quick09`, in the load menu with the rest; F12 loads the newest. (Until later that day OpenBL kept one.) A save that is refused moves none. Code: `write_save` in `src/app/main.cpp`. Tests: "Saves: autosaves, none soon after another save" and "Level changes: a session walks out of the White Cloud and back" in `tests/test_session.cpp`.
 
 ## When it cannot be saved
 
