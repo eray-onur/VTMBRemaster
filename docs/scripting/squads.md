@@ -98,7 +98,7 @@ While oblivious, an NPC:
 
 - **senses nothing.** `CAI_BaseNPC::PerformSensing` (`0x1026e55a`) leaves its senses alone, so it neither looks nor listens; what it last saw and heard stands. OpenBL: `sim::Perception` passes over it, its awareness as it was.
 - **can be killed by stealth from any side.** `FindVictim` (`0x101be3fa`) asks for the deaf arc only of one that is not oblivious ([stealth kills](stealth_kills.md)).
-- **says no at vt+0x92c** (`0x1028ef20`, the troika's), a test of whether it may react to the player as a Nosferatu or to the supernatural (its callers, `0x10181d17` and `0x10260059`, look at `Player_Nosferatu` and the `PLSupernaturalFlee`/`Attack` levels). OpenBL keeps those NPCs out of the reactions already: the held victims and the NPCs of uninterruptible scripts.
+- **says no at vt+0x92c** (`0x1028ef20`, the troika's), a test of whether the player's face would frighten it (its callers, `0x10181d17` and `0x10260059`; [reactions.md](reactions.md#a-monstrous-visage)). OpenBL: `sim::visage_frightens`; the held victims and the NPCs of uninterruptible scripts are kept out of the other reactions too.
 - **does not aim at its shoot target** (`0x102bf0a3`).
 
 Who makes one oblivious:

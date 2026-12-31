@@ -87,16 +87,16 @@ struct StaticAct {
 // suspect, npc_VCop, confront it instead: NPC_STATE_CRIMINAL_SUSPICION);
 // the investigate level at or over pl_investigate investigates.
 // Supernatural acts count only in a safearea (worldspawn's), and seeing a
-// Nosferatu's face within 64 units and 40 degrees is a supernatural act of
-// level 2 unless the area is nosferatu_tolerrant. An NPC the game calls
-// busy (fighting, talking) does not react.
+// monstrous visage (monstrous_visage) within 64 units and 40 degrees is a
+// supernatural act of level 2 to those it frightens (visage_frightens). An
+// NPC the game calls busy (fighting, talking) does not react.
 class Reactions {
 public:
     struct Witness {
         int criminal_processed = 0, supernatural_processed = 0; // Acts seen to.
         int criminal_level = 0, supernatural_level = 0;          // The worst witnessed.
         double criminal_at = -1, supernatural_at = -1;           // When (m_fl*WitnessedTimer: 20 s on).
-        double nosferatu_at = -1;                                // The last time it noticed one.
+        double visage_at = -1;                                   // The last time it noticed the player's face.
         formats::Vec3 where{};
         std::vector<std::uint32_t> static_seen; // The static acts it has taken in.
     };
@@ -122,7 +122,13 @@ public:
     double scared_seconds = 180; // scarednpc_time
     void add_scared(EntityId npc, double now);
     const std::vector<Scared>& scared() const { return scared_; }
+    // The nearest NPC within 512 units whom the player's face would frighten,
+    // looked for every third of a second (0x10181be0, m_idxNosferatuRadarNPC);
+    // kNoEntity: none, or a face that frightens nobody here.
+    EntityId visage_threat() const { return visage_threat_; }
     void reset() {
+        visage_threat_ = kNoEntity;
+        visage_clock_ = 0;
         scared_.clear();
         witnesses_.clear();
         pending_.clear();
@@ -132,17 +138,20 @@ public:
 
 private:
     void sense(World& world);
-    // `face`: over the player's looks alone (a Nosferatu's), which an NPC
+    // `face`: over the player's looks alone (monstrous_visage), which an NPC
     // that only flees is scared by (add_scared) rather than a violation.
     void react(World& world, EntityId npc, Witness& w, bool supernatural, int level, const formats::Vec3& where,
                int flee, int attack, bool face = false);
     // The player's think (0x10169c6e): one scared too many is a violation.
     void check_scared(World& world);
+    void find_visage_threat(World& world);
 
     std::map<EntityId, Witness> witnesses_;
     std::vector<Reaction> pending_;
     std::vector<StaticAct> static_acts_;
     std::vector<Scared> scared_;
+    EntityId visage_threat_ = kNoEntity;
+    double visage_clock_ = 0;
     std::uint32_t next_static_ = 1;
     std::function<bool(EntityId)> busy_;
     double accumulated_ = 0;
@@ -156,6 +165,19 @@ int reaction_level(const Entity& npc, std::string_view key);
 // absent key neutral).
 enum class Disposition { Hate, Fear, Like, Neutral };
 Disposition player_disposition(const Entity& npc);
+
+// A face that frightens people (docs/scripting/reactions.md#a-monstrous-visage):
+// the Nosferatu's (the original asks for the template Player_Nosferatu), and
+// OpenBL's, whoever a trait effect "Fx_Monstrous_Visage" gives one, by their
+// clan, background, an item or a discipline; -1 takes it from a Nosferatu.
+bool monstrous_visage(const Character& c);
+// Whether it matters where the player is: the Masquerade's places (safearea
+// 1, not Elysium's 2) that are not nosferatu_tolerrant.
+bool visage_matters(World& world);
+// Whether it frightens (or enrages) this NPC: one that reacts to a
+// supernatural act of level 2, has no conversation of its own (`dialogname`)
+// and is neither Kindred nor oblivious (0x1028ef20, 0x1028f299).
+bool visage_frightens(World& world, EntityId npc);
 
 // Humanity (docs/scripting/reactions.md#humanity). An innocent
 // (CBaseCombatCharacter::IsInnocent, 0x1033d580): its template

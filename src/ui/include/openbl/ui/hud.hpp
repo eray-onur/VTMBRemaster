@@ -13,6 +13,7 @@
 
 #include "openbl/render/ui_renderer.hpp"
 #include "openbl/sim/discipline_art.hpp"
+#include "openbl/sim/visage_radar.hpp"
 #include "openbl/sim/world.hpp"
 
 #include <deque>
@@ -89,6 +90,11 @@ public:
     // The sneak HUD's state (sim::Perception::sneak_reading; docs/UI.md#sneaking),
     // set each frame: the light gauge, the threat orb, Obfuscate's mask.
     void set_sneak(const sim::SneakReading& reading) { sneak_ = reading; }
+    // The warning of a monstrous visage (docs/UI.md#the-visage-warning): the
+    // one nearest whom the player's face would frighten; nullopt: nobody.
+    // Set each frame. `visage_radar` holds its distances (the console's).
+    void set_visage_threat(const std::optional<sim::VisageRadar::Reading>& threat) { visage_threat_ = threat; }
+    sim::VisageRadar visage_radar;
     // The bosses fought (docs/UI.md#boss-health-bars; game::BossBars): their
     // names and health in hundredths, the top bar first, two at most; set
     // each frame, empty for none.
@@ -224,6 +230,9 @@ private:
     float use_alpha_ = 0;
     sim::EntityId stealth_target_ = sim::kNoEntity;
     double use_clock_ = 0;
+    void draw_visage_radar(double now);
+    std::optional<sim::VisageRadar::Reading> visage_threat_;
+    double visage_clock_ = 0;
     sim::SneakReading sneak_;
     float sneak_alpha_ = 0, mask_alpha_ = 0; // The gauge's and the mask's fades, 0..1.
     float gauge_level_ = -1;                 // The gauge's eased light level times 10, 0 (lit) to 100 (dark); -1: not shown yet.

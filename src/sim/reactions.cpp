@@ -13,6 +13,7 @@
 #include "openbl/formats/path.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/feeding.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/perception.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
@@ -26,10 +27,12 @@ namespace openbl::sim {
 namespace {
 
 constexpr double kTick = 0.1;
-constexpr float kNosferatuDistance = 64.0f;
-constexpr float kNosferatuCone = 0.766f; // cos 40 degrees (FInViewCone's argument).
-constexpr int kNosferatuLevel = 2;
-constexpr double kNosferatuAgain = 5.0;    // m_flNosferatuIgnoreTimer.
+constexpr float kVisageDistance = 64.0f;
+constexpr float kVisageCone = 0.766f; // cos 40 degrees (FInViewCone's argument).
+constexpr int kVisageLevel = 2;
+constexpr double kVisageAgain = 5.0;         // m_flNosferatuIgnoreTimer.
+constexpr float kVisageRadar = 512.0f;       // How far the warning looks,
+constexpr double kVisageRadarSeconds = 1.0 / 3; // and how often.
 constexpr int kSuspicionLevel = 2;         // Criminal acts up to this get suspicion, not combat.
 
 void raise(int& level, double& until, int& count, std::string& last, double now, int act, double seconds,
@@ -194,6 +197,35 @@ void humanity_add(World& world, int delta) {
     move_humanity(world, delta * humanity_step(*c));
 }
 
+bool monstrous_visage(const Character& c) {
+    const auto nosferatu = clan_number("Nosferatu");
+    const int own = nosferatu && c.current("Clan") == *nosferatu ? 1 : 0;
+    return own + c.fx("Fx_Monstrous_Visage") > 0;
+}
+
+bool visage_matters(World& world) {
+    if (safe_area_of(world) != 1) {
+        return false;
+    }
+    const auto spawn = world.find_by_class("worldspawn");
+    const Entity* ws = spawn.empty() ? nullptr : world.entity(spawn.front());
+    return ws && ws->number("nosferatu_tolerrant") == 0;
+}
+
+bool visage_frightens(World& world, EntityId npc) {
+    const Entity* e = world.entity(npc);
+    const Character* c = e && npc_character_class(e->classname()) ? world.character(npc) : nullptr;
+    if (!c || e->hidden() || e->removed() || dead(*c) || !e->value("dialogname").empty()) {
+        return false;
+    }
+    if (const auto* n = dynamic_cast<const Npc*>(e); n && n->oblivious()) {
+        return false;
+    }
+    const int flee = reaction_level(*e, "pl_supernatural_flee"), attack = reaction_level(*e, "pl_supernatural_attack");
+    return ((flee >= 0 && flee <= kVisageLevel) || (attack >= 0 && attack <= kVisageLevel)) &&
+           !template_flag(template_of(world, npc), "Kindred");
+}
+
 bool investigate_mode_allows(int mode, bool player, Disposition toward) {
     switch (mode) {
     case 1:
@@ -224,6 +256,7 @@ void Reactions::advance(World& world, double seconds) {
         accumulated_ -= kTick;
         sense(world);
         check_scared(world);
+        find_visage_threat(world);
     }
 }
 
@@ -248,6 +281,33 @@ void Reactions::check_scared(World& world) {
         return;
     }
     std::erase_if(scared_, [&](const Scared& s) { return s.at + scared_seconds < world.time(); });
+}
+
+void Reactions::find_visage_threat(World& world) {
+    if (world.time() < visage_clock_ && visage_clock_ - world.time() <= kVisageRadarSeconds) {
+        return;
+    }
+    visage_clock_ = world.time() + kVisageRadarSeconds;
+    visage_threat_ = kNoEntity;
+    const Player* p = world.player();
+    const Character* me = p ? p->character() : nullptr;
+    if (!me || p->dead() || !monstrous_visage(*me) || !visage_matters(world)) {
+        return;
+    }
+    const formats::Vec3 from = p->feet();
+    float nearest = kVisageRadar;
+    for (EntityId id = 0; id < world.entity_count(); ++id) {
+        const Entity* e = world.entity(id);
+        if (!e || !npc_character_class(e->classname())) {
+            continue;
+        }
+        const formats::Vec3 at = e->position();
+        const float d = std::hypot(at[0] - from[0], at[1] - from[1], at[2] - from[2]);
+        if (d < nearest && visage_frightens(world, id)) {
+            nearest = d;
+            visage_threat_ = id;
+        }
+    }
 }
 
 void Reactions::add_static_act(StaticAct act) {
@@ -307,13 +367,9 @@ void Reactions::sense(World& world) {
     }
     const PlayerActs& acts = world.acts();
     const double now = world.time();
-    // Supernatural acts matter where the Masquerade holds (safearea), and a
-    // Nosferatu's face unless the area tolerates them.
-    const auto spawn = world.find_by_class("worldspawn");
-    const Entity* ws = spawn.empty() ? nullptr : world.entity(spawn.front());
-    const bool safe = ws && ws->number("safearea") != 0;
-    const bool tolerant = ws && ws->number("nosferatu_tolerrant") != 0;
-    const bool nosferatu = me->current("Clan") == *clan_number("Nosferatu");
+    // Supernatural acts matter where the Masquerade holds (safearea).
+    const bool safe = safe_area_of(world) != 0;
+    const bool visage = monstrous_visage(*me) && visage_matters(world);
     const formats::Vec3 feet = p->feet();
     const formats::Vec3 centre{feet[0], feet[1], feet[2] + 36.0f};
     std::erase_if(static_acts_, [&](const StaticAct& s) { return s.until < now; });
@@ -370,18 +426,16 @@ void Reactions::sense(World& world) {
                     react(world, id, w, true, acts.supernatural, feet, supernatural_flee, supernatural_attack);
                 }
             }
-            // The Nosferatu's face: close, and in the NPC's view (FInViewCone 0.766).
-            if (nosferatu && !tolerant && (w.nosferatu_at < 0 || now - w.nosferatu_at >= kNosferatuAgain) &&
-                (supernatural_flee >= 0 && supernatural_flee <= kNosferatuLevel ||
-                 supernatural_attack >= 0 && supernatural_attack <= kNosferatuLevel)) {
+            // A monstrous visage: close, and in the NPC's view (FInViewCone 0.766).
+            if (visage && (w.visage_at < 0 || now - w.visage_at >= kVisageAgain)) {
                 const formats::Vec3 at = e->position();
                 const float dx = centre[0] - at[0], dy = centre[1] - at[1];
                 const float d = std::hypot(dx, dy);
                 const float yaw = e->yaw() * 3.14159265f / 180.0f;
                 const float facing = d > 0 ? (dx * std::cos(yaw) + dy * std::sin(yaw)) / d : 0;
-                if (d <= kNosferatuDistance && facing >= kNosferatuCone) {
-                    w.nosferatu_at = now;
-                    react(world, id, w, true, kNosferatuLevel, feet, supernatural_flee, supernatural_attack, true);
+                if (d <= kVisageDistance && facing >= kVisageCone && visage_frightens(world, id)) {
+                    w.visage_at = now;
+                    react(world, id, w, true, kVisageLevel, feet, supernatural_flee, supernatural_attack, true);
                 }
             }
         }

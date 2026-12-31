@@ -354,6 +354,20 @@ A clan can be added without touching the game's: [examples/example_clan](example
 
 Scripts see the clan's number in `pc.clan`: its template's place among all of them, from 9 on for added ones. It depends on the mods played, so do not write it down in a script. The game's own dialogue has lines for its seven clans only.
 
+### A monstrous visage
+
+People run from a Nosferatu's face, and too many of them make a Masquerade violation ([scripting/reactions.md](scripting/reactions.md#a-monstrous-visage)). OpenBL gives the same to whoever has the trait effect `Fx_Monstrous_Visage`, with the warning dial in the HUD. For a clan, put it in the group its `ClanEffect` names:
+
+```
+"TraitEffect"
+{
+	"Trait"		"Fx_Monstrous_Visage"
+	"Modifier"	"+1"
+}
+```
+
+In a background's, an item's or a discipline level's group it lasts as long as that does. `-1` hides a face: a mask for a Nosferatu, say. The game's scripts and conversations ask for the clan and know nothing of it.
+
 ## A new discipline
 
 [examples/example_discipline](examples/example_discipline) adds two and gives them to the Brujah: Warding, used on oneself, and Hexes, aimed at others. Copy the folder to `mods/` to play it. How the tables' entries work is in [scripting/disciplines.md](scripting/disciplines.md).

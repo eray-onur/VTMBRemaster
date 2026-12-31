@@ -4,7 +4,7 @@
 // draws them; alpha blending.
 
 struct PushConstants {
-    float4 screen; // xy: 2 / width, 2 / height.
+    float4 screen; // xy: 2 / width, 2 / height; zw: the quads' turn about their middles, its sine and 1 - its cosine.
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
@@ -23,7 +23,9 @@ struct VSOutput {
 VSOutput vs_main(VSInput input) {
     const uint i = (uint)input.corner.z * 3;
     const float4 rect = quads[i], uv = quads[i + 1];
-    const float2 pixel = lerp(rect.xy, rect.zw, input.corner.xy);
+    float2 pixel = lerp(rect.xy, rect.zw, input.corner.xy);
+    const float2 arm = pixel - (rect.xy + rect.zw) * 0.5; // Clockwise, y being down.
+    pixel += float2(-arm.y, arm.x) * pc.screen.z - arm * pc.screen.w;
     VSOutput output;
     output.position = float4(pixel * pc.screen.xy - 1.0, 0.0, 1.0);
     output.uv = lerp(uv.xy, uv.zw, input.corner.xy);

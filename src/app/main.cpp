@@ -19286,6 +19286,9 @@ int run(const Options& given, Display& kept, Run& state) {
         console.add_cvar("vchar_skip_intro", "0", "Character creation offers to skip the intro, once there is a saved game.");
         console.add_cvar("scarednpc_count", "3", "How many people a Nosferatu's face may scare before it is a Masquerade violation.");
         console.add_cvar("scarednpc_time", "180", "How long each counts, in seconds.");
+        console.add_cvar("nosradar_min_strike_dist", "80", "How near someone the player's face would frighten makes the warning flash.");
+        console.add_cvar("nosradar_max_strike_dist", "190", "From how far they show in it.");
+        console.add_cvar("nosradar_flash_speed", "8", "How fast it flashes, in radians a second.");
         for (const auto& [name, value] :
              {std::pair{"sv_rollangle", "2"}, std::pair{"cl_showfps", "0"}, std::pair{"cl_showpos", "0"},
               std::pair{"cl_overlay_obfuscate_scale", "0.6"}, std::pair{"debug_stealth_light", "-1"},
@@ -22441,6 +22444,25 @@ int run(const Options& given, Display& kept, Run& state) {
                     }
                     sneak_spotted = sneak.spotted;
                     hud->set_sneak(sneak);
+                    {
+                        // Whom a monstrous visage would frighten, from where
+                        // the player looks (docs/UI.md#the-visage-warning).
+                        std::optional<sim::VisageRadar::Reading> threat;
+                        const sim::Entity* one = world.entity(world.reactions().visage_threat());
+                        if (one && holder && !holder->dead()) {
+                            const formats::Vec3 to = one->position(), from = holder->feet();
+                            const float dx = to[0] - from[0], dy = to[1] - from[1];
+                            threat = {std::hypot(dx, dy, to[2] - from[2]),
+                                      glm::degrees(std::atan2(dy, dx)) - camera.yaw};
+                        }
+                        hud->set_visage_threat(threat);
+                        const auto number = [&](const char* name) {
+                            return static_cast<float>(std::atof(console.cvar(name).value_or("0").c_str()));
+                        };
+                        hud->visage_radar.near_distance = number("nosradar_min_strike_dist");
+                        hud->visage_radar.far_distance = number("nosradar_max_strike_dist");
+                        hud->visage_radar.flash_speed = number("nosradar_flash_speed");
+                    }
                     for (const sim::World::InfobarMessage& m : scene->take_infobars()) {
                         hud->infobar(m, time);
                     }

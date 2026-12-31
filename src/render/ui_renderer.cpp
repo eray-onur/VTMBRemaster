@@ -279,6 +279,14 @@ void UiRenderer::image(std::string_view name, const UiRect& rect, UiColor tint, 
     push(texture, m.blend, rect, uv, tint);
 }
 
+void UiRenderer::image_rotated(std::string_view name, const UiRect& rect, float degrees, UiColor tint) {
+    const std::size_t before = quads_.size();
+    image(name, rect, tint);
+    if (quads_.size() > before) {
+        quads_.back().turn = degrees * 3.14159265f / 180.0f;
+    }
+}
+
 void UiRenderer::image_turned(std::string_view name, const UiRect& rect, int quarter_turns, UiColor tint) {
     const int turns = (quarter_turns % 4 + 4) % 4;
     if (turns == 0) {
@@ -520,23 +528,28 @@ void UiRenderer::draw(rhi::CommandList& cmd) {
     if (quads_.empty()) {
         return;
     }
-    const float screen[4] = {2.0f / width_, 2.0f / height_, 0, 0};
+    float turn = 0;
     std::vector<float> data;
     const rhi::Pipeline* bound = nullptr;
     // Runs of quads with the same texture and blending, in order.
     for (std::size_t start = 0; start < quads_.size();) {
         std::size_t end = start + 1;
         while (end < quads_.size() && end - start < kMaxQuads && quads_[end].texture == quads_[start].texture &&
-               quads_[end].blend == quads_[start].blend) {
+               quads_[end].blend == quads_[start].blend && quads_[end].turn == quads_[start].turn) {
             ++end;
         }
         const rhi::Pipeline& pipeline = this->pipeline(quads_[start].blend);
-        if (bound != &pipeline) {
+        const bool changed = bound != &pipeline;
+        if (changed) {
             cmd.set_pipeline(pipeline);
             cmd.set_vertex_buffer(*corners_);
             cmd.set_index_buffer(*indices_);
-            cmd.push_constants(screen, sizeof(screen));
             bound = &pipeline;
+        }
+        if (changed || quads_[start].turn != turn) {
+            turn = quads_[start].turn;
+            const float screen[4] = {2.0f / width_, 2.0f / height_, std::sin(turn), 1.0f - std::cos(turn)};
+            cmd.push_constants(screen, sizeof(screen));
         }
         cmd.set_bind_group(bind_group(quads_[start].texture, quads_[start].blend));
         data.clear();

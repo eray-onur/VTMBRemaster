@@ -82,6 +82,9 @@ public:
     // (`rect` is the turned art's: across and down as drawn). Its first
     // frame.
     void image_turned(std::string_view material, const UiRect& rect, int quarter_turns, UiColor tint = {});
+    // As image(), turned about its middle by any angle, degrees clockwise (a
+    // dial's arrow).
+    void image_rotated(std::string_view material, const UiRect& rect, float degrees, UiColor tint = {});
     // A texture drawn as it is (a render target's: a model panel), alpha-blended.
     void texture(const rhi::Texture& texture, const UiRect& rect);
     void fill(const UiRect& rect, UiColor color);
@@ -136,6 +139,7 @@ private:
         const rhi::Texture* texture;
         Blend blend;
         float data[12]; // Rectangle, texture coordinates, colour.
+        float turn = 0; // Radians clockwise about its middle.
     };
     struct MaterialInfo {
         const rhi::Texture* texture = nullptr; // The first frame.

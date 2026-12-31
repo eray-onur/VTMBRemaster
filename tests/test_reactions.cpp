@@ -1,3 +1,4 @@
+#include "character_rules.hpp"
 #include "openbl/game/discipline_victims.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_combat.hpp"
@@ -8,6 +9,7 @@
 #include "openbl/sim/perception.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/reactions.hpp"
+#include "openbl/sim/visage_radar.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
@@ -148,6 +150,122 @@ TEST_CASE("Scared NPCs: a Nosferatu's face costs a violation once it has scared 
     CHECK(r.scared().size() == 1);
     w.advance(1.0);
     CHECK(r.scared().empty());
+}
+
+TEST_CASE("Monstrous visage: the Nosferatu's, and whoever a trait effect gives one") {
+    sim::Rules rules = test::character_rules();
+    for (const char* clan : {"Nosferatu", "Brujah"}) {
+        formats::CharTemplate t = rules.templates.front();
+        t.template_name = std::string("Player_") + clan;
+        t.general = {{"Clan", clan}};
+        rules.templates.push_back(t);
+    }
+    CHECK(sim::monstrous_visage(sim::Character::from_template(rules, "Player_Nosferatu", 1)));
+    CHECK_FALSE(sim::monstrous_visage(sim::Character::from_template(rules, "Player_Brujah", 1)));
+    rules.trait_effects.push_back({"Test", "Test (Horns)", {{"Fx_Monstrous_Visage", "+1"}}});
+    rules.trait_effects.push_back({"Test", "Test (Mask)", {{"Fx_Monstrous_Visage", "-1"}}});
+    sim::Character brujah = sim::Character::from_template(rules, "Player_Brujah", 1);
+    brujah.add_effect("Test (Horns)");
+    CHECK(sim::monstrous_visage(brujah));
+    brujah.add_effect("Test (Mask)");
+    CHECK_FALSE(sim::monstrous_visage(brujah));
+    sim::Character nosferatu = sim::Character::from_template(rules, "Player_Nosferatu", 1);
+    nosferatu.add_effect("Test (Mask)");
+    CHECK_FALSE(sim::monstrous_visage(nosferatu));
+}
+
+TEST_CASE("Monstrous visage integration: one with a conversation of his own (Knox) is never frightened, nor is anyone "
+          "in Elysium") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Scene s(*dir);
+    sim::World& w = *s.w;
+    sim::Reactions& r = w.reactions();
+    const auto beside = [&](sim::EntityId npc) {
+        s.face(npc);
+        const sim::Entity* e = w.entity(npc);
+        const formats::Vec3 at = e->position();
+        const float yaw = e->yaw() * 3.14159265f / 180.0f;
+        s.player->teleport(w, {at[0] + 50 * std::cos(yaw), at[1] + 50 * std::sin(yaw), at[2]});
+    };
+    const auto flees = [&](sim::EntityId npc, double seconds) {
+        bool fled = false;
+        for (double t = 0; t < seconds; t += 0.5) {
+            w.advance(0.5);
+            for (const sim::Reaction& x : r.take()) {
+                fled |= x.npc == npc && x.supernatural;
+            }
+        }
+        return fled;
+    };
+    // A Brujah frightens nobody, and has no warning.
+    beside(s.pedestrian);
+    CHECK_FALSE(flees(s.pedestrian, 6));
+    CHECK(r.visage_threat() == sim::kNoEntity);
+
+    *s.player->character() = sim::Character::from_template(s.session.rules(), "Player_Nosferatu", 1);
+    // Knox reacts to the supernatural from level 2 on, as the face is.
+    const sim::EntityId knox = w.find("Knox").front();
+    REQUIRE(w.entity(knox)->value("dialogname") != "");
+    REQUIRE(sim::reaction_level(*w.entity(knox), "pl_supernatural_flee") == 2);
+    CHECK(sim::visage_matters(w));
+    CHECK_FALSE(sim::visage_frightens(w, knox));
+    beside(knox);
+    CHECK_FALSE(flees(knox, 20));
+    CHECK(std::none_of(r.scared().begin(), r.scared().end(), [&](const auto& x) { return x.npc == knox; }));
+    CHECK(r.visage_threat() != knox);
+
+    // The pedestrian is, and the warning says so before.
+    CHECK(sim::visage_frightens(w, s.pedestrian));
+    beside(s.pedestrian);
+    CHECK(flees(s.pedestrian, 6));
+    CHECK(r.visage_threat() == s.pedestrian);
+
+    // In Elysium, nobody.
+    sim::Entity* ws = w.entity(w.find_by_class("worldspawn").front());
+    ws->set_value("safearea", "2");
+    r.reset();
+    CHECK_FALSE(sim::visage_matters(w));
+    CHECK_FALSE(flees(s.pedestrian, 6));
+    CHECK(r.visage_threat() == sim::kNoEntity);
+    ws->set_value("safearea", "1");
+    ws->set_value("nosferatu_tolerrant", "1");
+    CHECK_FALSE(sim::visage_matters(w));
+}
+
+TEST_CASE("Visage warning: it fades in with nearness, flashes close by, and its arrow turns the short way") {
+    sim::VisageRadar radar;
+    const auto run = [&](std::optional<sim::VisageRadar::Reading> reading, double seconds) {
+        for (double t = 0; t < seconds; t += 0.01) {
+            radar.update(reading, t, 0.01);
+        }
+    };
+    run({{200, 0}}, 1);
+    CHECK(radar.frame() == 0.0f);
+    run({{135, 90}}, 1); // Half way from 190 to 80.
+    CHECK(radar.frame() == doctest::Approx(0.5f));
+    CHECK(radar.arrow() == doctest::Approx(0.5f));
+    CHECK(radar.bearing() == doctest::Approx(90.0f));
+    // To 190 degrees, past the back: 100 degrees at 360 a second.
+    run({{135, 190}}, 0.1);
+    CHECK(radar.bearing() == doctest::Approx(126.0f).epsilon(0.05));
+    run({{135, 190}}, 1);
+    CHECK(radar.bearing() == doctest::Approx(-170.0f));
+    float low = 1, high = 0;
+    for (double t = 0; t < 2; t += 0.01) {
+        radar.update({{40, 0}}, t, 0.01);
+        low = std::min(low, radar.arrow());
+        high = std::max(high, radar.arrow());
+    }
+    CHECK(radar.frame() == doctest::Approx(1.0f));
+    CHECK(low == doctest::Approx(121.125f / 255).epsilon(0.02));
+    CHECK(high == doctest::Approx(242.25f / 255).epsilon(0.02));
+    run(std::nullopt, 1);
+    CHECK(radar.frame() == 0.0f);
+    CHECK(radar.arrow() == 0.0f);
 }
 
 TEST_CASE("Static acts integration: a body in a pedestrian's view is fled, and the cops hear of it") {

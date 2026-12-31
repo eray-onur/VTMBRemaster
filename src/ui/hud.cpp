@@ -986,6 +986,25 @@ void Hud::draw_readied_gun(const sim::World& world) {
     }
 }
 
+// The warning of a monstrous visage (client.dll's HudAreaIcon, its paint
+// 0x100524a0): at the top right of the 1024x768 screen a dial of 128 by 128,
+// its corner at (886, 20) (the cvars ic_bg_x and _y), with an arrow that
+// points to the nearest person the player's face would frighten. OpenBL's:
+// placed by the screen's height across too, from the right edge.
+void Hud::draw_visage_radar(double now) {
+    visage_radar.update(visage_threat_, now, now - visage_clock_);
+    visage_clock_ = now;
+    const float s = ui_.height() / 768.0f;
+    const UiRect at{ui_.width() - 138 * s, 20 * s, 128 * s, 128 * s};
+    if (const float a = visage_radar.arrow(); a > 0) {
+        ui_.image_rotated("hud/nos_indicator/nosindicator_arrow", at, -visage_radar.bearing(), UiColor{1, 1, 1, a});
+    }
+    if (const float a = visage_radar.frame(); a > 0) {
+        ui_.image("hud/nos_indicator/nosindicator_frame", at, UiColor{1, 1, 1, a});
+        ui_.image("hud/nos_indicator/nosindicator_mask", at, UiColor{1, 1, 1, a});
+    }
+}
+
 // The sneak HUD (client.dll's VStealth element; docs/UI.md#sneaking), in the
 // original's 1024x768 units, both axes by the screen's height over 768 (its
 // paint's "width" is that of a 4:3 screen of the height; footage of the
@@ -1231,6 +1250,7 @@ void Hud::draw(const sim::World* world, sim::EntityId use_target, double now, bo
         draw_progress_bar(*world, now);
         draw_timers(*world, now);
         draw_sneak(*world, now);
+        draw_visage_radar(now);
         if (crosshair) {
             draw_crosshair(*world, use_target, now);
         }
