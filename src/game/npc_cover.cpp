@@ -225,6 +225,7 @@ bool NpcCombat::reload_think(sim::World& world, NpcActions& actions, const Foe& 
     const std::string reload = first_had(world, actions, id, {"ACT_RELOAD_" + f.suffix, "ACT_RELOAD"});
     if (!reload.empty() && actions.play(world, id, {reload}, time, std::nullopt, false)) {
         sim::play_item_sound(world, e.value("additionalequipment"), "reload_npc", id);
+        reloaders_.push_back(id);
         f.reloading = true;
         r.playing = true;
         return true;
@@ -859,6 +860,7 @@ bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const Foe& p
         const std::string reload = first_had(
             world, actions, id, then(gun_activity(acts.reload, f.suffix), {"ACT_RELOAD_" + f.suffix, "ACT_RELOAD"}));
         sim::play_item_sound(world, e.value("additionalequipment"), "reload_npc", id);
+        reloaders_.push_back(id);
         f.reloading = true;
         c.step = Cover::Step::Reload;
         log_.push_back(name_of(e) + " reloads in cover");

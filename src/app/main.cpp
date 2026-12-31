@@ -86,6 +86,7 @@
 #include "openbl/render/footstep_renderer.hpp"
 #include "openbl/render/shard_renderer.hpp"
 #include "openbl/game/break_shards.hpp"
+#include "openbl/game/shells.hpp"
 #include "openbl/game/broken_glass.hpp"
 #include "openbl/game/glass_fracture.hpp"
 #include "openbl/game/glass_sounds.hpp"
@@ -1106,6 +1107,7 @@ struct PanelRequest {
 class Scene {
 public:
     virtual std::string footsteps_report() const { return {}; }
+    virtual std::string shells_report() const { return {}; }
     virtual std::string lamp_shadows_report() const { return {}; }
     virtual std::string light_walls_report() const { return {}; }
     virtual std::string particles_report() const { return {}; }
@@ -1220,6 +1222,7 @@ public:
         int torchlight_exponent = 1;
         float torchlight_min = 190, torchlight_max = 240, torchlight_fast = 17, torchlight_slow = 7;
         game::ViewModelCycle* wpn_anims = nullptr; // vdebug_wpn_anims_cycle's list, while it is on.
+        bool eject_brass = true; // cl_ejectbrass: guns throw out their shells and clips.
         int infinite_ammo = 0; // debug_infinite_ammo: from 1 reloads use up nothing, from 2 shots neither.
         // The third-person camera's arm, the angle it keeps and its turn
         // about the player (docs/CAMERA.md).
@@ -1793,6 +1796,11 @@ public:
         piece_models_.clear();
         break_shards_.clear();
         break_clock_ = -1.0f;
+        shells_.clear();
+        most_shells_ = 0;
+        shell_models_ = {};
+        due_shells_.clear();
+        gun_ejections_.clear();
         glass_hits_.clear();
         glass_debris_.clear();
         glass_sounds_.clear();
@@ -9516,7 +9524,7 @@ private:
                     muzzle_flash(ev.entity, readied_gun_, a, true, time);
                 }
                 if (const auto ej = game::ejection(ev.id, ev.options)) {
-                    eject(*ej);
+                    throw_shells(render::CharacterRenderer::kViewModel, *ej, time);
                 }
                 continue;
             }
@@ -9604,53 +9612,205 @@ private:
     // muzzleflash_particle (viewmuzzleflash_particle in first person), else
     // MuzzleFlash_Emitter, at the weapon's attachment, and its smoke when the
     // event asks; each a second.
-    // Shells and clips out of the first-person weapon (docs/formats/models.md#shells-and-clips;
-    // CTempEnts::EjectBrass, 0x1003ca30): from its attachment (its origin if
-    // it has none), along the attachment's forward at 150 to 200 units a
-    // second plus the player's own speed, a shell scattered by up to 64
-    // across and 64 up; turning up to 256 degrees a second about each axis;
-    // falling, striking the world with its sound; gone after 5 to 6 s. A
-    // shell starts turned as the view is, a clip as the attachment.
-    // *OpenBL's:* every event throws (the original's first-person guard,
-    // 0x100ab53d, lets almost none through: a slip); the bounce is the
-    // point gibs' (half the speed into the surface back, friction on the ground).
-    void eject(const game::Ejection& ej) {
+    // Shells and clips out of the gun in `entity`'s hands, or the player's
+    // view model (docs/formats/models.md#shells-and-clips; CTempEnts::
+    // EjectBrass, 0x1003ca30): from its attachment, along the attachment's
+    // forward (game::Shells). A shell starts turned as its thrower is, a
+    // clip as the attachment.
+    // *OpenBL's:* every event of the view model throws (the original's
+    // first-person guard, 0x100ab53d, lets almost none through: a slip).
+    void throw_shells(std::int32_t entity, const game::Ejection& ej, float time) {
         const sim::Player* p = simulation_->player();
-        // CTempEnts::EjectBrass is gated on Combat Effects (client.dll 0x1003ca5d).
-        if (!characters_ || !p || !combat_effects_) {
+        // CTempEnts::EjectBrass is gated on Combat Effects and cl_ejectbrass
+        // (client.dll 0x1003ca30).
+        if (!characters_ || !p || !combat_effects_ || !view_cvars_.eject_brass) {
             return;
         }
-        render::CharacterRenderer::AttachmentFrame f;
-        if (const auto at = characters_->attachment_frame(render::CharacterRenderer::kViewModel, ej.attachment)) {
-            f = *at;
-        } else {
-            // "weapon does not have attachment for shell/clip ejection!": the eyes, along the view.
-            const formats::Vec3 eye = p->eye();
-            const float yaw = p->facing() / 57.29577951f;
-            f.origin = {eye[0], eye[1], eye[2]};
-            f.forward = {std::cos(yaw), std::sin(yaw), 0.0f};
+        const bool view = entity == render::CharacterRenderer::kViewModel;
+        const bool mine = view || entity == render::CharacterRenderer::kPlayerBody;
+        const sim::Entity* e = mine ? nullptr : simulation_->entity(static_cast<sim::EntityId>(entity));
+        if (!mine && !e) {
+            return;
         }
-        const float fl = std::max(std::sqrt(f.forward[0] * f.forward[0] + f.forward[1] * f.forward[1] +
-                                            f.forward[2] * f.forward[2]),
-                                  1e-3f);
-        auto uniform = [&](float a, float b) { return std::uniform_real_distribution<float>(a, b)(melee_rng_); };
-        const std::string model = game::ejection_model(ej.type);
-        for (int i = 0; i < ej.count; ++i) {
-            const float speed = uniform(150.0f, 200.0f);
-            formats::Vec3 v{f.forward[0] / fl * speed, f.forward[1] / fl * speed, f.forward[2] / fl * speed};
-            const formats::Vec3& own = p->velocity();
+        const formats::Vec3 eye = p->eye();
+        const formats::Vec3 middle = mine ? eye : formats::Vec3{e->position()[0], e->position()[1], e->position()[2] + 48.0f};
+        // *OpenBL's:* too far off to be seen, none are thrown.
+        if (std::hypot(middle[0] - eye[0], middle[1] - eye[1], middle[2] - eye[2]) > kShellsSeen) {
+            return;
+        }
+        const float yaw = mine ? p->facing() : e->yaw();
+        formats::Vec3 from = eye, forward{std::cos(glm::radians(yaw)), std::sin(glm::radians(yaw)), 0.0f};
+        formats::Vec3 angles{0.0f, yaw, 0.0f};
+        // *OpenBL's:* the first attachment is the muzzle (the Glock's, the
+        // Desert Eagle's, the rifles' and the Ithaca's shells are thrown from
+        // there, straight ahead, a slip of their events): with a second, the
+        // breech, a shell comes out of that, as the Uzi's, the Mac-10's and
+        // the super shotgun's do from their ports: to the right and up.
+        const auto breech = ej.attachment == 1 && !ej.clip() ? characters_->attachment_frame(entity, 2, !view)
+                                                             : std::nullopt;
+        if (breech) {
+            constexpr float kAhead = 0.1f, kRight = 0.8f, kUp = 0.59f; // (About the Uzi's in first person.)
+            from = {breech->origin[0], breech->origin[1], breech->origin[2]};
+            forward = {forward[0] * kAhead + forward[1] * kRight, forward[1] * kAhead - forward[0] * kRight, kUp};
+        } else if (const auto f = characters_->attachment_frame(entity, ej.attachment, !view)) {
+            from = {f->origin[0], f->origin[1], f->origin[2]};
+            const float len = std::max(std::hypot(f->forward[0], f->forward[1], f->forward[2]), 1e-3f);
+            forward = {f->forward[0] / len, f->forward[1] / len, f->forward[2] / len};
+            if (ej.clip()) {
+                angles = game::frame_angles(forward, {f->left[0], f->left[1], f->left[2]}, {f->up[0], f->up[1], f->up[2]});
+            }
+        } else if (!view) {
+            // "weapon does not have attachment for shell/clip ejection!": the hand that holds it.
+            const auto hand = characters_->bone_position(entity, "Bip01 R Hand");
+            if (!hand) {
+                return; // Not drawn.
+            }
+            from = {(*hand)[0], (*hand)[1], (*hand)[2]};
+        }
+        // A gun held through a wall: on the thrower's side of it.
+        if (const game::Shells::Hit h = shell_trace(middle, from); h.fraction < 1.0f && !h.inside) {
             for (int k = 0; k < 3; ++k) {
-                v[k] += own[k];
+                from[k] = middle[k] + (from[k] - middle[k]) * h.fraction * 0.98f;
             }
-            if (!ej.clip()) {
-                v[0] += uniform(-64.0f, 64.0f);
-                v[1] += uniform(-64.0f, 64.0f);
-                v[2] += uniform(0.0f, 64.0f);
+        }
+        shells_by_[view ? "the view model" : mine ? "the player's body" : "others"] += ej.count;
+        shells_.eject(ej, from, forward, mine ? p->velocity() : formats::Vec3{}, angles, time);
+    }
+    static constexpr float kShellsSeen = 1200.0f;
+    std::size_t most_shells_ = 0; // At once, on this map.
+    std::map<std::string, int> shells_by_; // Thrown so far, by whom.
+    std::string shells_report() const override {
+        std::string s;
+        std::size_t models = 0;
+        for (const auto& ids : shell_models_) {
+            models += ids.size();
+        }
+        for (const auto& [who, n] : shells_by_) {
+            s += (s.empty() ? "shells: " : ", ") + std::to_string(n) + " by " + who;
+        }
+        return s.empty() ? s : s + "; at most " + std::to_string(most_shells_) + " at once, " + std::to_string(models) +
+                                   " models made";
+    }
+    // Source's AngleMatrix of pitch, yaw and roll, with `at` as its fourth column.
+    static std::array<float, 12> angle_rows(const formats::Vec3& at, const formats::Vec3& angles) {
+        constexpr float kRad = 3.14159265f / 180.0f;
+        const float sp = std::sin(angles[0] * kRad), cp = std::cos(angles[0] * kRad);
+        const float sy = std::sin(angles[1] * kRad), cy = std::cos(angles[1] * kRad);
+        const float sr = std::sin(angles[2] * kRad), cr = std::cos(angles[2] * kRad);
+        return {cp * cy, sr * sp * cy - cr * sy, cr * sp * cy + sr * sy, at[0],
+                cp * sy, sr * sp * sy + cr * cy, cr * sp * sy - sr * cy, at[1],
+                -sp,     sr * cp,                cr * cp,                at[2]};
+    }
+    // What a shell meets: brushes, doors and props (the original's trace
+    // meets the world's own brushes alone: engine.dll 0x2001ad50), never a
+    // character, a bullet or another shell.
+    game::Shells::Hit shell_trace(const formats::Vec3& a, const formats::Vec3& b) const {
+        const sim::Trace t = simulation_->trace(a, b, {0, 0, 0}, {0, 0, 0},
+                                                sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
+                                                    sim::contents::Moveable);
+        return {t.fraction, t.normal, t.start_solid, t.entity > 0};
+    }
+    // A gun's shells still to come out of it, by its view model's events: the
+    // models held in hand have none of their own, and in the original the
+    // view model, unseen, throws the player's from the one held
+    // (C_BaseViewModel::FireEvent to C_BaseCombatWeapon::OnFireEvent,
+    // 0x100ab77a). *OpenBL's:* so do other characters' guns, which throw none
+    // in the original.
+    struct DueShells {
+        float at = 0; // fight_clock_.
+        std::int32_t entity = 0;
+        game::Ejection what;
+    };
+    std::vector<DueShells> due_shells_;
+    static constexpr std::size_t kMostDue = 64;
+    void shells_due(std::int32_t entity, const std::vector<game::TimedEjection>& ejections, float rate) {
+        // What it was doing is cut short, and what that had still to throw.
+        std::erase_if(due_shells_, [&](const DueShells& d) { return d.entity == entity && d.at > fight_clock_; });
+        for (const game::TimedEjection& e : ejections) {
+            if (due_shells_.size() < kMostDue) {
+                due_shells_.push_back({fight_clock_ + e.after / std::max(rate, 0.01f), entity, e.what});
             }
-            const formats::Vec3 spin{uniform(-256.0f, 255.0f), uniform(-256.0f, 255.0f), uniform(-256.0f, 255.0f)};
-            const sim::EntityId gib = sim::throw_point_gib(*simulation_, model, {f.origin[0], f.origin[1], f.origin[2]},
-                                                           v, spin, 5.0f + uniform(0.0f, 1.0f));
-            sim::set_gib_sounds(*simulation_, gib, game::ejection_sounds(ej.type), game::ejection_volume(ej.type));
+        }
+    }
+    // An item's view model's, found once: `activity`'s (ACT_VM_PRIMARYATTACK, ACT_VM_RELOAD).
+    std::map<std::pair<std::string, std::string>, std::vector<game::TimedEjection>> gun_ejections_;
+    void npc_shells(sim::EntityId id, const char* activity) {
+        const sim::Entity* e = simulation_->entity(id);
+        if (!e || !simulation_->rules() || !combat_effects_) {
+            return;
+        }
+        std::pair<std::string, std::string> key{std::string(e->value("additionalequipment")), activity};
+        auto it = gun_ejections_.find(key);
+        if (it == gun_ejections_.end()) {
+            const auto& items = simulation_->rules()->item_defs;
+            const auto def = items.find(key.first);
+            const formats::MdlFile* mdl =
+                def == items.end() || def->second.view_model.empty() ? nullptr : hitbox_model(def->second.view_model);
+            it = gun_ejections_.emplace(std::move(key), mdl ? game::sequence_ejections(*mdl, activity)
+                                                            : std::vector<game::TimedEjection>{}).first;
+        }
+        if (!it->second.empty()) {
+            shells_due(static_cast<std::int32_t>(id), it->second, 1.0f);
+        }
+    }
+    // Throws those whose time has come, once everyone is posed; then moves
+    // all that lie and fly about, and draws what has changed. Each type's
+    // models are made once and used again (game::Shells' slots).
+    void update_shells(float time) {
+        const Profile::Scope profile("shells");
+        for (const sim::EntityId id : npc_combat_.take_reloaders()) {
+            npc_shells(id, "ACT_VM_RELOAD");
+        }
+        std::erase_if(due_shells_, [&](const DueShells& d) {
+            if (d.at > fight_clock_) {
+                return false;
+            }
+            // (In first person the view model's own events throw them.)
+            if (d.entity != render::CharacterRenderer::kPlayerBody || (!view_model_ && camera_mode_.third_person())) {
+                throw_shells(d.entity, d.what, time);
+            }
+            return true;
+        });
+        shells_.update(time, 800.0f /* sv_gravity */,
+                       [this](const formats::Vec3& a, const formats::Vec3& b) { return shell_trace(a, b); });
+        for (const game::Shells::Sound& s : shells_.sounds()) {
+            static const auto kSounds = [] {
+                std::array<std::vector<std::string>, game::Shells::kTypes> all;
+                for (int t = 0; t < game::Shells::kTypes; ++t) {
+                    all[static_cast<std::size_t>(t)] = game::ejection_sounds(t);
+                }
+                return all;
+            }();
+            sim::Sound sound;
+            sound.path = simulation_->pick_sound(kSounds[static_cast<std::size_t>(s.type)]);
+            sound.origin = s.at;
+            sound.volume = s.volume;
+            sound.soundlevel = 75;
+            simulation_->start_sound(std::move(sound));
+        }
+        most_shells_ = std::max(most_shells_, shells_.size());
+        if (!props_) {
+            return;
+        }
+        for (const game::Shells::Look& l : shells_.changed()) {
+            std::vector<std::int32_t>& ids = shell_models_[static_cast<std::size_t>(l.type)];
+            while (!l.gone && ids.size() <= l.slot) {
+                const std::int32_t id = next_projectile_model_--;
+                // (A model that does not load is not tried again: kept as none.)
+                const bool made =
+                    props_->add_entity_model(id, game::ejection_model(l.type), {0, 0, 0}, {0, 0, 0}, 0, true);
+                ids.push_back(made ? id : 0);
+            }
+            if (l.slot >= ids.size() || ids[l.slot] == 0) {
+                continue;
+            }
+            render::EntityState state;
+            state.hidden = l.gone;
+            if (!l.gone) {
+                state.transform = angle_rows(l.at, l.angles);
+                state.alpha = l.alpha;
+            }
+            props_->set_entity_state(ids[l.slot], state);
         }
     }
     // The ground struck by the weapon in `entity`'s hands (event 5120, the
@@ -11556,17 +11716,9 @@ private:
                         ids.push_back(id);
                     }
                     for (std::size_t i = 0; i < ids.size() && i < list.size(); ++i) {
-                        // Source's AngleMatrix of its angles, its place the fourth column.
                         const game::BreakShards::Piece& p = *list[i];
-                        constexpr float kRad = 3.14159265f / 180.0f;
-                        const float sp = std::sin(p.angles[0] * kRad), cp = std::cos(p.angles[0] * kRad);
-                        const float sy = std::sin(p.angles[1] * kRad), cy = std::cos(p.angles[1] * kRad);
-                        const float sr = std::sin(p.angles[2] * kRad), cr = std::cos(p.angles[2] * kRad);
                         render::EntityState state;
-                        state.transform = std::array<float, 12>{
-                            cp * cy, sr * sp * cy - cr * sy, cr * sp * cy + sr * sy, p.at[0],
-                            cp * sy, sr * sp * sy + cr * cy, cr * sp * sy - sr * cy, p.at[1],
-                            -sp,     sr * cp,                cr * cp,                p.at[2]};
+                        state.transform = angle_rows(p.at, p.angles);
                         state.alpha = p.alpha;
                         props_->set_entity_state(ids[i], state);
                     }
@@ -11754,6 +11906,7 @@ private:
         for (const sim::EntityId id : npc_combat_.take_shooters()) {
             if (const sim::Entity* e = simulation_->entity(id)) {
                 muzzle_shots_.push_back({static_cast<std::int32_t>(id), id, std::string(e->value("additionalequipment"))});
+                npc_shells(id, "ACT_VM_PRIMARYATTACK");
             }
         }
         for (const MuzzleShot& shot : std::exchange(muzzle_shots_, {})) {
@@ -11773,6 +11926,7 @@ private:
                 }
             }
         }
+        update_shells(time);
         for (PlayerBolt& b : player_bolts_) {
             if (std::exchange(b.unseen, false)) {
                 if (const auto seen = seen_muzzle(b.direction)) {
@@ -13153,6 +13307,12 @@ private:
         vm_activity_ = gun_act(activity);
         ++vm_restart_;
         vm_started_ = fight_clock_; // Unseen in third person, it plays on all the same.
+        // And throws its shells there, from the gun in the body's hands.
+        const formats::MdlFile* mdl = gun_view_model_.empty() ? nullptr : hitbox_model(gun_view_model_);
+        const sim::Character* c = simulation_->player() ? simulation_->player()->character() : nullptr;
+        shells_due(render::CharacterRenderer::kPlayerBody,
+                   mdl ? game::sequence_ejections(*mdl, vm_activity_) : std::vector<game::TimedEjection>{},
+                   c ? sim::celerity_rate(*c) : 1.0f);
     }
     // The hands' activity for a view model's (render::ViewModel::hands_activity):
     // the first the readied gun's table gives that the hands have.
@@ -13827,6 +13987,7 @@ private:
                 b.skill = skill;
                 b.model = gun_def->projectile_model;
                 b.particles = gun_def->projectile_particles;
+                b.stays = game::projectile_stays(gun_def->projectile_sticks, shot_pellets);
                 player_bolts_.push_back(std::move(b));
                 continue;
             }
@@ -13961,6 +14122,7 @@ private:
         sim::KnockbackDistances knockback;
         float skill = 0;
         std::string model, particles;
+        bool stays = true; // Where it hits (game::projectile_stays).
     };
     std::vector<PlayerBolt> player_bolts_;
     std::uint32_t player_bolt_number_ = 0x80000000u;
@@ -13984,7 +14146,9 @@ private:
                 std::cout << "bolt ";
                 resolve_shot(player, {p}, 1.0f / b.share, b.weapon, b.gun, b.knockback, b.skill);
                 // Stuck where it met the world, a prop or an NPC's hitbox.
-                if (p.victim && p.bone >= 0) {
+                if (!b.stays) {
+                    // One of a volley: gone.
+                } else if (p.victim && p.bone >= 0) {
                     stick_bolt(b.number, b.model, b.particles, met, b.direction, p.id, p.bone, b.gun);
                 } else if (!p.victim) {
                     stick_bolt(b.number, b.model, b.particles, met, b.direction,
@@ -16186,6 +16350,10 @@ private:
     // Broken func_breakables' pieces in flight (update_character_effects),
     // and the prop renderer's numbers for each model and body drawn.
     game::BreakShards break_shards_{4321};
+    // Spent shells and clips, and each type's models by their slots
+    // (entity numbers below -1; 0: it does not load).
+    game::Shells shells_{8765};
+    std::array<std::vector<std::int32_t>, game::Shells::kTypes> shell_models_;
     float break_clock_ = -1.0f;
     std::map<std::pair<std::string, int>, std::vector<std::int32_t>> piece_models_;
     std::map<sim::EntityId, std::vector<std::size_t>> slow_effects_;
@@ -19168,6 +19336,8 @@ int run(const Options& given, Display& kept, Run& state) {
         // 0x10255377): from 1 a reload uses up nothing, from 2 a shot does
         // not either.
         console.add_cvar("debug_infinite_ammo", "0", "Set this to 1 to give the player infinite ammo, 2 for an infinite clip.");
+        // cl_ejectbrass (client.dll 0x1003a6c0; read by EjectBrass, 0x1003ca30).
+        console.add_cvar("cl_ejectbrass", "1", "Whether guns throw out their shells and clips.");
         // sv_gravity: the player's (docs/UI.md#console; things thrown and
         // falling keep 800, OpenBL's).
         console.add_cvar("sv_gravity", "800", "World gravity.");
@@ -21936,6 +22106,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 view_cvars.torchlight_fast = number("torchlight_fast");
                 view_cvars.torchlight_slow = number("torchlight_slow");
                 view_cvars.wpn_anims = number("vdebug_wpn_anims_cycle") != 0 ? &wpn_anims : nullptr;
+                view_cvars.eject_brass = number("cl_ejectbrass") != 0;
                 view_cvars.infinite_ammo = static_cast<int>(number("debug_infinite_ammo"));
                 scene->set_view_cvars(view_cvars);
             }
@@ -23102,6 +23273,9 @@ int run(const Options& given, Display& kept, Run& state) {
                 if (scene) {
                     if (const std::string feet = scene->footsteps_report(); !feet.empty()) {
                         std::cout << feet << "\n";
+                    }
+                    if (const std::string shells = scene->shells_report(); !shells.empty()) {
+                        std::cout << shells << "\n";
                     }
                     if (const std::string lamps = scene->lamp_shadows_report(); !lamps.empty()) {
                         std::cout << lamps << "\n";

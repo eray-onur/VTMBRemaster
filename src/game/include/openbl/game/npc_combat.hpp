@@ -151,6 +151,15 @@ sim::EntityId break_relief(sim::World& world, const formats::Vec3& at, std::mt19
 // in capitals. OpenBL's table, from the activities the models have.
 std::string gun_class(std::string_view item, std::string_view anim_prefix);
 
+// Whether a projectile weapon's projectile stays where it hits
+// (docs/scripting/melee.md#stuck-projectiles): one whose item says so, and
+// *OpenBL's* every one fired alone, the crossbows' bolts. Not a volley's
+// pellets (mods' dragon's breath: 16 or 18 a shot, each burning for as long
+// as it stays): they go as they hit, as the original's.
+inline bool projectile_stays(bool item_sticks, int pellets) {
+    return item_sticks || pellets <= 1;
+}
+
 // Shots between an NPC's fake reloads (the reroll, 0x102c54c0: RandomInt of
 // its template's NpcFakeReloadCountMin and Max, read at 0x101d439a with 8
 // and the min as the defaults).
@@ -328,7 +337,7 @@ public:
         sim::EntityId victim = sim::kNoEntity; // Whom it was fired at (kNoEntity: the player).
         float share = 1.0f; // One over its volley's pellets (FireBullets' projectiles).
         std::string model;  // What is drawn of it (projectile_model: bullet01.mdl unless the gun says).
-        bool weapon_projectile = false; // Its gun fires projectiles (not a bullet Celerity slowed).
+        bool stays = false; // Where it hits (projectile_stays; not a bullet Celerity slowed).
         float flown = 0; // How far it has come.
         bool through_shield = false; // It has gone through what the player holds up.
     };
@@ -430,6 +439,8 @@ public:
     // The NPCs that fired a gun since the last call (shoot, stray_shot), once
     // a shot: their muzzle flashes' lights.
     std::vector<sim::EntityId> take_shooters() { return std::exchange(shooters_, {}); }
+    // And those that began to reload one (their clips thrown out).
+    std::vector<sim::EntityId> take_reloaders() { return std::exchange(reloaders_, {}); }
     // Where the NPCs' shots (hitscan or flying) met the world or a prop
     // since the last call: their impacts and bullet holes (UTIL_ImpactTrace,
     // every shot's end; docs/scripting/damage.md#impact-effects).
@@ -809,7 +820,7 @@ private:
         Reload reload;
         std::uint32_t hits_seen = 0; // Its hits and health when last looked at:
         float health_seen = 0;    // a hit of kHeavyDamage is COND_HEAVY_DAMAGE.
-        bool fires_projectile = false;
+        bool fires_projectile = false, projectile_sticks = false;
         float projectile_velocity = 1000;
         std::string projectile_particles, projectile_model;
         bool aiming = false;
@@ -1100,7 +1111,7 @@ private:
     std::vector<EnergyBall> balls_;
     std::vector<formats::Vec3> bursts_;
     std::vector<Tracer> tracers_;
-    std::vector<sim::EntityId> shooters_;
+    std::vector<sim::EntityId> shooters_, reloaders_;
     std::vector<WorldHit> world_hits_;
     std::vector<Landed> landed_;
     std::vector<std::pair<sim::EntityId, Cue>> cues_;

@@ -651,7 +651,7 @@ A gun picked from the F2 menu ([UI.md](../UI.md#weapon-menus)) is readied: the c
 
 #### Stuck projectiles
 
-*OpenBL's, on the original's rules.* A projectile weapon's bolt stays where it hits, the player's and NPCs' alike. In vanilla only an item with `projectile_sticks` 1 does: the throwing star and Ming Xiao's spit. The crossbows say 0, so their bolts vanish as they hit. OpenBL makes every projectile weapon's bolt stick, with the original's timings for a sticking projectile:
+*OpenBL's, on the original's rules.* A projectile weapon's bolt stays where it hits, the player's and NPCs' alike. In vanilla only an item with `projectile_sticks` 1 does: the throwing star and Ming Xiao's spit. The crossbows say 0, so their bolts vanish as they hit. OpenBL makes every bolt fired alone stick (not [a volley's](#volleys)), with the original's timings for a sticking projectile:
 
 - **In the world** it stays 15 s (`CVampireProjectile`'s touch, `0x101eec30`: the time + 15 at `0x101eee14`).
 - **In a prop or a character** it stays 75 s (`0x101eed66`) and moves with it: a prop's motion, or the bone of the hitbox it struck (the original parents it to the bone, `0x101ef04c`).
@@ -667,6 +667,15 @@ Where OpenBL differs from the original's sticking:
 The plain crossbow's bolt has no trail: the item names an empty `projectile_particles`, and `KeyValues::GetString` gives `BulletTrail_Emitter` only for a key not given (`0x1025a4bf`). OpenBL read an empty value as missing until 2026-12-20, so its bolts, the player's and NPCs', trailed `BulletTrail_Emitter`. An NPC's shot also becomes a projectile only when its gun has a `projectile_model` (`FireBullets`, `0x10268b52`).
 
 Code: the program's `stick_bolt` and `update_stuck_bolts`; `game::NpcCombat::take_landed` gives the NPCs' bolts that met the world or a prop. Test: "Melee integration: under Celerity, bullets fly slowly enough to step out of their way" in `tests/test_melee.cpp` checks the item keys. Seen in the program: a bolt in a `sm_warehouse_1` container, standing out of it; one in a guard's left leg, moving with his bone; a wall bolt falling 10 s on and gone at 15 s. Not seen: an NPC's bolt stuck, a bolt in a moving prop.
+
+#### Volleys
+
+Mods give a shotgun projectiles for its pellets: the dragon's breath of the Unofficial Patch (18 a shot, `item_w_crossbow_flaming`) and of the Clan Quest Mod (16, `item_w_crossbow`), each pellet trailing fire. No weapon of the game itself fires more than one. The original is said to crash with them.
+
+- **In the original** each pellet is an entity, `vampireprojectile` (`FireBullets`, `0x10268b52`; made at `0x101ef900`), and its trail another (`0x101ef99a`). The projectiles are solid boxes of no size (`0x101ee440`) that all start at one point; touching one another they do nothing (their touch returns when what it met is a projectile, `0x101eec30`). A trail's entity goes only 10 s after its projectile (`0x101ee7d0`), so quick firing piles them up: 32 to 36 entities a shot. Running out of entities would explain the crash, but this is *inferred*: the crash itself was not traced. The spent shells have no part in it ([models.md](../formats/models.md#shells-and-clips)).
+- **In OpenBL** projectiles are no entities and never meet one another. Those of a volley are gone as they hit, as the original's (`game::projectile_stays`); only one fired alone stays, or one whose item has `projectile_sticks`. Until 2026-12-31 every pellet stayed in the wall and burned on for 15 s.
+
+Tests: `tests/test_shells.cpp`.
 
 #### Burning bolts
 

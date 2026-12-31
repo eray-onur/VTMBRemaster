@@ -869,7 +869,7 @@ std::unique_ptr<rhi::BindGroup> PropRenderer::material_group(std::span<const rhi
 }
 
 bool PropRenderer::add_entity_model(std::int32_t entity, const std::string& path, const formats::Vec3& origin,
-                                    const formats::Vec3& angles, std::int32_t body) {
+                                    const formats::Vec3& angles, std::int32_t body, bool small) {
     blocks_changed();
     if (!lighting_) {
         lighting_ = std::make_unique<PropLighting>(bsp_);
@@ -882,8 +882,11 @@ bool PropRenderer::add_entity_model(std::int32_t entity, const std::string& path
         return false;
     }
     instances_.back().entity = entity;
+    instances_.back().small = small;
     stats_.instances = instances_.size();
-    entity_instances_.clear(); // Found again when next asked.
+    if (!entity_instances_.empty()) {
+        entity_instances_[entity].push_back(instances_.size() - 1); // (Empty: found when next asked.)
+    }
     return true;
 }
 
@@ -1685,11 +1688,13 @@ void PropRenderer::set_entity_state(std::int32_t entity, const EntityState& stat
     if (entity == -1) {
         return; // The static props' number: none of them is moved.
     }
-    blocks_changed();
-    for (Instance& inst : instances_) {
-        if (inst.entity == entity) {
-            apply_state(inst, state);
+    for (const std::size_t i : instances_of(entity)) {
+        Instance& inst = instances_[i];
+        if (state.hidden && inst.hidden) {
+            continue; // Still put away: nothing drawn changes.
         }
+        blocks_changed();
+        apply_state(inst, state);
     }
 }
 
@@ -1765,23 +1770,25 @@ std::uint32_t PropRenderer::pose_steps(const std::string& path, const std::strin
     return steps;
 }
 
+const std::vector<std::size_t>& PropRenderer::instances_of(std::int32_t entity) {
+    if (entity_instances_.empty()) {
+        for (std::size_t i = 0; i < instances_.size(); ++i) {
+            if (instances_[i].entity != -1) {
+                entity_instances_[instances_[i].entity].push_back(i);
+            }
+        }
+    }
+    static const std::vector<std::size_t> kNone;
+    const auto found = entity_instances_.find(entity);
+    return found == entity_instances_.end() ? kNone : found->second;
+}
+
 void PropRenderer::set_entity_pose(std::int32_t entity, const std::string& sequence, float cycle) {
     if (sequence == "#0") {
         return; // A class's fall back on the model's first sequence: as it is drawn already.
     }
     blocks_changed();
-    if (entity_instances_.empty()) {
-        for (std::size_t i = 0; i < instances_.size(); ++i) {
-            if (instances_[i].entity >= 0) {
-                entity_instances_[instances_[i].entity].push_back(i);
-            }
-        }
-    }
-    const auto found = entity_instances_.find(entity);
-    if (found == entity_instances_.end()) {
-        return;
-    }
-    for (const std::size_t i : found->second) {
+    for (const std::size_t i : instances_of(entity)) {
         Instance& inst = instances_[i];
         // A model whose vertices all follow one bone moves whole: its mesh
         // as stored, carried by that bone's pose at this very cycle, so it
@@ -2199,7 +2206,7 @@ void PropRenderer::draw_shadow_casters(rhi::CommandList& cmd, std::span<const La
     };
     // Its box's distance from the lamp, squared; nothing if it never casts.
     const auto distance2 = [&](const Instance& inst) -> std::optional<float> {
-        if (inst.hidden || !inst.model || inst.skybox || inst.alpha < 0.5f || !inst.palette.empty() ||
+        if (inst.hidden || inst.small || !inst.model || inst.skybox || inst.alpha < 0.5f || !inst.palette.empty() ||
             inst.skin >= inst.model->skins.size()) {
             return std::nullopt;
         }
@@ -2280,7 +2287,7 @@ std::size_t PropRenderer::draw_flash_casters(rhi::CommandList& cmd, const std::a
                                              LampShadows& shadows, const std::vector<MaterialParams>* params) const {
     std::vector<const Instance*> cast;
     for (const Instance& inst : instances_) {
-        if (inst.hidden || !inst.model || inst.skybox || inst.alpha < 0.5f || !inst.palette.empty() ||
+        if (inst.hidden || inst.small || !inst.model || inst.skybox || inst.alpha < 0.5f || !inst.palette.empty() ||
             inst.skin >= inst.model->skins.size()) {
             continue;
         }
@@ -2375,7 +2382,7 @@ void PropRenderer::draw_casters(rhi::CommandList& cmd, const std::array<float, 1
 std::vector<MovingShadowReceiver> PropRenderer::moving_shadow_receivers() const {
     std::vector<MovingShadowReceiver> out;
     for (const Instance& inst : instances_) {
-        if (inst.entity < 0 || inst.hidden || !inst.model || inst.skybox || inst.alpha < 1.0f ||
+        if (inst.entity < 0 || inst.hidden || inst.small || !inst.model || inst.skybox || inst.alpha < 1.0f ||
             !inst.palette.empty() || inst.skin >= inst.model->skins.size()) {
             continue;
         }

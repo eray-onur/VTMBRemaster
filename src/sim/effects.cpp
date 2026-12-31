@@ -182,19 +182,6 @@ public:
         if (t.fraction < 1.0f && !t.start_solid) {
             // Off what it struck: the speed into it reversed at half, along it kept.
             const float into = velocity_[0] * t.normal[0] + velocity_[1] * t.normal[1] + velocity_[2] * t.normal[2];
-            if (!sounds_.empty()) {
-                const float speed = std::abs(velocity_[2]);
-                if (speed >= 200.0f || std::uniform_int_distribution<int>(0, 3)(world.sound_rng()) == 0) {
-                    Sound s;
-                    s.path = world.pick_sound(sounds_);
-                    s.origin = at_;
-                    s.volume = sound_volume_ * std::min(1.0f, speed / 350.0f);
-                    s.soundlevel = 75;
-                    if (s.volume > 0.0f) {
-                        world.start_sound(std::move(s));
-                    }
-                }
-            }
             for (std::size_t k = 0; k < 3; ++k) {
                 velocity_[k] -= 1.5f * into * t.normal[k];
             }
@@ -218,10 +205,6 @@ public:
     float alpha(double time) const override {
         return time <= fade_at_ ? 1.0f : std::clamp(static_cast<float>(1.0 - (time - fade_at_) / kFade), 0.0f, 1.0f);
     }
-    void set_sounds(std::vector<std::string> files, float volume) {
-        sounds_ = std::move(files);
-        sound_volume_ = volume;
-    }
 
 private:
     static formats::Vec3 parse_angles(std::string_view text) {
@@ -233,8 +216,6 @@ private:
     formats::Vec3 at_{}, angles_{}, start_angles_{}, velocity_{}, spin_{};
     double fade_at_ = 0;
     bool resting_ = false;
-    std::vector<std::string> sounds_;
-    float sound_volume_ = 1.0f;
 };
 
 // env_shooter (vampire.dll's CEnvShooter on CGibShooter;
@@ -511,12 +492,6 @@ EntityId throw_point_gib(World& world, std::string_view model, const formats::Ve
         g->launch(world, velocity, spin, life);
     }
     return gib;
-}
-
-void set_gib_sounds(World& world, EntityId gib, std::vector<std::string> files, float volume) {
-    if (auto* g = dynamic_cast<PointGib*>(world.entity(gib))) {
-        g->set_sounds(std::move(files), volume);
-    }
 }
 
 void add_effect_classes(EntityClasses& classes) {

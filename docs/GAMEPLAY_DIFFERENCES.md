@@ -34,6 +34,7 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 | Knocked over by a thrown body | Throws anybody it meets | Not those who may never be knocked back, such as the tutorial's Jack | [melee.md](scripting/melee.md#knocked-over) |
 | Clicks in a combo | A click that comes too early is lost | It is kept for a quarter of a second and taken as soon as it can be | [melee.md](scripting/melee.md#combos) |
 | Crossbow bolts | Vanish where they hit | Stay in what they hit for a while; a burning one lights what is around it | [melee.md](scripting/melee.md#stuck-projectiles) |
+| Spent shells | Almost none in first person; the player's in third person; none from others' guns | From everyone's guns, in both views (looks and sounds only) | [models.md](formats/models.md#shells-and-clips) |
 | Throwing stars | Never finished, and given by nothing | Work, if a mod or the console gives them | [melee.md](scripting/melee.md#throwing-stars) |
 | Holding the trigger while drawing a gun | The shot can come before the gun is up | The gun is drawn first | [melee.md](scripting/melee.md#the-draw) |
 | After the claws or the war form | The heaviest thing carried may come to hand | What was held before comes back | [melee.md](scripting/melee.md#claws) |

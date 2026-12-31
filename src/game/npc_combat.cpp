@@ -429,6 +429,7 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
         f.npc_rate_max = number("NPC_Attack_Rate_Max", 2.5f);
         f.npc_rate_range = std::max(number("NPC_Attack_Rate_Base_Range", 120.0f), 1.0f);
         f.fires_projectile = item->second.fires_projectile;
+        f.projectile_sticks = item->second.projectile_sticks;
         f.projectile_velocity = item->second.projectile_velocity;
         f.projectile_particles = item->second.projectile_particles;
         f.projectile_model = item->second.projectile_model;
@@ -688,6 +689,7 @@ void NpcCombat::reset(std::optional<NavGraph> graph) {
     bursts_.clear();
     tracers_.clear();
     shooters_.clear();
+    reloaders_.clear();
     world_hits_.clear();
     cues_.clear();
     last_.reset();
@@ -1653,7 +1655,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         if (wall.fraction < 1.0f || b.left <= 0) {
             if (wall.fraction < 1.0f && !wall.start_solid) {
                 world_hits_.push_back({b.attacker, wall});
-                if (b.weapon_projectile) {
+                if (b.stays) {
                     landed_.push_back({b.number, b.attacker,
                                        wall.entity > 0 ? static_cast<sim::EntityId>(wall.entity) : sim::kNoEntity,
                                        wall.end, b.direction, b.model, b.particles});
@@ -2740,7 +2742,8 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, si
             const float divisor = std::max(slow_bullets_, 1.0f);
             bullets_.push_back({++bullet_number_, id, muzzle, dir, f.projectile_velocity / divisor,
                                 std::max(f.range, len * 2 + 64), f.projectile_particles, victim, share,
-                                f.projectile_model, f.fires_projectile});
+                                f.projectile_model,
+                                f.fires_projectile && projectile_stays(f.projectile_sticks, f.pellets)});
             continue;
         }
         // It stops at the first thing on its line (the pellet trace,

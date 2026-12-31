@@ -10,6 +10,7 @@ add_library(openbl_game
     lasting_blood.cpp
     dust_motes.cpp
     break_shards.cpp
+    shells.cpp
     damage_floaters.cpp
     camera.cpp
     console.cpp

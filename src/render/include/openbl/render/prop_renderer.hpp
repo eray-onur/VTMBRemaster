@@ -204,9 +204,11 @@ public:
     // weapon), posed by its first sequence, lit where it lies; it follows
     // the entity's state as map entities do. False if the model does not load.
     // `body`: its body value (Source's m_nBody: a broken func_breakable's
-    // pieces), picking each body part's model.
+    // pieces), picking each body part's model. `small`: too small for its
+    // shadow to be seen (a spent shell): it casts none and none are worked
+    // out for it.
     bool add_entity_model(std::int32_t entity, const std::string& path, const formats::Vec3& origin,
-                          const formats::Vec3& angles, std::int32_t body = 0);
+                          const formats::Vec3& angles, std::int32_t body = 0, bool small = false);
     // An entity's model swapped (a script's SetModel), posed by its first
     // sequence, lit as it was; false if it has none drawn or the model does
     // not load.
@@ -334,6 +336,7 @@ private:
         std::int32_t entity = -1;          // Its map entity (prop_* entities); -1: a static prop.
         std::int32_t static_prop = -1;     // Which of the map's static props it is; -1: none.
         bool hidden = false;
+        bool small = false;                // add_entity_model's: no shadows.
         // Its vertices' openness where it stands (placed_open_), from this one on; -1: the model's own.
         std::int64_t open_at = -1;
         std::vector<Decal> decals;
@@ -465,6 +468,7 @@ private:
     struct Openness;
     std::unique_ptr<Openness> openness_; // While it is worked out (take_openness).
     std::unordered_map<std::int32_t, std::vector<std::size_t>> entity_instances_; // Built when first asked.
+    const std::vector<std::size_t>& instances_of(std::int32_t entity); // Those of a number not -1.
     std::vector<Instance> instances_;
     // draw_shadow_casters: whether a static prop is a lamp's own, by the prop and the lamp's place.
     mutable std::unordered_map<std::uint64_t, bool> fixture_cache_;

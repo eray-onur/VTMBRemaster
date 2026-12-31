@@ -74,6 +74,8 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Voices | `Scream_Start` and `Scream_End` name the activity `Activity`, which does not exist: never played ([voices.md](scripting/voices.md#the-originals-slips) 7) | Kept (data) |
 | Disciplines | A hit's NPC flag in the flags' second word is cleared from the first at the hit's end (`0x101def45`): Presence's mesmerize leaves `D_CALM` for good, its victim saying Upset from then on ([voices.md](scripting/voices.md#the-originals-slips) 8) | Kept |
 | Shells | The first-person guard lets the shell code run only on the first pass after a sequence starts, with the carried-over cycle at 0.9 or more: almost nothing thrown (`0x100ab53d`; [models.md](formats/models.md#shells-and-clips)) | Not copied (every event throws) |
+| Shells | 6001 names the first attachment, the muzzle, so the Glock, the Desert Eagle, the rifles and the Ithaca throw their shells out of the barrel's mouth, straight ahead ([models.md](formats/models.md#shells-and-clips)) | Fixed (from the breech, where the model has one) |
+| Anaconda's reload | Its events hide and show body group 3, the speedloader's by intent (*inferred*); the view model has one body part, so nothing happens (`client.dll` `0x100965d0`) | Kept (dead) |
 | Shells | The 12 shell and clip events on the characters' `move_and_ranged.mdl` are handled by no class | Kept (dead) |
 | Shells | The Mac-10's and the Uzi's reloads throw each other's clip; the Glock's names a type `EjectBrass` refuses; two view models have no attachments | Kept (data) |
 | Tracers | The near miss's whiz is silent: its game sound is only in the unloaded `sounds.txt`, its files not shipped ([damage.md](scripting/damage.md#tracers)) | Kept (silent) |
