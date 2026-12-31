@@ -3106,7 +3106,9 @@ void World::push_characters(double seconds) {
         }
         if (player_ && who == player_->id()) {
             player_->hurt(*this, points, damage_bits::Crush, brush);
-        } else {
+        } else if (!werewolf_class(entities_[who]->classname())) {
+            // (The telescope's doors kill the werewolf by their trap alone:
+            // docs/scripting/werewolf.md#it-can-be-killed.)
             hurt_npc(who, points, damage_bits::Crush, brush);
         }
     };

@@ -1972,6 +1972,13 @@ public:
             }
             const float points = std::max(0.0f, magnitude - d * 0.4f);
             if (t->npc) {
+                // What a map sets off so in the werewolf's is what it smashes
+                // itself (doors, walls, skylights), and the original's takes
+                // no damage at all: OpenBL's, which can be killed, takes none
+                // of its own (docs/scripting/werewolf.md#it-can-be-killed).
+                if (const Entity* npc = world.entity(i); npc && werewolf_class(npc->classname())) {
+                    continue;
+                }
                 world.hurt_npc(i, points, damage_bits::Blast, id(), {false, false, std::nullopt, at});
             } else {
                 world.damage(i, {points, damage_bits::Blast, at, id()});

@@ -6,6 +6,7 @@
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/script_host.hpp"
+#include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/game/werewolf.hpp"
@@ -18,7 +19,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <random>
 #include <string>
+#include <vector>
 
 using namespace openbl;
 using namespace openbl::sim;
@@ -35,6 +39,66 @@ int count(const RecordingScriptHost& scripts, std::string_view statement) {
     return static_cast<int>(std::count_if(scripts.calls.begin(), scripts.calls.end(),
                                           [&](const auto& c) { return c.statement == statement; }));
 }
+
+// The map with the werewolf out, the player standing still at a place.
+struct Hunt {
+    vfs::GameFileSystem fs;
+    game::Session session;
+    World& w;
+    Player& player;
+    game::NpcActions actions;
+    game::Werewolf werewolf;
+    EntityId wolf;
+    std::mt19937 rng;
+    float t = 0;
+    bool player_open = true;
+    std::vector<game::NpcBlow> blows;
+    std::vector<std::string> log;
+
+    Hunt(const std::filesystem::path& dir, unsigned seed, const formats::Vec3& you, const formats::Vec3& it)
+        : fs(dir), session(fs, {}), w((session.start("sp_observatory_2"), session.world())), player(*w.player()),
+          actions(fs), werewolf(fs), wolf(w.find_by_name("werewolf").front()), rng(seed) {
+        werewolf.reset("sp_observatory_2");
+        w.queue_input("werewolf", "ScriptUnhide", "", 0, kNoEntity, kNoEntity);
+        w.advance(0.05);
+        player.teleport(w, you);
+        w.entity(wolf)->place(w, it, 0.0f);
+    }
+    void step() {
+        t += 0.05f;
+        player.move(w, UserCommand{}, 0.05f);
+        w.advance(0.05);
+        for (const game::NpcBlow& b : werewolf.update(w, actions, player, t, 0.05f, rng, {}, player_open)) {
+            blows.push_back(b);
+        }
+        for (const auto& ev : actions.take_script_events()) {
+            if (auto* h = dynamic_cast<WerewolfHint*>(w.entity(werewolf.event_hint(ev.npc)))) {
+                h->fire_anim_event(w, ev.number, ev.npc);
+            }
+        }
+        actions.update(w, t);
+        for (std::string& line : werewolf.take_log()) {
+            log.push_back(std::move(line));
+        }
+    }
+    // Until its log says `what`; whether it did in `seconds`.
+    bool until(std::string_view what, float seconds) {
+        const std::size_t from = log.size();
+        for (const float end = t + seconds; t < end;) {
+            step();
+            for (std::size_t k = from; k < log.size(); ++k) {
+                if (log[k].find(what) != std::string::npos) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    bool struck_by(std::string_view label) const {
+        return std::any_of(blows.begin(), blows.end(),
+                           [&](const game::NpcBlow& b) { return b.attack && b.attack->label == label; });
+    }
+};
 
 } // namespace
 
@@ -446,7 +510,133 @@ TEST_CASE("func_breakable: damage off its health, OnHealthChanged and OnBreak; i
     CHECK(count(scripts, "stairs()") == 1);
 }
 
-TEST_CASE("Werewolf: unseen by the player for 4 s it teleports out, and in again at a hint 2 s later") {
+TEST_CASE("Werewolf: unseen by the player for 4 s it teleports out, and in again at a hint 2 s later, on to a player on the platform") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    // On the platform, its doors shut, the werewolf outside: by a skylight,
+    // the archway and the leap up, all of them the level's own routes.
+    Hunt h(*dir, 1, {-200.0f, 260.0f, 258.0f}, {-2466.0f, -953.0f, -52.0f});
+    REQUIRE(h.until("teleports out", 60.0f));
+    const float out = h.t;
+    // Out, it is not drawn (CBaseEntity::Hide), yet takes inputs.
+    CHECK(h.werewolf.doing(h.wolf) == game::Werewolf::Doing::Out);
+    CHECK(h.w.entity(h.wolf)->hidden());
+    CHECK_FALSE(h.w.entity(h.wolf)->script_hidden());
+    REQUIRE(h.until("teleports in", 5.0f));
+    CHECK(h.t - out >= 2.0f);
+    CHECK_FALSE(h.w.entity(h.wolf)->hidden());
+    CHECK(h.until("ACT_SQUEEZETHROUGH_FRONT", 10.0f));
+    CHECK(h.until("ACT_PLATFORM_JUMPUP", 10.0f));
+    CHECK(h.until("strikes", 10.0f));
+    CHECK(h.w.entity(h.wolf)->position()[2] > 240.0f);
+}
+
+TEST_CASE("Werewolf: within 800 units a clear line is enough for it to count as seen, whichever way the player looks") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Hunt h(*dir, 3, {0, 0, 0}, {0, 0, 0});
+    h.player.teleport(h.w, {-1776.0f, 336.0f, 66.0f});
+    UserCommand away;
+    away.yaw = 0.0f;
+    h.player.move(h.w, away, 0.01f);
+    const formats::Vec3 behind{-1917.0f, 309.0f, 40.0f};
+    CHECK(game::Werewolf::player_sees(h.w, h.player, behind, true));
+    CHECK_FALSE(game::Werewolf::player_sees(h.w, h.player, behind, false));
+}
+
+TEST_CASE("Werewolf: through the wall of the bathroom. It ends on the far side, unhurt by what it broke, and strikes only a player open to attack") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Hunt h(*dir, 1, {-552.0f, 668.0f, 140.0f}, {-900.0f, 1000.0f, 120.0f});
+    h.player_open = false; // Just knocked back.
+    REQUIRE(h.until("plays ACT_SMASH_DOOR", 10.0f));
+    CHECK(h.w.entity(h.wolf)->position()[1] > 860.0f); // Outside the wall.
+    REQUIRE(h.until("plays ACT_SQUEEZETHROUGH", 5.0f));
+    for (int i = 0; i < 80; ++i) {
+        h.step();
+    }
+    CHECK(h.w.entity(h.wolf)->position()[1] < 800.0f); // Inside it.
+    const Character* c = h.w.character(h.wolf);
+    CHECK(hit_points(*c) == c->current("Max_Health"));
+    CHECK_FALSE(h.struck_by("claw_attack_close"));
+    h.player_open = true;
+    CHECK(h.until("strikes", 3.0f));
+}
+
+TEST_CASE("Werewolf: its body runs the player over, 20 points at most once a second") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    // In the bathroom, behind the wall it breaks.
+    Hunt h(*dir, 8, {-552.0f, 720.0f, 128.0f}, {-900.0f, 1000.0f, 120.0f});
+    REQUIRE(h.until("runs into the player", 15.0f));
+    const auto run_over = std::find_if(h.blows.begin(), h.blows.end(), [](const game::NpcBlow& b) { return b.points > 0; });
+    REQUIRE(run_over != h.blows.end());
+    CHECK(run_over->points == 20.0f);
+    CHECK(run_over->knockback.starts_with("ACT_KNOCKBACK_BIGUPPERCUT"));
+    const std::size_t before = h.blows.size();
+    for (int i = 0; i < 18; ++i) {
+        h.step();
+    }
+    CHECK(std::none_of(h.blows.begin() + static_cast<std::ptrdiff_t>(before), h.blows.end(),
+                       [](const game::NpcBlow& b) { return b.points > 0; }));
+}
+
+TEST_CASE("Werewolf: with the player right in front of it, it steps back, which is a blow") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Hunt h(*dir, 1, {-741.0f, -702.0f, 98.0f}, {-691.0f, -702.0f, 98.0f});
+    REQUIRE(h.until("steps back", 5.0f));
+    for (int i = 0; i < 20; ++i) {
+        h.step();
+    }
+    CHECK(h.struck_by("stepback"));
+}
+
+TEST_CASE("Werewolf: outside, the player on the platform with the doors open. It leaps to the ledge, and its reach through them strikes") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Hunt h(*dir, 1, {-200.0f, 260.0f, 258.0f}, {100.0f, 900.0f, 120.0f});
+    h.w.queue_input("rotdoor1", "ToggleMovement", "", 0, kNoEntity, kNoEntity);
+    h.w.queue_input("rotdoor2", "ToggleMovement", "", 0, kNoEntity, kNoEntity);
+    REQUIRE(h.until("jumps from jump_to_platform_hint", 30.0f));
+    REQUIRE(h.until("reaches in through the telescope doors", 30.0f));
+    for (int i = 0; i < 40; ++i) {
+        h.step();
+    }
+    CHECK(h.struck_by("death_attack"));
+}
+
+TEST_CASE("Werewolf: indoors, far from the player, it leaves by the roof, and is gone") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Hunt h(*dir, 1, {385.0f, -1598.0f, 50.0f}, {-1223.0f, 602.0f, 130.0f});
+    // (With no other way out, for the test.)
+    for (const EntityId id : h.w.find_by_class("info_node_werewolf_hint")) {
+        if (dynamic_cast<const WerewolfHint*>(h.w.entity(id))->type() != WerewolfHintType::RoofEgress) {
+            h.w.entity(id)->input(h.w, "DisableHint", "", kNoEntity, kNoEntity);
+        }
+    }
+    REQUIRE(h.until("plays ACT_ROOF_EGRESS at roof_egress_hint", 20.0f));
+    const float low = h.w.entity(h.wolf)->position()[2];
+    CHECK(h.until("teleports out", 2.0f));
+    CHECK(h.w.entity(h.wolf)->position()[2] > low + 150.0f); // Up on it.
+}
+
+TEST_CASE("Werewolf: it faces from a hint to where that leads; from a side of an opening, a quarter turn off the way through") {
     const auto dir = test::game_dir();
     if (!dir) {
         return;
@@ -455,46 +645,72 @@ TEST_CASE("Werewolf: unseen by the player for 4 s it teleports out, and in again
     game::Session session(fs, {});
     session.start("sp_observatory_2");
     World& w = session.world();
-    Player& player = *w.player();
-    game::NpcActions actions(fs);
-    game::Werewolf werewolf(fs);
-    werewolf.reset("sp_observatory_2");
-    const EntityId wolf = w.find_by_name("werewolf").front();
-    std::mt19937 rng(3);
-    float t = 0;
-    std::vector<std::string> log;
-    const auto step = [&](float seconds) {
-        for (float s = 0; s < seconds; s += 0.05f) {
-            t += 0.05f;
-            w.advance(0.05);
-            werewolf.update(w, actions, player, t, 0.05f, rng, {});
-            actions.update(w, t);
-            for (std::string& line : werewolf.take_log()) {
-                log.push_back(std::move(line));
-            }
+    const auto yaw = [&](std::string_view name) {
+        const auto* h = dynamic_cast<const WerewolfHint*>(w.entity(w.find_by_name(name).front()));
+        return h ? game::Werewolf::hint_yaw(w, *h) : 1e9f;
+    };
+    const auto off = [](float a, float b) { return std::abs(std::remainder(a - b, 360.0f)); };
+    // The map gives the fences no yaw: over them, not along them.
+    const formats::Vec3 from = w.entity(w.find_by_name("fence_hint_4").front())->position();
+    const formats::Vec3 to =
+        w.entity(w.find(dynamic_cast<const WerewolfHint*>(w.entity(w.find_by_name("fence_hint_4").front()))->target_name())
+                     .front())
+            ->position();
+    CHECK(off(yaw("fence_hint_4"), std::atan2(to[1] - from[1], to[0] - from[0]) * 57.29578f) < 0.1f);
+    CHECK(off(yaw("death_hint"), 232.0f) < 0.1f); // Its own.
+    const float through = yaw("tramdoor_a_1_squeeze_front");
+    CHECK(off(yaw("tramdoor_a_1_squeeze_left"), through + 90.0f) < 0.1f);
+    CHECK(off(yaw("tramdoor_a_1_squeeze_right"), through - 90.0f) < 0.1f);
+}
+
+TEST_CASE("Werewolf: the telescope doors closing on it do it no harm but by the trap") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Hunt h(*dir, 1, {-741.0f, -702.0f, 98.0f}, {-174.0f, 322.0f, 256.0f});
+    const auto toggle = [&] {
+        for (const char* door : {"rotdoor1", "rotdoor2"}) {
+            h.w.queue_input(door, "ToggleMovement", "", 0, kNoEntity, kNoEntity);
+        }
+        for (int i = 0; i < 60; ++i) {
+            h.w.advance(0.1);
         }
     };
-    w.queue_input("werewolf", "ScriptUnhide", "", 0, kNoEntity, kNoEntity);
-    // The player far off, looking away from it.
-    const formats::Vec3 at = w.entity(wolf)->position();
-    REQUIRE(player.teleport(w, {at[0] + 600.0f, at[1], at[2] + 4.0f}));
-    UserCommand away;
-    away.yaw = 0.0f; // Along +x, away from the werewolf.
-    player.move(w, away, 0.01f);
-    bool out = false, in = false, gone = true;
-    for (int i = 0; i < 400 && !(out && in); ++i) {
-        step(0.05f);
-        out = out || werewolf.doing(wolf) == game::Werewolf::Doing::Out;
-        if (werewolf.doing(wolf) == game::Werewolf::Doing::Out) {
-            // Out, it is not drawn (CBaseEntity::Hide), yet takes inputs.
-            gone = gone && w.entity(wolf)->hidden() && !w.entity(wolf)->script_hidden();
-        }
-        in = in || (out && werewolf.doing(wolf) != game::Werewolf::Doing::Out && !w.entity(wolf)->hidden());
-        player.move(w, away, 0.01f);
+    toggle();
+    // In their way: 1 point for each step they moved through it killed it.
+    h.w.entity(h.wolf)->place(h.w, {-174.0f, 322.0f, 256.0f}, 0.0f);
+    toggle();
+    const Character* c = h.w.character(h.wolf);
+    CHECK(hit_points(*c) == c->current("Max_Health"));
+}
+
+TEST_CASE("Werewolf: asking whether there is a way agrees with looking for one") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
     }
-    CHECK(out);
-    CHECK(gone);
-    CHECK(in);
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sp_observatory_2");
+    World& w = session.world();
+    const auto graph = game::NavGraph::load(fs, "sp_observatory_2", 12);
+    REQUIRE(graph);
+    const EntityId wolf = w.find_by_name("werewolf").front();
+    // From places out in the open, in the building and on the platform, by
+    // the lever and where its box does not fit, to every fifth node.
+    int ways = 0, none = 0;
+    game::NavGraph::NearNodes near;
+    for (const formats::Vec3& from : {formats::Vec3{-741, -702, 98}, {-392, 0, 128}, {-290, 245, 256}, {-200, 260, 256}}) {
+        for (std::size_t i = 0; i < graph->size(); i += 5) {
+            const formats::Vec3& to = graph->nodes()[i];
+            const bool found = !graph->path(w, wolf, from, to).empty();
+            CHECK(graph->reaches(w, wolf, from, to, near) == found);
+            ++(found ? ways : none);
+        }
+    }
+    CHECK(ways > 0);
+    CHECK(none > 0);
 }
 
 TEST_CASE("Map fixes: after the crush both telescope doors stop; breaking one skylight shows only its own broken model") {

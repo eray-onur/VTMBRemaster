@@ -65,6 +65,13 @@ public:
     std::vector<formats::Vec3> path(const sim::World& world, sim::EntityId id, const formats::Vec3& from,
                                     const formats::Vec3& to, const Avoid* avoid = nullptr) const;
 
+    // Whether path() would find one, without finding it: for who asks about
+    // many places in one go. `near` keeps the nodes nearest the places asked
+    // about already; it holds only while nothing moves.
+    using NearNodes = std::map<formats::Vec3, std::optional<std::size_t>>;
+    bool reaches(const sim::World& world, sim::EntityId id, const formats::Vec3& from, const formats::Vec3& to,
+                 NearNodes& near) const;
+
     // Whether NPC `id`'s hull (sim::npc_hull) can walk straight from `from` to `to`: not
     // stopped by brushes or props (NPCs and the player do not count), and
     // on a floor all the way that ends on the floor `to` stands on.
@@ -85,6 +92,11 @@ public:
     std::optional<formats::Vec3> nearest_node(const sim::World& world, sim::EntityId id, const formats::Vec3& at) const {
         const auto n = nearest(world, id, at);
         return n ? std::optional(nodes_[*n]) : std::nullopt;
+    }
+    // The zone of that node: nodes the graph's links join share one.
+    std::optional<std::int32_t> zone_near(const sim::World& world, sim::EntityId id, const formats::Vec3& at) const {
+        const auto n = nearest(world, id, at);
+        return n ? std::optional(zones_[*n]) : std::nullopt;
     }
     std::size_t size() const { return nodes_.size(); }
     const std::vector<formats::Vec3>& nodes() const { return nodes_; }
@@ -190,6 +202,7 @@ public:
 
     std::vector<formats::Vec3> nodes_;
     std::vector<bool> climbs_; // A climbing node (type 4).
+    std::vector<std::int32_t> zones_;
     Links links_;
     Links runner_links_; // In a human's graph.
     // Whether a prop solid as a box stands in the way of a hull along a

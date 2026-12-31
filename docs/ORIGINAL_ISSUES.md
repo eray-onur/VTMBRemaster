@@ -83,11 +83,11 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Animals | `CNPC_VAnimal::SelectIdealState`'s no-enemy combat case tests a condition that cannot hold, and warns even when it handles the case (4) | Kept (no effect) |
 | Werewolf | Made unkillable by two hard-coded layers: `m_takedamage` set to events only (`0x103cafb5`) and every blow's damage multiplier zeroed (`0x103ccc63`) ([werewolf.md](scripting/werewolf.md#it-can-be-killed)) | Removed: it dies by damage, with the crush's finale and outputs |
 | Werewolf | `OnTakeDamage` builds a copy of the damage with the multiplier at 0, then passes the original | Dead (nothing to do) |
-| Werewolf | `UpdateConditionDeathTriggered` tests the condition it has just cleared, so `OnConditionDeathTriggered` repeats while it holds (no map uses it) | To come with the trap |
+| Werewolf | `UpdateConditionDeathTriggered` tests the condition it has just cleared, so `OnConditionDeathTriggered` repeats while it holds (no map uses it) | Fixed: fired once |
 | Werewolf | `SelectIdealState` gathers conditions a second time each think | Kept (no effect) |
-| Werewolf | `CAN_TELEPORT`'s "player farther than 800" test is a dead store | To come with its teleports |
-| Werewolf | `SCHED_VWEREWOLF_DO_OBS_DOOR_HINT` opens with the death hint's wind-up (`death_into`), looks copied (*inferred*) | To come with its hints |
-| Werewolf | The move-hint test takes the death hint only with the doors fully open, the others "open enough"; harmless, the imperative test runs first | To come with its hints |
+| Werewolf | The telescope's doors are grate contents, which its test for being seen looks through (mask `0x4081`): on the ledge outside the shut doors it counts as seen, and does not teleport away ([werewolf.md](scripting/werewolf.md#out-of-sight-teleports-and-retreat)) | Kept |
+| Werewolf | `SCHED_VWEREWOLF_DO_OBS_DOOR_HINT` opens with the death hint's wind-up (`death_into`), looks copied (*inferred*) | Kept |
+| Werewolf | The move-hint test takes the death hint only with the doors fully open, the others "open enough"; harmless, the imperative test runs first | Kept (no effect) |
 | Dialogue | `IsDead("Werewolf")` in Nines' and Damsel's dialogue can never be true: nothing marks it dead. `IsDead` and `MarkAsDead` are `vamputil.py`'s, over `G.morgue`, which `vampire.dll` never writes, and `sp_observatory_2` has no `MarkAsDead` (the morgue would hold `werewolf` in lower case besides) | Kept (content: the Unofficial Patch's `nines.dlg` adds `or G.Werewolf_Dead == 1`, which its map sets) |
 | Werewolf zones | Leaving a platform or underground zone sets the werewolf's bit instead of clearing it; the platform one sticks until it clears its word | Kept |
 | Observatory map | The stairs' damage filter names `npc_VWerwolf` (misspelt), so no damage breaks them: only the werewolf's stairs hint does | Fixed: `npc_VWerewolf` (`game::apply_map_fixes`); with OpenBL honouring `SetDamageable`, the werewolf's blows break them only while the player is on them ([werewolf.md](scripting/werewolf.md#the-stairs)) |
@@ -169,6 +169,7 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Werewolf | Zone bits 0x8 and 0x10 (zone types 4 and 5): written, read by nothing, used by no zone | 〃 |
 | Werewolf | The "player is Malkavian" flag: computed, never read | 〃 |
 | Werewolf | `VICTORY_DANCE`: chosen only for a hint that cannot be null | 〃 |
+| Werewolf | Its roar, sniff and search at a player out of reach (`SCHED_VWEREWOLF_UNREACHABLE`): chosen only while one of its interrupts holds, so cut at the next think | 〃 |
 | Werewolf zones | The zone_type 0 "location markers" (point_targets hidden and shown, read by nothing) | 〃 |
 | Observatory map | `float691()` in griffith.py, never called; `debug_switch`, which skips the intro, ships in the map | 〃 |
 | Feeding | `camfeed_pitch_min` and `camfeed_yaw_end`: registered, never read | [feeding.md](scripting/feeding.md) |

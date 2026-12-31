@@ -15465,7 +15465,8 @@ private:
             lap("npcs: dogs");
             // The werewolf (docs/scripting/werewolf.md).
             for (const game::NpcBlow& blow : werewolf_.update(*simulation_, npc_actions_, *player, time, dt, melee_rng_,
-                                                              [this](sim::EntityId id) { return zombie_taken(id); })) {
+                                                              [this](sim::EntityId id) { return zombie_taken(id); },
+                                                              npc_combat_.player_open(fight_clock_))) {
                 resolve_npc_blow(*player, blow);
             }
             if (werewolf_.fighting_anyone()) {
@@ -16966,6 +16967,23 @@ private:
                       << sim::hit_points(*me) << " left";
             const game::MeleeAttack* r = ball ? nullptr : melee_moves_.reaction(blow.knockback);
             if (r && !player.dead() && can_be_knocked(player)) {
+                fighter_.recoil(*r, player_clock_);
+                faced_attack_ = fighter_.count();
+                attack_yaw_ = player.facing();
+                npc_combat_.player_knocked(fight_clock_ + r->duration);
+                std::cout << " (" << r->label << ")";
+            }
+            std::cout << "\n";
+            return;
+        }
+        if (blow.points > 0.0f) {
+            // The werewolf running the player over (docs/scripting/werewolf.md):
+            // no dice, no soak, no guard.
+            const int taken = player.hurt(*simulation_, blow.points, sim::damage_bits::Crush, blow.attacker);
+            std::cout << (e->targetname().empty() ? e->classname() : e->targetname()) << " runs you over: " << taken
+                      << " damage, " << sim::hit_points(*me) << " left";
+            if (const game::MeleeAttack* r = melee_moves_.reaction(blow.knockback);
+                r && !player.dead() && can_be_knocked(player)) {
                 fighter_.recoil(*r, player_clock_);
                 faced_attack_ = fighter_.count();
                 attack_yaw_ = player.facing();

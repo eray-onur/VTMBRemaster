@@ -12,6 +12,7 @@
 
 #include <array>
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <string>
@@ -132,8 +133,12 @@ public:
     // anim_prefix, e.g. "FISTS": ACT_MELEE_ATTACK_FISTS on the ground,
     // ACT_MELEE_AIR_ATTACK_FISTS in the air), searched through the model's
     // includes as its sequences are. An empty suffix: the plain
-    // ACT_MELEE_ATTACK and ACT_MELEE_AIR_ATTACK.
-    static MeleeMoves load(const vfs::GameFileSystem& files, const std::string& model, std::string_view weapon);
+    // ACT_MELEE_ATTACK and ACT_MELEE_AIR_ATTACK. `also`: other activities
+    // whose sequences are kept (of_activity), since any sequence with hit
+    // records strikes as it plays (MeleeSwingUpdate, 0x10346cd0): the
+    // werewolf's step back.
+    static MeleeMoves load(const vfs::GameFileSystem& files, const std::string& model, std::string_view weapon,
+                           std::initializer_list<std::string_view> also = {});
 
     // The attack for the movement buttons held (vampire.dll 0x10160f90): the
     // first attack answering exactly those buttons (or, with none held, one

@@ -1889,7 +1889,12 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 f.lost_at = time;
                 f.known = target;
                 f.hunt = Fighter::Hunt::Chase;
-                f.path.clear();
+                // (Its way to where they are is kept: seen and lost by
+                // turns through a gap beside the stairs, a way found afresh
+                // each time sent it back to the node behind it.)
+                if (time >= f.next_plan || std::hypot(target[0] - f.planned[0], target[1] - f.planned[1]) > 64.0f) {
+                    f.path.clear();
+                }
                 f.stood = at;
                 f.moved_at = time;
                 log_.push_back(name_of(*e) + " loses sight of " + foe_name);
@@ -2254,7 +2259,16 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 } else if (time >= f.avoid_until) {
                     f.avoid = {};
                 }
+                const std::optional<formats::Vec3> heading =
+                    !stuck && f.path.size() > 1 ? std::optional(f.path.front()) : std::nullopt;
                 f.path = graph_->path(world, id, at, aim, f.avoid.empty() ? nullptr : &f.avoid);
+                // The new way begins at the node nearest it, which may be
+                // the one it has just come by: not back to that, if the way
+                // goes on by the node it was heading for (npc_walk.cpp).
+                const bool on = f.passed && heading && f.path.size() > 2 && f.path[0] == *f.passed && f.path[1] == *heading;
+                if (on) {
+                    f.path.erase(f.path.begin());
+                }
                 if (f.path.empty()) {
                     // No way there: the player out of reach (RememberUnreachable),
                     // where they are now.
@@ -2269,14 +2283,28 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                         log_.push_back(name_of(*e) + " finds no way to where " + foe_name + " was");
                     }
                 }
-                f.passed.reset();
+                if (!on) {
+                    f.passed.reset();
+                }
                 f.next_plan = time + kReplan;
                 f.planned = aim;
                 f.moved_at = time;
             }
             for (int tries = 0; tries < kLinkTries; ++tries) {
-                while (f.path.size() > 1 && (std::hypot(f.path[0][0] - at[0], f.path[0][1] - at[1]) < 16.0f ||
-                                             NavGraph::clear(world, id, at, f.path[1]))) {
+                // (By a node it goes to the node itself, unless the next one
+                // is straight ahead from beside it, or it has not got on for
+                // half a second: as the other walkers since 2026-12-28,
+                // npc_walk.cpp. Until
+                // 2026-12-31 a node counted as come by from 16 units: the
+                // link on was then judged from beside it, and a good one
+                // that passes a corner closely kept off its ways, with no
+                // other: the thug stood on sm_warehouse_1's landing.)
+                while (f.path.size() > 1) {
+                    const float to_node = std::hypot(f.path[0][0] - at[0], f.path[0][1] - at[1]);
+                    if (to_node >= 2.0f && !NavGraph::clear(world, id, at, f.path[1]) &&
+                        (to_node >= 16.0f || time - f.moved_at < 0.5f)) {
+                        break;
+                    }
                     f.passed = f.path.front();
                     f.path.erase(f.path.begin());
                 }
@@ -2298,10 +2326,17 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 if (f.tried == link) {
                     break;
                 }
-                f.tried = link;
                 if (NavGraph::clear(world, id, at, link.second)) {
+                    f.tried = link;
                     break;
                 }
+                // (Judged from the node, not from beside it, where a corner
+                // may be between: to the node first, unless he is held up.)
+                if (std::hypot(link.first[0] - at[0], link.first[1] - at[1]) >= 2.0f && time - f.moved_at < 0.5f) {
+                    f.path.insert(f.path.begin(), link.first);
+                    break;
+                }
+                f.tried = link;
                 const sim::NpcHull hull = sim::npc_hull(*e);
                 const sim::Trace in_way =
                     world.trace({at[0], at[1], at[2] + 18.0f}, {link.second[0], link.second[1], link.second[2] + 18.0f},

@@ -64,7 +64,8 @@ float melee_middle(const std::vector<const MeleeAttack*>& attacks, float least, 
     return boxes == 0 ? 0.0f : std::max(std::min(sum / static_cast<float>(boxes), most), least);
 }
 
-MeleeMoves MeleeMoves::load(const vfs::GameFileSystem& files, const std::string& model, std::string_view weapon) {
+MeleeMoves MeleeMoves::load(const vfs::GameFileSystem& files, const std::string& model, std::string_view weapon,
+                            std::initializer_list<std::string_view> also) {
     MeleeMoves moves;
     moves.weapon_ = std::string(weapon);
     // No weapon: the plain activities (a model naming its attacks by no
@@ -107,7 +108,9 @@ MeleeMoves MeleeMoves::load(const vfs::GameFileSystem& files, const std::string&
             // Combo steps keep their own activity (e.g. a 2COMBO one); keep
             // every attack-like sequence of the weapon for them.
             const bool step = !s.melee_hits.empty() && s.activity_name.find(weapon) != std::string::npos;
-            if (!on_ground && !in_air && !step) {
+            const bool asked =
+                std::any_of(also.begin(), also.end(), [&](std::string_view a) { return formats::iequals(act, a); });
+            if (!on_ground && !in_air && !step && !asked) {
                 continue;
             }
             moves.all_.push_back(make_attack(file, i));

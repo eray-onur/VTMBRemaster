@@ -2499,6 +2499,8 @@ void PhysicsProps::impact_damage(World& world, const std::map<EntityId, std::pai
         Character* sheet = is_player ? player->character() : world.character(victim);
         if (const Entity* struck = world.entity(victim); struck && gargoyle_class(struck->classname())) {
             continue; // Stone: no impact hurts him (docs/scripting/gargoyle.md#what-does-not-touch-him).
+        } else if (struck && werewolf_class(struck->classname())) {
+            continue; // The pieces of what it smashes (docs/scripting/werewolf.md#it-can-be-killed).
         }
         if (!be || bb == bodies_.end() || !be->causes_impact_damage() || !sheet || dead(*sheet)) {
             continue;

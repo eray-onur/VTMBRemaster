@@ -107,6 +107,10 @@ struct NpcBlow {
     // A blast's knockback, which it always gives the player (a boss's
     // CausePlayerAOEDamage, 0x103c7230): their activity; empty, none.
     std::string knockback;
+    // Whole points of DMG_CRUSH rather than dice, with that knockback: the
+    // werewolf running into the player on its way through a hint
+    // (CNPC_VWerewolf::UpdateFakeHull, 0x103d93b0). 0: none.
+    float points = 0.0f;
 };
 
 // The seconds from an NPC's shot to its next (vampire.dll 0x102c5570, asked
@@ -694,6 +698,7 @@ public:
     // more (the player's knockback, 0x101606e0, and the check the melee
     // weapon's attack condition makes of its victim, 0x10160f60).
     void player_knocked(float over) { no_attack_until_ = std::max(no_attack_until_, over + kNoAttackTime); }
+    bool player_open(float time) const { return time >= no_attack_until_; }
     static constexpr float kNoAttackTime = 1.0f;
     // The map's node graph (reset); null without one.
     const NavGraph* graph() const { return graph_ ? &*graph_ : nullptr; }

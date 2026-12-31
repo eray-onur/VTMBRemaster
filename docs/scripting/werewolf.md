@@ -2,15 +2,7 @@
 
 At Griffith Park the player meets Nines at the observatory. A werewolf kills him and hunts the player, who survives until the cable car comes back, or crushes the werewolf between the telescope's doors.
 
-This page is being written as the fight is built. Done so far:
-- the map's own classes: [the cable car](#the-cable-car), [the countdown](../UI.md#the-countdown) and the telescope doors' inputs;
-- the werewolf's hints and zones;
-- the werewolf's hunt, claws and death;
-- its hint moves and the trap;
-- its teleports and retreat;
-- `func_breakable` ([props.md](props.md#func_breakable)).
-
-Not built: its step back when too close, its stuck handling, and `death_attack`'s own blows.
+The whole fight is built. Until 2026-12-31 its choice of hints was partly OpenBL's guess, it was put back at a hint after each move, and its step back, its run over the player, its stuck handling and `death_attack`'s blows were missing. All of that is now read from `CNPC_VWerewolf`'s code; what stays OpenBL's is marked.
 
 ## The fight, start to end
 
@@ -32,7 +24,10 @@ The countdown has no fail state: the player can only lose by dying.
 - **Its hull** is `WEREWOLF_HULL`, 80 by 80 by 110 (hull 12). It finds its way by the node graph's links for that hull (`UsedHullBits` 4097 in `sp_observatory_2.ain`).
 - **It is hidden** (`StartHidden`) until the cutscene's end unhides it. From then on the player is always its enemy (`TASK_VWEREWOLF_ESTABLISH_ENEMY`). It "sees" them through walls: its `FVisible` is always true.
 - **It runs** (`ACT_RUN`, 679 units a second) at the player.
-- **Its claws:** `item_w_werewolf_attacks`, one aggravated die at a lethality of 28. The swings are the model's seven `ACT_MELEE_ATTACK_WEREWOLF` sequences, from a close claw to a long leap made from 637 to 768 units off. It picks one as the troika melee does: those made from this distance whose swing passes through the player, by their weights. Their hit records knock the player back. It makes no melee across the telescope platform's step (more than 40 units up or down while either of them is on the platform; `0x103d02b0`).
+- **Its claws:** `item_w_werewolf_attacks`, one aggravated die at a lethality of 28. The swings are the model's seven `ACT_MELEE_ATTACK_WEREWOLF` sequences, from a close claw to a long leap made from 637 to 768 units off. It picks one as the troika melee does: those made from this distance whose swing passes through the player, by their weights. Their hit records knock the player back. As for every melee attacker ([melee.md](melee.md#the-attack-an-npc-makes)), it must face the player (within about 45°), nothing solid may stand between the two's middles (`COND_ENEMY_BLOCKED`, `0x103472f2`), and a player just knocked back is let be for a second. It makes no melee across the telescope platform's step (more than 40 units up or down while either of them is on the platform; `0x103d02b0`).
+- **Its step back** (`SCHED_TROIKA_MELEE_STEPBACK`): with the player closer than the two hulls' half-diagonals and 1 (80 units) it plays `ACT_STEPBACK`, itself a blow.
+- **It runs the player over** (`UpdateFakeHull`, `0x103d93b0`): while it plays a move at a hint, or is still on its small hull, a box about its `Bip01` (the small hull, a quarter larger) that meets the player as it moves does 20 whole points (`DMG_CRUSH`), once a second at most, and knocks them down the way they stand from it (`ACT_KNOCKBACK_BIGUPPERCUT`, `...LEFT`, `...RIGHT`). *OpenBL's:* the knock comes with each hurt; the original begins it afresh at every think they still touch.
+- **Stuck** (`CheckStuck`, `0x103cb920`, one think in five): where its hull does not fit, it goes on its small one; where that does not fit either, it is let down from its middle or its eyes to where it stands. Failing both, it teleports out once it may.
 - **It never dodges, blocks or flinches** (its dodge, block and reaction hooks do nothing).
 - **Animation events** (`HandleAnimEvent`, `0x103d88e0`):
   - 1003 fires its current hint's `OnAnimEventN`, the map's door and stair breaks;
@@ -51,18 +46,21 @@ The original's werewolf cannot be hurt, by two hard-coded layers in its own code
 Its only death is [the trap](#the-trap): closing the telescope doors on it while it reaches through them.
 
 **OpenBL leaves both layers out:** blows, shots and every other damage count against its 80 health.
+- **Not what it smashes itself:** each door, wall and skylight here goes off with an `env_physexplosion` (100 to 5000 points), which the original's shrugs off. Until 2026-12-31 it hurt OpenBL's, and the bathroom's wall killed it. Neither those blasts nor flying pieces harm it now (`sim::PhysExplosion`, `PhysicsProps`).
+- **Not a door it stands in the way of:** the telescope doors do 1 point (`blockdamage`) for each step they move through someone they cannot push clear, and closing on it so killed it without [the trap](#the-trap). They do it none (`World::push_characters`).
 - **Its death:** whether it dies by damage or by the crush, it plays the crush's finale, `death_finale` (6.4 s), and lies in the `play_dead` pose for good, its body left where it fell.
 - **The outputs:** `OnBeginCrushAnimation` fires as the finale begins and `OnFinishCrushAnimation` as it ends. So by either death the map calls the cable car, stops and hides the countdown, and pays `Alliance04` ("Killed the Werewolf").
 - **Why the finale:** the original has no health death to copy. Its model has no other death and no `.phy` to ragdoll, and the map listens only to those two outputs.
 
-*Not built yet:* its step back when the player is too close (`SCHED_TROIKA_MELEE_STEPBACK`) and `CheckStuck`.
-
 ### Out of sight: teleports and retreat
 
-"Seen" for the werewolf means the player could see it (`EnemyCouldSeeHull`, from its `Bip01`). *OpenBL's* test for that: in front of the player's view, within 60° of it, in clear sight.
+"Seen" for the werewolf means the player could see it (`EnemyCouldSeeHull`, `0x10366510`): from their eyes a clear line to its hull's middle, its low corner or its high one, where its `Bip01` is.
+- **The view cone** (60° to either side) counts only 800 units off or more. Nearer, a clear line is enough, whichever way they look (`0x103cc157`).
+- **What hides it** is solid (mask `0x4081`). Glass does not, nor do grates: the telescope's doors are grates, so on the ledge just outside them it counts as seen though they are shut.
+
 - **It teleports out** (`TeleportOut`, `0x103d4a60`) when it has been unseen for 4 seconds (`werewolf_teleport_out_time`) and is more than about 180 units off (`COND_VWEREWOLF_CAN_TELEPORT`). Out, it is hidden and not solid (`CBaseEntity::Hide`, `0x1009d2a0`: `EF_NODRAW`, not `ScriptHide`, so the map's inputs still reach it; until 2026-12-18 OpenBL's never vanished), its hints and zone word are cleared, and it fires `OnTeleportOut`. Fallen through the map into the `underground` zone, it teleports out at once.
-- **It retreats** when it has been unseen for 3 seconds (`werewolf_pursuit_unseen_time`) and is over 800 units off (`werewolf_pursuit_distance`), unless the player is on the platform (`ShouldPursueEnemy`, `0x103cf5f0`). Retreating, or unable to reach the player with no hint to use, it runs off to a random node of its graph up to 5000 units away (`SCHED_VWEREWOLF_RUN_TO_TELEPORT`), until it may teleport out. *OpenBL's:* at the end of a run it picks another node; the original then looks for a roof exit out of sight, else gives up and hunts again.
-- **A roof exit** (`roof_egress_hint_*`, `ACT_ROOF_EGRESS`) is used only to teleport, with its endpoint out of the player's sight. After its jump the werewolf teleports out.
+- **It retreats** when it has been unseen for 3 seconds (`werewolf_pursuit_unseen_time`) and is over 800 units off (`werewolf_pursuit_distance`), unless the player is on the platform (`ShouldPursueEnemy`, `0x103cf5f0`). Retreating, it takes a roof exit out of sight, or else the first hint it may take at random ([below](#its-hints)), within 1500 units, that it can get to (`CheckAllRandomMoveHints`, `0x103cf770`). With none, or unable to reach the player with no hint to use, it runs off to a random node of its graph up to 5000 units away (`SCHED_VWEREWOLF_RUN_TO_TELEPORT`), until it may teleport out. A claw that would land, a hint to use or a way to the player cuts the run, and it chooses again.
+- **A roof exit** (`roof_egress_hint_*`, `ACT_ROOF_EGRESS`) is taken when it retreats, or among its random hints ([below](#its-hints)), with its endpoint out of the player's sight. After its jump the werewolf teleports out.
 - **It teleports in** 2 seconds later (`werewolf_teleport_in_time`; `SCHED_VWEREWOLF_DO_TELEPORT`), at the first hint its search finds (`FindTeleportHint`, `0x103d3c20`, each think). It is put at the hint, shown and solid, counts as just seen, fires `OnTeleportIn`, and plays the hint's move (a smash into a house, a drop through a skylight), going on through the chain. The hint is then locked for 5 seconds.
   - **The anti-cheese** (`IsImperativeTeleportHint`, `0x103d3360`): for a player hiding where it cannot path, the level hard-codes where it comes in.
     - player in the bathroom: the cheater hint outside it, or the shard drop `shard_hint_3`;
@@ -70,10 +68,9 @@ Its only death is [the trap](#the-trap): closing the telescope doors on it while
     - player on the platform, doors closed or closing: the skylight drop `skylight_2_teleports`, or the smash `fulldoor_a_3_breakthrough_f`;
     - player on the platform, doors open or opening: the cheater hint `cheater_outside_hint_1`, or a jump to the platform the player cannot see.
 
-    At a cheater hint it plays no move, but sniffs or searches.
-  - **Otherwise** a usable hint: enabled; not a jump, stairs or roof hint (15011 to 15016); on the player's side, inside or outside the observatory (the hint's group, which the `player_inside_trigger` and `player_outside_trigger` zones set over the hints within them, `0x103daa30`); its end there; not used lately. They are ranked by `GetHintTeleportPriority` (the side smashes 3, the front smashes 2, the roof drops 1, the rest 0) and nearness to the player. *OpenBL's*, as the original's ranking was read only in part: the highest priority, then the nearest, out of the player's sight, with a way on from its end to the player. After 25 s out (`werewolf_force_teleport_in_time`) the way is not asked.
-
-*Not built:* the check that it was not seen in the last second before teleporting out (moot here: it needs four unseen seconds), and the search's give-up after 10 tries.
+    At a cheater hint it plays no move: it stands there and hunts on (`0x103cd3b9`).
+  - **Otherwise** a usable hint: enabled; not a jump, stairs or roof hint (15011 to 15016); one inside the observatory (the hint's group, which the `player_inside_trigger` and `player_outside_trigger` zones set over the hints within them, `0x103daa30`) only while the player is not; its end there. Whether it was used lately is not asked, and with the player on the platform only the hard-coded ones count (`IsValidTeleportHint`, `0x103d8300`).
+  - **Which one:** going round the hints from the last one taken, one replaces the best so far when its end is nearer the player and its priority is higher (`GetHintTeleportPriority`: the side smashes 3, the front smashes 2, the roof drops 1, the rest 0, so never taken). It must be out of the player's sight, whichever way they look, with a way on from its end to them. A search looks for 10 ways at most and goes on from there the next time. After 25 s out (`werewolf_force_teleport_in_time`) the way is not asked.
 
 ### Its hints
 
@@ -82,7 +79,7 @@ Its only death is [the trap](#the-trap): closing the telescope doors on it while
 - **What the game makes of it:** the original turns each into an `ai_hint` carrying the node's keys (`CNodeEnt::Spawn`, `0x102d78d0`). OpenBL keeps the map's class.
 - **Firing the map's breaks:** animation event 1003 in what the werewolf plays at a hint fires the hint's `OnAnimEventN` (`0x102d09b0`). The map wires `OnAnimEvent1` to break doors, walls, skylights and stairs.
 
-**When it uses one.** While the player cannot be reached (no way to them by its graph: `ENEMY_UNREACHABLE`), it looks for a move hint (`FindMoveHint`, `0x103d2a10`). An imperative hint is taken at once (`IsImperativeMoveHint`, `0x103d2070`, the level's hard-coded routes):
+**When it uses one.** While the player cannot be reached (no way to them by its graph: `ENEMY_UNREACHABLE`) and no claw would land. A way (`CNPC_VWerewolf::HasPath`, `0x103d0db0`; the pathfinder's, `0x102fdcc0`) is a graph node near each end that its box can walk to, and links from one to the other. A straight line between the two is not asked, and there is no tolerance, so a player where its box does not fit counts as out of reach. (*OpenBL's:* the node is the nearest it can walk to; the original takes the nearest a line reaches, then asks for the walk.) As they go out of its reach it takes the first of all the hints within 800 units whose end, as near the player, leads on to them (`CheckAllMoveHints`, `0x103cfc50`). After that it searches twice a second (`FindMoveHint`, `0x103d2a10`). An imperative hint is taken as the search comes to it (`IsImperativeMoveHint`, `0x103d2070`, the level's hard-coded routes):
 1. **It is on the telescope platform and the player is not:** out through the doors to a player outside if they are open enough (`obs_door_squeeze_hint`), else down off the platform (`platform_jumpdown_hint`).
 2. **The player is in the bathroom:** through its wall or door (`wall_b_1_*`, `door_b_5_*`).
 3. **The player is in the station:** through its door (`tramdoor_*`).
@@ -96,18 +93,22 @@ Its only death is [the trap](#the-trap): closing the telescope doors on it while
 **Otherwise** it takes a usable hint (`IsValidMoveHint`, `0x103d8060`): enabled, not used in the last 3 seconds (15 for a leap), its end there.
 - **Never used as move hints:** breaking the stairs, the cheater hints and the window leap (which `FValidateHintType` refuses).
 - **Only on conditions:** the death hint only with the doors fully open; the roof exits only to teleport.
-- **Which one:** *OpenBL's* ranking, since the original's was not decoded: the nearest by the way there plus the way from its far end to the player, among those whose far end is nearer the player.
+- **Which one:** the nearest to the werewolf, within 2500 units, that it can get to and whose end leads on to the player. The hints are gone through newest first (the map's last first) from the last one taken, 15 ways looked for at most, the next search going on from there.
+- **None:** a random one (`FindRandomMoveHint`, `0x103d14f0`): of those it can get to, the one whose end lies nearest the player, 5 ways looked for a time. The smashes count only while it was seen in the last 2 seconds, or in the part of the graph it last set off in; the roof exits with their end out of sight.
+- **None of those either:** it runs off to teleport.
 
 **What it does there:**
 - **A special move** (smash, squeeze, fence leap, the platform's jumps; `SCHED_VWEREWOLF_RUN_TO_SPECIAL_MOVEMENT`, `DO_SPECIAL_MOVEMENT`):
-  - It runs to the hint and stops within its tolerance (the two hulls' half-diagonals and 5: 84 units). It is snapped to the hint's place and yaw (`PositionAtHint`) and plays the type's activity, carried by its root motion, on its small hull (40 by 40 by 60).
+  - It runs to the hint and stops within its tolerance (the two hulls' half-diagonals and 5: 84 units). A claw that would land, or a way to the player, cuts the run; nothing cuts the move.
+  - It is snapped to the floor under the hint (its small hull let down from 60 units over it, 1000 at most: `InitializeHintData`, `0x103d7710`) and plays the type's activity, on its small hull (40 by 40 by 60).
+  - **The way it faces** is not the map's yaw, which the fences and the platform's leap down leave at 0, but the way from the hint to where it leads (`GetForwardYawForHint`, `0x103d7210`). From a side of an opening it is the way of the front squeeze that leads to the same place, a quarter turn off it. Only the stairs' and the death hint keep the map's.
   - The squeezes are quick 40 times in 100 (`werewolf_fastbreak_chance`), else slow.
+  - **Where it ends:** the moves carry the body in the bones alone, with no root motion. As each ends, the werewolf is put where its `Bip01` has got to, facing as that does (`SnapToAnimationPoint`, `0x103d9f90`; `MatchOriginAnglesToAnimation`, `0x1008eec0`). Until 2026-12-31 OpenBL's stood at the hint again after a squeeze, before the wall it had just broken through.
   - Then it goes on through the hint its `target_name` names: a smash opens a squeeze, which leads to its endpoint.
-  - When the chain ends, the hint is locked for 3 seconds and its zone word cleared.
-  - *OpenBL's:* where a move climbs or drops (the platform's jumps), it is put at the hint's endpoint, where the original snaps to its animation's end point.
+  - When the chain ends, the hint is locked for 3 seconds and its zone word cleared. It gets its own hull back where there is room for it.
 - **A jump** (`JUMP_TO_ENDPOINT`, `DO_JUMP_HINT`): it runs to the hint and leaps to its endpoint (`ACT_LEAP`, then `ACT_LAND`). The apex is the climb plus 100 going up, or a quarter of the way across going down, plus the hint's `UserData` (300 for the fence jumps, 200 for the rock leaps). Then the hint is locked for 15 seconds.
 - **Breaking the stairs** (`SCHED_VWEREWOLF_PLAYER_ON_BREAKABLE`): with the player on breakable stairs (their zone, type 2), and not itself on the platform, it runs to the zone's stairs hint and plays `ACT_DESTROY_STAIRS`. Its event breaks them.
-- **Unreachable with no hint** (`SCHED_VWEREWOLF_UNREACHABLE`): as the player first becomes unreachable, it stops, faces them and roars (`ACT_ROAR_LONG`). It sniffs or searches instead in a zone too low to stand tall (type 1).
+- **Its roar at a player out of reach** (`SCHED_VWEREWOLF_UNREACHABLE`, `ACT_ROAR_LONG`, or a sniff in a zone too low to stand tall) is chosen only while one of its own interrupts holds already, so the original cuts it at the next think. OpenBL leaves it out.
 
 Code: `game::Werewolf`, `sim::WerewolfHint`, `sim::WerewolfZone`; tests: `tests/test_observatory.cpp`.
 
@@ -163,7 +164,9 @@ The map then slows and stops the doors, calls the cable car, hides the countdown
 - **Each skylight breaks on its own.** Both skylights' broken models are named `skylight_damaged`, so breaking either showed both. They become `skylight_1_damaged` and `skylight_2_damaged`, and each relay shows its own.
 - **The car can no longer be pulled back with the player in it.** The cutscene queues the car's return (`tram_to_station`) 210 s ahead for the countdown's end, and nothing cancels it. On the crush route the car is called at once; if the player boards and rides out before the queued call fires, it reverses the car back to the station. There the blocking brush (`dont_leave`) is up and the spent boarding trigger cannot send it again, a soft-lock (read from the data, not reproduced in the original). The crush now also switches `tram_to_station` off a second after calling the car, so the queued call does nothing. The countdown route never crushes the werewolf, so it is untouched.
 
-*OpenBL's:* `OnConditionDeathTriggered` fires once. The original fires it on every evaluation while the condition holds (a slip; no map listens). *Not built:* `death_attack`'s own hit records, which in the original can strike the player through the doors.
+`death_attack` and `death_outof` have hit records of their own: the reach strikes a player standing too near the doors. When it has drawn back it stands where `death_outof` leaves it, which is inside, on the platform. From there it claws at once: the lever has to close the doors while it reaches.
+
+*OpenBL's:* `OnConditionDeathTriggered` fires once. The original fires it on every evaluation while the condition holds (a slip; no map listens).
 
 ## The cable car
 

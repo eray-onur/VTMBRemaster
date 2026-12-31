@@ -47,6 +47,7 @@ NavGraph::NavGraph(formats::AinGraph graph, std::size_t hull) {
     for (const formats::AinNode& n : graph.nodes) {
         nodes_.push_back(n.origin);
         climbs_.push_back(n.type == 4);
+        zones_.push_back(n.zone);
     }
     // A link is the pathfinder's when the NPC's capabilities (CapabilitiesGet,
     // 0x1026db30: its own and its weapon's) hold its move type for the hull
@@ -685,6 +686,42 @@ std::vector<formats::Vec3> NavGraph::path(const sim::World& world, sim::EntityId
     }
     std::reverse(out.begin(), out.end());
     return out;
+}
+
+bool NavGraph::reaches(const sim::World& world, sim::EntityId id, const formats::Vec3& from, const formats::Vec3& to,
+                       NearNodes& near) const {
+    const auto node = [&](const formats::Vec3& at) {
+        const auto [it, added] = near.try_emplace(at);
+        if (added) {
+            it->second = nearest(world, id, at);
+        }
+        return it->second;
+    };
+    // Whichever end is known already first: one with no node settles it.
+    const bool to_first = near.count(to) != 0;
+    if (!node(to_first ? to : from)) {
+        return false;
+    }
+    const auto start = node(from), goal = node(to);
+    if (!start || !goal) {
+        return false;
+    }
+    // Its links alone: a prop in the way of one makes it longer, not shut.
+    const Links& links = links_for(world, id);
+    std::vector<bool> visited(nodes_.size(), false);
+    std::vector<std::size_t> open{*start};
+    visited[*start] = true;
+    while (!open.empty() && !visited[*goal]) {
+        const std::size_t n = open.back();
+        open.pop_back();
+        for (const auto& link : links[n]) {
+            if (!visited[link.first]) {
+                visited[link.first] = true;
+                open.push_back(link.first);
+            }
+        }
+    }
+    return visited[*goal];
 }
 
 std::vector<formats::Vec3> NavGraph::short_random_path(const sim::World& world, sim::EntityId id, float min,

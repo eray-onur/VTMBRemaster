@@ -54,15 +54,17 @@ public:
     void reset(std::optional<NavGraph> graph);
 
     // Moves the werewolves on to `time`. `taken`: something outranks its
-    // own doings (a script). Returns the blows landing on the player.
+    // own doings (a script). `player_open`: they may be attacked, not just
+    // knocked back (NpcCombat::player_open). Returns the blows landing on
+    // the player.
     std::vector<NpcBlow> update(sim::World& world, NpcActions& actions, sim::Player& player, float time, float dt,
-                                std::mt19937& rng, const std::function<bool(sim::EntityId)>& taken);
+                                std::mt19937& rng, const std::function<bool(sim::EntityId)>& taken,
+                                bool player_open = true);
 
     enum class Doing {
         None,
         Hunt,        // The troika melee: running at the player, striking.
-        Attack,
-        Unreachable, // SCHED_VWEREWOLF_UNREACHABLE: its roar, or a sniff.
+        Attack,      // Its claws, or the step back (ACT_STEPBACK), a blow too.
         RunToHint,   // RUN_TO_SPECIAL_MOVEMENT, DO_JUMP_HINT's run, the others'.
         SpecialMove, // DO_SPECIAL_MOVEMENT: a hint's move, and those it chains to.
         Jump,        // DO_JUMP_HINT's jump.
@@ -103,8 +105,9 @@ public:
 
     static constexpr float kThink = 0.1f;
     static constexpr std::size_t kHull = 12; // WEREWOLF_HULL in the node graphs.
-    // Within this of the player it steps back (COND_TOO_CLOSE_TO_ATTACK: its
-    // hull's half-diagonal, 56.6, the player's, 22.6, and 1).
+    // How near the player its run at them ends: just inside where it is too
+    // close and steps back (its hull's half-diagonal, 56.6, the player's,
+    // 22.6, and 1).
     static constexpr float kTooClose = 80.2f;
     // No melee across the platform's step (GatherAttackConditions, 0x103d02b0).
     static constexpr float kPlatformStep = 40.0f;
@@ -113,15 +116,43 @@ public:
     static constexpr float kJumpLock = 15.0f;         // a jump or fence leap for 15.
     static constexpr float kGravity = 800.0f;         // sv_gravity, for its jumps.
     static constexpr float kTeleportOutTime = 4.0f;   // werewolf_teleport_out_time: unseen this long,
-    static constexpr float kTeleportMinDistance = 179.2f; // and this far (the hulls' radii and 100),
+    static constexpr float kTeleportMinDistance = 100.0f; // and this far past the hulls' radii,
     static constexpr float kTeleportInTime = 2.0f;    // werewolf_teleport_in_time: out this long first.
     static constexpr float kForceTeleportInTime = 25.0f; // werewolf_force_teleport_in_time.
     static constexpr float kPursuitDistance = 800.0f; // werewolf_pursuit_distance,
     static constexpr float kPursuitUnseen = 3.0f;     // werewolf_pursuit_unseen_time.
     static constexpr float kTeleportLock = 5.0f;      // FINISH_TELEPORT locks its hint.
-    // Whether the player could see `point` (EnemyCouldSeeHull; OpenBL's:
-    // in front of their view, within 60 degrees of it, in clear sight).
-    static bool player_sees(const sim::World& world, const sim::Player& player, const formats::Vec3& point);
+    // The searches: at most this often, this many ways looked for in each
+    // (FindMoveHint 0x103d2a10, FindRandomMoveHint 0x103d14f0,
+    // FindTeleportHint 0x103d3c20), and how far off a hint may be.
+    static constexpr float kMoveSearch = 0.5f, kRandomSearch = 0.25f, kTeleportSearch = 0.15f;
+    static constexpr int kMoveWays = 15, kRandomWays = 5, kTeleportWays = 10;
+    static constexpr float kMoveHintReach = 2500.0f, kRandomHintReach = 1500.0f;
+    static constexpr float kSmashUnseen = 2.0f; // Unseen no longer than this, it smashes in at random.
+    static constexpr float kRunOver = 20.0f;    // UpdateFakeHull's damage, at most once a second,
+    static constexpr float kFakeHull = 1.25f;   // its box this many times its small hull.
+    // Whether the player could see the werewolf standing at `feet`
+    // (EnemyCouldSeeHull, 0x10366510): from their eyes a clear line to its
+    // hull's middle, its low corner or its high one, each within their view
+    // cone (60 degrees either side) unless `any_way`. Glass and grates hide
+    // nothing.
+    static bool player_sees(const sim::World& world, const sim::Player& player, const formats::Vec3& feet,
+                            bool any_way);
+    // The way it faces at a hint (GetForwardYawForHint, 0x103d7210; the map's
+    // own yaw counts at the stairs and the death hint alone): from the hint to
+    // where it leads. From a side of an opening, the way the front squeeze to the
+    // same place goes (GetForwardHintForHint, 0x103d7090), a quarter turn off it.
+    static float hint_yaw(const sim::World& world, const sim::WerewolfHint& h);
+    // Where a sequence that carries the body in its bones alone has taken it
+    // at `cycle`: where `feet`, facing `yaw`, would stand for the body to be
+    // there (MatchOriginAnglesToAnimation, 0x1008eec0, by Bip01).
+    struct Stand {
+        formats::Vec3 feet{};
+        float yaw = 0;
+        formats::Vec3 bone{}; // Its Bip01.
+    };
+    static std::optional<Stand> stand_at(const formats::MdlFile& file, std::size_t sequence, float cycle,
+                                         const formats::Vec3& feet, float yaw);
     // How near a hint its run ends before it snaps to it (its
     // TASK_SET_TOLERANCE_DISTANCE: the two hulls' half-diagonals and 5).
     static constexpr float kHintTolerance = 84.2f;
@@ -134,15 +165,28 @@ private:
         float until = 0;
         float finale_end = 0;
         std::string activity; // What it plays now, for its sounds and the trap.
+        // The move it plays whose travel is in the bones, from where and when.
+        NpcActions::FoundSequence move;
+        float move_start = 0;
+        std::optional<formats::Vec3> body; // Where that had it last (+0x66dc).
+        float ran_over = -10;              // When it last ran the player over (+0x66f4).
         sim::EntityId move_hint = sim::kNoEntity;
         sim::EntityId break_hint = sim::kNoEntity;
-        sim::EntityId last_move_hint = sim::kNoEntity;
-        std::map<sim::EntityId, float> locked; // Hints used lately, until when.
-        bool unreachable = false;     // The sticky unreachable flag (+0x66a1).
-        bool show_unreachable = false; // +0x66a9: the next choice plays UNREACHABLE.
+        sim::EntityId going_to = sim::kNoEntity; // The hint its run is to.
+        sim::EntityId move_cursor = sim::kNoEntity;     // +0x66b8: where the search for a hint goes on from,
+        sim::EntityId teleport_cursor = sim::kNoEntity; // +0x66ac: the teleport's.
+        float next_move_search = 0, next_random_search = 0, next_teleport_search = 0;
+        std::optional<std::int32_t> zone; // +0x670c: the graph's zone it last went off at random in.
+        std::map<sim::EntityId, float> lately; // Hints used lately (0x10366400), until when.
+        bool unreachable = false; // ENEMY_UNREACHABLE.
+        bool special = false;     // CAN_SPECIAL_MOVE.
+        bool too_close = false;   // TOO_CLOSE_TO_ATTACK.
+        bool pursue = true;       // ShouldPursueEnemy.
+        const MeleeAttack* attack = nullptr; // CAN_MELEE_ATTACK: the one it would make.
         float last_seen = -1;   // +0x66ec: when the player last could see it.
         bool out = false;       // Teleported out.
         float out_at = 0;       // m_flTimeTeleportedOut.
+        bool arriving = false;  // Its move is a teleport's (its hint used for 5 s).
         bool can_teleport = false;
         std::optional<formats::Vec3> run_goal; // RUN_TO_TELEPORT's random node.
         // A jump: from, to, its apex over the higher end, and its times.
@@ -153,35 +197,80 @@ private:
         bool moves_read = false;
         MeleeFighter fighter;
     };
-    const MeleeAttack* pick_attack(const sim::World& world, sim::EntityId id, Wolf& w, const sim::Entity& e,
+    // The map as one werewolf sees it at a think.
+    struct Scene {
+        sim::World& world;
+        NpcActions& actions;
+        const sim::Player& player;
+        sim::EntityId id;
+        std::uint32_t zones;
+        int doors; // The telescope doors' state.
+        float time;
+        std::mt19937& rng;
+    };
+    void read_moves(Wolf& w, const sim::Entity& e);
+    const MeleeAttack* pick_attack(const sim::World& world, sim::EntityId id, const Wolf& w, const sim::Entity& e,
                                    const formats::Vec3& target, std::mt19937& rng);
+    // The strikes of what it plays now, on the player.
+    void strike(sim::World& world, sim::EntityId id, Wolf& w, const sim::Player& player, float time,
+                std::vector<NpcBlow>& blows);
     void begin_finale(sim::World& world, NpcActions& actions, sim::EntityId id, Wolf& w, float time);
     void say(const sim::Entity& e, std::string_view what);
 
+    // Plays `activity`, a move that carries it in its bones, where it stands
+    // (its blows with it); its length, nothing if it has none.
+    std::optional<float> play_move(const Scene& s, Wolf& w, const std::string& activity);
+    // Where that has its body now; nothing without one.
+    std::optional<Stand> body_now(const sim::World& world, sim::EntityId id, const Wolf& w, float time) const;
+    // The move over: it stands where the move left its body.
+    void snap(const Scene& s, Wolf& w);
+    // UpdateFakeHull (0x103d93b0): its body running into the player.
+    void run_over(sim::World& world, sim::EntityId id, Wolf& w, const sim::Player& player, float time,
+                  std::vector<NpcBlow>& blows);
+    // CheckStuck (0x103cb920); `may_leave`: it may teleport out of there.
+    // Whether it did.
+    bool check_stuck(const Scene& s, Wolf& w, bool may_leave);
+
     // Hints.
+    // Where it takes the player to be.
+    static formats::Vec3 enemy_at(const Scene& s, sim::EntityId break_hint);
     bool has_path(const sim::World& world, sim::EntityId id, const formats::Vec3& from, const formats::Vec3& to) const;
-    sim::EntityId imperative_move_hint(const sim::World& world, sim::EntityId id, std::uint32_t zones,
-                                       int door_state) const;
-    sim::EntityId find_move_hint(const sim::World& world, sim::EntityId id, const Wolf& w, const sim::Player& player,
-                                 std::uint32_t zones, int door_state, float time) const;
-    bool valid_move_hint(const sim::World& world, const Wolf& w, const sim::WerewolfHint& h, int door_state,
-                         float time) const;
+    static void use_lately(Wolf& w, sim::EntityId hint, float until, float time);
+    // Whether the hard-coded routes make it take `h`, whatever else there is.
+    bool imperative_move(const Scene& s, const sim::WerewolfHint& h) const;
+    bool imperative_random(const Scene& s, const sim::WerewolfHint& h) const;
+    bool imperative_teleport(const Scene& s, const sim::WerewolfHint& h) const;
+    bool valid_move(const Scene& s, const Wolf& w, const sim::WerewolfHint& h) const;
+    bool valid_random(const Scene& s, const Wolf& w, const sim::WerewolfHint& h) const;
+    bool valid_teleport(const Scene& s, const sim::WerewolfHint& h) const;
+    // The searches: whether one is found (held as its move hint).
+    bool check_all_moves(const Scene& s, Wolf& w);
+    bool check_all_random(const Scene& s, Wolf& w);
+    bool find_move(const Scene& s, Wolf& w);
+    bool find_random(const Scene& s, Wolf& w);
+    sim::EntityId find_teleport(const Scene& s, Wolf& w);
     // Starts the hint's own move where it stands (SetHintActivity: snapped
     // to the hint, then its activity); false if it has none.
-    bool start_hint_move(sim::World& world, NpcActions& actions, sim::EntityId id, Wolf& w, sim::WerewolfHint& h,
-                         float time, std::mt19937& rng);
+    bool start_hint_move(const Scene& s, Wolf& w, sim::WerewolfHint& h);
     // Its hint move done: on through the hint it opens, else finished.
-    void after_hint_move(sim::World& world, NpcActions& actions, sim::EntityId id, Wolf& w, float time,
-                         std::mt19937& rng);
-    void finish_special_move(sim::World& world, sim::EntityId id, Wolf& w, float time, float lock);
-    void choose(sim::World& world, NpcActions& actions, sim::Player& player, sim::EntityId id, Wolf& w,
-                std::uint32_t zones, float time, std::mt19937& rng);
-    void teleport_out(sim::World& world, NpcActions& actions, sim::EntityId id, Wolf& w, float time);
-    sim::EntityId find_teleport_hint(const sim::World& world, sim::EntityId id, const Wolf& w,
-                                     const sim::Player& player, std::uint32_t zones, int door_state,
-                                     float time) const;
+    void after_hint_move(const Scene& s, Wolf& w);
+    void finish_special_move(const Scene& s, Wolf& w, float lock);
+    void task_failed(const Scene& s, Wolf& w);
+    // GatherConditions, SelectIdealState and SelectSchedule.
+    void gather(const Scene& s, Wolf& w);
+    void select(const Scene& s, Wolf& w);
+    void go_to_hint(const Scene& s, Wolf& w);
+    void teleport_out(const Scene& s, Wolf& w);
     void init_hint_groups(sim::World& world);
     bool groups_done_ = false;
+    bool player_open_ = true;
+    // What has_path found this update, for a hull so wide.
+    struct Ways {
+        float wide = 0;
+        NavGraph::NearNodes near;
+        std::map<std::pair<formats::Vec3, formats::Vec3>, bool> known;
+    };
+    mutable Ways ways_;
 
     const vfs::GameFileSystem& files_;
     std::optional<NavGraph> graph_;
