@@ -939,3 +939,48 @@ TEST_CASE("Map fixes: the outdoors' sounds come back once the werewolf is dead")
     w.advance(6.0);
     CHECK(music() == before);
 }
+
+TEST_CASE("sp_observatory_1: back from the observatory the player stands in the cable car up the line, and rides down in it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sp_observatory_1");
+    const formats::Vec3 station = *session.world().landmark("tram_landmark");
+    // Seconds go by, the player at rest, until the map is `map`.
+    const auto ride = [&](float seconds, std::string_view map) {
+        for (int i = 0; i < static_cast<int>(seconds * 60.0f); ++i) {
+            session.world().player()->move(session.world(), UserCommand{}, 1.0f / 60.0f);
+            if (session.advance(1.0 / 60.0) && session.map() == map) {
+                return true;
+            }
+        }
+        return false;
+    };
+    // How far the player is from the car's floor (the landmark is on it).
+    const auto off = [&] {
+        const formats::Vec3 at = session.world().player()->feet(), mark = *session.world().landmark("tram_landmark");
+        return std::hypot(at[0] - mark[0], at[1] - mark[1], at[2] - mark[2]);
+    };
+    // In the car the trigger sends it up; near the top the map changes.
+    session.world().player()->teleport(session.world(), station);
+    REQUIRE(ride(90.0f, "sp_observatory_2"));
+    CHECK(off() < 24.0f);
+    // And back.
+    session.world().queue_input("transition_to_sp_observatory_1", "ChangeNow", "", 0, kNoEntity, kNoEntity);
+    REQUIRE(ride(1.0f, "sp_observatory_1"));
+    const formats::Vec3 up = session.world().player()->feet();
+    CAPTURE(up[0]);
+    CAPTURE(up[2]);
+    CHECK(up[2] > station[2] + 300.0f); // Not at the station, where its place in the map is.
+    CHECK(off() < 24.0f);
+    for (int i = 0; i < 12; ++i) {
+        ride(5.0f, "");
+        CAPTURE(i);
+        CHECK(off() < 24.0f);
+    }
+    const formats::Vec3 down = session.world().player()->feet();
+    CHECK(std::hypot(down[0] - station[0], down[1] - station[1], down[2] - station[2]) < 32.0f);
+}

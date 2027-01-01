@@ -783,10 +783,17 @@ TEST_CASE("Ming Xiao's fight: once the monster she strikes with her tentacles, c
         run(1.0f);
     }
     CHECK(said("charges") >= 1);
-    run(4.0f);
-    CHECK(charge_blows >= 1);
     // ChargeResetTimeNormal on before the next.
     CHECK(ming->ming_xiao()->charge_ready > world.time());
+    // Her three passes, the player kept before her: one blow in all.
+    for (int i = 0; i < 100 && fight.schedule(id) == game::MingXiao::Sched::Charge; ++i) {
+        REQUIRE(player.teleport(world, ahead(70.0f)));
+        player.move(world, {}, 1.0f / 60.0f);
+        run(0.1f);
+    }
+    CHECK(fight.schedule(id) != game::MingXiao::Sched::Charge);
+    CHECK(said("charges") == 1);
+    CHECK(charge_blows == 1);
 
     // Struck in the head with two tentacles or fewer on: she reels.
     MingXiaoState* state = ming->ming_xiao();

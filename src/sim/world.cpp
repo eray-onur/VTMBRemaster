@@ -2488,7 +2488,7 @@ void World::revisit(bool level_change) {
 std::optional<formats::Vec3> World::landmark(std::string_view name) const {
     for (EntityId id : find_by_name(name)) {
         if (entities_[id]->classname() == "info_landmark") {
-            return entities_[id]->origin();
+            return abs_origin(id);
         }
     }
     return std::nullopt;
@@ -2550,7 +2550,7 @@ bool World::teleport_player(std::string_view name) {
     // (GetAbsAngles, vtable 0x36c) turn the player and the view; its origin
     // (GetAbsOrigin, 0x364) is set without touching triggers then.
     const Entity& e = *entities_[found.front()];
-    player_->teleport(*this, e.origin());
+    player_->teleport(*this, abs_origin(e.id()));
     player_->turn_view(e.yaw());
     return true;
 }
@@ -2569,7 +2569,10 @@ Player& World::arrive(const LevelChange& change, Character character) {
     // to itself, facing its angles, the view too; with spawnflag 2 (14) to
     // itself, facing as before; with neither, the player keeps where it
     // stood relative to the last map's. Then the landmark's OnEnterMapHere
-    // fires, the player its activator (the haven's radio turned off).
+    // fires, the player its activator (the haven's radio turned off). To
+    // itself: where it is now (GetAbsOrigin). Griffith Park's two ride on the
+    // cable car, which stands up the line when the player comes back to
+    // sp_observatory_1. (Until 2027-01-01 its place in the map: the station.)
     Entity* mark_entity = nullptr;
     for (EntityId id : find_by_name(change.landmark)) {
         if (entities_[id]->classname() == "info_landmark") {
@@ -2578,10 +2581,10 @@ Player& World::arrive(const LevelChange& change, Character character) {
         }
     }
     if (mark_entity && (change.at_landmark || (mark_entity->spawnflags() & 1) != 0)) {
-        player.teleport(*this, mark_entity->origin());
+        player.teleport(*this, abs_origin(mark_entity->id()));
         player.turn_view(mark_entity->yaw());
     } else if (mark_entity && (mark_entity->spawnflags() & 2) != 0) {
-        player.teleport(*this, mark_entity->origin());
+        player.teleport(*this, abs_origin(mark_entity->id()));
     } else if (const auto mark = landmark(change.landmark)) {
         player.teleport(*this, {(*mark)[0] + change.offset[0], (*mark)[1] + change.offset[1],
                                 (*mark)[2] + change.offset[2]});
@@ -2737,6 +2740,25 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
         return trace(at, at, {0, 0, 0}, {0, 0, 0}, contents::Use, activator).start_solid &&
                trace(eye, at, {0, 0, 0}, {0, 0, 0}, kBrushes, activator).fraction >= 1.0f;
     };
+    // A taxi's driver is solid in the original, as anyone is: its search meets
+    // their box (a standing person's) where it stands out of the car's side
+    // window, or sees the point of it nearest the eye (0x103420c9). OpenBL
+    // keeps drivers out of the way (npc_solid_class), so one whose use point
+    // is out of sight is asked for that point. It matters in the Unofficial
+    // Patch's maps, whose taxis are solid (`solid` 6): the line to the use
+    // point ends at the door.
+    const auto driver_seen = [&](const Entity& e) {
+        if (!iequals(e.classname(), "npc_VTaxiDriver")) {
+            return false;
+        }
+        const NpcHull hull = npc_hull(e);
+        const formats::Vec3 stands = e.position();
+        formats::Vec3 nearest{};
+        for (std::size_t k = 0; k < 3; ++k) {
+            nearest[k] = std::clamp(eye[k], stands[k] + hull.mins[k], stands[k] + hull.maxs[k]);
+        }
+        return seen(e, nearest);
+    };
     // Small props near the ray, nearer than what it hit, and seen: the one
     // whose middle is the least angle off the view, as the original's search
     // keeps the greatest cosine (0x103420b4). (Until 2026-12-25 the nearest
@@ -2785,7 +2807,7 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
         const formats::Vec3 m{at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]};
         const float length = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
         const float cosine = length > 1e-3f ? (m[0] * direction[0] + m[1] * direction[1] + m[2] * direction[2]) / length : 1.0f;
-        if (cosine > straightest && seen(*e, at)) {
+        if (cosine > straightest && (seen(*e, at) || driver_seen(*e))) {
             straightest = cosine;
             target = e->id();
         }

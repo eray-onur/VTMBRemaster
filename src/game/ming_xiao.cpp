@@ -1429,7 +1429,9 @@ void MingXiao::run(sim::World& world, NpcActions& actions, sim::Player& player, 
             }
             // TASK_PLAY_SEQUENCE ACT_CHARGE_ATTACK, three times: each a
             // pass of charge_attack, carried by its movement, its strikes
-            // with the weapon she holds (the spit's).
+            // with the weapon she holds (the spit's). They strike over the
+            // whole of it, so one struck in a pass is not struck in the next
+            // (MeleeFighter::go_on): a charge knocks the player down once.
             const MeleeAttack* charge = nullptr;
             if (const auto info = actions.sequence(world, id, "ACT_CHARGE_ATTACK")) {
                 charge = f.moves.find(info->label);
@@ -1439,7 +1441,11 @@ void MingXiao::run(sim::World& world, NpcActions& actions, sim::Player& player, 
                 return;
             }
             const float rate = set_activity(world, id, f, "ACT_CHARGE_ATTACK");
-            f.fighter.start(*charge, time, rate);
+            if (f.step == 1) {
+                f.fighter.start(*charge, time, rate);
+            } else {
+                f.fighter.go_on(*charge, time, rate);
+            }
             actions.play(world, id, {charge->label}, time, std::nullopt, false, rate);
             ++f.step;
         }

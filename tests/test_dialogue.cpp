@@ -1168,3 +1168,47 @@ TEST_CASE("Glaze integration: Johnny's death ends Dragon's Tail, the Mandarin's 
     }
     CHECK(std::find(told.begin(), told.end(), "Quest Log Updated") != told.end());
 }
+
+TEST_CASE("A taxi's driver is found from beside the car, a solid one too") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    for (const bool solid : {false, true}) {
+        CAPTURE(solid);
+        auto bsp = formats::parse_bsp(*fs.read("maps/sm_hub_2.bsp"));
+        // The Unofficial Patch's taxis are solid, where the game's are not.
+        auto pairs = bsp.entity_pairs;
+        for (auto& e : pairs) {
+            const bool taxi = std::any_of(e.begin(), e.end(), [](const auto& kv) { return kv.second == "taxi"; });
+            for (auto& [key, value] : e) {
+                if (solid && taxi && key == "solid") {
+                    value = "6";
+                }
+            }
+        }
+        bsp.set_entities(std::move(pairs));
+        sim::World w(bsp);
+        w.set_files(&fs);
+        w.load_prop_collision(fs);
+        w.start();
+        const sim::Player& p = w.spawn_player();
+        w.advance(0.1);
+        const sim::Entity& driver = *w.entity(w.find_by_name("Caine").front());
+        const formats::Vec3 at = driver.position();
+        const float yaw = driver.yaw() * 3.14159265f / 180.0f;
+        // From `side` units to the driver's left, looking at the chest.
+        const auto found = [&](float side) {
+            const formats::Vec3 eye{at[0] - std::sin(yaw) * side, at[1] + std::cos(yaw) * side, at[2] + 64.0f};
+            const formats::Vec3 d{at[0] - eye[0], at[1] - eye[1], at[2] + 46.0f - eye[2]};
+            const float l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            return w.use_target(p.id(), eye, {d[0] / l, d[1] / l, d[2] / l}) == driver.id();
+        };
+        CHECK(found(46.0f));
+        CHECK(found(60.0f));
+        if (solid) {
+            CHECK_FALSE(found(-80.0f)); // Not through the whole car.
+        }
+    }
+}

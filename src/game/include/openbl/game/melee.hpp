@@ -215,6 +215,12 @@ public:
     // with it, as MeleeSwingUpdate steps the cycle by the playback rate
     // (0x10346dd7).
     void start(const MeleeAttack& attack, float time, float rate = 1.0f);
+    // The next pass of the attack that has just ended, straight after it:
+    // as start, but the records keep whom they struck. In the original only
+    // being out of its stretch makes a record forget (MeleeSwingStep,
+    // 0x103443d8), not the sequence starting over, so one whose stretch is
+    // the whole sequence strikes a victim once in all the passes.
+    void go_on(const MeleeAttack& attack, float time, float rate = 1.0f);
     // Ends what is under way (knocked back out of it).
     void stop() {
         current_ = nullptr;
@@ -278,6 +284,7 @@ private:
     std::vector<std::array<formats::Vec3, 2>> ends_;
     std::vector<std::vector<std::uint32_t>> struck_;
     std::vector<std::size_t> forget_; // Records past their stretch, to forget at the next update.
+    bool going_on_ = false; // The attack started is the last one's next pass (go_on).
 };
 
 } // namespace openbl::game

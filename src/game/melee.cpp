@@ -234,6 +234,13 @@ void MeleeFighter::start(const MeleeAttack& attack, float time, float rate) {
     started_ = time;
     rate_ = rate > 0.0f ? rate : 1.0f;
     ++count_;
+    going_on_ = false;
+}
+
+void MeleeFighter::go_on(const MeleeAttack& attack, float time, float rate) {
+    const bool same = swing_ == &attack && struck_.size() == attack.hits.size();
+    start(attack, time, rate);
+    going_on_ = same;
 }
 
 void MeleeFighter::recoil(const MeleeAttack& recoil, float time) {
@@ -243,6 +250,7 @@ void MeleeFighter::recoil(const MeleeAttack& recoil, float time) {
     started_ = time;
     rate_ = 1.0f;
     ++count_;
+    going_on_ = false;
 }
 
 bool MeleeFighter::attack(const MeleeMoves& moves, std::uint32_t held, bool airborne, float time) {
@@ -379,7 +387,7 @@ std::vector<MeleeStrike> MeleeFighter::update(const MeleeMoves& moves, float tim
     }
     if (current_ != swing_ || count_ != swing_count_) {
         // A new swing (MeleeSwingUpdate, 0x10346cd0): its segments where
-        // they start, nothing struck yet.
+        // they start, nothing struck yet (but by a pass before: go_on).
         swing_ = current_;
         swing_count_ = count_;
         swing_cycle_ = 0.0f;
@@ -393,8 +401,10 @@ std::vector<MeleeStrike> MeleeFighter::update(const MeleeMoves& moves, float tim
             }
             ++r;
         }
-        struck_.assign(current_->hits.size(), {});
-        forget_.clear();
+        if (!std::exchange(going_on_, false)) {
+            struck_.assign(current_->hits.size(), {});
+            forget_.clear();
+        }
     }
     // A record past its stretch in the last update forgets whom it struck
     // only now: the caller weighed that update's strikes, made at its steps

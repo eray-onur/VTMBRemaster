@@ -177,6 +177,7 @@ The map then slows and stops the doors, calls the cable car, hides the countdown
   - **Elsewhere:** the sewer train, the Giovanni truck and the taxi ride's scenery use the same class.
   - Code: `FuncKeyframedMover` in `src/sim/movers.cpp`.
 - **The line:** `tram_kf_0`, off the map below, through `tram_kf_4` (where the car starts) to `tram_kf_14` (the station). `tram_kf_14`'s `NextKey` names `tram_kf_15`, which does not exist, and that ends the line. The first trip runs at 150 units a second, every later one at 90: the way back takes about 50 s.
+- **Back in `sp_observatory_1`** the car stands where it was left, up the line, and the player arrives in it: the landmark is on the car ([maps.md](../formats/maps.md)). Its `OnEnterMapHere` holds the player still and sends the car down; docking opens its doors and lets the player go.
 - **The station's gate** opens as the car comes in and shuts as it leaves, by a trigger that moving brushes touch ([triggers.md](triggers.md#filters), `spawnflags` 4). It stayed shut until 2027-01-01.
 - **The ride is steady** at any frame rate since 2027-01-01 ([movement.md](movement.md#between-two-steps)), and the lamps it passes cast no shadows in it ([RENDERING.md](../RENDERING.md#lamp-shadows)).
 - **`prop_clockhand`** (`CPropClockHand`) turns a model like a clock's hand by a `hud_timer` (`timer_entity`).

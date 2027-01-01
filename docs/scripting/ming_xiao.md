@@ -172,6 +172,8 @@ Once she is the monster, `game::MingXiao` runs her fight: her own conditions, st
 - The tentacle's next blow is due `GetAttackDelay` from now.
 - While it plays (`0x10393930`) she keeps turning to the player. Once it is over, her spit (`item_w_mingxiao_spit`) is active again.
 
+**One blow a charge.** The charge's hit records strike over the whole of `charge_attack` (0 to 1), and a record forgets whom it struck only while it is out of its stretch (`MeleeSwingStep`, `vampire.dll` `0x103443d8`; the lists are emptied nowhere else), not as the sequence starts over. So whoever is struck in one of the three passes is not struck again in the next ones, and a charge knocks the player down (`ACT_KNOCKBACK_BIGUPPERCUT`) once at most. Read, not seen running. Until 2027-01-01 each of OpenBL's passes began afresh, so a charge could knock the player down three times (the owner's report). Code: `MeleeFighter::go_on`; test: "charges the near" in `tests/test_ming_xiao.cpp`.
+
 **Her weapons.** A tentacle's blow lands with her melee weapon's dice. The charge's blows land with the spit's, since she holds the spit then. Kept ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)).
 
 **Her shoot position.** Her weapon's lines and shots leave from 55 units above the place in question (`Weapon_ShootPosition`, `0x103338c0`). It would use the active weapon's `muzzleflash` attachment, but her spit's `w_null.mdl` has no bones. So it falls back on `m_HackedGunPos`, which `NPCInit` sets to 0 0 55 (`0x10298e18`). Her ranged weapon's `WeaponLOSCondition` (`CWeaponRanged`, `0x1024f330`) takes the place she would stand, adds that, and traces from there (`0x1024f3d0`).

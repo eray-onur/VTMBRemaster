@@ -500,7 +500,7 @@ public:
     // The player to where its controller is now (the game calls it after
     // moving NPCs; the world as its clock advances).
     void follow_controller();
-    // An info_landmark's origin, by name.
+    // Where an info_landmark is now (one may ride on a cable car), by name.
     std::optional<formats::Vec3> landmark(std::string_view name) const;
     // Runs the clock `seconds` forward: queued inputs and thinks due by then,
     // in time order (inputs queued with no delay run in the same step).
