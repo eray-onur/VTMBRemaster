@@ -2495,6 +2495,19 @@ std::size_t WorldRenderer::build_shader_data(const WorldDrawSettings& settings) 
             append_light_walls(shader_data_, *walls);
         }
     }
+    // The casting lamps' likewise, their rows' last float saying where.
+    if (settings.lamp_shadows && settings.lamp_walls) {
+        for (std::size_t i = 0; i < settings.lamp_walls->size(); ++i) {
+            const std::shared_ptr<const LightWalls>& walls = (*settings.lamp_walls)[i];
+            const std::size_t lamp = kStyleFloats + kFogFloats + kEyeFloats + kLightFloats + i * LampShadows::kRows * 4;
+            if (!walls || shader_data_[lamp + 23] <= 0.0f ||
+                (shader_data_.size() + LightWalls::kRows * 4) * sizeof(float) > rhi::kMaxShaderDataSize) {
+                continue;
+            }
+            shader_data_[lamp + 35] = static_cast<float>(shader_data_.size() / 4);
+            append_light_walls(shader_data_, *walls);
+        }
+    }
     // OpenBL's room reflections: a box a cubemap, and in each material's row
     // where its cubemap's lies (the self-illumination tint's fourth).
     if (settings.rooms && settings.cubemap_rows) {

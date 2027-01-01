@@ -84,6 +84,14 @@ A brush entity blocks unless it is a volume: triggers, `func_illusionary`, the a
 
 A `trigger_push` gives the player a base velocity for its next move ([triggers.md](triggers.md#pushes-trigger_push)): the flat part is added to the velocity for the walk or the fall and taken back out after (Source's `WalkMove` and `AirMove`, `vampire.dll` `0x101204f6`), and the upward part is added to the velocity times the step (`StartGravity`, `0x10123eab`). Climbing takes none; swimming adds all of it to its move and takes it out after. In water the push sets the velocity itself. Code: `Player::add_base_velocity`, `Player::move`.
 
+## Between two steps
+
+Movers go by steps 1/66 s apart, the original's ticks. A frame drawn more or less often than that showed them moved with some frames and not with others, and the player standing on one with them: the cable car of `sp_observatory_2` jerked all the way up. *OpenBL's* (since 2027-01-01): after the steps of a frame, a door, a `func_movelinear`, a `func_rotating`, a `func_keyframed_mover` or a lift that is under way is brought on to where it is at the frame's own time (`Entity::glide` in `src/sim/movers.cpp`, called by `World`), its children and whoever stands on it with it. Its steps, its arrival and its outputs stay at the original's times. What goes by steps still does: triggers a brush enters are asked at its steps, and a brush hurts who is in its way at most 66 times a second.
+
+The view, the weapon in hand and the player's body are placed before the world moves, so each is moved on by as much as the world then carried the player (`World::player_carried`).
+
+Test: "between its steps it moves with every frame" in `tests/test_observatory.cpp`.
+
 ## Moving brushes
 
 Doors, lifts, trains and fans are solid brush entities that move (their own motion, or a parent's carrying them: the blades of `hw_warrens_4`'s fan are three `func_brush`es parented to the `func_rotating` hub). As Source's pushers do (`SV_Push`, `SV_PushRotate`), each one that moved over a step moves the player by its own motion over that step if the player stands on it, or if it moved into the player (clear of it before, inside it now): the player keeps its place against it, so a lift carries them and a blade sweeps them along its face. Code: `World::push_characters`, after each step's thinks; `Player::ground_entity`. A player already inside it before it moved is left alone, so nothing carries a stuck player round.

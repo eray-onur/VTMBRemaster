@@ -79,7 +79,13 @@ VSOutput vs_main(VSInput input) {
 static const uint kSteps = 28;       // The march's steps, growing by kGrowth from kFirstStep.
 static const float kFirstStep = 3.0;
 static const float kGrowth = 1.26;
-static const uint kRefine = 5;       // Halvings between the last step missed and the one hit.
+// A polished floor's, which mirrors sharply: over as far a way, no stride
+// over what is thin (a stair's side, its handrail), whose picture would
+// come out in teeth and pieces.
+static const uint kFloorSteps = 72;
+static const float kFloorFirstStep = 2.0;
+static const float kFloorGrowth = 1.065;
+static const uint kRefine = 8;       // Halvings between the last step missed and the one hit.
 static const float kMaxLength = 3000.0; // How far a ray goes, in world units.
 static const float kPuddleDarkening = 0.25;
 // How much of the ground under it a street's reflection hides, of what a
@@ -302,10 +308,14 @@ float4 ps_march(VSOutput input) : SV_Target {
     const float3 r = reflect(v, n);
     // A bias off the ground, so the ray does not hit the ground it leaves.
     const float3 start = c + n * (0.5 + c.z * 0.002);
-    float t = kFirstStep * (0.5 + noise(half_p)), last = 0.0, step = kFirstStep;
+    const bool fine = o.floor > max(o.street, o.puddle);
+    const uint steps = fine ? kFloorSteps : kSteps;
+    const float growth = fine ? kFloorGrowth : kGrowth;
+    const float first = fine ? kFloorFirstStep * (0.75 + 0.5 * noise(half_p)) : kFirstStep;
+    float t = fine ? first : first * (0.5 + noise(half_p)), last = 0.0, step = first;
     // Whether the last step lay behind what the view shows: hidden by it.
     bool hidden = false;
-    for (uint i = 0; i < kSteps && t < kMaxLength; ++i) {
+    for (uint i = 0; i < steps && t < kMaxLength; ++i) {
         const float3 q = start + r * t;
         if (q.z < 1.0) {
             break; // Behind the eye.
@@ -337,7 +347,7 @@ float4 ps_march(VSOutput input) : SV_Target {
             // there, or far behind it, past the edge of what hides the ray?
             const float at = behind ? hi : lo;
             const float3 m = start + r * at;
-            const bool on = behind_at(m) < 1.0 + step * 0.2 + m.z * 0.01;
+            const bool on = behind_at(m) < 1.0 + step * 0.03 + m.z * 0.01;
             if (on && !behind) {
                 // Out through the back of what hid it (a table top from
                 // below): what it struck is not in the view, so nothing.
@@ -353,7 +363,7 @@ float4 ps_march(VSOutput input) : SV_Target {
             hidden = behind;
         }
         last = t;
-        step *= kGrowth;
+        step *= growth;
         t += step;
     }
     return 0.0;

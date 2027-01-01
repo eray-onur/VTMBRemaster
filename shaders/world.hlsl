@@ -220,7 +220,8 @@ static const float kBulbRim = 4.0;        // a bulb's map is six views to a laye
 // times its style and its fade, attenuation and inner cone (2 for a bulb),
 // direction and outer cone, the projection's [2][2] and [3][2] and the
 // texel (a bulb: the picture) at which the map without what the lightmaps
-// hold already begins (LampShadows::Layer).
+// hold already begins (LampShadows::Layer) and the row at which its table of
+// walls does (0: it has none).
 float3 lamp_blocked(uint i, Texture2D<float> map, float3 world, float3 n, float3 light) {
     const uint r = kLampShadows + i * 9;
     const float4 color = style_values[r + 5];
@@ -241,8 +242,11 @@ float3 lamp_blocked(uint i, Texture2D<float> map, float3 world, float3 n, float3
     const float4 attenuation = style_values[r + 6];
     const float4 spot = style_values[r + 7];
     float cone = 1.0;
-    if (attenuation.w < 1.5) {
-        cone = saturate((dot(-to, spot.xyz) - spot.w) / max(attenuation.w - spot.w, 1e-3));
+    // (render::inner_cone: 2 is a bulb, which has none, and 4 more a wide
+    // spot, whose map is six views as a bulb's.)
+    if (attenuation.w != 2.0) {
+        const float inner = attenuation.w > 2.5 ? attenuation.w - 4.0 : attenuation.w;
+        cone = saturate((dot(-to, spot.xyz) - spot.w) / max(inner - spot.w, 1e-3));
         if (cone <= 0.0) {
             return 0.0;
         }
@@ -308,8 +312,31 @@ float3 lamp_blocked(uint i, Texture2D<float> map, float3 world, float3 n, float3
         }
     }
     shadow /= 9.0;
+    if (shadow <= 0.0) {
+        return 0.0;
+    }
+    // Behind a wall the lamp does not reach at all: there the props' shadows
+    // would fall through it, wherever other lamps make the place as bright as
+    // this one would (the lightmap alone cannot tell them apart).
+    shadow *= light_walls_reach((uint)style_values[r + 8].w, world);
     const float fade = 1.0 - smoothstep(origin.w * 0.75, origin.w, d);
     return full * (shadow * reached * fade * color.w);
+}
+
+// How much of its baked light a surface still has the lamps of: all at its
+// place in the map, and none once it has gone far from it (a cable car, a
+// lift), for its light is that of where it was baked, whatever lamps it
+// passes. A door stays near enough.
+float light_at_home(float3 world) {
+    if (pc.transform_row == 0) {
+        return 1.0;
+    }
+    const float4 r0 = style_values[pc.transform_row];
+    const float4 r1 = style_values[pc.transform_row + 1];
+    const float4 r2 = style_values[pc.transform_row + 2];
+    const float3 off = world - float3(r0.w, r1.w, r2.w);
+    const float3 home = off.x * r0.xyz + off.y * r1.xyz + off.z * r2.xyz;
+    return 1.0 - smoothstep(128.0, 192.0, distance(world, home));
 }
 
 // What the casting lamps' props keep from a surface's `light` (lightmap
@@ -326,6 +353,10 @@ float3 lamp_shadowed(float3 world, float3 n, float3 light) {
     blocked += lamp_blocked(1, lamp_map1, world, n, light);
     blocked += lamp_blocked(2, lamp_map2, world, n, light);
     blocked += lamp_blocked(3, lamp_map3, world, n, light);
+    if (all(blocked <= 0.0)) {
+        return light;
+    }
+    blocked *= light_at_home(world);
     // Half taking the lamps' own colour out (a warm lamp's shadow left in
     // the cool light), half darkening what is there by the same share: the
     // lamps' light is an estimate of the bake's, and where it runs over in

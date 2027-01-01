@@ -177,11 +177,16 @@ The map then slows and stops the doors, calls the cable car, hides the countdown
   - **Elsewhere:** the sewer train, the Giovanni truck and the taxi ride's scenery use the same class.
   - Code: `FuncKeyframedMover` in `src/sim/movers.cpp`.
 - **The line:** `tram_kf_0`, off the map below, through `tram_kf_4` (where the car starts) to `tram_kf_14` (the station). `tram_kf_14`'s `NextKey` names `tram_kf_15`, which does not exist, and that ends the line. The first trip runs at 150 units a second, every later one at 90: the way back takes about 50 s.
+- **The station's gate** opens as the car comes in and shuts as it leaves, by a trigger that moving brushes touch ([triggers.md](triggers.md#filters), `spawnflags` 4). It stayed shut until 2027-01-01.
+- **The ride is steady** at any frame rate since 2027-01-01 ([movement.md](movement.md#between-two-steps)), and the lamps it passes cast no shadows in it ([RENDERING.md](../RENDERING.md#lamp-shadows)).
 - **`prop_clockhand`** (`CPropClockHand`) turns a model like a clock's hand by a `hud_timer` (`timer_entity`).
   - It turns about its angle `rotational_axis` (0 pitch, 1 yaw, 2 roll, the default). The angle is the time gone on the timer, in `units` (0 seconds, 1 minutes, 2 hours), times 360 over `units_per_rot` (60).
   - With no timer it goes by the time since it spawned. Its `timer_elapsed` key is read by nothing.
   - The station's two clocks turn once over the 240 seconds.
 - **The doors' lever** is a `prop_switch` whose use sends `ToggleMovement` to the two telescope doors (`func_movelinear`s: [locks.md](locks.md) covers the class). `ToggleMovement` (`0x10116ff0`) works like this: at the end, back to the start; at the start, or on the way back, out to the end; on the way out, nothing. `StopMoving` stops a door where it is.
 - **`prop_largehull_ignore`**: a model prop the werewolf walks through (31 here: the stairs' broken pieces, the signs).
+
+- **The top of the telescope's stairs.** The Unofficial Patch adds two `prop_dynamic` doors there with `solid` 1, `SOLID_BSP`, on a model that is no brush. The engine hits such a thing with nothing (`engine.dll` `0x20069730`: a brush only for a brush model, the box only for `solid` 2, the physics model only for 6). OpenBL gave them their physics model, which walled the platform off, until 2027-01-01 (`solid_bsp` in `src/sim/world.cpp`).
+- **The music.** As the werewolf comes, the cutscene fades in `Scheme Werewolf`, whose music is the combat track whether anyone fights or not, and nothing in the map brings `Scheme Outdoors` back: it played on after the werewolf was dead. *OpenBL's* (since 2027-01-01): the werewolf's `OnFinishCrushAnimation` fades `Scheme Outdoors` in over 4 s ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md#developer-slips-in-code)).
 
 Code: `PropClockHand`, `PropLargeHullIgnore` in `src/sim/movers.cpp`; test: `tests/test_observatory.cpp`.

@@ -192,6 +192,11 @@ public:
                        EntityId caller);
     // Called when the world's clock reaches next_think().
     virtual void think(World& world);
+    // Between two thinks, at the frame's own time: one that moves step by
+    // step is put where it has got to by now, for the steps are 66 a second
+    // and the frames more (the original's client draws them between two
+    // ticks). Told only to those with a think to come.
+    virtual void glide(World&) {}
     // A solid brush entity moved into `other` (the player or an NPC) and
     // could not push it clear (Source's Blocked: World::push_characters).
     virtual void blocked(World&, EntityId /*other*/) {}

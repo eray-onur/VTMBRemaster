@@ -7,6 +7,7 @@
 #include "openbl/render/baked_props.hpp"
 #include "openbl/render/lamp_caster.hpp"
 #include "openbl/render/lamp_receiver.hpp"
+#include "openbl/render/light_walls.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 
 #include <doctest/doctest.h>
@@ -461,4 +462,56 @@ TEST_CASE("Lamp shadows: a door casts by how far it is open, shut nothing") {
     CHECK(swung(-90) == doctest::Approx(1.0f));
     // A garage door of 200 by 108, up by most of its height.
     CHECK(render::door_share({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 100}, {0, 0, 0}, {200, 4, 108}) == doctest::Approx(1.0f));
+}
+
+TEST_CASE("Lamp shadows: a spot too wide for one picture has a bulb's six views, and keeps its cone") {
+    formats::BspWorldLight lamp;
+    lamp.type = formats::BspLightType::Spot;
+    lamp.stopdot = 0.7f;
+    lamp.stopdot2 = 0.5f; // 60 degrees to a side.
+    CHECK(render::spot_fov(lamp) == doctest::Approx(130.0f).epsilon(1e-3));
+    CHECK_FALSE(render::six_pictures(lamp));
+    CHECK(render::inner_cone(lamp) == doctest::Approx(0.7f)); // Under 1.5: one picture.
+    // The observatory's ceiling lamps: 60 and 80 degrees. Of one picture 150
+    // degrees wide the last five to each side were missing, and the stairs'
+    // rail cast a shadow cut off in the middle of the wall.
+    lamp.stopdot = 0.5f;
+    lamp.stopdot2 = 0.1736f;
+    CHECK(render::six_pictures(lamp));
+    CHECK(render::inner_cone(lamp) == doctest::Approx(4.5f)); // Over 2.5: six views, and a cone.
+    lamp.type = formats::BspLightType::Point;
+    CHECK(render::six_pictures(lamp));
+    CHECK(render::inner_cone(lamp) == 2.0f);
+}
+
+TEST_CASE("Lamp shadows integration: the observatory's ceiling lamps do not reach the rooms round the dome") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto data = fs.read("maps/sp_observatory_2.bsp");
+    REQUIRE(data);
+    const formats::BspFile bsp = formats::parse_bsp(std::as_bytes(std::span(*data)));
+    const auto lamp = std::find_if(bsp.world_lights.begin(), bsp.world_lights.end(), [](const auto& l) {
+        return std::abs(l.origin[0] + 402.154f) < 0.1f && std::abs(l.origin[1] + 3.0f) < 0.1f;
+    });
+    REQUIRE(lamp != bsp.world_lights.end());
+    const std::array<float, 3> from{lamp->origin[0], lamp->origin[1], lamp->origin[2]};
+    const render::LightWalls walls = render::trace_light_walls(
+        from, render::light_reach(*lamp),
+        [&](const std::array<float, 3>& a, const std::array<float, 3>& b) -> std::optional<render::LightWallHit> {
+            const auto hit = bsp.trace_lightmap({a[0], a[1], a[2]}, {b[0], b[1], b[2]});
+            if (!hit) {
+                return std::nullopt;
+            }
+            const auto& n = bsp.planes[bsp.faces[hit->face].plane].normal;
+            return render::LightWallHit{{hit->point[0], hit->point[1], hit->point[2]}, {n[0], n[1], n[2]}};
+        });
+    // The wall by a sconce in the next room, where the lamp would bring 0.32
+    // and other lamps do: the dome's beams cast their shadows there.
+    CHECK(render::light_walls_reach(walls, {-615.6f, -109.6f, 187.8f}) < 0.05f);
+    // The floor and the stairs' wall of its own room.
+    CHECK(render::light_walls_reach(walls, {-500.0f, 100.0f, 128.0f}) > 0.95f);
+    CHECK(render::light_walls_reach(walls, {-402.0f, 200.0f, 128.0f}) > 0.95f);
 }

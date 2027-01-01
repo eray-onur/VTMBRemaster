@@ -506,6 +506,10 @@ public:
     // in time order (inputs queued with no delay run in the same step).
     void advance(double seconds);
     double time() const { return time_; }
+    // How far what the player stands on, or what pushes them, took them in
+    // the last advance (a lift, a cable car): the view, placed before it,
+    // goes along (docs/scripting/movement.md#between-two-steps).
+    const formats::Vec3& player_carried() const { return player_carried_; }
     // How long the last advance was (Source's gpGlobals->frametime, for the
     // touches at its end: a trigger_push's force on a prop).
     double frame_seconds() const { return frame_seconds_; }
@@ -1758,6 +1762,9 @@ private:
     // Those physics objects can touch (spawnflag 8), and the bodies in each.
     std::vector<NpcTouchVolume> prop_triggers_;
     void touch_props();
+    // Those moving brushes can touch (spawnflag 4), and the brushes in each.
+    std::vector<NpcTouchVolume> mover_triggers_;
+    void touch_mover(EntityId mover);
     std::vector<EntityId> moved_npcs_;
     bool retouch_npcs_ = true;
     void touch_npcs();
@@ -1811,6 +1818,10 @@ private:
     // entity's motion when last looked at; push_characters moves the player
     // with those that moved into them or carry them.
     std::map<EntityId, Transform> brush_poses_;
+    // When each last crushed whom: 66 times a second at most, however often
+    // it is moved (Entity::glide).
+    std::map<std::pair<EntityId, EntityId>, double> crushed_at_;
+    formats::Vec3 player_carried_{}; // player_carried().
     void push_characters(double seconds);
     // The NPCs' part of it for one brush that moved; adds those it could
     // not push clear to `pinned` and those it leaves inside to `inside`.

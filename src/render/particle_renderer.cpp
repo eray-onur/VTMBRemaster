@@ -38,6 +38,9 @@ struct DecalsOf {
 
 // Particles per draw: 4 float4 each, within the shader-data limit.
 constexpr std::size_t kFloatsPerParticle = 20; // particle.hlsl's kStride x 4.
+// A bank of haze takes 63 parts in a hundred of its light at this distance
+// behind it, by eye (particle_soft.hlsl).
+constexpr float kHazeReach = 500.0f;
 constexpr std::size_t kMaxPerDraw = rhi::kMaxShaderDataSize / (kFloatsPerParticle * sizeof(float));
 
 struct PushConstants {
@@ -493,6 +496,8 @@ void ParticleRenderer::update(float time, const std::array<float, 3>& eye) {
     // Each effect steps on its own (its own particles and random numbers;
     // the map it collides with is only read), on the workers.
     const float dt = time - time_;
+    const float out = !world_.outdoors || world_.outdoors(eye) ? 1.0f : 0.0f;
+    outdoors_ = outdoors_ < 0 ? out : out > outdoors_ ? std::min(outdoors_ + dt * 1.5f, out) : std::max(outdoors_ - dt * 1.5f, out);
     if (decal_handler_) {
         pending_decals_.resize(emitters_.size());
     }
@@ -631,6 +636,10 @@ float ParticleRenderer::soft_stretch(float width, float height) {
     return std::min(0.25f * std::max(std::fabs(width), std::fabs(height)), 32.0f);
 }
 
+bool ParticleRenderer::haze(float width, float height) {
+    return std::min(std::fabs(width), std::fabs(height)) >= 128.0f;
+}
+
 void ParticleRenderer::draw_translucent_item(rhi::CommandList& cmd, std::uint32_t index) {
     draw_quads(cmd, index, nullptr);
 }
@@ -692,8 +701,8 @@ void ParticleRenderer::draw_quads(rhi::CommandList& cmd, std::uint32_t index, co
     pc.fog[3] = pass_fog_.mode();
     pc.eye[3] = pass_fog_.water_z;
     // Neither those drawn in the view nor falling rain fade (OpenBL's soft particles).
-    const bool soft = !behind && pass_depth_ && !emitters_[index].frame &&
-                      emitters_[index].placement.precipitation_bounds <= 0;
+    const bool soft = !behind && pass_depth_ && !emitters_[index].frame;
+    const bool falling = emitters_[index].placement.precipitation_bounds > 0;
     cmd.set_pipeline(behind ? *refract_pipeline_
                      : emitters_[index].frame ? *view_pipeline_
                      : soft                   ? *soft_pipeline_
@@ -731,14 +740,16 @@ void ParticleRenderer::draw_quads(rhi::CommandList& cmd, std::uint32_t index, co
             const bool flat = q.normal[0] != 0 || q.normal[1] != 0 || q.normal[2] != 0;
             const auto& axis = flat ? q.normal : q.velocity;
             // One lying on a surface does not fade into it.
-            const float stretch = soft && !flat ? soft_stretch(q.width, q.height) : 0.0f;
+            const float stretch = !soft || flat ? 0.0f
+                                  : falling     ? (haze(q.width, q.height) ? -kHazeReach : 0.0f)
+                                                : soft_stretch(q.width, q.height);
             const particles::Vec3 at = particles::toward_eye(q.position, eye, q.depth_offset);
             const std::array<float, kFloatsPerParticle> record{at[0], at[1], at[2], q.width * aspect_w,
                                        q.height * aspect_h, q.rotation,
                                        flat ? 2.0f : q.align ? 1.0f : 0.0f, q.refract, q.color[0], q.color[1], q.color[2],
                                        q.mask, axis[0], axis[1], axis[2],
                                        stretch,
-                                       stretch > 2.0f ? water_under(at, stretch * 3.0f) : -1e9f, 0.0f, 0.0f,
+                                       stretch > 2.0f ? water_under(at, stretch * 3.0f) : -1e9f, std::max(outdoors_, 0.0f), 0.0f,
                                        0.0f};
             data_.insert(data_.end(), record.begin(), record.end());
             ++end;

@@ -28,7 +28,7 @@ constexpr std::size_t kLampRows = 9; // LampShadows::kRows: float4 rows a lamp.
 // LampShadows::rows(): a spot's view and projection (4 rows, row-major; a
 // bulb's: the point from it along the world's axes, in the first, second and
 // fourth), origin and reach, intensity and weight (0: it casts nothing), attenuation
-// and inner cone (2: a bulb), direction and outer cone, the projection's [2][2] and [3][2].
+// and inner cone (inner_cone in lamp_caster.hpp: over 1.5 for six views, a bulb's or a wide spot's), direction and outer cone, the projection's [2][2] and [3][2].
 constexpr std::size_t kLampFloats = kLampMaps * kLampRows * 4;
 using LampRows = std::array<float, kLampFloats>;
 
@@ -139,7 +139,7 @@ inline LampPlaces lamp_places(const LampRows* rows) {
 // whether some of its light is in the character's ambient cube, and that
 // light. `light_of`: lamps_lights' answer for those lights; `in_cube`: the
 // cube's lamps, their light as the cube's faces are drawn. The reach is
-// negative for a bulb.
+// negative for a map of six views.
 constexpr std::size_t kLampReceiverFloats = (kLampMaps * 4 + 1 + kLampMaps * 2) * 4;
 inline std::array<float, kLampReceiverFloats> lamp_receiver_rows(const LampRows& rows,
                                                                  const std::array<float, 16>& model_to_world,

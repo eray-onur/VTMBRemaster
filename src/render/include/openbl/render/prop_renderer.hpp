@@ -418,7 +418,7 @@ private:
     void draw_instance(rhi::CommandList& cmd, const std::array<float, 16>& view_projection, const PropDrawSettings& settings,
                        std::size_t rows, std::size_t index, bool translucent, Bound& bound,
                        const rhi::ShaderDataRef* data);
-    const rhi::Pipeline& pipeline_for(const RenderMaterial& m) const;
+    const rhi::Pipeline& pipeline_for(const RenderMaterial& m, bool translucent) const;
 
     rhi::Device& device_;
     MaterialSystem& materials_;

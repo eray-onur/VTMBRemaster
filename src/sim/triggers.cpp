@@ -41,6 +41,12 @@ bool Trigger::active_for_props() const {
     return enabled_ && !hidden() && !removed() && (spawnflags() & 8);
 }
 
+bool Trigger::active_for_movers() const {
+    // Spawnflag 4: pushers, brush entities that move (PassesTriggerFilters,
+    // vampire.dll 0x101c5460: 0x101c53d0, SOLID_BSP and MOVETYPE_PUSH).
+    return enabled_ && !hidden() && !removed() && (spawnflags() & 4);
+}
+
 bool Trigger::accepts(World& world, EntityId activator) const {
     const std::string_view filter = value("filtername");
     return filter.empty() || passes_filter(world, filter, activator);

@@ -1141,6 +1141,9 @@ public:
     // The near plane of the view from `eye` (nearer close over water).
     virtual float near_plane(const glm::vec3& /*eye*/) const { return render::kNear; }
     virtual void advance(float /*time*/) {}
+    // How far that took the player along with what they stand on, for the
+    // view placed before it.
+    virtual glm::vec3 carried() const { return glm::vec3(0.0f); }
     virtual void update(const glm::mat4& /*projection*/, const glm::mat4& /*view*/, const app::Camera&,
                         float /*time*/) {}
     virtual void record(rhi::CommandList&) {}
@@ -4206,6 +4209,7 @@ public:
         record(cmd);
     }
     bool records_apart() const override { return true; }
+    glm::vec3 carried() const override { return carried_; }
     bool record_first() const override { return panel_.has_value(); }
 
     void advance(float scene_time) override {
@@ -4214,6 +4218,7 @@ public:
         // player runs on the world's clock.
         const float time = world_time(scene_time);
         frame_time_ = time;
+        carried_ = glm::vec3(0.0f);
         Profile::Lap lap;
         // The server runs on the scene clock (it stops while paused).
         if (simulation_clock_ && time > *simulation_clock_ && !map_changed_) {
@@ -4234,6 +4239,10 @@ public:
                 simulation_->perception().set_player_light(std::clamp(light, 0.0f, 1.0f));
             }
             map_changed_ = session_.advance(time - *simulation_clock_);
+            if (!map_changed_) {
+                const formats::Vec3& c = simulation_->player_carried();
+                carried_ = {c[0], c[1], c[2]};
+            }
             take_script_console(); // What the step's statements ran, before the frame is drawn.
         }
         simulation_clock_ = time;
@@ -4251,6 +4260,11 @@ public:
     void update(const glm::mat4& projection, const glm::mat4& view, const app::Camera& camera,
                 float scene_time) override {
         const float time = frame_time_;
+        if (view_model_) {
+            for (int k = 0; k < 3; ++k) {
+                view_model_->eye[static_cast<std::size_t>(k)] += carried_[k]; // With the view.
+            }
+        }
         view_from_ = formats::Vec3{camera.position.x, camera.position.y, camera.position.z};
         Profile::Lap lap;
         for (const auto& [id, controllers] : pending_faces_) {
@@ -4807,7 +4821,13 @@ public:
             }
             const sim::Player* skin_of = simulation_ ? simulation_->player() : nullptr;
             characters_->set_player_kindred(skin_of && skin_of->character() && skin_of->character()->kindred);
-            characters_->set_player_body(walking_ ? body_ : std::nullopt, time);
+            std::optional<render::PlayerBody> body = walking_ ? body_ : std::nullopt;
+            if (body) {
+                for (std::size_t k = 0; k < 3; ++k) {
+                    body->feet[k] += carried_[static_cast<int>(k)]; // With the lift or car under it, as the view.
+                }
+            }
+            characters_->set_player_body(body, time);
             std::optional<render::ViewModel> view_model = view_model_;
             if (view_model && view_model_at_view_) {
                 // The lockpick's: at the view as drawn this frame (the lock's camera).
@@ -4951,6 +4971,7 @@ public:
             }
         }
         update_lamp_streaks({viewpoint.x, viewpoint.y, viewpoint.z}, time);
+        update_lamp_walls({viewpoint.x, viewpoint.y, viewpoint.z});
         // The static props' fade follows the main camera in every view, as in the original.
         if (props_ && prop_fade_) {
             props_->update_fades({viewpoint.x, viewpoint.y, viewpoint.z});
@@ -5255,6 +5276,7 @@ public:
         // map drawn once even with the option off, so every bind group's
         // holds a depth).
         settings_.lamp_shadows = nullptr;
+        settings_.lamp_walls = nullptr;
         cmd.gpu_scope("lamp shadows");
         if (world_ && props_) {
             if (!lamp_shadows_) {
@@ -5297,6 +5319,7 @@ public:
                                 });
             if (!lamps.empty()) {
                 settings_.lamp_shadows = &lamp_shadows_->rows();
+                settings_.lamp_walls = &frame_lamp_walls_;
             }
             settings_.lamp_cutouts = lamp_cutouts_;
         }
@@ -6495,28 +6518,20 @@ private:
                        ? styles[static_cast<std::size_t>(w.style)]
                        : 1.0f;
         };
-        // What each brings at the eye, as the lightmaps reckon it (no cone, no n.l).
-        std::vector<std::pair<float, std::size_t>> scored;
-        for (std::size_t i = 0; i < bsp_.world_lights.size(); ++i) {
-            const formats::BspWorldLight& w = bsp_.world_lights[i];
-            if (w.type != formats::BspLightType::Point && w.type != formats::BspLightType::Spot) {
-                continue;
-            }
-            const float dx = w.origin[0] - eye.x, dy = w.origin[1] - eye.y, dz = w.origin[2] - eye.z;
-            const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
-            if (d > render::LampShadows::reach(w) || (seen && !seen->cluster(w.cluster))) {
-                continue;
-            }
-            const float lum = 0.3f * w.intensity[0] + 0.59f * w.intensity[1] + 0.11f * w.intensity[2];
-            const float e = lum * style_of(w) /
-                            std::max(w.constant_attn + w.linear_attn * d + w.quadratic_attn * d * d, 1.0f);
-            if (e >= kShadowLampMin) {
-                scored.emplace_back(e, i);
-            }
-        }
-        std::sort(scored.begin(), scored.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        std::vector<std::pair<float, std::size_t>> scored = shadow_lamp_scores({eye.x, eye.y, eye.z}, styles, seen);
         if (scored.size() > render::LampShadows::kMaps) {
             scored.resize(render::LampShadows::kMaps);
+        }
+        // One whose walls are not known yet comes in once they are (update_lamp_walls).
+        lamp_walls_wanted_.clear();
+        if (simulation_) {
+            std::erase_if(scored, [&](const auto& s) {
+                if (lamp_walls_.contains(s.second)) {
+                    return false;
+                }
+                lamp_walls_wanted_.push_back(s.second);
+                return true;
+            });
         }
         for (ShadowLamp& l : shadow_lamps_) {
             l.wanted = false;
@@ -6550,8 +6565,80 @@ private:
         for (const ShadowLamp& l : shadow_lamps_) {
             const formats::BspWorldLight& w = bsp_.world_lights[l.light];
             out.push_back({&w, style_of(w), l.weight});
+            const auto walls = lamp_walls_.find(l.light);
+            frame_lamp_walls_[out.size() - 1] = walls != lamp_walls_.end() ? walls->second : nullptr;
         }
         return out;
+    }
+    // What each lamp brings at the eye, as the lightmaps reckon it (no cone,
+    // no n.l), where that is enough, the strongest first.
+    std::vector<std::pair<float, std::size_t>> shadow_lamp_scores(const formats::Vec3& eye, std::span<const float> styles,
+                                                                  const formats::ViewVisibility* seen) const {
+        std::vector<std::pair<float, std::size_t>> scored;
+        for (std::size_t i = 0; i < bsp_.world_lights.size(); ++i) {
+            const formats::BspWorldLight& w = bsp_.world_lights[i];
+            if (w.type != formats::BspLightType::Point && w.type != formats::BspLightType::Spot) {
+                continue;
+            }
+            const float dx = w.origin[0] - eye[0], dy = w.origin[1] - eye[1], dz = w.origin[2] - eye[2];
+            const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (d > render::LampShadows::reach(w) || (seen && !seen->cluster(w.cluster))) {
+                continue;
+            }
+            const float style =
+                w.style >= 0 && static_cast<std::size_t>(w.style) < styles.size() ? styles[static_cast<std::size_t>(w.style)] : 1.0f;
+            const float lum = 0.3f * w.intensity[0] + 0.59f * w.intensity[1] + 0.11f * w.intensity[2];
+            const float e = lum * style / std::max(w.constant_attn + w.linear_attn * d + w.quadratic_attn * d * d, 1.0f);
+            if (e >= kShadowLampMin) {
+                scored.emplace_back(e, i);
+            }
+        }
+        std::sort(scored.begin(), scored.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        return scored;
+    }
+    // The walls round the lamps that cast (render/light_walls.hpp), by which
+    // the world's shader knows where a lamp does not reach. The map's first
+    // frame has those near the eye at once; after that one newly near is
+    // traced on a thread of its own, and casts once that is done. Before the
+    // frame is recorded, whose thread reads them.
+    void update_lamp_walls(const formats::Vec3& eye) {
+        if (lamp_walls_job_.valid() && lamp_walls_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            lamp_walls_.merge(lamp_walls_job_.get());
+        }
+        if (!simulation_ || !record_.lamp_shadows || lamp_walls_job_.valid()) {
+            return;
+        }
+        const bool first = shadow_lamp_clock_ < 0.0f;
+        if (first) {
+            lamp_walls_wanted_.clear();
+            for (const auto& [e, i] : shadow_lamp_scores(eye, drawn_styles_, nullptr)) {
+                if (lamp_walls_wanted_.size() == 2 * render::LampShadows::kMaps) {
+                    break;
+                }
+                lamp_walls_wanted_.push_back(i);
+            }
+        }
+        std::erase_if(lamp_walls_wanted_, [&](std::size_t i) { return lamp_walls_.contains(i); });
+        if (lamp_walls_wanted_.empty()) {
+            return;
+        }
+        if (!lamp_collision_) {
+            lamp_collision_ = std::make_unique<sim::Collision>(simulation_->collision());
+        }
+        const auto trace = [this, lamps = std::exchange(lamp_walls_wanted_, {})] {
+            LampWalls traced;
+            for (const std::size_t i : lamps) {
+                const formats::BspWorldLight& w = bsp_.world_lights[i];
+                traced[i] = light_walls_at({w.origin[0], w.origin[1], w.origin[2]}, render::LampShadows::reach(w),
+                                           *lamp_collision_, lamp_walls_ms_);
+            }
+            return traced;
+        };
+        if (first) {
+            lamp_walls_.merge(trace());
+        } else {
+            lamp_walls_job_ = std::async(std::launch::async, trace);
+        }
     }
     std::unique_ptr<render::LightShafts> light_shafts_;  // Likewise (docs/RENDERING.md#light-shafts).
     game::ShaftLights shaft_lights_;                       // Which lamps send rays (the render thread's).
@@ -6632,7 +6719,12 @@ public:
                std::to_string(d.props) + " props (the light holds the shadows of " + std::to_string(d.baked) + " already; " + std::to_string(d.held) + " more in actors' hands left out), " +
                std::to_string(d.cut_meshes) + " of their meshes cut-outs, and " +
                std::to_string(d.world_batches) + " cut-out batches of the world, " + std::to_string(d.doors) +
-               " of its doors (each picture's)" + lit + flashes;
+               " of its doors (each picture's)" + lit +
+               (!lamp_walls_job_.valid() && !lamp_walls_.empty()
+                    ? "; " + std::to_string(lamp_walls_.size()) + " tables of walls traced, " +
+                          std::to_string(lamp_walls_ms_ / static_cast<double>(lamp_walls_.size())) + " ms each"
+                    : std::string()) +
+               flashes;
     }
     // The characters that shaded themselves in the last frame, for a capture's report (empty: none).
     std::string self_shadows_report() const override {
@@ -7840,6 +7932,7 @@ private:
     game::Session& session_;
     app::Simulated<sim::World> simulation_; // The session's world for this map (never read by record()).
     bool map_changed_ = false;
+    glm::vec3 carried_{0.0f}; // carried().
     std::vector<std::string> console_; // take_console's.
     void take_script_console() {
         for (std::string& line : session_.scripts().take_console_commands()) {
@@ -9190,6 +9283,14 @@ private:
     std::size_t streak_job_light_ = 0;
     // Being traced. After what it reads and writes, so that it has ended before they go.
     std::future<std::shared_ptr<const render::LightWalls>> streak_job_;
+    // The lamps that cast shadows, by light, likewise (update_lamp_walls); null: inside a wall.
+    using LampWalls = std::unordered_map<std::size_t, std::shared_ptr<const render::LightWalls>>;
+    LampWalls lamp_walls_;
+    std::vector<std::size_t> lamp_walls_wanted_; // Lamps to cast whose walls are not traced yet.
+    render::LampWallsList frame_lamp_walls_;     // The casting lamps', as the last frame recorded has them.
+    double lamp_walls_ms_ = 0.0;                 // (The thread's while it runs.)
+    std::unique_ptr<sim::Collision> lamp_collision_;
+    std::future<LampWalls> lamp_walls_job_;
     // OpenBL's room reflections (render/room_box.hpp): the box round each of the map's
     // cubemaps, fitted as the map starts to what lines from it meet: the map's brushes and
     // displacements, not its props and doors, and on through what is seen through. For the
@@ -10214,8 +10315,8 @@ private:
                 // SetRateScale as it changes (a ghoul croucher's fire, by
                 // the player's distance), and ScriptHide.
                 sp.fx->rate = rain_replaced(*e) ? 0.0f : e->rate_scale_at(simulation_->time());
-                if (e->classname() == "func_particle") {
-                    particles_->set_rate_scale(sp.fx->index, sp.fx->rate); // (A brush's is not placed again.)
+                if (e->classname() == "func_particle" || (sp.fx->fixed && e->attach_type() == 11)) {
+                    particles_->set_rate_scale(sp.fx->index, sp.fx->rate); // (Neither is placed again.)
                 }
                 // A screen effect only in first person, unless hud_draw_third
                 // (CViewRender::DrawViewModel, 0x10198fa0). Rain that
@@ -10608,6 +10709,16 @@ private:
                     placement.volume = {{{box->first[0], box->first[1], box->first[2]},
                                          {box->second[0], box->second[1], box->second[2]}}};
                     placement.volume_rate = particles::volume_rate(*placement.volume);
+                    particles_->place(*index, {at[0], at[1], at[2]}, placement);
+                } else if (type == 11) {
+                    // Falling round the player, as one the map starts
+                    // (render::ParticleRenderer): the ash of Griffith Park's
+                    // fire, turned on by its scripts.
+                    particles::SystemPlacement placement;
+                    placement.rate_scale = e.rate_scale_at(simulation_->time());
+                    const std::string bounds(e.value("bounds"));
+                    placement.precipitation_bounds =
+                        bounds.empty() ? 512.0f : static_cast<float>(std::atof(bounds.c_str()));
                     particles_->place(*index, {at[0], at[1], at[2]}, placement);
                 }
             }
@@ -22690,10 +22801,17 @@ int run(const Options& given, Display& kept, Run& state) {
             // renderers take this frame's state (update), and the render
             // thread draws it (record) with the HUD and submits it.
             const bool map_frame = !(menu_open && menu_scene) && !(creating && sheet) && scene && scene->records_apart();
-            const app::Camera drawn_view = drawn_camera();
+            app::Camera drawn_view = drawn_camera();
             if (map_frame && !window.minimized()) {
                 const Profile::Scope profile("advance");
                 scene->advance(time);
+                // The player's own view goes with the lift or the car they ride.
+                if (scene->walking() && !shot_camera && !track && !terminal_view) {
+                    drawn_view.position += scene->carried();
+                    if (drawn_view.render_from) {
+                        drawn_view.render_from->position += scene->carried();
+                    }
+                }
             }
             if (loading) {
                 if (scene->map_changed()) {

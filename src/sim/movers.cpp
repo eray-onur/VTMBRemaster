@@ -18,6 +18,13 @@ namespace {
 // Movement is stepped at the original's tick rate.
 constexpr double kMoveStep = 1.0 / 66.0;
 
+// How long ago the last step was, for one due to take its next: what
+// Entity::glide adds to it, so that a lift and who rides it move with every
+// frame and not with some (docs/scripting/movement.md#between-two-steps).
+double since_step(const World& world, const Entity& e) {
+    return e.next_think() ? std::clamp(world.time() - (*e.next_think() - kMoveStep), 0.0, kMoveStep) : 0.0;
+}
+
 // Source's angle convention: pitch down positive, yaw about +z.
 formats::Vec3 angle_forward(const formats::Vec3& angles) {
     const float p = angles[0] * 3.14159265f / 180.0f, y = angles[1] * 3.14159265f / 180.0f;
@@ -121,6 +128,11 @@ public:
             return;
         }
         arrived(world, target_ == 1.0);
+    }
+    void glide(World& world) override {
+        if (position_ != target_) {
+            set_motion(world, motion_at(position_now(world)));
+        }
     }
 
     bool locked() const { return locked_; }
@@ -378,9 +390,18 @@ protected:
         }
     }
 
+    // Where it is between two steps.
+    double position_now(const World& world) const {
+        const double on = since_step(world, *this) * speed_ / std::max(travel_, 1e-3);
+        return target_ > position_ ? std::min(position_ + on, target_) : std::max(position_ - on, target_);
+    }
+
     void move(World& world, double target, EntityId activator) {
         if (target == target_) {
             return;
+        }
+        if (position_ != target_) {
+            position_ = position_now(world); // Turned round on its way.
         }
         if (target == 1.0 && position_ == 0.0) {
             choose_direction(world, activator);
@@ -558,7 +579,7 @@ public:
             // 0x10117470: it stops where it is (no arrival outputs).
             if (target_ != position_) {
                 stopped_heading_ = target_;
-                target_ = position_;
+                target_ = position_ = position_now(world);
                 set_next_think(std::nullopt);
                 stop_move_sounds(world, *this, false); // (OpenBL's: the original's plays on.)
             }
@@ -811,6 +832,9 @@ public:
             set_next_think(world.time() + kMoveStep);
         }
     }
+    void glide(World& world) override {
+        set_motion(world, Transform::rotate(axis_, static_cast<float>(angle_ + speed_ * since_step(world, *this)), pivot_));
+    }
     void save_state(formats::KvNode& out) const override {
         Entity::save_state(out);
         formats::add_number(out, "speed", speed_);
@@ -824,6 +848,7 @@ public:
         angle_ = formats::number_of(in, "angle", angle_);
     }
     bool input(World& world, std::string_view name, std::string_view parameter, EntityId, EntityId) override {
+        const double now = std::fmod(angle_ + speed_ * since_step(world, *this), 360.0);
         if (iequals(name, "Start")) {
             speed_ = max_speed_;
         } else if (iequals(name, "Stop")) {
@@ -837,6 +862,10 @@ public:
             speed_ = max_speed_ * std::strtof(std::string(parameter).c_str(), nullptr);
         } else {
             return false;
+        }
+        if (angle_ != now) {
+            angle_ = now; // On from where it has got to.
+            set_motion(world, Transform::rotate(axis_, static_cast<float>(angle_), pivot_));
         }
         set_next_think(speed_ != 0 ? std::optional<double>(world.time() + kMoveStep) : std::nullopt);
         return true;
@@ -1105,6 +1134,7 @@ public:
         }
         set_next_think(world.time() + kMoveStep);
     }
+    void glide(World& world) override { update(world, on_its_way(world)); }
     void save_state(formats::KvNode& out) const override {
         Entity::save_state(out);
         formats::add_value(out, "at_key", at_key_);
@@ -1166,6 +1196,7 @@ private:
             return;
         }
         activator_ = activator;
+        pos_ = on_its_way(world);
         const bool turned = direction_ != 0;
         direction_ = direction;
         if (direction == 0) {
@@ -1180,9 +1211,25 @@ private:
         }
         set_next_think(world.time() + kMoveStep);
     }
-    void update(World& world) {
+    // Where it is between two steps: on toward its keyframe, not past it.
+    formats::Vec3 on_its_way(const World& world) const {
+        const Entity* to = direction_ != 0 ? keyframe(world, heading_) : nullptr;
+        if (!to) {
+            return pos_;
+        }
+        const formats::Vec3 goal = to->origin();
+        const float dx = goal[0] - pos_[0], dy = goal[1] - pos_[1], dz = goal[2] - pos_[2];
+        const float left = std::sqrt(dx * dx + dy * dy + dz * dz);
+        const float on = static_cast<float>(std::max(speed_, 0.0f) * since_step(world, *this));
+        if (left <= on) {
+            return goal;
+        }
+        return {pos_[0] + dx / left * on, pos_[1] + dy / left * on, pos_[2] + dz / left * on};
+    }
+    void update(World& world) { update(world, pos_); }
+    void update(World& world, const formats::Vec3& at) {
         const formats::Vec3 o = origin();
-        const formats::Vec3 d{pos_[0] - o[0], pos_[1] - o[1], pos_[2] - o[2]};
+        const formats::Vec3 d{at[0] - o[0], at[1] - o[1], at[2] - o[2]};
         set_motion(world, d[0] == 0 && d[1] == 0 && d[2] == 0 ? std::nullopt
                                                            : std::optional<Transform>(Transform::translate(d)));
         world.note_moved(id());
@@ -1355,6 +1402,12 @@ public:
         stop_move_sounds(world, *this, true);
         reach(world, target_);
     }
+    void glide(World& world) override {
+        if (current_ < 0) {
+            const double goal = height(target_), on = since_step(world, *this) * speed_;
+            move_to(world, goal > z_ ? std::min(z_ + on, goal) : std::max(z_ - on, goal));
+        }
+    }
 
     bool is_locked(const World&) const override { return locked_; }
 
@@ -1428,8 +1481,9 @@ private:
         current_ = floor;
     }
 
-    void update_motion(World& world) {
-        const float dz = static_cast<float>(z_ - origin()[2]);
+    void update_motion(World& world) { move_to(world, z_); }
+    void move_to(World& world, double z) {
+        const float dz = static_cast<float>(z - origin()[2]);
         set_motion(world, dz != 0.0f ? std::optional<Transform>(Transform::translate({0.0f, 0.0f, dz})) : std::nullopt);
     }
 

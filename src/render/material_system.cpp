@@ -1017,7 +1017,13 @@ RenderMaterial MaterialSystem::load(const std::string& name, std::optional<forma
     // Every fog helper of the original's shaders turns the fog off for it
     // (stdshader_dx8.dll 0x10016ca0 to 0x10016d60, the material flag 0x4000).
     out.no_fog = flag(*mat, "$nofog");
-    out.translucent = flag(*mat, "$translucent") || out.additive;
+    // One with both $translucent and $alphatest is a cut-out: the original's
+    // blending is turned on for a translucent picture only without the alpha
+    // test (stdshader_dx8.dll 0x10016b50; else 0x10016b30: none, and the
+    // depth written). Blended, the observatory's burning pines and the flames
+    // in them took turns to be drawn over each other.
+    out.cut_out = flag(*mat, "$translucent") && out.alpha_test && !out.additive;
+    out.translucent = (flag(*mat, "$translucent") && !out.cut_out) || out.additive;
     out.self_illum = flag(*mat, "$selfillum");
     // LightmappedGeneric and VertexLitGeneric drop $selfillum and
     // $basealphaenvmapmask when the base texture has no alpha

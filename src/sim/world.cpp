@@ -267,6 +267,9 @@ void World::start(bool new_game) {
                 triggers_.push_back({trigger, index});
                 // Spawnflag 2: NPCs touch it. (On a trigger_changelevel the
                 // flag means something else: not touched at all.)
+                if ((trigger->spawnflags() & 4) && !trigger->changes_level()) {
+                    mover_triggers_.push_back({trigger, index, {}});
+                }
                 if ((trigger->spawnflags() & 8) && !trigger->changes_level()) {
                     prop_triggers_.push_back({trigger, index, {}});
                 }
@@ -350,15 +353,21 @@ void World::save_state(formats::KvNode& out) const {
         }
     }
     formats::add_value(out, "touched", touched);
-    formats::KvNode& npc_touched = formats::add_block(out, "npc_touched");
-    for (const NpcTouchVolume& v : npc_triggers_) {
-        if (!v.inside.empty()) {
-            std::string ids;
-            for (const EntityId id : v.inside) {
-                ids += std::to_string(id) + " ";
+    const auto touchers_of = [&out](const char* name, const std::vector<NpcTouchVolume>& volumes) {
+        formats::KvNode& block = formats::add_block(out, name);
+        for (const NpcTouchVolume& v : volumes) {
+            if (!v.inside.empty()) {
+                std::string ids;
+                for (const EntityId id : v.inside) {
+                    ids += std::to_string(id) + " ";
+                }
+                formats::add_value(block, std::to_string(v.trigger->id()), ids);
             }
-            formats::add_value(npc_touched, std::to_string(v.trigger->id()), ids);
         }
+    };
+    touchers_of("npc_touched", npc_triggers_);
+    if (!mover_triggers_.empty()) {
+        touchers_of("mover_touched", mover_triggers_);
     }
     formats::KvNode& events = formats::add_block(out, "events");
     auto queue = events_;
@@ -590,6 +599,15 @@ void World::load_state(const formats::KvNode& in) {
             retouch_npcs_ = true; // A save from before NPCs touched triggers.
         }
     }
+    for (NpcTouchVolume& v : mover_triggers_) {
+        v.inside.clear();
+        if (const formats::KvNode* block = formats::block_of(in, "mover_touched")) {
+            std::istringstream inside{std::string(formats::value_of(*block, std::to_string(v.trigger->id())))};
+            for (long id; inside >> id;) {
+                v.inside.push_back(static_cast<EntityId>(id));
+            }
+        }
+    }
     if (const formats::KvNode* entities = formats::block_of(in, "entities")) {
         for (const formats::KvNode& state : entities->children) {
             if (Entity* e = entity(static_cast<EntityId>(std::strtol(state.key.c_str(), nullptr, 10)))) {
@@ -810,6 +828,41 @@ void World::touch_props() {
     }
 }
 
+void World::touch_mover(EntityId mover) {
+    // A brush that has just moved, in a trigger moving brushes touch, as
+    // NPCs touch theirs. Its box, turned with it, against the volume.
+    const auto brush = std::find_if(solid_brushes_.begin(), solid_brushes_.end(),
+                                    [&](const auto& b) { return b.first == mover; });
+    if (brush == solid_brushes_.end() || physics_.has(mover)) {
+        return; // Not solid (or moved by the physics, not pushing).
+    }
+    const formats::BspModel& box = bsp_.models[brush->second];
+    const auto placed = [&](const Entity& e) {
+        const Transform at = Transform::translate(e.origin());
+        const auto moved = render_transform(e.id());
+        return moved ? moved->after(at) : at;
+    };
+    for (NpcTouchVolume& v : mover_triggers_) {
+        Trigger& t = *v.trigger;
+        const Entity& e = *entity(mover);
+        const bool in = t.active_for_movers() && !e.removed() && !e.hidden() &&
+                        collision_->trace_moved(v.model, inverse(placed(e)).after(placed(t)), {}, {}, box.mins, box.maxs,
+                                                contents::Any)
+                            .start_solid &&
+                        t.accepts(*this, mover);
+        const auto was = std::find(v.inside.begin(), v.inside.end(), mover);
+        if (in && was != v.inside.end()) {
+            t.touching(*this, mover);
+        } else if (in) {
+            v.inside.push_back(mover);
+            t.start_touch(*this, mover);
+        } else if (was != v.inside.end()) {
+            v.inside.erase(was);
+            t.end_touch(*this, mover);
+        }
+    }
+}
+
 void World::advance(double seconds) {
     follow_controller();
     touch_npcs();
@@ -841,9 +894,17 @@ void World::advance(double seconds) {
             time_ = std::max(time_, think_time);
             thinker->set_next_think(std::nullopt);
             thinker->think(*this);
+            if (!mover_triggers_.empty()) {
+                touch_mover(thinker->id()); // At its own steps, whatever the frame rate.
+            }
         }
     }
     time_ = end;
+    for (const auto& e : entities_) {
+        if (!e->removed() && e->next_think()) {
+            e->glide(*this);
+        }
+    }
     frame_seconds_ = std::max(seconds, 0.0);
     ++frames_;
     buttons_pressed_ = 0;
@@ -3077,6 +3138,7 @@ void World::push_npcs(EntityId brush, std::size_t model, const Transform& before
 }
 
 void World::push_characters(double seconds) {
+    player_carried_ = {};
     // Source's pushers (SV_Push, SV_PushRotate; CPhysicsPushedEntities): a
     // solid brush entity that moved carries the player standing on it, and
     // shoves the player it moved into, by its own motion over the step, so
@@ -3137,6 +3199,9 @@ void World::push_characters(double seconds) {
         const Trace t = trace(feet, to, player_->mins(), player_->maxs(), contents::PlayerSolid, player_->id(), id);
         if (!t.start_solid) {
             player_->shove(*this, t.end);
+            for (std::size_t k = 0; k < 3; ++k) {
+                player_carried_[k] += t.end[k] - feet[k];
+            }
         }
         // Pinned (held back by the world, still inside it): the player slips
         // through it, their own moves passing it until clear (OpenBL's: what
@@ -3155,6 +3220,12 @@ void World::push_characters(double seconds) {
         if (points == 0.0f) {
             return;
         }
+        // At the original's ticks, however often the brush is moved.
+        const auto [last, first] = crushed_at_.try_emplace({brush, who}, time_);
+        if (!first && time_ - last->second < 1.0 / 66.0 - 1e-6) {
+            return;
+        }
+        last->second = time_;
         if (player_ && who == player_->id()) {
             player_->hurt(*this, points, damage_bits::Crush, brush);
         } else if (!werewolf_class(entities_[who]->classname())) {
@@ -4000,6 +4071,15 @@ constexpr std::array<std::uint32_t, 3> kBoxTriangles[] = {{0, 1, 3}, {0, 3, 2}, 
 // alley the Sabbat charge down.
 bool solid_vphysics(const Entity& e) { return e.value("solid") == "6"; }
 
+// SOLID_BSP on a model that is no brush: hit by nothing either. The same
+// ClipRayToCollideable asks the brush (0x20069500) only for a brush model,
+// the box (0x20069570) only for solid 2 and the physics model only for 6.
+// The Unofficial Patch's two telescope doors in sp_observatory_2, whose box
+// would wall off the top of the stairs (the original's are solid 0).
+bool solid_bsp(const Entity& e) {
+    return e.value("solid") == "1" && std::string_view(e.classname()).starts_with("prop_dynamic");
+}
+
 // The props that stop nothing that walks: prop_sign, prop_button and
 // prop_radio, a prop_switch without spawnflag 32768 and a prop_model_state
 // without spawnflag 4. Their Spawn (CPropSign's 0x10211b40, CPropButton's
@@ -4135,7 +4215,8 @@ std::size_t World::load_prop_collision(const vfs::GameFileSystem& files) {
         const bool prop = cls.starts_with("prop_") || cls == "security_camera";
         if (!model.ends_with(".mdl") || (!container && (!prop || cls.starts_with("prop_doorknob") ||
                                                         cls.starts_with("prop_dynamic_ornament") ||
-                                                        cls == "prop_ragdoll" || e.value("solid") == "0"))) {
+                                                        cls == "prop_ragdoll" || e.value("solid") == "0" ||
+                                                        solid_bsp(e)))) {
             continue;
         }
         // Solid 2: its box; otherwise (6, VPhysics, and prop_physics) its .phy.
@@ -4217,7 +4298,7 @@ std::size_t World::load_prop_collision(const vfs::GameFileSystem& files) {
 
 bool World::add_prop_collision(EntityId id) {
     const Entity* e = entity(id);
-    if (!e || !files_ || prop_groups_.count(id)) {
+    if (!e || !files_ || prop_groups_.count(id) || solid_bsp(*e)) {
         return false;
     }
     const std::string model = formats::normalize_game_path(e->value("model"));

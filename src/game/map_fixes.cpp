@@ -79,6 +79,18 @@ int observatory(std::vector<Pairs>& entities) {
             wolf->emplace_back("OnBeginCrushAnimation", disable);
             ++made;
         }
+        // The fight's music never ends: the cutscene's end fades in Scheme
+        // Werewolf, whose music is the combat track with or without a
+        // fight, and nothing brings Scheme Outdoors back. It comes back with
+        // the werewolf dead (both its deaths send this output).
+        bool quiet = !find(entities, "ambient_soundscheme", "Scheme Outdoors");
+        for (const auto& [k, v] : *wolf) {
+            quiet = quiet || v.starts_with("Scheme Outdoors,FadeIn");
+        }
+        if (!quiet) {
+            wolf->emplace_back("OnFinishCrushAnimation", "Scheme Outdoors,FadeIn,4,0,-1,,");
+            ++made;
+        }
     }
     // Both skylights' broken models are named skylight_damaged, so breaking
     // either shows both: each gets its own name (by the skylight it sits

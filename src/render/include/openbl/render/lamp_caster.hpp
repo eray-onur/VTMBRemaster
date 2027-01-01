@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <span>
 
@@ -123,12 +124,36 @@ inline bool touches_actor(const std::array<float, 3>& mins, const std::array<flo
 // (render/baked_props.hpp), for the world.
 enum class LampLayer : std::uint8_t { All, Unbaked };
 
-// One picture of a lamp's map: a spot's whole cone, or one of a bulb's six views.
+// The widest one picture of a spot is, in degrees. A spot whose cone needs a
+// wider one has a bulb's six views: its picture's edge would cut its shadows
+// off in mid-wall (the observatory's ceiling lamps, 160 degrees wide).
+constexpr float kMaxSpotFov = 150.0f;
+// How wide a spot's picture must be: its outer cone and 10 degrees.
+inline float spot_fov(const formats::BspWorldLight& spot) {
+    return 2.0f * 57.29578f * std::acos(std::clamp(spot.stopdot2, -1.0f, 1.0f)) + 10.0f;
+}
+// Whether a lamp's map is six views and not one picture.
+inline bool six_pictures(const formats::BspWorldLight& lamp) {
+    return lamp.type != formats::BspLightType::Spot || spot_fov(lamp) > kMaxSpotFov;
+}
+// What a lamp's row says of its inner cone (shaders/world.hlsl's
+// lamp_blocked): a spot's cosine; a bulb has none, 2; a wide spot's is 4
+// more, so over 1.5 is six views and only 2 has no cone.
+constexpr float kBulbCone = 2.0f, kWideCone = 4.0f;
+inline float inner_cone(const formats::BspWorldLight& lamp) {
+    if (lamp.type != formats::BspLightType::Spot) {
+        return kBulbCone;
+    }
+    return std::max(std::min(lamp.stopdot, 1.0f), lamp.stopdot2 + 0.001f) + (six_pictures(lamp) ? kWideCone : 0.0f);
+}
+
+// One picture of a lamp's map: a spot's whole cone, or one of the six views
+// of a bulb or a wide spot.
 struct LampView {
     std::array<float, 16> view_projection{}; // Column-major, laid where the picture is in the target.
     std::array<std::uint32_t, 2> corner{};   // The picture's first texel there,
     std::uint32_t size = 0;                  // and its side.
-    int face = -1;                           // Which of the six; -1: a spot's.
+    int face = -1;                           // Which of the six; -1: a spot's one.
     // Whether a box can be in it, seen from the lamp's place.
     bool sees(const std::array<float, 3>& lamp, const std::array<float, 3>& mins, const std::array<float, 3>& maxs) const {
         return face < 0 || six_sees(bulb_views(1024.0f), static_cast<std::size_t>(face), lamp, mins, maxs);

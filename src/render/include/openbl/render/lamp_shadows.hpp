@@ -36,7 +36,7 @@ public:
     static constexpr std::uint32_t kSize = 1024; // A spot's picture's side.
     // Each map's target holds two layers: all that casts, and, drawn only
     // where it differs, what the lightmaps lack (Layer). A spot's two
-    // pictures lie side by side, a bulb's twelve four in a row (bulb_corner).
+    // pictures lie side by side, a bulb's twelve four in a row (bulb_corner), and a wide spot's (six_pictures).
     static constexpr std::uint32_t kLayers = 2;
     static constexpr std::uint32_t kOwnHeight = 3 * kBulbFace;
     // The first of them have a row below, for a flash each (render/flash_shadow.hpp).
@@ -45,7 +45,6 @@ public:
         return map < kFlashMaps ? kOwnHeight + kFlashFace : kOwnHeight;
     }
     static constexpr std::size_t kRows = 9;      // shaders/world.hlsl's float4 rows a lamp.
-    static constexpr float kMaxSpotFov = 150.0f;
 
     struct Lamp {
         const formats::BspWorldLight* light = nullptr;

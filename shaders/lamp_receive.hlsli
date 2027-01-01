@@ -33,7 +33,7 @@ static const float kLampRim = 1.0 / 24.0;
 // The share of a lamp's light that reaches `p` with unit normal `n`, 0 to 1.
 // `rx`, `ry` and `rw` give a point's clip x, y and w in the lamp's view from
 // the space `p`, `n` and `lamp` (the lamp's place) are in; `info`: the
-// projection's [2][2] and [3][2], the lamp's reach (negative for a bulb, whose
+// projection's [2][2] and [3][2], the lamp's reach (negative for a bulb or a wide spot, whose
 // map is six views and whose three rows give the point from the lamp along
 // the world's axes), its weight (0: none).
 // `face`: across the triangle's own plane, of any length and either way

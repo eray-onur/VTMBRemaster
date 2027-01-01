@@ -108,6 +108,11 @@ public:
     float water_under(const particles::Vec3& at, float reach) const;
     // How far before a surface a particle this wide and high starts to fade.
     static float soft_stretch(float width, float height);
+    // Of what falls or hangs about the player (precipitation), whether one
+    // is haze and not rain, snow or ash, which are small, and do not fade:
+    // a bank of it (the burning park's, 600 units high) would end on a
+    // slope in a line that wanders with the player.
+    static bool haze(float width, float height);
     void draw_translucent_item(rhi::CommandList& cmd, std::uint32_t index);
     // Refracting particles (a definition with `normal`:
     // docs/PARTICLES.md#refracting) are left out of the translucent pass,
@@ -155,6 +160,9 @@ private:
         std::vector<std::uint32_t> leaves;
         bool made_ready = false;
     };
+    // How far the player is outdoors, 0 to 1, eased as they go in and out:
+    // whether a bank of haze is all about them (particle_soft.hlsl).
+    float outdoors_ = -1; // Not looked at yet.
     // Makes `em`'s particles ready to draw, carried out of its view frame if it has one.
     void collect_quads(Emitter& em) const;
     // Its made particles carried out of its view frame (a no-op without one).

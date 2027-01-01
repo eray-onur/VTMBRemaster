@@ -193,6 +193,9 @@ inline void append_light_walls(std::vector<float>& data, const LightWalls& walls
 // stops that light).
 using LightWallsList = std::array<std::shared_ptr<const LightWalls>, kMaxDynamicLights>;
 
+// The same of the lamps that cast shadows (LampShadows::kMaps).
+using LampWallsList = std::array<std::shared_ptr<const LightWalls>, 4>;
+
 // The tables kept from frame to frame: a light whose place is within kKept
 // units of a kept table's, and reaches no farther than that table was traced,
 // takes it; else one is traced, kMaxNew a frame at most (a light that gets

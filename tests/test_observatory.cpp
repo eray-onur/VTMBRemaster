@@ -830,3 +830,112 @@ TEST_CASE("Map fixes: the countdown hides 5 s after it runs out; the stairs brea
     w.advance(0.2);
     CHECK(w.entity(zone3)->removed());
 }
+
+TEST_CASE("func_keyframed_mover: between its steps it moves with every frame, and who rides it with it") {
+    World world(map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "func_keyframed_mover" "targetname" "car" "origin" "0 0 0" "start_key" "k0" "speed" "100" }
+{ "classname" "mover_keyframe" "targetname" "k0" "origin" "0 0 0" "NextKey" "k1" }
+{ "classname" "mover_keyframe" "targetname" "k1" "origin" "1000 0 0" }
+)"));
+    world.start();
+    const EntityId car = world.find_by_name("car").front();
+    world.queue_input("car", "MoveForwards", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.1);
+    float last = world.entity(car)->position()[0];
+    for (int i = 0; i < 200; ++i) { // 200 frames a second over 66 steps.
+        world.advance(0.005);
+        const float now = world.entity(car)->position()[0];
+        CAPTURE(i);
+        CHECK(now - last == doctest::Approx(0.5f).epsilon(0.02));
+        last = now;
+    }
+}
+
+TEST_CASE("sp_observatory_2: the station's gate opens as the car comes in and shuts as it leaves") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sp_observatory_2");
+    World& w = session.world();
+    const EntityId gate = w.find_by_name("tram_station_safety_door").front();
+    const formats::Vec3 shut = w.abs_origin(gate);
+    const auto open = [&] {
+        const formats::Vec3 at = w.abs_origin(gate);
+        return std::hypot(at[0] - shut[0], at[1] - shut[1], at[2] - shut[2]) > 30.0f;
+    };
+    // The trigger over the track asks for the car alone (spawnflag 4 and a filter).
+    w.queue_input("tram_mover", "MoveForwards", "", 0, kNoEntity, kNoEntity);
+    for (int i = 0; i < 60 * 20; ++i) {
+        w.advance(1.0 / 60.0);
+    }
+    CHECK(open());
+    // The same after a save: the gate does not hear of the car again.
+    formats::KvNode saved;
+    w.save_state(saved);
+    CHECK(formats::block_of(saved, "mover_touched") != nullptr);
+    w.load_state(saved);
+    w.advance(0.5);
+    CHECK(open());
+    w.queue_input("tram_mover", "MoveBackwards", "", 0, kNoEntity, kNoEntity);
+    for (int i = 0; i < 60 * 10; ++i) {
+        w.advance(1.0 / 60.0);
+    }
+    CHECK_FALSE(open());
+}
+
+TEST_CASE("ch_temple_3: a spinning blade stops at its rest, by the trigger it touches there") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("ch_temple_3");
+    World& w = session.world();
+    const EntityId blade = w.find_by_name("Blade_R1_MDL").front();
+    const formats::Vec3 rest = w.abs_origin(blade);
+    const auto away = [&] {
+        const formats::Vec3 at = w.abs_origin(blade);
+        return std::hypot(at[0] - rest[0], at[1] - rest[1]);
+    };
+    w.queue_input("Blade_1_Relay_ON", "Trigger", "", 0, kNoEntity, kNoEntity);
+    float farthest = 0;
+    for (int i = 0; i < 60; ++i) {
+        w.advance(1.0 / 60.0);
+        farthest = std::max(farthest, away());
+    }
+    CHECK(farthest > 100.0f); // All the way round.
+    w.queue_input("Blade_1_Relay_OFF", "Trigger", "", 0, kNoEntity, kNoEntity);
+    for (int i = 0; i < 180; ++i) {
+        w.advance(1.0 / 60.0);
+    }
+    const float stopped = away();
+    CHECK(stopped < 12.0f);
+    w.advance(0.05);
+    CHECK(away() == doctest::Approx(stopped));
+}
+
+TEST_CASE("Map fixes: the outdoors' sounds come back once the werewolf is dead") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sp_observatory_2");
+    World& w = session.world();
+    w.advance(1.0);
+    const auto music = [&] { return w.sound_schemes().tracks()[SoundSchemes::kMusic].file; };
+    const std::string before = music();
+    w.queue_input("Scheme Outdoors", "FadeOut", "", 0, kNoEntity, kNoEntity);
+    w.queue_input("Scheme Werewolf", "FadeIn", "", 0, kNoEntity, kNoEntity);
+    w.advance(1.0);
+    REQUIRE(music() != before);
+    w.entity(w.find_by_name("werewolf").front())->fire_output(w, "OnFinishCrushAnimation", kNoEntity);
+    w.advance(6.0);
+    CHECK(music() == before);
+}

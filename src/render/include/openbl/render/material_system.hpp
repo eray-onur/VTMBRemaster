@@ -54,6 +54,9 @@ struct RenderMaterial {
     bool lens = false;
     bool alpha_test = false;
     float alpha_ref = 0.5f;
+    // $translucent and $alphatest both: a cut-out like any other, but in the
+    // 3D skybox, where it is blended (PropRenderer's blended).
+    bool cut_out = false;
     // OpenBL's thin things (render/thin_things.hpp): drawn smaller than its
     // texels, the cut-out covers a pixel by the share of it they fill
     // (MaterialSystem::set_cover_by_share; shader_alpha_ref).

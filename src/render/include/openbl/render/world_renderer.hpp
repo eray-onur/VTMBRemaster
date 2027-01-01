@@ -121,6 +121,9 @@ struct WorldDrawSettings {
     // OpenBL's lamp shadows (render/lamp_shadows.hpp): LampShadows::rows()
     // for the lamps casting now; null: none.
     const std::array<float, 4 * 9 * 4>* lamp_shadows = nullptr;
+    // The walls round each of those lamps, in the same order: behind them
+    // none of its props' shadows falls. Null: not asked about.
+    const LampWallsList* lamp_walls = nullptr;
     // OpenBL's: the fires' lights that waver now (render/fire_lights.hpp); null: none.
     const FireRows* fires = nullptr;
     // Whether the world's cut-out faces were drawn into the lamps' maps

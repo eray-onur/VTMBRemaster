@@ -182,6 +182,13 @@ std::vector<formats::MdlBonePose> sample_played(const formats::MdlFile& mdl, con
     return out;
 }
 
+// Whether a material is drawn blended, with the translucent things. A
+// cut-out with $translucent too is not, but in the 3D skybox: the fire's glow
+// behind the observatory is drawn before the dome of clouds, which then lay
+// over the glow in the sky and not over that on the far trees, and those shone
+// (OpenBL's: dark against it, as they were).
+bool blended(const RenderMaterial& m, bool skybox) { return m.translucent || (skybox && m.cut_out); }
+
 } // namespace
 
 struct PropRenderer::ParsedModel {
@@ -731,7 +738,7 @@ bool PropRenderer::add_instance(const formats::BspFile& bsp, const PropLighting&
     const glm::vec3 c = glm::make_vec3(inst.lit_at.data());
     for (const Mesh& mesh : model->skins[inst.skin]) {
         inst.envmapped = inst.envmapped || mesh.material->envmap;
-        inst.has_translucent = inst.has_translucent || mesh.material->translucent;
+        inst.has_translucent = inst.has_translucent || blended(*mesh.material, inst.skybox);
     }
     if (static_prop && (static_prop->flags & formats::kStaticPropFades)) {
         inst.fade = *static_prop;
@@ -833,7 +840,7 @@ void PropRenderer::repair_sky_layers(const Model& model) {
             }
             mesh.sky_asked = true;
             const RenderMaterial& m = *mesh.material;
-            if (!sky_layer(m.unlit, m.translucent || m.additive, m.alpha_test,
+            if (!sky_layer(m.unlit, blended(m, true) || m.additive, m.alpha_test,
                            !m.base_frames.empty() || m.multiply_layers || m.camera_feed)) {
                 continue;
             }
@@ -916,7 +923,7 @@ bool PropRenderer::set_entity_model(std::int32_t entity, const std::string& path
         inst.envmapped = inst.has_translucent = false;
         for (const Mesh& mesh : model->skins[inst.skin]) {
             inst.envmapped = inst.envmapped || mesh.material->envmap;
-            inst.has_translucent = inst.has_translucent || mesh.material->translucent;
+            inst.has_translucent = inst.has_translucent || blended(*mesh.material, inst.skybox);
         }
         // (Placed on the old model's faces: kept a while for the frames drawing them.)
         for (Decal& decal : inst.decals) {
@@ -1287,8 +1294,8 @@ const PropRenderer::Model* PropRenderer::load_model(const std::string& path, con
     return models_.emplace(key, std::move(model)).first->second.get();
 }
 
-const rhi::Pipeline& PropRenderer::pipeline_for(const RenderMaterial& m) const {
-    const std::size_t blend = !m.translucent ? 0 : (m.additive ? 2 : 1);
+const rhi::Pipeline& PropRenderer::pipeline_for(const RenderMaterial& m, bool translucent) const {
+    const std::size_t blend = !translucent ? 0 : (m.additive ? 2 : 1);
     return *pipelines_[blend][m.no_cull ? 1 : 0];
 }
 
@@ -1491,7 +1498,8 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
     const auto draw_lod = [&](std::size_t lod, std::uint32_t lod_bits) {
         for (const Mesh& mesh : inst.model->skins[inst.skin]) {
             const RenderMaterial& m = *mesh.material;
-            if (m.translucent != translucent && !fading) {
+            const bool blend = blended(m, inst.skybox);
+            if (blend != translucent && !fading) {
                 continue;
             }
             const GlassView* glass = m.refract && settings.glass && settings.glass->scene ? settings.glass : nullptr;
@@ -1499,7 +1507,7 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
                 continue;
             }
             // A fading prop's opaque meshes blend by the fade, without writing depth.
-            bind(!glass && (m.translucent || !fading) ? pipeline_for(m) : *pipelines_[1][m.no_cull ? 1 : 0]);
+            bind(!glass && (blend || !fading) ? pipeline_for(m, blend) : *pipelines_[1][m.no_cull ? 1 : 0]);
             if (inst.model != bound.model) {
                 cmd.set_vertex_buffer(*inst.model->vertices);
                 cmd.set_index_buffer(*inst.model->indices);
@@ -1519,7 +1527,7 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
             const bool lit = !(m.unlit || glows || settings.fullbright);
             pc.flags = (m.alpha_test ? kAlphaTest : 0) | (lit ? 0 : kUnlit) |
                        (lit && settings.pixel_light ? kPixelLight : 0) |
-                       (m.self_illum ? kSelfIllum : 0) | (m.translucent ? kTranslucent : 0) |
+                       (m.self_illum ? kSelfIllum : 0) | (blend ? kTranslucent : 0) |
                        (m.multiply_layers ? kMultiplyLayers : 0) | (m.additive ? kAdditive : 0) |
                        (settings.bumpmaps && (m.bumpmap || (lit && m.shipped_bumpmap && settings.shipped_bumps &&
                                                             settings.pixel_light))
@@ -1736,7 +1744,7 @@ void PropRenderer::apply_state(Instance& inst, const EntityState& state) {
         inst.envmapped = inst.has_translucent = false;
         for (const Mesh& mesh : inst.model->skins[inst.skin]) {
             inst.envmapped = inst.envmapped || mesh.material->envmap;
-            inst.has_translucent = inst.has_translucent || mesh.material->translucent;
+            inst.has_translucent = inst.has_translucent || blended(*mesh.material, inst.skybox);
         }
         if (inst.envmapped && !inst.cubemap) {
             const formats::Vec3 c{(inst.mins[0] + inst.maxs[0]) * 0.5f, (inst.mins[1] + inst.maxs[1]) * 0.5f,

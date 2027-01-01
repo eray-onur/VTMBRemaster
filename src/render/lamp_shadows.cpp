@@ -152,11 +152,11 @@ void LampShadows::draw(rhi::CommandList& cmd, std::span<const Lamp> lamps, const
         }
         const formats::BspWorldLight& l = *lamp->light;
         const bool spot = l.type == formats::BspLightType::Spot;
+        const bool one = !six_pictures(l);
         const glm::vec3 from(l.origin[0], l.origin[1], l.origin[2]);
         const glm::vec3 along = lamp_along(l);
         const float far = reach(l);
-        const float fov = std::clamp(2.0f * glm::degrees(std::acos(std::clamp(l.stopdot2, -1.0f, 1.0f))) + 10.0f, 30.0f,
-                                     kMaxSpotFov);
+        const float fov = spot ? std::clamp(spot_fov(l), 30.0f, kMaxSpotFov) : 90.0f;
         const glm::vec3 up = std::abs(along.z) < 0.99f ? glm::vec3(0, 0, 1) : glm::vec3(1, 0, 0);
         const glm::mat4 view = glm::lookAt(from, from + along, up);
         glm::mat4 projection = perspective(glm::radians(fov), 1.0f, 4.0f, far);
@@ -167,7 +167,7 @@ void LampShadows::draw(rhi::CommandList& cmd, std::span<const Lamp> lamps, const
         const auto layer = [&](Layer which) {
             const auto k = static_cast<std::uint32_t>(which);
             std::vector<LampView> views;
-            if (spot) {
+            if (one) {
                 views.push_back({laid_at(vp, {k * kSize, 0}, kSize, target), {k * kSize, 0}, kSize, -1});
             } else {
                 for (std::size_t face = 0; face < 6; ++face) {
@@ -193,14 +193,14 @@ void LampShadows::draw(rhi::CommandList& cmd, std::span<const Lamp> lamps, const
         cmd.end_render_target();
 
         float* r = rows_.data() + i * kRows * 4;
-        if (spot) {
+        if (one) {
             for (int row = 0; row < 4; ++row) {
                 for (int k = 0; k < 4; ++k) {
                     r[row * 4 + k] = vp[k][row]; // Row-major, for mul(matrix, point).
                 }
             }
         } else {
-            // A bulb's: the point from the lamp along the world's axes, in
+            // A bulb's or a wide spot's: the point from the lamp along the world's axes, in
             // the rows a spot has clip x, y and w in.
             for (std::size_t k = 0; k < 3; ++k) {
                 float* row = r + (k == 2 ? 3 : k) * 4;
@@ -219,17 +219,16 @@ void LampShadows::draw(rhi::CommandList& cmd, std::span<const Lamp> lamps, const
         r[24] = l.constant_attn;
         r[25] = l.linear_attn;
         r[26] = l.quadratic_attn;
-        // A spot's inner cone (2: a bulb, no cone).
-        r[27] = spot ? std::max(std::min(l.stopdot, 1.0f), l.stopdot2 + 0.001f) : 2.0f;
+        r[27] = inner_cone(l);
         r[28] = along.x;
         r[29] = along.y;
         r[30] = along.z;
         r[31] = spot ? l.stopdot2 : -2.0f;
         const float near = bulb_views(far).near;
-        r[32] = spot ? projection[2][2] : near / (far - near);
-        r[33] = spot ? projection[3][2] : near * far / (far - near);
-        // Where the world's layer begins: a spot's texel, a bulb's picture.
-        r[34] = !two ? 0.0f : spot ? static_cast<float>(kSize) : 6.0f;
+        r[32] = one ? projection[2][2] : near / (far - near);
+        r[33] = one ? projection[3][2] : near * far / (far - near);
+        // Where the world's layer begins: one picture's texel, which of six.
+        r[34] = !two ? 0.0f : one ? static_cast<float>(kSize) : 6.0f;
     }
     if (drawn_.lamps == 0) {
         drawn_ = before; // The report is of the last frame that had lamps.

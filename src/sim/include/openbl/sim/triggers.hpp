@@ -22,6 +22,8 @@ public:
     virtual bool sees_all_npcs() const { return false; }
     // Whether physics objects can (spawnflag 8: a prop flying into it).
     bool active_for_props() const;
+    // Whether moving brushes can (spawnflag 4: a lift, a cable car).
+    bool active_for_movers() const;
     // Whether `activator` passes its filter ("filtername"; none: everyone).
     bool accepts(World& world, EntityId activator) const;
     // Whether the player can use it from a distance (looking at its volume
