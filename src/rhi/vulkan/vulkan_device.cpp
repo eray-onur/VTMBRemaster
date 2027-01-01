@@ -857,6 +857,16 @@ public:
             const bool done = submit_upload([&](VkCommandBuffer cmd) {
                 const VkBufferCopy region{0, 0, data.size()};
                 vkCmdCopyBuffer(cmd, staging.buffer, buffer, 1, &region);
+                // For the draws after it, which nobody waits before.
+                VkMemoryBarrier2 written{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+                written.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+                written.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+                written.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT;
+                written.dstAccessMask = VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT;
+                VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+                dep.memoryBarrierCount = 1;
+                dep.pMemoryBarriers = &written;
+                vkCmdPipelineBarrier2(cmd, &dep);
             });
             release_staging(staging, done);
         }
@@ -2185,12 +2195,15 @@ private:
         return s;
     }
 
-    // Records and runs a one-off transfer, waiting for it to finish.
-    // While a frame is being recorded the transfer is only submitted: the
-    // queue runs it before the frame's own commands, which are submitted
-    // after it, so what the frame draws with is there in time, and the game
-    // does not stop for the GPU each time something is made as it plays (a
-    // character's shadow, built again as it walks; a texture first used).
+    // Records and runs a one-off transfer, without waiting for it: the queue
+    // runs it before the commands of the frame being recorded, or of the next
+    // one, which are submitted after it, so what the frame draws with is
+    // there in time, and the game does not stop for the GPU each time
+    // something is made as it plays (a character's shadow, built again as it
+    // walks; a texture first used; the blood a blow leaves, made between two
+    // frames: a wait there is for all the GPU has been given, a frame or two).
+    // Between two frames it waits only once what is not waited for holds
+    // kUploadBatchBytes, for no frame may be coming to free it.
     // Returns whether the transfer is done (false: what it reads must be
     // kept until the frame is, release_staging).
     bool submit_upload(const std::function<void(VkCommandBuffer)>& record) {
@@ -2222,7 +2235,7 @@ private:
         VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
         submit.commandBufferInfoCount = 1;
         submit.pCommandBufferInfos = &cmd_info;
-        if (in_frame_) {
+        if (in_frame_ || loose_bytes() < kUploadBatchBytes) {
             check(vkQueueSubmit2(queue_, 1, &submit, VK_NULL_HANDLE), "vkQueueSubmit2 (upload)");
             defer([d = device_, pool = upload_pool_, cmd] { vkFreeCommandBuffers(d, pool, 1, &cmd); });
             return false;
@@ -2231,7 +2244,25 @@ private:
         check(vkWaitForFences(device_, 1, &upload_fence_, VK_TRUE, UINT64_MAX), "vkWaitForFences (upload)");
         check(vkResetFences(device_, 1, &upload_fence_), "vkResetFences");
         vkFreeCommandBuffers(device_, upload_pool_, 1, &cmd);
+        free_loose(true); // Submitted before it, so done as well.
         return true;
+    }
+    // The sources of the transfers not waited for: freed once the frame after them has run.
+    std::size_t loose_bytes() const {
+        std::size_t bytes = 0;
+        for (const auto& [frame, staging] : loose_staging_) {
+            bytes += staging.size;
+        }
+        return bytes;
+    }
+    void free_loose(bool all) {
+        std::erase_if(loose_staging_, [&](const std::pair<std::uint64_t, Staging>& l) {
+            if (!all && l.first + kFramesInFlight > frame_counter_) {
+                return false;
+            }
+            vmaDestroyBuffer(allocator_, l.second.buffer, l.second.allocation);
+            return true;
+        });
     }
 
     // A transfer's source: destroyed now if the transfer is done, else once
@@ -2250,7 +2281,7 @@ private:
                 flush_uploads();
             }
         } else {
-            defer([a = allocator_, b = staging.buffer, m = staging.allocation] { vmaDestroyBuffer(a, b, m); });
+            loose_staging_.emplace_back(frame_counter_, staging);
         }
     }
 
@@ -2291,6 +2322,8 @@ private:
     }
 
     void run_deletions(bool all) {
+        const std::lock_guard lock(mutex_);
+        free_loose(all);
         auto it = deletions_.begin();
         while (it != deletions_.end()) {
             if (all || it->first + kFramesInFlight <= frame_counter_) {
@@ -2348,6 +2381,7 @@ private:
     std::vector<VkCommandBuffer> batch_commands_;
     std::vector<Staging> batch_staging_;
     std::size_t batch_bytes_ = 0, batch_unsubmitted_ = 0;
+    std::vector<std::pair<std::uint64_t, Staging>> loose_staging_; // By the frame they were submitted in or before.
     static constexpr std::size_t kUploadBatchBytes = std::size_t{64} << 20;
     static constexpr std::size_t kBatchSubmitBytes = std::size_t{4} << 20;
     VulkanCommandList command_list_;

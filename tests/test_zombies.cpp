@@ -1093,6 +1093,7 @@ TEST_CASE("Impact effects: a zombie's blow on the player's flesh is Impact_Flesh
         CHECK_MESSAGE(fs.exists("materials/" + decal + ".vmt"), decal);
         const std::string stain = blood_stain(rng);
         CHECK_MESSAGE(fs.exists("materials/" + stain + ".vmt"), stain);
+        CHECK(std::ranges::count(blood_stains(), stain) == 1); // Those read with the map.
     }
     // TraceBleed: clubs, blades and bullets bleed, fists and burns do not;
     // 1, 2 or 4 stains by the amount.

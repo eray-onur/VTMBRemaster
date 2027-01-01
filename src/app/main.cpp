@@ -1630,6 +1630,10 @@ public:
         materials_->prefetch(render::map_material_names(*assets_, bsp_));
         core::LoadProgress::enter(core::LoadProgress::Stage::World);
         world_ = std::make_unique<render::WorldRenderer>(device, *materials_, bsp_, options.shown);
+        // Read with the map, not at the first blow that bleeds.
+        for (const std::string& stain : sim::blood_stains()) {
+            materials_->material(stain);
+        }
         begin_rooms(session.world().collision());
         world_fog_ = render::Fog::from_entity(bsp_.entities.at(0));
         fog_allowed_ = options.fog;
@@ -14207,15 +14211,16 @@ private:
     // Where the line `from` - `to` of an NPC's shot meets the hitboxes of NPC
     // `id` (kNoEntity: the player), posed as they are drawn: a fraction of
     // it, or nullopt past them; not posed yet, their box, which it enters at
-    // `enters` (NpcCombat::set_body_test).
+    // `enters` (NpcCombat::set_body_test). Read without waiting for the frame
+    // being drawn (Drawn<>::peek): each gunman asks ten times a second.
     std::optional<float> body_on_line(sim::EntityId id, const formats::Vec3& from, const formats::Vec3& to,
                                       float enters) {
         const bool players = id == sim::kNoEntity;
         const sim::Entity* e = players ? nullptr : simulation_->entity(id);
         const std::string model = players ? body_model_ : e ? std::string(e->value("model")) : std::string();
         const auto bones = characters_ && !model.empty()
-                               ? characters_->bone_pose(players ? render::CharacterRenderer::kPlayerBody
-                                                                : static_cast<std::int32_t>(id))
+                               ? characters_.peek()->bone_pose(players ? render::CharacterRenderer::kPlayerBody
+                                                                       : static_cast<std::int32_t>(id))
                                : std::nullopt;
         const formats::MdlFile* mdl = bones ? hitbox_model(model) : nullptr;
         if (!bones || !mdl || mdl->hitbox_sets.empty() || (e && sim::ming_xiao_class(e->classname()))) {

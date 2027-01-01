@@ -380,6 +380,8 @@ struct BspFile {
 
     // Vertex positions of a face's polygon, in winding order.
     std::vector<Vec3> face_polygon(const BspFace& face) const;
+    // One of them, 0 to num_edges - 1.
+    const Vec3& face_corner(const BspFace& face, std::size_t corner) const;
 
     // The convex solid a brush encloses (points behind all of its non-bevel
     // side planes), as one polygon per bounding side. Degenerate brushes give no faces.

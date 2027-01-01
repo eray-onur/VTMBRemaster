@@ -577,8 +577,15 @@ Bleed trace_bleed(int bits, float amount) {
 }
 
 std::string blood_stain(std::mt19937& rng) {
-    const char letter = static_cast<char>('a' + std::uniform_int_distribution<int>(0, 6)(rng));
-    return std::string("decals/stains/blood") + letter;
+    return blood_stains()[static_cast<std::size_t>(std::uniform_int_distribution<int>(0, 6)(rng))];
+}
+
+std::vector<std::string> blood_stains() {
+    std::vector<std::string> out;
+    for (char letter = 'a'; letter <= 'g'; ++letter) {
+        out.push_back(std::string("decals/stains/blood") + letter);
+    }
+    return out;
 }
 
 int heal_amount(const Character& c) {

@@ -36,6 +36,7 @@
 #include <array>
 #include <deque>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -342,7 +343,10 @@ public:
 
     // The static props, for shadows to fall on as on the world
     // (PropRenderer::shadow_receivers). Set once the map is loaded.
-    void set_shadow_receivers(std::vector<ShadowReceiverProp> props) { receiver_props_ = std::move(props); }
+    void set_shadow_receivers(std::vector<ShadowReceiverProp> props) {
+        receiver_props_ = std::move(props);
+        receiver_sources_.reset();
+    }
 
     // Shadows (docs/RENDERING.md#character-shadows). Draws the depth of the
     // characters whose shadows `settings.visibility` (the main view) can see,
@@ -730,6 +734,28 @@ private:
         std::vector<std::uint32_t> leaves; // Around them, for culling.
         formats::Vec3 mins{}, maxs{};
     };
+    // What they are gathered from, which no gathering changes: a thread of
+    // its own may read it while the game goes on.
+    struct ReceiverSources {
+        std::vector<std::size_t> disp_faces; // The map's displacement faces (receivers wherever a shadow falls).
+        // The faces' materials, by BspTexData: whether one takes shadows, and
+        // the texture of one that glows in part.
+        struct Surface {
+            bool takes = false;
+            const rhi::Texture* glowing = nullptr;
+        };
+        std::vector<Surface> surfaces;
+        std::vector<ShadowReceiverProp> props;
+    };
+    // Receivers gathered, before they are on the graphics card.
+    struct GatheredReceivers {
+        std::vector<float> vertices;
+        std::vector<std::uint32_t> indices;
+        std::uint32_t index_count = 0;
+        std::vector<ShadowReceivers::Glowing> glowing;
+        std::vector<std::uint32_t> leaves;
+        formats::Vec3 mins{}, maxs{};
+    };
     // A mesh's textures with depth maps among them: the conversation face's
     // (`map` 1: in the second texture's place; 2: in the last one's; 0:
     // nowhere) and, for a character that shades itself, its shadow lights'
@@ -758,6 +784,10 @@ private:
     struct Shadow {
         std::unique_ptr<ShadowReceivers> receivers;    // Null: none near.
         formats::Vec3 gathered_at{0.0f, 0.0f, -1e9f}; // Where its feet were when they were gathered.
+        // The next ones, being gathered on another thread, and where its feet
+        // were as that began; the ones above are used until then.
+        std::future<GatheredReceivers> gathering;
+        formats::Vec3 gathering_at{};
         std::array<ShadowLight, kShadowLights> lights;
         // The lights' depth maps (white where none is made yet) and the blob,
         // made again when a depth map is made.
@@ -990,10 +1020,17 @@ private:
         float strength = 1.0f;
     };
     std::map<std::array<const rhi::Texture*, 3>, std::unique_ptr<rhi::BindGroup>> refract_groups_;
+    // A copy of one as it was, in its trail (draw_trail): its place, pose and alpha in the instance's stead.
+    struct Ghost {
+        std::array<float, 16> transform{};
+        std::vector<formats::MdlMatrix> skinning;
+        float alpha = 1.0f;
+    };
     void draw_instance(rhi::CommandList& cmd, const std::array<float, 16>& vp, const CharacterDrawSettings& settings,
                        const Instance& inst, bool translucent, bool shadow_build = false,
                        const std::array<float, 4>* overlay = nullptr, const rhi::Pipeline* overlay_pipeline = nullptr,
-                       const RenderMaterial* forced = nullptr, const Refraction* refraction = nullptr);
+                       const RenderMaterial* forced = nullptr, const Refraction* refraction = nullptr,
+                       const Ghost* ghost = nullptr);
     // A forced material's textures, by the cube map it reflects.
     std::map<std::pair<const RenderMaterial*, const rhi::Texture*>, std::unique_ptr<rhi::BindGroup>> forced_groups_;
     // Its shadows for this frame (after posing): the lights it casts them
@@ -1014,7 +1051,10 @@ private:
     void draw_shadows_on_characters(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                                     const CharacterDrawSettings& settings);
     // The world's and static props' triangles round `feet` that shadows can fall on.
-    std::unique_ptr<ShadowReceivers> gather_receivers(const formats::Vec3& feet);
+    static GatheredReceivers gather_receivers(const formats::BspFile& bsp, const ReceiverSources& from,
+                                              const formats::Vec3& feet);
+    std::unique_ptr<ShadowReceivers> make_receivers(const GatheredReceivers& g);
+    const std::shared_ptr<const ReceiverSources>& receiver_sources(); // Made when first asked for.
     // Its lighting at `origin` facing `yaw` (sampled at chest height).
     void light_instance(Instance& inst, const formats::Vec3& origin, float yaw);
     // Its lighting sampled at `point` itself.
@@ -1110,11 +1150,9 @@ private:
     // Decals gone (past the cap, the model changed) kept for the frames still drawing them.
     std::deque<std::pair<BodyDecal, std::uint64_t>> retired_decals_;
     // Shadows' receivers gathered again and bind groups made again, kept
-    // until the frames that drew them are done; and the map's displacement
-    // faces (receivers wherever a shadow falls), found once.
+    // until the frames that drew them are done; and what they are gathered from.
     std::deque<std::pair<RetiredShadow, std::uint64_t>> retired_shadows_;
-    std::vector<std::size_t> disp_faces_;
-    bool disp_scanned_ = false;
+    std::shared_ptr<const ReceiverSources> receiver_sources_;
     std::uint64_t draws_ = 0;
     // The player's body: its instance, and what it was last set to.
     struct PlayerState {
@@ -1166,7 +1204,7 @@ private:
     bool casts_shadow(std::size_t index) const;
     // Its pose now kept for its trail, and the trail's copies drawn.
     static void keep_past(Instance& inst, float time);
-    void draw_trail(rhi::CommandList& cmd, Instance& inst);
+    void draw_trail(rhi::CommandList& cmd, const Instance& inst);
     struct ViewState {
         std::size_t instance = 0;
         std::string model, activity, hands;

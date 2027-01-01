@@ -123,7 +123,7 @@ public:
     // Without waiting: only for reading what the drawing never writes and
     // the main thread alone does (a character's pose, which only the scene's
     // update() changes: CharacterRenderer::eyes, bone_position,
-    // attachment_position, posed).
+    // attachment_position, bone_pose, posed).
     const T* peek() const { return p_.get(); }
 
 private:

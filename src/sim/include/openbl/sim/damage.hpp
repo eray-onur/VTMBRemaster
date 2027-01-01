@@ -334,5 +334,7 @@ Bleed trace_bleed(int bits, float amount);
 // One of the red stains: decals/stains/blooda to bloodg (BloodColor 247,
 // the player's and NPCs').
 std::string blood_stain(std::mt19937& rng);
+// All of them, in that order.
+std::vector<std::string> blood_stains();
 
 } // namespace openbl::sim

@@ -908,11 +908,15 @@ std::vector<Vec3> BspFile::face_polygon(const BspFace& face) const {
     std::vector<Vec3> out;
     out.reserve(face.num_edges);
     for (std::size_t e = 0; e < face.num_edges; ++e) {
-        const std::int32_t se = surf_edges[static_cast<std::size_t>(face.first_edge) + e];
-        const auto& edge = edges[static_cast<std::size_t>(se < 0 ? -static_cast<std::int64_t>(se) : se)];
-        out.push_back(vertices[se >= 0 ? edge[0] : edge[1]]);
+        out.push_back(face_corner(face, e));
     }
     return out;
+}
+
+const Vec3& BspFile::face_corner(const BspFace& face, std::size_t corner) const {
+    const std::int32_t se = surf_edges[static_cast<std::size_t>(face.first_edge) + corner];
+    const auto& edge = edges[static_cast<std::size_t>(se < 0 ? -static_cast<std::int64_t>(se) : se)];
+    return vertices[se >= 0 ? edge[0] : edge[1]];
 }
 
 BspBrushHull BspFile::brush_hull(std::size_t brush) const {
@@ -1529,13 +1533,6 @@ void append_decal_piece(const BspFile& bsp, std::size_t f, const Vec3& origin, c
     if (face.dispinfo >= 0 || face.plane >= bsp.planes.size() || face.texinfo >= bsp.texinfos.size()) {
         return;
     }
-    const BspTexInfo& ti = bsp.texinfos[face.texinfo];
-    using namespace surf_flags;
-    if ((ti.flags & (NoDraw | Sky | Sky2D | Trigger | Skip | Hint)) != 0 || ti.texdata < 0 ||
-        static_cast<std::size_t>(ti.texdata) >= bsp.texdatas.size() ||
-        bsp.texdatas[static_cast<std::size_t>(ti.texdata)].material.starts_with("tools/")) {
-        return; // Invisible: tool brushes (triggers, clips) take no decals.
-    }
     // The face's own plane faces out of its front: `side` (the plane's
     // number's low bit, as vbsp writes it) tells how it lies against its
     // node's plane, the pair's even one, not against this.
@@ -1545,6 +1542,13 @@ void append_decal_piece(const BspFile& bsp, std::size_t f, const Vec3& origin, c
     // The decal must be in front of the face (or on it) and close.
     if (d < -behind || d > reach || (facing && dot3(n, *facing) < 0.5f)) {
         return;
+    }
+    const BspTexInfo& ti = bsp.texinfos[face.texinfo];
+    using namespace surf_flags;
+    if ((ti.flags & (NoDraw | Sky | Sky2D | Trigger | Skip | Hint)) != 0 || ti.texdata < 0 ||
+        static_cast<std::size_t>(ti.texdata) >= bsp.texdatas.size() ||
+        bsp.texdatas[static_cast<std::size_t>(ti.texdata)].material.starts_with("tools/")) {
+        return; // Invisible: tool brushes (triggers, clips) take no decals.
     }
     // Decal axes on the face: up follows world +z on walls and world +y on
     // floors and ceilings; right completes a frame seen from the front.
@@ -1556,12 +1560,24 @@ void append_decal_piece(const BspFile& bsp, std::size_t f, const Vec3& origin, c
     }
     const Vec3 up = cross3(n, right);
     const Vec3 center{origin[0] - n[0] * d, origin[1] - n[1] * d, origin[2] - n[2] * d};
-    // Clip the face polygon to the decal rectangle.
-    std::vector<Vec3> poly = bsp.face_polygon(face);
+    // Clip the face polygon to the decal rectangle. Most faces of the plane
+    // lie wholly outside one of its edges: told without a list made for them,
+    // for a fight puts several stains a blow on the walls.
     const std::array<std::pair<Vec3, float>, 4> edges{{{right, width * 0.5f},
                                                         {Vec3{-right[0], -right[1], -right[2]}, width * 0.5f},
                                                         {up, height * 0.5f},
                                                         {Vec3{-up[0], -up[1], -up[2]}, height * 0.5f}}};
+    std::array<bool, 4> reached{};
+    for (std::size_t e = 0; e < face.num_edges; ++e) {
+        const Vec3 p = sub3(bsp.face_corner(face, e), center);
+        for (std::size_t k = 0; k < edges.size(); ++k) {
+            reached[k] = reached[k] || dot3(p, edges[k].first) - edges[k].second <= 0.0f;
+        }
+    }
+    if (std::ranges::find(reached, false) != reached.end()) {
+        return;
+    }
+    std::vector<Vec3> poly = bsp.face_polygon(face);
     for (const auto& [axis, half] : edges) {
         std::vector<Vec3> clipped;
         for (std::size_t k = 0; k < poly.size(); ++k) {
@@ -1593,6 +1609,34 @@ void append_decal_piece(const BspFile& bsp, std::size_t f, const Vec3& origin, c
         piece.lightmap_uvs.push_back(lightmap_uv(face, ti, p));
     }
     out.push_back(std::move(piece));
+}
+
+// False where displacement `face` is surely out of the box of `size` around
+// `origin`, by its corners and its vertices' farthest way from them: much
+// cheaper than its mesh, which only the near ones are built for.
+bool displacement_near(const BspFile& bsp, const BspFace& face, const Vec3& origin, float size) {
+    const BspDispInfo& disp = bsp.dispinfos[static_cast<std::size_t>(face.dispinfo)];
+    Vec3 out{}; // The farthest along each axis.
+    const auto side = static_cast<std::size_t>(disp.vertices_per_side());
+    for (std::size_t v = 0; v < side * side; ++v) {
+        const BspDispVert& dv = bsp.dispverts[static_cast<std::size_t>(disp.first_vert) + v];
+        for (std::size_t k = 0; k < 3; ++k) {
+            out[k] = std::max(out[k], std::abs(dv.vector[k] * dv.distance));
+        }
+    }
+    constexpr float kSlack = 1.0f; // Rounding's.
+    for (std::size_t k = 0; k < 3; ++k) {
+        float lo = std::numeric_limits<float>::max(), hi = -lo;
+        for (std::size_t e = 0; e < face.num_edges; ++e) {
+            const float p = bsp.face_corner(face, e)[k];
+            lo = std::min(lo, p);
+            hi = std::max(hi, p);
+        }
+        if (origin[k] - size > hi + out[k] + kSlack || origin[k] + size < lo - out[k] - kSlack) {
+            return false;
+        }
+    }
+    return true;
 }
 
 } // namespace
@@ -1676,6 +1720,9 @@ std::vector<BspDecalPiece> project_decal(const BspFile& bsp, const Vec3& origin,
     const float size = std::max(width, height) * 0.5f;
     for (std::size_t f = 0; f < bsp.faces.size(); ++f) {
         if (bsp.faces[f].dispinfo < 0) {
+            continue;
+        }
+        if (!displacement_near(bsp, bsp.faces[f], origin, size)) {
             continue;
         }
         const BspFaceMesh mesh = build_face_mesh(bsp, f);
