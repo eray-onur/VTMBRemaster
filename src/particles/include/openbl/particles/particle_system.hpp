@@ -197,6 +197,13 @@ struct SystemPlacement {
     // random points under open sky up to this far from it horizontally and
     // above it. 0: off.
     float precipitation_bounds = 0.0f;
+    // env_particle round the player ("attach_type" 10, PlayerBox; client.dll
+    // 0x100b02c0 makes the box, its spawn callback 0x100b2210 places in it):
+    // the box is precipitation_bounds to every side of the viewer, below
+    // too, and all the root's children start in it, not its precipitation
+    // alone. Those stay where they started as the viewer moves, and one the
+    // box leaves behind comes in again at its other side.
+    bool player_box = false;
     // The system's axes (x forward, y left, z up, unit, in the world), set
     // each frame: a model attachment's (attach types Attachment and
     // ModelAttachmentNoFollow, whose callbacks give the attachment's first
@@ -314,5 +321,8 @@ private:
 
 // Upper bound on live particles per system, against runaway definitions.
 constexpr std::size_t kMaxParticlesPerSystem = 4096;
+// And of one round the player (SystemPlacement::player_box): the chantry's
+// halls fill their box with 4,000 stars a second that live for two.
+constexpr std::size_t kMaxParticlesInPlayerBox = 8192;
 
 } // namespace openbl::particles

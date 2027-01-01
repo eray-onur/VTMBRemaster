@@ -330,7 +330,7 @@ bool Player::ladder_move(World& world, const UserCommand& cmd, float dt) {
     }
     const Vec3 end{feet_[0] + wish[0] * kReach, feet_[1] + wish[1] * kReach, feet_[2] + wish[2] * kReach};
     const Trace t = world.trace(feet_, end, mins(), maxs(), contents::PlayerSolid, id(), carried(world));
-    if (t.fraction >= 1.0f || !(t.contents & contents::Ladder)) {
+    if (t.fraction >= 1.0f || !world.climbs(t)) {
         on_ladder_ = false;
         ladder_key_ = 0;
         return false;
@@ -413,7 +413,7 @@ bool Player::ladder_move(World& world, const UserCommand& cmd, float dt) {
                 const Vec3 from{feet_[0] + perp[0] * ahead, feet_[1] + perp[1] * ahead, feet_[2] + z};
                 const Vec3 to{from[0] - n[0] * reach, from[1] - n[1] * reach, from[2] - n[2] * reach};
                 const Trace edge = world.trace(from, to, {0, 0, 0}, {0, 0, 0}, contents::PlayerSolid, id());
-                over = over || (edge.fraction < 1.0f && (edge.contents & contents::Ladder));
+                over = over || (edge.fraction < 1.0f && world.climbs(edge));
             }
             if (!over) {
                 for (int k = 0; k < 3; ++k) {

@@ -374,9 +374,15 @@ public:
         EntityId npc = kNoEntity;
         float distance = 0;
         bool approach = false;
+        std::uint64_t shot = 0; // shot_serial() as it asked.
     };
+    // It ends the line the NPC is voicing (FinishTalking, 0x102c0ca0, which
+    // the inputs call): the sound goes on, but it is talking no more, and
+    // may talk to the player (talk_refusal). Yukie, whom Zygaena's death has
+    // say a line and then ask for the talk.
     void request_dialogue(EntityId npc, float distance = 0, bool approach = false) {
-        dialogue_request_ = DialogueRequest{npc, distance, approach};
+        lines_.erase(npc);
+        dialogue_request_ = DialogueRequest{npc, distance, approach, shot_serial_};
     }
     std::optional<DialogueRequest> take_dialogue_request() { return std::exchange(dialogue_request_, std::nullopt); }
     // Barter a script opened (npc.StartBarter(G.Story_State, 0) on a
@@ -464,6 +470,10 @@ public:
     };
     // nullopt: the camera is the player's.
     std::optional<CameraOverride> camera_override() const;
+    // A track runs as the camera's position: a cutscene, in which the
+    // player is held (*OpenBL's*; docs/scripting/camera_tracks.md). Over
+    // once the chain has come to its end, though the camera may stay there.
+    bool camera_track_running() const;
     // A track takes a role (PlayAsCameraPosition, PlayAsCameraTarget) and
     // starts; coming from the player's view, over its "FromPlayerTime".
     void play_camera(EntityId track, bool as_target);
@@ -532,6 +542,9 @@ public:
     }
     const vfs::GameFileSystem* files() const { return files_; }
     SoundId start_sound(Sound sound);
+    // Every NPC of the map that is dead, put in the scripts' list of them
+    // (mark_dead): for saves made before OpenBL kept it.
+    void mark_all_dead();
     void set_sound_volume(SoundId id, float volume);
     void set_sound_pitch(SoundId id, float pitch);
     void set_sound_partner(SoundId id, std::optional<Sound::Partner> partner);
@@ -1111,6 +1124,12 @@ public:
     Trace trace(const formats::Vec3& start, const formats::Vec3& end, const formats::Vec3& mins,
                 const formats::Vec3& maxs, std::int32_t mask = contents::PlayerSolid,
                 EntityId ignore = kNoEntity, EntityId ignore2 = kNoEntity) const;
+    // Whether what a trace met is climbed as a ladder (CGameMovement::OnLadder,
+    // vampire.dll 0x101234d0: a brush of CONTENTS_LADDER, or a surface that
+    // is climbable, which no shipped one is), or, *OpenBL's*, a brush that
+    // moves with a door the map marks climbable: the bars of the crypt's
+    // trap grates (docs/scripting/movement.md#ladders).
+    bool climbs(const Trace& t) const;
     // The loose physics props a box stands in: with a body not frozen, not
     // debris, not what the player carries.
     std::vector<EntityId> props_overlapping(const formats::Vec3& at, const formats::Vec3& mins,
@@ -1620,6 +1639,10 @@ private:
     // Gibbed (gibs_on_death), it is blown apart (gib_corpse) and leaves no
     // body to burn or loot: Event_Gibbed in place of Event_Dying.
     void die(EntityId id, Entity& entity, const Character& character, EntityId attacker, bool gibbed = false);
+    // An NPC that dies is put in the scripts' list of the dead at once, by
+    // its name (Event_Killed, vampire.dll 0x102bf3e4: MarkAsDead("Zygaena"),
+    // vamputil's G.morgue): IsDead asks it in some 50 places of the story.
+    void mark_dead(EntityId id);
 
     struct Event {
         double time;

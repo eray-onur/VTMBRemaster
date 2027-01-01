@@ -714,7 +714,12 @@ float4 lamp_share(Texture2D<float> map, uint lamp, float3 position, float3 n, fl
 }
 
 // g_lamp_keep and g_cube_keep for a pixel.
-void lamp_keeps(float3 position, float3 normal, float3 face) {
+// By the smooth normal alone, and not the triangle's own plane as a prop's:
+// no character is in the lamps' maps, so none can lie behind its own
+// triangles there. By the plane, those turned from the lamp kept their light
+// while their neighbours lost it, and a body in a lamp's shadow showed them.
+void lamp_keeps(float3 position, float3 normal) {
+    const float3 face = float3(0.0, 0.0, 0.0);
     const uint b = pc.lights_block + kLampRow;
     const float4 which = shader_data[b + 16] + float4(shader_data[b + 17].w, shader_data[b + 19].w, shader_data[b + 21].w,
                                                       shader_data[b + 23].w);
@@ -1115,7 +1120,7 @@ float4 ps_colour(VSOutput input) {
     }
     if (pc.lights_block != 0 && (pc.flags & (kBump | kPixelLight)) && !(pc.flags & kUnlit)) {
         // OpenBL's lamp shadows: what stands between the lamps and the body.
-        lamp_keeps(input.model_position, input.model_normal, lamp_face);
+        lamp_keeps(input.model_position, input.model_normal);
         flash_keeps(input.model_position, input.model_normal, lamp_face); // And a flash.
     }
     if (self_pass) {

@@ -95,7 +95,7 @@ Entities reach scripts as objects of one Python class per entity, so `Find("a") 
 
 ## `G`
 
-`G` holds the story state that every map shares and that saves keep: 345 different variables in the shipped scripts (`G.Story_State`, `G.Yukie_Quest`, …), plus the `morgue` dictionary of dead characters that `IsDead` and `MarkAsDead` use. No script sets a variable before reading it, so an unset variable reads as **0**. Assigning `G.morgue` raises an error, as in the original ("morgue cannot directly modified"), and so does assigning one of its methods ("Cannot set method of PyDataManager").
+`G` holds the story state that every map shares and that saves keep: 345 different variables in the shipped scripts (`G.Story_State`, `G.Yukie_Quest`, …), plus the `morgue` dictionary of dead characters that `IsDead` and `MarkAsDead` use. No script sets a variable before reading it, so an unset variable reads as **0**. Assigning `G.morgue` raises an error, as in the original ("morgue cannot directly modified"), and so does assigning one of its methods ("Cannot set method of PyDataManager"). An NPC that dies is put in the `morgue` by the engine at once, by its name (`Event_Killed`, `vampire.dll` `0x102bf3e4`, runs `MarkAsDead("name")`). Some 50 places of the story ask it: Yukie's talk after Zygaena's fight, for one, which was her talk from before it until OpenBL did the same on 2027-01-02 (the owner's report; `World::mark_dead`). Saves made before have the dead of their own map put there as they load.
 
 The original's object is `vampire.dll`'s `PyDataManager` (its type at `0x1058fa08`; made with `InitMode` 0 and put in `__main__` at `0x1019a4b6`), and OpenBL's has what it has:
 

@@ -447,11 +447,7 @@ public:
             return true;
         }
         if (iequals(target, "!player")) {
-            if (Player* player = world.player()) {
-                player->teleport(world, origin());
-                player->turn_view(yaw());
-                world.update_touches();
-            }
+            move_player(world);
             return true;
         }
         Entity* e = iequals(target, "!activator") ? world.entity(activator) : nullptr;
@@ -461,10 +457,8 @@ public:
             }
         }
         if (e && !e->removed()) {
-            if (Player* player = world.player(); player && e == player) {
-                player->teleport(world, origin());
-                player->turn_view(yaw());
-                world.update_touches();
+            if (e == world.player()) {
+                move_player(world);
             } else {
                 e->place(world, origin(), yaw());
                 if (auto* npc = dynamic_cast<Npc*>(e)) {
@@ -473,6 +467,26 @@ public:
             }
         }
         return true;
+    }
+
+private:
+    // The player's controller goes too, unless a script has it (*OpenBL's*:
+    // the original moves the player alone, and the next frame the controller
+    // takes them back, 0x1016c5be). The Unofficial Patch's tutorial holds the
+    // player so for 5 s from the porch; whoever clicked through Jack's first
+    // talk before that was left behind there, and he went to the alley alone.
+    void move_player(World& world) {
+        Player* player = world.player();
+        if (!player) {
+            return;
+        }
+        if (auto* held = dynamic_cast<Npc*>(world.entity(world.player_controller()));
+            held && held->script() == kNoEntity) {
+            held->place(world, origin(), yaw());
+        }
+        player->teleport(world, origin());
+        player->turn_view(yaw());
+        world.update_touches();
     }
 };
 

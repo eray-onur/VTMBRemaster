@@ -2236,6 +2236,7 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
     if (body) {
         cloth_player_.emplace(body->feet, body->yaw);
     }
+    cloth_held_ = body ? body->held : -1;
     if (!body || body->model.empty()) {
         if (player_) {
             instances_[player_->instance].hidden = true;
@@ -4213,7 +4214,8 @@ void CharacterRenderer::update_cloth(Instance& inst, float dt) {
     }
     const auto index = static_cast<std::size_t>(&inst - instances_.data());
     const bool own = player_ && (index == player_->instance || (player_->twin && index == *player_->twin));
-    if (cloth_player_ && !own) {
+    // *OpenBL's:* not in the cloth of whom the player holds (PlayerBody::held).
+    if (cloth_player_ && !own && !(cloth_held_ >= 0 && inst.entity == cloth_held_)) {
         const auto& [feet, yaw] = *cloth_player_;
         const float r = glm::radians(yaw);
         const anim::Vec3 at{feet[0] + kClothPlayerAhead * std::cos(r), feet[1] + kClothPlayerAhead * std::sin(r),

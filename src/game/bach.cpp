@@ -128,12 +128,29 @@ void Bach::reset() {
 }
 
 void Bach::find(sim::World& world) {
+    // The Unofficial Patch has two of him, and after the talk hides the one
+    // for the other: it is the one who is there.
+    const auto there = [&](sim::EntityId id) {
+        const auto* npc = id == sim::kNoEntity ? nullptr : dynamic_cast<const sim::Npc*>(world.entity(id));
+        return npc && !npc->removed() && !npc->hidden() && npc->bach();
+    };
+    if (!there(id_)) {
+        for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+            if (there(id)) {
+                id_ = id;
+                engaged_ = false;
+                phase_ = Phase::None;
+                last_weapon_.clear();
+                run_to_.reset();
+                break;
+            }
+        }
+    }
+    if (looked_) {
+        return;
+    }
     looked_ = true;
     for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
-        const auto* npc = dynamic_cast<const sim::Npc*>(world.entity(id));
-        if (npc && !npc->removed() && npc->bach()) {
-            id_ = id;
-        }
         // A loaded game's grenades still flying (created while playing:
         // their fuse is on them).
         if (const sim::Entity* e = world.entity(id);
@@ -173,7 +190,11 @@ bool Bach::wield(sim::World& world, NpcCombat& combat, std::string_view item) {
         e->set_value("alternateequipment", formats::iequals(now, kHolyLight) ? std::string() : now);
     }
     e->set_value("additionalequipment", std::string(item));
-    combat.rearm(world, id_);
+    // The holy light is no weapon the fights know: made anew for it he had
+    // no fight, and a blow meanwhile frightened him. He keeps the one he has.
+    if (!formats::iequals(item, kHolyLight)) {
+        combat.rearm(world, id_);
+    }
     rearmed_.push_back(id_);
     katana_ = formats::iequals(item, kKatana);
     return true;
@@ -195,7 +216,8 @@ void Bach::raise_shield(sim::World& world, sim::BachState& s, double now, float 
 
 void Bach::update(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::Player& player, float time, float dt,
                   std::mt19937& rng) {
-    if (!looked_) {
+    if (const sim::Entity* e = id_ == sim::kNoEntity ? nullptr : world.entity(id_);
+        !looked_ || (e && (e->hidden() || e->removed()))) {
         find(world);
     }
     grenades(world);
@@ -295,6 +317,10 @@ void Bach::gather(sim::World& world, NpcActions& actions, NpcCombat& combat, sim
     cond_.sees = a && a->sees && combat.hates_player(world, id_);
     if (cond_.sees && !engaged_) {
         engaged_ = true;
+        // In combat from here on, whichever weapon he holds: the fights'
+        // loop passes by one busy with his own moves and never saw it (his
+        // bar and the music waited for the first blow).
+        combat.provoke(world, id_);
         say("sees the player");
     }
     // His camper look (vt+0x324 ten times, the sight mask): lines from his

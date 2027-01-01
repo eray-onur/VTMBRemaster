@@ -281,8 +281,11 @@ private:
     struct WaitingTalk {
         sim::EntityId npc = sim::kNoEntity;
         double since = 0; // World time.
+        // A map's camera began after it asked, in the same step.
+        bool shot_since = false;
     };
     std::optional<WaitingTalk> waiting_talk_;
+    bool keep_shot_ = false; // The conversation being started leaves the map's shot on.
     static constexpr double kThinkWait = 0.2; // Seconds: by then it has thought (every 0.1 s).
     // The NPC talked to, turning to the facing it turns to.
     std::optional<std::pair<sim::EntityId, float>> turning_;

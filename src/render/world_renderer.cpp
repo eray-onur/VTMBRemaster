@@ -1071,11 +1071,14 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
         }
     }
     // OpenBL's sea (docs/RENDERING.md#enhanced-water): a map whose water
-    // volume's material is not water (the Santa Monica pier's
-    // water/invisible_water: nodraw, only fog for an eye in it) gets a
-    // surface at its height across the whole map and well past it, drawn
-    // with dev/dev_water2 (the same fog) when enhanced water is on. What the
-    // map draws stands in front of it; it shows where only the sky did.
+    // volume draws nothing (the Santa Monica pier's water/invisible_water:
+    // nodraw, only fog for an eye in it) gets a surface at its height across
+    // the whole map and well past it, drawn with dev/dev_water2 (the same
+    // fog) when enhanced water is on. What the map draws stands in front of
+    // it; it shows where only the sky did. Water drawn with a shader that is
+    // none of water's is none of these: the Fu lab's electrified pool
+    // (water/cheap_water, LightmappedGeneric) is a brush entity's, its
+    // height the entity's own, and the sea at it ran through the lobby.
     {
         std::optional<float> sea;
         for (const formats::BspLeafWater& w : bsp.leaf_water) {
@@ -1086,7 +1089,8 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
             if (td < 0 || static_cast<std::size_t>(td) >= bsp.texdatas.size()) {
                 continue;
             }
-            if (!materials.material(bsp.texdatas[static_cast<std::size_t>(td)].material).water) {
+            const RenderMaterial& its = materials.material(bsp.texdatas[static_cast<std::size_t>(td)].material);
+            if (!its.water && its.skip) {
                 sea = sea ? std::max(*sea, w.surface_z) : w.surface_z;
             }
         }

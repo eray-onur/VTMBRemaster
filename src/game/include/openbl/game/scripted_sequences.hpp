@@ -30,8 +30,12 @@ public:
     // Every script with an NPC, to `time`, `dt` seconds on. `taken`: an NPC
     // something stronger has now (a fight, a flight, death, a hold); a
     // script that can be interrupted lets it go, as do all of its name.
+    // `waits`: an NPC walking up to the player to talk. A script it was on
+    // its way to the mark of waits meanwhile, and goes on should the talk be
+    // refused; the talk itself takes the NPC from it.
     void update(sim::World& world, NpcActions& actions, float time, float dt,
-                const std::function<bool(sim::EntityId)>& taken = {});
+                const std::function<bool(sim::EntityId)>& taken = {},
+                const std::function<bool(sim::EntityId)>& waits = {});
 
     // A script has it (or an aiscripted_schedule walks it).
     bool possessed(sim::EntityId npc) const { return puppets_.count(npc) != 0 || scheduled_.count(npc) != 0; }

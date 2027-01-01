@@ -194,6 +194,13 @@ TEST_CASE("Boss bars integration: the Chang brothers listed as they enter combat
     bars.update(world, 2.0, fights);
     REQUIRE(bars.bars().size() == 2);
     CHECK(bars.bars()[1].name == "Blade Brother");
+    // Hidden by a script, he has none (the Unofficial Patch's two Bachs).
+    CHECK(world.fire_input(blade, "ScriptHide", "", sim::kNoEntity, sim::kNoEntity));
+    bars.update(world, 2.1, fights);
+    CHECK(bars.bars().size() == 1);
+    CHECK(world.fire_input(blade, "ScriptUnhide", "", sim::kNoEntity, sim::kNoEntity));
+    bars.update(world, 2.2, fights);
+    REQUIRE(bars.bars().size() == 2);
     // Health in hundredths of the whole, rounded down.
     const sim::Character& sheet = *world.character(blade);
     const int whole = sheet.current("Max_Health");

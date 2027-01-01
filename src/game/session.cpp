@@ -1080,6 +1080,9 @@ std::array<float, 2> Session::load_game(std::string_view text) {
     // Restored as a loaded game, not a level change: logic_auto fires
     // OnMapLoad only with spawnflag 2, switches keep their state.
     now->world->revisit(false);
+    // (Saves made before 2027-01-02 have nobody in the scripts' list of the
+    // dead: those of this map at least are put there.)
+    now->world->mark_all_dead();
     loaded_area(*now->world);
     mod_events_->load_game(*now->world, now->name, mod_settings(), &*root);
     return {static_cast<float>(formats::number_of(*root, "pitch")), static_cast<float>(formats::number_of(*root, "yaw"))};
@@ -1147,8 +1150,14 @@ bool Session::start_dialogue(sim::EntityId npc) {
     mod_events_->talk(npc, true);
     // The player is held (0x10178280: 0x1015ef40, m_bIsImmobilized) and the
     // conversation's shot takes the player's camera (0x1017d020 sets it on
-    // the camera there is): a map's shot running is gone.
-    current_->world->shot_replaced();
+    // the camera there is): a map's shot running is gone. Not one the map
+    // began after it asked for the conversation, in the same step: it comes
+    // after the conversation's own in the original too, and takes the camera
+    // (the Mandarin on the Fu lab's monitor, 0.01 s later: one step at 30
+    // frames a second, and two at 120).
+    if (!keep_shot_) {
+        current_->world->shot_replaced();
+    }
     if (sim::Player* p = current_->world->player()) {
         p->immobile = true;
     }
@@ -1339,7 +1348,7 @@ bool Session::advance(double seconds) {
             approach_ = Approach{request->npc, request->distance, reach, b, walk, w.time(), 1e30f, w.time()};
         } else {
             approach_.reset();
-            waiting_talk_ = WaitingTalk{request->npc, w.time()};
+            waiting_talk_ = WaitingTalk{request->npc, w.time(), w.cinematic_shot() && w.shot_serial() != request->shot};
         }
     }
     // One still fighting: the request is a schedule (0x102ae750), which runs
@@ -1349,10 +1358,12 @@ bool Session::advance(double seconds) {
     if (waiting_talk_ && (!w.perception().fighting(waiting_talk_->npc) || dialogue() ||
                           w.time() - waiting_talk_->since > kThinkWait)) {
         const sim::EntityId npc = waiting_talk_->npc;
+        keep_shot_ = waiting_talk_->shot_since && waiting_talk_->since == w.time();
         waiting_talk_.reset();
         if (!dialogue()) {
             start_npc_dialogue(npc);
         }
+        keep_shot_ = false;
     }
     if (approach_) {
         const sim::Entity* e = w.entity(approach_->npc);
@@ -1562,6 +1573,7 @@ void Session::go_to(const sim::LevelChange& change, Map& next, bool fresh) {
         }
     } else {
         to->world->revisit();
+        to->world->mark_all_dead(); // (As load_game does.)
     }
     sim::Player& arrived = to->world->arrive(change, std::move(character), crouched);
     arrived.set_cheats(cheats); // (The original keeps the player's flags and move type.)

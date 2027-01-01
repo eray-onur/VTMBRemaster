@@ -795,6 +795,8 @@ TEST_CASE("Weapon stances: vampire.dll's tables, in order, then the player's tra
     // The fists relaxed walk and run plainly; the claws relaxed run their combat run.
     CHECK(game::player_weapon_activities("item_w_fists", "ACT_RUN_RELAXED").front() == "ACT_RUN");
     CHECK(game::player_weapon_activities("item_w_claws", "ACT_RUN_RELAXED").front() == "ACT_RUN_CLAWS");
+    // The tiger's claws: their own table, then the claws'.
+    CHECK(game::player_weapon_activities("item_w_chang_claw", "ACT_RUN").at(1) == "ACT_RUN_CLAWS");
     // The SMGs share one table with nothing behind it; the severed arm falls
     // on the bat's before the shared one.
     CHECK(game::player_weapon_activities("item_w_uzi", "ACT_IDLE") == V{"ACT_IDLE_SUBMACHINEGUN", "ACT_IDLE"});

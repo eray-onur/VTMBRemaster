@@ -42,6 +42,7 @@ constexpr ItemTable kItems[] = {
     // table (0x10677020) is the katana's, row for row.
     {"item_w_avamp_blade", "KATANA", false},
     {"item_w_chang_blade", "CHANG_BLADE", false},
+    {"item_w_chang_claw", "CHANG_CLAW", false}, // The Unofficial Patch's Tiger's Claws.
     {"item_w_sheriff_sword", "SHERIFFSWORD", false},
     {"item_w_baseball_bat", "BASEBALLBAT", false},
     {"item_w_baton", "TIREIRON", false},

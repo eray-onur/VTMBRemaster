@@ -4831,6 +4831,11 @@ public:
                 for (std::size_t k = 0; k < 3; ++k) {
                     body->feet[k] += carried_[static_cast<int>(k)]; // With the lift or car under it, as the view.
                 }
+                const sim::EntityId held = feed_animation_.active()     ? feed_animation_.victim()
+                                           : stealth_kill_.active()     ? stealth_kill_.victim()
+                                           : staged                     ? staged->grabbed_by()
+                                                                        : sim::kNoEntity;
+                body->held = held != sim::kNoEntity ? static_cast<std::int32_t>(held) : -1;
             }
             characters_->set_player_body(body, time);
             std::optional<render::ViewModel> view_model = view_model_;
@@ -10279,9 +10284,9 @@ private:
                 // and its particles finish. Turned on after that, or once
                 // it has ended by itself, it starts below as the others do.
                 if (const auto fx = particles_->map_effect(static_cast<std::size_t>(id))) {
-                    // Rain round the player (attach type 11) only stops
+                    // Rain round the player (attach types 10, 11) only stops
                     // falling: the map's renderer alone places it.
-                    const bool off = removed || !e->on(), rain = e->attach_type() == 11;
+                    const bool off = removed || !e->on(), rain = e->round_player();
                     const auto stopping = stopping_map_effects_.find(id);
                     const bool over = particles_->ended(*fx) && (removed || e->starts() != 0);
                     if (!rain && (over || (stopping != stopping_map_effects_.end() && time > stopping->second))) {
@@ -10334,7 +10339,7 @@ private:
                 // SetRateScale as it changes (a ghoul croucher's fire, by
                 // the player's distance), and ScriptHide.
                 sp.fx->rate = rain_replaced(*e) ? 0.0f : e->rate_scale_at(simulation_->time());
-                if (e->classname() == "func_particle" || (sp.fx->fixed && e->attach_type() == 11)) {
+                if (e->classname() == "func_particle" || (sp.fx->fixed && e->round_player())) {
                     particles_->set_rate_scale(sp.fx->index, sp.fx->rate); // (Neither is placed again.)
                 }
                 // A screen effect only in first person, unless hud_draw_third
@@ -10729,11 +10734,13 @@ private:
                                          {box->second[0], box->second[1], box->second[2]}}};
                     placement.volume_rate = particles::volume_rate(*placement.volume);
                     particles_->place(*index, {at[0], at[1], at[2]}, placement);
-                } else if (type == 11) {
+                } else if (e.round_player()) {
                     // Falling round the player, as one the map starts
                     // (render::ParticleRenderer): the ash of Griffith Park's
-                    // fire, turned on by its scripts.
+                    // fire, turned on by its scripts; the stars of the
+                    // chantry's halls as they throw the player back.
                     particles::SystemPlacement placement;
+                    placement.player_box = type == 10;
                     placement.rate_scale = e.rate_scale_at(simulation_->time());
                     const std::string bounds(e.value("bounds"));
                     placement.precipitation_bounds =
@@ -15973,9 +15980,19 @@ private:
             approach_walk_ = {};
             approach_again_ = 0.0f;
         }
+        // Over by the session's own tests, and refused the talk: it stands.
+        // (It ran on the spot for good.)
+        const sim::EntityId walker = session_.approach() ? session_.approach()->npc : sim::kNoEntity;
+        if (approach_walker_ != walker) {
+            if (approach_walker_ != sim::kNoEntity && !session_.dialogue() && simulation_->entity(approach_walker_)) {
+                npc_actions_.stop(*simulation_, approach_walker_);
+            }
+            approach_walker_ = walker;
+        }
         lap("npcs: cops, approach");
         // The NPCs scripted_sequences have (docs/scripting/scripted_sequences.md).
-        scripted_.update(*simulation_, npc_actions_, time, dt, [this](sim::EntityId id) { return taken_from_scripts(id); });
+        scripted_.update(*simulation_, npc_actions_, time, dt, [this](sim::EntityId id) { return taken_from_scripts(id); },
+                         [this](sim::EntityId id) { return session_.approach() && session_.approach()->npc == id; });
         for (const sim::EntityId id : scripted_.take_provoked()) {
             npc_combat_.provoke(*simulation_, id); // An aiscripted_schedule's enemy: the player.
         }
@@ -16091,6 +16108,12 @@ private:
         lap("npcs: actions");
     }
 
+    // The one talked to is a payphone's receiver.
+    bool on_payphone() const {
+        const sim::Entity* e = conversing_ != sim::kNoEntity ? simulation_->entity(conversing_) : nullptr;
+        return e && game::payphone_class(e->classname());
+    }
+
     // The NPC talked to plays its disposition's stances, changing them on
     // the line's pauses and while it waits for the player, and the
     // sequences the line's choreography names
@@ -16108,12 +16131,18 @@ private:
             if (conversing_ != sim::kNoEntity) {
                 stand_still();
             }
-            if (conversing_ != sim::kNoEntity && !scripted_.shielded(conversing_)) {
+            if (conversing_ != sim::kNoEntity && !scripted_.shielded(conversing_) && !on_payphone()) {
                 npc_actions_.stop(*simulation_, conversing_); // Its body shows.
             }
         }
         run_line_python(c);
         if (conversing_ == sim::kNoEntity || !simulation_->entity(conversing_)) {
+            return;
+        }
+        if (on_payphone()) {
+            // The receiver is the call's (update_call). Its stance, which
+            // is its rest on the hook, kept it there through the pickup and
+            // put it back there as the lines went by.
             return;
         }
         if (scripted_.shielded(conversing_)) {
@@ -16666,6 +16695,7 @@ private:
     bool feed_refused_ = false; // A feed tried while F is down was refused: not again before a new press.
     bool seduced_ = false;      // The embrace is the seductive one: the seduction camera.
     game::NpcWalk approach_walk_; // The way of the NPC walking up to talk.
+    sim::EntityId approach_walker_ = sim::kNoEntity; // Who was walking up at the last frame.
     float approach_again_ = 0.0f; // With no way there, when it looks for one again.
     static constexpr float kApproachFloor = 128.0f;
     ViewCvars view_cvars_;
@@ -21032,7 +21062,11 @@ int run(const Options& given, Display& kept, Run& state) {
                         break;
                     case B::Reload:
                         ask("GameUI_ConfirmReload", "Are you sure?", [&]() {
-                            if (last_save) {
+                            // "Reloads the last saved file": the newest
+                            // save, whichever was loaded last.
+                            if (const auto saves = game::list_saves(user_saves, map_titles); !saves.empty()) {
+                                load_game(saves.front().path);
+                            } else if (last_save) {
                                 load_game(*last_save);
                             } else if (session) {
                                 start_map(std::string(session->map()));
@@ -22325,7 +22359,9 @@ int run(const Options& given, Display& kept, Run& state) {
                     const Profile::Scope profile("walk");
                     scene->walk(nothing, camera, std::min(dt, 0.1f));
                 }
-            } else if (scene->walking() && session && session->world().player_controller() != sim::kNoEntity) {
+            } else if (scene->walking() && session &&
+                       (session->world().player_controller() != sim::kNoEntity ||
+                        session->world().camera_track_running())) {
                 // A controller NPC has the player (CreateControllerNPC): the
                 // server drops the command whole (0x10351090), but the client
                 // goes on turning its view (CInput::CreateMove, client.dll
@@ -22333,6 +22369,11 @@ int run(const Options& given, Display& kept, Run& state) {
                 // player, who faces as the NPC does. *OpenBL's:* not while a
                 // camera track has the view, so that the view it goes back to
                 // is the one the scene left.
+                // *OpenBL's* too: a camera track holds the player while it
+                // runs. The maps mostly have a controller NPC do it, but the
+                // Giovanni mansion's bookcase makes its only once the sword
+                // has been pulled, with the camera away since the use, and
+                // the player walked about unseen until then.
                 const bool looks = !session->world().camera_override();
                 if (looks) {
                     camera.mouse_look = settings.mouse_look || command_down(input, "+mlook");
@@ -22476,8 +22517,14 @@ int run(const Options& given, Display& kept, Run& state) {
             }
             bool talk_began = talk && talk->npc() != talk_shot_for;
             bool talk_unshot = false; // pc.RemoveCamera: the conversation's camera goes now.
-            if (cine_started && !talk_began) {
-                wanted = session->camera_shot(cine_started->shot, true); // (Found: Session::advance.)
+            if (cine_started) {
+                // (Found: Session::advance. With a conversation just begun,
+                // it came after it: Session::start_dialogue drops the others.)
+                wanted = session->camera_shot(cine_started->shot, true);
+                if (talk_began) {
+                    talk_shot_for = talk->npc();
+                    talk_began = false;
+                }
             } else if (cine_ended && talk && shot_camera && shot_cine && !shot_camera->returning()) {
                 // *OpenBL's:* a conversation whose camera an EndShot took
                 // away gets its own shot back (the original goes on with the

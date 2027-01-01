@@ -437,6 +437,13 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
             if (name == "item_w_baton" && formats::iequals(def.anim_prefix, "baton")) {
                 def.anim_prefix = "tireiron";
             }
+            // The tiger's claws (CWeaponMelee_ChangClaw, whose activity table
+            // falls back on the claws'): the game's file says "claw"; the
+            // Unofficial Patch's, which gives them to the player, nothing,
+            // as the original goes by the class alone.
+            if (name == "item_w_chang_claw" && def.anim_prefix.empty()) {
+                def.anim_prefix = "claw";
+            }
             if (!def.equip_effect.empty()) {
                 r.equip_effects.insert(def.equip_effect);
             }
@@ -1122,8 +1129,14 @@ Character::Value& Character::stat_entry(std::string_view internal_name) {
 }
 
 void Character::take_flags(const formats::CharTemplate& t) {
+    // None named is 0, as all of the template's flags (its constructor,
+    // vampire.dll 0x101d3895; read at 0x101d4716): the Unofficial Patch's
+    // CDC, without a parent, whose crossbow target in the Fu lab burnt to
+    // ash like a kindred. (A template not found leaves the character as is.)
     if (const std::string_view k = formats::vdata_field(t.general, "Kindred"); !k.empty()) {
         kindred = parse_int(k).value_or(1) != 0;
+    } else if (!t.template_name.empty()) {
+        kindred = false;
     }
     {
         const auto flag = [&](std::string_view key) {

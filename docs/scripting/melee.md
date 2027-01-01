@@ -469,6 +469,10 @@ It then waits 1 to 2 s before its first shot. So does one whose first weapon is 
 - *OpenBL's:* one that loses sight of its enemy turns to its gun 2.5 s later, once it no longer knows where they are.
 - *Not built:* changing because the gun has no ammunition left. OpenBL's NPCs always have more, and reload.
 
+**Bishop Vick** keeps his shotgun (*OpenBL's*, 2027-01-02, the owner's report). The game gives him the shotgun alone; the Unofficial Patch gives him a knife besides, which by the rules above he would take up close. While he holds a gun he has no second weapon (`NpcCombat::spare`; test in `tests/test_melee.cpp`).
+
+**The Tiger's Claws** (`item_w_chang_claw`), the claw's brother's own weapon, are given to the player by the Unofficial Patch, whose item file leaves `anim_prefix` empty where the game's says `claw`. The original goes by the item's class (`CWeaponMelee_ChangClaw`, whose activity table falls back on the claws'), so an empty prefix is read as `claw` there. Until 2027-01-02 the player could not equip them, and the claw's brother, left without a weapon the fight code knew, ran from the first blow and had no health bar (the owner's reports).
+
 ## Shooting at a hint
 
 A gunman shoots at a point the map marks, in place of its enemy, while the enemy stands where the mark asks. Code: `sim::ShootAtHint` (`src/sim/cover_hint.cpp`), `NpcCombat::shoot_hint_of` and `shoot_hint_think` (`src/game/npc_combat.cpp`), `cover_think`'s `Plan::Hint` (`src/game/npc_cover.cpp`); tests: "Yukie shoots the coolant tank he stands by" (`tests/test_hengeyokai.cpp`), "a gunman in cover shoots at a hint" (`tests/test_melee.cpp`).

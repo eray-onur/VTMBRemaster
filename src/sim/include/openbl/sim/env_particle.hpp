@@ -44,6 +44,9 @@ public:
     // 6 Attachment, 17 ModelAttachmentNoFollow...; the table at 0x10483bf0,
     // docs/scripting/disciplines.md#particles).
     int attach_type() const { return attach_type_; }
+    // In a box round the player: PlayerBox (10, to every side) or PlayerSky
+    // (11, from the eyes up).
+    bool round_player() const { return attach_type_ == 10 || attach_type_ == 11; }
     // m_fRateScaleTarget: what its emission rates are scaled to ("ramp_scale",
     // 1 by default; SetRateScale, InputSetRateScale 0x100fb980, below 0
     // taken as 0).
@@ -61,11 +64,11 @@ public:
     float rate_scale_at(double now) const;
     // *OpenBL's* (enhanced rain, wet ground and storm sounds go by them):
     // whether it is the maps' rain, by its effect's name (rain...): one that
-    // follows the player (attach type 11), or a brush of it (rain_box(): the
+    // follows the player (attach types 10 and 11), or a brush of it (rain_box(): the
     // pier of the Unofficial Patch and the mods built on it). Not the ash
     // over the observatory, nor the NoPrecip boxes, which rain under roofs.
     bool rain() const { return rain_; }
-    bool rain_box() const { return rain_ && attach_type_ != 11; }
+    bool rain_box() const { return rain_ && !round_player(); }
     // How hard its rain falls at `now`, 0..1, 0 if it is off or hidden: its
     // rate, and for a box how many drops that makes of the room it fills
     // against the rain that follows the player.

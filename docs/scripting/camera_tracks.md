@@ -125,6 +125,7 @@ Code: the program (`cinebars`).
 
 ## Where OpenBL differs
 
+- **The player is held while a track runs** (2027-01-02, the owner's report; `World::camera_track_running`). Most maps have a controller NPC hold them. The Giovanni mansion's bookcase makes its only once the sword has been pulled, and until then the player walked about unseen. (The bookcase closes again by itself 10 s after it has opened: the map's own `secret_door`, in the game's files too.)
 - **The player's body is not drawn within 16 units of the view,** and fades in over the next 16. The balcony's mark puts the camera inside the player's head, and the footage shows nothing of the body there; how the original keeps it out of the picture was not read.
 - **A new track in a role cuts in.** The original fades from the old track to the new over the new one's `FromPlayerTime`. Only two tracks have one. (An NPC given with a `Fade...` input is crossed to, as above.)
 - **An NPC's head is its eyes' height standing,** 64 units over its feet. The original takes the place of the head's bone, so it follows a head that an animation lowers (a body falling). One map uses the head on NPCs that fall (`hw_asphole_1`).

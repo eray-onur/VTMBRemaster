@@ -1670,6 +1670,7 @@ TEST_CASE("Melee integration: a gunman turns to his melee weapon up close, and b
         const char *held, *carried;
         float away;
         bool taken, changes;
+        bool vick = false; // Bishop Vick, who keeps his gun.
     };
     const Case cases[] = {
         {"item_w_thirtyeight", "item_w_tire_iron", 70.0f, false, true},
@@ -1677,12 +1678,25 @@ TEST_CASE("Melee integration: a gunman turns to his melee weapon up close, and b
         {"item_w_thirtyeight", "", 70.0f, false, false},                  // Nothing else to turn to.
         {"item_w_thirtyeight", "item_w_uzi", 70.0f, false, false},        // Another gun is no melee weapon.
         {"item_w_thirtyeight", "item_w_tire_iron", 70.0f, true, false},   // No place in the melee.
+        {"item_w_thirtyeight", "item_w_tire_iron", 70.0f, false, false, true},
     };
     for (const Case& c : cases) {
+        CAPTURE(c.vick);
         CAPTURE(c.carried);
         CAPTURE(c.away);
         CAPTURE(c.taken);
-        sim::World world(bsp);
+        formats::BspFile map = bsp;
+        auto entities = bsp.entity_pairs;
+        for (auto& pairs : entities) {
+            const bool his = std::any_of(pairs.begin(), pairs.end(), [](const auto& p) { return p.second == "thug_outback"; });
+            for (auto& [key, value] : pairs) {
+                if (c.vick && his && key == "classname") {
+                    value = "npc_VSabbatGunman";
+                }
+            }
+        }
+        map.set_entities(std::move(entities));
+        sim::World world(map);
         world.set_rules(&rules);
         world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
         world.start();
@@ -1692,6 +1706,9 @@ TEST_CASE("Melee integration: a gunman turns to his melee weapon up close, and b
         sim::Entity& e = *world.entity(thug);
         e.set_value("additionalequipment", c.held);
         e.set_value("alternateequipment", c.carried);
+        if (c.vick) {
+            e.set_value("stattemplate", "BishopVick");
+        }
         game::NpcCombat combat(fs);
         combat.reset(graph);
         game::NpcActions actions(fs);

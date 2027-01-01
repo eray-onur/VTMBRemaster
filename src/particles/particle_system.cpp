@@ -267,7 +267,7 @@ float volume_rate(const std::array<Vec3, 2>& box) {
 
 ParticleSystem::Particle* ParticleSystem::spawn(const Definition& def, const Particle* parent,
                                                 const SpawnDefinition* spawn) {
-    if (particles_.size() >= kMaxParticlesPerSystem) {
+    if (particles_.size() >= (placement_.player_box ? kMaxParticlesInPlayerBox : kMaxParticlesPerSystem)) {
         // Full: the oldest that would never end makes room, so what comes and
         // goes keeps coming (Rain_Box_emitter's RainMist loops for ever, and
         // filled the effect until no drop fell). OpenBL's, as the limit is.
@@ -299,17 +299,18 @@ ParticleSystem::Particle* ParticleSystem::spawn(const Definition& def, const Par
             }
             along = uniform(0.0f, total);
             start = along_segments(*along);
-        } else if (placement_.precipitation_bounds > 0 && def.precipitation) {
+        } else if (placement_.precipitation_bounds > 0 && (def.precipitation || placement_.player_box)) {
             const float b = placement_.precipitation_bounds;
-            start = Vec3{viewer_[0] + uniform(-b, b), viewer_[1] + uniform(-b, b), viewer_[2] + uniform(0.0f, b)};
-            if (world_ && world_->open_sky && !world_->open_sky(*start)) {
+            start = Vec3{viewer_[0] + uniform(-b, b), viewer_[1] + uniform(-b, b),
+                         viewer_[2] + uniform(placement_.player_box ? -b : 0.0f, b)};
+            if (def.precipitation && world_ && world_->open_sky && !world_->open_sky(*start)) {
                 return nullptr;
             }
             if (root_->precipitation && world_ && world_->outdoors && !world_->outdoors(*start)) {
                 return nullptr;
             }
             // It falls until the first surface below.
-            if (world_ && world_->trace) {
+            if (def.precipitation && world_ && world_->trace) {
                 if (const auto hit = world_->trace(*start, {(*start)[0], (*start)[1], (*start)[2] - 4096.0f})) {
                     floor_z = hit->point[2];
                 }
@@ -504,7 +505,9 @@ void ParticleSystem::step(float dt) {
             if (auto it = index_.find(p.parent_id); it != index_.end() && particles_[it->second].alive) {
                 const Vec3& now = particles_[it->second].position;
                 // Not following the root (ModelAttachmentNoFollow).
-                const bool still = !placement_.children_follow && particles_[it->second].parent_id == 0;
+                // Nor the viewer, in the box round the player; rain does.
+                const bool still = (!placement_.children_follow || (placement_.player_box && !p.def->precipitation)) &&
+                                   particles_[it->second].parent_id == 0;
                 const float follow = still ? 0.0f : value(p, Key::ParentSpeed, 1.0f);
                 for (std::size_t k = 0; k < 3; ++k) {
                     p.anchor[k] += (now[k] - p.parent_last[k]) * follow;
@@ -525,6 +528,17 @@ void ParticleSystem::step(float dt) {
         for (std::size_t k = 0; k < 3; ++k) {
             next[k] = p.anchor[k] + p.offset[k] + p.radius * dir[k];
             p.velocity[k] = (next[k] - p.position[k]) / dt;
+        }
+        if (placement_.player_box && p.parent_id && !p.def->precipitation) {
+            // Left behind by the box round the player: in again at its
+            // other side.
+            const float b = placement_.precipitation_bounds;
+            for (std::size_t k = 0; k < 3 && b > 0; ++k) {
+                const float over = std::round((next[k] - viewer_[k]) / (2 * b)) * 2 * b;
+                next[k] -= over;
+                p.anchor[k] -= over;
+                p.position[k] -= over;
+            }
         }
         if (p.def->precipitation && p.parent_id) {
             // Rain carried along with the viewer it follows (parent_speed)

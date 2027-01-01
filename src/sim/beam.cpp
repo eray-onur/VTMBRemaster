@@ -5,6 +5,7 @@
 #include "openbl/formats/path.hpp"
 #include "openbl/formats/state_tree.hpp"
 #include "openbl/sim/collision.hpp"
+#include "openbl/sim/damage.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 
@@ -19,7 +20,6 @@ namespace openbl::sim {
 namespace {
 
 constexpr double kDamageStep = 0.1; // UpdateThink hurts ten times a second.
-constexpr int kEnergyBeam = 1 << 10; // DMG_ENERGYBEAM.
 
 // Whether the segment a-b passes through the box lo-hi.
 bool segment_meets_box(const formats::Vec3& a, const formats::Vec3& b, const formats::Vec3& lo, const formats::Vec3& hi) {
@@ -69,6 +69,7 @@ bool EnvBeam::input(World& world, std::string_view name, std::string_view parame
     if (iequals(name, "TurnOn") || (iequals(name, "Toggle") && !active_)) {
         if (!active_) {
             active_ = true;
+            fired_ = world.time(); // (0x100fefc3: the time it was off is not billed.)
             set_next_think(world.time());
         }
         return true;
@@ -180,16 +181,16 @@ void EnvBeam::hurt(World& world, double seconds) {
         return;
     }
     // The line, as far as the world lets it through (MASK_SOLID), against
-    // the player's box. (OpenBL: NPCs crossing it are not hurt.)
+    // the player's box. (OpenBL: NPCs crossing it are not hurt.) What it
+    // does is rolled, as most damage is: its damage times the seconds as
+    // dice of bashing, one at least (BeamDamage, 0x100bbef0).
     const Trace t = world.trace(a, b, {0, 0, 0}, {0, 0, 0}, contents::Solid, id());
     const formats::Vec3 feet = p->feet(), lo_off = p->mins(), hi_off = p->maxs();
     const formats::Vec3 lo{feet[0] + lo_off[0], feet[1] + lo_off[1], feet[2] + lo_off[2]};
     const formats::Vec3 hi{feet[0] + hi_off[0], feet[1] + hi_off[1], feet[2] + hi_off[2]};
     if (segment_meets_box(a, t.end, lo, hi)) {
-        const float points = number("damage") * static_cast<float>(seconds);
-        if (points > 0) {
-            p->hurt(world, points, kEnergyBeam, id());
-        }
+        const int dice = std::max(1, static_cast<int>(number("damage") * static_cast<float>(seconds) + 1e-3f));
+        p->hurt(world, DiceDamage{DamageKind::Bashing, dice, 0}, id());
     }
 }
 

@@ -535,6 +535,9 @@ public:
     // The weapon NPC `id` carries besides the one in hand (its
     // "alternateequipment"), when it can fight with it:
     // docs/scripting/melee.md#the-second-weapon.
+    // *OpenBL's:* Bishop Vick has none while he holds a gun. The game gives
+    // him a shotgun alone; the Unofficial Patch a knife besides, for which
+    // he would leave it up close, as any gunman with one does.
     enum class Spare { None, Melee, Ranged };
     Spare spare(sim::World& world, sim::EntityId id);
     // The NPCs whose weapon in hand changed in their fights since the last
@@ -1124,6 +1127,10 @@ private:
     // to it once this step's fights are done, and those changed.
     std::map<sim::EntityId, std::pair<std::string, Spare>> spares_;
     std::vector<sim::EntityId> changing_;
+    // Within update's loop over the fighters, and those rearm() was asked
+    // for there: none is replaced under the loop.
+    bool updating_ = false;
+    std::vector<sim::EntityId> rearm_due_;
     std::vector<sim::EntityId> rearmed_;
     void change_weapon(sim::World& world, sim::EntityId id, float time, std::mt19937& rng);
     // Its melee over, its gun next (LeaveMelee, 0x10385cf0).

@@ -193,7 +193,8 @@ void ScriptedSequences::walk_schedules(sim::World& world, NpcActions& actions, f
 }
 
 void ScriptedSequences::update(sim::World& world, NpcActions& actions, float time, float dt,
-                               const std::function<bool(sim::EntityId)>& taken) {
+                               const std::function<bool(sim::EntityId)>& taken,
+                               const std::function<bool(sim::EntityId)>& waits) {
     take_schedules(world, actions, time);
     walk_schedules(world, actions, time, dt, taken);
     for (; counted_ < world.entity_count(); ++counted_) {
@@ -219,6 +220,12 @@ void ScriptedSequences::update(sim::World& world, NpcActions& actions, float tim
             log_.push_back(name_of(*script) + ": " + name_of(*npc) + " died");
             script->release(world);
             continue;
+        }
+        // Walking up to the player to talk: in the original the talk is a
+        // schedule put in the script's place (0x102ae750), and the script
+        // has the NPC still once that is over.
+        if (script->interruptible() && waits && moving(npc->script_state()) && waits(npc_id)) {
+            continue; // (Not seen: its walk begins anew.)
         }
         if (script->interruptible() && taken && taken(npc_id)) {
             log_.push_back(name_of(*script) + ": " + name_of(*npc) + " interrupted");

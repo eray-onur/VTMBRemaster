@@ -76,7 +76,7 @@ Code: `game::Zombies` (`src/game/zombies.cpp`) runs every `npc_VZombie`; `sim::N
 - **It is not drawn** until it crawls out.
 - **Its first lunge** may come `DelayInitial` (10 s) later at the soonest.
 
-The `Zombie` template (`npctemplate009.txt`) gives it 50 health, Strength 5, bashing damage cut to 45%, `Disallow_Knockbacks`, bad blood, and a feed on it that always succeeds.
+The `Zombie` template (`npctemplate009.txt`) gives it 50 health, Strength 5, bashing damage cut to 45%, `Disallow_Knockbacks`, bad blood, and a feed on it that always succeeds. The feed is never made, though: a zombie's model has none of the sequences of someone fed upon, and without them the original's grab does not begin (`0x1032908e`). Until 2027-01-02 OpenBL asked nothing of the kind, and a player in a frenzy drank from one (the owner's report; `Player::can_feed_on`'s tests in `src/sim/feeding.cpp`, test in `tests/test_feeding.cpp`).
 
 ### Out of the ground
 

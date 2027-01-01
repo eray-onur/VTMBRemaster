@@ -87,7 +87,9 @@ void PayphoneCall::begin(std::string_view phase, sim::World& world, NpcActions& 
     if (loop) {
         actions.loop(world, phone_, theirs(phase), time);
     } else {
-        actions.play(world, phone_, {theirs(phase)}, time, std::nullopt, false);
+        // Its last pose kept until the next phase: a frame at rest between
+        // the two had it set off for the hook.
+        actions.play(world, phone_, {theirs(phase)}, time, 1.0f, false);
     }
 }
 

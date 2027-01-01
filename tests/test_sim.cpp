@@ -445,6 +445,7 @@ TEST_CASE("Rain: what counts as the maps' rain, and how hard it falls") {
     const auto bsp = map_from(R"(
 { "classname" "worldspawn" }
 { "classname" "env_particle" "targetname" "follow" "active" "1" "attach_type" "11" "ramp_scale" "0.5" "particle_definition" "Rain_follow2_emitter" }
+{ "classname" "env_particle" "targetname" "house" "active" "1" "attach_type" "10" "ramp_scale" "1" "particle_definition" "particles/Rain_follow_emitter.txt" }
 { "classname" "func_particle" "targetname" "box" "active" "0" "ramp_scale" "0.15" "particle_definition" "Rain_Box_emitter" }
 { "classname" "func_particle" "targetname" "thin" "active" "1" "ramp_scale" "0.01" "particle_definition" "particles/rain_box_emitter.txt" }
 { "classname" "func_particle" "targetname" "roofed" "active" "1" "particle_definition" "rain_box__NoPrcipemitter" }
@@ -460,6 +461,10 @@ TEST_CASE("Rain: what counts as the maps' rain, and how hard it falls") {
     };
     CHECK(at("follow")->rain());
     CHECK_FALSE(at("follow")->rain_box());
+    // As far below the player as above (sm_oceanhouse_1's): half as thick.
+    CHECK(at("house")->rain());
+    CHECK_FALSE(at("house")->rain_box());
+    CHECK(at("house")->rain_at(world.time()) == doctest::Approx(0.5f));
     CHECK(at("follow")->rain_at(world.time()) == doctest::Approx(0.5f));
     CHECK(at("box")->rain_box());
     CHECK(at("box")->rain_at(world.time()) == 0.0f); // Off until its trigger is touched.
@@ -1307,6 +1312,49 @@ TEST_CASE("Player: ladders: climbing a ladder brush, and leaping off it") {
     CHECK_FALSE(player.on_ladder());
     const formats::Vec3 v = player.velocity();
     CHECK(std::sqrt(v[0] * v[0] + v[1] * v[1]) > 100.0f);
+}
+
+TEST_CASE("Player: ladders: a grate fallen open hangs as one, the crypt's climbed out of its pit") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/sp_giovanni_4.bsp"));
+    World world(bsp);
+    world.start();
+    Player& player = world.spawn_player();
+    world.advance(0.1);
+    world.queue_input("trap1", "Open", "", 0, kNoEntity, kNoEntity);
+    world.queue_input("trap1b", "Open", "", 0, kNoEntity, kNoEntity);
+    for (int i = 0; i < 120; ++i) {
+        world.advance(1.0 / 60.0);
+    }
+    REQUIRE(player.teleport(world, {-1800.0f, 2627.0f, -900.0f}));
+    UserCommand cmd;
+    cmd.yaw = 180.0f;
+    cmd.forward = 1.0f;
+    bool climbed = false;
+    float highest = player.feet()[2];
+    for (int i = 0; i < 60 * 4; ++i) {
+        world.advance(1.0 / 60.0);
+        player.move(world, cmd, 1.0f / 60.0f);
+        climbed = climbed || player.on_ladder();
+        highest = std::max(highest, player.feet()[2]);
+    }
+    CHECK(climbed);
+    // Out at the top: the pit is as wide as the passage, so they stand on
+    // the grate's upper edge by the wall, and walk along it to the floor.
+    CHECK(highest > -753.0f);
+    CHECK(player.on_ground());
+    cmd.yaw = 90.0f;
+    for (int i = 0; i < 60 * 2; ++i) {
+        world.advance(1.0 / 60.0);
+        player.move(world, cmd, 1.0f / 60.0f);
+    }
+    CHECK(player.on_ground());
+    CHECK(player.feet()[2] > -760.0f);
+    CHECK(player.feet()[1] > 2760.0f);
 }
 
 TEST_CASE("Player: ladders: the side keys slide along a wide ladder to its edges") {
@@ -3884,14 +3932,61 @@ TEST_CASE("Beams integration: the Malkavian mansion's beams shine; the Fu lab's 
         world.advance(0.05);
         const auto v = laser->view(world);
         REQUIRE(v);
-        // The player in its way: 600 a second, a tenth of a second at a time.
+        // The player in its way: 600 dice a second, a tenth of a second at a
+        // time.
         const formats::Vec3 mid{(v->start[0] + v->end[0]) * 0.5f, (v->start[1] + v->end[1]) * 0.5f,
                                 std::min(v->start[2], v->end[2]) - 30.0f};
+        // Off for seconds and on again: only the time it is on counts
+        // (0x100fefc3). Two looks at most in a tenth of a second and a bit,
+        // each 60 dice less the soak; until 2027-01-02 the first billed the
+        // three seconds too, 1800 points.
+        world.queue_input("beam_1", "TurnOff", "", 0, kNoEntity, kNoEntity);
+        world.advance(3.0);
         REQUIRE(player.teleport(world, mid));
-        const int before = player.character()->current("Health"); // (The damage taken.)
+        const int earlier = player.character()->current("Health");
+        world.queue_input("beam_1", "TurnOn", "", 0, kNoEntity, kNoEntity);
+        for (int i = 0; i < 7; ++i) {
+            world.advance(1.0 / 60.0);
+        }
+        const int taken = player.character()->current("Health") - earlier;
+        CAPTURE(taken);
+        CHECK(taken > 0);
+        CHECK(taken < 120);
         world.advance(0.35);
-        CHECK(player.character()->current("Health") > before);
+        CHECK(player.character()->current("Health") > earlier + taken);
     }
+}
+
+// (Event_Killed, vampire.dll 0x102bf3e4; the scripts' IsDead.)
+TEST_CASE("Deaths: an NPC that dies is put in the scripts' list of the dead by its name, one without a name is not") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    RecordingScriptHost scripts;
+    World world(map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "npc_VHumanCombatant" "targetname" "Zygaena" "stattemplate" "TutorialThug" "origin" "0 0 0" }
+{ "classname" "npc_VHumanCombatant" "stattemplate" "TutorialThug" "origin" "100 0 0" }
+)"),
+                &scripts);
+    world.set_rules(&rules);
+    world.start();
+    world.advance(0.1);
+    const EntityId named_one = named(world, "Zygaena");
+    REQUIRE(world.character(named_one));
+    REQUIRE(world.character(named_one + 1));
+    const auto marks = [&] {
+        return std::count_if(scripts.calls.begin(), scripts.calls.end(),
+                             [](const auto& c) { return c.statement.find("MarkAsDead") != std::string::npos; });
+    };
+    world.kill_npc(named_one + 1, kNoEntity);
+    CHECK(marks() == 0);
+    world.kill_npc(named_one, kNoEntity);
+    REQUIRE(marks() == 1);
+    CHECK(scripts.calls.back().statement == "MarkAsDead(\"Zygaena\")");
 }
 
 // la_ventruetower_2's bomb, armed in its cargo lift and sent up to the guards

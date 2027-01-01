@@ -39,6 +39,8 @@ public:
     void think(World& world) override;
 
     bool is_track() const;
+    // Its chain played as the camera's position has not come to its end yet.
+    bool running() const { return plays_[0].on && (plays_[0].steps.empty() || plays_[0].fired < plays_[0].steps.size()); }
     // How fast a chain runs against the world's clock. In the original
     // (footage of the Embrace and the courtroom, sp_theatre) the tracks run
     // 2.0% fast against everything else: 40 cuts over 210 s fall at 0.980

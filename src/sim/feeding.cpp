@@ -12,6 +12,7 @@
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/sound.hpp"
 #include "openbl/sim/world.hpp"
+#include "openbl/sim/zombie.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -168,8 +169,11 @@ FeedAttempt attempt_feed(World& world, Player& player, EntityId victim, bool fig
     // OpenBL's: one with a stake through its heart can be, "NoBiting" or not
     // (docs/scripting/melee.md#staking).
     // *OpenBL's:* nor a dog: the embrace's animations are two people's.
+    // Nor a zombie: the undead's models have none of the fed on's, without
+    // which the original's grab does not begin (0x1032908e).
     const auto* held = dynamic_cast<const Npc*>(world.entity(victim));
     if (dead(*them) || them->current("BloodPool") <= 0 || dog(*world.entity(victim)) ||
+        zombie_class(world.entity(victim)->classname()) ||
         (general_flag(theirs, "NoBiting") && !(held && held->staked())) || player.feeding() != kNoEntity ||
         player.vomiting()) {
         return FeedAttempt::NotFeedable;

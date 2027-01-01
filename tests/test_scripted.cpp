@@ -287,6 +287,35 @@ TEST_CASE("Scripted sequences: an NPC in a script is waited for; the map's chain
     CHECK(leg2.ready(*s.world)); // Never begun itself: its time is its arrival.
 }
 
+TEST_CASE("Scripted sequences: a teleport of the player held by the puppet takes both, but not from under a script") {
+    Stage s(R"MAP(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "0 -200 0" }
+{ "classname" "point_teleport" "targetname" "away" "target" "!player" "origin" "300 400 0" "angles" "0 90 0" }
+{ "classname" "scripted_sequence" "targetname" "walk" "m_iszEntity" "!playercontroller" "m_fMoveTo" "1" "origin" "50 100 0" "m_iszPlay" "wave" }
+)MAP");
+    sim::Player& player = s.world->spawn_player();
+    const sim::EntityId puppet = s.world->create_player_controller();
+    s.send("away", "Teleport");
+    s.to(0.5);
+    CHECK(player.feet()[0] == doctest::Approx(300));
+    CHECK(player.feet()[1] == doctest::Approx(400));
+    CHECK(player.facing() == doctest::Approx(90));
+    s.world->remove_player_controller();
+    s.to(1.0);
+    CHECK(player.feet()[0] == doctest::Approx(300));
+    // On its way to a script's mark it stays the script's.
+    CHECK(s.world->entity(puppet)->removed());
+    REQUIRE(player.teleport(*s.world, {0, -200, 0}));
+    s.world->create_player_controller();
+    s.send("walk", "BeginSequence");
+    REQUIRE(s.npc("playercontroller").script() == s.id("walk"));
+    s.send("away", "Teleport");
+    s.to(1.5);
+    CHECK(player.feet()[0] == doctest::Approx(0));
+    CHECK(player.feet()[1] == doctest::Approx(-200));
+}
+
 TEST_CASE("Scripted sequences: the busy, the player's puppet, and saves") {
     Stage s(R"MAP(
 { "classname" "worldspawn" }
@@ -553,6 +582,48 @@ TEST_CASE("Scripted sequences integration: Romero leaves his couch for the gate"
         }
     }
     CHECK(found);
+}
+
+TEST_CASE("Scripted sequences integration: the tutorial's Jack goes through the door opened for him, to the next room") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("sp_tutorial_1");
+    sim::World& world = session.world();
+    const sim::EntityId jack = world.find_by_name("Jack").front();
+    game::NpcActions actions(fs);
+    const auto graph = game::NavGraph::load(fs, "sp_tutorial_1");
+    game::ScriptedSequences scripted;
+    scripted.reset(graph ? &*graph : nullptr);
+    std::vector<std::string> log;
+    const auto run = [&](double seconds, double step) {
+        for (const double end = world.time() + seconds; world.time() < end - 1e-6;) {
+            session.advance(step);
+            const float t = static_cast<float>(world.time());
+            scripted.update(world, actions, t, static_cast<float>(step));
+            actions.update(world, t);
+            for (std::string& line : scripted.take_log()) {
+                log.push_back(std::move(line));
+            }
+        }
+    };
+    run(0.5, 0.05);
+    // The brush in the doorway goes as the player closes the windows about
+    // the blood (popup_36's OnUseEnd).
+    world.queue_input("knob_buff_brush", "ScriptHide", "", 0, sim::kNoEntity, sim::kNoEntity);
+    // Where script_6c left him, an arm's length before the shut door.
+    world.entity(jack)->place(world, {-1244.0f, 368.0f, -199.0f}, 180.0f);
+    world.queue_input("logic_7", "Trigger", "", 0, sim::kNoEntity, sim::kNoEntity);
+    const formats::Vec3 mark = world.entity(world.find_by_name("script_7b").front())->position();
+    run(9.0, 1.0 / 60.0);
+    const formats::Vec3 at = world.entity(jack)->position();
+    CHECK(std::hypot(at[0] - mark[0], at[1] - mark[1]) < 3.0f);
+    for (const std::string& line : log) {
+        CHECK(line.find("no way") == std::string::npos);
+    }
 }
 
 TEST_CASE("Scripted schedules integration: the beach house's ambush walk, alert; the diner's assassins turn on the player") {

@@ -223,6 +223,10 @@ struct PlayerBody {
     // the same and casting its shadow, unseen (first person), its
     // animation's events left unfired.
     bool shadow_only = false;
+    // The entity held in a feed, a silent kill or a zombie's grab (-1: none).
+    // The player's capsule is left out of its cloth: the pair shares one
+    // origin, and the capsule stood in the coat and held it spread.
+    std::int32_t held = -1;
 };
 
 // The weapon in first person (its item's viewmodel), drawn at the eyes
@@ -1115,6 +1119,7 @@ private:
     // The player's feet and yaw (degrees) while it walks: its capsule pushes
     // the other characters' cloth.
     std::optional<std::pair<formats::Vec3, float>> cloth_player_;
+    std::int32_t cloth_held_ = -1; // PlayerBody::held: not this one's.
     ModelLibrary library_;
     CharacterStats stats_;
     std::vector<std::pair<std::string, float>> flex_controllers_; // CharacterOptions::flex_controllers.

@@ -150,7 +150,8 @@ ParticleRenderer::ParticleRenderer(rhi::Device& device, const AssetSource& asset
             }
             em.placement.volume = box;
             em.placement.volume_rate = particles::volume_rate(box);
-        } else if (value(e, "attach_type") == "11") {
+        } else if (const std::string type = value(e, "attach_type"); type == "11" || type == "10") {
+            em.placement.player_box = type == "10";
             const std::string bounds = value(e, "bounds");
             em.placement.precipitation_bounds =
                 bounds.empty() ? 512.0f : static_cast<float>(std::atof(bounds.c_str()));
@@ -677,7 +678,7 @@ void ParticleRenderer::update_fire_air(const std::array<float, 3>& eye, float dt
     outdoors_ = outdoors_ < 0.0f || dt <= 0.0f ? (outdoors_ < 0.0f ? out : outdoors_)
                                                : outdoors_ + (out - outdoors_) * std::min(dt * 2.0f, 1.0f);
     for (Emitter& em : emitters_) {
-        if (em.removed || em.placement.precipitation_bounds <= 0 || em.frame || em.skybox) {
+        if (em.removed || em.placement.precipitation_bounds <= 0 || em.placement.player_box || em.frame || em.skybox) {
             em.air = 0.0f;
             continue;
         }

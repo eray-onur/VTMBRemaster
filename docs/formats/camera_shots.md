@@ -92,6 +92,8 @@ No conversation's shot sets `ShowHud` or `DrawViewmodel` (of the 72 shots, only 
 
 **Framing against the footage.** The original's Doris close-up pitches about 3 degrees down where OpenBL's stays level. With the hold zones that pitch is whatever the camera settled on as it set off, so it depends on where the player and Doris stood. In the footage she stands at the register (her `use_interesting` walks between interesting places, not done yet). In OpenBL she stands at her map origin, 9 units above the floor there (whether the original drops NPCs to the floor is not read).
 
+**A map's shot begun with the conversation** wins over the conversation's own. In the Fu lab the Mandarin speaks from the monitor: the map asks for the talk and, 0.01 s later, starts a camera on the screen. At 30 frames a second both fall in one step, and until 2027-01-02 the talk's own shot then came last and showed the Mandarin himself (the owner's report). A shot begun after the talk was asked for, in the same step, now stays (`Session::keep_shot_`; test in `tests/test_dialogue.cpp`).
+
 ### No camera
 
 The conversation's start (`0x10178280`) makes the NPC's shot (`CreateNamedShotCamera`, `0x10070470`) and sets it (`SetCamera`, `0x1017cef0`), for every partner but a payphone.

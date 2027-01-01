@@ -1350,6 +1350,11 @@ float World::camera_weight() const {
     return w;
 }
 
+bool World::camera_track_running() const {
+    const auto* track = dynamic_cast<const CameraKey*>(entity(camera_[0].track));
+    return track && track->running();
+}
+
 std::optional<World::CameraOverride> World::camera_override() const {
     if (camera_[0].track == kNoEntity && camera_[1].track == kNoEntity) {
         return std::nullopt;
@@ -2276,12 +2281,32 @@ bool World::kill_npc(EntityId id, EntityId attacker, bool gibbed) {
     return true;
 }
 
+void World::mark_dead(EntityId id) {
+    const Entity* e = entity(id);
+    if (!scripts_ || !e) {
+        return;
+    }
+    const std::string_view name = e->targetname();
+    if (!name.empty() && name.find_first_of("\"\\\n\r") == std::string_view::npos) {
+        scripts_->run("MarkAsDead(\"" + std::string(name) + "\")", {kNoEntity, kNoEntity});
+    }
+}
+
+void World::mark_all_dead() {
+    for (const auto& [id, c] : npc_characters_) {
+        if (const Entity* e = entity(id); e && dead(c)) {
+            mark_dead(id);
+        }
+    }
+}
+
 void World::die(EntityId id, Entity& entity, const Character& character, EntityId attacker, bool gibbed) {
     Entity* e = &entity;
     deaths_.push_back(id);
     tell({Happening::Kind::Died, id, attacker, 0, 0, {}});
     play_character_sound(*this, id, "death");
     e->fire_output(*this, "OnDeath", attacker);
+    mark_dead(id);
     maker_child_died(*this, id);
     // The body: a static criminal act of 3 for good (0x102bf340; reactions.md).
     const formats::Vec3 body = e->origin();
@@ -4037,6 +4062,18 @@ const std::vector<std::uint32_t>* World::solids_near(const formats::Vec3& start,
     }
     std::sort(g.found.begin(), g.found.end());
     return &g.found;
+}
+
+bool World::climbs(const Trace& t) const {
+    if (t.fraction >= 1.0f && !t.start_solid) {
+        return false;
+    }
+    if (t.contents & contents::Ladder) {
+        return true;
+    }
+    const Entity* e = t.entity >= 0 ? entity(static_cast<EntityId>(t.entity)) : nullptr;
+    const Entity* carrier = e && e->parent() != kNoEntity ? entity(e->parent()) : nullptr;
+    return carrier && e->classname() == "func_brush" && carrier->value("climbable") == "1";
 }
 
 Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const formats::Vec3& mins,

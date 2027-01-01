@@ -396,7 +396,7 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
     // the energy ball, item_w_chang_energy_ball (docs/scripting/melee.md#npcs-throwing).
     if (std::string_view(e->classname()).starts_with("npc_VChangBros") && item != rules->item_defs.end() &&
         !item->second.activations.empty()) {
-        const bool claw = formats::iequals(item->second.anim_prefix, "claw");
+        const bool claw = formats::iequals(e->classname(), "npc_VChangBrosClaw"); // (Whatever its file names.)
         const std::string suffix = claw ? "CHANG_CLAW" : "CHANG_BLADE";
         MeleeMoves moves = MeleeMoves::load(files_, formats::normalize_game_path(e->value("model")), suffix);
         if (moves.ground().empty()) {
@@ -506,6 +506,13 @@ NpcCombat::Spare NpcCombat::spare(sim::World& world, sim::EntityId id) {
     if (name.empty() || name == "0") {
         return Spare::None;
     }
+    if (e->classname() == "npc_VSabbatGunman" &&
+        formats::iequals(e->value("stattemplate"), "BishopVick")) {
+        const auto held = rules->item_defs.find(e->value("additionalequipment"));
+        if (held != rules->item_defs.end() && sim::ranged_item(held->second)) {
+            return Spare::None;
+        }
+    }
     auto& known = spares_[id];
     if (known.first == name) {
         return known.second;
@@ -588,6 +595,12 @@ bool NpcCombat::hold_weapon(sim::World& world, sim::EntityId id, const std::stri
 
 void NpcCombat::rearm(sim::World& world, sim::EntityId id) {
     unarmed_.erase(id);
+    if (updating_) {
+        // Asked from the fights' own loop (Bach's choice, set_chooser): its
+        // fighter is the one being looked at, and is made anew after it.
+        rearm_due_.push_back(id);
+        return;
+    }
     const auto it = fighters_.find(id);
     if (it == fighters_.end()) {
         return; // Made from its weapon when it first fights.
@@ -694,6 +707,8 @@ void NpcCombat::reset(std::optional<NavGraph> graph) {
     unarmed_.clear();
     spares_.clear();
     changing_.clear();
+    rearm_due_.clear();
+    updating_ = false;
     rearmed_.clear();
     bullets_.clear();
     landed_.clear();
@@ -1173,7 +1188,10 @@ bool NpcCombat::fighting_anyone(sim::World& world) const {
     for (const auto& [id, f] : fighters_) {
         const sim::Entity* e = world.entity(id);
         const sim::Character* c = world.character(id);
-        if (f.hostile && f.next_look < 0 && e && !e->removed() && c && !sim::dead(*c)) {
+        // (One the map hides or stops in its fight is out of it: update()
+        // passes it by, as it is.)
+        if (f.hostile && f.next_look < 0 && e && !e->removed() && !e->hidden() && !e->think_disabled() && c &&
+            !sim::dead(*c)) {
             return true;
         }
     }
@@ -1184,7 +1202,8 @@ bool NpcCombat::seeing_anyone(sim::World& world) const {
     return std::ranges::any_of(fighters_, [&](const auto& entry) {
         const sim::Entity* e = world.entity(entry.first);
         const sim::Character* c = world.character(entry.first);
-        return fighting(entry.first) && entry.second.lost_at < 0 && e && !e->removed() && c && !sim::dead(*c);
+        return fighting(entry.first) && entry.second.lost_at < 0 && e && !e->removed() && !e->hidden() &&
+               !e->think_disabled() && c && !sim::dead(*c);
     });
 }
 
@@ -1812,6 +1831,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         }
     }
     join_followers_fights(world, time);
+    updating_ = true;
     for (auto& [id, f] : fighters_) {
         sim::Entity* e = world.entity(id);
         const sim::Character* c = world.character(id);
@@ -2509,6 +2529,10 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         }
     }
     // The weapons changed (each makes its fighter anew).
+    updating_ = false;
+    for (const sim::EntityId id : std::exchange(rearm_due_, {})) {
+        rearm(world, id);
+    }
     for (const sim::EntityId id : std::exchange(changing_, {})) {
         change_weapon(world, id, time, rng);
     }

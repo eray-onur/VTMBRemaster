@@ -425,6 +425,39 @@ TEST_CASE("Particle precipitation, volumes and ramp scale") {
             CHECK(d.position[2] <= 150);
         }
     }
+    SUBCASE("the box round the player: to every side, whatever the children are, and coming along") {
+        auto stars = library({
+            {"particles/stars.txt", R"(Particle { loop "1" spawn { particle "star" rate "1000" } })"},
+            {"particles/star.txt", R"(Particle { sprite "star" frames "60" })"},
+        });
+        ParticleSystem s(stars, "stars", {-5000, 0, 0});
+        particles::SystemPlacement placement;
+        placement.precipitation_bounds = 128;
+        placement.player_box = true;
+        s.set_placement(placement, &world);
+        const auto round = [&](float x) {
+            s.set_viewer({x, 2000, 500});
+            s.advance(0.5f);
+            std::array<float, 3> lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
+            const auto q = quads(s);
+            REQUIRE(q.size() > 400);
+            for (const auto& d : q) {
+                for (std::size_t k = 0; k < 3; ++k) {
+                    lo[k] = std::min(lo[k], d.position[k] - std::array<float, 3>{x, 2000, 500}[k]);
+                    hi[k] = std::max(hi[k], d.position[k] - std::array<float, 3>{x, 2000, 500}[k]);
+                }
+            }
+            for (std::size_t k = 0; k < 3; ++k) {
+                CHECK(lo[k] >= -128.1f);
+                CHECK(lo[k] < -100);
+                CHECK(hi[k] <= 128.1f);
+                CHECK(hi[k] > 100);
+            }
+        };
+        round(1000);
+        round(1060); // Walked on,
+        round(4000); // and thrown across the map.
+    }
     SUBCASE("ramp scale 0 emits nothing") {
         ParticleSystem s(lib, "rain", {0, 0, 0});
         particles::SystemPlacement placement;

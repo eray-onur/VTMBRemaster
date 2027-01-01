@@ -32,10 +32,12 @@ std::string template_name(const sim::World& world, const sim::Entity& e) {
 } // namespace
 
 void BossBars::update(sim::World& world, double time, const std::function<bool(sim::EntityId)>& fighting) {
-    // Those gone, no longer flagged, or dead for long enough leave; the rest move up.
+    // Those gone, hidden by a script (the Unofficial Patch's first Bach, whom
+    // his second replaces), no longer flagged, or dead for long enough leave;
+    // the rest move up.
     std::erase_if(listed_, [&](const Listed& l) {
         const sim::Entity* e = world.entity(l.bar.npc);
-        return !e || e->removed() || !flagged(*e) || (l.died >= 0 && time - l.died >= kDeadSeconds);
+        return !e || e->removed() || e->script_hidden() || !flagged(*e) || (l.died >= 0 && time - l.died >= kDeadSeconds);
     });
     for (sim::EntityId id = 0; id < world.entity_count() && listed_.size() < kMost; ++id) {
         const sim::Entity* e = world.entity(id);

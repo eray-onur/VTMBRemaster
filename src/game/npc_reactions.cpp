@@ -22,7 +22,7 @@ bool own_fight(const sim::Entity& e) {
     const std::string_view c = e.classname();
     return sim::andrei_blood_class(c) || sim::zombie_class(c) || sim::werewolf_class(c) ||
            sim::tzimisce_creation_class(c) || sim::tzimisce_headclaw_class(c) || sim::ming_xiao_class(c) ||
-           sim::ming_xiao_tentacle_class(c) || sim::manbat_class(c);
+           sim::ming_xiao_tentacle_class(c) || sim::manbat_class(c) || formats::iequals(c, "npc_VBach");
 }
 
 // Those that flee any blow: the pedestrians (CNPC_VPedestrian's
@@ -315,6 +315,11 @@ void NpcReactions::struck(sim::World& world, NpcActions& actions, NpcCombat& com
     if (cop_class(*e) && p && by == p->id() && was != State::Fleeing && was != State::Cowering &&
         !world.reactions().busy(id)) {
         turn_on_player(world, actions, combat, id, time, was == State::Suspicion ? "struck, suspicious already" : "struck");
+        return;
+    }
+    // *OpenBL's:* a boss never runs from a blow, whatever keeps it from its
+    // fight for the moment (a weapon changed, a move of its own).
+    if (e->number("is_bossmonster") != 0 && combat.hates(world, id, by)) {
         return;
     }
     if (flees_blows(*e) || combat.hates(world, id, by) || was == State::Fleeing || was == State::Cowering) {

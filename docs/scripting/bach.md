@@ -33,6 +33,8 @@ His precache (`0x103637b0`) loads `item_w_grenade_frag`, `item_w_katana`, `item_
 - **The grenade zones.** `trigger_multiple`s `grenade_trigger_5` to `_10` send `Bach,GrenadeEnter,N` as the player enters and `GrenadeExit,N` as they leave.
 - **His death.** His `OnDeath` unlocks `bachdoor`. The death cutscene is a hidden `Bach_2`'s (`bach_2_sequence`, `bachs_dramatic_death`), then the cave-in and the 60 s `get_out` timer.
 
+**The Unofficial Patch has two of him.** `Bach` has the conversation; a second after it `bachSwap()` hides him (`ScriptHide`) and shows `Bach_plus` in his place, both with `is_bossmonster` 1. OpenBL's own code for him follows the one who is not hidden (`Bach::find`), and a boss a script has hidden loses his health bar (`BossBars::update`). Until 2027-01-02 both had one (the owner's report).
+
 ## His inputs
 
 - **SignalVulnerable** (`0x103661d0`): he can fight from now on (`m_bCanFightYet`, `+0x66a8`). Before that:
@@ -84,6 +86,8 @@ His `SelectSchedule` takes the troika's first, then his own (`0x10364080`, `0x10
 
 `TASK_VBACH_RANGED_SWITCH` and `_MELEE_SWITCH` swap his weapons (`Weapon_Switch`). The next switch is due no sooner than 0.5 s on, and a 1 s wait follows. OpenBL swaps his `additionalequipment` and `alternateequipment`. The program puts the new weapon in his hand.
 
+With the katana, his choice is made at the end of one of the melee's schedules, in the middle of the pass over all the fighters. His fighter is made anew for the new weapon after that pass (`NpcCombat::rearm`). Until 2027-01-02 it was replaced at once, and the pass went on from a fighter that was gone: the game crashed as he went back to his rifle (the owner's crash, read from its dump; test in `tests/test_bach.cpp`).
+
 ## His shot
 
 `SCHED_VBACH_RANGE_ATTACK1` runs four tasks in order: face the player, wait for the attack time, fire, then wait up to 1 s more. Its interrupts are `ENEMY_DEAD`, `MELEE_RANGE` and the holy light's condition.
@@ -108,7 +112,7 @@ He has no `MOVE_GROUND` at his spawn (`CapabilitiesRemove(1)`) and loses it agai
 
 `SCHED_VBACH_HOLY_LIGHT`:
 
-1. **Wield** (`TASK_VBACH_HOLY_LIGHT_WIELD`): he takes up `item_d_holy_light` (`ACT_IDLE_HOLY_LIGHT`) and says `bach_holy_light.wav`. He is off his perch for good (`m_bBachInStartingPosition`).
+1. **Wield** (`TASK_VBACH_HOLY_LIGHT_WIELD`): he takes up `item_d_holy_light` (`ACT_IDLE_HOLY_LIGHT`) and says `bach_holy_light.wav`. He is off his perch for good (`m_bBachInStartingPosition`). He is in his fight all the while. Until 2027-01-02 OpenBL took him out of it with the light in his hand, which is no weapon the fight code knows, and a blow then frightened him: he cowered (the owner's report, with Celerity 5, whose slowed time leaves room for a blow in that second). He, and any NPC with `is_bossmonster` that hates whoever struck it, no longer runs from a blow (the second *OpenBL's*).
 2. A 0.6 s wait.
 3. **Fire** (`TASK_VBACH_HOLY_LIGHT_FIRE`): his Active Holy Light (stat 0xf) goes to 1 for the weapon's `PrimaryAttack` (`0x103f2ae0`). That attack raises `m_flHolyLightEndTime` (`+0x13d4`) of every Kindred in his PVS to now + pow(level, 1.43): 1 s at level 1. It does no damage, and nothing on the server blocks the player meanwhile. The weapon is then put away and the last one comes back. OpenBL plays `ACT_CAST_HOLY_LIGHT` and tests the PVS from his eyes to the player's.
 4. **The teleport** (`SCHED_VBACH_TELEPORT`):

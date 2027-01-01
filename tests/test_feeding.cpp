@@ -819,7 +819,19 @@ TEST_CASE("Feeding integration: bad blood is drunk, then vomited; a Ventrue drin
         return id;
     };
 
-    // A zombie (Has_Badblood): not refused; three pulses drunk, then let go.
+    // Nobody feeds on a zombie.
+    const auto of_class = [&](const char* classname, const char* stattemplate) {
+        const sim::EntityId id = w.create({{"classname", classname},
+                                           {"origin", "0 0 0"},
+                                           {"angles", "0 0 0"},
+                                           {"model", "models/character/monster/undead/male/undead_Male.mdl"},
+                                           {"stattemplate", stattemplate}});
+        w.spawn(id);
+        return id;
+    };
+    CHECK(sim::attempt_feed(w, player, of_class("npc_VZombie", "Zombie"), false, rng) == sim::FeedAttempt::NotFeedable);
+
+    // One with a zombie's blood (Has_Badblood): not refused; three pulses drunk, then let go.
     const sim::EntityId zombie = victim("Zombie");
     REQUIRE(w.character(zombie));
     me.set("BloodPool", 5);
@@ -1399,6 +1411,10 @@ TEST_CASE("Payphone integration: a call picks up, talks while the conversation l
     REQUIRE(actions.playing(phone));
     CHECK(actions.playing(phone)->sequence == "payphone_pickup_male");
     CHECK_FALSE(w.entity(phone)->animation());
+    // Played out, it stays in the hand until the idle takes over.
+    actions.update(w, 1.79f);
+    REQUIRE(actions.playing(phone));
+    CHECK(actions.playing(phone)->sequence == "payphone_pickup_male");
     b = call.update(w, actions, true, 1.8f);
     REQUIRE(b);
     CHECK(b->sequence == "ACT_PAYPHONE_IDLE_ATTACKER_TALLVICTIM_FRONT");

@@ -43,7 +43,7 @@ EnvParticle::EnvParticle(EntityId id, formats::BspEntityPairs kv) : Entity(id, s
         effect.erase(0, 10);
     }
     rain_ = effect.starts_with("rain") && effect.find("nopr") == std::string::npos &&
-            (attach_type_ == 11 || this->classname() == "func_particle");
+            (round_player() || this->classname() == "func_particle");
 }
 
 float EnvParticle::rain_at(double now) const {
@@ -52,9 +52,10 @@ float EnvParticle::rain_at(double now) const {
     }
     // Rain_Box_emitter gives 60 drops a second to each 128-unit cube of its
     // brush; rain_follow_emitter 850 to its 1024 x 1024 x 512 units, 256 of
-    // those cubes.
+    // those cubes, or the same to twice that height (attach type 10, as
+    // far below the player as above: sm_oceanhouse_1's).
     constexpr float kBox = 60.0f / (850.0f / 256.0f);
-    return std::clamp(rate_scale_at(now) * (rain_box() ? kBox : 1.0f), 0.0f, 1.0f);
+    return std::clamp(rate_scale_at(now) * (rain_box() ? kBox : attach_type_ == 10 ? 0.5f : 1.0f), 0.0f, 1.0f);
 }
 
 float EnvParticle::rate_scale_at(double now) const {

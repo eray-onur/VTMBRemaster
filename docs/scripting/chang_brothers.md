@@ -29,7 +29,7 @@ The map marks it with hint nodes:
 
 ## Who does what
 
-The blade's brother is brother 0, the claw's brother 1 (their `NPCInit`s). **Only the blade's leaps and teleports of his own accord**, and he sets off the united attack's blast. The claw's fights hand to hand, and both throw from ledges and teleport when they cannot reach the player.
+The blade's brother is brother 0, the claw's brother 1 (their `NPCInit`s). **Only the blade's leaps and teleports of his own accord**, and he sets off the united attack's blast. The claw's fights hand to hand, and both throw from ledges and teleport when they cannot reach the player. OpenBL tells them apart by their class too, not by what their weapon's file names: the Unofficial Patch's leaves the claws' `anim_prefix` empty ([melee.md](melee.md#the-second-weapon)).
 
 Each time a schedule of his ends, a brother chooses, in this order (`SelectSchedule`):
 

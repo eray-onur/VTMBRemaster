@@ -51,6 +51,8 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 | The Gargoyle | A man's skull flies out of the stone as he bursts; he can be hurt on while he dies; an enemy in mid-jump may already count as out of his reach; his smash at the balcony hardly harms it, though his walking up to it may break it | No skull; nothing more counts once his death has begun; out of reach only after two looks a second apart; the smash breaks it | [gargoyle.md](scripting/gargoyle.md) |
 | Ming Xiao | The pedestals she throws do no harm. A blast counts as a melee blow while the player has a melee weapon in hand | They hurt and knock back. Only a melee weapon's blow counts as one | [ming_xiao.md](scripting/ming_xiao.md#her-throws) |
 | Andrei, at King's Way | With no place far enough from the player to come up, the game crashes. His runners' runs at a player far off have no end | He comes back where he went in. The runs give up after 6 s | [andrei_blood.md](scripting/andrei_blood.md) |
+| Any boss | Struck while out of its fight for a moment, it does what any NPC does (not traced) | Never runs from a blow of somebody it hates | [bach.md](scripting/bach.md#the-holy-light-and-the-teleport) |
+| Bishop Vick, under the Unofficial Patch | Has a knife besides his shotgun, and would take it up close | Keeps his shotgun, as in the game without the patch | [melee.md](scripting/melee.md#the-second-weapon) |
 
 ## Disciplines and items
 
@@ -128,3 +130,5 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 | Sneaking bonus of a dark place | Saving and loading inside it adds the bonus again, for good (a slip) | It does not | [ORIGINAL_ISSUES.md](ORIGINAL_ISSUES.md#developer-slips-in-code) |
 | Knobs of a door that starts open | Hang where the door would be shut (`ch_lotus_1`; read in its code, not seen) | Are on the door | [locks.md](scripting/locks.md#a-door-the-map-turns) |
 | A name in character creation | May be left empty | Must be given | [UI.md](UI.md#character-creation) |
+| The pits of the Giovanni crypts | The grates that fall open under the player are marked to be climbed, but only a strip at the hinge can be | They are climbed | [movement.md](scripting/movement.md#ladders) |
+| A camera's ride through a scene | Holds the player only where the map has something hold them | Always holds the player | [camera_tracks.md](scripting/camera_tracks.md#where-openbl-differs) |

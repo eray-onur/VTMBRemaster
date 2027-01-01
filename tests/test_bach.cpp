@@ -4,6 +4,7 @@
 #include "openbl/game/choreo_scenes.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_combat.hpp"
+#include "openbl/game/npc_reactions.hpp"
 #include "openbl/game/sheriff.hpp"
 #include "openbl/sim/bach.hpp"
 #include "openbl/sim/damage.hpp"
@@ -175,6 +176,7 @@ TEST_CASE("Bach integration: the warned shot, the grenade for a camper, the holy
     run(4.0f);
     CHECK(said("sees the player") == 1);
     CHECK(said("takes aim (the warning)") >= 1);
+    CHECK(combat.fighting(id));
     CHECK(said("fires") >= 1);
     (void)blows; // (A shot may miss.)
     CHECK(s.starting_position);
@@ -202,6 +204,13 @@ TEST_CASE("Bach integration: the warned shot, the grenade for a camper, the holy
     world.hurt_npc(id, 5.0f, 0, player.id());
     run(0.3f);
     CHECK(said("raises the holy light") == 1);
+    // Struck with the light in his hand, he is still at his fight, and does
+    // not run from the blow.
+    CHECK(world.entity(id)->value("additionalequipment") == "item_d_holy_light");
+    CHECK(combat.fighting(id));
+    game::NpcReactions reactions;
+    reactions.struck(world, actions, combat, id, player.id(), t);
+    CHECK(reactions.state(id) == game::NpcReactions::State::None);
     run(1.0f);
     CHECK(said("teleports (state 1)") == 1);
     CHECK_FALSE(s.starting_position);
@@ -220,6 +229,36 @@ TEST_CASE("Bach integration: the warned shot, the grenade for a camper, the holy
     // The shield down 3 s on.
     run(3.5f);
     CHECK_FALSE(s.shield_active);
+
+    // The player beside him: his katana. Away again: the rifle, which he
+    // takes up at the melee's own choice, in the middle of the fights' loop
+    // (the fighter was replaced under it: a crash).
+    const auto beside = [&] {
+        const formats::Vec3 his = world.entity(id)->position();
+        for (const float yaw : {0.0f, 90.0f, 180.0f, 270.0f, 45.0f, 135.0f, 225.0f, 315.0f}) {
+            const float a = yaw / 57.29578f;
+            if (player.teleport(world, {his[0] + 50.0f * std::cos(a), his[1] + 50.0f * std::sin(a), his[2]})) {
+                return true;
+            }
+        }
+        return false;
+    };
+    int switches = 0;
+    for (int k = 0; k < 4; ++k) {
+        s.hurt = false;
+        s.next_holy_light = world.time() + 100.0;
+        if (!beside()) {
+            break;
+        }
+        const auto taken = said("takes up his rifle");
+        run(3.0f);
+        REQUIRE(player.teleport(world, *seen));
+        run(4.0f);
+        switches += said("takes up his rifle") > taken ? 1 : 0;
+    }
+    CHECK(said("draws his katana") >= 1);
+    CHECK(switches >= 1);
+    CHECK(combat.armed(world, id));
 }
 
 // --- The Sheriff (docs/scripting/sheriff.md) --------------------------------------
