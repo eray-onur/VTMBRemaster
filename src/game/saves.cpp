@@ -112,7 +112,6 @@ std::vector<SaveSummary> list_saves(const std::filesystem::path& dir,
                 continue;
             }
             s.openbl = true;
-            s.mods_known = formats::block_of(*root, "mods") != nullptr;
             s.name = std::string(formats::value_of(*root, "title"));
             const std::string map(formats::value_of(*root, "map"));
             const auto title = titles.find(lower(map));
@@ -159,21 +158,6 @@ std::vector<SaveSummary> list_saves(const std::vector<std::filesystem::path>& di
     for (const auto& dir : dirs) {
         auto some = list_saves(dir, titles);
         out.insert(out.end(), std::make_move_iterator(some.begin()), std::make_move_iterator(some.end()));
-    }
-    std::stable_sort(out.begin(), out.end(), [](const SaveSummary& a, const SaveSummary& b) { return a.written > b.written; });
-    return out;
-}
-
-std::vector<SaveSummary> list_saves(const std::vector<std::filesystem::path>& dirs, const std::filesystem::path& shared,
-                                    const std::map<std::string, std::string>& titles) {
-    std::vector<SaveSummary> out = list_saves(dirs, titles);
-    if (std::find(dirs.begin(), dirs.end(), shared) != dirs.end()) {
-        return out;
-    }
-    for (SaveSummary& s : list_saves(shared, titles)) {
-        if (s.openbl && !s.mods_known) {
-            out.push_back(std::move(s));
-        }
     }
     std::stable_sort(out.begin(), out.end(), [](const SaveSummary& a, const SaveSummary& b) { return a.written > b.written; });
     return out;

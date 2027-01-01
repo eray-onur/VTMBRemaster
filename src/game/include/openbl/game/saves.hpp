@@ -23,7 +23,6 @@ struct SaveSummary {
     std::string stamp;   // "Time Stamp": when the file was written, "Mon Oct 12 16:06:19 2026".
     std::filesystem::file_time_type written;
     bool openbl = false; // OpenBL's own save (.oblsave), not the original's (.sav).
-    bool mods_known = false; // It says which mods it was made with (OpenBL's, since 2026-12-24).
 };
 
 // vdata/system/MapNames_Localized.txt: map name (lowercase) -> its title.
@@ -36,12 +35,6 @@ std::vector<SaveSummary> list_saves(const std::filesystem::path& dir,
                                     const std::map<std::string, std::string>& titles);
 // The saves of several folders together, the newest first.
 std::vector<SaveSummary> list_saves(const std::vector<std::filesystem::path>& dirs,
-                                    const std::map<std::string, std::string>& titles);
-
-// Those a game with a mod set of its own can load: `dirs`', and of
-// `shared`'s, where all were kept before the sets, those that do not say
-// their mods, as they may be this set's.
-std::vector<SaveSummary> list_saves(const std::vector<std::filesystem::path>& dirs, const std::filesystem::path& shared,
                                     const std::map<std::string, std::string>& titles);
 
 // How the mods played differ from those an OpenBL save was made with, a line

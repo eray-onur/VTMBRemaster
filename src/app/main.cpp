@@ -18722,10 +18722,8 @@ int run(const Options& given, Display& kept, Run& state) {
         };
         std::map<std::string, std::string> map_titles;
         // OpenBL's own saves: the user folder's save/, or the mod set's
-        // (never the game's). Those from before the sets are all in the
-        // user folder's.
+        // (never the game's).
         const std::filesystem::path user_saves = play_dir / "save";
-        const std::filesystem::path shared_saves = user_dir / "save";
         auto last_click = std::chrono::steady_clock::now() - std::chrono::seconds(10);
         std::filesystem::path save_dir;
         if (options.save_dir) {
@@ -18735,6 +18733,11 @@ int run(const Options& given, Display& kept, Run& state) {
         } else if (gfs) {
             save_dir = gfs->played_dir() / "save";
         }
+        // Those the load menu shows: the original's of the folder played, and
+        // this set's own, as the save menu has them.
+        auto loadable_saves = [&]() {
+            return game::list_saves(std::vector<std::filesystem::path>{save_dir, user_saves}, map_titles);
+        };
         bool first_map = true; // --show and --input apply to the first map only.
         // The controls the console holds (`+forward`, until `-forward`) and
         // those it pressed since the last frame; and what the keys bound to
@@ -19061,7 +19064,7 @@ int run(const Options& given, Display& kept, Run& state) {
             const auto on = [&](const char* cvar) { return std::atoi(console.cvar(cvar).value_or("0").c_str()) != 0; };
             sheet->edit_histories = on("vchar_edit_histories");
             sheet->skip_intro.reset();
-            if (on("vchar_skip_intro") && !game::list_saves({save_dir, user_saves}, shared_saves, map_titles).empty()) {
+            if (on("vchar_skip_intro") && !loadable_saves().empty()) {
                 sheet->skip_intro = false;
             }
             sheet->tab = ui::CharacterSheet::Tab::Sheet;
@@ -20104,7 +20107,7 @@ int run(const Options& given, Display& kept, Run& state) {
         if (gfs && options.load_menu) {
             menu_open = true;
             load_open = true;
-            load_dialog->open(game::list_saves({save_dir, user_saves}, shared_saves, map_titles));
+            load_dialog->open(loadable_saves());
         }
         if (gfs && options.save_menu && session) {
             menu_open = true;
@@ -20987,7 +20990,7 @@ int run(const Options& given, Display& kept, Run& state) {
                                 std::filesystem::remove(path, ec);
                                 const bool saving = load_dialog->mode() == ui::LoadDialog::Mode::Save;
                                 load_dialog->open(saving ? game::list_saves(user_saves, map_titles)
-                                                         : game::list_saves({save_dir, user_saves}, shared_saves, map_titles),
+                                                         : loadable_saves(),
                                                   load_dialog->mode());
                             });
                             break;
@@ -21059,9 +21062,9 @@ int run(const Options& given, Display& kept, Run& state) {
                         options_open = true;
                         break;
                     case B::LoadGame:
-                        load_dialog->open(game::list_saves({save_dir, user_saves}, shared_saves, map_titles));
+                        load_dialog->open(loadable_saves());
                         load_open = true;
-                        std::cout << "load menu: " << load_dialog->saves().size() << " saves in " << save_dir.string() << "\n";
+                        std::cout << "load menu: " << load_dialog->saves().size() << " saves, this set's in " << user_saves.string() << "\n";
                         break;
                     default:
                         std::cout << "main menu: not yet\n";

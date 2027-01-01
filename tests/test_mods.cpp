@@ -213,20 +213,18 @@ TEST_CASE("Mods: saves say their mods, and which a set's list shows") {
     CHECK(changes("\"mods\" { \"c\" \"3\" \"b\" \"\" }") == "without c 3; with a 2 added");
     CHECK(changes("\"mods\" { }") == "with a 2 added; with b added");
 
+    // The load menu's: the folders it is given, and no others.
     TempDir tmp;
-    const auto save = [&](const char* file, const char* mods) {
+    const auto save = [&](const char* file) {
         write_raw(tmp.path() / file, bytes("\"OpenBLSave\"\n{\n\"version\" \"1\"\n\"title\" \"" +
-                                           std::string(file) + "\"\n" + mods + "\n}\n"));
+                                           std::string(file) + "\"\n}\n"));
     };
-    save("shared/old.oblsave", "");
-    save("shared/new.oblsave", "\"mods\" { }");
-    save("set/own.oblsave", "\"mods\" { \"a\" \"2\" }");
-    const auto shared = tmp.path() / "shared", set = tmp.path() / "set";
-    CHECK(game::list_saves({shared}, shared, {}).size() == 2);
-    const auto list = game::list_saves({set}, shared, {});
-    REQUIRE(list.size() == 2); // Its own, and the one from before the sets.
-    CHECK(list[0].name != "shared/new.oblsave");
-    CHECK(list[1].name != "shared/new.oblsave");
+    save("save/old.oblsave");
+    save("modsets/set/save/own.oblsave");
+    const auto list = game::list_saves(
+        std::vector<std::filesystem::path>{tmp.path() / "game/save", tmp.path() / "modsets/set/save"}, {});
+    REQUIRE(list.size() == 1);
+    CHECK(list[0].name == "modsets/set/save/own.oblsave");
 }
 
 TEST_CASE("Mods: the menu's list") {

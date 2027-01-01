@@ -52,7 +52,7 @@ VTMBRemastered --mod-set "My game"                             # plays it
 
 **Files scripts write** also go to the set's folder, in `files/`; the game's and the mods' own files are never changed. What a script can see is in [scripting/README.md](scripting/README.md#files). The console commands and aliases mods use are in [UI.md](UI.md#the-games-commands).
 
-**Saves** record the mods they were made with ([formats/openbl_saves.md](formats/openbl_saves.md)). Loading one with other mods works as far as it can, and the console says what differs. Saves from before the sets do not say, and are all in the user folder's `save/`, so every set's load menu shows them too.
+**Saves** record the mods they were made with ([formats/openbl_saves.md](formats/openbl_saves.md)). Loading one with other mods works as far as it can, and the console says what differs. The load menu shows the set's own saves, as the save menu does, and those the original left in the folder played. Saves from before the sets do not say their mods; they are all in the user folder's `save/`, so a game without mods shows them. To load one with mods, copy it to the set's `save/`.
 
 <a id="folder-played"></a>**The folder played** is the last [legacy](#kinds) mod: scripts know its name (`sys.moddir`), and its settings and saves count. An add-on with a [manifest](#the-manifest) played over it does not take its place. If there is no legacy mod, it is the last one. Code: `GameFileSystem::played_dir`.
 

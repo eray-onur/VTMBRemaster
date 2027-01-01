@@ -264,7 +264,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Inventory, shops and containers with many items (*OpenBL's*): rows that scroll, tabs for a full bag, one tile for duplicates, a mark on what is new ([UI.md](UI.md#many-items))
 - [x] The keyring: keys go on it and its window names them ([UI.md](UI.md#the-keyring))
 - [x] Main menu: the turning skybox, the glow under the mouse, the title and buttons as `CVMainMenu` lays them out; Escape opens it over a game ([UI.md](UI.md#main-menu))
-- [x] Load menu: the saves with their name, map title, play time and date, loaded from the list ([UI.md](UI.md#load-game))
+- [x] Load menu: the saves with their name, map title, play time and date, loaded from the list ([UI.md](UI.md#load-game)); with mods only their set's, no longer those from before the sets ([MODS.md](MODS.md))
 - [x] Options menu: the six pages as the original lays them out; the mouse, volume and subtitles applied ([UI.md](UI.md#options))
 - [x] Saving: OpenBL's own saves (every visited map's entities, the player and character, `G`, the event queue), quick save and quick load on F9 and F12 ([formats/openbl_saves.md](formats/openbl_saves.md), [ARCHITECTURE.md](ARCHITECTURE.md) decision 8)
 - [x] Menus: the save dialog (new saves named as typed, overwriting, deleting), OpenBL's saves in the load menu, the confirmations ([UI.md](UI.md#save-game))
