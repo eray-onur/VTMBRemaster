@@ -1,5 +1,6 @@
 #include "openbl/formats/state_tree.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 
@@ -82,6 +83,22 @@ std::optional<KvNode> read_state_tree(std::string_view text) {
     KvNode root = std::move(doc.roots.front());
     decode_tree(root);
     return root;
+}
+
+std::optional<KvNode> read_state_head(std::string_view text) {
+    // Braces in keys and values are written encoded: those here are blocks'.
+    const std::size_t root = text.find('{');
+    const std::size_t next = root == std::string_view::npos ? root : text.find_first_of("{}", root + 1);
+    if (next == std::string_view::npos) {
+        return std::nullopt;
+    }
+    std::size_t end = next;
+    if (text[next] == '{') {
+        // Without the block's key, on the line above its brace.
+        const std::size_t key = text.rfind('"', next);
+        end = key == std::string_view::npos || key < root ? root + 1 : std::max(text.rfind('\n', key), root) + 1;
+    }
+    return read_state_tree(std::string(text.substr(0, end)) + "}\n");
 }
 
 KvNode& add_block(KvNode& parent, std::string key) {

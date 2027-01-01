@@ -83,6 +83,10 @@ private:
     bool is_config(const std::string& path) const;
     void tell_game(const std::string& path) const;
     std::uint64_t written_size() const;
+    // written_size() as last counted and kept up with each write since:
+    // counting it anew for each file made the Unofficial Patch's new game, which
+    // writes some thirty, stand the longer. None: to be counted.
+    std::optional<std::uint64_t> written_total_;
 
     Options options_;
     GameFileSystem* game_ = nullptr;

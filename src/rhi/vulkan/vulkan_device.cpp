@@ -15,9 +15,11 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <exception>
 #include <functional>
 #include <mutex>
@@ -25,6 +27,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -213,6 +216,7 @@ private:
     VkDescriptorSetLayout set_layout_;
     // 1, 2, 4 and 8 samples, into the window's format, then into a float target.
     mutable std::array<std::atomic<VkPipeline>, 8> variants_{};
+    mutable std::mutex making_; // Held while one is made.
 };
 
 class VulkanBindGroup final : public BindGroup {
@@ -688,6 +692,14 @@ public:
     }
 
     ~VulkanDevice() override {
+        {
+            const std::lock_guard lock(variants_mutex_);
+            variants_quit_ = true;
+        }
+        variants_wake_.notify_all();
+        if (variants_thread_.joinable()) {
+            variants_thread_.join();
+        }
         if (device_) {
             vkDeviceWaitIdle(device_);
             flush_uploads();
@@ -1133,6 +1145,25 @@ public:
             pipeline->handle(wanted_samples_, true); // And the float targets', if they are drawn into.
         }
         return pipeline;
+    }
+
+    void prepare_variant(const Pipeline& pipeline, std::uint32_t samples) override {
+        {
+            const std::lock_guard lock(variants_mutex_);
+            variants_wanted_.emplace_back(&static_cast<const VulkanPipeline&>(pipeline), supported_samples(samples));
+            if (!variants_thread_.joinable()) {
+                variants_thread_ = std::thread([this] { make_variants(); });
+            }
+        }
+        variants_wake_.notify_all();
+    }
+
+    // A pipeline goes: none of its variants is made any more, the one being
+    // made waited for. (The thread takes no lock its callers hold.)
+    void forget_variants(const VulkanPipeline& pipeline) {
+        std::unique_lock lock(variants_mutex_);
+        std::erase_if(variants_wanted_, [&](const auto& w) { return w.first == &pipeline; });
+        variants_done_.wait(lock, [&] { return variants_making_ != &pipeline; });
     }
 
     // A pipeline's variant for passes of `samples` into the window's format or
@@ -2444,6 +2475,35 @@ private:
     std::size_t descriptor_pool_ = 0; // The one last allocated from.
     std::vector<std::pair<std::uint64_t, std::function<void()>>> deletions_;
     std::recursive_mutex mutex_; // See mutex().
+
+    // prepare_variant's thread, begun by the first one wanted.
+    void make_variants() {
+        std::unique_lock lock(variants_mutex_);
+        for (;;) {
+            variants_wake_.wait(lock, [&] { return variants_quit_ || !variants_wanted_.empty(); });
+            if (variants_quit_) {
+                return;
+            }
+            const auto [pipeline, samples] = variants_wanted_.front();
+            variants_wanted_.pop_front();
+            variants_making_ = pipeline;
+            lock.unlock();
+            try {
+                pipeline->handle(samples);
+            } catch (const std::exception&) {
+                // Tried again by the pass that binds it, which tells.
+            }
+            lock.lock();
+            variants_making_ = nullptr;
+            variants_done_.notify_all();
+        }
+    }
+    std::thread variants_thread_;
+    std::mutex variants_mutex_;
+    std::condition_variable variants_wake_, variants_done_;
+    std::deque<std::pair<const VulkanPipeline*, VkSampleCountFlagBits>> variants_wanted_;
+    const VulkanPipeline* variants_making_ = nullptr;
+    bool variants_quit_ = false;
     ShaderDataRing ring_;
 
     // The output gamma (set_output_gamma).
@@ -2604,7 +2664,7 @@ VkPipeline VulkanPipeline::handle(VkSampleCountFlagBits samples, bool float_targ
                           (float_target ? 4 : 0);
     VkPipeline p = variants_[i].load(std::memory_order_acquire);
     if (!p) {
-        const std::lock_guard lock(device_.mutex());
+        const std::lock_guard lock(making_);
         p = variants_[i].load(std::memory_order_relaxed);
         if (!p) {
             p = device_.build_pipeline(build_, samples, float_target);
@@ -2615,6 +2675,7 @@ VkPipeline VulkanPipeline::handle(VkSampleCountFlagBits samples, bool float_targ
 }
 
 VulkanPipeline::~VulkanPipeline() {
+    device_.forget_variants(*this);
     VkDevice d = device_.handle();
     std::array<VkPipeline, 8> v{};
     for (std::size_t i = 0; i < v.size(); ++i) {

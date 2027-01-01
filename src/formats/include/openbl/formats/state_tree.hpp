@@ -18,6 +18,10 @@ std::string write_state_tree(const KvNode& root);
 // The first root of the text, decoded; nullopt if it has none or it is not
 // a block.
 std::optional<KvNode> read_state_tree(std::string_view text);
+// The root with the values before its first block only, from the beginning of
+// a tree's text (a save's title, map and play time, of its megabytes);
+// nullopt if the text given ends before that block.
+std::optional<KvNode> read_state_head(std::string_view text);
 
 // Building and reading trees.
 KvNode& add_block(KvNode& parent, std::string key);

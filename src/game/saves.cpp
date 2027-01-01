@@ -103,11 +103,23 @@ std::vector<SaveSummary> list_saves(const std::filesystem::path& dir,
             continue;
         }
         std::ifstream in(file.path(), std::ios::binary);
-        const std::vector<char> raw{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        const auto whole = [&] {
+            in.clear();
+            in.seekg(0);
+            return std::vector<char>{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        };
         SaveSummary s;
         if (ext == ".oblsave") {
-            // OpenBL's: the header's title, map and play time.
-            const auto root = formats::read_state_tree(std::string_view(raw.data(), raw.size()));
+            // OpenBL's: the header's title, map and play time, which come
+            // first: the megabytes after them are not read (a list of 14
+            // saves took half a second).
+            std::vector<char> begun(16384);
+            in.read(begun.data(), static_cast<std::streamsize>(begun.size()));
+            auto root = formats::read_state_head(std::string_view(begun.data(), static_cast<std::size_t>(in.gcount())));
+            if (!root || formats::value_of(*root, "map").empty() || formats::value_of(*root, "play_time").empty()) {
+                const std::vector<char> raw = whole();
+                root = formats::read_state_tree(std::string_view(raw.data(), raw.size()));
+            }
             if (!root || root->key != "OpenBLSave") {
                 continue;
             }
@@ -124,6 +136,7 @@ std::vector<SaveSummary> list_saves(const std::filesystem::path& dir,
             continue;
         }
         try {
+            const std::vector<char> raw = whole();
             const auto save = formats::parse_sav(std::as_bytes(std::span(raw.data(), raw.size())));
             if (const auto* f = save.field("userName")) {
                 s.name = f->as_string();

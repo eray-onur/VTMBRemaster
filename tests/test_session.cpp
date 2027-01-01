@@ -2054,3 +2054,52 @@ TEST_CASE("Options: a mod's new commands come on the keys it gives them, over no
     again.run(text, nullptr);
     CHECK(again == b);
 }
+
+TEST_CASE("The load menu's list reads the beginning of a save, and the whole of one that tells less there") {
+    using namespace openbl::formats;
+    // The root's values before its first block, whatever follows.
+    const auto head = read_state_head("\"OpenBLSave\"\n{\n\t\"title\" \"A %7Bb%7D\"\n\t\"map\" \"m\"\n\t\"mods\"\n\t{\n\t\t\"x");
+    REQUIRE(head);
+    CHECK(head->key == "OpenBLSave");
+    REQUIRE(head->children.size() == 2);
+    CHECK(value_of(*head, "title") == "A {b}");
+    CHECK(value_of(*head, "map") == "m");
+    CHECK(read_state_head("\"R\"\n{\n\t\"b\"\n\t{\n")->children.empty()); // A block first.
+    CHECK(read_state_head("\"R\"\n{\n\t\"a\" \"1\"\n}\n")->children.size() == 1); // No block at all.
+    CHECK_FALSE(read_state_head("\"R\"\n{\n\t\"a\" \"1\"\n")); // Cut short.
+    CHECK_FALSE(read_state_head(""));
+
+    const auto dir = std::filesystem::temp_directory_path() / "openbl_test_save_heads";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto write = [&](const char* name, bool early) {
+        KvNode root;
+        root.key = "OpenBLSave";
+        root.is_block = true;
+        add_value(root, "title", name);
+        add_value(root, "map", "sm_apartment_1");
+        if (early) {
+            add_number(root, "play_time", 3720);
+        }
+        KvNode& maps = add_block(root, "maps");
+        for (int i = 0; i < 3000; ++i) {
+            add_value(maps, "title", "not this one");
+        }
+        if (!early) {
+            add_number(root, "play_time", 3720);
+        }
+        std::ofstream(dir / (std::string(name) + ".oblsave"), std::ios::binary) << write_state_tree(root);
+    };
+    write("early", true);
+    write("late", false);
+    std::ofstream(dir / "broken.oblsave", std::ios::binary) << "nothing";
+    const auto list = game::list_saves(dir, {{"sm_apartment_1", "Haven"}});
+    REQUIRE(list.size() == 2);
+    for (const auto& s : list) {
+        CHECK(s.openbl);
+        CHECK((s.name == "early" || s.name == "late"));
+        CHECK(s.map == "Haven");
+        CHECK(s.elapsed == "62:00"); // Minutes and seconds.
+    }
+    std::filesystem::remove_all(dir);
+}

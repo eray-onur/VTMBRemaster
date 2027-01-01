@@ -495,7 +495,7 @@ The main menu's Load Game opens `gameui.dll`'s `CLoadGameDialog` over it (the ti
 | Elapsed Time | the play time at the end of `comment` ("maps/hw_hub_1.bsp … 00:57") |
 | Time Stamp | when the file was written, as `asctime` writes it: "Mon Oct 12 16:06:19 2026" |
 
-A click selects a row; Load game or a second click on the selected row within 0.4 s loads it (in a game, after `GameUI_ConfirmProgress`); the wheel or the arrows scroll. Delete saved game deletes an OpenBL save after `GameUI_ConfirmDelete`; it is dim for the original's, which live in the game's folder. An OpenBL save's Elapsed Time is the whole game's play time; the original's is the map's clock, minutes and seconds, as Source writes its comment.
+A click selects a row; Load game or a second click on the selected row within 0.4 s loads it (in a game, after `GameUI_ConfirmProgress`); the wheel or the arrows scroll. Delete saved game deletes an OpenBL save after `GameUI_ConfirmDelete`; it is dim for the original's, which live in the game's folder. An OpenBL save's Elapsed Time is the whole game's play time; the original's is the map's clock, minutes and seconds, as Source writes its comment. Of an OpenBL save only the beginning is read, where its title, map and play time stand (`formats::read_state_head`, since 2027-01-01): reading all of 14 saves, 16 MB, held the game for half a second each time the list was opened.
 
 ## Save game
 

@@ -1667,6 +1667,14 @@ CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materi
     sd.vertex_stride = 48;
     sd.attributes = {{0, rhi::Format::RGB32_Float, 0}, {1, rhi::Format::RGB32_Float, 20}};
     shadow_model_pipeline_ = device.create_pipeline(sd);
+    // A model panel's picture (the inventory's, the character screen's) is
+    // drawn at one sample: made ready now, not as the screen first opens.
+    for (const auto& by_cull : pipelines_) {
+        for (const auto& p : by_cull) {
+            device.prepare_variant(*p, 1);
+        }
+    }
+    device.prepare_variant(*overlay_modulate_, 1);
     rhi::SamplerDesc clamped;
     clamped.address = rhi::AddressMode::Clamp;
     clamped.max_anisotropy = 1.0f;

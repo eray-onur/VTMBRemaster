@@ -323,16 +323,24 @@ ScriptFiles::Error ScriptFiles::write(std::string_view name, std::string_view da
     if (ec) {
         old = 0;
     }
-    if (data.size() > kMaxFile || written_size() - old + data.size() > kMaxTotal) {
+    if (!written_total_) {
+        written_total_ = written_size();
+    }
+    const std::uint64_t total = *written_total_ - std::min(old, *written_total_) + data.size();
+    if (data.size() > kMaxFile || total > kMaxTotal) {
         return Error::TooLarge;
     }
-    fs::create_directories(file.parent_path(), ec);
+    if (!fs::is_directory(file.parent_path(), ec)) {
+        fs::create_directories(file.parent_path(), ec);
+    }
+    written_total_.reset(); // Counted again if this fails.
     std::ofstream out(file, std::ios::binary | std::ios::trunc);
     out.write(data.data(), static_cast<std::streamsize>(data.size()));
     out.close();
     if (!out) {
         return Error::Failed;
     }
+    written_total_ = total;
     tell_game(path);
     return Error::None;
 }
@@ -362,6 +370,7 @@ ScriptFiles::Error ScriptFiles::remove(std::string_view name) {
     if (options_.written.empty() || !fs::is_regular_file(options_.written / path, ec)) {
         return Error::Denied;
     }
+    written_total_.reset();
     if (!fs::remove(options_.written / path, ec)) {
         return Error::Failed;
     }
@@ -390,6 +399,7 @@ ScriptFiles::Error ScriptFiles::remove_folder(std::string_view name) {
 }
 
 ScriptFiles::Error ScriptFiles::rename(std::string_view from, std::string_view to) {
+    written_total_.reset(); // What was there goes.
     const auto info = stat(from);
     if (!info) {
         return resolve(from) ? Error::NotFound : Error::Denied;

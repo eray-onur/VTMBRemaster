@@ -316,6 +316,15 @@ public:
                                                                bool sampled_depth = false,
                                                                Format format = Format::Undefined) = 0;
     virtual std::unique_ptr<Pipeline> create_pipeline(const PipelineDesc& desc) = 0;
+    // Has the pipeline's variant for passes of `samples` into the window's
+    // format made ready on a thread of the device's own. A variant is
+    // otherwise made as a pass first binds it, which takes seconds for a
+    // large shader the driver has not compiled before (docs/ARCHITECTURE.md, decision 9). Returns
+    // at once; whoever binds it while it is being made waits for it.
+    virtual void prepare_variant(const Pipeline& pipeline, std::uint32_t samples) {
+        (void)pipeline;
+        (void)samples;
+    }
     // `textures.size()` must equal the pipeline's texture_count.
     virtual std::unique_ptr<BindGroup> create_bind_group(const Pipeline& pipeline, const Sampler& sampler,
                                                          std::span<const Texture* const> textures) = 0;
