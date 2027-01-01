@@ -46,7 +46,7 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 
 | Who | In the original | In OpenBL | More |
 |---|---|---|---|
-| The werewolf | Nothing hurts it; only the observatory's doors kill it | Every damage counts against its 80 health, but for that of what it smashes itself and of doors that close on it, and it can be killed in a fight. The map takes that as it takes the crush | [werewolf.md](scripting/werewolf.md#it-can-be-killed) |
+| The werewolf | Nothing hurts it; only the observatory's doors kill it | Every damage counts against its 80 health, but for that of what it smashes itself and of doors that close on it, and it can be killed in a fight. The map takes that as it takes the crush, and leaves the doors and their lever working | [werewolf.md](scripting/werewolf.md#it-can-be-killed) |
 | Zygaena | The fish he throws bump the player and do no harm; he steps back after most of his blows | They hurt and knock back; he keeps at the player | [zygaena.md](scripting/zygaena.md#openbls) |
 | The Gargoyle | A man's skull flies out of the stone as he bursts; he can be hurt on while he dies; an enemy in mid-jump may already count as out of his reach; his smash at the balcony hardly harms it, though his walking up to it may break it | No skull; nothing more counts once his death has begun; out of reach only after two looks a second apart; the smash breaks it | [gargoyle.md](scripting/gargoyle.md) |
 | Ming Xiao | The pedestals she throws do no harm. A blast counts as a melee blow while the player has a melee weapon in hand | They hurt and knock back. Only a melee weapon's blow counts as one | [ming_xiao.md](scripting/ming_xiao.md#her-throws) |

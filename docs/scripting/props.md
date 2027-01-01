@@ -178,6 +178,8 @@ Code: `EnvFloatingCamera` in `src/sim/env_particle.cpp`, `World::floating_camera
 - 2 multiplies the picture.
 - 4 fades only the activator's screen, when the activator is the player (`UTIL_ScreenFade`); otherwise every player's (`UTIL_ScreenFadeAll`).
 
+**Under a map's own shot**, which hides the HUD, the fades are drawn all the same: the taxi's ride (`sp_taxiride`) ends with `ChangeMap`'s half second to black under one. Until 2027-01-01 they were left out with the HUD.
+
 **The client** keeps a list of fades (`CViewEffects::Fade`, `0x10196fe0`; `FadeCalculate`, `0x10197195`):
 - **Out:** up from nothing to its alpha over the duration, held, then gone at once.
 - **Out and back in** (the flag `0x20`, Bloodlines' own; HL2 has no such flag): once its hold is over, the fade turns into a fade in over the same duration (`0x10197259`). This is the usual cutscene fade: 31 of the 66 `env_fade`s have spawnflag 8.

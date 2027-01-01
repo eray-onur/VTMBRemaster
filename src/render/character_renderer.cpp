@@ -1802,11 +1802,16 @@ void CharacterRenderer::add_character(std::int32_t entity, const formats::BspEnt
     }
     inst.idle = found;
     inst.placed = origin;
-    if (found) {
+    // One with no idle too: a script may have it play what it has (the
+    // Unofficial Patch's bats about the player, bats_group_01.mdl, know only
+    // fly_in, loop_around and fly_out; they hung in the air in one pose).
+    if (!ragdoll_prop && !model->mdl->bones.empty()) {
         inst.player.emplace(model->mdl->bones);
         for (const auto& [name, value] : options_.pose_parameters) {
             inst.player->set_pose_parameter(name, value);
         }
+    }
+    if (found && inst.player) {
         // Start part-way through so crowds do not move in lockstep.
         inst.player->play(found->file, found->sequence, 0.0f, static_cast<float>(seed_ % 1000) / 1000.0f);
     } else if (!ragdoll_prop) {

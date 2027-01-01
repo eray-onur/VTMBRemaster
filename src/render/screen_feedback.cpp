@@ -3,12 +3,12 @@
 #include "openbl_feedback_ps.h"
 #include "openbl_feedback_vs.h"
 
+#include <algorithm>
 #include <span>
 
 namespace openbl::render {
-namespace {
 
-struct PushConstants {
+struct ScreenFeedback::PushConstants {
     float inset = 0;
     float alpha = 0;
     float blur = 0;
@@ -16,9 +16,11 @@ struct PushConstants {
     float tone = 0; // 1: tone mapped (a float frame shown).
     float glow = 0; // The glow's strength (`previous` is the glow then).
     float dither = 0; // 1: through the noise of Smooth Gradients, onto the window.
+    float focus = 0;  // Sharp up to this view distance (focus()).
+    float depth_to_z[2] = {0, 0};
+    float aspect = 1;
 };
 
-} // namespace
 
 ScreenFeedback::ScreenFeedback(rhi::Device& device) : device_(device) {
     rhi::PipelineDesc pd;
@@ -70,6 +72,19 @@ const rhi::RenderTarget& ScreenFeedback::scene(bool sampled_depth, bool float_ta
 void ScreenFeedback::draw(rhi::CommandList& cmd, const rhi::Texture& frame, const rhi::Texture& previous,
                           const rhi::Texture& mask, float inset, float alpha, float blur, bool red, bool tone, float glow,
                           bool dither) {
+    PushConstants pc;
+    pc.inset = inset;
+    pc.alpha = alpha;
+    pc.blur = blur;
+    pc.red = red ? 1.0f : 0.0f;
+    pc.tone = tone ? 1.0f : 0.0f;
+    pc.glow = glow;
+    pc.dither = dither ? 1.0f : 0.0f;
+    draw(cmd, frame, previous, mask, pc);
+}
+
+void ScreenFeedback::draw(rhi::CommandList& cmd, const rhi::Texture& frame, const rhi::Texture& previous,
+                          const rhi::Texture& mask, const PushConstants& pc) {
     auto& group = groups_[{&frame, &previous, &mask}];
     if (!group) {
         const rhi::Texture* textures[] = {&frame, &previous, &mask};
@@ -77,7 +92,6 @@ void ScreenFeedback::draw(rhi::CommandList& cmd, const rhi::Texture& frame, cons
     }
     cmd.set_pipeline(*pipeline_);
     cmd.set_bind_group(*group);
-    const PushConstants pc{inset, alpha, blur, red ? 1.0f : 0.0f, tone ? 1.0f : 0.0f, glow, dither ? 1.0f : 0.0f};
     cmd.push_constants(&pc, sizeof(pc));
     cmd.set_vertex_buffer(*corners_);
     cmd.set_index_buffer(*indices_);
@@ -99,6 +113,28 @@ void ScreenFeedback::combine(rhi::CommandList& cmd, float inset, float alpha, fl
     cmd.begin_render_target(*combined_[next], black);
     // Starting clean: the frame alone.
     draw(cmd, view, combined_[current_]->texture(), mask ? *mask : *white_, inset, fresh_ ? 0.0f : alpha, blur);
+    cmd.end_render_target();
+    current_ = next;
+    fresh_ = false;
+}
+
+void ScreenFeedback::focus(rhi::CommandList& cmd, const glm::mat4& projection, float distance, float radius) {
+    const rhi::Texture* const depth = scene_->depth_texture();
+    if (!depth) {
+        combine(cmd, 0.0f, 0.0f);
+        return;
+    }
+    const std::size_t next = 1 - current_;
+    const float black[4] = {0, 0, 0, 1};
+    const rhi::Texture& view = scene_->texture();
+    PushConstants pc;
+    pc.blur = radius;
+    pc.focus = std::max(distance, 1.0f);
+    pc.depth_to_z[0] = projection[2][2];
+    pc.depth_to_z[1] = projection[3][2];
+    pc.aspect = static_cast<float>(view.desc().width) / static_cast<float>(std::max(view.desc().height, 1u));
+    cmd.begin_render_target(*combined_[next], black);
+    draw(cmd, view, view, *depth, pc);
     cmd.end_render_target();
     current_ = next;
     fresh_ = false;

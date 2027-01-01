@@ -691,6 +691,12 @@ public:
             world.add_prop_collision(id());
         }
     }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        if (value("loose") == "1") {
+            world.add_prop_collision(id());
+        }
+    }
     // Pushed by what strikes it, as anything with a physics object is
     // (VPhysicsTakeDamage, 0x100a1580).
     bool take_damage(World& world, const Damage& d) override {
@@ -1181,6 +1187,11 @@ std::string_view World::talk_refusal(EntityId npc, bool player_asks) const {
     return {};
 }
 
+bool World::grab_prop(EntityId id) const {
+    const Entity* e = physics_.has(id) ? entity(id) : nullptr;
+    return e && !(rules_ && e->classname().starts_with("item_") && rules_->item_defs.contains(std::string(e->classname())));
+}
+
 std::optional<World::UseIcon> World::use_icon(EntityId target) const {
     // Carrying something: the hand closed (vampire.dll precaches
     // hud/PhysicsHand_Closed.vmt with the hand, 0x1014a07e).
@@ -1212,7 +1223,7 @@ std::optional<World::UseIcon> World::use_icon(EntityId target) const {
     }
     // A physics prop the player's Strength lifts, within the hand's reach:
     // the hand (context icon 9, hud/Context_Icons/PhysicsHand).
-    if (physics_.has(target)) {
+    if (grab_prop(target)) {
         // A prop_physics_contested still held (its motion disabled until
         // pulled free): the hand whatever the Strength (vtable 0x8c,
         // 0x10193130: 9 until broken).

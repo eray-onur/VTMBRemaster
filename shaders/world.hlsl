@@ -246,7 +246,10 @@ float3 lamp_blocked(uint i, Texture2D<float> map, float3 world, float3 n, float3
     // spot, whose map is six views as a bulb's.)
     if (attenuation.w != 2.0) {
         const float inner = attenuation.w > 2.5 ? attenuation.w - 4.0 : attenuation.w;
-        cone = saturate((dot(-to, spot.xyz) - spot.w) / max(inner - spot.w, 1e-3));
+        // (The maps' compiler weighs a spot's light by the cosine from its
+        // axis too, read from the lightmaps: render::spot_share.)
+        const float axis = dot(-to, spot.xyz);
+        cone = saturate((axis - spot.w) / max(inner - spot.w, 1e-3)) * saturate(axis);
         if (cone <= 0.0) {
             return 0.0;
         }

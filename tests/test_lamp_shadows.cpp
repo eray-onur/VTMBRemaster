@@ -484,6 +484,65 @@ TEST_CASE("Lamp shadows: a spot too wide for one picture has a bulb's six views,
     CHECK(render::inner_cone(lamp) == 2.0f);
 }
 
+// The owner's report: of the shadow of sp_observatory_2's stairs' railing a
+// piece and a blob were left. Far from a spot's axis the lightmaps have less
+// of it than was reckoned, by the cosine, so the place passed for shaded.
+TEST_CASE("Lamp shadows integration: the lightmaps have a spot's light by the cosine from its axis") {
+    CHECK(render::spot_share(1.0f, 0.5f, 0.2f) == doctest::Approx(1.0f));
+    CHECK(render::spot_share(0.5f, 0.5f, 0.2f) == doctest::Approx(0.5f));
+    CHECK(render::spot_share(0.35f, 0.5f, 0.2f) == doctest::Approx(0.175f));
+    CHECK(render::spot_share(0.2f, 0.5f, 0.2f) == 0.0f);
+    CHECK(render::spot_share(-0.1f, 0.5f, -0.2f) == 0.0f);
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/sp_soc_2.bsp"));
+    // The wide spots, which stand apart there, inside their full cone:
+    // what the light holds of them, near the axis and far from it. By the
+    // cone alone the middle one of many was 0.54 far off.
+    std::vector<float> near_axis, far_off;
+    for (const auto& lamp : bsp.world_lights) {
+        if (lamp.type != formats::BspLightType::Spot || lamp.stopdot > 0.6f) {
+            continue;
+        }
+        // Two directions across its axis.
+        const formats::Vec3& axis = lamp.normal;
+        const bool level = std::abs(axis[2]) < 0.9f;
+        formats::Vec3 u = level ? formats::Vec3{-axis[1], axis[0], 0.0f} : formats::Vec3{-axis[2], 0.0f, axis[0]};
+        const float length = std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+        u = {u[0] / length, u[1] / length, u[2] / length};
+        const formats::Vec3 v{axis[1] * u[2] - axis[2] * u[1], axis[2] * u[0] - axis[0] * u[2],
+                              axis[0] * u[1] - axis[1] * u[0]};
+        for (int i = 0; i < 64; ++i) {
+            const float along = lamp.stopdot + (1.0f - lamp.stopdot) * (static_cast<float>(i) + 0.5f) / 64.0f;
+            const float side = std::sqrt(1.0f - along * along), turn = 2.39996f * static_cast<float>(i);
+            formats::Vec3 to{};
+            for (std::size_t k = 0; k < 3; ++k) {
+                to[k] = lamp.origin[k] +
+                        2.0f * (axis[k] * along + (u[k] * std::cos(turn) + v[k] * std::sin(turn)) * side);
+            }
+            if (const auto share = render::baked_share(bsp, lamp, to, render::light_reach(lamp)); share && *share > 0.1f) {
+                if (along < 0.65f) {
+                    far_off.push_back(*share);
+                } else if (along > 0.9f) {
+                    near_axis.push_back(*share);
+                }
+            }
+        }
+    }
+    const auto middle = [](std::vector<float> v) {
+        std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(v.size() / 2), v.end());
+        return v[v.size() / 2];
+    };
+    REQUIRE(near_axis.size() >= 20);
+    REQUIRE(far_off.size() >= 20);
+    MESSAGE("middle near ", middle(near_axis), ", far ", middle(far_off));
+    CHECK(middle(near_axis) == doctest::Approx(1.0f).epsilon(0.2));
+    CHECK(middle(far_off) == doctest::Approx(1.0f).epsilon(0.2));
+}
+
 TEST_CASE("Lamp shadows integration: the observatory's ceiling lamps do not reach the rooms round the dome") {
     const auto dir = test::game_dir();
     if (!dir) {

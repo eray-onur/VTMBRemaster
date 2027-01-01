@@ -2,6 +2,12 @@
 
 The entities the maps' own logic runs on, beyond relays, timers and touch triggers (those are in the [roadmap](../ROADMAP.md)'s entity I/O lines). The figures below count the Steam release's 101 maps. Code: `src/sim/filters.cpp`, `src/sim/logic.cpp`, `src/sim/triggers.cpp`; tests: `tests/test_sim.cpp`, `tests/test_script.cpp`.
 
+## Outputs
+
+An entity's output with several connections sends them **the last the map lists first**, where their delays are the same. The original puts each at the head of its list as it reads the map (`AddEventAction`, `vampire.dll` `0x100cd6d0`), goes through that list as the output fires (`FireOutput`, `0x100cd300`), and its queue keeps inputs of one time in the order they came (`0x100ce210`). Some maps lean on it: `la_ventruetower_3`'s `logic_makehole` lists the explosion before the relay that shows the broken wall's pieces, so they are shown and then blown out. OpenBL sent them in the map's order until 2027-01-01, and there the wall broke and stayed standing. Code: `Entity::fire_output`. Test: "Outputs: of one time, the last the map lists is sent first" in `tests/test_session.cpp`.
+
+Not copied: a game loaded in the original has each list the other way round (the restore, `0x100cd870`, puts them at the head again), so there the order changes with each save and load.
+
 ## Filters
 
 A filter says whether an activator passes. Six classes appear in the shipped maps:

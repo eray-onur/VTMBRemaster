@@ -1208,6 +1208,27 @@ TEST_CASE("Auspex's focus: the insight amount eases as client.dll's GetInsightAm
     CHECK(low.amount() == doctest::Approx(0.16f));
 }
 
+TEST_CASE("Auspex's focus: sharp up to the one looked at and eased from one to another") {
+    game::InsightFocus f;
+    f.update(7u, 255, 0.5f);
+    CHECK(f.sharp_to(300.0f) == doctest::Approx(300.0f)); // The first is taken at once.
+    f.update(9u, 255, 0.05f);
+    const float on_the_way = f.sharp_to(900.0f);
+    CHECK(on_the_way > 300.0f);
+    CHECK(on_the_way < 600.0f);
+    CHECK(f.sharp_to(900.0f) == doctest::Approx(on_the_way)); // No time has passed.
+    f.update(9u, 255, 2.0f);
+    CHECK(f.sharp_to(900.0f) == doctest::Approx(900.0f).epsilon(0.01));
+    // No one any more: it stays there while the softness fades.
+    f.update(std::nullopt, 255, 0.5f);
+    CHECK(f.amount() > 0.0f);
+    CHECK(f.sharp_to() == doctest::Approx(900.0f).epsilon(0.01));
+    // Gone, and another looked at later: at once again.
+    f.update(std::nullopt, 255, 2.0f);
+    f.update(3u, 255, 0.5f);
+    CHECK(f.sharp_to(100.0f) == doctest::Approx(100.0f));
+}
+
 TEST_CASE("Discipline targets integration: a Cone reaches those in front of the caster, within its MaxRadius") {
     const auto dir = test::game_dir();
     if (!dir) {

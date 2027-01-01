@@ -78,6 +78,15 @@ public:
         }
         return out;
     }
+    // The mouse's buttons as if let go: one held down counts again once it
+    // is pressed anew.
+    void let_go_buttons() {
+        buttons_.fill(false);
+        buttons_pressed_.fill(false);
+        const auto mouse = [](const std::string& n) { return n.rfind("MOUSE", 0) == 0; };
+        std::erase_if(pressed_names_, mouse);
+        std::erase_if(down_names_, mouse);
+    }
     static std::string_view name_of(Key k);
     static std::string_view name_of(MouseButton b);
     // Holds a key down as if it were (scripted runs).
@@ -161,6 +170,8 @@ public:
     void pump_events();
 
     const Input& input() const { return input_; }
+    // Input::let_go_buttons, kept until the next press.
+    void let_go_buttons() { input_.let_go_buttons(); }
     std::pair<std::uint32_t, std::uint32_t> framebuffer_size() const;
     // In window points, as the mouse position is (the framebuffer may be larger).
     std::pair<int, int> size() const;

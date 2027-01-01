@@ -953,7 +953,7 @@ The mods' own code for the original's program does not run in OpenBL. What the p
 | `console-pause-fix`, `subtitle-pause-fix`, `cutscene-subtitle-background-fix`, `uhd-list-fix`, `model-loader-fix`, and `loader.ini`'s memory, path, history, LOD, refresh rate, focus and widescreen fixes | not needed: faults of the original's program |
 | `history-stat-reset-fix` | creation starts the character over at each change of history, clan or sex |
 | `container-stack-fix` | see [scripting/containers.md](scripting/containers.md) |
-| `vtmb-tweaks`: `bStackableWeapons`, `bEnableAltF4`, `bFixDoorsAtHighFPS` | `is_stackable` counts for weapons too; Alt+F4 quits; doors do not depend on the frame rate |
+| `vtmb-tweaks`: `bStackableWeapons`, `bEnableAltF4`, `bFixDoorsAtHighFPS` | `is_stackable` counts for weapons too ([scripting/containers.md](scripting/containers.md#stacks)); Alt+F4 quits; doors do not depend on the frame rate |
 | `vtmb-tweaks`: `bNoCorpseDespawn`, `bNoTracers`, `bNPCsDropAllWeapons`, `bNoDoorAutoClose`, `bNonSolidRagdolls` | not offered: they change the game |
 | `griffith-frenzy-werewolf-fix`, `protean-improved` | not offered: they change the game |
 

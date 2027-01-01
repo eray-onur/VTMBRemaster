@@ -859,7 +859,13 @@ public:
             max_speed_ = -max_speed_;
             speed_ = -speed_;
         } else if (iequals(name, "SetSpeed")) {
-            speed_ = max_speed_ * std::strtof(std::string(parameter).c_str(), nullptr);
+            // InputSetSpeed (0x100c0b40): a share of its maxspeed, 1 at most,
+            // whatever is asked; under 0 it turns the other way. The
+            // temple's blades are sent 600: once a 600-fold speed here, of
+            // which a picture shows nothing but jumps.
+            const float share = std::strtof(std::string(parameter).c_str(), nullptr);
+            max_speed_ = share < 0.0f ? -std::abs(max_speed_) : std::abs(max_speed_);
+            speed_ = max_speed_ * std::min(std::abs(share), 1.0f);
         } else {
             return false;
         }

@@ -99,6 +99,7 @@ TEST_CASE("Level changes: the trigger, the landmark offset, arriving, revisiting
     CHECK(arrived.feet()[2] == doctest::Approx(64 + change->offset[2]));
     CHECK(arrived.character()->money == 77);
     CHECK(arrived.character()->current("Clan") == 4);
+    CHECK_FALSE(arrived.crouched());
     to.advance(0);
     CHECK(scripts.calls.size() == 3); // loaded() and first_load().
 
@@ -1966,4 +1967,90 @@ TEST_CASE("Level changes: la_hub_1's doors into the Ventrue tower lead to its lo
     const auto change = hub.take_level_change();
     REQUIRE(change);
     CHECK(change->map == "la_ventruetower_1b");
+}
+
+TEST_CASE("Level changes: who leaves crouched arrives crouched, and who was getting up arrives standing") {
+    const Rules rules = test::character_rules();
+    const auto bsp = map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "0 0 0" }
+{ "classname" "info_landmark" "targetname" "door" "origin" "100 0 0" }
+)");
+    for (const bool crouched : {true, false}) {
+        World to(bsp);
+        to.set_rules(&rules);
+        to.start(false);
+        LevelChange change;
+        change.map = "next_map";
+        change.landmark = "door";
+        const Player& arrived = to.arrive(change, Character::from_template(rules, "Player_Malkavian", 1), crouched);
+        CHECK(arrived.crouched() == crouched);
+        CHECK(arrived.going_crouched() == crouched);
+        CHECK(arrived.maxs()[2] == (crouched ? 36.0f : 72.0f));
+    }
+}
+
+TEST_CASE("Outputs: of one time, the last the map lists is sent first") {
+    const auto bsp = map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "logic_relay" "targetname" "relay" "OnTrigger" ",,,0,-1,first()," "OnTrigger" ",,,0,-1,second(),"
+  "OnTrigger" ",,,0.5,-1,later()," "OnTrigger" ",,,0,1,once()," }
+)");
+    RecordingScriptHost scripts;
+    World world(bsp, &scripts);
+    world.start();
+    world.queue_input("relay", "Trigger", "", 0, kNoEntity, kNoEntity);
+    world.advance(1.0);
+    REQUIRE(scripts.calls.size() == 4);
+    CHECK(scripts.calls[0].statement == "once()");
+    CHECK(scripts.calls[1].statement == "second()");
+    CHECK(scripts.calls[2].statement == "first()");
+    CHECK(scripts.calls[3].statement == "later()");
+    world.queue_input("relay", "Trigger", "", 0, kNoEntity, kNoEntity);
+    world.advance(1.0);
+    REQUIRE(scripts.calls.size() == 7); // (Once, and gone.)
+    CHECK(scripts.calls[4].statement == "second()");
+}
+
+// The owner's report: the Unofficial Patch's "press the skip button" had no
+// button, for a new mod set starts from the settings of the game without mods.
+TEST_CASE("Options: a mod's new commands come on the keys it gives them, over no key the player chose") {
+    const auto root = std::filesystem::temp_directory_path() / "openbl_mod_keys";
+    std::filesystem::remove_all(root);
+    const auto put = [&](const char* path, const char* text) {
+        std::filesystem::create_directories((root / path).parent_path());
+        std::ofstream(root / path) << text;
+    };
+    put("Vampire/cfg/default.cfg", "unbindall\nbind \"p\" \"vphysicshand\"\nbind \"f\" \"+feed\"\nbind \"w\" \"+forward\"\n");
+    put("Vampire/scripts/kb_act.lst", "\"+feed\" \"Feed\"\n\"+forward\" \"Forward\"\n\"+strafe\" \"Strafe\"\n");
+    put("Mod/cfg/default.cfg", "unbindall\nbind \"p\" \"skip\"\nbind \"f\" \"vm_feed\"\nbind \"w\" \"+forward\"\n"
+                               "bind \"g\" \"vm_passives\"\nbind \"END\" \"+strafe\"\nbind \"t\" \"toggleuiside\"\n");
+    formats::write_vpk(root / "Vampire" / "pack000.vpk", {});
+    const vfs::GameFileSystem fs(root, {"Mod"}), plain(root);
+    const auto keys_over = [](const vfs::GameFileSystem& files, const char* saved) {
+        game::Bindings b;
+        b.run(saved, nullptr);
+        b.add_mod_keys(files);
+        return b;
+    };
+    const char* kGame = "unbindall\nbind \"p\" \"vphysicshand\"\nbind \"f\" \"+feed\"\nbind \"w\" \"+forward\"\n";
+    const auto b = keys_over(fs, kGame);
+    CHECK(b.command("p") == "skip");
+    CHECK(b.command("g") == "vm_passives");
+    CHECK(b.command("t") == "toggleuiside");
+    CHECK(b.command("f") == "+feed"); // A key the game's own page lists stays the game's.
+    CHECK(b.command("END").empty());  // So does a command of the game's without a key.
+    // Keys of the player's own choice stay, and a command that has a key gets no other.
+    const auto own = keys_over(fs, "unbindall\nbind \"p\" \"+jump\"\nbind \"k\" \"vm_passives\"\n");
+    CHECK(own.command("p") == "+jump");
+    CHECK(own.keys("skip").empty());
+    CHECK(own.command("g").empty());
+    // Without mods, nothing.
+    CHECK(keys_over(plain, kGame).command("p") == "vphysicshand");
+    // Marked in what is written, and read over like any comment.
+    const std::string text = game::config_text(b, game::Settings{});
+    CHECK(text.find(game::kModKeysMark) != std::string::npos);
+    game::Bindings again;
+    again.run(text, nullptr);
+    CHECK(again == b);
 }

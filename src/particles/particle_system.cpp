@@ -221,12 +221,15 @@ void ParticleSystem::set_placement(const SystemPlacement& placement, const Parti
 void ParticleSystem::stop_emitting() {
     // Each looping node's loop flag (4) becomes the stopped flag (0x200),
     // which keeps it from spawning (0x200cd91c); not looping, it ends at its
-    // frames.
+    // frames, a second without them (0x200ce380), which a root OpenBL lets
+    // live on is given back here.
     stopped_ = true;
     for (Particle& p : particles_) {
         if (p.loop) {
             p.loop = false;
             p.stopped = true;
+            p.lifetime = p.key_frames;
+        } else if (!p.parent_id && p.lifetime == kForever) {
             p.lifetime = p.key_frames;
         }
     }

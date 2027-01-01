@@ -8,6 +8,8 @@
 
 #include "openbl/rhi/rhi.hpp"
 
+#include <glm/glm.hpp>
+
 #include <array>
 #include <cstdint>
 #include <map>
@@ -33,6 +35,11 @@ public:
     // window's pass.
     void combine(rhi::CommandList& cmd, float inset, float alpha, float blur = 0,
                  const rhi::Texture* mask = nullptr);
+    // In place of combine(): the view alone, soft beyond `distance` along the
+    // view and sharp up to it, `radius` of the screen's height wide far
+    // beyond (Auspex's focus, OpenBL's: docs/scripting/disciplines.md#auspex-focus).
+    // The scene needs sampled depth; without it the view is as it is.
+    void focus(rhi::CommandList& cmd, const glm::mat4& projection, float distance, float radius);
     // The mid-pass copy (docs/RENDERING.md#refract): the scene as drawn so
     // far, copied to a second target, for what refracts it to sample
     // (CharacterRenderer::draw_refraction,
@@ -53,6 +60,9 @@ public:
     void reset() { fresh_ = true; }
 
 private:
+    struct PushConstants;
+    void draw(rhi::CommandList& cmd, const rhi::Texture& frame, const rhi::Texture& previous, const rhi::Texture& mask,
+              const PushConstants& pc);
     void draw(rhi::CommandList& cmd, const rhi::Texture& frame, const rhi::Texture& previous, const rhi::Texture& mask,
               float inset, float alpha, float blur, bool red = false, bool tone = false, float glow = 0.0f,
               bool dither = false);

@@ -349,9 +349,30 @@ void Werewolf::begin_finale(sim::World& world, NpcActions& actions, sim::EntityI
     w.finale_end = time + (info ? info->duration : 6.4f);
     if (e) {
         e->set_value("small_hull", "0");
-        e->fire_output(world, "OnBeginCrushAnimation", p ? p->id() : sim::kNoEntity);
+        tell_death(world, *e, "OnBeginCrushAnimation", p ? p->id() : sim::kNoEntity);
         say(*e, "dies (death_finale)");
     }
+}
+
+void Werewolf::tell_death(sim::World& world, sim::Entity& e, std::string_view output, sim::EntityId activator) {
+    // What the map does to the doors and their lever belongs to the crush:
+    // it slows and stops them on the body, and the Unofficial Patch then
+    // takes the doors away and puts a block where they were. Dead by other
+    // means (OpenBL's), it leaves them as they are, and the lever works on.
+    if (e.value("crushed") == "1") {
+        e.fire_output(world, output, activator);
+        return;
+    }
+    e.fire_output(world, output, activator, {}, [&world](std::string_view target) {
+        for (const sim::EntityId id : world.find_by_name(target)) {
+            const sim::Entity* t = world.entity(id);
+            if (t && (formats::iequals(t->classname(), "func_movelinear") || formats::iequals(t->classname(), "prop_switch") ||
+                      formats::iequals(t->classname(), "prop_dynamic"))) {
+                return false;
+            }
+        }
+        return true;
+    });
 }
 
 std::optional<Werewolf::Stand> Werewolf::stand_at(const formats::MdlFile& file, std::size_t sequence, float cycle,
@@ -1369,7 +1390,7 @@ std::vector<NpcBlow> Werewolf::update(sim::World& world, NpcActions& actions, si
                 w.doing = Doing::Dead;
                 w.activity = "ACT_PLAY_DEAD";
                 actions.loop(world, id, "ACT_PLAY_DEAD", time);
-                e->fire_output(world, "OnFinishCrushAnimation", player.id());
+                tell_death(world, *e, "OnFinishCrushAnimation", player.id());
             }
             continue;
         }
@@ -1444,6 +1465,7 @@ std::vector<NpcBlow> Werewolf::update(sim::World& world, NpcActions& actions, si
         if (w.doing == Doing::DeathHint && w.activity == "ACT_DEATH_ATTACK" && s.doors == 1) {
             e->fire_output(world, "OnConditionDeathTriggered", player.id());
             say(*e, "is caught between the closing doors");
+            e->set_value("crushed", "1");
             world.hurt_npc(id, static_cast<float>(sim::hit_points(*c)) + 1000.0f, 0, player.id(), {.certain = true});
             continue;
         }

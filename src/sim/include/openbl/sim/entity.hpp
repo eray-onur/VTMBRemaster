@@ -15,6 +15,7 @@
 
 #include <array>
 #include <initializer_list>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -326,7 +327,10 @@ public:
     // Fires every connection of output `name`: their inputs are queued on
     // their targets and their Python statements for the script host, each
     // after its delay. Connections that have used up their times are dropped.
-    void fire_output(World& world, std::string_view name, EntityId activator, std::string_view parameter = {});
+    // `wanted`, if given: only the inputs sent to targets it says yes to (and
+    // the scripts, always); the others are spent unsent.
+    void fire_output(World& world, std::string_view name, EntityId activator, std::string_view parameter = {},
+                     const std::function<bool(std::string_view target)>& wanted = {});
     std::size_t output_count() const { return outputs_.size(); }
     // Connections of output `name` that can still fire.
     std::size_t output_connections(std::string_view name) const;

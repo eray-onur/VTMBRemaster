@@ -837,6 +837,13 @@ bool Player::room_to_stand(World& world) const {
     return !world.trace(at, at, {-16, -16, 0}, {16, 16, 72}, contents::PlayerSolid, id(), carried(world)).start_solid;
 }
 
+void Player::take_stance(bool crouched) {
+    crouched_ = crouched;
+    ducking_ = false;
+    duck_time_ = 0;
+    duck_fraction_ = crouched ? 1.0f : 0.0f;
+}
+
 void Player::finish_duck() {
     // FinishDuck (0x10126cb0): in the air the legs are drawn up.
     if (!on_ground_) {

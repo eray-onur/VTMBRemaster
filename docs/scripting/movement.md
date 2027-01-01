@@ -55,7 +55,7 @@ The sneak key is a toggle, not a hold (`CGameMovement::Duck`, `vampire.dll` `0x1
 - **Water.** Under water (level 3), or in water off the ground outside a jump (`m_VAirMovement` 0), the player stands at once where there is room, and the key does nothing.
 - **Dead**, the player is stood up at once, room or not.
 - **Held.** While the player is frozen (`+0x19f7`, set by `ImmobilizePlayer`, a bomb site and a computer's screen among others), the server drops the sneak, jump and attack buttons from the command (`0x10186201`, mask `0x807`), so the stance stays as it is. A key held down through the hold reads as a press when it ends, in the original too.
-- **Kept.** Where the game sets a player up again (`0x1016ed3a`), one with `FL_DUCKING` gets the short hull back; whether a save's load or a level change calls it was not read. OpenBL's saves keep the stance, and a change under way.
+- **Kept.** Where the game sets a player up again (`0x1016ed3a`), one with `FL_DUCKING` gets the short hull back; whether a save's load or a level change calls it was not read. OpenBL's saves keep the stance, and a change under way. Over a level change (*OpenBL's* choice, since the original's was not read; the owner's wish, 2027-01-01) who leaves crouched, or going down, arrives crouched (`World::arrive`).
 
 Nothing else changes the stance: the two `Finish` calls have no other caller, and no code clears the flag. `CBasePlayer::PreThink` (`0x1016b130`) also flips `FL_DUCKING` on the key's press, with no change of hull or eyes, but the game's player class (`CHL2_Player`, PreThink `0x10350830`) replaces it without calling it, so it never runs.
 
@@ -85,6 +85,8 @@ A brush entity blocks unless it is a volume: triggers, `func_illusionary`, the a
 A `trigger_push` gives the player a base velocity for its next move ([triggers.md](triggers.md#pushes-trigger_push)): the flat part is added to the velocity for the walk or the fall and taken back out after (Source's `WalkMove` and `AirMove`, `vampire.dll` `0x101204f6`), and the upward part is added to the velocity times the step (`StartGravity`, `0x10123eab`). Climbing takes none; swimming adds all of it to its move and takes it out after. In water the push sets the velocity itself. Code: `Player::add_base_velocity`, `Player::move`.
 
 ## Between two steps
+
+A `func_rotating` sent `SetSpeed` turns at that share of its `maxspeed`, the whole of it at most; under 0 it turns the other way (`0x100c0b40`). The temple's trap blades are sent 600, and turned 600 times too fast until 2027-01-01, so that they seemed to jump about.
 
 Movers go by steps 1/66 s apart, the original's ticks. A frame drawn more or less often than that showed them moved with some frames and not with others, and the player standing on one with them: the cable car of `sp_observatory_2` jerked all the way up. *OpenBL's* (since 2027-01-01): after the steps of a frame, a door, a `func_movelinear`, a `func_rotating`, a `func_keyframed_mover` or a lift that is under way is brought on to where it is at the frame's own time (`Entity::glide` in `src/sim/movers.cpp`, called by `World`), its children and whoever stands on it with it. Its steps, its arrival and its outputs stay at the original's times. What goes by steps still does: triggers a brush enters are asked at its steps, and a brush hurts who is in its way at most 66 times a second.
 

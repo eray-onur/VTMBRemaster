@@ -386,6 +386,9 @@ ItemDef parse_item_def(const KvDocument& doc) {
         if (const KvNode* k = root.find("projectile_particles"); k && !k->is_block) {
             d.projectile_particles = k->value;
         }
+        if (const KvNode* k = root.find("projectile_impact_sound"); k && !k->is_block) {
+            d.projectile_impact_sound = k->value;
+        }
         if (const KvNode* k = root.find("projectile_sticks"); k && !k->is_block) {
             d.projectile_sticks = std::atoi(k->value.c_str()) != 0;
         }

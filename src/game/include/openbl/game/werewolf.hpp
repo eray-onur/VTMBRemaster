@@ -214,6 +214,8 @@ private:
     // The strikes of what it plays now, on the player.
     void strike(sim::World& world, sim::EntityId id, Wolf& w, const sim::Player& player, float time,
                 std::vector<NpcBlow>& blows);
+    // Its death told to the map (an OnBegin- or OnFinishCrushAnimation).
+    static void tell_death(sim::World& world, sim::Entity& e, std::string_view output, sim::EntityId activator);
     void begin_finale(sim::World& world, NpcActions& actions, sim::EntityId id, Wolf& w, float time);
     void say(const sim::Entity& e, std::string_view what);
 

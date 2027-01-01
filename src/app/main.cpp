@@ -5148,6 +5148,11 @@ public:
         record_.trail = trail;
         record_.hidden = hidden;
         record_.insight = sheet ? insight_.amount() : 0.0f;
+        if (const sim::Entity* seen = insight_.target() ? simulation_->entity(*insight_.target()) : nullptr) {
+            const formats::Vec3 at = seen->position();
+            insight_.sharp_to(std::max(-(view * glm::vec4(at[0], at[1], at[2] + 36.0f, 1.0f)).z, 1.0f));
+        }
+        record_.insight_to = insight_.sharp_to();
         record_.shielded = shielded;
         record_.body_cover = body_cover_;
         record_.red = red_vision();
@@ -5386,7 +5391,8 @@ public:
                 feedback_ = std::make_unique<render::ScreenFeedback>(device_);
             }
             const float black[4] = {0, 0, 0, 1};
-            const bool sampled = r.occlusion || main.shafts || main.wet > 0.0f || main.floors || main.soft || main.glass;
+            const bool sampled = r.occlusion || main.shafts || main.wet > 0.0f || main.floors || main.soft || main.glass ||
+                                 r.insight > 0.0f;
             const rhi::RenderTarget& scene = feedback_->scene(sampled, r.tone_mapping);
             main.depth_target = sampled ? &scene : nullptr;
             if (r.crossfade > 0.0f) {
@@ -5463,10 +5469,13 @@ public:
             } else if (r.shielded) {
                 feedback_->combine(cmd, 0.0f, 0.6f, 0.002f, overlay_mask("bloodshield_overlay"));
             } else if (r.trail == 0 && r.insight > 0.0f) {
-                // Auspex's focus (CViewRender::DrawInsightBlur, 0x1019fa30):
-                // effects/insight_blur at the amount (at most 0.99), blurred
-                // by 0.004, after Blood Shield's in the original's order.
-                feedback_->combine(cmd, 0.0f, std::min(r.insight, 0.99f), 0.004f);
+                // Auspex's focus, after Blood Shield's in the original's
+                // order. Its effects/insight_blur (CViewRender::
+                // DrawInsightBlur, 0x1019fa30) is the last frame over the
+                // whole new one at the amount, blurred by 0.004: everything
+                // that moves smears, the player's own body too. *OpenBL's:*
+                // what lies behind the one looked at goes soft by as much.
+                feedback_->focus(cmd, r.projection, r.insight_to, 0.004f * r.insight);
             } else if (r.trail == 0) {
                 feedback_->combine(cmd, 0.0f, 0.0f); // Only shielded NPCs or the red: the view as it is.
             } else {
@@ -6386,6 +6395,7 @@ private:
         int trail = 0;
         float hidden = 0;
         float insight = 0; // Auspex's focus: game::InsightFocus::amount().
+        float insight_to = 0; // How far off it leaves the view sharp.
         bool shielded = false;
         int body_shielded = 0; // The player's body shows Blood Shield's highlight (1), or its brighter one, struck (2).
         std::vector<std::pair<std::int32_t, bool>> shielded_npcs; // NPC bodies under Blood Shield's highlight; struck.
@@ -11140,6 +11150,16 @@ private:
         };
         for (auto it = discipline_effects_.begin(); it != discipline_effects_.end();) {
             if (!wanted.contains(it->first)) {
+                // The aimed power's highlight goes at once, particles and
+                // all (client.dll 0x100a62a7, 0x100aeed0; engine.dll
+                // 0x200cec20 frees the whole effect). Left to run out, its
+                // ankh hung for up to a second where the head had been, a
+                // second one over the head already.
+                if (it->first.starts_with("aim|")) {
+                    particles_->remove(it->second.index);
+                    it = discipline_effects_.erase(it);
+                    continue;
+                }
                 particles_->stop(it->second.index);
                 it->second.until = time + 10.0f;
                 ending_effects_.push_back(std::move(it->second));
@@ -11639,8 +11659,11 @@ private:
             }
             particles_->place(it->second, b.seen(), {});
         }
-        // A projectile gone: its trail gives off no more, and what it gave
-        // off lives out its 10 s (CVampireProjectile's removal, 0x101ee7d0).
+        // A projectile gone: its trail's effect is removed in 10 s (0x101ee7d0).
+        // Until then one that does not loop gives off where it hit until its
+        // root's own life is over (the Dragon's Breath's fire: a second from
+        // the shot); one that loops gives off no more (OpenBL's: the original
+        // never turns it off).
         for (auto it = bullet_trails_.begin(); it != bullet_trails_.end();) {
             if (!flying.contains(it->first)) {
                 particles_->stop(it->second);
@@ -14330,6 +14353,7 @@ private:
             b.left -= step;
             if (here) {
                 std::cout << "bolt ";
+                sim::play_projectile_impact(*simulation_, b.gun, met);
                 resolve_shot(player, {p}, 1.0f / b.share, b.weapon, b.gun, b.knockback, b.skill);
                 // Stuck where it met the world, a prop or an NPC's hitbox.
                 if (!b.stays) {
@@ -18519,6 +18543,13 @@ int run(const Options& given, Display& kept, Run& state) {
                 // Written before the commands were there.
                 bindings.add_own(text.find("cl_tp_shoulder ") == std::string::npos,
                                  text.find("cl_tp_cover ") == std::string::npos);
+                // A mod's new commands on the keys it gives them, once: what
+                // the player then takes away stays so.
+                if (from != config_path || text.find(game::kModKeysMark) == std::string::npos) {
+                    if (const int added = bindings.add_mod_keys(*gfs); added > 0) {
+                        std::cout << "options: " << added << " keys of the mods' own\n";
+                    }
+                }
                 if (from != config_path) {
                     // The name is the folder's own (each of the original's
                     // game folders keeps its config.cfg): a new set starts unnamed.
@@ -20160,6 +20191,7 @@ int run(const Options& given, Display& kept, Run& state) {
         };
         const auto paused = [&]() { return clock_held || window_pauses(); };
         bool was_held = false; // A window or a conversation held the player the frame before.
+        bool was_windowed = false; // That, or a menu was up.
         bool looking = false;
         // The console's start (-console, --console-line, --console-entry)
         // done, and whether it was open the frame before.
@@ -21789,6 +21821,16 @@ int run(const Options& given, Display& kept, Run& state) {
                               (sign_window && sign_window->is_open());
             const bool held_now = held && !was_held;
             was_held = held;
+            // The click that closed a window (the inventory's Exit, a menu's
+            // Resume, a conversation's last reply) was for the window: until
+            // the button is pressed anew the game sees none of it, where the
+            // player struck or fired with it at once. *OpenBL's.*
+            const bool windowed = held || screen_up;
+            if (was_windowed && !windowed) {
+                window.let_go_buttons();
+                held_input.let_go_buttons();
+            }
+            was_windowed = windowed;
             if (sim::Player* p = held_now && session ? session->world().player() : nullptr) {
                 p->halt();
             }
@@ -22257,6 +22299,9 @@ int run(const Options& given, Display& kept, Run& state) {
                 eyes.render_from.reset();
                 const Profile::Scope profile("walk");
                 scene->walk(nothing, eyes, std::min(dt, 0.1f));
+                // A teleport under the shot turned them: kept for after it.
+                player_view.pitch = eyes.pitch;
+                player_view.yaw = eyes.yaw;
             } else if (shot_camera && stealth_shot.empty()) {
                 // The shot is over: cut back from below.
             } else if (sign_window && sign_window->visible(wall_clock)) {
@@ -22484,6 +22529,17 @@ int run(const Options& given, Display& kept, Run& state) {
                     }
                     if (!shot_camera) {
                         player_view = eyes;
+                    } else if (const sim::Player* moved = session->world().player();
+                               moved && glm::distance(glm::vec3(moved->eye()[0], moved->eye()[1], moved->eye()[2]),
+                                             glm::vec3(player_view.position[0], player_view.position[1],
+                                                       player_view.position[2])) > 256.0f) {
+                        // *OpenBL's:* the player was put elsewhere while
+                        // the last shot ran (sp_taxiride's teleport to
+                        // Mercurio under the cab's camera): this one starts
+                        // at their eyes, not on a flight of 2000 units
+                        // through whatever lies between.
+                        player_view = {moved->eye(), player_view.pitch, player_view.yaw, eyes.fov};
+                        here = player_view;
                     }
                     shot_kill = !talk && kill_shot != nullptr;
                     if (shot_kill && kill_yaw) {
@@ -23056,6 +23112,29 @@ int run(const Options& given, Display& kept, Run& state) {
                                         (std::atoi(console.cvar("hidehud").value_or("0").c_str()) & 4) != 0;
             const bool shot_hides_hud =
                 (cine_view || (shot_camera && shot_kill)) && !shot_talk && !shot_camera->shot().show_hud;
+            // The screen's fades (env_fade; a script leaving the map,
+            // ChangeMap, fades it to black first; the player hurt), under
+            // the HUD. A modulating fade is engine/modulatesinglecolor,
+            // which Bloodlines makes additive (CRender::ViewDrawFade).
+            const auto draw_screen_fade = [&](const sim::World::FadeView& fade) {
+                const render::UiRect all{0.0f, 0.0f, static_cast<float>(device->frame_width()),
+                                         static_cast<float>(device->frame_height())};
+                const render::UiColor colour{fade.color[0], fade.color[1], fade.color[2], fade.alpha};
+                if (fade.modulate) {
+                    ui_renderer->fill_additive(all, colour);
+                } else {
+                    ui_renderer->fill(all, colour);
+                }
+            };
+            // Under a shot that hides the HUD they are drawn all the same
+            // (the taxi's ride ends under one).
+            if (!menu_open && !creating && session && options.hud && shot_hides_hud) {
+                if (const sim::World::FadeView fade = session->world().screen_fade_view(); fade.alpha > 0.0f) {
+                    ui_renderer->begin(device->frame_width(), device->frame_height(), time);
+                    draw_screen_fade(fade);
+                    ui_later = true;
+                }
+            }
             if (!menu_open && !creating && session && hud && options.hud && !shot_hides_hud) {
                 // What use would reach from the camera, for the use cursor.
                 hud_clock = time;
@@ -23133,19 +23212,8 @@ int run(const Options& given, Display& kept, Run& state) {
                         }
                     }
                 }
-                // The screen's fades (env_fade; a script leaving the map,
-                // ChangeMap, fades it to black first; the player hurt), under
-                // the HUD. A modulating fade is engine/modulatesinglecolor,
-                // which Bloodlines makes additive (CRender::ViewDrawFade).
                 if (const sim::World::FadeView fade = world.screen_fade_view(); fade.alpha > 0.0f) {
-                    const render::UiRect all{0.0f, 0.0f, static_cast<float>(device->frame_width()),
-                                             static_cast<float>(device->frame_height())};
-                    const render::UiColor colour{fade.color[0], fade.color[1], fade.color[2], fade.alpha};
-                    if (fade.modulate) {
-                        ui_renderer->fill_additive(all, colour);
-                    } else {
-                        ui_renderer->fill(all, colour);
-                    }
+                    draw_screen_fade(fade);
                 }
                 // Footage of the original: in a conversation the HUD fades
                 // out over 2 s, and back in after; the box fades in over

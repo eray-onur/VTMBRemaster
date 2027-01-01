@@ -22,6 +22,10 @@ float luminance(const std::array<float, 3>& c) {
 
 } // namespace
 
+float spot_share(float along, float inner, float outer) {
+    return std::clamp((along - outer) / std::max(inner - outer, 1e-3f), 0.0f, 1.0f) * std::clamp(along, 0.0f, 1.0f);
+}
+
 float reached_share(const std::array<float, 3>& baked, const std::array<float, 3>& full) {
     const float most = std::max({full[0], full[1], full[2]});
     float share = 1e9f;
@@ -57,7 +61,7 @@ std::optional<float> baked_share(const formats::BspFile& bsp, const formats::Bsp
     float cone = 1.0f;
     if (light.type == formats::BspLightType::Spot) {
         const float along = glm::dot(ray, glm::vec3(light.normal[0], light.normal[1], light.normal[2]));
-        cone = std::clamp((along - light.stopdot2) / std::max(light.stopdot - light.stopdot2, 1e-3f), 0.0f, 1.0f);
+        cone = spot_share(along, light.stopdot, light.stopdot2);
     }
     const float falls = facing * cone /
                         std::max(light.constant_attn + light.linear_attn * d + light.quadratic_attn * d * d, 1.0f);

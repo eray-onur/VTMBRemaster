@@ -322,7 +322,8 @@ public:
     FadeView screen_fade_view() const;
     // How covered the screen is now: 0 not at all, 1 wholly.
     float screen_fade() const { return screen_fade_view().alpha; }
-    Player& arrive(const LevelChange& change, Character character);
+    // `crouched`: in the stance they left the last map in.
+    Player& arrive(const LevelChange& change, Character character, bool crouched = false);
     // Camera shots scripts ask for (pc.SetCamera("tTherese") on a dialogue
     // line): the last one until the game takes it.
     void request_camera(std::string shot) { camera_request_ = std::move(shot); }
@@ -581,6 +582,9 @@ public:
     // load_prop_collision.
     PhysicsProps& physics() { return physics_; }
     const PhysicsProps& physics() const { return physics_; }
+    // Whether `id` is a loose thing for the hand to lift: one with a body
+    // that is no item (a dropped weapon has a body too, but is picked up).
+    bool grab_prop(EntityId id) const;
     const Frenzy& frenzy() const { return frenzy_; }
     // The player's powers aimed at others, in force (docs/scripting/disciplines.md#powers-aimed-at-others).
     DisciplineHits& discipline_hits() { return discipline_hits_; }
@@ -1079,6 +1083,8 @@ public:
     // gives its own brushes (Entity::rest), its own motion, then its
     // parents' (a knob turns with its door); empty if there is none.
     std::optional<Transform> render_transform(EntityId id) const;
+    // It has the player for a parent, or for a parent's parent.
+    bool rides_player(EntityId id) const;
     // Where an entity is now, whatever carries it (GetAbsOrigin, vt +0x364,
     // 0x100b31b0): its map place, moved as render_transform says. The
     // origin of one with no such id is 0 0 0.
@@ -1287,6 +1293,11 @@ public:
     // each axis (Drop, 0x10252a90). `rounds` as lay_item's. Where it cannot
     // be a body (no collision model) it is laid at their side.
     EntityId drop_item(std::string_view item, EntityId who, int rounds = -1);
+    // An item of the map's own, just shown, that hangs more than 30 units
+    // over what is under it: it gets a body and falls (docs/scripting/
+    // physics.md#items). In the original every item is one from the start;
+    // OpenBL's others stay where the map has them. True if it does.
+    bool settle_item(EntityId id);
     // An item laid on the floor under `at` (an item_* the player picks up,
     // facing `yaw`), a gun with `rounds` in it ("rounds"; -1: full); its id,
     // or kNoEntity for an item with no world model.
@@ -1304,7 +1315,9 @@ public:
     // they carry. The original's pickup (BumpWeapon, 0x10173f90, a loot
     // screen's Take too) asks the player's virtual 0x5f8 (0x10177210): a
     // weapon whose flags have 0x18000, every CWeaponMelee's, and
-    // Weapon_OwnsThisType. Guns, thrown weapons and the rest pass.
+    // Weapon_OwnsThisType. Guns, thrown weapons and the rest pass, and melee
+    // weapons a mod's files make stackable, as the Unofficial Patch's do
+    // (its loader's bStackableWeapons lifts the refusal in the original).
     bool refuse_second_weapon(std::string_view item);
     // Item_Gained's notice for `item`, new to the player: "Item Gained: "
     // and its PrintName (UIHudFeedbackStrs' Name3, cut at 63 characters), as
@@ -1878,6 +1891,12 @@ private:
     static Transform map_turn(const Entity& e);
     // A brush entity's own turn (Entity::rest), from its keys.
     static void lay_brush(Entity& e);
+    // Where the player stands and faces: what rides them (SetParent !player)
+    // is carried by it, as any entity by its parent in the original. The
+    // player has no motion of their own (Entity::motion).
+    Transform player_pose() const;
+    // What a child of `parent` is carried by.
+    std::optional<Transform> carrying_transform(EntityId parent) const;
     // What carries it: its parents' motions, and how it is tied to them.
     std::optional<Transform> carrier(const Entity& e) const;
     // Its motion as `motion_of` has it, then its parents'.

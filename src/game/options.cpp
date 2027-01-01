@@ -141,6 +141,37 @@ void Bindings::add_own(bool shoulder, bool cover) {
     }
 }
 
+int Bindings::add_mod_keys(const vfs::GameFileSystem& files) {
+    const auto text_of = [](const std::optional<std::vector<std::byte>>& data) {
+        return data ? std::string_view(reinterpret_cast<const char*>(data->data()), data->size()) : std::string_view();
+    };
+    const auto game_binds = files.read_game("cfg/default.cfg"), mod_binds = files.read("cfg/default.cfg");
+    const auto game_page = files.read_game("scripts/kb_act.lst");
+    if (!game_binds || !mod_binds || files.mods().empty()) {
+        return 0;
+    }
+    Bindings game, mod;
+    game.run(text_of(game_binds), nullptr);
+    mod.run(text_of(mod_binds), nullptr);
+    const auto actions = lines_of(text_of(game_page));
+    const auto listed = [&](std::string_view command) {
+        return std::any_of(actions.begin(), actions.end(),
+                           [&](const auto& w) { return w.size() >= 2 && same(w[0], command); });
+    };
+    int added = 0;
+    for (const auto& [key, command] : mod.binds_) {
+        if (command.empty() || !game.keys(command).empty() || listed(command) || !keys(command).empty()) {
+            continue;
+        }
+        const std::string now = this->command(key);
+        if (now.empty() || (same(now, game.command(key)) && !listed(now))) {
+            bind(key, command);
+            ++added;
+        }
+    }
+    return added;
+}
+
 void Bindings::run(std::string_view text, Settings* settings) {
     for (const auto& w : lines_of(text)) {
         if (w[0] == "unbindall") {
@@ -331,7 +362,8 @@ void Bindings::unbind(std::string_view key) {
 }
 
 std::string config_text(const Bindings& bindings, const Settings& s) {
-    std::string out = "// OpenBL's config.cfg: the key bindings and the options (docs/UI.md#options).\nunbindall\n";
+    std::string out = "// OpenBL's config.cfg: the key bindings and the options (docs/UI.md#options).\n";
+    out += std::string(kModKeysMark) + "\nunbindall\n";
     for (const auto& [k, c] : bindings.all()) {
         out += "bind \"" + k + "\" \"" + c + "\"\n";
     }

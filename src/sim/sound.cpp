@@ -86,6 +86,28 @@ std::string impact_group(const World& world, std::string_view item) {
     return "fist";
 }
 
+SoundId play_projectile_impact(World& world, std::string_view item, const formats::Vec3& at) {
+    if (!world.rules()) {
+        return 0;
+    }
+    const auto def = world.rules()->item_defs.find(item);
+    if (def == world.rules()->item_defs.end() || def->second.projectile_impact_sound.empty()) {
+        return 0;
+    }
+    const std::string& path = def->second.projectile_impact_sound;
+    for (const auto& [id, s] : world.sounds()) {
+        if (s.path == path && world.time() - s.start < 0.05 &&
+            std::hypot(s.origin[0] - at[0], s.origin[1] - at[1], s.origin[2] - at[2]) < 128.0f) {
+            return 0;
+        }
+    }
+    Sound s;
+    s.path = path;
+    s.origin = at;
+    s.soundlevel = 75;
+    return world.start_sound(std::move(s));
+}
+
 SoundId play_impact_sound(World& world, const formats::SurfaceProperty& surface, std::string_view group,
                           ImpactOutcome outcome, EntityId source, const formats::Vec3& at, bool blood_shield) {
     static constexpr const char* kOutcomes[] = {"soak", "norm", "crit"};

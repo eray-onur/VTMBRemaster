@@ -1651,6 +1651,11 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                                              std::nullopt, false}
                                   : shot_line(world, b.position, to, b.attacker);
         const sim::Trace& wall = shot.line;
+        const auto impact_sound = [&](const formats::Vec3& at) {
+            if (const sim::Entity* shooter = world.entity(b.attacker)) {
+                sim::play_projectile_impact(world, shooter->value("additionalequipment"), at);
+            }
+        };
         if (shot.shield) {
             if (shot.through) { // Half of it goes on.
                 b.through_shield = true;
@@ -1664,6 +1669,8 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             blows.push_back({b.attacker, nullptr, nullptr, std::nullopt, std::array<formats::Vec3, 2>{b.position, to},
                              met->who, {}, b.share, b.flown});
             blows.back().stray = met->who != b.victim;
+            impact_sound({b.position[0] + b.direction[0] * met->at, b.position[1] + b.direction[1] * met->at,
+                          b.position[2] + b.direction[2] * met->at});
             it = bullets_.erase(it);
             continue;
         }
@@ -1672,6 +1679,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         if (wall.fraction < 1.0f || b.left <= 0) {
             if (wall.fraction < 1.0f && !wall.start_solid) {
                 world_hits_.push_back({b.attacker, wall});
+                impact_sound(wall.end);
                 if (b.stays) {
                     landed_.push_back({b.number, b.attacker,
                                        wall.entity > 0 ? static_cast<sim::EntityId>(wall.entity) : sim::kNoEntity,

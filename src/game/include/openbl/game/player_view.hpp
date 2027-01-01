@@ -255,7 +255,8 @@ int night_vision(int auspex, bool protean, float hidden);
 // How strongly it shows is client.dll's GetInsightAmount (0x100a7990): once a
 // frame it moves toward intensity / 255 x 0.8 while there is a target, and
 // toward 0 when there is none, at 0.8 a second; under 0.1 it shows nothing.
-// The view is blurred by it, and the target drawn again in
+// What lies behind the target is blurred by it (*OpenBL's:* the original's
+// overlay blurs the whole view), and the target drawn again in
 // highlights/insight at a quarter of it.
 class InsightFocus {
 public:
@@ -267,6 +268,11 @@ public:
     // The one drawn again (m_idxInsightTarget): the target now; nullopt as
     // soon as there is none, while the blur still fades.
     std::optional<std::uint32_t> target() const { return target_; }
+    // *OpenBL's:* how far off the view is sharp, given how far the target is
+    // now: that, eased over a moment from one target to another's distance.
+    float sharp_to(float distance);
+    // The same with no target any more: where it was.
+    float sharp_to() const { return sharp_to_; }
 
     static constexpr float kScale = 0.8f; // Of intensity / 255 (0x1022e900).
     static constexpr float kRate = 0.8f;  // A second (0x100cd9e0's rate).
@@ -274,6 +280,8 @@ public:
 
 private:
     float amount_ = 0.0f;
+    float sharp_to_ = 0.0f;
+    float since_ = 0.0f; // Seconds since sharp_to's last.
     std::optional<std::uint32_t> target_;
 };
 // *OpenBL's:* the intensity Auspex looks with, by its level (Active_Auspex):

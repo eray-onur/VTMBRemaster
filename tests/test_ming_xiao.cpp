@@ -2485,3 +2485,27 @@ TEST_CASE("World: something the player overlaps as they are thrown does not open
     CHECK(throws == 300);
     CHECK(lost == 0);
 }
+
+TEST_CASE("Projectiles: the item's projectile_impact_sound where one hits, once for a volley") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    formats::BspFile bsp;
+    bsp.entity_pairs = formats::parse_bsp_entity_pairs(R"({ "classname" "worldspawn" })");
+    World world(bsp);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.start();
+    CHECK(play_projectile_impact(world, "item_w_crossbow", {0, 0, 0}) == 0); // It has none.
+    const SoundId id = play_projectile_impact(world, "item_w_mingxiao_spit", {10, 20, 30});
+    REQUIRE(id != 0);
+    const Sound& s = world.sounds().at(id);
+    CHECK(s.path.ends_with("spit_ball_impact.wav"));
+    CHECK(s.origin == formats::Vec3{10, 20, 30});
+    CHECK(s.soundlevel == 75);
+    CHECK(play_projectile_impact(world, "item_w_mingxiao_spit", {30, 20, 30}) == 0);  // The same volley's.
+    CHECK(play_projectile_impact(world, "item_w_mingxiao_spit", {400, 20, 30}) != 0); // Elsewhere.
+}

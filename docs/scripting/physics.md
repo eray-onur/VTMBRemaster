@@ -70,6 +70,8 @@ What is dropped is a rigid body as the props are: it falls, tumbles down stairs,
 *OpenBL's:*
 - The player's starts 35 units over the feet too, or lower under a low ceiling. Where its length would begin in a wall it is turned about, or set on end.
 - **The map's own items stay where the map has them**, and have no body. In the original they are awake and settle as the map starts. Of 84 looked at, 8 would fall 30 units or more with OpenBL's solver, Gimble's key in `sm_medical_1` among them.
+- **One shown in the air falls.** An item the map starts hidden and an input shows, hanging more than 30 units over what is under it, gets its body then (`World::settle_item`). The Unofficial Patch's Sheriff's blade in `la_ventruetower_3` is one: it stands a hundred units over the roof, and until 2027-01-01 it hung there out of reach. Counted over the maps: of vanilla's 23 hidden items none falls in play (Ming Xiao's key, 48 units up, turns on a stand shown by the same output), and under the Unofficial Patch the blade and a fire axe in `sm_oceanhouse_2` do.
+- By the crosshair an item with a body shows its own picture and name, and is picked up: the hand is for the other loose things (`World::grab_prop`).
 - An item without a hull is laid on the ground as before (`World::lay_item`), now on glass and grates as well.
 
 Until 2027-01-01 every dropped item was laid flat where a box of 4 units came down on something solid. Glass and grates were not solid to it, so an item dropped on a glass floor (Prelude II's `bp_museum_3`) ended up below it, and on stairs its middle lay on one step and its ends in the others.

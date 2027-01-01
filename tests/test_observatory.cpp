@@ -418,6 +418,11 @@ TEST_CASE("Werewolf: unhidden, it hunts and strikes the player; hurt to death it
     CHECK(c->current("Max_Health") == 80); // The Werewolf template, which its Spawn forces.
     CHECK(w.hurt_npc(wolf, 50.0f, 0, player.id()) == false);
     CHECK(hit_points(*c) < c->current("Max_Health"));
+    // The map's own damage does nothing (the Unofficial Patch sends it at every blow).
+    const int left = hit_points(*c);
+    w.queue_input("werewolf", "TakeDamage", "30", 0, kNoEntity, kNoEntity);
+    step(0.1f);
+    CHECK(hit_points(*c) == left);
     CHECK(w.hurt_npc(wolf, 100.0f, 0, player.id()));
     step(0.2f);
     CHECK(werewolf.doing(wolf) == game::Werewolf::Doing::Finale);
@@ -425,6 +430,17 @@ TEST_CASE("Werewolf: unhidden, it hunts and strikes the player; hurt to death it
     CHECK(werewolf.doing(wolf) == game::Werewolf::Doing::Dead);
     CHECK(player.character()->current("Experience") > before); // OnFinishCrushAnimation: AwardExp Alliance04.
     CHECK_FALSE(w.entity(wolf)->removed());
+    // The doors, which did not crush it, still open at their own speed (the
+    // map slows and stops them on its body).
+    const EntityId door = w.find_by_name("rotdoor1").front();
+    const formats::Vec3 shut = w.entity(door)->position();
+    const auto away = [&] {
+        const formats::Vec3 o = w.entity(door)->position();
+        return std::hypot(o[0] - shut[0], o[1] - shut[1]);
+    };
+    w.queue_input("rotdoor1", "ToggleMovement", "", 0, kNoEntity, kNoEntity);
+    step(4.5f);
+    CHECK(away() == doctest::Approx(40.0f).epsilon(0.01));
 }
 
 TEST_CASE("Werewolf: the trap. The player on the platform with the doors open: it reaches in at the death hint; closing them crushes it") {
@@ -903,12 +919,20 @@ TEST_CASE("ch_temple_3: a spinning blade stops at its rest, by the trigger it to
         return std::hypot(at[0] - rest[0], at[1] - rest[1]);
     };
     w.queue_input("Blade_1_Relay_ON", "Trigger", "", 0, kNoEntity, kNoEntity);
-    float farthest = 0;
+    float farthest = 0, fastest = 0;
+    formats::Vec3 was = rest;
     for (int i = 0; i < 60; ++i) {
         w.advance(1.0 / 60.0);
         farthest = std::max(farthest, away());
+        const formats::Vec3 at = w.abs_origin(blade);
+        fastest = std::max(fastest, std::hypot(at[0] - was[0], at[1] - was[1]));
+        was = at;
     }
     CHECK(farthest > 100.0f); // All the way round.
+    // Sent SetSpeed 600: its maxspeed of 600 degrees a second and no more, 10
+    // degrees in each of these frames at 66 units from its middle.
+    CHECK(fastest > 10.0f);
+    CHECK(fastest < 14.0f);
     w.queue_input("Blade_1_Relay_OFF", "Trigger", "", 0, kNoEntity, kNoEntity);
     for (int i = 0; i < 180; ++i) {
         w.advance(1.0 / 60.0);

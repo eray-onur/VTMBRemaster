@@ -4154,6 +4154,46 @@ TEST_CASE("Parents: SetParent has an entity ride another from where it is, Clear
     CHECK(at(thing)[2] == doctest::Approx(left[2]));
 }
 
+// The owner's report: the Unofficial Patch's bats, which a few hits on the
+// Sheriff bring (an NPC made where the player stands, SetParent !player),
+// stayed behind in the air.
+TEST_CASE("Parents: what is given the player for a parent goes and turns with them, after a load too") {
+    const auto bsp = map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "100 0 0" }
+{ "classname" "info_target" "targetname" "bats" "origin" "110 0 50" }
+)");
+    World world(bsp);
+    world.start();
+    Player& player = world.spawn_player();
+    player.follow(world, {100, 0, 0}, 0);
+    const EntityId bats = named(world, "bats");
+    REQUIRE(world.fire_input(bats, "SetParent", "!player", kNoEntity, kNoEntity));
+    const auto near = [](const formats::Vec3& a, const formats::Vec3& b) {
+        return std::abs(a[0] - b[0]) < 0.01f && std::abs(a[1] - b[1]) < 0.01f && std::abs(a[2] - b[2]) < 0.01f;
+    };
+    CHECK(near(world.abs_origin(bats), {110, 0, 50})); // From where it is.
+    player.follow(world, {300, 40, 8}, 0);
+    CHECK(near(world.abs_origin(bats), {310, 40, 58}));
+    player.follow(world, {300, 40, 8}, 90);
+    CHECK(near(world.abs_origin(bats), {300, 50, 58}));
+    CHECK(world.rides_player(bats));
+    formats::KvNode saved;
+    world.save_state(saved);
+    World again(bsp);
+    again.start();
+    again.spawn_player();
+    again.load_state(saved);
+    again.player()->follow(again, {300, 40, 8}, 90); // (The view is the program's to put back.)
+    CHECK(again.rides_player(named(again, "bats")));
+    CHECK(near(again.abs_origin(named(again, "bats")), {300, 50, 58}));
+    // Let go, it stays where it is.
+    REQUIRE(world.fire_input(bats, "ClearParent", "", kNoEntity, kNoEntity));
+    player.follow(world, {0, 0, 0}, 0);
+    CHECK(near(world.abs_origin(bats), {300, 50, 58}));
+    CHECK_FALSE(world.rides_player(bats));
+}
+
 TEST_CASE("Props: FadeOutKill fades a prop_dynamic out and removes it; a save keeps the fade") {
     const auto bsp = map_from(R"(
 { "classname" "worldspawn" }

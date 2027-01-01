@@ -371,6 +371,10 @@ struct ItemDef {
     float projectile_velocity = 1000;
     std::string projectile_model = "models/weapons/projectile/bullet01.mdl";
     std::string projectile_particles = "BulletTrail_Emitter"; // Empty when the item says "" (the crossbow).
+    // projectile_impact_sound (+0x50070): played by each projectile where it
+    // hits (its touch, 0x101eec30: volume 1, attenuation 0.8). In the game's
+    // files Ming Xiao's spit alone has one; the Unofficial Patch's crossbows too.
+    std::string projectile_impact_sound;
     // projectile_sticks (0x1025a42b): its projectile stays where it hits
     // (the throwing star, Ming Xiao's spit; not the crossbows).
     bool projectile_sticks = false;

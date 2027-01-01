@@ -237,6 +237,9 @@ void GameFileSystem::mount(Folder folder, std::size_t mod, bool hide_user_files)
             if (it->second.mod != kGame && it->second.mod != mod) {
                 contested_[path].push_back(it->second);
             }
+            if (it->second.mod == kGame && mod != kGame) {
+                game_files_.emplace(path, it->second);
+            }
             it->second = std::move(file);
         }
         add_parent_directories(directories_, path);
@@ -279,6 +282,15 @@ const GameFileSystem::Resolved* GameFileSystem::resolve(std::string_view path) c
 std::optional<std::vector<std::byte>> GameFileSystem::read_own(std::size_t mod, std::string_view path) const {
     const auto it = own_.find({mod, formats::normalize_game_path(path)});
     return it != own_.end() && !mods_[mod].legacy() ? read(it->second) : std::nullopt;
+}
+
+std::optional<std::vector<std::byte>> GameFileSystem::read_game(std::string_view path) const {
+    const std::string name = formats::normalize_game_path(path);
+    if (const auto it = game_files_.find(name); it != game_files_.end()) {
+        return read(it->second);
+    }
+    const auto it = files_.find(name);
+    return it != files_.end() && it->second.mod == kGame ? read(it->second) : std::nullopt;
 }
 
 bool GameFileSystem::exists(std::string_view path) const {

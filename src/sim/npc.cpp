@@ -387,6 +387,13 @@ bool Npc::input(World& world, std::string_view name, std::string_view parameter,
         return true;
     }
     if (formats::iequals(name, "TakeDamage")) {
+        // The werewolf refuses all damage in the original, and OpenBL's takes
+        // that of fights, not the map's own. The Unofficial Patch answers
+        // each OnDamaged of its with TakeDamage 10: taken, that was another
+        // OnDamaged, and one blow of a blade went on until it was dead.
+        if (formats::iequals(classname(), "npc_VWerewolf")) {
+            return true;
+        }
         world.hurt_npc(id(), static_cast<float>(std::atoi(std::string(parameter).c_str())), 0, activator);
         return true;
     }

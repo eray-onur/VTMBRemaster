@@ -302,6 +302,11 @@ public:
     // The stance is changing (m_bDucking): going down while not crouched(),
     // standing up while crouched().
     bool changing_stance() const { return ducking_; }
+    // Crouched, or on the way down (not back up): what a player who goes to
+    // another map arrives as.
+    bool going_crouched() const { return crouched_ != ducking_; }
+    // At once in the one stance or the other (arriving in a map).
+    void take_stance(bool crouched);
     // The speed the controls ask for on the ground: the command's forward
     // and side moves together (vampire.dll +0x19ec, 0x10186446), which the
     // body's walk or run goes by (0 without movement keys).

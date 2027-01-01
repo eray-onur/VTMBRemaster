@@ -70,6 +70,8 @@ public:
     bool exists(std::string_view path) const;
     std::optional<Source> source_of(std::string_view path) const;
     std::optional<std::vector<std::byte>> read(std::string_view path) const;
+    // The file as the game without mods has it.
+    std::optional<std::vector<std::byte>> read_game(std::string_view path) const;
 
     // What a mod made for OpenBL has in its own openbl/ folder, which is no
     // part of the game's files: each mod's is its own (docs/MODS.md#settings,
@@ -183,6 +185,7 @@ private:
     std::vector<std::filesystem::path> native_code_;
     std::vector<std::unique_ptr<formats::VpkArchive>> archives_;
     std::unordered_map<std::string, Resolved> files_;
+    std::unordered_map<std::string, Resolved> game_files_; // The game's own that a mod's hides.
     // The files of lower mods that a higher one's hides, by path.
     std::unordered_map<std::string, std::vector<Resolved>> contested_;
     std::map<std::string, std::vector<Resolved>> patches_; // By file; lowest mod first.

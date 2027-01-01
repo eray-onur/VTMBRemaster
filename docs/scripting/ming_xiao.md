@@ -250,7 +250,7 @@ Leads not acted on:
 - The nodes' hull offsets, which `FindLosNode` may add to a node's place for her hull. OpenBL uses the node's own place.
 - The links' runtime flag `0x1000` and the search's `nSearchRandomizer`. OpenBL takes neither.
 - `WeaponLOSCondition`'s look through a breakable in the way. OpenBL counts it as blocking.
-- Who plays the spit's `projectile_impact_sound` (`spit_ball_impact.wav`). The field (item info `+0x50070`) is read nowhere found. OpenBL plays none. `spit_ball_loop_in_air.wav` is not named in vampire.dll at all.
+- `spit_ball_loop_in_air.wav` is not named in vampire.dll at all.
 - Whether a slowed NPC moves slower. `BeginSlowEntity` also adds to the character's float at `+0x10a8`, and OpenBL's NPCs do not read `Encumbrance`.
 - The base's target is 30 units lower for a player whose stat 11 of their stat block 3 is 5 (`0x102787a8`). Which stat that is was not found: the blocks' numbering is not stats.txt's order (`BeginSlowEntity`'s `Encumbrance` is stat 26 of block 0, the 34th of `Attributes`). If block 3 is `Active_Disciplines` in order, it is `Active_Protean` 5, the war form on all fours. OpenBL never lowers it.
 - The spit weapon's magazine (1, reload 2.5 s) for an NPC. Her 9 s or more between spits leave it moot.

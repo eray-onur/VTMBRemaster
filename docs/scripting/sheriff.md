@@ -50,6 +50,16 @@ The DLL also holds a swarm of bats that would fly from the one place to the othe
 
 **What OpenBL does.** `game::Sheriff` ([sheriff.hpp](../../src/game/include/openbl/game/sheriff.hpp)) is the man: his choice at the end of each of the melee's schedules, and at once where the player goes to the other floor or out of his reach; the teleport, the two leaps with the landing's blast and stroke, the blow that would kill him and the relay. Between them he fights with his sword as any NPC does. His state is saved with him (`sim::SheriffState`). Tests: `tests/test_bach.cpp` ("Sheriff"). *OpenBL's:* a leap's arc falls at 800 units/s², as the Chang brothers' does; a run to where he leaps from that has not got there in 12 s becomes a teleport; his landing's stroke lands once; `OnFinishTransformation` fires as the change ends, not 0.1 s later; beaten, his sword is taken out of his kit, so a loaded game does not give it back; from `StartAttacking` on no noise turns him (OpenBL's hearing would turn him to his own landing before the melee had him; the original's enemy holds him). Not built: the cvar `sheriff_force_teleport`.
 
+### The Unofficial Patch's bats
+
+With its "plus" content on (`G.Patch_Plus`), the patch adds bats to this fight, all by its map and scripts (`vamputil.py`).
+
+- **The swarm under the dome:** as the ballroom's door opens he plays `Summon` and 14 `prop_dynamic`s, `Swarm_1` to `Swarm_14`, are shown. Their origins are written with commas, of which OpenBL read only the first number until 2027-01-01 ([formats/maps.md](../formats/maps.md)).
+- **The bats after some hits on him** (`HitCounter`, the sixth to eighth): an `npc_VHuman` named `Bats` is made where the player stands, given the player for a parent and the model `bats_group_01.mdl`; it flies in (`fly_in`), circles the player (`loop_around`), after 6 s takes 2 to 4 blood, and flies off (`fly_out`). Until 2027-01-01 they hung in the air in one pose where they were made: nothing rode the player ([engine_census.md](engine_census.md#setparent-and-clearparent)), and a character whose model has no idle sequence, as this one's, played nothing it was asked to (`CharacterRenderer::add_character`).
+- **His blade** (`blade_plus`), shown over the roof, falls to it ([physics.md](physics.md#items)).
+
+Checked off the screen on 2027-01-01: each of the three, the bats with the player moved while they circled.
+
 ## The bat on the roof
 
 `npc_VManBat` flies: `SetFlyMode` (`0x1038c170`) gives him `MOVETYPE_FLY` and `NAV_FLY`. He does not fight as other NPCs do; his `SelectSchedule` (`0x1038e340`) is all of his choice:

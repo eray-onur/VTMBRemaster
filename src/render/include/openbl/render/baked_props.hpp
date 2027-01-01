@@ -18,6 +18,11 @@
 
 namespace openbl::render {
 
+// What of a spot's light the lightmaps have `along` (a cosine) from its axis:
+// whole inside the inner cone and falling to the outer, times that cosine
+// (docs/RENDERING.md#lamp-shadows; the world's shader has the same).
+float spot_share(float along, float inner, float outer);
+
 // How much of a lamp's light `full` can be in the light `baked`: the least
 // share over the colours the lamp has a fair part of (a quarter of its
 // strongest). Light only adds up, so a place an orange lamp reaches has at

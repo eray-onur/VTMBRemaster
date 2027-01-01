@@ -152,7 +152,7 @@ This was verified by colour continuity across all 12 cube edges of the `santamon
 
 ## Entities
 
-The entity lump is plain text without the KeyValues extras: no nesting. One Bloodlines-specific detail matters: values containing Python code escape quotes as `\"`, for example `"python_script" "IsDead(\"Mandarin\")"` in `ch_fulab_1`. The parser turns `\"` into `"` and keeps all other backslashes literal, because paths use them as separators.
+The entity lump is plain text without the KeyValues extras: no nesting. One Bloodlines-specific detail matters: values containing Python code escape quotes as `\"`, for example `"python_script" "IsDead(\"Mandarin\")"` in `ch_fulab_1`. The parser turns `\"` into `"` and keeps all other backslashes literal, because paths use them as separators. Three numbers set apart by commas (`"origin" "-96, 1232, -128"`, as the Unofficial Patch has the Sheriff's bats in `la_ventruetower_3`) are read as by spaces, as the original's number reading takes them; until 2027-01-01 the bats came out with a height of 0 and hung in the air.
 
 The original reads it token by token (`MapEntity_ParseToken`, `vampire.dll` `0x10136ce0`), and mods' maps lean on what that lets through:
 

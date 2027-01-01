@@ -675,7 +675,11 @@ Mods give a shotgun projectiles for its pellets: the dragon's breath of the Unof
 - **In the original** each pellet is an entity, `vampireprojectile` (`FireBullets`, `0x10268b52`; made at `0x101ef900`), and its trail another (`0x101ef99a`). The projectiles are solid boxes of no size (`0x101ee440`) that all start at one point; touching one another they do nothing (their touch returns when what it met is a projectile, `0x101eec30`). A trail's entity goes only 10 s after its projectile (`0x101ee7d0`), so quick firing piles them up: 32 to 36 entities a shot. Running out of entities would explain the crash, but this is *inferred*: the crash itself was not traced. The spent shells have no part in it ([models.md](../formats/models.md#shells-and-clips)).
 - **In OpenBL** projectiles are no entities and never meet one another. Those of a volley are gone as they hit, as the original's (`game::projectile_stays`); only one fired alone stays, or one whose item has `projectile_sticks`. Until 2026-12-31 every pellet stayed in the wall and burned on for 15 s.
 
-Tests: `tests/test_shells.cpp`.
+- **Their fire** (`FlameThrowerFire_Emitter`) burns for a second from the shot, where each pellet hit for the rest of it: an effect whose root has no `frames` lives a second (`engine.dll` `0x200ce380`), and the original removes the trail only 10 s after its projectile without turning it off. Until 2027-01-01 it gave off for all of the 10 s in OpenBL, pale blobs hanging about whoever was hit.
+
+**The sound of the hit.** An item's `projectile_impact_sound` is played by each projectile where it hits (the touch, `0x101eec30`: volume 1, attenuation 0.8). Ming Xiao's spit has one in the game itself, both crossbows under the Unofficial Patch. OpenBL read none until 2027-01-01 (`sim::play_projectile_impact`). *OpenBL's:* the pellets of one volley, which hit together, make it once. `projectile_sound`, played as a projectile sets off (item `+0x500f0`), is named by no item found and is not read.
+
+Tests: `tests/test_shells.cpp`; the sound, `tests/test_ming_xiao.cpp`; the fire's end, `tests/test_particle_system.cpp`.
 
 #### Burning bolts
 

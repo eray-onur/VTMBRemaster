@@ -1539,6 +1539,7 @@ void Session::go_to(const sim::LevelChange& change, Map& next, bool fresh) {
                                    ? *player->character()
                                    : sim::Character::from_template(rules_, "Player_" + options_.clan,
                                                                    options_.female ? 0 : 1);
+    const bool crouched = player && !player->dead() && player->going_crouched();
     const sim::Player::Cheats cheats = player ? player->cheats() : sim::Player::Cheats{};
     if (to->asleep) {
         wake(*to);
@@ -1562,7 +1563,7 @@ void Session::go_to(const sim::LevelChange& change, Map& next, bool fresh) {
     } else {
         to->world->revisit();
     }
-    sim::Player& arrived = to->world->arrive(change, std::move(character));
+    sim::Player& arrived = to->world->arrive(change, std::move(character), crouched);
     arrived.set_cheats(cheats); // (The original keeps the player's flags and move type.)
     if (state) {
         for (const formats::SaveEntity& e : state->entities) {

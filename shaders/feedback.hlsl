@@ -13,6 +13,9 @@
 // docs/RENDERING.md#tone-mapping). `dither`: shown on the window through the
 // noise of OpenBL's Smooth Gradients (docs/RENDERING.md#smooth-gradients,
 // output.hlsli), as render::Bloom::present_scene shows a view.
+// `focus`: Auspex's focus, OpenBL's (docs/scripting/disciplines.md#auspex-focus):
+// the frame alone, soft beyond that distance and sharp up to it; `mask` is
+// the frame's depth then, `blur` the widest radius, of the screen's height.
 
 #include "tone.hlsli"
 #include "output.hlsli"
@@ -25,6 +28,9 @@ struct PushConstants {
     float tone;
     float glow;
     float dither; // How much of the noise before the window's levels; 0: none.
+    float focus;  // Sharp up to this view distance; 0: no focus.
+    float2 depth_to_z; // The projection's [2][2] and [3][2]: view distance = y / (depth + x).
+    float aspect; // The screen's width over its height.
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
@@ -49,7 +55,42 @@ VSOutput vs_main(VSInput input) {
 [[vk::binding(2, 0)]] Texture2D previous;
 [[vk::binding(3, 0)]] Texture2D mask; // White without one.
 
+// How far beyond the focus what a point shows lies, 0 to 1.
+float beyond(float2 uv) {
+    float w, h;
+    mask.GetDimensions(w, h);
+    const int2 p = clamp(int2(uv * float2(w, h)), int2(0, 0), int2(w, h) - 1);
+    const float depth = mask.Load(int3(p, 0)).r;
+    const float z = depth <= 0.000001 ? 1e9 : pc.depth_to_z.y / (depth + pc.depth_to_z.x);
+    const float from = pc.focus + 48.0; // The target's own depth, and a step behind it.
+    return smoothstep(0.0, 1.0, saturate((z - from) / (from * 0.75 + 200.0)));
+}
+
+// The frame, soft beyond the focus: a disc of 24 points, of which those of
+// what is sharp are left out, so nothing near smears into what is behind it.
+float3 focused(float2 uv) {
+    const float3 now = frame.Sample(texture_sampler, uv).rgb;
+    const float own = beyond(uv);
+    if (own <= 0.0) {
+        return now;
+    }
+    float3 sum = now * own;
+    float total = own;
+    for (int i = 0; i < 24; ++i) {
+        const float r = sqrt((float(i) + 0.5) / 24.0) * pc.blur * own;
+        const float a = float(i) * 2.39996323; // The golden angle.
+        const float2 at = clamp(uv + float2(cos(a) / pc.aspect, sin(a)) * r, 0.0, 1.0);
+        const float share = beyond(at);
+        sum += frame.Sample(texture_sampler, at).rgb * share;
+        total += share;
+    }
+    return sum / total;
+}
+
 float4 ps_main(VSOutput input) : SV_Target {
+    if (pc.focus > 0.0) {
+        return float4(focused(input.uv), 1.0);
+    }
     const float3 now = frame.Sample(texture_sampler, input.uv).rgb;
     const float2 zoomed = pc.inset + input.uv * (1.0 - 2.0 * pc.inset);
     float3 before = previous.Sample(texture_sampler, zoomed).rgb;

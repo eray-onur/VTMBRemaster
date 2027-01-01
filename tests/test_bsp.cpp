@@ -1334,3 +1334,16 @@ TEST_CASE("BSP integration: where the sky can be seen from (engine.dll's IsSkybo
     CHECK(marked > 0);
     CHECK(marked < sky.size());
 }
+
+// The Unofficial Patch's bats (la_ventruetower_3): "-96, 1232, -128".
+TEST_CASE("BSP entities: three numbers set apart by commas are read as by spaces, and no other text with commas") {
+    const auto entities = parse_bsp_entity_pairs(
+        "{ \"origin\" \"-96, 1232, -128\" \"angles\" \"0 90 0\" \"levels\" \"1, 2, 3, 4\" "
+        "\"OnTrigger\" \"door,Open,,0,-1,,\" }");
+    REQUIRE(entities.size() == 1);
+    REQUIRE(entities[0].size() == 4);
+    CHECK(entities[0][0].second == "-96 1232 -128");
+    CHECK(entities[0][1].second == "0 90 0");
+    CHECK(entities[0][2].second == "1, 2, 3, 4");
+    CHECK(entities[0][3].second == "door,Open,,0,-1,,");
+}

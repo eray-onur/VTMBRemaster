@@ -635,6 +635,21 @@ TEST_CASE("Particle following: parent_speed 1 unless given, a body's points, sto
         CHECK(born_below > 10); // parent_speed 1, yet left where they were born.
         CHECK(born_above > 0);  // Born since the move, at the new place.
     }
+    SUBCASE("stopped, one that does not loop and has no frames gives off until its second is over") {
+        // (The Dragon's Breath's fire, FlameThrowerFire_Emitter: it went on
+        // for the ten seconds until its effect was removed.)
+        auto fire = library({
+            {"particles/fire.txt", R"(Particle { loop "0" fps "30" spawn { particle "flame" rate "100" } })"},
+            {"particles/flame.txt", R"(Particle { frames "3" fps "30" sprite "mote" })"},
+        });
+        ParticleSystem s(fire, "fire", {0, 0, 0});
+        s.advance(0.1f);
+        s.stop_emitting();
+        s.advance(0.6f);
+        CHECK(s.particle_count() > 5);
+        s.advance(0.6f);
+        CHECK(s.particle_count() == 0);
+    }
     SUBCASE("stopped, nothing more comes and the live ones finish") {
         ParticleSystem s(lib, "aura", {0, 0, 0});
         s.advance(0.5f);

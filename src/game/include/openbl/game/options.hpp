@@ -366,6 +366,13 @@ public:
     // x swaps the shoulder, and q takes cover (with game::kWallCover),
     // unless the key or the command is bound already. Each if asked.
     void add_own(bool shoulder = true, bool cover = true);
+    // The keys the mods' cfg/default.cfg gives to commands the game itself
+    // has on no key and no Keyboard page (the Unofficial Patch's skip on p),
+    // over bindings that came from the game without mods: where the command
+    // has no key yet, and its key none of the player's choice: it is free,
+    // or still has what the game gives it and the Keyboard page does not
+    // list (p's vphysicshand). Returns how many.
+    int add_mod_keys(const vfs::GameFileSystem& files);
     void unbind_all() { binds_.clear(); }
     const std::vector<std::pair<std::string, std::string>>& all() const { return binds_; }
     bool operator==(const Bindings&) const = default;
@@ -382,6 +389,9 @@ private:
 // particle_scale, vdiscipline_allow_renewables, damage_floaters; Mouse
 // look is +mlook held, in_mlook here).
 std::string config_text(const Bindings& bindings, const Settings& settings);
+// In every config.cfg written since 2027-01-01: the mods' keys are in it
+// (Bindings::add_mod_keys) but for those the player took away.
+inline constexpr std::string_view kModKeysMark = "// The mods' own keys are in.";
 
 // The Keyboard tab's rows: scripts/kb_act.lst's actions, in order, and
 // after togglecamera OpenBL's own swapshoulder and takecover, each

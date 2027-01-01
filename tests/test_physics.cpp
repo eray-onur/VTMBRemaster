@@ -2392,6 +2392,15 @@ TEST_CASE("Physics integration: a dropped item is thrown, tumbles and comes to r
             CHECK(e.position()[2] > lowest_z);
             CHECK(distance(e.position(), from[i]) > 1.0f);
             CHECK_FALSE(sunk(world, fs, dropped[i], 0.75f));
+            // Picked up, not lifted: its picture and name by the crosshair,
+            // not the hand (the owner's report).
+            CHECK_FALSE(world.grab_prop(dropped[i]));
+            const auto icon = world.use_icon(dropped[i]);
+            REQUIRE(icon);
+            const formats::ItemDef& def = world.rules()->item_defs.at(std::string(e.classname()));
+            CHECK(icon->material == def.sprite);
+            CHECK(icon->label == def.print_name);
+            CHECK(icon->highlight == "highlights/weapon");
         }
         // Kept by a save where they lie, asleep.
         const formats::Vec3 lay = world.entity(dropped[0])->position();
@@ -2418,4 +2427,77 @@ TEST_CASE("Physics integration: a dropped item is thrown, tumbles and comes to r
     drop_all("ch_temple_1", {{0, 4850, -200}, {40, 4890, -180}, {-50, 4920, -160}}, -262.0f);
     // ch_dragon_1: panes of glass one unit thick, z 303 to 304, flush in the upper floor.
     drop_all("ch_dragon_1", {{-150, 282, 305}, {-160, 270, 305}, {-145, 165, 305}, {-155, 30, 305}}, 300.0f);
+}
+
+// The owner's report: the Sheriff's blade, which the Unofficial Patch shows
+// when he falls, hung 100 units over the roof.
+TEST_CASE("Physics integration: a map's item shown high in the air falls; one that lies there from the start stays") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/la_ventruetower_3.bsp"));
+    for (const auto& e : formats::parse_bsp_entity_pairs(R"(
+{ "classname" "item_w_katana" "targetname" "blade" "StartHidden" "1" "origin" "-20 900 300" }
+{ "classname" "item_w_katana" "targetname" "other" "origin" "60 900 300" }
+)")) {
+        bsp.entity_pairs.push_back(e);
+    }
+    World world(bsp);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.set_player_character(Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    world.spawn_player();
+    world.advance(0.5);
+    const auto z = [&](const char* name) { return world.abs_origin(world.find_by_name(name).front())[2]; };
+    CHECK(z("blade") == doctest::Approx(300));
+    world.queue_input("blade", "ScriptUnhide", "", 0, kNoEntity, kNoEntity);
+    for (int i = 0; i < 10; ++i) {
+        world.advance(1.0 / 60.0);
+    }
+    // Saved as it falls, and loaded: it falls on.
+    formats::KvNode saved;
+    world.save_state(saved);
+    World again(bsp);
+    again.set_files(&fs);
+    again.set_rules(&rules);
+    again.start();
+    again.spawn_player();
+    again.load_state(saved);
+    for (int i = 0; i < 180; ++i) {
+        again.advance(1.0 / 60.0);
+    }
+    const float landed = again.abs_origin(again.find_by_name("blade").front())[2];
+    CHECK(landed < 225.0f);
+    CHECK(landed > 200.0f);
+    for (int i = 0; i < 180; ++i) {
+        world.advance(1.0 / 60.0);
+    }
+    CHECK(z("blade") < 225.0f); // The roof is at 208.
+    CHECK(z("blade") > 200.0f);
+    CHECK(z("other") == doctest::Approx(300));
+    Entity* blade = world.entity(world.find_by_name("blade").front());
+    Character& c = *world.player()->character();
+    c.items.erase("item_w_katana");
+    CHECK(blade->use(world, world.player()->id()));
+    CHECK(c.items["item_w_katana"] == 1);
+
+    // Ming Xiao's key turns on a stand shown by the same output: it stays.
+    const formats::BspFile temple = formats::parse_bsp(*fs.read("maps/ch_temple_4.bsp"));
+    World hall(temple);
+    hall.set_files(&fs);
+    hall.set_rules(&rules);
+    hall.start();
+    hall.spawn_player();
+    hall.advance(0.1);
+    hall.queue_input("logic_key_spawn", "Trigger", "", 0, kNoEntity, kNoEntity);
+    for (int i = 0; i < 60; ++i) {
+        hall.advance(1.0 / 60.0);
+    }
+    const EntityId key = hall.find_by_name("key").front();
+    CHECK_FALSE(hall.entity(key)->hidden());
+    CHECK(hall.abs_origin(key)[2] == doctest::Approx(-400));
 }

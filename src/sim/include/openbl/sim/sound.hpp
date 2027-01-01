@@ -109,6 +109,12 @@ std::string impact_group(const World& world, std::string_view item);
 // (MeleeHit, 0x102579f0); a shot: Norm it did damage, Soak none
 // (RangedDamage, 0x10268330); the player's swing on a wall: Norm.
 enum class ImpactOutcome { Soak, Norm, Crit };
+// An item's projectile_impact_sound where its projectile hit: nothing if it has
+// none, or if the same was begun there less than a twentieth of a second ago
+// (OpenBL's: a volley's pellets, which arrive together and in the original
+// each play it).
+SoundId play_projectile_impact(World& world, std::string_view item, const formats::Vec3& at);
+
 // A blow or a bullet striking a surface: one of its
 // "<group>_<soak|norm|crit>_impact" files ("blade_crit_impact"), heard
 // from `source` (else from `at`), volume 0.75 to 1, pitch 94 to 106, 75 dB

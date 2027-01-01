@@ -1260,9 +1260,57 @@ std::optional<std::array<float, 9>> brush_turn(std::string_view classname, std::
                                 -sp,     sr * cp,                cr * cp};
 }
 
+namespace {
+
+// Three numbers with a comma after one or more ("-43.767, 88.68, 916.2")
+// lose the commas. The original takes a vector apart at white space alone and
+// reads each piece by atof (UTIL_StringToFloatArray, vampire.dll 0x101d0310),
+// which stops at the comma; sscanf would stop there for good. No map of the
+// game has one; the Unofficial Patch's la_ventruetower_3 (the Sheriff's bats)
+// and hw_warrens_5, and maps of other mods do.
+void drop_vector_commas(std::string& value) {
+    if (value.find(',') == std::string::npos) {
+        return;
+    }
+    std::string out;
+    int pieces = 0;
+    std::size_t pos = 0;
+    const auto space = [](char c) { return c == ' ' || c == '\t'; };
+    while (pos < value.size()) {
+        if (space(value[pos])) {
+            ++pos;
+            continue;
+        }
+        std::size_t end = pos;
+        while (end < value.size() && !space(value[end])) {
+            ++end;
+        }
+        std::string piece = value.substr(pos, end - pos);
+        if (piece.back() == ',') {
+            piece.pop_back();
+        }
+        const char* const first = piece.c_str();
+        char* last = nullptr;
+        std::strtod(first, &last);
+        if (piece.empty() || last != first + piece.size() || ++pieces > 3) {
+            return; // No vector: an output, a list of names.
+        }
+        out += (out.empty() ? "" : " ") + piece;
+        pos = end;
+    }
+    if (pieces == 3) {
+        value = std::move(out);
+    }
+}
+
+} // namespace
+
 std::vector<BspEntityPairs> parse_bsp_entity_pairs(std::string_view text) {
     std::vector<BspEntityPairs> out;
     for (BspEntityBlock& block : parse_bsp_entity_blocks(text)) {
+        for (auto& [key, value] : block.pairs) {
+            drop_vector_commas(value);
+        }
         out.push_back(std::move(block.pairs));
     }
     return out;

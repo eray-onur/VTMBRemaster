@@ -2174,6 +2174,7 @@ void MingXiao::fly(sim::World& world, sim::Player& player, float time, float dt,
             if (wall.fraction < 1.0f && !wall.start_solid) {
                 effects_.push_back({"Ming_xiao_vomit_impact_emitter", s.attacker, false, 3.0f, {}, wall.end});
                 world_hits_.push_back({s.attacker, wall});
+                sim::play_projectile_impact(world, spit_item_, wall.end);
                 say(world, s.attacker, "misses: her spit meets the world");
             }
             it = spits_.erase(it);
@@ -2194,6 +2195,7 @@ void MingXiao::stick(sim::World& world, sim::Player& player, Spit& s, sim::Entit
     const bool me = on == player.id();
     const sim::Entity* e = world.entity(on);
     const formats::Vec3 base = me ? player.feet() : e ? e->position() : s.position;
+    sim::play_projectile_impact(world, spit_item_, s.position);
     s.stuck_on = on;
     s.offset = {s.position[0] - base[0], s.position[1] - base[1], s.position[2] - base[2]};
     s.until = time + kSpitSlowSeconds;

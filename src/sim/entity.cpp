@@ -349,6 +349,7 @@ void Entity::show(World& world, bool shown, bool script) {
         world.touch();
         if (shown) {
             world.note_moved(id_); // Shown, an NPC touches what it stands in.
+            world.settle_item(id_); // And an item high in the air falls.
         }
     }
 }
@@ -831,8 +832,16 @@ void Entity::read_outputs(std::initializer_list<std::string_view> names) {
     }
 }
 
-void Entity::fire_output(World& world, std::string_view name, EntityId activator, std::string_view parameter) {
-    for (Connection& c : outputs_) {
+void Entity::fire_output(World& world, std::string_view name, EntityId activator, std::string_view parameter,
+                         const std::function<bool(std::string_view target)>& wanted) {
+    // The last the map lists first: the original puts each at the head of its
+    // list as it reads the map (AddEventAction, vampire.dll 0x100cd6d0), and
+    // goes through that list (FireOutput, 0x100cd300); the queue keeps those
+    // of one time in the order they came (0x100ce210). So la_ventruetower_3's
+    // logic_makehole, which lists the explosion before the pieces' unhiding,
+    // shows them and then blows them out (docs/scripting/triggers.md#outputs).
+    for (auto it = outputs_.rbegin(); it != outputs_.rend(); ++it) {
+        Connection& c = *it;
         if (!iequals(c.output, name) || c.target.times == 0) {
             continue;
         }
@@ -840,7 +849,7 @@ void Entity::fire_output(World& world, std::string_view name, EntityId activator
             --c.target.times;
             outputs_changed_ = true;
         }
-        if (!c.target.input.empty()) {
+        if (!c.target.input.empty() && (!wanted || wanted(c.target.target))) {
             const std::string_view param = c.target.parameter.empty() ? parameter : std::string_view(c.target.parameter);
             world.queue_input(c.target.target, c.target.input, param, c.target.delay, activator, id_);
         }

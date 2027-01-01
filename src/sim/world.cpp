@@ -71,7 +71,7 @@ std::string drawn_model(const Entity& e, const Rules* rules) {
 // map has them.
 bool item_body(const Entity& e) {
     return e.classname().starts_with("item_") && !e.classname().starts_with("item_container") &&
-           e.created() && e.parent() == kNoEntity && e.value("parentname").empty() && e.value("planted") != "1";
+           (e.created() || e.value("loose") == "1") && e.parent() == kNoEntity && e.value("parentname").empty() && e.value("planted") != "1";
 }
 
 // A safety net: a think that keeps rescheduling itself at the current time
@@ -631,7 +631,7 @@ void World::load_state(const formats::KvNode& in) {
     // send_input marks the entity), found again by the name kept.
     for (const auto& e : entities_) {
         if (e->value("_reparented") == "1") {
-            const auto found = find(e->value("parentname"));
+            const auto found = resolve(e->value("parentname"), kNoEntity, kNoEntity);
             e->parent_ = !found.empty() && found.front() != e->id() ? found.front() : kNoEntity;
             e->tied_.reset();
             lay_out_solids();
@@ -1208,12 +1208,14 @@ bool World::send_input(EntityId target, std::string_view input, std::string_view
         }
         if (ok && parent != e->parent_) {
             const std::optional<Transform> now = carried_transform(target);
-            const std::optional<Transform> carried = parent != kNoEntity ? carried_transform(parent) : std::nullopt;
+            const std::optional<Transform> carried = parent != kNoEntity ? carrying_transform(parent) : std::nullopt;
             e->parent_ = parent;
             e->tied_.reset();
             lay_out_solids();
             e->set_motion(*this, carried ? inverse(*carried).after(now.value_or(Transform{})) : now);
-            e->set_value("parentname", parent != kNoEntity ? std::string(entity(parent)->targetname()) : std::string());
+            e->set_value("parentname", parent == kNoEntity                       ? std::string()
+                                       : player_ && parent == player_->id() ? std::string("!player")
+                                                                            : std::string(entity(parent)->targetname()));
             e->set_value("_reparented", "1");
             note_moved(target);
             touch();
@@ -1567,6 +1569,10 @@ std::optional<Transform> World::compose(EntityId id, const Motion& motion_of) co
         if (!e) {
             break;
         }
+        if (depth > 0 && player_ && id == player_->id()) {
+            const Transform ridden = player_pose();
+            return out ? ridden.after(*out) : ridden;
+        }
         if (const auto& m = motion_of(*e); m) { // (By reference where it can: asked for each thing a trace looks at.)
             out = out ? m->after(*out) : *m;
         }
@@ -1582,8 +1588,20 @@ std::optional<Transform> World::carried_transform(EntityId id) const {
     return compose(id, [](const Entity& e) -> const std::optional<Transform>& { return e.motion(); });
 }
 
+Transform World::player_pose() const {
+    return player_ ? angle_pose(player_->feet(), {0.0f, player_->facing(), 0.0f}) : Transform{};
+}
+
+bool World::rides_player(EntityId id) const {
+    return player_ && id != player_->id() && family(id) == player_->id();
+}
+
+std::optional<Transform> World::carrying_transform(EntityId parent) const {
+    return player_ && parent == player_->id() ? player_pose() : carried_transform(parent);
+}
+
 std::optional<Transform> World::carrier(const Entity& e) const {
-    std::optional<Transform> out = e.parent() != kNoEntity ? carried_transform(e.parent()) : std::nullopt;
+    std::optional<Transform> out = e.parent() != kNoEntity ? carrying_transform(e.parent()) : std::nullopt;
     if (e.tied_) {
         out = out ? out->after(*e.tied_) : *e.tied_;
     }
@@ -2439,6 +2457,37 @@ EntityId World::drop_item(std::string_view item, EntityId who, int rounds) {
     return dropped;
 }
 
+bool World::settle_item(EntityId id) {
+    constexpr float kHangs = 30.0f;
+    Entity* e = entity(id);
+    if (!e || !e->classname().starts_with("item_") || e->classname().starts_with("item_container") || e->created() ||
+        e->parent() != kNoEntity || !e->value("parentname").empty() ||
+        e->value("planted") == "1" || physics_.has(id)) {
+        return false;
+    }
+    const PhysicsShape* shape = physics_shape(formats::normalize_game_path(drawn_model(*e, rules_)));
+    if (!shape || shape->points.empty()) {
+        return false;
+    }
+    const formats::Vec3 at = e->position();
+    const Transform& pose = prop_map_pose(id);
+    float low = at[2];
+    for (const formats::Vec3& p : shape->points) {
+        low = std::min(low, pose.apply(p)[2]);
+    }
+    constexpr std::int32_t kStops = contents::Solid | contents::Window | contents::Grate | contents::Moveable;
+    const Trace under = trace(at, {at[0], at[1], low - kHangs}, {-2, -2, 0}, {2, 2, 2}, kStops, id);
+    if (under.start_solid || under.fraction < 1.0f) {
+        return false;
+    }
+    e->set_value("loose", "1");
+    if (!add_prop_collision(id)) {
+        return false;
+    }
+    physics_.wake(id); // (A body begins at rest, as the map's props do.)
+    return true;
+}
+
 EntityId World::lay_item(std::string_view item, const formats::Vec3& at, float yaw, int rounds, EntityId ignore) {
     const auto def = rules_ ? rules_->item_defs.find(item) : decltype(rules_->item_defs.end()){};
     if (!rules_ || def == rules_->item_defs.end() || def->second.world_model.empty() ||
@@ -2499,6 +2548,12 @@ bool World::refuse_second_weapon(std::string_view item) {
     const Character* c = player_ ? player_->character() : nullptr;
     const auto def = rules_ ? rules_->item_defs.find(item) : decltype(rules_->item_defs.end()){};
     if (!c || !rules_ || def == rules_->item_defs.end() || !def->second.type.starts_with("weapon_melee")) {
+        return false;
+    }
+    // One that stacks (none of the game's own; the Unofficial Patch's
+    // knives, bats and katanas) is held to its stack's limit instead
+    // (Character::can_carry_one_more).
+    if (def->second.stackable) {
         return false;
     }
     const auto had = c->items.find(std::string(item));
@@ -2633,8 +2688,9 @@ bool World::teleport_player(std::string_view name) {
     return true;
 }
 
-Player& World::arrive(const LevelChange& change, Character character) {
+Player& World::arrive(const LevelChange& change, Character character, bool crouched) {
     Player& player = spawn_player();
+    player.take_stance(crouched);
     player.set_character(std::move(character));
     if (Character* c = player.character()) {
         auto_level(*c); // As at a spawn: the original spawns the player in every map.
@@ -3067,9 +3123,9 @@ bool World::use_choice(EntityId activator, EntityId target, const formats::Vec3&
     if (!at) {
         return false;
     }
-    const bool carried = physics_.has(target);
+    const bool carried = grab_prop(target);
     for (const auto& e : entities_) {
-        if (e->id() == target || (!e->can_use() && !physics_.has(e->id()))) {
+        if (e->id() == target || (!e->can_use() && !grab_prop(e->id()))) {
             continue;
         }
         // (Far off by its map place and by where it stands: passed over
@@ -3082,7 +3138,7 @@ bool World::use_choice(EntityId activator, EntityId target, const formats::Vec3&
         if (!small(*e) || (!brush && far(e->origin()) && far(e->position()))) {
             continue;
         }
-        if ((carried && physics_.has(e->id())) || e->use_entity(*this, activator) == target ||
+        if ((carried && grab_prop(e->id())) || e->use_entity(*this, activator) == target ||
             it->use_entity(*this, activator) == e->id()) {
             continue; // (A locked container and its lock are one thing.)
         }
@@ -3746,6 +3802,9 @@ void World::build_trace_focus() {
         if (e.removed() || e.hidden()) {
             continue;
         }
+        if (e.parent() != kNoEntity && rides_player(id)) {
+            continue;
+        }
         if (const auto c = npc_characters_.find(id); c != npc_characters_.end() && dead(c->second)) {
             continue;
         }
@@ -4203,7 +4262,8 @@ void World::trace_npcs(const formats::Vec3& start, const formats::Vec3& end, con
     } else {
         for (const EntityId id : npc_solids()) {
             const Entity& e = *entities_[id];
-            if (id == ignore || id == ignore2 || e.removed() || e.hidden()) {
+            if (id == ignore || id == ignore2 || e.removed() || e.hidden() ||
+                (e.parent() != kNoEntity && rides_player(id))) { // (OpenBL's: what rides the player is in nobody's way.)
                 continue;
             }
             // The dead stop nothing: asked only of one in the way (its

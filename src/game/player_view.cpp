@@ -403,7 +403,18 @@ void InsightFocus::update(std::optional<std::uint32_t> target, int intensity, fl
     const float goal = target ? static_cast<float>(std::clamp(intensity, 0, 255)) / 255.0f * kScale : 0.0f;
     // 0x100cd9e0: straight toward it, by rate x the frame's time, never past.
     const float step = kRate * std::max(seconds, 0.0f);
+    if (amount() == 0.0f) {
+        sharp_to_ = 0.0f; // Nothing shows: the next target's distance is taken at once.
+    }
     amount_ = amount_ < goal ? std::min(amount_ + step, goal) : std::max(amount_ - step, goal);
+    since_ += std::max(seconds, 0.0f);
+}
+
+float InsightFocus::sharp_to(float distance) {
+    constexpr float kEase = 0.15f; // Seconds to go about two thirds of the way.
+    sharp_to_ = sharp_to_ <= 0.0f ? distance : sharp_to_ + (distance - sharp_to_) * (1.0f - std::exp(-since_ / kEase));
+    since_ = 0.0f;
+    return sharp_to_;
 }
 
 int insight_intensity(int auspex) {
