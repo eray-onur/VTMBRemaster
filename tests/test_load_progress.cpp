@@ -33,21 +33,11 @@ TEST_CASE("Load progress: grows from stage to stage to full") {
     CHECK(shown.back() == 1.0f);
 }
 
-TEST_CASE("Load progress: a save's maps share their stages") {
-    LoadProgress one(nullptr), other(nullptr); // (`other` does nothing beside it.)
-    LoadProgress::map_of(0, 2);
+TEST_CASE("Load progress: a second one beside a load does nothing") {
+    LoadProgress one(nullptr), other(nullptr);
     LoadProgress::enter(Stage::Start);
     LoadProgress::within(1, 1);
-    const float first = one.progress();
-    LoadProgress::map_of(1, 2);
-    LoadProgress::enter(Stage::Map);
-    CHECK(one.progress() == doctest::Approx(first));
-    LoadProgress::enter(Stage::Start);
-    LoadProgress::within(1, 1);
-    const float second = one.progress();
-    CHECK(second > first);
-    LoadProgress::enter(Stage::Read);
-    CHECK(one.progress() == doctest::Approx(second));
+    CHECK(one.progress() > 0.0f);
     other.finish();
     CHECK(other.progress() == 0.0f);
 }

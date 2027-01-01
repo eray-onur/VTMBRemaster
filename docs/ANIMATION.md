@@ -150,7 +150,7 @@ Code: `openbl/game/face.hpp`. An NPC's face is the one vampire.dll's `CBaseComba
 - `CAI_BaseNPCTroika::Activate` (0x1028e310) sets each NPC's `default_disposition` as the level starts, so the face is there from the first frame.
 - Nothing in `UpdateExpressions` needs a conversation. A conversation only adds the line's events and the talking expression.
 - *OpenBL's:*
-  - An NPC with nothing pulling its face (no line, no scene) keeps a face that does not change. So it is worked out once, and again only as its disposition or AI state changes, looked at every 0.03 s (`resting_faces` in the program).
+  - An NPC with nothing pulling its face (no line, no scene) keeps a face that does not change. So it is worked out once, and again only as its disposition or AI state changes, looked at every 0.03 s (`resting_faces` in the program). One that has spoken is left alone likewise once nothing pulls it any more (`Face::still`, `still_faces`). Until 2027-01-01 everyone who had spoken on a map had their face worked out every frame until the player left it: after a fight in `sm_hub_1`, about 1 ms a frame.
   - The original steps faces every 0.03 s within 512 units of the player and more rarely farther away, up to 8 s. The flex weights are kept between steps.
   - The player's own face is not set (the original's would be expression 0).
 

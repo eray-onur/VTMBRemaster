@@ -326,17 +326,22 @@ void CharacterRenderer::set_burn(std::int32_t entity, float start, const std::st
     }
 }
 
-void CharacterRenderer::attach_weapon(std::optional<std::size_t> owner, const std::string& path, Instance::Slot slot) {
-    // The one it holds now goes.
+CharacterRenderer::Instance* CharacterRenderer::attach_weapon(std::optional<std::size_t> owner, const std::string& path,
+                                                              Instance::Slot slot) {
+    // The one it holds now goes. The instances are known by their places, so
+    // its place stays, free for the next.
     for (Instance& inst : instances_) {
         if (inst.owner && owner && *inst.owner == *owner && inst.slot == slot) {
-            inst.owner.reset(); // Stays hidden: no longer updated.
-            inst.hidden = true;
+            Instance gone;
+            gone.model = inst.model;
+            gone.hidden = true;
+            gone.released = true;
+            inst = std::move(gone);
         }
     }
     const Model* model = path.empty() || !owner ? nullptr : load_model(formats::normalize_game_path(path));
     if (!model || !instances_[*owner].model || !instances_[*owner].model->mdl) {
-        return;
+        return nullptr;
     }
     const auto& bones = model->mdl->bones;
     const auto& theirs = instances_[*owner].model->mdl->bones;
@@ -369,7 +374,16 @@ void CharacterRenderer::attach_weapon(std::optional<std::size_t> owner, const st
     // end hands it), it burns with the body, gone as it is.
     inst.burn_start = instances_[*owner].burn_start;
     inst.hidden = true; // Until its owner is posed.
-    instances_.push_back(std::move(inst));
+    // In a free place, after its owner's: update() poses a holder before what
+    // it holds. Each weapon drawn, put away or dropped once took a new one,
+    // and every frame went over them all for as long as the map ran.
+    for (std::size_t i = *owner + 1; i < instances_.size(); ++i) {
+        if (instances_[i].released) {
+            instances_[i] = std::move(inst);
+            return &instances_[i];
+        }
+    }
+    return &instances_.emplace_back(std::move(inst));
 }
 
 void CharacterRenderer::set_ragdoll(std::int32_t entity, std::vector<formats::MdlMatrix> bones) {
@@ -1901,10 +1915,8 @@ void CharacterRenderer::set_model(std::int32_t entity, const std::string& model_
             }
         }
         for (const auto& [weapon, slot, burn] : held) {
-            const std::size_t before = instances_.size();
-            attach_weapon(i, weapon, slot);
-            if (burn && instances_.size() > before) {
-                instances_.back().burn_start = burn;
+            if (Instance* now = attach_weapon(i, weapon, slot); now && burn) {
+                now->burn_start = burn;
             }
         }
         return;
@@ -2264,10 +2276,8 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
         // What it holds, asked for before the body was there (wielded in
         // first person, the body not yet seen) or posed on another model.
         for (const auto& [path, slot, burn] : held) {
-            const std::size_t before = instances_.size();
-            attach_weapon(player_->instance, path, slot);
-            if (burn && instances_.size() > before) {
-                instances_.back().burn_start = burn;
+            if (Instance* now = attach_weapon(player_->instance, path, slot); now && burn) {
+                now->burn_start = burn;
             }
         }
         attach_weapon(player_->instance, player_weapon_);
@@ -3550,6 +3560,10 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
     std::vector<std::size_t>& posing = posing_;
     posing.clear();
     for (Instance& inst : instances_) {
+        if (inst.released) {
+            inst.in_view = false;
+            continue;
+        }
         if (inst.burn_start) {
             inst.burn_fade = burn_fade(time - *inst.burn_start);
         }
@@ -3963,7 +3977,7 @@ void CharacterRenderer::update_wetness(
     // soles below their lowest.
     constexpr float kCrown = 8.0f, kSoles = 4.0f;
     for (Instance& inst : instances_) {
-        if (inst.owner || !inst.model || !inst.model->mdl) {
+        if (inst.owner || inst.released || !inst.model || !inst.model->mdl) {
             continue;
         }
         const float dt = inst.wet_time >= 0.0f ? std::clamp(time - inst.wet_time, 0.0f, 1.0f) : 0.0f;

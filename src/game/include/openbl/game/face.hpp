@@ -114,6 +114,12 @@ public:
     // `voice_time` seconds in while it plays (nullopt: not speaking). Every
     // controller the character's expressions name is given a value.
     std::map<std::string, float> controllers(float now, std::optional<float> voice_time);
+    // Nothing pulls it but its disposition, nor will until a new line, scene
+    // or voice: while it does not speak, controllers() gives the same again.
+    bool still() const {
+        return entries_.empty() &&
+               (!line_ || (next_event_ >= events_.size() && (!scene_clock_ || next_loud_ >= loud_.size())));
+    }
 
     // Whether the character has an expression of that name (own or shared;
     // trimmed, any case).

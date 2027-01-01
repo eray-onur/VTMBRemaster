@@ -5,6 +5,7 @@
 #include "openbl/formats/pickle.hpp"
 #include "openbl/formats/sav.hpp"
 #include "openbl/formats/save_state.hpp"
+#include "openbl/formats/state_tree.hpp"
 #include "openbl/formats/vpk.hpp"
 #include "openbl/game/options.hpp"
 #include "openbl/game/saves.hpp"
@@ -260,6 +261,26 @@ TEST_CASE("The console's map: the game goes on in the map named, nothing lost") 
     CHECK(sim::hit_points(*session.world().player()->character()) ==
           session.world().player()->character()->max_health());
     CHECK(session.world().player()->character()->money == 321);
+
+    // To a map a loaded save has, not entered since: as it was left, or anew.
+    REQUIRE(session.travel("ch_cloud_1"));
+    session.world().remove(doomed.front());
+    REQUIRE(session.travel("ch_hub_1"));
+    const std::string saved = session.save_game({0.0f, 0.0f}, "Travel");
+    for (const bool anew : {false, true}) {
+        CAPTURE(anew);
+        session.load_game(saved);
+        CHECK(session.maps_visited() == 2);
+        CHECK(session.travel("ch_cloud_1", anew));
+        CHECK(session.map() == "ch_cloud_1");
+        CHECK(session.maps_visited() == 2);
+        CHECK(session.world().entity(doomed.front())->removed() == !anew);
+        CHECK(session.world().player()->character()->money == 321);
+        CHECK(session.scripts().eval("G.Story_State") == "42");
+        session.advance(0.1);
+        CHECK(session.travel("ch_hub_1"));
+        CHECK(session.map() == "ch_hub_1");
+    }
 }
 
 TEST_CASE("Level scripts: a map's own _patch function runs as it is entered and as it is loaded") {
@@ -360,7 +381,23 @@ TEST_CASE("OpenBL saves: a game saved in one map and loaded, with the map left b
     CHECK(session.scripts().test("G.Pairs == [1, (2, 'x')]") == true);
     CHECK(session.scripts().eval("G.NeverSet") == "0");
 
-    // Back into the White Cloud: as it was left.
+    // The White Cloud waits as the save has it, and goes into the next save so.
+    const auto cloud = [](const std::string& save) {
+        const auto root = formats::read_state_tree(save);
+        REQUIRE(root);
+        const formats::KvNode* maps = formats::block_of(*root, "maps");
+        REQUIRE(maps);
+        REQUIRE(maps->children.size() == 2);
+        CHECK(maps->children[0].key == "ch_cloud_1");
+        CHECK(maps->children[1].key == "ch_hub_1");
+        return formats::write_state_tree(maps->children[0]);
+    };
+    const std::string again = session.save_game({0.0f, 0.0f}, "Again");
+    CHECK(cloud(again) == cloud(text));
+    session.load_game(again);
+
+    // Back into the White Cloud: as it was left, the scripts' G as it is by now.
+    CHECK(session.scripts().exec("G.Story_State = 8"));
     std::string back;
     for (EntityId id : session.world().find_by_class("trigger_changelevel")) {
         if (formats::iequals(session.world().entity(id)->value("map"), "ch_cloud_1")) {
@@ -378,6 +415,10 @@ TEST_CASE("OpenBL saves: a game saved in one map and loaded, with the map left b
     CHECK(session.world().find_by_name("made_here") == std::vector<EntityId>{made});
     CHECK(session.world().entity(door)->motion());
     CHECK(session.world().player()->character()->money == 123);
+    CHECK(session.scripts().eval("G.Story_State") == "8");
+    CHECK(session.scripts().test("G.Pairs == [1, (2, 'x')]") == true);
+    // In the next save as it is now, in its place.
+    (void)cloud(session.save_game({0.0f, 0.0f}, "Back"));
 }
 
 TEST_CASE("Travel: the cab's map, what it offers, and the ride") {

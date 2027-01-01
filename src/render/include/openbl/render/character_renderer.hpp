@@ -895,6 +895,8 @@ private:
         // its own the owner's bone of that name (-1: carried by its parent,
         // `carried` from it).
         std::optional<std::size_t> owner;
+        // Held no more: an empty place for the next thing held (attach_weapon).
+        bool released = false;
         std::vector<std::int32_t> owner_bone;
         std::vector<formats::MdlMatrix> carried;
         // What it is to its owner: the weapon (set_weapon), an ornament
@@ -951,9 +953,10 @@ private:
     // The model an entity is drawn with here (NPCs, the maps' ragdolls); nullopt for others.
     static std::optional<std::string> character_model(const formats::BspEntity& e);
     // set_weapon for the instance `owner` (nothing: takes it away), or
-    // the other slots'.
-    void attach_weapon(std::optional<std::size_t> owner, const std::string& path,
-                       Instance::Slot slot = Instance::Slot::Weapon);
+    // the other slots'. What it now holds (null: nothing), until the next
+    // instance is made.
+    Instance* attach_weapon(std::optional<std::size_t> owner, const std::string& path,
+                            Instance::Slot slot = Instance::Slot::Weapon);
     // An idle for `inst`, picked as Source's SelectWeightedSequence picks
     // among a model's ACT_IDLE sequences: each in turn takes the place with
     // a chance of its activity weight over the weights seen so far (misc.mdl:

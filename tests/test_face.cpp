@@ -146,6 +146,34 @@ TEST_CASE("Faces: a loud stretch pulls a loud expression at full strength") {
     CHECK(pulled < 1680);
 }
 
+TEST_CASE("Faces: still once nothing but the disposition pulls") {
+    auto face = face_of(expression_set());
+    game::DispositionFace d;
+    d.loud_expressions = {"Raised"};
+    d.loud_slots = 1;
+    face.set_disposition(d);
+    CHECK(face.still());
+    // A line: until its last event is over, the voice ended or not.
+    face.speak(10.0f, {}, {{5.0f, 5.1f}}, {{"Joy", 1.0f, 3.0f, {}}});
+    CHECK_FALSE(face.still());
+    face.controllers(12.0f, 2.0f);
+    CHECK_FALSE(face.still());
+    const auto rest = face.controllers(13.5f, std::nullopt);
+    CHECK(face.still()); // (The loud stretch waits for the voice.)
+    CHECK(face.controllers(60.0f, std::nullopt) == rest);
+    // The voice reaches it: until the loud expression has faded.
+    face.controllers(65.1f, 5.1f);
+    CHECK_FALSE(face.still());
+    face.controllers(80.0f, std::nullopt);
+    CHECK(face.still());
+    // A scene's loud stretches come on its own clock.
+    face.scene(100.0f, {{2.0f, 2.1f}}, {});
+    face.controllers(101.0f, std::nullopt);
+    CHECK_FALSE(face.still());
+    face.end_scene();
+    CHECK(face.still());
+}
+
 TEST_CASE("Faces: names the character's own set lacks come from the shared one") {
     formats::ExpressionSet shared;
     shared.keys = {"smile", "lip"};

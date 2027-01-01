@@ -107,8 +107,8 @@ public:
     // yaw) and the scripts' global variables (G). `title` is what a load
     // menu would list.
     std::string save_game(std::array<float, 2> view, std::string_view title = {});
-    // Loads one: the maps again, each with its saved state, the player in the
-    // current one. Returns the view. Throws std::runtime_error for text that
+    // Loads one: the current map again with its saved state, the player in it;
+    // the others as a level change enters them (wake). Returns the view. Throws std::runtime_error for text that
     // is not one of these saves, or a map that does not exist.
     std::array<float, 2> load_game(std::string_view text);
     // Runs the current map's clock, then carries out a level change it asked
@@ -242,13 +242,20 @@ private:
         std::string name;
         std::unique_ptr<formats::BspFile> bsp;
         std::unique_ptr<sim::World> world;
+        // One of a loaded save's, not entered since: its state there; the
+        // map and its world are built only as it is entered (wake).
+        std::optional<formats::KvNode> asleep;
     };
     Map* find(std::string_view name);
     // A level change carried out (change_level, travel), into a map loaded
     // already; `fresh`: never entered yet.
     void go_to(const sim::LevelChange& change, Map& next, bool fresh);
-    // `saved`: the state it is about to be given, a save's (World::arrange_for_save).
+    // `saved`: the state it is about to be given, a save's
+    // (World::arrange_for_save): the map, asleep until now, is built in its place.
     Map& load(std::string_view name, const formats::KvNode* saved = nullptr);
+    // A map as a loaded save has it, built, started and given its state, and
+    // entered. The scripts' G stays as it is, whatever its start runs.
+    void wake(Map& map);
     void enter(Map& map); // Binds the scripts and imports the level script.
     // The level script's own function for the map, "<map>_patch()", once
     // the map is as it is to be (LevelInitPostEntity, vampire.dll

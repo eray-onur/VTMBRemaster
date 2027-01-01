@@ -18176,6 +18176,7 @@ int run(const Options& given, Display& kept, Run& state) {
         // The faces of the NPCs talked to: expressions, loud expressions and
         // lip-sync; and the disposition each was last given.
         std::map<sim::EntityId, game::Face> faces;
+        std::set<sim::EntityId> still_faces; // Those of them given their last face, until something moves it.
         float hud_opacity = 1.0f, box_opacity = 0.0f; // Conversations fade one for the other.
         float cinebars = 0.0f; // The cinematic bars, 0 to 1 (docs/scripting/camera_tracks.md#the-cinematic-bars).
         float picked_at = -1e9f; // When the player last picked a reply, on the scene's clock.
@@ -18696,6 +18697,7 @@ int run(const Options& given, Display& kept, Run& state) {
             give_view_back();
             scene.reset();
             faces.clear();
+            still_faces.clear();
             face_dispositions.clear();
             resting_faces.clear();
             world_voiced.clear();
@@ -21638,6 +21640,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 give_view_back();
                 scene.reset();
                 faces.clear();
+                still_faces.clear();
                 face_dispositions.clear();
                 resting_faces.clear();
                 world_voiced.clear();
@@ -21895,6 +21898,7 @@ int run(const Options& given, Display& kept, Run& state) {
                     std::tuple{session->disposition_of(id), scene->face_state(id), scene->face_expression(id)};
                 if (face_dispositions[id] != disposition) {
                     face_dispositions[id] = disposition;
+                    still_faces.erase(id);
                     face.set_disposition(power_face(
                         game::state_face(game::disposition_face(session->dispositions(), std::get<0>(disposition).first,
                                                                 std::get<0>(disposition).second),
@@ -21910,7 +21914,18 @@ int run(const Options& given, Display& kept, Run& state) {
                         voice_time = world_sounds->position(said);
                     }
                 }
+                // At rest again, it is left as it is: everyone who had ever
+                // spoken on the map (a street that screamed) had their face
+                // made anew every frame for as long as the map ran.
+                if (!voice_time && face.still() && still_faces.contains(id)) {
+                    continue;
+                }
                 scene->set_face(id, face.controllers(std::chrono::duration<float>(now - start_time).count(), voice_time));
+                if (!voice_time && face.still()) {
+                    still_faces.insert(id);
+                } else {
+                    still_faces.erase(id);
+                }
             }
             // Every other NPC with a face (docs/ANIMATION.md#faces): its
             // disposition's resting expression from the level's start

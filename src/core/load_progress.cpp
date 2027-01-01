@@ -71,22 +71,9 @@ void LoadProgress::within(std::size_t done, std::size_t total) {
     }
 }
 
-void LoadProgress::map_of(std::size_t index, std::size_t count) {
-    if (LoadProgress* p = current(); p && index < count) {
-        p->map_ = index;
-        p->maps_ = count;
-    }
-}
-
 void LoadProgress::move(float part) {
     const std::size_t s = at(stage_);
-    constexpr std::size_t first = at(Stage::Map), last = at(Stage::Start);
-    float now = share(0, s) + share(s, s + 1) * part;
-    if (s >= first && s <= last) {
-        const float before = share(0, first);
-        now = before + (static_cast<float>(map_) * share(first, last + 1) + (now - before)) / static_cast<float>(maps_);
-    }
-    progress_ = std::max(progress_, now);
+    progress_ = std::max(progress_, share(0, s) + share(s, s + 1) * part);
     const auto t = Clock::now();
     if (show_ && t - shown_ >= interval_) {
         show_(progress_);

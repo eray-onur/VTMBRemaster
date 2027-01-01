@@ -56,9 +56,6 @@ public:
     // caller's own iterations then show it.
     static void enter(Stage stage);
     static void within(std::size_t done, std::size_t total);
-    // A save holding several maps: the `index`th of `count` begins. The
-    // stages Map to Start are then that map's part of their share.
-    static void map_of(std::size_t index, std::size_t count);
 
 private:
     static LoadProgress* current();
@@ -70,7 +67,6 @@ private:
     bool watching_ = false;
     Stage stage_ = Stage::Session;
     bool entered_ = false;
-    std::size_t map_ = 0, maps_ = 1;
     float progress_ = 0;
     std::chrono::steady_clock::time_point shown_{}, stage_start_{};
     std::array<double, kStages> seconds_{};

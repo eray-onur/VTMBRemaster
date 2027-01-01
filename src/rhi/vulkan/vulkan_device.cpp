@@ -2256,15 +2256,19 @@ private:
 
     VkDescriptorSet allocate_set(VkDescriptorSetLayout layout, VkDescriptorPool& pool_out) {
         for (int attempt = 0; attempt < 2; ++attempt) {
-            if (!descriptor_pools_.empty()) {
+            // The pool last allocated from, then the others: a map left
+            // behind gives back its sets to the pools they came from.
+            for (std::size_t i = 0; i < descriptor_pools_.size(); ++i) {
+                const std::size_t at = (descriptor_pool_ + i) % descriptor_pools_.size();
                 VkDescriptorSetAllocateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-                info.descriptorPool = descriptor_pools_.back();
+                info.descriptorPool = descriptor_pools_[at];
                 info.descriptorSetCount = 1;
                 info.pSetLayouts = &layout;
                 VkDescriptorSet set = VK_NULL_HANDLE;
                 const VkResult r = vkAllocateDescriptorSets(device_, &info, &set);
                 if (r == VK_SUCCESS) {
-                    pool_out = descriptor_pools_.back();
+                    descriptor_pool_ = at;
+                    pool_out = descriptor_pools_[at];
                     return set;
                 }
                 if (r != VK_ERROR_OUT_OF_POOL_MEMORY && r != VK_ERROR_FRAGMENTED_POOL) {
@@ -2280,6 +2284,7 @@ private:
             info.pPoolSizes = sizes;
             VkDescriptorPool pool = VK_NULL_HANDLE;
             check(vkCreateDescriptorPool(device_, &info, nullptr, &pool), "vkCreateDescriptorPool");
+            descriptor_pool_ = descriptor_pools_.size();
             descriptor_pools_.push_back(pool);
         }
         throw std::runtime_error("descriptor set allocation failed");
@@ -2402,6 +2407,7 @@ private:
         frame.gpu_scopes.clear();
     }
     std::vector<VkDescriptorPool> descriptor_pools_;
+    std::size_t descriptor_pool_ = 0; // The one last allocated from.
     std::vector<std::pair<std::uint64_t, std::function<void()>>> deletions_;
     std::recursive_mutex mutex_; // See mutex().
     ShaderDataRing ring_;

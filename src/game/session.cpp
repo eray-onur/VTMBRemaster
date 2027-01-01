@@ -61,7 +61,9 @@ Session::Session(const vfs::GameFileSystem& files, SessionOptions options)
 void Session::set_mod_settings(vfs::ModSettings settings) {
     group_rules_.set_settings(std::move(settings));
     for (const auto& map : maps_) {
-        map->world->take_group_rules();
+        if (map->world) {
+            map->world->take_group_rules();
+        }
     }
     mod_events_->set_settings(mod_settings());
 }
@@ -153,8 +155,27 @@ Session::Map& Session::load(std::string_view name, const formats::KvNode* saved)
     if (options_.on_new_world) {
         options_.on_new_world(*map->world);
     }
+    if (Map* there = saved ? find(map->name) : nullptr) {
+        map->asleep = std::move(there->asleep);
+        *there = std::move(*map); // In its place among those visited.
+        return *there;
+    }
     maps_.push_back(std::move(map));
     return *maps_.back();
+}
+
+void Session::wake(Map& map) {
+    if (!map.world) {
+        load(map.name, &*map.asleep);
+    }
+    const auto globals = scripts_->saved_globals();
+    enter(map);
+    map.world->start(false);
+    map.world->load_state(*map.asleep);
+    map.asleep.reset();
+    if (scripts_->saved_globals() != globals) {
+        scripts_->restore_globals(globals);
+    }
 }
 
 void Session::enter(Map& map) {
@@ -994,6 +1015,10 @@ std::string Session::save_game(std::array<float, 2> view, std::string_view title
     mod_events_->save(root);
     formats::KvNode& maps = formats::add_block(root, "maps");
     for (const auto& m : maps_) {
+        if (m->asleep) {
+            maps.children.push_back(*m->asleep); // As the save it came from has it.
+            continue;
+        }
         formats::KvNode& world = formats::add_block(maps, m->name);
         m->world->save_state(world);
     }
@@ -1001,7 +1026,7 @@ std::string Session::save_game(std::array<float, 2> view, std::string_view title
 }
 
 std::array<float, 2> Session::load_game(std::string_view text) {
-    const auto root = formats::read_state_tree(text);
+    auto root = formats::read_state_tree(text);
     if (!root || root->key != "OpenBLSave") {
         throw std::runtime_error("not an OpenBL save");
     }
@@ -1010,9 +1035,10 @@ std::array<float, 2> Session::load_game(std::string_view text) {
                                  std::to_string(kSaveVersion) + ")");
     }
     mod_changes_ = saved_mod_changes(*root, files_.mods());
-    const formats::KvNode* maps = formats::block_of(*root, "maps");
+    const auto maps = std::find_if(root->children.begin(), root->children.end(),
+                                   [](const formats::KvNode& n) { return n.is_block && n.key == "maps"; });
     const std::string current = map_name(formats::value_of(*root, "map"));
-    if (!maps || current.empty()) {
+    if (maps == root->children.end() || current.empty()) {
         throw std::runtime_error("OpenBL save without maps");
     }
     mod_events_->rest();
@@ -1023,27 +1049,28 @@ std::array<float, 2> Session::load_game(std::string_view text) {
     saved_maps_.clear();
     loaded_ = {};
     play_time_ = formats::number_of(*root, "play_time");
-    // Each map as it was: built and started as a loaded game (each bound to
-    // the scripts while it starts), then given its state.
-    Map* now = nullptr;
-    std::size_t index = 0;
-    for (const formats::KvNode& saved : maps->children) {
-        core::LoadProgress::map_of(index++, maps->children.size());
-        if (!saved.is_block) {
+    // The map the player is in as it was: built and started as a loaded
+    // game, then given its state. The others wait for a level change to enter
+    // them: built all at once, each one visited made every load of the game
+    // longer, by about 0.1 s.
+    for (formats::KvNode& saved : maps->children) {
+        const std::string name = saved.is_block ? map_name(saved.key) : std::string();
+        if (name.empty() || find(name)) {
             continue;
         }
-        Map& m = load(saved.key, &saved);
-        enter(m);
-        m.world->start(false);
-        m.world->load_state(saved);
-        if (m.name == current) {
-            now = &m;
+        if (!files_.exists("maps/" + name + ".bsp")) {
+            throw std::runtime_error("map not found: maps/" + name + ".bsp");
         }
+        auto map = std::make_unique<Map>();
+        map->name = name;
+        map->asleep = std::move(saved);
+        maps_.push_back(std::move(map));
     }
+    Map* now = find(current);
     if (!now) {
         throw std::runtime_error("OpenBL save's current map " + current + " is not among its maps");
     }
-    enter(*now);
+    wake(*now);
     if (const formats::KvNode* g = formats::block_of(*root, "G")) {
         std::vector<std::pair<std::string, std::string>> literals;
         for (const formats::KvNode& v : g->children) {
@@ -1445,7 +1472,11 @@ bool Session::change_level() {
     Map* to = find(change->map);
     const bool fresh = !to;
     try {
-        to = fresh ? &load(change->map) : to;
+        if (fresh) {
+            to = &load(change->map);
+        } else if (to->asleep) {
+            load(to->name, &*to->asleep); // (go_to wakes it.)
+        }
     } catch (const std::exception& e) {
         // The taxi and the sewer map ("taxi", "sewer_map") are travel
         // screens, not maps; they come with the UI.
@@ -1512,7 +1543,11 @@ void Session::go_to(const sim::LevelChange& change, Map& next, bool fresh) {
                                    : sim::Character::from_template(rules_, "Player_" + options_.clan,
                                                                    options_.female ? 0 : 1);
     const sim::Player::Cheats cheats = player ? player->cheats() : sim::Player::Cheats{};
-    enter(*to);
+    if (to->asleep) {
+        wake(*to);
+    } else {
+        enter(*to);
+    }
     // A map first entered since an original save was loaded comes back as
     // the save has it (load_save), its queued events once the player is in.
     std::optional<formats::SaveState> state;
