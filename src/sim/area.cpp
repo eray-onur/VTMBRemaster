@@ -46,15 +46,16 @@ void announce_area(World& world) {
         world.infobar("Area_Type_CopAlert");
         return;
     }
+    // Without their sounds (the owner's wish: too much at every door).
     switch (area_type(world)) {
     case AreaType::Combat:
-        world.infobar("Area_Type_Combat");
+        world.infobar_silent("Area_Type_Combat");
         break;
     case AreaType::Safe:
-        world.infobar("Area_Type_Safe");
+        world.infobar_silent("Area_Type_Safe");
         break;
     case AreaType::Elysium:
-        world.infobar("Area_Type_Elysium");
+        world.infobar_silent("Area_Type_Elysium");
         break;
     }
 }

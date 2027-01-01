@@ -25,6 +25,8 @@ The Unofficial Patch has 16 maps that are Elysium, the Clan Quest Mod 26.
 
 **The line.** As a game starts, at each level change and as a saved game is loaded, a line at the top says where the player is (`0x1017faa0`): "You have entered a combat area.", "a safe area." or "elysium." (`infobartypes.txt`'s `Area_Type_Combat`, `_Safe`, `_Elysium`). While cops hunt the player or are on the alert for them it is "The cops are still looking for you." (`Area_Type_CopAlert`) in its place. An area that changes about the player says nothing. Code: `sim::announce_area`.
 
+*OpenBL's, agreed 2027-01-01:* the lines of the three kinds come without their sounds (`Interface/Infobar/Area_Type_Combat.wav` and the others), which the original plays at every level change. The line about the cops keeps its own.
+
 *OpenBL's:* a game saved in Elysium with a weapon in hand or a discipline on, which was possible before 2027-01-01, puts them away and ends them as it is loaded.
 
 ## What Elysium bars

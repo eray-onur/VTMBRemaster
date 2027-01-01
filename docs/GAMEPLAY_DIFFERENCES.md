@@ -121,6 +121,7 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 
 | What | In the original | In OpenBL | More |
 |---|---|---|---|
+| **The line that says what kind of place one enters** (agreed) | Comes with a sound of its own at every level change | Comes without it | [areas.md](scripting/areas.md#coming-to-another-kind) |
 | The console's `map` while a game is played | Starts a new game there, the character lost | The game goes on there: the character, the story and the maps visited are kept (`map NAME anew` starts that map over) | [UI.md](UI.md#going-to-a-map) |
 | Slips in the maps | The observatory's stairs, skylights, doors, cable car and timer, and the theatre's stake in the Embrace | Corrected as the map loads | [ORIGINAL_ISSUES.md](ORIGINAL_ISSUES.md#developer-slips-in-code) |
 | Sneaking bonus of a dark place | Saving and loading inside it adds the bonus again, for good (a slip) | It does not | [ORIGINAL_ISSUES.md](ORIGINAL_ISSUES.md#developer-slips-in-code) |

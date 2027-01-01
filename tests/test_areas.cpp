@@ -160,6 +160,13 @@ TEST_CASE("Areas integration: the line that says where one has come") {
     h.set_area("2");
     sim::announce_area(w);
     CHECK(h.lines() == std::vector<std::string>{"Area_Type_Elysium"});
+    // They come without their sounds (agreed); the cops' line, as others, has its own.
+    const auto heard = [&](std::string_view name) {
+        return std::any_of(w.sounds().begin(), w.sounds().end(), [&](const auto& s) { return s.second.path.find(name) != std::string::npos; });
+    };
+    CHECK_FALSE(heard("Area_Type_"));
+    w.infobar("Area_Type_CopAlert");
+    CHECK(heard("Area_Type_CopAlert"));
     // Every line is one the game has.
     for (const char* line : {"Area_Type_Combat", "Area_Type_Safe", "Area_Type_Elysium", "Area_Type_CopAlert",
                              "Weapons_Not_Allowed", "Disciplines_Not_Allowed"}) {
