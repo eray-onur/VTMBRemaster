@@ -1304,6 +1304,22 @@ void Hud::draw_feed_bar(double now) {
 }
 
 void Hud::draw(const sim::World* world, sim::EntityId use_target, double now, bool crosshair) {
+    // Another map or game (the console's map leaves one in the midst of
+    // anything): the bars of what went on in the last are gone at once, and
+    // what this one said before is not news.
+    if (world && (world != world_ || (bar_lock_ && !world->progress_bar()))) {
+        world_ = world;
+        bar_lock_ = world->progress_bar();
+        bar_shown_ = bar_in_ = bar_out_ = false;
+        bar_alpha_ = 0;
+        bar_flags_ = 0;
+        if (feed_sent_ < 0) {
+            feed_fill_ = 0;
+        }
+        if (frenzy_count_ == 0) {
+            frenzy_fill_ = 0;
+        }
+    }
     draw_frenzy_bar(now);
     draw_feed_bar(now);
     if (world) {

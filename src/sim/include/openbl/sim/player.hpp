@@ -371,6 +371,12 @@ public:
     // back where it was and this returns false ("Can't find the world").
     bool noclip() const { return noclip_; }
     bool set_noclip(World& world, bool on);
+    // The cheats of the player as the last map had it, at a level change.
+    struct Cheats {
+        bool god = false, buddha = false, notarget = false, noclip = false;
+    };
+    Cheats cheats() const { return {god, buddha, notarget, noclip_}; }
+    void set_cheats(const Cheats& c);
     static constexpr float kNoclipSpeed = 2000.0f;     // sv_noclipspeed.
     static constexpr float kNoclipAccelerate = 15.0f;  // sv_noclipaccelerate.
     // kill (CBasePlayer::CommitSuicide, 0x10170d60): health gone and
@@ -462,6 +468,8 @@ public:
     // vomits the feed's blood. A rat drunk under Fx_Cannot_Rat_Feed says so
     // (Feed_Failed_Cannot_Rat_Feed).
     void end_feed(World& world);
+    // Let go of whatever it holds or is held by (World::free_player).
+    void free(World& world);
     // The pulses due, and the vomiting's progress (the world calls it each
     // tick).
     void feed_tick(World& world);

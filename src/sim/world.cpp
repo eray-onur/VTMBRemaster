@@ -1375,6 +1375,29 @@ void World::restore_camera(float seconds) {
     touch();
 }
 
+void World::free_player() {
+    if (!player_) {
+        return;
+    }
+    // Using again what is in use stops it (World::use).
+    for (const EntityId id : {planting_, lockpicking_, dancing_}) {
+        if (Entity* e = entity(id)) {
+            e->use(*this, player_->id());
+        }
+    }
+    planting_ = lockpicking_ = dancing_ = kNoEntity;
+    frenzy_.end(*this);
+    frenzy_.grapple_over();
+    drop_shot();
+    restore_camera(0);
+    camera_ = {}; // (Now, whatever time the tracks would take.)
+    camera_restore_.reset();
+    camera_cross_.reset();
+    remove_player_controller();
+    player_->free(*this);
+    touch();
+}
+
 void World::kill_cameras() {
     // 0x10071970: each camera_cinematic, EndShot for the player first if it
     // runs its shot (0x1006e890, then 0x10070990), is removed (0x101cd940);
@@ -2511,6 +2534,22 @@ Player& World::arrive(const LevelChange& change, Character character) {
         }
         if (change.cop_alert_left >= 0) {
             mark_entity->fire_output(*this, "OnHeightenedAlert", mark_entity->id());
+        }
+    }
+    if (change.at_start) {
+        // The player start, where a visited map's player may not be; the one
+        // shipped map without one (la_malkavian_3): its first landmark.
+        const Entity* start = nullptr;
+        for (const char* kind : {"info_player_start", "info_landmark"}) {
+            const auto all = find_by_class(kind);
+            if (!start && !all.empty()) {
+                start = entity(all.front());
+            }
+        }
+        if (start) {
+            const formats::Vec3 at = start->origin();
+            player.teleport(*this, {at[0], at[1], at[2] + 1.0f});
+            player.turn_view(start->yaw());
         }
     }
     cops_.arrived(*this, change.cop_alert_left);

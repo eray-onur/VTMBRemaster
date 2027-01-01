@@ -169,6 +169,8 @@ struct LevelChange {
     int cops_outside = 0;
     bool cops_pursuing = false;
     double cop_alert_left = -1;
+    // Arrives at the map's player start, not a landmark (Session::travel).
+    bool at_start = false;
 };
 
 // How damage came to an NPC (World::hurt_npc), for the damage code that asks
@@ -239,6 +241,10 @@ public:
     // creation's Accept sends "teleport_player firetrans" (client.dll
     // 0x10174344), into sp_genesisdevice_1's trigger to sp_theatre.
     bool teleport_player(std::string_view name);
+    // Whatever has hold of the player lets go, as they are taken off in the
+    // midst of it (Session::travel): a feed, a zombie's grip, sickness, a
+    // lock, bomb or dance, a frenzy, a scene's camera and its puppet.
+    void free_player();
     std::optional<LevelChange> take_level_change() {
         if (level_change_) {
             fades_.clear(); // The map is left: its fades with it.

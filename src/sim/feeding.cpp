@@ -466,6 +466,15 @@ void Player::end_feed(World& world) {
     }
 }
 
+void Player::free(World& world) {
+    stop_feeding(world);
+    end_feed(world);
+    vomit_.reset(); // (What is not yet lost is kept.)
+    grab_.reset();
+    stealth_victim_ = kNoEntity;
+    immobile = false;
+}
+
 void Player::start_vomit(World& world, int blood) {
     const std::string model(value("model"));
     const auto into = world.sequence_seconds(model, "vomit_into");

@@ -1497,6 +1497,13 @@ void Player::noclip_move(const UserCommand& cmd, float dt) {
     }
 }
 
+void Player::set_cheats(const Cheats& c) {
+    god = c.god;
+    buddha = c.buddha;
+    notarget = c.notarget;
+    noclip_ = c.noclip;
+}
+
 bool Player::set_noclip(World& world, bool on) {
     if (on == noclip_) {
         return true;

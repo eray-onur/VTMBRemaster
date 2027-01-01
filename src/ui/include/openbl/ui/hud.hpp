@@ -223,6 +223,7 @@ private:
 
     render::UiRenderer& ui_;
     game::HudLooks looks_;
+    const sim::World* world_ = nullptr; // The one last drawn (only compared).
     sim::DisciplineArt discipline_art_;
     std::deque<Line> lines_;
     std::deque<Notice> notices_;

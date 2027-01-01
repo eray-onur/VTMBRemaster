@@ -18678,8 +18678,21 @@ int run(const Options& given, Display& kept, Run& state) {
             talk_shot_for = sim::kNoEntity;
             talk_shotless = false;
         };
-        auto end_game = [&]() {
+        // The scene of the game played is left: for another map, or the game's
+        // end.
+        auto leave_scene = [&]() {
             render_thread.join();
+            if (terminal && session) {
+                sim::World& world = session->world();
+                world.stop_sound(terminal_sound);
+                terminal_sound = 0;
+                game::keep_terminal_state(world, terminal_entity, terminal->state());
+            }
+            terminal.reset();
+            terminal_entity = sim::kNoEntity;
+            if (travel_map) {
+                travel_map->close();
+            }
             give_view_back();
             scene.reset();
             faces.clear();
@@ -18690,15 +18703,18 @@ int run(const Options& given, Display& kept, Run& state) {
             voice = 0;
             pending_voice.reset();
             sheet_open = inventory_open = false;
-            if (inventory) {
-                inventory->forget();
-            }
             if (sign_window) {
                 sign_window->close();
             }
             sign_entity = sim::kNoEntity;
             sign_paused = false;
             key_paused = false;
+        };
+        auto end_game = [&]() {
+            leave_scene();
+            if (inventory) {
+                inventory->forget();
+            }
             session.reset();
         };
         // A new game's session, the last one ended.
@@ -18763,6 +18779,30 @@ int run(const Options& given, Display& kept, Run& state) {
             }
             end_loading(true);
             last_save.reset();
+        };
+        // `map` while a game is played (docs/UI.md#console): the character, the
+        // story and the maps visited go along, to the map's player start.
+        auto travel_to = [&](const std::string& name, bool anew) {
+            const bool walking = scene && scene->walking();
+            const bool third_person = scene && scene->third_person();
+            leave_scene();
+            try {
+                if (!session->travel(name, anew)) { // (It brings the loading screen up.)
+                    throw std::runtime_error(name + " not found or invalid");
+                }
+                auto map = std::make_unique<MapScene>(*device, *gfs, *session, options, first_map, map_cubemap_size());
+                first_map = false;
+                camera.render_from.reset();
+                map->place_camera(camera); // (The way the start faces, if it only flies.)
+                map->follow_player(camera, walking);
+                map->set_third_person(third_person);
+                scene = std::move(map);
+            } catch (...) {
+                end_loading(false);
+                throw;
+            }
+            end_loading(true);
+            window.set_title("VTMBRemastered - " + session->map() + " - " + info.adapter);
         };
         auto load_game = [&](const std::filesystem::path& path) {
             // An original save: its map, walking where its player stood.
@@ -19140,18 +19180,26 @@ int run(const Options& given, Display& kept, Run& state) {
         };
         console.add_command("map", "Start playing on specified map.", [&](const game::Console::Args& args) {
             if (args.size() < 2) {
-                std::cout << "Usage:  map <map>\n";
+                std::cout << "Usage:  map <map> [anew]\n";
                 return;
             }
-            const std::string name = args[1];
+            const std::string name = game::map_name(args[1]);
             if (!gfs || !gfs->exists("maps/" + name + ".bsp")) {
                 std::cout << "map load failed: " << name << " not found or invalid\n";
                 return;
             }
             close_console(); // As the original's map closes it.
+            // A game goes on there (OpenBL's: the original starts another,
+            // with a new character). Not one whose character is still being
+            // made, nor to the box New Game makes one in.
+            const bool goes_on = session && !creating && name != "sp_genesisdevice_1";
             leave_creation();
             try {
-                start_map(name);
+                if (goes_on) {
+                    travel_to(name, args.size() > 2 && formats::iequals(args[2], "anew"));
+                } else {
+                    start_map(name);
+                }
                 menu_open = load_open = options_open = false;
             } catch (const std::exception& e) {
                 std::cout << "map load failed: " << e.what() << "\n";

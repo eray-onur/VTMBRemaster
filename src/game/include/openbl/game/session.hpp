@@ -117,6 +117,14 @@ public:
     // Carries out a pending level change now; true if the map changed. A
     // change to a map that does not exist is reported and dropped.
     bool change_level();
+    // The console's `map` while a game is played (OpenBL's: the original's
+    // starts a new game, docs/UI.md#console): a level change to that map's
+    // player start, whatever the player is in the midst of. The character,
+    // the scripts' G and the maps visited stay as they are; `anew`: but that
+    // map, which is as if never visited. The dead get up, unhurt. No
+    // autosave is asked for. False if there is no such map; throws
+    // std::runtime_error if it cannot be loaded.
+    bool travel(std::string_view map, bool anew = false);
 
     const std::string& map() const { return current_->name; }
     const formats::BspFile& bsp() const { return *current_->bsp; }
@@ -236,6 +244,9 @@ private:
         std::unique_ptr<sim::World> world;
     };
     Map* find(std::string_view name);
+    // A level change carried out (change_level, travel), into a map loaded
+    // already; `fresh`: never entered yet.
+    void go_to(const sim::LevelChange& change, Map& next, bool fresh);
     // `saved`: the state it is about to be given, a save's (World::arrange_for_save).
     Map& load(std::string_view name, const formats::KvNode* saved = nullptr);
     void enter(Map& map); // Binds the scripts and imports the level script.

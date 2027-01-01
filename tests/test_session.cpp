@@ -127,6 +127,7 @@ TEST_CASE("Level changes: a session walks out of the White Cloud and back") {
     session.start("ch_cloud_1");
     CHECK(session.map() == "ch_cloud_1");
     session.world().player()->character()->money = 123;
+    session.world().player()->notarget = true; // The cheats go along.
     // Something to find again on the way back: an entity killed before leaving.
     const auto doomed = session.world().find_by_class("prop_*");
     REQUIRE_FALSE(doomed.empty());
@@ -143,6 +144,7 @@ TEST_CASE("Level changes: a session walks out of the White Cloud and back") {
     const Player* player = session.world().player();
     REQUIRE(player);
     CHECK(player->character()->money == 123);
+    CHECK(player->notarget);
     CHECK(player->character()->current("Clan") == 4);
     // Beside the hub's whitecloud landmark.
     const auto mark = session.world().landmark("whitecloud");
@@ -165,6 +167,99 @@ TEST_CASE("Level changes: a session walks out of the White Cloud and back") {
     CHECK(session.level_changes() == 2);
     CHECK(session.world().entity(doomed.front())->removed());
     CHECK(session.world().player()->character()->money == 123);
+}
+
+TEST_CASE("The console's map: the game goes on in the map named, nothing lost") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Malkavian", true, [](std::string_view) {}, {}});
+    session.start("ch_cloud_1");
+    session.advance(0.1);
+    // (The frenzy adds to it while it lasts.)
+    const int strength = session.world().player()->character()->current("Strength");
+    {
+        sim::Player& p = *session.world().player();
+        sim::Character& c = *p.character();
+        c.money = 321;
+        c.items["item_w_katana"] = 1;
+        c.ammo["item_w_glock_17c"] = 40;
+        c.set("Health", 30);
+        c.hands.melee = "item_w_katana";
+        REQUIRE(p.set_quest(session.world(), session.rules().quests.front().title, 1));
+        p.god = p.buddha = p.notarget = true;
+        REQUIRE(p.set_noclip(session.world(), true));
+        session.scripts().exec("__main__.G.Story_State = 42");
+        // In the midst of things: a scene's hold, a frenzy.
+        p.immobile = true;
+        REQUIRE(session.world().frenzy().trigger(session.world()));
+    }
+    const auto doomed = session.world().find_by_class("prop_*");
+    REQUIRE_FALSE(doomed.empty());
+    session.world().remove(doomed.front());
+
+    const auto kept = [&] {
+        const sim::Player& p = *session.world().player();
+        const sim::Character& c = *p.character();
+        CHECK(c.money == 321);
+        CHECK(c.items.at("item_w_katana") == 1);
+        CHECK(c.ammo.at("item_w_glock_17c") == 40);
+        CHECK(c.current("Health") == 30);
+        CHECK(c.current("Clan") == 4);
+        CHECK(c.current("Strength") == strength);
+        CHECK(c.hands.melee == "item_w_katana");
+        CHECK(p.quest_state(session.rules().quests.front().title) == 1);
+        CHECK(p.god);
+        CHECK(p.buddha);
+        CHECK(p.notarget);
+        CHECK(p.noclip());
+        CHECK_FALSE(p.immobile);
+        CHECK_FALSE(session.world().frenzy().frenzying());
+        CHECK(session.scripts().eval("G.Story_State") == "42");
+    };
+    const auto at_start = [&] {
+        const auto starts = session.world().find_by_class("info_player_start");
+        REQUIRE_FALSE(starts.empty());
+        const auto at = session.world().entity(starts.front())->origin();
+        const auto feet = session.world().player()->feet();
+        CHECK(std::hypot(feet[0] - at[0], feet[1] - at[1]) < 40.0f);
+    };
+    CHECK_FALSE(session.travel("no_such_map"));
+    CHECK(session.map() == "ch_cloud_1");
+    CHECK(session.travel("maps/CH_HUB_1.bsp"));
+    CHECK(session.map() == "ch_hub_1");
+    CHECK_FALSE(session.world().new_game());
+    CHECK_FALSE(session.world().take_autosave()); // None is asked for.
+    kept();
+    at_start();
+
+    // Back: the map as it was left, the player at its start.
+    CHECK(session.travel("ch_cloud_1"));
+    CHECK(session.maps_visited() == 2);
+    CHECK(session.world().entity(doomed.front())->removed());
+    kept();
+    at_start();
+
+    // Anew, the map one is in: only it starts over.
+    CHECK(session.travel("ch_cloud_1", true));
+    CHECK(session.maps_visited() == 2);
+    CHECK_FALSE(session.world().entity(doomed.front())->removed());
+    kept();
+    at_start();
+    session.advance(0.1);
+    CHECK(session.map() == "ch_cloud_1");
+
+    // The dead get up.
+    sim::Player& p = *session.world().player();
+    p.god = p.buddha = false;
+    REQUIRE(p.kill(session.world()));
+    CHECK(session.travel("ch_hub_1"));
+    CHECK_FALSE(session.world().player()->dead());
+    CHECK(sim::hit_points(*session.world().player()->character()) ==
+          session.world().player()->character()->max_health());
+    CHECK(session.world().player()->character()->money == 321);
 }
 
 TEST_CASE("Level scripts: a map's own _patch function runs as it is entered and as it is loaded") {

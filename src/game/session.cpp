@@ -1435,10 +1435,75 @@ bool Session::change_level() {
             mod_events_->talk(talker_, false);
         }
         mod_events_->map_left(*current_->world, play_time_);
+        if (options_.on_level_change) {
+            options_.on_level_change();
+        }
     }
     dialogue_.reset();
     waiting_talk_.reset();
     talker_ = sim::kNoEntity; // (Its id means nothing in the next map.)
+    Map* to = find(change->map);
+    const bool fresh = !to;
+    try {
+        to = fresh ? &load(change->map) : to;
+    } catch (const std::exception& e) {
+        // The taxi and the sewer map ("taxi", "sewer_map") are travel
+        // screens, not maps; they come with the UI.
+        const std::string message = std::string("level change failed: ") + e.what() + "\n";
+        if (options_.output) {
+            options_.output(message);
+        } else {
+            std::fputs(message.c_str(), stdout);
+        }
+        return false;
+    }
+    go_to(*change, *to, fresh);
+    // Each arrival by a level change asks for an autosave (LevelInit,
+    // vampire.dll 0x1011a94f: loading with an old level, so the first visit too).
+    current_->world->request_autosave();
+    return true;
+}
+
+bool Session::travel(std::string_view name, bool anew) {
+    const std::string to = map_name(name);
+    if (!current_ || (!find(to) && !files_.exists("maps/" + to + ".bsp"))) {
+        return false;
+    }
+    end_dialogue();
+    sim::World& from = *current_->world;
+    from.free_player();
+    if (sim::Player* p = from.player(); p && p->dead()) {
+        p->character()->set("Health", 0);
+        p->character()->set("Health_Aggravated_Dmg", 0);
+    }
+    from.take_level_change(); // (One asked for meanwhile.)
+    from.request_level_change(to, {});
+    auto change = from.take_level_change();
+    if (!change) {
+        return false;
+    }
+    change->at_start = true;
+    mod_events_->map_left(from, play_time_);
+    if (options_.on_level_change) {
+        options_.on_level_change();
+    }
+    Map* const visited = find(to);
+    const bool fresh = anew || !visited;
+    Map& next = fresh ? load(to) : *visited;
+    if (anew) {
+        saved_maps_.erase(next.name);
+    }
+    go_to(*change, next, fresh);
+    if (fresh && visited) { // (Only now: it may be the map just left.)
+        std::erase_if(maps_, [&](const std::unique_ptr<Map>& m) { return m.get() == visited; });
+    }
+    return true;
+}
+
+void Session::go_to(const sim::LevelChange& change, Map& next, bool fresh) {
+    approach_.reset(); // (Who walked up or turned was of the last map.)
+    turning_.reset();
+    Map* const to = &next;
     sim::World& from = *current_->world;
     from.take_autosave(); // One still waiting there: the arrival asks anew.
     const sim::Player* player = from.player();
@@ -1446,26 +1511,7 @@ bool Session::change_level() {
                                    ? *player->character()
                                    : sim::Character::from_template(rules_, "Player_" + options_.clan,
                                                                    options_.female ? 0 : 1);
-    Map* to = find(change->map);
-    const bool fresh = !to;
-    if (options_.on_level_change && (to || files_.exists("maps/" + map_name(change->map) + ".bsp"))) {
-        options_.on_level_change();
-    }
-    if (fresh) {
-        try {
-            to = &load(change->map);
-        } catch (const std::exception& e) {
-            // The taxi and the sewer map ("taxi", "sewer_map") are travel
-            // screens, not maps; they come with the UI.
-            const std::string message = std::string("level change failed: ") + e.what() + "\n";
-            if (options_.output) {
-                options_.output(message);
-            } else {
-                std::fputs(message.c_str(), stdout);
-            }
-            return false;
-        }
-    }
+    const sim::Player::Cheats cheats = player ? player->cheats() : sim::Player::Cheats{};
     enter(*to);
     // A map first entered since an original save was loaded comes back as
     // the save has it (load_save), its queued events once the player is in.
@@ -1484,7 +1530,8 @@ bool Session::change_level() {
     } else {
         to->world->revisit();
     }
-    sim::Player& arrived = to->world->arrive(*change, std::move(character));
+    sim::Player& arrived = to->world->arrive(change, std::move(character));
+    arrived.set_cheats(cheats); // (The original keeps the player's flags and move type.)
     if (state) {
         for (const formats::SaveEntity& e : state->entities) {
             if (e.classname == "player") {
@@ -1496,11 +1543,7 @@ bool Session::change_level() {
     dress_player(*to->world);
     patch(*to);
     ++level_changes_;
-    // Each arrival by a level change asks for an autosave (LevelInit,
-    // vampire.dll 0x1011a94f: loading with an old level, so the first visit too).
-    to->world->request_autosave();
     mod_events_->map_entered(*to->world, to->name, !been_there);
-    return true;
 }
 
 } // namespace openbl::game

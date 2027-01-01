@@ -549,7 +549,7 @@ OpenBL measured these parts at 720 lines and scales them with the screen's heigh
 **Commands:**
 
 - **The console's own:** `echo`, `clear`, `help`, `find` (`find showpos` prints the matches with their help, as captured), `cmdlist`, `cvarlist`, `alias`, `exec` (`cfg/NAME.cfg`), `incrementvar` and `developer`.
-- **The game's:** `map NAME` (it closes the console; a missing map prints `map load failed: NAME not found or invalid`), `maps [PREFIX]` (OpenBL's list), `save NAME` and `load NAME`, `disconnect`, `mods_reload` (OpenBL's: [MODS.md](MODS.md#changes-while-playing)), `quit` and `exit`, `bind`, `unbind` and `unbindall` (kept in the user's `config.cfg`), `createplayer`, and `thirdperson` and `firstperson`. `save` and `load` use OpenBL's own saves in the user folder (`save quick` is F9's), and `load` also takes the game's `.sav` files from the save folder.
+- **The game's:** `map NAME` ([below](#going-to-a-map); it closes the console; a missing map prints `map load failed: NAME not found or invalid`), `maps [PREFIX]` (OpenBL's list), `save NAME` and `load NAME`, `disconnect`, `mods_reload` (OpenBL's: [MODS.md](MODS.md#changes-while-playing)), `quit` and `exit`, `bind`, `unbind` and `unbindall` (kept in the user's `config.cfg`), `createplayer`, and `thirdperson` and `firstperson`. `save` and `load` use OpenBL's own saves in the user folder (`save quick` is F9's), and `load` also takes the game's `.sav` files from the save folder.
 - **`give ITEM`:** a cheat (below). It runs the scripts' `GiveItem` on the player (OpenBL's). The original's `give` makes the entity at the player (`GiveNamedItem`) and selects it.
 - **Option cvars:** the options' cvars as `config.cfg` names them (`sensitivity`, `volume`, `fov`, `screen_width`...), the original's and OpenBL's own. Setting one applies it and keeps it in `config.cfg`, as the options menu's OK does.
 
@@ -596,6 +596,18 @@ The shipped scripts run one console command, `createplayer`. The mods run many, 
 These keep the value a script gives them but change nothing in OpenBL (`cvarlist` says "Kept for scripts"): `skill` (the game only has 1), `cl_detaildist` and `cl_detailfade` (OpenBL draws the grass at any distance), `sv_rollangle` and `cl_obfuscate_daylight` (they change nothing to be seen in the original either), `mat_clipz`, `cl_smooth` and `r_decaltarget` (the original renderer's and network's own), and `cl_showfps`, `cl_showpos`, `cl_overlay_obfuscate_scale` and `debug_stealth_light` (the developers' displays).
 
 **A log of the console.** Started with `-condebug`, everything the console prints is also written to `logs/console.log` in OpenBL's user folder, a line at a time (the original's file is in the game's folder; `engine.dll` `0x2003ef10`); `-conclearlog` empties the file first.
+
+### Going to a map
+
+*OpenBL's* (the owner's wish, 2027-01-01). In the original `map` starts a new game: a new character, and nothing of the last one. In OpenBL it does that only from the main menu. While a game is played, it is a level change to that map's player start, and the game goes on there:
+
+- **Kept:** the character as it is (sheet, experience, Humanity, Masquerade, blood and wounds, money, items, ammunition, quests, disciplines in force), what is in hand, the view, the cheats, and the scripts' variables (`G`, so `G.Story_State` stays what it was).
+- **The maps** already visited are as they were left. `map NAME anew` starts that one map over, also the one the player is in.
+- **It can be used at any time.** A conversation, a scene, a feed, a stealth kill, a frenzy, a lock, a computer or a bomb being planted ends as the player goes, and the dead get up unhurt.
+- **No autosave** is made on arrival, as jumping about would push the real ones out.
+- A new character: New Game, or `disconnect` and then `map NAME`. `map sp_genesisdevice_1`, the box New Game makes the character in, starts a new game too, as does `map` while a character is being made.
+
+A jump skips what the story does on the way. What a map expects of `G` may not be there, as with the original's `map`; `G.Story_State = 65` in the console sets it. Code: `game::Session::travel`, `World::free_player`; test: "The console's map" in `tests/test_session.cpp`.
 
 ### Cheats
 
