@@ -4,6 +4,7 @@
 #include "openbl/formats/dlg.hpp"
 #include "openbl/formats/entity_patch.hpp"
 #include "openbl/formats/error.hpp"
+#include "openbl/formats/image_read.hpp"
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/static_props.hpp"
 #include "openbl/formats/vmt.hpp"
@@ -11,6 +12,7 @@
 #include "openbl/game/mod_events.hpp"
 #include "openbl/game/mod_interface.hpp"
 #include "openbl/game/options.hpp"
+#include "openbl/game/travel_maps.hpp"
 #include "openbl/modding/dialogue.hpp"
 #include "openbl/modding/mod_patches.hpp"
 #include "openbl/script/python_host.hpp"
@@ -410,6 +412,23 @@ std::vector<Finding> check_material(const std::string& path, const std::string& 
     return found;
 }
 
+// What is wrong with a picture that a mod's file names; empty: nothing.
+std::string picture_problem(game::InterfaceAssets& assets, const vfs::GameFileSystem& files, std::size_t mod, const std::string& name) {
+    if (!lower(name).ends_with(".png")) {
+        return assets.picture(mod, name) ? "" : "there is no picture " + name;
+    }
+    const auto data = files.read_own(mod, std::string(game::kModPictures) + lower(name));
+    if (!data) {
+        return "there is no picture " + name + " in " + std::string(game::kModPictures);
+    }
+    try {
+        (void)formats::decode_png(*data);
+    } catch (const std::exception& e) {
+        return name + " cannot be read: " + e.what();
+    }
+    return {};
+}
+
 // Pictures and fonts an element names that there are not, values nobody can
 // know before its script gives them, and what does not fit some screen.
 std::vector<Finding> check_interface(game::ModInterface own, std::size_t mod, const vfs::ModSettings& settings,
@@ -450,9 +469,10 @@ std::vector<Finding> check_interface(game::ModInterface own, std::size_t mod, co
                 }
             }
             for (const std::string* picture : {&b.frame, &b.picture, &b.empty, &b.needle, &b.hover_frame}) {
-                if (!picture->empty() && picture->find('{') == picture->npos && !assets.picture(mod, *picture)) {
-                    say(Kind::Error, b.line, e.id + ": there is no picture " + *picture +
-                                                 (picture->ends_with(".png") ? " in " + std::string(game::kModPictures) : ""));
+                if (!picture->empty() && picture->find('{') == picture->npos) {
+                    if (const std::string wrong = picture_problem(assets, files, mod, *picture); !wrong.empty()) {
+                        say(Kind::Error, b.line, e.id + ": " + wrong);
+                    }
                 }
             }
             if (b.kind == game::ModInterface::Box::Kind::Text && !assets.font(b.font, b.size)) {
@@ -500,8 +520,8 @@ std::vector<Finding> check_interface(game::ModInterface own, std::size_t mod, co
         if (s.mod != mod) {
             continue;
         }
-        if (!assets.picture(mod, s.picture)) {
-            say(Kind::Error, s.line, "there is no picture " + s.picture + " in " + std::string(game::kModPictures));
+        if (const std::string wrong = picture_problem(assets, files, mod, s.picture); !wrong.empty()) {
+            say(Kind::Error, s.line, wrong);
         }
         const std::string material = "materials/" + s.material;
         if (!files.exists(material + ".vmt") && !files.exists(material + ".tth") && !files.exists(material + ".vtf")) {
@@ -538,6 +558,88 @@ std::vector<Finding> check_interface(game::ModInterface own, std::size_t mod, co
     }
     if (all.size() > 1) {
         lay(all);
+    }
+    return found;
+}
+
+// What a mod adds to the travel maps (docs/MODS.md#travel): pictures, maps and
+// landmarks there are not, and places off the map or over one another.
+std::vector<Finding> check_travel(const game::TravelMaps& travel, std::size_t mod, const vfs::GameFileSystem& files) {
+    std::vector<Finding> found;
+    game::InterfaceAssets assets(files);
+    const auto say = [&](Kind kind, std::size_t line, std::string text) {
+        found.push_back({kind, std::string(game::kModTravel), line, std::move(text)});
+    };
+    const auto short_id = [&](const std::string& id) { return id.substr(id.find('/') + 1); };
+    const auto picture = [&](const game::TravelMaps::Picture& p, const std::string& of, std::size_t line, bool own) {
+        if (!p.name.empty() && (p.mod ? *p.mod == mod : own)) {
+            if (const std::string wrong = picture_problem(assets, files, mod, p.name); !wrong.empty()) {
+                say(Kind::Error, line, of + ": " + wrong);
+            }
+        }
+    };
+    for (const auto& m : travel.maps()) {
+        const bool own = m.mod == mod;
+        picture(m.background, short_id(m.id), m.line, own);
+        picture(m.sewer_background, short_id(m.id), m.line, own);
+        if (own && m.background.name.empty() && m.sewer_background.name.empty()) {
+            say(Kind::Warning, m.line, short_id(m.id) + ": it has no \"background\"; its places are shown on black");
+        }
+        if (own && std::none_of(travel.places().begin(), travel.places().end(), [&](const auto& p) { return p.map == m.id; })) {
+            say(Kind::Warning, m.line, short_id(m.id) + ": nothing is \"on\" it, so it is never shown");
+        }
+    }
+    for (const auto& p : travel.places()) {
+        const bool own = p.mod == mod;
+        for (const auto* of : {&p.picture, &p.lit, &p.sewer_picture, &p.sewer_lit}) {
+            picture(*of, short_id(p.id), p.line, own);
+        }
+        if (!own) {
+            continue;
+        }
+        vfs::GameFileSystem::MapPatchNotes notes;
+        const auto bsp = files.read_map("maps/" + p.level + ".bsp", notes);
+        if (!bsp) {
+            say(Kind::Error, p.line, short_id(p.id) + ": there is no map " + p.level);
+        } else {
+            const auto there = [&, all = formats::parse_bsp_entities(formats::bsp_entity_text(*bsp))](std::string_view name) {
+                return std::any_of(all.begin(), all.end(), [&](const formats::BspEntity& e) {
+                    const auto value = [&](const char* key) {
+                        const auto it = e.find(key);
+                        return it == e.end() ? std::string() : it->second;
+                    };
+                    return iequals(value("classname"), "info_landmark") && iequals(value("targetname"), name);
+                });
+            };
+            if (!p.arrive.empty() && !there(p.arrive)) {
+                say(Kind::Error, p.line, short_id(p.id) + ": " + p.level + " has no info_landmark " + p.arrive + "; the player arrives at the map's start");
+            } else if (p.arrive.empty() && ((p.cab && !there("taxi_landmark")) || (p.sewers && !there("sewer_map_landmark")))) {
+                say(Kind::Note, p.line, short_id(p.id) + ": " + p.level + " has no info_landmark " +
+                                            (p.cab && !there("taxi_landmark") ? "taxi_landmark" : "sewer_map_landmark") +
+                                            ", and \"arrive\" names none; the player arrives at the map's start");
+            }
+        }
+        for (const bool sewer : {false, true}) {
+            if (p.hidden || !(sewer ? p.sewers : p.cab)) {
+                continue;
+            }
+            const std::string where = sewer ? " on the sewers' map" : "";
+            const game::InterfaceRect a = game::TravelScreen::place_of(p, sewer, assets);
+            if (a.x < 0 || a.y < 0 || a.x + a.w > 1024 || a.y + a.h > 768) {
+                say(Kind::Warning, p.line, short_id(p.id) + ": part of it is off the 1024 by 768 of the map" + where);
+            }
+            for (const auto& o : travel.places()) {
+                // Of two of its own, the later; half of the smaller of them covered.
+                if (o.hidden || o.map != p.map || !(sewer ? o.sewers : o.cab) || (own && o.mod == mod && o.line >= p.line)) {
+                    continue;
+                }
+                const game::InterfaceRect b = game::TravelScreen::place_of(o, sewer, assets);
+                const float w = std::min(a.x + a.w, b.x + b.w) - std::max(a.x, b.x), h = std::min(a.y + a.h, b.y + b.h) - std::max(a.y, b.y);
+                if (w > 0 && h > 0 && w * h > 0.5f * std::min(a.w * a.h, b.w * b.h)) {
+                    say(Kind::Warning, p.line, short_id(p.id) + ": it and " + (o.mod == mod ? short_id(o.id) : o.id) + " cover one another" + where);
+                }
+            }
+        }
     }
     return found;
 }
@@ -718,6 +820,16 @@ std::vector<Finding> check_mod(const std::filesystem::path& game_dir, const std:
             }
         }
         add(check_interface(interface_file, index, settings, files));
+
+        // What it adds to the travel maps.
+        std::vector<vfs::ModFileProblem> in_travel;
+        const game::TravelMaps travel(files, &in_travel);
+        for (const auto& p : in_travel) {
+            if (p.mod == index) {
+                found.push_back({Kind::Error, p.path, p.line, p.message});
+            }
+        }
+        add(check_travel(travel, index, files));
 
         // Its changes to maps' entities and static props.
         for (const std::string& map : files.patched_maps()) {

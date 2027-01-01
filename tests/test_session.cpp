@@ -434,7 +434,11 @@ TEST_CASE("Travel: the cab's map, what it offers, and the ride") {
     auto request = session.world().take_map_screen_request();
     REQUIRE(request);
     CHECK_FALSE(request->sewer);
-    CHECK(request->open == ((1u << 6) | (1u << 2)));
+    CHECK(session.scripts().flag_set("Downtown_Open"));
+    CHECK(session.scripts().flag_set("Hollywood_Open"));
+    CHECK_FALSE(session.scripts().flag_set("Museum_Open")); // Never set.
+    REQUIRE(session.scripts().exec("G.Museum_Open = 'yes'\n"));
+    CHECK_FALSE(session.scripts().flag_set("Museum_Open")); // No whole number.
     REQUIRE(session.scripts().exec("FindPlayer().SewerMap(0)\n"));
     request = session.world().take_map_screen_request();
     REQUIRE(request);
@@ -448,9 +452,7 @@ TEST_CASE("Travel: the cab's map, what it offers, and the ride") {
     const auto cab = session.world().landmark("taxi_landmark");
     REQUIRE(cab);
     session.world().player()->teleport(session.world(), *cab);
-    const game::TravelTransition t = game::travel_transition(false, 6);
-    CHECK(t.map == "la_hub_1");
-    REQUIRE(session.world().map_transition(t.landmark, t.trigger, t.map));
+    REQUIRE(session.world().map_transition("taxi_landmark", "taxi_trigger", "la_hub_1"));
     CHECK(session.advance(0.1));
     CHECK(session.map() == "la_hub_1");
     // At Downtown's taxi_landmark.

@@ -671,6 +671,117 @@ The block `Game` in the same file (format 1.12) changes the parts of the game's 
 
 Code: `game::ModInterface::hud`, `ui::Hud::set_looks`, `render::UiRenderer::push_part`, `set_swaps`.
 
+<a id="travel"></a>
+
+## Travel maps
+
+`openbl/travel.txt` (format 1.13) adds places to the map the cab driver and the sewers show, and whole maps beside it: another city, for a chronicle of its own. In the original the twelve places are fixed in the program ([scripting/travel.md](scripting/travel.md#mods)).
+
+```
+"Travel"
+{
+	"Maps"
+	{
+		"new_york"                                     // Its name, for the file.
+		{
+			"name"        "New York"
+			"background"  "new_york.png"
+			"open"        "NewYork_Open"                // There while G.NewYork_Open is set.
+			"levels"      "ny_subway_1 ny_haven_1"     // Also in this city, though no place leads there.
+		}
+	}
+	"Places"
+	{
+		"harlem"
+		{
+			"on"       "new_york"
+			"name"     "Harlem"
+			"level"    "ny_harlem_1"                   // maps/ny_harlem_1.bsp
+			"open"     "Harlem_Open"
+			"picture"  "harlem.png"
+			"lit"      "harlem_lit.png"                // Under the pointer.
+			"place"    "420 180 150 90"                // Across, down, width, height.
+		}
+		"east_la"                                      // On the game's own map, as a name.
+		{
+			"name"     "East L.A."
+			"level"    "el_hub_1"
+			"arrive"   "taxi_eastla_downtown_marker"
+			"open"     "EastLA_Open"
+			"by"       "cab sewers"
+			"place"    "880 590"
+		}
+	}
+}
+```
+
+Los Angeles is always the first map. The maps of mods follow in load order. With more than one there, the screen has the map's name at its top, with an arrow to each side; the arrow keys and the wheel work too. It opens on the map that has the level the player is in, else on the first. Without such a mod nothing about the screen changes.
+
+**A map's keys**
+
+| Key | |
+| --- | --- |
+| `name` | at the top of the screen |
+| `background` | its picture, as high as the screen. The map itself is the middle 4:3 of it; a wider picture fills wider screens |
+| `sewer_background` | another for the sewers |
+| `open`, `closed` | when it is there ([below](#travel-open)) |
+| `levels` | levels that are in it, besides those its places lead to |
+| `replaces` | `main`: this map takes the place of Los Angeles, which is gone with all that is on it. For a chronicle that never goes there |
+
+A map is listed while at least one of its places is open; the first always is.
+
+**A place's keys**
+
+| Key | |
+| --- | --- |
+| `on` | which map: one of the mod's, `main` (Los Angeles, if not said), or another mod's, `their.mod/new_york`. It is left out while that mod is not played |
+| `level` | where it leads. The place of the level the player is in is shown, but cannot be picked |
+| `arrive` | the `info_landmark` the player arrives at, facing as it does. If not said, the level's `taxi_landmark` or, from the sewers, `sewer_map_landmark`. Without one of that name the player arrives at the level's start |
+| `place` | `"across down width height"` on a map of 1024 by 768; the two first are enough for a name. Keep clear of the map's name: the middle of the top 60 |
+| `name` | written on the map if there is no `picture`, or if it cannot be read |
+| `picture`, `lit` | as it is, and under the pointer. Without `lit` the picture is darker until it is pointed at |
+| `by` | `cab` (if not said), `sewers`, or both |
+| `sewer_place`, `sewer_picture`, `sewer_lit` | others for the sewers |
+| `open`, `closed` | when it is offered |
+| `hide` | `1`: never |
+
+A picture is a PNG in the mod's `openbl/interface/`, or a material of the interface's, as for [elements](#interface). PNGs need 8 bits a channel; image programs often save 16.
+
+<a id="travel-open"></a>
+
+**When it is open.** `open` names variables of the scripts' `G`: all of them have to be set, to a whole number other than 0. `closed` names some that none may be. A place that says neither is always open. Any script sets them, also the mod's [own](#events), and saves keep them:
+
+```python
+G.NewYork_Open = 1      # The ticket is bought.
+G.In_NewYork = 1        # On arrival; 0 on the way home.
+```
+
+Cabs in New York would still go to Los Angeles. A chronicle closes that map while the player is away:
+
+```
+"Maps" { "main" { "closed" "In_NewYork" } }
+```
+
+**Changes to what is there.** A block named with a `/` changes a place or a map that is not the mod's own; only the keys it gives. `closed` and `levels` are added to those there are.
+
+```
+"Places"
+{
+	"game/dane"    { "hide" "1" }
+	"game/museum"  { "picture" "museum.png"  "place" "500 500 130 90" }
+	"their.mod/harlem" { "open" "Harlem_Free" }
+}
+"Maps" { "main" { "background" "la_wider.png" } }
+```
+
+The game's places are `santamonica`, `museum`, `hollywood`, `mansion`, `griffith`, `giovanni`, `downtown`, `dane`, `chinatown`, `society`, `609` and `ninesintro`. If two mods change the same key, the later one's counts, and `mods conflicts` names it. Of two mods that replace the first map the later does.
+
+**Bringing the map up** in a level of the mod's own: a cab driver's reply runs `npc.WorldMap(0)`, the sewers' `pc.SewerMap(0)`, as in `dlg/generic/cabbie.dlg`. Or a `trigger_changelevel` whose `map` is `taxi` or `sewer_map` does it. The level needs no `taxi_trigger`; if it has one, its `OnChangeLevel` fires as in the game's hubs.
+
+The file is read as the game starts. `openbl-cli mods check` finds keys, pictures, levels and landmarks there are not, places off the map, and places that cover one another.
+
+Code: `game::TravelMaps` (the file), `game::TravelScreen` (the screen), `World::travel_to`; tests: `tests/test_travel_maps.cpp`.
+
 ## Checking a mod
 
 `openbl-cli mods check <mod>` lists the mistakes in a mod (its id, folder's name or path) without starting the game:
@@ -683,7 +794,7 @@ Code: `game::ModInterface::hud`, `ui::Hud::set_looks`, `render::UiRenderer::push
 - lines of the NPC's with no recording, or with one that says the text before the change (notes);
 - materials' textures;
 - in its [changes to maps](#maps): blocks that cannot be applied, a model there is not, a sky without its six materials, and an output, `target` or `parentname` of its own that names nothing in the map; in its [static props](#static-props): blocks that cannot be applied, values that are no numbers, keys they do not have and models there are not;
-- in its `openbl/` folder: [settings](#settings) and [rules](#group-rules) that cannot be read, stats, weapons and maps there are not, and rules that fit nobody; its [script](#events): syntax, what fails as it is read, functions named for events there are not, or that want more than they are told; its [interface](#interface): keys, pictures, fonts and settings there are not, what does not fit a screen, a part of the HUD that leaves it, a window's key that the game uses, and pictures to replace that the game does not have;
+- in its `openbl/` folder: [settings](#settings) and [rules](#group-rules) that cannot be read, stats, weapons and maps there are not, and rules that fit nobody; its [script](#events): syntax, what fails as it is read, functions named for events there are not, or that want more than they are told; its [travel maps](#travel): pictures, levels and landmarks there are not, and places over one another; its [interface](#interface): keys, pictures, fonts and settings there are not, what does not fit a screen, a part of the HUD that leaves it, a window's key that the game uses, and pictures to replace that the game does not have;
 - whole files that could be patches.
 
 It checks the mod over the game and the mods it needs, and leaves out what is wrong without it too. It does not call the scripts' functions, so a misspelt name in one is not found. It does not look into models or into a mod's own copies of maps, and it does not know the entity classes: a misspelt `classname` is not found. Code: `modding::check_mod`.
@@ -734,7 +845,7 @@ A mod without one, as those made for the original, goes by its folder's name in 
 
 ### The format
 
-`"format"` says which version of the mod format a mod is made for: what the manifest, the patches and OpenBL's own keys in the tables may hold. This OpenBL reads up to **1.12**.
+`"format"` says which version of the mod format a mod is made for: what the manifest, the patches and OpenBL's own keys in the tables may hold. This OpenBL reads up to **1.13**.
 
 | | |
 | --- | --- |
@@ -751,6 +862,7 @@ A mod without one, as those made for the original, goes by its folder's name in 
 | 1.10 | [interface elements of its own](#interface) (`openbl/interface.txt`) |
 | 1.11 | [windows of its own](#windows), and settings of the type `key` |
 | 1.12 | [changes to the game's HUD](#the-games-hud), and [pictures](#pictures-of-the-games) in place of the interface's |
+| 1.13 | [places and maps for travelling](#travel) (`openbl/travel.txt`) |
 
 - Name the lowest version that has all the mod uses, so that it loads in as many versions of OpenBL as it can.
 - A mod made for a later format than the program reads is not loaded: the mod menu, `mods list` and the console say it needs a newer OpenBL. A program from before 1.1 does not know the key and loads the mod without what it cannot read.

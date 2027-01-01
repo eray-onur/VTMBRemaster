@@ -1,6 +1,6 @@
 # Travel
 
-Going between Los Angeles' hubs: the cab driver's world map, the sewers' map, and the loading screen as a level loads. Code: `openbl/game/travel.hpp` (the destinations, the tips), `ui::TravelMap`, `ui::LoadingScreen`, `World::request_map_screen` and `World::map_transition`; tests: `tests/test_session.cpp` ("Travel: ..."), `tests/test_load_progress.cpp`.
+Going between Los Angeles' hubs: the cab driver's world map, the sewers' map, and the loading screen as a level loads. Code: `openbl/game/travel.hpp` (the destinations, the tips), `openbl/game/travel_maps.hpp` (the screen), `ui::LoadingScreen`, `World::request_map_screen` and `World::map_transition`; tests: `tests/test_session.cpp` ("Travel: ..."), `tests/test_travel_maps.cpp`, `tests/test_load_progress.cpp`.
 
 ## The maps
 
@@ -26,6 +26,14 @@ The cab driver's dialogue (`dlg/generic/cabbie.dlg`) runs `npc.WorldMap(G.WorldM
 The map the player is on cannot be picked (`0x10187b20`). A pick runs `worldmap_transition <landmark> <trigger> <map>` (`0x10187150`): `taxi_landmark taxi_trigger` from the cab's, `sewer_map_landmark sewer_map_trigger` from the sewers'. The server's handler (`0x100d3270`) points the map's `trigger_changelevel` of that name at the map and changes level there, at that landmark; every hub has them (`taxi_trigger` and `sewer_map_trigger` with the placeholder maps `taxi` and `sewer_map`, and both landmarks). The original lays the screen out stretched to the window (x by its width / 1024, y by its height / 768); OpenBL scales it by the height and centres it, so the map keeps its shape. Escape closes it.
 
 A level change to `taxi` or `sewer_map` itself (one of those triggers used as a door) brings the map up as the scripts do: OpenBL's, as those are not maps.
+
+<a id="mods"></a>
+
+### With mods
+
+In the original the list is closed on both sides: `vampire.dll` goes over exactly twelve names of flags (`cmp esi, 0xc`), and `client.dll` holds twelve pictures, places and whole commands. Only the server's handler of `worldmap_transition` takes any map. So no mod looked into adds a destination to it (Clan Quest Mod, The Final Nights, Antitribu, the two Preludes and the Unofficial Patch; their `client.dll`s are the original's or differ in up to 28 bytes, none of them in these tables). Mods repaint the pictures. Clan Quest Mod's East L.A. is reached by a reply of the cab driver's and a button in the sewers, with a trigger and a landmark for it in the hubs.
+
+*OpenBL's:* a mod adds places and maps with `openbl/travel.txt` ([MODS.md](../MODS.md#travel)). Where one is played, a pick also works in a map without the `taxi_trigger` or `sewer_map_trigger` (Clan Quest Mod's `el_hub_1`), and arrives at the landmark itself. Without one, such a pick does nothing, as before.
 
 ## The loading screen
 

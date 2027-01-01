@@ -39,6 +39,7 @@
 #include <span>
 #include <unordered_map>
 #include "openbl/game/mod_interface.hpp"
+#include "openbl/game/travel_maps.hpp"
 #include "openbl/game/nav.hpp"
 #include "openbl/game/nav_build.hpp"
 #include "openbl/game/npc_actions.hpp"
@@ -2025,17 +2026,21 @@ int cmd_mods(const std::vector<std::string_view>& args) {
                                           : c.entry + ": " + winner.id + "'s is used, not " + id + "'s")
                       << "\n";
         }
-        for (const auto& c : game::ModInterface(gfs).clashes()) {
-            const vfs::ModInfo& winner = mods[c.winner];
-            const std::string& id = mods[c.loser].id;
-            if (std::any_of(winner.needs.begin(), winner.needs.end(), [&](const auto& n) { return n.id == id; }) ||
-                std::find(winner.after.begin(), winner.after.end(), id) != winner.after.end()) {
-                ++meant;
-                continue;
+        const auto say_clashes = [&](const std::vector<game::ModInterface::Clash>& all, std::string_view file) {
+            for (const auto& c : all) {
+                const vfs::ModInfo& winner = mods[c.winner];
+                const std::string& id = mods[c.loser].id;
+                if (std::any_of(winner.needs.begin(), winner.needs.end(), [&](const auto& n) { return n.id == id; }) ||
+                    std::find(winner.after.begin(), winner.after.end(), id) != winner.after.end()) {
+                    ++meant;
+                    continue;
+                }
+                ++clashes;
+                std::cout << file << ": " << c.what << ": " << winner.id << "'s is used, not " << id << "'s\n";
             }
-            ++clashes;
-            std::cout << game::kModInterface << ": " << c.what << ": " << winner.id << "'s is used, not " << id << "'s\n";
-        }
+        };
+        say_clashes(game::ModInterface(gfs).clashes(), game::kModInterface);
+        say_clashes(game::TravelMaps(gfs).clashes(), game::kModTravel);
         std::cout << gfs.patched_files().size() + gfs.patched_maps().size() << " files patched, " << problems.size()
                   << " problems in patches\n";
         std::cout << clashes << " conflicts";

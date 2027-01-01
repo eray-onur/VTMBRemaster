@@ -132,6 +132,7 @@ add_executable(openbl_tests
     test_mod_settings.cpp
     test_mod_events.cpp
     test_mod_interface.cpp
+    test_travel_maps.cpp
     test_mods.cpp
     test_image_decode.cpp
     test_image_io.cpp

@@ -667,31 +667,15 @@ PyObject* entity_StartBarter(PyObject* self, PyObject* args) {
 }
 
 // npc.WorldMap(G.WorldMap_State), pc.SewerMap(...): the travel maps
-// (vampire.dll, 0x10199520): the destinations open are G's
-// Santamonica_Open, Museum_Open, ... Ninesintro_Open (a bit each, in that
-// order: 0x1058f668), sent to the client ("showmapscreen %d"). The state
-// argument is accepted and not used (the shipped scripts never set it).
+// (vampire.dll, 0x10199520). What they offer is G's Santamonica_Open,
+// Museum_Open, ... (game::TravelScreen asks flag_set). The state argument is
+// accepted and not used (the shipped scripts never set it).
 PyObject* travel_map(PyObject* args, bool sewer) {
     int state = 0;
     if (!PyArg_ParseTuple(args, cs(sewer ? "|i:SewerMap" : "|i:WorldMap"), &state)) {
         return nullptr;
     }
-    static const char* const kOpen[] = {"Santamonica_Open", "Museum_Open", "Hollywood_Open", "Mansion_Open",
-                                         "Griffith_Open",    "Giovanni_Open", "Downtown_Open", "Dane_Open",
-                                         "Chinatown_Open",   "Society_Open", "Kingsway_Open", "Ninesintro_Open"};
-    std::uint32_t open = 0;
-    PyObject* g = PyDict_GetItemString(PyModule_GetDict(PyImport_AddModule(cs("__main__"))), cs("G"));
-    for (std::uint32_t i = 0; g && i < std::size(kOpen); ++i) {
-        if (PyObject* v = PyObject_GetAttrString(g, cs(kOpen[i]))) {
-            if (PyInt_Check(v) && PyInt_AsLong(v) != 0) {
-                open |= 1u << i;
-            }
-            Py_DECREF(v);
-        } else {
-            PyErr_Clear();
-        }
-    }
-    g_host->world->request_map_screen({sewer, open});
+    g_host->world->request_map_screen({sewer});
     return none();
 }
 
@@ -2581,6 +2565,19 @@ std::optional<PythonHost::SyntaxMistake> PythonHost::syntax(std::string_view sou
     Py_XDECREF(trace);
     PyErr_Clear();
     return out;
+}
+
+bool PythonHost::flag_set(std::string_view name) {
+    bool set = false;
+    if (PyObject* g = PyDict_GetItemString(impl_->main_dict, cs("G"))) {
+        if (PyObject* v = PyObject_GetAttrString(g, cs(std::string(name).c_str()))) {
+            set = PyInt_Check(v) && PyInt_AsLong(v) != 0;
+            Py_DECREF(v);
+        } else {
+            PyErr_Clear();
+        }
+    }
+    return set;
 }
 
 std::optional<std::string> PythonHost::eval(std::string_view expression) {

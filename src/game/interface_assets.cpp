@@ -147,6 +147,12 @@ const InterfaceAssets::Picture* InterfaceAssets::picture(std::size_t mod, std::s
         if (!data || data->size() < 24 || std::memcmp(data->data(), "\x89PNG\r\n\x1a\n", 8) != 0) {
             return nullptr;
         }
+        // Kinds the game does not read (formats::decode_png): 16 bits a
+        // channel, colours from a list, grey with alpha, interlaced.
+        const auto byte = [&](std::size_t at) { return data->size() > at ? std::to_integer<int>((*data)[at]) : -1; };
+        if (byte(24) != 8 || byte(25) == 3 || byte(25) == 4 || byte(28) != 0) {
+            return nullptr;
+        }
         const auto number = [&](std::size_t at) {
             float v = 0;
             for (std::size_t i = 0; i < 4; ++i) {

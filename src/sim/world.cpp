@@ -2446,6 +2446,16 @@ bool World::map_transition(std::string_view landmark, std::string_view trigger, 
     return false;
 }
 
+void World::travel_to(std::string_view landmark, std::string_view trigger, std::string_view map, bool at_landmark) {
+    if (!map_transition(landmark, trigger, map)) {
+        request_level_change(map, landmark);
+        at_landmark = true;
+    }
+    if (level_change_ && at_landmark && iequals(level_change_->map, map)) {
+        level_change_->at_landmark = true;
+    }
+}
+
 void World::request_level_change(std::string_view map, std::string_view landmark_name) {
     if (level_change_ || map.empty()) {
         return;
@@ -2506,7 +2516,7 @@ Player& World::arrive(const LevelChange& change, Character character) {
             break;
         }
     }
-    if (mark_entity && (mark_entity->spawnflags() & 1) != 0) {
+    if (mark_entity && (change.at_landmark || (mark_entity->spawnflags() & 1) != 0)) {
         player.teleport(*this, mark_entity->origin());
         player.turn_view(mark_entity->yaw());
     } else if (mark_entity && (mark_entity->spawnflags() & 2) != 0) {
@@ -2536,7 +2546,7 @@ Player& World::arrive(const LevelChange& change, Character character) {
             mark_entity->fire_output(*this, "OnHeightenedAlert", mark_entity->id());
         }
     }
-    if (change.at_start) {
+    if (change.at_start || (change.at_landmark && !mark_entity)) {
         // The player start, where a visited map's player may not be; the one
         // shipped map without one (la_malkavian_3): its first landmark.
         const Entity* start = nullptr;

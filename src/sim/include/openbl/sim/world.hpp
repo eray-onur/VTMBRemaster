@@ -171,6 +171,10 @@ struct LevelChange {
     double cop_alert_left = -1;
     // Arrives at the map's player start, not a landmark (Session::travel).
     bool at_start = false;
+    // Arrives at the landmark itself, facing as it does, whatever its flags
+    // say; without one of that name at the map's player start (the places
+    // mods add to the travel maps, docs/MODS.md#travel).
+    bool at_landmark = false;
 };
 
 // How damage came to an NPC (World::hurt_npc), for the damage code that asks
@@ -388,12 +392,10 @@ public:
     void request_barter(BarterRequest b) { barter_request_ = b; }
     std::optional<BarterRequest> take_barter_request() { return std::exchange(barter_request_, std::nullopt); }
     // The travel map a script brought up (npc.WorldMap(G.WorldMap_State),
-    // the cab driver's; pc.SewerMap(...), the sewers'): which, and the
-    // destinations open, a bit each (game::travel_destinations' order; the
-    // G.*_Open flags). docs/scripting/travel.md.
+    // the cab driver's; pc.SewerMap(...), the sewers'): which. What it offers
+    // is game::TravelScreen's (the G.*_Open flags). docs/scripting/travel.md.
     struct MapScreenRequest {
         bool sewer = false;
-        std::uint32_t open = 0;
     };
     void request_map_screen(MapScreenRequest r) { map_screen_request_ = r; }
     std::optional<MapScreenRequest> take_map_screen_request() { return std::exchange(map_screen_request_, std::nullopt); }
@@ -449,6 +451,10 @@ public:
     // <landmark> <trigger> <map>"): the trigger_changelevel named `trigger`
     // takes the player to `map` at `landmark`. False without that trigger.
     bool map_transition(std::string_view landmark, std::string_view trigger, std::string_view map);
+    // The same where a mod has changed the travel maps (OpenBL's): out of a
+    // map without that trigger too. `at_landmark`, or without the trigger: at
+    // the landmark itself, or the map's start if it has none of that name.
+    void travel_to(std::string_view landmark, std::string_view trigger, std::string_view map, bool at_landmark);
     // The cutscene camera (openbl/sim/camera_track.hpp; docs/scripting/camera_tracks.md):
     // the camera_tracks the player's camera is on, one for where it is and
     // one for what it looks at, and how much of the view they have.

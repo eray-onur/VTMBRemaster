@@ -16,7 +16,6 @@ add_library(openbl_ui
     hud_text.cpp
     info_window.cpp
     mod_elements.cpp
-    travel_map.cpp
     loading_screen.cpp
     terminal_screen.cpp)
 add_library(openbl::ui ALIAS openbl_ui)

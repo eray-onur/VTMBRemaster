@@ -161,7 +161,7 @@ A full language for interfaces, such as Skyrim's Flash files, is left out: mods 
 
 ### Later
 
-- **M6. Quest files of a mod's own,** with a page in the log, and destinations for the cab (M). Quests can be added now, but only to the four regions the original has.
+- **M6. Quest files of a mod's own,** with a page in the log (M). Quests can be added now, but only to the four regions the original has. Its other half, destinations for the cab and the sewers, is built, with maps of other cities ([MODS.md](MODS.md#travel)).
 - **M7. PNG textures and glTF models** without converting them first (L). *To look into first:* skeletons and faces.
 - **M8. New maps** (L): on the [roadmap](ROADMAP.md) as part of the mod editor.
 - Small ones: optional parts chosen at install, translations as add-ons, `.7z` archives.
@@ -174,7 +174,7 @@ A full language for interfaces, such as Skyrim's Flash files, is left out: mods 
 4. **M9:** elements that show, then windows, then changes to the game's own parts.
 5. **M5.**
 
-M1 made the mod format 1.6, for the key `made_for`; M3 and M4 made it 1.7, M2 made it 1.8 and, with the functions that decide, 1.9, the first step of M9 1.10, its second 1.11 and its third 1.12. Older OpenBL mods go on as they are.
+M1 made the mod format 1.6, for the key `made_for`; M3 and M4 made it 1.7, M2 made it 1.8 and, with the functions that decide, 1.9, the first step of M9 1.10, its second 1.11 and its third 1.12. The travel maps made it 1.13. Older OpenBL mods go on as they are.
 
 ## Not checked
 

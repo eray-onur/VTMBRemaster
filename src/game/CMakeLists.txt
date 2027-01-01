@@ -91,6 +91,7 @@ add_library(openbl_game
     terminal.cpp
     terminal_display.cpp
     travel.cpp
+    travel_maps.cpp
     tzimisce.cpp
     tzimisce_headclaw.cpp
     rats.cpp

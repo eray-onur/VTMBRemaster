@@ -139,6 +139,7 @@
 #include "openbl/game/sound_player.hpp"
 #include "openbl/game/terminal.hpp"
 #include "openbl/game/travel.hpp"
+#include "openbl/game/travel_maps.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/loose_things.hpp"
 #include "openbl/sim/feeding.hpp"
@@ -158,7 +159,6 @@
 #include "openbl/ui/hud_text.hpp"
 #include "openbl/ui/info_window.hpp"
 #include "openbl/ui/mod_elements.hpp"
-#include "openbl/ui/travel_map.hpp"
 #include "openbl/ui/main_menu.hpp"
 #include "openbl/ui/load_dialog.hpp"
 #include "openbl/ui/mods_dialog.hpp"
@@ -18229,7 +18229,7 @@ int run(const Options& given, Display& kept, Run& state) {
         bool key_paused = false;  // The console's `pause` (the Pause key): on until it is run again.
         // Travel (docs/scripting/travel.md): the cab's and the sewers' maps,
         // and the loading screen shown as a level loads.
-        std::unique_ptr<ui::TravelMap> travel_map;
+        std::unique_ptr<game::TravelScreen> travel_map;
         std::unique_ptr<ui::InfoWindow> info_window; // game_text's DisplayWindow, a computer's note.
         std::unique_ptr<game::InterfaceAssets> interface_assets; // For the mods' own elements (docs/MODS.md#interface).
         std::string terminal_note;                   // The note it shows (game::Terminal::note).
@@ -18423,6 +18423,7 @@ int run(const Options& given, Display& kept, Run& state) {
             mod_settings = vfs::ModSettings(*gfs, &problems);
             mod_settings.read(mod_settings_path);
             const sim::GroupRules group_rules(*gfs, &problems); // Each session makes its own: for what is wrong in them.
+            const game::TravelMaps travel(*gfs, &problems);     // (The screen its own too.)
             for (const auto& p : problems) {
                 std::cout << "mod " << gfs->mods()[p.mod].id << ": " << p.path << " line " << p.line << ": " << p.message << "\n";
             }
@@ -19077,7 +19078,7 @@ int run(const Options& given, Display& kept, Run& state) {
             hud->set_discipline_art(sim::DisciplineArt::load(*gfs));
             death_sign = std::make_unique<ui::Sign>(*ui_renderer);
             sign_window = std::make_unique<ui::Sign>(*ui_renderer);
-            travel_map = std::make_unique<ui::TravelMap>(*ui_renderer);
+            travel_map = std::make_unique<game::TravelScreen>(game::TravelMaps(*gfs));
             info_window = std::make_unique<ui::InfoWindow>(*ui_renderer);
             interface_assets = std::make_unique<game::InterfaceAssets>(*gfs);
             hud_text = std::make_unique<ui::HudText>(*ui_renderer);
@@ -21355,7 +21356,8 @@ int run(const Options& given, Display& kept, Run& state) {
             }
             if (inventory && session && !menu_open) {
                 if (const auto request = session->world().take_map_screen_request(); request && travel_map) {
-                    travel_map->open(request->sewer, request->open, session->map());
+                    travel_map->open(
+                        request->sewer, [&](std::string_view name) { return session->scripts().flag_set(name); }, session->map());
                 }
                 if (travel_map && travel_map->is_open() && !menu_open) {
                     const auto [ww, wh] = window.size();
@@ -21371,11 +21373,18 @@ int run(const Options& given, Display& kept, Run& state) {
                         ++creation_click;
                     }
                     travel_map->point(px, py);
+                    // Another of the maps, where mods have added some: the
+                    // arrow keys and the wheel, besides the arrows drawn.
+                    const int wheel = static_cast<int>(std::lround(input.wheel()));
+                    travel_map->turn((input.pressed("RIGHTARROW") ? 1 : 0) - (input.pressed("LEFTARROW") ? 1 : 0) - wheel);
                     if (pressed) {
-                        if (const auto picked = travel_map->click(px, py)) {
-                            const game::TravelTransition t = game::travel_transition(travel_map->sewer(), *picked);
-                            std::cout << "travel to " << t.map << "\n";
-                            session->world().map_transition(t.landmark, t.trigger, t.map);
+                        if (const auto t = travel_map->click()) {
+                            std::cout << "travel to " << t->map << "\n";
+                            if (t->any_way) {
+                                session->world().travel_to(t->landmark, t->trigger, t->map, t->at_landmark);
+                            } else {
+                                session->world().map_transition(t->landmark, t->trigger, t->map);
+                            }
                             travel_map->close();
                         }
                     }
@@ -23223,8 +23232,8 @@ int run(const Options& given, Display& kept, Run& state) {
                 if (death_sign) {
                     death_sign->draw(wall_clock);
                 }
-                if (travel_map) {
-                    travel_map->draw();
+                if (travel_map && travel_map->is_open()) {
+                    ui::draw_mod_elements(*ui_renderer, travel_map->frame(*interface_assets, ui_renderer->width(), ui_renderer->height()));
                 }
                 if (terminal && terminal_screen && !terminal_font) {
                     // Without the game's font for its monitor, over the view.

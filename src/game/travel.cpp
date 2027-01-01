@@ -8,18 +8,18 @@ namespace openbl::game {
 
 std::array<TravelDestination, 12> travel_destinations(bool sewer) {
     std::array<TravelDestination, 12> d{{
-        {"santamonica", "santamonica", "sm_hub_1", "Santamonica_Open", 256, 256, 171, 171, 264, 526},
-        {"museum", "museum", "la_museum_1", "Museum_Open", 128, 128, 117, 80, 509, 512},
-        {"hollywood", "hollywood", "hw_hub_1", "Hollywood_Open", 256, 256, 171, 171, 481, 314},
-        {"groutmansion", "grout", "la_malkavian_1", "Mansion_Open", 256, 128, 189, 84, 819, 122},
-        {"griffith", "griffith", "sp_observatory_1", "Griffith_Open", 256, 128, 156, 81, 595, 226},
-        {"giovanni", "giovanni", "sp_giovanni_1", "Giovanni_Open", 256, 128, 234, 128, 330, 93},
-        {"downtown", "downtown", "la_hub_1", "Downtown_Open", 256, 256, 171, 171, 690, 402},
-        {"dane", "dane", "la_dane_1", "Dane_Open", 256, 128, 179, 81, 77, 682},
-        {"chinatown", "chinatown", "ch_hub_1", "Chinatown_Open", 256, 256, 171, 171, 804, 226},
-        {"society", "society", "sp_soc_1", "Society_Open", 256, 128, 203, 79, 2, 433},
-        {"609", "609", "hw_609_1", "Kingsway_Open", 256, 128, 165, 85, 386, 226},
-        {"downtown", "downtown", "sp_ninesintro", "Ninesintro_Open", 256, 256, 171, 171, 690, 402},
+        {"santamonica", "santamonica", "santamonica", "sm_hub_1", "Santamonica_Open", 256, 256, 171, 171, 264, 526},
+        {"museum", "museum", "museum", "la_museum_1", "Museum_Open", 128, 128, 117, 80, 509, 512},
+        {"hollywood", "hollywood", "hollywood", "hw_hub_1", "Hollywood_Open", 256, 256, 171, 171, 481, 314},
+        {"mansion", "groutmansion", "grout", "la_malkavian_1", "Mansion_Open", 256, 128, 189, 84, 819, 122},
+        {"griffith", "griffith", "griffith", "sp_observatory_1", "Griffith_Open", 256, 128, 156, 81, 595, 226},
+        {"giovanni", "giovanni", "giovanni", "sp_giovanni_1", "Giovanni_Open", 256, 128, 234, 128, 330, 93},
+        {"downtown", "downtown", "downtown", "la_hub_1", "Downtown_Open", 256, 256, 171, 171, 690, 402},
+        {"dane", "dane", "dane", "la_dane_1", "Dane_Open", 256, 128, 179, 81, 77, 682},
+        {"chinatown", "chinatown", "chinatown", "ch_hub_1", "Chinatown_Open", 256, 256, 171, 171, 804, 226},
+        {"society", "society", "society", "sp_soc_1", "Society_Open", 256, 128, 203, 79, 2, 433},
+        {"609", "609", "609", "hw_609_1", "Kingsway_Open", 256, 128, 165, 85, 386, 226},
+        {"ninesintro", "downtown", "downtown", "sp_ninesintro", "Ninesintro_Open", 256, 256, 171, 171, 690, 402},
     }};
     if (sewer) {
         d[10].w = 169;
@@ -27,12 +27,6 @@ std::array<TravelDestination, 12> travel_destinations(bool sewer) {
         d[10].y = 222;
     }
     return d;
-}
-
-TravelTransition travel_transition(bool sewer, std::size_t index) {
-    const auto d = travel_destinations(sewer);
-    return {sewer ? "sewer_map_landmark" : "taxi_landmark", sewer ? "sewer_map_trigger" : "taxi_trigger",
-            std::string(d.at(index).map)};
 }
 
 std::vector<LoadingTip> parse_loading_tips(const formats::KvDocument& doc) {

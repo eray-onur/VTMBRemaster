@@ -96,6 +96,9 @@ public:
     std::optional<std::string> eval(std::string_view expression);
     // Evaluates an expression for its truth (Python's), or nullopt if it raised.
     std::optional<bool> test(std::string_view expression);
+    // Whether G's variable of that name is set as the travel maps mean it (a
+    // whole number other than 0; vampire.dll 0x10199520).
+    bool flag_set(std::string_view name);
     // G's variables as Python literals, by name, for OpenBL's saves: those
     // whose repr() evaluates back to an equal value (numbers, strings, and
     // lists, tuples and dictionaries of them); "morgue" is the morgue's.

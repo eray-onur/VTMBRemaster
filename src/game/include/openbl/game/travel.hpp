@@ -21,6 +21,7 @@ namespace openbl::game {
 // under interface/SewerMap), the map it goes to, and where it is drawn in a
 // 1024x768 screen: its texture's size and the part of it shown.
 struct TravelDestination {
+    std::string_view id; // For mods that change it (docs/MODS.md#travel).
     std::string_view world_picture, sewer_picture;
     std::string_view map;
     std::string_view open_flag; // The G variable that offers it (vampire.dll, 0x1058f668).
@@ -30,12 +31,13 @@ struct TravelDestination {
 // The twelve (the sewers' differ in the 609's place: 0x102d24b0 against the
 // cab's 0x102d25d0).
 std::array<TravelDestination, 12> travel_destinations(bool sewer);
-// What picking destination `index` runs (client.dll's worldmap_transition
-// arguments): the landmark and trigger of the map left, and the map.
+// What picking a place runs (client.dll's worldmap_transition arguments): the
+// landmark and trigger of the map left, and the map.
 struct TravelTransition {
     std::string landmark, trigger, map;
+    bool at_landmark = false; // At the landmark itself, whatever its flags: a mod's place.
+    bool any_way = false;     // Without that trigger too (World::travel_to): a mod has changed the travel maps.
 };
-TravelTransition travel_transition(bool sewer, std::size_t index);
 
 // vdata/system/loadingtips.txt: the loading screen's tips.
 struct LoadingTip {

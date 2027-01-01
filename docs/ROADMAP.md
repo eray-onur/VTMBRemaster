@@ -493,6 +493,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [ ] Mod editor: a map's walls and floors shown and changed, and the map compiled again with the lighting of what was not touched kept
 - [ ] Mod editor: light baked for what changed
 - [ ] Mod editor: visibility, terrain sculpted, and new maps from nothing
+- [x] Mods add places to the cab's and the sewers' travel map, and maps of other cities beside it, the game's own always the first unless a chronicle replaces it (2027-01-01, the owner's wish; OpenBL's: the original's twelve places are fixed in its dlls; [MODS.md](MODS.md#travel))
 - [x] Example mod that adds a new clan without overriding an existing one ([MODS.md](MODS.md#a-new-clan), [examples/example_clan](examples/example_clan))
 
 ## Phase 5: multiplayer *(not started)*
