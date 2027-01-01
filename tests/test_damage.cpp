@@ -519,17 +519,19 @@ TEST_CASE("Damage: melee blows, as the original rolls them") {
     CHECK(attacker_reaction(h, -1) == AttackerReaction::Blocked);
     CHECK(attacker_reaction(h, 0) == AttackerReaction::Hit);
 
-    // Damage: the margin as hits, less the soak rolled (counted twice).
-    CHECK(melee_damage(thug, {10, 1, 1}, weapon.damage) == 7.0f);
+    // Damage: the margin as hits, less the soak rolled (counted twice),
+    // times the weapon's number, the fists' 2.
+    CHECK(weapon_number(&me, weapon) == 2);
+    CHECK(melee_damage(thug, {10, 1, 1}, weapon.damage) == 14.0f);
     CHECK(melee_damage(thug, {2, 3, 1}, weapon.damage) == 0.0f); // One hit, soaked.
-    CHECK(melee_damage(thug, {2, 3, 0}, weapon.damage) == 1.0f);
+    CHECK(melee_damage(thug, {2, 3, 0}, weapon.damage) == 2.0f);
     thug.damage_filter[0] = 0.5f;
-    CHECK(melee_damage(thug, {10, 1, 1}, weapon.damage) == 3.5f);
+    CHECK(melee_damage(thug, {10, 1, 1}, weapon.damage) == 7.0f);
     thug.damage_filter[0] = 1.0f;
-    CHECK(melee_damage(thug, {10, 1, 1}, {DamageKind::Aggravated, 0, damage_bits::Burn}) == 8.0f);
+    CHECK(melee_damage(thug, {10, 1, 1}, {DamageKind::Aggravated, 2, damage_bits::Burn}) == 16.0f);
 
     // Rolled: two defence dice (Dodge 0 + Wits 2) and one soak die (Stamina
-    // 1) at 7. Nearly every blow lands, for about 8.3 of the thug's 20.
+    // 1) at 7. Nearly every blow lands, for about 16.7 of the thug's 20.
     std::mt19937 rng(7);
     int landed = 0;
     double total = 0;
@@ -542,7 +544,7 @@ TEST_CASE("Damage: melee blows, as the original rolls them") {
         total += melee_damage(thug, roll, weapon.damage);
     }
     CHECK(landed > 3900);
-    CHECK(total / 4000 == doctest::Approx(8.34).epsilon(0.04));
+    CHECK(total / 4000 == doctest::Approx(16.68).epsilon(0.04));
 
     // In the tutorial: NPCs' sheets from their stattemplate.
     const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
@@ -948,12 +950,50 @@ TEST_CASE("Damage: a Dmg naming a stat adds the attacker's value of it to a blow
     me.set("Strength", 3);
     CHECK(blow_dice(&me, w) == 4);
     CHECK(blow_dice(nullptr, w) == 1);
+    CHECK(weapon_number(&me, w) == 7); // 1 and the Strength, and the Strength again.
     // The fists name none: their 2 whatever the Strength.
     const auto fists = rules.item_defs.find("item_w_fists");
     REQUIRE(fists != rules.item_defs.end());
     const MeleeWeapon f = MeleeWeapon::from_activation(fists->second.activations[0]);
     CHECK(f.dice_stat.empty());
     CHECK(blow_dice(&me, f) == 2);
+    CHECK(weapon_number(&me, f) == 2);
+    // At a thing: the number times itself, at least Potence's level times
+    // it, a club's twice that at what CBreakableProp is under.
+    CHECK(blow_points(&me, f, true) == 4.0f);
+    const auto of = [&](const char* item) { return MeleeWeapon::from_activation(rules.item_defs.at(item).activations[0]); };
+    CHECK(blow_points(&me, of("item_w_bush_hook"), true) == 16.0f);
+    CHECK(blow_points(&me, of("item_w_baseball_bat"), true) == 8.0f);
+    CHECK(blow_points(&me, of("item_w_baseball_bat"), false) == 4.0f);
+    set_scripted_discipline(me, "potence", 5);
+    CHECK(blow_points(&me, f, true) == 10.0f);
+}
+
+TEST_CASE("Damage: a blow does what goes through times its weapon's number, through a staggering block too") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    Character them = Character::from_template(rules, "NPCGeneric", 1);
+    them.damage_filter = {1, 1, 1, 1};
+    them.set("Automatic_Soak_Successes", 0);
+    const auto of = [&](const char* item) { return MeleeWeapon::from_activation(rules.item_defs.at(item).activations[0]); };
+    const MeleeRoll roll{10, 2, 1}; // 7 through the defence and the soak, 6 past the soak again.
+    CHECK(melee_damage(them, roll, of("item_w_fists").damage) == 12.0f);
+    CHECK(melee_damage(them, roll, of("item_w_katana").damage) == 18.0f);
+    CHECK(melee_damage(them, roll, of("item_w_bush_hook").damage) == 24.0f);
+    CHECK(melee_damage(them, roll, of("item_w_sheriff_sword").damage) == 7.0f); // 1, and aggravated.
+    // Avoided: a margin over 0 still hurts, one of 0 or less does not.
+    const DiceDamage hook = of("item_w_bush_hook").damage;
+    REQUIRE(avoids(defender_reaction(rules.health, 4)));
+    CHECK(avoided_damage(them, {6, 2, 0}, hook) == 16.0f);
+    CHECK(avoided_damage(them, {2, 2, 0}, hook) == 0.0f);
+    CHECK(avoided_damage(them, {2, 5, 0}, hook) == 0.0f);
+    CHECK(avoided_damage(them, {2, 2, 0, 3}, hook) == 12.0f); // Potence's 3, through the block.
+    CHECK(avoided_damage(them, {2, 5, 0, 3}, hook) == 0.0f);  // Dodged, it misses.
 }
 
 TEST_CASE("Damage integration: HurtNow, a second's worth at once from an enabled trigger_hurt, one strike from a disabled one") {
@@ -1099,16 +1139,16 @@ TEST_CASE("Damage: Potence's points come through a guard and a soak, once") {
     CHECK(openbl::sim::melee_damage(them, roll, fist) == 0.0f);
     CHECK(openbl::sim::blocked_damage(them, roll, fist) == 0.0f);
     roll.sure = 3;
-    CHECK(openbl::sim::melee_damage(them, roll, fist) == 3.0f);
-    CHECK(openbl::sim::blocked_damage(them, roll, fist) == 3.0f);
+    CHECK(openbl::sim::melee_damage(them, roll, fist) == 6.0f); // The least that goes through, times the 2.
+    CHECK(openbl::sim::blocked_damage(them, roll, fist) == 6.0f);
     roll.soak = 0; // 8 past the defence: its Strength is among them already.
-    CHECK(openbl::sim::melee_damage(them, roll, fist) == 8.0f);
+    CHECK(openbl::sim::melee_damage(them, roll, fist) == 16.0f);
     them.damage_filter = {0.5f, 0.5f, 0.5f, 0.5f}; // What it is made of still counts.
     roll.soak = 5;
-    CHECK(openbl::sim::melee_damage(them, roll, fist) == 2.0f);
+    CHECK(openbl::sim::melee_damage(them, roll, fist) == 3.0f);
     them.damage_filter = {0.95f, 0.95f, 0.95f, 0.95f};
     roll.sure = 1;
-    CHECK(openbl::sim::blocked_damage(them, roll, fist) == 1.0f);
+    CHECK(openbl::sim::blocked_damage(them, roll, fist) == 2.0f);
     them.damage_filter = {0.05f, 0.05f, 0.05f, 0.05f};
     CHECK(openbl::sim::blocked_damage(them, roll, fist) == 0.0f);
     CHECK(openbl::sim::blocks(DefenderReaction::Block));

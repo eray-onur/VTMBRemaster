@@ -315,6 +315,19 @@ int blow_dice(const Character* attacker, const MeleeWeapon& weapon) {
     return weapon.damage.dice + stat;
 }
 
+int weapon_number(const Character* attacker, const MeleeWeapon& weapon) {
+    // Twice the stat: in the number since SetSrc, and the "DamageModifier"
+    // added to it (0x10257d0c, the same stat asked again).
+    return 2 * blow_dice(attacker, weapon) - weapon.damage.dice;
+}
+
+float blow_points(const Character* attacker, const MeleeWeapon& weapon, bool breakable) {
+    // No roll and no soak: the number itself goes through (GetDmg).
+    const int through = std::max(blow_dice(attacker, weapon), attacker ? potence_points(*attacker) : 0);
+    const int points = through * weapon_number(attacker, weapon);
+    return static_cast<float>(breakable && (weapon.damage.bits & damage_bits::Club) ? 2 * points : points);
+}
+
 float throw_chance(float weapon_chance, const Character& attacker, const Character& victim) {
     const int over = attacker.current("Strength") - victim.current("Stamina");
     return std::clamp((weapon_chance > 0.0f ? weapon_chance : kThrowChance) + kThrowPerPoint * static_cast<float>(over),
@@ -337,6 +350,7 @@ MeleeRoll roll_melee(const Character& attacker, const Character& defender, const
     MeleeRoll r;
     r.attack = melee_attack_value(attacker, weapon);
     r.sure = potence_points(attacker);
+    r.stat = weapon_number(&attacker, weapon) - weapon.damage.dice;
     const int defense = defender.trait("Defensive_Maneuvers").value_or(0) + guard;
     r.defense = roll_dice(defense, defense_difficulty(defender), rng).net();
     const int soak = defender.trait(soak_feat(weapon.damage.kind, weapon.damage.bits, defender.kindred)).value_or(0);
@@ -434,21 +448,33 @@ float melee_damage(const Character& defender, const MeleeRoll& roll, const DiceD
         soak += static_cast<float>(roll.soak);
     }
     soak = std::min(soak, hits);
-    // (Potence's Strength is in the attack already, so its points are
-    // counted once: past the soak, not on top.)
-    float points = hits - soak;
+    float through = hits - soak;
     if (special > 0) {
-        points = static_cast<float>(static_cast<int>(points) * special / 100); // (0x1022fcf9: whole points.)
+        through = static_cast<float>(static_cast<int>(through) * special / 100); // (0x1022fcf9: whole points.)
     }
-    return std::max(points * damage_filter(defender, damage.kind, damage.bits),
+    // (Potence's Strength is in the attack already: its level is the least
+    // that goes through, not on top, 0x10257da7.)
+    through = std::max(through, static_cast<float>(roll.sure) * scale);
+    // "Final damage: DamageInflicted * (BaseDamage + DamageModifier) *
+    // Multiplier" (0x10257e9f), put in the plain damage, which is what is
+    // taken: the multi-damage has no CVDmg_t (0x101c28ab, 0x10330687).
+    return std::max(through * static_cast<float>(damage.dice + roll.stat) * damage_filter(defender, damage.kind, damage.bits),
                     blocked_damage(defender, roll, damage, special) * scale);
+}
+
+float avoided_damage(const Character& defender, const MeleeRoll& roll, const DiceDamage& damage, int special) {
+    if (roll.margin() > 0) {
+        return melee_damage(defender, roll, damage, 1.0f, special);
+    }
+    return blocks(defender_reaction(defender.rules().health, roll.margin())) ? blocked_damage(defender, roll, damage, special)
+                                                                            : 0.0f;
 }
 
 float blocked_damage(const Character& defender, const MeleeRoll& roll, const DiceDamage& damage, int special) {
     const int points = special > 0 ? roll.sure * special / 100 : roll.sure;
-    // (To the nearest point: what is taken is cut to whole ones, and a filter
-    // of 0.95 would make nothing of the first level's.)
-    return std::round(static_cast<float>(points) * damage_filter(defender, damage.kind, damage.bits));
+    // (Times the weapon's number, as all that goes through is. To the nearest
+    // point: what is taken is cut to whole ones.)
+    return std::round(static_cast<float>(points * (damage.dice + roll.stat)) * damage_filter(defender, damage.kind, damage.bits));
 }
 
 RangedHit ranged_damage(const Character& attacker, const Character& victim, const MeleeWeapon& gun, float multiplier,

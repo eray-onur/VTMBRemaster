@@ -153,6 +153,11 @@ class World;
 // +0x204, bit 13): the props a map means to be shot, as ch_fulab_1's gas
 // tanks or the Society's laser emitters. kNoEntity otherwise.
 bool shootable_prop(const Entity& e);
+
+// Whether a class is one of those under CBreakableProp (the prop classes
+// above) or CBreakable (func_breakable), which take twice a club's blow
+// (0x1018f475, 0x1010e100; sim::blow_points).
+bool breakable_class(std::string_view classname);
 EntityId gun_target(const World& world, EntityId shooter, const std::array<float, 3>& eye,
                     const std::array<float, 3>& dir);
 

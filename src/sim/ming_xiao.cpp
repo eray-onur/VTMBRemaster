@@ -242,11 +242,10 @@ MingXiaoHurt ming_xiao_take_damage(World& world, Npc& npc, float points, const H
     }
     const MingXiaoRules rules = world.rules() ? world.rules()->ming_xiao : MingXiaoRules{};
     const int tentacle = ming_xiao_struck_tentacle(rules, *state, from.melee, world.sound_rng());
-    // The number her code goes by: dice damage's points (GetDmg), else the
-    // plain damage, a melee weapon's times MeleeDamageScalar (the dice's
-    // product is put in the float, never read again).
-    const float plain = from.melee ? points * rules.melee_damage_scalar : points;
-    const float damage = from.dice ? static_cast<float>(static_cast<int>(points)) : plain;
+    // The number her code goes by: the plain damage, which every blow, shot
+    // and blast comes as (ApplyMultiDamage's, with no CVDmg_t), a melee
+    // weapon's times MeleeDamageScalar.
+    const float damage = from.melee ? points * rules.melee_damage_scalar : points;
     // Where it struck: the damage position, else her middle.
     formats::Vec3 at = npc.position();
     if (from.at) {
@@ -257,7 +256,7 @@ MingXiaoHurt ming_xiao_take_damage(World& world, Npc& npc, float points, const H
             at[k] += (hull.mins[k] + hull.maxs[k]) * 0.5f;
         }
     }
-    MingXiaoHurt hurt{plain, std::nullopt};
+    MingXiaoHurt hurt{damage, std::nullopt};
     if (tentacle >= 0 && state->connected_tentacle(tentacle)) {
         float& hp = state->hit_points[static_cast<std::size_t>(tentacle)];
         hp -= damage;
@@ -278,13 +277,6 @@ MingXiaoHurt ming_xiao_take_damage(World& world, Npc& npc, float points, const H
         state->events.push_back({MingXiaoState::Event::Kind::HeadStruck, -2, at, false});
     } else {
         hurt.health = ming_xiao_body_damage(rules, damage);
-    }
-    // The base applies dice damage again from the sheet (CVDmg_t::Apply,
-    // 0x101fb200, at 0x10330687), whatever her code made of the number:
-    // a weapon's blow takes its whole points from her health wherever it
-    // lands (docs/ORIGINAL_ISSUES.md).
-    if (from.dice) {
-        hurt.health = points;
     }
     return hurt;
 }

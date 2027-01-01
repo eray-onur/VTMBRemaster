@@ -1991,7 +1991,7 @@ public:
                 if (const Entity* npc = world.entity(i); npc && werewolf_class(npc->classname())) {
                     continue;
                 }
-                world.hurt_npc(i, points, damage_bits::Blast, id(), {false, false, std::nullopt, at});
+                world.hurt_npc(i, points, damage_bits::Blast, id(), {false, std::nullopt, at});
             } else {
                 world.damage(i, {points, damage_bits::Blast, at, id()});
             }

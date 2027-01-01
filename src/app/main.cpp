@@ -8155,8 +8155,8 @@ private:
     // A blow or a shot at something that is not a character (a physics
     // prop): the weapon's dice as the points, with its damage bits, from the
     // player's middle (docs/scripting/physics.md#damage). False if it takes none.
-    // `shot_points`: a gun's damage (sim::ranged_damage); a blow's is its
-    // dice and the player's stat its Dmg names (sim::blow_dice).
+    // `shot_points`: a gun's damage (sim::ranged_damage); a blow's is
+    // sim::blow_points.
     // `line`: what it came along (sim::Entity::Damage::line), the start to
     // where it struck: breakable glass breaks there.
     bool strike_prop(const sim::Player& player, sim::EntityId id, const sim::MeleeWeapon& weapon,
@@ -8164,13 +8164,17 @@ private:
         const formats::Vec3 f = player.feet(), lo = player.mins(), hi = player.maxs();
         const formats::Vec3 middle{f[0] + (lo[0] + hi[0]) * 0.5f, f[1] + (lo[1] + hi[1]) * 0.5f,
                                    f[2] + (lo[2] + hi[2]) * 0.5f};
+        const sim::Entity* thing = simulation_->entity(id);
         const float points =
-            shot_points.value_or(static_cast<float>(sim::blow_dice(player.character(), weapon)));
+            shot_points ? *shot_points
+                        : sim::blow_points(player.character(), weapon, thing && sim::breakable_class(thing->classname()));
         // What TraceAttack pushes a physics object by (x 10 along the line):
         // a shot's lethality, a blow's dice.
         const sim::Character* me = player.character();
         const float trace_push =
-            !shot_points ? points : me ? static_cast<float>(sim::ranged_lethality(*me, weapon)) : 1.0f;
+            !shot_points ? static_cast<float>(sim::blow_dice(me, weapon))
+            : me         ? static_cast<float>(sim::ranged_lethality(*me, weapon))
+                         : 1.0f;
         if (!simulation_->damage(id, {points, weapon.damage.bits, middle, player.id(), line, trace_push})) {
             return false;
         }
@@ -8341,9 +8345,8 @@ private:
             return;
         }
         // Its impact where the swing met its box (MeleeHit's, 0x102579f0):
-        // landed, crit; blocked or dodged, or soaked to nothing, soak.
-        // (OpenBL's blocks stop all the damage, so never norm, a blow
-        // landed through a block.)
+        // landed, crit; blocked or dodged, or soaked to nothing, soak;
+        // through a block, norm.
         const ImpactHit blow_hit = [&] {
             const formats::Vec3 o = e->position();
             const formats::Vec3 lo{o[0] + sim::kNpcHullMins[0], o[1] + sim::kNpcHullMins[1], o[2] + sim::kNpcHullMins[2]};
@@ -8401,9 +8404,10 @@ private:
         const bool blocks = ming       ? ming_xiao_.blocks(*simulation_, id, player.feet())
                             : tentacle ? simulation_->can_block(id, player.feet())
                                        : !zombie && !headclaw && !dog && simulation_->can_block(id, player.feet());
-        // Blocked, Potence's points come through all the same; if they are
-        // its death, the blow lands (OpenBL's: docs/scripting/disciplines.md#potence).
-        const float through = sim::blocks(reaction) ? sim::blocked_damage(*victim, roll, melee_weapon_.damage) : 0.0f;
+        // Blocked or dodged, what goes through is taken all the same
+        // (docs/scripting/melee.md#resolution), and OpenBL's Potence through a
+        // block; if it is its death, the blow lands (OpenBL's).
+        const float through = sim::avoided_damage(*victim, roll, melee_weapon_.damage);
         const bool fatal = through >= 1.0f && static_cast<int>(through) >= sim::hit_points(*victim);
         if (blocks && sim::avoids(reaction) && !fatal && !discipline_victims_.doomed(id) && !discipline_victims_.staked(id) &&
             !open_to_blows(id)) {
@@ -8432,10 +8436,10 @@ private:
                 }
             }
             if (through > 0.0f) {
-                simulation_->hurt_npc(id, through, melee_weapon_.damage.bits, player.id(), {true, true, 0, blow_hit.point});
+                simulation_->hurt_npc(id, through, melee_weapon_.damage.bits, player.id(), {true, 0, blow_hit.point});
                 potence_blow(player, id, at, sim::potence_hit(*me, through, false));
-                std::cout << "; Potence through the block: " << static_cast<int>(through) << " damage, "
-                          << sim::hit_points(*victim) << " left";
+                std::cout << "; through it " << static_cast<int>(through) << " damage, " << sim::hit_points(*victim)
+                          << " left";
             }
             std::cout << "\n";
             show_impact(blow_hit, wielded_, through > 0.0f ? sim::ImpactOutcome::Norm : sim::ImpactOutcome::Soak);
@@ -8461,7 +8465,7 @@ private:
         // hitbox: hit group 0.)
         const bool bleeds = bleeding_size(id) > 0.0f;
         const bool killed = simulation_->hurt_npc(id, points, melee_weapon_.damage.bits, player.id(),
-                                                  {true, true, 0, blow_hit.point});
+                                                  {true, 0, blow_hit.point});
         if (killed && bleeds && points >= 1.0f) {
             blood_on(player.id(), id, BloodOn::Blow,
                      wielded_.find("fists") != std::string::npos || wielded_.find("claws") != std::string::npos);
@@ -14700,7 +14704,7 @@ private:
             // (Dice; the last pellet's hit group and place, as TraceAttack
             // leaves them for the damage.)
             const bool killed = simulation_->hurt_npc(id, points, shot_weapon.damage.bits, player.id(),
-                                                      {true, false, last.group, last.at ? *last.at : last.t.end});
+                                                      {false, last.group, last.at ? *last.at : last.t.end});
             criminal_attack(gun);
             if (!killed && !zombie && !werewolf && !creation && !headclaw && !ming && !tentacle) {
                 npc_reactions_.struck(*simulation_, npc_actions_, npc_combat_, id, player.id(), fight_clock_);
@@ -16890,7 +16894,8 @@ private:
         const std::array<std::vector<std::string>, 4>* reactions = blow.hit ? &blow.hit->reactions : nullptr;
         if (blow.attack && !zombie) {
             const sim::DefenderReaction reaction = sim::defender_reaction(victim->rules().health, roll.margin());
-            const float through = sim::blocks(reaction) ? sim::blocked_damage(*victim, roll, weapon->damage) : 0.0f;
+            const float through = sim::avoided_damage(*victim, roll, weapon->damage,
+                                                      simulation_->special_damage(blow.victim, blow.attacker));
             const bool fatal = through >= 1.0f && static_cast<int>(through) >= sim::hit_points(*victim);
             if (sim::avoids(reaction) && !fatal && !sim::dog(*v) && simulation_->can_block(blow.victim, from) &&
                 !discipline_victims_.doomed(blow.victim)) {
@@ -16905,9 +16910,9 @@ private:
                     npc_combat_.recoil(*simulation_, npc_actions_, blow.attacker, fight_clock_);
                     std::cout << "; it recoils";
                 }
-                if (through > 0.0f) { // Potence's points, as the player's.
-                    simulation_->hurt_npc(blow.victim, through, weapon->damage.bits, blow.attacker, {true, true, 0, point});
-                    std::cout << "; Potence through the block: " << static_cast<int>(through) << " damage";
+                if (through > 0.0f) { // As the player's.
+                    simulation_->hurt_npc(blow.victim, through, weapon->damage.bits, blow.attacker, {true, 0, point});
+                    std::cout << "; through it " << static_cast<int>(through) << " damage";
                 }
                 std::cout << "\n";
                 show_impact(hit, item, through > 0.0f ? sim::ImpactOutcome::Norm : sim::ImpactOutcome::Soak);
@@ -16923,7 +16928,7 @@ private:
         // (Dice; a blow's or a shot's through the hull: hit group 0.)
         const bool bleeds = !blow.shot && bleeding_size(blow.victim) > 0.0f;
         const bool killed = simulation_->hurt_npc(blow.victim, points, weapon->damage.bits, blow.attacker,
-                                                  {true, !blow.shot, 0, point});
+                                                  {!blow.shot, 0, point});
         if (killed && bleeds && points >= 1.0f) {
             blood_on(blow.attacker, blow.victim, BloodOn::Blow,
                      item.empty() || item.find("fists") != std::string::npos || item.find("claws") != std::string::npos);
@@ -17152,7 +17157,7 @@ private:
         const bool creation = sim::tzimisce_creation_class(e->classname()), ming = sim::ming_xiao_class(e->classname());
         const bool unmoved = never_reacts(*e), headclaw = sim::tzimisce_headclaw_class(e->classname());
         simulation_->flinch(hit.victim, hit.way, sim::damage_bits::Club, points);
-        const bool killed = simulation_->hurt_npc(hit.victim, points, sim::damage_bits::Club, hit.by, {false, false, 0, hit.at});
+        const bool killed = simulation_->hurt_npc(hit.victim, points, sim::damage_bits::Club, hit.by, {false, 0, hit.at});
         if (!killed && !unmoved && !headclaw && hit.by != sim::kNoEntity) {
             npc_reactions_.struck(*simulation_, npc_actions_, npc_combat_, hit.victim, hit.by, fight_clock_);
         }

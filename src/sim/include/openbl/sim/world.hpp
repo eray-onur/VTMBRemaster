@@ -180,10 +180,6 @@ struct LevelChange {
 // How damage came to an NPC (World::hurt_npc), for the damage code that asks
 // (Ming Xiao's, docs/scripting/ming_xiao.md#her-damage).
 struct HurtFrom {
-    // A CVDmg_t's (weapons, explosions: dice against soak), which the base
-    // applies again from the sheet whatever a boss's code made of the
-    // number (0x10330687); false: plain damage, the number as it is.
-    bool dice = false;
     // A melee weapon's blow (the weapon's flags 0x18000, vtable +0x5a0).
     bool melee = false;
     // The hit group the blow's trace met (TraceAttack's m_LastHitGroup); none

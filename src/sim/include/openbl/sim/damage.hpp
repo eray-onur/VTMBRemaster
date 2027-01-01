@@ -135,6 +135,13 @@ struct MeleeWeapon {
 // (CVDmg_t::GetDmg, 0x101faa70, with no dice rolled).
 int blow_dice(const Character* attacker, const MeleeWeapon& weapon);
 
+// The points a blow does to what is not a character (MeleeHit, vampire.dll
+// 0x10257d11 to 0x10257eb6): blow_dice, at least the attacker's Potence,
+// times the weapon's number (weapon_number). `breakable`: the thing is of a
+// class over CBreakableProp or CBreakable (breakable_class), which doubles a
+// club's (0x1018f475).
+float blow_points(const Character* attacker, const MeleeWeapon& weapon, bool breakable);
+
 // A weapon for hand-to-hand fighting: its first activation's damage goes by
 // a close-combat feat (Close_Combat_Brawl: fists, claws; Close_Combat_Melee:
 // knives, bats, swords), whatever its item_type (the claws' is "hidden").
@@ -183,6 +190,9 @@ struct MeleeRoll {
     // The points of it nothing takes away: the attacker's Potence
     // (OpenBL's: potence_points).
     int sure = 0;
+    // What the weapon's number gains by the stat its Dmg names
+    // (weapon_number less the Dmg's own); 0 for most.
+    int stat = 0;
     // What decides the blow: the attack less the defence and the soak.
     int margin() const { return attack - defense - soak; }
 };
@@ -191,9 +201,16 @@ struct MeleeRoll {
 MeleeRoll roll_melee(const Character& attacker, const Character& defender, const MeleeWeapon& weapon,
                      std::mt19937& rng, int guard = 0);
 
-// The points of a character's blows that cannot be defended against, as
-// Potence's help says and nothing in the original does: the level of Potence
-// in force (OpenBL's; docs/scripting/disciplines.md#potence).
+// The number MeleeHit multiplies by what of a blow goes through
+// ("BaseDamage + DamageModifier", vampire.dll 0x10257e9f): the Dmg's, and
+// for one that names a stat (dice_stat) the attacker's value of it twice,
+// once in the number (SetSrc) and once beside it (0x10257d0c).
+int weapon_number(const Character* attacker, const MeleeWeapon& weapon);
+
+// The least of a character's blow that goes through a soak ("Potence level
+// %d active! Remaining Lethality is auto-bumped", 0x10257da7), and OpenBL's
+// through a block: the level of Potence in force
+// (docs/scripting/disciplines.md#potence).
 int potence_points(const Character& attacker);
 
 // What a raised guard adds to the defence's dice: the Dexterity, as the
@@ -232,25 +249,31 @@ enum class AttackerReaction { Hit, Blocked, BlockedMajor };
 enum class DefenderReaction { DodgeAttack, Dodge, Block, BlockStagger, Hit };
 AttackerReaction attacker_reaction(const HealthRules& rules, int margin);
 DefenderReaction defender_reaction(const HealthRules& rules, int margin);
-// A dodge or a block: a defender able to, facing the blow, takes nothing
-// (WasMeleeBlocked).
+// A dodge or a block: a defender able to, facing the blow, is not knocked
+// back and takes only what goes through (WasMeleeBlocked, avoided_damage).
 bool avoids(DefenderReaction reaction);
 // A block of either kind, not a dodge: the blow met the defender.
 bool blocks(DefenderReaction reaction);
 
-// The damage a blow that lands does: its margin as the hits (at least 1),
-// less the defender's Automatic_Soak_Successes and, unless aggravated, the
-// soak rolled (at most the hits; the soak counts against both the margin and
-// the damage, as in the original); times the defender's damage filter. The
-// hits are first scaled by `scale`, before the soak. `special`, when over 0,
-// is the percent of the whole points past the soak that count
-// (special_damage). (A gun's hit is ranged_damage's.) At least the roll's
-// `sure` points come through the defence and the soak (OpenBL's).
+// The damage a blow that lands does (MeleeHit, 0x102579f0): its margin as the
+// hits (at least 1), less the defender's Automatic_Soak_Successes and, unless
+// aggravated, the soak rolled (at most the hits; the soak counts against both
+// the margin and the damage, as in the original); at least the roll's `sure`
+// of them, the attacker's Potence; times the weapon's number (the Dmg's, the
+// fists' 2, a bush hook's 4) and the defender's damage filter. The hits are
+// first scaled by `scale`, before the soak. `special`, when over 0, is the
+// percent of what is past the soak that counts (special_damage). (A gun's hit
+// is ranged_damage's.)
 float melee_damage(const Character& defender, const MeleeRoll& roll, const DiceDamage& damage, float scale = 1.0f,
                    int special = 0);
-// What a blow that was blocked still does: its sure points, by the
-// defender's damage filter (OpenBL's); 0 without Potence.
+// What a blow that was blocked still does: its sure points times the
+// weapon's number, by the defender's damage filter (OpenBL's); 0 without
+// Potence.
 float blocked_damage(const Character& defender, const MeleeRoll& roll, const DiceDamage& damage, int special = 0);
+// What a blow an NPC dodges or blocks does (MeleeHit's DamageWentThrough,
+// 0x10349650): with a margin over 0 (a staggering block's) all a landed one
+// does; else nothing, but through a block its sure points.
+float avoided_damage(const Character& defender, const MeleeRoll& roll, const DiceDamage& damage, int special = 0);
 
 // What the things a character carries make of the damage a critter of class
 // `attacker` does them (GetSpecialDamageModifier, vampire.dll 0x1033d9d0;

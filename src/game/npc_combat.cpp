@@ -3,6 +3,7 @@
 #include "openbl/sim/loose_things.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/perception.hpp"
+#include "openbl/sim/ranged.hpp"
 #include "openbl/sim/scripted.hpp"
 #include "openbl/sim/zombie.hpp"
 
@@ -2580,12 +2581,11 @@ void NpcCombat::swing_at_things(sim::World& world, sim::EntityId id, MeleeFighte
         fighter.mark_struck(s, i, true);
         const formats::Vec3 mid{(box->first[0] + box->second[0]) * 0.5f, (box->first[1] + box->second[1]) * 0.5f,
                                 (box->first[2] + box->second[2]) * 0.5f};
-        // The melee hit's CVDmg_t, no dice rolled (GetDmg): the Dmg's number
-        // and the attacker's stat it names (SetSrc).
-        const float points = static_cast<float>(sim::blow_dice(world.character(id), weapon));
-        // TraceAttack pushes it by the dice too (Entity::Damage::trace_push).
+        const float points = sim::blow_points(world.character(id), weapon, sim::breakable_class(e->classname()));
+        // TraceAttack pushes it by the dice alone (Entity::Damage::trace_push).
+        const float push = static_cast<float>(sim::blow_dice(world.character(id), weapon));
         if (world.damage(i,
-                         {points, weapon.damage.bits, middle, id, std::array<formats::Vec3, 2>{middle, mid}, points})) {
+                         {points, weapon.damage.bits, middle, id, std::array<formats::Vec3, 2>{middle, mid}, push})) {
             log_.push_back(name_of(*me) + " strikes " + std::string(e->classname()) + " for " +
                            std::to_string(static_cast<int>(points)));
         }

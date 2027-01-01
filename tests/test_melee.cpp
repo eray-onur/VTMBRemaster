@@ -2514,7 +2514,7 @@ TEST_CASE("Melee integration: an NPC's shot that meets a prop strikes it, unsoak
     CHECK_FALSE(combat.shoot_thing(world, gun, gun, 1.0f, line));
 }
 
-TEST_CASE("Melee integration: an NPC's swing strikes a breakable prop in its box for its weapon's dice") {
+TEST_CASE("Melee integration: an NPC's swing strikes a breakable prop in its box for its weapon's points") {
     const auto dir = test::game_dir();
     if (!dir) {
         MESSAGE("OPENBL_GAME_DIR not set; skipping");
@@ -2536,9 +2536,10 @@ TEST_CASE("Melee integration: an NPC's swing strikes a breakable prop in its box
     REQUIRE(combat.armed(world, bat));
     const sim::MeleeWeapon* weapon = combat.weapon(bat);
     REQUIRE(weapon);
-    const int dice = weapon->damage.dice;
-    REQUIRE(dice >= 1);
-    // A bottle (a physics body), its health set to the bat's dice.
+    // The bat's 2 times itself, and twice that, for it is a club.
+    const int points = static_cast<int>(sim::blow_points(world.character(bat), *weapon, true));
+    REQUIRE(points == 8);
+    // A bottle (a physics body), its health set to the bat's points.
     sim::EntityId bottle = sim::kNoEntity;
     for (const sim::EntityId id : world.find_by_class("prop_physics")) {
         if (bottle == sim::kNoEntity && world.entity(id)->value("model").ends_with("bottle.mdl") &&
@@ -2547,7 +2548,7 @@ TEST_CASE("Melee integration: an NPC's swing strikes a breakable prop in its box
         }
     }
     REQUIRE(bottle != sim::kNoEntity);
-    REQUIRE(world.fire_input(bottle, "SetHealth", std::to_string(dice), sim::kNoEntity, sim::kNoEntity));
+    REQUIRE(world.fire_input(bottle, "SetHealth", std::to_string(points), sim::kNoEntity, sim::kNoEntity));
     const sim::PhysicsProps::Body& b = *world.physics().body(bottle);
     formats::Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
     for (std::size_t c = 0; c < b.points.size(); ++c) {
@@ -2565,7 +2566,7 @@ TEST_CASE("Melee integration: an NPC's swing strikes a breakable prop in its box
     combat.swing_at_things(world, bat, miss);
     world.advance(0.1);
     CHECK_FALSE(world.entity(bottle)->removed());
-    // One whose box overlaps it: struck for the dice, and broken.
+    // One whose box overlaps it: struck for the points, and broken.
     game::MeleeStrike strike;
     strike.mins = {lo[0] - 4.0f, lo[1] - 4.0f, lo[2]};
     strike.maxs = {hi[0] + 4.0f, hi[1] + 4.0f, hi[2]};
@@ -2575,7 +2576,7 @@ TEST_CASE("Melee integration: an NPC's swing strikes a breakable prop in its box
     CHECK(world.entity(bottle)->removed());
     bool logged = false;
     for (const std::string& l : combat.take_log()) {
-        logged = logged || l.find("strikes prop_physics for " + std::to_string(dice)) != std::string::npos;
+        logged = logged || l.find("strikes prop_physics for " + std::to_string(points)) != std::string::npos;
     }
     CHECK(logged);
 }

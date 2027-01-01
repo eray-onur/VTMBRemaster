@@ -4912,7 +4912,7 @@ std::optional<int> World::radius_damage(const Blast& blast, bool hurt_player) {
                 // position. Its TraceAttack makes them flinch.)
                 flinch(id, {at[0] - origin[0], at[1] - origin[1], at[2] - origin[2]}, blast.bits,
                        static_cast<float>(taken));
-                hurt_npc(id, static_cast<float>(taken), blast.bits, blast.attacker, {true, false, std::nullopt, origin});
+                hurt_npc(id, static_cast<float>(taken), blast.bits, blast.attacker, {false, std::nullopt, origin});
             }
             continue;
         }

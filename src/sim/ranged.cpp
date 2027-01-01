@@ -25,6 +25,11 @@ float angle_diff(float a, float b) {
     return d;
 }
 
+// The classes over CBreakableProp.
+bool breakable_prop_class(std::string_view c) {
+    return c == "prop_dynamic" || c == "dynamic_prop" || c == "prop_physics" || c == "prop_destructable";
+}
+
 } // namespace
 
 CrosshairSizes CrosshairSizes::from_activation(const formats::VdataFields& activation) {
@@ -250,15 +255,16 @@ std::array<float, 3> spread_direction(const std::array<float, 3>& forward, const
     return d;
 }
 
+bool breakable_class(std::string_view classname) {
+    return breakable_prop_class(classname) || classname == "func_breakable";
+}
+
 bool shootable_prop(const Entity& e) {
     // The classes over CBreakableProp (their RTTI: CDynamicProp,
     // CPhysicsProp, CPropDestructable). prop_switch is a CBaseProp alone,
     // so the three switches marked so (sp_tutorial_1's among them) are not
     // targets, nor is hw_netcafe_1's marked prop_ragdoll.
-    const std::string_view cls = e.classname();
-    const bool breakable = cls == "prop_dynamic" || cls == "dynamic_prop" || cls == "prop_physics" ||
-                           cls == "prop_destructable";
-    return breakable && !e.removed() && (e.spawnflags() & 0x2000) != 0;
+    return breakable_prop_class(e.classname()) && !e.removed() && (e.spawnflags() & 0x2000) != 0;
 }
 
 EntityId gun_target(const World& world, EntityId shooter, const std::array<float, 3>& eye,

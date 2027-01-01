@@ -272,7 +272,7 @@ TEST_CASE("Staking integration: the player's melee blow finishes it, soaked or n
     };
     const sim::EntityId me = h.player->id();
     // A shot of the player's soaked to nothing, a point from a blast, another's blow.
-    for (const Hit& hit : {Hit{0.0f, me, {true, false, 2, {}}}, Hit{1.0f, me, {}}, Hit{1.0f, other, {true, true, 0, {}}}}) {
+    for (const Hit& hit : {Hit{0.0f, me, {false, 2, {}}}, Hit{1.0f, me, {}}, Hit{1.0f, other, {true, 0, {}}}}) {
         REQUIRE(h.victims.stake(w, h.actions, h.combat, id, h.t));
         h.run(1.0f);
         CHECK(h.npc(id)->staked());
@@ -305,7 +305,7 @@ TEST_CASE("Staking integration: the player's melee blow finishes it, soaked or n
     // The finishing blow: nothing got through its soak.
     REQUIRE(h.victims.stake(w, h.actions, h.combat, id, h.t));
     h.run(1.0f);
-    CHECK(w.hurt_npc(id, 0.0f, 0, me, {true, true, 0, {}}));
+    CHECK(w.hurt_npc(id, 0.0f, 0, me, {true, 0, {}}));
     CHECK(sim::dead(*w.character(id)));
     h.run(0.1f);
     CHECK_FALSE(h.victims.staked(id));

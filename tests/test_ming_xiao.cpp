@@ -403,7 +403,7 @@ TEST_CASE("Ming Xiao: blows on her tentacles take their hit points and sever the
     // Plain damage on tentacle 0 (front right, hit group 5): its hit
     // points, her own floater of it, nothing on her health.
     const formats::Vec3 at{10, 20, 30};
-    CHECK_FALSE(world.hurt_npc(id, 30, 0, kNoEntity, {false, false, 5, at}));
+    CHECK_FALSE(world.hurt_npc(id, 30, 0, kNoEntity, {false, 5, at}));
     CHECK(ming->hit_points[0] == r.tentacle_hp_initial - 30);
     CHECK(health() == 0);
     auto floaters = world.take_floaters();
@@ -414,31 +414,30 @@ TEST_CASE("Ming Xiao: blows on her tentacles take their hit points and sever the
     CHECK(ming->events[0].kind == Kind::TentacleStruck);
     CHECK(ming->events[0].tentacle == 0);
     CHECK(ming->events[0].at == at);
-    // Dice: the tentacle's hit points, and her health takes it all the
-    // same (the base applies dice damage again).
-    world.hurt_npc(id, 20, 0, kNoEntity, {true, false, 5, at});
+    // A blast's or a shot's points the same: nothing on her health.
+    world.hurt_npc(id, 20, 0, kNoEntity, {false, 5, at});
     CHECK(ming->hit_points[0] == r.tentacle_hp_initial - 50);
-    CHECK(health() == 20);
+    CHECK(health() == 0);
     CHECK(world.take_floaters().front().points == 20);
     // Plain on her body (hit group 2): a share, floated.
-    world.hurt_npc(id, 30, 0, kNoEntity, {false, false, 2, at});
-    CHECK(health() == 30);
+    world.hurt_npc(id, 30, 0, kNoEntity, {false, 2, at});
+    CHECK(health() == 10);
     CHECK(world.take_floaters().front().points == 10);
     // Damage that traces nothing goes by the last group (her body).
     world.hurt_npc(id, 9, 0, kNoEntity, {});
-    CHECK(health() == 33);
+    CHECK(health() == 13);
     // Her head, with more than two tentacles on: a share too.
-    world.hurt_npc(id, 30, 0, kNoEntity, {false, false, 1, at});
-    CHECK(health() == 43);
+    world.hurt_npc(id, 30, 0, kNoEntity, {false, 1, at});
+    CHECK(health() == 23);
     // A melee weapon's plain damage is MeleeDamageScalar times (rules.txt's 1).
-    world.hurt_npc(id, 30, 0, kNoEntity, {false, true, 1, at});
-    CHECK(health() == 43 + static_cast<int>(ming_xiao_body_damage(r, 30 * r.melee_damage_scalar)));
+    world.hurt_npc(id, 30, 0, kNoEntity, {true, 1, at});
+    CHECK(health() == 23 + static_cast<int>(ming_xiao_body_damage(r, 30 * r.melee_damage_scalar)));
     const int before_sever = health();
 
     // What is left of tentacle 0 severs it: gone from her mask, her count,
     // her body value and her ideal range.
     ming->events.clear();
-    world.hurt_npc(id, r.tentacle_hp_initial - 50, 0, kNoEntity, {false, false, 5, at});
+    world.hurt_npc(id, r.tentacle_hp_initial - 50, 0, kNoEntity, {false, 5, at});
     CHECK(ming->hit_points[0] <= 0);
     CHECK(ming->severed_mask == 1);
     CHECK(ming->connected == 5);
@@ -478,19 +477,19 @@ TEST_CASE("Ming Xiao: blows on her tentacles take their hit points and sever the
     REQUIRE(effects[1].at);
     CHECK(*effects[1].at == at);
     // Struck where it was: her body's share.
-    world.hurt_npc(id, 30, 0, kNoEntity, {false, false, 5, at});
+    world.hurt_npc(id, 30, 0, kNoEntity, {false, 5, at});
     CHECK(health() == before_sever + 10);
 
     // Two tentacles on at most: her head takes the whole blow.
     for (const int group : {4, 9, 8}) {
-        world.hurt_npc(id, 1000, 0, kNoEntity, {false, false, group, at});
+        world.hurt_npc(id, 1000, 0, kNoEntity, {false, group, at});
     }
     CHECK(ming->connected == 2);
     CHECK(ming->severed_mask == 0b1111);
     CHECK(ming->ideal_range == 300);
     ming->events.clear();
     const int before_head = health();
-    world.hurt_npc(id, 30, 0, kNoEntity, {false, false, 1, at});
+    world.hurt_npc(id, 30, 0, kNoEntity, {false, 1, at});
     CHECK(health() == before_head + 30);
     REQUIRE(ming->events.size() == 1);
     CHECK(ming->events[0].kind == Kind::HeadStruck);
@@ -1086,13 +1085,13 @@ TEST_CASE("Invincible NPCs refuse all damage; MakeInvincible sets it from its pa
     CHECK(npc->number("invincible") == 1);
     const std::uint32_t hits = npc->hits();
     world.take_floaters();
-    CHECK_FALSE(world.hurt_npc(id, 1000.0f, 0, kNoEntity, {false, false, 2, std::nullopt}));
+    CHECK_FALSE(world.hurt_npc(id, 1000.0f, 0, kNoEntity, {false, 2, std::nullopt}));
     CHECK(sheet->current("Health") == 0);
     CHECK(npc->hits() == hits); // Not struck at all.
     CHECK(world.take_floaters().empty());
     REQUIRE(world.fire_input(id, "MakeInvincible", "0", kNoEntity, kNoEntity));
     CHECK(npc->number("invincible") == 0);
-    world.hurt_npc(id, 30.0f, 0, kNoEntity, {false, false, 2, std::nullopt});
+    world.hurt_npc(id, 30.0f, 0, kNoEntity, {false, 2, std::nullopt});
     CHECK(sheet->current("Health") > 0);
     REQUIRE(world.fire_input(id, "MakeInvincible", "", kNoEntity, kNoEntity));
     CHECK(npc->number("invincible") == 0);
@@ -1211,7 +1210,7 @@ TEST_CASE("Ming Xiao's severed tentacle flops for 4 s, turns into a grub that ke
     const formats::Vec3 home = ming->position();
 
     // Tentacle 2 severed: the flopping tentacle, invincible, the human hull.
-    world.hurt_npc(id, r.tentacle_hp_initial, 0, kNoEntity, {false, false, 9, std::nullopt});
+    world.hurt_npc(id, r.tentacle_hp_initial, 0, kNoEntity, {false, 9, std::nullopt});
     REQUIRE(state->connected == 5);
     run(0.2f);
     INFO(all());
@@ -1409,13 +1408,13 @@ TEST_CASE("Ming Xiao's fight hands her enemy to each severed tentacle and looks 
     world.advance(2.2);
     REQUIRE(ming->ming_transformed());
     // The player struck her: her enemy.
-    world.hurt_npc(id, 1.0f, 0, player.id(), {false, false, 2, std::nullopt});
+    world.hurt_npc(id, 1.0f, 0, player.id(), {false, 2, std::nullopt});
     run(0.5f);
     const int before = ming->ming_xiao()->coordinate_id;
     run(0.35f); // Three or four thinks of hers: as many turns on.
     CHECK(ming->ming_xiao()->coordinate_id != before);
     // Severed now: the tentacle made takes her enemy.
-    world.hurt_npc(id, rules.ming_xiao.tentacle_hp_initial, 0, player.id(), {false, false, 5, std::nullopt});
+    world.hurt_npc(id, rules.ming_xiao.tentacle_hp_initial, 0, player.id(), {false, 5, std::nullopt});
     run(0.3f);
     CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) {
               return l.find("is handed the player as its enemy") != std::string::npos;
@@ -1470,10 +1469,10 @@ TEST_CASE("Ming Xiao's tentacle lost for good grows back a second on, its regrow
     REQUIRE(world.fire_input(id, "StartTransformation", {}, kNoEntity, kNoEntity));
     world.advance(2.2);
     REQUIRE(ming->ming_transformed());
-    world.hurt_npc(id, 1.0f, 0, player.id(), {false, false, 2, std::nullopt});
+    world.hurt_npc(id, 1.0f, 0, player.id(), {false, 2, std::nullopt});
     run(0.3f);
     // Tentacle 0 (hit group 5) severed: hidden, her count and range down.
-    world.hurt_npc(id, r.tentacle_hp_initial, 0, player.id(), {false, false, 5, std::nullopt});
+    world.hurt_npc(id, r.tentacle_hp_initial, 0, player.id(), {false, 5, std::nullopt});
     run(0.3f);
     REQUIRE(state->severed_mask == 1u);
     CHECK(state->connected == 5);
@@ -1755,8 +1754,8 @@ TEST_CASE("Ming Xiao's proxies: one at a time from her proxy time, made by her P
     game::MingXiao fight(fs);
     fight.reset("ch_temple_4");
     // Tentacles 2 and 3 severed (her middle right and middle left).
-    world.hurt_npc(id, r.tentacle_hp_initial, 0, kNoEntity, {false, false, 9, std::nullopt});
-    world.hurt_npc(id, r.tentacle_hp_initial, 0, kNoEntity, {false, false, 8, std::nullopt});
+    world.hurt_npc(id, r.tentacle_hp_initial, 0, kNoEntity, {false, 9, std::nullopt});
+    world.hurt_npc(id, r.tentacle_hp_initial, 0, kNoEntity, {false, 8, std::nullopt});
     fight.update(world);
     const EntityId g2 = state->severed[2], g3 = state->severed[3];
     REQUIRE(g2 != kNoEntity);
@@ -1932,8 +1931,8 @@ TEST_CASE("Ming Xiao's grub rises into a proxy where there is room for her, morp
 
     // The player struck her (her enemy), then her tentacle 2 severed: the
     // grub takes her enemy too.
-    world.hurt_npc(id, 1.0f, 0, player.id(), {false, false, 2, std::nullopt});
-    world.hurt_npc(id, r.tentacle_hp_initial, 0, player.id(), {false, false, 9, std::nullopt});
+    world.hurt_npc(id, 1.0f, 0, player.id(), {false, 2, std::nullopt});
+    world.hurt_npc(id, r.tentacle_hp_initial, 0, player.id(), {false, 9, std::nullopt});
     run(0.2f);
     const EntityId child = state->severed[2];
     REQUIRE(child != kNoEntity);
@@ -2143,8 +2142,8 @@ TEST_CASE("Ming Xiao's death: her killing blow plays her death, its effects and 
     run(0.2f);
     CHECK(fight.fighting(id) == !bars.bars().empty());
     // Her tentacle 2 severed, its grub formed.
-    world.hurt_npc(id, 1.0f, 0, player.id(), {false, false, 2, std::nullopt});
-    world.hurt_npc(id, r.tentacle_hp_initial, 0, player.id(), {false, false, 9, std::nullopt});
+    world.hurt_npc(id, 1.0f, 0, player.id(), {false, 2, std::nullopt});
+    world.hurt_npc(id, r.tentacle_hp_initial, 0, player.id(), {false, 9, std::nullopt});
     run(0.2f);
     const EntityId child = state->severed[2];
     REQUIRE(child != kNoEntity);
@@ -2346,8 +2345,8 @@ TEST_CASE("Ming Xiao's Blood Boil: a severed tentacle dies its own death at once
     CHECK(sim::pick_hit(*power, sim::target_kind(world, id), 50) == "Hit_Strata_6");
 
     // Her tentacle 2 severed.
-    world.hurt_npc(id, 1.0f, 0, player.id(), {false, false, 2, std::nullopt});
-    world.hurt_npc(id, r.tentacle_hp_initial, 0, player.id(), {false, false, 9, std::nullopt});
+    world.hurt_npc(id, 1.0f, 0, player.id(), {false, 2, std::nullopt});
+    world.hurt_npc(id, r.tentacle_hp_initial, 0, player.id(), {false, 9, std::nullopt});
     run(0.2f);
     const EntityId child = state->severed[2];
     REQUIRE(child != kNoEntity);

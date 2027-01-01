@@ -86,20 +86,19 @@ OpenBL keeps all of this on her `sim::Npc` (`Npc::ming_xiao`, `sim::MingXiaoStat
   - her body or no group: a roll of 0 to 99 under `MeleeTentacleHitPercent` (35) strikes the first still on of 1, 0, 3, 2, 5, 4, else her body.
   - A swing traces no hitboxes, so its group is 0 and about a third of the blows land on a tentacle.
 
-**What it does** (`0x10395750`). The blow's number is a weapon's points after soak, or plain damage's amount (a melee weapon's times `MeleeDamageScalar`).
+**What it does** (`0x10395750`). The blow's number is the damage that reaches her, all of it plain: a blow's, a shot's and a blast's points are worked out before (`ApplyMultiDamage`, `0x101c2c60`, with no `CVDmg_t`), a melee weapon's times `MeleeDamageScalar` (1).
 - **A tentacle still on:**
   - it loses that many hit points; at 0 or less it is severed (below);
   - `Ming_xiao_tentacle_damage_emitter` plays where the blow landed, facing as she does;
   - the number floats over her ([UI.md](../UI.md#damage-floaters)) in place of the base's floater;
-  - the blow's own damage becomes 0.
+  - the blow's own damage becomes 0: nothing comes off her health.
 - **A severed tentacle's group, her body, or her head while more than two tentacles are on:** her health takes a share, the number's whole points over `NohitDamageDivide` (3), made whole, at least 1.
 - **Her head with two tentacles on or fewer:**
   - `SCHED_HIT_IN_HEAD` (`0x16b`);
   - the prop she carries is dropped;
   - the whole blow lands.
-- **Then the base.** It applies a weapon's damage again from the sheet (`CVDmg_t::Apply` at `0x10330687`), whatever her code made of it.
-  - So **every weapon's blow takes its whole points from her health**, wherever it lands. Only plain damage (a thrown prop, a power) gets the shares above.
-  - OpenBL keeps this as the original plays it ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)). Applying her number instead is a one-line change.
+- **Then the base** takes what her code left of it.
+  - Until 2027-01-01 OpenBL took a weapon's whole points from her health wherever a blow landed, in the belief that the base worked a weapon's damage out again from its `CVDmg_t` (`0x10330687`). It does so only for damage that carries one, and no blow or shot does ([melee.md](melee.md#resolution)). Cutting the tentacles off now matters: her body takes a third, her head the whole once two are left.
 
 **Sever** (`0x10397410`):
 1. She has lost that tentacle last. `SCHED_HIT_IN_TENTACLE` (`0x16c`) starts, and the prop the tentacle carries is dropped.

@@ -163,7 +163,7 @@ A feat is the sum of its stats (`feats.txt`):
 
 | Stat | What it does | Verdict |
 |---|---|---|
-| Strength | +1 attack value a point on every blow ([melee.md](scripting/melee.md#resolution)); knockback speed; what can be carried and how fast ([physics.md](scripting/physics.md)); feeding in a fight ([feeding.md](scripting/feeding.md)) | Scales |
+| Strength | +1 attack value a point on every blow, so a hit more, worth the weapon's number in damage ([melee.md](scripting/melee.md#resolution)); knockback speed; what can be carried and how fast ([physics.md](scripting/physics.md)); feeding in a fight ([feeding.md](scripting/feeding.md)) | Scales |
 | Dexterity | Lockpicking and Sneaking (below); armour lowers it. Nothing in combat. `rules.txt`'s Jumping tables (`Vertical` and the like) are keyed by a "Jumping Feat" that `feats.txt` no longer has: Athletics, whose help text says it improves jumping, is commented out of `stats.txt`, with Animal Ken and Occult. The survey reads the tables as zeroed at `SetupMove` (`0x1018660e`); *not verified* | Scales (stealth only) |
 | Stamina | Bashing soak, which also covers bullets because a gunshot on a Kindred becomes bashing ([melee.md](scripting/melee.md#a-shots-damage)). Not in the Kindred lethal soak (commented out in `feats.txt`), nor aggravated. Health is a flat 100 that cannot be bought (`Max_Health` raise cost 10000) | Scales (blunt, bullets) / None (blades, fire, health) |
 | Perception | Gun lethality +1 a point, times the gun's `Dmg`; spread. Inspection (below) | Scales (guns) |
@@ -190,7 +190,7 @@ The self disciplines scale only by level: Auspex, Celerity, Fortitude, Obfuscate
 - **No attribute or ability changes any of them.**
 - **Several durations are flat at every level:** Celerity 14 s, Fortitude, Potence and Protean 25 s, and Presence's aura 16 s. Only items stretch them (the amber ×1.25, the Obfuscate ring ×1.4, the Blood Buff ×2).
 - **The Blood Buff works against investment.** It raises Strength, Dexterity and Stamina to at least 5, so it helps most the character who put fewest points there.
-- **Potence is only Strength** in the original (in OpenBL its points cannot be defended against, since 2026-12-29). The original's bump of a blow to at least its level of lethality goes into a damage value the blow's dice damage replaces ([disciplines.md](scripting/disciplines.md#potence)).
+- **Potence is Strength, and a floor under the soak** in the original: one hit more a level, and at least its level past any soak, either times the weapon's number (in OpenBL a block cannot take that floor away either, since 2026-12-29) ([disciplines.md](scripting/disciplines.md#potence)).
 
 ### Candidates
 
