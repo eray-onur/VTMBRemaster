@@ -12,6 +12,7 @@
 //   near NAME [DISTANCE [YAW]]   stand before it, on the side it faces (or YAW), facing it
 //   press KEY               a key or mouse button, by the original's name
 //   hold KEY[+KEY] SECONDS        use        press the use button
+//   turn YAW [SECONDS [PITCH]]    the mouse moved to turn the view so far, degrees (left, up)
 //   type TEXT               typed at a computer (then press ENTER)
 //   take NAME               use it from close by until it is gone
 //   talk NAME [LINE ...]    talk to it, picking replies with these line numbers where offered

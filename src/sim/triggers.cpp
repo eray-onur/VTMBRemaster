@@ -512,6 +512,13 @@ public:
             world.set_bomb_site(id());
         }
     }
+    void touching(World& world, EntityId activator) override {
+        // A save made in the site loads with the touch begun already (the
+        // player's +0x1cb8 is the world's here, which no save holds).
+        if (world.bomb_site() == kNoEntity && world.player() && activator == world.player()->id()) {
+            world.set_bomb_site(id());
+        }
+    }
     void end_touch(World& world, EntityId activator) override {
         Trigger::end_touch(world, activator);
         if (world.bomb_site() == id()) {
@@ -649,6 +656,10 @@ public:
         }
     }
     void touching(World& world, EntityId activator) override {
+        // (A save made on the floor: as at the bomb site.)
+        if (world.dance_floor() == kNoEntity && world.player() && activator == world.player()->id()) {
+            world.set_dance_floor(id());
+        }
         if (world.dancing() != id() || !world.player() || activator != world.player()->id()) {
             return;
         }

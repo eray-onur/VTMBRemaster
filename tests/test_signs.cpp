@@ -349,6 +349,26 @@ TEST_CASE("Asylum integration: use on the dance floor dances; five minutes of it
     w.update_touches();
     CHECK(w.dance_floor() == sim::kNoEntity);
     CHECK(w.dancing() == sim::kNoEntity);
+    // Saved on the floor and loaded: it is the player's still, and it has
+    // not forgotten the point it gave.
+    REQUIRE(player.teleport(w, {-930.0f, 74.0f, -272.0f}));
+    w.update_touches();
+    REQUIRE(w.dance_floor() == floor);
+    session.load_game(session.save_game({0, 0}, "Asylum"));
+    sim::World& v = session.world();
+    sim::Player& again = *v.player();
+    const auto on = [&](double seconds) {
+        for (double t = 0; t < seconds; t += 0.1) {
+            again.move(v, {}, 0.1f);
+            v.advance(0.1);
+        }
+    };
+    on(0.2);
+    CHECK(v.dance_floor() == floor);
+    CHECK(v.use(again.id(), again.eye(), nowhere) == floor);
+    on(301.0);
+    CHECK(v.dancing() == floor);
+    CHECK(again.character()->current("Humanity") == rewarded);
 }
 
 TEST_CASE("Red Dragon integration: the elevator door's !player,Holster asks the game to put the weapon away, once") {

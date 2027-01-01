@@ -97,6 +97,11 @@ public:
     void press(std::string_view name) { name_down(name, true); }
     // Text typed this frame (scripted runs).
     void type(std::string_view text) { text_ += text; }
+    // Moves the mouse this frame, in pixels (scripted runs).
+    void move(float dx, float dy) {
+        mouse_dx_ += dx;
+        mouse_dy_ += dy;
+    }
     // Turns the mouse wheel this frame (scripted runs; positive: up).
     void scroll(float amount) {
         wheel_ += amount;

@@ -1089,6 +1089,21 @@ bool command_pressed(const platform::Input& input, std::string_view command) {
     return false;
 }
 
+// What of the input turns the view or flips it, and nothing else of the keys:
+// a player a controller NPC has still looks about by these
+// (docs/scripting/scripted_sequences.md#the-players-puppet).
+platform::Input view_controls(const platform::Input& input) {
+    platform::Input out;
+    for (const char* command : {"+left", "+right", "+lookup", "+lookdown", "+speed", "+camin", "+camout", "togglecamera"}) {
+        if (command_pressed(input, command)) {
+            out.press(console_key(command));
+        } else if (command_down(input, command)) {
+            out.hold(console_key(command));
+        }
+    }
+    return out;
+}
+
 // A model shown in a UI panel (docs/UI.md#model-panels; client.dll's model
 // panel, 0x1018b600): its model and activity, its turn, the panel's size in
 // pixels, and the character screen's camera (offset and tilt, 0x1018bc90).
@@ -3088,6 +3103,11 @@ public:
         // In cover at a wall's end (OpenBL's; docs/scripting/wall_cover.md):
         // the attack leans out first, and the shot leaves once out.
         const bool covered = update_cover(player, input, camera, cmd, click, held_attack, beast, dt);
+        // Held dancing or planting, the body keeps its facing. (OpenBL's:
+        // let go, it comes round to the view's as out of cover, not at once.)
+        if (held_yaw_) {
+            player.set_stand_yaw(cover_yaw_ = held_yaw_);
+        }
         // A Toggle_Primary_Mode gun's secondary attack (each a press).
         if (gun_ready_ && !beast && !knockdown_ && !grappling() && command_pressed(input, "+wpn_secondaryatk")) {
             if (gun_toggle_ != std::string_view::npos) {
@@ -3339,9 +3359,14 @@ public:
                 plant_in_third_person_ = camera_mode_.third_person();
                 plant_view_held_ = true;
                 camera_mode_.set_third_person(true);
+                // The bit has the move take the player's own angles, not the
+                // view's (CPlayerMove::SetupMove, 0x101865ea): the body faces
+                // as it did, and the mouse turns the view about it.
+                held_yaw_ = player.body_yaw();
             }
         } else if (plant_view_held_) {
             plant_view_held_ = false;
+            held_yaw_.reset();
             camera_mode_.set_third_person(plant_in_third_person_);
         }
         if (simulation_->dancing() == sim::kNoEntity) {
@@ -14656,6 +14681,7 @@ private:
     float cover_move_until_ = 0.0f, cover_shot_until_ = 0.0f;
     std::uint32_t cover_restart_ = 0;
     std::optional<float> cover_yaw_;
+    std::optional<float> held_yaw_; // The body's facing while it dances or plants a bomb.
     formats::Vec3 cover_step_{}; // How far the feet have stepped out (the camera stays).
     float cover_camera_ = 0.0f;  // How far the camera is down behind something low.
     static constexpr float kOverCameraDown = 16.0f, kOverCameraArm = 1.4f, kOverCameraSpeed = 60.0f;
@@ -22063,17 +22089,27 @@ int run(const Options& given, Display& kept, Run& state) {
                 }
             } else if (scene->walking() && session && session->world().player_controller() != sim::kNoEntity) {
                 // A controller NPC has the player (CreateControllerNPC): the
-                // keys, the buttons and the mouse do nothing (0x10351090).
-                static const platform::Input nothing;
+                // server drops the command whole (0x10351090), but the client
+                // goes on turning its view (CInput::CreateMove, client.dll
+                // 0x101030c0, asks nothing of it): in third person about the
+                // player, who faces as the NPC does. *OpenBL's:* not while a
+                // camera track has the view, so that the view it goes back to
+                // is the one the scene left.
+                const bool looks = !session->world().camera_override();
+                if (looks) {
+                    camera.mouse_look = settings.mouse_look || command_down(input, "+mlook");
+                    camera.strafe = false;
+                    camera.look(input, interactive || options.drive);
+                }
                 const Profile::Scope profile("walk");
-                scene->walk(nothing, camera, std::min(dt, 0.1f));
+                scene->walk(looks ? view_controls(input) : platform::Input{}, camera, std::min(dt, 0.1f));
             } else if (scene->walking()) {
                 // Mouse look: the option, or +mlook held (in_mlook; the
                 // original's config types +mlook at the start, so the key
                 // matters only with the option off). +strafe: Camera::strafe.
                 camera.mouse_look = settings.mouse_look || command_down(input, "+mlook");
                 camera.strafe = command_down(input, "+strafe");
-                camera.look(input, interactive); // Screenshot runs keep their view.
+                camera.look(input, interactive || options.drive); // Screenshot runs keep their view.
                 camera.yaw += options.turn * std::min(dt, 0.1f);
                 const Profile::Scope profile("walk");
                 scene->walk(input, camera, std::min(dt, 0.1f));

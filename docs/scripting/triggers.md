@@ -89,7 +89,7 @@ A `trigger_bomb_site` (Bloodlines' `CTriggerBombSite`, `vampire.dll` vtable `0x1
 - **Standing in it.** Touching it makes it the player's bomb site (the player's +0x1cb8; StartTouch `0x102110e0`, which fires `OnStartTouch` only past the filters but sets the site anyway). Leaving clears it (`0x10211160`).
 - **Use.** Use with nothing else to use takes the site (`CBasePlayer::PlayerUse`, `0x10167850`: the entity in use, then what is looked at, then the bomb site). It can be used (`0x10211280`) while it is enabled, it is the player's site, and nobody else is planting at it. The original does not check for astrolite here.
 - **Planting.** The site becomes the player's use entity (+0x1040, `0x10167d70`), and its StartUse (`0x102113c0`) holds the player:
-  - The player can't move (+0x1d60 bit 1, as a sign holds it).
+  - The player can't move (+0x1d60 bit 1, as a sign holds it), and the body [keeps facing as it did](#the-view-about-a-held-player).
   - The attack does nothing (+0x19f7).
   - The body plays the site's activity, `ACT_PLACE_BOMB` (`0x102111f0`; `SetAnimation`'s state 0xa, `0x10164e69`), the PC models' `place_bomb`, looping.
 - **Progress.** Each frame (`0x10211480`) the percent is (now − start) × 100 / 6, held to 0..100. The HUD's bar shows it under "Arming Explosive" (flags 0x21; [UI.md](../UI.md#the-progress-bar)).
@@ -117,8 +117,10 @@ A `trigger_electric_bugaloo` (Bloodlines' `CTriggerElectricBugaloo`, `vampire.dl
 - **Standing on it.** Touching it makes it the player's dance floor (the player's +0x1cbc; StartTouch `0x10231370` fires `OnStartTouch` past the filters but sets the floor anyway). Leaving clears it if it is still that floor (EndTouch `0x102313f0`).
 - **Use.** Use with nothing else to use takes the bomb site if the player stands in one, else the dance floor (`CBasePlayer::PlayerUse`, `0x10167a26`). The target info does the same for the icon (`0x10174899`). It can be used (CanUse `0x10231520`) while it is enabled, it is the player's floor, and nobody else is dancing on it.
 - **Dancing.** BeginUse (`0x10231640`) fires `OnUseBegin`, holds the player (`0x1015ef40`, +0x1d60 bit 1) and keeps the time the dance began (`m_flDanceTime`). The body plays the floor's activity, `ACT_DANCE` (`0x10231480`, read by `SetAnimation`'s state 0xa). The PC models have three: `dance01` (111 frames), `dance02` (112) and `dance03` (54), at 30 fps, all looping; one is picked by weight as the dance begins. The attack does nothing, as while planting.
+- **The view.** The mouse turns it about the dancer, who [keeps facing as they did](#the-view-about-a-held-player).
+- **The others.** Those dancing at a `dance_spot` are done there at once as it is disabled, and go straight to the ring of nine about the floor's middle, its places the best rated in the club (5; the others 3 or 4). Those talking or standing about come as their time there is up, after up to one minute in the Asylum and five in the Asp Hole. In OpenBL, after 50 s of a club's ordinary life, five to seven danced round the player 10 to 30 s after the dance began, in each of the three. Until 2027-01-01 they came and mostly stood idle ([interesting_places.md](interesting_places.md#the-types)).
 - **Stopping.** Use again stops the dance (the base's slot 44 returns 1). So does CanUse failing, which the player's use asks each frame (`0x101678e5`): the floor left, or disabled (`CBaseTrigger::Disable` makes it not solid, as Source's does, so its touch ends and the floor is no longer the player's). EndUse (`0x10231690`) lets the player go, then fires `OnUseEnd`.
-- **The reward.** Each frame the dancer touches the floor (Touch `0x102316d0`, after the base's), `0x10231790` checks whether 300 seconds (`0x1048e708`) have passed since the dance began. If so it gives a point of Humanity (`HumanityAdd`, doubled with `Fx_Humanity_Mods_Doubled`) and sets `m_bGaveReward`. That flag is never cleared, so each floor gives the point once. Stopping starts the five minutes over.
+- **The reward.** Each frame the dancer touches the floor (Touch `0x102316d0`, after the base's), `0x10231790` checks whether 300 seconds (`0x1048e708`) have passed since the dance began. If so it gives a point of Humanity (`HumanityAdd`, doubled with `Fx_Humanity_Mods_Doubled`) and sets `m_bGaveReward`. That flag is never cleared, and saves keep it (`m_bGaveReward`, `FTYPEDESC_SAVE` in the datadesc), so each floor gives the point once in a game: three in all. Stopping starts the five minutes over. Checked in the program 2027-01-01 at the Asylum (7 to 8 after five minutes, nothing after five more, nor after a save and load) and at Confession.
 - The player's `m_bitsCharState` gets 0x200 while dancing as while planting (`0x101819ac`). No reader of it was found.
 - **The use icon.** On the floor, with nothing else usable aimed at and no bomb site, the target info takes the floor. Its icon (`0x102314a0`) is 62, `dance_male`, or 63, `dance_female`, by the player's gender (`IsMale`, `0x10336920`). No glow. The target info asks no CanUse: the icon shows whenever the player is on the floor.
 - **Original bug.** EndTouch fires `OnStartTouch` again (its +0x568, where `CBaseTrigger::EndTouch` fires +0x580, `OnEndTouch`). No map listens to either.
@@ -129,7 +131,15 @@ A `trigger_electric_bugaloo` (Bloodlines' `CTriggerElectricBugaloo`, `vampire.dl
 - CanUse is asked each fiftieth of a second, not each frame.
 - Dancing is using something to Obfuscate's cover ([perception.md](perception.md#obfuscate)).
 
-Code: `TriggerElectricBugaloo` in `src/sim/triggers.cpp`, `World::dance_floor`, `World::dancing`, `World::use`, `World::use_icon`; `game::weighted_sequence` picks the dance. The program holds the player and plays it. Test: "Asylum integration: use on the dance floor dances; five minutes of it give a point of Humanity, once" in `tests/test_signs.cpp`. Until 2026-12-21 OpenBL had no such class, so no one could dance.
+Code: `TriggerElectricBugaloo` in `src/sim/triggers.cpp`, `World::dance_floor`, `World::dancing`, `World::use`, `World::use_icon`; `game::weighted_sequence` picks the dance. The program holds the player and plays it. Test: "Asylum integration: use on the dance floor dances; five minutes of it give a point of Humanity, once" in `tests/test_signs.cpp`, and "the Asylum's dancers come to the ring about the player who dances" in `tests/test_places.cpp`. Until 2026-12-21 OpenBL had no such class, so no one could dance. Until 2027-01-01 a game saved on the floor, or in the bomb site, loaded with E doing nothing there until the player had stepped off and back on.
+
+### The view about a held player
+
+Bit 1 of the player's +0x1d60 (`m_iVFlags`, set by `0x10181580`) has the move take the player's own angles instead of the view's (`CPlayerMove::SetupMove`, `vampire.dll` `0x101865ea`). So the body goes on facing as it did, while the client turns the view by the mouse as ever: in third person the camera goes round the player. Dancing sets it (`0x10231659`), and so do planting (`0x102113e7`) and the signs. Read in `vampire.dll` and `client.dll`, not seen running.
+
+Until 2027-01-01 OpenBL's body turned with the view, so a dancer was only ever seen from behind. *OpenBL's:* let go, the body comes round to the view's facing at 720 degrees a second, where the original's faces so at once.
+
+Code: `held_yaw_` in `src/app/main.cpp`, by `sim::Player::set_stand_yaw`.
 
 ## Looking (`trigger_look`)
 

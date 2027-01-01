@@ -94,6 +94,7 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 | **Holstering** (agreed) | Putting a melee weapon away goes back to first person, and a gun taken back goes to the view last chosen for guns | The view stays as it is, both ways. Only a melee weapon taken out in first person changes it, as it is fought with in third | [melee.md](scripting/melee.md#holstering) |
 | Field of view and frame rate | Fixed; a wider screen sees no more | Options, and a wider screen sees more at the sides | [UI.md](UI.md#options) |
 | Ladders | The climb slows to a crawl near 45 degrees down | Full speed, whatever the view; and the side keys do not slide the player off the edge | [movement.md](scripting/movement.md#ladders) |
+| Dancing and planting a bomb | The view stays as it is; no change of it was found | Seen in third person while they last, so that they can be seen | [triggers.md](scripting/triggers.md#dance-floors) |
 | A window or a talk opening | The player slides to a stop | They stop at once | [UI.md](UI.md#windows-and-the-game) |
 | **During a stealth kill** (the owner's wish) | The weapon in hand does nothing and cannot be changed; the other keys were not traced | No key does anything until the victim is dead, but for looking about and the main menu | [stealth_kills.md](scripting/stealth_kills.md#nothing-else-meanwhile) |
 | **The player dying in a stealth kill** (agreed) | Not traced | It ends at once: the victim dies too if the blow has landed, else it lives | [stealth_kills.md](scripting/stealth_kills.md#the-player-dies) |

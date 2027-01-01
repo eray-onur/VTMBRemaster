@@ -1426,6 +1426,42 @@ TEST_CASE("Interesting places integration: a place someone stands on is left out
     CHECK(m.places.place(who) != place);
 }
 
+TEST_CASE("Interesting places integration: the Asylum's dancers come to the ring about the player who dances") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    PlacesRun m(fs, rules, "sm_asylum_1");
+    const auto dancers = [&](std::string_view spots) {
+        int n = 0;
+        for (const sim::EntityId id : m.world.find_by_class("npc_VPedestrian")) {
+            const sim::Entity* place = m.world.entity(m.places.place(id));
+            const auto* playing = m.actions.playing(id);
+            n += place && place->targetname() == spots && m.places.stage(id) == game::NpcPlaces::Stage::Stay && playing &&
+                 playing->activity == "ACT_DANCE";
+        }
+        return n;
+    };
+    // The club as it goes on by itself: some dance, none in the ring.
+    m.run(25.0f);
+    const int before = dancers("dance_spot");
+    CHECK(before >= 2);
+    CHECK(dancers("dance_spot_player") == 0);
+    // What the floor's OnUseBegin does. Who dances goes to the ring at once.
+    for (const sim::EntityId id : m.world.find_by_name("dance_spot")) {
+        m.world.fire_input(id, "Disable", "", sim::kNoEntity, sim::kNoEntity);
+    }
+    for (const sim::EntityId id : m.world.find_by_name("dance_spot_player")) {
+        m.world.fire_input(id, "Enable", "", sim::kNoEntity, sim::kNoEntity);
+    }
+    m.run(12.0f);
+    CHECK(dancers("dance_spot") == 0);
+    CHECK(dancers("dance_spot_player") >= before);
+}
+
 TEST_CASE("Walkers integration: a place inside a bench is come to before the bench, not walked to and from for ever") {
     const auto dir = test::game_dir();
     if (!dir) {

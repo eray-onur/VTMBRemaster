@@ -205,6 +205,17 @@ void Drive::update(float dt, game::Session* session, Camera& camera, platform::I
         }
         return;
     }
+    if (s.verb == "turn") {
+        // By the mouse, so whatever holds the view still holds it here too.
+        const float seconds = std::max(number(s.words, 1, 0.5f), dt), part = std::min(dt, seconds - stepped_ + dt) / seconds;
+        if (stepped_ - dt < seconds) {
+            input.move(-number(s.words, 0, 0.0f) * part / camera.degrees_per_pixel,
+                       -number(s.words, 2, 0.0f) * part / camera.degrees_per_pixel);
+        } else {
+            next();
+        }
+        return;
+    }
     if (!session) {
         return fail("no game runs");
     }
