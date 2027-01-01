@@ -62,6 +62,18 @@ std::string drawn_model(const Entity& e, const Rules* rules) {
     return model;
 }
 
+// Every item and weapon lying about is a physics object, awake, in the
+// debris group (CBaseCombatWeapon's Spawn, 0x10250ce0: FallInit, 0x1024f840,
+// which makes the body, then SetCollisionGroup(1)): the player, NPCs and
+// other items pass through it (docs/scripting/physics.md#items). Not one
+// worn or held by another, nor a bomb planted, which stays where it is.
+// *OpenBL's:* only one made while the map runs; the map's own stay where the
+// map has them.
+bool item_body(const Entity& e) {
+    return e.classname().starts_with("item_") && !e.classname().starts_with("item_container") &&
+           e.created() && e.parent() == kNoEntity && e.value("parentname").empty() && e.value("planted") != "1";
+}
+
 // A safety net: a think that keeps rescheduling itself at the current time
 // would otherwise never let the clock move.
 constexpr std::size_t kMaxStepsPerAdvance = 1'000'000;
@@ -2348,17 +2360,83 @@ EntityId World::drop_weapon(EntityId id) {
         lower(def->second.world_model).ends_with("w_null.mdl")) {
         return kNoEntity;
     }
-    // On the floor at its side (a step to its right), as from its hand. A
-    // gun holds RandomInt(1, Dropped_Ammo) rounds as an NPC drops it
+    // A gun holds RandomInt(1, Dropped_Ammo) rounds as an NPC drops it
     // (CBaseCombatCharacter::Weapon_Drop, 0x1032ce40, for FL_NPC; a gun
     // spawns full, CBaseCombatWeapon::Spawn 0x10250ce0).
-    const formats::Vec3 at = e->position();
-    const float r = (e->yaw() - 90.0f) * 0.017453292f;
     int rounds = -1;
     if (keeps_rounds(def->second)) {
         rounds = std::uniform_int_distribution<int>(1, std::max(def->second.dropped_ammo, 1))(sound_rng_);
     }
-    return lay_item(item, {at[0] + 16.0f * std::cos(r), at[1] + 16.0f * std::sin(r), at[2]}, e->yaw(), rounds, id);
+    return drop_item(item, id, rounds);
+}
+
+EntityId World::drop_item(std::string_view item, EntityId who, int rounds) {
+    const Entity* e = entity(who);
+    const auto def = rules_ ? rules_->item_defs.find(item) : decltype(rules_->item_defs.end()){};
+    if (!e || !rules_ || def == rules_->item_defs.end()) {
+        return kNoEntity;
+    }
+    const bool thrown = player_ && player_->id() == who;
+    const formats::Vec3 feet = thrown ? player_->feet() : e->position();
+    const float yaw = thrown ? player_->facing() : e->yaw();
+    const PhysicsShape* shape = physics_shape(formats::normalize_game_path(def->second.world_model));
+    if (!shape) {
+        // On the floor at their side: a step to its right, or ahead of the player.
+        const float r = (thrown ? yaw : yaw - 90.0f) * 0.017453292f;
+        const float step = thrown ? 24.0f : 16.0f;
+        return lay_item(item, {feet[0] + step * std::cos(r), feet[1] + step * std::sin(r), feet[2]}, yaw, rounds, who);
+    }
+    // (Under a low ceiling, or sneaking, no higher than there is room for.)
+    constexpr float kOver = 35.0f; // 0x10497c78.
+    constexpr std::int32_t kStops = contents::Solid | contents::Window | contents::Grate | contents::Moveable;
+    const formats::Vec3 low{feet[0], feet[1], feet[2] + 1.0f};
+    const Trace up = trace(low, {feet[0], feet[1], feet[2] + kOver}, {0, 0, 0}, {0, 0, 0}, kStops, who);
+    const formats::Vec3 from = up.start_solid ? formats::Vec3{feet[0], feet[1], feet[2] + kOver} : up.end;
+    // *OpenBL's:* the way it is turned. Beside a wall a long one held across
+    // would begin with its end in it: the turn about the upright of eight,
+    // nearest to facing as they do, that clears, else on end, which fits
+    // where a person stands.
+    const auto clears = [&](const formats::Vec3& angles) {
+        const Transform pose = angle_pose(from, angles);
+        return std::none_of(shape->points.begin(), shape->points.end(), [&](const formats::Vec3& p) {
+            return trace(from, pose.apply(p), {0, 0, 0}, {0, 0, 0}, kStops, who).fraction < 1.0f;
+        });
+    };
+    formats::Vec3 angles{0.0f, yaw, 0.0f};
+    bool clear = clears(angles);
+    for (int k = 1; k < 8 && !clear; ++k) {
+        const float turn = static_cast<float>((k + 1) / 2) * 45.0f * (k % 2 != 0 ? 1.0f : -1.0f);
+        angles = {0.0f, yaw + turn, 0.0f};
+        clear = clears(angles);
+    }
+    for (const formats::Vec3& on_end : {formats::Vec3{90.0f, yaw, 0.0f}, formats::Vec3{0.0f, yaw, 90.0f}}) {
+        if (!clear) {
+            angles = on_end;
+            clear = clears(angles);
+        }
+    }
+    char origin[96], turned[96];
+    std::snprintf(origin, sizeof origin, "%g %g %g", from[0], from[1], from[2]);
+    std::snprintf(turned, sizeof turned, "%g %g %g", angles[0], angles[1], angles[2]);
+    formats::BspEntityPairs kv{
+        {"classname", std::string(item)}, {"origin", origin}, {"angles", turned}, {"model", def->second.world_model}};
+    kv.emplace_back("glints", "1"); // (As lay_item's.)
+    if (rounds >= 0) {
+        kv.emplace_back("rounds", std::to_string(rounds));
+    }
+    const EntityId dropped = create(std::move(kv));
+    spawn(dropped);
+    if (physics_.has(dropped)) {
+        formats::Vec3 v{};
+        if (thrown) {
+            const float speed = std::uniform_real_distribution<float>(64.0f, 128.0f)(sound_rng_);
+            const formats::Vec3 way = player_->view_direction();
+            v = {way[0] * speed, way[1] * speed, way[2] * speed};
+        }
+        constexpr float kSpin = 200.0f * 0.017453292f;
+        physics_.set_velocity(dropped, v, {kSpin, kSpin, kSpin});
+    }
+    return dropped;
 }
 
 EntityId World::lay_item(std::string_view item, const formats::Vec3& at, float yaw, int rounds, EntityId ignore) {
@@ -2369,12 +2447,12 @@ EntityId World::lay_item(std::string_view item, const formats::Vec3& at, float y
     }
     const formats::Vec3 above{at[0], at[1], at[2] + 36.0f};
     const Trace fall =
-        trace(above, {above[0], above[1], above[2] - 128.0f}, {-2, -2, 0}, {2, 2, 2}, contents::Solid, ignore);
+        trace(above, {above[0], above[1], above[2] - 128.0f}, {-2, -2, 0}, {2, 2, 2},
+              contents::Solid | contents::Window | contents::Grate | contents::Moveable, ignore);
     const formats::Vec3 to = fall.start_solid ? at : fall.end;
     // Resting on its lowest point: a model's origin need not be at its
     // bottom (the tire iron's shaft lies 5.5 units under it, and sank into
-    // the ground with only its socket showing). (OpenBL's: the original's
-    // dropped weapon is a physics object, settling on its collision hull.)
+    // the ground with only its socket showing).
     float lift = 1.0f;
     if (const auto file = model_file(formats::normalize_game_path(def->second.world_model))) {
         lift = std::max(-file->hull_min[2], 0.0f) + 0.5f;
@@ -2456,7 +2534,7 @@ void World::take_loot(std::string_view item, int rounds) {
     if (taken.left > 0) {
         // OpenBL's: the original takes the gun out of the container before
         // its pickup turns it down (where it ends up was not traced).
-        lay_item(item, player_->feet(), player_->facing(), taken.left, player_->id());
+        drop_item(item, player_->id(), taken.left);
     }
 }
 
@@ -3539,6 +3617,82 @@ bool World::focus_has_surfaces() const {
     return player_ && !player_->removed() && focus_.player;
 }
 
+namespace {
+
+// A direction turned by `t`'s rotation alone.
+formats::Vec3 turned(const Transform& t, const formats::Vec3& d) {
+    const auto& r = t.rotation;
+    return {r[0] * d[0] + r[1] * d[1] + r[2] * d[2], r[3] * d[0] + r[4] * d[1] + r[5] * d[2],
+            r[6] * d[0] + r[7] * d[1] + r[8] * d[2]};
+}
+
+} // namespace
+
+void World::solid_edges(EntityId id, const formats::Vec3& lo, const formats::Vec3& hi, std::int32_t mask, EntityId kin,
+                        std::vector<SolidEdge>& out) const {
+    thread_local std::vector<Collision::Edge> edges;
+    edges.clear();
+    collision_->focus_edges(lo, hi, mask, edges);
+    for (const Collision::Edge& e : edges) {
+        out.push_back({e, -1});
+    }
+    const EntityId kin_family = kin != kNoEntity ? family(kin) : kNoEntity;
+    const bool debris = physics_.any_debris() && !(mask & contents::Debris);
+    const auto posed = [&](const Transform& pose, EntityId whose) {
+        for (const Collision::Edge& e : edges) {
+            const SolidEdge moved{{pose.apply(e.a), pose.apply(e.b), turned(pose, e.n1), turned(pose, e.n2), e.texinfo},
+                                  static_cast<std::int32_t>(whose)};
+            bool meets = true;
+            for (int k = 0; k < 3; ++k) {
+                meets = meets && std::max(moved.a[k], moved.b[k]) >= lo[k] && std::min(moved.a[k], moved.b[k]) <= hi[k];
+            }
+            if (meets) {
+                out.push_back(moved);
+            }
+        }
+    };
+    for (const TraceFocus::Brush& b : focus_.brushes) {
+        if (b.id == id || (kin_family != kNoEntity && b.family == kin_family) || (debris && b.debris) ||
+            physics_.has(b.id)) {
+            continue;
+        }
+        edges.clear();
+        collision_->model_edges(b.model, mask, edges);
+        posed(b.pose, b.id);
+    }
+    if (!(mask & contents::Solid) || (mask & contents::SkipProps)) {
+        return;
+    }
+    const bool item = item_body(*entities_[id]);
+    for (const TraceFocus::Prop& p : focus_.props) {
+        const PhysicsProps::Body* body = physics_.body(p.id);
+        if (p.id == id || (kin_family != kNoEntity && p.family == kin_family) || (debris && p.debris) ||
+            (body && !body->frozen && !(item && body->asleep)) || physics_.apart(id, p.id)) {
+            continue;
+        }
+        edges.clear();
+        collision_->group_edges(p.group, edges);
+        posed(p.pose, p.id);
+    }
+}
+
+std::optional<Collision::Cut> World::cut_body(EntityId id, const Transform& now, const Transform& before,
+                                              const SolidEdge& edge) const {
+    const auto it = prop_groups_.find(id);
+    if (it == prop_groups_.end()) {
+        return std::nullopt; // (A brush body's points do for it.)
+    }
+    const Transform in = inverse(now), was = inverse(before);
+    auto cut = collision_->cut_group(
+        it->second, {in.apply(edge.a), in.apply(edge.b), turned(in, edge.n1), turned(in, edge.n2), edge.texinfo},
+        was.apply(edge.a), was.apply(edge.b));
+    if (cut) {
+        cut->at = now.apply(cut->at);
+        cut->normal = turned(now, cut->normal);
+    }
+    return cut;
+}
+
 void World::build_trace_focus() {
     focus_.all_brushes.clear();
     focus_.all_props.clear();
@@ -4323,13 +4477,14 @@ bool World::add_prop_collision(EntityId id) {
     if (!e || !files_ || prop_groups_.count(id) || solid_bsp(*e)) {
         return false;
     }
-    const std::string model = formats::normalize_game_path(e->value("model"));
-    const bool vphysics = e->value("solid") != "2";
+    const bool item = item_body(*e);
+    const std::string model = formats::normalize_game_path(item ? drawn_model(*e, rules_) : std::string(e->value("model")));
+    const bool vphysics = item || e->value("solid") != "2";
     PropShape& shape = prop_shapes_[model + (vphysics ? "#6" : "#2")];
     if (!shape.loaded) {
         shape = read_prop_shape(*files_, model, vphysics);
     }
-    if (shape.pieces.empty() && (!shape.box || solid_vphysics(*e))) {
+    if (shape.pieces.empty() && (!shape.box || item || solid_vphysics(*e))) {
         return false;
     }
     const std::size_t group = collision_->add_group();
@@ -4348,6 +4503,11 @@ bool World::add_prop_collision(EntityId id) {
     if (e->classname() == "prop_physics") {
         if (const PhysicsShape* body = physics_shape(e->value("model"))) {
             physics_.add(*this, id, *body);
+        }
+    } else if (item) {
+        if (const PhysicsShape* body = physics_shape(model)) {
+            physics_.add(*this, id, *body);
+            physics_.set_debris(id, true);
         }
     }
     touch();

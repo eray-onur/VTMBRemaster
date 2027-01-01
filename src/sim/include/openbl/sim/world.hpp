@@ -1134,6 +1134,19 @@ public:
     // one is let out of it). A box trace finding nothing does not show the
     // focus empty then.
     bool focus_has_surfaces() const;
+    // In the focus: the edges of the map, the brush entities and the props
+    // that stand still, for body `id` (in the world; `entity`
+    // as Trace's). Not those of props that move, but for an item's, which
+    // those asleep hold up too.
+    struct SolidEdge : Collision::Edge {
+        std::int32_t entity = -1;
+    };
+    void solid_edges(EntityId id, const formats::Vec3& lo, const formats::Vec3& hi, std::int32_t mask, EntityId family,
+                     std::vector<SolidEdge>& out) const;
+    // Collision::cut_group of body `id`'s hulls posed by `now`, the edge in
+    // the world; a step before the body was posed by `before`.
+    std::optional<Collision::Cut> cut_body(EntityId id, const Transform& now, const Transform& before,
+                                           const SolidEdge& edge) const;
     // The collision shape of a model's body (its .phy), read once.
     const PhysicsShape* physics_shape(std::string_view model);
     // A point swept against prop entity `id` alone, as it is posed now (as
@@ -1267,6 +1280,13 @@ public:
     // on the floor by it, an item_* the player picks up; a gun with 1 to its
     // Dropped_Ammo rounds in it (Weapon_Drop, 0x1032ce40). Its id, or kNoEntity.
     EntityId drop_weapon(EntityId id);
+    // An item let go of by `who` (docs/scripting/physics.md#items), as
+    // CBaseCombatWeapon's OnDrop has it (0x10252910): from 35 units over
+    // their feet, the player's thrown along the view at 64 to 128 units a
+    // second, anyone else's falling; turning at 200 degrees a second about
+    // each axis (Drop, 0x10252a90). `rounds` as lay_item's. Where it cannot
+    // be a body (no collision model) it is laid at their side.
+    EntityId drop_item(std::string_view item, EntityId who, int rounds = -1);
     // An item laid on the floor under `at` (an item_* the player picks up,
     // facing `yaw`), a gun with `rounds` in it ("rounds"; -1: full); its id,
     // or kNoEntity for an item with no world model.

@@ -1328,8 +1328,7 @@ TEST_CASE("Tutorial integration: the lift's doors, closing on the player between
 
 // The unarmed lesson's shovelhead (thug_maker's thug_1, additionalequipment
 // item_w_tire_iron) drops his tire iron as he dies, for Jack's "Go get the
-// tire iron that shovelhead dropped": lying on the ground, its shaft (5.5
-// units under the model's origin) not sunk into it.
+// tire iron that shovelhead dropped": it falls, and lies flat on the ground.
 TEST_CASE("Tutorial integration: the shovelhead drops his tire iron on the ground as he dies") {
     auto game = test::game_dir();
     if (!game) {
@@ -1352,10 +1351,21 @@ TEST_CASE("Tutorial integration: the shovelhead drops his tire iron on the groun
     REQUIRE(w.hurt_npc(thug, 10000.0f, 0, w.player()->id()));
     const auto dropped = w.find_by_class("item_w_tire_iron");
     REQUIRE(dropped.size() == 1);
-    const formats::Vec3 at = w.entity(dropped.front())->origin();
-    // g_tireiron.mdl's hull: z from -5.46 to 5.46.
-    CHECK(at[2] == doctest::Approx(feet[2] + 5.46f + 0.5f).epsilon(0.01));
-    CHECK(std::hypot(at[0] - feet[0], at[1] - feet[1]) == doctest::Approx(16.0f).epsilon(0.05));
+    // From 35 units over his feet (CBaseCombatWeapon's OnDrop, 0x10252910),
+    // falling and turning, then lying flat on the ground (its hull is 2.4
+    // units thick, 11 wide and 23 long).
+    const formats::Vec3 at = w.entity(dropped.front())->position();
+    CHECK(at[2] == doctest::Approx(feet[2] + 35.0f).epsilon(0.05));
+    w.advance(3.0);
+    REQUIRE(w.physics().has(dropped.front()));
+    const auto& b = *w.physics().body(dropped.front());
+    CHECK(b.asleep);
+    CHECK(b.x[2] > feet[2] + 0.5f);
+    CHECK(b.x[2] < feet[2] + 4.0f);
+    for (std::size_t i = 0; i < b.points.size(); ++i) {
+        CHECK(sim::PhysicsProps::corner(b, i)[2] > feet[2] - 0.5f);
+    }
+    CHECK(std::hypot(b.x[0] - feet[0], b.x[1] - feet[1]) < 40.0f);
 }
 
 TEST_CASE("Payphone integration: a call picks up, talks while the conversation lasts, then hangs up") {

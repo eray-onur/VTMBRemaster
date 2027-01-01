@@ -684,6 +684,19 @@ private:
 class ItemPickup final : public Entity {
 public:
     using Entity::Entity;
+    // Made while the map runs (dropped): a body (docs/scripting/physics.md#items).
+    void spawn(World& world) override {
+        Entity::spawn(world);
+        if (created()) {
+            world.add_prop_collision(id());
+        }
+    }
+    // Pushed by what strikes it, as anything with a physics object is
+    // (VPhysicsTakeDamage, 0x100a1580).
+    bool take_damage(World& world, const Damage& d) override {
+        world.physics().push_by_damage(world, id(), d.points, d.bits, d.from, d.attacker);
+        return false;
+    }
     // A bomb planted (a trigger_bomb_site's, "planted") stays where it is.
     bool planted() const { return value("planted") == "1"; }
     float use_radius() const override { return planted() ? 0.0f : 16.0f; }

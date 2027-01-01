@@ -1,5 +1,6 @@
 #include "openbl/game/session.hpp"
 #include "openbl/formats/bsp.hpp"
+#include "openbl/formats/phy.hpp"
 #include "openbl/formats/state_tree.hpp"
 #include "openbl/sim/breakable_surf.hpp"
 #include "openbl/sim/env_particle.hpp"
@@ -20,6 +21,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -81,7 +83,9 @@ TEST_CASE("Physics: a prop's shape from its .phy") {
     const vfs::GameFileSystem fs(*dir);
     const auto shape = PhysicsShape::load(fs, "models/scenery/trash/barrels/barrela.mdl");
     REQUIRE(shape);
-    CHECK(shape->points.size() == PhysicsShape::kMaxPoints);
+    // Its rim's 59 corners besides: lying down, it does not sink in between.
+    CHECK(shape->points.size() > PhysicsShape::kMaxPoints);
+    CHECK(shape->points.size() <= PhysicsShape::kMaxCorners);
     CHECK(shape->mass > 1.0f);
     // An upright barrel: taller than it is wide, its mass centre inside.
     CHECK(shape->extent[2] > shape->extent[0]);
@@ -1266,7 +1270,7 @@ TEST_CASE("Physics integration: what lies on someone or something falls once tha
     formats::KvNode state;
     physics.save_state(state); // (Kept for below: as saved while they lay there.)
     world.entity(jack)->place(world, {stand[0] + 200.0f, stand[1], stand[2]}, 0.0f);
-    world.advance(2.0);
+    world.advance(4.0);
     CHECK(lowest(*physics.body(ribs)) < stand[2] + 8.0f);
     CHECK(physics.body(ribs)->asleep);
     CHECK(physics.body(ribs)->rests.empty()); // On the map itself.
@@ -2300,4 +2304,118 @@ TEST_CASE("Physics integration: ch_temple_2's vases open its plates, its bar com
     }
     CHECK(out > before + 40.0f);
     CHECK(player.character()->current("Health") > 0); // (Damage taken.)
+}
+
+namespace {
+
+// Whether any of an item's hull, looked at all over its faces, lies deeper
+// than `slack` in something that stands still.
+bool sunk(const World& world, const vfs::GameFileSystem& fs, EntityId id, float slack) {
+    constexpr std::int32_t kStops = contents::Solid | contents::Window | contents::Grate | contents::Moveable;
+    const PhysicsProps::Body* b = world.physics().body(id);
+    std::string path(world.entity(id)->value("model"));
+    path.replace(path.size() - 4, 4, ".phy");
+    const formats::PhyFile phy = formats::parse_phy(*fs.read(path));
+    const auto inside = [&](const formats::Vec3& p) {
+        return world.trace(p, p, {0, 0, 0}, {0, 0, 0}, kStops, id).start_solid;
+    };
+    for (const auto& solid : phy.solids) {
+        for (const auto& piece : solid.pieces) {
+            for (const auto& t : piece.triangles) {
+                const auto &u = piece.vertices[t[0]], &v = piece.vertices[t[1]], &w = piece.vertices[t[2]];
+                for (int i = 0; i <= 12; ++i) {
+                    for (int j = 0; i + j <= 12; ++j) {
+                        formats::Vec3 p{};
+                        for (std::size_t k = 0; k < 3; ++k) {
+                            p[k] = u[k] + (v[k] - u[k]) * static_cast<float>(i) / 12.0f +
+                                   (w[k] - u[k]) * static_cast<float>(j) / 12.0f - b->com[k];
+                        }
+                        p = PhysicsProps::point(*b, p);
+                        bool deep = inside(p);
+                        for (int k = 0; k < 6 && deep; ++k) {
+                            formats::Vec3 q = p;
+                            q[static_cast<std::size_t>(k / 2)] += k % 2 != 0 ? slack : -slack;
+                            deep = inside(q);
+                        }
+                        if (deep) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+// The owner's report: dropped items ended up inside stairs and under glass
+// floors. Until 2027-01-01 an item was laid flat where a small box came down,
+// through windows, its ends in whatever was there.
+TEST_CASE("Physics integration: a dropped item is thrown, tumbles and comes to rest on stairs and on glass, inside nothing") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const char* const kinds[] = {"item_w_katana", "item_w_remington_m_700", "item_w_fireaxe", "item_w_ithaca_m_37",
+                                 "item_w_thirtyeight", "item_w_tire_iron", "item_w_baseball_bat", "item_w_knife"};
+    const auto drop_all = [&](const char* map, const std::vector<formats::Vec3>& spots, float lowest_z) {
+        auto session = std::make_unique<game::Session>(fs, game::SessionOptions{});
+        session->start(map);
+        World& world = session->world();
+        Player& player = world.spawn_player();
+        std::vector<EntityId> dropped;
+        std::vector<formats::Vec3> from;
+        for (std::size_t i = 0; i < std::size(kinds) * 2; ++i) {
+            player.teleport(world, spots[i % spots.size()]);
+
+            const EntityId id = world.drop_item(kinds[i % std::size(kinds)], player.id(), 3);
+            REQUIRE(id != kNoEntity);
+            REQUIRE(world.physics().has(id));
+            CHECK(world.physics().debris(id)); // Nobody is held up by it.
+            CHECK(world.entity(id)->value("rounds") == "3");
+            CHECK_FALSE(world.physics().body(id)->asleep);
+            const auto& v = world.physics().body(id)->v;
+            CHECK(length_of(v) >= 63.9f); // 0x10252910: RandomFloat(64, 128).
+            CHECK(length_of(v) <= 128.1f);
+            dropped.push_back(id);
+            from.push_back(player.feet());
+        }
+        world.physics().advance(world, 8.0);
+        for (std::size_t i = 0; i < dropped.size(); ++i) {
+            const Entity& e = *world.entity(dropped[i]);
+            INFO(map << ": " << e.classname() << " from " << from[i][0] << " " << from[i][1] << " " << from[i][2] << " to "
+                     << e.position()[0] << " " << e.position()[1] << " " << e.position()[2]);
+            CHECK(world.physics().body(dropped[i])->asleep);
+            CHECK(e.position()[2] > lowest_z);
+            CHECK(distance(e.position(), from[i]) > 1.0f);
+            CHECK_FALSE(sunk(world, fs, dropped[i], 0.75f));
+        }
+        // Kept by a save where they lie, asleep.
+        const formats::Vec3 lay = world.entity(dropped[0])->position();
+        formats::KvNode state;
+        world.save_state(state);
+        session.reset(); // (One Python host at a time.)
+        game::Session again(fs, {});
+        again.start(map);
+        again.world().load_state(state);
+        const Entity* e = again.world().entity(dropped[0]);
+        REQUIRE(e);
+        CHECK(e->classname() == kinds[0]);
+        CHECK(distance(e->position(), lay) < 0.01f);
+        REQUIRE(again.world().physics().has(dropped[0]));
+        CHECK(again.world().physics().body(dropped[0])->asleep);
+        // Picked up, its body goes.
+        Player& p = *again.world().player();
+        p.character()->items.erase(kinds[0]);
+        CHECK(again.world().entity(dropped[0])->use(again.world(), p.id()));
+        CHECK_FALSE(again.world().physics().has(dropped[0]));
+    };
+    // ch_temple_1: the short flight (steps 8 to 9 units high, z -243 to -157)
+    // and the floor at its foot, where blades slide to (friction 0.1).
+    drop_all("ch_temple_1", {{0, 4850, -200}, {40, 4890, -180}, {-50, 4920, -160}}, -262.0f);
+    // ch_dragon_1: panes of glass one unit thick, z 303 to 304, flush in the upper floor.
+    drop_all("ch_dragon_1", {{-150, 282, 305}, {-160, 270, 305}, {-145, 165, 305}, {-155, 30, 305}}, 300.0f);
 }

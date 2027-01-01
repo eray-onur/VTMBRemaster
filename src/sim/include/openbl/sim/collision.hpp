@@ -136,6 +136,32 @@ public:
     // something starting in (a box overlapping one is let out of it).
     bool focus_has_displacements() const { return focus_.active && !focus_.chunks.empty(); }
 
+    // The edges of what is solid, for bodies that meet them between their own
+    // points (PhysicsProps::collide_edges): a step's nose under a rifle. Each
+    // piece's are worked out once. Those of the focus (the world's, in the
+    // box [lo, hi]), a brush model's or a hull group's in its own space.
+    struct Edge {
+        formats::Vec3 a, b;
+        formats::Vec3 n1{}, n2{};  // The two faces that meet at it, outwards.
+        std::int32_t texinfo = -1; // Of a face beside it.
+    };
+    void focus_edges(const formats::Vec3& lo, const formats::Vec3& hi, std::int32_t mask, std::vector<Edge>& out) const;
+    void model_edges(std::size_t model, std::int32_t mask, std::vector<Edge>& out) const;
+    void group_edges(std::size_t group, std::vector<Edge>& out) const;
+    // How an edge cuts into the group's hulls, all in the group's space,
+    // `a0`-`b0` being where it was a step before: its way out of the hull
+    // (`normal`), how deep the deepest of it lies along that way, and where
+    // (`at`). Out by the face it came in through; begun inside, by the
+    // nearest. Only such as takes the hull off the edge's own two faces, not
+    // into what they bound; with no such face, halfway between the two.
+    // Empty: it cuts none.
+    struct Cut {
+        formats::Vec3 at{}, normal{};
+        float depth = 0;
+    };
+    std::optional<Cut> cut_group(std::size_t group, const Edge& edge, const formats::Vec3& a0,
+                                 const formats::Vec3& b0) const;
+
 private:
     struct Sweep;
     // trace, for a box that is turned in the model's space: `axes` its own
@@ -214,7 +240,13 @@ private:
         formats::Vec3 mins, maxs;
         bool shadow = true;
         bool box = false;
+        mutable std::optional<std::vector<Edge>> edges; // Worked out when asked.
     };
+    static const std::vector<Edge>& edges_of(const Hull& hull);
+    const std::vector<Edge>& edges_of_brush(std::uint32_t brush) const;
+    mutable std::unordered_map<std::uint32_t, std::vector<Edge>> brush_edges_;
+    // The brushes of each brush model asked for (model_edges).
+    mutable std::unordered_map<std::size_t, std::vector<std::uint32_t>> model_brushes_;
     void trace_hull(Sweep& s, const Hull& hull) const;
     std::vector<Hull> hulls_;
     // The static props' hulls by a grid of kCell-unit columns (x, y): a

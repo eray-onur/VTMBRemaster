@@ -22,7 +22,7 @@ A container spawned with `health` above 0 takes damage (`m_takedamage`, and the 
 
 ## Guns and their rounds
 
-A gun carries the rounds in it from wherever it is (vampire.dll; code: `Character::take_gun`, `World::take_loot`, `World::lay_item`; test: "Guns integration" in `tests/test_sim.cpp`):
+A gun carries the rounds in it from wherever it is (vampire.dll; code: `Character::take_gun`, `World::take_loot`, `World::drop_item`; test: "Guns integration" in `tests/test_sim.cpp`):
 
 - **Spawned** (lying in a map, or in a container's `equip`), it is full: `CBaseCombatWeapon::Spawn` (`0x10250ce0`) fills its magazine to the `Magazine` block's `Size`.
 - **Dropped by an NPC** that dies, it holds `RandomInt(1, Dropped_Ammo)` rounds (`CBaseCombatCharacter::Weapon_Drop`, `0x1032ce40`, for `FL_NPC`): the .38 1 to 3, the Ithaca 1 to 6, the Glock 1 to 18. OpenBL keeps them on the item lying there (its `rounds` key).

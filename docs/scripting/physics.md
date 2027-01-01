@@ -35,11 +35,12 @@ Every other prop is awake from the first tick and falls or settles during the ma
 
 Each prop is one rigid body: its mass centre, turn, velocity and spin, an inertia of its hull's box. It moves its entity by the entity's motion, so it is drawn, lit and traced where it lies like any moved entity.
 
-**Collision points.** Up to 32 points of its `.phy` hull: the corners first, then the middles of its faces and edges, the farthest apart each time. The middles matter: two boxes turned against each other on a stack meet edge to edge, with no corner of either in the other (Zhao's boxes in `ch_zhaos_1`).
+**Collision points.** Up to 32 points of its `.phy` hull: the corners first, then the middles of its faces and edges, the farthest apart each time. A round one (a barrel, a pipe) gets the rest of its corners too, those more than a unit from one taken, up to 64 in all: lying on its side it sank in between the 32 (until 2027-01-01). The middles matter: two boxes turned against each other on a stack meet edge to edge, with no corner of either in the other (Zhao's boxes in `ch_zhaos_1`).
 
 **Stepping.** 60 ticks a second of 4 substeps. Every body awake is moved under gravity, then each of its points is traced from where it was last outside everything to where it is now (World traces: the map, its brush entities in their poses, the static props and the other props); a point that went in is pushed back out along the surface, and friction takes back its slide along it by at most the push times the two frictions multiplied (Coulomb's). Velocities are then what the positions did. Then the bounce: a contact that closed faster than twice gravity's pull in a substep leaves at the two elasticities multiplied times that speed.
 
 - **Two bodies** share a push by their masses and turns, so a blow carries over (the one struck wakes, unless the push is under 0.1 units: a body settling on one asleep leaves it asleep). Each contact is solved once: a body awake pushes its own points out of others, and only the points of bodies asleep or frozen are pushed out of an awake one by it.
+- <a id="edges"></a>**Edges.** Points alone do not find an edge that comes in between them: the nose of a step under a rifle, a table's rim under a plank. Such a body sank in until one of its points touched (until 2027-01-01; of 43 weapons dropped on `ch_temple_1`'s long stairs 18 ended up half a unit to 3.7 units deep). So after its points, each body's hull is cut against the edges near it of what stands still: the map's brushes, its brush entities, the static props (`World::solid_edges`, `Collision::cut_group`, `PhysicsProps::collide_edges`). An edge in it by more than 0.05 units pushes it out the way it came, in the directions between the edge's own two faces, with the materials' friction and bounce as at a point. Not done: the edges of other loose things, and displacements. An edge that lies in a prop where the map itself places it is left alone until the prop has come out of it, as the points are (`Body::edges_from_start`; a barrel in `sm_junkyard_1` set off wandering otherwise).
 - **Resting.** Traces stop a hair short of a surface, so a corner at rest touches it only now and then. Within 0.25 units of the surface it last touched, friction still holds it, against the load gravity puts on it.
 - **Overlaps the map makes.** A point that begins deep in something (a chair's leg in the hull of the table it is pushed under) keeps out of the map's brushes alone until it comes out. An overlap already there is eased out at no more than 60 units/s and adds no speed (pushed out at once, a prop set into another was flung), except for a body a constraint holds ([Constraints](#constraints)). Two props placed deep in each other (a morgue tray in its bracket, two jars on one pedestal) do not collide with each other at all.
 - **Rolling resistance:** while it touches something, its spin is slowed by 1.5 a second, so a barrel set rolling stops.
@@ -53,6 +54,27 @@ Each prop is one rigid body: its mass centre, turn, velocity and spin, an inerti
 **Saved games** keep each body's sleep, frozen state and velocities (`physics` in the world's state); where it lies is its entity's motion. A save from before props moved has them as their maps place them.
 
 Tested: a barrel thrown up lands on the floor and sleeps, a push on a frozen one does nothing, save and load; a prop starting asleep and woken; and every map: all its props at rest after 12 s, none moved more than 400 units or through the map's brushes.
+
+## Items
+
+What is dropped is a rigid body as the props are: it falls, tumbles down stairs, comes to rest on whatever is there, and can be shot or blown about.
+
+**From the original** (`vampire.dll`):
+- Every item and weapon is a body: `CBaseCombatWeapon::Spawn` (`0x10250ce0`) calls `FallInit` (`0x1024f840`), which makes one from its `.phy` (`VPhysicsInitNormal`), awake, and then puts it in collision group 1, debris (`0x100aaa40`): people and other debris pass through it.
+- **The player's drop** (`OnDrop`, `0x10252910`) is thrown the way the player looks at a random 64 to 128 units a second. **A dead NPC's** falls from 35 units over its origin (`0x10497c78`), at no speed.
+- Either turns at 200 degrees a second about each axis (`Drop`, `0x10252a90`).
+- How far one skids is its material's: blades have a friction of 0.1 and a bounce of 1, guns and clubs 0.8 and 0.2 to 0.5. On a level floor a knife goes some 95 units, a shotgun 35; down a flight of stairs a blade goes farther.
+
+**In OpenBL.** `World::drop_item` makes the item (the inventory's Drop, an NPC's weapon, a gun whose rounds were taken and that stays); `World::add_prop_collision` gives it its body.
+
+*OpenBL's:*
+- The player's starts 35 units over the feet too, or lower under a low ceiling. Where its length would begin in a wall it is turned about, or set on end.
+- **The map's own items stay where the map has them**, and have no body. In the original they are awake and settle as the map starts. Of 84 looked at, 8 would fall 30 units or more with OpenBL's solver, Gimble's key in `sm_medical_1` among them.
+- An item without a hull is laid on the ground as before (`World::lay_item`), now on glass and grates as well.
+
+Until 2027-01-01 every dropped item was laid flat where a box of 4 units came down on something solid. Glass and grates were not solid to it, so an item dropped on a glass floor (Prelude II's `bp_museum_3`) ended up below it, and on stairs its middle lay on one step and its ends in the others.
+
+Tests: `tests/test_physics.cpp`, "a dropped item is thrown, tumbles and comes to rest on stairs and on glass, inside nothing"; `tests/test_feeding.cpp`, "the shovelhead drops his tire iron".
 
 ## The physics hand
 

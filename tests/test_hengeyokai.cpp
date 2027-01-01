@@ -198,10 +198,11 @@ TEST_CASE("Hengeyokai integration: Zygaena changes, throws fish at the player, a
     CHECK(run(90.0f, [&] { return blows > 0; }));
 
     // Between the claw's distances and the charge's he comes nearer.
-    REQUIRE(run(20.0f, [&] { return !fight.busy(id); }));
+    // (Fish after fish may keep him busy for a while first.)
+    REQUIRE(run(150.0f, [&] { return !fight.busy(id); }));
     combat.take_log();
     bool ran_up = false;
-    CHECK(run(60.0f, [&] {
+    CHECK(run(150.0f, [&] {
         for (const std::string& line : combat.take_log()) {
             ran_up = ran_up || line.find("runs up") != std::string::npos;
         }

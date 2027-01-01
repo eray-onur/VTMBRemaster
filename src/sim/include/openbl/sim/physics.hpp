@@ -38,7 +38,9 @@ using EntityId = std::uint32_t;
 // What a body is made of, from its model's .phy.
 struct PhysicsShape {
     // Collision points, model space: the hull's corners and the middles of
-    // its faces and edges, the farthest apart first (at most kMaxPoints).
+    // its faces and edges, the farthest apart first (at most kMaxPoints);
+    // then the corners left that stand more than kCornerGap from any taken
+    // (a barrel's rim has 59), at most kMaxCorners in all.
     std::vector<formats::Vec3> points;
     formats::Vec3 mass_center{};       // Model space.
     formats::Vec3 extent{};            // The points' box, its size along the model's axes.
@@ -48,7 +50,8 @@ struct PhysicsShape {
     float damping = 0, rot_damping = 0; // The .phy's: of its speed and its turning, each second.
     // What it breaks into (the .phy's "break" blocks: docs/scripting/physics.md#breaking).
     std::vector<formats::PhyBreak> breaks;
-    static constexpr std::size_t kMaxPoints = 32;
+    static constexpr std::size_t kMaxPoints = 32, kMaxCorners = 64;
+    static constexpr float kCornerGap = 1.0f;
     // Nothing if the model has no .phy (or one with no hull).
     static std::optional<PhysicsShape> load(const vfs::GameFileSystem& files, std::string_view model);
     // A brush model's (func_physbox, a brush phys_convert turns): from the
@@ -140,6 +143,10 @@ public:
         std::vector<Rest> rests;
         int roused = 0;       // How often in a row it woke because another body it lay on had moved,
         std::uint64_t slept_tick = 0; // and the tick it last fell asleep at.
+        bool on_edge = false; // An edge of something holds it, between its points (collide_edges).
+        // The edges that cut into it where the map places it (their ends):
+        // left be until they are out of it, as its buried points are.
+        std::vector<std::pair<Vec3, Vec3>> edges_from_start;
         bool stepped = false; // Moved since it was made (one begun asleep has not).
         // Held by a constraint (phys_ballsocket, phys_constraint, ...), which
         // OpenBL does not build yet: kept as the map has it.
@@ -458,6 +465,9 @@ private:
     // it slept).
     void collide(World& world, EntityId id, Body& b, float h, std::vector<EntityId>& woken,
                  std::vector<Contact>& contacts);
+    // The edges of what stands still that cut into it between its points.
+    void collide_edges(World& world, EntityId id, Body& b, float h, std::int32_t mask, EntityId ignored,
+                       std::vector<Contact>& contacts);
     // The bounce: each contact's point leaving its surface at the
     // elasticity times the speed it came at it.
     void bounce(const std::vector<Contact>& contacts, float h);

@@ -116,6 +116,7 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 | Pushing vases and crates (`func_pushable`) | Not traced: the player's physics shadow pushes them | They slide without tipping, at the same speed whatever the player's own | [physics.md](scripting/physics.md#func_pushable) |
 | The bar across the temple's doors | Damped so that nothing moves it; what the hand makes of that was not traced | Lifted off with Strength 3, and it falls when let go | [physics.md](scripting/physics.md#func_pushable) |
 | Light things in the way | Not traced | People push them aside as they walk | [physics.md](scripting/physics.md#characters) |
+| Items the map places | Loose from the start: they settle as the map starts | They stay where the map has them. Only what is dropped falls and tumbles | [physics.md](scripting/physics.md#items) |
 
 ## Maps and saves
 

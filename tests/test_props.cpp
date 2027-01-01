@@ -1076,7 +1076,7 @@ TEST_CASE("Props integration: a weapon lying beyond the near search is taken alo
         const formats::Vec3 d = toward(o);
         const sim::Trace t = world.trace(eye, o, {0, 0, 0}, {0, 0, 0}, sim::contents::Use, player.id());
         const float flat = std::hypot(o[0] - eye[0], o[1] - eye[1]);
-        if (t.fraction >= 0.99f && flat > 110.0f &&
+        if ((t.fraction >= 0.99f || t.entity == static_cast<std::int32_t>(laid)) && flat > 110.0f &&
             world.use_target(player.id(), eye, d) == laid) {
             katana = laid;
             at = o;

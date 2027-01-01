@@ -4411,7 +4411,8 @@ public:
                 }
                 formats::Vec3 angles{};
                 std::sscanf(std::string(e->value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
-                props_->add_entity_model(static_cast<std::int32_t>(items_drawn_), model, e->position(), angles);
+                // (Where it was made: its motion since, a body's, is in its state below.)
+                props_->add_entity_model(static_cast<std::int32_t>(items_drawn_), model, e->origin(), angles);
                 if (e->created() && e->classname().starts_with("item_")) {
                     std::cout << "laid " << e->classname() << " at " << e->position()[0] << " " << e->position()[1]
                               << " " << e->position()[2] << "\n";
@@ -13245,9 +13246,9 @@ public:
             pick(kind, item, *player);
             return;
         }
-        // Drop: out of the hands if it is the last one there, then on the
-        // floor a step ahead (OpenBL's place: the original's dropitem was not
-        // traced), a gun with the rounds in its magazine.
+        // Drop: out of the hands if it is the last one there, then thrown a
+        // little way ahead (World::drop_item), a gun with the rounds in its
+        // magazine.
         const auto had = c->items.find(item);
         if (had == c->items.end() || had->second <= 0 || !def->second.droppable) {
             return;
@@ -13271,10 +13272,7 @@ public:
             const auto loaded = c->magazines.find(item);
             rounds = loaded != c->magazines.end() ? loaded->second : def->second.magazine;
         }
-        const float r = player->facing() * 0.017453292f;
-        const formats::Vec3 at = player->feet();
-        simulation_->lay_item(item, {at[0] + 24.0f * std::cos(r), at[1] + 24.0f * std::sin(r), at[2]}, player->facing(),
-                              rounds, player->id());
+        simulation_->drop_item(item, player->id(), rounds);
         if (--had->second <= 0) {
             c->items.erase(had);
             c->magazines.erase(item);

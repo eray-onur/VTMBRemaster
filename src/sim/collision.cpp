@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <tuple>
 
 namespace openbl::sim {
 
@@ -677,6 +678,266 @@ std::optional<Collision::Hull> Collision::make_hull(std::span<const Vec3> points
         add_plane(n, -h.mins[static_cast<std::size_t>(k)]);
     }
     return h;
+}
+
+namespace {
+
+// The edges of the convex piece the planes bound: each plane's face cut out
+// of it by the others. (A plane that only touches it, a bevel, has no face.)
+std::vector<Collision::Edge> edges_within(std::span<const std::tuple<Vec3, float, std::int32_t>> planes) {
+    std::vector<Collision::Edge> edges;
+    const auto near = [](const Vec3& p, const Vec3& q) {
+        const Vec3 d = sub(p, q);
+        return dot(d, d) < 0.01f * 0.01f;
+    };
+    std::vector<Vec3> face, cut;
+    for (std::size_t i = 0; i < planes.size(); ++i) {
+        const auto& [n, dist, texinfo] = planes[i];
+        const Vec3 up = std::abs(n[2]) < 0.9f ? Vec3{0, 0, 1} : Vec3{1, 0, 0};
+        Vec3 u = cross(up, n);
+        const float len = std::sqrt(dot(u, u));
+        if (len < 1e-6f) {
+            continue;
+        }
+        u = {u[0] / len, u[1] / len, u[2] / len};
+        const Vec3 v = cross(n, u);
+        constexpr float kFar = 32768.0f;
+        face.clear();
+        for (const auto& [s, t] : {std::pair{-kFar, -kFar}, std::pair{kFar, -kFar}, std::pair{kFar, kFar}, std::pair{-kFar, kFar}}) {
+            face.push_back({n[0] * dist + u[0] * s + v[0] * t, n[1] * dist + u[1] * s + v[1] * t,
+                            n[2] * dist + u[2] * s + v[2] * t});
+        }
+        for (std::size_t j = 0; j < planes.size() && face.size() >= 3; ++j) {
+            const auto& [m, far, other] = planes[j];
+            if (j == i || dot(m, n) > 0.99999f) {
+                continue;
+            }
+            cut.clear();
+            for (std::size_t k = 0; k < face.size(); ++k) {
+                const Vec3& p = face[k];
+                const Vec3& q = face[(k + 1) % face.size()];
+                const float dp = dot(m, p) - far, dq = dot(m, q) - far;
+                if (dp <= 0) {
+                    cut.push_back(p);
+                }
+                if ((dp < 0 && dq > 0) || (dp > 0 && dq < 0)) {
+                    const float f = dp / (dp - dq);
+                    cut.push_back({p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f, p[2] + (q[2] - p[2]) * f});
+                }
+            }
+            face.swap(cut);
+        }
+        if (face.size() < 3) {
+            continue;
+        }
+        Vec3 area{};
+        for (std::size_t k = 1; k + 1 < face.size(); ++k) {
+            const Vec3 c = cross(sub(face[k], face[0]), sub(face[k + 1], face[0]));
+            area = {area[0] + c[0], area[1] + c[1], area[2] + c[2]};
+        }
+        if (dot(area, area) < 0.05f * 0.05f) {
+            continue; // A sliver: the plane touches it along an edge.
+        }
+        for (std::size_t k = 0; k < face.size(); ++k) {
+            const Vec3& p = face[k];
+            const Vec3& q = face[(k + 1) % face.size()];
+            if (near(p, q)) {
+                continue;
+            }
+            const auto other = std::find_if(edges.begin(), edges.end(), [&](const Collision::Edge& e) {
+                return (near(e.a, p) && near(e.b, q)) || (near(e.a, q) && near(e.b, p));
+            });
+            if (other != edges.end()) {
+                other->n2 = n;
+            } else {
+                edges.push_back({p, q, n, n, texinfo});
+            }
+        }
+    }
+    return edges;
+}
+
+} // namespace
+
+const std::vector<Collision::Edge>& Collision::edges_of(const Hull& hull) {
+    if (!hull.edges) {
+        std::vector<std::tuple<Vec3, float, std::int32_t>> planes;
+        for (const auto& [n, d] : hull.planes) {
+            planes.emplace_back(n, d, -1);
+        }
+        hull.edges = edges_within(planes);
+    }
+    return *hull.edges;
+}
+
+const std::vector<Collision::Edge>& Collision::edges_of_brush(std::uint32_t brush) const {
+    const auto [it, made] = brush_edges_.try_emplace(brush);
+    const BrushBox& b = brush_boxes_[brush];
+    if (made && !b.broken) {
+        std::vector<std::tuple<Vec3, float, std::int32_t>> planes;
+        for (std::uint32_t side = b.first_side; side < b.first_side + b.num_sides; ++side) {
+            planes.emplace_back(sides_[side].normal, sides_[side].dist, sides_[side].texinfo);
+        }
+        it->second = edges_within(planes);
+    }
+    return it->second;
+}
+
+void Collision::focus_edges(const Vec3& lo, const Vec3& hi, std::int32_t mask, std::vector<Edge>& out) const {
+    const auto add = [&](const Edge& e) {
+        for (int k = 0; k < 3; ++k) {
+            if (std::max(e.a[k], e.b[k]) < lo[k] || std::min(e.a[k], e.b[k]) > hi[k]) {
+                return;
+            }
+        }
+        out.push_back(e);
+    };
+    for (const std::uint32_t brush : focus_.brushes) {
+        if (brush_boxes_[brush].contents & mask) {
+            for (const Edge& e : edges_of_brush(brush)) {
+                add(e);
+            }
+        }
+    }
+    if (!(mask & contents::Solid)) {
+        return;
+    }
+    for (const std::uint32_t i : focus_.chunks) {
+        const Displacement& d = displacements_[chunk_refs_[i].displacement];
+        const Displacement::Chunk& c = d.chunks[chunk_refs_[i].chunk];
+        for (std::uint32_t t = c.first; t < c.first + c.count; ++t) {
+            const Triangle& tri = d.triangles[t];
+            const Vec3& back = d.planes[t].first; // (trace_chunk: the front is against it.)
+            const Vec3 n{-back[0], -back[1], -back[2]};
+            add({tri.a, tri.b, n, n, d.texinfo});
+            add({tri.b, tri.c, n, n, d.texinfo});
+            add({tri.c, tri.a, n, n, d.texinfo});
+        }
+    }
+    if (!(mask & contents::SkipProps)) {
+        for (const std::uint32_t i : focus_.hulls) {
+            for (const Edge& e : edges_of(hulls_[i])) {
+                add(e);
+            }
+        }
+    }
+}
+
+void Collision::model_edges(std::size_t model, std::int32_t mask, std::vector<Edge>& out) const {
+    const auto [it, made] = model_brushes_.try_emplace(model);
+    if (made && model < bsp_.models.size() && !bsp_.nodes.empty()) {
+        std::vector<std::int32_t> todo{bsp_.models[model].head_node};
+        while (!todo.empty()) {
+            const std::int32_t node = todo.back();
+            todo.pop_back();
+            if (node >= 0) {
+                todo.push_back(nodes_[static_cast<std::size_t>(node)].children[0]);
+                todo.push_back(nodes_[static_cast<std::size_t>(node)].children[1]);
+                continue;
+            }
+            const formats::BspLeaf& leaf = bsp_.leafs[static_cast<std::size_t>(-(node + 1))];
+            for (std::uint32_t i = 0; i < leaf.num_leaf_brushes; ++i) {
+                const std::size_t lb = std::size_t{leaf.first_leaf_brush} + i;
+                if (lb < bsp_.leaf_brushes.size() && bsp_.leaf_brushes[lb] < bsp_.brushes.size()) {
+                    it->second.push_back(static_cast<std::uint32_t>(bsp_.leaf_brushes[lb]));
+                }
+            }
+        }
+        std::sort(it->second.begin(), it->second.end());
+        it->second.erase(std::unique(it->second.begin(), it->second.end()), it->second.end());
+    }
+    for (const std::uint32_t brush : it->second) {
+        if (brush_boxes_[brush].contents & mask) {
+            const std::vector<Edge>& edges = edges_of_brush(brush);
+            out.insert(out.end(), edges.begin(), edges.end());
+        }
+    }
+}
+
+void Collision::group_edges(std::size_t group, std::vector<Edge>& out) const {
+    for (const Hull& h : groups_[group]) {
+        const std::vector<Edge>& edges = edges_of(h);
+        out.insert(out.end(), edges.begin(), edges.end());
+    }
+}
+
+std::optional<Collision::Cut> Collision::cut_group(std::size_t group, const Edge& edge, const Vec3& a0,
+                                                   const Vec3& b0) const {
+    const Vec3& a = edge.a;
+    const Vec3& b = edge.b;
+    std::optional<Cut> best;
+    const auto along = [](const Vec3& p, const Vec3& q, float t) {
+        return Vec3{p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t};
+    };
+    for (const Hull& h : groups_[group]) {
+        // The part of it within every plane.
+        float t0 = 0, t1 = 1;
+        for (const auto& [n, d] : h.planes) {
+            const float da = dot(n, a) - d, db = dot(n, b) - d;
+            if (da >= 0 && db >= 0) {
+                t0 = 1;
+                t1 = 0;
+                break;
+            }
+            if (da > 0) {
+                t0 = std::max(t0, da / (da - db));
+            } else if (db > 0) {
+                t1 = std::min(t1, da / (da - db));
+            }
+            if (t0 >= t1) {
+                break;
+            }
+        }
+        if (t0 >= t1) {
+            continue;
+        }
+        const Vec3 p = along(a, b, t0), q = along(a, b, t1);
+        const Vec3 before = along(a0, b0, (t0 + t1) * 0.5f);
+        Cut cut;
+        float least = std::numeric_limits<float>::max();
+        bool came = false;
+        for (const auto& [n, d] : h.planes) {
+            const float dp = d - dot(n, p), dq = d - dot(n, q); // How deep each end is.
+            const float out = std::max(dp, dq);
+            const bool from = dot(n, before) - d > 0;
+            constexpr float kInto = 0.1f;
+            if (dot(n, edge.n1) > kInto || dot(n, edge.n2) > kInto) {
+                continue; // The hull would go into what the edge bounds.
+            }
+            if ((from && !came) || (from == came && out < least)) {
+                came = from;
+                least = out;
+                const float f = dp + dq > 1e-6f ? std::clamp(dq / (dp + dq), 0.0f, 1.0f) : 0.5f;
+                cut = {along(p, q, f), n, out};
+            }
+        }
+        if (least == std::numeric_limits<float>::max()) {
+            // Edge against edge: the hull goes halfway between the two faces,
+            // as far as takes the edge out of it.
+            Vec3 way{edge.n1[0] + edge.n2[0], edge.n1[1] + edge.n2[1], edge.n1[2] + edge.n2[2]};
+            const float len = std::sqrt(dot(way, way));
+            if (len < 1e-3f) {
+                continue;
+            }
+            way = {way[0] / len, way[1] / len, way[2] / len};
+            for (const auto& [n, d] : h.planes) {
+                const float gain = -dot(n, way);
+                if (gain < 1e-3f) {
+                    continue;
+                }
+                const float dp = (d - dot(n, p)) / gain, dq = (d - dot(n, q)) / gain;
+                if (const float out = std::max(dp, dq); out < least) {
+                    least = out;
+                    const float f = dp + dq > 1e-6f ? std::clamp(dq / (dp + dq), 0.0f, 1.0f) : 0.5f;
+                    cut = {along(p, q, f), {-way[0], -way[1], -way[2]}, out};
+                }
+            }
+        }
+        if (least < std::numeric_limits<float>::max() && (!best || cut.depth > best->depth)) {
+            best = cut;
+        }
+    }
+    return best;
 }
 
 // A hull as a brush: the box against each plane pushed out by its reach.

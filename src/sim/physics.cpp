@@ -106,6 +106,9 @@ constexpr float kStillReach = 1.5f;
 // of a swing it is within that reach for more than half a second, and would
 // stop there askew (OpenBL's).
 constexpr float kStillHanging = 2.5f;
+// How deep an edge may lie in a body: resting on faces, its points already
+// stop it a hair (0.03) off, and the edges in those faces are no matter.
+constexpr float kEdgeSlop = 0.05f;
 // How near a surface it touched a corner counts as resting on it.
 constexpr float kSkin = 0.25f;
 // A push on a body asleep smaller than this (units) treats it as fixed and
@@ -168,6 +171,15 @@ float read_damage_table(const std::vector<ImpactEntry>& table, float impulse) {
 // The player and NPCs (contents::Monster) stand in a body's way too.
 constexpr std::int32_t kMask = contents::Solid | contents::Window | contents::Grate | contents::Moveable |
                                contents::Debris | contents::Monster;
+
+// A body's model posed with its mass centre at `x`, turned by `q`.
+Transform model_pose(const PhysicsProps::Body& b, const Vec3& x, const Quat& q) {
+    Transform t;
+    t.rotation = to_rotation(q);
+    const Vec3 back = rotate(q, b.com);
+    t.translation = {x[0] - back[0], x[1] - back[1], x[2] - back[2]};
+    return t;
+}
 
 // The entity's pose now: its map pose, then its motion.
 Transform pose_of(const World& world, EntityId id, const Transform& map_pose) {
@@ -350,6 +362,20 @@ std::optional<PhysicsShape> PhysicsShape::from_phy(const formats::PhyFile& phy) 
         }
         pick = next;
     }
+    // A round one's other corners: lying on its side, it sank in between
+    // those taken (until 2027-01-01).
+    while (out.points.size() < kMaxCorners) {
+        const auto last = nearest.begin() + static_cast<std::ptrdiff_t>(corners);
+        const auto farthest = std::max_element(nearest.begin(), last);
+        if (*farthest <= kCornerGap) {
+            break;
+        }
+        const formats::Vec3 taken = all[static_cast<std::size_t>(farthest - nearest.begin())];
+        out.points.push_back(taken);
+        for (std::size_t i = 0; i < corners; ++i) {
+            nearest[i] = std::min(nearest[i], length(sub(all[i], taken)));
+        }
+    }
     return out;
 }
 
@@ -463,6 +489,17 @@ void PhysicsProps::add(World& world, EntityId id, const PhysicsShape& shape, boo
         b.buried[i] = !free;
         b.outside[i] = free.value_or(p);
         b.began_buried = b.began_buried || !free;
+    }
+    if (!e->created()) {
+        std::vector<World::SolidEdge> edges;
+        world.solid_edges(id, {b.x[0] - b.reach, b.x[1] - b.reach, b.x[2] - b.reach},
+                          {b.x[0] + b.reach, b.x[1] + b.reach, b.x[2] + b.reach}, mask_of(b), b.family, edges);
+        const Transform at = model_pose(b, b.x, b.q);
+        for (const World::SolidEdge& edge : edges) {
+            if (const auto cut = world.cut_body(id, at, at, edge); cut && cut->depth > kEdgeSlop) {
+                b.edges_from_start.emplace_back(edge.a, edge.b);
+            }
+        }
     }
     world.unfocus_traces();
     // Made asleep (spawnflag 1), else woken (vampire.dll's
@@ -1158,6 +1195,7 @@ void PhysicsProps::collide(World& world, EntityId id, Body& b, float h, std::vec
                     b.outside[i] = corner(b, i);
                     b.touching[i] = {};
                 }
+                b.on_edge = false;
                 return;
             }
         }
@@ -1337,6 +1375,94 @@ void PhysicsProps::collide(World& world, EntityId id, Body& b, float h, std::vec
             other->x = sub(other->x, scale(dir, lambda / other->mass));
             other->q = turned(other->q, inv_inertia_world(*other, cross(r2, scale(dir, -lambda))));
         }
+    }
+    collide_edges(world, id, b, h, mask, ignored, contacts);
+}
+
+// What its points do not find: an edge of something that stands still, in
+// through one of its faces between them (a step's nose under a rifle, the
+// rim of a table under a plank). Until 2027-01-01 such a body sank in until
+// a point of its own touched. Out by the face it came in through.
+void PhysicsProps::collide_edges(World& world, EntityId id, Body& b, float h, std::int32_t mask, EntityId ignored,
+                                 std::vector<Contact>& contacts) {
+    b.on_edge = false;
+    thread_local std::vector<World::SolidEdge> edges;
+    edges.clear();
+    world.solid_edges(id, {b.x[0] - b.reach, b.x[1] - b.reach, b.x[2] - b.reach},
+                      {b.x[0] + b.reach, b.x[1] + b.reach, b.x[2] + b.reach}, mask, b.family, edges);
+    for (const World::SolidEdge& e : edges) {
+        if (ignored != kNoEntity && e.entity == static_cast<std::int32_t>(ignored)) {
+            continue;
+        }
+        // Nowhere near it?
+        const Vec3 way = sub(e.b, e.a), to = sub(b.x, e.a);
+        const float f = std::clamp(dot(way, to) / std::max(dot(way, way), 1e-6f), 0.0f, 1.0f);
+        const Vec3 off = sub(to, scale(way, f));
+        if (dot(off, off) > b.reach * b.reach) {
+            continue;
+        }
+        const auto cut = world.cut_body(id, model_pose(b, b.x, b.q), model_pose(b, b.x_prev, b.q_prev), e);
+        const auto began = b.edges_from_start.empty()
+                               ? b.edges_from_start.end()
+                               : std::find(b.edges_from_start.begin(), b.edges_from_start.end(), std::pair{e.a, e.b});
+        if (!cut || cut->depth <= kEdgeSlop) {
+            if (began != b.edges_from_start.end()) {
+                b.edges_from_start.erase(began); // Out of it at last.
+            }
+            continue;
+        }
+        if (began != b.edges_from_start.end()) {
+            continue;
+        }
+        b.on_edge = true;
+        const Vec3 n = scale(cut->normal, -1.0f); // The body's way off it.
+        const Vec3 r = sub(cut->at, b.x);
+        // Where that point of the body was a substep ago.
+        const Vec3 before = vadd(b.x_prev, rotate(b.q_prev, rotate(conj(b.q), r)));
+        const Vec3 moved = sub(cut->at, before);
+        const float full = cut->depth - kEdgeSlop;
+        const float depth = std::min(full, std::max(0.0f, -dot(moved, n)));
+        if (const float eased = std::min(full - depth, kEaseOut * h); eased > 0) { // As collide's.
+            b.x = vadd(b.x, scale(n, eased));
+            b.x_prev = vadd(b.x_prev, scale(n, eased));
+        }
+        if (depth <= 0) {
+            continue;
+        }
+        Trace t;
+        t.entity = e.entity;
+        t.texinfo = e.texinfo;
+        const auto [friction, elasticity] = surface_of(world, t);
+        Vec3 fix = scale(n, depth);
+        const Vec3 slide = sub(moved, scale(n, dot(moved, n)));
+        if (const float along = length(slide); along > 1e-6f) {
+            fix = sub(fix, scale(slide, std::min(1.0f, b.friction * friction * depth / along)));
+        }
+        if (e.entity > 0) {
+            const auto o = static_cast<EntityId>(e.entity);
+            if (bodies_.count(o)) {
+                touched_.insert({std::min(id, o), std::max(id, o)});
+            } else {
+                touched_statics_.insert({id, o});
+            }
+        }
+        Contact c;
+        c.body = id;
+        c.other = kNoBody;
+        c.at = cut->at;
+        c.n = n;
+        c.closing = -dot(moved, n) / h;
+        c.elasticity = b.elasticity * elasticity;
+        contacts.push_back(c);
+        const float d = length(fix);
+        if (d < 1e-5f) {
+            continue;
+        }
+        const Vec3 dir = scale(fix, 1.0f / d);
+        const Vec3 a = cross(r, dir);
+        const float lambda = d / (1.0f / b.mass + dot(a, inv_inertia_world(b, a)));
+        b.x = vadd(b.x, scale(dir, lambda / b.mass));
+        b.q = turned(b.q, inv_inertia_world(b, cross(r, scale(dir, lambda))));
     }
 }
 
@@ -2223,8 +2349,8 @@ void PhysicsProps::advance(World& world, double seconds) {
                 b.w = scale(rotation_vector(mul(b.q, conj(b.q_prev))), 1.0f / h);
                 // Its .phy's damping, and the rolling resistance while it
                 // touches something.
-                const bool touching = std::any_of(b.touching.begin(), b.touching.end(),
-                                                  [](const Vec3& n) { return dot(n, n) > 0; });
+                const bool touching = b.on_edge || std::any_of(b.touching.begin(), b.touching.end(),
+                                                               [](const Vec3& n) { return dot(n, n) > 0; });
                 // Held by a constraint, a body's swing dies away: OpenBL's
                 // stand-in for Ipion's air drag (air_density, not read),
                 // without which a hanging lantern swings for ever.
