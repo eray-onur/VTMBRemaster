@@ -37,6 +37,14 @@ add_library(openbl_options INTERFACE)
 if(MSVC)
     target_compile_options(openbl_options INTERFACE /W4 /permissive- /utf-8 /Zc:__cplusplus)
     target_compile_definitions(openbl_options INTERFACE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+    # Control Flow Guard: first-party code emits a check before each indirect
+    # call, and the executables that link it are marked CFG-enabled (alongside
+    # the ASLR and DEP the toolchain sets by default). Defence in depth for a
+    # program that parses untrusted maps, models, textures and saves from mods.
+    # /guard:cf is the compiler flag, /GUARD:CF the linker's; a static library
+    # ignores the link option, so only the executables are marked.
+    target_compile_options(openbl_options INTERFACE /guard:cf)
+    target_link_options(openbl_options INTERFACE /GUARD:CF)
     if(OPENBL_WARNINGS_AS_ERRORS)
         target_compile_options(openbl_options INTERFACE /WX)
     endif()
