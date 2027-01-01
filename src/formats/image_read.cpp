@@ -21,6 +21,12 @@ std::uint32_t load_be32(const std::byte* p) {
            (static_cast<std::uint32_t>(p[2]) << 8) | static_cast<std::uint32_t>(p[3]);
 }
 
+// The largest picture OpenBL will decode. No texture the game or its mods
+// ship comes near this; a header claiming more is malformed and is rejected
+// before any buffer is sized from it, so a crafted file cannot force a huge
+// allocation (65535x65535 would otherwise ask for ~17 GB).
+constexpr std::uint32_t kMaxImageDim = 16384;
+
 std::uint8_t paeth(int a, int b, int c) {
     const int p = a + b - c;
     const int pa = std::abs(p - a);
@@ -63,7 +69,7 @@ Image decode_png(std::span<const std::byte> data) {
     if (depth != 8 || interlace != 0 || (color != 0 && color != 2 && color != 6)) {
         throw FormatError("PNG: only 8-bit non-interlaced greyscale, RGB or RGBA is supported");
     }
-    if (img.width == 0 || img.height == 0 || img.width > 32768 || img.height > 32768) {
+    if (img.width == 0 || img.height == 0 || img.width > kMaxImageDim || img.height > kMaxImageDim) {
         throw FormatError("PNG: bad dimensions");
     }
     const std::size_t channels = color == 0 ? 1 : (color == 2 ? 3 : 4);
@@ -123,12 +129,18 @@ Image decode_tga(std::span<const std::byte> data) {
     if (colormap != 0 || (type != 2 && type != 10) || (bpp != 24 && bpp != 32)) {
         in.fail("only 24/32-bit true-colour TGA is supported");
     }
-    if (img.width == 0 || img.height == 0) {
+    if (img.width == 0 || img.height == 0 || img.width > kMaxImageDim || img.height > kMaxImageDim) {
         in.fail("bad dimensions");
     }
     in.bytes(id_length);
     const std::size_t pixel_size = bpp / 8;
     const std::size_t count = std::size_t{img.width} * img.height;
+    // An uncompressed image stores pixel_size bytes per pixel, so the file
+    // must really hold them: reject a header that claims more than is there
+    // before sizing the buffer from it.
+    if (type == 2 && count * pixel_size > in.remaining()) {
+        in.fail("pixel data runs past the end of the file");
+    }
     std::vector<std::uint8_t> bgra(count * 4, 255);
     auto read_pixel = [&](std::size_t i) {
         const auto p = in.bytes(pixel_size);
@@ -194,7 +206,8 @@ Image decode_bmp(std::span<const std::byte> data) {
     const std::uint32_t compression = r.u32();
     r.bytes(12);
     std::uint32_t colors = r.u32();
-    if (header < 40 || width <= 0 || height == 0 || width > 16384 || std::abs(height) > 16384 || compression != 0 ||
+    if (header < 40 || width <= 0 || height == 0 || width > static_cast<std::int32_t>(kMaxImageDim) ||
+        std::abs(height) > static_cast<std::int32_t>(kMaxImageDim) || compression != 0 ||
         (bpp != 8 && bpp != 24 && bpp != 32)) {
         r.fail("unsupported bitmap (only uncompressed 8, 24 and 32-bit)");
     }
@@ -214,8 +227,13 @@ Image decode_bmp(std::span<const std::byte> data) {
     Image img;
     img.width = static_cast<std::uint32_t>(width);
     img.height = static_cast<std::uint32_t>(std::abs(height));
-    img.rgba.resize(std::size_t{img.width} * img.height * 4);
     const std::size_t stride = (std::size_t{img.width} * bpp / 8 + 3) & ~std::size_t{3};
+    // The rows must really be in the file: reject a header that points past
+    // the end before sizing the buffer from its dimensions.
+    if (std::size_t{pixels} + std::size_t{img.height} * stride > data.size()) {
+        r.fail("pixel data runs past the end of the file");
+    }
+    img.rgba.resize(std::size_t{img.width} * img.height * 4);
     for (std::uint32_t row = 0; row < img.height; ++row) {
         r.seek(pixels + row * stride);
         const auto line = r.bytes(std::size_t{img.width} * bpp / 8);
