@@ -162,10 +162,10 @@ void Zombies::choose(sim::World& world, NpcActions& actions, sim::Player& player
         z.enemy = true; // The closest player, each think (0x103e0a00).
     }
     if (z.enemy) {
-        // ALERT or COMBAT: the melee attack if it sees the player (through
-        // walls: FVisible, 0x103e0bc0), else it stands.
+        // ALERT or COMBAT: the melee attack if it sees the player (however
+        // far, and through walls: FVisible, 0x103e0bc0), else it stands.
         world.perception().set_alert(id, true);
-        if (!player.dead() && world.perception().sees_player(world, id, false)) {
+        if (world.perception().zombie_sees_enemy(world, id)) {
             z.doing = Doing::Chase;
             return;
         }
@@ -388,7 +388,7 @@ std::vector<NpcBlow> Zombies::update(sim::World& world, NpcActions& actions, con
                 (z.doing == Doing::Chase || z.doing == Doing::Stand || z.doing == Doing::Failed) && !player.dead() &&
                 player.grabbed_by() == sim::kNoEntity && player_distance >= grab.lunge_min &&
                 player_distance <= grab.lunge_max && time >= z.grab_ready &&
-                world.perception().sees_player(world, id, false) &&
+                world.perception().zombie_sees_enemy(world, id) &&
                 grab.percent > std::uniform_int_distribution<int>(0, 99)(rng)) {
                 z.grab_ready = time + grab.delay_between;
                 z.doing = Doing::Lunge;

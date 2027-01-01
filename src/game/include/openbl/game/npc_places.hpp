@@ -29,7 +29,8 @@
 namespace openbl::game {
 
 // A type of place (vdata/system/interestingplacetypelist.txt): what an NPC
-// plays there, each activity with its frequency in a hundred.
+// plays there, each activity with its share of a hundred (the file's
+// frequencies are weights, scaled to it as they are read, 0x102dcf70).
 struct PlaceType {
     using Activities = std::vector<std::pair<std::string, float>>;
     std::string name;
@@ -40,8 +41,8 @@ struct PlaceType {
     bool instant_death = false;
     // One of `list` by its frequencies (0x102dd470): a number from 0 to 100
     // is taken off by each in turn, the first to bring it under 0 chosen;
-    // none (they need not add up to 100): `leftover` (the original's is
-    // empty, which an activity list takes as standing about, ACT_IDLE).
+    // none, `list` being empty: `leftover` (the original's is empty, which an
+    // activity list takes as standing about, ACT_IDLE).
     static std::string pick(const Activities& list, std::mt19937& rng, std::string_view leftover = "ACT_IDLE");
 };
 

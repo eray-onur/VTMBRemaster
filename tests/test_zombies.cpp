@@ -712,6 +712,53 @@ TEST_CASE("Zombies: the AI types by name, cowering until struck, too far from th
     CHECK(zombies.fighting(still));
 }
 
+TEST_CASE("Zombies: one that attacks the player sees them however far, in its view cone") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    RecordingScriptHost scripts;
+    World world(map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "0 0 0" }
+{ "classname" "npc_VZombie" "targetname" "far" "origin" "1400 0 0" "angles" "0 180 0" "ZombieAIType" "1" "npc_perception" "3"
+  "model" "models/character/monster/undead/male/undead_Male.mdl" "stattemplate" "Zombie" "remove_distance" "3000" }
+{ "classname" "npc_VZombie" "targetname" "away" "origin" "0 1400 0" "angles" "0 90 0" "ZombieAIType" "1" "npc_perception" "3"
+  "model" "models/character/monster/undead/male/undead_Male.mdl" "stattemplate" "Zombie" "remove_distance" "3000" }
+)"),
+                &scripts);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.set_player_character(Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    Player& player = world.spawn_player();
+    game::NpcActions actions(fs);
+    game::Zombies zombies(fs);
+    std::mt19937 rng(3);
+    float t = 0;
+    const EntityId far = world.find_by_name("far")[0], away = world.find_by_name("away")[0];
+    const auto step = [&](float seconds) {
+        for (const float end = t + seconds; t < end; t += 0.05f) {
+            player.teleport(world, {0, 0, 0}); // (No floor in this map.)
+            zombies.update(world, actions, nullptr, player, t, 0.05f, rng, {});
+            actions.update(world, t);
+            world.advance(0.05);
+        }
+    };
+    step(6.0f); // Out of the ground.
+    CHECK(zombies.fighting(far));
+    CHECK(zombies.fighting(away));
+    // 1400 units off, three times its seek distance: seen by the one that
+    // faces the player, which sets off; the one with its back to them stands.
+    CHECK(world.perception().zombie_sees_enemy(world, far));
+    CHECK_FALSE(world.perception().sees_player(world, far, false));
+    CHECK((zombies.doing(far) == game::Zombies::Doing::Chase || zombies.doing(far) == game::Zombies::Doing::Failed));
+    CHECK_FALSE(world.perception().zombie_sees_enemy(world, away));
+    CHECK(zombies.doing(away) == game::Zombies::Doing::Stand);
+}
+
 TEST_CASE("Zombies: struck as it crawls out, it dies; one that ragdolls takes no notice") {
     const auto dir = test::game_dir();
     if (!dir) {

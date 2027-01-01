@@ -109,9 +109,9 @@ The `ZombieAIType` key (a number), a maker's `Flag_ZombieAIType`, or the `SetZom
 
 `SelectSchedule` (`0x103df2e0`), with the player for its enemy:
 
-- **It sees them** (`FVisible`, `0x103e0bc0`: no line of sight is asked, so walls do not hide the player; Obfuscate does): `SCHED_VZOMBIE_MELEE_ATTACK`. It walks up at its run, a shamble of 17 units a second, then makes one of its fists' attacks, picked by their weights: `Claw1`, `Claw2` (twice as likely) or `Lunge`. Their hit records strike as any NPC's ([melee.md](melee.md)). A blow that reaches the player, blocked or not, spatters blood on them: the impact table's `Impact_Flesh_Emitter`, as the fists are not in it ([damage.md](damage.md#impact-effects)). A landed one also washes the screen red ([damage.md](damage.md#the-damage-fade)).
+- **It sees them** (`COND_SEE_ENEMY`, from `GatherEnemyConditions`, `0x10270cba`): the player is in its view cone and not Obfuscated (its `FVisible`, `0x103e0bc0`), however far off and whatever is between. (Until 2027-01-01 OpenBL also asked for its seek distance, 440 units in the cemetery, so most of a wave stood where it rose.) Then `SCHED_VZOMBIE_MELEE_ATTACK`. It walks up at its run, a shamble of 17 units a second, then makes one of its fists' attacks, picked by their weights: `Claw1`, `Claw2` (twice as likely) or `Lunge`. Their hit records strike as any NPC's ([melee.md](melee.md)). A blow that reaches the player, blocked or not, spatters blood on them: the impact table's `Impact_Flesh_Emitter`, as the fists are not in it ([damage.md](damage.md#impact-effects)). A landed one also washes the screen red ([damage.md](damage.md#the-damage-fade)).
 - **No way to them:** it waits two to three seconds facing them, then tries again.
-- **It does not see them:** it stands. A zombie never hunts where it last saw the player.
+- **It does not see them:** it stands, facing as it did; one that rose with its back to the player waits so. A zombie never hunts where it last saw the player.
 
 **Every hit makes it flinch** (`OnTakeDamage`, `0x103e06d0`): `ACT_BIG_FLINCH`, whatever it was doing, even when the blow did no damage. It is not knocked back, and it neither dodges nor blocks.
 
@@ -152,7 +152,9 @@ The Hollywood cemetery's gate zombies come from eight makers with type 2 and `us
 
 - **The places** are [interesting places](interesting_places.md). The zombie has its own copies of the schedules (`SCHED_VZOMBIE_WALK_TO_INTERESTING_PLACE`…), which seeing the player does not interrupt and which do not wait for the player to be able to see it before it sets off again.
 - **No place to go:** where a human stands and looks again, a zombie wanders (`SCHED_VZOMBIE_WANDER`, `TASK_VZOMBIE_WANDER_GET_PATH`): it walks towards the node nearest it, a cycle of its walk at a time, until it is there, then looks for a place again.
-- **The type** `zombie_bang_gate` plays `ACT_IDLE` 1 time in 100 and `ACT_MELEE_ATTACK_HEAVY` (`BangGate`) 5 in 100; the rest of the hundred is its idle too.
+- **The type** `zombie_bang_gate` plays `ACT_IDLE` 1 time in 6 and `ACT_MELEE_ATTACK_HEAVY` (`BangGate`) 5 in 6: its frequencies, 1 and 5, are [weights](interesting_places.md#the-types). One zombie bangs about every 3 seconds. Until 2027-01-01 OpenBL had it 5 times in 100: left alone for the quest's five minutes, a gate took about 4 points, and the quest could not be lost.
+- **How long a gate holds:** 33 health for each of its four models ([props.md](props.md#destructable-props-prop_destructable)), 132 bangs. Left undefended, one broke between 4½ minutes and the end of the five in each of four runs (vanilla twice, the Unofficial Patch, Clan Quest Mod).
+- **The place beyond the gate** (`interesting_place_gate_zom_escape`) is enabled from the start, only hidden, and nothing in the pick looks at that (`0x102dad60`). So a zombie may pick it while the gate stands, finds no way, and picks again; once the gate is down, the first to arrive ends the quest.
 - **The bang:** `BangGate` carries animation event 1003 with option 1. The NPC's handler (`CAI_BaseNPC::HandleAnimEvent`, `0x10274e30`) passes it to its interesting place, which fires `OnAnimEvent1` (`0x102db3e0`). The map takes a point of health off the gate with it (`gate_north,RemoveHealth,1`) and counts it for the quest.
 
 ## Original bugs OpenBL leaves out

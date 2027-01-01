@@ -47,7 +47,7 @@ TEST_CASE("Interesting places: groups, types and the pick by frequency") {
     REQUIRE(lean);
     CHECK(lean->into.size() == 1);
     CHECK(lean->outof.front().first == "ACT_WALL_LEAN_OUTOF");
-    // The frequencies are out of a hundred: what they leave over is ACT_IDLE.
+    // The frequencies are weights, whatever they add up to.
     const game::PlaceType* knock = types.find("Doorknock");
     REQUIRE(knock);
     std::mt19937 rng(1);
@@ -55,8 +55,10 @@ TEST_CASE("Interesting places: groups, types and the pick by frequency") {
     for (int i = 0; i < 10000; ++i) {
         knocks += game::PlaceType::pick(knock->activities, rng) == "ACT_DOORKNOCK";
     }
-    CHECK(knocks > 50);
-    CHECK(knocks < 160); // One in a hundred.
+    CHECK(knocks > 1500);
+    CHECK(knocks < 1850); // One in six.
+    CHECK(knock->activities.front().second == doctest::Approx(83.333f));
+    CHECK(game::PlaceType::pick({}, rng) == "ACT_IDLE");
     CHECK(game::PlaceType::pick(lean->activities, rng) == "ACT_WALL_LEAN_IDLE");
 }
 

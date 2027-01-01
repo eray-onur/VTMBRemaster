@@ -69,7 +69,9 @@ Code: `sim::Crosswalk`, `sim::crosswalk_at`, `sim::crossing_shut` (`src/sim/cove
 | `Talker_Activities`, `Listener_Activities` (4) | the two parts of a conversation ([below](#conversations)) |
 | `AcceptedClasses` (18) | the classes that go there; not looked at by the choice above |
 
-**The frequencies are out of a hundred** (`0x102dd470`): a number from 0 to 100 is taken off by each in turn, and the first to bring it under 0 is played. They need not add up: what they leave over is nothing (an empty name, `0x102dd4b2`), which an activity list takes as `ACT_IDLE` and a death list as [death at once](#deaths-at-a-place). `Doorknock` (`ACT_IDLE` 5, `ACT_DOORKNOCK` 1) knocks one time in a hundred.
+**The frequencies are weights.** As the file is read, each list's are scaled to add up to a hundred (`0x102dcf70`: the sum, then each times 100 / sum, `0x102dd021`), at most eight to a list ("has too many activities. Ignoring the rest."). The pick (`0x102dd470`) then takes a number from 0 to 100, which each brings down in turn, and the first to bring it under 0 is played. Only an empty list leaves nothing (an empty name, `0x102dd4b2`), which an activity list takes as `ACT_IDLE` and a death list as [death at once](#deaths-at-a-place). `Doorknock` (`ACT_IDLE` 5, `ACT_DOORKNOCK` 1) knocks one time in six; `Dance` (`ACT_DANCE` 1, alone) always dances; `bum_idle` (4 and 1) is a bum one time in five.
+
+Until 2027-01-01 OpenBL took the numbers as they stand for hundredths and the rest for idling: the clubs' dancers danced one pick in a hundred, and the cemetery's zombies hardly ever banged a gate ([zombies.md](zombies.md#the-gates)).
 
 `ACT_IDLE` and `ACT_DISPOSITION` are the NPC's own standing about: OpenBL plays nothing of the place's then, and the NPC idles as it would anywhere.
 
@@ -101,7 +103,7 @@ Ten types have `Death_Activities`, each a single activity at 100: the diner boot
 
 1. its face for pain (`AddExpressionForEvent`);
 2. with the NPC flag `ONE_HIT_KILL` (`0x40000000`: one [knocked out](reactions.md#the-knockout)), killed at once (`0x102bee93`);
-3. else, at a place whose type prefers an instant death (`0x102beeb2`), one of its death activities is picked (by the frequencies; nothing when it has none, or when the pick leaves something over) and `SCHED_TROIKA_DO_INTERESTING_PLACE_DEATH` set: `TASK_DO_INTEREST_DEATH_ACTIVITY` plays it to its end (`0x102a650b`, `0x102abb50`), then `TASK_DIE_IMMEDIATE` (`0x102abc76`) is `CBaseCombatCharacter::Die`. The schedule has no interrupts. No activity, or one the model lacks: "Can not find interest death activity '…' in the activity list.  Dying immediately." (`Event_Killed`, `0x102bef13`).
+3. else, at a place whose type prefers an instant death (`0x102beeb2`), one of its death activities is picked (by the frequencies; nothing when it has none) and `SCHED_TROIKA_DO_INTERESTING_PLACE_DEATH` set: `TASK_DO_INTEREST_DEATH_ACTIVITY` plays it to its end (`0x102a650b`, `0x102abb50`), then `TASK_DIE_IMMEDIATE` (`0x102abc76`) is `CBaseCombatCharacter::Die`. The schedule has no interrupts. No activity, or one the model lacks: "Can not find interest death activity '…' in the activity list.  Dying immediately." (`Event_Killed`, `0x102bef13`).
 
 A killing blow kills it as anywhere. So a card player, or Larry at his wall in `la_hub_1`, dies of one punch, soaked or not, as the original has it. The death counts as the striker's: the criminal act and the Humanity of a kill, its `OnDeath`.
 
@@ -142,7 +144,7 @@ Read from `vampire.dll`: its wait and talk thinks (`0x102dc180`, `0x102dbfb0`), 
 
 **Where OpenBL differs here.**
 
-- **The part's activity** is picked when the part changes hands, and after that as any activity is (below). The original compares a fresh pick from the list with what plays on every think, and picks again on any difference: no matter for a list of one (the 93 `conversation_normal` places), but the card games' listeners (two activities of 10 each, so `ACT_IDLE` 80 times in a hundred) would by that reading change ten times a second. Not checked against footage.
+- **The part's activity** is picked when the part changes hands, and after that as any activity is (below). The original compares a fresh pick from the list with what plays on every think, and picks again on any difference: no matter for a list of one (the 93 `conversation_normal` places), but the card games' listeners (two activities, each half the time) would by that reading change ten times a second. Not checked against footage.
 - A conversation does not go on where it was after a load: it starts again from its wait, its loop anew, and a one-off that was playing is not taken up. Whether it and its places are enabled is saved.
 
 ## Where OpenBL differs

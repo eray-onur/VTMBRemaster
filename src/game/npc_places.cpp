@@ -59,12 +59,23 @@ PlaceTypes PlaceTypes::parse(std::string_view text) {
                     type.name = name->value;
                 }
             }
+            // 0x102dcf70: at most eight ("has too many activities. Ignoring the
+            // rest."), then each times 100 over their sum (0x102dd021): the
+            // file's numbers are weights.
             const auto list = [&](std::string_view section, PlaceType::Activities& into) {
+                constexpr std::size_t kMost = 8;
+                float sum = 0.0f;
                 if (const formats::KvNode* block = node.find(section)) {
                     for (const formats::KvNode& a : block->children) {
-                        if (!a.is_block) {
+                        if (!a.is_block && into.size() < kMost) {
                             into.emplace_back(a.key, static_cast<float>(std::atof(a.value.c_str())));
+                            sum += into.back().second;
                         }
+                    }
+                }
+                if (sum > 0.0f) {
+                    for (auto& [activity, frequency] : into) {
+                        frequency *= 100.0f / sum;
                     }
                 }
             };

@@ -339,13 +339,17 @@ public:
     // its seek distance (times the stealth's vision; unless it is fighting,
     // set_fighting), in its view cone, in clear sight, and not Obfuscated
     // from it.
-    // `line_of_sight` false: what is between is not asked (a zombie's look
-    // at its enemy, CNPC_VZombie::FVisible, 0x103e0bc0).
+    // `line_of_sight` false: what is between is not asked.
     bool sees_player(World& world, EntityId npc, bool line_of_sight = true);
     // FInViewCone alone (the troika's, 0x102b4540, on FinViewCone3dNew):
     // the player within the NPC's view cone (or a camera's), as its senses
     // and the player's stealth have it, however far and whatever is between.
     bool player_in_view_cone(World& world, EntityId npc);
+    // Whether a zombie sees the player it has for its enemy
+    // (GatherEnemyConditions' COND_SEE_ENEMY, 0x10270cba): in its view cone
+    // and not Obfuscated (CNPC_VZombie::FVisible, 0x103e0bc0), however far
+    // and whatever is between.
+    bool zombie_sees_enemy(World& world, EntityId npc);
     // FInViewCone on anything else: `point` within the NPC's own view cone
     // (unshrunk: stealth shrinks it for the player only), however far and
     // whatever is between.

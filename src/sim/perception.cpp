@@ -932,6 +932,12 @@ bool Perception::sees_player(World& world, EntityId npc, bool line_of_sight) {
     return !obfuscated(world) || sees_through(world, npc);
 }
 
+bool Perception::zombie_sees_enemy(World& world, EntityId npc) {
+    const Player* p = world.player();
+    return p && !p->dead() && !p->unnoticed() && player_in_view_cone(world, npc) &&
+           (!obfuscated(world) || sees_through(world, npc));
+}
+
 bool Perception::sees_through(World& world, EntityId npc) {
     const Player* p = world.player();
     const Entity* e = world.entity(npc);
