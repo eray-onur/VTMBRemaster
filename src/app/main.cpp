@@ -19199,6 +19199,7 @@ int run(const Options& given, Display& kept, Run& state) {
                     travel_to(name, args.size() > 2 && formats::iequals(args[2], "anew"));
                 } else {
                     start_map(name);
+                    scene->set_walking(true, camera); // A game, played.
                 }
                 menu_open = load_open = options_open = false;
             } catch (const std::exception& e) {
@@ -20019,8 +20020,8 @@ int run(const Options& given, Display& kept, Run& state) {
 
         const bool interactive = !options.screenshot && shots.empty();
         if (interactive) {
-            std::cout << "controls: right mouse look, WASD move, E/Q or Space/Ctrl up and down, Shift fast, wheel speed,\n"
-                         "          V walk (Space jump, Ctrl crouch, Shift walk slowly, E use, Z third person) or fly again,\n"
+            std::cout << "controls: with --map and no --walk, right mouse look, WASD move, E/Q or Space/Ctrl up and down,\n"
+                         "          Shift fast, wheel speed; else the game's (to fly there: sv_cheats 1, then noclip);\n"
                          "          C copy the view as --pos/--angles, P pause the scene clock, Esc the main menu (quits the test cube)\n";
         }
         std::string title = session ? "VTMBRemastered - " + session->map() : "VTMBRemastered";
@@ -20878,6 +20879,7 @@ int run(const Options& given, Display& kept, Run& state) {
                                 load_game(*last_save);
                             } else if (session) {
                                 start_map(std::string(session->map()));
+                                scene->set_walking(true, camera);
                             }
                             menu_open = false;
                         });
@@ -21605,8 +21607,8 @@ int run(const Options& given, Display& kept, Run& state) {
                 window.set_relative_mouse(looking);
             }
             // Text being typed (a computer's terminal, a save's name, the new
-            // character's name) is not the program's keys: a "p" or "v" in a
-            // password would pause the scene's clock or stop the walking.
+            // character's name) is not the program's key: a "p" in a password
+            // would pause the scene's clock.
             const bool typing = terminal || (menu_open && load_open && load_dialog && load_dialog->new_save_selected()) ||
                                 (creating && sheet && sheet->typing_name);
             if (!typing && input.pressed(platform::Key::P)) {
@@ -21622,9 +21624,6 @@ int run(const Options& given, Display& kept, Run& state) {
                 // first frame after a map's load, does not run the world on
                 // by the time it took.
                 scene_clock += std::min(dt, 0.1f);
-            }
-            if (!typing && input.pressed(platform::Key::V)) {
-                scene->set_walking(!scene->walking(), camera);
             }
             if (scene->map_changed()) {
                 if (sign_window) {
